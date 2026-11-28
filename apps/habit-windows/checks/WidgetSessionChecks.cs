@@ -50,6 +50,48 @@ internal static class WidgetSessionChecks
         finally { directory.Delete(recursive: true); }
     }
 
+    internal static void CheckMenuWidgets()
+    {
+        var all = WidgetEntry.All;
+        Check(all.DistinctBy(entry => entry.Id).Count() == all.Length &&
+            all.DistinctBy(entry => entry.Surface).Count() == all.Length, "Every widget needs its own window and layout key.");
+        var signedIn = new WidgetSelection();
+        foreach (var entry in all)
+        {
+            Check(PcWidgetWindows.FromCommandLine(["propig-widgets:" + entry.Id]) == entry.Id, "Protocol rejected " + entry.Id);
+            entry.SetOpen(signedIn, FixtureUid, true);
+            entry.SetOpen(signedIn, null, true);
+            if (entry.MenuPath != null)
+                Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + entry.MenuPath + "/") == entry,
+                    "Dashboard menu cannot open " + entry.Id);
+            if (entry.UsesMenuPage)
+                Check(DesktopWorkspace.EntryPath(entry.Surface!.Value) == "/propig/desktop/menu?widget=" + entry.Id,
+                    "Wrong authenticated document for " + entry.Id);
+        }
+        Check(WidgetEntry.ToRestore(signedIn, FixtureUid).SequenceEqual(all) && !WidgetEntry.ToRestore(signedIn, "other").Any(),
+            "New menu windows must restore only for the same account.");
+        Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet().SetEquals(["clock", "calendar", "market"]),
+            "Private menu windows must stay out of guest restore.");
+        foreach (var panel in PcWidgetWindows.Panels)
+            Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig/pc-widgets?panel=" + panel.Id)?.Surface == panel.Surface,
+                "Current PC tab should open its own window: " + panel.Id);
+        Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig?windows=dashboard")?.Id == "dashboard" &&
+            WidgetEntry.ForMenu("/propig/memos")?.Id == "memo-workspace" && WidgetEntry.ForMenu("/todo-list")?.Id == "todo-planner" &&
+            WidgetEntry.ForMenu("/habit-tracker")?.Id == "habit-daily", "Detach the full menu without replacing its quick widget.");
+        Check(WidgetEntry.ForMenu("/propig/pc-widgets", "dock/restart")?.Id == "system" &&
+            WidgetEntry.FromDashboardUrl("https://example.com/todo-list") == null &&
+            WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/admin") == null &&
+            WidgetEntry.ForMenu("//example.com/propig") == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:calculator/anything"]) == null,
+            "Only registered menus on this dashboard can be detached.");
+        var memoStorage = DesktopWorkspace.StorageFor(DesktopSurface.MemoWorkspace, FixtureUid);
+        Check(memoStorage.Profile != null && memoStorage != DesktopWorkspace.StorageFor(DesktopSurface.MemoWorkspace, "other") &&
+            memoStorage == DesktopWorkspace.StorageFor(DesktopSurface.TodoPlanner, FixtureUid) &&
+            memoStorage != DesktopWorkspace.StorageFor(DesktopSurface.Market, FixtureUid) &&
+            DesktopWorkspace.StorageFor(DesktopSurface.Dashboard, FixtureUid).Profile == null,
+            "Local drawings and preferences must survive reopen without sharing another account or market profile.");
+    }
+
     private static void CheckLayoutMigration(Choices choices, string directory)
     {
         var legacy = Path.Combine(directory, "widget.json");
@@ -125,7 +167,7 @@ internal static class WidgetSessionChecks
                             while (!controller.SessionRestored) await Task.Delay(20);
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
-                        await Exercise(app, phase, directory, account);
+                        await Exercise(app, controller, phase, directory, account);
                     }
                     catch (Exception error) { failure = error; app.Shutdown(); }
                 }, DispatcherPriority.ApplicationIdle);
@@ -149,11 +191,12 @@ internal static class WidgetSessionChecks
         }
     }
 
-    private static async Task Exercise(Application app, string phase, string directory, bool account)
+    private static async Task Exercise(Application app, HabitApp controller, string phase, string directory, bool account)
     {
         var main = app.MainWindow;
         Window? Find(string title) => app.Windows.Cast<Window>().SingleOrDefault(w => w.Title == title);
         Window? Clock() => Find("그뚠뎃 시계·날씨 위젯");
+        Window? Calculator() => Find("그뚠뎃 계산기 위젯");
         var secondLabel = account ? "시스템 정보" : "국내 증시";
         var secondId = account ? "system" : "market";
         Window? SecondWindow() => Find($"그뚠뎃 {secondLabel} 위젯");
@@ -180,10 +223,34 @@ internal static class WidgetSessionChecks
             var manager = Find("그뚠뎃 위젯 관리")!;
             manager.UpdateLayout();
             var list = Visuals<ListBox>(manager).Single();
+            var listed = list.Items.Cast<ListBoxItem>().Select(i => (WidgetEntry)i.Tag).ToArray();
+            Check(listed.SequenceEqual(WidgetEntry.All.Where(entry => entry.CanOpen(account ? FixtureUid : null))),
+                "Widget management must list exactly the available windows.");
+            if (account)
+            {
+                foreach (var entry in listed.Where(entry => entry.UsesMenuPage))
+                {
+                    Click(Item(entry.Label));
+                    var window = Find($"그뚠뎃 {entry.Label} 위젯");
+                    Check(window is { IsVisible: true } && new WindowInteropHelper(window).Handle != 0, "No desktop window for " + entry.Id);
+                    Click(Item(entry.Label));
+                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == null, "Unloading left a window open for " + entry.Id);
+                }
+                controller.ActivatePanel("calculator");
+                var calculator = Calculator();
+                controller.ActivatePanel("calculator");
+                Check(calculator != null && Calculator() == calculator, "Opening a menu twice must reuse its window.");
+                calculator!.Left = SystemParameters.WorkArea.Left + 82;
+                calculator.Top = SystemParameters.WorkArea.Top + 91;
+                calculator.Width = 480;
+                calculator.Height = 460;
+            }
             var action = Visuals<Button>(manager.Content as DependencyObject ?? manager)
                 .Single(b => Equals(b.Content, "위젯 불러오기"));
             var row = list.Items.Cast<ListBoxItem>().Single(i => i.Tag is WidgetEntry { Id: "clock" });
             list.SelectedItem = row;
+            list.ScrollIntoView(row);
+            list.UpdateLayout();
             var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                 { RoutedEvent = Control.MouseDoubleClickEvent, Source = row };
             list.RaiseEvent(click);
@@ -219,8 +286,8 @@ internal static class WidgetSessionChecks
             var restored = Clock();
             var second = SecondWindow();
             Check(!main.IsVisible && restored != null && second != null && Find("그뚠뎃 달력 위젯") == null &&
-                app.Windows.Cast<Window>().Count(w => w.IsVisible) == 2,
-                "Startup must restore exactly the two loaded widgets without the dashboard or calendar.");
+                app.Windows.Cast<Window>().Count(w => w.IsVisible) == (account ? 3 : 2),
+                "Startup must restore exactly the loaded widgets without the dashboard or calendar.");
             void CheckBounds(Window window, double left, double top, double width, double height)
             {
                 Check(Math.Abs(window.Left - SystemParameters.WorkArea.Left - left) < 2 &&
@@ -230,6 +297,7 @@ internal static class WidgetSessionChecks
             }
             CheckBounds(restored!, 45, 65, 377, 409);
             CheckBounds(second!, 117, 83, 410, 425);
+            if (account) CheckBounds(Calculator()!, 82, 91, 480, 460);
             var before = JsonSerializer.Deserialize<int[][]>(File.ReadAllText(rectanglesFile))!;
             var clockPixels = PixelBounds(restored!);
             var secondPixels = PixelBounds(second!);
@@ -251,6 +319,7 @@ internal static class WidgetSessionChecks
             }
             else
             {
+                if (account) SystemCommands.CloseWindowCommand.Execute(null, Calculator());
                 SystemCommands.CloseWindowCommand.Execute(null, restored);
                 Check(Clock() == null && Active().SetEquals([secondId]), "Explicit unload must affect only its widget.");
                 var layoutFile = Path.Combine(directory, "WidgetLayouts", "unpackaged.json");

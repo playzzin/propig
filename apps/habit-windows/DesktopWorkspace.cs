@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -18,23 +20,17 @@ internal enum DesktopSurface
     Workspace,
     Memo,
     Todo, System, Clock, Calendar, Usage, MiraBox, Dock,
-    Market
-}
-
-internal enum DesktopTarget
-{
-    Memo,
-    Todo,
-    Habit,
-    Bucket,
-    Calculator
+    Market,
+    Dashboard, Store, MemoWorkspace, StickyNotes, TodoPlanner, HabitDaily, HabitStats, HabitManage,
+    HabitManual, Bucket, Calculator, Bookmarks, Guide
 }
 
 internal sealed class DesktopWorkspace : DockPanel, IDisposable
 {
     private const int ProtocolVersion = 1;
     private readonly Uri entry;
-    private readonly string? marketProfile;
+    private readonly DesktopSurface surface;
+    private readonly (string Folder, string? Profile) storage;
     private readonly WebView2 web = new();
     private readonly DispatcherTimer timeout = new() { Interval = TimeSpan.FromSeconds(40) };
     private readonly CancellationTokenSource lifetime = new();
@@ -51,7 +47,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private readonly Action<string>? openPcPanel;
     private bool actionPending;
     private readonly Action? recordsChanged;
-    private readonly Action<DesktopTarget>? openTarget;
+    private readonly Action<WidgetEntry>? openWidget;
+    private readonly Action? currentMenuChanged;
+    private readonly bool opensWebLinks;
     private readonly Action retry;
     private readonly Func<Task> reconnect;
     private string? requestId;
@@ -63,28 +61,49 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private bool disposed;
 
     internal string AccountUid { get; }
+    internal WidgetEntry? CurrentMenu => !disposed && connected && !failed && firebase.Uid == AccountUid && openPcPanel != null
+        ? WidgetEntry.FromDashboardUrl(web.CoreWebView2?.Source) : null;
+
+    internal static string EntryPath(DesktopSurface surface) => surface switch
+    {
+        DesktopSurface.Workspace => "/propig?windows=dashboard",
+        DesktopSurface.Memo => "/propig/desktop/memo",
+        DesktopSurface.Todo => "/propig/desktop/todo",
+        DesktopSurface.Market => "/propig/desktop/market?account=1",
+        _ when PcWidgetWindows.PanelId(surface) is string panel => "/propig/desktop/pc-widgets?panel=" + panel,
+        _ when WidgetEntry.ForSurface(surface) is { UsesMenuPage: true } menu => "/propig/desktop/menu?widget=" + menu.Id,
+        _ => throw new ArgumentOutOfRangeException(nameof(surface))
+    };
+
+    internal static (string Folder, string? Profile) StorageFor(DesktopSurface surface, string uid) => surface switch
+    {
+        DesktopSurface.Market => ("MarketWebView", PublicWidgetView.AccountProfileName(uid)),
+        // Doodles, planner defaults and offline calculator records live on this PC.
+        DesktopSurface.MemoWorkspace or DesktopSurface.TodoPlanner or DesktopSurface.Calculator =>
+            ("MenuWebView", PublicWidgetView.AccountProfileName(uid)),
+        _ => ("WorkspaceWebView", null)
+    };
 
     internal DesktopWorkspace(FirebaseHabits firebase, string uid, DesktopSurface surface, Action retry, Func<Task> reconnect,
-        Action? recordsChanged = null, Action<DesktopTarget>? openTarget = null, PcWidgetHub? pcWidgets = null, Action<string>? openPcPanel = null)
+        Action? recordsChanged = null, Action<WidgetEntry>? openWidget = null, PcWidgetHub? pcWidgets = null,
+        Action<string>? openPcPanel = null, Action? currentMenuChanged = null)
     {
-        entry = new Uri(FirebaseHabits.WebOrigin + (surface switch
-        {
-            DesktopSurface.Workspace => "/propig?windows=dashboard",
-            DesktopSurface.Memo => "/propig/desktop/memo",
-            DesktopSurface.Todo => "/propig/desktop/todo",
-            DesktopSurface.Market => "/propig/desktop/market?account=1",
-            _ when PcWidgetWindows.PanelId(surface) is string panel => "/propig/desktop/pc-widgets?panel=" + panel,
-            _ => throw new ArgumentOutOfRangeException(nameof(surface))
-        }));
+        entry = new Uri(FirebaseHabits.WebOrigin + EntryPath(surface));
         this.firebase = firebase;
-        marketProfile = surface == DesktopSurface.Market ? PublicWidgetView.MarketProfileName(uid) : null;
-        this.pcWidgets = marketProfile == null && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
-        if (surface == DesktopSurface.Workspace)
+        this.surface = surface;
+        storage = StorageFor(surface, uid);
+        this.pcWidgets = surface != DesktopSurface.Market && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
+        if (surface == DesktopSurface.Workspace || WidgetEntry.ForSurface(surface).UsesMenuPage)
         {
             this.recordsChanged = recordsChanged;
-            this.openTarget = openTarget;
-            this.openPcPanel = openPcPanel;
+            this.openWidget = openWidget;
         }
+        if (surface == DesktopSurface.Workspace)
+        {
+            this.openPcPanel = openPcPanel;
+            this.currentMenuChanged = currentMenuChanged;
+        }
+        opensWebLinks = surface is DesktopSurface.Bookmarks or DesktopSurface.Guide;
         this.retry = retry;
         this.reconnect = reconnect;
         AccountUid = uid;
@@ -113,11 +132,11 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         try
         {
             var environment = await CoreWebView2Environment.CreateAsync(
-                userDataFolder: Path.Combine(firebase.DataDirectory, marketProfile == null ? "WorkspaceWebView" : "MarketWebView"));
+                userDataFolder: Path.Combine(firebase.DataDirectory, storage.Folder));
             if (lifetime.IsCancellationRequested) return;
             var options = environment.CreateCoreWebView2ControllerOptions();
-            if (marketProfile == null) options.IsInPrivateModeEnabled = true;
-            else options.ProfileName = marketProfile;
+            if (storage.Profile == null) options.IsInPrivateModeEnabled = true;
+            else options.ProfileName = storage.Profile;
             await web.EnsureCoreWebView2Async(environment, options);
             if (lifetime.IsCancellationRequested) return;
 
@@ -129,8 +148,16 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             core.NewWindowRequested += (_, e) =>
             {
                 e.Handled = true;
-                if (marketProfile != null || openPcPanel != null) PublicWidgetView.OpenMarketSource(e);
+                if (opensWebLinks && connected && firebase.Uid == AccountUid && IsWorkspacePage(core.Source) &&
+                    e.IsUserInitiated && Uri.TryCreate(e.Uri, UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
+                {
+                    try { Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true }); }
+                    catch (Win32Exception) { }
+                }
+                else if (surface is DesktopSurface.Market or DesktopSurface.Dashboard or DesktopSurface.Workspace)
+                    PublicWidgetView.OpenMarketSource(e);
             };
+            if (currentMenuChanged != null) core.SourceChanged += (_, _) => currentMenuChanged();
             core.NavigationStarting += OnNavigationStarting;
             core.NavigationCompleted += (_, e) =>
             {
@@ -140,10 +167,19 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             core.ProcessFailed += (_, _) => Fail("그뚠뎃 화면 연결이 끊겼습니다.");
             core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
             core.WebMessageReceived += OnWebMessage;
-            if (marketProfile != null)
+            if (openWidget != null)
+            {
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    "if (window === window.top) Object.defineProperty(window, '__geuttunMenuWidgets', {value: true});");
+                if (lifetime.IsCancellationRequested) return;
+            }
+            if (storage.Profile != null)
             {
                 core.Settings.IsPasswordAutosaveEnabled = false;
                 core.Settings.IsGeneralAutofillEnabled = false;
+            }
+            if (surface == DesktopSurface.Market)
+            {
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     "if (window === window.top) Object.defineProperty(window, '__geuttunMarketProfile', {value: 'persistent'});");
                 if (lifetime.IsCancellationRequested) return;
@@ -167,10 +203,12 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
-        if (connected && firebase.Uid == AccountUid && openPcPanel != null && PcWidgetWindows.FromCommandLine([args.Uri]) is string panel)
+        if (connected && !failed && firebase.Uid == AccountUid && openWidget != null &&
+            PcWidgetWindows.FromCommandLine([args.Uri]) is string target)
         {
             args.Cancel = true;
-            openPcPanel(panel);
+            if (openPcPanel != null && CurrentMenu != null) openPcPanel(target);
+            else if (IsWorkspacePage(web.CoreWebView2?.Source) && WidgetEntry.ById(target) is { } widget) openWidget(widget);
             return;
         }
         if (!IsWorkspacePage(args.Uri) || failed)
@@ -182,6 +220,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         requestId = null;
         tokenDelivered = false;
         connected = false;
+        currentMenuChanged?.Invoke();
         notice.Visibility = Visibility.Visible;
         timeout.Stop();
         timeout.Start();
@@ -232,6 +271,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             {
                 case "workspace-connected" when tokenDelivered:
                     connected = true;
+                    currentMenuChanged?.Invoke();
                     timeout.Stop();
                     notice.Visibility = Visibility.Collapsed;
                     break;
@@ -241,8 +281,10 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 case "workspace-records-changed" when connected:
                     recordsChanged?.Invoke();
                     break;
-                case "workspace-open" when connected && openTarget != null:
-                    OpenTarget(target);
+                case "workspace-open" when connected && openWidget != null && target != null:
+                    var destination = target.StartsWith('/') ? WidgetEntry.ForMenu(target) :
+                        WidgetEntry.ById(target == "pc-widgets" ? "system" : target);
+                    if (destination != null) openWidget(destination);
                     break;
                 case "pc-widget-read" when connected && pcWidgets != null:
                     PostPcReply(id!, navigation);
@@ -285,22 +327,6 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         finally { actionPending = false; }
     }
 
-    private void OpenTarget(string? target)
-    {
-        if (target == "pc-widgets") { openPcPanel?.Invoke("system"); return; }
-        if (target == "market") { openPcPanel?.Invoke("market"); return; }
-        DesktopTarget? destination = target switch
-        {
-            "memo" => DesktopTarget.Memo,
-            "todo" => DesktopTarget.Todo,
-            "habit" => DesktopTarget.Habit,
-            "bucket" => DesktopTarget.Bucket,
-            "calculator" => DesktopTarget.Calculator,
-            _ => null
-        };
-        if (destination.HasValue) openTarget?.Invoke(destination.Value);
-    }
-
     private async Task ConnectRenderer(string id, int document)
     {
         try
@@ -327,6 +353,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     {
         if (failed || disposed) return;
         failed = true;
+        currentMenuChanged?.Invoke();
         lifetime.Cancel();
         timeout.Stop();
         web.Visibility = Visibility.Collapsed;

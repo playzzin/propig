@@ -7,7 +7,7 @@ export default function PropigDesktopPage() {
   return (
     <DesktopSession>
       {({ notifyHabitWrite, openTarget }) => (
-        <DesktopShell onHabitWrite={notifyHabitWrite} onOpenWidget={openTarget} onOpenWebApp={openTarget} />
+        <DesktopShell onHabitWrite={notifyHabitWrite} onOpenWidget={openTarget} />
       )}
     </DesktopSession>
   );

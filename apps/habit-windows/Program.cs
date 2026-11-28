@@ -68,6 +68,7 @@ internal sealed partial class HabitApp
     private Window? widget;
     private WidgetLayout? widgetLayout;
     private DesktopWorkspace? desktopWorkspace;
+    private Button? openMenuWidget;
     private Choices choices = new();
     private IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>> records = new Dictionary<DateOnly, IReadOnlyList<Habit>>();
     private DateOnly date = FirebaseHabits.Today;
@@ -156,15 +157,14 @@ internal sealed partial class HabitApp
         };
     }
 
-    private async void ActivatePanel(string id)
+    internal async void ActivatePanel(string id)
     {
         if (id == "main") { ShowMain(); return; }
         if (!SessionRestored) { pendingPanel = id; ShowMain(); return; }
-        if (firebase.Uid == null && id is "clock" or "calendar" or "market")
+        if (WidgetEntry.ById(id) is { } entry && entry.CanOpen(firebase.Uid))
         {
             pendingPanel = null;
-            var guest = PcWidgetWindows.Panels.First(p => p.Id == id);
-            OpenDesktopWidget(guest.Surface, guest.Label);
+            OpenMenuWidget(entry);
             return;
         }
         if (firebase.Uid is not string uid) { pendingPanel = id; ShowMain(); return; }
@@ -188,9 +188,6 @@ internal sealed partial class HabitApp
             }
             return;
         }
-        var panel = PcWidgetWindows.Panels.FirstOrDefault(p => p.Id == id);
-        if (panel.Id == null) return;
-        OpenDesktopWidget(panel.Surface, panel.Label);
     }
 
     private async Task Run(Func<Task> operation, string failureMessage, bool paintBefore = true)
@@ -315,26 +312,11 @@ internal sealed partial class HabitApp
         main.Activate();
     }
 
-    private void OpenDesktopTarget(DesktopTarget target)
+    private void OpenMenuWidget(WidgetEntry entry) => OpenManagedWidget(entry, activate: true);
+
+    private void NotifyHabitWrite()
     {
-        switch (target)
-        {
-            case DesktopTarget.Memo:
-                OpenDesktopWidget(DesktopSurface.Memo, "메모장");
-                break;
-            case DesktopTarget.Todo:
-                OpenDesktopWidget(DesktopSurface.Todo, "할일 일정표");
-                break;
-            case DesktopTarget.Habit:
-                OpenHabitWidget();
-                break;
-            case DesktopTarget.Bucket:
-                OpenWebApp("/bucket-list");
-                break;
-            case DesktopTarget.Calculator:
-                OpenWebApp("/propig/calculator");
-                break;
-        }
+        if (widget != null) workspaceRefresh.Start();
     }
 
     private static void OpenWebApp(string path)
@@ -365,11 +347,12 @@ internal sealed partial class HabitApp
         var placement = savedLayout.Placement(entry.Id);
         var area = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
             SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        var minWidth = market ? 350 : 280;
-        var minHeight = market ? 390 : 320;
+        var wide = entry.UsesMenuPage;
+        var minWidth = market || wide ? 350 : 280;
+        var minHeight = market || wide ? 390 : 320;
         var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯",
-            RestoreDimension(placement.Width, market ? 665 : 374, minWidth, area.Width),
-            RestoreDimension(placement.Height, market ? 650 : 550, minHeight, area.Height), surfaceName);
+            RestoreDimension(placement.Width, wide ? 780 : market ? 665 : 374, minWidth, area.Width),
+            RestoreDimension(placement.Height, market || wide ? 650 : 550, minHeight, area.Height), surfaceName);
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         window.ShowActivated = activate;
@@ -425,7 +408,8 @@ internal sealed partial class HabitApp
             }
             else
             {
-                var view = new DesktopWorkspace(firebase, uid!, surface, AttachRenderer, ReconnectWorkspace, pcWidgets: pcWidgets);
+                var view = new DesktopWorkspace(firebase, uid!, surface, AttachRenderer, ReconnectWorkspace,
+                    recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, pcWidgets: pcWidgets);
                 renderer = view;
                 body.Content = view;
             }
@@ -525,6 +509,13 @@ internal sealed partial class HabitApp
 
         var actions = new WrapPanel { Margin = new Thickness(12, 8, 6, 2) };
         actions.Children.Add(CreateWidgetsMenu());
+        openMenuWidget = Button("바탕화면 위젯으로 열기", () =>
+        {
+            if (desktopWorkspace?.CurrentMenu is { } entry) OpenMenuWidget(entry);
+            return Task.CompletedTask;
+        });
+        UpdateMenuWidgetButton();
+        actions.Children.Add(openMenuWidget);
         var signOut = Button("로그아웃", SignOut);
         signOut.Margin = new Thickness(0, 8, 12, 6);
         signOut.VerticalAlignment = VerticalAlignment.Top;
@@ -541,14 +532,22 @@ internal sealed partial class HabitApp
         if (desktopWorkspace == null && !busy) OpenWorkspace(uid);
     }
 
+    private void UpdateMenuWidgetButton()
+    {
+        if (openMenuWidget == null) return;
+        var entry = desktopWorkspace?.CurrentMenu;
+        openMenuWidget.IsEnabled = entry != null;
+        openMenuWidget.ToolTip = entry == null ? null : entry.Label + " 위젯 열기";
+    }
+
     private void OpenWorkspace(string uid)
     {
         if (firebase.Uid != uid || lifetime.IsCancellationRequested) return;
         CloseWorkspace();
         desktopWorkspace = new DesktopWorkspace(
             firebase, uid, DesktopSurface.Workspace, () => OpenWorkspace(uid), ReconnectWorkspace,
-            recordsChanged: () => { if (widget != null) workspaceRefresh.Start(); },
-            openTarget: OpenDesktopTarget, openPcPanel: ActivatePanel);
+            recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, openPcPanel: ActivatePanel,
+            currentMenuChanged: UpdateMenuWidgetButton);
         workspaceBody.Content = desktopWorkspace;
     }
 
@@ -567,6 +566,7 @@ internal sealed partial class HabitApp
     {
         var previous = desktopWorkspace;
         desktopWorkspace = null;
+        UpdateMenuWidgetButton();
         workspaceBody.Content = null;
         previous?.Dispose();
     }

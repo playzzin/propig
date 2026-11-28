@@ -62,11 +62,11 @@ internal sealed partial class HabitApp
 
     private bool IsWidgetOpen(WidgetEntry entry) => WidgetWindow(entry) != null;
 
-    private void OpenManagedWidget(WidgetEntry entry, bool restore = false)
+    private void OpenManagedWidget(WidgetEntry entry, bool restore = false, bool activate = false)
     {
         if (exiting || !SessionRestored || !entry.CanOpen(firebase.Uid)) return;
-        if (entry.Surface is DesktopSurface surface) OpenDesktopWidget(surface, entry.Label, activate: false, restore: restore);
-        else OpenHabitWidget(activate: false, restore: restore);
+        if (entry.Surface is DesktopSurface surface) OpenDesktopWidget(surface, entry.Label, activate, restore);
+        else OpenHabitWidget(activate, restore);
     }
 
     private void ToggleManagedWidget(WidgetEntry entry)
