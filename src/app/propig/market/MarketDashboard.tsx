@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
+import { isWindowsDashboard, isWindowsMenuWidget } from '@/lib/desktopWorkspaceRoute';
 import { useMarketView } from '@/app/propig/_lib/dashboardPreferences';
 import MarketChart, { priceText, type ChartMode } from './MarketChart';
 import { connectAccountMarket, disconnectAccountMarket, findAccountStocks, loadAccountPrices, watchAccountMarket } from './accountMarketClient';
@@ -220,7 +220,7 @@ function marketHost() {
   if (current.chrome?.webview && current.location.pathname.replace(/\/$/, '') === '/propig/desktop/market') {
     return current.__geuttunMarketProfile === 'persistent' ? 'windows-widget' : 'old-widget';
   }
-  return isWindowsDashboard ? 'windows-main' : 'profile';
+  return isWindowsDashboard || isWindowsMenuWidget ? 'windows-main' : 'profile';
 }
 
 export default function MarketDashboard({ compact = false }: { compact?: boolean }) {

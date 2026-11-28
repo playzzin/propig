@@ -1,5 +1,5 @@
 import type { CapacitorGlobal } from '@capacitor/core';
-import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
+import { isWindowsDashboard, isWindowsMenuWidget } from '@/lib/desktopWorkspaceRoute';
 
 export interface MobileWidgetSnapshot {
   date: string;
@@ -19,7 +19,7 @@ type DashboardPlatform = 'web' | 'android' | 'ios' | 'windows';
 
 export function getDashboardPlatform(): DashboardPlatform {
   if (typeof window === 'undefined') return 'web';
-  if (isWindowsDashboard) return 'windows';
+  if (isWindowsDashboard || isWindowsMenuWidget) return 'windows';
   const { Capacitor } = window as Window & { Capacitor?: Pick<CapacitorGlobal, 'getPlatform'> };
   const platform = Capacitor?.getPlatform?.();
   return platform === 'ios' || platform === 'android' ? platform : 'web';
