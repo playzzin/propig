@@ -110,10 +110,19 @@ internal static class WidgetSessionChecks
 
         File.WriteAllText(legacy, "{}"); // An older running build saves its own preferences.
         var otherWriter = new WidgetLayoutStore(directory, "test-family!Habits");
+        // The application retains pending edits and retries when another writer holds the layout.
+        static void Save(WidgetLayoutStore writer, Action<DesktopLayout> change)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try { writer.ReadOrUpdate(change); return; }
+                catch (IOException) when (attempt < 3) { Thread.Sleep(100); }
+            }
+        }
         Parallel.Invoke(
-            () => store.ReadOrUpdate(layout => layout.Placement("system").Left = 222),
-            () => otherWriter.ReadOrUpdate(layout => layout.Placement("clock").Width = 444),
-            () => otherWriter.ReadOrUpdate(layout => calendar.SetOpen(layout, "second", true)));
+            () => Save(store, layout => layout.Placement("system").Left = 222),
+            () => Save(otherWriter, layout => layout.Placement("clock").Width = 444),
+            () => Save(otherWriter, layout => calendar.SetOpen(layout, "second", true)));
         new WidgetLayoutStore(directory, null).ReadOrUpdate(layout => clock.SetOpen(layout, null, false));
         saved = store.ReadOrUpdate();
         Check(WidgetEntry.ToRestore(saved, "first").ToHashSet().SetEquals([system, clock]) &&
