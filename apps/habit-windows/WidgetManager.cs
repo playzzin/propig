@@ -6,17 +6,53 @@ using System.Windows.Media;
 
 namespace ProPig.Habits;
 
-internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surface)
+internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surface, string? MenuPath = null)
 {
     internal static readonly WidgetEntry Habit = new("habit", "오늘 습관", null);
     internal static readonly WidgetEntry[] All = [
-        Habit, new("memo", "메모장", DesktopSurface.Memo),
+        new("dashboard", "대시보드", DesktopSurface.Dashboard, "/propig"),
+        new("store", "상점", DesktopSurface.Store, "/propig/store"),
+        new("memo", "메모장", DesktopSurface.Memo),
+        new("memo-workspace", "메모장 전체 보기", DesktopSurface.MemoWorkspace, "/propig/memos"),
+        new("sticky-notes", "스티커 메모", DesktopSurface.StickyNotes, "/sticky-notes"),
         new("todo", "할일 일정표", DesktopSurface.Todo),
-        .. PcWidgetWindows.Panels.Select(panel => new WidgetEntry(panel.Id, panel.Label, panel.Surface))
+        new("todo-planner", "할일 일정표 전체 보기", DesktopSurface.TodoPlanner, "/todo-list"),
+        Habit,
+        new("habit-daily", "습관 기록", DesktopSurface.HabitDaily, "/habit-tracker"),
+        new("habit-stats", "습관 통계", DesktopSurface.HabitStats, "/habit-tracker/stats"),
+        new("habit-manage", "습관 관리", DesktopSurface.HabitManage, "/habit-tracker/manage"),
+        new("habit-manual", "습관 사용 설명서", DesktopSurface.HabitManual, "/habit-tracker/manual"),
+        new("bucket", "버킷리스트", DesktopSurface.Bucket, "/bucket-list"),
+        new("calculator", "계산기", DesktopSurface.Calculator, "/propig/calculator"),
+        new("bookmarks", "스마트 북마크", DesktopSurface.Bookmarks, "/bookmarks"),
+        .. PcWidgetWindows.Panels.Select(panel => new WidgetEntry(panel.Id, panel.Label, panel.Surface,
+            panel.Surface == DesktopSurface.Market ? "/propig/market" : null)),
+        new("guide", "기기별 위젯 안내", DesktopSurface.Guide, "/propig/about"),
     ];
 
+    internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
+    internal static WidgetEntry? ById(string? id) => All.FirstOrDefault(entry => entry.Id == id);
     internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
     internal bool CanOpen(string? uid) => uid != null || Surface is DesktopSurface.Clock or DesktopSurface.Calendar or DesktopSurface.Market;
+
+    internal static WidgetEntry? ForMenu(string path, string? pcPanel = null)
+    {
+        path = path.TrimEnd('/');
+        if (path == "/propig/pc-widgets")
+        {
+            var panel = PcWidgetWindows.Panels.FirstOrDefault(panel => panel.Id == pcPanel);
+            return ForSurface(panel.Id == null ? DesktopSurface.System : panel.Surface);
+        }
+        if (path == "/shop") path = "/propig";
+        return All.FirstOrDefault(entry => entry.MenuPath == path);
+    }
+
+    internal static WidgetEntry? FromDashboardUrl(string? source)
+    {
+        if (!Uri.TryCreate(source, UriKind.Absolute, out var uri) ||
+            uri.GetLeftPart(UriPartial.Authority) != FirebaseHabits.WebOrigin) return null;
+        return ForMenu(uri.AbsolutePath, System.Web.HttpUtility.ParseQueryString(uri.Query).Get("panel"));
+    }
 
     internal static IEnumerable<WidgetEntry> ToRestore(WidgetSelection choices, string? uid)
     {

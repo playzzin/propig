@@ -31,7 +31,7 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
     private bool disposed;
 
     // WebView2 appends this name to the IndexedDB paths in the Store app's data folder.
-    internal static string MarketProfileName(string? uid) => uid == null
+    internal static string AccountProfileName(string? uid) => uid == null
         ? "guest" : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(uid)).AsSpan(0, 16));
 
     internal static void OpenMarketSource(CoreWebView2NewWindowRequestedEventArgs request)
@@ -46,7 +46,7 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
         this.dataDirectory = dataDirectory;
         this.title = title;
         market = surface == DesktopSurface.Market;
-        marketProfile = market ? MarketProfileName(uid) : null;
+        marketProfile = market ? AccountProfileName(uid) : null;
         entry = new Uri(FirebaseHabits.WebOrigin + (surface switch
         {
             DesktopSurface.Market => "/propig/desktop/market",

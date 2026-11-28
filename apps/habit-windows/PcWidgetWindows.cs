@@ -21,7 +21,7 @@ internal static class PcWidgetWindows
         const string scheme = "propig-widgets:";
         if (args.Length != 1 || args[0].Length > 140 || !args[0].StartsWith(scheme,StringComparison.Ordinal)) return null;
         var target = args[0][scheme.Length..];
-        if (Panels.Any(p => p.Id == target)) return target;
+        if (WidgetEntry.ById(target) != null) return target;
         var parts = target.Split('/');
         if (parts is ["dock", var action] && PcWidgetActions.Names.ContainsKey(action)) return target;
         return parts is ["press", var device, var version, var slot] && Guid.TryParseExact(device,"N",out _)

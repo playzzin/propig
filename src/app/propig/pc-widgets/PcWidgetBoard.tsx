@@ -85,6 +85,14 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const entry = useSyncExternalStore(subscribeRoute, initialPanel, serverPanel);
   const [selected, setPanel] = useState<PcPanel | null>(null);
   const panel = selected ?? entry;
+  function selectPanel(next: PcPanel) {
+    setPanel(next);
+    if (isWindowsDashboard && !desktop) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('panel', next);
+      window.history.replaceState(window.history.state, '', url);
+    }
+  }
   const localPanel = panel === 'clock' || panel === 'calendar' || panel === 'market';
   const [deviceId, chooseDevice] = useState('');
   const [settings, setSettings] = useState(false);
@@ -120,7 +128,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       </button> : <a className={styles.option} href={'propig-widgets:' + panel}><Monitor size={15} aria-hidden="true"/>Windows 위젯 열기</a>)}
     </header>
     {!desktop && <nav className={styles.tabs} aria-label="PC 위젯 선택">
-      {pcPanels.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => setPanel(p.id)}>
+      {pcPanels.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
     {!localPanel && <div className={styles.status}>

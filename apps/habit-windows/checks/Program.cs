@@ -74,8 +74,6 @@ static async Task CheckProviders(string root)
     Check(sample.Providers.Any(p => p.Id == "antigravity" && p.Status == "STALE" && p.Weekly == null), "Expired observations cannot appear current.");
 }
 
-StartupChecks.Run();
-WidgetSessionChecks.CheckPreferences();
 if (args is ["--desktop-layer-live"])
 {
     DesktopLayerChecks.Run();
@@ -87,16 +85,19 @@ if (args is ["--widget-session-live", var phase, var directory, ..] &&
     WidgetSessionChecks.RunWindowsPhase(phase, directory, account: args.Length == 4);
     return;
 }
+StartupChecks.Run();
+WidgetSessionChecks.CheckPreferences();
+WidgetSessionChecks.CheckMenuWidgets();
 TemperatureChecks.CheckReadings();
 Check(PcWidgetWindows.PanelId(DesktopSurface.Market) == "market" &&
     PcWidgetWindows.FromCommandLine(["propig-widgets:market"]) == "market" &&
     PcWidgetWindows.FromCommandLine(["propig-widgets:market/other"]) == null,
     "The stock widget must open only through its registered desktop target.");
-var marketProfile = PublicWidgetView.MarketProfileName("member");
-Check(marketProfile == PublicWidgetView.MarketProfileName("member") && marketProfile.Length == 32
+var marketProfile = PublicWidgetView.AccountProfileName("member");
+Check(marketProfile == PublicWidgetView.AccountProfileName("member") && marketProfile.Length == 32
     && marketProfile.All(char.IsAsciiHexDigitLower)
-    && marketProfile != PublicWidgetView.MarketProfileName("Member")
-    && marketProfile != PublicWidgetView.MarketProfileName(null),
+    && marketProfile != PublicWidgetView.AccountProfileName("Member")
+    && marketProfile != PublicWidgetView.AccountProfileName(null),
     "The stock widget must reopen the same persistent profile and isolate accounts and guests.");
 if (args.Contains("--temperature-live"))
 {
