@@ -7,7 +7,7 @@ import axe from 'axe-core';
 const base = process.env.BASE_URL || 'http://localhost:3002';
 const output = path.resolve(process.env.OUTPUT_DIR ? path.join(process.env.OUTPUT_DIR, 'content') : '.tmp-product-motion-v4');
 const productPath = '/corp/company/product-introduction';
-const defaultFilm = { id: 'five-second-shift', title: '출근 5초 만에 방전' };
+const defaultFilm = { id: 'simplypig-intro', title: '그뚠이와 서류 폭주' };
 const duckFilm = { id: 'duck-director', title: '오리 감독의 첫 촬영' };
 const filmAsset = (film, extension) => `/videos/corp/youtube-${film.id}.${extension}`;
 const originalVideoId = 'k56Wglp9hI4';
@@ -301,9 +301,10 @@ async function verifyNativeChannel(page, showcase, studio, mobile, requests) {
   await assertNativePaused(page, media);
   const captions = studio.getByRole('button', { name: '한국어 자막', exact: true });
   const cues = await readKoreanCues(page);
-  const typing = cues.find(cue => cue.start < 8 && /키보드|타자|타이핑|두드|입력/.test(cue.text));
-  const tired = cues.find(cue => typing && cue.start >= typing.end - .05 && /방전|지쳤|지쳐|피곤|탈진|하품|꾸벅|엎드|힘이 빠|눈을 감/.test(cue.text));
-  assert.ok(typing && tired, `The Korean cues describe eager typing before the tired punchline: ${JSON.stringify(cues)}`);
+  const paperBurst = cues.find(cue => /프린터|종이|서류/.test(cue.text));
+  const automation = cues.find(cue => paperBurst && cue.start >= paperBurst.end - .05 && /자동화|정리/.test(cue.text));
+  const brand = cues.find(cue => automation && cue.start >= automation.end - .05 && /SIMPLYPIG|심플리피그|로고/i.test(cue.text));
+  assert.ok(paperBurst && automation && brand, `The Korean cues describe the paper burst, automation and brand ending in order: ${JSON.stringify(cues)}`);
   for (const [pressed, mode] of [['false', 'hidden'], ['true', 'showing']]) {
     await activate(captions, mobile);
     await page.waitForFunction(mode => document.querySelector('video[data-grok-video] track[srclang="ko"]')?.track.mode === mode, mode);
@@ -340,7 +341,7 @@ async function verifyNativeChannel(page, showcase, studio, mobile, requests) {
   const resumed = await assertNativeAdvances(page, media);
   assert.ok(resumed.currentTime > seekTime, 'Playing after seeking continues from the selected position.');
   expectNoExternalRequests(requests);
-  return { channel: 'YouTube', clip: defaultFilm.id, playback: 'native', started, resumed, portrait, captions: { typing, tired }, seek: { input: mobile ? 'touch' : 'keyboard', time: seekTime } };
+  return { channel: 'YouTube', clip: defaultFilm.id, playback: 'native', started, resumed, portrait, captions: { paperBurst, automation, brand }, seek: { input: mobile ? 'touch' : 'keyboard', time: seekTime } };
 }
 
 async function verifyDuckFilm(page, showcase, studio, mobile, requests) {
