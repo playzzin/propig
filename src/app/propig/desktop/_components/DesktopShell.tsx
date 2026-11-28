@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useState } from 'react';
-import { ArrowRight, House, LayoutTemplate, ShoppingBag } from 'lucide-react';
+import { ArrowRight, ExternalLink, House, LayoutTemplate, ShoppingBag } from 'lucide-react';
 import type { HabitView } from '@/components/habits/HabitTrackerApp';
 import {
   getPropigStoreAppById,
@@ -22,13 +22,14 @@ const StickyNotesBoard = dynamic(() => import('@/components/StickyNotesBoard'), 
 const MarketDashboard = dynamic(() => import('@/app/propig/market/MarketDashboard'), { loading: LoadingScreen });
 
 type DesktopApp = 'habit' | 'memos' | 'todo' | 'market';
-type WidgetApp = 'bucket' | 'calculator' | 'pc-widgets';
+type WebApp = 'bucket' | 'calculator' | 'pc-widgets';
 type DesktopWidget = 'habit' | 'memo' | 'todo' | 'market';
 type View = 'home' | 'store' | DesktopApp;
 
 interface DesktopShellProps {
   onHabitWrite: () => void;
-  onOpenWidget: (widget: DesktopWidget | WidgetApp) => void;
+  onOpenWidget: (widget: DesktopWidget) => void;
+  onOpenWebApp: (app: WebApp) => void;
 }
 
 const WIDGET_LABELS: Record<DesktopWidget, string> = {
@@ -38,7 +39,7 @@ const WIDGET_LABELS: Record<DesktopWidget, string> = {
   market: '국내 증시 위젯',
 };
 
-function opensAsWidget(appId: PropigStoreAppId): appId is WidgetApp {
+function isWebApp(appId: PropigStoreAppId): appId is WebApp {
   return appId === 'bucket' || appId === 'calculator' || appId === 'pc-widgets';
 }
 
@@ -52,7 +53,7 @@ function AppIcon({ app }: { app: PropigStoreApp }) {
   return <i className={`fa-solid fa-${app.icon}`} style={{ color: app.color }} aria-hidden="true" />;
 }
 
-export function DesktopShell({ onHabitWrite, onOpenWidget }: DesktopShellProps) {
+export function DesktopShell({ onHabitWrite, onOpenWidget, onOpenWebApp }: DesktopShellProps) {
   const brand = useDashboardBrand();
   const registry = usePropigAppRegistry();
   const [view, setView] = useState<View>('home');
@@ -69,7 +70,7 @@ export function DesktopShell({ onHabitWrite, onOpenWidget }: DesktopShellProps) 
     : undefined;
 
   function openApp(appId: PropigStoreAppId) {
-    if (opensAsWidget(appId)) onOpenWidget(appId);
+    if (isWebApp(appId)) onOpenWebApp(appId);
     if (appId === 'habit' || appId === 'memos' || appId === 'todo' || appId === 'market') setView(appId);
   }
 
@@ -96,7 +97,7 @@ export function DesktopShell({ onHabitWrite, onOpenWidget }: DesktopShellProps) 
             >
               <AppIcon app={app} />
               <span>{app.title}</span>
-              {opensAsWidget(app.id) ? <LayoutTemplate className={styles.external} size={13} aria-label="바탕화면 위젯 열기" /> : null}
+              {isWebApp(app.id) ? <ExternalLink className={styles.external} size={13} aria-label="브라우저에서 열기" /> : null}
             </button>
           ))}
           {habitShortcut ? (
@@ -140,9 +141,9 @@ export function DesktopShell({ onHabitWrite, onOpenWidget }: DesktopShellProps) 
                       <h2>{app.title}</h2>
                       <p>{app.summary}</p>
                       <div className={styles.cardActions}>
-                        <button type="button" className={styles.actionButton} aria-label={`${app.title} ${opensAsWidget(app.id) ? '위젯 열기' : '열기'}`} onClick={() => openApp(app.id)}>
-                          {opensAsWidget(app.id) ? '위젯 열기' : '열기'}
-                          {opensAsWidget(app.id) ? <LayoutTemplate size={14} aria-hidden="true" /> : <ArrowRight size={14} aria-hidden="true" />}
+                        <button type="button" className={styles.actionButton} aria-label={`${app.title} ${isWebApp(app.id) ? '웹에서 열기' : '열기'}`} onClick={() => openApp(app.id)}>
+                          {isWebApp(app.id) ? '웹에서 열기' : '열기'}
+                          {isWebApp(app.id) ? <ExternalLink size={14} aria-hidden="true" /> : <ArrowRight size={14} aria-hidden="true" />}
                         </button>
                         {widget ? (
                           <button type="button" className={styles.actionButton} aria-label={`${WIDGET_LABELS[widget]} 열기`} onClick={() => onOpenWidget(widget)}>
