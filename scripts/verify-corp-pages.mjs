@@ -608,16 +608,14 @@ async function verifyCompanyDashboardExperience(page, viewportName) {
     'dashboard2-operating',
   ];
   const expectedBrandCards = [
-    ['CYENG 청연 ERP', 'cyeng'],
-    ['전국시스템인력', 'jeonguk'],
-    ['그뚠', 'geuttun'],
-    ['그뚠스토리', 'geuttun-story'],
+    ['CYENG 청연 ERP', 'cyeng', '/images/corp/brands/cyeng-logo.webp'],
+    ['전국시스템인력', 'jeonguk', '/images/corp/brands/jeonguk-logo.webp'],
+    ['그뚠', 'geuttun', '/icons/justpig-favicon-144.png'],
+    ['그뚠스토리', 'geuttun-story', '/images/corp/brands/geuttun-story-logo.webp'],
   ];
 
   const initialEvidence = await page.evaluate(() => {
     const main = document.querySelector('main#content-area');
-    const intro = document.querySelector('#company-brands #company-brand-intro-video');
-    const firstBrandCard = document.querySelector('#company-brands article');
     return {
       sectionIds: Array.from(main?.children ?? [])
         .filter((element) => element.tagName === 'SECTION')
@@ -627,28 +625,10 @@ async function verifyCompanyDashboardExperience(page, viewportName) {
       businessVideoFrameCount: document.querySelectorAll('iframe[src*="youtube-nocookie.com/embed/"]').length,
       visionSectionCount: document.querySelectorAll('#company-introduction-vision').length,
       brandVideoCount: document.querySelectorAll('#company-brands video').length,
-      intro: intro && {
-        beforeCards: Boolean(firstBrandCard &&
-          (intro.compareDocumentPosition(firstBrandCard) & Node.DOCUMENT_POSITION_FOLLOWING)),
-        title: document.getElementById(intro.getAttribute('aria-labelledby'))?.textContent?.trim(),
-        controls: intro.controls,
-        preload: intro.preload,
-        playsInline: intro.playsInline,
-        autoplay: intro.autoplay,
-        poster: intro.getAttribute('poster'),
-        source: intro.querySelector('source[type="video/mp4"]')?.getAttribute('src'),
-        captions: intro.querySelector('track[kind="captions"][srclang="ko"]')?.getAttribute('src'),
-      },
       brandCards: Array.from(document.querySelectorAll('#company-brands article'), (card) => ({
         heading: card.querySelector('h4')?.textContent?.trim(),
-        videos: Array.from(card.querySelectorAll('video'), (video) => ({
-          controls: video.controls,
-          preload: video.preload,
-          playsInline: video.playsInline,
-          autoplay: video.autoplay,
-          source: video.querySelector('source[type="video/mp4"]')?.getAttribute('src'),
-          captions: video.querySelector('track[kind="captions"][srclang="ko"]')?.getAttribute('src'),
-        })),
+        stage: card.querySelector('[data-brand-stage]')?.getAttribute('data-brand-stage'),
+        logo: card.querySelector('[data-brand-stage] img')?.getAttribute('src'),
       })),
     };
   });
@@ -667,30 +647,15 @@ async function verifyCompanyDashboardExperience(page, viewportName) {
     0,
     `${viewportName} company introduction must not render the product introduction video`,
   );
-  assert.equal(initialEvidence.brandVideoCount, expectedBrandCards.length + 1,
-    `${viewportName} company brands must render the intro and four brand videos`);
-  assert.deepEqual(initialEvidence.intro, {
-    beforeCards: true,
-    title: '그뚠이가 꺼내는 네 브랜드',
-    controls: true,
-    preload: 'none',
-    playsInline: true,
-    autoplay: false,
-    poster: '/videos/corp/brands/company-intro.webp',
-    source: '/videos/corp/brands/company-intro.mp4',
-    captions: '/videos/corp/brands/company-intro.vtt',
-  }, `${viewportName} company intro must appear above the four brand cards with inline playback`);
-  assert.deepEqual(initialEvidence.brandCards, expectedBrandCards.map(([heading, film]) => ({
-    heading,
-    videos: [{
-      controls: true,
-      preload: 'none',
-      playsInline: true,
-      autoplay: false,
-      source: `/videos/corp/brands/${film}.mp4`,
-      captions: `/videos/corp/brands/${film}.vtt`,
-    }],
-  })), `${viewportName} company brand cards must match their video and caption sources`);
+  assert.equal(initialEvidence.brandVideoCount, 0,
+    `${viewportName} company brand cards must not render video players`);
+  assert.deepEqual(initialEvidence.brandCards, expectedBrandCards.map(([heading, stage, logo]) => ({
+    heading, stage, logo,
+  })), `${viewportName} company brand cards must match their logo and brand names`);
+  await page.waitForFunction(() => {
+    const logos = Array.from(document.querySelectorAll('#company-brands [data-brand-stage] img'));
+    return logos.length === 4 && logos.every((logo) => logo.complete && logo.naturalWidth > 0);
+  }, undefined, { timeout: 5_000 });
   assert.equal(initialEvidence.visionSectionCount, 0, `${viewportName} company vision is merged into the execution section`);
   assert.equal(await page.locator('#dashboard2-intro').count(), 0, `${viewportName} company introduction must not render the introduction hero`);
   assert.equal(await page.locator('#company-introduction-technology').count(), 0, `${viewportName} company introduction must not render the technology section`);

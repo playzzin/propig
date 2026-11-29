@@ -12,6 +12,7 @@ import styled from 'styled-components';
 import { BarChart3, PieChart, Scale } from 'lucide-react';
 import FounderStory from '@/components/corp/FounderStory';
 import CeoGreeting from '@/components/corp/CeoGreeting';
+import CompanyBrandPortfolio from '@/components/corp/CompanyBrandPortfolio';
 import { ceoCharacterStages } from '@/components/corp/ceoCharacterStages';
 import { getDashboardStyleCorpVariant } from '@/constants/dashboardStyleCorpRoutes';
 
@@ -526,35 +527,6 @@ const ceoDocumentTabs: CeoDocumentTabOption[] = [
   { id: 'analysis', label: '대표통계', eyebrow: 'ANALYSIS' },
   { id: 'history', label: '연혁도', eyebrow: 'HISTORY' },
 ];
-
-const companyBrandCollection = [
-  {
-    id: 'cyeng',
-    name: 'CYENG 청연 ERP',
-    category: 'ERP Brand',
-    description: '현장과 사무실의 업무를 연결하고 일상의 운영을 체계적으로 관리하는 ERP 브랜드입니다.',
-  },
-  {
-    id: 'jeonguk',
-    name: '전국시스템인력',
-    category: 'Workforce Brand',
-    description: '시스템동바리 · 시스템비계 인력공급업체로, 건설 현장에 필요한 인력을 연결합니다.',
-  },
-  {
-    id: 'geuttun',
-    name: '그뚠',
-    category: '대시보드 위젯',
-    description: '그뚠웹 대시보드, 그뚠앱의 휴대폰 홈 화면, 그뚠뎃의 Windows 바탕화면에서 메모와 할 일 등 필요한 정보를 위젯으로 확인합니다.',
-  },
-  {
-    id: 'geuttun-story',
-    name: '그뚠스토리',
-    category: 'Webtoon Brand',
-    description: '작은 목표에서 시작한 창업과 일상, 그 뒤의 솔직한 이야기를 웹툰으로 전하는 브랜드입니다.',
-  },
-];
-
-
 
 function formatNumber(value: number, decimals = 0): string {
   return Number(value || 0).toLocaleString('ko-KR', {
@@ -1507,69 +1479,9 @@ export default function Dashboard2Experience({
       {!isCeoVariant ? introductionHero : null}
 
       {!isCeoVariant ? (
-        <BusinessSection
-          id="company-brands"
-          aria-label="회사 브랜드"
-          onPlayCapture={(event) => {
-            for (const video of event.currentTarget.querySelectorAll('video')) {
-              if (video !== event.target && !video.paused) video.pause();
-            }
-          }}
-        >
+        <BusinessSection id="company-brands" aria-label="회사 브랜드">
           <SectionInner>
-                  <CompanyBrandIntro>
-                    <div>
-                      <span>BRAND PORTFOLIO</span>
-                      <h3>기술과 일상을 연결하는 브랜드</h3>
-                    </div>
-                    <p>업무를 연결하는 ERP, 현장을 잇는 인력공급, 일상을 돕는 대시보드 위젯, 경험을 전하는 웹툰. 서로 다른 브랜드가 SIMPLYPIG의 방향을 함께 만들어갑니다.</p>
-                  </CompanyBrandIntro>
-
-                  <CompanyBrandFilm>
-                    <figcaption id="company-brand-intro-title">그뚠이가 꺼내는 네 브랜드</figcaption>
-                    <video
-                      id="company-brand-intro-video"
-                      aria-labelledby="company-brand-intro-title"
-                      controls
-                      playsInline
-                      preload="none"
-                      poster="/videos/corp/brands/company-intro.webp"
-                      width={1280}
-                      height={720}
-                    >
-                      <source src="/videos/corp/brands/company-intro.mp4" type="video/mp4" />
-                      <track kind="captions" src="/videos/corp/brands/company-intro.vtt" srcLang="ko" label="한국어" />
-                      <a href="/videos/corp/brands/company-intro.mp4">회사소개 인트로 영상 열기</a>
-                    </video>
-                  </CompanyBrandFilm>
-
-                  <CompanyBrandGrid>
-                    {companyBrandCollection.map((brand) => {
-                      const film = `/videos/corp/brands/${brand.id}`;
-                      return (
-                        <article key={brand.id}>
-                          <video
-                            aria-label={`${brand.name} 브랜드 영상`}
-                            controls
-                            playsInline
-                            preload="none"
-                            poster={`${film}.webp`}
-                            width={1280}
-                            height={720}
-                          >
-                            <source src={`${film}.mp4`} type="video/mp4" />
-                            <track kind="captions" src={`${film}.vtt`} srcLang="ko" label="한국어" />
-                            <a href={`${film}.mp4`}>${brand.name} 브랜드 영상 열기</a>
-                          </video>
-                          <footer>
-                            <small>{brand.category}</small>
-                            <h4>{brand.name}</h4>
-                            <p>{brand.description}</p>
-                          </footer>
-                        </article>
-                      );
-                    })}
-                  </CompanyBrandGrid>
+            <CompanyBrandPortfolio />
           </SectionInner>
         </BusinessSection>
       ) : null}
@@ -3963,132 +3875,6 @@ const CeoDocumentPanel = styled.div<{ $statistics?: boolean; $history?: boolean 
     > #ceo-company-history { border-radius: inherit; }
     @media (max-width: 720px) { padding: 0; }
   ` : ''}
-`;
-
-const CompanyBrandIntro = styled.header`
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 28px;
-  margin-bottom: 22px;
-
-  span {
-    color: #2563eb;
-    font-size: 0.72rem;
-    font-weight: 950;
-    letter-spacing: 0.12em;
-  }
-
-  h3 {
-    margin: 6px 0 0;
-    color: #172033;
-    font-size: 1.65rem;
-    font-weight: 950;
-    line-height: 1.2;
-    word-break: keep-all;
-  }
-
-  p {
-    max-width: 460px;
-    margin: 0;
-    color: #64748b;
-    font-size: 0.88rem;
-    font-weight: 700;
-    line-height: 1.65;
-    text-align: right;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 1100px) {
-    display: block;
-
-    p {
-      margin-top: 10px;
-      text-align: left;
-    }
-  }
-`;
-
-const CompanyBrandFilm = styled.figure`
-  width: 100%;
-  max-width: 880px;
-  margin: 0 auto 28px;
-
-  figcaption {
-    margin-bottom: 10px;
-    color: #172033;
-    font-size: 1.05rem;
-    font-weight: 850;
-    word-break: keep-all;
-  }
-
-  video {
-    display: block;
-    width: 100%;
-    height: auto;
-    aspect-ratio: 16 / 9;
-    border-radius: 12px;
-    background: #071523;
-  }
-`;
-
-const CompanyBrandGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-
-  article {
-    min-width: 0;
-    overflow: hidden;
-    border: 1px solid #dfe6ef;
-    border-radius: 12px;
-    background: #ffffff;
-  }
-
-  video {
-    display: block;
-    width: 100%;
-    height: auto;
-    aspect-ratio: 16 / 9;
-    object-fit: contain;
-    background: #071523;
-  }
-
-  footer {
-    padding: 18px;
-  }
-
-  footer small {
-    color: #2563eb;
-    font-size: 0.68rem;
-    font-weight: 950;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  h4 {
-    margin: 7px 0 0;
-    color: #172033;
-    font-size: 1.16rem;
-    font-weight: 950;
-  }
-
-  footer p {
-    margin: 8px 0 0;
-    color: #64748b;
-    font-size: 0.8rem;
-    font-weight: 700;
-    line-height: 1.6;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 1100px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  @media (max-width: 560px) {
-    grid-template-columns: 1fr;
-  }
 `;
 
 const _ImpactSection = styled.section`
