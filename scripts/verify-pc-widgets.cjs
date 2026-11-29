@@ -1039,7 +1039,8 @@ async function checkResponsiveWidgets() {
     }));
     async function open() {
       const page = await context.newPage();
-      await page.setContent('<!doctype html><html lang="ko"><meta charset="utf-8"><style>*,::before,::after{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div></html>');
+      // The hosted app shell also supplies base table-cell padding.
+      await page.setContent('<!doctype html><html lang="ko"><meta charset="utf-8"><style>*,::before,::after{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}th{padding:14px 24px;text-align:left}td{padding:16px 24px}</style><div id="root"></div></html>');
       await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
       await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
       return page;
@@ -1078,6 +1079,16 @@ async function checkResponsiveWidgets() {
             return box.width > 1 && (box.x < -1 || box.right > limit + 1);
           }).map(node => node.getAttribute('aria-label') || node.tagName);
           if (document.documentElement.scrollWidth > limit + 1) outside.push('document');
+          if (document.documentElement.dataset.desktopWidget === 'calendar') {
+            for (const cell of document.querySelectorAll('table th')) {
+              const edges = cell.getBoundingClientRect();
+              const label = document.createRange();
+              label.selectNodeContents(cell);
+              if ([...label.getClientRects()].some(box => box.left < edges.left - 1 || box.right > edges.right + 1)) {
+                outside.push(cell.textContent);
+              }
+            }
+          }
           for (const cell of document.querySelectorAll('[data-widget-part="forecast"] th[scope="row"]')) {
             const edges = cell.getBoundingClientRect();
             for (const date of cell.querySelectorAll('time, span')) {
@@ -1113,11 +1124,20 @@ async function checkResponsiveWidgets() {
       await instance.dispose();
     }
 
+    async function checkShortLayout(name, area) {
+      await page.setViewportSize({ width: 420, height: 680 });
+      const tall = await area.boundingBox();
+      await page.setViewportSize({ width: 420, height: 360 });
+      const short = await area.boundingBox();
+      assert(tall && short && short.height < tall.height - 6, `${name} uses less vertical space in a short widget`);
+    }
+
     await render(page, 'system');
     await render(web, 'system', false);
     const storage = page.getByRole('region', { name: '저장 공간' });
     await storage.waitFor();
     await checkSizes('system', 'div[data-widget-part="cpu"],div[data-widget-part="gpu"]', 1, 2);
+    await checkShortLayout('System CPU card', page.locator('div[data-widget-part="cpu"]'));
     await hide('disks', 'gpu');
     assert.equal(await storage.isVisible(), false);
     assert.equal(await page.getByRole('progressbar', { name: 'GPU 사용률' }).isVisible(), false);
@@ -1148,6 +1168,8 @@ async function checkResponsiveWidgets() {
     await page.getByRole('table', { name: '7일 예보' }).waitFor();
     assert.equal(await page.getByRole('rowheader').count(), 7);
     await checkSizes('clock forecast', 'thead th', 4, 4);
+    await checkShortLayout('Weekly weather', page.getByRole('table', { name: '7일 예보' }));
+    await page.getByRole('rowheader').last().scrollIntoViewIfNeeded();
 
     await render(page, 'mirabox');
     const lastKey = page.getByRole('button', { name: '32번 키, 폴더 실행 확인' });
@@ -1186,7 +1208,7 @@ async function checkResponsiveWidgets() {
     await task.click({ trial: true }); // The restored task remains reachable below the composer in a short window.
     assert.deepEqual([...layoutErrors], [], 'visible controls and text must fit their resized window and cells');
     assert.deepEqual(errors, []);
-    console.log('PASS Chromium widget resizing 176→224→420→900→176 CSS px, enlarged text, grid reflow, calendar month, MiraBox key order, editor focus and web isolation.');
+    console.log('PASS Chromium widget resizing 176→224→420→900→176 CSS px, short-height density, enlarged text, grid reflow, calendar month, MiraBox key order, editor focus and web isolation.');
   } finally { await browser.close(); }
 }
 

@@ -15,7 +15,6 @@ internal sealed partial class HabitApp
     private DesktopLayout savedLayout = new();
     private readonly Dictionary<string, Rect> changedBounds = new();
     private readonly Dictionary<(WidgetEntry Entry, string? Uid), bool> changedActive = new();
-    private readonly Dictionary<string, bool> changedTopmost = new();
     private readonly Dictionary<string, Size> changedSizes = new();
     private readonly Dictionary<string, int> changedScales = new();
     private readonly Dictionary<(string Id, string Part), bool> changedParts = new();
@@ -76,7 +75,7 @@ internal sealed partial class HabitApp
     private void ToggleManagedWidget(WidgetEntry entry)
     {
         if (WidgetWindow(entry) is ProPigWindow open) open.RequestClose();
-        else OpenManagedWidget(entry);
+        else OpenManagedWidget(entry, activate: true);
     }
 
     private void RestoreWidgets()
@@ -119,18 +118,12 @@ internal sealed partial class HabitApp
             {
                 FlushPlacement();
                 if (WidgetWindow(entry) is ProPigWindow window) window.ApplyPresentation(savedLayout.Placement(entry.Id));
-                if (entry == WidgetEntry.Habit && widget != null) PaintWindow(widget, true);
+                if (entry == WidgetEntry.Habit && widget != null) PaintWindow(compact: true);
                 RefreshSettings(entry);
             }
             settings = new WidgetSettings(entry, size => ResizeWidget(entry, size),
                 percent => { changedScales[entry.Id] = percent; Apply(); },
                 (part, visible) => { changedParts[(entry.Id, part)] = visible; Apply(); },
-                topmost =>
-                {
-                    if (WidgetWindow(entry) is { } window) window.Topmost = topmost;
-                    SetWidgetTopmost(entry.Id, topmost);
-                    if (entry == WidgetEntry.Habit && widget != null) PaintWindow(widget, true);
-                },
                 () =>
                 {
                     changedScales[entry.Id] = 100;
@@ -271,13 +264,6 @@ internal sealed partial class HabitApp
         manager?.Refresh();
     }
 
-    private void SetWidgetTopmost(string id, bool topmost)
-    {
-        changedTopmost[id] = topmost;
-        FlushPlacement();
-        if (settings?.Entry.Id == id) RefreshSettings(settings.Entry);
-    }
-
     private void SchedulePlacementSave(TimeSpan delay)
     {
         savePlacement.Stop();
@@ -288,7 +274,7 @@ internal sealed partial class HabitApp
     private void FlushPlacement()
     {
         savePlacement.Stop();
-        if (changedBounds.Count == 0 && changedActive.Count == 0 && changedTopmost.Count == 0 &&
+        if (changedBounds.Count == 0 && changedActive.Count == 0 &&
             changedSizes.Count == 0 && changedScales.Count == 0 && changedParts.Count == 0) return;
         void Apply(DesktopLayout layout)
         {
@@ -301,7 +287,6 @@ internal sealed partial class HabitApp
                 placement.Height = bounds.Height;
             }
             foreach (var ((entry, uid), open) in changedActive) entry.SetOpen(layout, uid, open);
-            foreach (var (id, value) in changedTopmost) layout.Placement(id).Topmost = value;
             foreach (var (id, size) in changedSizes)
             {
                 layout.Placement(id).Width = size.Width;
@@ -315,7 +300,6 @@ internal sealed partial class HabitApp
             savedLayout = layoutStore.ReadOrUpdate(Apply);
             changedBounds.Clear();
             changedActive.Clear();
-            changedTopmost.Clear();
             changedSizes.Clear();
             changedScales.Clear();
             changedParts.Clear();

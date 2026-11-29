@@ -255,6 +255,10 @@
     overflow-y: auto;
   }
 
+  .header, .composer { gap: 5px; padding-block: 6px; }
+  .fields, .addRow { gap: 5px; }
+  .icon { width: 26px; height: 26px; flex-basis: 26px; }
+
   .widget > * {
     flex: none;
   }

@@ -27,7 +27,7 @@ internal sealed class DesktopLayout : WidgetSelection
         var layout = new DesktopLayout { GuestWidgets = old.GuestWidgets ?? new(), OpenWidgets = old.OpenWidgets ?? new() };
         layout.Placements["habit"] = new()
         {
-            Left = old.Left, Top = old.Top, Width = old.Width, Height = old.Height, Topmost = old.Topmost
+            Left = old.Left, Top = old.Top, Width = old.Width, Height = old.Height
         };
         foreach (var entry in WidgetEntry.All)
         {

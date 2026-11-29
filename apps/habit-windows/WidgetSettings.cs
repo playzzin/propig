@@ -14,10 +14,9 @@ internal sealed class WidgetSettings
     private readonly Dictionary<Size, RadioButton> sizes = new();
     private readonly Dictionary<int, RadioButton> scales = new();
     private readonly Dictionary<string, CheckBox> parts = new();
-    private readonly CheckBox pin;
 
     internal WidgetSettings(WidgetEntry entry, Action<Size> resize, Action<int> scale,
-        Action<string, bool> setVisible, Action<bool> pinWindow, Action resetDisplay, Action? chooseHabits)
+        Action<string, bool> setVisible, Action resetDisplay, Action? chooseHabits)
     {
         Entry = entry;
         Window = new ProPigWindow(entry.Label + " · 위젯 설정", 400, 550, "위젯 설정")
@@ -60,8 +59,6 @@ internal sealed class WidgetSettings
         }
         panel.Children.Add(Section("창 옵션"));
         AddPart(new(WidgetPresentation.Toolbar, "위젯 도구 모음"));
-        pin = Check("항상 위에 표시", pinWindow);
-        panel.Children.Add(pin);
 
         var reset = new Button { Content = "표시 초기화", Style = (Style)Window.FindResource("HabitButton"),
             ToolTip = "내용 배율과 표시 항목을 기본값으로 되돌립니다." };
@@ -98,7 +95,6 @@ internal sealed class WidgetSettings
         }
         dimensions.Text = $"{(matchesPreset ? "현재 크기" : "사용자 지정")}   {currentSize.Width:0} × {currentSize.Height:0}";
         scales[WidgetPresentation.ValidScale(placement.ScalePercent)].IsChecked = true;
-        pin.IsChecked = placement.Topmost;
         var dockGroups = Entry.Id == "dock" ? WidgetPresentation.Parts("dock").Count(part => placement.IsVisible(part.Key)) : 0;
         foreach (var (key, option) in parts)
         {

@@ -6,6 +6,7 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -174,6 +175,13 @@ internal static class WidgetSessionChecks
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
             session.Write(ProtectedData.Protect(fixture, null, DataProtectionScope.CurrentUser));
+        }
+        if (phase == "teardown")
+        {
+            var layoutPath = Path.Combine(directory, "WidgetLayouts", "unpackaged.json");
+            var saved = JsonNode.Parse(File.ReadAllText(layoutPath))!;
+            saved["Placements"]!["clock"]!["Topmost"] = true; // A layout written by an older Store build.
+            File.WriteAllText(layoutPath, saved.ToJsonString());
         }
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -479,6 +487,7 @@ internal static class WidgetSessionChecks
             Check(!main.IsVisible && restored != null && second != null && Find("그뚠뎃 달력 위젯") == null &&
                 app.Windows.Cast<Window>().Count(w => w.IsVisible) == (account ? 3 : 2),
                 "Startup must restore exactly the loaded widgets without the dashboard or calendar.");
+            Check(restored is { Topmost: false }, "A widget pinned by an older build must restore as an ordinary window.");
             void CheckBounds(Window window, double left, double top, double width, double height)
             {
                 Check(Math.Abs(window.Left - SystemParameters.WorkArea.Left - left) < 2 &&
