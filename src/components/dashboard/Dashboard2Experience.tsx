@@ -529,44 +529,28 @@ const ceoDocumentTabs: CeoDocumentTabOption[] = [
 
 const companyBrandCollection = [
   {
+    id: 'cyeng',
     name: 'CYENG 청연 ERP',
     category: 'ERP Brand',
     description: '현장과 사무실의 업무를 연결하고 일상의 운영을 체계적으로 관리하는 ERP 브랜드입니다.',
-    imageUrl: '/images/corp/brands/cyeng-erp.png',
-    imageAlt: '은색과 파란색 CY 심볼의 CYENG 청연 ERP 로고',
-    imageWidth: 1254,
-    imageHeight: 1254,
-    imageStyle: 'erp',
   },
   {
+    id: 'jeonguk',
     name: '전국시스템인력',
     category: 'Workforce Brand',
     description: '시스템동바리 · 시스템비계 인력공급업체로, 건설 현장에 필요한 인력을 연결합니다.',
-    imageUrl: '/images/corp/brands/jeonguk-system.png',
-    imageAlt: '건설 현장과 크레인을 배경으로 빨간색 J와 파란색 S를 표현한 전국시스템인력 로고',
-    imageWidth: 1254,
-    imageHeight: 1254,
-    imageStyle: 'workforce',
   },
   {
-    name: 'PROPIG',
-    category: 'Product Brand',
-    description: '일의 흐름을 단순하게 만들고 성장을 돕는 AI 기반 제품 브랜드입니다.',
-    imageUrl: '/icons/icon-512.webp',
-    imageAlt: 'PROPIG 돼지 캐릭터 브랜드 이미지',
-    imageWidth: 512,
-    imageHeight: 512,
-    imageStyle: 'contain',
+    id: 'geuttun',
+    name: '그뚠',
+    category: '대시보드 위젯',
+    description: '그뚠웹 대시보드, 그뚠앱의 휴대폰 홈 화면, 그뚠뎃의 Windows 바탕화면에서 메모와 할 일 등 필요한 정보를 위젯으로 확인합니다.',
   },
   {
+    id: 'geuttun-story',
     name: '그뚠스토리',
     category: 'Webtoon Brand',
     description: '작은 목표에서 시작한 창업과 일상, 그 뒤의 솔직한 이야기를 웹툰으로 전하는 브랜드입니다.',
-    imageUrl: '/images/corp/founder-story/geuttun-story-brand.png',
-    imageAlt: '곱슬머리 웹툰 주인공과 붓글씨로 표현한 그뚠스토리 브랜드 이미지',
-    imageWidth: 1254,
-    imageHeight: 1254,
-    imageStyle: 'story',
   },
 ];
 
@@ -1530,29 +1514,39 @@ export default function Dashboard2Experience({
                       <span>BRAND PORTFOLIO</span>
                       <h3>기술과 일상을 연결하는 브랜드</h3>
                     </div>
-                    <p>업무를 연결하는 ERP, 현장을 잇는 인력공급, 일상을 돕는 제품, 경험을 전하는 웹툰. 서로 다른 브랜드가 SIMPLYPIG의 방향을 함께 만들어갑니다.</p>
+                    <p>업무를 연결하는 ERP, 현장을 잇는 인력공급, 일상을 돕는 대시보드 위젯, 경험을 전하는 웹툰. 서로 다른 브랜드가 SIMPLYPIG의 방향을 함께 만들어갑니다.</p>
                   </CompanyBrandIntro>
 
-                  <CompanyBrandGrid>
-                    {companyBrandCollection.map((brand) => (
-                      <article key={brand.name}>
-                        <div className={`brand-image brand-image--${brand.imageStyle}`}>
-                          <img
-                            src={brand.imageUrl}
-                            alt={brand.imageAlt}
-                            width={brand.imageWidth}
-                            height={brand.imageHeight}
-                            loading="lazy"
-                            decoding="async"
-                          />
-                        </div>
-                        <footer>
-                          <small>{brand.category}</small>
-                          <h4>{brand.name}</h4>
-                          <p>{brand.description}</p>
-                        </footer>
-                      </article>
-                    ))}
+                  <CompanyBrandGrid onPlayCapture={(event) => {
+                    for (const video of event.currentTarget.querySelectorAll('video')) {
+                      if (video !== event.target && !video.paused) video.pause();
+                    }
+                  }}>
+                    {companyBrandCollection.map((brand) => {
+                      const film = `/videos/corp/brands/${brand.id}`;
+                      return (
+                        <article key={brand.id}>
+                          <video
+                            aria-label={`${brand.name} 브랜드 영상`}
+                            controls
+                            playsInline
+                            preload="none"
+                            poster={`${film}.webp`}
+                            width={1280}
+                            height={720}
+                          >
+                            <source src={`${film}.mp4`} type="video/mp4" />
+                            <track kind="captions" src={`${film}.vtt`} srcLang="ko" label="한국어" />
+                            <a href={`${film}.mp4`}>${brand.name} 브랜드 영상 열기</a>
+                          </video>
+                          <footer>
+                            <small>{brand.category}</small>
+                            <h4>{brand.name}</h4>
+                            <p>{brand.description}</p>
+                          </footer>
+                        </article>
+                      );
+                    })}
                   </CompanyBrandGrid>
           </SectionInner>
         </BusinessSection>
@@ -4179,43 +4173,13 @@ const CompanyBrandGrid = styled.div`
     background: #ffffff;
   }
 
-  .brand-image {
-    height: 190px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    background: #071523;
-  }
-
-  .brand-image img {
+  video {
     display: block;
     width: 100%;
-    height: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
     object-fit: contain;
-  }
-
-  .brand-image--symbol {
-    background:
-      radial-gradient(circle at 50% 40%, rgba(34, 197, 94, 0.18), transparent 50%),
-      #07130e;
-  }
-
-  .brand-image--symbol img {
-    width: 112px;
-    height: 112px;
-  }
-
-  .brand-image--workforce {
-    background: #03132e;
-  }
-
-  .brand-image--cover img {
-    object-fit: cover;
-  }
-
-  .brand-image--wide img {
-    padding: 8px;
+    background: #071523;
   }
 
   footer {
@@ -4252,10 +4216,6 @@ const CompanyBrandGrid = styled.div`
 
   @media (max-width: 560px) {
     grid-template-columns: 1fr;
-
-    .brand-image {
-      height: 176px;
-    }
   }
 `;
 
