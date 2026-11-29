@@ -2,7 +2,7 @@
 
 import { useId, useState, type ReactNode } from 'react';
 import Image from 'next/image';
-import { Bot, CreditCard, FileText, Globe2, Landmark, Megaphone, MessageCircle, Monitor, Repeat2, ShoppingBag, Smartphone, type LucideIcon } from 'lucide-react';
+import { Bot, CreditCard, FileText, Landmark, Megaphone, MessageCircle, Monitor, ReceiptText, Repeat2, ShoppingBag, Smartphone, type LucideIcon } from 'lucide-react';
 import styled, { css } from 'styled-components';
 import ProductMotionArtwork from './ProductMotionArtwork';
 import ProductShowcaseWorkspace from './ProductShowcaseWorkspace';
@@ -17,9 +17,9 @@ type ServiceOption = { label: string; title: string; description: string; icon: 
 
 const OPTIONS: Record<number, ServiceOption[]> = {
   0: [
-    { label: '그뚠웹', title: '전 세계의 프로젝트를 한 화면에서', description: 'PC 콘셉트 · 지역 현황·프로젝트·팀 업무를 한 화면에.', icon: Monitor },
-    { label: '그뚠앱', title: '오늘의 업무를 손안에서 가볍게', description: '모바일 콘셉트 · 현장 일정과 할 일을 확인하고 팀과 공유합니다.', icon: Smartphone },
-    { label: '글로벌 연결', title: '서울에서 시작해 세계로 이어지는 웹앱', description: '서울·도쿄·런던·뉴욕을 잇는 데이터 흐름과 한국어·영어·일본어 전환 시연입니다.', icon: Globe2 },
+    { label: '그뚠웹', title: '웹에서 주문 확인과 승인', description: '주문 목록에서 수량과 금액을 확인하고 출고를 요청합니다.', icon: Monitor },
+    { label: '그뚠앱', title: '앱에서 재고 확인과 출고', description: '바코드를 스캔하고 출고에 따라 바뀐 재고를 확인합니다.', icon: Smartphone },
+    { label: 'ERP 정산', title: 'ERP에서 주문·출고·정산 연결', description: '같은 주문 번호로 출고 내역과 입금액을 대조합니다.', icon: ReceiptText },
   ],
   1: [
     { label: '자동 순환', title: '자료 접수 → 서류 작성 → 업무 실행', description: '18종 서류를 작성하고 검토한 뒤, 발행·이체·안내·결제·브라우저 작업으로 연결하는 시연입니다.', icon: Repeat2 },

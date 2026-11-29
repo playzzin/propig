@@ -521,7 +521,7 @@ const Story = styled.div`
   h3 em { font-style: normal; color: #93c5fd; }
   p { margin: 10px 0 0; font-size: 15px; line-height: 1.7; color: #bdc9da; word-break: keep-all; }
   @container (max-width: 620px) { flex-wrap: wrap; gap: 0; padding-bottom: 8px; h3 { font-size: 22px; margin-top: 0; } p { margin-top: 8px; font-size: 13px; } }
-  @container (max-width: 305px) {
+  @container (max-width: 620px) {
     &[data-web-story-intro] {
       display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 6px;
       > div { display: contents; }

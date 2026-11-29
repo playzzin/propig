@@ -1,14 +1,14 @@
 'use client';
 
 import Image from 'next/image';
-import { Globe2, Monitor, Smartphone } from 'lucide-react';
+import { Monitor, ReceiptText, Smartphone } from 'lucide-react';
 import styled, { keyframes } from 'styled-components';
 import { CommandBubble, CommandHeading, CommandModes, CommandPanel, CommandPortrait } from './productShowreelCommandStyles';
 
 const steps = [
-  { id: 'web', label: '웹 개발', Icon: Monitor },
-  { id: 'app', label: '앱 개발', Icon: Smartphone },
-  { id: 'global', label: '글로벌', Icon: Globe2 },
+  { id: 'web', label: '웹 주문', Icon: Monitor },
+  { id: 'app', label: '앱 출고', Icon: Smartphone },
+  { id: 'erp', label: 'ERP 정산', Icon: ReceiptText },
 ] as const;
 
 type Props = {
@@ -34,7 +34,7 @@ export default function ProductWebJourney({ variant, feature, line, playing, red
           width={384} height={384} unoptimized draggable={false} />
         <Memo data-journey-note data-note-stop={activeStep} aria-hidden="true" />
       </Mascot>
-      <Route role="group" aria-label="개발 서비스 연결 흐름">
+      <Route role="group" aria-label="웹 주문에서 ERP 정산까지">
         {steps.map(({ id, label, Icon }) => (
           <span key={id} data-journey-step={id} data-active={id === activeStep} aria-current={id === activeStep ? 'step' : undefined}>
             <Icon size={13} strokeWidth={1.7} aria-hidden="true" />{label}
@@ -93,10 +93,8 @@ const Memo = styled.span`
   &::after {
     content: '';
     position: absolute;
-    inset: 27% 23% auto;
-    height: 1px;
-    background: #946316;
-    box-shadow: 0 3px #946316;
+    inset: 28% 18%;
+    background: repeating-linear-gradient(90deg, #805116 0 1px, transparent 1px 2px, #805116 2px 4px, transparent 4px 5px);
   }
 `;
 

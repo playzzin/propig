@@ -4,7 +4,7 @@ import { useId, useState } from 'react';
 import Image from 'next/image';
 import { Clapperboard, MonitorSmartphone, Pause, Play } from 'lucide-react';
 import styled from 'styled-components';
-import ProductMotionArtwork from './ProductMotionArtwork';
+import ProductErpDemo from './ProductErpDemo';
 import ProductWebJourney from './ProductWebJourney';
 import { CommandStage } from './productShowreelCommandStyles';
 import { WEB_STORY_CUTS, WEB_STORY_MS, type WebStory } from './productWebStories';
@@ -77,7 +77,7 @@ export default function ProductWebStory({ story, variant, elapsedMs, playing, re
                   </button>
                 ))}
               </div>
-            </> : <ProductMotionArtwork chapter={0} variant={variant} playing={playing} reducedMotion={reducedMotion || !playing} />}
+            </> : <ProductErpDemo story={story} />}
           </div>
         </div>
       </CommandStage>
@@ -133,12 +133,6 @@ const Story = styled.section`
   [data-web-shot][aria-pressed='true'] { border-color: #80dfcc; background: #153b3b; color: #dbfff3; font-weight: 700; }
   .thumbnail { position: relative; width: min(100%, 60px); aspect-ratio: 3 / 2; overflow: hidden; border-radius: 4px; }
 
-  @container (min-width: 700px) {
-    &[data-web-view='screen'] { position: relative; }
-    /* The native illustrations leave space between their heading and status at the top. */
-    &[data-web-view='screen'] .story-header { position: absolute; top: 0; inset-inline-end: 18%; z-index: 1; }
-    &[data-web-view='screen'] h4 { display: none; }
-  }
   @container product-showreel (max-width: 760px) {
     &&[data-product-motion-artwork] { height: auto; min-height: 0; flex: none; }
     .picture { container-type: inline-size; flex: none; }
