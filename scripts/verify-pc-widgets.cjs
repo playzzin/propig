@@ -986,9 +986,9 @@ async function checkResponsiveWidgets() {
     '@/firebase/config': "export const auth = {currentUser: {uid: 'widget-fixture'}}, db = {}, ensureFirestorePersistence = async () => {}",
     '@/hooks/useStickyNotes': `
       export function subscribeStickyNotes(_, next) {
-        const notes = ['검토 메모', '공유 일정', '내용이 긴 메모', '회의 기록'].map((title, index) => ({
+        const notes = ['검토 메모', '공유 일정', '내용이 긴 메모', '회의 기록', '보관한 메모'].map((title, index) => ({
           id: 'note-' + index, content: title + '\\n' + (index ? '본문 ' + index : '확인할 본문'),
-          isPinned: !index, tags: [], updatedAt: 10 - index, color: 'sun',
+          isPinned: !index, isArchived: index === 4, tags: [], updatedAt: 10 - index, color: 'sun',
         }));
         window.memoSnapshot = cached => next(notes, cached);
         window.memoSnapshot(Boolean(window.memoOffline));
@@ -1219,6 +1219,10 @@ async function checkResponsiveWidgets() {
     assert.deepEqual(await page.evaluate(() => window.openedMemo), { id: 'note-0', creation: false });
     await page.keyboard.press('Control+n');
     assert.deepEqual(await page.evaluate(() => window.openedMemo), { id: 'new', creation: true });
+    await page.getByRole('button', { name: '보관함' }).click();
+    await page.getByRole('button', { name: '보관한 메모 복원' }).click();
+    assert.deepEqual(await page.evaluate(() => [window.memoWrites.at(-1).id, window.memoWrites.at(-1).archive]), ['note-4', false]);
+    await page.getByRole('button', { name: '전체 메모' }).click();
 
     await page.evaluate(() => {
       window.memoBridge = new EventTarget();

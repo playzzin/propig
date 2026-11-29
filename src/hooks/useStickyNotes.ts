@@ -169,7 +169,7 @@ export async function saveStickyNoteText(uid: string, { id, content, previousCon
     if (!id || id.includes('/')) throw new Error('메모를 찾을 수 없습니다.');
     const creation = previousContent === undefined;
     const maxLength = Math.max(MAX_MEMO_LENGTH, previousContent?.length ?? 0);
-    if ((creation && (!content.trim() || archive)) || content.length > maxLength) {
+    if ((creation && (!content.trim() || archive !== undefined)) || content.length > maxLength) {
         throw new Error(`메모 내용을 최대 ${maxLength.toLocaleString('ko-KR')}자까지 입력해 주세요.`);
     }
 
@@ -198,23 +198,25 @@ export async function saveStickyNoteText(uid: string, { id, content, previousCon
         // The note may be deleted or changed elsewhere while its editor is open.
         if (!snapshot.exists()) throw new Error('다른 화면에서 이 메모를 삭제했습니다.');
         const saved = snapshot.data();
-        if (saved.isArchived === true && archive) return;
-        if (saved.memoType === 'checklist' || saved.isArchived === true) {
+        const wasArchived = saved.isArchived === true;
+        const savedContent = typeof saved.content === 'string' ? saved.content : '';
+        const checklistRestore = archive === false && savedContent === content && color === undefined;
+        if ((saved.memoType === 'checklist' && !checklistRestore) || (wasArchived && archive === undefined)) {
             throw new Error('이 메모는 앱 본창에서 편집해 주세요.');
         }
-        const savedContent = typeof saved.content === 'string' ? saved.content : '';
         const savedColor = StickyNoteColorSchema.catch('sun').parse(saved.color);
         const changesColor = color !== undefined && color !== previousColor;
-        if (savedContent === content && (!changesColor || savedColor === color) && !archive) return;
+        const changesArchive = archive !== undefined && wasArchived !== archive;
+        if (savedContent === content && (!changesColor || savedColor === color) && !changesArchive) return;
         if ((savedContent !== content && (creation || savedContent !== previousContent)) ||
-            (archive && savedContent !== previousContent) ||
+            (changesArchive && savedContent !== previousContent) ||
             (changesColor && savedColor !== color && (creation || savedColor !== previousColor))) {
             throw new Error('다른 화면에서 메모를 수정했습니다. 작성 중인 내용은 여기에 남아 있습니다.');
         }
         transaction.update(noteRef, {
             ...(savedContent === content ? {} : { content }),
             ...(changesColor && savedColor !== color ? { color } : {}),
-            ...(archive ? { isArchived: true } : {}),
+            ...(changesArchive ? { isArchived: archive } : {}),
             updatedAt: serverTimestamp(),
         });
     });

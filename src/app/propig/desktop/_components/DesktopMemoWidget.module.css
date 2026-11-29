@@ -178,6 +178,13 @@
 .statusBar { justify-content: space-between; }
 .statusBar [role='alert'], .message[role='alert'] { color: #ffd7c8; }
 
+.archived {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  font-size: .9rem;
+}
+
 .message {
   margin: 0 0 8px;
   padding: 8px 9px;
@@ -228,6 +235,15 @@
 .noteButton:enabled:hover { background: #1e3733; }
 .noteButton svg { flex: none; color: var(--note-color); }
 .noteDetails { min-width: 0; }
+
+.restore {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--memo-muted);
+  font-size: .75rem;
+}
 
 .noteTitle {
   display: flex;

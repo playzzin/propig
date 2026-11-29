@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from 'react';
-import { Archive, ArrowLeft, ExternalLink, Pin, Plus, RefreshCw, Search } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowLeft, ExternalLink, Pin, Plus, RefreshCw, Search } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { saveStickyNoteText, startStickyNoteText, subscribeStickyNotes } from '@/hooks/useStickyNotes';
 import { StickyNoteColorSchema, type StickyNote, type StickyNoteColor } from '@/types/stickyNote';
@@ -89,6 +89,9 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
   const [drafts, setDrafts] = useState(() => readDrafts(uid));
   const [selection, setSelection] = useState<Selection | null>(null);
   const [search, setSearch] = useState('');
+  const [showArchive, setShowArchive] = useState(false);
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [restoreFailure, setRestoreFailure] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -151,6 +154,18 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
     });
   }, []);
 
+  async function restore(note: NotePreview) {
+    setRestoring(note.id);
+    setRestoreFailure('');
+    try {
+      await saveStickyNoteText(uid, { id: note.id, content: note.content, previousContent: note.content, archive: false });
+    } catch {
+      setRestoreFailure('메모를 복원하지 못했어요. 연결을 확인하고 다시 시도해 주세요.');
+    } finally {
+      setRestoring(null);
+    }
+  }
+
   useEffect(() => {
     function shortcuts(event: globalThis.KeyboardEvent) {
       if (event.isComposing || (!event.ctrlKey && !event.metaKey)) return;
@@ -195,9 +210,10 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
     );
   }
 
-  const visible = applyPinnedAndSort(snapshot.notes.filter(note => !note.isArchived), 'updated_desc');
-  const unlistedDrafts = [...drafts.values()]
-    .filter(draft => !visible.some(note => note.id === draft.id))
+  const hasArchived = snapshot.notes.some(note => note.isArchived);
+  const visible = applyPinnedAndSort(snapshot.notes.filter(note => Boolean(note.isArchived) === showArchive), 'updated_desc');
+  const unlistedDrafts = showArchive ? [] : [...drafts.values()]
+    .filter(draft => !snapshot.notes.some(note => note.id === draft.id))
     .map<NotePreview>(draft => ({ id: draft.id, content: draft.content, color: draft.color ?? 'sun' }));
   const keywords = search.trim().toLocaleLowerCase('ko').split(/\s+/).filter(Boolean);
   const notes = [...unlistedDrafts, ...visible].filter(note => {
@@ -210,7 +226,7 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
   return (
     <main className={styles.widget} aria-label="메모 위젯">
       <header className={styles.heading}>
-        <h1>메모</h1>
+        <h1>{showArchive ? '보관함' : '메모'}</h1>
         <button className={styles.primary} type="button" ref={newButton} disabled={!ready}
           aria-keyshortcuts="Control+N" onClick={newNote}>
           <Plus size={17} aria-hidden="true" /> 새 메모
@@ -220,10 +236,18 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
           <input ref={searchInput} type="search" aria-label="메모 검색" aria-keyshortcuts="Control+F"
             placeholder="메모 검색" value={search} onChange={event => setSearch(event.target.value)} />
         </label>
+        {hasArchived || showArchive ? <button className={styles.secondary} type="button" aria-pressed={showArchive}
+          onClick={() => { setSearch(''); setRestoreFailure(''); setShowArchive(value => !value); }}>
+          {showArchive ? <ArrowLeft size={15} aria-hidden="true" /> : <Archive size={15} aria-hidden="true" />}
+          {showArchive ? '전체 메모' : '보관함'}
+        </button> : null}
       </header>
+      {restoreFailure ? <p className={styles.message} role="alert">{restoreFailure}</p> : null}
       {snapshot.status === 'error' ? loadFailure : !ready ? <p className={styles.message} role="status">계정에서 메모를 불러오는 중입니다.</p> : null}
       {ready && !notes.length ? (
-        <p className={styles.message} role="status">{keywords.length ? '검색 결과가 없어요.' : '아직 메모가 없어요.'}</p>
+        <p className={styles.message} role="status">
+          {keywords.length ? '검색 결과가 없어요.' : showArchive ? '보관한 메모가 없어요.' : '아직 메모가 없어요.'}
+        </p>
       ) : null}
       <ul className={styles.notes} aria-label="메모 목록">
         {notes.map(note => {
@@ -234,9 +258,10 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
           const items = note.checklistItems ?? [];
           return (
             <li key={note.id} className={styles.note} data-color={draft?.color ?? note.color}>
-              <button className={styles.noteButton} type="button" aria-label={`${label} 열기`}
-                disabled={checklist ? !openFullMemo : !ready && !draft} onClick={() => {
-                  if (checklist) openFullMemo?.();
+              <button className={styles.noteButton} type="button" aria-label={`${label} ${showArchive ? '복원' : '열기'}`}
+                disabled={showArchive ? !ready || restoring !== null : checklist ? !openFullMemo : !ready && !draft} onClick={() => {
+                  if (showArchive) void restore(note);
+                  else if (checklist) openFullMemo?.();
                   else choose({ id: note.id, creation: !!draft && draft.previousContent === undefined });
                 }}>
                 <span className={styles.noteDetails}>
@@ -252,7 +277,8 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
                   ) : <span className={styles.preview} data-widget-part="memo-body">{body.trim() || '내용 없음'}</span>}
                   {draft ? <span className={styles.pending}>동기화 대기</span> : null}
                 </span>
-                {!checklist && openNote ? <ExternalLink size={14} aria-hidden="true" /> : null}
+                {showArchive ? <span className={styles.restore}><ArchiveRestore size={15} aria-hidden="true" /> 복원</span> :
+                  !checklist && openNote ? <ExternalLink size={14} aria-hidden="true" /> : null}
               </button>
             </li>
           );
@@ -313,13 +339,13 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
     return () => clearTimeout(task);
   }, [note]);
 
-  function save(archive = false): Promise<boolean> {
+  function save(archive?: true): Promise<boolean> {
     if (pendingSave.current) return pendingSave.current;
     const writing = draftRef.current;
     if (!archive && !hasChanges(writing)) return Promise.resolve(true);
     if (!connected || composing || note?.isArchived) return Promise.resolve(false);
     setSaving(true);
-    setArchiving(archive);
+    setArchiving(Boolean(archive));
     setFailure('');
     const request = saveStickyNoteText(uid, { ...writing, archive })
       .then(() => {
