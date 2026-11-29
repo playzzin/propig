@@ -362,6 +362,13 @@
   text-underline-offset: 2px;
 }
 
+@media (max-height: 26rem) {
+  .dashboard[data-compact] { gap: 6px; }
+  .dashboard[data-compact] :is(.connectCard, .chartCard, .searchCard, .index) { padding: 7px; }
+  .dashboard[data-compact] .indices { gap: 6px; }
+  .dashboard[data-compact] .plot { height: clamp(5.5rem, 38vh, 9rem); }
+}
+
 @media (pointer: coarse) {
   .segmented button, .secondary { min-height: 44px; }
 }
