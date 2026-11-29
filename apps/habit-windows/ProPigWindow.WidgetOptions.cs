@@ -9,6 +9,10 @@ internal sealed partial class ProPigWindow
 {
     private const int ExtendedStyle = -20, LayeredStyle = 0x80000;
     private const int ImmersiveDarkMode = 20, SystemBackdropType = 38;
+    private const uint StyleChanging = 0x007C;
+    private const nuint LayeredStyleSubclass = 0x5070;
+    private static readonly SubclassProcedure AllowLayeredStyle = (window, message, style, data, _, _) =>
+        message == StyleChanging && style == ExtendedStyle ? 0 : DefSubclassProc(window, message, style, data);
     private static readonly Brush BackdropTint = new SolidColorBrush(Color.FromArgb(112, 12, 24, 27));
     private (int Opacity, WidgetBackdrop Backdrop)? appliedEffect;
 
@@ -18,18 +22,19 @@ internal sealed partial class ProPigWindow
         Topmost = options.AlwaysOnTop;
         if (ShowInTaskbar == options.HideFromTaskbar) ShowInTaskbar = !options.HideFromTaskbar;
         var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd == 0 || appliedEffect == (options.OpacityPercent, options.Backdrop)) return;
-        appliedEffect = (options.OpacityPercent, options.Backdrop);
-
+        if (hwnd == 0) return;
         var opacity = options.OpacityPercent is 70 or 85 ? options.OpacityPercent : 100;
         var style = GetWindowLong(hwnd, ExtendedStyle);
-        if (opacity == 100 && (style & LayeredStyle) != 0)
-            SetWindowLong(hwnd, ExtendedStyle, style & ~LayeredStyle);
+        var isLayered = (style & LayeredStyle) != 0;
+        if (appliedEffect == (opacity, options.Backdrop) && isLayered == (opacity < 100)) return;
+        if (opacity == 100 && isLayered)
+            SetLayeredStyle(hwnd, style & ~LayeredStyle);
         else if (opacity < 100)
         {
-            if ((style & LayeredStyle) == 0) SetWindowLong(hwnd, ExtendedStyle, style | LayeredStyle);
+            if (!isLayered) SetLayeredStyle(hwnd, style | LayeredStyle);
             SetLayeredWindowAttributes(hwnd, 0, (byte)Math.Round(255 * opacity / 100d), 2);
         }
+        appliedEffect = (opacity, options.Backdrop);
 
         var material = opacity == 100 && options.Backdrop is WidgetBackdrop.Mica or WidgetBackdrop.Acrylic;
         var backdrop = material ? options.Backdrop == WidgetBackdrop.Mica ? 2 : 3 : 1;
@@ -46,6 +51,14 @@ internal sealed partial class ProPigWindow
         SetValue(HasWidgetBackdropPropertyKey, visible);
         if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target)
             target.BackgroundColor = visible ? Colors.Transparent : SystemColors.WindowColor;
+    }
+
+    private static void SetLayeredStyle(nint window, int style)
+    {
+        // WPF reserves this style for per-pixel opacity. Allow our single change for whole-window alpha.
+        if (!SetWindowSubclass(window, AllowLayeredStyle, LayeredStyleSubclass, 0)) return;
+        try { SetWindowLong(window, ExtendedStyle, style); }
+        finally { RemoveWindowSubclass(window, AllowLayeredStyle, LayeredStyleSubclass); }
     }
 
     private static readonly DependencyPropertyKey WidgetBackdropBrushPropertyKey = DependencyProperty.RegisterReadOnly(
@@ -104,6 +117,7 @@ internal sealed partial class ProPigWindow
 
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct FrameMargins(int Left, int Right, int Top, int Bottom);
+    private delegate nint SubclassProcedure(nint window, uint message, nint wParam, nint lParam, nuint id, nuint data);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
     private static extern int GetWindowLong(nint window, int index);
@@ -114,6 +128,17 @@ internal sealed partial class ProPigWindow
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetLayeredWindowAttributes(nint window, uint colorKey, byte alpha, uint flags);
+
+    [DllImport("comctl32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowSubclass(nint window, SubclassProcedure procedure, nuint id, nuint data);
+
+    [DllImport("comctl32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RemoveWindowSubclass(nint window, SubclassProcedure procedure, nuint id);
+
+    [DllImport("comctl32.dll")]
+    private static extern nint DefSubclassProc(nint window, uint message, nint wParam, nint lParam);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);

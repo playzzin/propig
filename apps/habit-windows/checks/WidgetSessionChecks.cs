@@ -36,6 +36,9 @@ internal static class WidgetSessionChecks
         if (!condition) throw new InvalidOperationException(message);
     }
 
+    [DllImport("user32.dll")]
+    private static extern bool GetLayeredWindowAttributes(nint window, out uint key, out byte alpha, out uint flags);
+
     internal static void CheckPreferences()
     {
         var choices = JsonSerializer.Deserialize<Choices>("""{"Width":348,"DesktopWidgets":{"Memo":{"Left":32}}}""")!;
@@ -620,9 +623,17 @@ internal static class WidgetSessionChecks
             settings = Find("시계·날씨 · 위젯 설정")!;
             Check(settings.Owner == clockWindow, "The caption should open settings on the originating widget.");
             settings.UpdateLayout();
+            RadioButton OpacityOption(int percent) => Visuals<RadioButton>(settings)
+                .Single(option => AutomationProperties.GetName(option) == $"창 불투명도 {percent}%");
+            var clockHandle = new WindowInteropHelper(clockWindow).Handle;
+            Press(OpacityOption(85));
+            Check(GetLayeredWindowAttributes(clockHandle, out _, out var opacity, out var flags) && opacity == 217 && flags == 2,
+                "The widget's 85% setting must set alpha on the whole native window.");
             Display(settings, "작업 표시줄에서 숨기기", true);
-            Check(!clockWindow.ShowInTaskbar, "A widget can be hidden from the taskbar while remaining open.");
+            Check(!clockWindow.ShowInTaskbar && GetLayeredWindowAttributes(clockHandle, out _, out opacity, out _) && opacity == 217,
+                "Hiding a widget from the taskbar must preserve its opacity.");
             Display(settings, "작업 표시줄에서 숨기기", false);
+            Press(OpacityOption(100));
             if (!account) await CheckGuestDocument(Clock()!, () => Display(settings, "7일 예보", true));
             Display(settings, "7일 예보", false);
             settings.Close();
