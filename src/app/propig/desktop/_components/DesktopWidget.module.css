@@ -1,0 +1,32 @@
+.surface {
+  --widget-base: #0c181b;
+  --widget-card: #132428;
+  --widget-raised: #1b3034;
+  --widget-line: #31474b;
+  --widget-ink: #eaf2f2;
+  --widget-muted: #aac0c3;
+  --widget-scroll: #537075;
+
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  color: var(--widget-ink);
+  background: var(--widget-base);
+  font-family: var(--font-sans, system-ui), sans-serif;
+  color-scheme: dark;
+  scrollbar-color: var(--widget-scroll) transparent;
+  scrollbar-width: thin;
+}
+
+.surface :is(button, input, select, textarea) { font-family: inherit; }
+
+:global(html[data-widget-chrome='glass'][data-widget-backdrop='material']) .surface {
+  --widget-base: transparent;
+}
+
+.surface textarea,
+.scrollArea {
+  scrollbar-color: var(--widget-scroll) transparent;
+  scrollbar-width: thin;
+}

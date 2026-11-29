@@ -33,6 +33,8 @@ const everydayWidgets = [
 const subscribeRoute = () => () => {};
 const initialPanel = (): PcPanel => { const p = new URLSearchParams(window.location.search).get('panel'); return isPcPanel(p) ? p : 'system'; };
 const serverPanel = (): PcPanel => 'system';
+const hasNativeSettings = () => (window as Window & { __geuttunCaptionSettings?: boolean }).__geuttunCaptionSettings === true;
+const noNativeSettings = () => false;
 const bridge = () => (window as Window & {chrome?: {webview?: Bridge}}).chrome?.webview;
 
 function useNativeWidget(requestId?: string) {
@@ -104,9 +106,16 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const compactSystem = desktop && panel === 'system';
   const [deviceId, chooseDevice] = useState('');
   const [settings, setSettings] = useState(false);
+  const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
   const [now, setNow] = useState(0);
   const {native, waiting, action} = useNativeWidget(panel === 'market' ? undefined : requestId);
   const cloud = useCloudDevices(desktop || localPanel ? undefined : currentUser?.uid);
+  useEffect(() => {
+    if (!desktop || !nativeSettings) return;
+    const open = () => setSettings(true);
+    window.addEventListener('geuttun-pc-connection-settings', open);
+    return () => window.removeEventListener('geuttun-pc-connection-settings', open);
+  }, [desktop, nativeSettings]);
   useEffect(() => {
     let active = true;
     queueMicrotask(() => { if (active) setNow(Date.now()); });
@@ -130,7 +139,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     else if (device) window.location.href = 'propig-widgets:press/' + device.id + '/' + layoutId + '/' + index;
   };
   return <main className={styles.board} data-compact={desktop || undefined} data-compact-system={compactSystem || undefined}>
-    <header className={styles.heading}>
+    {(!desktop || !nativeSettings) && <header className={styles.heading}>
       <div className={styles.title}><Monitor size={22} aria-hidden="true"/><h1>PC 위젯</h1></div>
       <div className={styles.actions}>
         {panel !== 'market' && (desktop ? <button type="button" className={styles.option} aria-expanded={settings} onClick={() => setSettings(!settings)}>
@@ -140,7 +149,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
           <Settings2 size={16} aria-hidden="true"/>{isWindowsDashboard ? '위젯 설정' : 'Windows 위젯 설정'}
         </a>}
       </div>
-    </header>
+    </header>}
     {!desktop && <section className={styles.everyday} aria-labelledby="everyday-widgets-title">
       <h2 id="everyday-widgets-title">생활 위젯</h2>
       <p>그뚠뎃에서 바탕화면 위젯으로 열립니다.</p>
@@ -167,6 +176,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     </div>}
     {desktop && settings && panel !== 'market' && <section className={styles.settings} aria-label="PC 연결 설정">
       <h2>이 PC 연결</h2>
+      {nativeSettings && <button type="button" onClick={() => setSettings(false)}>연결 설정 닫기</button>}
       <p>웹 공유를 켜면 약 1분마다 PC 모델, 사용률과 온도, 드라이브별 용량과 남은 공간, 네트워크 수신·송신 속도, AI 사용량, MiraBox 키 종류를 내 계정에 보냅니다.</p>
       <button type="button" disabled={waiting || !native} onClick={() => action(native?.sharing ? 'share-off' : 'share-on')}>{native?.sharing ? '공유 중지 및 웹 측정값 삭제' : '이 PC를 내 웹에 공유'}</button>
       {(native?.removing || native?.cloudStatus) && <p role="status">{native.removing ? '웹에서 이 PC의 측정값을 지우는 중입니다.' : native.cloudStatus}</p>}

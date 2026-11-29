@@ -1291,6 +1291,8 @@ async function checkResponsiveWidgets() {
 
     await render(page, 'todo');
     const task = page.getByRole('checkbox', { name: '완료한 항목' });
+    assert.equal(await task.isVisible(), false);
+    await page.locator('summary').filter({ hasText: '완료한 할 일' }).click();
     await task.waitFor();
     const title = page.getByRole('textbox', { name: '할 일 제목' });
     await title.fill('작성 중');

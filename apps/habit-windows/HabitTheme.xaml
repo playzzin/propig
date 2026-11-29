@@ -10,14 +10,14 @@
     <SolidColorBrush x:Key="HabitWidgetSurface" Color="#112326" />
     <!-- The fixed-height reflection ends at the WebView's background color. -->
     <LinearGradientBrush x:Key="WidgetGlassSurface" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,35">
-        <GradientStop Color="#304259" Offset="0" />
-        <GradientStop Color="#1C2D3D" Offset="0.35" />
-        <GradientStop Color="#111B25" Offset="1" />
+        <GradientStop Color="#223D40" Offset="0" />
+        <GradientStop Color="#152A2D" Offset="0.35" />
+        <GradientStop Color="#0C181B" Offset="1" />
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="WidgetGlassEdge" StartPoint="0,0" EndPoint="0.75,1">
-        <GradientStop Color="#597389" Offset="0" />
-        <GradientStop Color="#344A5E" Offset="0.47" />
-        <GradientStop Color="#253748" Offset="1" />
+        <GradientStop Color="#587A74" Offset="0" />
+        <GradientStop Color="#36534F" Offset="0.47" />
+        <GradientStop Color="#28413F" Offset="1" />
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="WidgetGlassActiveEdge" StartPoint="0,0" EndPoint="0.75,1">
         <GradientStop Color="#9BBEBF" Offset="0" />
@@ -188,7 +188,8 @@
     <Geometry x:Key="ProPigExpandGlyph">M 2,4 L 6,8 L 10,4</Geometry>
     <Geometry x:Key="ProPigCloseGlyph">M 2,2 L 10,10 M 10,2 L 2,10</Geometry>
     <Geometry x:Key="ProPigSettingsGlyph">M 1,3 H 11 M 4,1 V 5 M 1,9 H 11 M 8,7 V 11</Geometry>
-    <Geometry x:Key="ProPigManagerGlyph">M 1,2 H 11 V 10 H 1 Z M 1,5 H 11 M 5,5 V 10</Geometry>
+    <Geometry x:Key="ProPigOptionsGlyph">M 2,6 H 2.5 M 5.75,6 H 6.25 M 9.5,6 H 10</Geometry>
+    <Geometry x:Key="ProPigPinGlyph">M 3,2 H 9 M 4,2 V 6 L 2,8 H 10 L 8,6 V 2 M 6,8 V 11</Geometry>
     <Geometry x:Key="ProPigLinkGlyph">M 5,2 H 2 V 10 H 10 V 7 M 7,2 H 10 V 5 M 6,6 L 10,2</Geometry>
     <Style x:Key="ProPigWindowStyle" TargetType="{x:Type local:ProPigWindow}">
         <Setter Property="WindowStyle" Value="None" />
@@ -230,15 +231,18 @@
                                     </DockPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal">
                                         <Button x:Name="WidgetActionButton" Style="{StaticResource ProPigCaptionButton}"
-                                                Content="{StaticResource ProPigManagerGlyph}" Command="{x:Static local:ProPigWindow.WidgetActionCommand}"
+                                                Content="{StaticResource ProPigOptionsGlyph}" Command="{x:Static local:ProPigWindow.WidgetActionCommand}"
                                                 ToolTip="{TemplateBinding WidgetActionLabel}" AutomationProperties.Name="{TemplateBinding WidgetActionLabel}" />
+                                        <Button x:Name="PinButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigPinGlyph}" Command="{x:Static local:ProPigWindow.ToggleWidgetPinCommand}"
+                                                ToolTip="항상 위 켜기" AutomationProperties.Name="항상 위 켜기" />
                                         <Button x:Name="CollapseButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
                                                 Content="{StaticResource ProPigCollapseGlyph}" Command="{x:Static local:ProPigWindow.ToggleWidgetCollapseCommand}"
                                                 ToolTip="창 접기" AutomationProperties.Name="창 접기" />
                                         <Button x:Name="SettingsButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
                                                 Content="{StaticResource ProPigSettingsGlyph}" Command="{x:Static local:ProPigWindow.WidgetSettingsCommand}"
                                                 ToolTip="위젯 설정" AutomationProperties.Name="위젯 설정" />
-                                        <Button Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigMinimizeGlyph}"
+                                        <Button x:Name="MinimizeButton" Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigMinimizeGlyph}"
                                                 Command="{x:Static SystemCommands.MinimizeWindowCommand}" ToolTip="최소화"
                                                 AutomationProperties.Name="최소화" />
                                         <Button x:Name="ResizeButton" Style="{StaticResource ProPigCaptionButton}"
@@ -271,6 +275,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="HasWidgetSettings" Value="True">
                             <Setter TargetName="SettingsButton" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="PinButton" Property="Visibility" Value="Visible" />
                             <Setter TargetName="CollapseButton" Property="Visibility" Value="Visible" />
                             <Setter TargetName="BrandLabel" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="TitleDivider" Property="Visibility" Value="Collapsed" />
@@ -295,6 +300,14 @@
                             <Setter TargetName="SurfaceLabel" Property="Margin" Value="0,0,4,0" />
                             <Setter TargetName="SurfaceTitle" Property="FontWeight" Value="SemiBold" />
                             <Setter TargetName="SurfaceTitle" Property="Foreground" Value="#DEE9F1" />
+                            <Setter TargetName="MinimizeButton" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="ResizeButton" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="Topmost" Value="True">
+                            <Setter TargetName="PinButton" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                            <Setter TargetName="PinButton" Property="Foreground" Value="{StaticResource HabitMint}" />
+                            <Setter TargetName="PinButton" Property="ToolTip" Value="항상 위 끄기" />
+                            <Setter TargetName="PinButton" Property="AutomationProperties.Name" Value="항상 위 켜짐 · 끄기" />
                         </Trigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
@@ -307,8 +320,8 @@
                         <Trigger Property="WidgetActionLabel" Value="{x:Null}">
                             <Setter TargetName="WidgetActionButton" Property="Visibility" Value="Collapsed" />
                         </Trigger>
-                        <Trigger Property="WidgetActionLabel" Value="웹에서 보기">
-                            <Setter TargetName="WidgetActionButton" Property="Content" Value="{StaticResource ProPigLinkGlyph}" />
+                        <Trigger Property="HasWidgetBackdrop" Value="True">
+                            <Setter TargetName="Frame" Property="Background" Value="{Binding WidgetBackdropBrush, RelativeSource={RelativeSource TemplatedParent}}" />
                         </Trigger>
                         <Trigger Property="SurfaceName" Value="{x:Null}">
                             <Setter TargetName="SurfaceLabel" Property="Visibility" Value="Collapsed" />

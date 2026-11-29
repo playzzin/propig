@@ -1,15 +1,15 @@
 :root[data-widget-chrome='glass'] {
   /* Match the native frame and WebView2 background at the caption boundary. */
-  --bg-base: #111b25;
-  --bg-card: #192735;
-  --bg-elevated: #223344;
-  --border-subtle: #263747;
-  --border-medium: #3a5062;
+  --bg-base: #0c181b;
+  --bg-card: #162728;
+  --bg-elevated: #203535;
+  --border-subtle: #28413f;
+  --border-medium: #36534f;
   --text-main: #e7eff6;
   --text-bright: #f3f8fc;
   --text-muted: #afc2d1;
   --text-dim: #8195a6;
-  --primary: #7ddac1;
+  --primary: #79f0b2;
   --primary-light: #9ae6d1;
   --primary-dark: #58b39e;
   --primary-glow: #7ddac12b;
@@ -17,5 +17,10 @@
 
   background: var(--bg-base);
   color-scheme: dark;
-  scrollbar-color: #506a7c transparent;
+  scrollbar-width: thin;
+  scrollbar-color: #506c68 transparent;
+}
+
+:root[data-widget-chrome='glass'][data-widget-backdrop='material'] {
+  --bg-base: transparent;
 }
