@@ -220,7 +220,7 @@ async function firstResellerFrame(page, ad, reducedMotion = false) {
   }, ad.id);
   const { source, elapsed, duration } = await playing.jsonValue();
   await playing.dispose();
-  assert.equal(source, `/videos/corp/reseller-${ad.image}.mp4`);
+  assert.equal(source, `/videos/corp/reseller-${ad.image}-motion.mp4`);
   assert.ok(elapsed < 3 && Math.abs(duration - 12) < .5, 'The ad starts with its first shot and decodes as a full episode.');
   const progressing = await page.waitForFunction(({ id, elapsed }) => {
     const video = document.querySelector(`video[data-reseller-video="${id}"]`);
