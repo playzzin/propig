@@ -138,7 +138,7 @@ const Option = styled.button`
   font-weight: 650;
   line-height: 1.25;
   cursor: pointer;
-  transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+  transition: border-color 160ms ease;
 
   svg { width: 15px; height: 15px; flex: 0 0 auto; }
   &:hover { background: #1d3d60; border-color: #5eead4; }
