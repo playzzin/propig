@@ -25,6 +25,22 @@ internal enum DesktopSurface
     HabitManual, Bucket, Calculator, Bookmarks, Guide
 }
 
+internal sealed record MemoWindowTarget(string Id, bool Creation)
+{
+    internal string Query => "?note=" + Id + (Creation ? "&new=1" : "");
+
+    internal static MemoWindowTarget? Parse(string target)
+    {
+        const string prefix = "memo-note/", newSuffix = "/new";
+        if (!target.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        var id = target[prefix.Length..];
+        var creation = id.EndsWith(newSuffix, StringComparison.Ordinal);
+        if (creation) id = id[..^newSuffix.Length];
+        return id.Length is >= 1 and <= 128 && id.All(value => char.IsAsciiLetterOrDigit(value) || value is '-' or '_')
+            ? new MemoWindowTarget(id, creation) : null;
+    }
+}
+
 internal sealed class DesktopWorkspace : DockPanel, IDisposable
 {
     private const int ProtocolVersion = 1;
@@ -48,6 +64,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private bool actionPending;
     private readonly Action? recordsChanged;
     private readonly Action<WidgetEntry>? openWidget;
+    private readonly Action<MemoWindowTarget>? openMemo;
+    private readonly MemoWindowTarget? memo;
+    private TaskCompletionSource? memoFlush;
     private readonly Action? currentMenuChanged;
     private readonly bool opensWebLinks;
     private readonly Action retry;
@@ -67,7 +86,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     internal static string EntryPath(DesktopSurface surface) => surface switch
     {
         DesktopSurface.Workspace => "/propig?windows=dashboard",
-        DesktopSurface.Memo => "/propig/desktop/memo",
+        DesktopSurface.Memo => "/propig/desktop/memo?launcher=1",
         DesktopSurface.Todo => "/propig/desktop/todo",
         DesktopSurface.Market => "/propig/desktop/market?account=1",
         _ when PcWidgetWindows.PanelId(surface) is string panel => "/propig/desktop/pc-widgets?panel=" + panel,
@@ -78,6 +97,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     internal static (string Folder, string? Profile) StorageFor(DesktopSurface surface, string uid) => surface switch
     {
         DesktopSurface.Market => ("MarketWebView", PublicWidgetView.AccountProfileName(uid)),
+        DesktopSurface.Memo => ("MemoWebView", PublicWidgetView.AccountProfileName(uid)),
         // Doodles, planner defaults and offline calculator records live on this PC.
         DesktopSurface.MemoWorkspace or DesktopSurface.TodoPlanner or DesktopSurface.Calculator =>
             ("MenuWebView", PublicWidgetView.AccountProfileName(uid)),
@@ -86,14 +106,21 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     internal DesktopWorkspace(FirebaseHabits firebase, string uid, DesktopSurface surface, Action retry, Func<Task> reconnect,
         Action? recordsChanged = null, Action<WidgetEntry>? openWidget = null, PcWidgetHub? pcWidgets = null,
-        Action<string>? openPcPanel = null, Action? currentMenuChanged = null)
+        Action<string>? openPcPanel = null, Action? currentMenuChanged = null,
+        Action<MemoWindowTarget>? openMemo = null, MemoWindowTarget? memo = null)
     {
-        entry = new Uri(FirebaseHabits.WebOrigin + EntryPath(surface));
+        entry = new Uri(FirebaseHabits.WebOrigin + (memo == null ? EntryPath(surface) : "/propig/desktop/memo" + memo.Query));
         this.firebase = firebase;
         this.surface = surface;
         storage = StorageFor(surface, uid);
         this.pcWidgets = surface != DesktopSurface.Market && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
-        if (surface == DesktopSurface.Workspace || WidgetEntry.ForSurface(surface).UsesMenuPage)
+        if (surface == DesktopSurface.Memo)
+        {
+            this.openWidget = openWidget;
+            this.openMemo = openMemo;
+            this.memo = memo;
+        }
+        else if (surface == DesktopSurface.Workspace || WidgetEntry.ForSurface(surface).UsesMenuPage)
         {
             this.recordsChanged = recordsChanged;
             this.openWidget = openWidget;
@@ -201,6 +228,22 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         && uri.GetLeftPart(UriPartial.Authority) == entry.GetLeftPart(UriPartial.Authority)
         && uri.AbsolutePath.TrimEnd('/') == entry.AbsolutePath && uri.Query == entry.Query;
 
+    internal async Task FlushMemoAsync()
+    {
+        var core = web.CoreWebView2;
+        if (memo == null || !connected || failed || firebase.Uid != AccountUid || requestId == null ||
+            core == null || !IsWorkspacePage(core.Source)) return;
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        memoFlush = completed;
+        try
+        {
+            core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "workspace-memo-flush", version = ProtocolVersion, requestId }));
+            await Task.WhenAny(completed.Task, Task.Delay(TimeSpan.FromSeconds(2), lifetime.Token));
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException) { }
+        finally { memoFlush = null; }
+    }
+
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
         if (connected && !failed && firebase.Uid == AccountUid && openWidget != null &&
@@ -284,6 +327,12 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     break;
                 case "workspace-records-changed" when connected:
                     recordsChanged?.Invoke();
+                    break;
+                case "workspace-memo-flushed" when atEntry && connected:
+                    memoFlush?.TrySetResult();
+                    break;
+                case "workspace-open" when connected && openMemo != null && target != null && MemoWindowTarget.Parse(target) is { } note:
+                    openMemo(note);
                     break;
                 case "workspace-open" when connected && openWidget != null && target != null:
                     var destination = target.StartsWith('/') ? WidgetEntry.ForMenu(target) :

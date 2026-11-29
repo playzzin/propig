@@ -166,7 +166,22 @@ try {
     id: 'web-note', content: '다른 계정', previousContent: '웹에서도 저장',
   }), /로그인/);
   assert.equal((await firestore.getDocFromServer(memoRef(web.db, 'web-note'))).data().content, '웹에서도 저장');
-  console.log('PASS memo: live web and Windows receive independent edits, retain metadata, and reject a stale edit');
+  await desktopMemos.saveStickyNoteText(uid, {
+    id: 'windows-note', content: savedMemo.content, previousContent: savedMemo.content,
+    color: 'violet', previousColor: savedMemo.color,
+  });
+  await until(() => browserMemoView.notes.some(note => note.id === 'windows-note' && note.color === 'violet'));
+  await assert.rejects(desktopMemos.saveStickyNoteText(uid, {
+    id: 'windows-note', content: savedMemo.content, previousContent: savedMemo.content,
+    color: 'rose', previousColor: savedMemo.color,
+  }), /다른 화면/);
+  const archive = { ...draft, content: '위젯 새 메모', previousContent: '위젯 새 메모', archive: true };
+  await desktopMemos.saveStickyNoteText(uid, archive);
+  await desktopMemos.saveStickyNoteText(uid, archive);
+  const archivedMemo = (await firestore.getDocFromServer(memoRef(web.db, draft.id))).data();
+  assert.equal(archivedMemo.isArchived, true);
+  assert.equal(archivedMemo.content, archive.content);
+  console.log('PASS memo: live web and Windows receive content and colors, retain metadata, reject stale edits, and archive safely');
 
   await Promise.all(originalTaskIds.map((id) => firestore.setDoc(taskRef(web.db, id), {
     title: id, note: 'keep task metadata', categoryId: 'test-category', startDate: date, time: '',

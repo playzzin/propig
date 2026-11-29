@@ -74,6 +74,7 @@ internal sealed partial class HabitApp
     private readonly string preferences;
     private readonly string? applicationId = DesktopShortcut.CurrentApplicationId();
     private readonly Dictionary<DesktopSurface, Window> desktopWidgets = new();
+    private readonly Dictionary<string, Window> memoWindows = new(StringComparer.Ordinal);
     private Window? widget;
     private WidgetLayout? widgetLayout;
     private DesktopWorkspace? desktopWorkspace;
@@ -346,14 +347,16 @@ internal sealed partial class HabitApp
         }
     }
 
-    private void OpenDesktopWidget(DesktopSurface surface, string surfaceName, bool activate = true, bool restore = false)
+    private void OpenDesktopWidget(DesktopSurface surface, string surfaceName, bool activate = true, bool restore = false,
+        MemoWindowTarget? memo = null)
     {
         var market = surface == DesktopSurface.Market;
         if (market && !SessionRestored) { pendingPanel = "market"; return; }
         var uid = firebase.Uid;
         var guestClock = uid == null && surface is DesktopSurface.Clock or DesktopSurface.Calendar;
         if (lifetime.IsCancellationRequested || (!market && !guestClock && uid == null)) return;
-        if (desktopWidgets.TryGetValue(surface, out var existing))
+        var existing = memo == null ? desktopWidgets.GetValueOrDefault(surface) : memoWindows.GetValueOrDefault(memo.Id);
+        if (existing != null)
         {
             if (!activate) return;
             if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
@@ -362,7 +365,8 @@ internal sealed partial class HabitApp
         }
 
         var entry = WidgetEntry.ForSurface(surface);
-        var placement = savedLayout.Placement(entry.Id);
+        var notePlacement = memo != null && uid != null ? $"memo/{PublicWidgetView.AccountProfileName(uid)}/{memo.Id}" : null;
+        var placement = savedLayout.Placement(notePlacement ?? entry.Id);
         var area = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
             SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
         const int minWidth = 240, minHeight = 230;
@@ -381,6 +385,16 @@ internal sealed partial class HabitApp
             window.Top = Math.Min(top, Math.Max(area.Top, area.Bottom - window.Height));
         }
 
+        else if (memo != null)
+        {
+            var work = desktopWidgets.GetValueOrDefault(DesktopSurface.Memo) is ProPigWindow list
+                ? list.MonitorWorkArea() : SystemParameters.WorkArea;
+            var offset = (memoWindows.Count % 7) * 24;
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Left = Math.Clamp(work.Left + (work.Width - window.Width) / 2 + offset, work.Left, Math.Max(work.Left, work.Right - window.Width));
+            window.Top = Math.Clamp(work.Top + (work.Height - window.Height) / 2 + offset, work.Top, Math.Max(work.Top, work.Bottom - window.Height));
+        }
+
         var open = Button("위젯 관리", () => { ShowManager(); return Task.CompletedTask; });
         open.IsEnabled = true;
         var toolbar = new Border
@@ -388,9 +402,10 @@ internal sealed partial class HabitApp
             Style = (Style)Application.Current.FindResource("ProPigToolbar"),
             Child = new WrapPanel { Margin = new Thickness(8, 3, 6, 1), Children = { open } }
         };
+        if (memo != null) toolbar.Visibility = Visibility.Collapsed;
         DockPanel.SetDock(toolbar, Dock.Top);
         window.ApplyNativePresentation = current =>
-            toolbar.Visibility = current.IsVisible(WidgetPresentation.Toolbar) ? Visibility.Visible : Visibility.Collapsed;
+            toolbar.Visibility = memo == null && current.IsVisible(WidgetPresentation.Toolbar) ? Visibility.Visible : Visibility.Collapsed;
         if (market && toolbar.Child is WrapPanel toolbarActions)
         {
             var web = Button("웹에서 보기", () =>
@@ -421,28 +436,55 @@ internal sealed partial class HabitApp
             else
             {
                 var view = new DesktopWorkspace(firebase, uid!, surface, AttachRenderer, ReconnectWorkspace,
-                    recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, pcWidgets: pcWidgets);
+                    recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, pcWidgets: pcWidgets,
+                    openMemo: OpenMemoWindow, memo: memo);
                 renderer = view;
                 body.Content = view;
             }
         }
 
+        if (memo != null)
+        {
+            var closing = false;
+            async void CloseMemo(object? sender, CancelEventArgs args)
+            {
+                if (exiting || suspendingWidgets || firebase.Uid != uid || renderer is not DesktopWorkspace view) return;
+                args.Cancel = true;
+                if (closing) return;
+                closing = true;
+                await Task.Yield();
+                await view.FlushMemoAsync();
+                if (memoWindows.GetValueOrDefault(memo.Id) != window) return;
+                window.Closing -= CloseMemo;
+                window.Close();
+            }
+            window.Closing += CloseMemo;
+        }
         window.Closed += (_, _) =>
         {
             body.Content = null;
             renderer?.Dispose();
-            desktopWidgets.Remove(surface);
+            if (memo == null) desktopWidgets.Remove(surface);
+            else memoWindows.Remove(memo.Id);
             manager.Refresh();
         };
 
-        desktopWidgets.Add(surface, window);
+        if (memo == null) desktopWidgets.Add(surface, window);
+        else memoWindows.Add(memo.Id, window);
         AttachRenderer();
-        ShowWidget(window, entry, restore);
+        ShowWidget(window, entry, restore, notePlacement);
     }
+
+    internal void OpenMemoWindow(MemoWindowTarget memo) => OpenDesktopWidget(DesktopSurface.Memo, "메모", memo: memo);
 
     private void CloseDesktopWidgets()
     {
-        foreach (var window in desktopWidgets.Values.ToArray()) window.Close();
+        suspendingWidgets = true;
+        try
+        {
+            foreach (var window in desktopWidgets.Values.Concat(memoWindows.Values).ToArray()) window.Close();
+        }
+        finally { suspendingWidgets = false; }
     }
 
     private static double RestoreDimension(double? saved, double defaultSize, double minimum, double available) =>
