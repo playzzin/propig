@@ -604,7 +604,7 @@ try {
         result.scenes.push({ scene: scene.id, cuts, storyLayout, storyViolations, movie, images, layout, violations });
       }
       assert.notDeepEqual(result.scenes[0].images.desktop.bounds, result.scenes[1].images.desktop.bounds, 'PC and mobile scenes have different device compositions.');
-      assert.equal(await root.locator('[aria-label^="전체 311초"]').count(), 1, 'The 21-scene journey includes the 15-second TikTok preview.');
+      assert.equal(await root.locator('[aria-label^="전체 315초"]').count(), 1, 'The 21-scene journey includes the 24-second YouTube and 15-second TikTok videos.');
       await verifyPlayback(page, root, viewport);
       result.chapterMenus = await verifyChapterMenus(page, root, viewport);
       result.contentReading = await verifyContentReading(page, root, viewport);

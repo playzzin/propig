@@ -1,6 +1,16 @@
 const products = '/images/corp/products';
 
 export const YOUTUBE_SHORT = {
+  id: 'geuttun-armor',
+  title: '그뚠이의 갑옷 점검',
+  description: '그뚠이와 자비스의 갑옷 자동 착용 테스트. 벨트가 두 번이나 걸리더니 버클이 튀고 연기가 피어오릅니다.',
+  src: '/videos/corp/youtube-geuttun-armor-gpt.mp4',
+  poster: '/videos/corp/youtube-geuttun-armor-gpt.webp',
+  captions: '/videos/corp/youtube-geuttun-armor-gpt.vtt',
+  durationMs: 24_000,
+} as const;
+
+export const SIMPLYPIG_INTRO_SHORT = {
   id: 'simplypig-intro',
   title: '그뚠이와 서류 폭주',
   description: '프린터가 쏟아낸 서류 더미 앞에서 그뚠이는 자동화 버튼을 누릅니다. SIMPLYPIG의 회사 인트로입니다.',
@@ -20,7 +30,7 @@ export const DUCK_DIRECTOR_SHORT = {
   durationMs: 20_000,
 } as const;
 
-export type YouTubeShortFilm = typeof YOUTUBE_SHORT | typeof DUCK_DIRECTOR_SHORT;
+export type YouTubeShortFilm = typeof YOUTUBE_SHORT | typeof DUCK_DIRECTOR_SHORT | typeof SIMPLYPIG_INTRO_SHORT;
 
 export const SHOWREEL_MEDIA = {
   screens: {
