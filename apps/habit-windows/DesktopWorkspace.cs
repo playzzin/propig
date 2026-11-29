@@ -354,7 +354,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (disposed || failed || id != requestId || document != navigation || firebase.Uid != AccountUid ||
             pcWidgets == null || web.CoreWebView2 is not { } core || !IsWorkspacePage(core.Source)) return;
         var json = JsonSerializer.Serialize(new { type = "pc-widget-state", version = ProtocolVersion, requestId = id,
-            data = pcWidgets.Read(AccountUid), result }, PcWidgetSampler.Json);
+            data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System), result }, PcWidgetSampler.Json);
         try { core.PostWebMessageAsJson(json); }
         catch (Exception e) when (e is COMException or InvalidOperationException) { }
     }

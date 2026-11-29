@@ -23,16 +23,16 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
     private DateTime lastAttempt;
     private string? cloudStatus;
 
-    internal object Read(string account)
+    internal object Read(string account, bool includeHardware)
     {
         var link = devices().GetValueOrDefault(account);
-        return new { sample = WithNotes(link), sharing = link?.Share == true,
+        return new { sample = WithNotes(link, includeHardware), sharing = link?.Share == true,
             removing = link?.Removing == true, cloudStatus = account == lastAccount ? cloudStatus : null };
     }
 
-    private PcSnapshot WithNotes(PcDeviceLink? link)
+    private PcSnapshot WithNotes(PcDeviceLink? link, bool includeHardware = false)
     {
-        var sample = sampler.Value.Sample();
+        var sample = sampler.Value.Sample(includeHardware);
         if (link == null || sample.Usage is not { } usage) return sample;
         var rows = usage.Providers;
         if (link.ManualGemini is { } note && !rows.Any(p => p.Id == "antigravity" && p.Status == "OK"))

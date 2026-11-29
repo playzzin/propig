@@ -351,6 +351,14 @@ internal static class WidgetSessionChecks
         }
         static void Click(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
         static void Press(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        static CheckBox DisplayOption(Window editor, string name) =>
+            Visuals<CheckBox>(editor).Single(button => AutomationProperties.GetName(button) == name);
+        static void Display(Window editor, string name, bool show)
+        {
+            var option = DisplayOption(editor, name);
+            option.IsChecked = show;
+            Press(option);
+        }
         if (phase == "manage")
         {
             if (!account) ServeClockFixture();
@@ -367,6 +375,17 @@ internal static class WidgetSessionChecks
             var pcSettings = Find(secondLabel + " · 위젯 설정");
             Check(pcSettings is { IsVisible: true } && pcSettings.Owner == main && SecondWindow() == null,
                 "The PC settings link must open the correct editor without opening the widget.");
+            if (account)
+            {
+                pcSettings!.UpdateLayout();
+                var ramDetails = DisplayOption(pcSettings, "RAM 종류·용량·속도");
+                Display(pcSettings, "RAM 종류·용량·속도", false);
+                Display(pcSettings, "메모리", false);
+                Check(!ramDetails.IsEnabled, "RAM details belong to the memory section.");
+                Display(pcSettings, "메모리", true);
+                Check(ramDetails.IsEnabled && ramDetails.IsChecked == false, "Keep the RAM details preference after re-enabling memory.");
+                Display(pcSettings, "메인보드", false);
+            }
             pcSettings!.Close();
             MenuItem Item(string label)
             {
@@ -494,12 +513,6 @@ internal static class WidgetSessionChecks
             var zoom = Visuals<RadioButton>(settings).Single(option => Equals(option.Content, "125%"));
             Press(compact);
             Press(zoom);
-            void Display(Window editor, string name, bool show)
-            {
-                var option = Visuals<CheckBox>(editor).Single(button => AutomationProperties.GetName(button) == name);
-                option.IsChecked = show;
-                Press(option);
-            }
             Display(settings, "7일 예보", false);
             Display(settings, "위젯 도구 모음", false);
             Check(Clock() == null && compact.IsChecked == true && zoom.IsChecked == true,
@@ -534,6 +547,20 @@ internal static class WidgetSessionChecks
             if (!account) await CheckGuestDocument(Clock()!, () => Display(settings, "7일 예보", true));
             Display(settings, "7일 예보", false);
             settings.Close();
+            var fold = (Button)clockWindow.Template.FindName("CollapseButton", clockWindow);
+            var content = (FrameworkElement)clockWindow.Template.FindName("WidgetContent", clockWindow);
+            var expanded = clockWindow.WidgetBounds;
+            var toggleCollapse = (IInvokeProvider)new ButtonAutomationPeer(fold).GetPattern(PatternInterface.Invoke);
+            toggleCollapse.Invoke();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(clockWindow is { IsWidgetCollapsed: true, ActualHeight: < 60 } && !content.IsVisible &&
+                AutomationProperties.GetName(fold) == "위젯 펼치기" && clockWindow.WidgetBounds.Size == expanded.Size,
+                "Folding must keep the header and the saved expanded dimensions while hiding the client area.");
+            toggleCollapse.Invoke();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(!clockWindow.IsWidgetCollapsed && content.IsVisible &&
+                Math.Abs(clockWindow.ActualHeight - expanded.Height) < 2 && AutomationProperties.GetName(fold) == "위젯 접기",
+                "Unfolding must restore the same content and height.");
             Click(Item("달력"));
             Click(Item("달력"));
             Check(Find("그뚠뎃 달력 위젯") == null && Clock() != null, "Toggling a second widget must not affect the first.");
@@ -549,11 +576,14 @@ internal static class WidgetSessionChecks
             first.Width = 377;
             first.Height = 409;
             await Task.Delay(600);
+            toggleCollapse.Invoke();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Click(first.ContextMenu!.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "위젯 닫기")));
             Check(Clock() == null && Equals(action.Content, "열기"), "An in-widget unload must immediately update management.");
             action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, action));
             var reopened = Clock()!;
-            Check(Math.Abs(reopened.Left - first.Left) < 2 && Math.Abs(reopened.Width - 377) < 2, "Reopening must reuse placement.");
+            Check(Math.Abs(reopened.Left - first.Left) < 2 && Math.Abs(reopened.Width - 377) < 2 && Math.Abs(reopened.Height - 409) < 2,
+                "Reopening a widget closed while folded must reuse its expanded placement.");
             var exit = Item("그뚠뎃 종료");
             main.Close();
             Check(!main.IsVisible && reopened.IsVisible, "Closing the main window must leave the loaded widget visible.");
@@ -562,9 +592,16 @@ internal static class WidgetSessionChecks
         }
         else if (phase is "teardown" or "restore")
         {
-            var appearance = new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement("clock");
+            var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
+            var appearance = layout.Placement("clock");
             Check(appearance.ScalePercent == 125 && !appearance.IsVisible("forecast") && !appearance.IsVisible(WidgetPresentation.Toolbar),
                 "A fresh process must restore per-widget detail and scale preferences.");
+            if (account)
+            {
+                var system = layout.Placement("system");
+                Check(system.IsVisible("memory") && !system.IsVisible("memory-details") && !system.IsVisible("motherboard") &&
+                    system.IsVisible("operating-system"), "A fresh process must keep the individually selected hardware parts.");
+            }
             var restored = Clock();
             var second = SecondWindow();
             Check(!main.IsVisible && restored != null && second != null && Find("그뚠뎃 달력 위젯") == null &&

@@ -100,8 +100,10 @@ internal sealed class WidgetSettings
         {
             option.IsChecked = placement.IsVisible(key);
             var lastGroup = dockGroups == 1 && key != WidgetPresentation.Toolbar && option.IsChecked == true;
-            option.IsEnabled = !lastGroup;
-            option.ToolTip = lastGroup ? "바로가기 그룹은 하나 이상 표시해야 합니다." : null;
+            var memoryHidden = key == "memory-details" && !placement.IsVisible("memory");
+            option.IsEnabled = !lastGroup && !memoryHidden;
+            option.ToolTip = lastGroup ? "바로가기 그룹은 하나 이상 표시해야 합니다."
+                : memoryHidden ? "메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다." : null;
         }
     }
 

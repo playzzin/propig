@@ -51,6 +51,11 @@ const drives = [
   { letter: 'D:', totalBytes: 2 * 1024 * gib, freeBytes: 0 },
 ];
 const network = { receiveBytesPerSecond: 1_250_000, sendBytesPerSecond: 0 };
+const hardware = {
+  boardManufacturer: 'Fixture maker', boardModel: 'Fixture board', memoryTypes: ['DDR5'], memorySpeeds: [6000],
+  memoryModules: 2, memoryInstalledBytes: 64 * gib, memoryUsableBytes: 63 * gib, memoryUsedBytes: 16 * gib,
+  cpuCores: 16, cpuThreads: 32, osBuild: 26100, osArchitecture: 'X64',
+};
 let now = sourceTime;
 const daily = Array.from({ length: 7 }, (_, index) => ({
   date: new Date(sourceTime + index * 86400000).toISOString().slice(0, 10), tokens: index === 1 ? null : index,
@@ -102,6 +107,13 @@ function checkDecoder() {
   assert.equal(snapshot.system.ram, null);
   assert.deepEqual(snapshot.system.drives, []);
   assert.equal(snapshot.system.network, null);
+  assert.equal(snapshot.system.hardware, undefined);
+  assert.deepEqual(workstationReadings({ hardware }).hardware, hardware);
+  const unreliable = workstationReadings({ hardware: { ...hardware, boardModel: 'invalid\u0000model',
+    memorySpeeds: [0, 6000, 6000, '5000'], memoryUsedBytes: hardware.memoryUsableBytes + 1 } }).hardware;
+  assert.equal(unreliable.boardModel, null);
+  assert.deepEqual(unreliable.memorySpeeds, [6000]);
+  assert.equal(unreliable.memoryUsedBytes, null);
   const storage = workstationReadings({ drives, network });
   assert.deepEqual(storage.drives, drives);
   assert.deepEqual(storage.network, network);
@@ -669,7 +681,7 @@ async function checkAccountAndBridge() {
   const device = (hex, model, revision = layoutId) => ({
     id: hex.repeat(32),
     get: key => key === 'sample' ? JSON.stringify({
-      ...fixture, system: { ...fixture.system, cpuName: model }, mirabox: { ...fixture.mirabox, layoutId: revision },
+      ...fixture, system: { ...fixture.system, cpuName: model, hardware }, mirabox: { ...fixture.mirabox, layoutId: revision },
     }) : undefined,
   });
   let view;
@@ -687,6 +699,7 @@ async function checkAccountAndBridge() {
     assert.equal(renderedText(settingsLink('시스템 정보')), 'Windows 위젯 설정');
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8), device('a', 'A primary')] }));
     assert.match(renderedText(view.root), /A primary/);
+    assert.doesNotMatch(renderedText(view.root), /Fixture board|DDR5/, 'new hardware details appear only in the native widget');
     const chooser = view.root.findByProps({ 'aria-label': '표시할 PC' });
     await act(async () => chooser.props.onChange({ target: { value: 'b'.repeat(32) } }));
     assert.match(renderedText(view.root), /A secondary/);
@@ -777,8 +790,15 @@ async function checkAccountAndBridge() {
     assert.deepEqual(messages[0], { version: 1, requestId: first, type: 'pc-widget-read' });
     await act(async () => { response(second, fixture); response(first, { version: 2 }); });
     assert.doesNotMatch(renderedText(view.root), /Fixture CPU/);
-    await act(async () => response(first, fixture));
-    assert.match(renderedText(view.root), /Fixture CPU/);
+    await act(async () => response(first, { ...fixture, system: { ...fixture.system, hardware } }));
+    const section = part => view.root.findAllByType('details').find(node => node.props['data-widget-part'] === part);
+    assert.equal(section('cpu').props.open, true);
+    assert.match(renderedText(section('cpu')), /Fixture CPU · 16코어 · 32스레드/);
+    assert.equal(section('memory').props.open, true);
+    assert.match(renderedText(section('memory')), /DDR5.*64 GiB.*16 GiB.*6,000 MT\/s/);
+    assert.equal(section('motherboard').props.open, undefined);
+    assert.match(renderedText(section('motherboard')), /Fixture maker/);
+    assert.match(renderedText(section('operating-system')), /26100/);
     await act(async () => view.root.findByProps({ 'aria-expanded': false }).props.onClick());
     const share = view.root.findAllByType('button').find(button => renderedText(button) === '이 PC를 내 웹에 공유');
     await act(async () => share.props.onClick());

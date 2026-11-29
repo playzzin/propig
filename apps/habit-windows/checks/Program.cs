@@ -121,12 +121,24 @@ try { CheckLayout(fixture.FullName); await CheckProviders(fixture.FullName); }
 finally { fixture.Delete(recursive: true); }
 
 using var sampler = new PcWidgetSampler();
-var first = sampler.Sample();
+var first = sampler.Sample(includeHardware: true);
 await Task.Delay(1700);
 var live = sampler.Sample();
 Check(live.Source == "windows" && live.SampledAt > first.SampledAt, "The standalone native sampler must advance.");
 Check(live.System.Cpu is >= 0 and <= 100 && live.System.Ram is >= 0 and <= 100 && live.System.Disk is >= 0 and <= 100, "Read CPU, memory and disk directly from Windows.");
 Check(live.Usage != null, "A missing provider is represented as a provider status.");
+Check(PcHardware.MemoryType(34, 0) == "DDR5" && PcHardware.MemoryType(35, 26) == "LPDDR5" &&
+    PcHardware.MemoryType(2, 26) == "DDR4" && PcHardware.MemoryType(255, 0) == null,
+    "Decode current memory types and retain a fallback for older providers.");
+var local = sampler.Sample(includeHardware: true);
+Check(local.System.Hardware is { MemoryUsableBytes: > 0, MemoryUsedBytes: >= 0, OsBuild: > 0 },
+    "Attach live physical memory and Windows information to the local snapshot.");
+Check(!JsonSerializer.Serialize(sampler.Sample().System, PcWidgetSampler.Json).Contains("\"hardware\"", StringComparison.Ordinal),
+    "Sampling for web sharing after a local read must omit the hardware inventory.");
+if (args.Contains("--hardware-live"))
+{
+    Console.WriteLine("Local hardware: " + JsonSerializer.Serialize(PcHardware.Read(), PcWidgetSampler.Json));
+}
 if (args.Contains("--live"))
 {
     for (var i = 0; i < 12 && (live.Usage?.Providers.Any(p => p.Id == "codex" && p.Status == "WAIT") == true || live.Sensors?.Gpu == null); i++)
