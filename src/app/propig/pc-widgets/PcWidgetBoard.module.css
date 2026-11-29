@@ -6,6 +6,15 @@
 .title { color: #8adfc4; }
 .title h1 { margin: 0; color: #eff8f4; font-size: 1.35rem; letter-spacing: -.04em; font-weight: 700; }
 .option, .settings button, .status select { display: inline-flex; align-items: center; border: 1px solid #465955; background: #20342f; padding: 7px 11px; border-radius: 8px; color: #e3f6ec; font-size: .82rem; text-decoration: none; cursor: pointer; }
+.everyday { margin-block: 24px 20px; }
+.everyday h2 { margin: 0; font-size: 1.1rem; }
+.everyday p { margin: 5px 0 12px; color: #b7c8c2; font-size: .83rem; }
+.everydayGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 8px; }
+.everydayGroup { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.everydayGroup h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 9px; color: #cceee2; font-size: .9rem; }
+.everydayGroup h3 svg { flex: none; color: #8adfc4; }
+.everydayGroup .actions { flex-wrap: wrap; }
+.everydayGroup .option:hover { background: #2c4941; }
 .tabs { margin: 18px 0 6px; display: flex; gap: 5px; flex-wrap: wrap; }
 .tabs button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; padding: 8px 11px; border-radius: 8px; color: #c2d0cc; background: transparent; cursor: pointer; }
 .tabs button[aria-current] { background: #243d35; color: #a5f4cd; border-color: #416854; }

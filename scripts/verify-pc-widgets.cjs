@@ -677,6 +677,11 @@ async function checkAccountAndBridge() {
   try {
     assert.equal(accounts[0].query.source, 'users/account-a/pcWidgetDevices');
     assert.equal(messages.length, 0, 'a normal page cannot send native requests');
+    const everyday = view.root.findByProps({ 'aria-labelledby': 'everyday-widgets-title' });
+    assert.deepEqual(everyday.findAllByType('a').map(link => link.props.href), [
+      'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:bucket', 'propig-widgets:memo',
+      'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit', 'propig-widgets:habit-daily',
+    ], 'the PC widget page launches each independent everyday widget');
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8), device('a', 'A primary')] }));
     assert.match(renderedText(view.root), /A primary/);
     const chooser = view.root.findByProps({ 'aria-label': '표시할 PC' });
@@ -759,6 +764,8 @@ async function checkAccountAndBridge() {
   const second = '962b86f5-5b40-4120-b4ec-a93f0faedd13';
   await act(async () => { view = create(element(Board, { requestId: first })); });
   try {
+    assert.equal(view.root.findAllByProps({ 'aria-labelledby': 'everyday-widgets-title' }).length, 0,
+      'the everyday catalog must not take space in an independent widget');
     assert.equal(accounts.length, 2, 'native panel reads its own PC');
     assert.deepEqual(messages[0], { version: 1, requestId: first, type: 'pc-widget-read' });
     await act(async () => { response(second, fixture); response(first, { version: 2 }); });
