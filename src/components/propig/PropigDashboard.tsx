@@ -39,6 +39,7 @@ import {
   GripVertical,
   Loader2,
   LogIn,
+  MonitorUp,
   Minus,
   NotebookPen,
   Palette,
@@ -170,7 +171,7 @@ interface TodoOccurrence {
 
 interface WidgetChrome {
   renderTitle: (icon: ReactNode) => ReactNode;
-  hideButton: ReactNode;
+  actions: ReactNode;
 }
 
 const MEMO_ALL_CATEGORY = 'all';
@@ -1023,11 +1024,13 @@ function SortableWidget({
   label,
   children,
   onHide,
+  canDetach,
 }: {
   id: WidgetId;
   label: string;
   children: (chrome: WidgetChrome) => ReactNode;
   onHide: (id: WidgetId) => void;
+  canDetach: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
   const chrome: WidgetChrome = {
@@ -1040,11 +1043,16 @@ function SortableWidget({
         </WidgetTitleHandle>
       </WidgetTitle>
     ),
-    hideButton: (
-      <HideWidgetButton type="button" onClick={() => onHide(id)} aria-label={`${label} 숨기기`} title="숨기기">
-        <EyeOff size={15} />
-        숨김
-      </HideWidgetButton>
+    actions: (
+      <>
+        {canDetach && <WidgetLink as="a" href={`propig-widgets:${id}`} aria-label={`${label} 바탕화면 위젯 열기`} title="바탕화면 위젯 열기">
+          <MonitorUp size={17} aria-hidden="true" />
+        </WidgetLink>}
+        <HideWidgetButton type="button" onClick={() => onHide(id)} aria-label={`${label} 숨기기`} title="숨기기">
+          <EyeOff size={15} />
+          숨김
+        </HideWidgetButton>
+      </>
     ),
   };
 
@@ -1062,18 +1070,21 @@ function SortableWidget({
   );
 }
 
-export default function PropigDashboard() {
+interface DashboardProps { onOpenRoute?: (path: string) => void }
+
+export default function PropigDashboard({ onOpenRoute }: DashboardProps) {
   const { currentUser } = useAuth();
-  return <PropigDashboardSession key={currentUser?.uid ?? 'anonymous'} />;
+  return <PropigDashboardSession key={currentUser?.uid ?? 'anonymous'} onOpenRoute={onOpenRoute} />;
 }
 
 const subscribeToHost = () => () => {};
 const getServerPlatform = () => 'web' as const;
 
-function PropigDashboardSession() {
+function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
   const { currentUser, loading: authLoading, isConfigured, loginWithGoogle } = useAuth();
   const platform = useSyncExternalStore(subscribeToHost, getDashboardPlatform, getServerPlatform);
   const windowsDashboard = platform === 'windows';
+  const canDetach = windowsDashboard && (window as Window & { __geuttunMenuWidgets?: boolean }).__geuttunMenuWidgets === true;
   const mobileDashboard = platform === 'ios' || platform === 'android';
   const brand = useDashboardBrand();
   const [loginOpen, setLoginOpen] = useState(false);
@@ -1331,9 +1342,10 @@ function PropigDashboardSession() {
 
   const openRoute = useCallback(
     (href: string) => {
-      router.push(href);
+      if (onOpenRoute) onOpenRoute(href);
+      else router.push(href);
     },
-    [router],
+    [onOpenRoute, router],
   );
 
   const handleSignIn = async () => {
@@ -1728,7 +1740,7 @@ function PropigDashboardSession() {
             {chrome.renderTitle(<BarChart3 size={20} />)}
             <WidgetHeaderActions>
               <WidgetLink href="/propig/market" aria-label="국내 증시 전체 보기"><ArrowUpRight size={17} /></WidgetLink>
-              {chrome.hideButton}
+              {chrome.actions}
             </WidgetHeaderActions>
           </WidgetHeader>
           <MarketDashboard compact />
@@ -1744,7 +1756,7 @@ function PropigDashboardSession() {
               <WidgetLink href="/propig/memos" aria-label="메모장 전체 보기">
                 <ArrowUpRight size={17} />
               </WidgetLink>
-              {chrome.hideButton}
+              {chrome.actions}
             </WidgetHeaderActions>
           </WidgetHeader>
 
@@ -1927,7 +1939,7 @@ function PropigDashboardSession() {
               <WidgetLink href="/habit-tracker" aria-label="습관 트래커 전체 보기">
                 <ArrowUpRight size={17} />
               </WidgetLink>
-              {chrome.hideButton}
+              {chrome.actions}
             </WidgetHeaderActions>
           </WidgetHeader>
 
@@ -2077,7 +2089,7 @@ function PropigDashboardSession() {
               <WidgetLink href="/bucket-list" aria-label="버킷리스트 전체 보기">
                 <ArrowUpRight size={17} />
               </WidgetLink>
-              {chrome.hideButton}
+              {chrome.actions}
             </WidgetHeaderActions>
           </WidgetHeader>
 
@@ -2205,7 +2217,7 @@ function PropigDashboardSession() {
             <WidgetLink href="/todo-list" aria-label="할일 일정표 전체 보기">
               <ArrowUpRight size={17} />
             </WidgetLink>
-            {chrome.hideButton}
+            {chrome.actions}
           </WidgetHeaderActions>
         </WidgetHeader>
 
@@ -2411,7 +2423,7 @@ function PropigDashboardSession() {
           <SortableContext items={visibleWidgetIds} strategy={rectSortingStrategy}>
             <WidgetGrid>
               {visibleWidgetIds.map((id) => (
-                <SortableWidget key={id} id={id} label={WIDGET_LABELS[id]} onHide={hideWidget}>
+                <SortableWidget key={id} id={id} label={WIDGET_LABELS[id]} onHide={hideWidget} canDetach={canDetach}>
                   {(chrome) => renderWidget(id, chrome)}
                 </SortableWidget>
               ))}

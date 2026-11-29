@@ -164,6 +164,8 @@ async function checkDashboardBrands() {
     ['dashboard URL in a browser', { search: '?windows=dashboard' }, '그뚠웹'],
     ['Windows market widget', { bridge: true, path: '/propig/desktop/market' }, '그뚠뎃'],
     ['market widget URL in a browser', { path: '/propig/desktop/market' }, '그뚠웹'],
+    ['Windows menu widget', { bridge: true, path: '/propig/desktop/menu', search: '?widget=calculator' }, '그뚠뎃'],
+    ['menu widget URL in a browser', { path: '/propig/desktop/menu', search: '?widget=calculator' }, '그뚠웹'],
   ];
   try {
     for (const [name, env, expected] of cases) {
@@ -334,7 +336,8 @@ function marketFixture(auth, host) {
 
 async function checkMarketReconnect() {
   const auth = { currentUser: null, loading: true };
-  const { Market, connection, requests, storageCalls, linked } = marketFixture(auth, { isWindowsDashboard: false });
+  const host = { isWindowsDashboard: false, isWindowsMenuWidget: false };
+  const { Market, connection, requests, storageCalls, linked } = marketFixture(auth, host);
   const accountKey = 'fixture-first-account', secondKey = 'fixture-second-account', guestKey = 'fixture-guest-market';
   let view, compact = false;
   const render = () => element(Market, { compact });
@@ -501,6 +504,15 @@ async function checkMarketReconnect() {
     await act(async () => button('계정 연결 해제').props.onClick());
     assert.equal(linked.size, 0);
     assert.match(renderedText(view.root), /이 기기에서 자동 연결/);
+
+    host.isWindowsMenuWidget = true;
+    window.location.pathname = '/propig/desktop/menu';
+    const beforeDashboardWidget = storageCalls.length;
+    await reopen();
+    expectPrompt();
+    assert.equal(inputs('checkbox').length, 1);
+    assert.equal(inputs('checkbox')[0].props.checked, false, 'account sharing in a detached dashboard requires consent');
+    assert.equal(storageCalls.length, beforeDashboardWidget, 'a detached InPrivate dashboard never reads a permanent device key');
   } finally {
     await act(async () => view.unmount());
     delete window.chrome;
@@ -591,7 +603,33 @@ async function checkAccountAndBridge() {
     await act(async () => view.update(element(Board)));
     assert.notEqual(window.location.href, 'propig-widgets:market');
     assert(view.root.findAllByType('a').some(link => link.props.href === 'propig-widgets:market' && renderedText(link) === '바탕화면에 띄우기'));
-    host.isWindowsDashboard = false;
+    const previousLocation = window.location;
+    window.location = new URL('https://widget.example/propig/pc-widgets?panel=market&keep=1#pc');
+    const activeHistory = {
+      state: { nextRoute: 'pc-widgets' },
+      replaceState(state, _title, url) {
+        this.state = state;
+        window.location = new URL(url, window.location);
+      },
+    };
+    window.history = activeHistory;
+    try {
+      for (const { id, label } of contract.pcPanels) {
+        await act(async () => choosePanel(label).props.onClick());
+        assert.equal(window.location.searchParams.get('panel'), id, `Windows must detach the visible ${id} panel`);
+        assert.equal(window.location.searchParams.get('keep'), '1');
+        assert.equal(window.location.hash, '#pc');
+        assert.equal(activeHistory.state.nextRoute, 'pc-widgets');
+      }
+      host.isWindowsDashboard = false;
+      const beforeWebSelection = window.location.href;
+      await act(async () => choosePanel('달력').props.onClick());
+      assert.equal(window.location.href, beforeWebSelection, 'ordinary web panel selection keeps its existing URL');
+    } finally {
+      window.location = previousLocation;
+      delete window.history;
+      host.isWindowsDashboard = false;
+    }
   } finally { await act(async () => view.unmount()); }
 
   const response = (id, data) => bridge.dispatchEvent(new MessageEvent('message', {
@@ -632,6 +670,112 @@ async function checkAccountAndBridge() {
   assert.equal(timers.size, 0, 'board timers stop on unmount');
 }
 
+async function checkMenuWidgets(store) {
+  const auth = { currentUser: null };
+  const context = { useAuth: () => ({ currentUser: auth.currentUser, loading: false }) };
+  const session = load('../../../components/desktop/DesktopSession.tsx', {
+    '@/contexts/AuthContext': context, '@/firebase/config': { auth },
+    'firebase/auth': {
+      inMemoryPersistence: 'memory', async setPersistence(_, mode) { assert.equal(mode, 'memory'); },
+      async signInWithCustomToken() { return { user: auth.currentUser = { uid: 'fixture-menu-account' } }; },
+      async signOut() { auth.currentUser = null; },
+    },
+  });
+  const screenModules = {
+    dashboard: '@/components/propig/PropigDashboard', store: '@/components/propig/PropigStore',
+    'memo-workspace': '../../memos/page', 'todo-planner': '@/components/todo-list/TodoListApp',
+    bucket: '@/app/bucket-list/page', bookmarks: '@/app/bookmarks/page',
+    'sticky-notes': '@/app/sticky-notes/page', guide: '../../about/WidgetGuide', habit: '@/components/habits/HabitTrackerApp',
+  };
+  const screens = Object.fromEntries(Object.entries(screenModules).map(([id, file]) => [
+    file, { __esModule: true, default: props => element('output', { ...props, 'data-screen': id === 'habit' ? 'habit-' + props.initialView : id }) },
+  ]));
+  // Use the actual calculator to verify that an approved window can read and operate on its account's data.
+  const styledTag = tag => () => tag;
+  const styled = new Proxy(styledTag, { get: (_factory, tag) => styledTag(tag) });
+  const calculator = load('../../../components/propig/PropigCalculator.tsx', {
+    '@/contexts/AuthContext': context, '@/firebase/config': { db: {} },
+    '@/app/propig/_lib/dashboardBrand': { useDashboardBrand: () => '그뚠뎃' },
+    'styled-components': { __esModule: true, default: styled, keyframes: () => '' }, sonner: { toast: { success() {} } },
+    'firebase/firestore': {
+      doc: (_db, ...segments) => segments.join('/'),
+      onSnapshot(ref, next) {
+        assert.equal(ref, 'users/fixture-menu-account/propigCalculator/workspace');
+        next({ exists: () => true, data: () => ({ expression: '6×7' }) });
+        return () => {};
+      },
+    },
+  });
+  const Page = load('../desktop/menu/page.tsx', {
+    ...screens, '@/components/propig/PropigCalculator': calculator,
+    '@/components/desktop/DesktopSession': session, '@/constants/propigStore': store,
+    'next/navigation': { useSearchParams: () => new URLSearchParams(window.location.search) },
+  }).default;
+  const previousLocation = window.location, messages = [];
+  const bridge = Object.assign(new EventTarget(), { postMessage: message => messages.push(message) });
+  let view;
+  async function open(id) {
+    window.location = new URL('https://widget.example/propig/desktop/menu');
+    window.location.searchParams.set('widget', id);
+    await act(async () => { if (view) view.update(element(Page)); else view = create(element(Page)); });
+  }
+  async function reply(requestId) {
+    await act(async () => bridge.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'workspace-session', version: 1, requestId, uid: 'fixture-menu-account', customToken: 'fixture.header.signature',
+    } })));
+  }
+  try {
+    await open('calculator');
+    assert.match(renderedText(view.root), /Windows 앱에서 열어/);
+    window.crypto = require('node:crypto').webcrypto;
+    window.chrome = { webview: bridge };
+    for (const id of ['', 'unknown', '__proto__', 'dock/share-on']) {
+      await open(id);
+      assert.equal(view.root.findAllByType('output').length, 0);
+      assert.equal(messages.length, 0, 'unregistered screen IDs cannot start an authenticated session');
+    }
+    const ids = [...Object.keys(screenModules).filter(id => id !== 'habit'), 'calculator',
+      ...['daily', 'stats', 'manage', 'manual'].map(view => 'habit-' + view)];
+    for (const id of ids) {
+      await open(id);
+      const ready = messages.at(-1);
+      assert.equal(ready.type, 'workspace-ready', id);
+      if (id === 'dashboard') await reply('unrelated-session-id');
+      assert.equal(view.root.findAllByType('output').length, 0, 'private screens await the matching session');
+      await reply(ready.requestId);
+      assert.equal(messages.at(-1).type, 'workspace-connected', id);
+      if (id === 'calculator') {
+        assert.equal(view.root.findByType('input').props.value, '6×7');
+        await act(async () => view.root.findAllByType('button').find(b => b.props['aria-label'] === '계산').props.onClick());
+        assert.equal(view.root.findByType('input').props.value, '42');
+        continue;
+      }
+      const screen = view.root.findByType('output').props;
+      assert.equal(screen['data-screen'], id);
+      if (id === 'store') {
+        screen.onOpenDashboard();
+        assert.equal(messages.at(-1).target, '/propig');
+        for (const app of store.PROPIG_STORE_APPS.filter(app => app.status === 'available')) {
+          screen.onOpenApp(app.id);
+          assert.deepEqual(messages.at(-1), { version: 1, requestId: ready.requestId, type: 'workspace-open', target: app.path });
+        }
+      } else if (id === 'habit-daily') {
+        screen.onViewChange('stats');
+        assert.equal(messages.at(-1).target, '/habit-tracker/stats');
+        screen.onWorkspaceWrite();
+        assert.equal(messages.at(-1).type, 'workspace-records-changed');
+      } else if (id === 'dashboard') {
+        screen.onOpenRoute('/bucket-list');
+        assert.equal(messages.at(-1).target, '/bucket-list');
+      }
+    }
+  } finally {
+    if (view) await act(async () => view.unmount());
+    window.location = previousLocation;
+    delete window.crypto; delete window.chrome;
+  }
+}
+
 async function main() {
   const sample = checkDecoder();
   const store = load('../../../constants/propigStore.ts');
@@ -648,6 +792,8 @@ async function main() {
     await checkDashboardBrands();
     await checkMarketReconnect();
     console.log('PASS dashboard host names, saved market connections and profile isolation.');
+    await checkMenuWidgets(store);
+    console.log('PASS desktop menu widgets: 13 screen selections, account handshake, calculator interaction and app navigation.');
     await checkAccountAndBridge();
     await checkPanels(sample);
   } finally {
