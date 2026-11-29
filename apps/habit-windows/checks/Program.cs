@@ -89,6 +89,18 @@ StartupChecks.Run();
 WidgetSessionChecks.CheckPreferences();
 WidgetSessionChecks.CheckMenuWidgets();
 TemperatureChecks.CheckReadings();
+var adapter = Guid.NewGuid();
+var counters = new PcSystemResources.NetworkCounters(adapter, 1000, 100, 200);
+var next = counters with { AtMilliseconds = 3000, Received = 2100, Sent = 700 };
+Check(PcSystemResources.Rate(counters, next) == new PcNetworkRate(1000, 250) &&
+    PcSystemResources.Rate(next, next with { AtMilliseconds = 5000 }) == new PcNetworkRate(0, 0),
+    "Derive both byte rates from elapsed time and preserve an idle link.");
+Check(PcSystemResources.Rate(null, next) == null &&
+    PcSystemResources.Rate(counters, next with { Adapter = Guid.NewGuid() }) == null &&
+    PcSystemResources.Rate(counters, next with { Received = 0 }) == null &&
+    PcSystemResources.Rate(counters, next with { AtMilliseconds = 1000 }) == null &&
+    PcSystemResources.Rate(counters, next with { AtMilliseconds = 300000 }) == null,
+    "Do not compare counters across adapters, counter resets or sleep.");
 Check(PcWidgetWindows.PanelId(DesktopSurface.Market) == "market" &&
     PcWidgetWindows.FromCommandLine(["propig-widgets:market"]) == "market" &&
     PcWidgetWindows.FromCommandLine(["propig-widgets:market/other"]) == null,
@@ -125,5 +137,6 @@ if (args.Contains("--live"))
     Console.WriteLine("Providers: " + string.Join(", ", live.Usage!.Providers.Select(p => p.Id + "=" + p.Status)));
     Console.WriteLine($"GPU temperature={live.Sensors?.GpuTemp}, GPU load={live.Sensors?.Gpu}, CPU temperature={live.Sensors?.CpuTemp}");
     Console.WriteLine($"MiraBox connected={live.Mirabox?.Online}, visible keys={live.Mirabox?.Slots.Length}, supported keys={live.Mirabox?.Slots.Count(s => s.Runnable)}");
+    Console.WriteLine("System resources: " + JsonSerializer.Serialize(new { live.System.Drives, live.System.Network }, PcWidgetSampler.Json));
 }
 Console.WriteLine("PASS CPU temperature providers, stock widget activation, native sampling, deck layout, optional quota connections and expiry.");
