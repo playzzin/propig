@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
-import { CalendarDays, ChartCandlestick, Clock3, Cpu, Gauge, Grid2X2, Monitor, PanelsTopLeft, Settings2 } from 'lucide-react';
+import { CalendarDays, ChartCandlestick, Clock3, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, NotebookPen, PanelsTopLeft, Settings2, Target } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
 import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
@@ -24,6 +24,12 @@ type Bridge = {
 };
 const MarketDashboard = dynamic(() => import('../market/MarketDashboard'));
 const icons = { system: Cpu, clock: Clock3, calendar: CalendarDays, usage: Gauge, mirabox: Grid2X2, dock: PanelsTopLeft, market: ChartCandlestick };
+const everydayWidgets = [
+  { label: '할 일', icon: ListTodo, entries: [{ id: 'todo', label: '빠른 할 일' }, { id: 'todo-planner', label: '전체 일정표' }] },
+  { label: '버킷리스트', icon: Target, entries: [{ id: 'bucket', label: '버킷리스트 열기' }] },
+  { label: '메모', icon: NotebookPen, entries: [{ id: 'memo', label: '빠른 메모' }, { id: 'memo-workspace', label: '메모장 전체 보기' }, { id: 'sticky-notes', label: '스티커 메모' }] },
+  { label: '습관', icon: ListChecks, entries: [{ id: 'habit', label: '오늘 습관' }, { id: 'habit-daily', label: '습관 기록' }] },
+];
 const subscribeRoute = () => () => {};
 const initialPanel = (): PcPanel => { const p = new URLSearchParams(window.location.search).get('panel'); return isPcPanel(p) ? p : 'system'; };
 const serverPanel = (): PcPanel => 'system';
@@ -133,6 +139,20 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
         </a>}
       </div>
     </header>
+    {!desktop && <section className={styles.everyday} aria-labelledby="everyday-widgets-title">
+      <h2 id="everyday-widgets-title">생활 위젯</h2>
+      <p>그뚠뎃에서 바탕화면 위젯으로 열립니다.</p>
+      <div className={styles.everydayGrid}>
+        {everydayWidgets.map(({ label, icon: Icon, entries }) => <div key={label} className={styles.everydayGroup}>
+          <h3><Icon size={17} aria-hidden="true"/>{label}</h3>
+          <div className={styles.actions}>
+            {entries.map(entry => <a key={entry.id} className={styles.option} href={'propig-widgets:' + entry.id}>
+              {entry.label}
+            </a>)}
+          </div>
+        </div>)}
+      </div>
+    </section>}
     {!desktop && <nav className={styles.tabs} aria-label="PC 위젯 선택">
       {pcPanels.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}

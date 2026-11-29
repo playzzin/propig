@@ -16,8 +16,8 @@ internal sealed class WidgetTray : IDisposable
         using var stream = Application.GetResourceStream(ProPigWindow.IconResource).Stream;
         using var source = new Icon(stream);
         icon = (Icon)source.Clone();
-        menu.Items.Add("그뚠뎃 열기", null, (_, _) => dashboard());
         menu.Items.Add("위젯 관리…", null, (_, _) => manage());
+        menu.Items.Add("대시보드", null, (_, _) => dashboard());
         var widgets = new Forms.ToolStripMenuItem("위젯");
         menu.Items.Add(widgets);
         menu.Items.Add(new Forms.ToolStripSeparator());

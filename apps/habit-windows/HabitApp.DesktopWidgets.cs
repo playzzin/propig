@@ -19,7 +19,6 @@ internal sealed partial class HabitApp
     private readonly Dictionary<string, int> changedScales = new();
     private readonly Dictionary<(string Id, string Part), bool> changedParts = new();
     private readonly DispatcherTimer savePlacement = new();
-    private WidgetManager? manager;
     private WidgetSettings? settings;
     private WidgetTray? tray;
     private bool exiting;
@@ -38,7 +37,7 @@ internal sealed partial class HabitApp
             System.Diagnostics.Trace.TraceWarning("Could not read desktop widget layout: {0}", error.Message);
         }
         savePlacement.Tick += (_, _) => FlushPlacement();
-        tray = new WidgetTray(ShowMain, ShowManager, AvailableWidgets, IsWidgetOpen, ToggleManagedWidget, ExitApp);
+        tray = new WidgetTray(ShowDashboard, ShowManager, AvailableWidgets, IsWidgetOpen, ToggleManagedWidget, ExitApp);
         if (!startup) ShowMain();
         var createShortcut = CreateDesktopShortcut(showResult: false, preserveMissing: choices.DesktopShortcutCreated);
         await Run(async () =>
@@ -82,7 +81,7 @@ internal sealed partial class HabitApp
     {
         foreach (var entry in WidgetEntry.ToRestore(savedLayout, firebase.Uid).ToArray())
             OpenManagedWidget(entry, restore: true);
-        manager?.Refresh();
+        manager.Refresh();
         if (pendingPanel is string id) ActivatePanel(id);
     }
 
@@ -93,17 +92,17 @@ internal sealed partial class HabitApp
         CloseDesktopWidgets();
     }
 
-    private void ShowManager()
+    private void ShowManager() => NavigateMain(dashboard: false);
+
+    private void ShowDashboard() => NavigateMain(dashboard: true);
+
+    private void NavigateMain(bool dashboard)
     {
         if (exiting) return;
-        if (manager == null)
-        {
-            manager = new WidgetManager(AvailableWidgets, IsWidgetOpen, ToggleManagedWidget, ShowWidgetSettings);
-            manager.Window.Closed += (_, _) => manager = null;
-            manager.Window.Show();
-        }
-        if (manager.Window.WindowState == WindowState.Minimized) manager.Window.WindowState = WindowState.Normal;
-        manager.Window.Activate();
+        configureWidget = false;
+        showDashboard = dashboard && firebase.Uid != null;
+        if (main.IsVisible) PaintMain();
+        ShowMain();
     }
 
     private void ShowWidgetSettings(WidgetEntry entry) => ShowWidgetSettings(entry, null);
@@ -132,8 +131,8 @@ internal sealed partial class HabitApp
                     Apply();
                 }, entry == WidgetEntry.Habit ? ChooseHabits : null);
             settings.Window.Owner = owner
-                ?? (manager?.Window is { IsVisible: true } managerWindow ? managerWindow : null)
-                ?? (WidgetWindow(entry) is { IsVisible: true, WindowState: not WindowState.Minimized } parent ? parent : null);
+                ?? (WidgetWindow(entry) is { IsVisible: true, WindowState: not WindowState.Minimized } parent ? parent : null)
+                ?? (main.IsVisible && main.WindowState != WindowState.Minimized ? main : null);
             if (settings.Window.Owner != null) settings.Window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
             settings.Window.Closed += (_, _) => settings = null;
             RefreshSettings(entry);
@@ -261,7 +260,7 @@ internal sealed partial class HabitApp
             changedActive[(entry, uid)] = true;
             FlushPlacement();
         }
-        manager?.Refresh();
+        manager.Refresh();
     }
 
     private void SchedulePlacementSave(TimeSpan delay)

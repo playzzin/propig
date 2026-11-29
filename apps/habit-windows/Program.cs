@@ -61,6 +61,9 @@ internal sealed partial class HabitApp
     private readonly DispatcherTimer workspaceRefresh = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780);
     private readonly ScrollViewer mainList = NewScrollViewer();
+    private readonly DockPanel catalogPanel = new();
+    private readonly ContentControl catalogToolbar = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    private readonly WidgetManager manager;
     private readonly DockPanel workspacePanel = new() { Visibility = Visibility.Collapsed };
     private readonly ContentControl workspaceToolbar = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly ContentControl workspaceBody = new()
@@ -88,6 +91,7 @@ internal sealed partial class HabitApp
     private bool busy;
     private bool loaded;
     private bool configureWidget;
+    private bool showDashboard;
     private Task<bool>? desktopShortcutOperation;
     private string? shortcutNotice;
     private readonly PcWidgetHub pcWidgets;
@@ -131,6 +135,7 @@ internal sealed partial class HabitApp
         preferences = Path.Combine(dataDirectory, "widget.json");
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, SaveChoices, ActivatePanel, lifetime.Token);
+        manager = new WidgetManager(AvailableWidgets, IsWidgetOpen, ToggleManagedWidget, entry => ShowWidgetSettings(entry, main));
         main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);
         main.Height = RestoreDimension(null, main.Height, main.MinHeight, SystemParameters.WorkArea.Height);
@@ -141,7 +146,10 @@ internal sealed partial class HabitApp
         DockPanel.SetDock(toolbarFrame, Dock.Top);
         workspacePanel.Children.Add(toolbarFrame);
         workspacePanel.Children.Add(workspaceBody);
-        main.Content = new Grid { Children = { mainList, workspacePanel } };
+        DockPanel.SetDock(catalogToolbar, Dock.Top);
+        catalogPanel.Children.Add(catalogToolbar);
+        catalogPanel.Children.Add(manager);
+        main.Content = new Grid { Children = { mainList, workspacePanel, catalogPanel } };
 
         main.Closing += (_, eventArgs) =>
         {
@@ -166,7 +174,7 @@ internal sealed partial class HabitApp
 
     internal async void ActivatePanel(string id)
     {
-        if (id == "main") { ShowMain(); return; }
+        if (id == "main") { ShowManager(); return; }
         if (!SessionRestored) { pendingPanel = id; ShowMain(); return; }
         var settingsEntry = PcWidgetWindows.SettingsEntry(id);
         if ((settingsEntry ?? WidgetEntry.ById(id)) is { } entry && entry.CanOpen(firebase.Uid))
@@ -307,7 +315,7 @@ internal sealed partial class HabitApp
             widgetLayout = null;
             widgetDate = null;
             widgetWeekEnd = null;
-            manager?.Refresh();
+            manager.Refresh();
         };
         widget = window;
         ShowWidget(window, WidgetEntry.Habit, restore);
@@ -373,7 +381,7 @@ internal sealed partial class HabitApp
             window.Top = Math.Min(top, Math.Max(area.Top, area.Bottom - window.Height));
         }
 
-        var open = Button("앱 열기", () => { ShowMain(); return Task.CompletedTask; });
+        var open = Button("위젯 관리", () => { ShowManager(); return Task.CompletedTask; });
         open.IsEnabled = true;
         var toolbar = new Border
         {
@@ -424,7 +432,7 @@ internal sealed partial class HabitApp
             body.Content = null;
             renderer?.Dispose();
             desktopWidgets.Remove(surface);
-            manager?.Refresh();
+            manager.Refresh();
         };
 
         desktopWidgets.Add(surface, window);
@@ -502,16 +510,24 @@ internal sealed partial class HabitApp
     {
         var uid = firebase.Uid;
         if (desktopWorkspace != null && desktopWorkspace.AccountUid != uid) CloseWorkspace();
-        var nativeScreen = uid == null || configureWidget;
-        mainList.Visibility = nativeScreen ? Visibility.Visible : Visibility.Collapsed;
-        workspacePanel.Visibility = nativeScreen ? Visibility.Collapsed : Visibility.Visible;
-        if (uid == null || configureWidget)
+        var habitSettings = uid != null && configureWidget;
+        var dashboard = uid != null && showDashboard && !habitSettings;
+        mainList.Visibility = habitSettings ? Visibility.Visible : Visibility.Collapsed;
+        workspacePanel.Visibility = dashboard ? Visibility.Visible : Visibility.Collapsed;
+        catalogPanel.Visibility = dashboard || habitSettings ? Visibility.Collapsed : Visibility.Visible;
+        if (habitSettings)
         {
             PaintWindow(compact: false);
             return;
         }
+        if (!dashboard || uid == null)
+        {
+            PaintWidgetCatalog(uid);
+            return;
+        }
 
         var actions = new WrapPanel { Margin = new Thickness(12, 8, 6, 2) };
+        actions.Children.Add(Button("PC 위젯", () => { ShowManager(); return Task.CompletedTask; }, primary: true));
         actions.Children.Add(CreateWidgetsMenu());
         openMenuWidget = Button("바탕화면 위젯으로 열기", () =>
         {
@@ -540,6 +556,34 @@ internal sealed partial class HabitApp
         if (busy && desktopWorkspace == null) toolbar.Children.Add(Text("Windows 앱 연결 확인 중", 12, Muted));
         workspaceToolbar.Content = toolbar;
         if (desktopWorkspace == null && !busy) OpenWorkspace(uid);
+    }
+
+    private void PaintWidgetCatalog(string? uid)
+    {
+        var title = Text("바탕화면 위젯", 24);
+        title.FontWeight = FontWeights.SemiBold;
+        var actions = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
+        actions.Children.Add(CreateWidgetsMenu());
+        var header = new StackPanel { Margin = new Thickness(16, 12, 16, 0), Children = { title } };
+        if (uid == null)
+        {
+            if (!SessionRestored) header.Children.Add(Text("계정 연결을 확인하는 중입니다.", 13, Muted));
+            else
+            {
+                header.Children.Add(Text("할 일·버킷리스트·메모·습관 위젯을 사용하려면 로그인하세요.", 13, Muted));
+                if (status != "기존 ProPig 계정으로 로그인") header.Children.Add(Text(status, 12, Muted));
+                actions.Children.Add(Button("ProPig Google 로그인", ConnectAccount, primary: true));
+            }
+        }
+        else
+        {
+            actions.Children.Add(Button("대시보드", () => { ShowDashboard(); return Task.CompletedTask; }));
+            actions.Children.Add(Button("로그아웃", SignOut));
+        }
+        header.Children.Add(actions);
+        if (shortcutNotice != null) header.Children.Add(ShortcutNotice());
+        catalogToolbar.Content = header;
+        manager.Refresh();
     }
 
     private void UpdateMenuWidgetButtons()
@@ -594,10 +638,21 @@ internal sealed partial class HabitApp
         CloseWorkspace();
         SuspendAccountWidgets();
         configureWidget = false;
+        showDashboard = false;
         firebase.SignOut();
         RestoreWidgets();
         return Read();
     }, "로그아웃을 완료하지 못했습니다.");
+
+    private Task ConnectAccount() => Run(async () =>
+    {
+        await firebase.ConnectAsync(lifetime.Token);
+        var guestWindows = WidgetEntry.All.Where(entry => entry.CanOpen(null) && IsWidgetOpen(entry)).ToArray();
+        SuspendAccountWidgets();
+        RestoreWidgets();
+        foreach (var entry in guestWindows) OpenManagedWidget(entry);
+        await Read();
+    }, "로그인 연결에 실패했습니다. 앱에서 다시 시도해 주세요.");
 
     private TextBlock ShortcutNotice()
     {
@@ -632,19 +687,14 @@ internal sealed partial class HabitApp
         var actions = new WrapPanel { Margin = compact ? new Thickness(0) : new Thickness(0, 0, 0, 6) };
         if (compact)
         {
-            var open = Button("앱 열기", () => { ShowMain(); return Task.CompletedTask; });
+            var open = Button("위젯 관리", () => { ShowManager(); return Task.CompletedTask; });
             actions.Children.Add(open);
         }
         if (uid != null)
         {
             if (!compact)
             {
-                actions.Children.Add(Button("그뚠뎃 본창으로 돌아가기", () =>
-                {
-                    configureWidget = false;
-                    PaintMain();
-                    return Task.CompletedTask;
-                }, primary: true));
+                actions.Children.Add(Button("PC 위젯으로 돌아가기", () => { ShowManager(); return Task.CompletedTask; }, primary: true));
             }
             actions.Children.Add(Button("새로고침", async () => await Run(Read, "기록을 불러오지 못했습니다.")));
         }
@@ -663,15 +713,6 @@ internal sealed partial class HabitApp
 
         if (uid == null)
         {
-            stack.Children.Add(Button("ProPig Google 로그인", async () => await Run(async () =>
-            {
-                await firebase.ConnectAsync(lifetime.Token);
-                var guestWindows = WidgetEntry.All.Where(entry => entry.CanOpen(null) && IsWidgetOpen(entry)).ToArray();
-                SuspendAccountWidgets();
-                RestoreWidgets();
-                foreach (var entry in guestWindows) OpenManagedWidget(entry);
-                await Read();
-            }, "로그인 연결에 실패했습니다. 앱에서 다시 시도해 주세요."), primary: true));
             scroller.ScrollToTop();
             return;
         }
