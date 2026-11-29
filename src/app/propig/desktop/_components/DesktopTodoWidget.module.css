@@ -26,6 +26,25 @@
   background: #15252e;
 }
 
+:global(html[data-widget-chrome='glass']) .widget {
+  --surface: var(--bg-base);
+  --line: var(--border-medium);
+  --muted: var(--text-muted);
+  --gutter: var(--widget-gutter);
+  background: transparent;
+}
+
+:global(html[data-widget-chrome='glass']) .header {
+  gap: 6px;
+  padding-block: 6px;
+  border: 0;
+  background: transparent;
+}
+
+:global(html[data-widget-chrome='glass']) .header .icon { display: none; }
+
+:global(html[data-widget-chrome='glass']) .composer { padding-block: 8px; gap: 6px; }
+
 .header h1,
 .groupHeading h2,
 .empty,

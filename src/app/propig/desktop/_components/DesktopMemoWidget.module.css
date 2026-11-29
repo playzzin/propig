@@ -17,6 +17,43 @@
   scrollbar-width: thin;
 }
 
+:global(html[data-widget-chrome='glass']) .widget {
+  --memo-surface: var(--bg-card);
+  --memo-line: var(--border-medium);
+  --memo-ink: var(--text-main);
+  --memo-muted: var(--text-muted);
+  --memo-accent: var(--primary-light);
+
+  padding: var(--widget-gutter);
+  background: transparent;
+  scrollbar-color: inherit;
+}
+
+:global(html[data-widget-chrome='glass']) .heading { gap: 5px; padding-bottom: 6px; }
+
+:global(html[data-widget-chrome='glass']) .heading:has([data-memo-heading='list']) {
+  justify-content: flex-start;
+}
+
+:global(html[data-widget-chrome='glass']) .heading [data-memo-heading='list'] {
+  display: none;
+}
+
+:global(html[data-widget-chrome='glass']) .heading:has([data-memo-heading='list']) .search {
+  flex: 1 1 6.25rem;
+}
+
+:global(html[data-widget-chrome='glass']) .noteButton:enabled:hover { background: var(--bg-elevated); }
+
+:global(html[data-widget-chrome='glass']) .notes { gap: 5px; }
+:global(html[data-widget-chrome='glass']) .noteButton { min-height: 48px; padding-block: 4px; }
+:global(html[data-widget-chrome='glass']) .preview { margin-top: 2px; }
+
+:global(html[data-widget-chrome='glass']) .composer textarea {
+  border: 0;
+  border-inline-start: 2px solid var(--note-color);
+}
+
 .heading,
 .editorHeader,
 .actions,

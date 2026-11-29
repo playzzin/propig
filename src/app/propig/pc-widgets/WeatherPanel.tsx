@@ -147,7 +147,7 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
   return (
     <section className={clock.panel} aria-label="시계와 날씨">
       <header className={clock.header}>
-        <h2>시계<span className={styles.weatherInfo}> · 날씨</span></h2>
+        <h2 className={styles.caption}>시계<span className={styles.weatherInfo}> · 날씨</span></h2>
         <div className={styles.controls}>
           <select className={styles.city} aria-label="예보 지역" value={(city ?? forecastCities[0]).station}
             onChange={event => choose(event.target.value)}>
