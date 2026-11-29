@@ -66,6 +66,48 @@
 .system { display: flex; flex-wrap: wrap; align-items: stretch; gap: .85rem; }
 .system > * { flex: 1 1 100%; min-width: 0; }
 .system > .chip { flex: 1 1 10.4rem; }
+.systemSection {
+  border: 1px solid var(--border-subtle, var(--pc-line));
+  border-radius: .8rem;
+  background: color-mix(in srgb, var(--pc-tile) 64%, var(--pc-surface));
+}
+.systemSummary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .45rem;
+  min-height: 2.7rem;
+  padding: .55rem .75rem;
+  border-radius: inherit;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 650;
+}
+.systemSummary::-webkit-details-marker { display: none; }
+.systemSummary > svg { grid-column: 3; color: var(--pc-accent); }
+.systemSection[open] > .systemSummary > svg { transform: rotate(180deg); }
+.systemSummary:hover { background: color-mix(in srgb, var(--pc-accent) 9%, transparent); }
+.systemPreview {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--pc-muted);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .75rem;
+  font-weight: 500;
+}
+.systemContent { display: grid; gap: .65rem; padding: .65rem .75rem .78rem; border-top: 1px solid var(--pc-line); }
+.systemContent .sources { border-top: 0; padding-top: 0; }
+.hardwareDetails { display: grid; gap: .28rem; font-size: .8rem; }
+.hardwareDetails > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: .5rem;
+  align-items: baseline;
+}
+.hardwareDetails dt { color: var(--pc-muted); }
+.hardwareDetails dd { font-weight: 620; text-align: right; }
 .quotaGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.4rem), 1fr)); gap: .65rem; }
 .chip, .provider, .flow {
   display: grid;
@@ -260,6 +302,8 @@
   :global(html[data-desktop-widget]) .providerList,
   :global(html[data-desktop-widget]) .resourceMeters { gap: .48rem; }
   :global(html[data-desktop-widget]) .system > .chip { flex-basis: 9rem; }
+  :global(html[data-desktop-widget]) .systemSummary { min-height: 2.35rem; padding: .4rem .55rem; }
+  :global(html[data-desktop-widget]) .systemContent { padding: .45rem .55rem .55rem; }
   :global(html[data-desktop-widget]) :is(.chip, .provider, .flow) { gap: .4rem; padding: .45rem .55rem; }
   :global(html[data-desktop-widget]) .metric { gap: .24rem; }
   :global(html[data-desktop-widget]) .chart li { grid-template-rows: auto 2.6rem auto; }

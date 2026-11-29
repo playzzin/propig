@@ -1,8 +1,8 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import {
-  Activity, AppWindow, ArrowUpRight, Ban, Blocks, Bot, ChartNoAxesCombined, Cloud, Cpu,
+  Activity, AppWindow, ArrowUpRight, Ban, Blocks, Bot, ChartNoAxesCombined, ChevronDown, Cloud, Cpu,
   Download, ExternalLink, Folder, FolderOpen, GitBranch, Globe, Grid2X2, HardDrive, Keyboard, LayoutGrid,
   MessageCircle, Monitor, PanelBottom, PanelsTopLeft, Settings, Sparkles, SquareTerminal,
   type LucideIcon,
@@ -95,72 +95,148 @@ function Meter({ label, value, detail }: { label: string; value: number | null |
   );
 }
 
-export function SystemPanel({ system, sensors, onSensorHelp }: { system: PcSystem | null; sensors: PcSensors | null; onSensorHelp?: () => void }) {
+function SystemSection({ desktop, part, title, preview, initiallyOpen, children }: {
+  desktop: boolean; part: string; title: string; preview?: string | null; initiallyOpen?: boolean; children: ReactNode;
+}) {
+  if (!desktop) return children;
+  return (
+    <details className={styles.systemSection} data-widget-part={part} open={initiallyOpen}>
+      <summary className={styles.systemSummary}>
+        <span>{title}</span>
+        {preview && <span className={styles.systemPreview}>{preview}</span>}
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <div className={styles.systemContent}>{children}</div>
+    </details>
+  );
+}
+
+function HardwareDetails({ values, part }: { values: [string, string | null][]; part?: string }) {
+  const available = values.filter(([, value]) => value !== null);
+  return available.length > 0 ? (
+    <dl className={styles.hardwareDetails} data-widget-part={part}>
+      {available.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>
+  ) : <p className={styles.model} data-widget-part={part}>확인 가능한 정보가 없습니다.</p>;
+}
+
+function formatPercent(value: number | null | undefined) {
+  const amount = percent(value);
+  return amount === null ? null : `${numberFormat.format(amount)}%`;
+}
+
+export function SystemPanel({ system, sensors, onSensorHelp, desktop = false }: {
+  system: PcSystem | null; sensors: PcSensors | null; onSensorHelp?: () => void; desktop?: boolean;
+}) {
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
   const drives = system?.drives ?? [];
   const network = system?.network;
+  const hardware = desktop ? system?.hardware : undefined;
   const chips = [
-    { title: 'CPU', name: system?.cpuName, load: system?.cpu, temp: sensors?.cpuTemp },
-    { title: 'GPU', name: system?.gpuName, load: sensors?.gpu, temp: sensors?.gpuTemp },
+    { part: 'cpu', title: 'CPU', name: system?.cpuName, load: system?.cpu, temp: sensors?.cpuTemp },
+    { part: 'gpu', title: 'GPU', name: system?.gpuName, load: sensors?.gpu, temp: sensors?.gpuTemp },
   ];
+  const cpuTopology = [
+    hardware?.cpuCores && `${numberFormat.format(hardware.cpuCores)}코어`,
+    hardware?.cpuThreads && `${numberFormat.format(hardware.cpuThreads)}스레드`,
+  ].filter(Boolean).join(' · ');
+  const cpuHelp = system?.cpuName && sensors?.cpuTemp == null && (
+    <details className={styles.notice} data-widget-part={desktop ? undefined : 'cpu'}>
+      <summary>CPU 온도 연결 방법</summary>
+      <p>Windows가 CPU 온도를 제공하면 자동으로 표시됩니다. 값이 비어 있으면 측정할 PC에서 Core Temp를 실행하세요. 여러 코어 온도가 있으면 가장 높은 값을 표시합니다.</p>
+      {onSensorHelp
+        ? <button className={styles.textButton} type="button" onClick={onSensorHelp}>Core Temp 공식 사이트</button>
+        : <a href="https://www.alcpu.com/CoreTemp/" target="_blank" rel="noreferrer">Core Temp 공식 사이트</a>}
+    </details>
+  );
   return (
     <section className={`${styles.panel} ${styles.system}`} aria-label="시스템 정보">
       <div className={styles.headingRow}><PanelHeading icon={Cpu} title="시스템 정보" /></div>
-      {chips.map(({ title, name, load, temp }) => (
-        <div className={styles.chip} key={title} data-widget-part={title.toLowerCase()}>
-          <div className={styles.chipHeading}>
-            <h3>{title}</h3>
-            <span>{temp == null ? (sensors ? '온도 미제공' : '온도 —') : <><span className={styles.srOnly}>{title} 온도 </span>{numberFormat.format(temp)} °C</>}</span>
+      {chips.map(({ part, title, name, load, temp }) => (
+        <SystemSection key={part} desktop={desktop} part={part} title={title} initiallyOpen={part === 'cpu'}
+          preview={[formatPercent(load), temp == null ? null : `${numberFormat.format(temp)} °C`].filter(Boolean).join(' · ')}>
+          <div className={desktop ? styles.block : styles.chip} data-widget-part={desktop ? undefined : part}>
+            {!desktop && <div className={styles.chipHeading}>
+              <h3>{title}</h3>
+              <span>{temp == null ? (sensors ? '온도 미제공' : '온도 —') : <><span className={styles.srOnly}>{title} 온도 </span>{numberFormat.format(temp)} °C</>}</span>
+            </div>}
+            {(name || (part === 'cpu' && cpuTopology)) && <p className={styles.model}>
+              {[name, part === 'cpu' ? cpuTopology : null].filter(Boolean).join(' · ')}
+            </p>}
+            <Meter label={`${title} 사용률`} value={load} />
+            {desktop && part === 'cpu' && cpuHelp}
           </div>
-          {name && <p className={styles.model}>{name}</p>}
-          <Meter label={`${title} 사용률`} value={load} />
-        </div>
+        </SystemSection>
       ))}
-      <div className={styles.resourceMeters} data-widget-part="memory">
-        <Meter label="메모리" value={system?.ram} />
-        <Meter label="커밋 메모리" value={system?.swap} />
-      </div>
-      {drives.length === 0 ? (
-        <div data-widget-part="disks"><Meter label="시스템 드라이브" value={system?.disk} /></div>
-      ) : <section className={styles.block} aria-label="저장 공간" data-widget-part="disks">
-        <div className={styles.blockHeading}><h3><HardDrive size={16} aria-hidden="true" />저장 공간</h3></div>
-        {drives.map(drive => {
-          const usedBytes = drive.totalBytes - drive.freeBytes;
-          return <div className={styles.drive} key={drive.letter}>
-            <Meter label={`${drive.letter} 드라이브`} value={100 * (usedBytes / drive.totalBytes)} />
-            <dl className={styles.driveCapacity}>
-              <div><dt>사용</dt><dd>{formatCapacity(usedBytes)}</dd></div>
-              <div><dt>전체</dt><dd>{formatCapacity(drive.totalBytes)}</dd></div>
-              <div><dt>남음</dt><dd>{formatCapacity(drive.freeBytes)}</dd></div>
+      <SystemSection desktop={desktop} part="memory" title="메모리 (RAM)" preview={formatPercent(system?.ram)} initiallyOpen>
+        {hardware && <HardwareDetails part="memory-details" values={[
+          ['RAM 종류', hardware.memoryTypes.join(' · ') || '확인 불가'],
+          ['설치 용량', hardware.memoryInstalledBytes ? formatCapacity(hardware.memoryInstalledBytes) : null],
+          ['사용 중', hardware.memoryUsedBytes !== null ? formatCapacity(hardware.memoryUsedBytes) : null],
+          ['인식 용량', hardware.memoryUsableBytes ? formatCapacity(hardware.memoryUsableBytes) : null],
+          ['동작 속도', hardware.memorySpeeds.map(speed => `${numberFormat.format(speed)} MT/s`).join(' · ') || null],
+          ['장착 모듈', hardware.memoryModules ? `${numberFormat.format(hardware.memoryModules)}개` : null],
+        ]} />}
+        <div className={styles.resourceMeters} data-widget-part={desktop ? undefined : 'memory'}>
+          <Meter label="메모리" value={system?.ram} />
+          <Meter label="커밋 메모리" value={system?.swap} />
+        </div>
+      </SystemSection>
+      {hardware && <>
+        <SystemSection desktop part="motherboard" title="메인보드" preview={hardware.boardModel ?? hardware.boardManufacturer}>
+          <HardwareDetails values={[
+            ['제조사', hardware.boardManufacturer],
+            ['모델', hardware.boardModel],
+          ]} />
+        </SystemSection>
+        <SystemSection desktop part="operating-system" title="Windows" preview={hardware.osArchitecture}>
+          <HardwareDetails values={[
+            ['Windows 빌드', hardware.osBuild?.toString() ?? null],
+            ['시스템 아키텍처', hardware.osArchitecture],
+          ]} />
+        </SystemSection>
+      </>}
+      <SystemSection desktop={desktop} part="disks" title="저장 공간"
+        preview={drives.length ? `드라이브 ${drives.length}개` : formatPercent(system?.disk)}>
+        {drives.length === 0 ? (
+          <div data-widget-part={desktop ? undefined : 'disks'}><Meter label="시스템 드라이브" value={system?.disk} /></div>
+        ) : <section className={styles.block} aria-label="저장 공간" data-widget-part={desktop ? undefined : 'disks'}>
+          {!desktop && <div className={styles.blockHeading}><h3><HardDrive size={16} aria-hidden="true" />저장 공간</h3></div>}
+          {drives.map(drive => {
+            const usedBytes = drive.totalBytes - drive.freeBytes;
+            return <div className={styles.drive} key={drive.letter}>
+              <Meter label={`${drive.letter} 드라이브`} value={100 * (usedBytes / drive.totalBytes)} />
+              <dl className={styles.driveCapacity}>
+                <div><dt>사용</dt><dd>{formatCapacity(usedBytes)}</dd></div>
+                <div><dt>전체</dt><dd>{formatCapacity(drive.totalBytes)}</dd></div>
+                <div><dt>남음</dt><dd>{formatCapacity(drive.freeBytes)}</dd></div>
+              </dl>
+            </div>;
+          })}
+        </section>}
+      </SystemSection>
+      <SystemSection desktop={desktop} part="network" title="네트워크 사용량"
+        preview={network ? `수신 ${formatTransferRate(network.receiveBytesPerSecond)}` : null}>
+        <section className={styles.block} aria-label="PC 네트워크 사용량" data-widget-part={desktop ? undefined : 'network'}>
+          {!desktop && <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>}
+          {network ? <>
+            <dl className={styles.networkRates}>
+              <div><dt>수신</dt><dd>{formatTransferRate(network.receiveBytesPerSecond)}</dd></div>
+              <div><dt>송신</dt><dd>{formatTransferRate(network.sendBytesPerSecond)}</dd></div>
             </dl>
-          </div>;
-        })}
-      </section>}
-      <section className={styles.block} aria-label="PC 네트워크 사용량" data-widget-part="network">
-        <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>
-        {network ? <>
-          <dl className={styles.networkRates}>
-            <div><dt>수신</dt><dd>{formatTransferRate(network.receiveBytesPerSecond)}</dd></div>
-            <div><dt>송신</dt><dd>{formatTransferRate(network.sendBytesPerSecond)}</dd></div>
-          </dl>
-          <p className={styles.model}>로컬 네트워크 통신 포함</p>
-        </> : <p className={styles.model}>측정값 없음</p>}
-      </section>
-      <InternetSpeedTest />
-      <dl className={styles.sources} data-widget-part="sensors">
-        {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{sensors.cpuTempSource === 'firmware' ? 'Windows CPU 온도 영역' : 'Core Temp · 최고 측정 온도'}</dd></div>}
-        <div><dt>Windows 리소스</dt><dd><Stamp value={system?.updatedAt} now={now} staleAfter={2 * minute} /></dd></div>
-        <div><dt>하드웨어 센서</dt><dd><Stamp value={sensors?.updatedAt} now={now} staleAfter={30_000} /></dd></div>
-      </dl>
-      {system?.cpuName && sensors?.cpuTemp == null && (
-        <details className={styles.notice} data-widget-part="cpu">
-          <summary>CPU 온도 연결 방법</summary>
-          <p>Windows가 CPU 온도를 제공하면 자동으로 표시됩니다. 값이 비어 있으면 측정할 PC에서 Core Temp를 실행하세요. 여러 코어 온도가 있으면 가장 높은 값을 표시합니다.</p>
-          {onSensorHelp
-            ? <button className={styles.textButton} type="button" onClick={onSensorHelp}>Core Temp 공식 사이트</button>
-            : <a href="https://www.alcpu.com/CoreTemp/" target="_blank" rel="noreferrer">Core Temp 공식 사이트</a>}
-        </details>
-      )}
+            <p className={styles.model}>로컬 네트워크 통신 포함</p>
+          </> : <p className={styles.model}>측정값 없음</p>}
+        </section>
+      </SystemSection>
+      <SystemSection desktop={desktop} part="speed-test" title="인터넷 속도 측정"><InternetSpeedTest /></SystemSection>
+      <SystemSection desktop={desktop} part="sensors" title="센서 출처와 측정 시각">
+        <dl className={styles.sources} data-widget-part={desktop ? undefined : 'sensors'}>
+          {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{sensors.cpuTempSource === 'firmware' ? 'Windows CPU 온도 영역' : 'Core Temp · 최고 측정 온도'}</dd></div>}
+          <div><dt>Windows 리소스</dt><dd><Stamp value={system?.updatedAt} now={now} staleAfter={2 * minute} /></dd></div>
+          <div><dt>하드웨어 센서</dt><dd><Stamp value={sensors?.updatedAt} now={now} staleAfter={30_000} /></dd></div>
+        </dl>
+      </SystemSection>
+      {!desktop && cpuHelp}
     </section>
   );
 }
