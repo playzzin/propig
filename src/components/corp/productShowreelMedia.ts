@@ -1,12 +1,12 @@
 const products = '/images/corp/products';
 
 export const YOUTUBE_SHORT = {
-  id: 'five-second-shift',
-  title: '출근 5초 만에 방전',
-  description: '두 손으로 키보드를 두드리던 그뚠이. 5초 뒤엔 검지 하나만 겨우 움직인다.',
-  src: '/videos/corp/youtube-five-second-shift.mp4',
-  poster: '/videos/corp/youtube-five-second-shift.webp',
-  captions: '/videos/corp/youtube-five-second-shift.vtt',
+  id: 'simplypig-intro',
+  title: '그뚠이와 서류 폭주',
+  description: '프린터가 쏟아낸 서류 더미 앞에서 그뚠이는 자동화 버튼을 누릅니다. SIMPLYPIG의 회사 인트로입니다.',
+  src: '/videos/corp/youtube-simplypig-intro.mp4',
+  poster: '/videos/corp/youtube-simplypig-intro.webp',
+  captions: '/videos/corp/youtube-simplypig-intro.vtt',
   durationMs: 20_000,
 } as const;
 
