@@ -7,7 +7,7 @@ import axe from 'axe-core';
 const base = process.env.BASE_URL || 'http://localhost:3002';
 const output = path.resolve(process.env.OUTPUT_DIR ? path.join(process.env.OUTPUT_DIR, 'content') : '.tmp-product-motion-v4');
 const productPath = '/corp/company/product-introduction';
-const defaultFilm = { id: 'geuttun-armor', asset: 'geuttun-armor-auto-fit', title: '그뚠이의 갑옷 점검', durationSeconds: 24 };
+const defaultFilm = { id: 'geuttun-armor', asset: 'geuttun-armor-gpt', title: '그뚠이의 갑옷 점검', durationSeconds: 24 };
 const duckFilm = { id: 'duck-director', title: '오리 감독의 첫 촬영' };
 const companyIntroFilm = { id: 'simplypig-intro', title: '그뚠이와 서류 폭주' };
 const filmAsset = (film, extension) => `/videos/corp/youtube-${film.asset ?? film.id}.${extension}`;
