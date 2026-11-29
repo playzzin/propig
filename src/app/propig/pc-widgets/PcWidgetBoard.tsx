@@ -33,6 +33,8 @@ const everydayWidgets = [
 const subscribeRoute = () => () => {};
 const initialPanel = (): PcPanel => { const p = new URLSearchParams(window.location.search).get('panel'); return isPcPanel(p) ? p : 'system'; };
 const serverPanel = (): PcPanel => 'system';
+const hasNativeSettings = () => (window as Window & { __geuttunCaptionSettings?: boolean }).__geuttunCaptionSettings === true;
+const noNativeSettings = () => false;
 const bridge = () => (window as Window & {chrome?: {webview?: Bridge}}).chrome?.webview;
 
 function useNativeWidget(requestId?: string, standaloneMira = false) {
@@ -115,13 +117,21 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     }
   }
   const localPanel = panel === 'clock' || panel === 'calendar' || panel === 'market';
+  const compactSystem = desktop && panel === 'system';
   const [deviceId, chooseDevice] = useState('');
   const [settings, setSettings] = useState(false);
+  const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
   const [now, setNow] = useState(0);
   const standaloneMira = desktop && panel === 'mirabox';
   const {native, waiting, action, pressLocal, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId, standaloneMira);
   const localMiraView = standaloneMira && (!native || !!native.localMiraBox);
   const cloud = useCloudDevices(desktop || localPanel ? undefined : currentUser?.uid);
+  useEffect(() => {
+    if (!desktop || !nativeSettings) return;
+    const open = () => setSettings(true);
+    window.addEventListener('geuttun-pc-connection-settings', open);
+    return () => window.removeEventListener('geuttun-pc-connection-settings', open);
+  }, [desktop, nativeSettings]);
   useEffect(() => {
     let active = true;
     queueMicrotask(() => { if (active) setNow(Date.now()); });
@@ -131,8 +141,9 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const device = cloud?.devices.find(row => row.id === deviceId) ?? cloud?.devices[0];
   const sample = desktop ? native?.sample : device?.sample;
   const onPc = sample?.source === 'windows';
+  const fresh = !!sample && now - sample.sampledAt <= 180_000;
   const stamp = sample && new Date(sample.sampledAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul'});
-  const status = sample ? ((now - sample.sampledAt > 180_000 ? '마지막 수신 ' : '측정 ') + stamp + ' · 한국 시각')
+  const status = sample ? ((fresh ? '측정 ' : '마지막 수신 ') + stamp + ' · 한국 시각')
     : desktop ? '이 PC 측정 중' : loading ? '계정 확인 중' : !currentUser ? '로그인하면 공유한 PC가 표시됩니다.'
     : cloud?.failed ? 'PC 목록을 불러오지 못했습니다.' : !cloud ? '공유한 PC 확인 중' : '공유한 PC가 없습니다.';
   const launch = (id: string) => {
@@ -143,12 +154,13 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     if (desktop) action('key/' + layoutId + '/' + index);
     else if (device) window.location.href = 'propig-widgets:press/' + device.id + '/' + layoutId + '/' + index;
   };
-  return <main className={styles.board} data-compact={desktop || undefined} data-local-mira={localMiraView || undefined}>
-    {!localMiraView && <header className={styles.heading}>
+  return <main className={styles.board} data-compact={desktop || undefined} data-compact-system={compactSystem || undefined}
+    data-local-mira={localMiraView || undefined}>
+    {!localMiraView && (!desktop || !nativeSettings) && <header className={styles.heading}>
       <div className={styles.title}><Monitor size={22} aria-hidden="true"/><h1>PC 위젯</h1></div>
       <div className={styles.actions}>
         {panel !== 'market' && (desktop ? <button type="button" className={styles.option} aria-expanded={settings} onClick={() => setSettings(!settings)}>
-          <Settings2 size={16} aria-hidden="true"/> 연결 설정
+          <Settings2 size={16} aria-hidden="true"/>{compactSystem ? 'PC 연결 설정' : '연결 설정'}
         </button> : <a className={styles.option} href={'propig-widgets:' + panel}><Monitor size={15} aria-hidden="true"/>Windows 위젯 열기</a>)}
         {!desktop && <a className={styles.option} href={'propig-widgets:settings/' + panel} aria-label={`${panelLabel} Windows 위젯 설정`}>
           <Settings2 size={16} aria-hidden="true"/>{isWindowsDashboard ? '위젯 설정' : 'Windows 위젯 설정'}
@@ -173,14 +185,15 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {pcPanels.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
-    {!localPanel && !localMiraView && <div className={styles.status}>
-      <span className={styles.dot} data-live={!!sample && now - sample.sampledAt <= 180_000 || undefined}/>{status}
+    {!localPanel && !localMiraView && (!compactSystem || !fresh) && <div className={styles.status}>
+      <span className={styles.dot} data-live={fresh || undefined}/>{status}
       {cloud && cloud.devices.length > 1 && <select aria-label="표시할 PC" value={device?.id ?? ''} onChange={e => chooseDevice(e.target.value)}>
         {cloud.devices.map(row => <option key={row.id} value={row.id}>PC · {row.id.slice(-6).toUpperCase()}</option>)}
       </select>}
     </div>}
     {desktop && settings && panel !== 'market' && <section className={styles.settings} aria-label="PC 연결 설정">
       <h2>이 PC 연결</h2>
+      {nativeSettings && <button type="button" onClick={() => setSettings(false)}>연결 설정 닫기</button>}
       <p>웹 공유를 켜면 약 1분마다 PC 모델, 사용률과 온도, 드라이브별 용량과 남은 공간, 네트워크 수신·송신 속도, AI 사용량, MiraBox 키 종류를 내 계정에 보냅니다.</p>
       <button type="button" disabled={waiting || !native} onClick={() => action(native?.sharing ? 'share-off' : 'share-on')}>{native?.sharing ? '공유 중지 및 웹 측정값 삭제' : '이 PC를 내 웹에 공유'}</button>
       {(native?.removing || native?.cloudStatus) && <p role="status">{native.removing ? '웹에서 이 PC의 측정값을 지우는 중입니다.' : native.cloudStatus}</p>}
@@ -205,7 +218,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
         {desktop && onPc && <UsageNotes key={requestId} action={action} waiting={waiting} usage={sample?.usage ?? null}/>}</>}
       {panel === 'mirabox' && (localMiraView
         ? <StandaloneMiraBoxPanel deck={native?.localMiraBox ?? null} summary={sample?.mirabox ?? null} result={native?.result}
-            waiting={waiting} settings={settings} onSettings={() => setSettings(!settings)} onRefresh={refresh} onPress={pressLocal}
+            waiting={waiting} settings={settings} onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
+            onRefresh={refresh} onPress={pressLocal}
             onControls={() => action('mira-controls')}/>
         : <MiraBoxPanel mirabox={sample?.mirabox ?? null} onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}/>)}
       {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop}/>}

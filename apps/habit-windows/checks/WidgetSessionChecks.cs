@@ -38,6 +38,9 @@ internal static class WidgetSessionChecks
         if (!condition) throw new InvalidOperationException(message);
     }
 
+    [DllImport("user32.dll")]
+    private static extern bool GetLayeredWindowAttributes(nint window, out uint key, out byte alpha, out uint flags);
+
     internal static void CheckPreferences()
     {
         var choices = JsonSerializer.Deserialize<Choices>("""{"Width":348,"DesktopWidgets":{"Memo":{"Left":32}}}""")!;
@@ -59,12 +62,32 @@ internal static class WidgetSessionChecks
             choices.Width == 348 && WidgetEntry.ToRestore(choices, null).SequenceEqual([clock]), "Closing one widget must keep other sessions and placements.");
 
         var directory = Directory.CreateTempSubdirectory("propig-layout-");
-        try { CheckLayoutMigration(choices, directory.FullName); }
+        try
+        {
+            CheckLayoutMigration(choices, directory.FullName);
+            var preferencePath = Path.Combine(directory.FullName, "shared-choices.json");
+            var first = new WidgetSettingsFile<Choices>(preferencePath);
+            var second = new WidgetSettingsFile<Choices>(preferencePath);
+            Parallel.Invoke(
+                () => first.ReadOrUpdate(() => new(), current => current.Habits["first"] = ["habit-id"]),
+                () => second.ReadOrUpdate(() => new(), current => current.PcDevices["second"] = new() { Share = true }));
+            var joined = first.ReadOrUpdate(() => new());
+            Check(joined.Habits["first"].SequenceEqual(["habit-id"]) && joined.PcDevices["second"].Share,
+                "Separate preferences writers must merge changes without losing the other change.");
+        }
         finally { directory.Delete(recursive: true); }
+        var work = new Rect(0, 0, 1200, 800);
+        var position = HabitApp.InitialWidgetPosition(work, new Size(320, 410), [new Rect(868, 12, 320, 410)]);
+        Check(position == new Point(12, 12), "A new widget must pick a different corner when the first one is occupied.");
     }
 
     internal static void CheckMenuWidgets()
     {
+        var entryUri = new Uri(FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.System));
+        Check(WidgetWebHost.IsEntry(entryUri, FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets/?panel=system") &&
+            !WidgetWebHost.IsEntry(entryUri, FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?panel=usage") &&
+            !WidgetWebHost.IsEntry(entryUri, FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?panel=system&extra=1"),
+            "Allow a canonical desktop entry reload without granting another query the renderer bridge.");
         var all = WidgetEntry.All;
         Check(all.DistinctBy(entry => entry.Id).Count() == all.Length &&
             all.DistinctBy(entry => entry.Surface).Count() == all.Length, "Every widget needs its own window and layout key.");
@@ -189,6 +212,17 @@ internal static class WidgetSessionChecks
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
             session.Write(ProtectedData.Protect(fixture, null, DataProtectionScope.CurrentUser));
         }
+        if (phase == "manage")
+        {
+            new WidgetLayoutStore(directory, null).ReadOrUpdate(layout =>
+            {
+                var calendar = layout.Placement("calendar");
+                calendar.Left = SystemParameters.VirtualScreenLeft - 500;
+                calendar.Top = SystemParameters.VirtualScreenTop - 500;
+                calendar.Width = 300;
+                calendar.Height = 360;
+            });
+        }
         if (phase == "teardown")
         {
             var layoutPath = Path.Combine(directory, "WidgetLayouts", "unpackaged.json");
@@ -307,9 +341,10 @@ internal static class WidgetSessionChecks
         const string hidden = "window.__geuttunWidgetGlass === true && document.documentElement.dataset.desktopWidget === 'clock' && getComputedStyle(document.querySelector('[data-widget-part=forecast]')).display === 'none'";
         await WaitForScript(hidden);
         var core = view.CoreWebView2;
-        Check(view.DefaultBackgroundColor.ToArgb() == System.Drawing.Color.FromArgb(17, 27, 37).ToArgb(),
+        Check(view.DefaultBackgroundColor.ToArgb() == System.Drawing.Color.FromArgb(12, 24, 27).ToArgb(),
             "WebView2 must use the same canvas color as the glass widget frame.");
-        Check(!core.Settings.IsWebMessageEnabled && !core.Settings.AreHostObjectsAllowed, "Guest display settings must keep native access disabled.");
+        Check(core.Profile.IsInPrivateModeEnabled && !core.Settings.IsWebMessageEnabled && !core.Settings.AreHostObjectsAllowed,
+            "Guest display settings must isolate the public profile and keep native access disabled.");
         Check(Math.Abs(view.ZoomFactor - 1.25) < 0.001, "The native host must apply the saved zoom inside the actual WebView2.");
         await core.ExecuteScriptAsync("window.beforeReload = true");
         core.Reload();
@@ -400,22 +435,22 @@ internal static class WidgetSessionChecks
                 Check(deck.WidgetBounds.Size == expected && work.Contains(deck.WidgetBounds),
                     "MiraBox opens at 800×520 DIPs where the current monitor's working area allows.");
                 var dpi = VisualTreeHelper.GetDpi(deck);
-                var pixels = PixelBounds(deck);
-                Check(Math.Abs(pixels[2] - expected.Width * dpi.DpiScaleX) <= 1 &&
-                    Math.Abs(pixels[3] - expected.Height * dpi.DpiScaleY) <= 1,
+                var deckPixels = PixelBounds(deck);
+                Check(Math.Abs(deckPixels[2] - expected.Width * dpi.DpiScaleX) <= 1 &&
+                    Math.Abs(deckPixels[3] - expected.Height * dpi.DpiScaleY) <= 1,
                     "The landscape dimensions map to the monitor's physical pixel scale.");
                 deck.UpdateLayout();
-                var pin = (Button)deck.Template.FindName("TopmostButton", deck);
+                var deckPin = (Button)deck.Template.FindName("PinButton", deck);
                 var native = new WindowInteropHelper(deck).Handle;
                 bool IsPinned() => (GetWindowLong(native, -20) & 8) != 0;
-                Check(pin is { IsVisible: true, IsEnabled: true, Focusable: true } && !IsPinned() &&
-                    AutomationProperties.GetName(pin) == "항상 위 켜기", "MiraBox starts unpinned with an accessible caption control.");
-                var toggle = (IInvokeProvider)new ButtonAutomationPeer(pin).GetPattern(PatternInterface.Invoke);
+                Check(deckPin is { IsVisible: true, IsEnabled: true, Focusable: true } && !IsPinned() &&
+                    AutomationProperties.GetName(deckPin) == "항상 위 켜기", "MiraBox starts unpinned with an accessible caption control.");
+                var toggle = (IInvokeProvider)new ButtonAutomationPeer(deckPin).GetPattern(PatternInterface.Invoke);
                 toggle.Invoke();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 main.Activate();
                 await Task.Delay(2200); // Allow the desktop layer to rearrange inactive windows.
-                Check(deck.Topmost && IsPinned() && AutomationProperties.GetName(pin) == "항상 위 끄기",
+                Check(deck.Topmost && IsPinned() && AutomationProperties.GetName(deckPin).Contains("켜짐"),
                     "Pinning the MiraBox survives desktop layering while it is inactive.");
                 toggle.Invoke();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -424,7 +459,7 @@ internal static class WidgetSessionChecks
                 controller.ActivatePanel("settings/mirabox");
                 var deckSettings = Find("MiraBox · 위젯 설정")!;
                 deckSettings.UpdateLayout();
-                var defaults = Visuals<RadioButton>(deckSettings).Single(button => Equals(button.Content, "기본"));
+                var defaults = Visuals<RadioButton>(deckSettings).Single(button => button.GroupName == "WidgetSize" && Equals(button.Content, "기본"));
                 Press(defaults);
                 Check(deck.WidgetBounds.Size == expected, "The settings default restores the same landscape size.");
                 deckSettings.Close();
@@ -433,7 +468,8 @@ internal static class WidgetSessionChecks
                 deck.RequestClose();
                 controller.ActivatePanel("mirabox");
                 var reopenedDeck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
-                Check(reopenedDeck.WidgetBounds == savedDeck, "MiraBox reopens at its saved custom bounds.");
+                Check(reopenedDeck.WidgetBounds == savedDeck && !reopenedDeck.Topmost,
+                    "MiraBox reopens at its saved custom bounds with pinning still off.");
                 reopenedDeck.RequestClose();
                 Console.WriteLine($"PASS MiraBox default, working area, saved placement and pin toggle at {dpi.DpiScaleX:P0} Windows DPI.");
             }
@@ -445,12 +481,31 @@ internal static class WidgetSessionChecks
             Click(Item("위젯 관리…"));
             main.UpdateLayout();
             Check(manager.IsVisible && Find("그뚠뎃 위젯 관리") == null, "All widget management shortcuts must reuse the main window.");
-            var listed = list.Items.Cast<ListBoxItem>().Select(i => (WidgetEntry)i.Tag).ToArray();
-            Check(listed.SequenceEqual(WidgetEntry.All.Where(entry => entry.CanOpen(account ? FixtureUid : null))),
-                "Widget management must list exactly the available windows.");
+            var listed = list.Items.Cast<ListBoxItem>().Select(i => i.Tag).OfType<WidgetEntry>().ToArray();
+            Check(listed.Length == WidgetEntry.All.Length && listed.ToHashSet().SetEquals(WidgetEntry.All),
+                "Widget management must list the grouped catalog for every session.");
+            var search = Visuals<TextBox>(manager).Single();
+            foreach (var term in new[] { "RAM", "메인보드" })
+            {
+                search.Text = term;
+                var results = list.Items.Cast<ListBoxItem>().Where(item => item.Visibility == Visibility.Visible).ToArray();
+                Check(results.Length == 2 && results[0].Tag == null && results[1].Tag is WidgetEntry { Id: "system" },
+                    "System aliases must show the system row and only its group heading.");
+            }
+            if (!account)
+            {
+                var locked = list.Items.Cast<ListBoxItem>().Single(item => item.Tag is WidgetEntry { Id: "system" });
+                locked.UpdateLayout();
+                Press(Visuals<Button>(locked).Single(b => Equals(b.Content, "로그인 후 열기")));
+                main.UpdateLayout();
+                Check(Find("그뚠뎃 시스템 정보 위젯") == null &&
+                    Visuals<TextBlock>(main).Any(block => block.Text == "연결 후 열기 · 시스템 정보"),
+                    "A guest can queue a private widget without opening it before connecting.");
+            }
+            search.Clear();
             if (account)
             {
-                var everyday = listed.Take(4).ToArray();
+                var everyday = listed.Where(entry => entry.Category == "바탕화면 위젯 · 빠른 기록과 계획").ToArray();
                 Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo", "bucket", "memo", "habit"]),
                     "The Windows catalog must put the four everyday widgets first.");
                 foreach (var entry in everyday)
@@ -460,9 +515,13 @@ internal static class WidgetSessionChecks
                     list.UpdateLayout();
                     var toggle = Visuals<Button>(everydayRow).Single(b => Equals(b.Content, "열기"));
                     Press(toggle);
-                    Check(Find($"그뚠뎃 {entry.Label} 위젯") is { IsVisible: true } && Equals(toggle.Content, "닫기"),
+                    var opened = Find($"그뚠뎃 {entry.Label} 위젯");
+                    Check(opened is { IsVisible: true } && Equals(toggle.Content, "창 찾기"),
                         "The main window must open the independent everyday widget: " + entry.Id);
+                    list.UpdateLayout();
                     Press(toggle);
+                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == opened, "Bringing an open widget forward must reuse its window.");
+                    Press(Visuals<Button>(everydayRow).Single(b => b.IsVisible && Equals(b.Content, "닫기")));
                     Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기"),
                         "Closing an everyday widget must update its main-window row: " + entry.Id);
                 }
@@ -546,10 +605,9 @@ internal static class WidgetSessionChecks
                 calculator.Width = 480;
                 calculator.Height = 460;
             }
-            var search = Visuals<TextBox>(manager).Single();
             search.Text = "시계";
             var row = list.Items.Cast<ListBoxItem>().Single(i => i.Tag is WidgetEntry { Id: "clock" });
-            Check(list.Items.Cast<ListBoxItem>().Count(item => item.Visibility == Visibility.Visible) == 1,
+            Check(list.Items.Cast<ListBoxItem>().Count(item => item.Tag is WidgetEntry && item.Visibility == Visibility.Visible) == 1,
                 "Searching by name should leave only the clock in the manager.");
             list.SelectedItem = row;
             list.ScrollIntoView(row);
@@ -572,8 +630,14 @@ internal static class WidgetSessionChecks
             var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                 { RoutedEvent = Control.MouseDoubleClickEvent, Source = row };
             list.RaiseEvent(click);
-            Check(Clock() is { Width: 288, Height: 324 } && Equals(action.Content, "닫기"),
+            Check(Clock() is { Width: 288, Height: 324 } && Equals(action.Content, "창 찾기"),
                 "Double-click must use the saved compact size and update the row action.");
+            var openedClock = Clock();
+            list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Control.MouseDoubleClickEvent, Source = row });
+            Check(Clock() == openedClock, "Double-click must bring an open widget forward without closing it.");
+            Check(list.Items.Cast<ListBoxItem>().First().Content is TextBlock { Text: "열린 위젯" },
+                "Opened windows belong in the first group.");
             var openOnly = Visuals<CheckBox>(manager).Single();
             openOnly.IsChecked = true;
             Press(openOnly);
@@ -587,19 +651,38 @@ internal static class WidgetSessionChecks
             var caption = (Button)clockWindow.Template.FindName("SettingsButton", clockWindow);
             var titleBar = (Border)clockWindow.Template.FindName("TitleBar", clockWindow);
             var captionAction = (Button)clockWindow.Template.FindName("WidgetActionButton", clockWindow);
-            var clockPin = (Button)clockWindow.Template.FindName("TopmostButton", clockWindow);
-            Check(!clockPin.IsVisible && !clockWindow.Topmost, "Ordinary widgets keep their existing window layering and controls.");
             Check(clockWindow.IsDesktopWidget && titleBar.ActualHeight <= 36 && Equals(titleBar.Background, Brushes.Transparent) && !captionAction.IsVisible,
                 "The widget needs an integrated glass caption and must honor the optional toolbar setting.");
             Check(caption is { IsVisible: true, IsEnabled: true, Content: Geometry } && AutomationProperties.GetName(caption) == "위젯 설정" &&
                 caption.ActualWidth >= 26 && caption.TranslatePoint(new Point(), clockWindow).X + caption.ActualWidth < clockWindow.ActualWidth,
                 "The compact caption needs an accessible, clickable settings button even at minimum width.");
+            var pin = (Button)clockWindow.Template.FindName("PinButton", clockWindow);
+            Check(pin.IsVisible && AutomationProperties.GetName(pin) == "항상 위 켜기", "The compact caption must expose its pin.");
+            var pinAction = (IInvokeProvider)new ButtonAutomationPeer(pin).GetPattern(PatternInterface.Invoke);
+            pinAction.Invoke();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(clockWindow.Topmost && AutomationProperties.GetName(pin).Contains("켜짐"),
+                "Pinning must update both topmost placement and its accessible caption state.");
+            pinAction.Invoke();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(!clockWindow.Topmost, "Unpinning must restore ordinary window placement.");
             clockWindow.Width = 320;
             ((IInvokeProvider)new ButtonAutomationPeer(caption).GetPattern(PatternInterface.Invoke)).Invoke();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             settings = Find("시계·날씨 · 위젯 설정")!;
             Check(settings.Owner == clockWindow, "The caption should open settings on the originating widget.");
             settings.UpdateLayout();
+            RadioButton OpacityOption(int percent) => Visuals<RadioButton>(settings)
+                .Single(option => AutomationProperties.GetName(option) == $"창 불투명도 {percent}%");
+            var clockHandle = new WindowInteropHelper(clockWindow).Handle;
+            Press(OpacityOption(85));
+            Check(GetLayeredWindowAttributes(clockHandle, out _, out var opacity, out var flags) && opacity == 217 && flags == 2,
+                "The widget's 85% setting must set alpha on the whole native window.");
+            Display(settings, "작업 표시줄에서 숨기기", true);
+            Check(!clockWindow.ShowInTaskbar && GetLayeredWindowAttributes(clockHandle, out _, out opacity, out _) && opacity == 217,
+                "Hiding a widget from the taskbar must preserve its opacity.");
+            Display(settings, "작업 표시줄에서 숨기기", false);
+            Press(OpacityOption(100));
             if (!account) await CheckGuestDocument(Clock()!, () => Display(settings, "7일 예보", true));
             Display(settings, "7일 예보", false);
             settings.Close();
@@ -610,14 +693,21 @@ internal static class WidgetSessionChecks
             toggleCollapse.Invoke();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(clockWindow is { IsWidgetCollapsed: true, ActualHeight: < 60 } && !content.IsVisible &&
-                AutomationProperties.GetName(fold) == "위젯 펼치기" && clockWindow.WidgetBounds.Size == expanded.Size,
+                AutomationProperties.GetName(fold) == "창 펼치기" && clockWindow.WidgetBounds.Size == expanded.Size,
                 "Folding must keep the header and the saved expanded dimensions while hiding the client area.");
             toggleCollapse.Invoke();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(!clockWindow.IsWidgetCollapsed && content.IsVisible &&
-                Math.Abs(clockWindow.ActualHeight - expanded.Height) < 2 && AutomationProperties.GetName(fold) == "위젯 접기",
+                Math.Abs(clockWindow.ActualHeight - expanded.Height) < 2 && AutomationProperties.GetName(fold) == "창 접기",
                 "Unfolding must restore the same content and height.");
             Click(Item("달력"));
+            var calendar = Find("그뚠뎃 달력 위젯")!;
+            var fixedPlacement = new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement("calendar");
+            var pixels = PixelBounds(calendar);
+            Check(Math.Abs(fixedPlacement.Left.GetValueOrDefault() - calendar.Left) < 2 &&
+                Math.Abs(fixedPlacement.Top.GetValueOrDefault() - calendar.Top) < 2 &&
+                System.Windows.Forms.Screen.AllScreens.Any(display => display.WorkingArea.Contains(pixels[0], pixels[1])),
+                "Opening an off-screen widget must immediately store its recovered position.");
             Click(Item("달력"));
             Check(Find("그뚠뎃 달력 위젯") == null && Clock() != null, "Toggling a second widget must not affect the first.");
             Click(Item(secondLabel));

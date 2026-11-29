@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ListTodo, Plus } from 'lucide-react';
+import { Check, ChevronDown, CircleAlert, ListTodo, Plus } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { auth, ensureFirestorePersistence } from '@/firebase/config';
 import {
@@ -14,6 +14,7 @@ import {
   type TodoTask,
 } from '@/services/todoListService';
 import styles from './DesktopTodoWidget.module.css';
+import shared from './DesktopWidget.module.css';
 
 const todayDisplay = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' });
 const CREATE_TASK = 'create-task';
@@ -41,39 +42,52 @@ interface TodoGroupProps {
 }
 
 function TodoGroup({ title, part, items, categories, disabled, pending, onToggle }: TodoGroupProps) {
+  const remaining = items.filter(item => !item.completed);
+  const completed = items.filter(item => item.completed);
+  const taskList = (rows: TodoOccurrence[]) => (
+    <ul className={styles.items}>
+      {rows.map((item) => {
+        const { task, completed } = item;
+        const category = categories.find(({ id }) => id === task.categoryId);
+        const details = [task.time, category?.label].filter(Boolean).join(' · ');
+
+        return (
+          <li key={task.id}>
+            <label className={styles.task} data-completed={completed}>
+              <input
+                aria-label={task.title}
+                type="checkbox"
+                checked={completed}
+                disabled={disabled || pending.has(taskWriteKey(task.id))}
+                onChange={() => onToggle(item)}
+              />
+              <span className={styles.taskBody}>
+                <strong>{task.title}</strong>
+                {details ? <span className={styles.taskDetails} data-widget-part="todo-details">{details}</span> : null}
+              </span>
+            </label>
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
     <section className={styles.group} aria-label={title} data-widget-part={part}>
       <div className={styles.groupHeading}>
         <h2>{title}</h2>
-        <span>{items.filter(({ completed }) => completed).length}/{items.length} 완료</span>
+        <span>{completed.length}/{items.length} 완료</span>
       </div>
-      {items.length ? (
-        <ul className={styles.items}>
-          {items.map((item) => {
-            const { task, completed } = item;
-            const category = categories.find(({ id }) => id === task.categoryId);
-            const details = [task.time, category?.label].filter(Boolean).join(' · ');
-
-            return (
-              <li key={task.id} data-widget-part={completed ? 'todo-completed' : undefined}>
-                <label className={styles.task} data-completed={completed}>
-                  <input
-                    aria-label={task.title}
-                    type="checkbox"
-                    checked={completed}
-                    disabled={disabled || pending.has(taskWriteKey(task.id))}
-                    onChange={() => onToggle(item)}
-                  />
-                  <span className={styles.taskBody}>
-                    <strong>{task.title}</strong>
-                    {details ? <span className={styles.taskDetails} data-widget-part="todo-details">{details}</span> : null}
-                  </span>
-                </label>
-              </li>
-            );
-          })}
-        </ul>
-      ) : <p className={styles.empty}>표시할 할 일이 없습니다.</p>}
+      {remaining.length ? taskList(remaining) : <p className={styles.empty}>
+        {completed.length ? '남은 할 일이 없습니다.' : '표시할 할 일이 없습니다.'}
+      </p>}
+      {completed.length > 0 && (
+        <details className={styles.completed} data-widget-part="todo-completed">
+          <summary className={styles.disclosure}>
+            <ChevronDown size={15} aria-hidden="true" /> 완료한 할 일 <span>{completed.length}개</span>
+          </summary>
+          {taskList(completed)}
+        </details>
+      )}
     </section>
   );
 }
@@ -218,7 +232,7 @@ function TodoWidgetSession({ uid }: { uid: string }) {
   const addingTask = pending.has(CREATE_TASK);
 
   return (
-    <main className={styles.widget}>
+    <main className={`${shared.surface} ${styles.widget}`}>
       <header className={styles.header}>
         <span className={styles.icon}><ListTodo size={19} aria-hidden="true" /></span>
         <div>
@@ -226,13 +240,13 @@ function TodoWidgetSession({ uid }: { uid: string }) {
           <time dateTime={today} data-widget-part="todo-date">{todayDisplay.format(new Date(`${today}T00:00:00`))}</time>
         </div>
         <span className={styles.sync} role="status" aria-live="polite">
-          {pending.size ? '저장 중' : ready ? '동기화됨' : ''}
+          {pending.size ? '저장 중' : ready ? <><Check size={13} aria-hidden="true" /> 동기화됨</> : ''}
         </span>
       </header>
 
       {connectionError ? (
         <div className={styles.notice} role="alert">
-          <p>할 일 목록을 불러오지 못했습니다.</p>
+          <p><CircleAlert size={14} aria-hidden="true" /> 할 일 목록을 불러오지 못했습니다.</p>
           <button type="button" onClick={() => {
             setConnectionError(false);
             setTasks(null);
@@ -245,21 +259,27 @@ function TodoWidgetSession({ uid }: { uid: string }) {
       ) : categories?.length ? (
         <form className={styles.composer} aria-label="오늘 할 일 추가" onSubmit={createTask}>
           <div className={styles.addRow}>
-            <input type="text" aria-label="할 일 제목" placeholder="오늘 할 일 추가" value={title} disabled={addingTask} onChange={(event) => setTitle(event.target.value)} required />
+            <input type="text" aria-label="할 일 제목" placeholder="오늘 할 일 추가" value={title} readOnly={addingTask} onChange={(event) => setTitle(event.target.value)} required />
             <button type="submit" disabled={addingTask || !title.trim()}><Plus size={15} aria-hidden="true" /> 추가</button>
           </div>
-          <div className={styles.fields}>
-            <label>
-              <span>분류</span>
-              <select value={selectedCategory?.id ?? ''} disabled={addingTask} onChange={(event) => setCategoryId(event.target.value)}>
-                {categories.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}
-              </select>
-            </label>
-            <label>
-              <span>시간</span>
-              <input type="time" value={time} disabled={addingTask} onChange={(event) => setTime(event.target.value)} />
-            </label>
-          </div>
+          <details className={styles.options}>
+            <summary className={styles.disclosure}>
+              <ChevronDown size={15} aria-hidden="true" /> 시간·분류
+              <span>{[time, selectedCategory?.label].filter(Boolean).join(' · ')}</span>
+            </summary>
+            <div className={styles.fields}>
+              <label>
+                <span>분류</span>
+                <select value={selectedCategory?.id ?? ''} disabled={addingTask} onChange={(event) => setCategoryId(event.target.value)}>
+                  {categories.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}
+                </select>
+              </label>
+              <label>
+                <span>시간</span>
+                <input type="time" value={time} disabled={addingTask} onChange={(event) => setTime(event.target.value)} />
+              </label>
+            </div>
+          </details>
         </form>
       ) : (
         <form className={styles.composer} aria-label="할 일 분류 추가" onSubmit={createCategory}>
@@ -274,7 +294,7 @@ function TodoWidgetSession({ uid }: { uid: string }) {
       {writeError ? <p className={styles.error} role="alert">{writeError}</p> : null}
 
       {tasks ? (
-        <div className={styles.list}>
+        <div className={`${shared.scrollArea} ${styles.list}`}>
           <TodoGroup title="오늘 일정" items={todayItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} />
           <TodoGroup title="상시 할 일" part="todo-anytime" items={anytimeItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} />
         </div>

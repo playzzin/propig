@@ -6,7 +6,6 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -46,17 +45,10 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private readonly Uri entry;
     private readonly DesktopSurface surface;
     private readonly (string Folder, string? Profile) storage;
-    private readonly WebView2 web = new();
+    private readonly WidgetWebHost host;
+    private WebView2 web => host.View;
     private readonly DispatcherTimer timeout = new() { Interval = TimeSpan.FromSeconds(40) };
     private readonly CancellationTokenSource lifetime = new();
-    private readonly TextBlock status = new() { Text = "그뚠뎃 화면을 여는 중", TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel notice = new() { Margin = new Thickness(16, 10, 16, 8) };
-    private readonly Button recovery = new()
-    {
-        Visibility = Visibility.Collapsed,
-        HorizontalAlignment = HorizontalAlignment.Left,
-        Margin = new Thickness(0, 8, 0, 0)
-    };
     private readonly FirebaseHabits firebase;
     private readonly PcWidgetHub? pcWidgets;
     private readonly PcMiraBoxDevice.Reader? localMiraBox;
@@ -135,18 +127,12 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         this.retry = retry;
         this.reconnect = reconnect;
         AccountUid = uid;
-        recovery.Style = (Style)Application.Current.FindResource("HabitButton");
-        recovery.Click += async (_, _) =>
+        host = new("그뚠뎃 화면을 여는 중", new Thickness(16, 10, 16, 8), async () =>
         {
             if (reconnectRequired) await this.reconnect();
             else this.retry();
-        };
-        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        notice.Children.Add(status);
-        notice.Children.Add(recovery);
-        SetDock(notice, Dock.Top);
-        Children.Add(notice);
-        Children.Add(web);
+        });
+        Children.Add(host);
 
         timeout.Tick += (_, _) => Fail("그뚠뎃 화면 연결에 시간이 걸리고 있습니다.");
         Loaded += Start;
@@ -158,24 +144,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         timeout.Start();
         try
         {
-            var environment = await CoreWebView2Environment.CreateAsync(
-                userDataFolder: Path.Combine(firebase.DataDirectory, storage.Folder));
-            if (lifetime.IsCancellationRequested) return;
-            var options = environment.CreateCoreWebView2ControllerOptions();
-            if (storage.Profile == null) options.IsInPrivateModeEnabled = true;
-            else options.ProfileName = storage.Profile;
-            ProPigWindow.PrepareWebWidgetSurface(web);
-            await web.EnsureCoreWebView2Async(environment, options);
-            if (lifetime.IsCancellationRequested) return;
-
-            await ProPigWindow.ApplyWebWidgetSurface(web);
-            if (lifetime.IsCancellationRequested) return;
-
-            var core = web.CoreWebView2;
-            core.Settings.AreHostObjectsAllowed = false;
-            core.Settings.AreDevToolsEnabled = false;
-            ProPigWindow.ConfigureWebWidgetMenu(web, core);
-            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            var core = await host.InitializeAsync(firebase.DataDirectory, storage.Folder, storage.Profile,
+                webMessages: true, lifetime.Token);
+            if (core == null || lifetime.IsCancellationRequested) return;
             core.NewWindowRequested += (_, e) =>
             {
                 e.Handled = true;
@@ -196,18 +167,18 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     Fail("그뚠뎃 화면을 불러오지 못했습니다.");
             };
             core.ProcessFailed += (_, _) => Fail("그뚠뎃 화면 연결이 끊겼습니다.");
-            core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
             core.WebMessageReceived += OnWebMessage;
+            if (pcWidgets != null)
+            {
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    "if (window === window.top) Object.defineProperty(window, '__geuttunCaptionSettings', {value: true});");
+                if (lifetime.IsCancellationRequested) return;
+            }
             if (openWidget != null)
             {
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     "if (window === window.top) Object.defineProperty(window, '__geuttunMenuWidgets', {value: true});");
                 if (lifetime.IsCancellationRequested) return;
-            }
-            if (storage.Profile != null)
-            {
-                core.Settings.IsPasswordAutosaveEnabled = false;
-                core.Settings.IsGeneralAutofillEnabled = false;
             }
             if (surface == DesktopSurface.Market)
             {
@@ -227,10 +198,17 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         }
     }
 
-    private bool IsWorkspacePage(string? value) =>
-        Uri.TryCreate(value, UriKind.Absolute, out var uri)
-        && uri.GetLeftPart(UriPartial.Authority) == entry.GetLeftPart(UriPartial.Authority)
-        && uri.AbsolutePath.TrimEnd('/') == entry.AbsolutePath && uri.Query == entry.Query;
+    // The dashboard switches menus in the loaded client. Require the exact entry for new documents and bridge sign-in.
+    private bool IsWorkspacePage(string? value) => WidgetWebHost.IsEntry(entry, value);
+
+    internal async Task OpenPcConnectionSettings()
+    {
+        var core = web.CoreWebView2;
+        if (pcWidgets == null || core == null || !connected || failed || firebase.Uid != AccountUid ||
+            !IsWorkspacePage(core.Source)) return;
+        try { await core.ExecuteScriptAsync("window.dispatchEvent(new Event('geuttun-pc-connection-settings'))"); }
+        catch (Exception error) when (error is InvalidOperationException or COMException) { }
+    }
 
     internal async Task FlushMemoAsync()
     {
@@ -272,7 +250,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         tokenDelivered = false;
         connected = false;
         currentMenuChanged?.Invoke();
-        notice.Visibility = Visibility.Visible;
+        host.ShowLoading();
         timeout.Stop();
         timeout.Start();
     }
@@ -324,7 +302,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     connected = true;
                     currentMenuChanged?.Invoke();
                     timeout.Stop();
-                    notice.Visibility = Visibility.Collapsed;
+                    host.ShowContent();
                     break;
                 case "workspace-sign-in-failed":
                     Fail("ProPig 계정에 연결하지 못했습니다.");
@@ -422,12 +400,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         currentMenuChanged?.Invoke();
         lifetime.Cancel();
         timeout.Stop();
-        web.Visibility = Visibility.Collapsed;
-        status.Text = message;
-        notice.Visibility = Visibility.Visible;
         reconnectRequired = renewConnection;
-        recovery.Content = renewConnection ? "Windows 앱 연결 갱신" : "다시 열기";
-        recovery.Visibility = Visibility.Visible;
+        host.ShowFailure(message, renewConnection ? "Windows 앱 연결 갱신" : "다시 열기");
     }
 
     public void Dispose()
@@ -437,7 +411,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         Loaded -= Start;
         lifetime.Cancel();
         timeout.Stop();
-        web.Dispose();
+        host.Dispose();
         lifetime.Dispose();
     }
 }

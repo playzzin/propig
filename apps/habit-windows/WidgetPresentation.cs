@@ -14,7 +14,8 @@ internal static class WidgetPresentation
     internal static Size DefaultSize(WidgetEntry entry) => entry.Id switch
     {
         "habit" => new(320, 478),
-        "memo" or "todo" => new(320, 410),
+        "memo" => new(338, 418),
+        "todo" => new(330, 430),
         "clock" or "calendar" => new(306, 392),
         "system" => new(344, 462),
         "mirabox" => new(800, 520),
@@ -31,7 +32,7 @@ internal static class WidgetPresentation
     {
         "memo" => [new("memo-body", "본문 미리보기"), new("memo-checklist", "체크리스트 진행률"), new("memo-pin", "고정 아이콘")],
         "todo" => [new("todo-date", "오늘 날짜"), new("todo-completed", "완료한 할 일"), new("todo-anytime", "상시 할 일"), new("todo-details", "시간과 분류")],
-        "habit" => [new("progress", "완료 진행 막대"), new("navigation", "날짜와 보기 전환")],
+        "habit" => [new("progress", "완료 진행 막대"), new("navigation", "날짜와 보기 전환"), new("habit-completed", "완료한 습관")],
         "system" => [new("cpu", "CPU"), new("gpu", "GPU"), new("memory", "메모리"), new("memory-details", "RAM 종류·용량·속도"),
             new("motherboard", "메인보드"), new("operating-system", "Windows 정보"), new("disks", "드라이브 용량"),
             new("network", "네트워크 사용량"), new("speed-test", "인터넷 속도 측정"), new("sensors", "센서 출처와 측정 시각")],
@@ -56,7 +57,7 @@ internal static class WidgetPresentation
         _ => []
     };
 
-    internal static string WebScript(WidgetEntry entry, DesktopWidgetPlacement placement)
+    internal static string WebScript(WidgetEntry entry, DesktopWidgetPlacement placement, bool backdrop = false)
     {
         var hidden = Parts(entry.Id).Where(part => !placement.IsVisible(part.Key)).Select(part => part.Key).ToArray();
         var rules = string.Join("\n", hidden.Select(key => $"[data-widget-part=\"{key}\"]{{display:none!important}}"));
@@ -65,6 +66,7 @@ internal static class WidgetPresentation
                 const root = document.documentElement;
                 if (!root || !document.head) return;
                 root.dataset.desktopWidget = {{JsonSerializer.Serialize(entry.Id)}};
+                root.dataset.widgetBackdrop = {{JsonSerializer.Serialize(backdrop ? "material" : "solid")}};
                 root.dataset.widgetHidden = {{JsonSerializer.Serialize(string.Join(" ", hidden))}};
                 let style = document.getElementById('geuttun-widget-presentation');
                 if (!style) {

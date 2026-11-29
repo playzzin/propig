@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from 'react';
 import { Archive, ArchiveRestore, ArrowLeft, ExternalLink, Pin, Plus, RefreshCw, Search } from 'lucide-react';
+import { doc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { useAuth } from '@/contexts/AuthContext';
+import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
 import { saveStickyNoteText, startStickyNoteText, subscribeStickyNotes } from '@/hooks/useStickyNotes';
 import { StickyNoteColorSchema, type StickyNote, type StickyNoteColor } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH, splitMemo } from '@/utils/smartMemo';
 import { applyPinnedAndSort } from '@/utils/stickyNoteUtils';
 import styles from './DesktopMemoWidget.module.css';
+import shared from './DesktopWidget.module.css';
 
 type Snapshot = { notes: StickyNote[]; status: 'loading' | 'cached' | 'ready' | 'error' };
 type Draft = ReturnType<typeof startStickyNoteText>;
@@ -31,6 +34,7 @@ const colors: Record<StickyNoteColor, string> = {
 };
 const autosaveDelay = 500;
 const localDraftChanged = 'geuttun-memo-draft-change';
+const widgetClass = `${shared.surface} ${styles.widget}`;
 
 export function isDesktopMemoId(id: string | null | undefined): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
@@ -91,7 +95,9 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
   const [search, setSearch] = useState('');
   const [showArchive, setShowArchive] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
-  const [restoreFailure, setRestoreFailure] = useState('');
+  const [actionFailure, setActionFailure] = useState('');
+  const [pendingPins, setPendingPins] = useState<ReadonlySet<string>>(new Set());
+  const pinWrites = useRef(new Set<string>());
   const searchInput = useRef<HTMLInputElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -156,13 +162,43 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
 
   async function restore(note: NotePreview) {
     setRestoring(note.id);
-    setRestoreFailure('');
+    setActionFailure('');
     try {
       await saveStickyNoteText(uid, { id: note.id, content: note.content, previousContent: note.content, archive: false });
     } catch {
-      setRestoreFailure('메모를 복원하지 못했어요. 연결을 확인하고 다시 시도해 주세요.');
+      setActionFailure('메모를 복원하지 못했어요. 연결을 확인하고 다시 시도해 주세요.');
     } finally {
       setRestoring(null);
+    }
+  }
+
+  async function changePin(id: string, isPinned: boolean) {
+    const account = auth.currentUser;
+    if (!ready || account?.uid !== uid || !isDesktopMemoId(id) || pinWrites.current.has(id)) return;
+    const assertAccount = () => {
+      if (auth.currentUser !== account) throw new Error('로그인 계정이 변경되었습니다.');
+    };
+    pinWrites.current.add(id);
+    setPendingPins(new Set(pinWrites.current));
+    setActionFailure('');
+    try {
+      await ensureFirestorePersistence();
+      assertAccount();
+      const ref = doc(db, 'users', uid, 'stickyNotes', id);
+      await runTransaction(db, async (transaction) => {
+        assertAccount();
+        const note = await transaction.get(ref);
+        assertAccount();
+        if (!note.exists() || note.data().isArchived === true) throw new Error('고정할 메모를 찾을 수 없습니다.');
+        if ((note.data().isPinned === true) !== isPinned) {
+          transaction.update(ref, { isPinned, updatedAt: serverTimestamp() });
+        }
+      });
+    } catch {
+      if (auth.currentUser === account) setActionFailure('고정 상태를 저장하지 못했어요. 다시 시도해 주세요.');
+    } finally {
+      pinWrites.current.delete(id);
+      if (auth.currentUser === account) setPendingPins(new Set(pinWrites.current));
     }
   }
 
@@ -189,7 +225,7 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
 
   if (chosen) {
     return (
-      <main className={styles.widget} aria-label="메모 위젯">
+      <main className={widgetClass} aria-label="메모 위젯">
         {canEdit ? (
           <MemoEditor
             key={chosen.id} uid={uid} selection={chosen} note={selectedNote} recovered={savedDraft}
@@ -219,12 +255,12 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
   const notes = [...unlistedDrafts, ...visible].filter(note => {
     const content = drafts.get(note.id)?.content ?? note.content;
     const checklist = note.checklistItems?.map(item => item.text).join(' ');
-    const terms = [content, checklist].join(' ').toLocaleLowerCase('ko');
+    const terms = [content, checklist, ...(note.tags ?? [])].join(' ').toLocaleLowerCase('ko');
     return keywords.every(word => terms.includes(word));
   });
 
   return (
-    <main className={styles.widget} aria-label="메모 위젯">
+    <main className={widgetClass} aria-label="메모 위젯">
       <header className={styles.heading}>
         <h1 data-memo-heading={showArchive ? 'archive' : 'list'}>{showArchive ? '보관함' : '메모'}</h1>
         <button className={styles.primary} type="button" ref={newButton} disabled={!ready}
@@ -237,12 +273,12 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
             placeholder="메모 검색" value={search} onChange={event => setSearch(event.target.value)} />
         </label>
         {hasArchived || showArchive ? <button className={styles.secondary} type="button" aria-pressed={showArchive}
-          onClick={() => { setSearch(''); setRestoreFailure(''); setShowArchive(value => !value); }}>
+          onClick={() => { setSearch(''); setActionFailure(''); setShowArchive(value => !value); }}>
           {showArchive ? <ArrowLeft size={15} aria-hidden="true" /> : <Archive size={15} aria-hidden="true" />}
           {showArchive ? '전체 메모' : '보관함'}
         </button> : null}
       </header>
-      {restoreFailure ? <p className={styles.message} role="alert">{restoreFailure}</p> : null}
+      {actionFailure ? <p className={styles.message} role="alert">{actionFailure}</p> : null}
       {snapshot.status === 'error' ? loadFailure : !ready ? <p className={styles.message} role="status">계정에서 메모를 불러오는 중입니다.</p> : null}
       {ready && !notes.length ? (
         <p className={styles.message} role="status">
@@ -255,6 +291,7 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
           const { title, body } = splitMemo(draft?.content ?? note.content);
           const label = title.trim() || '제목 없는 메모';
           const checklist = note.memoType === 'checklist';
+          const showPin = !showArchive && note.isPinned !== undefined && isDesktopMemoId(note.id);
           const items = note.checklistItems ?? [];
           return (
             <li key={note.id} className={styles.note} data-color={draft?.color ?? note.color}>
@@ -265,10 +302,7 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
                   else choose({ id: note.id, creation: !!draft && draft.previousContent === undefined });
                 }}>
                 <span className={styles.noteDetails}>
-                  <strong className={styles.noteTitle}>
-                    {note.isPinned ? <Pin size={13} aria-label="고정됨" data-widget-part="memo-pin" /> : null}
-                    <span>{label}</span>
-                  </strong>
+                  <strong className={styles.noteTitle}><span>{label}</span></strong>
                   {checklist ? (
                     <span className={styles.preview}>
                       <span data-widget-part="memo-checklist">{items.filter(item => item.isChecked).length}/{items.length} 완료 · </span>
@@ -280,6 +314,11 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
                 {showArchive ? <span className={styles.restore}><ArchiveRestore size={15} aria-hidden="true" /> 복원</span> :
                   !checklist && openNote ? <ExternalLink size={14} aria-hidden="true" /> : null}
               </button>
+              {showPin && <button type="button" className={styles.pin} data-widget-part="memo-pin"
+                aria-label={`${label} 고정`} aria-pressed={note.isPinned === true} title={note.isPinned ? '고정 해제' : '상단 고정'}
+                disabled={!ready || pendingPins.has(note.id)} onClick={() => void changePin(note.id, !note.isPinned)}>
+                <Pin size={15} aria-hidden="true" />
+              </button>}
             </li>
           );
         })}

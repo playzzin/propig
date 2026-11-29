@@ -96,7 +96,7 @@ function Meter({ label, value, detail }: { label: string; value: number | null |
 }
 
 function SystemSection({ desktop, part, title, preview, initiallyOpen, children }: {
-  desktop: boolean; part: string; title: string; preview?: string | null; initiallyOpen?: boolean; children: ReactNode;
+  desktop: boolean; part: string; title: string; preview?: ReactNode; initiallyOpen?: boolean; children: ReactNode;
 }) {
   if (!desktop) return children;
   return (
@@ -104,6 +104,8 @@ function SystemSection({ desktop, part, title, preview, initiallyOpen, children 
       <summary className={styles.systemSummary}>
         <span>{title}</span>
         {preview && <span className={styles.systemPreview}>{preview}</span>}
+        <span className={`${styles.srOnly} ${styles.expandDetails}`}>세부 정보 펼치기</span>
+        <span className={`${styles.srOnly} ${styles.collapseDetails}`}>세부 정보 접기</span>
         <ChevronDown size={16} aria-hidden="true" />
       </summary>
       <div className={styles.systemContent}>{children}</div>
@@ -149,12 +151,44 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false }: 
         : <a href="https://www.alcpu.com/CoreTemp/" target="_blank" rel="noreferrer">Core Temp 공식 사이트</a>}
     </details>
   );
+  const installedMemory = hardware?.memoryInstalledBytes ? formatCapacity(hardware.memoryInstalledBytes) : null;
+  const memoryTypes = hardware?.memoryTypes.join(' · ') || null;
+  const memorySpecs = [installedMemory, memoryTypes].filter(Boolean).join(' · ');
+  const memoryUsage = formatPercent(system?.ram);
+  const memory = (
+    <SystemSection desktop={desktop} part="memory" title="메모리 (RAM)" preview={
+      <span className={styles.memoryPreview}>
+        {memorySpecs && <span data-widget-part="memory-details">{memorySpecs}</span>}
+        {memoryUsage && <span className={styles.memoryUsage}>{memoryUsage}</span>}
+      </span>
+    }>
+      {hardware && <HardwareDetails part="memory-details" values={[
+        ['RAM 종류', memoryTypes ?? '확인 불가'],
+        ['설치 용량', installedMemory],
+        ['사용 중', hardware.memoryUsedBytes !== null ? formatCapacity(hardware.memoryUsedBytes) : null],
+        ['인식 용량', hardware.memoryUsableBytes ? formatCapacity(hardware.memoryUsableBytes) : null],
+        ['동작 속도', hardware.memorySpeeds.map(speed => `${numberFormat.format(speed)} MT/s`).join(' · ') || null],
+        ['장착 모듈', hardware.memoryModules ? `${numberFormat.format(hardware.memoryModules)}개` : null],
+      ]} />}
+      <div className={styles.resourceMeters} data-widget-part={desktop ? undefined : 'memory'}>
+        <Meter label="메모리" value={system?.ram} />
+        <Meter label="커밋 메모리" value={system?.swap} />
+      </div>
+    </SystemSection>
+  );
   return (
     <section className={`${styles.panel} ${styles.system}`} aria-label="시스템 정보">
       <div className={styles.headingRow}><PanelHeading icon={Cpu} title="시스템 정보" /></div>
+      {hardware && <SystemSection desktop part="motherboard" title="메인보드" preview={hardware.boardModel ?? hardware.boardManufacturer}>
+        <HardwareDetails values={[
+          ['제조사', hardware.boardManufacturer],
+          ['모델', hardware.boardModel],
+        ]} />
+      </SystemSection>}
+      {desktop && memory}
       {chips.map(({ part, title, name, load, temp }) => (
         <SystemSection key={part} desktop={desktop} part={part} title={title} initiallyOpen={part === 'cpu'}
-          preview={[formatPercent(load), temp == null ? null : `${numberFormat.format(temp)} °C`].filter(Boolean).join(' · ')}>
+          preview={[temp == null ? (part === 'cpu' ? '온도 미제공' : null) : `온도 ${numberFormat.format(temp)} °C`, formatPercent(load)].filter(Boolean).join(' · ')}>
           <div className={desktop ? styles.block : styles.chip} data-widget-part={desktop ? undefined : part}>
             {!desktop && <div className={styles.chipHeading}>
               <h3>{title}</h3>
@@ -168,34 +202,13 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false }: 
           </div>
         </SystemSection>
       ))}
-      <SystemSection desktop={desktop} part="memory" title="메모리 (RAM)" preview={formatPercent(system?.ram)} initiallyOpen>
-        {hardware && <HardwareDetails part="memory-details" values={[
-          ['RAM 종류', hardware.memoryTypes.join(' · ') || '확인 불가'],
-          ['설치 용량', hardware.memoryInstalledBytes ? formatCapacity(hardware.memoryInstalledBytes) : null],
-          ['사용 중', hardware.memoryUsedBytes !== null ? formatCapacity(hardware.memoryUsedBytes) : null],
-          ['인식 용량', hardware.memoryUsableBytes ? formatCapacity(hardware.memoryUsableBytes) : null],
-          ['동작 속도', hardware.memorySpeeds.map(speed => `${numberFormat.format(speed)} MT/s`).join(' · ') || null],
-          ['장착 모듈', hardware.memoryModules ? `${numberFormat.format(hardware.memoryModules)}개` : null],
-        ]} />}
-        <div className={styles.resourceMeters} data-widget-part={desktop ? undefined : 'memory'}>
-          <Meter label="메모리" value={system?.ram} />
-          <Meter label="커밋 메모리" value={system?.swap} />
-        </div>
-      </SystemSection>
-      {hardware && <>
-        <SystemSection desktop part="motherboard" title="메인보드" preview={hardware.boardModel ?? hardware.boardManufacturer}>
-          <HardwareDetails values={[
-            ['제조사', hardware.boardManufacturer],
-            ['모델', hardware.boardModel],
-          ]} />
-        </SystemSection>
-        <SystemSection desktop part="operating-system" title="Windows" preview={hardware.osArchitecture}>
-          <HardwareDetails values={[
-            ['Windows 빌드', hardware.osBuild?.toString() ?? null],
-            ['시스템 아키텍처', hardware.osArchitecture],
-          ]} />
-        </SystemSection>
-      </>}
+      {!desktop && memory}
+      {hardware && <SystemSection desktop part="operating-system" title="Windows" preview={hardware.osArchitecture}>
+        <HardwareDetails values={[
+          ['Windows 빌드', hardware.osBuild?.toString() ?? null],
+          ['시스템 아키텍처', hardware.osArchitecture],
+        ]} />
+      </SystemSection>}
       <SystemSection desktop={desktop} part="disks" title="저장 공간"
         preview={drives.length ? `드라이브 ${drives.length}개` : formatPercent(system?.disk)}>
         {drives.length === 0 ? (
@@ -388,7 +401,7 @@ type StandaloneMiraProps = {
   waiting: boolean;
   result?: string;
   settings: boolean;
-  onSettings: () => void;
+  onSettings?: () => void;
   onRefresh: () => void;
   onPress: (index: number, layoutId: number) => void;
   onControls: () => void;
@@ -415,7 +428,7 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, result, settings
       </div>
       <div className={styles.localMiraActions}>
         <button type="button" onClick={onRefresh}><RefreshCw size={15} aria-hidden="true"/>새로고침</button>
-        <button type="button" aria-label="PC 연결 설정" aria-expanded={settings} onClick={onSettings}><Settings2 size={15} aria-hidden="true"/></button>
+        {onSettings && <button type="button" aria-label="PC 연결 설정" aria-expanded={settings} onClick={onSettings}><Settings2 size={15} aria-hidden="true"/></button>}
       </div>
     </div>
     {summary && <dl className={styles.localMiraCounts} data-widget-part="counts">

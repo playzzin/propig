@@ -152,9 +152,12 @@ jobs:
       !startsWith(github.ref, 'refs/heads/dependabot/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Serialize writes and cleanup of the same branch's preview channel.
+    permissions:
+      contents: read
+      pull-requests: read
+    # Capacity and channel writes are shared by every preview on this site.
     concurrency:
-      group: firebase-hosting-preview-${{ github.ref_name }}
+      group: firebase-hosting-preview-propig-63524
       queue: max
     environment:
       name: preview
@@ -199,6 +202,15 @@ jobs:
           credentials="$RUNNER_TEMP/firebase-service-account.json"
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$credentials"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$credentials" >> "$GITHUB_ENV"
+          echo "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=$credentials" >> "$GITHUB_ENV"
+
+      - name: Check Hosting preview capacity
+        if: steps.preview-ref.outputs.channel != ''
+        env:
+          PREVIEW_CHANNEL: ${{ steps.preview-ref.outputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDSDK_CONFIG: ${{ runner.temp }}/preview-capacity-gcloud
+        run: node .github/scripts/hosting-preview.mjs ensure-capacity
 
       - name: Deploy preview channel
         if: steps.preview-ref.outputs.channel != ''
@@ -208,9 +220,12 @@ jobs:
         run: |
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/preview-commit.txt"
           cp "$RUNNER_TEMP/preview-commit.txt" .next-static-export/propig-preview-commit.txt
-          firebase hosting:channel:deploy "$PREVIEW_CHANNEL" \
+          if ! firebase hosting:channel:deploy "$PREVIEW_CHANNEL" \
             --project "$FIREBASE_PROJECT_ID" \
-            --expires 7d --non-interactive --json > "$RUNNER_TEMP/preview-result.json"
+            --expires 7d --non-interactive --json > "$RUNNER_TEMP/preview-result.json"; then
+            node .github/scripts/hosting-preview.mjs report-deploy-error
+            exit 1
+          fi
           node <<'NODE'
           const fs = require('node:fs');
           const data = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/preview-result.json`, 'utf8'));
