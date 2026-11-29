@@ -10,6 +10,7 @@ import ProductAutomationDirector from './ProductAutomationDirector';
 import { ProductResellerFilm } from './ProductResellerFilm';
 import { RESELLER_EPISODES } from './productResellerEpisodes';
 import ProductWebStory from './ProductWebStory';
+import { CommandStage } from './productShowreelCommandStyles';
 import { WEB_STORIES } from './productWebStories';
 
 type ServiceOption = { label: string; title: string; description: string; icon: LucideIcon };
@@ -342,10 +343,10 @@ export default function ProductServiceExplorer({ chapter, playing, reducedMotion
         <ProductWebStory key={cycle} story={WEB_STORIES[variant]} variant={variant} elapsedMs={sceneElapsedMs}
           playing={playing} reducedMotion={reducedMotion} onSelectShot={onSelectShot}
           onTogglePlayback={onToggleFilmPlayback} onInspect={onInspectWebScreen} />
-      ) : chapter === 1 ? <AutomationStage data-automation-stage>
+      ) : chapter === 1 ? <CommandStage data-automation-stage>
         <ProductAutomationDirector elapsedMs={sceneElapsedMs} variant={variant} cycle={cycle} playing={playing} reducedMotion={reducedMotion} />
         <ProductMotionArtwork key={`${chapter}-${variant}-${cycle}`} chapter={chapter} variant={variant} playing={playing} reducedMotion={reducedMotion} />
-      </AutomationStage> : advertising ? (
+      </CommandStage> : advertising ? (
         <ProductResellerFilm key={cycle} episode={platform} elapsedMs={sceneElapsedMs} playing={playing} reducedMotion={reducedMotion} onSelectShot={onSelectShot} onTogglePlayback={onToggleFilmPlayback} />
       ) : <ProductMotionArtwork key={`${chapter}-${variant}-${cycle}`} chapter={chapter} variant={variant} playing={playing} reducedMotion={reducedMotion} />}
       <Caption data-product-caption id={descriptionId} aria-live={playing ? 'off' : 'polite'} aria-atomic="true">
@@ -363,8 +364,3 @@ export default function ProductServiceExplorer({ chapter, playing, reducedMotion
     </Explorer>
   );
 }
-
-const AutomationStage = styled.div`
-  display: grid; grid-template-columns: minmax(220px, .95fr) minmax(0, 1.65fr); gap: 18px; align-items: center; flex: 1; min-width: 0;
-  @container (max-width: 640px) { display: flex; flex-direction: column; align-items: stretch; gap: 4px; flex: none; }
-`;
