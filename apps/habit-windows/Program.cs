@@ -77,6 +77,7 @@ internal sealed partial class HabitApp
     private WidgetLayout? widgetLayout;
     private DesktopWorkspace? desktopWorkspace;
     private Button? openMenuWidget;
+    private Button? configureMenuWidget;
     private Choices choices = new();
     private IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>> records = new Dictionary<DateOnly, IReadOnlyList<Habit>>();
     private DateOnly date = FirebaseHabits.Today;
@@ -169,10 +170,13 @@ internal sealed partial class HabitApp
     {
         if (id == "main") { ShowMain(); return; }
         if (!SessionRestored) { pendingPanel = id; ShowMain(); return; }
-        if (WidgetEntry.ById(id) is { } entry && entry.CanOpen(firebase.Uid))
+        var settingsEntry = PcWidgetWindows.SettingsEntry(id);
+        if ((settingsEntry ?? WidgetEntry.ById(id)) is { } entry && entry.CanOpen(firebase.Uid))
         {
             pendingPanel = null;
-            OpenMenuWidget(entry);
+            if (settingsEntry != null)
+                ShowWidgetSettings(entry, main.IsVisible && main.WindowState != WindowState.Minimized ? main : null);
+            else OpenMenuWidget(entry);
             return;
         }
         if (firebase.Uid is not string uid) { pendingPanel = id; ShowMain(); return; }
@@ -526,8 +530,14 @@ internal sealed partial class HabitApp
             if (desktopWorkspace?.CurrentMenu is { } entry) OpenMenuWidget(entry);
             return Task.CompletedTask;
         });
-        UpdateMenuWidgetButton();
+        configureMenuWidget = Button("위젯 설정", () =>
+        {
+            if (desktopWorkspace?.CurrentMenu is { } entry) ShowWidgetSettings(entry, main);
+            return Task.CompletedTask;
+        });
+        UpdateMenuWidgetButtons();
         actions.Children.Add(openMenuWidget);
+        actions.Children.Add(configureMenuWidget);
         var signOut = Button("로그아웃", SignOut);
         signOut.Margin = new Thickness(0, 8, 12, 6);
         signOut.VerticalAlignment = VerticalAlignment.Top;
@@ -544,12 +554,20 @@ internal sealed partial class HabitApp
         if (desktopWorkspace == null && !busy) OpenWorkspace(uid);
     }
 
-    private void UpdateMenuWidgetButton()
+    private void UpdateMenuWidgetButtons()
     {
-        if (openMenuWidget == null) return;
         var entry = desktopWorkspace?.CurrentMenu;
-        openMenuWidget.IsEnabled = entry != null;
-        openMenuWidget.ToolTip = entry == null ? null : entry.Label + " 위젯 열기";
+        if (openMenuWidget != null)
+        {
+            openMenuWidget.IsEnabled = entry != null;
+            openMenuWidget.ToolTip = entry == null ? null : entry.Label + " 위젯 열기";
+        }
+        if (configureMenuWidget != null)
+        {
+            configureMenuWidget.IsEnabled = entry != null;
+            configureMenuWidget.ToolTip = entry == null ? null : entry.Label + " 위젯 설정";
+            AutomationProperties.SetName(configureMenuWidget, entry == null ? "위젯 설정" : entry.Label + " 위젯 설정");
+        }
     }
 
     private void OpenWorkspace(string uid)
@@ -559,7 +577,7 @@ internal sealed partial class HabitApp
         desktopWorkspace = new DesktopWorkspace(
             firebase, uid, DesktopSurface.Workspace, () => OpenWorkspace(uid), ReconnectWorkspace,
             recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, openPcPanel: ActivatePanel,
-            currentMenuChanged: UpdateMenuWidgetButton);
+            currentMenuChanged: UpdateMenuWidgetButtons);
         workspaceBody.Content = desktopWorkspace;
     }
 
@@ -578,7 +596,7 @@ internal sealed partial class HabitApp
     {
         var previous = desktopWorkspace;
         desktopWorkspace = null;
-        UpdateMenuWidgetButton();
+        UpdateMenuWidgetButtons();
         workspaceBody.Content = null;
         previous?.Dispose();
     }

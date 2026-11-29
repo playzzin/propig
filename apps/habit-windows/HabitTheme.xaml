@@ -162,8 +162,6 @@
     <Geometry x:Key="ProPigMaximizeGlyph">M 1,1 H 11 V 11 H 1 Z</Geometry>
     <Geometry x:Key="ProPigRestoreGlyph">M 4,4 V 1 H 11 V 8 H 8 M 1,4 H 8 V 11 H 1 Z</Geometry>
     <Geometry x:Key="ProPigCloseGlyph">M 2,2 L 10,10 M 10,2 L 2,10</Geometry>
-    <Geometry x:Key="WidgetSettingsGlyph">M 1,3 H 3 M 6,3 H 11 M 4.5,1.5 A 1.5,1.5 0 1 1 4.49,1.5 Z M 1,9 H 6 M 9,9 H 11 M 7.5,7.5 A 1.5,1.5 0 1 1 7.49,7.5 Z</Geometry>
-
     <Style x:Key="ProPigWindowStyle" TargetType="{x:Type local:ProPigWindow}">
         <Setter Property="WindowStyle" Value="None" />
         <Setter Property="ResizeMode" Value="CanResize" />
@@ -192,18 +190,20 @@
                                             <Image Source="Assets/ProPig.png" Width="18" Height="18"
                                                    RenderOptions.BitmapScalingMode="HighQuality" />
                                         </Border>
-                                        <TextBlock Text="그뚠뎃" FontFamily="Segoe UI" FontSize="14" FontWeight="SemiBold"
+                                        <TextBlock x:Name="BrandLabel" Text="그뚠뎃" FontFamily="Segoe UI" FontSize="14" FontWeight="SemiBold"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
                                     <DockPanel x:Name="SurfaceLabel" Grid.Column="1" Margin="7,0,4,0" VerticalAlignment="Center">
-                                        <Border DockPanel.Dock="Left" Width="1" Height="13" Background="#42605F" Margin="0,0,7,0" />
+                                        <Border x:Name="TitleDivider" DockPanel.Dock="Left" Width="1" Height="13" Background="#42605F" Margin="0,0,7,0" />
                                         <TextBlock Text="{TemplateBinding SurfaceName}"
                                                    FontSize="12" Foreground="{StaticResource HabitMuted}" TextTrimming="CharacterEllipsis" />
                                     </DockPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal">
-                                        <Button x:Name="SettingsButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
-                                                Content="{StaticResource WidgetSettingsGlyph}" Command="{x:Static local:ProPigWindow.WidgetSettingsCommand}"
-                                                ToolTip="위젯 설정" AutomationProperties.Name="위젯 설정" />
+                                        <Button x:Name="SettingsButton" Visibility="Collapsed" Style="{StaticResource HabitButton}"
+                                                Content="위젯 설정" Command="{x:Static local:ProPigWindow.WidgetSettingsCommand}"
+                                                Height="28" MinHeight="0" Padding="7,0" Margin="0,0,4,0" VerticalAlignment="Center"
+                                                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                                ToolTip="창 크기, 내용 배율, 표시 항목 설정" AutomationProperties.Name="위젯 설정" />
                                         <Button Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigMinimizeGlyph}"
                                                 Command="{x:Static SystemCommands.MinimizeWindowCommand}" ToolTip="최소화"
                                                 AutomationProperties.Name="최소화" />
@@ -237,6 +237,9 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="HasWidgetSettings" Value="True">
                             <Setter TargetName="SettingsButton" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="BrandLabel" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="TitleDivider" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="SurfaceLabel" Property="Margin" Value="0,0,6,0" />
                         </Trigger>
                         <Trigger Property="IsActive" Value="True">
                             <Setter TargetName="Frame" Property="BorderBrush" Value="#63877D" />

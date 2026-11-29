@@ -207,7 +207,11 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             PcWidgetWindows.FromCommandLine([args.Uri]) is string target)
         {
             args.Cancel = true;
-            if (openPcPanel != null && CurrentMenu != null) openPcPanel(target);
+            if (PcWidgetWindows.SettingsEntry(target) is { } settingsEntry)
+            {
+                if (args.IsUserInitiated && openPcPanel != null && CurrentMenu == settingsEntry) openPcPanel(target);
+            }
+            else if (openPcPanel != null && CurrentMenu != null) openPcPanel(target);
             else if (IsWorkspacePage(web.CoreWebView2?.Source) && WidgetEntry.ById(target) is { } widget) openWidget(widget);
             return;
         }
