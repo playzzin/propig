@@ -381,8 +381,8 @@ function renderStoreCard(
         {installed ? <StoreInstalledBadge>등록됨</StoreInstalledBadge> : null}
       </StoreCardHeader>
 
-      <StoreSummary>{app.summary}</StoreSummary>
-      <StoreDescription>{app.description}</StoreDescription>
+      <StoreSummary data-widget-part="summary">{app.summary}</StoreSummary>
+      <StoreDescription data-widget-part="description">{app.description}</StoreDescription>
 
       <StoreMeta>
         <span>개인 등록</span>

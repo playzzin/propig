@@ -143,7 +143,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             var core = web.CoreWebView2;
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.AreDevToolsEnabled = false;
-            ProPigWindow.ConfigureWebWidgetMenu(this, core);
+            ProPigWindow.ConfigureWebWidgetMenu(web, core);
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.NewWindowRequested += (_, e) =>
             {

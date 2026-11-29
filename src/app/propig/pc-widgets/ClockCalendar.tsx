@@ -49,7 +49,7 @@ export function ClockFace() {
     <time className={styles.time} dateTime={now === null ? undefined : new Date(now).toISOString()}>
       {now === null ? '––:––' : timeFormat.format(now)}
     </time>
-    <div className={styles.date}>{now === null ? '날짜 확인 중' : dateFormat.format(now)}</div>
+    <div className={styles.date} data-widget-part="date">{now === null ? '날짜 확인 중' : dateFormat.format(now)}</div>
   </div>;
 }
 
@@ -83,15 +83,19 @@ export function CalendarPanel() {
       </header>
       {first && today ? (
         <table className={styles.calendar} aria-label={title}>
-          <thead><tr>{weekdays.map((weekday) => <th key={weekday} scope="col" abbr={weekday + '요일'}>{weekday}</th>)}</tr></thead>
+          <thead><tr>{weekdays.map((weekday, column) => (
+            <th key={weekday} scope="col" abbr={weekday + '요일'} data-widget-part={column === 0 || column === 6 ? 'weekends' : undefined}>{weekday}</th>
+          ))}</tr></thead>
           <tbody>{Array.from({ length: 6 }, (_, week) => (
             <tr key={week}>{weekdays.map((weekday, column) => {
               const slot = week * 7 + column - first.getUTCDay();
               const date = new Date(first.getTime() + slot * dayLength);
               const isToday = date.getTime() === today.getTime();
+              const isOutside = date.getUTCMonth() !== first.getUTCMonth();
               return (
-                <td key={weekday} data-outside={date.getUTCMonth() !== first.getUTCMonth() || undefined}>
-                  <time dateTime={date.toISOString().slice(0, 10)} aria-current={isToday ? 'date' : undefined}>
+                <td key={weekday} data-outside={isOutside || undefined} data-widget-part={column === 0 || column === 6 ? 'weekends' : undefined}>
+                  <time dateTime={date.toISOString().slice(0, 10)} aria-current={isToday ? 'date' : undefined}
+                    data-widget-part={isOutside ? 'adjacent-dates' : undefined}>
                     {date.getUTCDate()}
                   </time>
                 </td>

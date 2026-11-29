@@ -16,8 +16,12 @@ internal sealed partial class HabitApp
     private readonly Dictionary<string, Rect> changedBounds = new();
     private readonly Dictionary<(WidgetEntry Entry, string? Uid), bool> changedActive = new();
     private readonly Dictionary<string, bool> changedTopmost = new();
+    private readonly Dictionary<string, Size> changedSizes = new();
+    private readonly Dictionary<string, int> changedScales = new();
+    private readonly Dictionary<(string Id, string Part), bool> changedParts = new();
     private readonly DispatcherTimer savePlacement = new();
     private WidgetManager? manager;
+    private WidgetSettings? settings;
     private WidgetTray? tray;
     private bool exiting;
 
@@ -85,6 +89,7 @@ internal sealed partial class HabitApp
 
     private void SuspendAccountWidgets()
     {
+        settings?.Window.Close();
         widget?.Close();
         CloseDesktopWidgets();
     }
@@ -94,12 +99,88 @@ internal sealed partial class HabitApp
         if (exiting) return;
         if (manager == null)
         {
-            manager = new WidgetManager(AvailableWidgets, IsWidgetOpen, ToggleManagedWidget);
+            manager = new WidgetManager(AvailableWidgets, IsWidgetOpen, ToggleManagedWidget, ShowWidgetSettings);
             manager.Window.Closed += (_, _) => manager = null;
             manager.Window.Show();
         }
         if (manager.Window.WindowState == WindowState.Minimized) manager.Window.WindowState = WindowState.Normal;
         manager.Window.Activate();
+    }
+
+    private void ShowWidgetSettings(WidgetEntry entry)
+    {
+        if (exiting || !entry.CanOpen(firebase.Uid)) return;
+        if (settings?.Entry != entry)
+        {
+            settings?.Window.Close();
+            void Apply()
+            {
+                FlushPlacement();
+                if (WidgetWindow(entry) is ProPigWindow window) window.ApplyPresentation(savedLayout.Placement(entry.Id));
+                if (entry == WidgetEntry.Habit && widget != null) PaintWindow(widget, true);
+                RefreshSettings(entry);
+            }
+            settings = new WidgetSettings(entry, size => ResizeWidget(entry, size),
+                percent => { changedScales[entry.Id] = percent; Apply(); },
+                (part, visible) => { changedParts[(entry.Id, part)] = visible; Apply(); },
+                topmost =>
+                {
+                    if (WidgetWindow(entry) is { } window) window.Topmost = topmost;
+                    SetWidgetTopmost(entry.Id, topmost);
+                    if (entry == WidgetEntry.Habit && widget != null) PaintWindow(widget, true);
+                },
+                () =>
+                {
+                    changedScales[entry.Id] = 100;
+                    foreach (var part in WidgetPresentation.Parts(entry.Id)) changedParts[(entry.Id, part.Key)] = true;
+                    changedParts[(entry.Id, WidgetPresentation.Toolbar)] = true;
+                    Apply();
+                }, entry == WidgetEntry.Habit ? ChooseHabits : null);
+            if (manager?.Window is { IsVisible: true } managerWindow) settings.Window.Owner = managerWindow;
+            else if (WidgetWindow(entry) is { IsVisible: true } parent) settings.Window.Owner = parent;
+            if (settings.Window.Owner != null) settings.Window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            settings.Window.Closed += (_, _) => settings = null;
+            RefreshSettings(entry);
+            settings.Window.Show();
+        }
+        if (settings.Window.WindowState == WindowState.Minimized) settings.Window.WindowState = WindowState.Normal;
+        settings.Window.Activate();
+    }
+
+    private void RefreshSettings(WidgetEntry entry)
+    {
+        if (settings?.Entry != entry) return;
+        var placement = savedLayout.Placement(entry.Id);
+        var size = WidgetPresentation.DefaultSize(entry);
+        if (placement is { Width: double w, Height: double h } && w > 0 && h > 0 && double.IsFinite(w) && double.IsFinite(h))
+            size = new Size(w, h);
+        if (WidgetWindow(entry) is { IsLoaded: true } open && !open.RestoreBounds.IsEmpty) size = open.RestoreBounds.Size;
+        settings.Refresh(placement, size);
+    }
+
+    private void ChooseHabits()
+    {
+        configureWidget = true;
+        ShowMain();
+        PaintMain();
+    }
+
+    private void ResizeWidget(WidgetEntry entry, Size requested)
+    {
+        var window = WidgetWindow(entry) as ProPigWindow;
+        var work = window?.MonitorWorkArea() ?? SystemParameters.WorkArea;
+        var size = new Size(Math.Min(requested.Width, work.Width), Math.Min(requested.Height, work.Height));
+        if (window != null)
+        {
+            window.WindowState = WindowState.Normal;
+            window.Width = size.Width;
+            window.Height = size.Height;
+            window.Left = Math.Clamp(window.Left, work.Left, Math.Max(work.Left, work.Right - size.Width));
+            window.Top = Math.Clamp(window.Top, work.Top, Math.Max(work.Top, work.Bottom - size.Height));
+        }
+        changedSizes[entry.Id] = size;
+        FlushPlacement();
+        RefreshSettings(entry);
     }
 
     private Menu CreateWidgetsMenu()
@@ -127,7 +208,7 @@ internal sealed partial class HabitApp
         }
         widgets.Items.Add(new Separator());
         if (firebase.Uid != null && !configureWidget)
-            AddAction("습관 위젯 설정", () => { configureWidget = true; PaintMain(); });
+            AddAction("습관 위젯 설정", ChooseHabits);
         var startup = WidgetStartup.CreateMenuItem(applicationId != null);
         widgets.Items.Add(startup);
         if (applicationId != null) AddAction("바탕화면 바로가기 만들기", () => _ = CreateDesktopShortcut(showResult: true));
@@ -155,7 +236,11 @@ internal sealed partial class HabitApp
                 bounds.Width <= 0 || bounds.Height <= 0 || observed == bounds) return false;
             var changed = observed.HasValue || !hasSavedBounds;
             observed = bounds;
-            if (changed) changedBounds[entry.Id] = bounds;
+            if (changed)
+            {
+                changedBounds[entry.Id] = bounds;
+                changedSizes.Remove(entry.Id);
+            }
             return changed;
         }
         void PlacementChanged(object? sender, EventArgs e)
@@ -163,9 +248,10 @@ internal sealed partial class HabitApp
             if (!window.IsLoaded || window.WindowState != WindowState.Normal || exiting || !RememberBounds()) return;
             SchedulePlacementSave(TimeSpan.FromMilliseconds(450));
         }
-        window.AddWidgetMenu(ShowManager, () => { RememberBounds(); FlushPlacement(); });
+        window.AddWidgetMenu(entry, ShowManager, () => ShowWidgetSettings(entry), () => { RememberBounds(); FlushPlacement(); });
+        window.ApplyPresentation(initial);
         window.LocationChanged += PlacementChanged;
-        window.SizeChanged += PlacementChanged;
+        window.SizeChanged += (_, e) => { PlacementChanged(window, e); RefreshSettings(entry); };
         window.Loaded += PlacementChanged;
         window.Closing += (_, _) => RememberBounds();
         window.Closed += (_, _) =>
@@ -186,6 +272,7 @@ internal sealed partial class HabitApp
     {
         changedTopmost[id] = topmost;
         FlushPlacement();
+        if (settings?.Entry.Id == id) RefreshSettings(settings.Entry);
     }
 
     private void SchedulePlacementSave(TimeSpan delay)
@@ -198,7 +285,8 @@ internal sealed partial class HabitApp
     private void FlushPlacement()
     {
         savePlacement.Stop();
-        if (changedBounds.Count == 0 && changedActive.Count == 0 && changedTopmost.Count == 0) return;
+        if (changedBounds.Count == 0 && changedActive.Count == 0 && changedTopmost.Count == 0 &&
+            changedSizes.Count == 0 && changedScales.Count == 0 && changedParts.Count == 0) return;
         void Apply(DesktopLayout layout)
         {
             foreach (var (id, bounds) in changedBounds)
@@ -211,6 +299,13 @@ internal sealed partial class HabitApp
             }
             foreach (var ((entry, uid), open) in changedActive) entry.SetOpen(layout, uid, open);
             foreach (var (id, value) in changedTopmost) layout.Placement(id).Topmost = value;
+            foreach (var (id, size) in changedSizes)
+            {
+                layout.Placement(id).Width = size.Width;
+                layout.Placement(id).Height = size.Height;
+            }
+            foreach (var (id, percent) in changedScales) layout.Placement(id).ScalePercent = percent;
+            foreach (var ((id, part), visible) in changedParts) layout.Placement(id).SetVisible(part, visible);
         }
         try
         {
@@ -218,6 +313,9 @@ internal sealed partial class HabitApp
             changedBounds.Clear();
             changedActive.Clear();
             changedTopmost.Clear();
+            changedSizes.Clear();
+            changedScales.Clear();
+            changedParts.Clear();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {

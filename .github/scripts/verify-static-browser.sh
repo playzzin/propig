@@ -8,6 +8,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e "process.stdout.write(require('pl
 export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
 export CHROME_PATH="$PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"
 test -x "$CHROME_PATH"
+node scripts/verify-pc-widgets.cjs --responsive
 
 log_file="${RUNNER_TEMP:-/tmp}/propig-browser.log"
 node scripts/serve-static-export.mjs > "$log_file" 2>&1 &

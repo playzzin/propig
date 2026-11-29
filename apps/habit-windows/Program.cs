@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shell;
 using System.Windows.Threading;
@@ -33,6 +34,15 @@ internal sealed class Choices : WidgetSelection
 internal sealed class DesktopWidgetPlacement
 {
     public bool Topmost { get; set; }
+    public int ScalePercent { get; set; } = 100;
+    public HashSet<string> HiddenParts { get; set; } = new();
+    internal bool IsVisible(string part) => HiddenParts?.Contains(part) != true;
+    internal void SetVisible(string part, bool visible)
+    {
+        HiddenParts ??= new();
+        if (visible) HiddenParts.Remove(part);
+        else HiddenParts.Add(part);
+    }
     public double? Left { get; set; }
     public double? Top { get; set; }
     public double? Width { get; set; }
@@ -41,7 +51,7 @@ internal sealed class DesktopWidgetPlacement
 
 internal sealed partial class HabitApp
 {
-    private sealed record WidgetLayout(Grid Root, ContentControl Summary, ScrollViewer List, ContentControl Actions, HabitWidgetMotion Motion);
+    private sealed record WidgetLayout(FrameworkElement Root, ContentControl Summary, ScrollViewer List, ContentControl Actions, HabitWidgetMotion Motion);
 
     private static readonly Brush Foreground = new SolidColorBrush(Color.FromRgb(242, 247, 244));
     private static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(172, 196, 188));
@@ -274,9 +284,10 @@ internal sealed partial class HabitApp
         var area = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
             SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
         var placement = savedLayout.Placement("habit");
+        var initialSize = WidgetPresentation.DefaultSize(WidgetEntry.Habit);
         var window = new ProPigWindow("그뚠뎃 오늘 습관 위젯",
-            RestoreDimension(placement.Width, 348, minWidth, area.Width),
-            RestoreDimension(placement.Height, 570, minHeight, area.Height), "오늘 습관");
+            RestoreDimension(placement.Width, initialSize.Width, minWidth, area.Width),
+            RestoreDimension(placement.Height, initialSize.Height, minHeight, area.Height), "오늘 습관");
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         window.ShowActivated = activate;
@@ -347,12 +358,11 @@ internal sealed partial class HabitApp
         var placement = savedLayout.Placement(entry.Id);
         var area = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
             SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        var wide = entry.UsesMenuPage;
-        var minWidth = market || wide ? 350 : 280;
-        var minHeight = market || wide ? 390 : 320;
+        const int minWidth = 280, minHeight = 230;
+        var initialSize = WidgetPresentation.DefaultSize(entry);
         var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯",
-            RestoreDimension(placement.Width, wide ? 780 : market ? 665 : 374, minWidth, area.Width),
-            RestoreDimension(placement.Height, market || wide ? 650 : 550, minHeight, area.Height), surfaceName);
+            RestoreDimension(placement.Width, initialSize.Width, minWidth, area.Width),
+            RestoreDimension(placement.Height, initialSize.Height, minHeight, area.Height), surfaceName);
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         window.ShowActivated = activate;
@@ -368,6 +378,8 @@ internal sealed partial class HabitApp
         var open = Button("앱 열기", () => { ShowMain(); return Task.CompletedTask; });
         open.IsEnabled = true;
         var pin = Option("항상 위", window.Topmost);
+        pin.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty,
+            new System.Windows.Data.Binding(nameof(Window.Topmost)) { Source = window, Mode = System.Windows.Data.BindingMode.OneWay });
         pin.Click += (_, _) =>
         {
             var topmost = window.Topmost = pin.IsChecked == true;
@@ -379,6 +391,8 @@ internal sealed partial class HabitApp
             Child = new WrapPanel { Margin = new Thickness(11, 7, 6, 1), Children = { open, pin } }
         };
         DockPanel.SetDock(toolbar, Dock.Top);
+        window.ApplyNativePresentation = current =>
+            toolbar.Visibility = current.IsVisible(WidgetPresentation.Toolbar) ? Visibility.Visible : Visibility.Collapsed;
         if (market && toolbar.Child is WrapPanel toolbarActions)
         {
             var web = Button("웹에서 보기", () =>
@@ -605,7 +619,7 @@ internal sealed partial class HabitApp
         var summary = DailySummary(compact, day, completed, rows.Count);
         if (layout != null)
         {
-            if (uid != null) summary.Children.Add(WidgetNavigation());
+            if (uid != null && savedLayout.Placement("habit").IsVisible("navigation")) summary.Children.Add(WidgetNavigation());
             layout.Summary.Content = summary;
             layout.Motion.UpdateProgress(day, completed, rows.Count);
         }
@@ -874,7 +888,7 @@ internal sealed partial class HabitApp
         return calendar;
     }
 
-    private static WidgetLayout CreateWidgetLayout(Window window)
+    private static WidgetLayout CreateWidgetLayout(ProPigWindow window)
     {
         var summary = new ContentControl { Focusable = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var actions = new ContentControl { Focusable = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -883,11 +897,12 @@ internal sealed partial class HabitApp
 
         var surface = (Brush)Application.Current.FindResource("HabitWidgetSurface");
         var motion = new HabitWidgetMotion();
+        var progress = new Border { Child = motion.Progress };
         var summaryBar = new Border
         {
             BorderBrush = FrameLine, BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(12, 9, 12, 10),
-            Child = new StackPanel { Children = { summary, motion.Progress, motion.Message } }
+            Child = new StackPanel { Children = { summary, progress, motion.Message } }
         };
         var footer = new Border
         {
@@ -927,7 +942,32 @@ internal sealed partial class HabitApp
             grip.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
             footer.CornerRadius = expanded ? new CornerRadius(0) : new CornerRadius(0, 0, 9, 9);
         };
-        return new WidgetLayout(grid, summary, list, actions, motion);
+        var viewport = new ScrollViewer { Content = grid, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        double scale = 1;
+        void FitHeight()
+        {
+            var shortWindow = viewport.ActualHeight / scale < 335;
+            viewport.VerticalScrollBarVisibility = shortWindow ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+            list.VerticalScrollBarVisibility = shortWindow ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+            grid.RowDefinitions[1].Height = shortWindow ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        }
+        viewport.SizeChanged += (_, _) => FitHeight();
+        list.PreviewMouseWheel += (_, e) =>
+        {
+            if (viewport.VerticalScrollBarVisibility != ScrollBarVisibility.Auto) return;
+            e.Handled = true;
+            viewport.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = UIElement.MouseWheelEvent });
+        };
+        window.ApplyNativePresentation = current =>
+        {
+            scale = WidgetPresentation.ValidScale(current.ScalePercent) / 100d;
+            grid.LayoutTransform = scale == 1 ? Transform.Identity : new ScaleTransform(scale, scale);
+            progress.Visibility = current.IsVisible("progress") ? Visibility.Visible : Visibility.Collapsed;
+            footer.Visibility = current.IsVisible(WidgetPresentation.Toolbar) ? Visibility.Visible : Visibility.Collapsed;
+            FitHeight();
+        };
+        return new WidgetLayout(viewport, summary, list, actions, motion);
     }
 
     private static ScrollViewer NewScrollViewer() => new()

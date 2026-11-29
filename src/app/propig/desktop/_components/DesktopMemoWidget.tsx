@@ -182,13 +182,16 @@ function MemoWidgetAccount({ uid }: { uid: string }) {
               <li key={note.id} className={styles.note} data-color={note.color}>
                 <div className={styles.noteDetails}>
                   <strong className={styles.noteTitle}>
-                    {note.isPinned ? <Pin size={13} aria-label="고정됨" /> : null}
+                    {note.isPinned ? <Pin size={13} aria-label="고정됨" data-widget-part="memo-pin" /> : null}
                     <span>{title.trim() || '제목 없는 메모'}</span>
                   </strong>
                   {checklist ? (
-                    <p>{checklistItems.filter(item => item.isChecked).length}/{checklistItems.length} 완료 · 본창에서 편집</p>
+                    <p>
+                      <span data-widget-part="memo-checklist">{checklistItems.filter(item => item.isChecked).length}/{checklistItems.length} 완료 · </span>
+                      본창에서 편집
+                    </p>
                   ) : (
-                    <p>{body.trim() || '내용 없음'}</p>
+                    <p data-widget-part="memo-body">{body.trim() || '내용 없음'}</p>
                   )}
                 </div>
                 {checklist ? null : (

@@ -1821,7 +1821,7 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
                 </MemoCategoryChip>
               ))}
             </MemoCategoryScroller>
-            <MemoColorScroller aria-label="메모 색상 카테고리 필터">
+            <MemoColorScroller data-memo-color-filter aria-label="메모 색상 카테고리 필터">
               {memoColorOptions.map((option) => (
                 <MemoColorCategoryChip
                   key={option.id}
@@ -2317,7 +2317,7 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
     <DashboardShell data-dashboard-design="calm">
       <DashboardHeader>
         <HeaderCopy>
-          <DateText>
+          <DateText data-widget-part="date">
             <CalendarDays size={15} />
             {dateLabel}
           </DateText>
@@ -2327,7 +2327,7 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
             <span>{heroStatus}</span>
             <em>{heroDetail}</em>
           </HeroSummary>
-          <ProgressTrack role="progressbar" aria-label="오늘 루틴 진행률" aria-valuemin={0} aria-valuemax={100} aria-valuenow={dailyProgress}>
+          <ProgressTrack data-widget-part="progress" role="progressbar" aria-label="오늘 루틴 진행률" aria-valuemin={0} aria-valuemax={100} aria-valuenow={dailyProgress}>
             <ProgressFill $value={dailyProgress} />
           </ProgressTrack>
         </HeaderCopy>

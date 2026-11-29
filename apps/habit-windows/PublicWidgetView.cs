@@ -84,7 +84,7 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
-            ProPigWindow.ConfigureWebWidgetMenu(this, core);
+            ProPigWindow.ConfigureWebWidgetMenu(web, core);
             core.Settings.IsGeneralAutofillEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.PermissionRequested += (_, request) => request.State = CoreWebView2PermissionState.Deny;

@@ -63,7 +63,10 @@
 .connection[data-live='true']::before {
   width: .42rem; height: .42rem; border-radius: 50%; background: var(--pc-accent); content: '';
 }
-.chips, .quotaGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.4rem), 1fr)); gap: .65rem; }
+.system { display: flex; flex-wrap: wrap; align-items: stretch; gap: .85rem; }
+.system > * { flex: 1 1 100%; min-width: 0; }
+.system > .chip { flex: 1 1 10.4rem; }
+.quotaGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.4rem), 1fr)); gap: .65rem; }
 .chip, .provider, .flow {
   display: grid;
   align-content: start;
@@ -195,6 +198,10 @@
 .slotLabel { font-size: .67rem; line-height: 1.12; font-weight: 600; }
 .readOnlyFace { display: contents; }
 .slotIcon, .slotLegend { display: none; }
+.slotLegend, .slotLegend > span { align-items: center; }
+.slotLegend { flex-wrap: wrap; gap: .25rem .65rem; color: var(--pc-muted); font-size: .72rem; }
+.slotLegend > span { display: flex; gap: .22rem; }
+:global(html[data-desktop-widget='mirabox']) .slotLegend { display: flex; }
 .primaryButton, .textButton, .shortcut {
   display: inline-flex; align-items: center; justify-content: center; gap: .42rem; color: var(--pc-ink);
 }
@@ -233,11 +240,17 @@
   .keyFace { padding: .2rem; min-height: 2.45rem; }
   .slotLabel { display: none; }
   .slotIcon { display: block; }
-  .slotLegend, .slotLegend > span { display: flex; align-items: center; }
-  .slotLegend { flex-wrap: wrap; gap: .25rem .65rem; color: var(--pc-muted); font-size: .72rem; }
-  .slotLegend > span { gap: .22rem; }
+  .slotLegend { display: flex; }
   .chartDate, .chartValue { font-size: .64rem; }
   .quotaGrid { grid-template-columns: minmax(0, 1fr); }
+}
+@container devicePanel (max-width: 17rem) {
+  .slots { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
+  .keyFace { padding: .35rem; min-height: 2.65rem; }
+  .chartValue, .chartDate { overflow-wrap: normal; }
+}
+@container devicePanel (min-width: 32rem) {
+  .resourceMeters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (forced-colors: active) {
   .dot, .barArea > span { background: Highlight; }
