@@ -1035,6 +1035,7 @@ async function checkResponsiveWidgets() {
       import {WeatherPanel} from './src/app/propig/pc-widgets/WeatherPanel';
       import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
       import session from './src/components/desktop/DesktopSession.module.css';
+      import DesktopLayout from './src/app/propig/desktop/layout';
       import Memo from './src/app/propig/desktop/_components/DesktopMemoWidget';
       import Todo from './src/app/propig/desktop/_components/DesktopTodoWidget';
       import {todoListService, TODO_ANYTIME_COMPLETION_KEY} from './src/services/todoListService';
@@ -1056,7 +1057,8 @@ async function checkResponsiveWidgets() {
           'memo-note': <Memo key={'memo-' + sample.note.id} detached={sample.note} flushRequestId="fixture-memo"/>, todo: <Todo/>}[id];
         const pc = ['system', 'calendar', 'clock', 'mirabox'].includes(id);
         const surface = pc ? <main className={board.board} data-compact={desktop || undefined}>{content}</main> : content;
-        root.render(pc && desktop ? <div className={session.workspace}>{surface}</div> : surface);
+        const viewport = pc && desktop ? <div className={session.workspace}>{surface}</div> : surface;
+        root.render(desktop ? <DesktopLayout>{viewport}</DesktopLayout> : viewport);
       };
     ` },
   });
@@ -1088,6 +1090,7 @@ async function checkResponsiveWidgets() {
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
       await target.evaluate(({ id, sample, desktop }) => {
         if (desktop) document.documentElement.dataset.desktopWidget = id;
+        window.__geuttunWidgetGlass = desktop;
         window.showWidget(id, sample, desktop);
       }, { id, sample: { ...sample, note }, desktop });
     }
@@ -1174,6 +1177,12 @@ async function checkResponsiveWidgets() {
     await render(web, 'system', false);
     const storage = page.getByRole('region', { name: '저장 공간' });
     await storage.waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-widget-chrome'), 'glass');
+    assert.equal(await page.locator('main[data-compact]').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert(await page.locator('main[data-compact]').evaluate(element => parseFloat(getComputedStyle(element).paddingInlineStart) <= 10));
+    assert.equal(await page.getByRole('heading', { name: '시스템 정보', exact: true }).isVisible(), false);
+    assert(await web.getByRole('heading', { name: '시스템 정보', exact: true }).isVisible());
+    assert.equal(await web.locator('html').getAttribute('data-widget-chrome'), null);
     await checkSizes('system', 'div[data-widget-part="cpu"],div[data-widget-part="gpu"]', 1, 2);
     await checkShortLayout('System CPU card', page.locator('div[data-widget-part="cpu"]'));
     await hide('disks', 'gpu');

@@ -23,6 +23,21 @@
 }
 
 .panel :is(h2, h3, p, dl, dt, dd, ol) { margin: 0; }
+:global(html[data-widget-chrome='glass']) .panel {
+  gap: .72rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+:global(html[data-widget-chrome='glass']) .headingRow > .title,
+:global(html[data-widget-chrome='glass']) .headingRow:has(> .title:only-child) { display: none; }
+
+:global(html[data-widget-chrome='glass']) :is(.system, .resourceMeters, .providerList) { gap: .58rem; }
+:global(html[data-widget-chrome='glass']) :is(.chip, .provider, .flow) { gap: .55rem; padding: .62rem .72rem; }
+:global(html[data-widget-chrome='glass']) .systemSummary { min-height: 2.4rem; padding: .42rem .62rem; }
+:global(html[data-widget-chrome='glass']) .systemContent { padding: .5rem .62rem .58rem; }
 .panel :is(button, a) { font: inherit; }
 .panel button { cursor: pointer; }
 .panel button:disabled { cursor: default; opacity: .55; }
@@ -295,7 +310,8 @@
   .resourceMeters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-height: 26rem), (max-width: 19rem) {
-  :global(html[data-desktop-widget]) .panel { gap: .6rem; padding: .55rem; }
+  :global(html[data-desktop-widget]) .panel { gap: .6rem; }
+  :global(html[data-desktop-widget]:not([data-widget-chrome='glass'])) .panel { padding: .55rem; }
   :global(html[data-desktop-widget]) .title { gap: .4rem; }
   :global(html[data-desktop-widget]) .titleIcon { width: 1.65rem; height: 1.65rem; }
   :global(html[data-desktop-widget]) .system,

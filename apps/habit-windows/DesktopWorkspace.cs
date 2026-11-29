@@ -8,7 +8,6 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -143,9 +142,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         notice.Children.Add(status);
         notice.Children.Add(recovery);
-        var noticeFrame = new Border { Child = notice, Background = new SolidColorBrush(Color.FromRgb(17, 35, 38)) };
-        SetDock(noticeFrame, Dock.Top);
-        Children.Add(noticeFrame);
+        SetDock(notice, Dock.Top);
+        Children.Add(notice);
         Children.Add(web);
 
         timeout.Tick += (_, _) => Fail("그뚠뎃 화면 연결에 시간이 걸리고 있습니다.");
@@ -164,7 +162,11 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             var options = environment.CreateCoreWebView2ControllerOptions();
             if (storage.Profile == null) options.IsInPrivateModeEnabled = true;
             else options.ProfileName = storage.Profile;
+            ProPigWindow.PrepareWebWidgetSurface(web);
             await web.EnsureCoreWebView2Async(environment, options);
+            if (lifetime.IsCancellationRequested) return;
+
+            await ProPigWindow.ApplyWebWidgetSurface(web);
             if (lifetime.IsCancellationRequested) return;
 
             var core = web.CoreWebView2;

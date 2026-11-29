@@ -35,6 +35,12 @@
   padding: 11px;
 }
 
+:global(html[data-widget-chrome='glass']) .dashboard[data-compact] { gap: 7px; }
+:global(html[data-widget-chrome='glass']) .dashboard[data-compact] :is(.connectCard, .chartCard, .searchCard, .index) {
+  padding: 8px;
+  border-radius: 9px;
+}
+
 .connectCard h2,
 .chartHeading h2 {
   margin: 0 0 4px;

@@ -213,6 +213,7 @@ internal sealed partial class HabitApp
 
     private void ShowWidget(ProPigWindow window, WidgetEntry entry, bool restore, string? detachedPlacement = null)
     {
+        window.UseWidgetFrame();
         var uid = firebase.Uid;
         widgetLayer.Track(window);
         var placementId = detachedPlacement ?? entry.Id;

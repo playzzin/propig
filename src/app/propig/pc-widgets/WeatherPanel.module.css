@@ -16,3 +16,5 @@
 .timeNote { font-size: 0.71rem; }
 .status { margin: 0.45rem 0; font-size: 0.78rem; }
 .note { margin: 0 0 0.4rem; font-size: 0.73rem; line-height: 1.5; }
+:global(html[data-widget-chrome='glass']) .caption { display: none; }
+:global(html[data-widget-chrome='glass']) .controls { margin-inline-start: auto; }

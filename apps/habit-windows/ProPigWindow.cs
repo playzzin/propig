@@ -14,6 +14,7 @@ namespace ProPig.Habits;
 internal sealed class ProPigWindow : Window
 {
     private const double TitleBarHeight = 44;
+    private const double WidgetTitleBarHeight = 36;
     private const double ResizeBorder = 8;
     public static Thickness ResizeContentInset { get; } = new(ResizeBorder, 0, ResizeBorder, 14);
     private const uint MonitorDefaultToNearest = 2;
@@ -27,6 +28,15 @@ internal sealed class ProPigWindow : Window
     public string? SurfaceName => (string?)GetValue(SurfaceNameProperty);
     public static readonly RoutedCommand WidgetSettingsCommand = new();
     public static readonly RoutedCommand ToggleWidgetCollapseCommand = new();
+    public static readonly RoutedCommand WidgetActionCommand = new();
+    private static readonly DependencyPropertyKey IsDesktopWidgetPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(IsDesktopWidget), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
+    public static readonly DependencyProperty IsDesktopWidgetProperty = IsDesktopWidgetPropertyKey.DependencyProperty;
+    public bool IsDesktopWidget => (bool)GetValue(IsDesktopWidgetProperty);
+    private static readonly DependencyPropertyKey WidgetActionLabelPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(WidgetActionLabel), typeof(string), typeof(ProPigWindow), new PropertyMetadata(null));
+    public static readonly DependencyProperty WidgetActionLabelProperty = WidgetActionLabelPropertyKey.DependencyProperty;
+    public string? WidgetActionLabel => (string?)GetValue(WidgetActionLabelProperty);
     public static readonly DependencyProperty HasWidgetSettingsProperty =
         DependencyProperty.Register(nameof(HasWidgetSettings), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
     public bool HasWidgetSettings => (bool)GetValue(HasWidgetSettingsProperty);
@@ -39,6 +49,7 @@ internal sealed class ProPigWindow : Window
     private WidgetEntry? widgetEntry;
     private DesktopWidgetPlacement? presentation;
     private WebView2? widgetWeb;
+    private string? widgetActionLabel;
     private double expandedHeight, expandedMinHeight;
     private bool expandedMaximized;
     internal Action<DesktopWidgetPlacement>? ApplyNativePresentation { get; set; }
@@ -132,6 +143,20 @@ internal sealed class ProPigWindow : Window
         };
     }
 
+    internal void UseWidgetFrame()
+    {
+        SetValue(IsDesktopWidgetPropertyKey, true);
+        var chrome = WindowChrome.GetWindowChrome(this);
+        chrome.CaptionHeight = WidgetTitleBarHeight - ResizeBorder;
+        chrome.CornerRadius = new CornerRadius(16);
+    }
+
+    internal void SetWidgetAction(string label, Action action)
+    {
+        widgetActionLabel = label;
+        CommandBindings.Add(new CommandBinding(WidgetActionCommand, (_, _) => action()));
+    }
+
     internal Rect WidgetBounds
     {
         get
@@ -175,15 +200,30 @@ internal sealed class ProPigWindow : Window
         expandedMinHeight = MinHeight;
         WindowState = WindowState.Normal;
         SetValue(IsWidgetCollapsedPropertyKey, true);
-        MinHeight = TitleBarHeight + 2;
+        MinHeight = WidgetTitleBarHeight + 2;
         Height = MinHeight;
     }
 
     internal void ApplyPresentation(DesktopWidgetPlacement current)
     {
         presentation = current;
+        SetValue(WidgetActionLabelPropertyKey, current.IsVisible(WidgetPresentation.Toolbar) ? widgetActionLabel : null);
         ApplyNativePresentation?.Invoke(current);
         if (widgetWeb is { } web) ApplyWebPresentation(web);
+    }
+
+    internal static void PrepareWebWidgetSurface(WebView2 view)
+    {
+        if (GetWindow(view) is ProPigWindow { IsDesktopWidget: true })
+            view.DefaultBackgroundColor = System.Drawing.Color.FromArgb(17, 27, 37);
+    }
+
+    internal static async Task ApplyWebWidgetSurface(WebView2 view)
+    {
+        if (GetWindow(view) is not ProPigWindow { IsDesktopWidget: true }) return;
+        await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("""
+            if (window === window.top) Object.defineProperty(window, '__geuttunWidgetGlass', { value: true });
+            """);
     }
 
     private async void ApplyWebPresentation(WebView2 web)
@@ -237,7 +277,7 @@ internal sealed class ProPigWindow : Window
         var padding = WindowState == WindowState.Maximized ? GetMaximizedPadding() : default;
         if (Padding == padding) return;
         Padding = padding;
-        WindowChrome.GetWindowChrome(this).CaptionHeight = TitleBarHeight - ResizeBorder + padding.Top;
+        WindowChrome.GetWindowChrome(this).CaptionHeight = (IsDesktopWidget ? WidgetTitleBarHeight : TitleBarHeight) - ResizeBorder + padding.Top;
     }
 
     internal Rect MonitorWorkArea()

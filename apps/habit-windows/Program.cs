@@ -395,33 +395,14 @@ internal sealed partial class HabitApp
             window.Top = Math.Clamp(work.Top + (work.Height - window.Height) / 2 + offset, work.Top, Math.Max(work.Top, work.Bottom - window.Height));
         }
 
-        var open = Button("위젯 관리", () => { ShowManager(); return Task.CompletedTask; });
-        open.IsEnabled = true;
-        var toolbar = new Border
-        {
-            Style = (Style)Application.Current.FindResource("ProPigToolbar"),
-            Child = new WrapPanel { Margin = new Thickness(8, 3, 6, 1), Children = { open } }
-        };
-        if (memo != null) toolbar.Visibility = Visibility.Collapsed;
-        DockPanel.SetDock(toolbar, Dock.Top);
-        window.ApplyNativePresentation = current =>
-            toolbar.Visibility = memo == null && current.IsVisible(WidgetPresentation.Toolbar) ? Visibility.Visible : Visibility.Collapsed;
-        if (market && toolbar.Child is WrapPanel toolbarActions)
-        {
-            var web = Button("웹에서 보기", () =>
-            {
-                OpenWebApp("/propig/market");
-                return Task.CompletedTask;
-            });
-            web.IsEnabled = true;
-            toolbarActions.Children.Add(web);
-        }
+        if (market) window.SetWidgetAction("웹에서 보기", () => OpenWebApp("/propig/market"));
+        else if (memo == null) window.SetWidgetAction("위젯 관리", ShowManager);
         var body = new ContentControl
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch
         };
-        window.Content = new DockPanel { Children = { toolbar, body } };
+        window.Content = body;
 
         IDisposable? renderer = null;
         void AttachRenderer()
@@ -976,20 +957,16 @@ internal sealed partial class HabitApp
         var list = NewScrollViewer();
         AutomationProperties.SetName(list, "습관 목록");
 
-        var surface = (Brush)Application.Current.FindResource("HabitWidgetSurface");
         var motion = new HabitWidgetMotion();
         var progress = new Border { Child = motion.Progress };
         var summaryBar = new Border
         {
-            BorderBrush = FrameLine, BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(12, 9, 12, 10),
+            Padding = new Thickness(9, 6, 9, 7),
             Child = new StackPanel { Children = { summary, progress, motion.Message } }
         };
         var footer = new Border
         {
-            Background = surface, CornerRadius = new CornerRadius(0, 0, 9, 9),
-            BorderBrush = FrameLine, BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(14, 7, 8, 7), Child = actions
+            Padding = new Thickness(10, 5, 6, 5), Child = actions
         };
         var grid = new Grid
         {
@@ -1004,11 +981,6 @@ internal sealed partial class HabitApp
         Grid.SetRow(list, 1);
         Grid.SetRow(footer, 2);
         Grid.SetRowSpan(motion.Particles, 3);
-        window.StateChanged += (_, _) =>
-        {
-            var expanded = window.WindowState == WindowState.Maximized;
-            footer.CornerRadius = expanded ? new CornerRadius(0) : new CornerRadius(0, 0, 9, 9);
-        };
         var viewport = new ScrollViewer { Content = grid, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
         double scale = 1;
@@ -1016,8 +988,8 @@ internal sealed partial class HabitApp
         {
             var shortWindow = viewport.ActualHeight / scale < 335;
             var dense = shortWindow || viewport.ActualWidth / scale < 300;
-            summaryBar.Padding = dense ? new Thickness(7, 4, 7, 5) : new Thickness(12, 9, 12, 10);
-            footer.Padding = dense ? new Thickness(8, 3, 4, 3) : new Thickness(14, 7, 8, 7);
+            summaryBar.Padding = dense ? new Thickness(6, 3, 6, 4) : new Thickness(9, 6, 9, 7);
+            footer.Padding = dense ? new Thickness(6, 3, 4, 3) : new Thickness(10, 5, 6, 5);
             viewport.VerticalScrollBarVisibility = shortWindow ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
             list.VerticalScrollBarVisibility = shortWindow ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
             grid.RowDefinitions[1].Height = shortWindow ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
