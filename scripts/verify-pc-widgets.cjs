@@ -1003,6 +1003,7 @@ async function checkResponsiveWidgets() {
       import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
       import {WeatherPanel} from './src/app/propig/pc-widgets/WeatherPanel';
       import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
+      import session from './src/components/desktop/DesktopSession.module.css';
       import Memo from './src/app/propig/desktop/_components/DesktopMemoWidget';
       import Todo from './src/app/propig/desktop/_components/DesktopTodoWidget';
       import {todoListService, TODO_ANYTIME_COMPLETION_KEY} from './src/services/todoListService';
@@ -1020,8 +1021,9 @@ async function checkResponsiveWidgets() {
         const content = {system: <SystemPanel system={sample.system} sensors={sample.sensors}/>,
           mirabox: <MiraBoxPanel mirabox={sample.mirabox} onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
           calendar: <CalendarPanel/>, clock: <WeatherPanel externalLinks={false}/>, memo: <Memo/>, todo: <Todo/>}[id];
-        root.render(['system', 'calendar', 'clock', 'mirabox'].includes(id)
-          ? <main className={board.board} data-compact={desktop || undefined}>{content}</main> : content);
+        const pc = ['system', 'calendar', 'clock', 'mirabox'].includes(id);
+        const surface = pc ? <main className={board.board} data-compact={desktop || undefined}>{content}</main> : content;
+        root.render(pc && desktop ? <div className={session.workspace}>{surface}</div> : surface);
       };
     ` },
   });
@@ -1169,7 +1171,14 @@ async function checkResponsiveWidgets() {
     assert.equal(await page.getByRole('rowheader').count(), 7);
     await checkSizes('clock forecast', 'thead th', 4, 4);
     await checkShortLayout('Weekly weather', page.getByRole('table', { name: '7일 예보' }));
-    await page.getByRole('rowheader').last().scrollIntoViewIfNeeded();
+    const lastForecast = page.getByRole('rowheader').last();
+    const scroller = page.locator('main[data-compact]');
+    await scroller.hover();
+    await page.mouse.wheel(0, 580);
+    await page.waitForFunction(() => document.querySelector('main[data-compact]').scrollTop > 0);
+    const row = await lastForecast.boundingBox(), viewport = await scroller.boundingBox();
+    assert(row && viewport && row.y >= viewport.y && row.y + row.height <= viewport.y + viewport.height,
+      'Wheel scrolling in a signed-in short widget reveals the last forecast inside the viewport');
 
     await render(page, 'mirabox');
     const lastKey = page.getByRole('button', { name: '32번 키, 폴더 실행 확인' });
