@@ -14,16 +14,12 @@ assert.ok(viewports.length, 'PRODUCT_GLOBAL_WIDTH must be 1440, 390, or 320.');
 
 // Acceptance values are independent of the component's implementation.
 const webScenes = [
-  { id: 'pc-web', mode: 'pc', label: '그뚠웹', variant: 0, asset: 'desk' },
-  { id: 'mobile-web', mode: 'mobile', label: '그뚠앱', variant: 1, asset: 'phone' },
-  { id: 'global-web', mode: 'global', label: '글로벌 연결', variant: 2, asset: 'world' },
+  { id: 'pc-web', mode: 'orders', station: 'web', label: '그뚠웹', variant: 0, asset: 'erp-orders', expected: ['주문 관리', '48,000원', '승인 완료'] },
+  { id: 'mobile-web', mode: 'inventory', station: 'app', label: '그뚠앱', variant: 1, asset: 'erp-inventory', expected: ['재고 스캔', '출고 완료', '24개', '22개'] },
+  { id: 'erp-settlement', mode: 'settlement', station: 'erp', label: 'ERP 정산', variant: 2, asset: 'erp-settlement', expected: ['정산 대시보드', '판매 수수료', '44,000원', '차액', '0원'] },
 ];
 const webCutTimes = [0, 3000, 6000, 9000];
 const webDuration = 12_000;
-const screens = {
-  desktop: { href: '/images/corp/products/global/desktop-workspace.svg', width: 960, height: 600 },
-  mobile: { href: '/images/corp/products/global/mobile-workspace.svg', width: 360, height: 720 },
-};
 const candidates = [
   process.env.CHROME_PATH,
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -93,44 +89,34 @@ async function openWebView(root, scene, view, viewport, key) {
   assert.equal((await toggle.innerText()).trim(), labels[view]);
   if (key) assert.equal(await toggle.evaluate(button => button === document.activeElement), true, 'The view switch keeps keyboard focus.');
   assert.equal(await root.locator('[data-product-motion-artwork="0"]').count(), 1, 'Both views share one artwork surface.');
-  if (view === 'screen') assert.equal(await root.locator('[data-web-mode]').getAttribute('data-web-mode'), scene.mode);
-  else assert.equal(await root.locator('[data-web-mode]').count(), 0, 'Story and product screen do not draw over each other.');
+  if (view === 'screen') assert.equal(await root.locator('[data-erp-demo]').getAttribute('data-erp-demo'), scene.mode);
+  else assert.equal(await root.locator('[data-erp-demo]').count(), 0, 'Story and product screen do not draw over each other.');
 }
 
-async function imageEvidence(page, root) {
-  const evidence = {};
-  for (const [kind, expected] of Object.entries(screens)) {
-    const image = root.locator(`image[data-screen-kind="${kind}"]`);
-    assert.equal(await image.count(), 1, `Each scene includes one ${kind} app image.`);
-    const href = await image.getAttribute('href');
-    assert.equal(href, expected.href, `${kind} uses its own app image.`);
-    const decoded = await page.evaluate(async src => {
-      const image = new Image();
-      image.src = src;
+async function verifyErpScreen(root, scene) {
+  const screen = root.locator(`[data-erp-demo="${scene.mode}"]`);
+  assert.equal(await screen.count(), 1, 'Each scene opens its own ERP screen.');
+  const text = await screen.innerText();
+  assert.match(text, /ORD-042/, 'The same order survives each handoff.');
+  assert.match(text, /시연 데이터/, 'The readout identifies the numbers as sample data.');
+  for (const label of scene.expected) assert.ok(text.includes(label), `The ${scene.mode} view shows ${label}.`);
+  assert.equal(await screen.locator('li[aria-current="step"]').count(), 1);
+  const mascot = screen.getByRole('img', { name: '그뚠이', exact: true });
+  assert.equal(await mascot.evaluate(async image => {
+    await image.decode();
+    return image.naturalWidth;
+  }), 384, 'The original guide image loads.');
+  const guide = screen.locator('.guide-image');
+  if (await guide.isVisible()) {
+    const crop = await guide.locator('img').evaluate(async image => {
       await image.decode();
-      return { width: image.naturalWidth, height: image.naturalHeight };
-    }, href);
-    assert.deepEqual(decoded, { width: expected.width, height: expected.height }, `${kind} image loads at its intended native size.`);
-    const bounds = await image.boundingBox();
-    assert.ok(bounds && bounds.width > 8 && bounds.height > 8, `${kind} screen remains visible.`);
-    const mascot = root.locator(`[data-device="${kind}"] [data-device-character="${kind}"] image`);
-    assert.equal(await mascot.count(), 1, `${kind} has one mascot inside its own product screen.`);
-    const mascotHref = await mascot.getAttribute('href');
-    await page.evaluate(async src => { const image = new Image(); image.src = src; await image.decode(); }, mascotHref);
-    const mascotBounds = await mascot.boundingBox();
-    assert.ok(mascotBounds && mascotBounds.width > 8 && mascotBounds.height > 8 && mascotBounds.x >= bounds.x && mascotBounds.y >= bounds.y && mascotBounds.x + mascotBounds.width <= bounds.x + bounds.width + 1 && mascotBounds.y + mascotBounds.height <= bounds.y + bounds.height + 1, `${kind} mascot loads and stays inside the device screen.`);
-    evidence[kind] = { href, ...decoded, bounds, mascotHref, mascotBounds };
+      return { image: image.offsetWidth, frame: image.parentElement.clientWidth };
+    });
+    assert.ok(Math.abs(crop.image - 2 * crop.frame) < 3, 'The guide displays one crop from the storyboard sheet.');
   }
-  assert.notEqual(evidence.desktop.href, evidence.mobile.href, 'PC and mobile are distinct images, not a shared crop.');
-  const artwork = await root.locator('[data-product-motion-artwork]').boundingBox();
-  const scene = await root.getAttribute('data-step-id');
-  if (scene === 'pc-web') assert.ok(evidence.desktop.bounds.width >= artwork.width * .65, 'The PC image itself grows to fill at least 65% of its artboard.');
-  if (scene === 'mobile-web') assert.ok(evidence.mobile.bounds.width >= artwork.width * .22, 'The mobile hero image itself grows to at least 22% of its artboard width.');
-  if (scene === 'global-web') {
-    assert.ok(evidence.desktop.bounds.width >= artwork.width * .28, 'The global desktop screen grows with the map composition.');
-    assert.ok(evidence.mobile.bounds.width >= artwork.width * .14, 'The global phone screen grows with the map composition.');
-  }
-  return evidence;
+  const clipped = await screen.locator('.workspace').evaluate(panel => panel.scrollWidth > panel.clientWidth + 1);
+  assert.equal(clipped, false, 'The ERP readout fits the view.');
+  return { mode: scene.mode, text };
 }
 
 async function workspaceEvidence(root, viewport) {
@@ -175,6 +161,7 @@ async function workspaceEvidence(root, viewport) {
       story: rectangle(section.querySelector('[data-product-story]')),
       caption: rectangle(caption),
       resellerFrame: rectangle(artwork?.querySelector('[data-reseller-viewport]')),
+      erpDemo: Boolean(section.querySelector('[data-erp-demo]')),
       webStoryFrame: rectangle(section.querySelector('[data-web-story] [data-web-viewport]')),
       transport: rectangle(section.querySelector('[data-product-transport]')),
       clippedCaptionText: caption ? [...caption.querySelectorAll('strong, p')].flatMap(element => {
@@ -257,7 +244,7 @@ async function workspaceEvidence(root, viewport) {
         assert.ok(width >= .94 * evidence.artwork.width && Math.abs(width / height - 1.5) < .01,
           'The mobile comedy fills the available width with a complete 3:2 frame.');
         assert.ok(evidence.artwork.height - height <= 125, 'The caption and filmstrip leave most of the stage to the picture.');
-      } else if (!evidence.webStoryFrame) {
+      } else if (!evidence.webStoryFrame && !evidence.erpDemo) {
         assert.ok(Math.abs(evidence.artwork.height - (evidence.artworkChapter === '0' ? 220 : 288)) <= 1, 'Mobile illustrations keep their established height.');
       }
       assert.equal(evidence.typography.captionTitle, 12, 'Mobile bottom caption titles are compact at 12px.');
@@ -310,7 +297,7 @@ async function layoutEvidence(root, viewport, maximumHeight = viewport.width >= 
   assert.equal(await root.locator('[data-product-character]').count(), 0, 'No separate floating character covers the content.');
   assert.ok(await root.locator('img[src*="ddunddun-"]').evaluateAll(images => images.every(image => image.closest('[data-blog-character]'))), 'Blog characters stay inside the article layout.');
   const screenView = await root.locator('[data-web-view="screen"]').count() === 1;
-  assert.equal(await root.locator('[data-device-character]').count(), screenView ? 2 : 0, 'Mascots stay within the two web-app device screens.');
+  assert.equal(await root.locator('[data-erp-demo] img.avatar').count(), screenView ? 1 : 0, 'The mascot is inside the ERP preview.');
   assert.equal(await root.locator('[data-automation-director]').count(), await root.getAttribute('data-chapter') === '1' ? 1 : 0, 'The command character appears only beside work automation.');
   assert.equal(await root.getByRole('button', { name: '현재 장면 반복', exact: true }).count(), 0, 'The repeat control has been removed.');
   assert.equal(await root.getByRole('link', { name: '콘텐츠 제품 보기', exact: true }).count(), 0, 'The content catalogue CTA has been removed.');
@@ -366,6 +353,8 @@ async function selectWebCut(root, scene, viewport, index, key) {
 async function verifyStoryArtwork(root, scene, viewport) {
   const story = root.locator(`[data-web-story="${scene.id}"]`);
   const photo = story.locator('[data-web-viewport]');
+  const station = story.locator('[data-product-web-journey] [aria-current="step"]');
+  assert.equal(await station.getAttribute('data-journey-step'), scene.station);
   const cuts = [];
   for (const [index] of webCutTimes.entries()) {
     const key = viewport.width >= 1000 && index % 2 === 0 ? 'Enter' : undefined;
@@ -412,7 +401,7 @@ async function verifyStoryPlayback(page, root, scene, viewport) {
   await waitAttribute(page, 'data-running', true);
   const first = await movingVideo(page, scene);
   const advanced = await movingVideo(page, scene, first.seconds + .2);
-  assert.equal(first.source, `/videos/corp/web-${scene.asset}.mp4`);
+  assert.equal(first.source, `/videos/corp/${scene.asset}.mp4`);
   assert.deepEqual(first.size, [768, 512]);
   assert.ok(Math.abs(first.duration - webDuration / 1000) < .12 && first.seconds < 3, 'The correct full episode starts in its first cut.');
   await activate(control, viewport);
@@ -460,12 +449,12 @@ async function verifyPlayback(page, root, viewport) {
   await page.waitForTimeout(350);
   assert.deepEqual(await playbackState(root), paused, 'Product screen viewing freezes the same timeline.');
   assert.equal(await root.locator('[data-product-motion-artwork]').evaluate(artwork => artwork.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length), 0, 'Product screen inspection stays still.');
-  await imageEvidence(page, root);
+  await verifyErpScreen(root, scene);
   await openWebView(root, scene, 'story', viewport, viewport.width >= 1000 ? 'Space' : undefined);
   assert.deepEqual(await playbackState(root), paused, 'Returning to the story preserves the paused cut and playhead.');
   await secondCut.waitFor();
   await root.getByRole('button', { name: '다음 장면', exact: true }).click();
-  await waitAttribute(page, 'data-step-id', 'global-web');
+  await waitAttribute(page, 'data-step-id', 'erp-settlement');
   await root.getByRole('button', { name: '이전 장면', exact: true }).click();
   await waitAttribute(page, 'data-step-id', 'mobile-web');
   assert.equal(await root.getAttribute('data-running'), 'false', 'Previous/next navigation preserves pause.');
@@ -549,7 +538,7 @@ async function verifyReducedMotion(page, viewport) {
     await layoutEvidence(root, viewport);
     assert.equal(await root.evaluate(section => section.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length), 0, 'Reduced motion disables animation in the story.');
     await openWebView(root, scene, 'screen', viewport, viewport.width >= 1000 ? 'Enter' : undefined);
-    await imageEvidence(page, root);
+    await verifyErpScreen(root, scene);
     await layoutEvidence(root, viewport);
     assert.equal(await root.evaluate(section => section.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length), 0, 'Reduced motion disables every showcase animation.');
     await openWebView(root, scene, 'story', viewport, viewport.width >= 1000 ? 'Enter' : undefined);
@@ -591,19 +580,13 @@ try {
         const paused = await playbackState(root);
         await openWebView(root, scene, 'screen', viewport, mobile ? undefined : 'Enter');
         assert.deepEqual(await playbackState(root), paused, 'Screen selection retains the shared playhead.');
-        const images = await imageEvidence(page, root);
+        const erp = await verifyErpScreen(root, scene);
         const layout = await layoutEvidence(root, viewport);
-        if (scene.mode === 'global') {
-          assert.equal(await root.locator('[data-web-mode="global"] [data-global-map]').count(), 1, 'The global product screen includes the city map.');
-          const text = await root.locator('[data-web-mode="global"]').textContent();
-          for (const label of ['서울', '도쿄', '런던', '뉴욕', '한국어', 'English', '日本語']) assert.match(text, new RegExp(label, 'i'), `Global connection shows ${label}.`);
-        }
         const violations = await accessibilityViolations(page);
         assert.deepEqual(violations, [], `${scene.label} has no WCAG A/AA violations.`);
         await captureShowcase(page, root, viewport, `${scene.mode}-${viewport.width}.png`);
-        result.scenes.push({ scene: scene.id, cuts, storyLayout, storyViolations, movie, images, layout, violations });
+        result.scenes.push({ scene: scene.id, cuts, storyLayout, storyViolations, movie, erp, layout, violations });
       }
-      assert.notDeepEqual(result.scenes[0].images.desktop.bounds, result.scenes[1].images.desktop.bounds, 'PC and mobile scenes have different device compositions.');
       assert.equal(await root.locator('[aria-label^="전체 315초"]').count(), 1, 'The 21-scene journey includes the 24-second YouTube and 15-second TikTok videos.');
       await verifyPlayback(page, root, viewport);
       result.chapterMenus = await verifyChapterMenus(page, root, viewport);
@@ -613,7 +596,7 @@ try {
       assert.deepEqual(errors, [], 'No runtime or hydration errors.');
       results.push({ ...result, playback: 'pass', keyboard: 'pass', reducedMotion: 'pass', errors });
       await writeFile(path.join(output, 'results.json'), JSON.stringify(results, null, 2));
-      console.log(`PASS product global showcase ${viewport.width}px: three four-cut stories and native films, product screens, shared playback, keyboard, reduced motion, 44px controls, overflow, axe`);
+      console.log(`PASS web, app and ERP showcase ${viewport.width}px: three four-cut stories and native films, product screens, shared playback, keyboard, reduced motion, 44px controls, overflow, axe`);
     } catch (error) {
       const state = await page.locator(rootSelector).evaluate(section => ({ attributes: Object.fromEntries([...section.attributes].map(attribute => [attribute.name, attribute.value])), height: section.getBoundingClientRect().height })).catch(() => null);
       await writeFile(path.join(output, `failure-${viewport.width}.json`), JSON.stringify({ error: String(error), state, result, errors }, null, 2));

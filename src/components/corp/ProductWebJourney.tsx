@@ -1,216 +1,103 @@
 'use client';
 
 import Image from 'next/image';
-import { Globe2, Monitor, Smartphone } from 'lucide-react';
+import { Monitor, ReceiptText, Smartphone } from 'lucide-react';
 import styled, { keyframes } from 'styled-components';
+import { CommandBubble, CommandHeading, CommandModes, CommandPanel, CommandPortrait } from './productShowreelCommandStyles';
 
 const steps = [
-  { id: 'web', label: '웹 개발', Icon: Monitor },
-  { id: 'app', label: '앱 개발', Icon: Smartphone },
-  { id: 'global', label: '글로벌', Icon: Globe2 },
+  { id: 'web', label: '웹 주문', Icon: Monitor },
+  { id: 'app', label: '앱 출고', Icon: Smartphone },
+  { id: 'erp', label: 'ERP 정산', Icon: ReceiptText },
 ] as const;
 
-export default function ProductWebJourney({ variant, staticMotion }: { variant: number; staticMotion: boolean }) {
+type Props = {
+  variant: number;
+  feature: string;
+  line: string;
+  playing: boolean;
+  reducedMotion: boolean;
+};
+
+export default function ProductWebJourney({ variant, feature, line, playing, reducedMotion }: Props) {
   const activeStep = steps[variant]?.id ?? steps[0].id;
 
   return (
-    <Journey data-product-web-journey data-static-motion={staticMotion} role="group" aria-label="개발 서비스 연결 흐름">
-      <Mascot aria-hidden="true">
-        <Image src="/images/corp/products/global/ceo-journey.webp" alt="" width={384} height={384} unoptimized />
+    <CommandPanel data-product-web-journey $playing={playing} $reducedMotion={reducedMotion}>
+      <CommandHeading>그뚠이</CommandHeading>
+      <Speech data-command-bubble>
+        <strong>{feature}</strong>
+        <p data-web-dialogue aria-live={playing ? 'off' : 'polite'} aria-atomic="true">{line}</p>
+      </Speech>
+      <Mascot>
+        <Image src="/images/corp/products/global/ceo-journey.webp" alt="파란 재킷을 입고 마이크를 든 그뚠이"
+          width={384} height={384} unoptimized draggable={false} />
+        <Memo data-journey-note data-note-stop={activeStep} aria-hidden="true" />
       </Mascot>
-      <Route>
-        <Track aria-hidden="true">
-          <Note data-journey-note data-note-stop={activeStep} />
-        </Track>
-        <Stations>
-          {steps.map(({ id, label, Icon }) => (
-            <Station key={id} data-journey-step={id} aria-current={id === activeStep ? 'step' : undefined}>
-              <Icon strokeWidth={1.7} aria-hidden="true" />
-              <span>{label}</span>
-            </Station>
-          ))}
-        </Stations>
+      <Route role="group" aria-label="웹 주문에서 ERP 정산까지">
+        {steps.map(({ id, label, Icon }) => (
+          <span key={id} data-journey-step={id} data-active={id === activeStep} aria-current={id === activeStep ? 'step' : undefined}>
+            <Icon size={13} strokeWidth={1.7} aria-hidden="true" />{label}
+          </span>
+        ))}
       </Route>
-    </Journey>
+    </CommandPanel>
   );
 }
 
-const fly = keyframes`
-  0%, 11% { left: 0%; transform: translate(-50%, -50%) rotate(-9deg); }
-  24% { left: 26%; transform: translate(-50%, calc(-50% - 7px)) rotate(14deg); }
-  40%, 50% { left: 50%; transform: translate(-50%, -50%) rotate(-7deg); }
-  64% { left: 76%; transform: translate(-50%, calc(-50% - 8px)) rotate(14deg); }
-  80% { left: 100%; transform: translate(-50%, -50%) rotate(9deg); }
-  91%, 100% { left: 100%; transform: translate(-50%, -50%) rotate(-9deg); }
-`;
-
-const point = keyframes`
-  0%, 13%, 100% { transform: none; }
-  25% { transform: translateY(-3px) rotate(5deg) scale(1.04); }
-  42% { transform: rotate(-3deg) scale(.98); }
-  65% { transform: translateY(-3px) rotate(4deg) scale(1.04); }
-  82% { transform: none; }
-`;
-
-const Journey = styled.div`
-  position: relative;
-  display: grid;
-  grid-template-columns: clamp(48px, 22%, 82px) minmax(0, 1fr);
-  align-items: stretch;
-  gap: 6px;
-  height: 112px;
-  min-width: 0;
-  width: 100%;
-  overflow: hidden;
-  border: 1px solid #355a70;
-  border-radius: 14px;
-  padding: 8px 8px 0;
-  background: #0e2336;
-
-  @container (max-width: 620px) {
-    height: 92px;
-    padding: 7px 7px 0;
-  }
-`;
-
-const Mascot = styled.div`
-  position: relative;
-  align-self: end;
-  width: 100%;
-  height: 100%;
-  border-radius: 52% 52% 8px 8px;
-  background: linear-gradient(155deg, #79d8c23d, #79d8c200 78%);
+const Mascot = styled(CommandPortrait)`
+  justify-self: center;
+  width: min(100%, 210px);
+  aspect-ratio: 1;
+  isolation: isolate;
 
   img {
-    position: absolute;
-    inset: auto auto -6% -7%;
-    width: 120%;
+    display: block;
+    width: 100%;
     height: auto;
-    max-width: none;
-    aspect-ratio: 1;
-    object-fit: contain;
-    border-radius: 48% 48% 14px 14px;
-    mask-image: linear-gradient(#000 82%, transparent);
-    transform-origin: 58% 87%;
+    mask-image: radial-gradient(ellipse 69% 64% at 50% 49%, #000 56%, transparent 90%);
   }
+  @container (max-width: 640px) { width: min(100%, 96px); }
+`;
 
-  [data-static-motion='false'] & img {
-    animation: ${point} 2.7s ease-in-out both;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    [data-static-motion='false'] & img { animation: none; }
+const Speech = styled(CommandBubble)`
+  min-height: 88px;
+  strong { color: #284d3f; }
+  p { min-height: 0; }
+  @container (max-width: 640px) {
+    align-self: end; min-height: 60px;
+    &::after { top: 22px; }
+    p { font-size: 13px; }
   }
 `;
 
-const Route = styled.div`
-  position: relative;
-  min-width: 0;
-  display: grid;
-  align-items: center;
-  padding: 24px 0 0;
-
-  @container (max-width: 620px) {
-    padding-top: 16px;
-  }
+const memoArrival = keyframes`
+  0% { transform: translate(-28px, 10px) rotate(-24deg); }
+  42% { transform: translate(-12px, -12px) rotate(20deg); }
+  76% { transform: translate(2px, 2px) rotate(5deg); }
+  100% { transform: rotate(13deg); }
 `;
 
-const Track = styled.div`
+const Memo = styled.span`
   position: absolute;
-  z-index: 1;
-  top: 22px;
-  inset-inline: 16.667%;
-  height: 1px;
-  border-top: 1px dashed #6fcbbf;
-  pointer-events: none;
-
-  @container (max-width: 620px) {
-    top: 17px;
-  }
-`;
-
-const Note = styled.span`
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 17px;
-  height: 18px;
+  top: 22%;
+  right: 7%;
+  width: clamp(11px, 2cqw, 18px);
+  aspect-ratio: 1;
   border-radius: 2px;
-  transform: translate(-50%, -50%) rotate(-9deg);
   background: #ffdc74;
-  box-shadow: 0 2px 5px #131e26b0;
+  box-shadow: 0 2px 5px #08172b99;
+  transform: rotate(13deg);
+  animation: ${memoArrival} 1.1s ease-out;
 
   &::after {
     content: '';
     position: absolute;
-    inset: 4px 4px auto;
-    height: 1px;
-    background: #9a621c;
-    box-shadow: 0 3px #9a621c;
-  }
-
-  &[data-note-stop='app'] { left: 50%; }
-  &[data-note-stop='global'] { left: 100%; }
-
-  [data-static-motion='false'] & {
-    animation: ${fly} 2.7s ease-in-out both;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    [data-static-motion='false'] & { animation: none; }
+    inset: 28% 18%;
+    background: repeating-linear-gradient(90deg, #805116 0 1px, transparent 1px 2px, #805116 2px 4px, transparent 4px 5px);
   }
 `;
 
-const Stations = styled.ol`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  min-width: 0;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-`;
-
-const Station = styled.li`
-  display: grid;
-  justify-items: center;
-  gap: 5px;
-  min-width: 0;
-  color: #c2d7e7;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.2;
-  white-space: nowrap;
-
-  svg {
-    box-sizing: content-box;
-    width: 22px;
-    height: 22px;
-    padding: 5px;
-    border: 1px solid #42627b;
-    border-radius: 8px;
-    background: #163049;
-    color: #acd1ef;
-  }
-
-  &[aria-current='step'] {
-    color: #ecfffa;
-
-    svg {
-      border-color: #8ce3cc;
-      background: #24574f;
-      color: #d0ffed;
-    }
-  }
-
-  @container (max-width: 620px) {
-    gap: 4px;
-    font-size: 11px;
-
-    svg {
-      width: 18px;
-      height: 18px;
-      padding: 4px;
-      border-radius: 7px;
-    }
-  }
+const Route = styled(CommandModes)`
+  justify-content: flex-start;
 `;
