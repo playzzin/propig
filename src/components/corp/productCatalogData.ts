@@ -30,9 +30,9 @@ type CatalogCategory = {
 const CATALOG = [
   {
     id: 'web-app',
-    label: '웹·앱 제품',
-    eyebrow: 'WEB APP PRODUCT',
-    description: '사용자가 바로 쓰고 운영자가 계속 관리할 수 있는 웹 제품 패키지입니다.',
+    label: '웹·앱·ERP',
+    eyebrow: 'WEB · APP · ERP',
+    description: '웹과 앱의 사용자 업무를 운영 대시보드와 ERP로 연결하는 구축 패키지입니다.',
     accent: '#60a5fa',
     products: [
       {
