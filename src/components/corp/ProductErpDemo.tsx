@@ -127,7 +127,7 @@ const Dashboard = styled.div`
   .metrics div:last-child { border-color: #9acdbb; background: #e5f4ec; }
   table { width: 100%; border-collapse: collapse; color: #203e51; text-align: left; font-size: clamp(11px, 1.9cqw, 14px); }
   caption { margin-bottom: 3px; color: #244155; font-weight: 800; text-align: left; }
-  th, td { padding: 5px 3px; border-bottom: 1px solid #c8dae0; font-variant-numeric: tabular-nums; }
+  th, td { padding: 5px 3px; border-bottom: 1px solid #c8dae0; font-size: inherit; font-variant-numeric: tabular-nums; }
   th { color: #436174; background: #e3edf1; font-weight: 650; }
   td { color: inherit; }
   .status {
@@ -151,7 +151,7 @@ const Dashboard = styled.div`
   aside { align-self: center; overflow: hidden; border: 1px solid #395672; border-radius: 11px; background: #10243b; }
   aside p { margin: 0; padding: 10px; color: #c9e0ed; font-size: 13px; line-height: 1.6; word-break: keep-all; }
   .guide-image { position: relative; overflow: hidden; aspect-ratio: 3 / 2; }
-  .guide-image img { position: absolute; bottom: 0; right: 0; max-width: none; width: 200%; height: 200%; }
+  .guide-image img { position: absolute; bottom: 0; right: 0; max-width: none !important; width: 200%; height: 200%; }
   @container (max-width: 640px) {
     grid-template-columns: minmax(0, 1fr);
     aside { display: none; }

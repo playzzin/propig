@@ -106,6 +106,14 @@ async function verifyErpScreen(root, scene) {
     await image.decode();
     return image.naturalWidth;
   }), 384, 'The original guide image loads.');
+  const guide = screen.locator('.guide-image');
+  if (await guide.isVisible()) {
+    const crop = await guide.locator('img').evaluate(async image => {
+      await image.decode();
+      return { image: image.offsetWidth, frame: image.parentElement.clientWidth };
+    });
+    assert.ok(Math.abs(crop.image - 2 * crop.frame) < 3, 'The guide displays one crop from the storyboard sheet.');
+  }
   const clipped = await screen.locator('.workspace').evaluate(panel => panel.scrollWidth > panel.clientWidth + 1);
   assert.equal(clipped, false, 'The ERP readout fits the view.');
   return { mode: scene.mode, text };
