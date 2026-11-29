@@ -501,7 +501,7 @@ export default function StickyNotesBoard() {
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
       >
-        <Toolbar>
+        <Toolbar data-sticky-toolbar>
           <PrimaryButton type="button" onClick={createNote}>
             <i className="fa-solid fa-plus" />
             새 메모
@@ -581,9 +581,9 @@ export default function StickyNotesBoard() {
 
           <MetaInfo>
             <span>{currentUser ? `계정: ${currentUser.email ?? '로그인됨'}` : '게스트 모드(로컬 저장)'}</span>
-            <span>총 {notes.length}개</span>
-            <span>표시 {filteredNotes.length}개</span>
-            <span>Ctrl/⌘+N</span>
+            <span data-widget-part="counts">총 {notes.length}개</span>
+            <span data-widget-part="counts">표시 {filteredNotes.length}개</span>
+            <span data-widget-part="shortcut">Ctrl/⌘+N</span>
             {storageError && <ErrorBadge title={storageError}>{storageError}</ErrorBadge>}
           </MetaInfo>
         </Toolbar>

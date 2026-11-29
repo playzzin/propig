@@ -32,6 +32,7 @@ function getLocalDateKey() {
 
 interface TodoGroupProps {
   title: string;
+  part?: string;
   items: TodoOccurrence[];
   categories: TodoCategoryOption[];
   disabled: boolean;
@@ -39,9 +40,9 @@ interface TodoGroupProps {
   onToggle: (item: TodoOccurrence) => void;
 }
 
-function TodoGroup({ title, items, categories, disabled, pending, onToggle }: TodoGroupProps) {
+function TodoGroup({ title, part, items, categories, disabled, pending, onToggle }: TodoGroupProps) {
   return (
-    <section className={styles.group} aria-label={title}>
+    <section className={styles.group} aria-label={title} data-widget-part={part}>
       <div className={styles.groupHeading}>
         <h2>{title}</h2>
         <span>{items.filter(({ completed }) => completed).length}/{items.length} 완료</span>
@@ -54,7 +55,7 @@ function TodoGroup({ title, items, categories, disabled, pending, onToggle }: To
             const details = [task.time, category?.label].filter(Boolean).join(' · ');
 
             return (
-              <li key={task.id}>
+              <li key={task.id} data-widget-part={completed ? 'todo-completed' : undefined}>
                 <label className={styles.task} data-completed={completed}>
                   <input
                     aria-label={task.title}
@@ -65,7 +66,7 @@ function TodoGroup({ title, items, categories, disabled, pending, onToggle }: To
                   />
                   <span className={styles.taskBody}>
                     <strong>{task.title}</strong>
-                    {details ? <span className={styles.taskDetails}>{details}</span> : null}
+                    {details ? <span className={styles.taskDetails} data-widget-part="todo-details">{details}</span> : null}
                   </span>
                 </label>
               </li>
@@ -222,7 +223,7 @@ function TodoWidgetSession({ uid }: { uid: string }) {
         <span className={styles.icon}><ListTodo size={19} aria-hidden="true" /></span>
         <div>
           <h1>오늘 할 일</h1>
-          <time dateTime={today}>{todayDisplay.format(new Date(`${today}T00:00:00`))}</time>
+          <time dateTime={today} data-widget-part="todo-date">{todayDisplay.format(new Date(`${today}T00:00:00`))}</time>
         </div>
         <span className={styles.sync} role="status" aria-live="polite">
           {pending.size ? '저장 중' : ready ? '동기화됨' : ''}
@@ -275,7 +276,7 @@ function TodoWidgetSession({ uid }: { uid: string }) {
       {tasks ? (
         <div className={styles.list}>
           <TodoGroup title="오늘 일정" items={todayItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} />
-          <TodoGroup title="상시 할 일" items={anytimeItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} />
+          <TodoGroup title="상시 할 일" part="todo-anytime" items={anytimeItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} />
         </div>
       ) : null}
     </main>

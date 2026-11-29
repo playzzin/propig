@@ -1,4 +1,5 @@
 .panel {
+  container: clockPanel / inline-size;
   min-width: 0;
   padding: clamp(0.9rem, 3vw, 1.35rem);
   color: var(--text-main, #e6edf3);
@@ -63,6 +64,7 @@
 .forecast tbody tr { border-top: 1px solid var(--border-medium); }
 .forecast :is(th, td):nth-child(n + 3) { text-align: right; white-space: nowrap; }
 .forecast th[scope='row'] { white-space: nowrap; }
+.shortRainLabel { display: none; text-decoration: none; }
 .smallDate { display: inline-block; margin-inline-start: 0.3rem; font-size: 0.69rem; font-weight: 500; }
 .source { font-size: 0.72rem; }
 .emptyWeather { border-top: 1px solid var(--border-medium); padding-top: 0.85rem; }
@@ -79,7 +81,7 @@
 .calendar time {
   display: inline-grid;
   place-items: center;
-  min-width: 1.95rem;
+  width: min(100%, 1.95rem);
   height: 1.95rem;
   border-radius: 50%;
   font-size: 0.89rem;
@@ -89,9 +91,20 @@
 .calendar td[data-outside] { color: var(--text-muted); }
 .calendar time[aria-current='date'] { color: var(--bg-card); background: var(--text-main); font-weight: 740; }
 
-@media (max-width: 380px) {
-  .panel { padding: 0.8rem; }
+@container clockPanel (max-width: 20rem) {
+  .now { gap: .75rem; margin-block: 1rem; }
+  .currentWeather { justify-items: start; }
   .smallDate { display: block; margin: 0; }
   .forecast :is(th, td) { padding-block: 0.34rem; }
-  .calendar time { min-width: 1.6rem; height: 1.7rem; }
+  .calendar time { width: min(100%, 1.7rem); height: 1.7rem; }
+}
+@container clockPanel (max-width: 16rem) {
+  .forecast { table-layout: fixed; }
+  .forecast :is(th, td):nth-child(n + 3) { white-space: normal; overflow-wrap: anywhere; }
+  .forecast .condition { flex-wrap: wrap; gap: .1rem .2rem; }
+  .forecast thead th { word-break: keep-all; overflow-wrap: anywhere; }
+  .forecast th:first-child { width: 19%; }
+  .forecast th:nth-child(3) { width: 31%; }
+  .fullRainLabel { display: none; }
+  .shortRainLabel { display: inline; }
 }

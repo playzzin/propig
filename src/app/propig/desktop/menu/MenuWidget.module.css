@@ -6,6 +6,67 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
+  overflow-wrap: anywhere;
+  container: menu-widget / inline-size;
+}
+
+.surface > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+/* Keep the notes viewport available when the toolbar wraps to several rows. */
+.surface [data-sticky-toolbar] {
+  flex-wrap: wrap;
+  max-block-size: min(40%, 13rem);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+@container menu-widget (max-width: 28rem) {
+  .surface :where(input, select, textarea, button, img) {
+    max-inline-size: 100%;
+  }
+
+  .surface :where(header, section, article, form, fieldset) {
+    min-inline-size: 0;
+  }
+
+  .surface[data-menu-widget='memo-workspace'] [aria-label='메모 보기 방식'] {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+  }
+
+  .surface [data-memo-color-filter] {
+    flex-wrap: wrap;
+  }
+
+  .surface [data-sticky-note-id]:has(textarea) > :first-child {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-block: 6px;
+  }
+
+  .surface [data-bookmark-heading],
+  .surface [data-bookmark-actions] {
+    flex-wrap: wrap;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+}
+
+@media (min-width: 721px) {
+  .surface[data-menu-widget='bookmarks'] > div > :first-child {
+    max-inline-size: min(30%, 17.5rem);
+  }
+}
+
+/* Both memo boards and the bookmark list reserve a scrollable pane beneath their controls. */
+@media (max-height: 27rem) {
+  .surface:is([data-menu-widget='memo-workspace'], [data-menu-widget='sticky-notes'], [data-menu-widget='bookmarks']) > :first-child {
+    min-block-size: 27rem;
+  }
 }
 
 .status {

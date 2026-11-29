@@ -145,13 +145,13 @@ function MarketSession({ uid, source, children }: {
 
   return (
     <>
-      <div className={styles.indices} aria-label="시장 지수">
+      <div className={styles.indices} aria-label="시장 지수" data-widget-part="indices">
         <IndexButton instrument={indices[0]} active={selected.kind === 'index' && selected.code === indices[0].code} result={kospi}
           onClick={() => selectInstrument(indices[0])} />
         <IndexButton instrument={indices[1]} active={selected.kind === 'index' && selected.code === indices[1].code} result={kosdaq}
           onClick={() => selectInstrument(indices[1])} />
       </div>
-      <div className={styles.searchCard}>
+      <div className={styles.searchCard} data-widget-part="search">
         <form className={styles.form} onSubmit={submitSearch}>
           <label className={styles.field}>
             종목 검색
@@ -180,7 +180,7 @@ function MarketSession({ uid, source, children }: {
             <h2>{selected.name} <small>{selected.code}</small></h2>
             {latest && <p><strong>{priceText(latest.close)} {unit}</strong> <time dateTime={latest.date}>{latest.date} 종가</time></p>}
           </div>
-          <div className={styles.switches}>
+          <div className={styles.switches} data-widget-part="chart">
             <div className={styles.segmented} role="group" aria-label="조회 기간">
               {periods.map(period => (
                 <button type="button" aria-pressed={months === period.months} key={period.months}
