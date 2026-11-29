@@ -5,8 +5,8 @@ import { ArrowDown, ArrowUpRight, ChevronLeft, ChevronRight, Clapperboard, List,
 import styled from 'styled-components';
 import ProductContentStudio from './ProductContentStudio';
 import ProductServiceExplorer from './ProductServiceExplorer';
+import ProductWebJourney from './ProductWebJourney';
 import { RESELLER_EPISODES } from './productResellerEpisodes';
-import { WEB_STORIES } from './productWebStories';
 import { SHOWREEL_CHAPTERS as CHAPTERS, SHOWREEL_STEPS, SHOWREEL_STARTS, SHOWREEL_TOTAL_MS, resolveShowreelSelection, type ShowreelSelection, type ShowreelStep } from './ProductShowreelSequence';
 
 const motionQuery = '(prefers-reduced-motion: reduce)';
@@ -72,8 +72,8 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   const chapter = CHAPTERS.findIndex(item => item.id === frame.step.chapterId);
   const current = CHAPTERS[chapter];
   const episode = frame.step.platform === undefined ? undefined : RESELLER_EPISODES[frame.step.platform];
-  const webStory = current.id === 'web-app' ? WEB_STORIES[frame.step.variant ?? 0] : undefined;
-  const title = webStory ? [webStory.label, webStory.feature] : episode ? [episode.label, `${episode.item} 편`] : current.title;
+  const webJourney = current.id === 'web-app';
+  const title = episode ? [episode.label, `${episode.item} 편`] : current.title;
   const categoryHref = `#${current.id}`;
   const nextStep = SHOWREEL_STEPS[(frame.index + 1) % SHOWREEL_STEPS.length];
   const preloadNext = running && frame.elapsedMs >= frame.step.durationMs - NEXT_SCENE_PRELOAD_MS;
@@ -234,7 +234,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   };
 
   const togglePlayback = () => {
-    if (!playing && staticScene) moveTo(frame.step, true, webStory ? timelineRef.current.elapsedMs : 0);
+    if (!playing && staticScene) moveTo(frame.step, true, webJourney ? timelineRef.current.elapsedMs : 0);
     else setPlaying(value => !value);
   };
   const pauseForContent = () => setPlaying(false);
@@ -270,12 +270,13 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     document.getElementById(`product-film-chapter-${index}`)?.focus();
   };
 
-  const introduction = <Story data-product-story>
+  const introduction = <Story data-product-story data-web-journey-intro={webJourney || undefined}>
     <div>
       <h3>{title[0]} <em>{title[1]}</em></h3>
-      <p>{webStory?.premise ?? episode?.teaser ?? current.description}</p>
+      <p>{episode?.teaser ?? current.description}</p>
     </div>
     {current.cta && <SceneLink href={categoryHref} onClick={onCatalogLink}>{current.cta}<ArrowUpRight size={15} aria-hidden="true" /></SceneLink>}
+    {webJourney && <ProductWebJourney variant={frame.step.variant ?? 0} staticMotion={reducedMotion || staticScene} />}
   </Story>;
   const renderNavigation = (controls: ReactNode) => <ChapterNav role="group" aria-label="제품 쇼릴 챕터 선택" onKeyDown={navigateChapters}>
     <ChapterGrid>
@@ -521,7 +522,31 @@ const Story = styled.div`
   h3 { font-size: 28px; font-weight: 750; line-height: 1.32; margin: 0; word-break: keep-all; text-wrap: balance; }
   h3 em { font-style: normal; color: #93c5fd; }
   p { margin: 10px 0 0; font-size: 15px; line-height: 1.7; color: #bdc9da; word-break: keep-all; }
+  &[data-web-journey-intro] {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr);
+    align-items: center;
+    gap: 0 18px;
+    > [data-product-web-journey] { grid-column: 2; grid-row: 1 / span 2; }
+    > a { justify-self: start; }
+  }
+  @container (min-width: 621px) {
+    &[data-web-journey-intro]:has(+ [data-web-view='screen']) {
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto;
+      column-gap: 12px;
+      > [data-product-web-journey] { grid-row: 1; height: 72px; }
+      > a { grid-column: 3; }
+    }
+  }
   @container (max-width: 620px) { flex-wrap: wrap; gap: 0; padding-bottom: 8px; h3 { font-size: 22px; margin-top: 0; } p { margin-top: 8px; font-size: 13px; } }
+  @container (max-width: 620px) {
+    &[data-web-journey-intro] {
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 8px;
+      > [data-product-web-journey] { grid-column: 1 / -1; grid-row: 2; margin-top: 8px; }
+      > a { align-self: start; }
+    }
+  }
 `;
 const SceneLink = styled.a`
   min-height: 44px; display: inline-flex; align-items: center; gap: 8px; color: #dbeafe; font-size: 11px; font-weight: 650; text-decoration: none; white-space: nowrap; flex-shrink: 0;
