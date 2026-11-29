@@ -924,6 +924,13 @@ async function main() {
   console.log('PASS PC widgets: temperature sources, market registration and launch, KST rollover, account changes, device-scoped key links and native session isolation.');
 }
 
+function forecastPayload(station, start) {
+  const sources = [{ id: 3, observation_type: 'forecast', wmo_station_id: station }];
+  const weather = Array.from({ length: 168 }, (_, hour) => ({ source_id: 3, timestamp: new Date(start + hour * 3_600_000).toISOString(),
+    temperature: hour % 24 - 3, precipitation_probability_6h: hour < 24 ? 0 : null, icon: 'clear-day' }));
+  return { sources, weather };
+}
+
 async function checkForecast() {
   const { forecastCities, forecastUrl, startOfKoreanDay, koreanDate, parseForecast, describeForecast, loadForecast } = forecast;
   const seoul = forecastCities[0], start = startOfKoreanDay(sourceTime);
@@ -932,10 +939,7 @@ async function checkForecast() {
   assert.equal(url.searchParams.get('tz'), 'Asia/Seoul');
   assert.equal(url.searchParams.get('wmo_station_id'), seoul.station);
   assert.equal(koreanDate(start), '2024-02-29');
-  const stations = [{ id: 3, observation_type: 'forecast', wmo_station_id: seoul.station }];
-  const rows = Array.from({ length: 168 }, (_, hour) => ({ source_id: 3, timestamp: new Date(start + hour * 3_600_000).toISOString(),
-    temperature: hour % 24 - 3, precipitation_probability_6h: hour < 24 ? 0 : null, icon: 'clear-day' }));
-  const payload = { sources: stations, weather: rows };
+  const payload = forecastPayload(seoul.station, start);
   const result = describeForecast(parseForecast(payload, seoul, sourceTime), sourceTime);
   assert.equal(result.days.length, 7);
   assert.equal(result.days[0].high, 20);
@@ -943,7 +947,7 @@ async function checkForecast() {
   assert.equal(result.days[0].rain, 0);
   assert.equal(result.days[1].rain, null);
   assert.throws(() => parseForecast(payload, forecastCities[1], sourceTime));
-  assert.throws(() => parseForecast({ sources: stations, weather: [] }, seoul, sourceTime));
+  assert.throws(() => parseForecast({ ...payload, weather: [] }, seoul, sourceTime));
   const originalFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (target, options) => { requests.push({target, options}); return {ok:true, json: async () => payload}; };
@@ -964,11 +968,15 @@ async function checkForecast() {
 async function checkResponsiveWidgets() {
   const { chromium } = runtime('playwright-core');
   const services = {
-    '@/contexts/AuthContext': "export const useAuth = () => ({currentUser: {uid: 'widget-fixture'}})",
+    '@/contexts/AuthContext': "export const useAuth = () => ({currentUser: document.documentElement.dataset.desktopWidget === 'clock' ? null : {uid: 'widget-fixture'}})",
     '@/firebase/config': "export const auth = {currentUser: {uid: 'widget-fixture'}}, db = {}, ensureFirestorePersistence = async () => {}",
     '@/hooks/useStickyNotes': `
       export function subscribeStickyNotes(_, next) {
-        next([{id: 'note', content: '검토 메모\\n확인할 본문', isPinned: true, tags: [], updatedAt: 1}], false);
+        const notes = ['검토 메모', '공유 일정', '내용이 긴 메모', '회의 기록'].map((title, index) => ({
+          id: 'note-' + index, content: title + '\\n' + (index ? '본문 ' + index : '확인할 본문'),
+          isPinned: !index, tags: [], updatedAt: 10 - index,
+        }));
+        next(notes, false);
         return () => {};
       }
       export function startStickyNoteText() { return { id: 'new', content: '' }; }
@@ -984,8 +992,9 @@ async function checkResponsiveWidgets() {
     } }],
     stdin: { loader: 'tsx', resolveDir: repo, contents: `
       import {createRoot} from 'react-dom/client';
-      import {SystemPanel} from './src/app/propig/pc-widgets/DevicePanels';
+      import {SystemPanel, MiraBoxPanel} from './src/app/propig/pc-widgets/DevicePanels';
       import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
+      import {WeatherPanel} from './src/app/propig/pc-widgets/WeatherPanel';
       import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
       import Memo from './src/app/propig/desktop/_components/DesktopMemoWidget';
       import Todo from './src/app/propig/desktop/_components/DesktopTodoWidget';
@@ -1002,8 +1011,9 @@ async function checkResponsiveWidgets() {
       const root = createRoot(document.querySelector('#root'));
       window.showWidget = (id, sample, desktop) => {
         const content = {system: <SystemPanel system={sample.system} sensors={sample.sensors}/>,
-          calendar: <CalendarPanel/>, memo: <Memo/>, todo: <Todo/>}[id];
-        root.render(id === 'system' || id === 'calendar'
+          mirabox: <MiraBoxPanel mirabox={sample.mirabox} onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
+          calendar: <CalendarPanel/>, clock: <WeatherPanel externalLinks={false}/>, memo: <Memo/>, todo: <Todo/>}[id];
+        root.render(['system', 'calendar', 'clock', 'mirabox'].includes(id)
           ? <main className={board.board} data-compact={desktop || undefined}>{content}</main> : content);
       };
     ` },
@@ -1012,8 +1022,14 @@ async function checkResponsiveWidgets() {
   try {
     const context = await browser.newContext({ viewport: { width: 250, height: 360 } });
     const errors = [];
+    const layoutErrors = new Set();
     context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
     await context.route(/^https?:/, route => { errors.push('Unexpected network request: ' + route.request().url()); return route.abort(); });
+    const forecastDate = new Date('2026-11-22T00:00:00Z');
+    const forecastWeek = forecastPayload(forecast.forecastCities[0].station, forecast.startOfKoreanDay(+forecastDate));
+    await context.route('https://api.brightsky.dev/weather?*', route => route.fulfill({
+      json: forecastWeek, headers: { 'Access-Control-Allow-Origin': '*' },
+    }));
     async function open() {
       const page = await context.newPage();
       await page.setContent('<!doctype html><html lang="ko"><meta charset="utf-8"><style>*,::before,::after{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div></html>');
@@ -1022,7 +1038,7 @@ async function checkResponsiveWidgets() {
       return page;
     }
     const page = await open(), web = await open();
-    const sample = { system: workstationReadings({ drives, network }), sensors: fixture.sensors };
+    const sample = { system: workstationReadings({ drives, network }), sensors: fixture.sensors, mirabox: fixture.mirabox };
     async function render(target, id, desktop = true) {
       await target.evaluate(({ id, sample, desktop }) => {
         if (desktop) document.documentElement.dataset.desktopWidget = id;
@@ -1039,45 +1055,80 @@ async function checkResponsiveWidgets() {
         style.textContent = tokens.map(token => `[data-widget-part="${token}"]{display:none!important}`).join('\n');
       }, parts);
     }
-    async function checkSizes(id) {
-      for (const [width, height] of [[900, 650], [420, 360], [250, 220]]) {
+    async function checkSizes(id, selector, narrowColumns, wideColumns) {
+      const shapes = new Map();
+      const instance = await page.locator('#root > :first-child').elementHandle();
+      // At 125% WebView zoom a 220 DIP client area has 176 CSS px for its content.
+      // The 224px step also exercises the larger browser default font size.
+      for (const [width, height] of [[176, 170], [224, 200], [420, 360], [900, 650], [420, 360], [224, 200], [176, 170]]) {
         await page.setViewportSize({ width, height });
+        await page.evaluate(enlarge => { document.documentElement.style.fontSize = enlarge ? '125%' : ''; }, width === 224);
         const overflow = await page.evaluate(() => {
           const limit = document.documentElement.clientWidth;
-          const visible = [...document.querySelectorAll('main,section,form,button,input,textarea,select,progress,table')];
-          return visible.filter(node => {
+          const nodes = [...document.querySelectorAll('main,section,form,button,input,textarea,select,progress,table,th,td,ul,ol,li,label,h1,h2')];
+          const outside = nodes.filter(node => {
             const box = node.getBoundingClientRect();
             return box.width > 1 && (box.x < -1 || box.right > limit + 1);
           }).map(node => node.getAttribute('aria-label') || node.tagName);
+          if (document.documentElement.scrollWidth > limit + 1) outside.push('document');
+          for (const cell of document.querySelectorAll('[data-widget-part="forecast"] th[scope="row"]')) {
+            const edges = cell.getBoundingClientRect();
+            for (const date of cell.querySelectorAll('time, span')) {
+              const text = document.createRange();
+              text.selectNodeContents(date);
+              if ([...text.getClientRects()].some(box => box.left < edges.left - 1 || box.right > edges.right + 1)) {
+                outside.push(date.textContent);
+              }
+            }
+          }
+          const title = document.querySelector('input[aria-label="할 일 제목"]');
+          if (title) {
+            const style = getComputedStyle(title), canvas = document.createElement('canvas').getContext('2d');
+            canvas.font = style.font;
+            const available = title.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd);
+            if (canvas.measureText(title.placeholder).width > available + 1) outside.push('할 일 입력 안내');
+          }
+          return outside;
         });
-        assert.deepEqual(overflow, [], `${id} controls and content fit ${width}×${height}`);
-        if (id === 'system' && width !== 420) {
-          const cpu = await page.locator('[data-widget-part="cpu"]').boundingBox();
-          const gpu = await page.locator('[data-widget-part="gpu"]').boundingBox();
-          assert(cpu && gpu);
-          if (width === 250) assert(gpu.y >= cpu.y + cpu.height - 1, 'narrow window stacks CPU and GPU');
-          else assert(Math.abs(cpu.y - gpu.y) <= 1 && gpu.x > cpu.x, 'wide window places CPU and GPU side by side');
-        }
+        if (overflow.length) layoutErrors.add(`${id} at ${width}×${height}: ${[...new Set(overflow)].join(', ')}`);
+        const columns = await page.locator(selector).evaluateAll(nodes => {
+          const boxes = nodes.map(node => node.getBoundingClientRect()).filter(box => box.width && box.height);
+          return boxes.filter(box => Math.abs(box.y - boxes[0].y) <= 1).length;
+        });
+        if (shapes.has(width)) assert.equal(columns, shapes.get(width), `${id} restores its layout at ${width}px`);
+        shapes.set(width, columns);
       }
+      const counts = [...shapes.values()];
+      assert.equal(counts[0], narrowColumns, `${id} at 176px`);
+      assert.equal(counts.at(-1), wideColumns, `${id} at 900px`);
+      assert.deepEqual(counts, [...counts].sort((a, b) => a - b), `${id} layout fits the available width`);
+      assert(await instance.evaluate(node => node.isConnected), `${id} keeps the same mounted surface`);
+      await instance.dispose();
     }
 
     await render(page, 'system');
     await render(web, 'system', false);
     const storage = page.getByRole('region', { name: '저장 공간' });
     await storage.waitFor();
-    await checkSizes('system');
+    await checkSizes('system', 'div[data-widget-part="cpu"],div[data-widget-part="gpu"]', 1, 2);
     await hide('disks', 'gpu');
     assert.equal(await storage.isVisible(), false);
     assert.equal(await page.getByRole('progressbar', { name: 'GPU 사용률' }).isVisible(), false);
     assert(await page.getByRole('progressbar', { name: 'CPU 사용률' }).isVisible());
     assert(await page.getByRole('button', { name: '속도 측정' }).isEnabled());
+    await page.getByRole('button', { name: '속도 측정' }).click({ trial: true });
     assert(await web.getByRole('region', { name: '저장 공간' }).isVisible());
     await hide();
     assert(await storage.isVisible());
 
     await render(page, 'calendar');
     await page.getByRole('cell').first().waitFor();
-    await checkSizes('calendar');
+    const previousMonth = await page.getByRole('heading', { level: 2 }).textContent();
+    await page.getByRole('button', { name: '다음 달' }).click();
+    const selectedMonth = await page.getByRole('heading', { level: 2 }).textContent();
+    assert.notEqual(selectedMonth, previousMonth);
+    await checkSizes('calendar', 'thead th', 7, 7);
+    assert.equal(await page.getByRole('heading', { level: 2 }).textContent(), selectedMonth);
     await hide('weekends', 'adjacent-dates');
     assert.equal(await page.getByRole('columnheader').count(), 5);
     await page.getByRole('button', { name: '다음 달' }).click();
@@ -1085,13 +1136,27 @@ async function checkResponsiveWidgets() {
     await hide();
     assert.equal(await page.getByRole('columnheader').count(), 7);
 
+    await page.clock.setFixedTime(forecastDate);
+    await render(page, 'clock');
+    await page.getByRole('table', { name: '7일 예보' }).waitFor();
+    assert.equal(await page.getByRole('rowheader').count(), 7);
+    await checkSizes('clock forecast', 'thead th', 4, 4);
+
+    await render(page, 'mirabox');
+    const lastKey = page.getByRole('button', { name: '32번 키, 폴더 실행 확인' });
+    await lastKey.waitFor();
+    await checkSizes('mirabox', 'ol > li', 4, 8);
+    await lastKey.click();
+    assert.deepEqual(await page.evaluate(() => window.pressedKey), [31, layoutId], 'resizing keeps keys tied to their original device positions');
+
     await render(page, 'memo');
     await page.getByRole('button', { name: '검토 메모 편집' }).click();
     const editor = page.getByRole('textbox', { name: '메모 내용 편집' });
     await editor.fill('크기를 바꾸며 편집');
     await hide('memo-body', 'memo-pin');
     assert.equal(await page.getByText('확인할 본문', { exact: true }).isVisible(), false);
-    await checkSizes('memo editor');
+    await checkSizes('memo editor', 'ul[aria-label="고정 및 최근 메모"] > li', 1, 3);
+    assert(await editor.evaluate(input => input === document.activeElement), 'resizing keeps focus in the draft');
     assert.equal(await editor.inputValue(), '크기를 바꾸며 편집');
     await page.getByRole('button', { name: '저장', exact: true }).click();
     assert.equal(await page.evaluate(() => window.savedText), '크기를 바꾸며 편집');
@@ -1105,14 +1170,16 @@ async function checkResponsiveWidgets() {
     await title.fill('작성 중');
     await hide('todo-completed', 'todo-date');
     assert.equal(await task.isVisible(), false);
-    await checkSizes('todo composer');
+    await checkSizes('todo composer', 'section[aria-label="오늘 일정"],section[aria-label="상시 할 일"]', 1, 2);
+    assert(await title.evaluate(input => input === document.activeElement), 'resizing keeps focus in the task title');
     assert.equal(await title.inputValue(), '작성 중');
     assert(await page.getByRole('button', { name: '추가', exact: true }).isEnabled());
     await hide();
     assert(await task.isChecked());
     await task.click({ trial: true }); // The restored task remains reachable below the composer in a short window.
+    assert.deepEqual([...layoutErrors], [], 'visible controls and text must fit their resized window and cells');
     assert.deepEqual(errors, []);
-    console.log('PASS Chromium widget resizing at 250/420/900px, display items, calendar navigation, memo drafts, todo state and web isolation.');
+    console.log('PASS Chromium widget resizing 176→224→420→900→176 CSS px, enlarged text, grid reflow, calendar month, MiraBox key order, editor focus and web isolation.');
   } finally { await browser.close(); }
 }
 

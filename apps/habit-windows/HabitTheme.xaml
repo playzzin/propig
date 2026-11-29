@@ -217,9 +217,21 @@
                                     </StackPanel>
                                 </Grid>
                             </Border>
-                            <AdornerDecorator>
-                                <ContentPresenter />
-                            </AdornerDecorator>
+                            <Grid>
+                                <!-- A WebView2 has its own HWND. Keep it physically inside the native resize edges. -->
+                                <AdornerDecorator x:Name="ClientArea" Margin="{x:Static local:ProPigWindow.ResizeContentInset}">
+                                    <ContentPresenter />
+                                </AdornerDecorator>
+                                <Border x:Name="BottomEdge" Height="14" Margin="8,0,8,0" VerticalAlignment="Bottom"
+                                        Background="Transparent" shell:WindowChrome.ResizeGripDirection="Bottom" />
+                                <Border x:Name="CornerGrip" Width="22" Height="14" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                        Background="Transparent" shell:WindowChrome.ResizeGripDirection="BottomRight"
+                                        AutomationProperties.Name="창 크기 조절">
+                                    <Path Data="M 1,10 L 10,1 M 6,10 L 10,6" Stroke="{StaticResource HabitMuted}"
+                                          StrokeThickness="1.25" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,3,2" />
+                                </Border>
+                            </Grid>
                         </DockPanel>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -234,6 +246,9 @@
                             <Setter TargetName="SurfaceLabel" Property="Visibility" Value="Collapsed" />
                         </Trigger>
                         <Trigger Property="WindowState" Value="Maximized">
+                            <Setter TargetName="ClientArea" Property="Margin" Value="0" />
+                            <Setter TargetName="BottomEdge" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="CornerGrip" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="Frame" Property="CornerRadius" Value="0" />
                             <Setter TargetName="TitleBar" Property="CornerRadius" Value="0" />
                             <Setter TargetName="ResizeButton" Property="Content" Value="{StaticResource ProPigRestoreGlyph}" />
