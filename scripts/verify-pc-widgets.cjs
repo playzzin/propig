@@ -40,9 +40,17 @@ const contract = load('pcSnapshot.ts');
 const clock = load('ClockCalendar.tsx');
 const forecast = load('forecast.ts');
 const notes = load('UsageNotes.tsx');
-const panels = load('DevicePanels.tsx');
+const speedTest = load('measureInternetSpeed.ts');
+const speedTestView = load('InternetSpeedTest.tsx', { './measureInternetSpeed': speedTest });
+const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView });
 const sourceTime = Date.parse('2024-02-29T14:59:00Z'); // 23:59 on leap day in Korea
 const layoutId = 1_812_365_004_517;
+const gib = 1024 ** 3;
+const drives = [
+  { letter: 'C:', totalBytes: 128 * gib, freeBytes: 32 * gib },
+  { letter: 'D:', totalBytes: 2 * 1024 * gib, freeBytes: 0 },
+];
+const network = { receiveBytesPerSecond: 1_250_000, sendBytesPerSecond: 0 };
 let now = sourceTime;
 const daily = Array.from({ length: 7 }, (_, index) => ({
   date: new Date(sourceTime + index * 86400000).toISOString().slice(0, 10), tokens: index === 1 ? null : index,
@@ -70,6 +78,10 @@ const fixture = {
   },
 };
 
+function workstationReadings(fields) {
+  return contract.readPcSnapshot({ ...fixture, system: { ...fixture.system, ...fields } }).system;
+}
+
 function checkDecoder() {
   const { readPcSnapshot, isPcPanel, pcPanels } = contract;
   assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'calendar', 'usage', 'mirabox', 'dock', 'market']);
@@ -88,6 +100,28 @@ function checkDecoder() {
   assert.equal(sensorReading(57.5, 'unknown').cpuTempSource, undefined);
   assert.equal(snapshot.system.cpu, 0);
   assert.equal(snapshot.system.ram, null);
+  assert.deepEqual(snapshot.system.drives, []);
+  assert.equal(snapshot.system.network, null);
+  const storage = workstationReadings({ drives, network });
+  assert.deepEqual(storage.drives, drives);
+  assert.deepEqual(storage.network, network);
+  const privateText = 'do-not-surface-this';
+  const invalidDrives = [
+    { ...drives[0], volumeLabel: privateText },
+    { ...drives[0], freeBytes: 1 },
+    { ...drives[1], letter: 'Z:', freeBytes: drives[1].totalBytes + 1 },
+    { ...drives[1], letter: privateText },
+    { ...drives[1], letter: 'E:', totalBytes: Number.MAX_SAFE_INTEGER + 1 },
+    { ...drives[1], letter: 'F:', freeBytes: -1 },
+    { ...drives[1], letter: 'G:', totalBytes: 0 },
+    drives[1],
+  ];
+  const filtered = workstationReadings({ drives: invalidDrives, network: { ...network, adapterName: privateText } });
+  assert.deepEqual(filtered.drives, drives);
+  assert.deepEqual(filtered.network, network);
+  for (const invalid of [null, {}, { ...network, sendBytesPerSecond: -1 }, { ...network, receiveBytesPerSecond: Infinity }, { ...network, sendBytesPerSecond: '0' }]) {
+    assert.equal(workstationReadings({ network: invalid }).network, null);
+  }
   assert.equal(snapshot.usage.daily[0].tokens, 0);
   assert.equal(snapshot.usage.daily[1].tokens, null);
   const previousStore = readPcSnapshot({ ...fixture, source: undefined });
@@ -96,6 +130,9 @@ function checkDecoder() {
   assert.equal(previousStore.mirabox, null);
   assert.equal(previousStore.usage, null);
   assert.equal(previousStore.sensors, null);
+  const legacy = readPcSnapshot({ ...fixture, source: 'legacy', system: { ...fixture.system, drives, network } });
+  assert.deepEqual(legacy.system.drives, []);
+  assert.equal(legacy.system.network, null);
   assert(!('weather' in snapshot));
   assert.equal(snapshot.mirabox.online, null);
   assert.equal(snapshot.mirabox.layoutId, layoutId);
@@ -103,7 +140,6 @@ function checkDecoder() {
     assert.equal(readPcSnapshot({ ...fixture, mirabox: { ...fixture.mirabox, layoutId: invalidLayout } }).mirabox.layoutId, null);
   }
   const noisy = structuredClone(fixture);
-  const privateText = 'do-not-surface-this';
   noisy.command = privateText;
   noisy.system.ram = 101;
   noisy.sensors.gpu = -1;
@@ -147,6 +183,73 @@ const heading = calendar => calendar.findByType('h2').children.join('');
 function renderedText(node) {
   if (typeof node === 'string') return node;
   return (node.children ?? []).map(renderedText).join('');
+}
+
+async function checkInternetSpeedTest() {
+  const previousFetch = globalThis.fetch;
+  const previousClock = Object.getOwnPropertyDescriptor(performance, 'now');
+  const transfers = [];
+  let elapsed = 0, mode = 'success', pendingSignal, view;
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => elapsed });
+  globalThis.fetch = async (target, options) => {
+    const url = new URL(target), upload = url.pathname === '/__up';
+    const bytes = upload ? options.body.byteLength : Number(url.searchParams.get('bytes'));
+    transfers.push({ url, options, upload, bytes });
+    if (mode === 'pending') return new Promise((_, reject) => {
+      pendingSignal = options.signal;
+      pendingSignal.addEventListener('abort', () => reject(pendingSignal.reason), { once: true });
+    });
+    if (mode === 'offline') throw new TypeError('offline');
+    // Each request transfers at a known decimal bit rate against a monotonic clock.
+    elapsed += Math.max(1, bytes * 8 / (upload ? 10_000 : 20_000));
+    const received = mode === 'short' ? Math.max(bytes - 1, 0) : bytes;
+    return new Response(upload ? null : new Uint8Array(received));
+  };
+  async function click(label) {
+    const button = view.root.findAllByType('button').find(item => renderedText(item) === label);
+    assert(button, label);
+    await act(async () => { button.props.onClick(); });
+  }
+  try {
+    await act(async () => { view = create(element(speedTestView.InternetSpeedTest)); });
+    assert.equal(transfers.length, 0, 'mounting a system widget must not start an Internet speed test');
+    await click('속도 측정');
+    assert.deepEqual(view.root.findAllByType('dt').map(renderedText), ['다운로드', '업로드']);
+    assert.deepEqual(view.root.findAllByType('dd').map(renderedText), ['20 Mbps', '10 Mbps']);
+    assert(transfers.some(row => row.upload && row.bytes > 0));
+    assert(transfers.some(row => !row.upload && row.bytes > 0));
+    assert(transfers.reduce((total, row) => total + row.bytes, 0) <= 16_000_000, 'one test stays within the advertised payload limit');
+    for (const { url, options, upload } of transfers) {
+      assert.equal(url.origin, 'https://speed.cloudflare.com');
+      assert.equal(url.pathname, upload ? '/__up' : '/__down');
+      assert.equal(options.method || 'GET', upload ? 'POST' : 'GET');
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.cache, 'no-store');
+      assert.equal(options.referrerPolicy, 'no-referrer');
+    }
+    mode = 'short';
+    await assert.rejects(speedTest.measureInternetSpeed(new AbortController().signal, () => {}), 'truncated transfers must fail');
+    mode = 'offline';
+    await click('다시 측정');
+    assert.match(renderedText(view.root.findByProps({ role: 'status' })), /인터넷 연결/);
+    assert.equal(view.root.findAllByType('dd').length, 0, 'a failed retry clears the old connection speed');
+    mode = 'pending';
+    await click('다시 측정');
+    assert.equal(pendingSignal.aborted, false);
+    await click('측정 취소');
+    assert(pendingSignal.aborted, 'cancel stops the in-flight request');
+    assert.match(renderedText(view.root.findByProps({ role: 'status' })), /취소/);
+    await click('다시 측정');
+    assert.equal(pendingSignal.aborted, false);
+    await act(async () => view.unmount());
+    view = null;
+    assert(pendingSignal.aborted, 'closing the widget stops the in-flight request');
+  } finally {
+    if (view) await act(async () => view.unmount());
+    globalThis.fetch = previousFetch;
+    if (previousClock) Object.defineProperty(performance, 'now', previousClock);
+    else delete performance.now;
+  }
 }
 
 async function checkDashboardBrands() {
@@ -225,6 +328,16 @@ async function checkPanels(sample) {
     assert.equal(heading(calendar), '2024년 2월');
     assert.equal(weather.findAllByType('time')[0].children[0], '23:59');
     assert.equal(system.findByProps({ 'aria-label': 'CPU 사용률' }).props.value, 0);
+    assert.equal(system.findByProps({ 'aria-label': '시스템 드라이브' }).props.value, 100, 'earlier Windows snapshots retain their disk percentage');
+    assert.match(renderedText(system.findByProps({ 'aria-label': 'PC 네트워크 사용량' })), /측정값 없음/);
+    await act(async () => view.update(render({ ...sample, system: workstationReadings({ drives, network }) })));
+    assert.equal(system.findByProps({ 'aria-label': 'C: 드라이브' }).props.value, 75);
+    assert.equal(system.findByProps({ 'aria-label': 'D: 드라이브' }).props.value, 100);
+    const storage = system.findByProps({ 'aria-label': '저장 공간' });
+    assert.deepEqual(storage.findAllByType('dd').map(renderedText), ['96 GiB', '128 GiB', '32 GiB', '2 TiB', '2 TiB', '0 B']);
+    const traffic = system.findByProps({ 'aria-label': 'PC 네트워크 사용량' });
+    assert.deepEqual(traffic.findAllByType('dt').map(renderedText), ['수신', '송신']);
+    assert.deepEqual(traffic.findAllByType('dd').map(renderedText), ['10 Mbps', '0 Mbps']);
     await act(async () => view.update(render({ ...sample, sensors: { ...sample.sensors, cpuTemp: 57.5, cpuTempSource: 'core-temp' } })));
     assert.match(renderedText(system), /57.5 °C/);
     assert.match(renderedText(system), /Core Temp · 최고 측정 온도/);
@@ -788,6 +901,7 @@ async function main() {
   Date.now = () => now;
   globalThis.clearInterval = cancel;
   try {
+    await checkInternetSpeedTest();
     await checkForecast();
     await checkDashboardBrands();
     await checkMarketReconnect();
@@ -796,6 +910,7 @@ async function main() {
     console.log('PASS desktop menu widgets: 13 screen selections, account handshake, calculator interaction and app navigation.');
     await checkAccountAndBridge();
     await checkPanels(sample);
+    console.log('PASS system widget disk capacity, network counters and on-demand Internet speed test.');
   } finally {
     Date.now = originalNow;
     globalThis.clearInterval = originalClearInterval;

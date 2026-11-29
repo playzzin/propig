@@ -3,11 +3,12 @@
 import { useSyncExternalStore } from 'react';
 import {
   Activity, AppWindow, ArrowUpRight, Ban, Blocks, Bot, ChartNoAxesCombined, Cloud, Cpu,
-  Download, ExternalLink, Folder, FolderOpen, GitBranch, Globe, Grid2X2, Keyboard, LayoutGrid,
+  Download, ExternalLink, Folder, FolderOpen, GitBranch, Globe, Grid2X2, HardDrive, Keyboard, LayoutGrid,
   MessageCircle, Monitor, PanelBottom, PanelsTopLeft, Settings, Sparkles, SquareTerminal,
   type LucideIcon,
 } from 'lucide-react';
 import type { PcMiraBox, PcSensors, PcSystem, PcUsage } from './pcSnapshot';
+import { InternetSpeedTest } from './InternetSpeedTest';
 import styles from './DevicePanels.module.css';
 
 type ActionProps = { onAction?: (id: string) => void };
@@ -18,6 +19,8 @@ const dateFormat = new Intl.DateTimeFormat('ko-KR', {
 });
 const compactNumber = new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 1 });
 const numberFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 });
+const rateFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
+const capacityUnits = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
 const minute = 60_000;
 const day = 24 * 60 * minute;
 
@@ -60,6 +63,22 @@ function percent(value: number | null | undefined) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
 }
 
+function formatCapacity(bytes: number) {
+  let unit = 0;
+  let size = bytes;
+  while (size >= 1024 && unit < capacityUnits.length - 1) {
+    size /= 1024;
+    unit++;
+  }
+  return `${numberFormat.format(size)} ${capacityUnits[unit]}`;
+}
+
+function formatTransferRate(bytesPerSecond: number) {
+  const mbps = bytesPerSecond * 8 / 1_000_000;
+  if (mbps > 0 && mbps < 0.01) return '< 0.01 Mbps';
+  return `${rateFormat.format(mbps)} Mbps`;
+}
+
 function Meter({ label, value, detail }: { label: string; value: number | null | undefined; detail?: string }) {
   const amount = percent(value);
   return (
@@ -78,6 +97,8 @@ function Meter({ label, value, detail }: { label: string; value: number | null |
 
 export function SystemPanel({ system, sensors, onSensorHelp }: { system: PcSystem | null; sensors: PcSensors | null; onSensorHelp?: () => void }) {
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
+  const drives = system?.drives ?? [];
+  const network = system?.network;
   const chips = [
     { title: 'CPU', name: system?.cpuName, load: system?.cpu, temp: sensors?.cpuTemp },
     { title: 'GPU', name: system?.gpuName, load: sensors?.gpu, temp: sensors?.gpuTemp },
@@ -100,8 +121,33 @@ export function SystemPanel({ system, sensors, onSensorHelp }: { system: PcSyste
       <div className={styles.resourceMeters}>
         <Meter label="메모리" value={system?.ram} />
         <Meter label="커밋 메모리" value={system?.swap} />
-        <Meter label="시스템 드라이브" value={system?.disk} />
+        {drives.length === 0 && <Meter label="시스템 드라이브" value={system?.disk} />}
       </div>
+      {drives.length > 0 && <section className={styles.block} aria-label="저장 공간">
+        <div className={styles.blockHeading}><h3><HardDrive size={16} aria-hidden="true" />저장 공간</h3></div>
+        {drives.map(drive => {
+          const usedBytes = drive.totalBytes - drive.freeBytes;
+          return <div className={styles.drive} key={drive.letter}>
+            <Meter label={`${drive.letter} 드라이브`} value={100 * (usedBytes / drive.totalBytes)} />
+            <dl className={styles.driveCapacity}>
+              <div><dt>사용</dt><dd>{formatCapacity(usedBytes)}</dd></div>
+              <div><dt>전체</dt><dd>{formatCapacity(drive.totalBytes)}</dd></div>
+              <div><dt>남음</dt><dd>{formatCapacity(drive.freeBytes)}</dd></div>
+            </dl>
+          </div>;
+        })}
+      </section>}
+      <section className={styles.block} aria-label="PC 네트워크 사용량">
+        <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>
+        {network ? <>
+          <dl className={styles.networkRates}>
+            <div><dt>수신</dt><dd>{formatTransferRate(network.receiveBytesPerSecond)}</dd></div>
+            <div><dt>송신</dt><dd>{formatTransferRate(network.sendBytesPerSecond)}</dd></div>
+          </dl>
+          <p className={styles.model}>로컬 네트워크 통신 포함</p>
+        </> : <p className={styles.model}>측정값 없음</p>}
+      </section>
+      <InternetSpeedTest />
       <dl className={styles.sources}>
         {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{sensors.cpuTempSource === 'firmware' ? 'Windows CPU 온도 영역' : 'Core Temp · 최고 측정 온도'}</dd></div>}
         <div><dt>Windows 리소스</dt><dd><Stamp value={system?.updatedAt} now={now} staleAfter={2 * minute} /></dd></div>
