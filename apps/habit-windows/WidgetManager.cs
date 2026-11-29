@@ -31,6 +31,14 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     ];
 
     internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
+    internal string Category => Surface switch
+    {
+        null or DesktopSurface.Memo or DesktopSurface.MemoWorkspace or DesktopSurface.StickyNotes or
+            DesktopSurface.Todo or DesktopSurface.TodoPlanner or DesktopSurface.Bucket or DesktopSurface.HabitDaily or
+            DesktopSurface.HabitStats or DesktopSurface.HabitManage or DesktopSurface.HabitManual => "생활",
+        DesktopSurface surface when PcWidgetWindows.PanelId(surface) != null => "PC·정보",
+        _ => "도구"
+    };
     internal static WidgetEntry? ById(string? id) => All.FirstOrDefault(entry => entry.Id == id);
     internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
     internal bool CanOpen(string? uid) => uid != null || Surface is DesktopSurface.Clock or DesktopSurface.Calendar or DesktopSurface.Market;
@@ -81,6 +89,7 @@ internal sealed class WidgetManager : DockPanel
     private readonly CheckBox openOnly = new() { Content = "열린 위젯만", Style = (Style)Application.Current.FindResource("HabitOption") };
     private readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock empty = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(15) };
+    private string? category;
     private readonly Func<IEnumerable<WidgetEntry>> available;
     private readonly Func<WidgetEntry, bool> isOpen;
     private readonly Action<WidgetEntry> toggle;
@@ -127,8 +136,21 @@ internal sealed class WidgetManager : DockPanel
         openOnly.Click += (_, _) => Refresh();
         DockPanel.SetDock(openOnly, Dock.Right);
         count.Foreground = empty.Foreground = (Brush)FindResource("HabitMuted");
+        var categories = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        AutomationProperties.SetName(categories, "위젯 분류");
+        foreach (var option in new[] { "전체", "생활", "PC·정보", "도구" })
+        {
+            var choice = new RadioButton { Content = option, IsChecked = option == "전체", GroupName = "WidgetCategory",
+                Style = (Style)FindResource("WidgetChoice") };
+            choice.Click += (_, _) =>
+            {
+                category = option == "전체" ? null : option;
+                Refresh();
+            };
+            categories.Children.Add(choice);
+        }
         var filters = new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { openOnly, count } };
-        var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4), Children = { label, search, filters } };
+        var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4), Children = { label, search, categories, filters } };
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);
         Children.Add(new Grid { Children = { list, empty } });
@@ -145,6 +167,7 @@ internal sealed class WidgetManager : DockPanel
         action.Click += (_, _) => toggle(entry);
         var settings = new Button { Content = "설정", Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
         AutomationProperties.SetName(settings, entry.Label + " 설정");
+        settings.ToolTip = "크기, 내용 배율, 표시 항목을 바꿉니다.";
         settings.Click += (_, _) => configure(entry);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0), Children = { action, settings } };
@@ -171,7 +194,8 @@ internal sealed class WidgetManager : DockPanel
         {
             var active = isOpen(entry);
             if (active) opened++;
-            var show = (openOnly.IsChecked != true || active) && SearchText(entry.Label).Contains(query, StringComparison.CurrentCultureIgnoreCase);
+            var show = (category == null || category == entry.Category) && (openOnly.IsChecked != true || active) &&
+                SearchText(entry.Label).Contains(query, StringComparison.CurrentCultureIgnoreCase);
             if (show) visible++;
             row.Item.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             row.Status.Text = active ? "열림" : "닫힘";
@@ -180,8 +204,10 @@ internal sealed class WidgetManager : DockPanel
             AutomationProperties.SetName(row.Item, entry.Label + " · " + row.Status.Text);
             AutomationProperties.SetName(row.Toggle, entry.Label + " " + row.Toggle.Content);
         }
-        count.Text = query.Length == 0 ? $"전체 {entries.Length}개 · 열림 {opened}개" : $"검색 결과 {visible}개 · 전체 {entries.Length}개";
-        empty.Text = query.Length != 0 ? "검색 결과가 없습니다." : openOnly.IsChecked == true ? "열린 위젯이 없습니다." : "사용할 위젯을 불러오는 중입니다.";
+        var filtered = query.Length > 0 || category != null || openOnly.IsChecked == true;
+        count.Text = filtered ? $"표시 {visible}개 · 전체 {entries.Length}개" : $"전체 {entries.Length}개 · 열림 {opened}개";
+        empty.Text = openOnly.IsChecked == true ? "조건에 맞는 열린 위젯이 없습니다."
+            : filtered ? "조건에 맞는 위젯이 없습니다." : "사용할 위젯을 불러오는 중입니다.";
         empty.Visibility = visible == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (list.SelectedItem is not ListBoxItem { Visibility: Visibility.Visible })
             list.SelectedItem = rows.Values.FirstOrDefault(row => row.Item.Visibility == Visibility.Visible).Item;

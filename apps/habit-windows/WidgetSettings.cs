@@ -11,18 +11,34 @@ internal sealed class WidgetSettings
     internal WidgetEntry Entry { get; }
     internal ProPigWindow Window { get; }
     private readonly TextBlock dimensions = new();
+    private readonly TextBlock widgetStatus = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly Button showWidget;
     private readonly Dictionary<Size, RadioButton> sizes = new();
     private readonly Dictionary<int, RadioButton> scales = new();
     private readonly Dictionary<string, CheckBox> parts = new();
 
     internal WidgetSettings(WidgetEntry entry, Action<Size> resize, Action<int> scale,
-        Action<string, bool> setVisible, Action resetDisplay, Action? chooseHabits)
+        Action<string, bool> setVisible, Action resetDisplay, Action show, Action? chooseHabits)
     {
         Entry = entry;
-        Window = new ProPigWindow(entry.Label + " · 위젯 설정", 400, 550, "위젯 설정")
+        Window = new ProPigWindow(entry.Label + " · 위젯 설정", 420, 580, "위젯 설정")
             { MinWidth = 305, MinHeight = 275 };
         var panel = new StackPanel { Margin = new Thickness(18, 14, 18, 18) };
-        panel.Children.Add(new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, FontSize = 23, FontWeight = FontWeights.Bold });
+        var title = new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, FontSize = 23, FontWeight = FontWeights.Bold };
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        widgetStatus.Foreground = (Brush)Window.FindResource("HabitMuted");
+        widgetStatus.Margin = new Thickness(0, 5, 0, 8);
+        showWidget = new Button { Style = (Style)Window.FindResource("HabitButton"), HorizontalAlignment = HorizontalAlignment.Left };
+        showWidget.Click += (_, _) => show();
+        panel.Children.Add(new Border
+        {
+            Padding = new Thickness(12),
+            CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(1),
+            BorderBrush = (Brush)Window.FindResource("HabitLine"),
+            Background = (Brush)Window.FindResource("HabitWidgetSurface"),
+            Child = new StackPanel { Children = { title, widgetStatus, showWidget } }
+        });
 
         panel.Children.Add(Section("창 크기"));
         var sizeOptions = new WrapPanel();
@@ -30,6 +46,7 @@ internal sealed class WidgetSettings
         {
             var option = Choice(label, "WidgetSize", () => resize(size));
             option.ToolTip = $"{label} · {size.Width:0} × {size.Height:0}";
+            AutomationProperties.SetHelpText(option, $"창 크기 {size.Width:0} × {size.Height:0}");
             sizes.Add(size, option);
             sizeOptions.Children.Add(option);
         }
@@ -38,7 +55,7 @@ internal sealed class WidgetSettings
         dimensions.FontSize = 12;
         dimensions.Margin = new Thickness(1, 4, 0, 0);
         panel.Children.Add(dimensions);
-        panel.Children.Add(Section("내용 배율"));
+        panel.Children.Add(Section("글자와 내용 크기"));
         var scaleOptions = new WrapPanel();
         foreach (var percent in WidgetPresentation.Scales)
         {
@@ -57,11 +74,11 @@ internal sealed class WidgetSettings
             select.Click += (_, _) => { Window.Close(); chooseHabits(); };
             panel.Children.Add(select);
         }
-        panel.Children.Add(Section("창 옵션"));
+        panel.Children.Add(Section("도구 모음"));
         AddPart(new(WidgetPresentation.Toolbar, "위젯 도구 모음"));
 
-        var reset = new Button { Content = "표시 초기화", Style = (Style)Window.FindResource("HabitButton"),
-            ToolTip = "내용 배율과 표시 항목을 기본값으로 되돌립니다." };
+        var reset = new Button { Content = "표시 기본값 복원", Style = (Style)Window.FindResource("HabitButton"),
+            ToolTip = "글자와 내용 크기, 표시 항목과 도구 모음을 기본값으로 되돌립니다." };
         reset.Click += (_, _) => resetDisplay();
         var done = new Button { Content = "완료", Style = (Style)Window.FindResource("HabitPrimaryButton"), MinWidth = 72,
             HorizontalAlignment = HorizontalAlignment.Right };
@@ -84,8 +101,10 @@ internal sealed class WidgetSettings
         }
     }
 
-    internal void Refresh(DesktopWidgetPlacement placement, Size currentSize)
+    internal void Refresh(DesktopWidgetPlacement placement, Size currentSize, bool isOpen)
     {
+        showWidget.Content = isOpen ? "위젯 앞으로 가져오기" : "위젯 열기";
+        widgetStatus.Text = isOpen ? "열림 · 변경 사항이 위젯에 바로 적용됩니다." : "닫힘 · 설정한 모습으로 위젯을 열 수 있습니다.";
         bool matchesPreset = false;
         foreach (var (size, option) in sizes)
         {

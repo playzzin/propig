@@ -373,18 +373,49 @@ internal static class WidgetSessionChecks
                 var everyday = listed.Take(4).ToArray();
                 Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo", "bucket", "memo", "habit"]),
                     "The Windows catalog must put the four everyday widgets first.");
+                var categoryButtons = Visuals<RadioButton>(manager).ToArray();
+                void SelectCategory(string label)
+                {
+                    var choice = categoryButtons.Single(button => Equals(button.Content, label));
+                    choice.IsChecked = true;
+                    Press(choice);
+                }
+                SelectCategory("생활");
+                var lifeRows = list.Items.Cast<ListBoxItem>().Where(row => row.Visibility == Visibility.Visible).ToArray();
+                Check(lifeRows.Length >= 4 && lifeRows.Select(row => (WidgetEntry)row.Tag).All(entry => entry.Category == "생활"),
+                    "The everyday category must hide the unrelated widgets.");
+                var categorySearch = Visuals<TextBox>(manager).Single();
+                categorySearch.Text = "버킷 리스트";
+                Check(lifeRows.Count(row => row.Visibility == Visibility.Visible) == 1 &&
+                    lifeRows.Single(row => row.Visibility == Visibility.Visible).Tag is WidgetEntry { Id: "bucket" },
+                    "Category and whitespace-tolerant search must work together.");
+                categorySearch.Clear();
+                SelectCategory("전체");
                 foreach (var entry in everyday)
                 {
                     var everydayRow = list.Items.Cast<ListBoxItem>().Single(item => Equals(item.Tag, entry));
                     list.ScrollIntoView(everydayRow);
                     list.UpdateLayout();
+                    Press(Visuals<Button>(everydayRow).Single(b => Equals(b.Content, "설정")));
+                    var settingsWindow = Find(entry.Label + " · 위젯 설정");
+                    Check(settingsWindow is { IsVisible: true } && settingsWindow.Owner == main,
+                        "Everyday widget settings must be accessible directly from the catalog: " + entry.Id);
+                    settingsWindow!.UpdateLayout();
+                    var preview = Visuals<Button>(settingsWindow).Single(b => Equals(b.Content, "위젯 열기"));
                     var toggle = Visuals<Button>(everydayRow).Single(b => Equals(b.Content, "열기"));
+                    Press(preview);
+                    var previewWindow = Find($"그뚠뎃 {entry.Label} 위젯");
+                    Check(previewWindow is { IsVisible: true } && Equals(toggle.Content, "닫기") &&
+                        Equals(preview.Content, "위젯 앞으로 가져오기"),
+                        "The settings preview must open the real widget and update both controls: " + entry.Id);
+                    Press(preview);
+                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == previewWindow,
+                        "The settings preview must reuse an already opened widget: " + entry.Id);
                     Press(toggle);
-                    Check(Find($"그뚠뎃 {entry.Label} 위젯") is { IsVisible: true } && Equals(toggle.Content, "닫기"),
-                        "The main window must open the independent everyday widget: " + entry.Id);
-                    Press(toggle);
-                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기"),
-                        "Closing an everyday widget must update its main-window row: " + entry.Id);
+                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기") &&
+                        Equals(preview.Content, "위젯 열기"),
+                        "Closing an everyday widget must update its row and settings: " + entry.Id);
+                    settingsWindow.Close();
                 }
                 async Task<Button> WaitForDashboardButton()
                 {
