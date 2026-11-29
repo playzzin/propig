@@ -21,7 +21,7 @@ const resellerEntryPath = id => `${productPath}?ad=${id}#reseller-film`;
 const steps = [
   { id: 'pc-web', label: '그뚠웹', chapter: 0, variant: 0 },
   { id: 'mobile-web', label: '그뚠앱', chapter: 0, variant: 1 },
-  { id: 'global-web', label: '글로벌 연결', chapter: 0, variant: 2 },
+  { id: 'erp-settlement', label: 'ERP 정산', chapter: 0, variant: 2 },
   { id: 'payroll-documents', label: '급여·거래', chapter: 1, variant: 1 },
   { id: 'contract-documents', label: '계약·발주', chapter: 1, variant: 2 },
   { id: 'report-documents', label: '보고·증명', chapter: 1, variant: 3 },
@@ -512,7 +512,7 @@ try {
   }
 
   // No fake clock here: prove that native RAF and CSS really progress through
-  // PC -> mobile -> global -> payroll without user interaction or a timer shim.
+  // Order -> inventory -> settlement -> payroll without user interaction or a timer shim.
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, reducedMotion: 'no-preference' });
   const page = await context.newPage();
   const errors = captureErrors(page);
@@ -535,7 +535,7 @@ try {
     assert.deepEqual(errors, []);
     await page.screenshot({ path: path.join(output, 'sequence-real-time.png') });
     results.push({ realTimeFirst36Seconds: observed, errors });
-    console.log('PASS real-time PC → mobile → global → payroll (36 seconds)');
+    console.log('PASS real-time web orders → app inventory → ERP settlement → payroll (36 seconds)');
   } finally { await context.close(); }
   await writeFile(path.join(output, process.env.SHOWREEL_REAL_TIME_ONLY === '1' ? 'showreel-real-time-results.json' : 'showreel-sequence-results.json'), JSON.stringify(results, null, 2));
 } finally { await browser.close(); }
