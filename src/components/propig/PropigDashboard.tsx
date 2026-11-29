@@ -1,10 +1,14 @@
 'use client';
 
 import { SiteAppDownload } from '@/components/site-home/SiteAppDownload';
+import dynamic from 'next/dynamic';
+import { getDashboardPlatform, publishMobileWidget, requestMobileWidgetPin } from '@/app/propig/_lib/mobileDashboardWidget';
+import { useDashboardBrand } from '@/app/propig/_lib/dashboardBrand';
+import { useDashboardLayout } from '@/app/propig/_lib/dashboardPreferences';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { FormEvent, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   DndContext,
   KeyboardSensor,
@@ -16,7 +20,6 @@ import {
 } from '@dnd-kit/core';
 import {
   SortableContext,
-  arrayMove,
   rectSortingStrategy,
   sortableKeyboardCoordinates,
   useSortable,
@@ -36,6 +39,7 @@ import {
   GripVertical,
   Loader2,
   LogIn,
+  MonitorUp,
   Minus,
   NotebookPen,
   Palette,
@@ -47,15 +51,17 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
-import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { onSnapshot } from 'firebase/firestore';
 import styled, { keyframes } from 'styled-components';
 import { toast } from 'sonner';
 import {
   getPropigStoreAppById,
+  PROPIG_WIDGET_IDS,
   type PropigWidgetId,
 } from '@/constants/propigStore';
 import { useAuth } from '@/contexts/AuthContext';
-import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
+import { auth, ensureFirestorePersistence } from '@/firebase/config';
+import { createHabitWorkspaceRef, saveHabitRecordPatch, saveHabitWorkspaceFields } from '@/app/habit-tracker/_lib/habitWorkspaceStore';
 import { usePropigAppRegistry } from '@/hooks/usePropigAppRegistry';
 import { useStickyNotes } from '@/hooks/useStickyNotes';
 import {
@@ -75,6 +81,7 @@ import {
 import { TAG_COLOR_ORDER, type StickyNoteColor } from '@/types/stickyNote';
 
 type WidgetId = PropigWidgetId;
+const MobileLoginModal = dynamic(() => import('@/components/LoginModal').then(module => module.LoginModal));
 type WidgetState = 'idle' | 'loading' | 'ready' | 'error';
 type DdayTone = 'none' | 'overdue' | 'today' | 'upcoming' | 'done';
 type MetricTone = 'memo' | 'habit' | 'todo' | 'bucket';
@@ -164,20 +171,20 @@ interface TodoOccurrence {
 
 interface WidgetChrome {
   renderTitle: (icon: ReactNode) => ReactNode;
-  hideButton: ReactNode;
+  actions: ReactNode;
 }
 
-const WIDGET_LAYOUT_STORAGE_KEY = 'propig:widget-layout:v1';
 const MEMO_ALL_CATEGORY = 'all';
 const MEMO_UNTAGGED_CATEGORY = '__untagged__';
 const MEMO_ALL_COLORS = 'all';
 const HABIT_ALL_CATEGORY = 'all';
-const DEFAULT_WIDGET_ORDER: WidgetId[] = ['memo', 'habit', 'bucket', 'todo'];
+const MarketDashboard = dynamic(() => import('@/app/propig/market/MarketDashboard'));
 const WIDGET_LABELS: Record<WidgetId, string> = {
   memo: '메모장',
   habit: '습관 트래커',
   bucket: '버킷리스트',
   todo: '할일 일정표',
+  market: '국내 증시',
 };
 
 const EMPTY_HABIT_WORKSPACE: HabitWorkspace = {
@@ -450,41 +457,11 @@ function removeUndefined(value: unknown): unknown {
 }
 
 function isWidgetId(value: unknown): value is WidgetId {
-  return value === 'memo' || value === 'habit' || value === 'bucket' || value === 'todo';
+  return PROPIG_WIDGET_IDS.some(id => id === value);
 }
 
 function isChoiceMode(mode: RecordMode): mode is 'singleChoice' | 'multiChoice' {
   return mode === 'singleChoice' || mode === 'multiChoice';
-}
-
-function normalizeWidgetOrder(value: unknown): WidgetId[] {
-  const parsed = Array.isArray(value) ? value.filter(isWidgetId) : [];
-  const unique = [...new Set(parsed)];
-  return [...unique, ...DEFAULT_WIDGET_ORDER.filter((id) => !unique.includes(id))];
-}
-
-function normalizeHiddenWidgets(value: unknown): WidgetId[] {
-  if (!Array.isArray(value)) return [];
-  return [...new Set(value.filter(isWidgetId))];
-}
-
-function loadWidgetLayout(): { order: WidgetId[]; hidden: WidgetId[] } {
-  if (typeof window === 'undefined') {
-    return { order: DEFAULT_WIDGET_ORDER, hidden: [] };
-  }
-
-  try {
-    const raw = window.localStorage.getItem(WIDGET_LAYOUT_STORAGE_KEY);
-    if (!raw) return { order: DEFAULT_WIDGET_ORDER, hidden: [] };
-    const parsed = JSON.parse(raw) as unknown;
-    if (!isPlainRecord(parsed)) return { order: DEFAULT_WIDGET_ORDER, hidden: [] };
-    return {
-      order: normalizeWidgetOrder(parsed.order),
-      hidden: normalizeHiddenWidgets(parsed.hidden),
-    };
-  } catch {
-    return { order: DEFAULT_WIDGET_ORDER, hidden: [] };
-  }
 }
 
 function isRecordMode(value: unknown): value is RecordMode {
@@ -583,17 +560,6 @@ function normalizeHabitWorkspace(value: unknown): HabitWorkspace {
     habits,
     records: normalizeHabitRecords(value.records),
   };
-}
-
-function createHabitWorkspaceRef(uid: string) {
-  return doc(db, 'users', uid, 'habitTracker', 'workspace');
-}
-
-async function saveHabitWorkspace(uid: string, workspace: HabitWorkspace): Promise<void> {
-  const payload = removeUndefined(workspace) as Record<string, unknown>;
-  await ensureFirestorePersistence();
-  if (auth.currentUser?.uid !== uid) throw new Error('계정이 변경되어 저장을 중단했습니다.');
-  await setDoc(createHabitWorkspaceRef(uid), { ...payload, updatedAt: serverTimestamp() }, { merge: true });
 }
 
 function isHabitRecordDone(record?: HabitRecord): boolean {
@@ -1010,9 +976,10 @@ function useHabitWidget(uid: string | undefined, selectedDateKey: string) {
         goalDirection: 'increase',
         options: [],
       };
-      const nextWorkspace = { ...workspace, categories, habits: [...workspace.habits, habit] };
-      setWorkspace(nextWorkspace);
-      await saveHabitWorkspace(uid, nextWorkspace);
+      await saveHabitWorkspaceFields(uid, {
+        categories: removeUndefined(categories),
+        habits: removeUndefined([...workspace.habits, habit]),
+      });
     },
     [uid, workspace, ownerUid, state],
   );
@@ -1020,34 +987,22 @@ function useHabitWidget(uid: string | undefined, selectedDateKey: string) {
   const saveHabitRecord = useCallback(
     async (habitId: string, patch: Partial<HabitRecord>) => {
       if (!uid || ownerUid !== uid || state !== 'ready' || auth.currentUser?.uid !== uid) return;
-      const currentDay = workspace.records[selectedDateKey] ?? {};
-      const currentRecord = currentDay[habitId] ?? {};
-      const nextRecord: HabitRecord = {
-        ...currentRecord,
-        ...patch,
-        updatedAt: new Date().toISOString(),
-      };
-      const nextWorkspace: HabitWorkspace = {
-        ...workspace,
-        records: {
-          ...workspace.records,
-          [selectedDateKey]: {
-            ...currentDay,
-            [habitId]: removeUndefined(nextRecord) as HabitRecord,
-          },
-        },
-      };
-      setWorkspace(nextWorkspace);
-      await saveHabitWorkspace(uid, nextWorkspace);
+      await saveHabitRecordPatch(uid, selectedDateKey, habitId, patch);
     },
-    [selectedDateKey, uid, workspace, ownerUid, state],
+    [selectedDateKey, uid, ownerUid, state],
   );
 
   const toggleHabit = useCallback(
     async (habit: HabitItem) => {
       if (!uid || habit.mode !== 'check') return;
       const currentRecord = selectedRecords[habit.id] ?? {};
-      await saveHabitRecord(habit.id, { checked: !currentRecord.checked });
+      try {
+        await saveHabitRecord(habit.id, { checked: !currentRecord.checked });
+      } catch (error) {
+        if (auth.currentUser?.uid === uid) {
+          toast.error(error instanceof Error ? error.message : '습관 기록을 저장하지 못했습니다.');
+        }
+      }
     },
     [saveHabitRecord, selectedRecords, uid],
   );
@@ -1069,11 +1024,13 @@ function SortableWidget({
   label,
   children,
   onHide,
+  canDetach,
 }: {
   id: WidgetId;
   label: string;
   children: (chrome: WidgetChrome) => ReactNode;
   onHide: (id: WidgetId) => void;
+  canDetach: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
   const chrome: WidgetChrome = {
@@ -1086,11 +1043,16 @@ function SortableWidget({
         </WidgetTitleHandle>
       </WidgetTitle>
     ),
-    hideButton: (
-      <HideWidgetButton type="button" onClick={() => onHide(id)} aria-label={`${label} 숨기기`} title="숨기기">
-        <EyeOff size={15} />
-        숨김
-      </HideWidgetButton>
+    actions: (
+      <>
+        {canDetach && <WidgetLink as="a" href={`propig-widgets:${id}`} aria-label={`${label} 바탕화면 위젯 열기`} title="바탕화면 위젯 열기">
+          <MonitorUp size={17} aria-hidden="true" />
+        </WidgetLink>}
+        <HideWidgetButton type="button" onClick={() => onHide(id)} aria-label={`${label} 숨기기`} title="숨기기">
+          <EyeOff size={15} />
+          숨김
+        </HideWidgetButton>
+      </>
     ),
   };
 
@@ -1108,13 +1070,24 @@ function SortableWidget({
   );
 }
 
-export default function PropigDashboard() {
+interface DashboardProps { onOpenRoute?: (path: string) => void }
+
+export default function PropigDashboard({ onOpenRoute }: DashboardProps) {
   const { currentUser } = useAuth();
-  return <PropigDashboardSession key={currentUser?.uid ?? 'anonymous'} />;
+  return <PropigDashboardSession key={currentUser?.uid ?? 'anonymous'} onOpenRoute={onOpenRoute} />;
 }
 
-function PropigDashboardSession() {
+const subscribeToHost = () => () => {};
+const getServerPlatform = () => 'web' as const;
+
+function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
   const { currentUser, loading: authLoading, isConfigured, loginWithGoogle } = useAuth();
+  const platform = useSyncExternalStore(subscribeToHost, getDashboardPlatform, getServerPlatform);
+  const windowsDashboard = platform === 'windows';
+  const canDetach = windowsDashboard && (window as Window & { __geuttunMenuWidgets?: boolean }).__geuttunMenuWidgets === true;
+  const mobileDashboard = platform === 'ios' || platform === 'android';
+  const brand = useDashboardBrand();
+  const [loginOpen, setLoginOpen] = useState(false);
   const appRegistry = usePropigAppRegistry();
   const router = useRouter();
   const [memoDraft, setMemoDraft] = useState('');
@@ -1134,12 +1107,32 @@ function PropigDashboardSession() {
   const [openBucketIds, setOpenBucketIds] = useState<string[]>([]);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [widgetOrder, setWidgetOrder] = useState<WidgetId[]>(DEFAULT_WIDGET_ORDER);
-  const [hiddenWidgetIds, setHiddenWidgetIds] = useState<WidgetId[]>([]);
-  const [layoutReady, setLayoutReady] = useState(false);
-  const todayKey = useMemo(() => getTodayKey(), []);
+  const [todayKey, setTodayKey] = useState(getTodayKey);
+  useEffect(() => {
+    let timer: number;
+    const updateDay = () => {
+      const now = new Date();
+      const today = toDateKey(now);
+      setTodayKey(today);
+      setHabitDateKey(selected => selected === todayKey ? today : selected);
+      setTodoDateKey(selected => selected === todayKey ? today : selected);
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(updateDay, midnight.getTime() - now.getTime() + 100);
+    };
+    updateDay();
+    document.addEventListener('visibilitychange', updateDay);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', updateDay);
+    };
+  }, [todayKey]);
   const dateLabel = useMemo(() => formatDashboardDate(todayKey), [todayKey]);
   const uid = currentUser?.uid;
+  const {
+    order: widgetOrder, hidden: hiddenWidgetIds, move, setHidden, reset: resetWidgetLayout,
+    error: layoutError, retry: retryLayout,
+  } = useDashboardLayout(uid ?? null);
   const installedWidgetIds = useMemo(
     () =>
       new Set(
@@ -1160,16 +1153,18 @@ function PropigDashboardSession() {
   const habit = useHabitWidget(uid, habitDateKey);
 
   useEffect(() => {
-    const savedLayout = loadWidgetLayout();
-    setWidgetOrder(savedLayout.order);
-    setHiddenWidgetIds(savedLayout.hidden);
-    setLayoutReady(true);
-  }, []);
-
-  useEffect(() => {
-    if (!layoutReady || typeof window === 'undefined') return;
-    window.localStorage.setItem(WIDGET_LAYOUT_STORAGE_KEY, JSON.stringify({ order: widgetOrder, hidden: hiddenWidgetIds }));
-  }, [hiddenWidgetIds, layoutReady, widgetOrder]);
+    if (!mobileDashboard || !uid || auth.currentUser?.uid !== uid
+      || todo.state !== 'ready' || habit.state !== 'ready') return;
+    const scheduled = getOccurrencesForDate(todo.tasks, todayKey);
+    const todayRecords = habit.workspace.records[todayKey] ?? {};
+    void publishMobileWidget(uid, {
+      date: todayKey,
+      habitTotal: habit.workspace.habits.length,
+      habitDone: habit.workspace.habits.filter(item => isHabitRecordDone(todayRecords[item.id])).length,
+      todoTotal: scheduled.length + todo.anytimeTasks.length,
+      todoDone: scheduled.filter(item => item.completed).length,
+    });
+  }, [mobileDashboard, uid, todayKey, todo.state, todo.tasks, todo.anytimeTasks, habit.state, habit.workspace]);
 
   const toggleHabitRecordEditor = useCallback((habitId: string) => {
     setOpenHabitRecordIds((current) =>
@@ -1339,36 +1334,26 @@ function PropigDashboardSession() {
     const overId = event.over?.id;
     if (!isWidgetId(activeId) || !isWidgetId(overId) || activeId === overId) return;
 
-    setWidgetOrder((current) => {
-      const oldIndex = current.indexOf(activeId);
-      const newIndex = current.indexOf(overId);
-      if (oldIndex < 0 || newIndex < 0) return current;
-      return arrayMove(current, oldIndex, newIndex);
-    });
-  }, []);
+    move(activeId, overId);
+  }, [move]);
 
-  const hideWidget = useCallback((id: WidgetId) => {
-    setHiddenWidgetIds((current) => (current.includes(id) ? current : [...current, id]));
-  }, []);
-
-  const showWidget = useCallback((id: WidgetId) => {
-    setHiddenWidgetIds((current) => current.filter((item) => item !== id));
-  }, []);
-
-  const resetWidgetLayout = useCallback(() => {
-    setWidgetOrder(DEFAULT_WIDGET_ORDER);
-    setHiddenWidgetIds([]);
-  }, []);
+  const hideWidget = useCallback((id: WidgetId) => setHidden(id, true), [setHidden]);
+  const showWidget = useCallback((id: WidgetId) => setHidden(id, false), [setHidden]);
 
   const openRoute = useCallback(
     (href: string) => {
-      router.push(href);
+      if (onOpenRoute) onOpenRoute(href);
+      else router.push(href);
     },
-    [router],
+    [onOpenRoute, router],
   );
 
   const handleSignIn = async () => {
     if (!isConfigured || isSigningIn) return;
+    if (mobileDashboard) {
+      setLoginOpen(true);
+      return;
+    }
     try {
       setIsSigningIn(true);
       await loginWithGoogle();
@@ -1748,6 +1733,20 @@ function PropigDashboardSession() {
   };
 
   const renderWidget = (id: WidgetId, chrome: WidgetChrome) => {
+    if (id === 'market') {
+      return (
+        <WidgetPanel $accent="#53c5bb">
+          <WidgetHeader>
+            {chrome.renderTitle(<BarChart3 size={20} />)}
+            <WidgetHeaderActions>
+              <WidgetLink href="/propig/market" aria-label="국내 증시 전체 보기"><ArrowUpRight size={17} /></WidgetLink>
+              {chrome.actions}
+            </WidgetHeaderActions>
+          </WidgetHeader>
+          <MarketDashboard compact />
+        </WidgetPanel>
+      );
+    }
     if (id === 'memo') {
       return (
         <WidgetPanel $accent="#2dd4bf">
@@ -1757,7 +1756,7 @@ function PropigDashboardSession() {
               <WidgetLink href="/propig/memos" aria-label="메모장 전체 보기">
                 <ArrowUpRight size={17} />
               </WidgetLink>
-              {chrome.hideButton}
+              {chrome.actions}
             </WidgetHeaderActions>
           </WidgetHeader>
 
@@ -1940,7 +1939,7 @@ function PropigDashboardSession() {
               <WidgetLink href="/habit-tracker" aria-label="습관 트래커 전체 보기">
                 <ArrowUpRight size={17} />
               </WidgetLink>
-              {chrome.hideButton}
+              {chrome.actions}
             </WidgetHeaderActions>
           </WidgetHeader>
 
@@ -2090,7 +2089,7 @@ function PropigDashboardSession() {
               <WidgetLink href="/bucket-list" aria-label="버킷리스트 전체 보기">
                 <ArrowUpRight size={17} />
               </WidgetLink>
-              {chrome.hideButton}
+              {chrome.actions}
             </WidgetHeaderActions>
           </WidgetHeader>
 
@@ -2218,7 +2217,7 @@ function PropigDashboardSession() {
             <WidgetLink href="/todo-list" aria-label="할일 일정표 전체 보기">
               <ArrowUpRight size={17} />
             </WidgetLink>
-            {chrome.hideButton}
+            {chrome.actions}
           </WidgetHeaderActions>
         </WidgetHeader>
 
@@ -2322,8 +2321,8 @@ function PropigDashboardSession() {
             <CalendarDays size={15} />
             {dateLabel}
           </DateText>
-          <PageTitle>위젯 대시보드</PageTitle>
-          <DashboardTagline>작은 기록이 모여, 나다운 하루가 돼요.</DashboardTagline>
+          <PageTitle>{brand}</PageTitle>
+          <DashboardTagline>내 대시보드에 필요한 위젯을 골라 배치하세요.</DashboardTagline>
           <HeroSummary>
             <span>{heroStatus}</span>
             <em>{heroDetail}</em>
@@ -2387,6 +2386,21 @@ function PropigDashboardSession() {
           위젯 배치
         </LayoutTitle>
         <LayoutActions>
+          {!windowsDashboard && (
+            <>
+              <ShowWidgetButton as={Link} href="/propig/about" prefetch={false}>기기별 위젯 안내</ShowWidgetButton>
+              {platform === 'android' && (
+                <ShowWidgetButton type="button" onClick={async () => {
+                  if (!await requestMobileWidgetPin()) toast.info('홈 화면을 길게 누르고 위젯에서 그뚠앱의 오늘 요약을 선택하세요.');
+                }}>홈 화면에 오늘 요약 추가</ShowWidgetButton>
+              )}
+            </>
+          )}
+          <ShowWidgetButton as={Link} href="/propig/market" prefetch={false}>
+            <BarChart3 size={15} aria-hidden="true" />
+            국내 증시
+          </ShowWidgetButton>
+          {layoutError && <LayoutStatus role="status">{layoutError} <ShowWidgetButton type="button" onClick={retryLayout}>다시 시도</ShowWidgetButton></LayoutStatus>}
           {hiddenWidgets.length > 0 ? (
             hiddenWidgets.map((id) => (
               <ShowWidgetButton key={id} type="button" onClick={() => showWidget(id)}>
@@ -2409,7 +2423,7 @@ function PropigDashboardSession() {
           <SortableContext items={visibleWidgetIds} strategy={rectSortingStrategy}>
             <WidgetGrid>
               {visibleWidgetIds.map((id) => (
-                <SortableWidget key={id} id={id} label={WIDGET_LABELS[id]} onHide={hideWidget}>
+                <SortableWidget key={id} id={id} label={WIDGET_LABELS[id]} onHide={hideWidget} canDetach={canDetach}>
                   {(chrome) => renderWidget(id, chrome)}
                 </SortableWidget>
               ))}
@@ -2419,7 +2433,8 @@ function PropigDashboardSession() {
       ) : (
         <AllHiddenState>상점에서 앱을 등록하면 대시보드 위젯이 표시됩니다.</AllHiddenState>
       )}
-      <AppDownloadArea><SiteAppDownload siteId="shop" /></AppDownloadArea>
+      {platform === 'web' && <AppDownloadArea><SiteAppDownload siteId="shop" /></AppDownloadArea>}
+      {loginOpen && <MobileLoginModal isOpen onClose={() => setLoginOpen(false)} />}
     </DashboardShell>
   );
 }

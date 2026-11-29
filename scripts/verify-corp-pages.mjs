@@ -607,6 +607,12 @@ async function verifyCompanyDashboardExperience(page, viewportName) {
     'company-brands',
     'dashboard2-operating',
   ];
+  const expectedBrandCards = [
+    ['CYENG 청연 ERP', 'cyeng'],
+    ['전국시스템인력', 'jeonguk'],
+    ['그뚠', 'geuttun'],
+    ['그뚠스토리', 'geuttun-story'],
+  ];
 
   const initialEvidence = await page.evaluate(() => {
     const main = document.querySelector('main#content-area');
@@ -618,6 +624,18 @@ async function verifyCompanyDashboardExperience(page, viewportName) {
       mainClientWidth: main?.clientWidth ?? 0,
       businessVideoFrameCount: document.querySelectorAll('iframe[src*="youtube-nocookie.com/embed/"]').length,
       visionSectionCount: document.querySelectorAll('#company-introduction-vision').length,
+      brandVideoCount: document.querySelectorAll('#company-brands video').length,
+      brandCards: Array.from(document.querySelectorAll('#company-brands article'), (card) => ({
+        heading: card.querySelector('h4')?.textContent?.trim(),
+        videos: Array.from(card.querySelectorAll('video'), (video) => ({
+          controls: video.controls,
+          preload: video.preload,
+          playsInline: video.playsInline,
+          autoplay: video.autoplay,
+          source: video.querySelector('source[type="video/mp4"]')?.getAttribute('src'),
+          captions: video.querySelector('track[kind="captions"][srclang="ko"]')?.getAttribute('src'),
+        })),
+      })),
     };
   });
 
@@ -635,6 +653,19 @@ async function verifyCompanyDashboardExperience(page, viewportName) {
     0,
     `${viewportName} company introduction must not render the product introduction video`,
   );
+  assert.equal(initialEvidence.brandVideoCount, expectedBrandCards.length,
+    `${viewportName} company brands must render four video players`);
+  assert.deepEqual(initialEvidence.brandCards, expectedBrandCards.map(([heading, film]) => ({
+    heading,
+    videos: [{
+      controls: true,
+      preload: 'none',
+      playsInline: true,
+      autoplay: false,
+      source: `/videos/corp/brands/${film}.mp4`,
+      captions: `/videos/corp/brands/${film}.vtt`,
+    }],
+  })), `${viewportName} company brand cards must match their video and caption sources`);
   assert.equal(initialEvidence.visionSectionCount, 0, `${viewportName} company vision is merged into the execution section`);
   assert.equal(await page.locator('#dashboard2-intro').count(), 0, `${viewportName} company introduction must not render the introduction hero`);
   assert.equal(await page.locator('#company-introduction-technology').count(), 0, `${viewportName} company introduction must not render the technology section`);

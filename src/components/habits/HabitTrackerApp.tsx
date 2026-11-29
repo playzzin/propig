@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import styled, { css } from 'styled-components';
+import { DesktopHabitWriteContext } from '@/components/desktop/DesktopHabitWriteContext';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import styled, { css, keyframes } from 'styled-components';
 import Swal from 'sweetalert2';
 import { toast } from 'sonner';
 import {
@@ -40,7 +41,17 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { onSnapshot, waitForPendingWrites } from 'firebase/firestore';
+import {
+  createHabitWorkspaceRef,
+  deleteHabitRecord,
+  deleteHabitWorkspaceEntries,
+  readHabitViewPreferences,
+  saveHabitRecordPatch,
+  saveHabitViewPreference,
+  saveHabitWorkspaceFields,
+  type HabitViewPreferences,
+} from '@/app/habit-tracker/_lib/habitWorkspaceStore';
 import {
   Area,
   AreaChart,
@@ -96,6 +107,12 @@ import {
 } from './habitTrackerDateUtils';
 
 export type HabitView = 'daily' | 'stats' | 'manage' | 'manual';
+const VIEW_TABS = [
+  { view: 'daily', href: '/habit-tracker', label: '기록', icon: CalendarDays },
+  { view: 'stats', href: '/habit-tracker/stats', label: '통계', icon: BarChart3 },
+  { view: 'manage', href: '/habit-tracker/manage', label: '관리', icon: Tags },
+  { view: 'manual', href: '/habit-tracker/manual', label: '설명서', icon: BookOpen },
+] as const;
 type ManageSection = 'habits' | 'categories';
 type RecordMode =
   | 'check'
@@ -112,6 +129,8 @@ type ItemStatsChartMode = 'progress' | 'value';
 
 interface HabitTrackerAppProps {
   initialView?: HabitView;
+  onViewChange?: (next: HabitView) => void;
+  onWorkspaceWrite?: () => void;
 }
 
 interface HabitCategory {
@@ -185,6 +204,7 @@ interface HabitWorkspace {
   categories: HabitCategory[];
   habits: HabitItem[];
   records: Record<string, Record<string, HabitRecord>>;
+  viewPreferences?: Partial<HabitViewPreferences>;
 }
 
 interface StatsSummary {
@@ -568,6 +588,7 @@ function normalizeWorkspace(value: unknown): HabitWorkspace {
     categories: sortCategoriesByOrder(categories),
     habits: sortHabitsByOrder(habits, categories),
     records,
+    viewPreferences: readHabitViewPreferences(value.viewPreferences),
   };
 }
 
@@ -575,25 +596,11 @@ function removeUndefinedFields<T extends object>(record: T): T {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)) as T;
 }
 
-function sanitizeWorkspaceForFirestore(workspace: HabitWorkspace): HabitWorkspace {
-  const normalized = normalizeWorkspace(workspace);
-  const records = Object.entries(normalized.records).reduce<HabitWorkspace['records']>((acc, [dateKey, dailyRecords]) => {
-    const nextDailyRecords = Object.entries(dailyRecords).reduce<Record<string, HabitRecord>>((recordAcc, [habitId, record]) => {
-      recordAcc[habitId] = removeUndefinedFields(record);
-      return recordAcc;
-    }, {});
-
-    if (Object.keys(nextDailyRecords).length > 0) {
-      acc[dateKey] = nextDailyRecords;
-    }
-
-    return acc;
-  }, {});
-
-  const categories = normalized.categories.map((category) => removeUndefinedFields(category));
-  const habits = normalized.habits.map((habit) => removeUndefinedFields(habit));
-
-  return { ...normalized, categories, habits, records };
+function sanitizeWorkspaceMetadata(workspace: HabitWorkspace) {
+  return {
+    categories: workspace.categories.map((category) => removeUndefinedFields(category)),
+    habits: workspace.habits.map((habit) => removeUndefinedFields(habit)),
+  };
 }
 
 function applyRecordPatch(workspace: HabitWorkspace, dateKey: string, habitId: string, patch: Partial<HabitRecord>): HabitWorkspace {
@@ -614,24 +621,6 @@ function applyRecordPatch(workspace: HabitWorkspace, dateKey: string, habitId: s
         [habitId]: nextRecord,
       },
     },
-  };
-}
-
-function removeRecordFromWorkspace(workspace: HabitWorkspace, dateKey: string, habitId: string): HabitWorkspace {
-  const dailyRecords = workspace.records[dateKey] ?? {};
-  const nextDailyRecords = { ...dailyRecords };
-  const nextRecords = { ...workspace.records };
-  delete nextDailyRecords[habitId];
-
-  if (Object.keys(nextDailyRecords).length > 0) {
-    nextRecords[dateKey] = nextDailyRecords;
-  } else {
-    delete nextRecords[dateKey];
-  }
-
-  return {
-    ...workspace,
-    records: nextRecords,
   };
 }
 
@@ -668,10 +657,6 @@ function ensureHabitCategory(
   };
 
   return { categories: [...categories, category], categoryId: category.id };
-}
-
-function createWorkspaceDocRef(uid: string) {
-  return doc(db, 'users', uid, 'habitTracker', 'workspace');
 }
 
 async function openMutationNotice(options: {
@@ -1658,6 +1643,11 @@ function getRecordScore(habit: HabitItem, record?: HabitRecord): number {
   return todoStats.total > 0 ? todoStats.percent : 0;
 }
 
+function hasCompletedAllHabits(workspace: HabitWorkspace, dateKey: string) {
+  const records = workspace.records[dateKey];
+  return workspace.habits.length > 0 && workspace.habits.every((habit) => getRecordScore(habit, records?.[habit.id]) >= 1);
+}
+
 function calculateDayStats(workspace: HabitWorkspace, dateKey: string, habits = workspace.habits) {
   const dailyRecords = workspace.records[dateKey] ?? {};
   const total = habits.length;
@@ -2088,8 +2078,11 @@ const ViewTabs = styled.nav`
   }
 `;
 
-const ViewTab = styled(Link)<{ $active: boolean }>`
+const viewTabStyles = css<{ $active: boolean }>`
   min-width: 0;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
   white-space: nowrap;
   &:focus-visible { outline: 2px solid var(--habit-green); outline-offset: 2px; }
   border-radius: 6px;
@@ -2132,6 +2125,9 @@ const ViewTab = styled(Link)<{ $active: boolean }>`
     svg { display: none; }
   }
 `;
+
+const ViewTab = styled(Link)<{ $active: boolean }>`${viewTabStyles}`;
+const ViewTabButton = styled.button<{ $active: boolean }>`${viewTabStyles}`;
 
 const IconButton = styled.button<{ $tone?: 'primary' | 'ghost' | 'danger' | 'warm' }>`
   min-height: 38px;
@@ -3408,6 +3404,130 @@ const DailyCompletion = styled.span`
   }
 `;
 
+const DailyProgress = styled.div`
+  position: relative;
+  padding: 10px 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--habit-line);
+
+  > strong {
+    min-width: 3ch;
+    color: var(--habit-green);
+    font-size: 0.76rem;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+`;
+
+const DailyProgressTrack = styled.div`
+  height: 6px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgba(189, 203, 220, 0.16);
+
+  > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #42d392, #59dfce);
+    transform: scaleX(var(--habit-progress));
+    transform-origin: left;
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    > span { transition: none; }
+  }
+`;
+
+const CelebrationRegion = styled.div`
+  grid-column: 1 / -1;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+
+  &:empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+`;
+
+const noticeIn = keyframes`
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+`;
+
+const CelebrationNotice = styled.div`
+  position: relative;
+  isolation: isolate;
+  max-width: calc(100% - 24px);
+  padding: 10px 14px;
+  border: 1px solid rgba(127, 231, 171, 0.4);
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: #142d28;
+  color: #e5faee;
+  box-shadow: 0 8px 24px rgba(4, 16, 12, 0.45);
+  font-size: 0.85rem;
+  font-weight: 750;
+  animation: ${noticeIn} 220ms ease-out both;
+
+  > svg { flex: none; color: #f3c96b; }
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+`;
+
+const confettiBurst = keyframes`
+  0% { opacity: 0; transform: translate(0, 0) rotate(0deg) scale(0.65); }
+  14% { opacity: 1; }
+  42% { opacity: 1; transform: translate(var(--spark-peak-x), var(--spark-peak-y)) rotate(125deg) scale(1); }
+  100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) rotate(var(--spark-turn)) scale(0.55); }
+`;
+
+const CelebrationSpark = styled.span`
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 35%;
+  width: var(--spark-size);
+  height: var(--spark-height);
+  border-radius: var(--spark-radius);
+  background: var(--spark-color);
+  animation: ${confettiBurst} var(--spark-duration) var(--spark-delay) ease-out both;
+
+  @media (prefers-reduced-motion: reduce) {
+    display: none;
+  }
+`;
+
+const CELEBRATION_COLORS = ['#7fe7ab', '#2dd4bf', '#f3c96b', '#b9a8f5'] as const;
+const CELEBRATION_SPARKS = Array.from({ length: 20 }, (_, index) => {
+  const x = (index % 2 ? 1 : -1) * (30 + (index * 23) % 139);
+  return {
+    '--spark-peak-x': `${Math.round(x * 0.72)}px`,
+    '--spark-peak-y': `-${14 + (index * 11) % 54}px`,
+    '--spark-x': `${x}px`,
+    '--spark-y': `${16 + (index * 17) % 68}px`,
+    '--spark-turn': `${(index % 2 ? 1 : -1) * (220 + index * 31)}deg`,
+    '--spark-size': `${4 + index % 4}px`,
+    '--spark-height': `${index % 3 === 0 ? 4 + index % 4 : 8 + index % 5}px`,
+    '--spark-radius': index % 3 === 0 ? '50%' : '1.5px',
+    '--spark-color': CELEBRATION_COLORS[index % CELEBRATION_COLORS.length],
+    '--spark-duration': `${760 + (index % 7) * 45}ms`,
+    '--spark-delay': `${(index % 5) * 19}ms`,
+  };
+});
+
 const RecordLayoutSwitch = styled.div`
   grid-area: view;
   height: 38px;
@@ -3763,6 +3883,34 @@ const SimpleRecordCell = styled.button<{ $active: boolean; $selected: boolean; $
     font-weight: 900;
   }
 
+  > svg {
+    grid-area: 1 / 1;
+    width: clamp(13px, 2.6vw, 20px);
+    height: auto;
+    stroke-width: 2.6;
+    transition: opacity 160ms ease, transform 280ms cubic-bezier(0.21, 1.49, 0.45, 1);
+  }
+
+  > [data-record-mark='empty'] { opacity: 0.5; }
+
+  > [data-record-mark='check'] {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+
+  &[aria-pressed='true'] > [data-record-mark='empty'] { opacity: 0; }
+
+  &[aria-pressed='true'] > [data-record-mark='check'] {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    &:hover:not(:disabled) { transform: none; }
+    > svg { transition: none; }
+  }
+
   @media (max-width: 720px) {
     min-height: 52px;
     padding: ${(props) => (props.$selected ? '5px 4px' : '5px 1px')};
@@ -3894,7 +4042,9 @@ const ProgressFill = styled.div<{ $percent: number; $color: string }>`
   width: ${(props) => getScoreTrackPercent(props.$percent)}%;
   height: 100%;
   background: ${(props) => props.$color};
-  transition: width 0.2s ease;
+  transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  @media (prefers-reduced-motion: reduce) { transition: none; }
 `;
 
 const ControlArea = styled.div`
@@ -3931,6 +4081,11 @@ const ToggleRecordButton = styled.button<{ $active: boolean }>`
     cursor: not-allowed;
     opacity: 0.48;
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    &:hover:not(:disabled) { transform: none; }
+  }
 `;
 
 const CheckBoxMark = styled.span<{ $active: boolean }>`
@@ -3948,7 +4103,12 @@ const CheckBoxMark = styled.span<{ $active: boolean }>`
     width: 21px;
     height: 21px;
     stroke-width: 3;
+    opacity: ${({ $active }) => $active ? 1 : 0};
+    transform: scale(${({ $active }) => $active ? 1 : 0.65});
+    transition: opacity 160ms ease, transform 280ms cubic-bezier(0.21, 1.49, 0.45, 1);
   }
+
+  @media (prefers-reduced-motion: reduce) { svg { transition: none; } }
 `;
 
 const InputWithUnit = styled.div`
@@ -5579,28 +5739,71 @@ export function HabitTrackerApp(props: HabitTrackerAppProps) {
   return <HabitTrackerAccount key={currentUser?.uid ?? 'guest'} {...props} />;
 }
 
-function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
+function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceWrite: explicitWrite }: HabitTrackerAppProps) {
+  const desktopWrite = React.useContext(DesktopHabitWriteContext);
+  const onWorkspaceWrite = explicitWrite ?? desktopWrite;
   const {
     currentUser,
     loading: authLoading,
     loginWithGoogle,
     isConfigured,
   } = useAuth();
-  const [workspace, setWorkspace] = useState<HabitWorkspace>(() => createInitialWorkspace());
+  const [savedWorkspace, setWorkspace] = useState<HabitWorkspace>(() => createInitialWorkspace());
+  const [recordDrafts, setRecordDrafts] = useState<Record<string, {
+    dateKey: string;
+    habitId: string;
+    patch: Partial<HabitRecord>;
+  }>>({});
+  const workspace = useMemo(() => {
+    const habitIds = new Set(savedWorkspace.habits.map((habit) => habit.id));
+    return Object.values(recordDrafts).reduce((data, draft) => {
+      if (!habitIds.has(draft.habitId)) return data;
+      return applyRecordPatch(data, draft.dateKey, draft.habitId, draft.patch);
+    }, savedWorkspace);
+  }, [recordDrafts, savedWorkspace]);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const pageRef = useRef<HTMLElement>(null);
   const dailyComposerRef = useRef<HTMLDetailsElement>(null);
   const habitNameInputRef = useRef<HTMLInputElement>(null);
   const readyRef = useRef(false);
   const mountedRef = useRef(false);
+  const workspaceSnapshotRef = useRef<HabitWorkspace | null>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; readyRef.current = false; };
   }, []);
-  const [isSaving, setIsSaving] = useState(false);
+  const [pendingWrites, setPendingWrites] = useState(0);
+  const isSaving = pendingWrites > 0;
   const [selectedDate, setSelectedDate] = useState(() => toDateKey(new Date()));
-  const { dailyRecordLayout, setDailyRecordLayout } = useDailyRecordLayout('simple');
-  const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>('weekly');
+  const recordView = useMemo(() => ({ view: initialView, date: selectedDate }), [initialView, selectedDate]);
+  const recordViewRef = useRef(recordView);
+  const pendingCelebrationRef = useRef<{
+    view: typeof recordView;
+    habitId: string;
+    previousUpdatedAt?: string;
+    expiresAt: number;
+  } | null>(null);
+  const [celebration, setCelebration] = useState<{ view: typeof recordView; sequence: number } | null>(null);
+  const announceCompletion = useCallback((view: typeof recordView) => {
+    setCelebration((previous) => ({ view, sequence: (previous?.sequence ?? 0) + 1 }));
+  }, []);
+  useLayoutEffect(() => {
+    recordViewRef.current = recordView;
+    pendingCelebrationRef.current = null;
+  }, [recordView]);
+  useEffect(() => {
+    if (!celebration) return;
+    const timer = window.setTimeout(() => setCelebration(null), 4400);
+    return () => window.clearTimeout(timer);
+  }, [celebration]);
+  const { dailyRecordLayout: browserRecordLayout, setDailyRecordLayout: setBrowserRecordLayout } = useDailyRecordLayout('simple');
+  const [dailyRecordLayoutOverride, setDailyRecordLayoutOverride] = useState<DailyRecordLayout | null>(null);
+  const defaultDailyRecordLayout = savedWorkspace.viewPreferences?.dailyRecordLayout ?? browserRecordLayout;
+  const dailyRecordLayout = dailyRecordLayoutOverride ?? defaultDailyRecordLayout;
+  const [statsPeriodOverride, setStatsPeriod] = useState<StatsPeriod | null>(null);
+  const savedStatsPeriod = savedWorkspace.viewPreferences?.statsDefaultPeriod;
+  const statsPeriod = statsPeriodOverride ?? savedStatsPeriod ?? 'weekly';
   const [selectedStatsHabitId, setSelectedStatsHabitId] = useState('');
   const [itemStatsChartMode, setItemStatsChartMode] = useState<ItemStatsChartMode>('progress');
   const [selectedStatsMetricId, setSelectedStatsMetricId] = useState('');
@@ -5612,6 +5815,10 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
   const [habitDraft, setHabitDraft] = useState<HabitDraft>(() => createHabitDraft());
   const [editingHabitId, setEditingHabitId] = useState<string | null>(null);
   const [showAdvancedHabitSettings, setShowAdvancedHabitSettings] = useState(false);
+
+  useEffect(() => {
+    if (onViewChange) pageRef.current?.scrollTo(0, 0);
+  }, [initialView, onViewChange]);
 
   const orderedCategories = useMemo(() => sortCategoriesByOrder(workspace.categories), [workspace.categories]);
   const orderedHabits = useMemo(() => sortHabitsByOrder(workspace.habits, workspace.categories), [workspace.categories, workspace.habits]);
@@ -5636,20 +5843,31 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
         if (didCancel || auth.currentUser?.uid !== currentUser.uid) return;
 
         return onSnapshot(
-          createWorkspaceDocRef(currentUser.uid),
+          createHabitWorkspaceRef(currentUser.uid),
           (snapshot) => {
             if (didCancel || auth.currentUser?.uid !== currentUser.uid) return;
             readyRef.current = true;
             const nextWorkspace = snapshot.exists()
               ? normalizeWorkspace(snapshot.data())
               : createInitialWorkspace();
+            workspaceSnapshotRef.current = nextWorkspace;
             setWorkspace(nextWorkspace);
             setHasLoaded(true);
             setLoadError(false);
+            const pending = pendingCelebrationRef.current;
+            pendingCelebrationRef.current = null;
+            if (pending && pending.view === recordViewRef.current && Date.now() < pending.expiresAt &&
+                pending.view.date === toDateKey(new Date())) {
+              const updatedAt = nextWorkspace.records[pending.view.date]?.[pending.habitId]?.updatedAt;
+              if (updatedAt && updatedAt !== pending.previousUpdatedAt && hasCompletedAllHabits(nextWorkspace, pending.view.date)) {
+                announceCompletion(pending.view);
+              }
+            }
           },
           (error) => {
             if (didCancel || auth.currentUser?.uid !== currentUser.uid) return;
             readyRef.current = false;
+            pendingCelebrationRef.current = null;
             console.error('Failed to subscribe habit tracker workspace:', error);
             toast.error('습관 데이터를 불러오지 못했습니다.');
             setHasLoaded(false);
@@ -5681,7 +5899,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
       didCancel = true;
       unsubscribe?.();
     };
-  }, [authLoading, currentUser]);
+  }, [announceCompletion, authLoading, currentUser]);
 
   useEffect(() => {
     if (editingHabitId) return;
@@ -5697,45 +5915,47 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
     }
   }, [editingHabitId, habitDraft.categoryId, habitDraft.suggestedCategoryName, orderedCategories, selectedCategoryId]);
 
-  const persistWorkspace = useCallback(
-    async (nextWorkspace: HabitWorkspace, message = '변경사항이 데이터베이스에 저장되었습니다.', toastId = 'habit-workspace-save') => {
+  const runWorkspaceWrite = useCallback(
+    async (write: (uid: string) => Promise<void>, message: string, toastId: string, notifyHost = true) => {
       if (!currentUser) {
         toast.error('로그인 후 습관 데이터를 저장할 수 있습니다.');
         return false;
       }
 
       if (!hasLoaded || !readyRef.current || !mountedRef.current || auth.currentUser?.uid !== currentUser.uid) return false;
-
-      const safeWorkspace = sanitizeWorkspaceForFirestore(nextWorkspace);
-      setWorkspace(safeWorkspace);
-      setIsSaving(true);
-
+      setPendingWrites((count) => count + 1);
       try {
-        await ensureFirestorePersistence();
-        if (!readyRef.current || !mountedRef.current || auth.currentUser?.uid !== currentUser.uid) return false;
-        await setDoc(
-          createWorkspaceDocRef(currentUser.uid),
-          {
-            ...safeWorkspace,
-            version: 1,
-            userId: currentUser.uid,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true },
-        );
+        await write(currentUser.uid);
         if (!mountedRef.current || auth.currentUser?.uid !== currentUser.uid) return false;
-        toast.success(message, { id: toastId });
-        return true;
       } catch (error) {
-        console.error('Failed to save habit tracker workspace:', error);
-        toast.error('데이터베이스 저장에 실패했습니다.', { id: toastId });
+        if (mountedRef.current && auth.currentUser?.uid === currentUser.uid) {
+          console.error('Failed to save habit tracker workspace:', error);
+          toast.error('데이터베이스 저장에 실패했습니다.', { id: toastId });
+        }
         return false;
       } finally {
-        setIsSaving(false);
+        if (mountedRef.current) setPendingWrites((count) => count - 1);
       }
+      toast.success(message, { id: toastId });
+      if (notifyHost) onWorkspaceWrite?.();
+      return true;
     },
-    [currentUser, hasLoaded],
+    [currentUser, hasLoaded, onWorkspaceWrite],
   );
+
+  const persistWorkspace = useCallback((
+    nextWorkspace: HabitWorkspace,
+    fields: (keyof Pick<HabitWorkspace, 'categories' | 'habits' | 'records'>)[],
+    message: string,
+    toastId: string,
+  ) => {
+    const sanitized = { ...nextWorkspace, ...sanitizeWorkspaceMetadata(nextWorkspace) };
+    return runWorkspaceWrite(
+      (uid) => saveHabitWorkspaceFields(uid, Object.fromEntries(fields.map((field) => [field, sanitized[field]]))),
+      message,
+      toastId,
+    );
+  }, [runWorkspaceWrite]);
 
   const habitCountByCategory = useMemo(() => {
     const counts = orderedCategories.reduce<Record<string, number>>((acc, category) => {
@@ -5803,6 +6023,8 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
     () => calculateDayStats(workspace, selectedDate, visibleHabits),
     [selectedDate, visibleHabits, workspace],
   );
+  const selectedProgress = Math.min(100, selectedDayStats.percent);
+  const showCelebration = celebration?.view === recordView && hasCompletedAllHabits(savedWorkspace, selectedDate);
 
   const statsBuckets = useMemo(() => createStatsBuckets(workspace, selectedDate, statsPeriod), [selectedDate, statsPeriod, workspace]);
   const activeStatsBucket = useMemo(() => statsBuckets[statsBuckets.length - 1], [statsBuckets]);
@@ -6045,11 +6267,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
   const hasHabitTrackerData = orderedCategories.length > 0 || orderedHabits.length > 0 || storedRecordDayCount > 0;
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (initialView !== 'stats') {
-      setStatsUrlReady(true);
-      return;
-    }
+    if (onViewChange || initialView !== 'stats') return;
 
     const params = new URLSearchParams(window.location.search);
     const period = params.get('period');
@@ -6062,7 +6280,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
     if (isItemStatsChartModeValue(chartMode)) setItemStatsChartMode(chartMode);
     if (metricId) setSelectedStatsMetricId(metricId);
     setStatsUrlReady(true);
-  }, [initialView]);
+  }, [initialView, onViewChange]);
 
   useEffect(() => {
     if (!selectedHabitHasMetricBreakdown) {
@@ -6078,10 +6296,11 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
   }, [selectedHabitHasMetricBreakdown, selectedHabitMetricDefinitions, selectedStatsMetricId]);
 
   useEffect(() => {
-    if (initialView !== 'stats' || !statsUrlReady || typeof window === 'undefined') return;
+    if (onViewChange || initialView !== 'stats' || !statsUrlReady) return;
 
     const params = new URLSearchParams(window.location.search);
-    params.set('period', statsPeriod);
+    if (statsPeriodOverride) params.set('period', statsPeriodOverride);
+    else params.delete('period');
     params.set('chart', itemStatsChartMode);
 
     if (selectedStatsHabit?.id) {
@@ -6108,32 +6327,93 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
     selectedHabitHasMetricBreakdown,
     selectedStatsHabit,
     selectedValueMetric,
-    statsPeriod,
+    statsPeriodOverride,
     statsUrlReady,
     initialView,
+    onViewChange,
   ]);
 
   const patchRecordForDate = useCallback(
     (dateKey: string, habitId: string, patch: Partial<HabitRecord>) => {
-      setWorkspace((prev) => applyRecordPatch(prev, dateKey, habitId, patch));
+      const key = JSON.stringify([dateKey, habitId]);
+      setRecordDrafts((prev) => ({
+        ...prev,
+        [key]: { dateKey, habitId, patch: { ...prev[key]?.patch, ...patch } },
+      }));
     },
     [],
   );
 
   const saveRecordForDate = useCallback(
-    (dateKey: string, habitId: string, patch: Partial<HabitRecord>) => {
-      const nextWorkspace = applyRecordPatch(workspace, dateKey, habitId, patch);
-      void persistWorkspace(nextWorkspace, '기록이 저장되었습니다.', 'habit-record-save');
+    async (dateKey: string, habitId: string, patch: Partial<HabitRecord>, isRecordAction = true) => {
+      const key = JSON.stringify([dateKey, habitId]);
+      const draft = recordDrafts[key];
+      const changes = { ...draft?.patch, ...patch };
+      if (Object.keys(changes).length === 0) return true;
+      const habit = savedWorkspace.habits.find((item) => item.id === habitId);
+      if (!habit) return false;
+
+      const beforeWrite = workspaceSnapshotRef.current;
+      const previousRecord = beforeWrite?.records[dateKey]?.[habitId];
+      const completesHabit = isRecordAction && initialView === 'daily' && dateKey === toDateKey(new Date()) &&
+        getRecordScore(habit, previousRecord) < 1 && getRecordScore(habit, { ...previousRecord, ...changes }) >= 1;
+      if (isRecordAction) pendingCelebrationRef.current = null;
+
+      const saved = await runWorkspaceWrite(
+        (uid) => saveHabitRecordPatch(uid, dateKey, habitId, changes),
+        '기록이 저장되었습니다.',
+        'habit-record-save',
+      );
+      if (draft && saved) {
+        setRecordDrafts((prev) => {
+          if (prev[key] !== draft) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      }
+      const activeView = recordViewRef.current;
+      const snapshot = workspaceSnapshotRef.current;
+      if (saved && completesHabit && snapshot && dateKey === toDateKey(new Date()) &&
+          activeView.view === 'daily' && activeView.date === dateKey) {
+        if (snapshot.habits.some((item) => item.id === habitId) && hasCompletedAllHabits(snapshot, dateKey)) {
+          announceCompletion(activeView);
+        } else if (snapshot === beforeWrite && hasCompletedAllHabits(applyRecordPatch(snapshot, dateKey, habitId, changes), dateKey)) {
+          // The write promise can resolve before the queued snapshot callback.
+          pendingCelebrationRef.current = {
+            view: activeView,
+            habitId,
+            previousUpdatedAt: previousRecord?.updatedAt,
+            expiresAt: Date.now() + 1500,
+          };
+        }
+      }
+      return saved;
     },
-    [persistWorkspace, workspace],
+    [announceCompletion, initialView, recordDrafts, runWorkspaceWrite, savedWorkspace.habits],
   );
+
   const deleteRecordForDate = useCallback(
-    (dateKey: string, habitId: string) => {
-      const nextWorkspace = removeRecordFromWorkspace(workspace, dateKey, habitId);
-      void persistWorkspace(nextWorkspace, '기록이 삭제되었습니다.', 'habit-record-delete');
+    async (dateKey: string, habitId: string) => {
+      const key = JSON.stringify([dateKey, habitId]);
+      const draft = recordDrafts[key];
+      const deleted = await runWorkspaceWrite(
+        (uid) => deleteHabitRecord(uid, dateKey, habitId),
+        '기록이 삭제되었습니다.',
+        'habit-record-delete',
+      );
+      if (deleted && draft) {
+        setRecordDrafts((prev) => {
+          if (prev[key] !== draft) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      }
     },
-    [persistWorkspace, workspace],
+    [recordDrafts, runWorkspaceWrite],
   );
+
   const handleExportSelectedHabitCsv = useCallback(() => {
     if (!selectedStatsHabit) return;
 
@@ -6164,27 +6444,40 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
 
   const saveRecord = useCallback(
     (habitId: string, patch: Partial<HabitRecord>) => {
-      saveRecordForDate(selectedDate, habitId, patch);
+      void saveRecordForDate(selectedDate, habitId, patch);
     },
     [saveRecordForDate, selectedDate],
   );
 
-  const handleRecordInputBlur = useCallback((event: React.FocusEvent<HTMLInputElement>) => {
-    const recordControl = event.currentTarget.closest('[data-record-control]');
+  const handleRecordControlBlur = useCallback((event: React.FocusEvent<HTMLDivElement>, habitId: string) => {
     const nextTarget = event.relatedTarget;
+    if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
 
-    if (recordControl && nextTarget instanceof Node && recordControl.contains(nextTarget)) {
-      return;
-    }
-
-    void persistWorkspace(workspace, '기록이 저장되었습니다.', 'habit-record-save');
-  }, [persistWorkspace, workspace]);
+    void saveRecordForDate(selectedDate, habitId, {});
+  }, [saveRecordForDate, selectedDate]);
 
   const handleRecordInputKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.currentTarget.blur();
     }
   }, []);
+
+  const handleWorkspaceSync = useCallback(async () => {
+    const drafts = Object.values(recordDrafts).filter(({ habitId }) =>
+      savedWorkspace.habits.some((habit) => habit.id === habitId),
+    );
+    const results = await Promise.all(drafts.map(({ dateKey, habitId }) =>
+      saveRecordForDate(dateKey, habitId, {}, false),
+    ));
+    if (results.every(Boolean)) {
+      await runWorkspaceWrite(
+        () => waitForPendingWrites(db),
+        '습관 기록을 동기화했습니다.',
+        'habit-manual-save',
+        false,
+      );
+    }
+  }, [recordDrafts, runWorkspaceWrite, saveRecordForDate, savedWorkspace.habits]);
 
   const resetCategoryDraft = useCallback(() => {
     setEditingCategoryId(null);
@@ -6231,7 +6524,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
           category.id === editingCategoryId ? { ...category, name, color: categoryDraft.color, order } : category,
         ),
       };
-      const saved = await persistWorkspace(nextWorkspace, '카테고리가 수정되었습니다.', 'habit-category-save');
+      const saved = await persistWorkspace(nextWorkspace, ['categories'], '카테고리가 수정되었습니다.', 'habit-category-save');
       if (saved) resetCategoryDraft();
       return;
     }
@@ -6246,7 +6539,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
       ...workspace,
       categories: [...workspace.categories, nextCategory],
     };
-    const saved = await persistWorkspace(nextWorkspace, '카테고리가 추가되었습니다.', 'habit-category-save');
+    const saved = await persistWorkspace(nextWorkspace, ['categories'], '카테고리가 추가되었습니다.', 'habit-category-save');
 
     if (saved) {
       setSelectedCategoryId(nextCategory.id);
@@ -6277,7 +6570,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
       })),
     };
 
-    const saved = await persistWorkspace(nextWorkspace, '카테고리 순서가 변경되었습니다.', 'habit-category-order-save');
+    const saved = await persistWorkspace(nextWorkspace, ['categories'], '카테고리 순서가 변경되었습니다.', 'habit-category-order-save');
     if (!saved) return;
 
     if (editingCategoryId) {
@@ -6305,28 +6598,24 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
       });
       if (!confirmed) return;
 
-      const nextWorkspace = {
-        ...workspace,
-        categories: workspace.categories.filter((category) => category.id !== categoryId),
-        habits: workspace.habits.filter((habit) => !habitIds.has(habit.id)),
-        records: Object.fromEntries(
-          Object.entries(workspace.records).map(([dateKey, dailyRecords]) => [
-            dateKey,
-            Object.fromEntries(Object.entries(dailyRecords).filter(([habitId]) => !habitIds.has(habitId))),
-          ]),
-        ),
-      };
-      const saved = await persistWorkspace(nextWorkspace, '카테고리가 삭제되었습니다.', 'habit-category-save');
+      const saved = await runWorkspaceWrite(
+        (uid) => deleteHabitWorkspaceEntries(uid, { categoryId }),
+        '카테고리가 삭제되었습니다.',
+        'habit-category-save',
+      );
 
       if (saved) {
+        setRecordDrafts((prev) => Object.fromEntries(
+          Object.entries(prev).filter(([, draft]) => !habitIds.has(draft.habitId)),
+        ));
         if (editingCategoryId === categoryId) resetCategoryDraft();
         if (habitDraft.categoryId === categoryId) {
-          setHabitDraft((prev) => ({ ...prev, categoryId: sortCategoriesByOrder(nextWorkspace.categories)[0]?.id ?? '' }));
+          setHabitDraft((prev) => ({ ...prev, categoryId: '' }));
         }
         setSelectedCategoryId('all');
       }
     },
-    [editingCategoryId, habitDraft.categoryId, persistWorkspace, resetCategoryDraft, workspace],
+    [editingCategoryId, habitDraft.categoryId, resetCategoryDraft, runWorkspaceWrite, workspace],
   );
 
   const handleHabitModeChange = useCallback((mode: RecordMode) => {
@@ -6497,7 +6786,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
         categories: nextCategories,
         habits: workspace.habits.map((habit) => (habit.id === editingHabitId ? nextHabit : habit)),
       };
-      const saved = await persistWorkspace(nextWorkspace, '항목이 수정되었습니다.', 'habit-item-save');
+      const saved = await persistWorkspace(nextWorkspace, ['categories', 'habits'], '항목이 수정되었습니다.', 'habit-item-save');
       if (saved) {
         setEditingHabitId(null);
         setShowAdvancedHabitSettings(false);
@@ -6511,7 +6800,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
       categories: nextCategories,
       habits: [...workspace.habits, nextHabit],
     };
-    const saved = await persistWorkspace(nextWorkspace, '항목이 추가되었습니다.', 'habit-item-save');
+    const saved = await persistWorkspace(nextWorkspace, ['categories', 'habits'], '항목이 추가되었습니다.', 'habit-item-save');
     if (saved) {
       if (dailyComposerRef.current) {
         dailyComposerRef.current.open = false;
@@ -6550,7 +6839,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
       )),
     };
 
-    const saved = await persistWorkspace(nextWorkspace, '항목 순서가 변경되었습니다.', 'habit-item-order-save');
+    const saved = await persistWorkspace(nextWorkspace, ['habits'], '항목 순서가 변경되었습니다.', 'habit-item-order-save');
     if (!saved || !editingHabitId) return;
 
     const editingHabit = nextWorkspace.habits.find((habit) => habit.id === editingHabitId);
@@ -6574,20 +6863,18 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
     });
     if (!confirmed) return;
 
-    const nextWorkspace = {
-      ...workspace,
-      habits: workspace.habits.filter((habit) => habit.id !== habitId),
-      records: Object.fromEntries(
-        Object.entries(workspace.records).map(([dateKey, dailyRecords]) => {
-          const remainingRecords = { ...dailyRecords };
-          delete remainingRecords[habitId];
-          return [dateKey, remainingRecords];
-        }),
-      ),
-    };
-    const saved = await persistWorkspace(nextWorkspace, '항목이 삭제되었습니다.', 'habit-item-save');
-    if (saved && editingHabitId === habitId) resetHabitDraft();
-  }, [editingHabitId, persistWorkspace, resetHabitDraft, workspace]);
+    const saved = await runWorkspaceWrite(
+      (uid) => deleteHabitWorkspaceEntries(uid, { habitId }),
+      '항목이 삭제되었습니다.',
+      'habit-item-save',
+    );
+    if (saved) {
+      setRecordDrafts((prev) => Object.fromEntries(
+        Object.entries(prev).filter(([, draft]) => draft.habitId !== habitId),
+      ));
+      if (editingHabitId === habitId) resetHabitDraft();
+    }
+  }, [editingHabitId, runWorkspaceWrite, resetHabitDraft, workspace]);
 
   const shiftDate = useCallback(
     (amount: number) => {
@@ -6597,13 +6884,30 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
   );
 
   const handleDailyRecordLayoutChange = useCallback((layout: DailyRecordLayout) => {
-    setDailyRecordLayout(layout);
-  }, [setDailyRecordLayout]);
+    setDailyRecordLayoutOverride(layout);
+    setBrowserRecordLayout(layout);
+  }, [setBrowserRecordLayout]);
 
-  const handleDefaultDailyRecordLayoutChange = useCallback((layout: DailyRecordLayout) => {
-    handleDailyRecordLayoutChange(layout);
-    toast.success('기록 기본 방식이 저장되었습니다.', { id: 'habit-default-record-layout' });
-  }, [handleDailyRecordLayoutChange]);
+  const handleDefaultDailyRecordLayoutChange = useCallback(async (layout: DailyRecordLayout) => {
+    const saved = await runWorkspaceWrite(
+      (uid) => saveHabitViewPreference(uid, 'dailyRecordLayout', layout),
+      '기록 기본 방식이 저장되었습니다.',
+      'habit-default-record-layout',
+    );
+    if (saved) {
+      setBrowserRecordLayout(layout);
+      setDailyRecordLayoutOverride(null);
+    }
+  }, [runWorkspaceWrite, setBrowserRecordLayout]);
+
+  const handleSaveStatsDefaultPeriod = useCallback(async () => {
+    const saved = await runWorkspaceWrite(
+      (uid) => saveHabitViewPreference(uid, 'statsDefaultPeriod', statsPeriod),
+      '통계 기본 보기가 저장되었습니다.',
+      'habit-default-stats-period',
+    );
+    if (saved) setStatsPeriod((override) => override === statsPeriod ? null : override);
+  }, [runWorkspaceWrite, statsPeriod]);
 
   const addHabitDraftOption = useCallback(() => {
     setHabitDraft((prev) => ({
@@ -6669,9 +6973,10 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
       ...workspace,
       records: {},
     };
-    const saved = await persistWorkspace(nextWorkspace, '날짜별 기록이 모두 초기화되었습니다.', 'habit-reset-records');
+    const saved = await persistWorkspace(nextWorkspace, ['records'], '날짜별 기록이 모두 초기화되었습니다.', 'habit-reset-records');
 
     if (saved) {
+      setRecordDrafts({});
       setSelectedStatsMetricId('');
       setItemStatsChartMode('progress');
     }
@@ -6724,9 +7029,10 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
     if (!result.isConfirmed) return;
 
     const nextWorkspace = createInitialWorkspace();
-    const saved = await persistWorkspace(nextWorkspace, '습관 트래커 데이터가 모두 초기화되었습니다.', 'habit-reset-all');
+    const saved = await persistWorkspace(nextWorkspace, ['categories', 'habits', 'records'], '습관 트래커 데이터가 모두 초기화되었습니다.', 'habit-reset-all');
 
     if (saved) {
+      setRecordDrafts({});
       setSelectedCategoryId('all');
       setManageSection('habits');
       setEditingCategoryId(null);
@@ -7752,7 +8058,15 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
               기록은 오늘 한 일을 남기는 것이고, 통계는 내가 얼마나 꾸준히 했는지 보여주는 점수표입니다.
               관리 화면에서는 습관을 만들고, 기록 화면에서는 매일 표시하고, 통계 화면에서는 잘한 점과 더 해볼 점을 확인합니다.
             </p>
-            <ManualQuickNav aria-label="설명서 목차">
+            <ManualQuickNav
+              aria-label="설명서 목차"
+              onClick={onViewChange ? (event) => {
+                const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
+                if (!link) return;
+                event.preventDefault();
+                document.getElementById(link.hash.slice(1))?.scrollIntoView();
+              } : undefined}
+            >
               <a href="#manual-start"><Check size={13} /> 시작 순서</a>
               <a href="#manual-workflow"><Activity size={13} /> 흐름</a>
               <a href="#manual-sync"><Save size={13} /> 동기화</a>
@@ -7785,11 +8099,17 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
               </ManualHeroStat>
             </ManualHeroStats>
             <ManualInlineActions>
-              <IconButton as={Link} href="/habit-tracker/manage" $tone="primary">
+              <IconButton as={Link} href="/habit-tracker/manage" $tone="primary" onClick={onViewChange ? (event) => {
+                event.preventDefault();
+                onViewChange('manage');
+              } : undefined}>
                 <Plus size={16} />
                 항목 만들기
               </IconButton>
-              <IconButton as={Link} href="/habit-tracker/stats" $tone="ghost">
+              <IconButton as={Link} href="/habit-tracker/stats" $tone="ghost" onClick={onViewChange ? (event) => {
+                event.preventDefault();
+                onViewChange('stats');
+              } : undefined}>
                 <BarChart3 size={16} />
                 통계 보기
               </IconButton>
@@ -8341,11 +8661,13 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
         <ToggleRecordButton
           type="button"
           $active={checked}
+          aria-label={`${habit.name} 체크`}
+          aria-pressed={checked}
           disabled={controlsDisabled}
           onClick={() => saveRecord(habit.id, { checked: !checked })}
         >
           <CheckBoxMark $active={checked}>
-            <Check />
+            <Check aria-hidden="true" />
           </CheckBoxMark>
           <span>{checked ? '완료됨' : '박스 체크'}</span>
         </ToggleRecordButton>
@@ -8365,7 +8687,6 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                   value={record.distance ?? ''}
                   disabled={recordInputDisabled}
                   onChange={(event) => patchRecord(habit.id, { distance: readNumber(event.target.value) })}
-                  onBlur={handleRecordInputBlur}
                   onKeyDown={handleRecordInputKeyDown}
                   placeholder={`${habit.target}`}
                 />
@@ -8380,7 +8701,6 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                   value={record.minutes ?? ''}
                   disabled={recordInputDisabled}
                   onChange={(event) => patchRecord(habit.id, { minutes: readNumber(event.target.value) })}
-                  onBlur={handleRecordInputBlur}
                   onKeyDown={handleRecordInputKeyDown}
                   placeholder={`${habit.secondaryTarget ?? 60}`}
                 />
@@ -8408,7 +8728,6 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                   value={record.load ?? ''}
                   disabled={recordInputDisabled}
                   onChange={(event) => patchRecord(habit.id, { load: readNumber(event.target.value) })}
-                  onBlur={handleRecordInputBlur}
                   onKeyDown={handleRecordInputKeyDown}
                   placeholder={`${habit.target}`}
                 />
@@ -8423,7 +8742,6 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                   value={record.reps ?? ''}
                   disabled={recordInputDisabled}
                   onChange={(event) => patchRecord(habit.id, { reps: readNumber(event.target.value) })}
-                  onBlur={handleRecordInputBlur}
                   onKeyDown={handleRecordInputKeyDown}
                   placeholder={`${habit.secondaryTarget ?? 3}`}
                 />
@@ -8438,7 +8756,6 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                   value={record.setCount ?? ''}
                   disabled={recordInputDisabled}
                   onChange={(event) => patchRecord(habit.id, { setCount: readNumber(event.target.value) })}
-                  onBlur={handleRecordInputBlur}
                   onKeyDown={handleRecordInputKeyDown}
                   placeholder={`${habit.tertiaryTarget ?? 5}`}
                 />
@@ -8462,7 +8779,6 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
               value={record.value ?? ''}
               disabled={recordInputDisabled}
               onChange={(event) => patchRecord(habit.id, { value: readNumber(event.target.value) })}
-              onBlur={handleRecordInputBlur}
               onKeyDown={handleRecordInputKeyDown}
               placeholder={`${habit.target}`}
             />
@@ -8507,7 +8823,6 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                     );
                     patchRecord(habit.id, { sets: nextSets });
                   }}
-                  onBlur={handleRecordInputBlur}
                   onKeyDown={handleRecordInputKeyDown}
                 />
                 <NumberInput
@@ -8521,7 +8836,6 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                     );
                     patchRecord(habit.id, { sets: nextSets });
                   }}
-                  onBlur={handleRecordInputBlur}
                   onKeyDown={handleRecordInputKeyDown}
                 />
                 <IconOnlyButton
@@ -8563,7 +8877,6 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
               value={record.minutes ?? ''}
               disabled={recordInputDisabled}
               onChange={(event) => patchRecord(habit.id, { minutes: readNumber(event.target.value) })}
-              onBlur={handleRecordInputBlur}
               onKeyDown={handleRecordInputKeyDown}
               placeholder={`${habit.target}`}
             />
@@ -8670,7 +8983,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
   };
 
   return (
-    <Page id="content-area">
+    <Page id="content-area" ref={pageRef}>
       <Shell>
         <HeaderBand>
           <HeaderCopy>
@@ -8683,22 +8996,20 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
 
           <HeaderActions>
             <ViewTabs aria-label="습관 트래커 화면">
-              <ViewTab href="/habit-tracker" $active={initialView === 'daily'} aria-current={initialView === 'daily' ? 'page' : undefined}>
-                <CalendarDays size={15} />
-                기록
-              </ViewTab>
-              <ViewTab href="/habit-tracker/stats" $active={initialView === 'stats'} aria-current={initialView === 'stats' ? 'page' : undefined}>
-                <BarChart3 size={15} />
-                통계
-              </ViewTab>
-              <ViewTab href="/habit-tracker/manage" $active={initialView === 'manage'} aria-current={initialView === 'manage' ? 'page' : undefined}>
-                <Tags size={15} />
-                관리
-              </ViewTab>
-              <ViewTab href="/habit-tracker/manual" $active={initialView === 'manual'} aria-current={initialView === 'manual' ? 'page' : undefined}>
-                <BookOpen size={15} />
-                설명서
-              </ViewTab>
+              {VIEW_TABS.map(({ view, href, label, icon: Icon }) => {
+                const active = initialView === view;
+                const current = active ? 'page' : undefined;
+                const content = <><Icon size={15} />{label}</>;
+                return onViewChange ? (
+                  <ViewTabButton key={view} type="button" $active={active} aria-current={current} onClick={() => onViewChange(view)}>
+                    {content}
+                  </ViewTabButton>
+                ) : (
+                  <ViewTab key={view} href={href} $active={active} aria-current={current}>
+                    {content}
+                  </ViewTab>
+                );
+              })}
             </ViewTabs>
             <SyncPill $state={syncState} role="status" aria-live="polite">
               {syncState === 'saving' ? <RefreshCcw size={14} /> : <Save size={14} />}
@@ -8709,7 +9020,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
               $tone="ghost"
               aria-label="동기화"
               title="지금 동기화"
-              onClick={() => void persistWorkspace(workspace, '현재 습관 기록이 저장되었습니다.', 'habit-manual-save')}
+              onClick={() => void handleWorkspaceSync()}
               disabled={!currentUser || !hasLoaded || isSaving}
             >
               <Save size={16} />
@@ -8727,10 +9038,12 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
               <GateEyebrow>PERSONAL HABIT SPACE</GateEyebrow>
               <h2>오늘의 작은 기록을<br />내 리듬으로 쌓아보세요.</h2>
               <p>로그인하면 카테고리, 습관 항목, 날짜별 기록과 통계가 내 계정 기록장에 안전하게 이어집니다.</p>
-              <IconButton type="button" $tone="primary" onClick={() => void handleLogin()} disabled={!isConfigured || authLoading}>
-                <LogIn size={16} />
-                Google 로그인
-              </IconButton>
+              {onViewChange ? <PanelHint>Windows 앱에서 계정 연결을 확인해 주세요.</PanelHint> : (
+                <IconButton type="button" $tone="primary" onClick={() => void handleLogin()} disabled={!isConfigured || authLoading}>
+                  <LogIn size={16} />
+                  Google 로그인
+                </IconButton>
+              )}
               <GateTrustLine>
                 <Check size={14} aria-hidden="true" />
                 한 번 로그인하면 언제든 같은 기록을 이어서 볼 수 있어요.
@@ -9007,23 +9320,25 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                       <Settings2 size={16} />
                       기록 기본 방식
                     </strong>
-                    <span>하루씩 자세히 기록하거나, 일주일 기록을 한눈에 볼 수 있어요.</span>
+                    <span>웹과 Windows 앱을 열 때 사용할 기록 보기를 선택합니다.</span>
                   </div>
                   <DefaultRecordLayoutActions aria-label="습관 기록 기본 방식 선택">
                     <DefaultRecordLayoutButton
                       type="button"
-                      $active={dailyRecordLayout === 'detail'}
-                      onClick={() => handleDefaultDailyRecordLayoutChange('detail')}
-                      aria-pressed={dailyRecordLayout === 'detail'}
+                      $active={defaultDailyRecordLayout === 'detail'}
+                      onClick={() => void handleDefaultDailyRecordLayoutChange('detail')}
+                      aria-pressed={defaultDailyRecordLayout === 'detail'}
+                      disabled={controlsDisabled}
                     >
                       <CalendarDays size={16} />
                       <span>하루 보기</span>
                     </DefaultRecordLayoutButton>
                     <DefaultRecordLayoutButton
                       type="button"
-                      $active={dailyRecordLayout === 'simple'}
-                      onClick={() => handleDefaultDailyRecordLayoutChange('simple')}
-                      aria-pressed={dailyRecordLayout === 'simple'}
+                      $active={defaultDailyRecordLayout === 'simple'}
+                      onClick={() => void handleDefaultDailyRecordLayoutChange('simple')}
+                      aria-pressed={defaultDailyRecordLayout === 'simple'}
+                      disabled={controlsDisabled}
                     >
                       <ListPlus size={16} />
                       <span>주간 보기</span>
@@ -9276,6 +9591,32 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                     <IconButton type="button" onClick={() => setSelectedDate(toDateKey(new Date()))}>오늘</IconButton>
                   </DailyDateToolbar>
                 </DailyHeader>
+                {selectedDayStats.total > 0 ? (
+                  <DailyProgress>
+                    <DailyProgressTrack
+                      role="progressbar"
+                      aria-label="선택한 날짜 습관 진행률"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={selectedProgress}
+                      aria-valuetext={`${selectedProgress}% · ${selectedDayStats.total}개 중 ${selectedDayStats.completed}개 완료`}
+                    >
+                      <span style={{ '--habit-progress': selectedProgress / 100 } as React.CSSProperties} />
+                    </DailyProgressTrack>
+                    <strong aria-hidden="true">{selectedProgress}%</strong>
+                    <CelebrationRegion role="status" aria-atomic="true">
+                      {showCelebration ? (
+                        <CelebrationNotice key={celebration.sequence}>
+                          <Trophy size={18} aria-hidden="true" />
+                          오늘의 습관을 모두 완료했어요!
+                          {CELEBRATION_SPARKS.map((style, index) => (
+                            <CelebrationSpark key={index} style={style as React.CSSProperties} aria-hidden="true" />
+                          ))}
+                        </CelebrationNotice>
+                      ) : null}
+                    </CelebrationRegion>
+                  </DailyProgress>
+                ) : null}
                 <DailyComposer ref={dailyComposerRef} onToggle={(event) => { if (event.currentTarget.open) habitNameInputRef.current?.focus(); }}>
                   <summary><Plus size={17} aria-hidden="true" /> 습관 추가 <ChevronDown size={16} aria-hidden="true" /></summary>
                   {renderHabitForm()}
@@ -9324,6 +9665,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                               {simpleDateKeys.map((dateKey) => {
                                 const record = workspace.records[dateKey]?.[habit.id];
                                 const display = getQuickRecordDisplay(habit, record);
+                                const isCheck = habit.mode === 'check';
                                 return (
                                   <SimpleRecordCell
                                     type="button"
@@ -9331,6 +9673,8 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                                     $active={display.active}
                                     $selected={dateKey === selectedDate}
                                     $color={color}
+                                    aria-pressed={isCheck ? display.active : undefined}
+                                    aria-label={isCheck ? `${habit.name} ${formatMonthDay(dateKey)} 체크` : undefined}
                                     disabled={controlsDisabled}
                                     onClick={() => {
                                       setSelectedDate(dateKey);
@@ -9338,7 +9682,12 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                                     }}
                                     title={`${habit.name} ${formatMonthDay(dateKey)} 항목 기준 기록`}
                                   >
-                                    <strong>{display.value}</strong>
+                                    {isCheck ? (
+                                      <>
+                                        <Minus data-record-mark="empty" aria-hidden="true" />
+                                        <Check data-record-mark="check" aria-hidden="true" />
+                                      </>
+                                    ) : <strong>{display.value}</strong>}
                                     {display.unit ? <span>{display.unit}</span> : null}
                                   </SimpleRecordCell>
                                 );
@@ -9386,7 +9735,7 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
                               </div>
                               {renderHabitOrderControls(habit)}
                             </HabitCardHead>
-                            <ControlArea data-record-control>{renderRecordControl(habit)}</ControlArea>
+                            <ControlArea data-record-control onBlur={(event) => handleRecordControlBlur(event, habit.id)}>{renderRecordControl(habit)}</ControlArea>
                           </HabitCard>
                         );
                       })}
@@ -9409,6 +9758,26 @@ function HabitTrackerAccount({ initialView = 'daily' }: HabitTrackerAppProps) {
               </>
             ) : (
               <>
+                <StatsToolbar role="group" aria-label="통계 보기 설정">
+                  <PanelHint>기본 보기 · {(savedStatsPeriod ?? 'weekly') === 'weekly' ? '주별' : '월별'}</PanelHint>
+                  <RangeNavigator>
+                    <IconButton type="button" aria-pressed={statsPeriod === 'weekly'} onClick={() => setStatsPeriod('weekly')}>
+                      주별
+                    </IconButton>
+                    <IconButton type="button" aria-pressed={statsPeriod === 'monthly'} onClick={() => setStatsPeriod('monthly')}>
+                      월별
+                    </IconButton>
+                    <IconButton
+                      type="button"
+                      $tone="ghost"
+                      onClick={() => void handleSaveStatsDefaultPeriod()}
+                      disabled={controlsDisabled || statsPeriod === savedStatsPeriod}
+                    >
+                      <Save size={16} />
+                      기본 보기로 저장
+                    </IconButton>
+                  </RangeNavigator>
+                </StatsToolbar>
                 <HabitStatsDashboard
                   workspace={workspace}
                   hasLoaded={hasLoaded}
