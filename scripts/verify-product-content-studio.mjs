@@ -7,10 +7,10 @@ import axe from 'axe-core';
 const base = process.env.BASE_URL || 'http://localhost:3002';
 const output = path.resolve(process.env.OUTPUT_DIR ? path.join(process.env.OUTPUT_DIR, 'content') : '.tmp-product-motion-v4');
 const productPath = '/corp/company/product-introduction';
-const defaultFilm = { id: 'geuttun-armor', title: '그뚠이의 갑옷 점검' };
+const defaultFilm = { id: 'geuttun-armor', asset: 'geuttun-armor-auto-fit', title: '그뚠이의 갑옷 점검', durationSeconds: 24 };
 const duckFilm = { id: 'duck-director', title: '오리 감독의 첫 촬영' };
 const companyIntroFilm = { id: 'simplypig-intro', title: '그뚠이와 서류 폭주' };
-const filmAsset = (film, extension) => `/videos/corp/youtube-${film.id}.${extension}`;
+const filmAsset = (film, extension) => `/videos/corp/youtube-${film.asset ?? film.id}.${extension}`;
 const originalVideoId = 'k56Wglp9hI4';
 const tiktokVideoId = 'eiivhfQJFOA';
 const viewports = [{ width: 1440, height: 1100 }, { width: 390, height: 844 }];
@@ -192,8 +192,9 @@ async function assertNativeAdvances(page, video, film = defaultFilm) {
   }, before.currentTime, { timeout: 8000 });
   const after = await nativeSnapshot(video);
   assert.equal(after.source, filmAsset(film, 'mp4'), 'The decoded media comes from the selected local MP4.');
-  assert.ok(Math.abs(after.duration - 20) < .12 && Math.abs(after.videoWidth / after.videoHeight - 9 / 16) < .005,
-    `The MP4 decodes as a 20-second vertical Short: ${JSON.stringify(after)}`);
+  const durationSeconds = film.durationSeconds ?? 20;
+  assert.ok(Math.abs(after.duration - durationSeconds) < .12 && Math.abs(after.videoWidth / after.videoHeight - 9 / 16) < .005,
+    `The MP4 decodes as a ${durationSeconds}-second vertical Short: ${JSON.stringify(after)}`);
   assert.equal(after.paused, false);
   return after;
 }
@@ -305,10 +306,11 @@ async function verifyNativeChannel(page, showcase, studio, mobile, requests) {
   await assertNativePaused(page, media);
   const captions = studio.getByRole('button', { name: '한국어 자막', exact: true });
   const cues = await readKoreanCues(page);
-  const helmet = cues.find(cue => /자비스, 헬멧 점검/.test(cue.text));
-  const latch = cues.find(cue => helmet && cue.start >= helmet.end && /잠금장치가/.test(cue.text));
-  const punchline = cues.find(cue => latch && cue.start >= latch.end && /두 칸만요/.test(cue.text));
-  assert.ok(helmet && latch && punchline, `The Korean cues follow the helmet check, failed latch and punchline: ${JSON.stringify(cues)}`);
+  const helmet = cues.find(cue => /헬멧 정상입니다/.test(cue.text));
+  const latch = cues.find(cue => helmet && cue.start >= helmet.end && /왜 안 잠겨/.test(cue.text));
+  const failure = cues.find(cue => latch && cue.start >= latch.end && /버클이 튕기고 연기가/.test(cue.text));
+  const punchline = cues.find(cue => failure && cue.start >= failure.end && /그냥 열고 갈게요/.test(cue.text));
+  assert.ok(helmet && latch && failure && punchline, `The Korean cues follow the helmet check, failed latch, smoke and punchline: ${JSON.stringify(cues)}`);
   for (const [pressed, mode] of [['false', 'hidden'], ['true', 'showing']]) {
     await activate(captions, mobile);
     await page.waitForFunction(mode => document.querySelector('video[data-grok-video] track[srclang="ko"]')?.track.mode === mode, mode);
@@ -333,19 +335,19 @@ async function verifyNativeChannel(page, showcase, studio, mobile, requests) {
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowRight');
   }
-  const sought = await page.waitForFunction(mobile => {
+  const sought = await page.waitForFunction(({ mobile, midpoint }) => {
     const video = document.querySelector('video[data-grok-video]');
     if (!video || !video.paused || video.seeking) return false;
     const time = video.currentTime;
-    return (mobile ? time > 7 && time < 13 : time > .02 && time < .3) && time;
-  }, mobile, { timeout: 6000 });
+    return (mobile ? Math.abs(time - midpoint) < 3 : time > .02 && time < .3) && time;
+  }, { mobile, midpoint: defaultFilm.durationSeconds / 2 }, { timeout: 6000 });
   const seekTime = await sought.jsonValue();
   await sought.dispose();
   await activate(studio.getByRole('button', { name: 'YouTube 영상 재생', exact: true }), mobile);
   const resumed = await assertNativeAdvances(page, media);
   assert.ok(resumed.currentTime > seekTime, 'Playing after seeking continues from the selected position.');
   expectNoExternalRequests(requests);
-  return { channel: 'YouTube', clip: defaultFilm.id, playback: 'native', started, resumed, portrait, captions: { helmet, latch, punchline }, seek: { input: mobile ? 'touch' : 'keyboard', time: seekTime } };
+  return { channel: 'YouTube', clip: defaultFilm.id, playback: 'native', started, resumed, portrait, captions: { helmet, latch, failure, punchline }, seek: { input: mobile ? 'touch' : 'keyboard', time: seekTime } };
 }
 
 async function verifyDuckFilm(page, showcase, studio, mobile, requests) {

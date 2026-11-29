@@ -31,7 +31,7 @@ const steps = [
   { id: 'pg-payment', label: 'PG 결제 연결', chapter: 1, variant: 7, flow: 'pg-payment' },
   { id: 'browser-agent', label: '브라우저 자동화', chapter: 1, variant: 8, flow: 'browser' },
   { id: 'task-agent', label: '에이전트 봇', chapter: 1, variant: 9, flow: 'agent' },
-  { id: 'youtube', label: 'YouTube 영상', chapter: 2, channel: 'youtube', duration: 20_000 },
+  { id: 'youtube', label: 'YouTube 영상', chapter: 2, channel: 'youtube', duration: 24_000 },
   { id: 'tiktok', label: 'TikTok 영상', chapter: 2, channel: 'tiktok', duration: 15_000 },
   { id: 'blog', label: '블로그 콘텐츠', chapter: 2, channel: 'blog', duration: 24_000 },
   { id: 'instagram', label: 'Instagram 웹툰', chapter: 2, channel: 'instagram', duration: 48_000 },
@@ -41,7 +41,7 @@ const steps = [
   { id: 'aliexpress', label: '알리익스프레스', chapter: 3, variant: 1, platform: 'aliexpress' },
   { id: 'temu', label: '테무', chapter: 3, variant: 1, platform: 'temu' },
 ];
-assert.equal(steps.reduce((sum, step) => sum + (step.duration || 12_000), 0), 311_000);
+assert.equal(steps.reduce((sum, step) => sum + (step.duration || 12_000), 0), 315_000);
 const candidates = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium'].filter(Boolean);
 let executablePath;
 for (const candidate of candidates) {
@@ -369,7 +369,7 @@ try {
       await showcase.locator('[data-product-canvas]').scrollIntoViewIfNeeded();
       await page.clock.runFor(64);
       assert.equal(await showcase.getAttribute('data-playback-mode'), 'tour');
-      assert.equal(await showcase.locator('[aria-label^="전체 311초"]').count(), 1, 'Elapsed time includes the 20-second YouTube and 15-second TikTok scenes.');
+      assert.equal(await showcase.locator('[aria-label^="전체 315초"]').count(), 1, 'Elapsed time includes the 24-second YouTube and 15-second TikTok scenes.');
       const initialTourCycle = Number(await showcase.getAttribute('data-tour-cycle'));
       let cycle = Number(await showcase.getAttribute('data-cycle'));
 

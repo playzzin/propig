@@ -3,11 +3,11 @@ const products = '/images/corp/products';
 export const YOUTUBE_SHORT = {
   id: 'geuttun-armor',
   title: '그뚠이의 갑옷 점검',
-  description: '헬멧 점검은 완벽했습니다. 갑옷의 마지막 잠금장치만 빼고요.',
-  src: '/videos/corp/youtube-geuttun-armor.mp4',
-  poster: '/videos/corp/youtube-geuttun-armor.webp',
-  captions: '/videos/corp/youtube-geuttun-armor.vtt',
-  durationMs: 20_000,
+  description: '그뚠이와 자비스의 갑옷 자동 착용 테스트. 벨트가 두 번이나 걸리더니 버클이 튀고 연기가 피어오릅니다.',
+  src: '/videos/corp/youtube-geuttun-armor-auto-fit.mp4',
+  poster: '/videos/corp/youtube-geuttun-armor-auto-fit.webp',
+  captions: '/videos/corp/youtube-geuttun-armor-auto-fit.vtt',
+  durationMs: 24_000,
 } as const;
 
 export const SIMPLYPIG_INTRO_SHORT = {
