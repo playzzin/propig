@@ -71,7 +71,7 @@ try {
     await startPausedTimeline(0);
     await artwork.locator('[data-web-video="pc-web"]').waitFor();
     await sample(11950);
-    await showcase.getByRole('link', { name: '웹·앱 제품 보기', exact: true }).focus();
+    await showcase.getByRole('link', { name: '웹·앱·ERP 제품 보기', exact: true }).focus();
     assert.equal(await stage.getAttribute('data-reduced-motion'), 'true');
     assert.equal(await stage.evaluate(el => getComputedStyle(el.firstElementChild).opacity), '1', 'Focus during exit restores readable content.');
 
