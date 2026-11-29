@@ -22,6 +22,7 @@ internal sealed partial class HabitApp
     private WidgetSettings? settings;
     private WidgetTray? tray;
     private bool exiting;
+    private bool suspendingWidgets;
 
     private async Task StartAsync(bool startup)
     {
@@ -217,11 +218,12 @@ internal sealed partial class HabitApp
         return menu;
     }
 
-    private void ShowWidget(ProPigWindow window, WidgetEntry entry, bool restore)
+    private void ShowWidget(ProPigWindow window, WidgetEntry entry, bool restore, string? detachedPlacement = null)
     {
         var uid = firebase.Uid;
         widgetLayer.Track(window);
-        var initial = savedLayout.Placement(entry.Id);
+        var placementId = detachedPlacement ?? entry.Id;
+        var initial = savedLayout.Placement(placementId);
         var hasSavedBounds = initial.Left.HasValue && initial.Top.HasValue && initial.Width > 0 && initial.Height > 0;
         Rect? observed = null;
         bool RememberBounds()
@@ -233,8 +235,8 @@ internal sealed partial class HabitApp
             observed = bounds;
             if (changed)
             {
-                changedBounds[entry.Id] = bounds;
-                changedSizes.Remove(entry.Id);
+                changedBounds[placementId] = bounds;
+                changedSizes.Remove(placementId);
             }
             return changed;
         }
@@ -243,19 +245,22 @@ internal sealed partial class HabitApp
             if (!window.IsLoaded || window.WindowState != WindowState.Normal || exiting || !RememberBounds()) return;
             SchedulePlacementSave(TimeSpan.FromMilliseconds(450));
         }
-        window.AddWidgetMenu(entry, ShowManager, () => ShowWidgetSettings(entry, window), () => { RememberBounds(); FlushPlacement(); });
-        window.ApplyPresentation(initial);
+        if (detachedPlacement == null)
+        {
+            window.AddWidgetMenu(entry, ShowManager, () => ShowWidgetSettings(entry, window), () => { RememberBounds(); FlushPlacement(); });
+            window.ApplyPresentation(initial);
+        }
         window.LocationChanged += PlacementChanged;
         window.SizeChanged += (_, e) => { PlacementChanged(window, e); RefreshSettings(entry); };
         window.Loaded += PlacementChanged;
         window.Closing += (_, _) => RememberBounds();
         window.Closed += (_, _) =>
         {
-            if (window.UnloadRequested) changedActive[(entry, uid)] = false;
+            if (detachedPlacement == null && window.UnloadRequested) changedActive[(entry, uid)] = false;
             FlushPlacement();
         };
         window.Show();
-        if (!restore)
+        if (detachedPlacement == null && !restore)
         {
             changedActive[(entry, uid)] = true;
             FlushPlacement();

@@ -111,6 +111,17 @@ internal static class WidgetSessionChecks
             memoStorage != DesktopWorkspace.StorageFor(DesktopSurface.Market, FixtureUid) &&
             DesktopWorkspace.StorageFor(DesktopSurface.Dashboard, FixtureUid).Profile == null,
             "Local drawings and preferences must survive reopen without sharing another account or market profile.");
+        var quickMemoStorage = DesktopWorkspace.StorageFor(DesktopSurface.Memo, FixtureUid);
+        Check(DesktopWorkspace.EntryPath(DesktopSurface.Memo) == "/propig/desktop/memo?launcher=1" &&
+            quickMemoStorage.Profile != null && quickMemoStorage != memoStorage &&
+            quickMemoStorage != DesktopWorkspace.StorageFor(DesktopSurface.Memo, "other"),
+            "Quick memo drafts need their own persistent, account-scoped WebView profile.");
+        Check(MemoWindowTarget.Parse("memo-note/note-1")?.Query == "?note=note-1" &&
+            MemoWindowTarget.Parse("memo-note/note_2/new")?.Query == "?note=note_2&new=1" &&
+            MemoWindowTarget.Parse("memo-note/new")?.Query == "?note=new" &&
+            new[] { "memo-note//new", "memo-note/../new", "memo-note/1&new=1", "memo-note/a%2Fb", "memo-note/" + new string('1', 129) }
+                .All(target => MemoWindowTarget.Parse(target) == null && PcWidgetWindows.FromCommandLine(["propig-widgets:" + target]) == null),
+            "Only canonical memo identifiers from a trusted memo workspace can become a native note URL.");
     }
 
     private static void CheckLayoutMigration(Choices choices, string directory)
@@ -404,6 +415,39 @@ internal static class WidgetSessionChecks
                 Press(Visuals<Button>(main).Single(button => button.IsVisible && Equals(button.Content, "PC 위젯")));
                 main.UpdateLayout();
                 Check(manager.IsVisible, "Returning from the dashboard must show the same widget catalog.");
+
+                var firstTarget = MemoWindowTarget.Parse("memo-note/first")!;
+                var secondTarget = MemoWindowTarget.Parse("memo-note/second/new")!;
+                IEnumerable<ProPigWindow> Notes() => app.Windows.OfType<ProPigWindow>()
+                    .Where(window => window.IsVisible && window.Title == "그뚠뎃 메모 위젯");
+                controller.OpenMemoWindow(firstTarget);
+                var firstNote = Notes().Single();
+                controller.OpenMemoWindow(firstTarget);
+                Check(Notes().Single() == firstNote, "Opening the same memo should reuse its editor.");
+                controller.OpenMemoWindow(secondTarget);
+                var secondNote = Notes().Single(window => window != firstNote);
+                Check(!firstNote.Topmost && !secondNote.Topmost, "Memo editors must be independent ordinary windows.");
+                firstNote.Left = SystemParameters.WorkArea.Left + 75;
+                firstNote.Top = SystemParameters.WorkArea.Top + 60;
+                firstNote.Width = 338;
+                firstNote.Height = 272;
+                async Task CloseNote(ProPigWindow note)
+                {
+                    var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    note.Closed += (_, _) => closed.TrySetResult();
+                    note.RequestClose();
+                    await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                await CloseNote(firstNote);
+                Check(Notes().Single() == secondNote, "Closing a note must leave other notes open.");
+                controller.OpenMemoWindow(firstTarget);
+                var reopenedNote = Notes().Single(window => window != secondNote);
+                Check(Math.Abs(reopenedNote.Left - SystemParameters.WorkArea.Left - 75) < 2 &&
+                    Math.Abs(reopenedNote.Top - SystemParameters.WorkArea.Top - 60) < 2 &&
+                    Math.Abs(reopenedNote.Width - 338) < 2 && Math.Abs(reopenedNote.Height - 272) < 2,
+                    "Each note must retain its size and placement when reopened.");
+                await CloseNote(reopenedNote);
+                await CloseNote(secondNote);
 
                 foreach (var entry in listed)
                 {

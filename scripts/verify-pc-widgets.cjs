@@ -986,15 +986,19 @@ async function checkResponsiveWidgets() {
     '@/firebase/config': "export const auth = {currentUser: {uid: 'widget-fixture'}}, db = {}, ensureFirestorePersistence = async () => {}",
     '@/hooks/useStickyNotes': `
       export function subscribeStickyNotes(_, next) {
-        const notes = ['검토 메모', '공유 일정', '내용이 긴 메모', '회의 기록'].map((title, index) => ({
+        const notes = ['검토 메모', '공유 일정', '내용이 긴 메모', '회의 기록', '보관한 메모'].map((title, index) => ({
           id: 'note-' + index, content: title + '\\n' + (index ? '본문 ' + index : '확인할 본문'),
-          isPinned: !index, tags: [], updatedAt: 10 - index,
+          isPinned: !index, isArchived: index === 4, tags: [], updatedAt: 10 - index, color: 'sun',
         }));
-        next(notes, false);
-        return () => {};
+        window.memoSnapshot = cached => next(notes, cached);
+        window.memoSnapshot(Boolean(window.memoOffline));
+        return () => { window.memoSnapshot = undefined; };
       }
       export function startStickyNoteText() { return { id: 'new', content: '' }; }
-      export async function saveStickyNoteText(_, note) { window.savedText = note.content; }
+      export async function saveStickyNoteText(_, note) {
+        if (window.memoOffline) throw new Error('오프라인');
+        (window.memoWrites ||= []).push(note);
+      }
     `,
   };
   const { outputFiles } = await runtime('esbuild').build({
@@ -1027,7 +1031,9 @@ async function checkResponsiveWidgets() {
       window.showWidget = (id, sample, desktop) => {
         const content = {system: <SystemPanel system={sample.system} sensors={sample.sensors}/>,
           mirabox: <MiraBoxPanel mirabox={sample.mirabox} onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
-          calendar: <CalendarPanel/>, clock: <WeatherPanel externalLinks={false}/>, memo: <Memo/>, todo: <Todo/>}[id];
+          calendar: <CalendarPanel/>, clock: <WeatherPanel externalLinks={false}/>, memo: <Memo/>,
+          'memo-list': <Memo key="memo-list" openNote={note => { window.openedMemo = note; }}/>,
+          'memo-note': <Memo key={'memo-' + sample.note.id} detached={sample.note} flushRequestId="fixture-memo"/>, todo: <Todo/>}[id];
         const pc = ['system', 'calendar', 'clock', 'mirabox'].includes(id);
         const surface = pc ? <main className={board.board} data-compact={desktop || undefined}>{content}</main> : content;
         root.render(pc && desktop ? <div className={session.workspace}>{surface}</div> : surface);
@@ -1041,6 +1047,8 @@ async function checkResponsiveWidgets() {
     const layoutErrors = new Set();
     context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
     await context.route(/^https?:/, route => { errors.push('Unexpected network request: ' + route.request().url()); return route.abort(); });
+    const fixtureOrigin = 'https://widget-fixture.invalid/';
+    await context.route(fixtureOrigin, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Fixture</title>' }));
     const forecastDate = new Date('2026-11-22T00:00:00Z');
     const forecastWeek = forecastPayload(forecast.forecastCities[0].station, forecast.startOfKoreanDay(+forecastDate));
     await context.route('https://api.brightsky.dev/weather?*', route => route.fulfill({
@@ -1048,6 +1056,7 @@ async function checkResponsiveWidgets() {
     }));
     async function open() {
       const page = await context.newPage();
+      await page.goto(fixtureOrigin);
       // The hosted app shell also supplies base table-cell padding.
       await page.setContent('<!doctype html><html lang="ko"><meta charset="utf-8"><style>*,::before,::after{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}th{padding:14px 24px;text-align:left}td{padding:16px 24px}</style><div id="root"></div></html>');
       await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
@@ -1056,11 +1065,11 @@ async function checkResponsiveWidgets() {
     }
     const page = await open(), web = await open();
     const sample = { system: workstationReadings({ drives, network }), sensors: fixture.sensors, mirabox: fixture.mirabox };
-    async function render(target, id, desktop = true) {
+    async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
       await target.evaluate(({ id, sample, desktop }) => {
         if (desktop) document.documentElement.dataset.desktopWidget = id;
         window.showWidget(id, sample, desktop);
-      }, { id, sample, desktop });
+      }, { id, sample: { ...sample, note }, desktop });
     }
     // Reproduce the native host's per-document presentation contract while keeping React mounted.
     async function hide(...parts) {
@@ -1194,19 +1203,62 @@ async function checkResponsiveWidgets() {
     await lastKey.click();
     assert.deepEqual(await page.evaluate(() => window.pressedKey), [31, layoutId], 'resizing keeps keys tied to their original device positions');
 
-    await render(page, 'memo');
-    await page.getByRole('button', { name: '검토 메모 편집' }).click();
-    const editor = page.getByRole('textbox', { name: '메모 내용 편집' });
-    await editor.fill('크기를 바꾸며 편집');
+    await render(page, 'memo-list');
+    await page.getByRole('button', { name: '검토 메모 열기' }).waitFor();
+    await checkSizes('memo list', 'ul[aria-label="메모 목록"] > li', 1, 3);
     await hide('memo-body', 'memo-pin');
     assert.equal(await page.getByText('확인할 본문', { exact: true }).isVisible(), false);
-    await checkSizes('memo editor', 'ul[aria-label="고정 및 최근 메모"] > li', 1, 3);
-    assert(await editor.evaluate(input => input === document.activeElement), 'resizing keeps focus in the draft');
-    assert.equal(await editor.inputValue(), '크기를 바꾸며 편집');
-    await page.getByRole('button', { name: '저장', exact: true }).click();
-    assert.equal(await page.evaluate(() => window.savedText), '크기를 바꾸며 편집');
     await hide();
     assert(await page.getByText('확인할 본문', { exact: true }).isVisible());
+    await page.keyboard.press('Control+f');
+    const search = page.getByRole('searchbox', { name: '메모 검색' });
+    assert(await search.evaluate(input => input === document.activeElement));
+    await search.fill('확인할 본문');
+    assert.equal(await page.getByRole('listitem').count(), 1);
+    await page.getByRole('button', { name: '검토 메모 열기' }).click();
+    assert.deepEqual(await page.evaluate(() => window.openedMemo), { id: 'note-0', creation: false });
+    await page.keyboard.press('Control+n');
+    assert.deepEqual(await page.evaluate(() => window.openedMemo), { id: 'new', creation: true });
+    await page.getByRole('button', { name: '보관함' }).click();
+    await page.getByRole('button', { name: '보관한 메모 복원' }).click();
+    assert.deepEqual(await page.evaluate(() => [window.memoWrites.at(-1).id, window.memoWrites.at(-1).archive]), ['note-4', false]);
+    await page.getByRole('button', { name: '전체 메모' }).click();
+
+    await page.evaluate(() => {
+      window.memoBridge = new EventTarget();
+      window.memoBridge.postMessage = message => { window.memoReply = message; };
+      window.chrome ||= {};
+      window.chrome.webview = window.memoBridge;
+    });
+    await render(page, 'memo-note');
+    const editor = page.getByRole('textbox', { name: '메모 내용' });
+    await editor.waitFor();
+    await page.getByRole('button', { name: '색상' }).click();
+    await page.getByRole('button', { name: '보라' }).click();
+    await editor.fill('크기를 바꾸며 편집');
+    await page.setViewportSize({ width: 176, height: 170 });
+    assert(await editor.evaluate(input => input === document.activeElement));
+    assert.equal(await editor.inputValue(), '크기를 바꾸며 편집');
+    await page.waitForFunction(() => window.memoWrites?.some(note => note.content === '크기를 바꾸며 편집' && note.color === 'violet'));
+
+    await editor.fill('닫기 직전의 마지막 입력');
+    await page.evaluate(() => window.memoBridge.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'workspace-memo-flush', requestId: 'fixture-memo', version: 1 },
+    })));
+    await page.waitForFunction(() => window.memoReply?.type === 'workspace-memo-flushed');
+    assert.equal(await page.evaluate(() => window.memoWrites.at(-1).content), '닫기 직전의 마지막 입력');
+
+    await page.evaluate(() => { window.memoOffline = true; window.memoSnapshot(true); });
+    await editor.fill('오프라인에서 쓴 초안');
+    await web.evaluate(() => { window.memoOffline = true; });
+    await render(web, 'memo-note');
+    assert.equal(await web.getByRole('textbox', { name: '메모 내용' }).inputValue(), '오프라인에서 쓴 초안');
+    await render(page, 'memo-list');
+    await page.getByRole('button', { name: '오프라인에서 쓴 초안 열기' }).waitFor();
+    await web.evaluate(() => { window.memoOffline = false; window.memoSnapshot(false); });
+    await web.waitForFunction(() => window.memoWrites?.at(-1)?.content === '오프라인에서 쓴 초안');
+    await page.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('geuttun-memo-draft:')));
+    await page.evaluate(() => { window.memoOffline = false; });
 
     await render(page, 'todo');
     const task = page.getByRole('checkbox', { name: '완료한 항목' });
@@ -1224,7 +1276,7 @@ async function checkResponsiveWidgets() {
     await task.click({ trial: true }); // The restored task remains reachable below the composer in a short window.
     assert.deepEqual([...layoutErrors], [], 'visible controls and text must fit their resized window and cells');
     assert.deepEqual(errors, []);
-    console.log('PASS Chromium widget resizing 176→224→420→900→176 CSS px, short-height density, enlarged text, grid reflow, calendar month, MiraBox key order, editor focus and web isolation.');
+    console.log('PASS Chromium widget resizing, notes search, detached launch, auto-save, close flush, offline recovery, editor focus and web isolation.');
   } finally { await browser.close(); }
 }
 
