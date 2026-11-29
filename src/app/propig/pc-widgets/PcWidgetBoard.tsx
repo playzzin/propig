@@ -85,6 +85,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const entry = useSyncExternalStore(subscribeRoute, initialPanel, serverPanel);
   const [selected, setPanel] = useState<PcPanel | null>(null);
   const panel = selected ?? entry;
+  const panelLabel = pcPanels.find(p => p.id === panel)?.label;
   function selectPanel(next: PcPanel) {
     setPanel(next);
     if (isWindowsDashboard && !desktop) {
@@ -123,9 +124,14 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   return <main className={styles.board} data-compact={desktop || undefined}>
     <header className={styles.heading}>
       <div className={styles.title}><Monitor size={22} aria-hidden="true"/><h1>PC 위젯</h1></div>
-      {panel !== 'market' && (desktop ? <button type="button" className={styles.option} aria-expanded={settings} onClick={() => setSettings(!settings)}>
-        <Settings2 size={16} aria-hidden="true"/> 연결 설정
-      </button> : <a className={styles.option} href={'propig-widgets:' + panel}><Monitor size={15} aria-hidden="true"/>Windows 위젯 열기</a>)}
+      <div className={styles.actions}>
+        {panel !== 'market' && (desktop ? <button type="button" className={styles.option} aria-expanded={settings} onClick={() => setSettings(!settings)}>
+          <Settings2 size={16} aria-hidden="true"/> 연결 설정
+        </button> : <a className={styles.option} href={'propig-widgets:' + panel}><Monitor size={15} aria-hidden="true"/>Windows 위젯 열기</a>)}
+        {!desktop && <a className={styles.option} href={'propig-widgets:settings/' + panel} aria-label={`${panelLabel} Windows 위젯 설정`}>
+          <Settings2 size={16} aria-hidden="true"/>{isWindowsDashboard ? '위젯 설정' : 'Windows 위젯 설정'}
+        </a>}
+      </div>
     </header>
     {!desktop && <nav className={styles.tabs} aria-label="PC 위젯 선택">
       {pcPanels.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
@@ -154,7 +160,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     </section>}
     {!localPanel && sample?.source === 'legacy' && <p className={styles.help}>이 PC는 이전 버전으로 연결되어 있습니다. 독립형 위젯을 사용하려면 ProPig Windows 앱을 업데이트해 주세요.</p>}
     {!localPanel && !desktop && !sample && !loading && <p className={styles.help}>Windows 앱의 <strong>위젯 → 시스템 정보 → 연결 설정</strong>에서 이 PC를 웹에 공유할 수 있습니다.</p>}
-    <section className={styles.panel} aria-label={pcPanels.find(p => p.id === panel)?.label}>
+    <section className={styles.panel} aria-label={panelLabel}>
       {panel === 'system' && <SystemPanel system={sample?.system ?? null} sensors={sample?.sensors ?? null}
         onSensorHelp={desktop || isWindowsDashboard ? () => launch('core-temp-info') : undefined}/>}
       {panel === 'clock' && <WeatherPanel externalLinks={!desktop}/>}

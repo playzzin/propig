@@ -2,6 +2,7 @@
 .board[data-compact] { width: 100%; max-width: none; min-width: 0; min-height: 100vh; border-radius: 0; padding: clamp(6px, 3vw, 16px); overflow-wrap: anywhere; }
 .heading, .title, .option, .status, .actions { display: flex; align-items: center; gap: 8px; }
 .heading { justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.heading .actions { flex-wrap: wrap; }
 .title { color: #8adfc4; }
 .title h1 { margin: 0; color: #eff8f4; font-size: 1.35rem; letter-spacing: -.04em; font-weight: 700; }
 .option, .settings button, .status select { display: inline-flex; align-items: center; border: 1px solid #465955; background: #20342f; padding: 7px 11px; border-radius: 8px; color: #e3f6ec; font-size: .82rem; text-decoration: none; cursor: pointer; }
