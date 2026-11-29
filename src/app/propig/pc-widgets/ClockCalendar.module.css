@@ -106,3 +106,15 @@
   .fullRainLabel { display: none; }
   .shortRainLabel { display: inline; }
 }
+
+@media (max-height: 26rem), (max-width: 19rem) {
+  :global(html[data-desktop-widget]) .panel { padding: .55rem; }
+  :global(html[data-desktop-widget]) .now { gap: .45rem; margin-block: .55rem; }
+  :global(html[data-desktop-widget]) .time { font-size: clamp(1.95rem, 6vw, 2.65rem); }
+  :global(html[data-desktop-widget]) .forecast { margin-block: .45rem; }
+  :global(html[data-desktop-widget]) .forecast caption { padding-bottom: .25rem; }
+  :global(html[data-desktop-widget]) .forecast :is(th, td) { padding-block: .22rem; }
+  :global(html[data-desktop-widget]) .calendar { margin-top: .45rem; }
+  :global(html[data-desktop-widget]) .calendar th { padding-bottom: .25rem; }
+  :global(html[data-desktop-widget]) .calendar time { height: 1.45rem; }
+}
