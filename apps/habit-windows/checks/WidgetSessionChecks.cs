@@ -397,9 +397,26 @@ internal static class WidgetSessionChecks
             Click(Item("위젯 관리…"));
             main.UpdateLayout();
             Check(manager.IsVisible && Find("그뚠뎃 위젯 관리") == null, "All widget management shortcuts must reuse the main window.");
-            var listed = list.Items.Cast<ListBoxItem>().Select(i => (WidgetEntry)i.Tag).ToArray();
-            Check(listed.SequenceEqual(WidgetEntry.All.Where(entry => entry.CanOpen(account ? FixtureUid : null))),
-                "Widget management must list exactly the available windows.");
+            var listed = list.Items.Cast<ListBoxItem>().Select(i => i.Tag).OfType<WidgetEntry>().ToArray();
+            Check(listed.SequenceEqual(WidgetEntry.All), "Widget management must list the grouped catalog for every session.");
+            var search = Visuals<TextBox>(manager).Single();
+            foreach (var term in new[] { "RAM", "메인보드" })
+            {
+                search.Text = term;
+                var results = list.Items.Cast<ListBoxItem>().Where(item => item.Visibility == Visibility.Visible).ToArray();
+                Check(results.Length == 2 && results[0].Tag == null && results[1].Tag is WidgetEntry { Id: "system" },
+                    "System aliases must show the system row and only its group heading.");
+            }
+            if (!account)
+            {
+                var locked = list.Items.Cast<ListBoxItem>().Single(item => item.Tag is WidgetEntry { Id: "system" });
+                locked.UpdateLayout();
+                Press(Visuals<Button>(locked).Single(b => Equals(b.Content, "로그인 후 열기")));
+                Check(Find("그뚠뎃 시스템 정보 위젯") == null &&
+                    Visuals<TextBlock>(main).Any(block => block.Text == "연결 후 열기 · 시스템 정보"),
+                    "A guest can queue a private widget without opening it before connecting.");
+            }
+            search.Clear();
             if (account)
             {
                 var everyday = listed.Take(4).ToArray();
@@ -412,9 +429,12 @@ internal static class WidgetSessionChecks
                     list.UpdateLayout();
                     var toggle = Visuals<Button>(everydayRow).Single(b => Equals(b.Content, "열기"));
                     Press(toggle);
-                    Check(Find($"그뚠뎃 {entry.Label} 위젯") is { IsVisible: true } && Equals(toggle.Content, "닫기"),
+                    var opened = Find($"그뚠뎃 {entry.Label} 위젯");
+                    Check(opened is { IsVisible: true } && Equals(toggle.Content, "앞으로 가져오기"),
                         "The main window must open the independent everyday widget: " + entry.Id);
                     Press(toggle);
+                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == opened, "Bringing an open widget forward must reuse its window.");
+                    Press(Visuals<Button>(everydayRow).Single(b => b.IsVisible && Equals(b.Content, "닫기")));
                     Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기"),
                         "Closing an everyday widget must update its main-window row: " + entry.Id);
                 }
@@ -498,10 +518,9 @@ internal static class WidgetSessionChecks
                 calculator.Width = 480;
                 calculator.Height = 460;
             }
-            var search = Visuals<TextBox>(manager).Single();
             search.Text = "시계";
             var row = list.Items.Cast<ListBoxItem>().Single(i => i.Tag is WidgetEntry { Id: "clock" });
-            Check(list.Items.Cast<ListBoxItem>().Count(item => item.Visibility == Visibility.Visible) == 1,
+            Check(list.Items.Cast<ListBoxItem>().Count(item => item.Tag is WidgetEntry && item.Visibility == Visibility.Visible) == 1,
                 "Searching by name should leave only the clock in the manager.");
             list.SelectedItem = row;
             list.ScrollIntoView(row);
@@ -524,8 +543,12 @@ internal static class WidgetSessionChecks
             var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                 { RoutedEvent = Control.MouseDoubleClickEvent, Source = row };
             list.RaiseEvent(click);
-            Check(Clock() is { Width: 288, Height: 324 } && Equals(action.Content, "닫기"),
+            Check(Clock() is { Width: 288, Height: 324 } && Equals(action.Content, "앞으로 가져오기"),
                 "Double-click must use the saved compact size and update the row action.");
+            var openedClock = Clock();
+            list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Control.MouseDoubleClickEvent, Source = row });
+            Check(Clock() == openedClock, "Double-click must bring an open widget forward without closing it.");
             var openOnly = Visuals<CheckBox>(manager).Single();
             openOnly.IsChecked = true;
             Press(openOnly);
@@ -560,12 +583,12 @@ internal static class WidgetSessionChecks
             toggleCollapse.Invoke();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(clockWindow is { IsWidgetCollapsed: true, ActualHeight: < 60 } && !content.IsVisible &&
-                AutomationProperties.GetName(fold) == "위젯 펼치기" && clockWindow.WidgetBounds.Size == expanded.Size,
+                AutomationProperties.GetName(fold) == "창 펼치기" && clockWindow.WidgetBounds.Size == expanded.Size,
                 "Folding must keep the header and the saved expanded dimensions while hiding the client area.");
             toggleCollapse.Invoke();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(!clockWindow.IsWidgetCollapsed && content.IsVisible &&
-                Math.Abs(clockWindow.ActualHeight - expanded.Height) < 2 && AutomationProperties.GetName(fold) == "위젯 접기",
+                Math.Abs(clockWindow.ActualHeight - expanded.Height) < 2 && AutomationProperties.GetName(fold) == "창 접기",
                 "Unfolding must restore the same content and height.");
             Click(Item("달력"));
             Click(Item("달력"));

@@ -101,6 +101,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     }
   }
   const localPanel = panel === 'clock' || panel === 'calendar' || panel === 'market';
+  const compactSystem = desktop && panel === 'system';
   const [deviceId, chooseDevice] = useState('');
   const [settings, setSettings] = useState(false);
   const [now, setNow] = useState(0);
@@ -115,8 +116,9 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const device = cloud?.devices.find(row => row.id === deviceId) ?? cloud?.devices[0];
   const sample = desktop ? native?.sample : device?.sample;
   const onPc = sample?.source === 'windows';
+  const fresh = !!sample && now - sample.sampledAt <= 180_000;
   const stamp = sample && new Date(sample.sampledAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul'});
-  const status = sample ? ((now - sample.sampledAt > 180_000 ? '마지막 수신 ' : '측정 ') + stamp + ' · 한국 시각')
+  const status = sample ? ((fresh ? '측정 ' : '마지막 수신 ') + stamp + ' · 한국 시각')
     : desktop ? '이 PC 측정 중' : loading ? '계정 확인 중' : !currentUser ? '로그인하면 공유한 PC가 표시됩니다.'
     : cloud?.failed ? 'PC 목록을 불러오지 못했습니다.' : !cloud ? '공유한 PC 확인 중' : '공유한 PC가 없습니다.';
   const launch = (id: string) => {
@@ -127,12 +129,12 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     if (desktop) action('key/' + layoutId + '/' + index);
     else if (device) window.location.href = 'propig-widgets:press/' + device.id + '/' + layoutId + '/' + index;
   };
-  return <main className={styles.board} data-compact={desktop || undefined}>
+  return <main className={styles.board} data-compact={desktop || undefined} data-compact-system={compactSystem || undefined}>
     <header className={styles.heading}>
       <div className={styles.title}><Monitor size={22} aria-hidden="true"/><h1>PC 위젯</h1></div>
       <div className={styles.actions}>
         {panel !== 'market' && (desktop ? <button type="button" className={styles.option} aria-expanded={settings} onClick={() => setSettings(!settings)}>
-          <Settings2 size={16} aria-hidden="true"/> 연결 설정
+          <Settings2 size={16} aria-hidden="true"/>{compactSystem ? 'PC 연결 설정' : '연결 설정'}
         </button> : <a className={styles.option} href={'propig-widgets:' + panel}><Monitor size={15} aria-hidden="true"/>Windows 위젯 열기</a>)}
         {!desktop && <a className={styles.option} href={'propig-widgets:settings/' + panel} aria-label={`${panelLabel} Windows 위젯 설정`}>
           <Settings2 size={16} aria-hidden="true"/>{isWindowsDashboard ? '위젯 설정' : 'Windows 위젯 설정'}
@@ -157,8 +159,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {pcPanels.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
-    {!localPanel && <div className={styles.status}>
-      <span className={styles.dot} data-live={!!sample && now - sample.sampledAt <= 180_000 || undefined}/>{status}
+    {!localPanel && (!compactSystem || !fresh) && <div className={styles.status}>
+      <span className={styles.dot} data-live={fresh || undefined}/>{status}
       {cloud && cloud.devices.length > 1 && <select aria-label="표시할 PC" value={device?.id ?? ''} onChange={e => chooseDevice(e.target.value)}>
         {cloud.devices.map(row => <option key={row.id} value={row.id}>PC · {row.id.slice(-6).toUpperCase()}</option>)}
       </select>}

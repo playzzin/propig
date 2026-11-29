@@ -90,6 +90,8 @@ internal sealed partial class HabitApp
     private DateOnly WeekEnd => widgetWeekEnd ?? FirebaseHabits.Today;
     private string status = "연결 확인 중";
     private bool busy;
+    private enum AccountConnection { Idle, Waiting, Connected, Failed }
+    private AccountConnection connection;
     private bool loaded;
     private bool configureWidget;
     private bool showDashboard;
@@ -136,7 +138,9 @@ internal sealed partial class HabitApp
         preferences = Path.Combine(dataDirectory, "widget.json");
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, SaveChoices, ActivatePanel, lifetime.Token);
-        manager = new WidgetManager(AvailableWidgets, IsWidgetOpen, ToggleManagedWidget, entry => ShowWidgetSettings(entry, main));
+        manager = new WidgetManager(() => SessionRestored ? WidgetEntry.All : [], IsWidgetOpen,
+            entry => entry.CanOpen(firebase.Uid), entry => ActivatePanel(entry.Id), CloseManagedWidget,
+            entry => ShowWidgetSettings(entry, main));
         main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);
         main.Height = RestoreDimension(null, main.Height, main.MinHeight, SystemParameters.WorkArea.Height);
@@ -186,7 +190,13 @@ internal sealed partial class HabitApp
             else OpenMenuWidget(entry);
             return;
         }
-        if (firebase.Uid is not string uid) { pendingPanel = id; ShowMain(); return; }
+        if (firebase.Uid is not string uid)
+        {
+            pendingPanel = id;
+            ShowMain();
+            PaintMain();
+            return;
+        }
         pendingPanel = null;
         if (id.Split('/') is ["press", var device, var revision, var slot] && PcWidgetWindows.ValidKey(revision,slot,out var layout,out var key))
         {
@@ -593,13 +603,23 @@ internal sealed partial class HabitApp
             if (!SessionRestored) header.Children.Add(Text("계정 연결을 확인하는 중입니다.", 13, Muted));
             else
             {
-                header.Children.Add(Text("할 일·버킷리스트·메모·습관 위젯을 사용하려면 로그인하세요.", 13, Muted));
-                if (status != "기존 ProPig 계정으로 로그인") header.Children.Add(Text(status, 12, Muted));
-                actions.Children.Add(Button("ProPig Google 로그인", ConnectAccount, primary: true));
+                if (connection == AccountConnection.Waiting)
+                    header.Children.Add(ConnectionNotice("브라우저 승인 대기 · 브라우저에서 앱 연결을 승인해 주세요."));
+                else if (connection == AccountConnection.Failed)
+                    header.Children.Add(ConnectionNotice("로그인 연결에 실패했습니다. 앱에서 다시 시도해 주세요."));
+                else
+                    header.Children.Add(Text("계정 위젯을 사용하려면 로그인하세요.", 13, Muted));
+                if ((PcWidgetWindows.SettingsEntry(pendingPanel ?? "") ?? WidgetEntry.ById(pendingPanel)) is { } requested)
+                    header.Children.Add(Text($"연결 후 열기 · {requested.Label}{(pendingPanel?.StartsWith("settings/") == true ? " 설정" : "")}", 12, Muted));
+                var login = Button(connection == AccountConnection.Failed ? "로그인 다시 시도" : "ProPig Google 로그인",
+                    ConnectAccount, primary: true);
+                login.IsEnabled = !busy;
+                actions.Children.Add(login);
             }
         }
         else
         {
+            if (connection == AccountConnection.Connected) header.Children.Add(ConnectionNotice("연결 완료"));
             actions.Children.Add(Button("대시보드", () => { ShowDashboard(); return Task.CompletedTask; }));
             actions.Children.Add(Button("로그아웃", SignOut));
         }
@@ -607,6 +627,13 @@ internal sealed partial class HabitApp
         if (shortcutNotice != null) header.Children.Add(ShortcutNotice());
         catalogToolbar.Content = header;
         manager.Refresh();
+    }
+
+    private TextBlock ConnectionNotice(string message)
+    {
+        var notice = Text(message, 13, connection == AccountConnection.Connected ? Mint : Muted);
+        AutomationProperties.SetLiveSetting(notice, AutomationLiveSetting.Polite);
+        return notice;
     }
 
     private void UpdateMenuWidgetButtons()
@@ -663,19 +690,31 @@ internal sealed partial class HabitApp
         configureWidget = false;
         showDashboard = false;
         firebase.SignOut();
+        connection = AccountConnection.Idle;
         RestoreWidgets();
         return Read();
     }, "로그아웃을 완료하지 못했습니다.");
 
-    private Task ConnectAccount() => Run(async () =>
+    private Task ConnectAccount()
     {
-        await firebase.ConnectAsync(lifetime.Token);
-        var guestWindows = WidgetEntry.All.Where(entry => entry.CanOpen(null) && IsWidgetOpen(entry)).ToArray();
-        SuspendAccountWidgets();
-        RestoreWidgets();
-        foreach (var entry in guestWindows) OpenManagedWidget(entry);
-        await Read();
-    }, "로그인 연결에 실패했습니다. 앱에서 다시 시도해 주세요.");
+        if (busy) return Task.CompletedTask;
+        connection = AccountConnection.Waiting;
+        return Run(async () =>
+        {
+            try { await firebase.ConnectAsync(lifetime.Token); }
+            catch
+            {
+                connection = AccountConnection.Failed;
+                throw;
+            }
+            connection = AccountConnection.Connected;
+            var guestWindows = AvailableWidgets().Where(entry => entry.CanOpen(null) && IsWidgetOpen(entry)).ToArray();
+            SuspendAccountWidgets();
+            RestoreWidgets();
+            foreach (var entry in guestWindows) OpenManagedWidget(entry);
+            await Read();
+        }, "계정 데이터를 불러오지 못했습니다.");
+    }
 
     private TextBlock ShortcutNotice()
     {

@@ -48,7 +48,10 @@ internal sealed class WidgetSettings
         }
         panel.Children.Add(scaleOptions);
 
-        panel.Children.Add(Section("표시 항목"));
+        panel.Children.Add(Section("화면에 표시할 항목"));
+        panel.Children.Add(new TextBlock { Text = "체크를 해제한 항목은 다음에 위젯을 열 때도 숨겨집니다.",
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = dimensions.Foreground,
+            Margin = new Thickness(0, 0, 0, 5) });
         foreach (var part in WidgetPresentation.Parts(entry.Id)) AddPart(part);
         if (chooseHabits != null)
         {

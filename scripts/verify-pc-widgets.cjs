@@ -794,7 +794,7 @@ async function checkAccountAndBridge() {
     const section = part => view.root.findAllByType('details').find(node => node.props['data-widget-part'] === part);
     assert.equal(section('cpu').props.open, true);
     assert.match(renderedText(section('cpu')), /Fixture CPU · 16코어 · 32스레드/);
-    assert.equal(section('memory').props.open, true);
+    assert.equal(section('memory').props.open, undefined);
     assert.match(renderedText(section('memory')), /DDR5.*64 GiB.*16 GiB.*6,000 MT\/s/);
     assert.equal(section('motherboard').props.open, undefined);
     assert.match(renderedText(section('motherboard')), /Fixture maker/);

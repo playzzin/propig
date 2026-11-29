@@ -74,8 +74,13 @@ internal sealed partial class HabitApp
 
     private void ToggleManagedWidget(WidgetEntry entry)
     {
-        if (WidgetWindow(entry) is ProPigWindow open) open.RequestClose();
+        if (IsWidgetOpen(entry)) CloseManagedWidget(entry);
         else OpenManagedWidget(entry, activate: true);
+    }
+
+    private void CloseManagedWidget(WidgetEntry entry)
+    {
+        if (WidgetWindow(entry) is ProPigWindow open) open.RequestClose();
     }
 
     private void RestoreWidgets()

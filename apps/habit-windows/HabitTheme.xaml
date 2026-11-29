@@ -234,7 +234,7 @@
                                                 ToolTip="{TemplateBinding WidgetActionLabel}" AutomationProperties.Name="{TemplateBinding WidgetActionLabel}" />
                                         <Button x:Name="CollapseButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
                                                 Content="{StaticResource ProPigCollapseGlyph}" Command="{x:Static local:ProPigWindow.ToggleWidgetCollapseCommand}"
-                                                ToolTip="위젯 접기" AutomationProperties.Name="위젯 접기" />
+                                                ToolTip="창 접기" AutomationProperties.Name="창 접기" />
                                         <Button x:Name="SettingsButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
                                                 Content="{StaticResource ProPigSettingsGlyph}" Command="{x:Static local:ProPigWindow.WidgetSettingsCommand}"
                                                 ToolTip="위젯 설정" AutomationProperties.Name="위젯 설정" />
@@ -329,8 +329,8 @@
                             <Setter TargetName="ResizeButton" Property="Visibility" Value="Hidden" />
                             <Setter TargetName="TitleBar" Property="CornerRadius" Value="9" />
                             <Setter TargetName="CollapseButton" Property="Content" Value="{StaticResource ProPigExpandGlyph}" />
-                            <Setter TargetName="CollapseButton" Property="ToolTip" Value="위젯 펼치기" />
-                            <Setter TargetName="CollapseButton" Property="AutomationProperties.Name" Value="위젯 펼치기" />
+                            <Setter TargetName="CollapseButton" Property="ToolTip" Value="창 펼치기" />
+                            <Setter TargetName="CollapseButton" Property="AutomationProperties.Name" Value="창 펼치기" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
