@@ -80,15 +80,16 @@
   font-size: .82rem;
 }
 
-.addRow,
-.fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+.addRow {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .fields {
+  display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.25rem), 1fr));
+  gap: 8px;
 }
 
 .fields label {
@@ -113,7 +114,12 @@
 }
 
 .addRow input {
+  flex: 1 1 7.5rem;
   min-height: 36px;
+}
+
+.addRow button {
+  margin-inline-start: auto;
 }
 
 .composer button,
