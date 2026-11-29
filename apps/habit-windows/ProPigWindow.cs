@@ -26,14 +26,21 @@ internal sealed class ProPigWindow : Window
     public static readonly DependencyProperty SurfaceNameProperty = SurfaceNamePropertyKey.DependencyProperty;
     public string? SurfaceName => (string?)GetValue(SurfaceNameProperty);
     public static readonly RoutedCommand WidgetSettingsCommand = new();
+    public static readonly RoutedCommand ToggleWidgetCollapseCommand = new();
     public static readonly DependencyProperty HasWidgetSettingsProperty =
         DependencyProperty.Register(nameof(HasWidgetSettings), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
     public bool HasWidgetSettings => (bool)GetValue(HasWidgetSettingsProperty);
+    private static readonly DependencyPropertyKey IsWidgetCollapsedPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(IsWidgetCollapsed), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
+    public static readonly DependencyProperty IsWidgetCollapsedProperty = IsWidgetCollapsedPropertyKey.DependencyProperty;
+    public bool IsWidgetCollapsed => (bool)GetValue(IsWidgetCollapsedProperty);
     private Action? manageWidgets;
     private Action? showSettings;
     private WidgetEntry? widgetEntry;
     private DesktopWidgetPlacement? presentation;
     private WebView2? widgetWeb;
+    private double expandedHeight, expandedMinHeight;
+    private bool expandedMaximized;
     internal Action<DesktopWidgetPlacement>? ApplyNativePresentation { get; set; }
     internal bool UnloadRequested { get; private set; }
 
@@ -85,6 +92,7 @@ internal sealed class ProPigWindow : Window
         showSettings = configure;
         SetValue(HasWidgetSettingsProperty, true);
         CommandBindings.Add(new CommandBinding(WidgetSettingsCommand, (_, _) => configure()));
+        CommandBindings.Add(new CommandBinding(ToggleWidgetCollapseCommand, (_, _) => ToggleWidgetCollapse()));
         const int manageId = 0x1F10, closeId = 0x1F20, settingsId = 0x1F30;
         var context = new ContextMenu();
         var settings = new MenuItem { Header = "위젯 설정…", Command = WidgetSettingsCommand, CommandTarget = this };
@@ -122,6 +130,53 @@ internal sealed class ProPigWindow : Window
                 return 0;
             });
         };
+    }
+
+    internal Rect WidgetBounds
+    {
+        get
+        {
+            var bounds = RestoreBounds;
+            if (IsWidgetCollapsed && !bounds.IsEmpty) bounds.Height = expandedHeight;
+            return bounds;
+        }
+    }
+
+    internal void SetWidgetSize(Size size, Rect work)
+    {
+        WindowState = WindowState.Normal;
+        Width = size.Width;
+        if (IsWidgetCollapsed)
+        {
+            expandedHeight = size.Height;
+            expandedMaximized = false;
+        }
+        else Height = size.Height;
+        Left = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - size.Width));
+        Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - Height));
+    }
+
+    private void ToggleWidgetCollapse()
+    {
+        if (IsWidgetCollapsed)
+        {
+            var work = MonitorWorkArea();
+            expandedHeight = Math.Clamp(expandedHeight, expandedMinHeight, Math.Max(expandedMinHeight, work.Height));
+            Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - expandedHeight));
+            Height = expandedHeight;
+            MinHeight = expandedMinHeight;
+            SetValue(IsWidgetCollapsedPropertyKey, false);
+            if (expandedMaximized) WindowState = WindowState.Maximized;
+            return;
+        }
+
+        expandedMaximized = WindowState == WindowState.Maximized;
+        expandedHeight = RestoreBounds.IsEmpty ? ActualHeight : RestoreBounds.Height;
+        expandedMinHeight = MinHeight;
+        WindowState = WindowState.Normal;
+        SetValue(IsWidgetCollapsedPropertyKey, true);
+        MinHeight = TitleBarHeight + 2;
+        Height = MinHeight;
     }
 
     internal void ApplyPresentation(DesktopWidgetPlacement current)

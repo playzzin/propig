@@ -161,6 +161,8 @@
     <Geometry x:Key="ProPigMinimizeGlyph">M 1,6 H 11</Geometry>
     <Geometry x:Key="ProPigMaximizeGlyph">M 1,1 H 11 V 11 H 1 Z</Geometry>
     <Geometry x:Key="ProPigRestoreGlyph">M 4,4 V 1 H 11 V 8 H 8 M 1,4 H 8 V 11 H 1 Z</Geometry>
+    <Geometry x:Key="ProPigCollapseGlyph">M 2,8 L 6,4 L 10,8</Geometry>
+    <Geometry x:Key="ProPigExpandGlyph">M 2,4 L 6,8 L 10,4</Geometry>
     <Geometry x:Key="ProPigCloseGlyph">M 2,2 L 10,10 M 10,2 L 2,10</Geometry>
     <Style x:Key="ProPigWindowStyle" TargetType="{x:Type local:ProPigWindow}">
         <Setter Property="WindowStyle" Value="None" />
@@ -199,6 +201,9 @@
                                                    FontSize="12" Foreground="{StaticResource HabitMuted}" TextTrimming="CharacterEllipsis" />
                                     </DockPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal">
+                                        <Button x:Name="CollapseButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigCollapseGlyph}" Command="{x:Static local:ProPigWindow.ToggleWidgetCollapseCommand}"
+                                                ToolTip="위젯 접기" AutomationProperties.Name="위젯 접기" />
                                         <Button x:Name="SettingsButton" Visibility="Collapsed" Style="{StaticResource HabitButton}"
                                                 Content="위젯 설정" Command="{x:Static local:ProPigWindow.WidgetSettingsCommand}"
                                                 Height="28" MinHeight="0" Padding="7,0" Margin="0,0,4,0" VerticalAlignment="Center"
@@ -217,7 +222,7 @@
                                     </StackPanel>
                                 </Grid>
                             </Border>
-                            <Grid>
+                            <Grid x:Name="WidgetContent">
                                 <!-- A WebView2 has its own HWND. Keep it physically inside the native resize edges. -->
                                 <AdornerDecorator x:Name="ClientArea" Margin="{x:Static local:ProPigWindow.ResizeContentInset}">
                                     <ContentPresenter />
@@ -237,6 +242,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="HasWidgetSettings" Value="True">
                             <Setter TargetName="SettingsButton" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="CollapseButton" Property="Visibility" Value="Visible" />
                             <Setter TargetName="BrandLabel" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="TitleDivider" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="SurfaceLabel" Property="Margin" Value="0,0,6,0" />
@@ -259,10 +265,23 @@
                             <Setter TargetName="ResizeButton" Property="ToolTip" Value="이전 크기로 복원" />
                             <Setter TargetName="ResizeButton" Property="AutomationProperties.Name" Value="이전 크기로 복원" />
                         </Trigger>
+                        <Trigger Property="IsWidgetCollapsed" Value="True">
+                            <Setter TargetName="WidgetContent" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="ResizeButton" Property="Visibility" Value="Hidden" />
+                            <Setter TargetName="TitleBar" Property="CornerRadius" Value="9" />
+                            <Setter TargetName="CollapseButton" Property="Content" Value="{StaticResource ProPigExpandGlyph}" />
+                            <Setter TargetName="CollapseButton" Property="ToolTip" Value="위젯 펼치기" />
+                            <Setter TargetName="CollapseButton" Property="AutomationProperties.Name" Value="위젯 펼치기" />
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsWidgetCollapsed" Value="True">
+                <Setter Property="ResizeMode" Value="CanMinimize" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="HabitScrollPage" TargetType="RepeatButton">

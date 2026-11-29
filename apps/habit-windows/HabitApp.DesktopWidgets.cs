@@ -149,7 +149,7 @@ internal sealed partial class HabitApp
         var size = WidgetPresentation.DefaultSize(entry);
         if (placement is { Width: double w, Height: double h } && w > 0 && h > 0 && double.IsFinite(w) && double.IsFinite(h))
             size = new Size(w, h);
-        if (WidgetWindow(entry) is { IsLoaded: true } open && !open.RestoreBounds.IsEmpty) size = open.RestoreBounds.Size;
+        if (WidgetWindow(entry) is ProPigWindow { IsLoaded: true } open && !open.WidgetBounds.IsEmpty) size = open.WidgetBounds.Size;
         settings.Refresh(placement, size);
     }
 
@@ -165,14 +165,7 @@ internal sealed partial class HabitApp
         var window = WidgetWindow(entry) as ProPigWindow;
         var work = window?.MonitorWorkArea() ?? SystemParameters.WorkArea;
         var size = new Size(Math.Min(requested.Width, work.Width), Math.Min(requested.Height, work.Height));
-        if (window != null)
-        {
-            window.WindowState = WindowState.Normal;
-            window.Width = size.Width;
-            window.Height = size.Height;
-            window.Left = Math.Clamp(window.Left, work.Left, Math.Max(work.Left, work.Right - size.Width));
-            window.Top = Math.Clamp(window.Top, work.Top, Math.Max(work.Top, work.Bottom - size.Height));
-        }
+        window?.SetWidgetSize(size, work);
         changedSizes[entry.Id] = size;
         FlushPlacement();
         RefreshSettings(entry);
@@ -226,7 +219,7 @@ internal sealed partial class HabitApp
         Rect? observed = null;
         bool RememberBounds()
         {
-            var bounds = window.RestoreBounds;
+            var bounds = window.WidgetBounds;
             if (bounds.IsEmpty || !double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) ||
                 bounds.Width <= 0 || bounds.Height <= 0 || observed == bounds) return false;
             var changed = observed.HasValue || !hasSavedBounds;
