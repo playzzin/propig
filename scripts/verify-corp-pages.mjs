@@ -694,6 +694,8 @@ async function verifyCompanyDashboardExperience(page, viewportName) {
   assert.equal(initialEvidence.visionSectionCount, 0, `${viewportName} company vision is merged into the execution section`);
   assert.equal(await page.locator('#dashboard2-intro').count(), 0, `${viewportName} company introduction must not render the introduction hero`);
   assert.equal(await page.locator('#company-introduction-technology').count(), 0, `${viewportName} company introduction must not render the technology section`);
+  assert.equal(await page.locator('section[aria-labelledby="company-next-step-title"]').count(), 0,
+    `${viewportName} company introduction must not render the removed next-step section`);
 
   assert.equal(await page.locator('iframe[data-business-area-preview], #company-introduction-execution').count(), 0,
     `${viewportName} product showcase sections must no longer render on company introduction`);
