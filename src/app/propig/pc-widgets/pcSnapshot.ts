@@ -8,6 +8,20 @@ export type PcPanel = typeof pcPanels[number]['id'];
 export const isPcPanel = (value: unknown): value is PcPanel => pcPanels.some(panel => panel.id === value);
 type PcDrive = { letter: string; totalBytes: number; freeBytes: number };
 type PcNetwork = { receiveBytesPerSecond: number; sendBytesPerSecond: number };
+type PcHardware = {
+  boardManufacturer: string | null;
+  boardModel: string | null;
+  memoryTypes: string[];
+  memorySpeeds: number[];
+  memoryModules: number | null;
+  memoryInstalledBytes: number | null;
+  memoryUsableBytes: number | null;
+  memoryUsedBytes: number | null;
+  cpuCores: number | null;
+  cpuThreads: number | null;
+  osBuild: number | null;
+  osArchitecture: string | null;
+};
 export type PcSystem = {
   updatedAt: number;
   cpu: number | null;
@@ -18,6 +32,7 @@ export type PcSystem = {
   gpuName: string | null;
   drives?: PcDrive[];
   network?: PcNetwork | null;
+  hardware?: PcHardware;
 };
 export type PcSensors = { updatedAt: number; cpuTemp: number | null; gpuTemp: number | null; gpu: number | null; cpuTempSource?: 'firmware' | 'core-temp' };
 type ProviderId = 'codex' | 'claude' | 'antigravity';
@@ -65,6 +80,40 @@ function readNetwork(value: unknown): PcNetwork | null {
   return { receiveBytesPerSecond, sendBytesPerSecond };
 }
 
+function hardwareLabel(value: unknown, max: number) {
+  if (typeof value !== 'string') return null;
+  const label = value.trim();
+  return label && label.length <= max && !/\p{Cc}/u.test(label) ? label : null;
+}
+
+function readHardware(value: unknown): PcHardware | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = fields(value);
+  const memoryTypes = Array.isArray(row.memoryTypes) ? row.memoryTypes.slice(0, 64).flatMap(value => {
+    const type = hardwareLabel(value, 32);
+    return type ? [type] : [];
+  }) : [];
+  const memorySpeeds = Array.isArray(row.memorySpeeds) ? row.memorySpeeds.slice(0, 64).flatMap(value => {
+    const speed = count(value, 100_000);
+    return speed ? [speed] : [];
+  }) : [];
+  const memoryUsableBytes = count(row.memoryUsableBytes, Number.MAX_SAFE_INTEGER) || null;
+  return {
+    boardManufacturer: hardwareLabel(row.boardManufacturer, 100),
+    boardModel: hardwareLabel(row.boardModel, 100),
+    memoryTypes: [...new Set(memoryTypes)],
+    memorySpeeds: [...new Set(memorySpeeds)].sort((a, b) => a - b),
+    memoryModules: count(row.memoryModules, 4096) || null,
+    memoryInstalledBytes: count(row.memoryInstalledBytes, Number.MAX_SAFE_INTEGER) || null,
+    memoryUsableBytes,
+    memoryUsedBytes: memoryUsableBytes === null ? null : count(row.memoryUsedBytes, memoryUsableBytes),
+    cpuCores: count(row.cpuCores, 65_536) || null,
+    cpuThreads: count(row.cpuThreads, 65_536) || null,
+    osBuild: count(row.osBuild, 1_000_000) || null,
+    osArchitecture: hardwareLabel(row.osArchitecture, 16),
+  };
+}
+
 function readUsage(value: unknown): PcUsage | null {
   const u = fields(value), updatedAt = epoch(u.updatedAt);
   if (!updatedAt) return null;
@@ -87,11 +136,13 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
   const profiles = count(m.profiles, 4096), pages = count(m.pages, 4096), keys = count(m.keys, 65536);
   if (s.version !== 1 || !sampledAt || !systemAt) return null;
   const standalone = s.source === 'windows';
+  const hardware = standalone ? readHardware(sys.hardware) : null;
   const cpuTemp = num(sensors.cpuTemp, -50, 180);
   const source = sensors.cpuTempSource;
   return { version: 1, source: standalone ? 'windows' : 'legacy', sampledAt, system: { updatedAt: systemAt, cpu: pct(sys.cpu), ram: pct(sys.ram),
     disk: pct(sys.disk), swap: pct(sys.swap), cpuName: model(sys.cpuName), gpuName: model(sys.gpuName),
-    drives: standalone ? readDrives(sys.drives) : [], network: standalone ? readNetwork(sys.network) : null },
+    drives: standalone ? readDrives(sys.drives) : [], network: standalone ? readNetwork(sys.network) : null,
+    ...(hardware && { hardware }) },
     sensors: standalone && sensorAt ? { updatedAt: sensorAt, cpuTemp, gpuTemp: num(sensors.gpuTemp, -50, 180), gpu: pct(sensors.gpu),
       ...(cpuTemp !== null && (source === 'firmware' || source === 'core-temp') ? { cpuTempSource: source } : {}) } : null,
     mirabox: standalone && miraAt && profiles !== null && pages !== null && keys !== null ? { updatedAt: miraAt, online: typeof m.online === 'boolean' ? m.online : null, profiles, pages, keys,
