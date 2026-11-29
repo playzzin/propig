@@ -14,7 +14,8 @@ namespace ProPig.Habits;
 internal sealed class ProPigWindow : Window
 {
     private const double TitleBarHeight = 44;
-    private const double ResizeBorder = 6;
+    private const double ResizeBorder = 8;
+    public static Thickness ResizeContentInset { get; } = new(ResizeBorder, 0, ResizeBorder, 14);
     private const uint MonitorDefaultToNearest = 2;
     internal static readonly Uri IconResource = new("pack://application:,,,/ProPig.Habits;component/Assets/ProPig.ico");
     private static readonly BitmapFrame AppIcon = BitmapFrame.Create(IconResource);

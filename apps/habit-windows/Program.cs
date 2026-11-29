@@ -11,9 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Shell;
 using System.Windows.Threading;
-using ShapePath = System.Windows.Shapes.Path;
 
 namespace ProPig.Habits;
 
@@ -134,7 +132,7 @@ internal sealed partial class HabitApp
         preferences = Path.Combine(dataDirectory, "widget.json");
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, SaveChoices, ActivatePanel, lifetime.Token);
-        main.MinWidth = 490;
+        main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);
         main.Height = RestoreDimension(null, main.Height, main.MinHeight, SystemParameters.WorkArea.Height);
         var toolbarFrame = new Border
@@ -358,7 +356,7 @@ internal sealed partial class HabitApp
         var placement = savedLayout.Placement(entry.Id);
         var area = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
             SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        const int minWidth = 280, minHeight = 230;
+        const int minWidth = 240, minHeight = 230;
         var initialSize = WidgetPresentation.DefaultSize(entry);
         var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯",
             RestoreDimension(placement.Width, initialSize.Width, minWidth, area.Width),
@@ -910,18 +908,6 @@ internal sealed partial class HabitApp
             BorderBrush = FrameLine, BorderThickness = new Thickness(0, 1, 0, 0),
             Padding = new Thickness(14, 7, 8, 7), Child = actions
         };
-        var grip = new Border
-        {
-            Width = 20, Height = 20, Background = Brushes.Transparent,
-            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-            Child = new ShapePath
-            {
-                Data = Geometry.Parse("M 1,7 L 7,1 M 4,8 L 8,4"), Stroke = Muted, StrokeThickness = 1,
-                Margin = new Thickness(0, 0, 4, 4),
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom
-            }
-        };
-        WindowChrome.SetResizeGripDirection(grip, ResizeGripDirection.BottomRight);
         var grid = new Grid
         {
             RowDefinitions =
@@ -930,16 +916,14 @@ internal sealed partial class HabitApp
                 new RowDefinition(),
                 new RowDefinition { Height = GridLength.Auto }
             },
-            Children = { summaryBar, list, footer, grip, motion.Particles }
+            Children = { summaryBar, list, footer, motion.Particles }
         };
         Grid.SetRow(list, 1);
         Grid.SetRow(footer, 2);
-        Grid.SetRow(grip, 2);
         Grid.SetRowSpan(motion.Particles, 3);
         window.StateChanged += (_, _) =>
         {
             var expanded = window.WindowState == WindowState.Maximized;
-            grip.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
             footer.CornerRadius = expanded ? new CornerRadius(0) : new CornerRadius(0, 0, 9, 9);
         };
         var viewport = new ScrollViewer { Content = grid, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,

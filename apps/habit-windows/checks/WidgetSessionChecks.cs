@@ -23,6 +23,10 @@ internal static class WidgetSessionChecks
     private const string FixtureUid = "layout-test-account";
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern nint SendMessage(nint hwnd, uint message, nint wParam, nint lParam);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeBounds { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint hwnd, out NativeBounds bounds);
 
     private static void Check(bool condition, string message)
     {
@@ -231,6 +235,31 @@ internal static class WidgetSessionChecks
         }));
     }
 
+    private static void CheckResizeFrame(Window window, WebView2 view)
+    {
+        // A correct hit on the parent is insufficient when the WebView's child HWND owns the same pixel.
+        Check(GetWindowRect(view.Handle, out var web) && web.Right > web.Left && web.Bottom > web.Top,
+            "The clock must have a live WebView2 HWND.");
+        var hwnd = new WindowInteropHelper(window).Handle;
+        var w = window.ActualWidth;
+        var h = window.ActualHeight;
+        (double x, double y, int hit)[] points =
+        [
+            (4, h / 2, 10), (w - 4, h / 2, 11), (w / 2, 4, 12), (w / 2, h - 4, 15),
+            (4, 4, 13), (w - 4, 4, 14), (4, h - 4, 16), (w - 4, h - 4, 17),
+            (w - 14, h - 10, 17) // The visible grip also works inside the standard resize border.
+        ];
+        foreach (var (x, y, hit) in points)
+        {
+            var screen = window.PointToScreen(new Point(x, y));
+            Check(screen.X < web.Left || screen.X >= web.Right || screen.Y < web.Top || screen.Y >= web.Bottom,
+                $"The WebView2 HWND covers the resize point ({x}, {y}).");
+            var position = ((int)screen.Y << 16) | ((int)screen.X & 0xffff);
+            var actual = SendMessage(hwnd, 0x0084, 0, position); // WM_NCHITTEST
+            Check(actual == hit, $"Resize point ({x}, {y}) returned {actual} instead of {hit}.");
+        }
+    }
+
     private static async Task CheckGuestDocument(Window window, Action restoreForecast)
     {
         window.UpdateLayout();
@@ -254,9 +283,21 @@ internal static class WidgetSessionChecks
         core.Reload();
         await WaitForScript("!window.beforeReload && " + hidden);
         await core.ExecuteScriptAsync("document.querySelector('#draft').value = 'preserved'");
+        var previousWidth = window.Width;
+        window.Width = 240;
+        window.UpdateLayout();
+        await WaitForScript("window.innerWidth <= 192");
+        CheckResizeFrame(window, view);
+        window.Width = Math.Min(650, SystemParameters.WorkArea.Width);
+        window.UpdateLayout();
+        await WaitForScript("window.innerWidth > 300");
+        CheckResizeFrame(window, view);
+        window.Width = previousWidth;
+        window.UpdateLayout();
+        await WaitForScript("window.innerWidth > 192 && window.innerWidth < 300");
         restoreForecast();
         await WaitForScript("document.querySelector('#draft').value === 'preserved' && getComputedStyle(document.querySelector('[data-widget-part=forecast]')).display !== 'none'");
-        Console.WriteLine("PASS live WebView2 preset, 125% scale, forecast visibility on reload and in-place restore with draft intact.");
+        Console.WriteLine("PASS live WebView2 resize edges and grip at compact and wide sizes, 125% scale, and draft and forecast settings through resize and reload.");
     }
 
     private static async Task Exercise(Application app, HabitApp controller, string phase, string directory, bool account)

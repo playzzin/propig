@@ -99,12 +99,10 @@
   .calendar time { width: min(100%, 1.7rem); height: 1.7rem; }
 }
 @container clockPanel (max-width: 16rem) {
-  .forecast { table-layout: fixed; }
-  .forecast :is(th, td):nth-child(n + 3) { white-space: normal; overflow-wrap: anywhere; }
+  .forecast :is(th, td) { padding-inline: .08rem; }
+  .forecast :is(th, td):nth-child(3) { white-space: normal; overflow-wrap: anywhere; }
   .forecast .condition { flex-wrap: wrap; gap: .1rem .2rem; }
   .forecast thead th { word-break: keep-all; overflow-wrap: anywhere; }
-  .forecast th:first-child { width: 19%; }
-  .forecast th:nth-child(3) { width: 31%; }
   .fullRainLabel { display: none; }
   .shortRainLabel { display: inline; }
 }
