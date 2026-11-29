@@ -1,0 +1,74 @@
+using System.Text.Json;
+using System.Windows;
+
+namespace ProPig.Habits;
+
+internal sealed record WidgetPart(string Key, string Label);
+
+internal static class WidgetPresentation
+{
+    internal const string Toolbar = "toolbar";
+    internal static readonly int[] Scales = [85, 100, 115, 125];
+    internal static int ValidScale(int value) => Scales.Contains(value) ? value : 100;
+
+    internal static Size DefaultSize(WidgetEntry entry) => entry.Id switch
+    {
+        "habit" => new(348, 570),
+        "market" => new(665, 650),
+        _ when entry.UsesMenuPage => new(780, 650),
+        _ => new(374, 550)
+    };
+
+    internal static (string Label, Size Size)[] Sizes(WidgetEntry entry) =>
+        [("작게", new(320, 360)), ("기본", DefaultSize(entry)), ("넓게", new(900, 680))];
+
+    // Only registered parts take effect. Layout files from older or newer versions remain readable.
+    internal static WidgetPart[] Parts(string id) => id switch
+    {
+        "memo" => [new("memo-body", "본문 미리보기"), new("memo-checklist", "체크리스트 진행률"), new("memo-pin", "고정 아이콘")],
+        "todo" => [new("todo-date", "오늘 날짜"), new("todo-completed", "완료한 할 일"), new("todo-anytime", "상시 할 일"), new("todo-details", "시간과 분류")],
+        "habit" => [new("progress", "완료 진행 막대"), new("navigation", "날짜와 보기 전환")],
+        "system" => [new("cpu", "CPU"), new("gpu", "GPU"), new("memory", "메모리"), new("disks", "드라이브 용량"),
+            new("network", "네트워크 사용량"), new("speed-test", "인터넷 속도 측정"), new("sensors", "센서 출처와 측정 시각")],
+        "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보")],
+        "calendar" => [new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
+        "usage" => [new("history", "7일 토큰 사용량"), new("credits", "초기화권과 크레딧")],
+        "mirabox" => [new("counts", "프로필·페이지·키 개수"), new("legend", "키 종류 범례")],
+        "dock" => [new("web-shortcuts", "웹 서비스"), new("app-shortcuts", "Windows 앱"), new("tool-shortcuts", "폴더와 도구")],
+        "market" => [new("indices", "코스피·코스닥 지수"), new("search", "종목 검색"), new("chart", "가격 차트")],
+        "dashboard" => [new("date", "오늘 날짜"), new("progress", "오늘 루틴 진행률")],
+        "store" => [new("summary", "앱 요약"), new("description", "앱 상세 설명")],
+        "memo-workspace" => [new("metadata", "목록의 날짜·태그·상태")],
+        "sticky-notes" => [new("counts", "메모 개수"), new("shortcut", "단축키 안내")],
+        "todo-planner" => [new("summary", "현재 보기 요약"), new("progress", "완료율 막대")],
+        "habit-daily" or "habit-manage" => [new("metadata", "기록 방식과 목표")],
+        "habit-stats" => [new("summary", "기간 통계 요약")],
+        "habit-manual" => [new("illustration", "화면 구성 미리보기")],
+        "bucket" => [new("dates", "항목별 날짜"), new("progress", "목표 달성률 막대")],
+        "calculator" => [new("result", "마지막 계산 결과")],
+        "bookmarks" => [new("view-switch", "목록·카드 보기 전환")],
+        "guide" => [new("mobile", "휴대폰 위젯 안내"), new("features", "위젯과 연결 기능")],
+        _ => []
+    };
+
+    internal static string WebScript(WidgetEntry entry, DesktopWidgetPlacement placement)
+    {
+        var hidden = Parts(entry.Id).Where(part => !placement.IsVisible(part.Key)).Select(part => part.Key).ToArray();
+        var rules = string.Join("\n", hidden.Select(key => $"[data-widget-part=\"{key}\"]{{display:none!important}}"));
+        return $$"""
+            (() => {
+                const root = document.documentElement;
+                if (!root || !document.head) return;
+                root.dataset.desktopWidget = {{JsonSerializer.Serialize(entry.Id)}};
+                root.dataset.widgetHidden = {{JsonSerializer.Serialize(string.Join(" ", hidden))}};
+                let style = document.getElementById('geuttun-widget-presentation');
+                if (!style) {
+                    style = document.createElement('style');
+                    style.id = 'geuttun-widget-presentation';
+                    document.head.appendChild(style);
+                }
+                style.textContent = {{JsonSerializer.Serialize(rules)}};
+            })();
+            """;
+    }
+}

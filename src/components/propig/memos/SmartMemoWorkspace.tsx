@@ -168,7 +168,7 @@ function MemoSession({ owner }: { owner: string }) {
           <input type="checkbox" aria-label={`${title || '제목 없는 메모'} 선택`} checked={selected.has(note.id)} onChange={() => setSelected(current => { const next = new Set(current); if (next.has(note.id)) next.delete(note.id); else next.add(note.id); return next; })} />
           <button type="button" onClick={() => selectNote(note.id)} aria-label={`${title || '제목 없는 메모'} 열기`} aria-current={note.id === activeId ? 'true' : undefined}>
             <strong>{note.isPinned && <Pin size={12} aria-label="고정됨" />} {title || '제목 없는 메모'}</strong><p>{body || (note.memoType === 'checklist' ? '항목을 추가해보세요' : '내용 없음')}</p>
-            <small>{note.memoType === 'checklist' && <span>완료 {(note.checklistItems ?? []).filter(item => item.isChecked).length}/{note.checklistItems?.length ?? 0}</span>}{note.priority === 'high' && <span>중요</span>}{note.tags.map(tag => <span key={tag}>#{tag}</span>)}<span>{new Date(note.updatedAt).toLocaleDateString('ko-KR')}</span></small>
+            <small data-widget-part="metadata">{note.memoType === 'checklist' && <span>완료 {(note.checklistItems ?? []).filter(item => item.isChecked).length}/{note.checklistItems?.length ?? 0}</span>}{note.priority === 'high' && <span>중요</span>}{note.tags.map(tag => <span key={tag}>#{tag}</span>)}<span>{new Date(note.updatedAt).toLocaleDateString('ko-KR')}</span></small>
           </button>
         </S.ListRow>; })}
         {!visible.length && <S.Empty><Search size={26} /><strong>{notes.length ? '조건에 맞는 메모가 없습니다' : '첫 메모를 남겨보세요'}</strong><p>{notes.length ? '필터를 바꾸거나 새 메모를 만들어보세요.' : '생각은 메모로, 할 일은 체크리스트로 정리하세요.'}</p>{notes.length > 0 && <S.Button type="button" onClick={resetFilters}>필터 초기화</S.Button>}</S.Empty>}

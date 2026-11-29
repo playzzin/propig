@@ -104,26 +104,25 @@ export function SystemPanel({ system, sensors, onSensorHelp }: { system: PcSyste
     { title: 'GPU', name: system?.gpuName, load: sensors?.gpu, temp: sensors?.gpuTemp },
   ];
   return (
-    <section className={styles.panel} aria-label="시스템 정보">
+    <section className={`${styles.panel} ${styles.system}`} aria-label="시스템 정보">
       <div className={styles.headingRow}><PanelHeading icon={Cpu} title="시스템 정보" /></div>
-      <div className={styles.chips}>
-        {chips.map(({ title, name, load, temp }) => (
-          <div className={styles.chip} key={title}>
-            <div className={styles.chipHeading}>
-              <h3>{title}</h3>
-              <span>{temp == null ? (sensors ? '온도 미제공' : '온도 —') : <><span className={styles.srOnly}>{title} 온도 </span>{numberFormat.format(temp)} °C</>}</span>
-            </div>
-            {name && <p className={styles.model}>{name}</p>}
-            <Meter label={`${title} 사용률`} value={load} />
+      {chips.map(({ title, name, load, temp }) => (
+        <div className={styles.chip} key={title} data-widget-part={title.toLowerCase()}>
+          <div className={styles.chipHeading}>
+            <h3>{title}</h3>
+            <span>{temp == null ? (sensors ? '온도 미제공' : '온도 —') : <><span className={styles.srOnly}>{title} 온도 </span>{numberFormat.format(temp)} °C</>}</span>
           </div>
-        ))}
-      </div>
-      <div className={styles.resourceMeters}>
+          {name && <p className={styles.model}>{name}</p>}
+          <Meter label={`${title} 사용률`} value={load} />
+        </div>
+      ))}
+      <div className={styles.resourceMeters} data-widget-part="memory">
         <Meter label="메모리" value={system?.ram} />
         <Meter label="커밋 메모리" value={system?.swap} />
-        {drives.length === 0 && <Meter label="시스템 드라이브" value={system?.disk} />}
       </div>
-      {drives.length > 0 && <section className={styles.block} aria-label="저장 공간">
+      {drives.length === 0 ? (
+        <div data-widget-part="disks"><Meter label="시스템 드라이브" value={system?.disk} /></div>
+      ) : <section className={styles.block} aria-label="저장 공간" data-widget-part="disks">
         <div className={styles.blockHeading}><h3><HardDrive size={16} aria-hidden="true" />저장 공간</h3></div>
         {drives.map(drive => {
           const usedBytes = drive.totalBytes - drive.freeBytes;
@@ -137,7 +136,7 @@ export function SystemPanel({ system, sensors, onSensorHelp }: { system: PcSyste
           </div>;
         })}
       </section>}
-      <section className={styles.block} aria-label="PC 네트워크 사용량">
+      <section className={styles.block} aria-label="PC 네트워크 사용량" data-widget-part="network">
         <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>
         {network ? <>
           <dl className={styles.networkRates}>
@@ -148,13 +147,13 @@ export function SystemPanel({ system, sensors, onSensorHelp }: { system: PcSyste
         </> : <p className={styles.model}>측정값 없음</p>}
       </section>
       <InternetSpeedTest />
-      <dl className={styles.sources}>
+      <dl className={styles.sources} data-widget-part="sensors">
         {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{sensors.cpuTempSource === 'firmware' ? 'Windows CPU 온도 영역' : 'Core Temp · 최고 측정 온도'}</dd></div>}
         <div><dt>Windows 리소스</dt><dd><Stamp value={system?.updatedAt} now={now} staleAfter={2 * minute} /></dd></div>
         <div><dt>하드웨어 센서</dt><dd><Stamp value={sensors?.updatedAt} now={now} staleAfter={30_000} /></dd></div>
       </dl>
       {system?.cpuName && sensors?.cpuTemp == null && (
-        <details className={styles.notice}>
+        <details className={styles.notice} data-widget-part="cpu">
           <summary>CPU 온도 연결 방법</summary>
           <p>Windows가 CPU 온도를 제공하면 자동으로 표시됩니다. 값이 비어 있으면 측정할 PC에서 Core Temp를 실행하세요. 여러 코어 온도가 있으면 가장 높은 값을 표시합니다.</p>
           {onSensorHelp
@@ -206,7 +205,7 @@ function TokenHistory({ daily }: { daily: PcUsage['daily'] }) {
   const peak = Math.max(1, ...values);
   const average = values.length ? values.reduce((total, value) => total + value, 0) / values.length : null;
   return (
-    <div className={styles.block}>
+    <div className={styles.block} data-widget-part="history">
       <div className={styles.blockHeading}>
         <h3>Codex 최근 7일 토큰</h3>
         {average !== null && <span>집계일 평균 {compactNumber.format(average)}</span>}
@@ -262,7 +261,7 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
         })}
       </div>
       <TokenHistory daily={usage?.daily ?? []} />
-      <details className={styles.credits}>
+      <details className={styles.credits} data-widget-part="credits">
         <summary>Codex 초기화권 <span>{usage?.resets.length ? `지급 내역 ${usage.resets.length}건` : '내역 없음'}</span></summary>
         {usage?.resets.length ? (
           <ul>{usage.resets.map(({ granted, expires }, index) => (
@@ -270,7 +269,7 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
           ))}</ul>
         ) : <p className={styles.notice}>수집된 초기화권 내역이 없습니다.</p>}
       </details>
-      <div className={styles.flow}>
+      <div className={styles.flow} data-widget-part="credits">
         <div className={styles.blockHeading}><h3>Flow 크레딧</h3><span>수동 기록</span></div>
         <strong>{usage?.flow?.balance != null ? `${numberFormat.format(usage.flow.balance)} 크레딧` : '잔액 기록 없음'}</strong>
         {usage?.flow?.recorded && <span>기록 {usage.flow.recorded}</span>}
@@ -311,7 +310,7 @@ export function MiraBoxPanel({ mirabox, onAction, onPress }: MiraBoxProps) {
         <PanelHeading icon={Keyboard} title="MiraBox" />
         <span className={styles.connection} data-live={mirabox?.online === true && !!measuredAt && !!now && !old}>{connection}</span>
       </div>
-      <dl className={styles.counts}>
+      <dl className={styles.counts} data-widget-part="counts">
         <div><dt>프로필</dt><dd>{mirabox?.profiles ?? '—'}</dd></div>
         <div><dt>페이지</dt><dd>{mirabox?.pages ?? '—'}</dd></div>
         <div><dt>등록 키</dt><dd>{mirabox?.keys ?? '—'}</dd></div>
@@ -340,7 +339,7 @@ export function MiraBoxPanel({ mirabox, onAction, onPress }: MiraBoxProps) {
               );
             })}
           </ol>
-          <div className={styles.slotLegend} aria-hidden="true">
+          <div className={styles.slotLegend} data-widget-part="legend" aria-hidden="true">
             {Array.from(new Set(slots.values()), label => {
               const Icon = slotIcons[label] ?? Keyboard;
               return <span key={label}><Icon size={12} />{label}</span>;
@@ -411,16 +410,16 @@ export function DockPanel({ onAction, desktop = false }: ActionProps & { desktop
           PC 도크 열기 <ArrowUpRight size={14} aria-hidden="true" />
         </button>
       </div>
-      <div className={styles.block}>
+      <div className={styles.block} data-widget-part="web-shortcuts">
         <div className={styles.blockHeading}><h3>웹 서비스</h3></div>
         <ShortcutGrid items={desktop ? webShortcuts : [...webShortcuts, drive]} onAction={onAction} desktop={desktop} />
       </div>
-      <div className={styles.block}>
+      <div className={styles.block} data-widget-part="app-shortcuts">
         <div className={styles.blockHeading}><h3><AppWindow size={15} aria-hidden="true" /> Windows 앱</h3></div>
         {!desktop && <p className={styles.notice}>PC 바로가기는 설치한 ProPig Windows 앱에서 실행 여부를 확인합니다.</p>}
         <ShortcutGrid items={appShortcuts} onAction={onAction} />
       </div>
-      <div className={styles.block}>
+      <div className={styles.block} data-widget-part="tool-shortcuts">
         <div className={styles.blockHeading}><h3><Grid2X2 size={15} aria-hidden="true" /> 폴더와 도구</h3></div>
         <ShortcutGrid items={desktop ? [drive, ...pcShortcuts] : pcShortcuts} onAction={onAction} desktop={desktop} />
       </div>

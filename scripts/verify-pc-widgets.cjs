@@ -319,6 +319,11 @@ async function checkPanels(sample) {
     const mira = view.root.findByType(panels.MiraBoxPanel);
     const usage = view.root.findByType(panels.UsagePanel);
     const system = view.root.findByType(panels.SystemPanel);
+    const marked = (panel, token) => panel.findAll(node => typeof node.type === 'string' && node.props['data-widget-part'] === token);
+    for (const [panel, tokens] of [[system, ['cpu', 'gpu', 'memory', 'disks', 'network', 'speed-test', 'sensors']],
+      [calendar, ['weekends', 'adjacent-dates']], [weather, ['date']], [usage, ['credits', 'history']], [mira, ['counts', 'legend']]]) {
+      for (const token of tokens) assert(marked(panel, token).length > 0, `widget settings require content marked ${token}`);
+    }
     assert.equal(heading(calendar), '2024년 2월');
     assert.equal(calendar.findByProps({ 'aria-current': 'date' }).props.dateTime, '2024-02-29');
     assert.equal(calendar.findAllByType('td').length, 42);
@@ -367,6 +372,7 @@ async function checkPanels(sample) {
     await act(async () => view.update(render({ ...sample, mirabox: { ...sample.mirabox, layoutId: null } })));
     assert(mira.findAllByType('li').every(slot => slot.findAllByType('button').length === 0), 'a legacy layout can be viewed without executing keys');
     const dock = view.root.findByType(panels.DockPanel);
+    for (const token of ['web-shortcuts', 'app-shortcuts', 'tool-shortcuts']) assert(marked(dock, token).length > 0, token);
     assert(dock.findAllByType('button').every(button => button.props.disabled));
     assert(dock.findAllByType('a').some(link => link.props.href === 'https://chatgpt.com/'));
     await act(async () => view.update(render(sample, true)));
@@ -953,4 +959,162 @@ async function checkForecast() {
     assert.equal(forecast.readCachedForecast(seoul).fetchedAt, first.fetchedAt);
   } finally { globalThis.fetch = originalFetch; }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+// Run with --responsive and CHROME_PATH (or an installed Playwright Chromium).
+// Only account I/O is replaced. The widgets, controls and bundled CSS modules are the app's own.
+async function checkResponsiveWidgets() {
+  const { chromium } = runtime('playwright-core');
+  const services = {
+    '@/contexts/AuthContext': "export const useAuth = () => ({currentUser: {uid: 'widget-fixture'}})",
+    '@/firebase/config': "export const auth = {currentUser: {uid: 'widget-fixture'}}, db = {}, ensureFirestorePersistence = async () => {}",
+    '@/hooks/useStickyNotes': `
+      export function subscribeStickyNotes(_, next) {
+        next([{id: 'note', content: '검토 메모\\n확인할 본문', isPinned: true, tags: [], updatedAt: 1}], false);
+        return () => {};
+      }
+      export function startStickyNoteText() { return { id: 'new', content: '' }; }
+      export async function saveStickyNoteText(_, note) { window.savedText = note.content; }
+    `,
+  };
+  const { outputFiles } = await runtime('esbuild').build({
+    absWorkingDir: repo, bundle: true, write: false, outfile: 'widget-fixture.js', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    plugins: [{ name: 'widget-fixtures', setup(build) {
+      build.onResolve({ filter: /^@\// }, ({ path }) => Object.hasOwn(services, path) ? { path, namespace: 'fixture' } : undefined);
+      build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: services[path] }));
+    } }],
+    stdin: { loader: 'tsx', resolveDir: repo, contents: `
+      import {createRoot} from 'react-dom/client';
+      import {SystemPanel} from './src/app/propig/pc-widgets/DevicePanels';
+      import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
+      import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
+      import Memo from './src/app/propig/desktop/_components/DesktopMemoWidget';
+      import Todo from './src/app/propig/desktop/_components/DesktopTodoWidget';
+      import {todoListService, TODO_ANYTIME_COMPLETION_KEY} from './src/services/todoListService';
+      todoListService.subscribeTasks = (_, next) => {
+        next([{id: 'done', title: '완료한 항목', categoryId: 'work', time: '08:30',
+          recurrence: {mode: 'unscheduled'}, completedDates: [TODO_ANYTIME_COMPLETION_KEY]}]);
+        return () => {};
+      };
+      todoListService.subscribeCategories = (_, next) => {
+        next([{id: 'work', label: '업무', color: '#338855'}]);
+        return () => {};
+      };
+      const root = createRoot(document.querySelector('#root'));
+      window.showWidget = (id, sample, desktop) => {
+        const content = {system: <SystemPanel system={sample.system} sensors={sample.sensors}/>,
+          calendar: <CalendarPanel/>, memo: <Memo/>, todo: <Todo/>}[id];
+        root.render(id === 'system' || id === 'calendar'
+          ? <main className={board.board} data-compact={desktop || undefined}>{content}</main> : content);
+      };
+    ` },
+  });
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || chromium.executablePath() });
+  try {
+    const context = await browser.newContext({ viewport: { width: 250, height: 360 } });
+    const errors = [];
+    context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+    await context.route(/^https?:/, route => { errors.push('Unexpected network request: ' + route.request().url()); return route.abort(); });
+    async function open() {
+      const page = await context.newPage();
+      await page.setContent('<!doctype html><html lang="ko"><meta charset="utf-8"><style>*,::before,::after{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div></html>');
+      await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
+      await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
+      return page;
+    }
+    const page = await open(), web = await open();
+    const sample = { system: workstationReadings({ drives, network }), sensors: fixture.sensors };
+    async function render(target, id, desktop = true) {
+      await target.evaluate(({ id, sample, desktop }) => {
+        if (desktop) document.documentElement.dataset.desktopWidget = id;
+        window.showWidget(id, sample, desktop);
+      }, { id, sample, desktop });
+    }
+    // Reproduce the native host's per-document presentation contract while keeping React mounted.
+    async function hide(...parts) {
+      await page.evaluate(tokens => {
+        const html = document.documentElement;
+        html.dataset.widgetHidden = tokens.join(' ');
+        const style = document.querySelector('#widget-presentation') || document.head.appendChild(document.createElement('style'));
+        style.id = 'widget-presentation';
+        style.textContent = tokens.map(token => `[data-widget-part="${token}"]{display:none!important}`).join('\n');
+      }, parts);
+    }
+    async function checkSizes(id) {
+      for (const [width, height] of [[900, 650], [420, 360], [250, 220]]) {
+        await page.setViewportSize({ width, height });
+        const overflow = await page.evaluate(() => {
+          const limit = document.documentElement.clientWidth;
+          const visible = [...document.querySelectorAll('main,section,form,button,input,textarea,select,progress,table')];
+          return visible.filter(node => {
+            const box = node.getBoundingClientRect();
+            return box.width > 1 && (box.x < -1 || box.right > limit + 1);
+          }).map(node => node.getAttribute('aria-label') || node.tagName);
+        });
+        assert.deepEqual(overflow, [], `${id} controls and content fit ${width}×${height}`);
+        if (id === 'system' && width !== 420) {
+          const cpu = await page.locator('[data-widget-part="cpu"]').boundingBox();
+          const gpu = await page.locator('[data-widget-part="gpu"]').boundingBox();
+          assert(cpu && gpu);
+          if (width === 250) assert(gpu.y >= cpu.y + cpu.height - 1, 'narrow window stacks CPU and GPU');
+          else assert(Math.abs(cpu.y - gpu.y) <= 1 && gpu.x > cpu.x, 'wide window places CPU and GPU side by side');
+        }
+      }
+    }
+
+    await render(page, 'system');
+    await render(web, 'system', false);
+    const storage = page.getByRole('region', { name: '저장 공간' });
+    await storage.waitFor();
+    await checkSizes('system');
+    await hide('disks', 'gpu');
+    assert.equal(await storage.isVisible(), false);
+    assert.equal(await page.getByRole('progressbar', { name: 'GPU 사용률' }).isVisible(), false);
+    assert(await page.getByRole('progressbar', { name: 'CPU 사용률' }).isVisible());
+    assert(await page.getByRole('button', { name: '속도 측정' }).isEnabled());
+    assert(await web.getByRole('region', { name: '저장 공간' }).isVisible());
+    await hide();
+    assert(await storage.isVisible());
+
+    await render(page, 'calendar');
+    await page.getByRole('cell').first().waitFor();
+    await checkSizes('calendar');
+    await hide('weekends', 'adjacent-dates');
+    assert.equal(await page.getByRole('columnheader').count(), 5);
+    await page.getByRole('button', { name: '다음 달' }).click();
+    await page.getByRole('button', { name: '오늘' }).click();
+    await hide();
+    assert.equal(await page.getByRole('columnheader').count(), 7);
+
+    await render(page, 'memo');
+    await page.getByRole('button', { name: '검토 메모 편집' }).click();
+    const editor = page.getByRole('textbox', { name: '메모 내용 편집' });
+    await editor.fill('크기를 바꾸며 편집');
+    await hide('memo-body', 'memo-pin');
+    assert.equal(await page.getByText('확인할 본문', { exact: true }).isVisible(), false);
+    await checkSizes('memo editor');
+    assert.equal(await editor.inputValue(), '크기를 바꾸며 편집');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.savedText), '크기를 바꾸며 편집');
+    await hide();
+    assert(await page.getByText('확인할 본문', { exact: true }).isVisible());
+
+    await render(page, 'todo');
+    const task = page.getByRole('checkbox', { name: '완료한 항목' });
+    await task.waitFor();
+    const title = page.getByRole('textbox', { name: '할 일 제목' });
+    await title.fill('작성 중');
+    await hide('todo-completed', 'todo-date');
+    assert.equal(await task.isVisible(), false);
+    await checkSizes('todo composer');
+    assert.equal(await title.inputValue(), '작성 중');
+    assert(await page.getByRole('button', { name: '추가', exact: true }).isEnabled());
+    await hide();
+    assert(await task.isChecked());
+    await task.click({ trial: true }); // The restored task remains reachable below the composer in a short window.
+    assert.deepEqual(errors, []);
+    console.log('PASS Chromium widget resizing at 250/420/900px, display items, calendar navigation, memo drafts, todo state and web isolation.');
+  } finally { await browser.close(); }
+}
+
+const verify = process.argv.includes('--responsive') ? checkResponsiveWidgets : main;
+verify().catch(error => { console.error(error); process.exitCode = 1; });

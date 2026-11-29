@@ -1,4 +1,5 @@
 .controls { display: flex; align-items: center; gap: 0.4rem; }
+:global(html[data-widget-hidden~='weather'][data-widget-hidden~='forecast']) :is(.controls, .weatherInfo) { display: none; }
 .city {
   max-width: 100%;
   min-height: 2rem;

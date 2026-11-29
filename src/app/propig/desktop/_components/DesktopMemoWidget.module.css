@@ -5,10 +5,12 @@
   --memo-muted: #adc2bd;
   --memo-accent: #82efbd;
 
+  min-width: 0;
   min-height: 0;
+  width: 100%;
   height: 100%;
   overflow: auto;
-  padding: 0 14px 14px;
+  padding: 0 clamp(8px, 3%, 18px) 14px;
   color: var(--memo-ink);
   background: #0d1a1c;
   scrollbar-color: #45625e transparent;
@@ -20,6 +22,7 @@
   top: 0;
   z-index: 1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -111,7 +114,7 @@
   min-width: 0;
   width: 100%;
   min-height: 88px;
-  max-height: 310px;
+  max-height: max(7rem, min(45vh, 22rem));
   padding: 8px;
   resize: vertical;
   border: 1px solid var(--memo-line);
@@ -129,6 +132,7 @@
 
 .formActions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
@@ -155,7 +159,8 @@
 
 .notes {
   display: grid;
-  gap: 7px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -199,9 +204,11 @@
 }
 
 .noteTitle span {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .note p {
@@ -215,4 +222,11 @@
   white-space: pre-line;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+@media (max-height: 22rem) {
+  .heading {
+    position: static;
+    padding-block: 8px;
+  }
 }

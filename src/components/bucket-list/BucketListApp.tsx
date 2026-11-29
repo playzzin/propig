@@ -720,7 +720,7 @@ function BucketListAccount() {
             <span>달성률</span>
             <strong>{stats.progressRate}%</strong>
           </ProgressHeader>
-          <ProgressTrack aria-label={`달성률 ${stats.progressRate}%`}>
+          <ProgressTrack data-widget-part="progress" aria-label={`달성률 ${stats.progressRate}%`}>
             <ProgressFill $value={stats.progressRate} />
           </ProgressTrack>
           <StatGrid>
@@ -1068,7 +1068,7 @@ function BucketListAccount() {
                     )}
 
                     <CardMeta>
-                      <DateMeta>
+                      <DateMeta data-widget-part="dates">
                         <MetaText>
                           <CalendarDays size={15} />
                           {formatDate(item.targetDate)}

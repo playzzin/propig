@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace ProPig.Habits;
 
@@ -23,7 +24,16 @@ internal sealed class ProPigWindow : Window
 
     public static readonly DependencyProperty SurfaceNameProperty = SurfaceNamePropertyKey.DependencyProperty;
     public string? SurfaceName => (string?)GetValue(SurfaceNameProperty);
+    public static readonly RoutedCommand WidgetSettingsCommand = new();
+    public static readonly DependencyProperty HasWidgetSettingsProperty =
+        DependencyProperty.Register(nameof(HasWidgetSettings), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
+    public bool HasWidgetSettings => (bool)GetValue(HasWidgetSettingsProperty);
     private Action? manageWidgets;
+    private Action? showSettings;
+    private WidgetEntry? widgetEntry;
+    private DesktopWidgetPlacement? presentation;
+    private WebView2? widgetWeb;
+    internal Action<DesktopWidgetPlacement>? ApplyNativePresentation { get; set; }
     internal bool UnloadRequested { get; private set; }
 
     public ProPigWindow(string title, double width, double height, string? surfaceName = null)
@@ -67,16 +77,22 @@ internal sealed class ProPigWindow : Window
         finally { UnloadRequested = false; }
     }
 
-    internal void AddWidgetMenu(Action manage, Action movedOrResized)
+    internal void AddWidgetMenu(WidgetEntry entry, Action manage, Action configure, Action movedOrResized)
     {
+        widgetEntry = entry;
         manageWidgets = manage;
-        const int manageId = 0x1F10, closeId = 0x1F20;
+        showSettings = configure;
+        SetValue(HasWidgetSettingsProperty, true);
+        CommandBindings.Add(new CommandBinding(WidgetSettingsCommand, (_, _) => configure()));
+        const int manageId = 0x1F10, closeId = 0x1F20, settingsId = 0x1F30;
         var context = new ContextMenu();
-        var settings = new MenuItem { Header = "위젯 관리…" };
+        var settings = new MenuItem { Header = "위젯 설정…", Command = WidgetSettingsCommand, CommandTarget = this };
+        var manager = new MenuItem { Header = "위젯 관리…" };
         var close = new MenuItem { Header = "위젯 닫기" };
-        settings.Click += (_, _) => manage();
+        manager.Click += (_, _) => manage();
         close.Click += (_, _) => RequestClose();
         context.Items.Add(settings);
+        context.Items.Add(manager);
         context.Items.Add(close);
         ContextMenu = context;
         // The caption is a native non-client area. Right-click and Alt+Space use its system menu.
@@ -87,6 +103,7 @@ internal sealed class ProPigWindow : Window
             if (menu != 0)
             {
                 AppendMenu(menu, 0x800, 0, null); // MF_SEPARATOR
+                AppendMenu(menu, 0, settingsId, "위젯 설정…");
                 AppendMenu(menu, 0, manageId, "위젯 관리…");
                 AppendMenu(menu, 0, closeId, "위젯 닫기");
             }
@@ -94,10 +111,11 @@ internal sealed class ProPigWindow : Window
             {
                 const int wmSysCommand = 0x0112, scClose = 0xF060, wmExitSizeMove = 0x0232;
                 if (message == wmExitSizeMove) movedOrResized();
-                if (message == wmSysCommand && (command == manageId || command == closeId || (command & 0xFFF0) == scClose))
+                if (message == wmSysCommand && (command == settingsId || command == manageId || command == closeId || (command & 0xFFF0) == scClose))
                 {
                     handled = true;
-                    if (command == manageId) manage();
+                    if (command == settingsId) configure();
+                    else if (command == manageId) manage();
                     else RequestClose();
                 }
                 return 0;
@@ -105,16 +123,45 @@ internal sealed class ProPigWindow : Window
         };
     }
 
-    internal static void ConfigureWebWidgetMenu(FrameworkElement view, CoreWebView2 core)
+    internal void ApplyPresentation(DesktopWidgetPlacement current)
+    {
+        presentation = current;
+        ApplyNativePresentation?.Invoke(current);
+        if (widgetWeb is { } web) ApplyWebPresentation(web);
+    }
+
+    private async void ApplyWebPresentation(WebView2 web)
+    {
+        if (web != widgetWeb || presentation == null || widgetEntry == null) return;
+        try
+        {
+            if (web.CoreWebView2 is not { } core) return;
+            var zoom = WidgetPresentation.ValidScale(presentation.ScalePercent) / 100d;
+            if (Math.Abs(web.ZoomFactor - zoom) > 0.0001) web.ZoomFactor = zoom;
+            await core.ExecuteScriptAsync(WidgetPresentation.WebScript(widgetEntry, presentation));
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException)
+        {
+            // A closing or navigating renderer may no longer have a document. The next document reapplies the settings.
+            System.Diagnostics.Trace.TraceInformation("Widget renderer changed while applying presentation: {0}", error.HResult);
+        }
+    }
+
+    internal static void ConfigureWebWidgetMenu(WebView2 view, CoreWebView2 core)
     {
         var host = GetWindow(view) as ProPigWindow;
         var manage = host?.manageWidgets;
         core.Settings.AreDefaultContextMenusEnabled = manage != null;
-        if (host == null || manage == null) return;
+        if (host == null || manage == null || host.showSettings is not { } configure) return;
+        host.widgetWeb = view;
+        core.Settings.IsZoomControlEnabled = false;
+        core.DOMContentLoaded += (_, _) => host.ApplyWebPresentation(view);
+        view.Unloaded += (_, _) => { if (host.widgetWeb == view) host.widgetWeb = null; };
+        host.ApplyWebPresentation(view);
         core.ContextMenuRequested += (_, request) =>
         {
             request.MenuItems.Clear();
-            foreach (var (label, action) in new (string, Action)[] { ("위젯 관리…", manage), ("위젯 닫기", host.RequestClose) })
+            foreach (var (label, action) in new (string, Action)[] { ("위젯 설정…", configure), ("위젯 관리…", manage), ("위젯 닫기", host.RequestClose) })
             {
                 var item = core.Environment.CreateContextMenuItem(label, null, CoreWebView2ContextMenuItemKind.Command);
                 item.CustomItemSelected += (_, _) => host.Dispatcher.InvokeAsync(action);
@@ -135,6 +182,17 @@ internal sealed class ProPigWindow : Window
         if (Padding == padding) return;
         Padding = padding;
         WindowChrome.GetWindowChrome(this).CaptionHeight = TitleBarHeight - ResizeBorder + padding.Top;
+    }
+
+    internal Rect MonitorWorkArea()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (hwnd == 0 || !GetMonitorInfo(MonitorFromWindow(hwnd, MonitorDefaultToNearest), ref info)) return SystemParameters.WorkArea;
+        var work = info.Work;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        return new Rect(work.Left / dpi.DpiScaleX, work.Top / dpi.DpiScaleY,
+            (work.Right - work.Left) / dpi.DpiScaleX, (work.Bottom - work.Top) / dpi.DpiScaleY);
     }
 
     // WindowChrome clips the maximized HWND to the work area. Fit the layout to that area too.
