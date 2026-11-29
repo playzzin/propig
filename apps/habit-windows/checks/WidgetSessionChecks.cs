@@ -302,9 +302,11 @@ internal static class WidgetSessionChecks
             }
             throw new InvalidOperationException($"WebView2 appearance did not match ({view.CoreWebView2?.Source ?? "no renderer"}): {condition}");
         }
-        const string hidden = "document.documentElement.dataset.desktopWidget === 'clock' && getComputedStyle(document.querySelector('[data-widget-part=forecast]')).display === 'none'";
+        const string hidden = "window.__geuttunWidgetGlass === true && document.documentElement.dataset.desktopWidget === 'clock' && getComputedStyle(document.querySelector('[data-widget-part=forecast]')).display === 'none'";
         await WaitForScript(hidden);
         var core = view.CoreWebView2;
+        Check(view.DefaultBackgroundColor.ToArgb() == System.Drawing.Color.FromArgb(17, 27, 37).ToArgb(),
+            "WebView2 must use the same canvas color as the glass widget frame.");
         Check(!core.Settings.IsWebMessageEnabled && !core.Settings.AreHostObjectsAllowed, "Guest display settings must keep native access disabled.");
         Check(Math.Abs(view.ZoomFactor - 1.25) < 0.001, "The native host must apply the saved zoom inside the actual WebView2.");
         await core.ExecuteScriptAsync("window.beforeReload = true");
@@ -522,7 +524,7 @@ internal static class WidgetSessionChecks
             var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                 { RoutedEvent = Control.MouseDoubleClickEvent, Source = row };
             list.RaiseEvent(click);
-            Check(Clock() is { Width: 320, Height: 360 } && Equals(action.Content, "닫기"),
+            Check(Clock() is { Width: 288, Height: 324 } && Equals(action.Content, "닫기"),
                 "Double-click must use the saved compact size and update the row action.");
             var openOnly = Visuals<CheckBox>(manager).Single();
             openOnly.IsChecked = true;
@@ -535,9 +537,13 @@ internal static class WidgetSessionChecks
             clockWindow.Width = clockWindow.MinWidth;
             clockWindow.UpdateLayout();
             var caption = (Button)clockWindow.Template.FindName("SettingsButton", clockWindow);
-            Check(caption is { IsVisible: true, IsEnabled: true } && Equals(caption.Content, "위젯 설정") &&
-                caption.ActualWidth > 50 && caption.TranslatePoint(new Point(), clockWindow).X + caption.ActualWidth < clockWindow.ActualWidth,
-                "The caption needs a readable, clickable settings button even at minimum width with the optional toolbar hidden.");
+            var titleBar = (Border)clockWindow.Template.FindName("TitleBar", clockWindow);
+            var captionAction = (Button)clockWindow.Template.FindName("WidgetActionButton", clockWindow);
+            Check(clockWindow.IsDesktopWidget && titleBar.ActualHeight <= 36 && Equals(titleBar.Background, Brushes.Transparent) && !captionAction.IsVisible,
+                "The widget needs an integrated glass caption and must honor the optional toolbar setting.");
+            Check(caption is { IsVisible: true, IsEnabled: true, Content: Geometry } && AutomationProperties.GetName(caption) == "위젯 설정" &&
+                caption.ActualWidth >= 26 && caption.TranslatePoint(new Point(), clockWindow).X + caption.ActualWidth < clockWindow.ActualWidth,
+                "The compact caption needs an accessible, clickable settings button even at minimum width.");
             clockWindow.Width = 320;
             ((IInvokeProvider)new ButtonAutomationPeer(caption).GetPattern(PatternInterface.Invoke)).Invoke();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);

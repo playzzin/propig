@@ -77,7 +77,11 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
             if (disposed) return;
             var options = environment.CreateCoreWebView2ControllerOptions();
             if (marketProfile != null) options.ProfileName = marketProfile;
+            ProPigWindow.PrepareWebWidgetSurface(web);
             await web.EnsureCoreWebView2Async(environment, options);
+            if (disposed) return;
+
+            await ProPigWindow.ApplyWebWidgetSurface(web);
             if (disposed) return;
 
             var core = web.CoreWebView2;

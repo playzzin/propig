@@ -13,14 +13,17 @@ internal static class WidgetPresentation
 
     internal static Size DefaultSize(WidgetEntry entry) => entry.Id switch
     {
-        "habit" => new(348, 570),
-        "market" => new(665, 650),
-        _ when entry.UsesMenuPage => new(780, 650),
-        _ => new(374, 550)
+        "habit" => new(320, 478),
+        "memo" or "todo" => new(320, 410),
+        "clock" or "calendar" => new(306, 392),
+        "system" => new(344, 462),
+        "market" => new(560, 560),
+        _ when entry.UsesMenuPage => new(690, 565),
+        _ => new(332, 430)
     };
 
     internal static (string Label, Size Size)[] Sizes(WidgetEntry entry) =>
-        [("작게", new(320, 360)), ("기본", DefaultSize(entry)), ("넓게", new(900, 680))];
+        [("작게", new(288, 324)), ("기본", DefaultSize(entry)), ("넓게", new(900, 680))];
 
     // Only registered parts take effect. Layout files from older or newer versions remain readable.
     internal static WidgetPart[] Parts(string id) => id switch

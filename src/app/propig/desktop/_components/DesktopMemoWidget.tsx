@@ -226,7 +226,7 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
   return (
     <main className={styles.widget} aria-label="메모 위젯">
       <header className={styles.heading}>
-        <h1>{showArchive ? '보관함' : '메모'}</h1>
+        <h1 data-memo-heading={showArchive ? 'archive' : 'list'}>{showArchive ? '보관함' : '메모'}</h1>
         <button className={styles.primary} type="button" ref={newButton} disabled={!ready}
           aria-keyshortcuts="Control+N" onClick={newNote}>
           <Plus size={17} aria-hidden="true" /> 새 메모
