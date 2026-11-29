@@ -129,7 +129,7 @@ internal sealed partial class HabitApp
                     foreach (var part in WidgetPresentation.Parts(entry.Id)) changedParts[(entry.Id, part.Key)] = true;
                     changedParts[(entry.Id, WidgetPresentation.Toolbar)] = true;
                     Apply();
-                }, entry == WidgetEntry.Habit ? ChooseHabits : null);
+                }, () => OpenManagedWidget(entry, activate: true), entry == WidgetEntry.Habit ? ChooseHabits : null);
             settings.Window.Owner = owner
                 ?? (WidgetWindow(entry) is { IsVisible: true, WindowState: not WindowState.Minimized } parent ? parent : null)
                 ?? (main.IsVisible && main.WindowState != WindowState.Minimized ? main : null);
@@ -150,7 +150,7 @@ internal sealed partial class HabitApp
         if (placement is { Width: double w, Height: double h } && w > 0 && h > 0 && double.IsFinite(w) && double.IsFinite(h))
             size = new Size(w, h);
         if (WidgetWindow(entry) is { IsLoaded: true } open && !open.RestoreBounds.IsEmpty) size = open.RestoreBounds.Size;
-        settings.Refresh(placement, size);
+        settings.Refresh(placement, size, IsWidgetOpen(entry));
     }
 
     private void ChooseHabits()
@@ -253,6 +253,7 @@ internal sealed partial class HabitApp
         {
             if (window.UnloadRequested) changedActive[(entry, uid)] = false;
             FlushPlacement();
+            RefreshSettings(entry);
         };
         window.Show();
         if (!restore)
@@ -261,6 +262,7 @@ internal sealed partial class HabitApp
             FlushPlacement();
         }
         manager.Refresh();
+        RefreshSettings(entry);
     }
 
     private void SchedulePlacementSave(TimeSpan delay)
