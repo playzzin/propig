@@ -16,12 +16,16 @@ internal static class PcWidgetWindows
         (DesktopSurface.Market,"market","국내 증시")
     ];
     internal static string? PanelId(DesktopSurface surface) => Panels.FirstOrDefault(p => p.Surface == surface).Id;
+
+    internal static WidgetEntry? SettingsEntry(string target) =>
+        target.Split('/') is ["settings", var panel] && Panels.Any(p => p.Id == panel) ? WidgetEntry.ById(panel) : null;
+
     internal static string? FromCommandLine(string[] args)
     {
         const string scheme = "propig-widgets:";
         if (args.Length != 1 || args[0].Length > 140 || !args[0].StartsWith(scheme,StringComparison.Ordinal)) return null;
         var target = args[0][scheme.Length..];
-        if (WidgetEntry.ById(target) != null) return target;
+        if (WidgetEntry.ById(target) != null || SettingsEntry(target) != null) return target;
         var parts = target.Split('/');
         if (parts is ["dock", var action] && PcWidgetActions.Names.ContainsKey(action)) return target;
         return parts is ["press", var device, var version, var slot] && Guid.TryParseExact(device,"N",out _)

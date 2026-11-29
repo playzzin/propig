@@ -8,6 +8,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -84,8 +86,13 @@ internal static class WidgetSessionChecks
         Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet().SetEquals(["clock", "calendar", "market"]),
             "Private menu windows must stay out of guest restore.");
         foreach (var panel in PcWidgetWindows.Panels)
+        {
             Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig/pc-widgets?panel=" + panel.Id)?.Surface == panel.Surface,
                 "Current PC tab should open its own window: " + panel.Id);
+            var target = "settings/" + panel.Id;
+            Check(PcWidgetWindows.FromCommandLine(["propig-widgets:" + target]) == target &&
+                PcWidgetWindows.SettingsEntry(target)?.Surface == panel.Surface, "PC tab should resolve its own settings: " + panel.Id);
+        }
         Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig?windows=dashboard")?.Id == "dashboard" &&
             WidgetEntry.ForMenu("/propig/memos")?.Id == "memo-workspace" && WidgetEntry.ForMenu("/todo-list")?.Id == "todo-planner" &&
             WidgetEntry.ForMenu("/habit-tracker")?.Id == "habit-daily", "Detach the full menu without replacing its quick widget.");
@@ -93,7 +100,9 @@ internal static class WidgetSessionChecks
             WidgetEntry.FromDashboardUrl("https://example.com/todo-list") == null &&
             WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/admin") == null &&
             WidgetEntry.ForMenu("//example.com/propig") == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:calculator/anything"]) == null,
+            PcWidgetWindows.FromCommandLine(["propig-widgets:calculator/anything"]) == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:settings/memo"]) == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:settings/clock/extra"]) == null,
             "Only registered menus on this dashboard can be detached.");
         var memoStorage = DesktopWorkspace.StorageFor(DesktopSurface.MemoWorkspace, FixtureUid);
         Check(memoStorage.Profile != null && memoStorage != DesktopWorkspace.StorageFor(DesktopSurface.MemoWorkspace, "other") &&
@@ -326,6 +335,16 @@ internal static class WidgetSessionChecks
         {
             if (!account) ServeClockFixture();
             Check(main.IsVisible, "Normal launch must display the dashboard.");
+            if (!account)
+            {
+                controller.ActivatePanel("settings/system");
+                Check(Find("시스템 정보 · 위젯 설정") == null, "A signed-out launch must not open a private widget's settings.");
+            }
+            controller.ActivatePanel("settings/" + secondId);
+            var pcSettings = Find(secondLabel + " · 위젯 설정");
+            Check(pcSettings is { IsVisible: true } && pcSettings.Owner == main && SecondWindow() == null,
+                "The PC settings link must open the correct editor without opening the widget.");
+            pcSettings!.Close();
             var menu = Visuals<Menu>(main).Single(m => m.IsVisible);
             var widgets = (MenuItem)menu.Items[0];
             MenuItem Item(string label) => widgets.Items.OfType<MenuItem>().Single(i => Equals(i.Header, label));
@@ -408,8 +427,18 @@ internal static class WidgetSessionChecks
                 "Open-only filtering must use actual live windows.");
             openOnly.IsChecked = false;
             Press(openOnly);
-            ProPigWindow.WidgetSettingsCommand.Execute(null, Clock());
+            var clockWindow = (ProPigWindow)Clock()!;
+            clockWindow.Width = clockWindow.MinWidth;
+            clockWindow.UpdateLayout();
+            var caption = (Button)clockWindow.Template.FindName("SettingsButton", clockWindow);
+            Check(caption is { IsVisible: true, IsEnabled: true } && Equals(caption.Content, "위젯 설정") &&
+                caption.ActualWidth > 50 && caption.TranslatePoint(new Point(), clockWindow).X + caption.ActualWidth < clockWindow.ActualWidth,
+                "The caption needs a readable, clickable settings button even at minimum width with the optional toolbar hidden.");
+            clockWindow.Width = 320;
+            ((IInvokeProvider)new ButtonAutomationPeer(caption).GetPattern(PatternInterface.Invoke)).Invoke();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             settings = Find("시계·날씨 · 위젯 설정")!;
+            Check(settings.Owner == clockWindow, "The caption should open settings on the originating widget.");
             settings.UpdateLayout();
             if (!account) await CheckGuestDocument(Clock()!, () => Display(settings, "7일 예보", true));
             Display(settings, "7일 예보", false);

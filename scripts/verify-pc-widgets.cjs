@@ -677,6 +677,9 @@ async function checkAccountAndBridge() {
   try {
     assert.equal(accounts[0].query.source, 'users/account-a/pcWidgetDevices');
     assert.equal(messages.length, 0, 'a normal page cannot send native requests');
+    const settingsLink = label => view.root.findByProps({ 'aria-label': `${label} Windows 위젯 설정` });
+    assert.equal(settingsLink('시스템 정보').props.href, 'propig-widgets:settings/system');
+    assert.equal(renderedText(settingsLink('시스템 정보')), 'Windows 위젯 설정');
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8), device('a', 'A primary')] }));
     assert.match(renderedText(view.root), /A primary/);
     const chooser = view.root.findByProps({ 'aria-label': '표시할 PC' });
@@ -735,6 +738,8 @@ async function checkAccountAndBridge() {
     try {
       for (const { id, label } of contract.pcPanels) {
         await act(async () => choosePanel(label).props.onClick());
+        assert.equal(settingsLink(label).props.href, `propig-widgets:settings/${id}`);
+        assert.equal(renderedText(settingsLink(label)), '위젯 설정');
         assert.equal(window.location.searchParams.get('panel'), id, `Windows must detach the visible ${id} panel`);
         assert.equal(window.location.searchParams.get('keep'), '1');
         assert.equal(window.location.hash, '#pc');
@@ -759,6 +764,8 @@ async function checkAccountAndBridge() {
   const second = '962b86f5-5b40-4120-b4ec-a93f0faedd13';
   await act(async () => { view = create(element(Board, { requestId: first })); });
   try {
+    assert(!view.root.findAllByType('a').some(link => link.props.href?.startsWith('propig-widgets:settings/')),
+      'standalone widgets use their native caption settings button');
     assert.equal(accounts.length, 2, 'native panel reads its own PC');
     assert.deepEqual(messages[0], { version: 1, requestId: first, type: 'pc-widget-read' });
     await act(async () => { response(second, fixture); response(first, { version: 2 }); });

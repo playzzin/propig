@@ -107,7 +107,9 @@ internal sealed partial class HabitApp
         manager.Window.Activate();
     }
 
-    private void ShowWidgetSettings(WidgetEntry entry)
+    private void ShowWidgetSettings(WidgetEntry entry) => ShowWidgetSettings(entry, null);
+
+    private void ShowWidgetSettings(WidgetEntry entry, Window? owner)
     {
         if (exiting || !entry.CanOpen(firebase.Uid)) return;
         if (settings?.Entry != entry)
@@ -136,8 +138,9 @@ internal sealed partial class HabitApp
                     changedParts[(entry.Id, WidgetPresentation.Toolbar)] = true;
                     Apply();
                 }, entry == WidgetEntry.Habit ? ChooseHabits : null);
-            if (manager?.Window is { IsVisible: true } managerWindow) settings.Window.Owner = managerWindow;
-            else if (WidgetWindow(entry) is { IsVisible: true } parent) settings.Window.Owner = parent;
+            settings.Window.Owner = owner
+                ?? (manager?.Window is { IsVisible: true } managerWindow ? managerWindow : null)
+                ?? (WidgetWindow(entry) is { IsVisible: true, WindowState: not WindowState.Minimized } parent ? parent : null);
             if (settings.Window.Owner != null) settings.Window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
             settings.Window.Closed += (_, _) => settings = null;
             RefreshSettings(entry);
@@ -248,7 +251,7 @@ internal sealed partial class HabitApp
             if (!window.IsLoaded || window.WindowState != WindowState.Normal || exiting || !RememberBounds()) return;
             SchedulePlacementSave(TimeSpan.FromMilliseconds(450));
         }
-        window.AddWidgetMenu(entry, ShowManager, () => ShowWidgetSettings(entry), () => { RememberBounds(); FlushPlacement(); });
+        window.AddWidgetMenu(entry, ShowManager, () => ShowWidgetSettings(entry, window), () => { RememberBounds(); FlushPlacement(); });
         window.ApplyPresentation(initial);
         window.LocationChanged += PlacementChanged;
         window.SizeChanged += (_, e) => { PlacementChanged(window, e); RefreshSettings(entry); };
