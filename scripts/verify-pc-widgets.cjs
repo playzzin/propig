@@ -1039,7 +1039,8 @@ async function checkResponsiveWidgets() {
     }));
     async function open() {
       const page = await context.newPage();
-      await page.setContent('<!doctype html><html lang="ko"><meta charset="utf-8"><style>*,::before,::after{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div></html>');
+      // The hosted app shell also supplies base table-cell padding.
+      await page.setContent('<!doctype html><html lang="ko"><meta charset="utf-8"><style>*,::before,::after{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}th{padding:14px 24px;text-align:left}td{padding:16px 24px}</style><div id="root"></div></html>');
       await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
       await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
       return page;
@@ -1078,6 +1079,16 @@ async function checkResponsiveWidgets() {
             return box.width > 1 && (box.x < -1 || box.right > limit + 1);
           }).map(node => node.getAttribute('aria-label') || node.tagName);
           if (document.documentElement.scrollWidth > limit + 1) outside.push('document');
+          if (document.documentElement.dataset.desktopWidget === 'calendar') {
+            for (const cell of document.querySelectorAll('table th')) {
+              const edges = cell.getBoundingClientRect();
+              const label = document.createRange();
+              label.selectNodeContents(cell);
+              if ([...label.getClientRects()].some(box => box.left < edges.left - 1 || box.right > edges.right + 1)) {
+                outside.push(cell.textContent);
+              }
+            }
+          }
           for (const cell of document.querySelectorAll('[data-widget-part="forecast"] th[scope="row"]')) {
             const edges = cell.getBoundingClientRect();
             for (const date of cell.querySelectorAll('time, span')) {
