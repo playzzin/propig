@@ -132,7 +132,8 @@ internal sealed class DesktopWidgetLayer : IDisposable
         {
             if (!handles.TryGetValue(window, out var hwnd)) continue;
             ConfigureMinimizeBox(hwnd, desktop: iconHost != 0);
-            if (iconHost != 0 && hwnd != selected && window.IsVisible && window.WindowState != WindowState.Minimized)
+            if (iconHost != 0 && hwnd != selected && window.IsVisible && window.WindowState != WindowState.Minimized &&
+                window is not ProPigWindow { AllowsWidgetTopmost: true, Topmost: true })
                 desktopWindows.Add(hwnd);
         }
         if (desktopWindows.Count == 0) return;

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import { CalendarDays, ChartCandlestick, Clock3, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, NotebookPen, PanelsTopLeft, Settings2, Target } from 'lucide-react';
@@ -10,13 +10,13 @@ import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
 import { CalendarPanel } from './ClockCalendar';
 import { WeatherPanel } from './WeatherPanel';
 import { UsageNotes } from './UsageNotes';
-import { DockPanel, MiraBoxPanel, SystemPanel, UsagePanel } from './DevicePanels';
-import { isPcPanel, pcPanels, readPcSnapshot, type PcPanel, type PcSnapshot } from './pcSnapshot';
+import { DockPanel, MiraBoxPanel, StandaloneMiraBoxPanel, SystemPanel, UsagePanel } from './DevicePanels';
+import { isPcPanel, pcPanels, readLocalMiraBox, readPcSnapshot, type LocalMiraBox, type PcPanel, type PcSnapshot } from './pcSnapshot';
 import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
 type Cloud = { uid: string; devices: Device[]; failed?: boolean };
-type Native = { requestId: string; sample: PcSnapshot; sharing: boolean; removing: boolean; cloudStatus: string; result: string };
+type Native = { requestId: string; sample: PcSnapshot; sharing: boolean; removing: boolean; cloudStatus: string; result: string; localMiraBox: LocalMiraBox | null };
 type Bridge = {
   postMessage: (data: object) => void;
   addEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
@@ -35,9 +35,10 @@ const initialPanel = (): PcPanel => { const p = new URLSearchParams(window.locat
 const serverPanel = (): PcPanel => 'system';
 const bridge = () => (window as Window & {chrome?: {webview?: Bridge}}).chrome?.webview;
 
-function useNativeWidget(requestId?: string) {
+function useNativeWidget(requestId?: string, standaloneMira = false) {
   const [state, setState] = useState<Native | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const localPending = useRef<string | null>(null);
   const send = useCallback((target?: string) => {
     if (!requestId) return;
     bridge()?.postMessage({ version: 1, requestId, type: target ? 'pc-widget-action' : 'pc-widget-read', ...(target && {target}) });
@@ -50,9 +51,13 @@ function useNativeWidget(requestId?: string) {
       const sample = readPcSnapshot(data.data?.sample);
       if (!sample) return;
       setState(previous => ({ requestId, sample, sharing: data.data.sharing === true, removing: data.data.removing === true,
+        localMiraBox: standaloneMira ? readLocalMiraBox(data.localMiraBox) : null,
         cloudStatus: typeof data.data.cloudStatus === 'string' ? data.data.cloudStatus : '',
         result: typeof data.result === 'string' ? data.result : previous?.requestId === requestId ? previous.result : '' }));
-      if (typeof data.result === 'string') setWaiting(false);
+      if (typeof data.result === 'string') {
+        localPending.current = null;
+        setWaiting(false);
+      }
     };
     host.addEventListener('message', receive);
     const read = () => { if (document.visibilityState !== 'hidden') send(); };
@@ -60,9 +65,18 @@ function useNativeWidget(requestId?: string) {
     const interval = window.setInterval(read, 4000);
     document.addEventListener('visibilitychange', read);
     return () => { host.removeEventListener('message', receive); clearInterval(interval); document.removeEventListener('visibilitychange', read); };
-  }, [requestId, send]);
+  }, [requestId, send, standaloneMira]);
   const action = (id: string) => { setWaiting(true); send(id); };
-  return { native: state?.requestId === requestId ? state : null, waiting, action };
+  const pressLocal = (index: number, layoutId: number) => {
+    if (!standaloneMira || !requestId || waiting || localPending.current === requestId) return;
+    localPending.current = requestId;
+    action('mira-key/' + layoutId + '/' + index);
+  };
+  const refresh = () => {
+    setState(previous => previous?.requestId === requestId && previous ? { ...previous, result: '' } : previous);
+    send();
+  };
+  return { native: state?.requestId === requestId ? state : null, waiting, action, pressLocal, refresh };
 }
 
 function useCloudDevices(uid: string | undefined) {
@@ -104,7 +118,9 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const [deviceId, chooseDevice] = useState('');
   const [settings, setSettings] = useState(false);
   const [now, setNow] = useState(0);
-  const {native, waiting, action} = useNativeWidget(panel === 'market' ? undefined : requestId);
+  const standaloneMira = desktop && panel === 'mirabox';
+  const {native, waiting, action, pressLocal, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId, standaloneMira);
+  const localMiraView = standaloneMira && (!native || !!native.localMiraBox);
   const cloud = useCloudDevices(desktop || localPanel ? undefined : currentUser?.uid);
   useEffect(() => {
     let active = true;
@@ -127,8 +143,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     if (desktop) action('key/' + layoutId + '/' + index);
     else if (device) window.location.href = 'propig-widgets:press/' + device.id + '/' + layoutId + '/' + index;
   };
-  return <main className={styles.board} data-compact={desktop || undefined}>
-    <header className={styles.heading}>
+  return <main className={styles.board} data-compact={desktop || undefined} data-local-mira={localMiraView || undefined}>
+    {!localMiraView && <header className={styles.heading}>
       <div className={styles.title}><Monitor size={22} aria-hidden="true"/><h1>PC 위젯</h1></div>
       <div className={styles.actions}>
         {panel !== 'market' && (desktop ? <button type="button" className={styles.option} aria-expanded={settings} onClick={() => setSettings(!settings)}>
@@ -138,7 +154,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
           <Settings2 size={16} aria-hidden="true"/>{isWindowsDashboard ? '위젯 설정' : 'Windows 위젯 설정'}
         </a>}
       </div>
-    </header>
+    </header>}
     {!desktop && <section className={styles.everyday} aria-labelledby="everyday-widgets-title">
       <h2 id="everyday-widgets-title">생활 위젯</h2>
       <p>그뚠뎃에서 바탕화면 위젯으로 열립니다.</p>
@@ -157,7 +173,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {pcPanels.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
-    {!localPanel && <div className={styles.status}>
+    {!localPanel && !localMiraView && <div className={styles.status}>
       <span className={styles.dot} data-live={!!sample && now - sample.sampledAt <= 180_000 || undefined}/>{status}
       {cloud && cloud.devices.length > 1 && <select aria-label="표시할 PC" value={device?.id ?? ''} onChange={e => chooseDevice(e.target.value)}>
         {cloud.devices.map(row => <option key={row.id} value={row.id}>PC · {row.id.slice(-6).toUpperCase()}</option>)}
@@ -187,10 +203,14 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {panel === 'calendar' && <CalendarPanel/>}
       {panel === 'usage' && <><UsagePanel usage={sample?.usage ?? null}/>
         {desktop && onPc && <UsageNotes key={requestId} action={action} waiting={waiting} usage={sample?.usage ?? null}/>}</>}
-      {panel === 'mirabox' && <MiraBoxPanel mirabox={sample?.mirabox ?? null} onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}/>}
+      {panel === 'mirabox' && (localMiraView
+        ? <StandaloneMiraBoxPanel deck={native?.localMiraBox ?? null} summary={sample?.mirabox ?? null} result={native?.result}
+            waiting={waiting} settings={settings} onSettings={() => setSettings(!settings)} onRefresh={refresh} onPress={pressLocal}
+            onControls={() => action('mira-controls')}/>
+        : <MiraBoxPanel mirabox={sample?.mirabox ?? null} onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}/>)}
       {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop}/>}
       {panel === 'market' && <MarketDashboard compact={desktop}/>}
     </section>
-    {native?.result && <p className={styles.help} role="status">{native.result}</p>}
+    {!localMiraView && native?.result && <p className={styles.help} role="status">{native.result}</p>}
   </main>;
 }

@@ -45,6 +45,17 @@ const speedTestView = load('InternetSpeedTest.tsx', { './measureInternetSpeed': 
 const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView });
 const sourceTime = Date.parse('2024-02-29T14:59:00Z'); // 23:59 on leap day in Korea
 const layoutId = 1_812_365_004_517;
+const fixtureArt = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRfcAAAAASUVORK5CYII=';
+const localMira = {
+  updatedAt: sourceTime, online: true, hasPage: true, layoutId: layoutId + 1, profileTitle: '테스트 프로필',
+  slots: [
+    { index: 7, kind: '웹', title: '테스트 링크', art: fixtureArt, mode: 'local' },
+    { index: 8, kind: '폴더', title: '테스트 폴더', art: 'https://example.invalid/private.png', mode: 'local' },
+    { index: 21, kind: '단축키', title: '테스트 단축키', art: 'iVBORw0KGgo=', mode: 'hardware' },
+    { index: 30, kind: 'GitHub', title: '테스트 알림', mode: 'confirm' },
+    { index: 31, kind: '앱', title: '테스트 앱', mode: 'local' },
+  ],
+};
 const gib = 1024 ** 3;
 const drives = [
   { letter: 'C:', totalBytes: 128 * gib, freeBytes: 32 * gib },
@@ -148,6 +159,21 @@ function checkDecoder() {
   assert(!('weather' in snapshot));
   assert.equal(snapshot.mirabox.online, null);
   assert.equal(snapshot.mirabox.layoutId, layoutId);
+  const withPrivateMira = contract.readPcSnapshot({
+    ...fixture, localMiraBox: localMira, mirabox: {...fixture.mirabox, profileTitle: localMira.profileTitle,
+      slots: [{index: 7, label: '웹', runnable: true, title: '테스트 링크', art: fixtureArt}]},
+  });
+  assert.equal(withPrivateMira.localMiraBox, undefined);
+  assert.equal(withPrivateMira.mirabox.profileTitle, undefined);
+  assert.deepEqual(withPrivateMira.mirabox.slots, [{index: 7, label: '웹', runnable: true}]);
+  const localDeck = contract.readLocalMiraBox({
+    ...localMira, slots: [...localMira.slots, {index: 7, kind: '앱'}, {index: 32, kind: '앱'}],
+  });
+  assert.equal(localDeck.slots.length, 5);
+  assert.equal(localDeck.slots[0].art, 'data:image/png;base64,' + fixtureArt);
+  assert.equal(localDeck.slots[1].art, null);
+  assert.equal(contract.readLocalMiraBox({...localMira, online: false}).layoutId, null);
+  assert.equal(contract.readLocalMiraBox({...localMira, hasPage: false}).slots.length, 0);
   for (const invalidLayout of [undefined, 0, -1, '2', 3.5, Number.MAX_SAFE_INTEGER + 1]) {
     assert.equal(readPcSnapshot({ ...fixture, mirabox: { ...fixture.mirabox, layoutId: invalidLayout } }).mirabox.layoutId, null);
   }
@@ -774,8 +800,8 @@ async function checkAccountAndBridge() {
     }
   } finally { await act(async () => view.unmount()); }
 
-  const response = (id, data) => bridge.dispatchEvent(new MessageEvent('message', {
-    data: { version: 1, requestId: id, type: 'pc-widget-state', data: { sample: data, sharing: false } },
+  const response = (id, data, localMiraBox, result) => bridge.dispatchEvent(new MessageEvent('message', {
+    data: { version: 1, requestId: id, type: 'pc-widget-state', data: { sample: data, sharing: false }, localMiraBox, result },
   }));
   auth.currentUser = { uid: 'account-a' };
   const first = '2f72dd63-74df-4768-ad80-836fb7f73122';
@@ -790,7 +816,8 @@ async function checkAccountAndBridge() {
     assert.deepEqual(messages[0], { version: 1, requestId: first, type: 'pc-widget-read' });
     await act(async () => { response(second, fixture); response(first, { version: 2 }); });
     assert.doesNotMatch(renderedText(view.root), /Fixture CPU/);
-    await act(async () => response(first, { ...fixture, system: { ...fixture.system, hardware } }));
+    await act(async () => response(first, { ...fixture, system: { ...fixture.system, hardware } }, localMira));
+    assert.doesNotMatch(renderedText(view.root), /테스트 프로필|테스트 링크/);
     const section = part => view.root.findAllByType('details').find(node => node.props['data-widget-part'] === part);
     assert.equal(section('cpu').props.open, true);
     assert.match(renderedText(section('cpu')), /Fixture CPU · 16코어 · 32스레드/);
@@ -816,6 +843,30 @@ async function checkAccountAndBridge() {
     assert.deepEqual(messages.at(-1), {
       version: 1, requestId: second, type: 'pc-widget-action', target: 'key/' + layoutId + '/31',
     });
+    await act(async () => response(first, fixture, localMira, '오래된 응답'));
+    assert.doesNotMatch(renderedText(view.root), /테스트 프로필|오래된 응답/);
+    await act(async () => response(second, fixture, localMira, '준비됨'));
+    assert.equal(view.root.findAllByType('li').length, 32);
+    assert.match(renderedText(view.root), /테스트 프로필/);
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /준비됨/);
+    const clickLocal = view.root.findByProps({ 'aria-label': '8번 키, 테스트 링크 실행' }).props.onClick;
+    const beforePress = messages.length;
+    await act(async () => { clickLocal(); clickLocal(); });
+    assert.equal(messages.length, beforePress + 1, 'only one local key action can be pending');
+    assert.equal(messages.at(-1).target, 'mira-key/' + localMira.layoutId + '/7');
+    await act(async () => response(second, fixture, localMira));
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /요청하는 중/);
+    const changed = {...localMira, layoutId: localMira.layoutId + 2};
+    await act(async () => response(second, fixture, changed, '키 배치가 변경되었습니다.'));
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /키 배치가 변경/);
+    const refresh = view.root.findAllByType('button').find(button => renderedText(button) === '새로고침');
+    await act(async () => refresh.props.onClick());
+    assert.equal(messages.at(-1).type, 'pc-widget-read');
+    assert.doesNotMatch(renderedText(view.root.findByProps({role: 'status'})), /키 배치가 변경/);
+    await act(async () => view.root.findByProps({ 'aria-label': '31번 키, 테스트 알림 실행 확인' }).props.onClick());
+    assert.equal(messages.at(-1).target, 'mira-key/' + changed.layoutId + '/30');
+    await act(async () => response(second, fixture, {...changed, online: false}, '기기 오프라인'));
+    assert.equal(view.root.findAllByProps({ 'aria-label': '8번 키, 테스트 링크 실행' }).length, 0);
   } finally {
     await act(async () => view.unmount());
     window.location.search = '';
@@ -1030,7 +1081,7 @@ async function checkResponsiveWidgets() {
     } }],
     stdin: { loader: 'tsx', resolveDir: repo, contents: `
       import {createRoot} from 'react-dom/client';
-      import {SystemPanel, MiraBoxPanel} from './src/app/propig/pc-widgets/DevicePanels';
+      import {SystemPanel, MiraBoxPanel, StandaloneMiraBoxPanel} from './src/app/propig/pc-widgets/DevicePanels';
       import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
       import {WeatherPanel} from './src/app/propig/pc-widgets/WeatherPanel';
       import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
@@ -1052,11 +1103,14 @@ async function checkResponsiveWidgets() {
       window.showWidget = (id, sample, desktop) => {
         const content = {system: <SystemPanel system={sample.system} sensors={sample.sensors}/>,
           mirabox: <MiraBoxPanel mirabox={sample.mirabox} onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
+          'mirabox-local': <StandaloneMiraBoxPanel deck={sample.localMira} summary={sample.mirabox} settings={false} waiting={false}
+            onSettings={() => {}} onControls={() => {}} onRefresh={() => { window.refreshCount = (window.refreshCount ?? 0) + 1; }}
+            onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
           calendar: <CalendarPanel/>, clock: <WeatherPanel externalLinks={false}/>, memo: <Memo/>,
           'memo-list': <Memo key="memo-list" openNote={note => { window.openedMemo = note; }}/>,
           'memo-note': <Memo key={'memo-' + sample.note.id} detached={sample.note} flushRequestId="fixture-memo"/>, todo: <Todo/>}[id];
-        const pc = ['system', 'calendar', 'clock', 'mirabox'].includes(id);
-        const surface = pc ? <main className={board.board} data-compact={desktop || undefined}>{content}</main> : content;
+        const pc = ['system', 'calendar', 'clock', 'mirabox', 'mirabox-local'].includes(id);
+        const surface = pc ? <main className={board.board} data-compact={desktop || undefined} data-local-mira={id === 'mirabox-local' || undefined}>{content}</main> : content;
         const viewport = pc && desktop ? <div className={session.workspace}>{surface}</div> : surface;
         root.render(desktop ? <DesktopLayout>{viewport}</DesktopLayout> : viewport);
       };
@@ -1086,7 +1140,8 @@ async function checkResponsiveWidgets() {
       return page;
     }
     const page = await open(), web = await open();
-    const sample = { system: workstationReadings({ drives, network }), sensors: fixture.sensors, mirabox: fixture.mirabox };
+    const sample = { system: workstationReadings({ drives, network }), sensors: fixture.sensors, mirabox: fixture.mirabox,
+      localMira: contract.readLocalMiraBox({...localMira, updatedAt: Date.now()}) };
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
       await target.evaluate(({ id, sample, desktop }) => {
         if (desktop) document.documentElement.dataset.desktopWidget = id;
@@ -1231,6 +1286,34 @@ async function checkResponsiveWidgets() {
     await checkSizes('mirabox', 'ol > li', 4, 8);
     await lastKey.click();
     assert.deepEqual(await page.evaluate(() => window.pressedKey), [31, layoutId], 'resizing keeps keys tied to their original device positions');
+
+    await page.setViewportSize({width: 782, height: 468}); // 800×520 DIPs minus the native frame and resize edges.
+    await render(page, 'mirabox-local');
+    const localGrid = page.getByRole('list', {name: '현재 페이지 키 배치'});
+    const cells = localGrid.locator('li');
+    await localGrid.waitFor();
+    assert.equal(await cells.count(), 32);
+    const shell = page.locator('main[data-local-mira]');
+    assert(await shell.evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'all keys and the status fit the default client area');
+    const painted = cells.nth(7).locator('img');
+    await painted.waitFor();
+    assert(await painted.evaluate(el => el.complete && el.naturalWidth > 0), 'profile key art reaches the rendered key');
+    assert.equal(await cells.nth(8).locator('svg').count(), 1, 'absent profile art uses the kind icon');
+    await cells.nth(21).locator('svg').waitFor();
+    assert.equal(await cells.nth(21).getAttribute('data-mode'), 'hardware');
+    assert.equal(await cells.nth(22).getAttribute('data-mode'), 'empty');
+    const refresh = page.getByRole('button', {name: '새로고침'});
+    await page.keyboard.press('Tab');
+    assert(await refresh.evaluate(el => el === document.activeElement), 'refresh is reachable with Tab');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.refreshCount), 1);
+    const localKey = page.getByRole('button', {name: '8번 키, 테스트 링크 실행'});
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    assert(await localKey.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Space');
+    assert.deepEqual(await page.evaluate(() => window.pressedKey), [7, localMira.layoutId]);
+    await checkSizes('standalone MiraBox', 'ol > li', 8, 8);
 
     await render(page, 'memo-list');
     await page.getByRole('button', { name: '검토 메모 열기' }).waitFor();

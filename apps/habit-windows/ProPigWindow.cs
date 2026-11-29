@@ -29,6 +29,11 @@ internal sealed class ProPigWindow : Window
     public static readonly RoutedCommand WidgetSettingsCommand = new();
     public static readonly RoutedCommand ToggleWidgetCollapseCommand = new();
     public static readonly RoutedCommand WidgetActionCommand = new();
+    public static readonly RoutedCommand ToggleWidgetTopmostCommand = new();
+    private static readonly DependencyPropertyKey AllowsWidgetTopmostPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(AllowsWidgetTopmost), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
+    public static readonly DependencyProperty AllowsWidgetTopmostProperty = AllowsWidgetTopmostPropertyKey.DependencyProperty;
+    public bool AllowsWidgetTopmost => (bool)GetValue(AllowsWidgetTopmostProperty);
     private static readonly DependencyPropertyKey IsDesktopWidgetPropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(IsDesktopWidget), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
     public static readonly DependencyProperty IsDesktopWidgetProperty = IsDesktopWidgetPropertyKey.DependencyProperty;
@@ -157,6 +162,12 @@ internal sealed class ProPigWindow : Window
         CommandBindings.Add(new CommandBinding(WidgetActionCommand, (_, _) => action()));
     }
 
+    internal void EnableWidgetTopmost()
+    {
+        SetValue(AllowsWidgetTopmostPropertyKey, true);
+        CommandBindings.Add(new CommandBinding(ToggleWidgetTopmostCommand, (_, _) => Topmost = !Topmost));
+    }
+
     internal Rect WidgetBounds
     {
         get
@@ -179,6 +190,14 @@ internal sealed class ProPigWindow : Window
         else Height = size.Height;
         Left = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - size.Width));
         Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - Height));
+    }
+
+    internal void FitToMonitorWorkArea()
+    {
+        var work = MonitorWorkArea();
+        var size = new Size(Math.Clamp(Width, MinWidth, Math.Max(MinWidth, work.Width)),
+            Math.Clamp(Height, MinHeight, Math.Max(MinHeight, work.Height)));
+        SetWidgetSize(size, work);
     }
 
     private void ToggleWidgetCollapse()

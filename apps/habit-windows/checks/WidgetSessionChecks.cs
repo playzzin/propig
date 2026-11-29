@@ -30,6 +30,8 @@ internal static class WidgetSessionChecks
     private struct NativeBounds { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint hwnd, out NativeBounds bounds);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(nint hwnd, int index);
 
     private static void Check(bool condition, string message)
     {
@@ -389,6 +391,52 @@ internal static class WidgetSessionChecks
                 Display(pcSettings, "메인보드", false);
             }
             pcSettings!.Close();
+            if (account)
+            {
+                controller.ActivatePanel("mirabox");
+                var deck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
+                var work = deck.MonitorWorkArea();
+                var expected = new Size(Math.Min(800, work.Width), Math.Min(520, work.Height));
+                Check(deck.WidgetBounds.Size == expected && work.Contains(deck.WidgetBounds),
+                    "MiraBox opens at 800×520 DIPs where the current monitor's working area allows.");
+                var dpi = VisualTreeHelper.GetDpi(deck);
+                var pixels = PixelBounds(deck);
+                Check(Math.Abs(pixels[2] - expected.Width * dpi.DpiScaleX) <= 1 &&
+                    Math.Abs(pixels[3] - expected.Height * dpi.DpiScaleY) <= 1,
+                    "The landscape dimensions map to the monitor's physical pixel scale.");
+                deck.UpdateLayout();
+                var pin = (Button)deck.Template.FindName("TopmostButton", deck);
+                var native = new WindowInteropHelper(deck).Handle;
+                bool IsPinned() => (GetWindowLong(native, -20) & 8) != 0;
+                Check(pin is { IsVisible: true, IsEnabled: true, Focusable: true } && !IsPinned() &&
+                    AutomationProperties.GetName(pin) == "항상 위 켜기", "MiraBox starts unpinned with an accessible caption control.");
+                var toggle = (IInvokeProvider)new ButtonAutomationPeer(pin).GetPattern(PatternInterface.Invoke);
+                toggle.Invoke();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                main.Activate();
+                await Task.Delay(2200); // Allow the desktop layer to rearrange inactive windows.
+                Check(deck.Topmost && IsPinned() && AutomationProperties.GetName(pin) == "항상 위 끄기",
+                    "Pinning the MiraBox survives desktop layering while it is inactive.");
+                toggle.Invoke();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Check(!deck.Topmost && !IsPinned(), "Toggling again returns MiraBox to ordinary widget layering.");
+                deck.SetWidgetSize(new Size(452, 344), work);
+                controller.ActivatePanel("settings/mirabox");
+                var deckSettings = Find("MiraBox · 위젯 설정")!;
+                deckSettings.UpdateLayout();
+                var defaults = Visuals<RadioButton>(deckSettings).Single(button => Equals(button.Content, "기본"));
+                Press(defaults);
+                Check(deck.WidgetBounds.Size == expected, "The settings default restores the same landscape size.");
+                deckSettings.Close();
+                deck.SetWidgetSize(new Size(452, 344), work);
+                var savedDeck = deck.WidgetBounds;
+                deck.RequestClose();
+                controller.ActivatePanel("mirabox");
+                var reopenedDeck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
+                Check(reopenedDeck.WidgetBounds == savedDeck, "MiraBox reopens at its saved custom bounds.");
+                reopenedDeck.RequestClose();
+                Console.WriteLine($"PASS MiraBox default, working area, saved placement and pin toggle at {dpi.DpiScaleX:P0} Windows DPI.");
+            }
             MenuItem Item(string label)
             {
                 var menu = Visuals<Menu>(main).Single(m => m.IsVisible);
@@ -539,6 +587,8 @@ internal static class WidgetSessionChecks
             var caption = (Button)clockWindow.Template.FindName("SettingsButton", clockWindow);
             var titleBar = (Border)clockWindow.Template.FindName("TitleBar", clockWindow);
             var captionAction = (Button)clockWindow.Template.FindName("WidgetActionButton", clockWindow);
+            var clockPin = (Button)clockWindow.Template.FindName("TopmostButton", clockWindow);
+            Check(!clockPin.IsVisible && !clockWindow.Topmost, "Ordinary widgets keep their existing window layering and controls.");
             Check(clockWindow.IsDesktopWidget && titleBar.ActualHeight <= 36 && Equals(titleBar.Background, Brushes.Transparent) && !captionAction.IsVisible,
                 "The widget needs an integrated glass caption and must honor the optional toolbar setting.");
             Check(caption is { IsVisible: true, IsEnabled: true, Content: Geometry } && AutomationProperties.GetName(caption) == "위젯 설정" &&

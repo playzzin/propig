@@ -17,6 +17,7 @@ internal static class WidgetPresentation
         "memo" or "todo" => new(320, 410),
         "clock" or "calendar" => new(306, 392),
         "system" => new(344, 462),
+        "mirabox" => new(800, 520),
         "market" => new(560, 560),
         _ when entry.UsesMenuPage => new(690, 565),
         _ => new(332, 430)

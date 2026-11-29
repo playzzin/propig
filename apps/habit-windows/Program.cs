@@ -397,6 +397,11 @@ internal sealed partial class HabitApp
 
         if (market) window.SetWidgetAction("웹에서 보기", () => OpenWebApp("/propig/market"));
         else if (memo == null) window.SetWidgetAction("위젯 관리", ShowManager);
+        if (surface == DesktopSurface.MiraBox)
+        {
+            window.EnableWidgetTopmost();
+            window.Loaded += (_, _) => window.FitToMonitorWorkArea();
+        }
         var body = new ContentControl
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,

@@ -59,6 +59,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     };
     private readonly FirebaseHabits firebase;
     private readonly PcWidgetHub? pcWidgets;
+    private readonly PcMiraBoxDevice.Reader? localMiraBox;
     private readonly Action<string>? openPcPanel;
     private bool actionPending;
     private readonly Action? recordsChanged;
@@ -113,6 +114,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         this.surface = surface;
         storage = StorageFor(surface, uid);
         this.pcWidgets = surface != DesktopSurface.Market && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
+        if (surface == DesktopSurface.MiraBox && this.pcWidgets != null) localMiraBox = PcMiraBoxDevice.CreateLocalReader();
         if (surface == DesktopSurface.Memo)
         {
             this.openWidget = openWidget;
@@ -353,13 +355,18 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     private void PostPcReply(string id, int document, string? result = null)
     {
-        if (disposed || failed || id != requestId || document != navigation || firebase.Uid != AccountUid ||
-            pcWidgets == null || web.CoreWebView2 is not { } core || !IsWorkspacePage(core.Source)) return;
+        if (!IsConnectedDocument(id, document) || pcWidgets == null || web.CoreWebView2 is not { } core) return;
         var json = JsonSerializer.Serialize(new { type = "pc-widget-state", version = ProtocolVersion, requestId = id,
-            data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System), result }, PcWidgetSampler.Json);
+            data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System),
+            localMiraBox = localMiraBox?.ReadLocal(), result }, PcWidgetSampler.Json);
+        if (!IsConnectedDocument(id, document)) return;
         try { core.PostWebMessageAsJson(json); }
         catch (Exception e) when (e is COMException or InvalidOperationException) { }
     }
+
+    private bool IsConnectedDocument(string id, int document) =>
+        connected && !disposed && !failed && !lifetime.IsCancellationRequested && id == requestId && document == navigation &&
+        firebase.Uid == AccountUid && IsWorkspacePage(web.CoreWebView2?.Source);
 
     private async Task PcAction(string id, int document, string? target)
     {
@@ -371,6 +378,10 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 await pcWidgets!.ChangeSharing(AccountUid, target == "share-on");
                 PostPcReply(id, document, target == "share-on" ? "웹 공유를 켰습니다." : "측정값 공유를 중지했습니다.");
             }
+            else if (localMiraBox != null && target?.Split('/') is ["mira-key", var localVersion, var localSlot] &&
+                PcWidgetWindows.ValidKey(localVersion, localSlot, out var localLayout, out var localIndex))
+                PostPcReply(id, document, pcWidgets!.PressLocalMiraKey(localMiraBox, Window.GetWindow(this), localLayout, localIndex,
+                    () => IsConnectedDocument(id, document)));
             else if (target?.Split('/') is ["key", var version, var slot] && PcWidgetWindows.ValidKey(version,slot,out var layout,out var index))
                 PostPcReply(id, document, pcWidgets!.PressKey(Window.GetWindow(this), AccountUid, layout, index));
             else PostPcReply(id, document, await pcWidgets!.Execute(target, Window.GetWindow(this), AccountUid));
