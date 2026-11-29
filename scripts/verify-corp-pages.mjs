@@ -616,6 +616,8 @@ async function verifyCompanyDashboardExperience(page, viewportName) {
 
   const initialEvidence = await page.evaluate(() => {
     const main = document.querySelector('main#content-area');
+    const intro = document.querySelector('#company-brands #company-brand-intro-video');
+    const firstBrandCard = document.querySelector('#company-brands article');
     return {
       sectionIds: Array.from(main?.children ?? [])
         .filter((element) => element.tagName === 'SECTION')
@@ -625,6 +627,18 @@ async function verifyCompanyDashboardExperience(page, viewportName) {
       businessVideoFrameCount: document.querySelectorAll('iframe[src*="youtube-nocookie.com/embed/"]').length,
       visionSectionCount: document.querySelectorAll('#company-introduction-vision').length,
       brandVideoCount: document.querySelectorAll('#company-brands video').length,
+      intro: intro && {
+        beforeCards: Boolean(firstBrandCard &&
+          (intro.compareDocumentPosition(firstBrandCard) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        title: document.getElementById(intro.getAttribute('aria-labelledby'))?.textContent?.trim(),
+        controls: intro.controls,
+        preload: intro.preload,
+        playsInline: intro.playsInline,
+        autoplay: intro.autoplay,
+        poster: intro.getAttribute('poster'),
+        source: intro.querySelector('source[type="video/mp4"]')?.getAttribute('src'),
+        captions: intro.querySelector('track[kind="captions"][srclang="ko"]')?.getAttribute('src'),
+      },
       brandCards: Array.from(document.querySelectorAll('#company-brands article'), (card) => ({
         heading: card.querySelector('h4')?.textContent?.trim(),
         videos: Array.from(card.querySelectorAll('video'), (video) => ({
@@ -653,8 +667,19 @@ async function verifyCompanyDashboardExperience(page, viewportName) {
     0,
     `${viewportName} company introduction must not render the product introduction video`,
   );
-  assert.equal(initialEvidence.brandVideoCount, expectedBrandCards.length,
-    `${viewportName} company brands must render four video players`);
+  assert.equal(initialEvidence.brandVideoCount, expectedBrandCards.length + 1,
+    `${viewportName} company brands must render the intro and four brand videos`);
+  assert.deepEqual(initialEvidence.intro, {
+    beforeCards: true,
+    title: '그뚠이가 꺼내는 네 브랜드',
+    controls: true,
+    preload: 'none',
+    playsInline: true,
+    autoplay: false,
+    poster: '/videos/corp/brands/company-intro.webp',
+    source: '/videos/corp/brands/company-intro.mp4',
+    captions: '/videos/corp/brands/company-intro.vtt',
+  }, `${viewportName} company intro must appear above the four brand cards with inline playback`);
   assert.deepEqual(initialEvidence.brandCards, expectedBrandCards.map(([heading, film]) => ({
     heading,
     videos: [{

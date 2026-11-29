@@ -1507,7 +1507,15 @@ export default function Dashboard2Experience({
       {!isCeoVariant ? introductionHero : null}
 
       {!isCeoVariant ? (
-        <BusinessSection id="company-brands" aria-label="회사 브랜드">
+        <BusinessSection
+          id="company-brands"
+          aria-label="회사 브랜드"
+          onPlayCapture={(event) => {
+            for (const video of event.currentTarget.querySelectorAll('video')) {
+              if (video !== event.target && !video.paused) video.pause();
+            }
+          }}
+        >
           <SectionInner>
                   <CompanyBrandIntro>
                     <div>
@@ -1517,11 +1525,25 @@ export default function Dashboard2Experience({
                     <p>업무를 연결하는 ERP, 현장을 잇는 인력공급, 일상을 돕는 대시보드 위젯, 경험을 전하는 웹툰. 서로 다른 브랜드가 SIMPLYPIG의 방향을 함께 만들어갑니다.</p>
                   </CompanyBrandIntro>
 
-                  <CompanyBrandGrid onPlayCapture={(event) => {
-                    for (const video of event.currentTarget.querySelectorAll('video')) {
-                      if (video !== event.target && !video.paused) video.pause();
-                    }
-                  }}>
+                  <CompanyBrandFilm>
+                    <figcaption id="company-brand-intro-title">그뚠이가 꺼내는 네 브랜드</figcaption>
+                    <video
+                      id="company-brand-intro-video"
+                      aria-labelledby="company-brand-intro-title"
+                      controls
+                      playsInline
+                      preload="none"
+                      poster="/videos/corp/brands/company-intro.webp"
+                      width={1280}
+                      height={720}
+                    >
+                      <source src="/videos/corp/brands/company-intro.mp4" type="video/mp4" />
+                      <track kind="captions" src="/videos/corp/brands/company-intro.vtt" srcLang="ko" label="한국어" />
+                      <a href="/videos/corp/brands/company-intro.mp4">회사소개 인트로 영상 열기</a>
+                    </video>
+                  </CompanyBrandFilm>
+
+                  <CompanyBrandGrid>
                     {companyBrandCollection.map((brand) => {
                       const film = `/videos/corp/brands/${brand.id}`;
                       return (
@@ -4157,6 +4179,29 @@ const CompanyBrandIntro = styled.header`
       margin-top: 10px;
       text-align: left;
     }
+  }
+`;
+
+const CompanyBrandFilm = styled.figure`
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto 28px;
+
+  figcaption {
+    margin-bottom: 10px;
+    color: #172033;
+    font-size: 1.05rem;
+    font-weight: 850;
+    word-break: keep-all;
+  }
+
+  video {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 12px;
+    background: #071523;
   }
 `;
 
