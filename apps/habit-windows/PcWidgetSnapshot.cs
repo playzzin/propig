@@ -5,7 +5,8 @@ using Microsoft.Win32;
 
 namespace ProPig.Habits;
 
-internal sealed record PcSystem(long UpdatedAt, double? Cpu, double? Ram, double? Swap, double? Disk, string? CpuName, string? GpuName);
+internal sealed record PcSystem(long UpdatedAt, double? Cpu, double? Ram, double? Swap, double? Disk, string? CpuName, string? GpuName,
+    PcDrive[] Drives, PcNetworkRate? Network);
 internal sealed record PcSensors(long UpdatedAt, double? CpuTemp, double? GpuTemp, double? Gpu, string? CpuTempSource = null);
 internal sealed record PcProvider(string Id, string Status, double? Short, double? Weekly, long? ShortReset, long? WeeklyReset, long? MeasuredAt = null);
 internal sealed record PcDay(string Date, long? Tokens);
@@ -24,6 +25,7 @@ internal sealed class PcWidgetSampler : IDisposable
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly PcWindowsSensors sensors;
     private readonly PcAiUsage ai = new();
+    private readonly PcSystemResources resources = new();
     private ulong previousIdle, previousTotal;
     private PcSnapshot? last;
     private readonly string? cpuName, gpuName;
@@ -68,7 +70,8 @@ internal sealed class PcWidgetSampler : IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         var system = new PcSystem(now, cpu, hasMemory ? Percentage(memory.TotalPhysical, memory.FreePhysical) : null,
-            hasMemory ? Percentage(memory.TotalPage, memory.FreePage) : null, disk, cpuName, gpuName);
+            hasMemory ? Percentage(memory.TotalPage, memory.FreePage) : null, disk, cpuName, gpuName,
+            resources.Drives(), resources.Network());
         return last = new(1, now, system, sensors.Sample(), ai.Sample(), PcMiraBoxDevice.Read());
     }
 

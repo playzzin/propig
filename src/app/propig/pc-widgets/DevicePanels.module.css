@@ -82,6 +82,13 @@
 .resourceMeters, .providerList, .block, .metric { display: grid; min-width: 0; }
 .resourceMeters { gap: .8rem; }
 .providerList, .block { gap: .62rem; }
+.drive { display: grid; gap: .35rem; }
+.driveCapacity { display: flex; flex-wrap: wrap; gap: .15rem .85rem; font-size: .76rem; }
+.driveCapacity > div { display: inline-flex; align-items: baseline; gap: .3rem; }
+.driveCapacity dt, .networkRates dt { color: var(--pc-muted); }
+.networkRates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr)); gap: .55rem .9rem; }
+.networkRates dt { font-size: .78rem; }
+.networkRates dd { font-size: .95rem; font-weight: 650; }
 .metric { align-content: start; gap: .36rem; }
 .metricLine > span, .notice { font-size: .8rem; }
 .metricLine > strong { font-size: .85rem; font-weight: 650; }

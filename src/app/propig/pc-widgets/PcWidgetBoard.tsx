@@ -139,7 +139,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     </div>}
     {desktop && settings && panel !== 'market' && <section className={styles.settings} aria-label="PC 연결 설정">
       <h2>이 PC 연결</h2>
-      <p>웹 공유를 켜면 이 앱이 PC 모델, 사용률과 온도, AI 사용량, MiraBox 키 종류를 약 1분마다 내 ProPig 계정에 보냅니다.</p>
+      <p>웹 공유를 켜면 약 1분마다 PC 모델, 사용률과 온도, 드라이브별 용량과 남은 공간, 네트워크 수신·송신 속도, AI 사용량, MiraBox 키 종류를 내 계정에 보냅니다.</p>
       <button type="button" disabled={waiting || !native} onClick={() => action(native?.sharing ? 'share-off' : 'share-on')}>{native?.sharing ? '공유 중지 및 웹 측정값 삭제' : '이 PC를 내 웹에 공유'}</button>
       {(native?.removing || native?.cloudStatus) && <p role="status">{native.removing ? '웹에서 이 PC의 측정값을 지우는 중입니다.' : native.cloudStatus}</p>}
       {onPc && <>
