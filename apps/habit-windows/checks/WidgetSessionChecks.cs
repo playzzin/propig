@@ -339,10 +339,14 @@ internal static class WidgetSessionChecks
             return account ? saved.OpenWidgets[FixtureUid] : saved.GuestWidgets;
         }
         static void Click(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
+        static void Press(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
         if (phase == "manage")
         {
             if (!account) ServeClockFixture();
-            Check(main.IsVisible, "Normal launch must display the dashboard.");
+            main.UpdateLayout();
+            var manager = Visuals<WidgetManager>(main).Single(control => control.IsVisible);
+            var list = Visuals<ListBox>(manager).Single();
+            Check(main.IsVisible && !Visuals<WebView2>(main).Any(), "Normal launch must open the native widget catalog without opening the web dashboard.");
             if (!account)
             {
                 controller.ActivatePanel("settings/system");
@@ -353,18 +357,54 @@ internal static class WidgetSessionChecks
             Check(pcSettings is { IsVisible: true } && pcSettings.Owner == main && SecondWindow() == null,
                 "The PC settings link must open the correct editor without opening the widget.");
             pcSettings!.Close();
-            var menu = Visuals<Menu>(main).Single(m => m.IsVisible);
-            var widgets = (MenuItem)menu.Items[0];
-            MenuItem Item(string label) => widgets.Items.OfType<MenuItem>().Single(i => Equals(i.Header, label));
+            MenuItem Item(string label)
+            {
+                var menu = Visuals<Menu>(main).Single(m => m.IsVisible);
+                return ((MenuItem)menu.Items[0]).Items.OfType<MenuItem>().Single(i => Equals(i.Header, label));
+            }
             Click(Item("위젯 관리…"));
-            var manager = Find("그뚠뎃 위젯 관리")!;
-            manager.UpdateLayout();
-            var list = Visuals<ListBox>(manager).Single();
+            main.UpdateLayout();
+            Check(manager.IsVisible && Find("그뚠뎃 위젯 관리") == null, "All widget management shortcuts must reuse the main window.");
             var listed = list.Items.Cast<ListBoxItem>().Select(i => (WidgetEntry)i.Tag).ToArray();
             Check(listed.SequenceEqual(WidgetEntry.All.Where(entry => entry.CanOpen(account ? FixtureUid : null))),
                 "Widget management must list exactly the available windows.");
             if (account)
             {
+                var everyday = listed.Take(4).ToArray();
+                Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo", "bucket", "memo", "habit"]),
+                    "The Windows catalog must put the four everyday widgets first.");
+                foreach (var entry in everyday)
+                {
+                    var everydayRow = list.Items.Cast<ListBoxItem>().Single(item => Equals(item.Tag, entry));
+                    list.ScrollIntoView(everydayRow);
+                    list.UpdateLayout();
+                    var toggle = Visuals<Button>(everydayRow).Single(b => Equals(b.Content, "열기"));
+                    Press(toggle);
+                    Check(Find($"그뚠뎃 {entry.Label} 위젯") is { IsVisible: true } && Equals(toggle.Content, "닫기"),
+                        "The main window must open the independent everyday widget: " + entry.Id);
+                    Press(toggle);
+                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기"),
+                        "Closing an everyday widget must update its main-window row: " + entry.Id);
+                }
+                async Task<Button> WaitForDashboardButton()
+                {
+                    while (true)
+                    {
+                        main.UpdateLayout();
+                        var button = Visuals<Button>(main).SingleOrDefault(control =>
+                            control.IsVisible && control.IsEnabled && Equals(control.Content, "대시보드"));
+                        if (button != null) return button;
+                        await Task.Delay(20);
+                    }
+                }
+                Press(await WaitForDashboardButton().WaitAsync(TimeSpan.FromSeconds(15)));
+                main.UpdateLayout();
+                Check(!manager.IsVisible && Visuals<WebView2>(main).Any(web => web.IsVisible),
+                    "The dashboard must remain available as a secondary view.");
+                Press(Visuals<Button>(main).Single(button => button.IsVisible && Equals(button.Content, "PC 위젯")));
+                main.UpdateLayout();
+                Check(manager.IsVisible, "Returning from the dashboard must show the same widget catalog.");
+
                 foreach (var entry in listed)
                 {
                     Click(Item(entry.Label));
@@ -403,7 +443,6 @@ internal static class WidgetSessionChecks
             list.UpdateLayout();
             var action = Visuals<Button>(row).Single(b => Equals(b.Content, "열기"));
             var configure = Visuals<Button>(row).Single(b => Equals(b.Content, "설정"));
-            void Press(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
             Press(configure);
             var settings = Find("시계·날씨 · 위젯 설정")!;
             settings.UpdateLayout();
@@ -471,11 +510,11 @@ internal static class WidgetSessionChecks
             action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, action));
             var reopened = Clock()!;
             Check(Math.Abs(reopened.Left - first.Left) < 2 && Math.Abs(reopened.Width - 377) < 2, "Reopening must reuse placement.");
-            manager.Close();
+            var exit = Item("그뚠뎃 종료");
             main.Close();
-            Check(!main.IsVisible && reopened.IsVisible, "Closing the dashboard must leave the loaded widget visible.");
+            Check(!main.IsVisible && reopened.IsVisible, "Closing the main window must leave the loaded widget visible.");
             File.WriteAllText(rectanglesFile, JsonSerializer.Serialize(new[] { PixelBounds(reopened), PixelBounds(second) }));
-            Click(Item("그뚠뎃 종료"));
+            Click(exit);
         }
         else if (phase is "teardown" or "restore")
         {

@@ -10,23 +10,23 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
 {
     internal static readonly WidgetEntry Habit = new("habit", "오늘 습관", null);
     internal static readonly WidgetEntry[] All = [
-        new("dashboard", "대시보드", DesktopSurface.Dashboard, "/propig"),
-        new("store", "상점", DesktopSurface.Store, "/propig/store"),
+        new("todo", "할일 일정표", DesktopSurface.Todo),
+        new("bucket", "버킷리스트", DesktopSurface.Bucket, "/bucket-list"),
         new("memo", "메모장", DesktopSurface.Memo),
+        Habit,
+        new("todo-planner", "할일 일정표 전체 보기", DesktopSurface.TodoPlanner, "/todo-list"),
         new("memo-workspace", "메모장 전체 보기", DesktopSurface.MemoWorkspace, "/propig/memos"),
         new("sticky-notes", "스티커 메모", DesktopSurface.StickyNotes, "/sticky-notes"),
-        new("todo", "할일 일정표", DesktopSurface.Todo),
-        new("todo-planner", "할일 일정표 전체 보기", DesktopSurface.TodoPlanner, "/todo-list"),
-        Habit,
         new("habit-daily", "습관 기록", DesktopSurface.HabitDaily, "/habit-tracker"),
         new("habit-stats", "습관 통계", DesktopSurface.HabitStats, "/habit-tracker/stats"),
         new("habit-manage", "습관 관리", DesktopSurface.HabitManage, "/habit-tracker/manage"),
         new("habit-manual", "습관 사용 설명서", DesktopSurface.HabitManual, "/habit-tracker/manual"),
-        new("bucket", "버킷리스트", DesktopSurface.Bucket, "/bucket-list"),
-        new("calculator", "계산기", DesktopSurface.Calculator, "/propig/calculator"),
-        new("bookmarks", "스마트 북마크", DesktopSurface.Bookmarks, "/bookmarks"),
         .. PcWidgetWindows.Panels.Select(panel => new WidgetEntry(panel.Id, panel.Label, panel.Surface,
             panel.Surface == DesktopSurface.Market ? "/propig/market" : null)),
+        new("calculator", "계산기", DesktopSurface.Calculator, "/propig/calculator"),
+        new("bookmarks", "스마트 북마크", DesktopSurface.Bookmarks, "/bookmarks"),
+        new("dashboard", "대시보드", DesktopSurface.Dashboard, "/propig"),
+        new("store", "상점", DesktopSurface.Store, "/propig/store"),
         new("guide", "기기별 위젯 안내", DesktopSurface.Guide, "/propig/about"),
     ];
 
@@ -74,9 +74,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     }
 }
 
-internal sealed class WidgetManager
+internal sealed class WidgetManager : DockPanel
 {
-    internal ProPigWindow Window { get; } = new("그뚠뎃 위젯 관리", 440, 580, "위젯 관리") { MinWidth = 315, MinHeight = 300 };
     private readonly ListBox list = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
     private readonly TextBox search = new();
     private readonly CheckBox openOnly = new() { Content = "열린 위젯만", Style = (Style)Application.Current.FindResource("HabitOption") };
@@ -96,8 +95,8 @@ internal sealed class WidgetManager
         this.toggle = toggle;
         this.configure = configure;
         AutomationProperties.SetName(list, "바탕화면 위젯");
-        list.ItemContainerStyle = (Style)Window.FindResource("WidgetManagerRow");
-        list.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), Window.FindResource("HabitScrollBar"));
+        list.ItemContainerStyle = (Style)FindResource("WidgetManagerRow");
+        list.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), FindResource("HabitScrollBar"));
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
         list.Margin = new Thickness(6, 0, 6, 8);
         list.MouseDoubleClick += (_, e) =>
@@ -117,9 +116,9 @@ internal sealed class WidgetManager
         };
         search.Padding = new Thickness(8, 6, 8, 6);
         search.FontSize = 14;
-        search.Background = (Brush)Window.FindResource("HabitWidgetSurface");
-        search.Foreground = (Brush)Window.FindResource("HabitText");
-        search.BorderBrush = (Brush)Window.FindResource("HabitLine");
+        search.Background = (Brush)FindResource("HabitWidgetSurface");
+        search.Foreground = (Brush)FindResource("HabitText");
+        search.BorderBrush = (Brush)FindResource("HabitLine");
         search.BorderThickness = new Thickness(1);
         search.TextChanged += (_, _) => Refresh();
         var label = new Label { Content = "위젯 검색", Target = search, Foreground = search.Foreground,
@@ -127,21 +126,22 @@ internal sealed class WidgetManager
         AutomationProperties.SetLabeledBy(search, label);
         openOnly.Click += (_, _) => Refresh();
         DockPanel.SetDock(openOnly, Dock.Right);
-        count.Foreground = empty.Foreground = (Brush)Window.FindResource("HabitMuted");
+        count.Foreground = empty.Foreground = (Brush)FindResource("HabitMuted");
         var filters = new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { openOnly, count } };
         var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4), Children = { label, search, filters } };
         DockPanel.SetDock(header, Dock.Top);
-        Window.Content = new DockPanel { Children = { header, new Grid { Children = { list, empty } } } };
+        Children.Add(header);
+        Children.Add(new Grid { Children = { list, empty } });
         Refresh();
     }
 
     private void AddRow(WidgetEntry entry)
     {
-        var name = new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)Window.FindResource("HabitText"),
+        var name = new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("HabitText"),
             FontSize = 14, FontWeight = FontWeights.SemiBold };
         var status = new TextBlock { FontSize = 11, Margin = new Thickness(0, 2, 0, 0) };
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, status } };
-        var action = new Button { MinWidth = 50, Style = (Style)Window.FindResource("HabitButton") };
+        var action = new Button { MinWidth = 50, Style = (Style)FindResource("HabitButton") };
         action.Click += (_, _) => toggle(entry);
         var settings = new Button { Content = "설정", Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
         AutomationProperties.SetName(settings, entry.Label + " 설정");
@@ -175,7 +175,7 @@ internal sealed class WidgetManager
             if (show) visible++;
             row.Item.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             row.Status.Text = active ? "열림" : "닫힘";
-            row.Status.Foreground = (Brush)Window.FindResource(active ? "HabitMint" : "HabitMuted");
+            row.Status.Foreground = (Brush)FindResource(active ? "HabitMint" : "HabitMuted");
             row.Toggle.Content = active ? "닫기" : "열기";
             AutomationProperties.SetName(row.Item, entry.Label + " · " + row.Status.Text);
             AutomationProperties.SetName(row.Toggle, entry.Label + " " + row.Toggle.Content);

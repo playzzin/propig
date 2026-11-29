@@ -677,6 +677,11 @@ async function checkAccountAndBridge() {
   try {
     assert.equal(accounts[0].query.source, 'users/account-a/pcWidgetDevices');
     assert.equal(messages.length, 0, 'a normal page cannot send native requests');
+    const everyday = view.root.findByProps({ 'aria-labelledby': 'everyday-widgets-title' });
+    assert.deepEqual(everyday.findAllByType('a').map(link => link.props.href), [
+      'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:bucket', 'propig-widgets:memo',
+      'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit', 'propig-widgets:habit-daily',
+    ], 'the PC widget page launches each independent everyday widget');
     const settingsLink = label => view.root.findByProps({ 'aria-label': `${label} Windows 위젯 설정` });
     assert.equal(settingsLink('시스템 정보').props.href, 'propig-widgets:settings/system');
     assert.equal(renderedText(settingsLink('시스템 정보')), 'Windows 위젯 설정');
@@ -764,6 +769,8 @@ async function checkAccountAndBridge() {
   const second = '962b86f5-5b40-4120-b4ec-a93f0faedd13';
   await act(async () => { view = create(element(Board, { requestId: first })); });
   try {
+    assert.equal(view.root.findAllByProps({ 'aria-labelledby': 'everyday-widgets-title' }).length, 0,
+      'the everyday catalog must not take space in an independent widget');
     assert(!view.root.findAllByType('a').some(link => link.props.href?.startsWith('propig-widgets:settings/')),
       'standalone widgets use their native caption settings button');
     assert.equal(accounts.length, 2, 'native panel reads its own PC');
