@@ -207,55 +207,52 @@ internal static class WidgetSessionChecks
         }
     }
 
-    // Exercise the public WebView2 renderer and settings controls together, with a local response and the network blocked.
+    private const string ClockPage = FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?public=clock";
+
+    // Attach before the first navigation. Hosted runners can show an offline error page or keep retrying a blocked proxy.
+    private static void ServeClockFixture()
+    {
+        EventManager.RegisterClassHandler(typeof(WebView2), FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
+        {
+            var view = (WebView2)sender;
+            if (Window.GetWindow(view)?.Title != "그뚠뎃 시계·날씨 위젯") return;
+            view.CoreWebView2InitializationCompleted += (_, ready) =>
+            {
+                if (!ready.IsSuccess) { Console.Error.WriteLine($"WebView2 initialization failed: {ready.InitializationException}"); return; }
+                var core = view.CoreWebView2;
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document);
+                core.WebResourceRequested += (_, request) =>
+                {
+                    if (request.Request.Uri != ClockPage) return;
+                    const string html = "<!doctype html><html><head><title>Fixture</title></head><body><input id='draft'><p data-widget-part='forecast'>Forecast</p></body></html>";
+                    request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html\r\nCache-Control: no-store");
+                };
+            };
+        }));
+    }
+
     private static async Task CheckGuestDocument(Window window, Action restoreForecast)
     {
         window.UpdateLayout();
         var view = Visuals<WebView2>(window).Single();
-        var retry = Visuals<Button>(window).Single(b => Equals(b.Content, "다시 시도"));
-        async Task WaitForOfflinePage()
-        {
-            while (retry.Visibility != Visibility.Visible) await Task.Delay(25);
-        }
-        // Let the initial blocked navigation finish before requesting the same URL from the fixture.
-        await WaitForOfflinePage().WaitAsync(TimeSpan.FromSeconds(30));
-        var core = view.CoreWebView2;
-        Check(!core.Settings.IsWebMessageEnabled && !core.Settings.AreHostObjectsAllowed, "Guest display settings must keep native access disabled.");
-        const string page = FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?public=clock";
-        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document);
-        core.WebResourceRequested += (_, request) =>
-        {
-            if (request.Request.Uri != page) return;
-            const string html = "<!doctype html><html><head><title>Fixture</title></head><body><input id='draft'><p data-widget-part='forecast'>Forecast</p></body></html>";
-            request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html\r\nCache-Control: no-store");
-        };
-        async Task Navigate()
-        {
-            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            void Complete(object? sender, CoreWebView2NavigationCompletedEventArgs e)
-            {
-                if (e.IsSuccess) ready.TrySetResult();
-                else ready.TrySetException(new InvalidOperationException($"Fixture navigation failed: {e.WebErrorStatus}"));
-            }
-            core.NavigationCompleted += Complete;
-            try { core.Navigate(page); await ready.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
-            finally { core.NavigationCompleted -= Complete; }
-        }
         async Task WaitForScript(string condition)
         {
-            for (var i = 0; i < 100; i++)
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (timer.Elapsed < TimeSpan.FromSeconds(40))
             {
-                if (await core.ExecuteScriptAsync(condition) == "true") return;
-                await Task.Delay(30);
+                if (view.CoreWebView2 is { } renderer && await renderer.ExecuteScriptAsync(condition) == "true") return;
+                await Task.Delay(50);
             }
-            throw new InvalidOperationException("WebView2 appearance did not match: " + condition);
+            throw new InvalidOperationException($"WebView2 appearance did not match ({view.CoreWebView2?.Source ?? "no renderer"}): {condition}");
         }
         const string hidden = "document.documentElement.dataset.desktopWidget === 'clock' && getComputedStyle(document.querySelector('[data-widget-part=forecast]')).display === 'none'";
-        await Navigate();
         await WaitForScript(hidden);
+        var core = view.CoreWebView2;
+        Check(!core.Settings.IsWebMessageEnabled && !core.Settings.AreHostObjectsAllowed, "Guest display settings must keep native access disabled.");
         Check(Math.Abs(view.ZoomFactor - 1.25) < 0.001, "The native host must apply the saved zoom inside the actual WebView2.");
-        await Navigate();
-        await WaitForScript(hidden);
+        await core.ExecuteScriptAsync("window.beforeReload = true");
+        core.Reload();
+        await WaitForScript("!window.beforeReload && " + hidden);
         await core.ExecuteScriptAsync("document.querySelector('#draft').value = 'preserved'");
         restoreForecast();
         await WaitForScript("document.querySelector('#draft').value === 'preserved' && getComputedStyle(document.querySelector('[data-widget-part=forecast]')).display !== 'none'");
@@ -286,6 +283,7 @@ internal static class WidgetSessionChecks
         static void Click(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
         if (phase == "manage")
         {
+            if (!account) ServeClockFixture();
             Check(main.IsVisible, "Normal launch must display the dashboard.");
             var menu = Visuals<Menu>(main).Single(m => m.IsVisible);
             var widgets = (MenuItem)menu.Items[0];
