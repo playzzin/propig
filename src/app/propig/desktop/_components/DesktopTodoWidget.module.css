@@ -3,6 +3,7 @@
   --line: #2b3a44;
   --accent: #99dcf7;
   --muted: #a6b6c3;
+  --gutter: clamp(8px, 3%, 18px);
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -17,9 +18,10 @@
 
 .header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 14px 14px 12px;
+  padding: 12px var(--gutter);
   border-bottom: 1px solid var(--line);
   background: #15252e;
 }
@@ -67,8 +69,9 @@
 
 .composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  padding: 12px 14px;
+  padding: 12px var(--gutter);
   border-bottom: 1px solid var(--line);
 }
 
@@ -85,7 +88,7 @@
 }
 
 .fields {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.25rem), 1fr));
 }
 
 .fields label {
@@ -164,10 +167,15 @@
 }
 
 .list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-content: start;
+  align-items: start;
+  column-gap: 16px;
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 3px 12px 12px 14px;
+  padding: 3px var(--gutter) 12px;
 }
 
 .group {
@@ -176,6 +184,7 @@
 
 .groupHeading {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
@@ -235,12 +244,17 @@
   padding: 6px 2px;
 }
 
-@media (max-height: 360px) {
+@media (max-height: 27rem) {
   .widget {
     overflow-y: auto;
   }
 
+  .widget > * {
+    flex: none;
+  }
+
   .list {
     overflow-y: visible;
+    scrollbar-gutter: auto;
   }
 }

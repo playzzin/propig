@@ -955,10 +955,10 @@ const BookmarkAccountSession: React.FC<{ currentUser: ReturnType<typeof useAuth>
 
       <MainContent>
         <Header>
-          <HeaderTop>
+          <HeaderTop data-bookmark-heading>
             <Title>스마트 북마크</Title>
-            <HeaderActions>
-              <ViewModeToggle role="group" aria-label="북마크 보기 방식">
+            <HeaderActions data-bookmark-actions>
+              <ViewModeToggle data-widget-part="view-switch" role="group" aria-label="북마크 보기 방식">
                 <ViewModeButton
                   type="button"
                   $active={viewMode === 'icon'}

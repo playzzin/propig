@@ -52,28 +52,28 @@ export default function WidgetGuide({ desktop = false }: { desktop?: boolean }) 
             <h3>웹 브라우저 · 그뚠웹</h3>
             <p><Link href="/propig/store">상점</Link>에서 사용할 앱을 등록한 뒤 대시보드에서 위젯을 끌어 순서를 정하세요.</p>
           </li>
-          <li>
+          <li data-widget-part="mobile">
             <h3>Android · 그뚠앱</h3>
             <p>그뚠앱을 설치하고 홈 화면의 빈 곳을 길게 누르세요. ‘위젯’에서 그뚠앱의 ‘오늘 요약’을 추가하세요. ‘오늘 습관’을 고르면 홈 화면에서 습관을 바로 체크할 수 있습니다.</p>
           </li>
-          <li>
+          <li data-widget-part="mobile">
             <h3>iPhone · 그뚠앱</h3>
             <p>그뚠앱에서 이메일로 로그인하세요. 홈 화면의 빈 곳을 길게 누른 뒤 위젯 추가 메뉴에서 ‘그뚠앱’을 검색하고 ‘오늘 요약’을 원하는 위치에 놓으세요.</p>
           </li>
           <li>
             <h3>Windows · 그뚠뎃</h3>
-            <p>그뚠뎃에서 계정을 연결한 뒤 원하는 메뉴로 이동해 ‘바탕화면 위젯으로 열기’를 누르세요. ‘위젯’ 메뉴에서도 각 창을 열고 닫을 수 있습니다. 창을 끌어 바탕화면에서 위치와 크기를 정하세요.</p>
+            <p>그뚠뎃에서 계정을 연결한 뒤 원하는 메뉴로 이동해 ‘바탕화면 위젯으로 열기’를 누르세요. ‘위젯’ 메뉴에서도 각 창을 열고 닫을 수 있습니다. 창 가장자리를 끌어 크기를 조절하세요. 위젯 제목 표시줄의 설정에서 크기와 표시 항목을 바꿀 수 있습니다.</p>
             <a className={styles.pcLink} href="https://apps.microsoft.com/detail/restricted/9P80XDSKT26X" target={desktop ? '_blank' : undefined} rel={desktop ? 'noopener noreferrer' : undefined}>
               Windows 테스터용 설치 <ArrowRight size={16} aria-hidden="true" />
             </a>
           </li>
         </ul>
-        <p className={styles.mobileSummary}>
+        <p data-widget-part="mobile" className={styles.mobileSummary}>
           휴대폰의 ‘오늘 요약’은 그뚠앱에서 마지막으로 확인한 할 일과 습관의 완료 개수, 갱신 시각을 보여 줍니다.
           위젯을 누르면 대시보드가 열립니다. Google Play와 App Store 공개 배포는 준비 중입니다.
         </p>
       </section>
-      <section className={styles.features} aria-labelledby="geuttun-features">
+      <section data-widget-part="features" className={styles.features} aria-labelledby="geuttun-features">
         <h2 id="geuttun-features">위젯과 연결 기능</h2>
         <ul>
           {features.map(({ icon: Icon, title, detail }) => (
