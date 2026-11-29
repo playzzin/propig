@@ -1022,6 +1022,7 @@ async function checkResponsiveWidgets() {
       import {SystemPanel} from './src/app/propig/pc-widgets/DevicePanels';
       import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
       import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
+      import DesktopLayout from './src/app/propig/desktop/layout';
       import Memo from './src/app/propig/desktop/_components/DesktopMemoWidget';
       import Todo from './src/app/propig/desktop/_components/DesktopTodoWidget';
       import {todoListService, TODO_ANYTIME_COMPLETION_KEY} from './src/services/todoListService';
@@ -1040,8 +1041,9 @@ async function checkResponsiveWidgets() {
           calendar: <CalendarPanel/>, memo: <Memo/>,
           'memo-list': <Memo key="memo-list" openNote={note => { window.openedMemo = note; }}/>,
           'memo-note': <Memo key={'memo-' + sample.note.id} detached={sample.note} flushRequestId="fixture-memo"/>, todo: <Todo/>}[id];
-        root.render(id === 'system' || id === 'calendar'
-          ? <main className={board.board} data-compact={desktop || undefined}>{content}</main> : content);
+        const viewport = id === 'system' || id === 'calendar'
+          ? <main className={board.board} data-compact={desktop || undefined}>{content}</main> : content;
+        root.render(desktop ? <DesktopLayout>{viewport}</DesktopLayout> : viewport);
       };
     ` },
   });
@@ -1066,6 +1068,7 @@ async function checkResponsiveWidgets() {
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
       await target.evaluate(({ id, sample, desktop }) => {
         if (desktop) document.documentElement.dataset.desktopWidget = id;
+        window.__geuttunWidgetGlass = desktop;
         window.showWidget(id, sample, desktop);
       }, { id, sample: {...sample, note}, desktop });
     }
@@ -1105,6 +1108,12 @@ async function checkResponsiveWidgets() {
     await render(web, 'system', false);
     const storage = page.getByRole('region', { name: '저장 공간' });
     await storage.waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-widget-chrome'), 'glass');
+    assert.equal(await page.locator('main[data-compact]').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert(await page.locator('main[data-compact]').evaluate(element => parseFloat(getComputedStyle(element).paddingInlineStart) <= 10));
+    assert.equal(await page.getByRole('heading', { name: '시스템 정보', exact: true }).isVisible(), false);
+    assert(await web.getByRole('heading', { name: '시스템 정보', exact: true }).isVisible());
+    assert.equal(await web.locator('html').getAttribute('data-widget-chrome'), null);
     await checkSizes('system');
     await hide('disks', 'gpu');
     assert.equal(await storage.isVisible(), false);
