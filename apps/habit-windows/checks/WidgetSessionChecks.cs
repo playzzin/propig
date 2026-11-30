@@ -283,7 +283,7 @@ internal static class WidgetSessionChecks
         const requestId = crypto.randomUUID();
         const bridge = chrome.webview;
         const receive = [];
-        const post = type => bridge.postMessage({ type, version: 1, requestId });
+        const post = (type, fields) => bridge.postMessage({ type, version: 1, requestId, ...fields });
         bridge.addEventListener('message', ({data}) => {
             if (data.requestId !== requestId) return;
             if (data.type === 'workspace-session') window.sessionReady = data.customToken === 'fixture-session';
@@ -309,7 +309,7 @@ internal static class WidgetSessionChecks
                 core.WebResourceRequested += (_, request) =>
                 {
                     var uri = request.Request.Uri;
-                    if (title == PcVisibilityTitle ? uri != FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.Usage)
+                    if (title == PcVisibilityTitle ? uri != FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.Dock)
                         : account ? !uri.StartsWith(FirebaseHabits.WebOrigin + "/propig/desktop/memo?note=", StringComparison.Ordinal)
                         : uri != ClockPage) return;
                     var html = title == PcVisibilityTitle ? PcVisibilityHtml : account
@@ -327,9 +327,23 @@ internal static class WidgetSessionChecks
         try { await firebase.RestoreAsync(); }
         catch (HttpRequestException) { } // The fixture proxy is offline, but the protected local account is loaded.
         Check(firebase.Uid == FixtureUid, "The PC renderer fixture must use the isolated account.");
+        var launches = new List<string>();
+        DispatcherFrame? heldAction = null;
+        void Launch(string panel)
+        {
+            launches.Add(panel);
+            if (launches.Count != 1) return;
+            var frame = new DispatcherFrame();
+            heldAction = frame;
+            var watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+            watchdog.Tick += (_, _) => frame.Continue = false;
+            watchdog.Start();
+            try { Dispatcher.PushFrame(frame); }
+            finally { watchdog.Stop(); }
+        }
         using var hub = new PcWidgetHub(() => FixtureUid, (_, _, _, _) => throw new InvalidOperationException("Fixture cannot write remotely."),
-            () => [], (_, _) => throw new InvalidOperationException("Fixture cannot edit PC sharing."), _ => { }, CancellationToken.None);
-        using var workspace = new DesktopWorkspace(firebase, FixtureUid, DesktopSurface.Usage, () => { }, () => Task.CompletedTask,
+            () => [], (_, _) => throw new InvalidOperationException("Fixture cannot edit PC sharing."), Launch, CancellationToken.None);
+        using var workspace = new DesktopWorkspace(firebase, FixtureUid, DesktopSurface.Dock, () => { }, () => Task.CompletedTask,
             pcWidgets: hub, createWorkspaceSession: (uid, _) => Task.FromResult(uid == FixtureUid ? "fixture-session" : "wrong-account"));
         var window = new ProPigWindow(PcVisibilityTitle, 360, 340) { Content = workspace, ShowActivated = false, ShowInTaskbar = false };
         try
@@ -358,14 +372,45 @@ internal static class WidgetSessionChecks
             await Wait("receive.at(-1)?.expanded === true");
             await core.ExecuteScriptAsync("post('pc-widget-read');");
             await Wait("receive.at(-1)?.type === 'pc-widget-state'");
+            await Wait("window.__geuttunPcWidgetActionIds === true");
+            await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'dock-controls', actionId: 1});");
+            for (var i = 0; heldAction == null && i < 100; i++) await Task.Delay(30);
+            Check(heldAction != null, "The first dock action enters an isolated modal dispatcher loop.");
+            try
+            {
+                await core.ExecuteScriptAsync("""
+                    receive.length = 0;
+                    post('pc-widget-action', {target: 'dock-controls', actionId: 1});
+                    post('pc-widget-action', {target: 'ai-panel', actionId: 2});
+                    post('pc-widget-read');
+                    """);
+                await Wait("receive.some(message => message.type === 'pc-widget-action-result' && message.actionId === 2)");
+                await Wait("receive.some(message => message.type === 'pc-widget-state')");
+                Check(heldAction!.Continue && launches.SequenceEqual(["dock"]), "Poll and reject overlapping execution while a modal action waits.");
+            }
+            finally { heldAction!.Continue = false; }
+            await Wait("receive.filter(message => message.type === 'pc-widget-action-result').map(message => message.actionId).join(',') === '2,1'");
+            await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'ai-panel', actionId: 3});");
+            await Wait("receive.some(message => message.type === 'pc-widget-action-result' && message.actionId === 3)");
+            Check(launches.SequenceEqual(["dock", "usage"]), "A repeated action identifier must never execute twice.");
             window.SetWidgetCollapsed(true);
             core.Reload();
             await Wait($"{connected} && requestId !== {originalId}");
             await core.ExecuteScriptAsync("post('workspace-connected'); post('pc-widget-visibility-ready');");
             await Wait("receive.at(-1)?.type === 'pc-widget-visibility' && receive.at(-1)?.expanded === false");
+            await core.ExecuteScriptAsync($$"""
+                post('pc-widget-action', {target: 'ai-panel', actionId: 3, requestId: {{originalId}}});
+                post('pc-widget-action', {target: 'dock-controls', actionId: 1});
+                """);
+            await Wait("receive.some(message => message.type === 'pc-widget-action-result' && message.actionId === 1)");
+            await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'ai-panel'});");
+            await Wait("receive.some(message => message.type === 'pc-widget-state' && typeof message.result === 'string')");
+            Check(launches.SequenceEqual(["dock", "usage", "dock", "usage"]),
+                "A new document has its own action sequence, rejects a retired request ID, and accepts an older renderer.");
             window.SetWidgetCollapsed(false);
             await Wait("receive.at(-1)?.expanded === true");
             Console.WriteLine("PASS WebView2 visibility bridge for folded initial connection, expansion and reload while folded.");
+            Console.WriteLine("PASS WebView2 action IDs, responsive reads during a modal loop, duplicate prevention and legacy renderer reply.");
         }
         finally { window.Close(); }
     }

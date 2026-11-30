@@ -138,6 +138,41 @@ static void CheckLocalDeck(string root)
     Check(requests.Count == ++count && approvals == 2, "Confirmed GitHub retains its existing action.");
     reader.PressLocal(id, 30, () => true, _ =>
     {
+        var read = Task.Run(reader.ReadLocal);
+        Check(read.Wait(TimeSpan.FromSeconds(2)) && read.Result.LayoutId == id, "Read the deck while confirmation is open on another thread.");
+        reader.PressLocal(id, 30, () => true, _ => throw new InvalidOperationException("A second prompt must not open."));
+        ticks += 16_000; // No more polls after the initial observation while the prompt is open.
+        return true;
+    });
+    Check(requests.Count == ++count, "Approval past 15 seconds launches once after fresh read-back.");
+    id = reader.ReadLocal().LayoutId!.Value;
+    var connected = true;
+    reader.PressLocal(id, 30, () => connected, _ => { connected = false; return true; });
+    reader.PressLocal(id, 30, () => true, _ => { online = null; return true; });
+    online = true;
+    reader.PressLocal(id, 30, () => true, _ => { WriteDevice("DIFFERENT"); return true; });
+    WriteDevice("FIXTURE");
+    id = reader.ReadLocal().LayoutId!.Value;
+    reader.PressLocal(id, 30, () => true, _ => { WritePage("https://example.test/changed"); return true; });
+    WritePage("https://example.test/?value=private-fixture");
+    id = reader.ReadLocal().LayoutId!.Value;
+    Check(requests.Count == count, "A changed device, layout or session, or unconfirmed presence, blocks approval.");
+
+    var sharedReader = new PcMiraBoxDevice.Reader(root, requests.Add, presence: () => online, clock: () => ticks);
+    var sharedLayout = sharedReader.Read()!.LayoutId!.Value;
+    sharedReader.PressConfirmed(sharedLayout, 7, () => true, _ => { ticks += 16_000; return true; });
+    Check(requests.Count == ++count, "An approved shared request also revalidates after the prompt exceeds 15 seconds.");
+    sharedLayout = sharedReader.Read()!.LayoutId!.Value;
+    sharedReader.PressConfirmed(sharedLayout, 7, () => true, _ =>
+    {
+        WritePage("https://example.test/?value=private-fixture", "Changed shared key binding");
+        return true;
+    });
+    Check(requests.Count == count, "The web confirmation cannot authorize an edited binding even if the resolved destination is unchanged.");
+    WritePage("https://example.test/?value=private-fixture");
+    id = reader.ReadLocal().LayoutId!.Value;
+    reader.PressLocal(id, 30, () => true, _ =>
+    {
         WriteProfile("demo");
         return true;
     });
@@ -318,9 +353,9 @@ if (args is ["--widget-placement-live"])
     WidgetPlacementChecks.RunWindows();
     return;
 }
-if (args is ["--mira-stage3-display-probe"])
+if (args is ["--mira-stage3-display-probe", var probeId, var probeMode])
 {
-    var probe = new Thread(MiraBoxStage3Checks.RunMonitorProbe);
+    var probe = new Thread(() => MiraBoxStage3Checks.RunMonitorProbe(probeId, probeMode));
     probe.SetApartmentState(ApartmentState.STA);
     probe.Start();
     probe.Join();

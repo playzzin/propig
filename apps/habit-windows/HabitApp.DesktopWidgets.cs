@@ -67,6 +67,8 @@ internal sealed partial class HabitApp
         await createShortcut;
     }
 
+    private bool externalDockAction;
+
     internal async void ActivatePanel(string id)
     {
         if (id == "main") { ShowManager(); return; }
@@ -93,18 +95,25 @@ internal sealed partial class HabitApp
             ShowMain();
             OpenDesktopWidget(DesktopSurface.MiraBox, "MiraBox");
             var owner = desktopWidgets.GetValueOrDefault(DesktopSurface.MiraBox) ?? main;
-            var message = pcWidgets.PressKey(owner, uid, layout, key, device);
+            var message = pcWidgets.PressKey(owner, uid, layout, key, device, () => !exiting && owner.IsLoaded);
             MessageBox.Show(owner,message,"그뚠뎃 · MiraBox");
             return;
         }
         if (id.Split('/') is ["dock", var target] && PcWidgetActions.Names.TryGetValue(target,out var label))
         {
-            ShowMain();
-            if (MessageBox.Show(main,$"이 PC에서 ‘{label}’ 동작을 열까요?","그뚠뎃 · 바로가기", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes && firebase.Uid == uid)
+            if (externalDockAction) return;
+            externalDockAction = true;
+            try
             {
-                var result = await pcWidgets.Execute(target, main, uid);
-                if (result != "Windows에 요청했습니다.") MessageBox.Show(main,result,"그뚠뎃 · 바로가기");
+                ShowMain();
+                if (MessageBox.Show(main,$"이 PC에서 ‘{label}’ 동작을 열까요?","그뚠뎃 · 바로가기", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes &&
+                    !exiting && firebase.Uid == uid)
+                {
+                    var result = await pcWidgets.Execute(target, main, uid);
+                    if (result != "Windows에 요청했습니다.") MessageBox.Show(main,result,"그뚠뎃 · 바로가기");
+                }
             }
+            finally { externalDockAction = false; }
             return;
         }
     }

@@ -24,7 +24,8 @@ internal static class PcMiraBoxDevice
     private static readonly SemaphoreSlim SyncOperation = new(1, 1);
 
     internal static PcMiraBox? Read() => Installed.Read();
-    internal static string Press(long layout, int index) => Installed.Press(layout, index);
+    internal static string PressConfirmed(long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
+        Installed.PressConfirmed(layout, index, connected, confirm);
     internal static Reader CreateLocalReader() => new(VendorHome, Start, local: true, controls: new PcMiraBoxStreamDock(VendorApps));
     internal static string OpenControls()
     {
@@ -90,6 +91,7 @@ internal static class PcMiraBoxDevice
         private PcLocalMiraLocation? browse;
         private Layout? displayed;
         private long revision, observedAt;
+        private int running;
         private SyncOffer? syncOffer;
         private sealed record SyncOffer(string Id, long At, Layout Active);
         private sealed record SwitchTarget(string Profile, string Page, string Name, string[] Pages, string? Current, Layout Layout)
@@ -400,36 +402,48 @@ internal static class PcMiraBoxDevice
 
         internal string Press(long layout, int index) => Run(layout, index, null, null, null).GetAwaiter().GetResult();
 
+        internal string PressConfirmed(long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
+            Run(layout, index, connected, confirm, null).GetAwaiter().GetResult();
+
         internal string PressLocal(long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
             Run(layout, index, connected, confirm, null).GetAwaiter().GetResult();
 
         internal Task<string> PressLocalOnMonitor(long layout, int index, Func<bool> connected, Func<string, bool> confirm,
             PcMiraBoxMonitor monitor, string? monitorId) => Run(layout, index, connected, confirm,
-                monitorId == null ? null : (start, kind) => monitor.LaunchOnDisplay(start, kind, monitorId, dispatch, connected));
+                monitorId == null ? null : (start, kind, validate) => monitor.LaunchOnDisplay(start, kind, monitorId, dispatch, connected, validate));
 
         private async Task<string> Run(long layout, int index, Func<bool>? connected, Func<string, bool>? confirm,
-            Func<ProcessStartInfo, string, Task<string>>? route)
+            Func<ProcessStartInfo, string, Func<string?>, Task<string>>? route)
         {
+            if (Interlocked.Exchange(ref running, 1) != 0) return "이전 MiraBox 키 요청을 처리 중입니다.";
             try
             {
+                Key? key;
+                lock (gate)
+                {
+                    var error = Revalidate(layout, index, connected, confirmed: false, out key);
+                    if (error != null) return error;
+                }
+                var approvedKey = key!;
+                var needsConfirmation = local ? approvedKey.Mode == "confirm" : confirm != null;
+                if (needsConfirmation && confirm?.Invoke(approvedKey.Label) != true) return "키 실행을 취소했습니다.";
+
+                string? ValidateLaunch()
+                {
+                    var error = Revalidate(layout, index, connected, needsConfirmation, out var current);
+                    return error ?? (current != approvedKey ? Changed : null);
+                }
+
                 Task<string> placement;
                 lock (gate)
                 {
-                    var error = Revalidate(layout, index, connected, out var key);
-                    if (error != null) return error;
-                    if (local && key!.Mode == "confirm")
-                    {
-                        if (confirm?.Invoke(key.Label) != true) return "키 실행을 취소했습니다.";
-                        error = Revalidate(layout, index, connected, out key);
-                        if (error != null) return error;
-                    }
-                    if (local && connected?.Invoke() != true) return "기존 계정으로 다시 연결해 주세요.";
-                    var start = key!.Command!.StartInfo();
-                    if (route != null && key.Label is "앱" or "웹") placement = route(start, key.Label);
+                    var start = approvedKey.Command!.StartInfo();
+                    if (route != null && approvedKey.Label is "앱" or "웹") placement = route(start, approvedKey.Label, ValidateLaunch);
                     else
                     {
+                        if (ValidateLaunch() is string error) return error;
                         dispatch(start);
-                        return key.Label switch
+                        return approvedKey.Label switch
                         {
                             "웹" => "기본 브라우저에 이 키의 웹 페이지 열기를 요청했습니다.",
                             "폴더" => "파일 탐색기에 이 키의 폴더 열기를 요청했습니다.",
@@ -441,16 +455,19 @@ internal static class PcMiraBoxDevice
                 return await placement;
             }
             catch (Exception e) when (Unavailable(e)) { return "Windows에서 이 키의 동작을 시작하지 못했습니다."; }
+            finally { Volatile.Write(ref running, 0); }
         }
 
-        private string? Revalidate(long layout, int index, Func<bool>? connected, out Key? key)
+        private string? Revalidate(long layout, int index, Func<bool>? connected, bool confirmed, out Key? key)
         {
             key = null;
-            if (local && connected?.Invoke() != true) return "기존 계정으로 다시 연결해 주세요.";
+            const string disconnected = "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
+            if ((local || connected != null) && connected?.Invoke() != true) return disconnected;
             if (local && browse != null) return FollowToRun;
-            if (layout <= 0 || layout != revision || index is < 0 or >= 32 || Ticks() - observedAt > 15_000) return Changed;
-            var fresh = Observe(root, currentOnly: true, local: local, presence: presence);
-            if (fresh?.Online == false || fresh?.Layout is not { } current || !current.Matches(displayed))
+            if (layout <= 0 || layout != revision || index is < 0 or >= 32 || !confirmed && Ticks() - observedAt > 15_000) return Changed;
+            var fresh = Observe(root, currentOnly: true, local: local, presence: presence, activeOnly: true);
+            if (fresh?.Online == false || fresh?.Layout is not { } current || !current.Matches(displayed) ||
+                current.Device != ReadSelection(root, local))
             {
                 displayed = null;
                 revision = 0;
@@ -459,7 +476,9 @@ internal static class PcMiraBoxDevice
             key = current.Keys.FirstOrDefault(k => k.Index == index);
             if (key == null) return "이 위치에는 등록된 키가 없습니다.";
             if (key.Command == null) return "이 키의 동작은 Stream Dock에서 사용할 수 있습니다.";
-            return local && key.Mode == "local" && fresh.Online != true ? "MiraBox 연결을 확인한 뒤 다시 시도해 주세요." : null;
+            if ((confirmed || local && key.Mode == "local") && fresh.Online != true)
+                return "MiraBox 연결을 확인한 뒤 다시 시도해 주세요.";
+            return connected?.Invoke() == false ? disconnected : null;
         }
     }
 
@@ -526,21 +545,30 @@ internal static class PcMiraBoxDevice
             // The XL profile uses column,row. Its panel has 8 columns and 4 rows.
             if (x >= 8 || y >= 4 || !seen.Add(y * 8 + x)) return null;
             var key = Binding(y * 8 + x, action.Value);
-            if (local)
-                key = key with { BindingHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(action.Value.GetRawText()))) };
+            key = key with { BindingHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(action.Value.GetRawText()))) };
             keys.Add(key);
             if (withArt) faces.Add(Face(key, action.Value, dir, pageDir));
         }
         return new(device, page, keys.OrderBy(k => k.Index).ToArray()) { Faces = faces.ToArray() };
     }
 
-    private static Observation? Observe(string root, bool currentOnly = false, bool local = false, Func<bool?>? presence = null)
+    private static Observation? Observe(string root, bool currentOnly = false, bool local = false, Func<bool?>? presence = null,
+        bool activeOnly = false)
     {
         try
         {
             if (ReadSelection(root, local) is not { } device) return null;
             var directory = Path.Combine(root, "profiles");
             var online = presence == null ? PhysicalPresence(device) : presence();
+            if (activeOnly)
+            {
+                var dir = Path.Combine(directory, device.Profile);
+                using var manifest = Manifest(dir);
+                if (device.Model != "XL" || manifest == null || !OwnedProfile(manifest.RootElement, device, device.Profile) ||
+                    CurrentPage(manifest.RootElement, device.Profile) is not { } page || !PageIds(manifest.RootElement, device.Profile).Contains(page))
+                    return null;
+                return new(0, 0, 0, online, ReadLayout(device, page, dir, manifest.RootElement, local));
+            }
             var profileCount = 0;
             var pageCount = 0;
             var keyCount = 0;

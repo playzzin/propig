@@ -380,6 +380,8 @@ const slotIcons: Record<string, LucideIcon> = {
 type MiraBoxProps = ActionProps & {
   mirabox: PcMiraBox | null;
   onPress?: (index: number, layoutId: number) => void;
+  waiting?: boolean;
+  result?: string;
 };
 
 const localSlotIcons: Record<string, LucideIcon> = {
@@ -497,12 +499,12 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
   const connection = !deck ? '키 배치 확인 중'
     : deck.online === false ? '기기 오프라인' : stale ? '새로고침 필요'
       : deck.online === true ? '기기 연결됨' : '기기 연결 미확인';
-  const status = waiting ? (syncWaiting ? 'Stream Dock XL 전환을 요청하고 기기에서 결과를 확인하는 중…' : 'Windows에 요청하는 중…')
-    : result || (!deck ? '이 PC의 MiraBox를 확인하는 중입니다.'
+  const status = result || (waiting ? (syncWaiting ? 'Stream Dock XL 전환을 요청하고 기기에서 결과를 확인하는 중…' : 'Windows에 요청하는 중…')
+    : (!deck ? '이 PC의 MiraBox를 확인하는 중입니다.'
       : !deck.hasPage ? '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.'
         : deck.navigation?.following === false ? '위젯에서 둘러보는 중 · 키를 실행하려면 기기 활성 페이지로 돌아가세요.'
           : deck.online !== true || stale ? '기기 연결을 확인하고 새로고침해 주세요.'
-            : slots.size ? '현재 페이지 · ' + slots.size + '개 키' : '현재 페이지에 등록된 키가 없습니다.');
+            : slots.size ? '현재 페이지 · ' + slots.size + '개 키' : '현재 페이지에 등록된 키가 없습니다.'));
   return <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox" data-page-navigation={!!deck?.navigation || undefined}>
     <div className={styles.localMiraHeading}>
       <div className={styles.localMiraIdentity}>
@@ -571,7 +573,7 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
   </section>;
 }
 
-export function MiraBoxPanel({ mirabox, onAction, onPress }: MiraBoxProps) {
+export function MiraBoxPanel({ mirabox, onAction, onPress, waiting, result }: MiraBoxProps) {
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
   const slots = new Map(mirabox?.slots.map(({ index, label }) => [index, slotLabels.get(label) ?? '등록 키']));
   const revision = mirabox?.layoutId;
@@ -609,7 +611,7 @@ export function MiraBoxPanel({ mirabox, onAction, onPress }: MiraBoxProps) {
               return (
                 <li key={index} data-filled={!!label} title={description}>
                   {press ? (
-                    <button type="button" className={styles.keyFace} onClick={press} aria-label={`${description} 실행 확인`}>{face}</button>
+                    <button type="button" className={styles.keyFace} disabled={waiting} onClick={press} aria-label={`${description} 실행 확인`}>{face}</button>
                   ) : (
                     <span className={styles.keyFace}><span className={styles.srOnly}>{description}</span><span className={styles.readOnlyFace} aria-hidden="true">{face}</span></span>
                   )}
@@ -627,11 +629,12 @@ export function MiraBoxPanel({ mirabox, onAction, onPress }: MiraBoxProps) {
         </div>
       ) : <p className={styles.notice}>{mirabox ? '현재 페이지에 표시할 키가 없습니다.' : 'PC에서 키 배치를 수집하면 여기에 표시됩니다.'}</p>}
       <div className={styles.controls}>
-        <button type="button" className={styles.primaryButton} disabled={!onAction} onClick={() => onAction?.('mira-controls')}>
+        <button type="button" className={styles.primaryButton} disabled={!onAction || waiting} onClick={() => onAction?.('mira-controls')}>
           <PanelsTopLeft size={16} aria-hidden="true" /> PC에서 MiraBox 컨트롤 열기
         </button>
         <Stamp value={mirabox?.updatedAt} now={now} staleAfter={2 * minute} />
       </div>
+      {(waiting || result) && <p className={styles.notice} role="status">{result || 'Windows에 요청하는 중…'}</p>}
       <p className={styles.notice}>전용 플러그인과 단축키는 장치에서 누를 수 있습니다. 키 배치는 Stream Dock에서 관리합니다.</p>
     </section>
   );
@@ -679,27 +682,29 @@ function ShortcutGrid({ items, onAction, desktop = false }: { items: Shortcut[];
   );
 }
 
-export function DockPanel({ onAction, desktop = false }: ActionProps & { desktop?: boolean }) {
+export function DockPanel({ onAction, desktop = false, waiting, result }: ActionProps & { desktop?: boolean; waiting?: boolean; result?: string }) {
+  const launch = waiting ? undefined : onAction;
   return (
     <section className={styles.panel} aria-label="바로가기">
       <div className={styles.headingRow}>
         <PanelHeading icon={LayoutGrid} title="바로가기" />
-        <button type="button" className={styles.textButton} disabled={!onAction} onClick={() => onAction?.('dock-controls')}>
+        <button type="button" className={styles.textButton} disabled={!launch} onClick={() => launch?.('dock-controls')}>
           PC 도크 열기 <ArrowUpRight size={14} aria-hidden="true" />
         </button>
       </div>
+      {(waiting || result) && <p className={styles.notice} role="status">{result || 'Windows에 요청하는 중…'}</p>}
       <div className={styles.block} data-widget-part="web-shortcuts">
         <div className={styles.blockHeading}><h3>웹 서비스</h3></div>
-        <ShortcutGrid items={desktop ? webShortcuts : [...webShortcuts, drive]} onAction={onAction} desktop={desktop} />
+        <ShortcutGrid items={desktop ? webShortcuts : [...webShortcuts, drive]} onAction={launch} desktop={desktop} />
       </div>
       <div className={styles.block} data-widget-part="app-shortcuts">
         <div className={styles.blockHeading}><h3><AppWindow size={15} aria-hidden="true" /> Windows 앱</h3></div>
         {!desktop && <p className={styles.notice}>PC 바로가기는 설치한 ProPig Windows 앱에서 실행 여부를 확인합니다.</p>}
-        <ShortcutGrid items={appShortcuts} onAction={onAction} />
+        <ShortcutGrid items={appShortcuts} onAction={launch} />
       </div>
       <div className={styles.block} data-widget-part="tool-shortcuts">
         <div className={styles.blockHeading}><h3><Grid2X2 size={15} aria-hidden="true" /> 폴더와 도구</h3></div>
-        <ShortcutGrid items={desktop ? [drive, ...pcShortcuts] : pcShortcuts} onAction={onAction} desktop={desktop} />
+        <ShortcutGrid items={desktop ? [drive, ...pcShortcuts] : pcShortcuts} onAction={launch} desktop={desktop} />
       </div>
     </section>
   );

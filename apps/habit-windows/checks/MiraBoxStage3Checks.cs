@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
@@ -171,14 +172,40 @@ internal static class MiraBoxStage3Checks
         var unsupported = new PcMiraBoxMonitor(() => inventory, _ => null);
         Check((await reader.PressLocalOnMonitor(revision, 0, () => true, _ => false, unsupported, display.Id)).Contains("지정할 수 없습니다") &&
             sent.Count == 3, "An unsupported browser falls back to the existing shell handler exactly once.");
+
+        var disconnected = new PcMiraBoxMonitor(() => inventory, _ => executable, (_, _, _) =>
+        {
+            inventory = [];
+            return Task.FromResult(false);
+        });
+        Check((await reader.PressLocalOnMonitor(revision, 0, () => true, _ => false, disconnected, display.Id)).Contains("열린 창의 위치") &&
+            sent.Count == 3, "A display removed after launch reports uncertain placement without relaunching.");
+        inventory = [display];
+        var edited = new PcMiraBoxMonitor(() => inventory, _ =>
+        {
+            File.Delete(Path.Combine(root, "config", "StreamDockConfig.ini"));
+            return executable;
+        }, (_, _, _) => throw new InvalidOperationException("The changed layout must block process start."));
+        Check((await reader.PressLocalOnMonitor(revision, 0, () => true, _ => false, edited, display.Id)).Contains("키 배치가 변경") &&
+            sent.Count == 3, "Revalidate the deck after resolving monitor and browser and immediately before launch.");
     }
 
-    internal static void RunMonitorProbe()
+    private static string ProbeTitle(string id, int number) => $"ProPig MiraBox display fixture {id}/{number}";
+
+    internal static void RunMonitorProbe(string id, string mode)
     {
+        if (mode == "exit") return;
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-        var window = new Window { Title = "ProPig MiraBox display fixture", Width = 420, Height = 180,
-            WindowStartupLocation = WindowStartupLocation.Manual, Left = 32, Top = 32 };
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(7) };
+        Window Create(int number)
+        {
+            var probe = new Window { Title = ProbeTitle(id, number), Width = 420, Height = 180, ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = 32, Top = 32 };
+            probe.Loaded += (_, _) => probe.WindowState = WindowState.Maximized;
+            return probe;
+        }
+        var window = Create(1);
+        if (mode == "multiple") window.Loaded += (_, _) => Create(2).Show();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
         timer.Tick += (_, _) => { timer.Stop(); window.Close(); };
         timer.Start();
         app.Run(window);
@@ -190,13 +217,51 @@ internal static class MiraBoxStage3Checks
         var options = monitor.Options();
         Console.WriteLine($"Execution monitor options={options.Length}.");
         var target = options.FirstOrDefault(screen => !screen.Label.Contains("주 모니터"));
-        if (target == null) return;
-        var launch = new ProcessStartInfo(Environment.ProcessPath!);
-        launch.ArgumentList.Add("--mira-stage3-display-probe");
-        var result = await monitor.LaunchOnDisplay(launch, "앱", target.Id, _ => throw new InvalidOperationException("Live target disappeared."), () => true);
-        Check(result.Contains(target.Label), result);
-        Console.WriteLine("PASS fresh isolated Windows fixture placed and read back on a non-primary monitor.");
+        Check(target != null && System.Windows.Forms.Screen.PrimaryScreen is not null, "A primary and a secondary display are required.");
+        var primary = System.Windows.Forms.Screen.PrimaryScreen!.DeviceName;
+        var id = Guid.NewGuid().ToString("N");
+        ProcessStartInfo Probe(string token, string mode)
+        {
+            var launch = new ProcessStartInfo(Environment.ProcessPath!);
+            if (Path.GetFileNameWithoutExtension(launch.FileName) == "dotnet")
+                launch.ArgumentList.Add(typeof(MiraBoxStage3Checks).Assembly.Location);
+            launch.ArgumentList.Add("--mira-stage3-display-probe");
+            launch.ArgumentList.Add(token);
+            launch.ArgumentList.Add(mode);
+            return launch;
+        }
+        nint Window(string token, int number = 1) => FindWindow(null, ProbeTitle(token, number));
+        string? ScreenOf(nint handle) => handle == 0 ? null : System.Windows.Forms.Screen.FromHandle(handle).DeviceName;
+        Task<string> Launch(string token, string mode) => monitor.LaunchOnDisplay(Probe(token, mode), "앱", target!.Id,
+            _ => throw new InvalidOperationException("Live target disappeared."), () => true);
+        using var existing = Process.Start(Probe(id, "single"))!;
+        var newId = id + "-new";
+        var multipleId = id + "-multiple";
+        try
+        {
+            for (var i = 0; i < 40 && !IsZoomed(Window(id)); i++) await Task.Delay(100);
+            Check(IsZoomed(Window(id)) && ScreenOf(Window(id)) == primary, "The fixture starts maximized on the primary display.");
+            Check((await Launch(id + "-exit", "exit")).Contains("확인하지 못했습니다") && ScreenOf(Window(id)) == primary,
+                "A launched process that provides no window must not move an existing window of the same executable.");
+            var result = await Launch(newId, "single");
+            Check(result.Contains(target!.Label) && IsZoomed(Window(newId)) && ScreenOf(Window(newId)) != primary && ScreenOf(Window(id)) == primary,
+                "A new window alone must move to the chosen secondary screen and remain maximized. " + result);
+            Check((await Launch(multipleId, "multiple")).Contains("확인하지 못했습니다") &&
+                ScreenOf(Window(multipleId)) == primary && ScreenOf(Window(multipleId, 2)) == primary &&
+                IsZoomed(Window(multipleId)) && IsZoomed(Window(multipleId, 2)),
+                "Simultaneous windows of the launched process must stay in place.");
+            Console.WriteLine("PASS isolated Windows fixtures: maximized placement on the selected secondary monitor, existing window and simultaneous windows preserved.");
+        }
+        finally
+        {
+            foreach (var handle in new[] { Window(id), Window(newId), Window(multipleId) }.Where(handle => handle != 0))
+                PostMessage(handle, 0x0010, 0, 0); // WM_CLOSE, targeted only to the uniquely titled fixture windows.
+        }
     }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindow(string? className, string title);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(nint window);
+    [DllImport("user32.dll")] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
 
     internal static async Task VerifyLiveDeviceReadBack()
     {

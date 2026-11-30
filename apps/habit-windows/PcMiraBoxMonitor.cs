@@ -19,17 +19,21 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
     internal bool HasDisplay(string id) => Displays().Any(screen => screen.Id == id);
 
     internal async Task<string> LaunchOnDisplay(ProcessStartInfo launch, string kind, string id,
-        Action<ProcessStartInfo> startNormally, Func<bool> stillConnected)
+        Action<ProcessStartInfo> startNormally, Func<bool> stillConnected, Func<string?>? validateLaunch = null)
     {
         const string cancelled = "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
+        const string missing = "선택한 모니터 연결이 끊겼습니다. Windows 기본 위치로 실행을 요청했습니다.";
+        string? Validate() => !stillConnected() ? cancelled : validateLaunch?.Invoke();
+        string DefaultLocation(string message, ProcessStartInfo request)
+        {
+            if (Validate() is string error) return error;
+            startNormally(request);
+            return message;
+        }
         if (!stillConnected()) return cancelled;
         var selected = Displays().SingleOrDefault(screen => screen.Id == id);
-        if (selected == null)
-        {
-            if (!stillConnected()) return cancelled;
-            startNormally(launch);
-            return "선택한 모니터 연결이 끊겼습니다. Windows 기본 위치로 실행을 요청했습니다.";
-        }
+        if (selected == null) return DefaultLocation(missing, launch);
+        var original = launch;
 
         if (kind == "웹")
         {
@@ -41,77 +45,109 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
                 "firefox.exe" => "-new-window",
                 _ => null
             };
-            if (flag == null)
-            {
-                if (!stillConnected()) return cancelled;
-                startNormally(launch);
-                return "이 기본 브라우저에서는 모니터를 지정할 수 없습니다. Windows 기본 위치로 열기를 요청했습니다.";
-            }
+            if (flag == null) return DefaultLocation(
+                "이 기본 브라우저에서는 모니터를 지정할 수 없습니다. Windows 기본 위치로 열기를 요청했습니다.", original);
             launch = new ProcessStartInfo(executable!);
             launch.ArgumentList.Add(flag);
             launch.ArgumentList.Add(url.AbsoluteUri);
         }
 
-        if (!stillConnected()) return cancelled;
-        var placed = await (place ?? StartAndPlace)(launch, selected, stillConnected);
-        return placed ? $"{selected.Label}에서 창을 확인했습니다."
-            : "실행을 요청했습니다. 선택한 모니터에서 새 창을 확인하지 못했습니다.";
-    }
-
-    private async Task<bool> StartAndPlace(ProcessStartInfo start, Display target, Func<bool> stillConnected)
-    {
-        var before = DesktopWindows(visibleOnly: false).Select(window => window.Handle).ToHashSet();
-        if (!stillConnected()) return false;
-        using var launched = Process.Start(start);
-        var childId = launched?.Id;
-        return await Task.Run(() =>
+        var before = place == null ? DesktopWindows(visibleOnly: false).Select(window => window.Handle).ToHashSet() : [];
+        if (!HasDisplay(id)) return DefaultLocation(missing, original);
+        if (Validate() is string error) return error;
+        bool placed;
+        if (place != null) placed = await place(launch, selected, stillConnected);
+        else
         {
-            var previousDpi = SetThreadDpiAwarenessContext(-4); // Per-monitor v2 physical pixels.
-            try
-            {
-                var deadline = Stopwatch.StartNew();
-                AppWindow? candidate = null;
-                while (deadline.ElapsedMilliseconds < 5000 && stillConnected())
-                {
-                    var current = Displays().SingleOrDefault(display => display.Id == target.Id);
-                    if (current == null) return false;
-                    var matches = DesktopWindows().Where(window => !before.Contains(window.Handle) &&
-                        (window.ProcessId == childId || MatchesExecutable(window.ProcessId, start.FileName))).Take(2).ToArray();
-                    if (matches.Length == 1 && matches[0] == candidate && stillConnected())
-                        return Place(matches[0], current, stillConnected);
-                    candidate = matches.Length == 1 ? matches[0] : null;
-                    Thread.Sleep(160);
-                }
-                return false;
-            }
-            finally { if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi); }
-        });
-    }
-
-    private bool Place(AppWindow window, Display target, Func<bool> stillConnected)
-    {
-        bool SameDisplay() => Displays().Any(display => display.Id == target.Id && display.DeviceName == target.DeviceName);
-        GetWindowThreadProcessId(window.Handle, out var processId);
-        if (processId != window.ProcessId || !IsWindowVisible(window.Handle) || IsIconic(window.Handle) || !SameDisplay()) return false;
-        var screen = Screen.AllScreens.SingleOrDefault(display => display.DeviceName == target.DeviceName);
-        if (screen == null) return false;
-        if (Screen.FromHandle(window.Handle).DeviceName == screen.DeviceName) return true;
-        if (IsZoomed(window.Handle) || !GetWindowRect(window.Handle, out var rect)) return false;
-        var area = screen.WorkingArea;
-        var width = Math.Min(area.Width, rect.Right - rect.Left);
-        var height = Math.Min(area.Height, rect.Bottom - rect.Top);
-        var left = area.Left + (area.Width - width) / 2;
-        var top = area.Top + (area.Height - height) / 2;
-        if (width <= 0 || height <= 0 || !SetWindowPos(window.Handle, 0, left, top, width, height, 0x4214)) return false;
-        for (var i = 0; i < 8 && stillConnected(); i++)
-        {
-            if (!SameDisplay()) return false;
-            GetWindowThreadProcessId(window.Handle, out processId);
-            if (processId != window.ProcessId) return false;
-            if (Screen.FromHandle(window.Handle).DeviceName == screen.DeviceName) return true;
-            Thread.Sleep(65);
+            using var started = Process.Start(launch);
+            placed = started != null && await Task.Run(() => FindAndPlace(started, launch.FileName, before, id, stillConnected));
         }
-        return false;
+        if (!HasDisplay(id)) return "실행을 요청하는 동안 대상 모니터 연결이 끊겼습니다. Windows에서 열린 창의 위치를 확인해 주세요.";
+        return placed ? $"{selected.Label}에서 창을 확인했습니다."
+            : "실행을 요청했습니다. 선택한 모니터에서 새 창을 확인하지 못했습니다. Windows에서 이미 열린 창을 확인해 주세요.";
+    }
+
+    private bool FindAndPlace(Process started, string executable, HashSet<nint> before, string id, Func<bool> stillConnected)
+    {
+        var previousDpi = SetThreadDpiAwarenessContext(-4); // Per-monitor v2 physical pixels.
+        try
+        {
+            var childId = (uint)started.Id;
+            AppWindow[] NewWindows() => DesktopWindows().Where(window => window.ProcessId == childId && !before.Contains(window.Handle)).Take(2).ToArray();
+            bool Owns(AppWindow window) => !started.HasExited && MatchesExecutable(window.ProcessId, executable) && NewWindows() is [var only] && only == window;
+            var deadline = Stopwatch.StartNew();
+            AppWindow? candidate = null;
+            long firstSeen = 0;
+            while (deadline.ElapsedMilliseconds < 5000 && stillConnected() && !started.HasExited)
+            {
+                var target = Displays().SingleOrDefault(display => display.Id == id);
+                if (target == null) return false;
+                var windows = NewWindows();
+                if (windows.Length > 1) return false;
+                if (windows is [var next])
+                {
+                    if (candidate != null && candidate != next) return false;
+                    if (candidate == null) firstSeen = deadline.ElapsedMilliseconds;
+                    candidate = next;
+                    if (deadline.ElapsedMilliseconds - firstSeen >= 700 && Owns(next))
+                        return Place(next, target, stillConnected, () => Owns(next));
+                }
+                Thread.Sleep(80);
+            }
+            return false;
+        }
+        finally { if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi); }
+    }
+
+    private bool Place(AppWindow window, Display target, Func<bool> stillConnected, Func<bool> ownsWindow)
+    {
+        var handle = window.Handle;
+        const int restore = 9, maximize = 3;
+        const uint moveFlags = 0x4000 | 0x0200 | 0x0010 | 0x0004; // ASYNCWINDOWPOS | NOOWNERZORDER | NOACTIVATE | NOZORDER
+        bool CanPlace() => stillConnected() && ownsWindow() && !IsIconic(handle) &&
+            Displays().Any(display => display.Id == target.Id && display.DeviceName == target.DeviceName);
+        bool OnTarget() => Screen.FromHandle(handle).DeviceName == target.DeviceName;
+        bool WaitFor(Func<bool> condition)
+        {
+            for (var i = 0; i < 10 && CanPlace(); i++)
+            {
+                if (condition()) return true;
+                Thread.Sleep(65);
+            }
+            return false;
+        }
+        if (!CanPlace()) return false;
+        if (OnTarget()) return true;
+        var maximized = IsZoomed(handle);
+        var restoreRequested = false;
+        try
+        {
+            if (maximized)
+            {
+                restoreRequested = ShowWindowAsync(handle, restore);
+                if (!restoreRequested || !WaitFor(() => !IsZoomed(handle))) return false;
+            }
+            var screen = Screen.AllScreens.SingleOrDefault(display => display.DeviceName == target.DeviceName);
+            if (screen == null || !GetWindowRect(handle, out var rect)) return false;
+            var area = screen.WorkingArea;
+            var width = Math.Min(area.Width, rect.Right - rect.Left);
+            var height = Math.Min(area.Height, rect.Bottom - rect.Top);
+            var left = area.Left + (area.Width - width) / 2;
+            var top = area.Top + (area.Height - height) / 2;
+            if (width <= 0 || height <= 0 || !CanPlace() || !SetWindowPos(handle, 0, left, top, width, height, moveFlags) || !WaitFor(OnTarget))
+                return false;
+            if (!maximized) return true;
+            if (!CanPlace() || !ShowWindowAsync(handle, maximize)) return false;
+            restoreRequested = false;
+            return WaitFor(() => IsZoomed(handle) && OnTarget());
+        }
+        finally
+        {
+            // If placement is interrupted, restore the original show state on the same window.
+            GetWindowThreadProcessId(handle, out var owner);
+            if (restoreRequested && owner == window.ProcessId && IsWindowVisible(handle) && !IsIconic(handle))
+                ShowWindowAsync(handle, maximize);
+        }
     }
 
     private static Display[] ReadDisplays()
@@ -195,6 +231,7 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
     [DllImport("user32.dll")] private static extern bool IsZoomed(nint window);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint window, int command);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint relation);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rect);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
