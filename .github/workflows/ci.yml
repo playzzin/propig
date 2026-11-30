@@ -151,9 +151,12 @@ jobs:
       !startsWith(github.ref, 'refs/heads/dependabot/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Serialize writes and cleanup of the same branch's preview channel.
+    permissions:
+      contents: read
+      pull-requests: read
+    # Capacity and channel writes are shared by every preview on this site.
     concurrency:
-      group: firebase-hosting-preview-${{ github.ref_name }}
+      group: firebase-hosting-preview-propig-63524
       queue: max
     environment:
       name: preview
@@ -196,6 +199,15 @@ jobs:
           credentials="$RUNNER_TEMP/firebase-service-account.json"
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$credentials"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$credentials" >> "$GITHUB_ENV"
+          echo "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=$credentials" >> "$GITHUB_ENV"
+
+      - name: Check Hosting preview capacity
+        if: steps.preview-ref.outputs.channel != ''
+        env:
+          PREVIEW_CHANNEL: ${{ steps.preview-ref.outputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDSDK_CONFIG: ${{ runner.temp }}/preview-capacity-gcloud
+        run: node .github/scripts/hosting-preview.mjs ensure-capacity
 
       - name: Deploy preview channel
         if: steps.preview-ref.outputs.channel != ''
@@ -203,15 +215,25 @@ jobs:
         env:
           PREVIEW_CHANNEL: ${{ steps.preview-ref.outputs.channel }}
         run: |
-          firebase hosting:channel:deploy "$PREVIEW_CHANNEL" \
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/preview-commit.txt"
+          cp "$RUNNER_TEMP/preview-commit.txt" .next-static-export/propig-preview-commit.txt
+          if ! firebase hosting:channel:deploy "$PREVIEW_CHANNEL" \
             --project "$FIREBASE_PROJECT_ID" \
-            --expires 7d --non-interactive --json > "$RUNNER_TEMP/preview-result.json"
+            --expires 7d --non-interactive --json > "$RUNNER_TEMP/preview-result.json"; then
+            node .github/scripts/hosting-preview.mjs report-deploy-error
+            exit 1
+          fi
           node <<'NODE'
           const fs = require('node:fs');
           const data = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/preview-result.json`, 'utf8'));
           const results = Object.values(data.result || {});
           const url = results.find(value => typeof value?.url === 'string')?.url;
           if (data.status !== 'success' || !url) throw new Error('Firebase did not return a preview URL');
+          const prefix = process.env.FIREBASE_PROJECT_ID + '--' + process.env.PREVIEW_CHANNEL + '-';
+          const host = new URL(url).hostname;
+          const suffix = host.slice(prefix.length, -'.web.app'.length);
+          if (host !== prefix + suffix + '.web.app' || !/^[a-z0-9]+$/.test(suffix)) throw new Error('Unexpected Firebase channel URL');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'channel_suffix=' + suffix + '\n');
           fs.writeFileSync(`${process.env.RUNNER_TEMP}/preview-url.txt`, `${url}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `url=${url}\n`);
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Preview: ${url}\n\nVerified commit: \`${process.env.GITHUB_SHA}\`\n\nExpires in 7 days. Hosting only; backend services use the existing Firebase project.\n`);
@@ -225,6 +247,19 @@ jobs:
           path: ${{ runner.temp }}/preview-url.txt
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
+
+      # The public channel ID is readable via the Actions API even when a QA PC
+      # cannot reach the artifact ZIP's storage host. Keep preview-url.txt for manual review.
+      - name: Record the public channel and commit for QA
+        if: steps.preview-ref.outputs.channel != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-channel-${{ steps.preview-ref.outputs.channel }}-${{ steps.deploy.outputs.channel_suffix }}
+          path: ${{ runner.temp }}/preview-commit.txt
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
       - name: Remove temporary credentials
         if: always()
