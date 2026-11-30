@@ -50,13 +50,9 @@ internal sealed partial class HabitApp
 
         const double minWidth = 260;
         const double minHeight = 250;
-        var area = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
-            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
         var placement = savedLayout.Placement("habit");
         var initialSize = WidgetPresentation.DefaultSize(WidgetEntry.Habit);
-        var window = new ProPigWindow("그뚠뎃 오늘 습관 위젯",
-            RestoreDimension(placement.Width, initialSize.Width, minWidth, area.Width),
-            RestoreDimension(placement.Height, initialSize.Height, minHeight, area.Height), "오늘 습관");
+        var window = new ProPigWindow("그뚠뎃 오늘 습관 위젯", initialSize.Width, initialSize.Height, "오늘 습관");
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         window.ShowActivated = activate;
@@ -64,8 +60,7 @@ internal sealed partial class HabitApp
         window.AddWidgetAction("새로고침", () => _ = Run(Read, "기록을 불러오지 못했습니다."));
         widgetLayout = CreateWidgetLayout(window);
         window.Content = widgetLayout.Root;
-        var restoredPosition = RestoreWidgetPosition(window, placement);
-        if (!restoredPosition) PlaceNewWidget(window);
+        RestoreWidgetPosition(window, placement);
         window.Closed += (_, _) =>
         {
             widgetLayout?.Motion.Dismiss();
@@ -76,7 +71,7 @@ internal sealed partial class HabitApp
             manager.Refresh();
         };
         widget = window;
-        ShowWidget(window, WidgetEntry.Habit, restore, restoredPosition);
+        ShowWidget(window, WidgetEntry.Habit, restore);
         Paint();
         _ = ChangeWidgetView();
     }

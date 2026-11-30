@@ -19,6 +19,10 @@ CPU 온도가 비어 있으면 측정할 Windows PC의 CPU 모델을 지원 목�
 
 열린 창에서는 제목 표시줄의 **위젯 설정**을 누른다. **작게·기본·넓게** 가운데 고르거나 창 가장자리를 끌어 원하는 크기로 맞춘다. **내용 배율**은 85%, 100%, 115%, 125% 가운데 선택한다. 시스템 정보의 드라이브·네트워크, 시계의 예보, 국내 증시의 지수·차트 등 각 위젯에 필요한 항목만 표시할 수 있다. 설정은 이 PC에 위젯별로 저장되며 다시 열면 복원된다. **표시 초기화**는 표시 항목과 내용 배율을 복원한다.
 
+그뚠뎃은 창을 다시 열 때 저장된 모니터의 Windows 배율과 작업 영역에 맞춰 위치와 크기를 복원한다. 모니터를 분리하면 연결된 화면에서 창을 다시 배치한다. **위치 잠금**은 창 이동과 크기 조절을 막으면서 위젯 안의 조작과 설정에 접근할 수 있게 한다.
+
+제목 표시줄의 **창 접기**를 사용하면 해당 위젯의 내용이 접힌다. **위젯** 메뉴나 작업 표시줄 알림 영역의 그뚠뎃 메뉴에서 **열린 위젯 모두 접기**를 선택하면 분리한 메모까지 함께 접을 수 있다. 제목 표시줄에서 원하는 창을 따로 펼친다. PC 측정 화면의 4초 읽기는 창이 접힌 동안 멈추고 펼치면 바로 갱신된다. 계정에 연결된 PC 웹 공유는 자체 주기에 따라 계속된다.
+
 빠른 메모 목록에서 분리해 연 개별 메모도 제목 표시줄의 **위젯 설정**을 사용한다. 크기, 내용 배율, 불투명도, 항상 위, 위치 잠금, 색상 선택과 저장 상태 표시를 이 PC의 계정과 메모별로 저장한다. 닫기 전에 최신 입력이 계정에 저장됐거나 이 PC에서 다시 열 수 있는 초안으로 보관됐는지 확인한다. 저장을 확인하지 못하면 창을 열어 둔 채 다시 저장하거나 본문을 복사할 수 있다. 임시 초안은 같은 PC에서 같은 계정의 빠른 메모 목록으로 다시 열 수 있다.
 
 ### MiraBox 로컬 설정
@@ -41,5 +45,7 @@ Windows 앱에서 기존 계정으로 로그인한 뒤 **위젯 → 시스템 �
 ## 검증
 
 `npm run verify:pc-widgets`는 한국 날짜 전환, 예보, 계정별 장치, CPU 센서 표시, 주식 등록, 웹·앱 메시지와 키 배치를 검사한다. Windows에서는 `dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release`로 시스템 API, 온도 단위 변환과 센서 종료, 주식 위젯 실행 경로 및 장치 동작을 확인한다. 실제 CPU 온도와 출처를 서로 다른 측정 시각에 두 번 읽으려면 끝에 `-- --temperature-live`를 붙인다. 다른 공급자까지 확인하려면 `-- --live`를 사용한다.
+
+기본 Windows 검사에는 혼합 배율, 음수 좌표, 모니터 분리, 이전·부분 배치 데이터도 포함된다. 실제 연결된 각 모니터에서 테스트 창을 열고 다시 배치하려면 `-- --widget-placement-live`를 붙인다. 테스트 창만으로 바탕화면 순서, 입력 캡처와 포커스, 클릭 통과를 확인하려면 `-- --desktop-layer-isolated`를 사용한다.
 
 데이터 계약은 [Codex App Server](https://developers.openai.com/codex/app-server/), [Claude Code 상태줄](https://code.claude.com/docs/en/statusline), [Antigravity CLI 상태줄](https://antigravity.google/docs/cli/statusline), [Windows 디스플레이 성능 데이터](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_adapter_perfdata), [Bright Sky](https://brightsky.dev/)에서 확인할 수 있다.

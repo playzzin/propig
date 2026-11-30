@@ -57,6 +57,7 @@ internal sealed partial class ProPigWindow : Window
     private bool expandedMaximized;
     internal Action<DesktopWidgetPlacement>? ApplyNativePresentation { get; set; }
     internal bool UnloadRequested { get; private set; }
+    internal event Action? WidgetCollapseChanged;
 
     public ProPigWindow(string title, double width, double height, string? surfaceName = null)
     {
@@ -109,7 +110,7 @@ internal sealed partial class ProPigWindow : Window
         toggleWidgetPositionLock = togglePositionLock;
         SetValue(HasWidgetSettingsProperty, true);
         CommandBindings.Add(new CommandBinding(WidgetSettingsCommand, (_, _) => configure()));
-        CommandBindings.Add(new CommandBinding(ToggleWidgetCollapseCommand, (_, _) => ToggleWidgetCollapse()));
+        CommandBindings.Add(new CommandBinding(ToggleWidgetCollapseCommand, (_, _) => SetWidgetCollapsed(!IsWidgetCollapsed)));
         CommandBindings.Add(new CommandBinding(ToggleWidgetPinCommand, (_, _) => pin()));
         const int manageId = 0x1F10, closeId = 0x1F20, settingsId = 0x1F30, lockId = 0x1F40;
         var context = new ContextMenu();
@@ -232,9 +233,10 @@ internal sealed partial class ProPigWindow : Window
         SetWidgetSize(size, work);
     }
 
-    private void ToggleWidgetCollapse()
+    internal void SetWidgetCollapsed(bool collapsed)
     {
-        if (IsWidgetCollapsed)
+        if (collapsed == IsWidgetCollapsed) return;
+        if (!collapsed)
         {
             var work = MonitorWorkArea();
             expandedHeight = Math.Clamp(expandedHeight, expandedMinHeight, Math.Max(expandedMinHeight, work.Height));
@@ -243,16 +245,18 @@ internal sealed partial class ProPigWindow : Window
             MinHeight = expandedMinHeight;
             SetValue(IsWidgetCollapsedPropertyKey, false);
             if (expandedMaximized) WindowState = WindowState.Maximized;
-            return;
         }
-
-        expandedMaximized = WindowState == WindowState.Maximized;
-        expandedHeight = RestoreBounds.IsEmpty ? ActualHeight : RestoreBounds.Height;
-        expandedMinHeight = MinHeight;
-        WindowState = WindowState.Normal;
-        SetValue(IsWidgetCollapsedPropertyKey, true);
-        MinHeight = WidgetTitleBarHeight + 2;
-        Height = MinHeight;
+        else
+        {
+            expandedMaximized = WindowState == WindowState.Maximized;
+            expandedHeight = RestoreBounds.IsEmpty ? Height : RestoreBounds.Height;
+            expandedMinHeight = MinHeight;
+            if (expandedMaximized) WindowState = WindowState.Normal;
+            SetValue(IsWidgetCollapsedPropertyKey, true);
+            MinHeight = WidgetTitleBarHeight + 2;
+            Height = MinHeight;
+        }
+        WidgetCollapseChanged?.Invoke();
     }
 
     internal void ApplyPresentation(DesktopWidgetPlacement current)
@@ -346,17 +350,102 @@ internal sealed partial class ProPigWindow : Window
 
     internal Rect MonitorWorkArea()
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
+        return WithPhysicalDpi(() =>
+        {
+            if (ReadWidgetMonitor(GetMonitor(this)) is not { } monitor) return SystemParameters.WorkArea;
+            var work = monitor.WorkPixels;
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return new Rect(work.Left / dpi.DpiScaleX, work.Top / dpi.DpiScaleY,
+                work.Width / dpi.DpiScaleX, work.Height / dpi.DpiScaleY);
+        });
+    }
+
+    internal static nint GetMonitor(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        return hwnd == 0 ? 0 : MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+    }
+
+    internal static T WithPhysicalDpi<T>(Func<T> operation)
+    {
+        var previous = SetThreadDpiAwarenessContext(-4); // Per-monitor v2
+        try { return operation(); }
+        finally { if (previous != 0) SetThreadDpiAwarenessContext(previous); }
+    }
+
+    internal static IReadOnlyList<WidgetMonitor> WidgetMonitors() => WithPhysicalDpi(() =>
+    {
+        var monitors = new List<WidgetMonitor>();
+        EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
+        {
+            if (ReadWidgetMonitor(monitor) is not { } screen) return true;
+            // A hidden per-monitor-aware HWND reports the effective DPI even when the
+            // calling process defaults to system awareness (including custom scaling).
+            var probe = CreateWindowEx(0, "Static", null, 0x80000000, (int)screen.Pixels.Left, (int)screen.Pixels.Top,
+                1, 1, 0, 0, 0, 0);
+            if (probe == 0) return true;
+            try
+            {
+                var dpi = GetDpiForWindow(probe);
+                if (dpi > 0) monitors.Add(screen with { Scale = dpi / 96d });
+            }
+            finally { DestroyWindow(probe); }
+            return true;
+        }, 0);
+        return monitors;
+    });
+
+    private static WidgetMonitor? ReadWidgetMonitor(nint monitor)
+    {
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (hwnd == 0 || !GetMonitorInfo(MonitorFromWindow(hwnd, MonitorDefaultToNearest), ref info)) return SystemParameters.WorkArea;
-        var work = info.Work;
-        var dpi = VisualTreeHelper.GetDpi(this);
-        return new Rect(work.Left / dpi.DpiScaleX, work.Top / dpi.DpiScaleY,
-            (work.Right - work.Left) / dpi.DpiScaleX, (work.Bottom - work.Top) / dpi.DpiScaleY);
+        return monitor != 0 && GetMonitorInfo(monitor, ref info) && info.Work.Right > info.Work.Left && info.Work.Bottom > info.Work.Top
+            ? new WidgetMonitor(monitor, info.Device, info.Monitor.Rectangle, info.Work.Rectangle, 1, (info.Flags & 1) != 0)
+            : null;
+    }
+
+    internal static Rect WidgetScreenBounds(Window window) => WithPhysicalDpi(() =>
+        GetWindowRect(new WindowInteropHelper(window).Handle, out var bounds) ? bounds.Rectangle : Rect.Empty);
+
+    internal WidgetMonitorAnchor? CaptureMonitorAnchor(Rect bounds) => WithPhysicalDpi(() =>
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        var dpi = GetDpiForWindow(hwnd);
+        if (dpi == 0 || ReadWidgetMonitor(GetMonitor(this)) is not { } monitor) return null;
+        var scale = dpi / 96d;
+        var left = bounds.Left * scale;
+        var top = bounds.Top * scale;
+        if (WindowState == WindowState.Normal && GetWindowRect(hwnd, out var pixels)) (left, top) = (pixels.Left, pixels.Top);
+        return new WidgetMonitorAnchor(monitor.Device, (left - monitor.WorkPixels.Left) / scale, (top - monitor.WorkPixels.Top) / scale);
+    });
+
+    internal void PlaceOnWidgetMonitor(WidgetMonitor monitor, Rect bounds)
+    {
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = bounds.Left;
+        Top = bounds.Top;
+        Width = bounds.Width;
+        Height = bounds.Height;
+        SourceInitialized += (_, _) =>
+        {
+            // WPF has to infer a monitor from Left/Top when creating the HWND.
+            // Mixed scaling can map the same DIP coordinates onto two screens.
+            // Correct that ambiguity while the HWND is still hidden.
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var work = monitor.WorkPixels;
+            int width = (int)Math.Round(bounds.Width * monitor.Scale), height = (int)Math.Round(bounds.Height * monitor.Scale);
+            int x = ClampPixel(bounds.Left, work.Left, work.Right, width);
+            int y = ClampPixel(bounds.Top, work.Top, work.Bottom, height);
+            int ClampPixel(double coordinate, double start, double end, int size) =>
+                Math.Clamp((int)Math.Round(coordinate * monitor.Scale), (int)start, Math.Max((int)start, (int)end - size));
+            const uint noZOrderOrActivation = 0x4 | 0x10;
+            if (MonitorFromWindow(hwnd, MonitorDefaultToNearest) != monitor.Handle)
+                SetWindowPos(hwnd, 0, x, y, 0, 0, noZOrderOrActivation | 0x1);
+            SetWindowPos(hwnd, 0, x, y, width, height, noZOrderOrActivation);
+        };
     }
 
     // WindowChrome clips the maximized HWND to the work area. Fit the layout to that area too.
-    private Thickness GetMaximizedPadding()
+    private Thickness GetMaximizedPadding() => WithPhysicalDpi(() =>
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
@@ -371,22 +460,33 @@ internal sealed partial class ProPigWindow : Window
             Math.Max(0, work.Top - bounds.Top) / dpi.DpiScaleY,
             Math.Max(0, bounds.Right - work.Right) / dpi.DpiScaleX,
             Math.Max(0, bounds.Bottom - work.Bottom) / dpi.DpiScaleY);
-    }
+    });
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect
     {
         public int Left, Top, Right, Bottom;
+        internal readonly Rect Rectangle => new(Left, Top, Math.Max(0, Right - Left), Math.Max(0, Bottom - Top));
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct MonitorInfo
     {
         public int Size;
         public NativeRect Monitor, Work;
         public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device;
     }
 
+    private delegate bool MonitorEnumerator(nint monitor, nint dc, nint rect, nint data);
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorEnumerator callback, nint data);
+    [DllImport("user32.dll")] private static extern nint SetThreadDpiAwarenessContext(nint context);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode)]
+    private static extern nint CreateWindowEx(uint extendedStyle, string className, string? name, uint style,
+        int x, int y, int width, int height, nint parent, nint menu, nint module, nint data);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetWindowRect(nint hwnd, out NativeRect bounds);

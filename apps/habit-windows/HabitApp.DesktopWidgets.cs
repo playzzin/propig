@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -15,7 +16,7 @@ internal sealed partial class HabitApp
     private readonly DesktopWidgetLayer widgetLayer = new();
     private readonly WidgetLayoutStore layoutStore;
     private DesktopLayout savedLayout = new();
-    private readonly Dictionary<string, Rect> changedBounds = new();
+    private readonly Dictionary<string, (Rect Bounds, WidgetMonitorAnchor? Monitor)> changedBounds = new();
     private readonly Dictionary<(WidgetEntry Entry, string? Uid), bool> changedActive = new();
     private readonly Dictionary<string, Size> changedSizes = new();
     private readonly Dictionary<string, int> changedScales = new();
@@ -47,7 +48,8 @@ internal sealed partial class HabitApp
             System.Diagnostics.Trace.TraceWarning("Could not read desktop widget layout: {0}", error.Message);
         }
         savePlacement.Tick += (_, _) => FlushPlacement();
-        tray = new WidgetTray(ShowDashboard, ShowManager, AvailableWidgets, IsWidgetOpen, ToggleManagedWidget, ExitApp);
+        tray = new WidgetTray(ShowDashboard, ShowManager, AvailableWidgets, IsWidgetOpen, ToggleManagedWidget,
+            CanCollapseWidgets, CollapseWidgets, ExitApp);
         if (!startup) ShowMain();
         var createShortcut = CreateDesktopShortcut(showResult: false, preserveMissing: choices.DesktopShortcutCreated);
         await Run(async () =>
@@ -137,27 +139,13 @@ internal sealed partial class HabitApp
         var entry = WidgetEntry.ForSurface(surface);
         var notePlacement = memo != null && uid != null ? memo.PlacementId(uid) : null;
         var placement = savedLayout.Placement(notePlacement ?? entry.Id);
-        var area = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
-            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
         const int minWidth = 240, minHeight = 230;
         var initialSize = WidgetPresentation.DefaultSize(entry);
-        var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯",
-            RestoreDimension(placement.Width, initialSize.Width, minWidth, area.Width),
-            RestoreDimension(placement.Height, initialSize.Height, minHeight, area.Height), surfaceName);
+        var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         window.ShowActivated = activate;
-        var restoredPosition = RestoreWidgetPosition(window, placement);
-        if (!restoredPosition && memo != null)
-        {
-            var work = desktopWidgets.GetValueOrDefault(DesktopSurface.Memo) is ProPigWindow list
-                ? list.MonitorWorkArea() : SystemParameters.WorkArea;
-            var offset = (memoWindows.Count % 7) * 24;
-            window.WindowStartupLocation = WindowStartupLocation.Manual;
-            window.Left = Math.Clamp(work.Left + (work.Width - window.Width) / 2 + offset, work.Left, Math.Max(work.Left, work.Right - window.Width));
-            window.Top = Math.Clamp(work.Top + (work.Height - window.Height) / 2 + offset, work.Top, Math.Max(work.Top, work.Bottom - window.Height));
-        }
-        else if (!restoredPosition) PlaceNewWidget(window);
+        RestoreWidgetPosition(window, placement, memo != null);
 
         if (market) window.AddWidgetAction("웹에서 보기", () => OpenWebApp("/propig/market"));
         else if (memo == null) window.AddWidgetAction("앱 열기", ShowDashboard);
@@ -227,7 +215,7 @@ internal sealed partial class HabitApp
         if (memo == null) desktopWidgets.Add(surface, window);
         else memoWindows.Add(memo.Id, window);
         AttachRenderer();
-        ShowWidget(window, entry, restore, restoredPosition, memo);
+        ShowWidget(window, entry, restore, memo);
     }
 
     internal void OpenMemoWindow(MemoWindowTarget memo) => OpenDesktopWidget(DesktopSurface.Memo, "메모", memo: memo);
@@ -414,6 +402,9 @@ internal sealed partial class HabitApp
             widgets.Items.Add(item);
         }
         AddAction("위젯 관리…", ShowManager);
+        var collapse = new MenuItem { Header = "열린 위젯 모두 접기", Foreground = SystemColors.MenuTextBrush };
+        collapse.Click += (_, _) => CollapseWidgets();
+        widgets.Items.Add(collapse);
         widgets.Items.Add(new Separator());
         var toggles = new List<(WidgetEntry Entry, MenuItem Item)>();
         foreach (var entry in AvailableWidgets())
@@ -435,6 +426,7 @@ internal sealed partial class HabitApp
         AddAction("그뚠뎃 종료", ExitApp);
         widgets.SubmenuOpened += async (_, _) =>
         {
+            collapse.IsEnabled = CanCollapseWidgets();
             foreach (var (entry, item) in toggles) item.IsChecked = IsWidgetOpen(entry);
             await WidgetStartup.RefreshAsync(startup, applicationId != null);
         };
@@ -444,15 +436,11 @@ internal sealed partial class HabitApp
     private IEnumerable<Window> WidgetWindows() =>
         desktopWidgets.Values.Concat(memoWindows.Values).Concat(widget is { } habit ? [habit] : []);
 
-    private void PlaceNewWidget(ProPigWindow window)
+    private bool CanCollapseWidgets() => WidgetWindows().OfType<ProPigWindow>().Any(window => !window.IsWidgetCollapsed);
+
+    private void CollapseWidgets()
     {
-        var work = ((ProPigWindow)main).MonitorWorkArea();
-        var occupied = WidgetWindows().Where(peer => peer != window && peer.IsVisible && peer.WindowState != WindowState.Minimized)
-            .Select(peer => new Rect(peer.Left, peer.Top, peer.ActualWidth, peer.ActualHeight)).ToArray();
-        var position = InitialWidgetPosition(work, new Size(window.Width, window.Height), occupied);
-        window.WindowStartupLocation = WindowStartupLocation.Manual;
-        window.Left = position.X;
-        window.Top = position.Y;
+        foreach (var window in WidgetWindows().OfType<ProPigWindow>().ToArray()) window.SetWidgetCollapsed(true);
     }
 
     internal static Point InitialWidgetPosition(Rect work, Size size, IReadOnlyList<Rect> occupied)
@@ -470,26 +458,42 @@ internal sealed partial class HabitApp
             Math.Min(bottom, top + Math.Min(occupied.Count, 8) * 24));
     }
 
-    private static bool RestoreWidgetPosition(ProPigWindow window, DesktopWidgetPlacement placement)
+    private void RestoreWidgetPosition(ProPigWindow window, DesktopWidgetPlacement placement, bool detachedMemo = false)
     {
-        if (placement.Left is not double left || placement.Top is not double top ||
-            !double.IsFinite(left) || !double.IsFinite(top)) return false;
-        var dpi = VisualTreeHelper.GetDpi(window);
-        foreach (var monitor in System.Windows.Forms.Screen.AllScreens)
+        var monitors = ProPigWindow.WidgetMonitors();
+        var saved = WidgetMonitor.Restore(placement, monitors);
+        var preferredWindow = detachedMemo ? desktopWidgets.GetValueOrDefault(DesktopSurface.Memo) : main;
+        var preferredMonitor = preferredWindow == null ? 0 : ProPigWindow.WithPhysicalDpi(() => ProPigWindow.GetMonitor(preferredWindow));
+        var monitor = saved?.Monitor ?? monitors.FirstOrDefault(screen => screen.Handle == preferredMonitor)
+            ?? monitors.FirstOrDefault(screen => screen.Primary) ?? monitors.FirstOrDefault();
+        var work = monitor?.Work ?? SystemParameters.WorkArea;
+        var size = new Size(RestoreDimension(placement.Width, window.Width, window.MinWidth, work.Width),
+            RestoreDimension(placement.Height, window.Height, window.MinHeight, work.Height));
+        Point position;
+        if (saved is { } restored) position = restored.Position;
+        else if (detachedMemo)
         {
-            var work = monitor.WorkingArea;
-            var x = left * dpi.DpiScaleX;
-            var y = top * dpi.DpiScaleY;
-            if (x < work.Left || y < work.Top || x >= work.Right || y >= work.Bottom) continue;
-            window.WindowStartupLocation = WindowStartupLocation.Manual;
-            window.Left = Math.Min(left, Math.Max(work.Left / dpi.DpiScaleX, work.Right / dpi.DpiScaleX - window.Width));
-            window.Top = Math.Min(top, Math.Max(work.Top / dpi.DpiScaleY, work.Bottom / dpi.DpiScaleY - window.Height));
-            return true;
+            var offset = (memoWindows.Count % 7) * 24;
+            position = new Point(work.Left + (work.Width - size.Width) / 2 + offset, work.Top + (work.Height - size.Height) / 2 + offset);
         }
-        return false;
+        else
+        {
+            var scale = monitor?.Scale ?? VisualTreeHelper.GetDpi(window).DpiScaleX;
+            var occupied = WidgetWindows().Where(peer => peer.IsVisible && peer.WindowState != WindowState.Minimized)
+                .Select(ProPigWindow.WidgetScreenBounds).Where(bounds => !bounds.IsEmpty)
+                .Select(bounds => new Rect(bounds.Left / scale, bounds.Top / scale, bounds.Width / scale, bounds.Height / scale)).ToArray();
+            position = InitialWidgetPosition(work, size, occupied);
+        }
+        var fitted = WidgetMonitor.Fit(work, new Rect(position, size));
+        if (monitor != null) window.PlaceOnWidgetMonitor(monitor, fitted);
+        else
+        {
+            window.Width = size.Width;
+            window.Height = size.Height;
+        }
     }
 
-    private void ShowWidget(ProPigWindow window, WidgetEntry entry, bool restore, bool restoredPosition, MemoWindowTarget? memo = null)
+    private void ShowWidget(ProPigWindow window, WidgetEntry entry, bool restore, MemoWindowTarget? memo = null)
     {
         window.UseWidgetFrame();
         var uid = firebase.Uid;
@@ -497,22 +501,25 @@ internal sealed partial class HabitApp
         var target = memo == null ? new WidgetSettingsTarget(entry) : new(WidgetEntry.DetachedMemo, uid, memo, window);
         var placementId = target.PlacementId;
         var initial = savedLayout.Placement(placementId);
-        var hasSavedBounds = restoredPosition && initial.Left == window.Left && initial.Top == window.Top
-            && initial.Width == window.Width && initial.Height == window.Height;
-        Rect? observed = null;
+        (Rect Bounds, WidgetMonitorAnchor? Monitor)? observed = null;
+        var hasSavedBounds = false;
         bool RememberBounds()
         {
             var bounds = window.WidgetBounds;
             if (bounds.IsEmpty || !double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) ||
-                bounds.Width <= 0 || bounds.Height <= 0 || observed == bounds) return false;
+                bounds.Width <= 0 || bounds.Height <= 0) return false;
+            var monitor = window.CaptureMonitorAnchor(bounds);
+            var current = (bounds, monitor);
+            if (observed == current) return false;
+            if (!observed.HasValue)
+                hasSavedBounds = initial.Left == bounds.Left && initial.Top == bounds.Top && initial.Width == bounds.Width &&
+                    initial.Height == bounds.Height && initial.MonitorAnchor == monitor;
             var changed = observed.HasValue || !hasSavedBounds;
-            observed = bounds;
-            if (changed)
-            {
-                changedBounds[placementId] = bounds;
-                changedSizes.Remove(placementId);
-            }
-            return changed;
+            observed = current;
+            if (!changed) return false;
+            changedBounds[placementId] = current;
+            changedSizes.Remove(placementId);
+            return true;
         }
         void PlacementChanged(object? sender, EventArgs e)
         {
@@ -526,6 +533,7 @@ internal sealed partial class HabitApp
             () => { RememberBounds(); FlushPlacement(); });
         window.ApplyPresentation(initial);
         window.LocationChanged += PlacementChanged;
+        window.DpiChanged += (_, e) => PlacementChanged(window, e);
         window.SizeChanged += (_, e) => { PlacementChanged(window, e); RefreshSettings(target); };
         window.Loaded += PlacementChanged;
         window.Closing += (_, _) => RememberBounds();
@@ -534,8 +542,9 @@ internal sealed partial class HabitApp
             if (memo == null && window.UnloadRequested) changedActive[(entry, uid)] = false;
             FlushPlacement();
         };
+        ProPigWindow.WithPhysicalDpi(() => new WindowInteropHelper(window).EnsureHandle());
         window.Show();
-        if (!hasSavedBounds) RememberBounds();
+        RememberBounds();
         if (memo == null && !restore)
             changedActive[(entry, uid)] = true;
         if (!restore || !hasSavedBounds) FlushPlacement();
@@ -556,13 +565,14 @@ internal sealed partial class HabitApp
             changedSizes.Count == 0 && changedScales.Count == 0 && changedParts.Count == 0 && changedWindowOptions.Count == 0) return;
         void Apply(DesktopLayout layout)
         {
-            foreach (var (id, bounds) in changedBounds)
+            foreach (var (id, (bounds, monitor)) in changedBounds)
             {
                 var placement = layout.Placement(id);
                 placement.Left = bounds.Left;
                 placement.Top = bounds.Top;
                 placement.Width = bounds.Width;
                 placement.Height = bounds.Height;
+                placement.MonitorAnchor = monitor;
             }
             foreach (var ((entry, uid), open) in changedActive) entry.SetOpen(layout, uid, open);
             foreach (var (id, size) in changedSizes)

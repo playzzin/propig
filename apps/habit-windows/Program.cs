@@ -38,6 +38,7 @@ internal sealed class DesktopWidgetPlacement
     public double? Top { get; set; }
     public double? Width { get; set; }
     public double? Height { get; set; }
+    public WidgetMonitorAnchor? MonitorAnchor { get; set; }
 }
 
 internal sealed record WidgetWindowOptions(bool AlwaysOnTop = false, bool HideFromTaskbar = false,

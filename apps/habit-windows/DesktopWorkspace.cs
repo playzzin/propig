@@ -76,7 +76,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private readonly DispatcherTimer timeout = new() { Interval = TimeSpan.FromSeconds(40) };
     private readonly CancellationTokenSource lifetime = new();
     private readonly FirebaseHabits firebase;
+    private readonly Func<string, CancellationToken, Task<string>> createWorkspaceSession;
     private readonly PcWidgetHub? pcWidgets;
+    private ProPigWindow? pcWidgetWindow;
     private readonly PcMiraBoxDevice.Reader? localMiraBox;
     private readonly PcMiraBoxPreferenceStore? miraPreferences;
     private readonly PcMiraBoxMonitor? miraMonitors;
@@ -131,10 +133,12 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     internal DesktopWorkspace(FirebaseHabits firebase, string uid, DesktopSurface surface, Action retry, Func<Task> reconnect,
         Action? recordsChanged = null, Action<WidgetEntry>? openWidget = null, PcWidgetHub? pcWidgets = null,
         Action<string>? openPcPanel = null, Action? currentMenuChanged = null,
-        Action<MemoWindowTarget>? openMemo = null, MemoWindowTarget? memo = null)
+        Action<MemoWindowTarget>? openMemo = null, MemoWindowTarget? memo = null,
+        Func<string, CancellationToken, Task<string>>? createWorkspaceSession = null)
     {
         entry = new Uri(FirebaseHabits.WebOrigin + (memo == null ? EntryPath(surface) : "/propig/desktop/memo" + memo.Query));
         this.firebase = firebase;
+        this.createWorkspaceSession = createWorkspaceSession ?? firebase.CreateWorkspaceSessionAsync;
         this.surface = surface;
         storage = StorageFor(surface, uid);
         this.pcWidgets = surface != DesktopSurface.Market && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
@@ -227,8 +231,15 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             core.WebMessageReceived += OnWebMessage;
             if (pcWidgets != null)
             {
+                pcWidgetWindow = Window.GetWindow(this) as ProPigWindow;
+                if (pcWidgetWindow != null) pcWidgetWindow.WidgetCollapseChanged += PostPcVisibility;
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                    "if (window === window.top) Object.defineProperty(window, '__geuttunCaptionSettings', {value: true});");
+                    """
+                    if (window === window.top) {
+                        Object.defineProperty(window, '__geuttunCaptionSettings', {value: true});
+                        Object.defineProperty(window, '__geuttunPcWidgetVisibility', {value: true});
+                    }
+                    """);
                 if (lifetime.IsCancellationRequested) return;
             }
             if (openWidget != null)
@@ -429,6 +440,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     currentMenuChanged?.Invoke();
                     timeout.Stop();
                     host.ShowContent();
+                    PostPcVisibility();
                     break;
                 case "workspace-sign-in-failed":
                     Fail("ProPig 계정에 연결하지 못했습니다.");
@@ -450,12 +462,25 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 case "pc-widget-read" when connected && pcWidgets != null:
                     PostPcReply(id!, navigation);
                     break;
+                case "pc-widget-visibility-ready" when connected:
+                    PostPcVisibility();
+                    break;
                 case "pc-widget-action" when connected && pcWidgets != null:
                     if (actionDocument == null) await PcAction(id!, navigation, target);
                     else if (actionDocument != navigation) PostPcReply(id!, navigation, "이전 Windows 요청을 처리 중입니다. 잠시 뒤 다시 시도해 주세요.");
                     break;
             }
         }
+    }
+
+    private void PostPcVisibility()
+    {
+        if (pcWidgets == null || requestId is not { } id || !IsConnectedDocument(id, navigation) || web.CoreWebView2 is not { } core)
+            return;
+        var json = JsonSerializer.Serialize(new { type = "pc-widget-visibility", version = ProtocolVersion, requestId = id,
+            expanded = pcWidgetWindow?.IsWidgetCollapsed != true });
+        try { core.PostWebMessageAsJson(json); }
+        catch (Exception e) when (e is COMException or InvalidOperationException) { }
     }
 
     private void PostPcReply(string id, int document, string? result = null)
@@ -545,7 +570,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     {
         try
         {
-            var customToken = await firebase.CreateWorkspaceSessionAsync(AccountUid, lifetime.Token);
+            var customToken = await createWorkspaceSession(AccountUid, lifetime.Token);
             var core = web.CoreWebView2;
             if (lifetime.IsCancellationRequested || navigation != document || requestId != id
                 || firebase.Uid != AccountUid || core == null || !IsWorkspacePage(core.Source)) return;
@@ -581,6 +606,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (disposed) return;
         disposed = true;
         Loaded -= Start;
+        if (pcWidgetWindow != null) pcWidgetWindow.WidgetCollapseChanged -= PostPcVisibility;
         lifetime.Cancel();
         timeout.Stop();
         host.Dispose();

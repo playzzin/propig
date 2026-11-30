@@ -11,7 +11,8 @@ internal sealed class DesktopWidgetLayer : IDisposable
 {
     private const int Style = -16, ExtendedStyle = -20;
     private const uint MinimizeBox = 0x20000, TopmostStyle = 0x8;
-    private const uint Previous = 3, RootOwner = 3, ForegroundChanged = 3, SkipOwnProcess = 2;
+    private const uint Next = 2, Previous = 3, RootOwner = 3, ForegroundChanged = 3, SkipOwnProcess = 2;
+    private const uint GuiInteraction = 0x02 | 0x04 | 0x08 | 0x10; // Move/resize, menu, system menu, popup menu.
     // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING
     private const uint PlaceFlags = 0x1 | 0x2 | 0x10 | 0x200 | 0x400;
 
@@ -126,7 +127,8 @@ internal sealed class DesktopWidgetLayer : IDisposable
         var iconHost = FindIconHost();
         // Keep the selected widget and its owned settings window in the normal
         // foreground order while the user is working with either one.
-        var selected = GetAncestor(GetForegroundWindow(), RootOwner);
+        var foreground = GetForegroundWindow();
+        var selected = GetAncestor(foreground, RootOwner);
         desktopWindows.Clear();
         foreach (var window in windows)
         {
@@ -135,7 +137,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
             if (iconHost != 0 && hwnd != selected && !window.Topmost && window.IsVisible && window.WindowState != WindowState.Minimized)
                 desktopWindows.Add(hwnd);
         }
-        if (desktopWindows.Count == 0) return;
+        if (desktopWindows.Count == 0 || IsInputInProgress()) return;
 
         var above = GetWindow(iconHost, Previous);
         var next = above;
@@ -155,9 +157,23 @@ internal sealed class DesktopWidgetLayer : IDisposable
             above = 0; // HWND_TOP in the ordinary window band.
         for (var i = desktopWindows.Count - 1; i >= 0; i--)
         {
-            if (!SetWindowPos(desktopWindows[i], above, 0, 0, 0, 0, PlaceFlags)) return;
-            above = desktopWindows[i];
+            var hwnd = desktopWindows[i];
+            if (above == 0 || GetWindow(above, Next) != hwnd)
+            {
+                if (GetForegroundWindow() != foreground || IsInputInProgress()) return;
+                if (!SetWindowPos(hwnd, above, 0, 0, 0, 0, PlaceFlags)) return;
+            }
+            above = hwnd;
         }
+    }
+
+    internal static bool IsInputInProgress()
+    {
+        const int left = 1, right = 2, middle = 4, x1 = 5, x2 = 6;
+        if (GetAsyncKeyState(left) < 0 || GetAsyncKeyState(right) < 0 || GetAsyncKeyState(middle) < 0 ||
+            GetAsyncKeyState(x1) < 0 || GetAsyncKeyState(x2) < 0) return true;
+        var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
+        return GetGUIThreadInfo(0, ref info) && (info.Capture != 0 || (info.Flags & GuiInteraction) != 0);
     }
 
     internal static nint FindIconHost()
@@ -177,6 +193,16 @@ internal sealed class DesktopWidgetLayer : IDisposable
     }
 
     private delegate void NotifyWindowEvent(nint hook, uint eventId, nint hwnd, int objectId, int child, uint thread, uint time);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        internal int Size;
+        internal uint Flags;
+        internal nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        internal int CaretLeft, CaretTop, CaretRight, CaretBottom;
+    }
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
     [DllImport("user32.dll")] private static extern nint SetWinEventHook(uint min, uint max, nint module, NotifyWindowEvent callback, uint process, uint thread, uint flags);
     [DllImport("user32.dll")] private static extern bool UnhookWinEvent(nint hook);
     [DllImport("user32.dll")] private static extern nint GetShellWindow();

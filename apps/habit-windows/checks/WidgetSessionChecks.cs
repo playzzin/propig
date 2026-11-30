@@ -276,6 +276,21 @@ internal static class WidgetSessionChecks
     }
 
     private const string ClockPage = FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?public=clock";
+    private const string PcVisibilityTitle = "ProPig PC visibility fixture";
+    private const string PcVisibilityHtml = """
+        <!doctype html><script>
+        const requestId = crypto.randomUUID();
+        const bridge = chrome.webview;
+        const receive = [];
+        const post = type => bridge.postMessage({ type, version: 1, requestId });
+        bridge.addEventListener('message', ({data}) => {
+            if (data.requestId !== requestId) return;
+            if (data.type === 'workspace-session') window.sessionReady = data.customToken === 'fixture-session';
+            else receive.push(data);
+        });
+        post('workspace-ready');
+        </script>
+        """;
 
     // Attach before the first navigation. Hosted runners can show an offline error page or keep retrying a blocked proxy.
     private static void ServeWidgetFixture(bool account)
@@ -284,7 +299,7 @@ internal static class WidgetSessionChecks
         {
             var view = (WebView2)sender;
             var title = Window.GetWindow(view)?.Title;
-            if (title != (account ? "그뚠뎃 메모 위젯" : "그뚠뎃 시계·날씨 위젯")) return;
+            if (title != PcVisibilityTitle && title != (account ? "그뚠뎃 메모 위젯" : "그뚠뎃 시계·날씨 위젯")) return;
             view.CoreWebView2InitializationCompleted += (_, ready) =>
             {
                 if (!ready.IsSuccess) { Console.Error.WriteLine($"WebView2 initialization failed: {ready.InitializationException}"); return; }
@@ -293,15 +308,65 @@ internal static class WidgetSessionChecks
                 core.WebResourceRequested += (_, request) =>
                 {
                     var uri = request.Request.Uri;
-                    if (account ? !uri.StartsWith(FirebaseHabits.WebOrigin + "/propig/desktop/memo?note=", StringComparison.Ordinal)
+                    if (title == PcVisibilityTitle ? uri != FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.Usage)
+                        : account ? !uri.StartsWith(FirebaseHabits.WebOrigin + "/propig/desktop/memo?note=", StringComparison.Ordinal)
                         : uri != ClockPage) return;
-                    var html = account
+                    var html = title == PcVisibilityTitle ? PcVisibilityHtml : account
                         ? "<!doctype html><html><head><title>Fixture</title></head><body><textarea data-memo-editor></textarea><p data-widget-part='memo-editor-status'>Status</p></body></html>"
                         : "<!doctype html><html><head><title>Fixture</title></head><body><input id='draft'><p data-widget-part='forecast'>Forecast</p></body></html>";
                     request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html\r\nCache-Control: no-store");
                 };
             };
         }));
+    }
+
+    private static async Task CheckPcVisibility(string directory)
+    {
+        var firebase = new FirebaseHabits(directory);
+        try { await firebase.RestoreAsync(); }
+        catch (HttpRequestException) { } // The fixture proxy is offline, but the protected local account is loaded.
+        Check(firebase.Uid == FixtureUid, "The PC renderer fixture must use the isolated account.");
+        using var hub = new PcWidgetHub(() => FixtureUid, (_, _, _, _) => throw new InvalidOperationException("Fixture cannot write remotely."),
+            () => [], (_, _) => throw new InvalidOperationException("Fixture cannot edit PC sharing."), _ => { }, CancellationToken.None);
+        using var workspace = new DesktopWorkspace(firebase, FixtureUid, DesktopSurface.Usage, () => { }, () => Task.CompletedTask,
+            pcWidgets: hub, createWorkspaceSession: (uid, _) => Task.FromResult(uid == FixtureUid ? "fixture-session" : "wrong-account"));
+        var window = new ProPigWindow(PcVisibilityTitle, 360, 340) { Content = workspace, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            window.UseWidgetFrame();
+            window.Show();
+            var view = Visuals<WebView2>(window).Single();
+            async Task Wait(string expression)
+            {
+                var deadline = DateTime.UtcNow.AddSeconds(15);
+                while (DateTime.UtcNow < deadline)
+                {
+                    if (view.CoreWebView2 is { } core && await core.ExecuteScriptAsync(expression) == "true") return;
+                    await Task.Delay(50);
+                }
+                throw new InvalidOperationException($"PC visibility fixture did not reach {expression}.");
+            }
+            const string connected = "window.sessionReady === true && window.__geuttunPcWidgetVisibility === true";
+            await Wait(connected);
+            var core = view.CoreWebView2;
+            var originalId = await core.ExecuteScriptAsync("requestId");
+            window.SetWidgetCollapsed(true);
+            await core.ExecuteScriptAsync("post('pc-widget-visibility-ready'); post('workspace-connected');");
+            await Wait("receive.at(-1)?.type === 'pc-widget-visibility' && receive.at(-1)?.expanded === false");
+            window.SetWidgetCollapsed(false);
+            await Wait("receive.at(-1)?.expanded === true");
+            await core.ExecuteScriptAsync("post('pc-widget-read');");
+            await Wait("receive.at(-1)?.type === 'pc-widget-state'");
+            window.SetWidgetCollapsed(true);
+            core.Reload();
+            await Wait($"{connected} && requestId !== {originalId}");
+            await core.ExecuteScriptAsync("post('workspace-connected'); post('pc-widget-visibility-ready');");
+            await Wait("receive.at(-1)?.type === 'pc-widget-visibility' && receive.at(-1)?.expanded === false");
+            window.SetWidgetCollapsed(false);
+            await Wait("receive.at(-1)?.expanded === true");
+            Console.WriteLine("PASS WebView2 visibility bridge for folded initial connection, expansion and reload while folded.");
+        }
+        finally { window.Close(); }
     }
 
     private static void CheckResizeFrame(Window window, WebView2 view)
@@ -406,6 +471,7 @@ internal static class WidgetSessionChecks
         if (phase == "manage")
         {
             ServeWidgetFixture(account);
+            if (account) await CheckPcVisibility(directory);
             main.UpdateLayout();
             var manager = Visuals<WidgetManager>(main).Single(control => control.IsVisible);
             var list = Visuals<ListBox>(manager).Single();
@@ -588,6 +654,17 @@ internal static class WidgetSessionChecks
                 }
                 await WaitForMemoPresentation(firstNote, configured: false);
                 await WaitForMemoPresentation(secondNote, configured: false);
+                var firstSize = firstNote.WidgetBounds.Size;
+                var secondSize = secondNote.WidgetBounds.Size;
+                firstNote.SetWidgetCollapsed(true);
+                Click(Item("열린 위젯 모두 접기"));
+                Click(Item("열린 위젯 모두 접기"));
+                Check(firstNote.IsWidgetCollapsed && secondNote.IsWidgetCollapsed && firstNote.WidgetBounds.Size == firstSize &&
+                    secondNote.WidgetBounds.Size == secondSize && main.IsVisible, "Fold all must include detached notes and preserve already folded sizes.");
+                firstNote.SetWidgetCollapsed(false);
+                Check(!firstNote.IsWidgetCollapsed && secondNote.IsWidgetCollapsed,
+                    "Unfolding one note must leave the other folded.");
+                secondNote.SetWidgetCollapsed(false);
                 ProPigWindow.WidgetSettingsCommand.Execute(null, firstNote);
                 var noteSettings = Find("개별 메모 · 위젯 설정")!;
                 Check(noteSettings?.Owner == firstNote, "Detached memo settings must open on the originating editor.");
@@ -616,6 +693,15 @@ internal static class WidgetSessionChecks
                     noteLayout.Placement(firstTarget.PlacementId("other")).ScalePercent == 100 &&
                     noteLayout.Placement(secondTarget.PlacementId(FixtureUid)).ScalePercent == 100,
                     "Memo options persist under the existing account and note key only.");
+                var noteWeb = Visuals<WebView2>(firstNote).Single();
+                Check((GetWindowLong(noteHandle, -20) & 0x20) == 0 &&
+                    await noteWeb.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').focus(); document.activeElement.matches('textarea')") == "true",
+                    "Position locking must retain interactive WebView2 content.");
+                var lockItem = firstNote.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "위치 잠금"));
+                Click(lockItem);
+                Check(!new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement(firstTarget.PlacementId(FixtureUid)).Window.LockPosition,
+                    "The locked widget's own menu must still unlock it.");
+                Click(lockItem);
                 firstNote.Left = SystemParameters.WorkArea.Left + 75;
                 firstNote.Top = SystemParameters.WorkArea.Top + 60;
                 firstNote.Width = 338;

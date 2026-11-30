@@ -44,6 +44,7 @@ const serverPanel = (): PcPanel => 'system';
 const hasNativeSettings = () => (window as Window & { __geuttunCaptionSettings?: boolean }).__geuttunCaptionSettings === true;
 const noNativeSettings = () => false;
 const bridge = () => (window as Window & {chrome?: {webview?: Bridge}}).chrome?.webview;
+const hasNativeVisibility = () => (window as Window & { __geuttunPcWidgetVisibility?: boolean }).__geuttunPcWidgetVisibility === true;
 
 function useNativeWidget(requestId?: string, standaloneMira = false) {
   const [state, setState] = useState<Native | null>(null);
@@ -58,8 +59,26 @@ function useNativeWidget(requestId?: string, standaloneMira = false) {
   useEffect(() => {
     const host = requestId && bridge();
     if (!host || !requestId) return;
+    const nativeVisibility = hasNativeVisibility();
+    let expanded = !nativeVisibility;
+    let interval: number | undefined;
+    const syncPolling = () => {
+      if (!expanded || document.visibilityState === 'hidden') {
+        window.clearInterval(interval);
+        interval = undefined;
+      } else if (interval === undefined) {
+        send();
+        interval = window.setInterval(() => send(), 4000);
+      }
+    };
     const receive = ({data}: MessageEvent) => {
-      if (data?.version !== 1 || data.type !== 'pc-widget-state' || data.requestId !== requestId) return;
+      if (data?.version !== 1 || data.requestId !== requestId) return;
+      if (nativeVisibility && data.type === 'pc-widget-visibility' && typeof data.expanded === 'boolean') {
+        expanded = data.expanded;
+        syncPolling();
+        return;
+      }
+      if (data.type !== 'pc-widget-state') return;
       const sample = readPcSnapshot(data.data?.sample);
       if (!sample) return;
       const deletion = data.data.deletionStatus;
@@ -75,11 +94,14 @@ function useNativeWidget(requestId?: string, standaloneMira = false) {
       }
     };
     host.addEventListener('message', receive);
-    const read = () => { if (document.visibilityState !== 'hidden') send(); };
-    read();
-    const interval = window.setInterval(read, 4000);
-    document.addEventListener('visibilitychange', read);
-    return () => { host.removeEventListener('message', receive); clearInterval(interval); document.removeEventListener('visibilitychange', read); };
+    document.addEventListener('visibilitychange', syncPolling);
+    if (nativeVisibility) host.postMessage({ version: 1, requestId, type: 'pc-widget-visibility-ready' });
+    syncPolling();
+    return () => {
+      host.removeEventListener('message', receive);
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncPolling);
+    };
   }, [requestId, send, standaloneMira]);
   const action = (id: string) => { if (requestId) { setPending({requestId, target: id}); send(id); } };
   const localMiraAction = (target: string) => {
