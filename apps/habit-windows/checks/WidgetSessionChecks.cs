@@ -836,7 +836,6 @@ internal static class WidgetSessionChecks
             if (account)
             {
                 await CheckPcVisibility(directory);
-                await CheckMiraSession(directory);
                 await CheckOfflineTodo(directory);
             }
             main.UpdateLayout();
@@ -1288,6 +1287,8 @@ internal static class WidgetSessionChecks
             main.Close();
             Check(!main.IsVisible && reopened.IsVisible, "Closing the main window must leave the loaded widget visible.");
             File.WriteAllText(rectanglesFile, JsonSerializer.Serialize(new[] { PixelBounds(reopened), PixelBounds(second) }));
+            // Run the additional renderer after the desktop layering and focus assertions.
+            if (account) await CheckMiraSession(directory);
             Click(exit);
         }
         else if (phase is "teardown" or "restore")
