@@ -59,9 +59,10 @@ internal sealed class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid
         return sample with { Usage = usage with { Providers = rows, Flow = link.Flow ?? usage.Flow } };
     }
 
-    internal async Task<string> Execute(string? action, Window? owner, string account)
+    internal async Task<string> Execute(string? action, Window? owner, string account, Func<bool>? current = null)
     {
-        if (activeAccount() != account) return "기존 계정으로 다시 연결해 주세요.";
+        bool SameAccount() => activeAccount() == account && current?.Invoke() != false;
+        if (!SameAccount()) return "기존 계정으로 다시 연결해 주세요.";
         if (action?.Split('/') is ["statusline", var provider, var operation] && provider is "claude" or "antigravity" && operation is "connect" or "remove")
             return PcAiUsage.ConfigureStatusLine(provider, operation == "remove");
         if (action?.Split('/') is ["note", var type, var first, var second])
@@ -95,7 +96,7 @@ internal sealed class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid
             if (settings.Share) await RefreshAccount(account, force: true);
             return clear ? "직접 입력한 기록을 지웠습니다." : "직접 입력한 기록을 저장했습니다.";
         }
-        return PcWidgetActions.Execute(action, owner, openPanel);
+        return PcWidgetActions.Execute(action, owner, openPanel, SameAccount);
     }
 
     internal string ChangeSharing(string account, string action)
@@ -134,8 +135,8 @@ internal sealed class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid
     }
 
     internal Task<string> PressLocalMiraKey(PcMiraBoxDevice.Reader reader, Window? owner, long layout, int index, Func<bool> connected,
-        PcMiraBoxMonitor monitor, string? monitorId) =>
-        reader.PressLocalOnMonitor(layout, index, connected, label => ConfirmKey(owner, index, label), monitor, monitorId);
+        PcMiraBoxMonitor monitor, string? monitorId, bool localOnly = false) =>
+        reader.PressLocalOnMonitor(layout, index, connected, label => ConfirmKey(owner, index, label), monitor, monitorId, localOnly);
 
     private static bool ConfirmKey(Window? owner, int index, string label)
     {

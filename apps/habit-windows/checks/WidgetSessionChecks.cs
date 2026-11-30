@@ -109,7 +109,8 @@ internal static class WidgetSessionChecks
         }
         Check(WidgetEntry.ToRestore(signedIn, FixtureUid).SequenceEqual(all) && !WidgetEntry.ToRestore(signedIn, "other").Any(),
             "New menu windows must restore only for the same account.");
-        Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet().SetEquals(["clock", "calendar", "market"]),
+        Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
+            .SetEquals(["clock", "calendar", "market", "system", "dock", "mirabox"]),
             "Private menu windows must stay out of guest restore.");
         foreach (var panel in PcWidgetWindows.Panels)
         {
@@ -218,7 +219,7 @@ internal static class WidgetSessionChecks
         var proxy = "http://" + offline.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
-        if (account && phase == "manage")
+        if (account && phase is "manage" or "offline-manage")
         {
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
@@ -254,7 +255,7 @@ internal static class WidgetSessionChecks
                     Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
                 });
                 var controller = new HabitApp(directory);
-                controller.Attach(app, startup: phase != "manage");
+                controller.Attach(app, startup: phase is not ("manage" or "offline-manage"));
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
                     try
@@ -264,7 +265,9 @@ internal static class WidgetSessionChecks
                             while (!controller.SessionRestored) await Task.Delay(20);
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
-                        await Exercise(app, controller, phase, directory, account);
+                        if (phase is "offline-manage" or "offline-restore")
+                            await CheckOfflineFirstLaunch(app, controller, phase, directory, account);
+                        else await Exercise(app, controller, phase, directory, account);
                     }
                     catch (Exception error) { failure = error; app.Shutdown(); }
                 }, DispatcherPriority.ApplicationIdle);
@@ -288,7 +291,153 @@ internal static class WidgetSessionChecks
         }
     }
 
+    private static async Task WaitFor(Func<bool> condition, string message, int seconds = 20)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (timer.Elapsed > TimeSpan.FromSeconds(seconds)) throw new InvalidOperationException(message);
+            await Task.Delay(45);
+        }
+    }
+
+    private static Button NamedButton(DependencyObject root, string name) =>
+        Visuals<Button>(root).Single(button => AutomationProperties.GetName(button) == name);
+
+    private static void ClickButton(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+
+    private static async Task CheckOfflineFirstLaunch(Application app, HabitApp controller, string phase, string directory, bool account)
+    {
+        var entries = WidgetEntry.All.Where(entry => LocalPcWidgetView.Supports(entry.Surface)).ToArray();
+        var store = new WidgetLayoutStore(directory, null);
+        if (phase == "offline-manage")
+        {
+            Check(!Directory.Exists(Path.Combine(directory, "WorkspaceWebView")) &&
+                !Directory.Exists(Path.Combine(directory, "PublicWidgetsWebView")), "The first launch has no remote asset cache.");
+            if (account) store.ReadOrUpdate(layout => WidgetEntry.ById("clock")!.SetOpen(layout, null, true));
+            foreach (var entry in entries) controller.ActivatePanel(entry.Id);
+        }
+        ProPigWindow Find(WidgetEntry entry) => app.Windows.OfType<ProPigWindow>()
+            .Single(window => window.Title == $"그뚠뎃 {entry.Label} 위젯");
+        LocalPcWidgetView Local(string id) => Visuals<LocalPcWidgetView>(Find(WidgetEntry.ById(id)!)).Single();
+        await WaitFor(() => entries.All(entry => Visuals<LocalPcWidgetView>(Find(entry)).Single().IsVisible),
+            "All four windows must show their local renderer when the proxy blocks the network.");
+        string Text(string id, string fragment) => Visuals<TextBlock>(Local(id))
+            .Single(block => block.Text.Contains(fragment, StringComparison.Ordinal)).Text;
+        Check(Text("system", "메모리 · ").Length > 6 && Text("mirabox", "기기 연결").Length > 6,
+            "Windows system and device state must be readable without an account server.");
+        var clock = Find(WidgetEntry.ById("clock")!);
+        var system = Find(WidgetEntry.ById("system")!);
+        var initialTime = Text("clock", " KST");
+        var initialSample = Text("system", "이 PC 측정");
+        clock.SetWidgetCollapsed(true);
+        system.SetWidgetCollapsed(true);
+        await Task.Delay(4250);
+        Check(Text("clock", " KST") == initialTime && Text("system", "이 PC 측정") == initialSample,
+            "Collapsing must stop local clock and system sampling timers.");
+        clock.SetWidgetCollapsed(false);
+        system.SetWidgetCollapsed(false);
+        Check(Text("clock", " KST") != initialTime && Text("system", "이 PC 측정") != initialSample,
+            "Expanding must refresh the clock and system information immediately.");
+        var prefs = new PcMiraBoxPreferenceStore(directory, FixtureUid);
+        if (account)
+        {
+            Check(prefs.Read().SyncDevice == (phase == "offline-restore"), "MiraBox preferences must persist across offline processes.");
+            if (phase == "offline-manage")
+            {
+                var mira = Find(WidgetEntry.ById("mirabox")!);
+                ProPigWindow.DeviceSettingsCommand.Execute(null, mira);
+                mira.UpdateLayout();
+                ClickButton(NamedButton(Local("mirabox"), "기기 동기화 켜기"));
+                await WaitFor(() => prefs.Read().SyncDevice, "A safe MiraBox settings command must run for the current protected account.");
+            }
+            else
+            {
+                controller.ActivatePanel("main");
+                var main = app.MainWindow;
+                await WaitFor(() => Visuals<Button>(main).Any(button => button.IsVisible && Equals(button.Content, "로그아웃") && button.IsEnabled),
+                    "The last local account must be able to sign out without network.");
+                ClickButton(Visuals<Button>(main).Single(button => button.IsVisible && Equals(button.Content, "로그아웃")));
+                await WaitFor(() => !File.Exists(Path.Combine(directory, "session.bin")) && app.Windows.OfType<ProPigWindow>()
+                    .Count(window => window.IsDesktopWidget) == 1, "Logout must close account windows and restore the separate guest clock.");
+                Check(Find(WidgetEntry.ById("clock")!).Content != clock.Content &&
+                    WidgetEntry.ToRestore(store.ReadOrUpdate(), FixtureUid).ToHashSet().SetEquals(entries) &&
+                    WidgetEntry.ToRestore(store.ReadOrUpdate(), "replacement-account").Count() == 0 &&
+                    prefs.Read().SyncDevice && !new PcMiraBoxPreferenceStore(directory, "replacement-account").Read().SyncDevice,
+                    "Guest and replacement accounts cannot inherit the last account's open windows or device preferences.");
+            }
+        }
+        else
+        {
+            var explorer = NamedButton(Local("dock"), "파일 탐색기");
+            Check(!explorer.IsEnabled && !NamedButton(Local("mirabox"), "Stream Dock 제어판").IsEnabled,
+                "A new guest can open the windows but cannot launch account-gated commands.");
+            if (phase == "offline-manage") await CheckOfflineClockRecovery(directory);
+        }
+        Console.WriteLine($"PASS packaged native renderers under blocked proxy: {(account ? "last account" : "guest")} {phase}");
+        app.Shutdown();
+    }
+
+    private static async Task CheckOfflineClockRecovery(string directory)
+    {
+        const string title = "Offline clock recovery fixture";
+        var hits = 0;
+        EventManager.RegisterClassHandler(typeof(WebView2), FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
+        {
+            var view = (WebView2)sender;
+            if (Window.GetWindow(view)?.Title != title) return;
+            view.CoreWebView2InitializationCompleted += (_, ready) =>
+            {
+                if (!ready.IsSuccess) return;
+                var core = view.CoreWebView2;
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document);
+                core.WebResourceRequested += (_, request) =>
+                {
+                    if (request.Request.Uri != ClockPage) return;
+                    var status = ++hits == 1 ? 503 : 200;
+                    var html = hits == 2 ? "<!doctype html><main></main>" : ClockHtml;
+                    request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)),
+                        status, status == 200 ? "OK" : "Unavailable", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+                };
+            };
+        }));
+        var window = new ProPigWindow(title, 320, 390) { ShowActivated = false, ShowInTaskbar = false };
+        PublicWidgetView? renderer = null;
+        void Attach()
+        {
+            renderer?.Dispose();
+            renderer = new(DesktopSurface.Clock, "시계", directory, Attach, null);
+            window.Content = renderer;
+        }
+        try
+        {
+            window.UseWidgetFrame();
+            Attach();
+            window.Show();
+            bool CanRetry() => Visuals<LocalPcWidgetView>(window).SingleOrDefault() is { IsVisible: true } local &&
+                NamedButton(local, "온라인 화면 다시 확인").IsVisible;
+            await WaitFor(CanRetry, "A 503 must show the local clock with a retry action.");
+            ClickButton(NamedButton(window, "온라인 화면 다시 확인"));
+            await WaitFor(() => hits == 2 && CanRetry(), "A 200 document with missing assets must still show the local clock.");
+            ClickButton(NamedButton(window, "온라인 화면 다시 확인"));
+            await WaitFor(() => hits == 3 && Visuals<WebView2>(window).Single().IsVisible,
+                "An explicit retry must recover to the rendered clock.");
+            var core = Visuals<WebView2>(window).Single().CoreWebView2;
+            Check(!core.Settings.IsWebMessageEnabled && !core.Settings.AreHostObjectsAllowed,
+                "The public clock never enables a native command channel.");
+            core.Navigate("https://example.invalid/outside");
+            await Task.Delay(300);
+            Check(WidgetWebHost.IsEntry(new Uri(ClockPage), core.Source), "A foreign top-level document cannot enter the widget.");
+            Console.WriteLine("PASS real WebView2 503, 200 without clock assets, recovery and foreign document rejection.");
+        }
+        finally { window.Close(); renderer?.Dispose(); }
+    }
+
     private const string ClockPage = FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?public=clock";
+    private const string ClockHtml = """
+        <!doctype html><main><section aria-label="시계와 날씨"><time datetime="2026-11-30">Fixture</time>
+        <input id="draft"><p data-widget-part="forecast">Forecast</p></section></main>
+        """;
     private const string PcVisibilityTitle = "ProPig PC visibility fixture";
     private const string OfflineTodoTitle = "ProPig offline Todo fixture";
     private const string PcVisibilityHtml = """
@@ -335,8 +484,9 @@ internal static class WidgetSessionChecks
                     if (!match) return;
                     var html = title is PcVisibilityTitle or OfflineTodoTitle ? PcVisibilityHtml : account
                         ? "<!doctype html><html><head><title>Fixture</title></head><body><textarea data-memo-editor></textarea><p data-widget-part='memo-editor-status'>Status</p></body></html>"
-                        : "<!doctype html><html><head><title>Fixture</title></head><body><input id='draft'><p data-widget-part='forecast'>Forecast</p></body></html>";
-                    request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html\r\nCache-Control: no-store");
+                        : ClockHtml;
+                    request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK",
+                        "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
                 };
             };
         }));
@@ -452,6 +602,23 @@ internal static class WidgetSessionChecks
             await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'ai-panel', actionId: 3});");
             await Wait("receive.some(message => message.type === 'pc-widget-action-result' && message.actionId === 3)");
             Check(launches.SequenceEqual(["dock", "usage"]), "A repeated action identifier must never execute twice.");
+            core.Navigate("https://example.invalid/outside");
+            await core.ExecuteScriptAsync("""
+                const unrelated = document.createElement('iframe');
+                unrelated.srcdoc = `<script>
+                    try {
+                        chrome.webview?.postMessage({ type: 'pc-widget-action', version: 1,
+                            requestId: "${requestId}", target: 'dock-controls', actionId: 4 });
+                    } finally { parent.postMessage('foreign-frame-checked', '*'); }
+                </script>`;
+                window.addEventListener('message', ({data}) => {
+                    if (data === 'foreign-frame-checked') window.foreignFrameChecked = true;
+                });
+                document.body.append(unrelated);
+                """);
+            await Wait("window.foreignFrameChecked === true");
+            Check(WidgetWebHost.IsEntry(new Uri(FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.Dock)), core.Source) &&
+                launches.SequenceEqual(["dock", "usage"]), "Foreign documents cannot issue dock commands.");
             window.SetWidgetCollapsed(true);
             core.Reload();
             await Wait($"{connected} && requestId !== {originalId}");
@@ -587,8 +754,8 @@ internal static class WidgetSessionChecks
             Check(main.IsVisible && !Visuals<WebView2>(main).Any(), "Normal launch must open the native widget catalog without opening the web dashboard.");
             if (!account)
             {
-                controller.ActivatePanel("settings/system");
-                Check(Find("시스템 정보 · 위젯 설정") == null, "A signed-out launch must not open a private widget's settings.");
+                controller.ActivatePanel("settings/usage");
+                Check(Find("AI 사용량 · 위젯 설정") == null, "A signed-out launch must not open a private widget's settings.");
             }
             controller.ActivatePanel("settings/" + secondId);
             var pcSettings = Find(secondLabel + " · 위젯 설정");
@@ -705,12 +872,13 @@ internal static class WidgetSessionChecks
             }
             if (!account)
             {
-                var locked = list.Items.Cast<ListBoxItem>().Single(item => item.Tag is WidgetEntry { Id: "system" });
+                search.Text = "AI 사용량";
+                var locked = list.Items.Cast<ListBoxItem>().Single(item => item.Tag is WidgetEntry { Id: "usage" });
                 locked.UpdateLayout();
                 Press(Visuals<Button>(locked).Single(b => Equals(b.Content, "로그인 후 열기")));
                 main.UpdateLayout();
-                Check(Find("그뚠뎃 시스템 정보 위젯") == null &&
-                    Visuals<TextBlock>(main).Any(block => block.Text == "연결 후 열기 · 시스템 정보"),
+                Check(Find("그뚠뎃 AI 사용량 위젯") == null &&
+                    Visuals<TextBlock>(main).Any(block => block.Text == "연결 후 열기 · AI 사용량"),
                     "A guest can queue a private widget without opening it before connecting.");
             }
             search.Clear();

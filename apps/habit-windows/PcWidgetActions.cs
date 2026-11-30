@@ -16,9 +16,15 @@ internal static class PcWidgetActions
         ["taskbar"]="작업 표시줄 자동 숨김 전환", ["taskbar-all"]="작업 표시줄 항상 표시", ["dock-controls"]="바로가기 독", ["mira-controls"]="Stream Dock 제어판",
         ["core-temp-info"]="Core Temp 공식 사이트"
     };
+    internal static readonly string[] LocalApps = ["chrome", "codex", "claude", "antigravity", "kakaotalk"];
+    internal static readonly string[] LocalTools = ["explorer", "workspace", "downloads", "task-manager",
+        "windows-settings", "taskbar", "taskbar-all", "mira-controls"];
+    internal static bool IsLocalDockAction(string? id) => id == "choose-workspace" ||
+        LocalApps.Contains(id) || LocalTools.Contains(id);
+
     private static string Folder(Environment.SpecialFolder folder) => Environment.GetFolderPath(folder);
 
-    internal static string Execute(string? id, Window? owner, Action<string> openPanel)
+    internal static string Execute(string? id, Window? owner, Action<string> openPanel, Func<bool>? current = null)
     {
         try
         {
@@ -35,7 +41,7 @@ internal static class PcWidgetActions
                 case "kakaotalk": Run(Installed("KakaoTalk.exe", @"Kakao\KakaoTalk\KakaoTalk.exe")); break;
                 case "explorer": Run(explorer); break;
                 case "downloads": Run(explorer, "shell:Downloads"); break;
-                case "workspace": case "choose-workspace": return Workspace(explorer, owner, id == "choose-workspace");
+                case "workspace": case "choose-workspace": return Workspace(explorer, owner, id == "choose-workspace", current);
                 case "task-manager": Run(Path.Combine(Environment.SystemDirectory, "Taskmgr.exe")); break;
                 case "codex": Open("codex://launch"); break;
                 case "windows-settings": Open("ms-settings:"); break;
@@ -76,7 +82,7 @@ internal static class PcWidgetActions
         throw new FileNotFoundException();
     }
 
-    private static string Workspace(string explorer, Window? owner, bool choose)
+    private static string Workspace(string explorer, Window? owner, bool choose, Func<bool>? current)
     {
         var setting = Path.Combine(FirebaseHabits.AppDirectory, "workspace-folder.txt");
         var directory = File.Exists(setting) && new FileInfo(setting).Length < 32768 ? File.ReadAllText(setting) : null;
@@ -85,6 +91,7 @@ internal static class PcWidgetActions
             if (owner == null) return "Windows 위젯을 열고 작업 폴더를 선택해 주세요.";
             var dialog = new OpenFolderDialog { Title = "ProPig에서 열 작업 폴더 선택", InitialDirectory = Directory.Exists(directory) ? directory : Folder(Environment.SpecialFolder.MyDocuments) };
             if (dialog.ShowDialog(owner) != true) return "폴더 선택을 취소했습니다.";
+            if (current?.Invoke() == false) return "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
             directory = dialog.FolderName;
             Directory.CreateDirectory(FirebaseHabits.AppDirectory);
             File.WriteAllText(setting + ".tmp", directory);

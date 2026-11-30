@@ -49,7 +49,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
 
     internal static WidgetEntry? ById(string? id) => All.FirstOrDefault(entry => entry.Id == id);
     internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
-    internal bool CanOpen(string? uid) => uid != null || Surface is DesktopSurface.Clock or DesktopSurface.Calendar or DesktopSurface.Market;
+    internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) ||
+        Surface is DesktopSurface.Calendar or DesktopSurface.Market;
 
     internal static WidgetEntry? ForMenu(string path, string? pcPanel = null)
     {

@@ -134,7 +134,8 @@ internal sealed partial class HabitApp
         if (market && !SessionRestored) { pendingPanel = "market"; return; }
         var uid = firebase.Uid;
         var guestClock = uid == null && surface is DesktopSurface.Clock or DesktopSurface.Calendar;
-        if (lifetime.IsCancellationRequested || (!market && !guestClock && uid == null)) return;
+        var guestLocal = uid == null && LocalPcWidgetView.Supports(surface) && !guestClock;
+        if (lifetime.IsCancellationRequested || (!market && !guestClock && !guestLocal && uid == null)) return;
         var existing = memo == null ? desktopWidgets.GetValueOrDefault(surface) : memoWindows.GetValueOrDefault(memo.Id);
         if (existing != null)
         {
@@ -173,11 +174,20 @@ internal sealed partial class HabitApp
         void AttachRenderer()
         {
             renderer?.Dispose();
-            if ((market && uid == null) || guestClock)
+            if (guestLocal)
+            {
+                var view = new LocalPcWidgetView(surface);
+                view.SetConnectionStatus("이 PC의 화면입니다. 온라인 화면을 열려면 계정에 연결해 주세요.");
+                renderer = view;
+                body.Content = view;
+                window.ApplyNativePresentation = view.ApplyPresentation;
+            }
+            else if ((market && uid == null) || guestClock)
             {
                 var view = new PublicWidgetView(surface, surfaceName, firebase.DataDirectory, AttachRenderer, uid);
                 renderer = view;
                 body.Content = view;
+                window.ApplyNativePresentation = view.ApplyNativePresentation;
             }
             else
             {
@@ -186,7 +196,9 @@ internal sealed partial class HabitApp
                     openMemo: OpenMemoWindow, memo: memo);
                 renderer = view;
                 body.Content = view;
+                window.ApplyNativePresentation = view.ApplyNativePresentation;
             }
+            window.ApplyNativePresentation?.Invoke(savedLayout.Placement(notePlacement ?? entry.Id));
         }
 
         if (memo != null)
@@ -277,6 +289,8 @@ internal sealed partial class HabitApp
     private void OpenManagedWidget(WidgetEntry entry, bool restore = false, bool activate = false)
     {
         if (exiting || !SessionRestored || !entry.CanOpen(firebase.Uid)) return;
+        // The sign-in flow reopens public windows; guest-only local selections belong to the guest layout.
+        if (!restore && !activate && entry.Surface is DesktopSurface.System or DesktopSurface.Dock or DesktopSurface.MiraBox) return;
         if (entry.Surface is DesktopSurface surface) OpenDesktopWidget(surface, entry.Label, activate, restore);
         else OpenHabitWidget(activate, restore);
     }
