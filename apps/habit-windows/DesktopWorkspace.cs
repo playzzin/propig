@@ -26,6 +26,7 @@ internal enum DesktopSurface
 internal sealed record MemoWindowTarget(string Id, bool Creation)
 {
     internal string Query => "?note=" + Id + (Creation ? "&new=1" : "");
+    internal string PlacementId(string uid) => $"memo/{PublicWidgetView.AccountProfileName(uid)}/{Id}";
 
     internal static MemoWindowTarget? Parse(string target)
     {
@@ -36,6 +37,31 @@ internal sealed record MemoWindowTarget(string Id, bool Creation)
         if (creation) id = id[..^newSuffix.Length];
         return id.Length is >= 1 and <= 128 && id.All(value => char.IsAsciiLetterOrDigit(value) || value is '-' or '_')
             ? new MemoWindowTarget(id, creation) : null;
+    }
+}
+
+internal sealed class MemoCloseAttempt
+{
+    internal string Id { get; } = Guid.NewGuid().ToString("D");
+    private readonly TaskCompletionSource<bool> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal bool Reply(string? attemptId, string? status) => attemptId == Id && status switch
+    {
+        "unchanged" or "saved" or "draft" => result.TrySetResult(true),
+        "blocked" => result.TrySetResult(false),
+        _ => false
+    };
+
+    internal void Cancel() => result.TrySetResult(false);
+
+    internal async Task<bool> WaitAsync(TimeSpan timeout, CancellationToken cancel)
+    {
+        try { return await result.Task.WaitAsync(timeout, cancel); }
+        catch (Exception error) when (error is TimeoutException or OperationCanceledException)
+        {
+            Cancel();
+            return false;
+        }
     }
 }
 
@@ -60,7 +86,10 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private readonly Action<WidgetEntry>? openWidget;
     private readonly Action<MemoWindowTarget>? openMemo;
     private readonly MemoWindowTarget? memo;
-    private TaskCompletionSource? memoFlush;
+    private MemoCloseAttempt? memoFlush;
+    private readonly StackPanel? memoRecovery;
+    private readonly TextBlock? memoRecoveryMessage;
+    private bool memoWasConnected;
     private readonly Action? currentMenuChanged;
     private readonly bool opensWebLinks;
     private readonly Action retry;
@@ -68,6 +97,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private string? requestId;
     private int navigation;
     private bool tokenDelivered;
+    private bool memoMayHaveEditor;
     private bool connected;
     private bool failed;
     private bool reconnectRequired;
@@ -139,6 +169,26 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             if (reconnectRequired) await this.reconnect();
             else this.retry();
         });
+        if (memo != null)
+        {
+            memoRecoveryMessage = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            System.Windows.Automation.AutomationProperties.SetLiveSetting(memoRecoveryMessage,
+                System.Windows.Automation.AutomationLiveSetting.Polite);
+            var buttons = new WrapPanel();
+            void AddButton(string label, Action action)
+            {
+                var button = new Button { Content = label, Margin = new Thickness(0, 4, 4, 0),
+                    Style = (Style)Application.Current.FindResource("HabitButton") };
+                button.Click += (_, _) => action();
+                buttons.Children.Add(button);
+            }
+            AddButton("저장 후 닫기 다시 시도", () => Window.GetWindow(this)?.Close());
+            AddButton("메모 내용 복사", async () => await CopyMemoAsync());
+            memoRecovery = new StackPanel { Margin = new Thickness(10, 6, 10, 4),
+                Visibility = Visibility.Collapsed, Children = { memoRecoveryMessage, buttons } };
+            SetDock(memoRecovery, Dock.Top);
+            Children.Add(memoRecovery);
+        }
         Children.Add(host);
 
         timeout.Tick += (_, _) => Fail("그뚠뎃 화면 연결에 시간이 걸리고 있습니다.");
@@ -217,20 +267,77 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
     }
 
-    internal async Task FlushMemoAsync()
+    internal async Task<bool> FlushMemoAsync()
     {
+        if (!memoMayHaveEditor) return true;
+        if (memoFlush != null) return false;
         var core = web.CoreWebView2;
-        if (memo == null || !connected || failed || firebase.Uid != AccountUid || requestId == null ||
-            core == null || !IsWorkspacePage(core.Source)) return;
-        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        memoFlush = completed;
+        var id = requestId;
+        var document = navigation;
+        if (memo == null || id == null || core == null || !IsConnectedDocument(id, document))
+        {
+            ShowMemoRecovery();
+            return false;
+        }
+        var attempt = new MemoCloseAttempt();
+        memoFlush = attempt;
+        var safe = false;
+        void Post(string type) => core.PostWebMessageAsJson(JsonSerializer.Serialize(
+            new { type, version = ProtocolVersion, requestId = id, attemptId = attempt.Id }));
         try
         {
-            core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "workspace-memo-flush", version = ProtocolVersion, requestId }));
-            await Task.WhenAny(completed.Task, Task.Delay(TimeSpan.FromSeconds(2), lifetime.Token));
+            Post("workspace-memo-flush");
+            safe = await attempt.WaitAsync(TimeSpan.FromSeconds(3), lifetime.Token) && IsConnectedDocument(id, document);
+            return safe;
         }
-        catch (Exception error) when (error is InvalidOperationException or COMException) { }
-        finally { memoFlush = null; }
+        catch (Exception error) when (error is InvalidOperationException or COMException) { return false; }
+        finally
+        {
+            memoFlush = null;
+            if (!safe)
+            {
+                if (IsConnectedDocument(id, document))
+                {
+                    try { Post("workspace-memo-flush-cancel"); }
+                    catch (Exception error) when (error is InvalidOperationException or COMException) { }
+                }
+                ShowMemoRecovery();
+            }
+        }
+    }
+
+    private void ShowMemoRecovery()
+    {
+        if (disposed || memoRecovery == null || memoRecoveryMessage == null || firebase.Uid != AccountUid) return;
+        memoRecoveryMessage.Text = "메모 저장을 확인하지 못했어요. 다시 저장하거나 내용을 복사해 주세요.";
+        memoRecovery.Visibility = Visibility.Visible;
+    }
+
+    private async Task CopyMemoAsync()
+    {
+        if (memoRecoveryMessage == null || disposed || firebase.Uid != AccountUid) return;
+        const string copyFailure = "내용을 복사하지 못했어요. 편집기에서 내용을 선택하고 Ctrl+C를 눌러 주세요.";
+        if (requestId is not { } id || web.CoreWebView2 is not { } core || !IsConnectedDocument(id, navigation))
+        {
+            memoRecoveryMessage.Text = copyFailure;
+            return;
+        }
+        var document = navigation;
+        try
+        {
+            var copy = await core.ExecuteScriptAsync(
+                "document.querySelector('textarea[data-memo-editor]')?.value ?? null").WaitAsync(TimeSpan.FromSeconds(2));
+            if (!IsConnectedDocument(id, document)) return;
+            if (JsonSerializer.Deserialize<string>(copy) is { Length: > 0 } content)
+            {
+                Clipboard.SetText(content);
+                memoRecoveryMessage.Text = "메모 내용을 복사했어요.";
+                return;
+            }
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException or JsonException or TimeoutException) { }
+        if (IsConnectedDocument(id, document))
+            memoRecoveryMessage.Text = copyFailure;
     }
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
@@ -252,6 +359,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             args.Cancel = true;
             return;
         }
+        memoFlush?.Cancel();
         navigation++;
         requestId = null;
         tokenDelivered = false;
@@ -278,6 +386,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         string? type;
         string? id;
         string? target = null;
+        string? attemptId = null;
+        string? memoStatus = null;
         try
         {
             using var payload = JsonDocument.Parse(json);
@@ -293,6 +403,13 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             if (!Guid.TryParseExact(id, "D", out _)) return;
             if (type is "workspace-open" or "pc-widget-action" && message.TryGetProperty("target", out var rawTarget)
                 && rawTarget.ValueKind == JsonValueKind.String) target = rawTarget.GetString();
+            if (type == "workspace-memo-flushed" && message.TryGetProperty("attemptId", out var rawAttempt)
+                && rawAttempt.ValueKind == JsonValueKind.String && message.TryGetProperty("status", out var rawStatus)
+                && rawStatus.ValueKind == JsonValueKind.String)
+            {
+                attemptId = rawAttempt.GetString();
+                memoStatus = rawStatus.GetString();
+            }
         }
         catch (JsonException) { return; }
 
@@ -308,6 +425,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             {
                 case "workspace-connected" when tokenDelivered:
                     connected = true;
+                    if (memo != null) memoWasConnected = true;
                     currentMenuChanged?.Invoke();
                     timeout.Stop();
                     host.ShowContent();
@@ -319,7 +437,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     recordsChanged?.Invoke();
                     break;
                 case "workspace-memo-flushed" when atEntry && connected:
-                    memoFlush?.TrySetResult();
+                    memoFlush?.Reply(attemptId, memoStatus);
                     break;
                 case "workspace-open" when connected && openMemo != null && target != null && MemoWindowTarget.Parse(target) is { } note:
                     openMemo(note);
@@ -378,10 +496,10 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         actionDocument = document;
         try
         {
-            if (target is "share-on" or "share-off")
+            if (target is "share-on" or "share-off" or "share-delete-retry")
             {
-                await pcWidgets!.ChangeSharing(AccountUid, target == "share-on");
-                PostPcReply(id, document, target == "share-on" ? "웹 공유를 켰습니다." : "측정값 공유를 중지했습니다.");
+                var result = pcWidgets!.ChangeSharing(AccountUid, target);
+                PostPcReply(id, document, result);
             }
             else if (localMiraBox != null && target == "mira-follow")
                 PostPcReply(id, document, localMiraBox.FollowLocalPage());
@@ -434,6 +552,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             var payload = JsonSerializer.Serialize(new { type = "workspace-session", version = ProtocolVersion, requestId = id, uid = AccountUid, customToken });
             core.PostWebMessageAsJson(payload);
             tokenDelivered = true;
+            if (memo != null) memoMayHaveEditor = true;
         }
         catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
         {
@@ -453,7 +572,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         lifetime.Cancel();
         timeout.Stop();
         reconnectRequired = renewConnection;
-        host.ShowFailure(message, renewConnection ? "Windows 앱 연결 갱신" : "다시 열기");
+        if (memoWasConnected) ShowMemoRecovery();
+        else host.ShowFailure(message, renewConnection ? "Windows 앱 연결 갱신" : "다시 열기");
     }
 
     public void Dispose()

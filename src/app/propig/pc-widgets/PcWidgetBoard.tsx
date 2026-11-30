@@ -16,7 +16,15 @@ import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
 type Cloud = { uid: string; devices: Device[]; failed?: boolean };
-type Native = { requestId: string; sample: PcSnapshot; sharing: boolean; removing: boolean; cloudStatus: string; result: string; localMiraBox: LocalMiraBox | null };
+const deletionLabels = {
+  pending: '공유를 중지했어요. 웹 사본 삭제를 기다리는 중입니다.',
+  deleting: '웹에서 이 PC의 측정값을 삭제하는 중입니다.',
+  failed: '웹 사본을 삭제하지 못했어요. 앱이 자동으로 다시 시도합니다.',
+  complete: '웹에서 이 PC의 측정값을 삭제했어요.',
+};
+type DeletionStatus = keyof typeof deletionLabels;
+type Native = { requestId: string; sample: PcSnapshot; sharing: boolean; removing: boolean; deletionStatus: DeletionStatus | null;
+  cloudStatus: string; result: string; localMiraBox: LocalMiraBox | null };
 type Bridge = {
   postMessage: (data: object) => void;
   addEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
@@ -54,7 +62,10 @@ function useNativeWidget(requestId?: string, standaloneMira = false) {
       if (data?.version !== 1 || data.type !== 'pc-widget-state' || data.requestId !== requestId) return;
       const sample = readPcSnapshot(data.data?.sample);
       if (!sample) return;
+      const deletion = data.data.deletionStatus;
+      const deletionStatus = typeof deletion === 'string' && Object.hasOwn(deletionLabels, deletion) ? deletion as DeletionStatus : null;
       setState(previous => ({ requestId, sample, sharing: data.data.sharing === true, removing: data.data.removing === true,
+        deletionStatus,
         localMiraBox: standaloneMira ? readLocalMiraBox(data.localMiraBox) : null,
         cloudStatus: typeof data.data.cloudStatus === 'string' ? data.data.cloudStatus : '',
         result: typeof data.result === 'string' ? data.result : previous?.requestId === requestId ? previous.result : '' }));
@@ -128,6 +139,9 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const standaloneMira = desktop && panel === 'mirabox';
   const {native, waiting, syncWaiting, action, localMiraAction, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId, standaloneMira);
   const localMiraView = standaloneMira && (!native || !!native.localMiraBox);
+  const deletionStatus = native?.deletionStatus ?? (native?.removing
+    ? native.cloudStatus.startsWith('웹과 연결하지 못했습니다.') ? 'failed' : 'pending' : null);
+  const sharingStatus = deletionStatus ? deletionLabels[deletionStatus] : native?.cloudStatus;
   const mira = native?.localMiraBox;
   const cloud = useCloudDevices(desktop || localPanel ? undefined : currentUser?.uid);
   useEffect(() => {
@@ -199,8 +213,16 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       <h2>이 PC 연결</h2>
       {nativeSettings && <button type="button" onClick={() => setSettings(false)}>연결 설정 닫기</button>}
       <p>웹 공유를 켜면 약 1분마다 PC 모델, 사용률과 온도, 드라이브별 용량과 남은 공간, 네트워크 수신·송신 속도, AI 사용량, MiraBox 키 종류를 내 계정에 보냅니다.</p>
-      <button type="button" disabled={waiting || !native} onClick={() => action(native?.sharing ? 'share-off' : 'share-on')}>{native?.sharing ? '공유 중지 및 웹 측정값 삭제' : '이 PC를 내 웹에 공유'}</button>
-      {(native?.removing || native?.cloudStatus) && <p role="status">{native.removing ? '웹에서 이 PC의 측정값을 지우는 중입니다.' : native.cloudStatus}</p>}
+      {native?.removing ? (
+        <button type="button" disabled={waiting || deletionStatus === 'deleting'}
+          onClick={() => action(native.deletionStatus ? 'share-delete-retry' : 'share-off')}>웹 사본 삭제 다시 시도</button>
+      ) : (
+        <button type="button" disabled={waiting || !native}
+          onClick={() => action(native?.sharing ? 'share-off' : 'share-on')}>
+          {native?.sharing ? '공유 중지 및 웹 측정값 삭제' : '이 PC를 내 웹에 공유'}
+        </button>
+      )}
+      {sharingStatus && <p role={deletionStatus === 'failed' ? 'alert' : 'status'}>{sharingStatus}</p>}
       {onPc && <>
         <h3>AI 사용량 연결</h3>
         <p>Codex는 로그인된 CLI에서 한도를 읽습니다. Claude Code와 Antigravity CLI는 연결 후 각 CLI를 사용할 때 상태줄에서 사용량을 받습니다.</p>

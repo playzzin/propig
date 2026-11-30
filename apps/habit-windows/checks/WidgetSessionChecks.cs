@@ -278,12 +278,13 @@ internal static class WidgetSessionChecks
     private const string ClockPage = FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?public=clock";
 
     // Attach before the first navigation. Hosted runners can show an offline error page or keep retrying a blocked proxy.
-    private static void ServeClockFixture()
+    private static void ServeWidgetFixture(bool account)
     {
         EventManager.RegisterClassHandler(typeof(WebView2), FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
         {
             var view = (WebView2)sender;
-            if (Window.GetWindow(view)?.Title != "그뚠뎃 시계·날씨 위젯") return;
+            var title = Window.GetWindow(view)?.Title;
+            if (title != (account ? "그뚠뎃 메모 위젯" : "그뚠뎃 시계·날씨 위젯")) return;
             view.CoreWebView2InitializationCompleted += (_, ready) =>
             {
                 if (!ready.IsSuccess) { Console.Error.WriteLine($"WebView2 initialization failed: {ready.InitializationException}"); return; }
@@ -291,8 +292,12 @@ internal static class WidgetSessionChecks
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document);
                 core.WebResourceRequested += (_, request) =>
                 {
-                    if (request.Request.Uri != ClockPage) return;
-                    const string html = "<!doctype html><html><head><title>Fixture</title></head><body><input id='draft'><p data-widget-part='forecast'>Forecast</p></body></html>";
+                    var uri = request.Request.Uri;
+                    if (account ? !uri.StartsWith(FirebaseHabits.WebOrigin + "/propig/desktop/memo?note=", StringComparison.Ordinal)
+                        : uri != ClockPage) return;
+                    var html = account
+                        ? "<!doctype html><html><head><title>Fixture</title></head><body><textarea data-memo-editor></textarea><p data-widget-part='memo-editor-status'>Status</p></body></html>"
+                        : "<!doctype html><html><head><title>Fixture</title></head><body><input id='draft'><p data-widget-part='forecast'>Forecast</p></body></html>";
                     request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html\r\nCache-Control: no-store");
                 };
             };
@@ -400,7 +405,7 @@ internal static class WidgetSessionChecks
         }
         if (phase == "manage")
         {
-            if (!account) ServeClockFixture();
+            ServeWidgetFixture(account);
             main.UpdateLayout();
             var manager = Visuals<WidgetManager>(main).Single(control => control.IsVisible);
             var list = Visuals<ListBox>(manager).Single();
@@ -555,6 +560,62 @@ internal static class WidgetSessionChecks
                 controller.OpenMemoWindow(secondTarget);
                 var secondNote = Notes().Single(window => window != firstNote);
                 Check(!firstNote.Topmost && !secondNote.Topmost, "Memo editors must be independent ordinary windows.");
+                async Task WaitForMemoPresentation(ProPigWindow note, bool configured)
+                {
+                    var web = Visuals<WebView2>(note).Single();
+                    var expectedZoom = configured ? 1.25 : 1;
+                    var expectedDisplay = configured ? "\"hidden\"" : "\"visible\"";
+                    var observed = "initializing";
+                    var deadline = DateTime.UtcNow.AddSeconds(18);
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        if (web.CoreWebView2 is { } core)
+                        {
+                            observed = await core.ExecuteScriptAsync("""
+                                (() => {
+                                    const part = document.querySelector('[data-widget-part=memo-editor-status]');
+                                    if (!part) return 'waiting for the fixture document';
+                                    if (document.documentElement.dataset.desktopWidget !== 'memo-note') return 'waiting for widget styles';
+                                    return getComputedStyle(part).display === 'none' ? 'hidden' : 'visible';
+                                })()
+                                """).WaitAsync(TimeSpan.FromSeconds(4));
+                            if (Math.Abs(web.ZoomFactor - expectedZoom) < 0.001 && observed == expectedDisplay) return;
+                        }
+                        await Task.Delay(50);
+                    }
+                    throw new InvalidOperationException(
+                        $"Memo presentation expected zoom {expectedZoom} and {expectedDisplay}; observed {web.ZoomFactor} and {observed}.");
+                }
+                await WaitForMemoPresentation(firstNote, configured: false);
+                await WaitForMemoPresentation(secondNote, configured: false);
+                ProPigWindow.WidgetSettingsCommand.Execute(null, firstNote);
+                var noteSettings = Find("개별 메모 · 위젯 설정")!;
+                Check(noteSettings?.Owner == firstNote, "Detached memo settings must open on the originating editor.");
+                noteSettings!.UpdateLayout();
+                Press(Visuals<RadioButton>(noteSettings).Single(option => Equals(option.Content, "작게")));
+                Press(Visuals<RadioButton>(noteSettings).Single(option => Equals(option.Content, "125%")));
+                Press(Visuals<RadioButton>(noteSettings).Single(option => AutomationProperties.GetName(option) == "창 불투명도 85%"));
+                Display(noteSettings, "항상 위", true);
+                Display(noteSettings, "위치 잠금", true);
+                Display(noteSettings, "저장 상태", false);
+                Display(noteSettings, "위젯 도구 모음", false);
+                Check(firstNote.WidgetBounds.Size == new Size(288, 324) && firstNote.Topmost && !secondNote.Topmost &&
+                    firstNote.WidgetActionLabel == null && secondNote.WidgetActionLabel != null,
+                    "Size, pin and toolbar visibility affect only the selected memo window.");
+                var noteHandle = new WindowInteropHelper(firstNote).Handle;
+                Check(GetLayeredWindowAttributes(noteHandle, out _, out var noteAlpha, out _) && noteAlpha == 217,
+                    "Opacity applies to the individual memo window.");
+                await WaitForMemoPresentation(firstNote, configured: true);
+                await WaitForMemoPresentation(secondNote, configured: false);
+                noteSettings.Close();
+                var noteLayout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
+                var configuredPlacement = noteLayout.Placement(firstTarget.PlacementId(FixtureUid));
+                Check(configuredPlacement.ScalePercent == 125 && configuredPlacement.Window.LockPosition &&
+                    !configuredPlacement.IsVisible(WidgetPresentation.Toolbar) && !configuredPlacement.IsVisible("memo-editor-status") &&
+                    noteLayout.Placement("memo").ScalePercent == 100 &&
+                    noteLayout.Placement(firstTarget.PlacementId("other")).ScalePercent == 100 &&
+                    noteLayout.Placement(secondTarget.PlacementId(FixtureUid)).ScalePercent == 100,
+                    "Memo options persist under the existing account and note key only.");
                 firstNote.Left = SystemParameters.WorkArea.Left + 75;
                 firstNote.Top = SystemParameters.WorkArea.Top + 60;
                 firstNote.Width = 338;
@@ -572,8 +633,9 @@ internal static class WidgetSessionChecks
                 var reopenedNote = Notes().Single(window => window != secondNote);
                 Check(Math.Abs(reopenedNote.Left - SystemParameters.WorkArea.Left - 75) < 2 &&
                     Math.Abs(reopenedNote.Top - SystemParameters.WorkArea.Top - 60) < 2 &&
-                    Math.Abs(reopenedNote.Width - 338) < 2 && Math.Abs(reopenedNote.Height - 272) < 2,
+                    Math.Abs(reopenedNote.Width - 338) < 2 && Math.Abs(reopenedNote.Height - 272) < 2 && reopenedNote.Topmost,
                     "Each note must retain its size and placement when reopened.");
+                await WaitForMemoPresentation(reopenedNote, configured: true);
                 await CloseNote(reopenedNote);
                 await CloseNote(secondNote);
 

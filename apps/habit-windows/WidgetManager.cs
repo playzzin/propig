@@ -9,6 +9,7 @@ namespace ProPig.Habits;
 internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surface, string? MenuPath = null)
 {
     internal static readonly WidgetEntry Habit = new("habit", "오늘 습관", null);
+    internal static readonly WidgetEntry DetachedMemo = new("memo-note", "개별 메모", DesktopSurface.Memo);
     internal static readonly WidgetEntry[] All = [
         new("todo", "빠른 할 일", DesktopSurface.Todo),
         new("bucket", "버킷리스트", DesktopSurface.Bucket, "/bucket-list"),

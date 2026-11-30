@@ -14,7 +14,7 @@ internal static class WidgetPresentation
     internal static Size DefaultSize(WidgetEntry entry) => entry.Id switch
     {
         "habit" => new(320, 478),
-        "memo" => new(338, 418),
+        "memo" or "memo-note" => new(338, 418),
         "todo" => new(330, 430),
         "clock" or "calendar" => new(306, 392),
         "system" => new(344, 462),
@@ -31,6 +31,7 @@ internal static class WidgetPresentation
     internal static WidgetPart[] Parts(string id) => id switch
     {
         "memo" => [new("memo-body", "본문 미리보기"), new("memo-checklist", "체크리스트 진행률"), new("memo-pin", "고정 아이콘")],
+        "memo-note" => [new("memo-editor-color", "메모 색상 선택"), new("memo-editor-status", "저장 상태")],
         "todo" => [new("todo-date", "오늘 날짜"), new("todo-completed", "완료한 할 일"), new("todo-anytime", "상시 할 일"), new("todo-details", "시간과 분류")],
         "habit" => [new("progress", "완료 진행 막대"), new("navigation", "날짜와 보기 전환"), new("habit-completed", "완료한 습관")],
         "system" => [new("cpu", "CPU"), new("gpu", "GPU"), new("memory", "메모리"), new("memory-details", "RAM 종류·용량·속도"),

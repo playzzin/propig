@@ -389,6 +389,7 @@ try
     CheckMiraBrowsing(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-browsing")).FullName);
     await MiraBoxStage3Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-stage3")).FullName);
     await CheckProviders(fixture.FullName);
+    await WidgetDataSafetyChecks.Run(fixture.FullName);
 }
 finally { fixture.Delete(recursive: true); }
 
