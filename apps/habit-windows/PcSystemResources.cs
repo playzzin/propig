@@ -8,7 +8,7 @@ namespace ProPig.Habits;
 internal sealed record PcDrive(string Letter, long TotalBytes, long FreeBytes);
 internal sealed record PcNetworkRate(double ReceiveBytesPerSecond, double SendBytesPerSecond);
 
-internal sealed class PcSystemResources
+internal sealed class PcSystemResources(int driveScanIntervalMs = 15_000)
 {
     private PcDrive[] drives = [];
     private Task<PcDrive[]>? scan;
@@ -24,7 +24,7 @@ internal sealed class PcSystemResources
         var now = Environment.TickCount64;
         if (now >= nextScan && (scan == null || scan.IsCompleted))
         {
-            nextScan = now + 15_000;
+            nextScan = now + driveScanIntervalMs;
             scan = Task.Run(ReadDrives);
         }
         return drives;

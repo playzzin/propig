@@ -338,8 +338,11 @@ internal static class WidgetSessionChecks
             "All four windows must show their local renderer when the proxy blocks the network.");
         string Text(string id, string fragment) => Visuals<TextBlock>(Local(id))
             .Single(block => block.Text.Contains(fragment, StringComparison.Ordinal)).Text;
-        Check(Text("system", "메모리 · ").Length > 6 && Text("mirabox", "기기 연결").Length > 6,
-            "Windows system and device state must be readable without an account server.");
+        var ramReading = Visuals<TextBlock>(Local("system")).Single(block => AutomationProperties.GetName(block) == "메모리 사용률");
+        await WaitFor(() => ramReading.Text.EndsWith('%'), "RAM must receive a local measurement without an account server.");
+        Check(Visuals<SystemUsageTrace>(Local("system")).Count() == 3, "All local usage graphs must be present.");
+        Check(Text("mirabox", "기기 연결") is "기기 연결됨" or "기기 연결 끊김" or "기기 연결 미확인",
+            "MiraBox must report its local connection state without an account server.");
         var clock = Find(WidgetEntry.ById("clock")!);
         var system = Find(WidgetEntry.ById("system")!);
         var initialTime = Text("clock", " KST");
@@ -384,6 +387,9 @@ internal static class WidgetSessionChecks
         else
         {
             var explorer = NamedButton(Local("dock"), "파일 탐색기");
+            var guestDeck = Find(WidgetEntry.ById("mirabox")!);
+            Local("mirabox").OpenSettings();
+            guestDeck.UpdateLayout();
             Check(!explorer.IsEnabled && !NamedButton(Local("mirabox"), "Stream Dock 제어판").IsEnabled,
                 "A new guest can open the windows but cannot launch account-gated commands.");
             if (phase == "offline-manage") await CheckOfflineClockRecovery(directory);

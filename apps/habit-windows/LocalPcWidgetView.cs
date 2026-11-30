@@ -38,6 +38,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private Func<Task>? recover;
     private ProPigWindow? owner;
     private LocalPcSystem? system;
+    private readonly LocalSystemMonitor? systemMonitor;
     private readonly PcMiraBoxDevice.Reader? miraReader;
     private readonly DispatcherTimer? miraChangeTimer;
     private readonly DispatcherTimer? miraAnimationTimer;
@@ -69,9 +70,9 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         Content = content;
         AutomationProperties.SetName(this, "이 PC의 위젯 화면");
-        if (surface != DesktopSurface.MiraBox) content.Children.Add(connection);
+        if (surface is not (DesktopSurface.System or DesktopSurface.MiraBox)) content.Children.Add(connection);
         retry = Button("온라인 화면 다시 확인", async () => { if (!IsRunning && recover is { } next) await next(); });
-        if (surface != DesktopSurface.MiraBox) content.Children.Add(retry);
+        if (surface is not (DesktopSurface.System or DesktopSurface.MiraBox)) content.Children.Add(retry);
         retry.Visibility = Visibility.Collapsed;
         if (surface is DesktopSurface.Dock or DesktopSurface.MiraBox)
         {
@@ -79,7 +80,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             if (surface != DesktopSurface.MiraBox) content.Children.Add(localWarning);
             if (surface == DesktopSurface.Dock) content.Children.Add(result);
         }
-        if (surface == DesktopSurface.System) content.Children.Add(measured);
         if (surface == DesktopSurface.Clock)
         {
             clock = Label();
@@ -93,10 +93,14 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         }
         else if (surface == DesktopSurface.System)
         {
-            foreach (var part in WidgetPresentation.Parts("system").Where(part => part.Key != "memory-details"))
-                AddPart(part.Key, Label(part.Label));
-            parts["speed-test"].SetValue(TextBlock.TextProperty, "인터넷 속도 측정 · 온라인 화면에서 사용");
-            settings = Settings("이 PC 연결 설정", Label("웹 공유 상태와 변경은 온라인 화면에서 확인할 수 있습니다."));
+            Style = (Style)FindResource("HabitScrollViewer");
+            measured.FontSize = 11;
+            content.Children.Add(measured);
+            systemMonitor = new LocalSystemMonitor();
+            content.Children.Add(systemMonitor);
+            var controls = new StackPanel { Children = { connection, retry } };
+            settings = Settings("온라인 화면 연결", controls);
+            settings.Header = new TextBlock { Text = "온라인 화면 연결", Foreground = (Brush)FindResource("HabitText") };
         }
         else if (surface == DesktopSurface.Dock)
         {
@@ -150,7 +154,8 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             panel.Children.Add(settings);
             WireMiraSkin();
         }
-        timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(surface == DesktopSurface.Clock ? 1 : surface == DesktopSurface.MiraBox ? 5 : 4) };
+        timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(surface switch
+            { DesktopSurface.Clock or DesktopSurface.System => 1, DesktopSurface.MiraBox => 5, _ => 4 }) };
         timer.Tick += (_, _) => Refresh();
         Loaded += (_, _) =>
         {
@@ -200,7 +205,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         foreach (var (key, control) in parts)
             control.Visibility = value.IsVisible(key) ? Visibility.Visible : Visibility.Collapsed;
         if (skin != null) { skin.ScaleContent(WidgetPresentation.ValidScale(value.ScalePercent)); UpdateMiraHeader(); }
-        if (IsVisible) RefreshSystemDetails();
+        systemMonitor?.ApplyPresentation(value);
     }
 
     private bool Expanded => !disposed && IsLoaded && IsVisible && owner?.IsWidgetCollapsed != true;
@@ -211,6 +216,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             timer.Stop();
             UpdateMiraAnimation();
             system?.Pause();
+            systemMonitor?.Pause();
             return;
         }
         if (timer.IsEnabled) return;
@@ -235,39 +241,14 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     }
 
     private static string Stamp(DateTimeOffset time) => time.ToLocalTime().ToString("M월 d일 HH:mm:ss", Korean);
-    private static string Percent(double? value) => value.HasValue ? $"{value:0.#}%" : "확인 중";
-    private static string Temp(double? value) => value.HasValue ? $" · {value:0.#} °C" : "";
-    private static string GiB(double bytes) => $"{bytes / (1L << 30):0.#} GB";
-    private static string Rate(double bytes) => $"{bytes / 1024:0.#} KB/s";
 
     private void RefreshSystemDetails()
     {
         if (!Expanded || surface != DesktopSurface.System) return;
         system ??= new();
         var (pc, sensor) = system.Read();
-        var hw = pc.Hardware!;
-        void Set(string key, string text) => ((TextBlock)parts[key]).Text = text;
-        Set("cpu", $"CPU · {Percent(pc.Cpu)}{Temp(sensor?.CpuTemp)}\n{pc.CpuName}");
-        Set("gpu", $"GPU · {Percent(sensor?.Gpu)}{Temp(sensor?.GpuTemp)}\n{pc.GpuName}");
-        var memory = "메모리 · " + Percent(pc.Ram);
-        if (placement?.IsVisible("memory-details") != false && hw.MemoryUsableBytes is ulong usable && hw.MemoryUsedBytes is ulong used)
-        {
-            memory += $"\n{GiB(used)} / {GiB(usable)}";
-            if (hw.MemoryTypes.Length > 0) memory += " · " + string.Join(", ", hw.MemoryTypes);
-            if (hw.MemorySpeeds.Length > 0) memory += " · " + string.Join(", ", hw.MemorySpeeds) + " MT/s";
-        }
-        Set("memory", memory);
-        Set("motherboard", "메인보드 · " + (hw.BoardModel == null ? "미확인" : $"{hw.BoardManufacturer} {hw.BoardModel}".Trim()));
-        Set("operating-system", $"Windows · {hw.OsArchitecture} · 빌드 {hw.OsBuild}");
-        Set("disks", pc.Drives.Length == 0 ? "드라이브 용량 · 확인 중" : "드라이브 여유 용량\n" +
-            string.Join("\n", pc.Drives.Select(drive => $"{drive.Letter}  {GiB(drive.FreeBytes)} / {GiB(drive.TotalBytes)}")));
-        Set("network", pc.Network is { } network
-            ? $"네트워크 · 수신 {Rate(network.ReceiveBytesPerSecond)} · 송신 {Rate(network.SendBytesPerSecond)}"
-            : "네트워크 사용량 · 활성 연결 미확인");
-        Set("sensors", sensor == null ? "센서 · 확인 중" :
-            $"센서 · {Stamp(DateTimeOffset.FromUnixTimeMilliseconds(sensor.UpdatedAt))}" + (sensor.CpuTempSource switch
-            { "firmware" => " · Windows 펌웨어", "core-temp" => " · Core Temp", _ => "" }));
-        measured.Text = "이 PC 측정 · " + Stamp(DateTimeOffset.FromUnixTimeMilliseconds(pc.UpdatedAt));
+        systemMonitor!.Update(pc, sensor);
+        measured.Text = $"이 PC 측정 · {DateTimeOffset.FromUnixTimeMilliseconds(pc.UpdatedAt).ToLocalTime():HH:mm:ss}";
     }
 
     private void StartMiraWatch()

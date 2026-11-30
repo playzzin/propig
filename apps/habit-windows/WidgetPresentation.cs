@@ -48,7 +48,8 @@ internal static class WidgetPresentation
         "memo-note" => [new("memo-editor-color", "메모 색상 선택"), new("memo-editor-status", "저장 상태")],
         "todo" => [new("todo-date", "오늘 날짜"), new("todo-completed", "완료한 할 일"), new("todo-anytime", "상시 할 일"), new("todo-details", "시간과 분류")],
         "habit" => [new("progress", "완료 진행 막대"), new("navigation", "날짜와 보기 전환"), new("habit-completed", "완료한 습관")],
-        "system" => [new("cpu", "CPU"), new("gpu", "GPU"), new("memory", "메모리"), new("memory-details", "RAM 종류·용량·속도"),
+        "system" => [new("thermal-cards", "CPU·GPU 온도 카드"), new("cpu", "CPU"), new("gpu", "GPU"), new("memory", "메모리"),
+            new("usage-history", "최근 30회 사용량 그래프"), new("memory-details", "RAM 종류·용량·속도"), new("commit", "커밋 메모리"),
             new("motherboard", "메인보드"), new("operating-system", "Windows 정보"), new("disks", "드라이브 용량"),
             new("network", "네트워크 사용량"), new("speed-test", "인터넷 속도 측정"), new("sensors", "센서 출처와 측정 시각")],
         "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보")],
@@ -71,6 +72,15 @@ internal static class WidgetPresentation
         "guide" => [new("mobile", "휴대폰 위젯 안내"), new("features", "위젯과 연결 기능")],
         _ => []
     };
+
+    // Presets change only system content. Window size, scale and toolbar have their own controls.
+    internal static readonly (string Label, string[] Visible)[] SystemViews =
+    [
+        ("레인미터", ["thermal-cards", "cpu", "gpu", "memory", "usage-history", "commit", "disks"]),
+        ("성능 중심", ["cpu", "gpu", "memory", "network", "usage-history"]),
+        ("저장 공간·통신", ["disks", "network", "speed-test"]),
+        ("전체 정보", Parts("system").Select(part => part.Key).ToArray()),
+    ];
 
     internal static string WebScript(WidgetEntry entry, DesktopWidgetPlacement placement, bool backdrop = false)
     {

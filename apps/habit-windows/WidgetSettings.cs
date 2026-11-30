@@ -15,12 +15,13 @@ internal sealed class WidgetSettings
     private readonly Dictionary<Size, RadioButton> sizes = new();
     private readonly Dictionary<int, RadioButton> scales = new();
     private readonly Dictionary<string, CheckBox> parts = new();
+    private readonly Dictionary<string, RadioButton> systemViews = new();
     private readonly Dictionary<int, RadioButton> opacities = new();
     private readonly Dictionary<WidgetBackdrop, RadioButton> backdrops = new();
     private readonly CheckBox alwaysOnTop, hideTaskbar, lockPosition;
 
     internal WidgetSettings(WidgetEntry entry, Action<Size> resize, Action<int> scale,
-        Action<string, bool> setVisible, Action resetDisplay, Action<Func<WidgetWindowOptions, WidgetWindowOptions>> setWindow,
+        Action<IReadOnlyDictionary<string, bool>> setParts, Action resetDisplay, Action<Func<WidgetWindowOptions, WidgetWindowOptions>> setWindow,
         Action show, Action? chooseHabits)
     {
         Entry = entry;
@@ -60,6 +61,19 @@ internal sealed class WidgetSettings
         }
         panel.Children.Add(scaleOptions);
 
+        if (entry.Id == "system")
+        {
+            panel.Children.Add(Section("시스템 정보 보기"));
+            var views = new WrapPanel();
+            foreach (var (label, visible) in WidgetPresentation.SystemViews)
+            {
+                var option = Choice(label, "SystemView", () => setParts(WidgetPresentation.Parts("system")
+                    .ToDictionary(part => part.Key, part => visible.Contains(part.Key))));
+                systemViews.Add(label, option);
+                views.Children.Add(option);
+            }
+            panel.Children.Add(views);
+        }
         panel.Children.Add(Section("화면에 표시할 항목"));
         panel.Children.Add(new TextBlock { Text = "체크를 해제한 항목은 다음에 위젯을 열 때도 숨겨집니다.",
             TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = dimensions.Foreground,
@@ -131,7 +145,7 @@ internal sealed class WidgetSettings
 
         void AddPart(WidgetPart part)
         {
-            var option = Check(part.Label, value => setVisible(part.Key, value));
+            var option = Check(part.Label, value => setParts(new Dictionary<string, bool> { [part.Key] = value }));
             parts.Add(part.Key, option);
             panel.Children.Add(option);
         }
@@ -159,14 +173,22 @@ internal sealed class WidgetSettings
         foreach (var (appearance, option) in backdrops)
             option.IsEnabled = appearance == WidgetBackdrop.Solid || OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
         var dockGroups = Entry.Id == "dock" ? WidgetPresentation.Parts("dock").Count(part => placement.IsVisible(part.Key)) : 0;
+        if (Entry.Id == "system")
+        {
+            foreach (var (label, visible) in WidgetPresentation.SystemViews)
+                systemViews[label].IsChecked = WidgetPresentation.Parts("system")
+                    .All(part => placement.IsVisible(part.Key) == visible.Contains(part.Key));
+        }
         foreach (var (key, option) in parts)
         {
             option.IsChecked = placement.IsVisible(key);
             var lastGroup = dockGroups == 1 && key != WidgetPresentation.Toolbar && option.IsChecked == true;
             var memoryHidden = key == "memory-details" && !placement.IsVisible("memory");
-            option.IsEnabled = !lastGroup && !memoryHidden;
+            var noMetrics = key == "usage-history" && !placement.IsVisible("cpu") && !placement.IsVisible("gpu") && !placement.IsVisible("memory");
+            option.IsEnabled = !lastGroup && !memoryHidden && !noMetrics;
             option.ToolTip = lastGroup ? "바로가기 그룹은 하나 이상 표시해야 합니다."
-                : memoryHidden ? "메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다." : null;
+                : memoryHidden ? "메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다."
+                : noMetrics ? "CPU, GPU 또는 메모리를 표시하면 그래프를 선택할 수 있습니다." : null;
         }
     }
 
