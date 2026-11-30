@@ -451,15 +451,13 @@ function revealInStrip(offset: number, index: number, last: number) {
 }
 
 // The two Rainmeter strips scroll by one item. Browsing a strip must never select a device target.
-function useMiraStrip(count: number, index: number, anchor: string) {
+function useMiraStrip(element: HTMLDivElement | null, count: number, index: number, anchor: string) {
   const last = Math.max(0, count - miraStripSize);
   const [view, setView] = useState(() => ({ anchor, offset: revealInStrip(0, index, last) }));
   const offset = view.anchor === anchor ? Math.min(last, view.offset) : revealInStrip(view.offset, index, last);
   if (anchor !== view.anchor || offset !== view.offset) setView({ anchor, offset });
   const scroll = (target: number) => setView({ anchor, offset: Math.max(0, Math.min(last, target)) });
-  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const element = ref.current;
     if (!element || !last) return;
     const move = (event: WheelEvent) => {
       if (event.ctrlKey || !(event.deltaY || event.deltaX)) return;
@@ -469,8 +467,8 @@ function useMiraStrip(count: number, index: number, anchor: string) {
     };
     element.addEventListener('wheel', move, { passive: false });
     return () => element.removeEventListener('wheel', move);
-  }, [anchor, last]);
-  return {ref, offset, last, scroll};
+  }, [anchor, element, last]);
+  return {offset, last, scroll};
 }
 
 function MiraBoxNavigation({navigation, panelId, reveal, syncEnabled, canSelect, onBrowse, onFollow}: {
@@ -485,7 +483,8 @@ function MiraBoxNavigation({navigation, panelId, reveal, syncEnabled, canSelect,
   const pendingFocus = useRef<string | null>(null);
   const selectedIndex = profiles.findIndex(profile => profile.id === selected?.profileId);
   const selectedProfile = profiles[selectedIndex];
-  const strip = useMiraStrip(profiles.length, selectedIndex, `${selected?.profileId}/${selectedIndex}/${following}/${reveal}`);
+  const [stripElement, setStripElement] = useState<HTMLDivElement | null>(null);
+  const strip = useMiraStrip(stripElement, profiles.length, selectedIndex, `${selected?.profileId}/${selectedIndex}/${following}/${reveal}`);
   const shownTabs = profiles.slice(strip.offset, strip.offset + miraStripSize);
   useEffect(() => {
     if (!pendingFocus.current) return;
@@ -522,7 +521,7 @@ function MiraBoxNavigation({navigation, panelId, reveal, syncEnabled, canSelect,
     }
   };
   return <div className={styles.miraNavigation}>
-    {profiles.length > 0 && <div className={styles.miraProfileBar} ref={strip.ref}>
+    {profiles.length > 0 && <div className={styles.miraProfileBar} ref={setStripElement}>
       <div className={styles.miraProfiles} role="tablist" aria-label="MiraBox 프로필"
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(null); }}>
       {shownTabs.map((profile, offset) => {
@@ -579,7 +578,8 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
   const {monitors, monitorId, effectiveMonitorId} = config;
   const selectedIndex = monitors.findIndex(monitor => monitor.id === effectiveMonitorId);
   const selected = monitors[selectedIndex];
-  const strip = useMiraStrip(monitors.length, selectedIndex, `${effectiveMonitorId}/${selectedIndex}`);
+  const [stripElement, setStripElement] = useState<HTMLDivElement | null>(null);
+  const strip = useMiraStrip(stripElement, monitors.length, selectedIndex, `${effectiveMonitorId}/${selectedIndex}`);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const nextFocus = useRef<string>(null);
   useEffect(() => {
@@ -606,7 +606,7 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
   const disconnected = monitorId && !monitors.some(monitor => monitor.id === monitorId);
   const reason = disconnected ? '선택한 화면 연결 끊김 · 대체 화면' : !monitorId ? '자동' : '선택됨';
   const label = selected ? `실행 화면 · ${selected.label} (${reason})` : '실행 화면 · 연결된 화면 확인 불가';
-  return <div className={styles.miraMonitors} role="group" aria-label="실행 모니터" ref={strip.ref}>
+  return <div className={styles.miraMonitors} role="group" aria-label="실행 모니터" ref={setStripElement}>
     <div className={styles.miraMonitorHeading} title={label}>
       <strong>실행 모니터</strong>
       <span className={styles.srOnly} aria-live="polite">{label}</span>

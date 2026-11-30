@@ -1015,19 +1015,25 @@ internal static class WidgetSessionChecks
                 controller.ActivatePanel("mirabox");
                 var deck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
                 var work = deck.MonitorWorkArea();
-                var expected = new Size(Math.Min(800, work.Width), Math.Min(520, work.Height));
+                var expected = new Size(Math.Min(802 + 2 * ProPigWindow.ResizeBorder, work.Width),
+                    Math.Min(514 + ProPigWindow.BottomResizeInset, work.Height));
                 Check(deck.WidgetBounds.Size == expected && work.Contains(deck.WidgetBounds),
-                    "MiraBox opens at 800×520 DIPs where the current monitor's working area allows.");
+                    "MiraBox fits the 802×514 skin inside the resize edges and the monitor work area.");
                 var dpi = VisualTreeHelper.GetDpi(deck);
                 var deckPixels = PixelBounds(deck);
                 Check(Math.Abs(deckPixels[2] - expected.Width * dpi.DpiScaleX) <= 1 &&
                     Math.Abs(deckPixels[3] - expected.Height * dpi.DpiScaleY) <= 1,
                     "The landscape dimensions map to the monitor's physical pixel scale.");
                 deck.UpdateLayout();
+                var frame = (FrameworkElement)deck.Template.FindName("TitleBar", deck);
+                Check(deck.HasMiraSkinFrame && !frame.IsVisible && deck.ContextMenu.Items.OfType<MenuItem>().Any(item =>
+                    Equals(item.Header, "MiraBox 로컬 설정")), "The expanded skin supplies its own header and exposes local settings in the menu.");
+                deck.SetWidgetCollapsed(true);
+                deck.UpdateLayout();
                 var deckDeviceSettings = (Button)deck.Template.FindName("DeviceSettingsButton", deck);
                 Check(deckDeviceSettings is { IsVisible: true, IsEnabled: true, Focusable: true } &&
                     AutomationProperties.GetName(deckDeviceSettings) == "MiraBox 로컬 설정",
-                    "MiraBox exposes its local settings directly in the caption.");
+                    "MiraBox exposes its local settings in the collapsed caption.");
                 var deckPin = (Button)deck.Template.FindName("PinButton", deck);
                 var native = new WindowInteropHelper(deck).Handle;
                 bool IsPinned() => (GetWindowLong(native, -20) & 8) != 0;
@@ -1043,6 +1049,7 @@ internal static class WidgetSessionChecks
                 toggle.Invoke();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Check(!deck.Topmost && !IsPinned(), "Toggling again returns MiraBox to ordinary widget layering.");
+                deck.SetWidgetCollapsed(false);
                 deck.SetWidgetSize(new Size(452, 344), work);
                 controller.ActivatePanel("settings/mirabox");
                 var deckSettings = Find("MiraBox · 위젯 설정")!;
