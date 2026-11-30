@@ -30,6 +30,7 @@ internal sealed partial class ProPigWindow : Window
     public static readonly RoutedCommand WidgetSettingsCommand = new();
     public static readonly RoutedCommand ToggleWidgetCollapseCommand = new();
     public static readonly RoutedCommand WidgetActionCommand = new();
+    public static readonly RoutedCommand DeviceSettingsCommand = new();
     public static readonly RoutedCommand ToggleWidgetPinCommand = new();
     private static readonly DependencyPropertyKey IsDesktopWidgetPropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(IsDesktopWidget), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
@@ -39,6 +40,10 @@ internal sealed partial class ProPigWindow : Window
         nameof(WidgetActionLabel), typeof(string), typeof(ProPigWindow), new PropertyMetadata(null));
     public static readonly DependencyProperty WidgetActionLabelProperty = WidgetActionLabelPropertyKey.DependencyProperty;
     public string? WidgetActionLabel => (string?)GetValue(WidgetActionLabelProperty);
+    private static readonly DependencyPropertyKey DeviceSettingsLabelPropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(DeviceSettingsLabel), typeof(string), typeof(ProPigWindow), new PropertyMetadata(null));
+    public static readonly DependencyProperty DeviceSettingsLabelProperty = DeviceSettingsLabelPropertyKey.DependencyProperty;
+    public string? DeviceSettingsLabel => (string?)GetValue(DeviceSettingsLabelProperty);
     public static readonly DependencyProperty HasWidgetSettingsProperty =
         DependencyProperty.Register(nameof(HasWidgetSettings), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
     public bool HasWidgetSettings => (bool)GetValue(HasWidgetSettingsProperty);
@@ -200,6 +205,18 @@ internal sealed partial class ProPigWindow : Window
     }
 
     internal void AddWidgetAction(string label, Action action) => widgetMenuActions.Add((label, action));
+
+    internal void AddDeviceSettings(string label, Action open)
+    {
+        void ShowSettings()
+        {
+            SetWidgetCollapsed(false);
+            open();
+        }
+        SetValue(DeviceSettingsLabelPropertyKey, label);
+        CommandBindings.Add(new CommandBinding(DeviceSettingsCommand, (_, _) => ShowSettings()));
+        AddWidgetAction(label, ShowSettings);
+    }
 
     internal Rect WidgetBounds
     {

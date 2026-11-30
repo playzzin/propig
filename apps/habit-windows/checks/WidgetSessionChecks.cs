@@ -137,6 +137,18 @@ internal static class WidgetSessionChecks
             DesktopWorkspace.StorageFor(DesktopSurface.Dashboard, FixtureUid).Profile == null,
             "Local drawings and preferences must survive reopen without sharing another account or market profile.");
         var quickMemoStorage = DesktopWorkspace.StorageFor(DesktopSurface.Memo, FixtureUid);
+        var quickTodoStorage = DesktopWorkspace.StorageFor(DesktopSurface.Todo, FixtureUid);
+        Check(quickTodoStorage.Profile != null && quickTodoStorage != quickMemoStorage && quickTodoStorage != memoStorage &&
+            quickTodoStorage != DesktopWorkspace.StorageFor(DesktopSurface.Todo, "other"),
+            "Quick Todo snapshots must use a separate persistent Windows account profile.");
+        var wide = new Dictionary<string, Size>
+        {
+            ["clock"] = new(420, 440), ["calendar"] = new(470, 470), ["system"] = new(520, 510), ["mirabox"] = new(900, 680),
+            ["todo-planner"] = new(900, 680)
+        };
+        foreach (var (id, size) in wide)
+            Check(WidgetPresentation.Sizes(WidgetEntry.ById(id)!).Single(choice => choice.Label == "넓게").Size == size,
+                "The wide preset must fit the surface: " + id);
         Check(DesktopWorkspace.EntryPath(DesktopSurface.Memo) == "/propig/desktop/memo?launcher=1" &&
             quickMemoStorage.Profile != null && quickMemoStorage != memoStorage &&
             quickMemoStorage != DesktopWorkspace.StorageFor(DesktopSurface.Memo, "other"),
@@ -278,18 +290,21 @@ internal static class WidgetSessionChecks
 
     private const string ClockPage = FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?public=clock";
     private const string PcVisibilityTitle = "ProPig PC visibility fixture";
+    private const string OfflineTodoTitle = "ProPig offline Todo fixture";
     private const string PcVisibilityHtml = """
         <!doctype html><script>
         const requestId = crypto.randomUUID();
         const bridge = chrome.webview;
         const receive = [];
+        let captionOpenCount = 0;
+        window.addEventListener('geuttun-pc-connection-settings', () => captionOpenCount++);
         const post = (type, fields) => bridge.postMessage({ type, version: 1, requestId, ...fields });
         bridge.addEventListener('message', ({data}) => {
             if (data.requestId !== requestId) return;
             if (data.type === 'workspace-session') window.sessionReady = data.customToken === 'fixture-session';
             else receive.push(data);
         });
-        post('workspace-ready');
+        post('workspace-ready', {offlineTodo: window.__geuttunTodoCache === true});
         </script>
         """;
 
@@ -300,7 +315,8 @@ internal static class WidgetSessionChecks
         {
             var view = (WebView2)sender;
             var title = Window.GetWindow(view)?.Title;
-            if (title != PcVisibilityTitle && title != (account ? "그뚠뎃 메모 위젯" : "그뚠뎃 시계·날씨 위젯")) return;
+            if (title is not (PcVisibilityTitle or OfflineTodoTitle) &&
+                title != (account ? "그뚠뎃 메모 위젯" : "그뚠뎃 시계·날씨 위젯")) return;
             view.CoreWebView2InitializationCompleted += (_, ready) =>
             {
                 if (!ready.IsSuccess) { Console.Error.WriteLine($"WebView2 initialization failed: {ready.InitializationException}"); return; }
@@ -309,16 +325,57 @@ internal static class WidgetSessionChecks
                 core.WebResourceRequested += (_, request) =>
                 {
                     var uri = request.Request.Uri;
-                    if (title == PcVisibilityTitle ? uri != FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.Dock)
-                        : account ? !uri.StartsWith(FirebaseHabits.WebOrigin + "/propig/desktop/memo?note=", StringComparison.Ordinal)
-                        : uri != ClockPage) return;
-                    var html = title == PcVisibilityTitle ? PcVisibilityHtml : account
+                    var match = title switch
+                    {
+                        PcVisibilityTitle => uri == FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.Dock),
+                        OfflineTodoTitle => uri == FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.Todo),
+                        _ when account => uri.StartsWith(FirebaseHabits.WebOrigin + "/propig/desktop/memo?note=", StringComparison.Ordinal),
+                        _ => uri == ClockPage
+                    };
+                    if (!match) return;
+                    var html = title is PcVisibilityTitle or OfflineTodoTitle ? PcVisibilityHtml : account
                         ? "<!doctype html><html><head><title>Fixture</title></head><body><textarea data-memo-editor></textarea><p data-widget-part='memo-editor-status'>Status</p></body></html>"
                         : "<!doctype html><html><head><title>Fixture</title></head><body><input id='draft'><p data-widget-part='forecast'>Forecast</p></body></html>";
                     request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK", "Content-Type: text/html\r\nCache-Control: no-store");
                 };
             };
         }));
+    }
+
+    private static async Task CheckOfflineTodo(string directory)
+    {
+        var firebase = new FirebaseHabits(directory);
+        try { await firebase.RestoreAsync(); }
+        catch (HttpRequestException) { }
+        Check(firebase.Uid == FixtureUid, "The offline Todo fixture must have a protected local account.");
+
+        using var workspace = new DesktopWorkspace(firebase, FixtureUid, DesktopSurface.Todo, () => { }, () => Task.CompletedTask,
+            createWorkspaceSession: (_, _) => Task.FromException<string>(new HttpRequestException("Fixture transport unavailable.")));
+        var window = new ProPigWindow(OfflineTodoTitle, 330, 430) { Content = workspace, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            window.Show();
+            var view = Visuals<WebView2>(window).Single();
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (view.CoreWebView2 is { } core && await core.ExecuteScriptAsync(
+                        "window.__geuttunTodoCache === true && receive.at(-1)?.type === 'workspace-todo-offline'") == "true")
+                {
+                    Check(view.IsVisible && !core.Profile.IsInPrivateModeEnabled &&
+                        core.Profile.ProfileName == DesktopWorkspace.StorageFor(DesktopSurface.Todo, FixtureUid).Profile,
+                        "Offline launch shows the exact renderer in its own account profile.");
+                    Check(await core.ExecuteScriptAsync(
+                        $"receive.at(-1).uid === '{FixtureUid}' && !window.sessionReady") == "true",
+                        "Offline view receives the current native account without a Firebase credential.");
+                    Console.WriteLine("PASS native cold Todo launch with unavailable transport and an isolated account profile.");
+                    return;
+                }
+                await Task.Delay(50);
+            }
+            throw new InvalidOperationException("The exact Todo renderer did not receive the offline response.");
+        }
+        finally { window.Close(); }
     }
 
     private static async Task CheckPcVisibility(string directory)
@@ -366,8 +423,10 @@ internal static class WidgetSessionChecks
             var core = view.CoreWebView2;
             var originalId = await core.ExecuteScriptAsync("requestId");
             window.SetWidgetCollapsed(true);
+            workspace.OpenPcSettings();
             await core.ExecuteScriptAsync("post('pc-widget-visibility-ready'); post('workspace-connected');");
             await Wait("receive.at(-1)?.type === 'pc-widget-visibility' && receive.at(-1)?.expanded === false");
+            await Wait("captionOpenCount === 1");
             window.SetWidgetCollapsed(false);
             await Wait("receive.at(-1)?.expanded === true");
             await core.ExecuteScriptAsync("post('pc-widget-read');");
@@ -517,7 +576,11 @@ internal static class WidgetSessionChecks
         if (phase == "manage")
         {
             ServeWidgetFixture(account);
-            if (account) await CheckPcVisibility(directory);
+            if (account)
+            {
+                await CheckPcVisibility(directory);
+                await CheckOfflineTodo(directory);
+            }
             main.UpdateLayout();
             var manager = Visuals<WidgetManager>(main).Single(control => control.IsVisible);
             var list = Visuals<ListBox>(manager).Single();
@@ -534,6 +597,20 @@ internal static class WidgetSessionChecks
             if (account)
             {
                 pcSettings!.UpdateLayout();
+                var colors = Visuals<RadioButton>(pcSettings).ToArray();
+                var mica = colors.Single(button => button.GroupName == "WidgetBackdrop" && Equals(button.Content, "Mica"));
+                var solid = colors.Single(button => button.GroupName == "WidgetBackdrop" && Equals(button.Content, "기본"));
+                RadioButton Opacity(string label) => colors.Single(button =>
+                    button.GroupName == "WidgetOpacity" && Equals(button.Content, label));
+                if (mica.IsEnabled)
+                {
+                    Press(mica);
+                    Check(mica.IsChecked == true && Opacity("100%").IsChecked == true, "Mica switches to full opacity.");
+                    Press(Opacity("85%"));
+                    Check(solid.IsChecked == true && Opacity("85%").IsChecked == true, "85 percent switches to the base background.");
+                    Press(Opacity("100%"));
+                    Check(solid.IsChecked == true, "Increasing opacity alone must keep the base background.");
+                }
                 var ramDetails = DisplayOption(pcSettings, "RAM 종류·용량·속도");
                 Display(pcSettings, "RAM 종류·용량·속도", false);
                 Display(pcSettings, "메모리", false);
@@ -557,6 +634,10 @@ internal static class WidgetSessionChecks
                     Math.Abs(deckPixels[3] - expected.Height * dpi.DpiScaleY) <= 1,
                     "The landscape dimensions map to the monitor's physical pixel scale.");
                 deck.UpdateLayout();
+                var deckDeviceSettings = (Button)deck.Template.FindName("DeviceSettingsButton", deck);
+                Check(deckDeviceSettings is { IsVisible: true, IsEnabled: true, Focusable: true } &&
+                    AutomationProperties.GetName(deckDeviceSettings) == "MiraBox 로컬 설정",
+                    "MiraBox exposes its local settings directly in the caption.");
                 var deckPin = (Button)deck.Template.FindName("PinButton", deck);
                 var native = new WindowInteropHelper(deck).Handle;
                 bool IsPinned() => (GetWindowLong(native, -20) & 8) != 0;
@@ -602,6 +683,19 @@ internal static class WidgetSessionChecks
             Check(listed.Length == WidgetEntry.All.Length && listed.ToHashSet().SetEquals(WidgetEntry.All),
                 "Widget management must list the grouped catalog for every session.");
             var search = Visuals<TextBox>(manager).Single();
+            var filters = Visuals<RadioButton>(manager).Where(button => button.GroupName == "WidgetCategory").ToArray();
+            WidgetEntry[] VisibleEntries() => list.Items.Cast<ListBoxItem>().Where(item => item.Visibility == Visibility.Visible)
+                .Select(item => item.Tag).OfType<WidgetEntry>().ToArray();
+            void Filter(string name) => filters.Single(button => Equals(button.Content, name)).IsChecked = true;
+            Filter("전체 화면 도구");
+            Check(VisibleEntries().Length > 0 && VisibleEntries().All(entry => entry.IsFullScreenTool),
+                "The full-screen filter hides desktop widgets.");
+            search.Text = "RAM";
+            Check(VisibleEntries().Length == 0, "Search respects the current type filter.");
+            Filter("바탕화면 위젯");
+            Check(VisibleEntries().Select(entry => entry.Id).SequenceEqual(["system"]),
+                "The desktop filter includes the system widget search aliases.");
+            Filter("전체");
             foreach (var term in new[] { "RAM", "메인보드" })
             {
                 search.Text = term;
@@ -630,17 +724,24 @@ internal static class WidgetSessionChecks
                     var everydayRow = list.Items.Cast<ListBoxItem>().Single(item => Equals(item.Tag, entry));
                     list.ScrollIntoView(everydayRow);
                     list.UpdateLayout();
+                    Press(Visuals<Button>(everydayRow).Single(b => Equals(b.Content, "설정")));
+                    var everydaySettings = Find(entry.Label + " · 위젯 설정");
+                    Check(everydaySettings is { IsVisible: true } && everydaySettings.Owner == main,
+                        "Closed everyday widgets can be configured from the catalog: " + entry.Id);
+                    everydaySettings!.UpdateLayout();
+                    var show = Visuals<Button>(everydaySettings).Single(b => Equals(b.Content, "위젯 열기"));
                     var toggle = Visuals<Button>(everydayRow).Single(b => Equals(b.Content, "열기"));
-                    Press(toggle);
+                    Press(show);
                     var opened = Find($"그뚠뎃 {entry.Label} 위젯");
-                    Check(opened is { IsVisible: true } && Equals(toggle.Content, "창 찾기"),
-                        "The main window must open the independent everyday widget: " + entry.Id);
+                    Check(opened is { IsVisible: true } && Equals(toggle.Content, "창 찾기") && Equals(show.Content, "창 찾기"),
+                        "Opening from settings must update both controls: " + entry.Id);
                     list.UpdateLayout();
                     Press(toggle);
                     Check(Find($"그뚠뎃 {entry.Label} 위젯") == opened, "Bringing an open widget forward must reuse its window.");
                     Press(Visuals<Button>(everydayRow).Single(b => b.IsVisible && Equals(b.Content, "닫기")));
-                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기"),
-                        "Closing an everyday widget must update its main-window row: " + entry.Id);
+                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기") && Equals(show.Content, "위젯 열기"),
+                        "Closing an everyday widget must update its row and settings: " + entry.Id);
+                    everydaySettings.Close();
                 }
                 async Task<Button> WaitForDashboardButton()
                 {

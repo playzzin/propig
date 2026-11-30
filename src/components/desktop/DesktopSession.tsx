@@ -12,13 +12,16 @@ type WorkspaceMessageType =
   | 'workspace-ready'
   | 'workspace-connected'
   | 'workspace-sign-in-failed'
+  | 'workspace-todo-network-failed'
   | 'workspace-records-changed'
   | 'workspace-open';
 
 export type DesktopTarget = 'memo' | 'todo' | 'habit' | 'bucket' | 'calculator' | 'pc-widgets' | 'market' | `/${string}` | `memo-note/${string}`;
 
 type WebViewBridge = {
-  postMessage: (message: { type: WorkspaceMessageType; version: 1; requestId: string; target?: DesktopTarget }) => void;
+  postMessage: (message: {
+    type: WorkspaceMessageType; version: 1; requestId: string; target?: DesktopTarget; offlineTodo?: true;
+  }) => void;
   addEventListener: (type: 'message', listener: (event: MessageEvent<unknown>) => void) => void;
   removeEventListener: (type: 'message', listener: (event: MessageEvent<unknown>) => void) => void;
 };
@@ -30,7 +33,7 @@ type ApprovedConnection = {
   notify: (type: WorkspaceMessageType, target?: DesktopTarget) => boolean;
 };
 
-type Connection = { status: 'pending' | 'browser' | 'failed' } | ApprovedConnection;
+type Connection = { status: 'pending' | 'browser' | 'failed' } | ApprovedConnection | { status: 'todo-offline'; uid: string };
 
 function getBridge(): WebViewBridge | undefined {
   const chrome = (window as Window & { chrome?: { webview?: WebViewBridge } }).chrome;
@@ -88,13 +91,19 @@ interface DesktopSessionActions {
   requestId: string;
 }
 
-export function DesktopSession({ children, fullPage = false }: { fullPage?: boolean; children: (actions: DesktopSessionActions) => ReactNode }) {
+export function DesktopSession({ children, fullPage = false, offlineTodo }: {
+  fullPage?: boolean;
+  children: (actions: DesktopSessionActions) => ReactNode;
+  offlineTodo?: (uid: string) => ReactNode;
+}) {
   const { currentUser, loading } = useAuth();
+  const supportsOfflineTodo = !!offlineTodo;
   const [connection, setConnection] = useState<Connection>({ status: 'pending' });
   const connectedRequest = useRef<string | null>(null);
 
   useEffect(() => {
     const bridge = getBridge();
+    const nativeTodo = supportsOfflineTodo && (window as Window & { __geuttunTodoCache?: boolean }).__geuttunTodoCache === true;
     let active = true;
     if (!bridge) {
       queueMicrotask(() => {
@@ -110,7 +119,8 @@ export function DesktopSession({ children, fullPage = false }: { fullPage?: bool
     const notify = (type: WorkspaceMessageType, target?: DesktopTarget) => {
       if (!active || !requestId) return false;
       try {
-        bridge.postMessage({ type, version: 1, requestId, ...(target && { target }) });
+        bridge.postMessage({ type, version: 1, requestId, ...(target && { target }),
+          ...(nativeTodo && type === 'workspace-ready' && { offlineTodo: true }) });
         return true;
       } catch {
         return false;
@@ -135,13 +145,24 @@ export function DesktopSession({ children, fullPage = false }: { fullPage?: bool
           return;
         }
         setConnection({ status: 'approved', uid: session.uid, requestId: sessionRequestId, notify });
-      } catch {
+      } catch (error) {
+        if (nativeTodo && error instanceof Error && 'code' in error && error.code === 'auth/network-request-failed'
+          && notify('workspace-todo-network-failed')) return;
         fail();
       }
     };
 
     const handleMessage = (event: MessageEvent<unknown>) => {
-      if (!active || !requestId || receivedSession) return;
+      if (!active || !requestId) return;
+      const message = event.data && typeof event.data === 'object' ? event.data as Record<string, unknown> : null;
+      if (nativeTodo && message?.type === 'workspace-todo-offline' && message.version === 1
+        && message.requestId === requestId && typeof message.uid === 'string' && message.uid.length >= 1 && message.uid.length <= 128
+        && !signedInUser) {
+        receivedSession = true;
+        setConnection({ status: 'todo-offline', uid: message.uid });
+        return;
+      }
+      if (receivedSession) return;
       const session = readSession(event.data, requestId);
       if (!session) return;
       receivedSession = true;
@@ -166,7 +187,7 @@ export function DesktopSession({ children, fullPage = false }: { fullPage?: bool
         void signOut(auth).catch(() => undefined);
       }
     };
-  }, []);
+  }, [supportsOfflineTodo]);
 
   const canShowWorkspace = connection.status === 'approved' && !loading && currentUser?.uid === connection.uid;
   useEffect(() => {
@@ -198,6 +219,9 @@ export function DesktopSession({ children, fullPage = false }: { fullPage?: bool
   }
   if (connection.status === 'failed') {
     return <WorkspaceStatus title="계정을 연결하지 못했습니다" detail="Windows 앱에서 다시 연결해 주세요." />;
+  }
+  if (connection.status === 'todo-offline' && offlineTodo && (!currentUser || currentUser.uid === connection.uid)) {
+    return <div className={styles.workspace}>{offlineTodo(connection.uid)}</div>;
   }
 
   if (fullPage && canShowWorkspace) return children({ notifyHabitWrite: notifyWorkspaceWrite, openTarget, requestId: connection.requestId });

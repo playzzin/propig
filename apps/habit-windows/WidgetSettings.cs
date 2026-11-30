@@ -11,6 +11,7 @@ internal sealed class WidgetSettings
     internal WidgetEntry Entry { get; }
     internal ProPigWindow Window { get; }
     private readonly TextBlock dimensions = new();
+    private readonly Button showWidget;
     private readonly Dictionary<Size, RadioButton> sizes = new();
     private readonly Dictionary<int, RadioButton> scales = new();
     private readonly Dictionary<string, CheckBox> parts = new();
@@ -20,13 +21,19 @@ internal sealed class WidgetSettings
 
     internal WidgetSettings(WidgetEntry entry, Action<Size> resize, Action<int> scale,
         Action<string, bool> setVisible, Action resetDisplay, Action<Func<WidgetWindowOptions, WidgetWindowOptions>> setWindow,
-        Action? chooseHabits)
+        Action show, Action? chooseHabits)
     {
         Entry = entry;
         Window = new ProPigWindow(entry.Label + " · 위젯 설정", 400, 550, "위젯 설정")
             { MinWidth = 305, MinHeight = 275 };
         var panel = new StackPanel { Margin = new Thickness(18, 14, 18, 18) };
-        panel.Children.Add(new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, FontSize = 23, FontWeight = FontWeights.Bold });
+        var title = new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, FontSize = 23, FontWeight = FontWeights.Bold };
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        panel.Children.Add(title);
+        showWidget = new Button { Style = (Style)Window.FindResource("HabitButton"), HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 8, 0, 0) };
+        showWidget.Click += (_, _) => show();
+        panel.Children.Add(showWidget);
 
         panel.Children.Add(Section("창 크기"));
         var sizeOptions = new WrapPanel();
@@ -34,6 +41,7 @@ internal sealed class WidgetSettings
         {
             var option = Choice(label, "WidgetSize", () => resize(size));
             option.ToolTip = $"{label} · {size.Width:0} × {size.Height:0}";
+            AutomationProperties.SetHelpText(option, $"창 크기 {size.Width:0} × {size.Height:0}");
             sizes.Add(size, option);
             sizeOptions.Children.Add(option);
         }
@@ -42,7 +50,7 @@ internal sealed class WidgetSettings
         dimensions.FontSize = 12;
         dimensions.Margin = new Thickness(1, 4, 0, 0);
         panel.Children.Add(dimensions);
-        panel.Children.Add(Section("내용 배율"));
+        panel.Children.Add(Section("글자와 내용 크기"));
         var scaleOptions = new WrapPanel();
         foreach (var percent in WidgetPresentation.Scales)
         {
@@ -77,7 +85,11 @@ internal sealed class WidgetSettings
         var opacityOptions = new WrapPanel();
         foreach (var percent in new[] { 100, 85, 70 })
         {
-            var option = Choice($"{percent}%", "WidgetOpacity", () => setWindow(options => options with { OpacityPercent = percent }));
+            var option = Choice($"{percent}%", "WidgetOpacity", () => setWindow(options => options with
+            {
+                OpacityPercent = percent,
+                Backdrop = percent == 100 ? options.Backdrop : WidgetBackdrop.Solid
+            }));
             AutomationProperties.SetName(option, $"창 불투명도 {percent}%");
             opacities.Add(percent, option);
             opacityOptions.Children.Add(option);
@@ -94,6 +106,12 @@ internal sealed class WidgetSettings
             backdropOptions.Children.Add(option);
         }
         panel.Children.Add(backdropOptions);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Mica 또는 Acrylic을 선택하면 불투명도가 100%로 바뀝니다. 85% 또는 70%를 선택하면 배경이 기본으로 바뀝니다.",
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = dimensions.Foreground,
+            Margin = new Thickness(0, 6, 0, 0)
+        });
 
         var reset = new Button { Content = "표시 초기화", Style = (Style)Window.FindResource("HabitButton"),
             ToolTip = "내용 배율과 표시 항목을 기본값으로 되돌립니다." };
@@ -119,8 +137,9 @@ internal sealed class WidgetSettings
         }
     }
 
-    internal void Refresh(DesktopWidgetPlacement placement, Size currentSize)
+    internal void Refresh(DesktopWidgetPlacement placement, Size currentSize, bool isOpen)
     {
+        showWidget.Content = isOpen ? "창 찾기" : "위젯 열기";
         bool matchesPreset = false;
         foreach (var (size, option) in sizes)
         {
