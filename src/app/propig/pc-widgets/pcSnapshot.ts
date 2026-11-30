@@ -44,6 +44,21 @@ export type PcUsage = {
   flow: { balance: number | null; reset: string | null; recorded: string | null } | null;
 };
 export type PcMiraBox = { updatedAt: number; profiles: number; pages: number; keys: number; slots: { index: number; label: string; runnable: boolean }[]; online: boolean | null; layoutId?: number | null };
+export type LocalMiraKey = {
+  index: number;
+  kind: string;
+  title: string | null;
+  art: string | null;
+  mode: 'local' | 'confirm' | 'hardware';
+};
+export type LocalMiraBox = {
+  updatedAt: number;
+  online: boolean | null;
+  hasPage: boolean;
+  layoutId: number | null;
+  profileTitle: string | null;
+  slots: LocalMiraKey[];
+};
 export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null };
 
 type Fields = Record<string, unknown>;
@@ -84,6 +99,30 @@ function hardwareLabel(value: unknown, max: number) {
   if (typeof value !== 'string') return null;
   const label = value.trim();
   return label && label.length <= max && !/\p{Cc}/u.test(label) ? label : null;
+}
+
+// This decoder is only used on the authenticated native message. The shared snapshot
+// decoder never passes through presentation data.
+export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
+  const deck = fields(input);
+  const updatedAt = epoch(deck.updatedAt);
+  if (!updatedAt || typeof deck.hasPage !== 'boolean') return null;
+  const online = typeof deck.online === 'boolean' ? deck.online : null;
+  const hasPage = deck.hasPage;
+  const layoutId = hasPage && online !== false ? count(deck.layoutId, Number.MAX_SAFE_INTEGER) || null : null;
+  const slots = new Map<number, LocalMiraKey>();
+  if (hasPage) for (const key of rows(deck.slots, 32)) {
+    const index = count(key.index, 31);
+    if (index === null || slots.has(index)) continue;
+    const kind = typeof key.kind === 'string' && slotLabels.has(key.kind) ? key.kind : '동작';
+    const art = typeof key.art === 'string' && key.art.length <= 19116 &&
+      key.art.startsWith('iVBORw0KGgo') && key.art.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(key.art)
+      ? 'data:image/png;base64,' + key.art : null;
+    const mode = key.mode === 'local' && ['앱', '웹', '폴더'].includes(kind) ? 'local'
+      : key.mode === 'confirm' && kind === 'GitHub' ? 'confirm' : 'hardware';
+    slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art, mode });
+  }
+  return { updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null, slots: [...slots.values()] };
 }
 
 function readHardware(value: unknown): PcHardware | null {

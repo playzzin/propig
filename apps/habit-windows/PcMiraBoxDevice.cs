@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -21,6 +23,7 @@ internal static class PcMiraBoxDevice
 
     internal static PcMiraBox? Read() => Installed.Read();
     internal static string Press(long layout, int index) => Installed.Press(layout, index);
+    internal static Reader CreateLocalReader() => new(VendorHome, Start, local: true);
     internal static string OpenControls()
     {
         try
@@ -53,61 +56,82 @@ internal static class PcMiraBoxDevice
             return info;
         }
     }
-    private sealed record Key(int Index, string Label, string Id, string Type, Command? Command);
+    private sealed record Key(int Index, string Label, string Id, string Type, Command? Command)
+    {
+        public string? BindingHash { get; init; }
+        public string Mode => Command == null ? "hardware" : Label is "앱" or "웹" or "폴더" ? "local" : "confirm";
+    }
     private sealed record Layout(Selection Device, string Page, Key[] Keys)
     {
+        public PcLocalMiraKey[] Faces { get; init; } = [];
+        public string? ProfileTitle { get; init; }
         internal bool Matches(Layout? other) => other != null && Device == other.Device && Page == other.Page && Keys.SequenceEqual(other.Keys);
     }
     private sealed record Observation(int Profiles, int Pages, int Keys, bool? Online, Layout? Layout);
 
-    internal sealed class Reader(string root, Action<ProcessStartInfo> dispatch)
+    internal sealed class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
+        Func<bool?>? presence = null, Func<long>? clock = null)
     {
         private readonly object gate = new();
         private Layout? displayed;
         private long revision, observedAt;
         private const string Changed = "키 배치가 변경되었거나 확인 시간이 지났습니다. 현재 페이지를 다시 확인해 주세요.";
 
+        private long Ticks() => clock?.Invoke() ?? Environment.TickCount64;
+
+        private Observation? Measure()
+        {
+            var sample = Observe(root, currentOnly: local, local: local, withArt: local, presence: presence);
+            var available = sample?.Online == false ? null : sample?.Layout;
+            if (available == null || !available.Matches(displayed))
+                revision = available == null ? 0 : Math.Max(1L, BitConverter.ToInt64(RandomNumberGenerator.GetBytes(8)) & ((1L << 53) - 1));
+            displayed = available;
+            observedAt = Ticks();
+            return sample;
+        }
+
         internal PcMiraBox? Read()
         {
             lock (gate)
             {
-                var sample = Observe(root);
-                var layout = sample?.Layout;
-                var available = sample?.Online == false ? null : layout;
-                if (available == null || !available.Matches(displayed))
-                    revision = available == null ? 0 : Math.Max(1L, BitConverter.ToInt64(RandomNumberGenerator.GetBytes(8)) & ((1L << 53) - 1));
-                displayed = available;
-                observedAt = Environment.TickCount64;
+                var sample = Measure();
                 return sample == null ? null : new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sample.Profiles, sample.Pages,
-                    sample.Keys, layout?.Keys.Select(k => new PcSlot(k.Index, k.Label, k.Command != null && sample.Online != false)).ToArray() ?? [],
-                    sample.Online, layout == null || sample.Online == false ? null : revision);
+                    sample.Keys, sample.Layout?.Keys.Select(k => new PcSlot(k.Index, k.Label, k.Command != null && sample.Online != false)).ToArray() ?? [],
+                    sample.Online, displayed == null ? null : revision);
             }
         }
 
-        internal string Press(long layout, int index)
+        internal PcLocalMiraBox ReadLocal()
         {
             lock (gate)
             {
-                if (layout <= 0 || layout != revision || index is < 0 or >= 32 || Environment.TickCount64 - observedAt > 15_000) return Changed;
-                var fresh = Observe(root, currentOnly: true);
-                if (fresh?.Online == false)
+                var sample = Measure();
+                return new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sample?.Online, sample?.Layout != null,
+                    displayed == null ? null : revision, sample?.Layout?.ProfileTitle, sample?.Layout?.Faces ?? []);
+            }
+        }
+
+        internal string Press(long layout, int index) => Run(layout, index, null, null);
+
+        internal string PressLocal(long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
+            Run(layout, index, connected, confirm);
+
+        private string Run(long layout, int index, Func<bool>? connected, Func<string, bool>? confirm)
+        {
+            lock (gate)
+            {
+                var error = Revalidate(layout, index, connected, out var key);
+                if (error != null) return error;
+                if (local && key!.Mode == "confirm")
                 {
-                    displayed = null;
-                    revision = 0;
-                    return "선택한 MiraBox가 이 PC에서 분리되었습니다.";
+                    if (confirm?.Invoke(key.Label) != true) return "키 실행을 취소했습니다.";
+                    error = Revalidate(layout, index, connected, out key);
+                    if (error != null) return error;
                 }
-                if (fresh?.Layout is not { } current || !current.Matches(displayed))
-                {
-                    displayed = null;
-                    revision = 0;
-                    return Changed;
-                }
-                var key = current.Keys.FirstOrDefault(k => k.Index == index);
-                if (key == null) return "이 위치에는 등록된 키가 없습니다.";
-                if (key.Command == null) return "이 키의 동작은 Stream Dock에서 사용할 수 있습니다.";
+                if (local && connected?.Invoke() != true) return "기존 계정으로 다시 연결해 주세요.";
                 try
                 {
-                    dispatch(key.Command.StartInfo());
+                    dispatch(key!.Command!.StartInfo());
                     return key.Label switch
                     {
                         "웹" => "기본 브라우저에 이 키의 웹 페이지 열기를 요청했습니다.",
@@ -119,13 +143,35 @@ internal static class PcMiraBoxDevice
                 catch (Exception e) when (Unavailable(e)) { return "Windows에서 이 키의 동작을 시작하지 못했습니다."; }
             }
         }
+
+        private string? Revalidate(long layout, int index, Func<bool>? connected, out Key? key)
+        {
+            key = null;
+            if (local && connected?.Invoke() != true) return "기존 계정으로 다시 연결해 주세요.";
+            if (layout <= 0 || layout != revision || index is < 0 or >= 32 || Ticks() - observedAt > 15_000) return Changed;
+            var fresh = Observe(root, currentOnly: true, local: local, presence: presence);
+            if (fresh?.Online == false || fresh?.Layout is not { } current || !current.Matches(displayed))
+            {
+                displayed = null;
+                revision = 0;
+                return fresh?.Online == false ? "선택한 MiraBox가 이 PC에서 분리되었습니다." : Changed;
+            }
+            key = current.Keys.FirstOrDefault(k => k.Index == index);
+            if (key == null) return "이 위치에는 등록된 키가 없습니다.";
+            if (key.Command == null) return "이 키의 동작은 Stream Dock에서 사용할 수 있습니다.";
+            return local && key.Mode == "local" && fresh.Online != true ? "MiraBox 연결을 확인한 뒤 다시 시도해 주세요." : null;
+        }
     }
 
-    private static Observation? Observe(string root, bool currentOnly = false)
+    private static Observation? Observe(string root, bool currentOnly = false, bool local = false, bool withArt = false,
+        Func<bool?>? presence = null)
     {
         try
         {
-            var config = Encoding.UTF8.GetString(ReadBytes(Path.Combine(root, "config", "StreamDockConfig.ini"), 131072)).TrimStart('\uFEFF');
+            var configDirectory = Path.Combine(root, "config");
+            var directory = Path.Combine(root, "profiles");
+            if (local && (!PlainDirectory(root) || !PlainDirectory(configDirectory) || !PlainDirectory(directory))) return null;
+            var config = Encoding.UTF8.GetString(ReadBytes(Path.Combine(configDirectory, "StreamDockConfig.ini"), 131072)).TrimStart('\uFEFF');
             var model = Setting(config, "StreamDockCurrentDevice", "Device");
             if (model == null || !Regex.IsMatch(model, @"\A[A-Za-z0-9 _\[\]-]{1,64}\z")) return null;
             var serial = Setting(config, "StreamDockCurrentDevice", model + @"\SerialNumber");
@@ -134,12 +180,11 @@ internal static class PcMiraBoxDevice
             var selected = ProfileId(Setting(config, section, "sdProfileName"));
             if (selected == null) return null;
             var device = new Selection(model, serial, selected);
-            var online = PhysicalPresence(device);
+            var online = presence == null ? PhysicalPresence(device) : presence();
             var profileCount = 0;
             var pageCount = 0;
             var keyCount = 0;
             Layout? current = null;
-            var directory = Path.Combine(root, "profiles");
             IEnumerable<string> paths = currentOnly ? [Path.Combine(directory, selected)] : Directory.EnumerateDirectories(directory,
                 "*.sdProfile", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true });
             foreach (var dir in paths.Take(4096))
@@ -163,11 +208,15 @@ internal static class PcMiraBoxDevice
                 foreach (var page in ids)
                 {
                     if (currentOnly && page != selectedPage) continue;
-                    using var child = page == id ? null : Manifest(Path.Combine(dir, "profiles", page));
+                    var children = Path.Combine(dir, "profiles");
+                    var pageDirectory = page == id ? dir : Path.Combine(children, page);
+                    if (local && page != id && !PlainDirectory(children)) continue;
+                    using var child = page == id ? null : Manifest(pageDirectory);
                     var actions = Field(page == id ? profile : child?.RootElement ?? default, "Actions");
                     if (actions.ValueKind != JsonValueKind.Object) continue;
                     pageCount++;
                     var keys = new List<Key>();
+                    var faces = new List<PcLocalMiraKey>();
                     var seen = new HashSet<int>();
                     var valid = true;
                     // The XL profile uses column,row. Its panel has 8 columns and 4 rows.
@@ -178,9 +227,17 @@ internal static class PcMiraBoxDevice
                         keyCount++;
                         if (!show) continue;
                         if (x >= 8 || y >= 4 || !seen.Add(y * 8 + x)) { valid = false; continue; }
-                        keys.Add(Binding(y * 8 + x, action.Value));
+                        var key = Binding(y * 8 + x, action.Value);
+                        if (local)
+                            key = key with { BindingHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(action.Value.GetRawText()))) };
+                        keys.Add(key);
+                        if (withArt) faces.Add(Face(key, action.Value, dir, pageDirectory));
                     }
-                    if (show && valid) current = new(device, page, keys.OrderBy(k => k.Index).ToArray());
+                    if (show && valid) current = new(device, page, keys.OrderBy(k => k.Index).ToArray())
+                    {
+                        Faces = faces.ToArray(),
+                        ProfileTitle = withArt ? DisplayTitle(Str(profile, "Name")) : null
+                    };
                 }
             }
             return new(profileCount, pageCount, keyCount, online, current);
@@ -240,6 +297,63 @@ internal static class PcMiraBoxDevice
             return JsonDocument.Parse(data.AsMemory(offset), new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         }
         catch (Exception e) when (Unavailable(e)) { return null; }
+    }
+
+    private static bool PlainDirectory(string path) =>
+        (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+
+    private static PcLocalMiraKey Face(Key key, JsonElement action, string profile, string page)
+    {
+        var states = Field(action, "States");
+        var active = Field(action, "State");
+        var index = 0;
+        if (active.ValueKind == JsonValueKind.Number) active.TryGetInt32(out index);
+        else if (active.ValueKind == JsonValueKind.String) int.TryParse(active.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out index);
+        var state = states.ValueKind == JsonValueKind.Array && states.GetArrayLength() > 0
+            ? states[index >= 0 && index < states.GetArrayLength() ? index : 0] : default;
+        var name = Str(state, "Image");
+        string? art = null;
+        if (name is { Length: <= 160 } && Regex.IsMatch(name, @"\A[\p{L}\p{N} _.-]+\.(png|jpe?g|bmp|gif|ico)\z",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            art = ReadArt(page, name) ?? (profile == page ? null : ReadArt(profile, name));
+        return new(key.Index, key.Label, DisplayTitle(Str(state, "Title")), art, key.Mode);
+    }
+
+    private static string? DisplayTitle(string? value)
+    {
+        if (value == null) return null;
+        var title = Regex.Replace(value, @"[\s\p{Cc}\p{Cf}]+", " ").Trim();
+        const int limit = 96;
+        if (title.Length > limit) title = title[..(char.IsHighSurrogate(title[limit - 1]) ? limit - 1 : limit)];
+        return title.Length == 0 ? null : title;
+    }
+
+    private static string? ReadArt(string directory, string name)
+    {
+        try
+        {
+            var images = Path.Combine(directory, "Images");
+            if (!PlainDirectory(images)) return null;
+            using var source = new MemoryStream(ReadBytes(Path.Combine(images, name), 512 * 1024));
+            const int edge = 56;
+            using var ico = name.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) ? new Icon(source, edge, edge) : null;
+            using var image = ico?.ToBitmap() ?? Image.FromStream(source);
+            if (image.Width is < 1 or > 1024 || image.Height is < 1 or > 1024) return null;
+            // A fixed-size raster strips metadata and keeps the entire 32-key reply bounded.
+            var scale = edge / (double)Math.Max(image.Width, image.Height);
+            var width = Math.Max(1, (int)Math.Round(image.Width * scale));
+            var height = Math.Max(1, (int)Math.Round(image.Height * scale));
+            using var icon = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            using (var graphics = Graphics.FromImage(icon))
+            {
+                graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                graphics.DrawImage(image, 0, 0, width, height);
+            }
+            using var png = new MemoryStream();
+            icon.Save(png, ImageFormat.Png);
+            return png.Length <= 14 * 1024 ? Convert.ToBase64String(png.ToArray()) : null;
+        }
+        catch (Exception e) when (Unavailable(e) || e is ExternalException or OutOfMemoryException) { return null; }
     }
 
     private const string GitHubPrefix = "com.local.mirabox.github.";

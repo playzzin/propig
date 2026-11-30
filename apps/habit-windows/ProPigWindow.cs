@@ -103,6 +103,7 @@ internal sealed partial class ProPigWindow : Window
         Func<IEnumerable<Window>> peers, Action movedOrResized)
     {
         widgetEntry = entry;
+        if (entry.Surface == DesktopSurface.MiraBox) Loaded += (_, _) => FitToMonitorWorkArea();
         manageWidgets = manage;
         showSettings = configure;
         toggleWidgetPositionLock = togglePositionLock;
@@ -221,6 +222,14 @@ internal sealed partial class ProPigWindow : Window
         else Height = size.Height;
         Left = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - size.Width));
         Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - Height));
+    }
+
+    private void FitToMonitorWorkArea()
+    {
+        var work = MonitorWorkArea();
+        var size = new Size(Math.Clamp(Width, MinWidth, Math.Max(MinWidth, work.Width)),
+            Math.Clamp(Height, MinHeight, Math.Max(MinHeight, work.Height)));
+        SetWidgetSize(size, work);
     }
 
     private void ToggleWidgetCollapse()

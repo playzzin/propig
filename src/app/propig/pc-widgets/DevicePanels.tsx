@@ -1,13 +1,13 @@
 'use client';
 
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   Activity, AppWindow, ArrowUpRight, Ban, Blocks, Bot, ChartNoAxesCombined, ChevronDown, Cloud, Cpu,
   Download, ExternalLink, Folder, FolderOpen, GitBranch, Globe, Grid2X2, HardDrive, Keyboard, LayoutGrid,
-  MessageCircle, Monitor, PanelBottom, PanelsTopLeft, Settings, Sparkles, SquareTerminal,
+  MessageCircle, Monitor, PanelBottom, PanelsTopLeft, RefreshCw, Settings, Settings2, Sparkles, SquareTerminal,
   type LucideIcon,
 } from 'lucide-react';
-import type { PcMiraBox, PcSensors, PcSystem, PcUsage } from './pcSnapshot';
+import type { LocalMiraBox, PcMiraBox, PcSensors, PcSystem, PcUsage } from './pcSnapshot';
 import { InternetSpeedTest } from './InternetSpeedTest';
 import styles from './DevicePanels.module.css';
 
@@ -381,6 +381,90 @@ type MiraBoxProps = ActionProps & {
   mirabox: PcMiraBox | null;
   onPress?: (index: number, layoutId: number) => void;
 };
+
+const localSlotIcons: Record<string, LucideIcon> = {
+  ...slotIcons, 폴더: Folder, 단축키: Keyboard, 프로필: LayoutGrid, 페이지: PanelsTopLeft,
+  Claude: Bot, Antigravity: Sparkles, Gemini: Sparkles, 동작: Blocks,
+};
+
+function MiraKeyArt({src, icon: Icon}: {src: string | null; icon: LucideIcon}) {
+  const [failed, setFailed] = useState(false);
+  // The bridge supplies a bounded PNG already sized for a key face.
+  return src && !failed
+    ? <img src={src} alt="" draggable={false} onError={() => setFailed(true)} />
+    : <Icon className={styles.localKeyIcon} aria-hidden="true" />;
+}
+
+type StandaloneMiraProps = {
+  deck: LocalMiraBox | null;
+  summary: PcMiraBox | null;
+  waiting: boolean;
+  result?: string;
+  settings: boolean;
+  onSettings?: () => void;
+  onRefresh: () => void;
+  onPress: (index: number, layoutId: number) => void;
+  onControls: () => void;
+};
+
+export function StandaloneMiraBoxPanel({deck, summary, waiting, result, settings, onSettings, onRefresh, onPress, onControls}: StandaloneMiraProps) {
+  const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
+  const slots = new Map(deck?.slots.map(key => [key.index, key]));
+  const stale = !!deck && now - deck.updatedAt > 15_000;
+  const layoutId = deck?.layoutId;
+  const connection = !deck ? '키 배치 확인 중'
+    : deck.online === false ? '기기 오프라인' : stale ? '새로고침 필요'
+      : deck.online === true ? '기기 연결됨' : '기기 연결 미확인';
+  const status = waiting ? 'Windows에 요청하는 중…' : result || (!deck ? '이 PC의 MiraBox를 확인하는 중입니다.'
+    : !deck.hasPage ? '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.'
+      : deck.online !== true || stale ? '기기 연결을 확인하고 새로고침해 주세요.'
+        : slots.size ? '현재 페이지 · ' + slots.size + '개 키' : '현재 페이지에 등록된 키가 없습니다.');
+  return <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox">
+    <div className={styles.localMiraHeading}>
+      <div className={styles.localMiraIdentity}>
+        <Keyboard size={17} aria-hidden="true" />
+        <strong title={deck?.profileTitle ?? undefined}>{deck?.profileTitle || 'Stream Dock XL'}</strong>
+        <span className={styles.connection} data-live={deck?.online === true && !stale}>{connection}</span>
+      </div>
+      <div className={styles.localMiraActions}>
+        <button type="button" onClick={onRefresh}><RefreshCw size={15} aria-hidden="true"/>새로고침</button>
+        {onSettings && <button type="button" aria-label="PC 연결 설정" aria-expanded={settings} onClick={onSettings}><Settings2 size={15} aria-hidden="true"/></button>}
+      </div>
+    </div>
+    {summary && <dl className={styles.localMiraCounts} data-widget-part="counts">
+      <div><dt>프로필</dt><dd>{summary.profiles}</dd></div>
+      <div><dt>페이지</dt><dd>{summary.pages}</dd></div>
+      <div><dt>등록 키</dt><dd>{summary.keys}</dd></div>
+    </dl>}
+    <ol className={styles.localMiraKeys} aria-label="현재 페이지 키 배치">
+      {Array.from({length: 32}, (_, index) => {
+        const key = slots.get(index);
+        const kind = key && (slotLabels.get(key.kind) ?? '등록 키');
+        const title = key?.title || kind;
+        const mode = key?.mode ?? 'empty';
+        const description = `${index + 1}번 키, ${title ?? '비어 있음'}${mode === 'hardware' ? ', 장치 전용' : ''}`;
+        const runnable = !!layoutId && !stale && (mode === 'confirm' || (mode === 'local' && deck?.online === true));
+        const face = key && <>
+          <MiraKeyArt key={key.art} src={key.art} icon={localSlotIcons[kind!] ?? Keyboard} />
+          <strong className={styles.localKeyTitle}>{title}</strong>
+        </>;
+        return <li key={index} data-mode={mode} data-runnable={runnable || undefined} title={description}>
+          {runnable ? <button type="button" className={styles.localKeyFace} aria-disabled={waiting}
+            aria-label={description + (mode === 'confirm' ? ' 실행 확인' : ' 실행')}
+            onClick={() => { if (!waiting) onPress(index, layoutId); }}>{face}</button>
+            : <span className={styles.localKeyFace}><span className={styles.srOnly}>{description}</span><span className={styles.readOnlyFace} aria-hidden="true">{face}</span></span>}
+        </li>;
+      })}
+    </ol>
+    <div className={styles.localMiraFooter}>
+      <div className={styles.localMiraLegend} data-widget-part="legend" aria-hidden="true">
+        <span data-mode="local">실행</span><span data-mode="confirm">확인 후 실행</span><span data-mode="hardware">장치 전용</span>
+      </div>
+      <button type="button" disabled={waiting} onClick={onControls}><PanelsTopLeft size={15} aria-hidden="true"/>Stream Dock 제어판</button>
+      <p role="status">{status}</p>
+    </div>
+  </section>;
+}
 
 export function MiraBoxPanel({ mirabox, onAction, onPress }: MiraBoxProps) {
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);

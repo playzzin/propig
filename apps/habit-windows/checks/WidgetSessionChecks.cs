@@ -30,6 +30,8 @@ internal static class WidgetSessionChecks
     private struct NativeBounds { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint hwnd, out NativeBounds bounds);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(nint hwnd, int index);
 
     private static void Check(bool condition, string message)
     {
@@ -424,6 +426,53 @@ internal static class WidgetSessionChecks
                 Display(pcSettings, "메인보드", false);
             }
             pcSettings!.Close();
+            if (account)
+            {
+                controller.ActivatePanel("mirabox");
+                var deck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
+                var work = deck.MonitorWorkArea();
+                var expected = new Size(Math.Min(800, work.Width), Math.Min(520, work.Height));
+                Check(deck.WidgetBounds.Size == expected && work.Contains(deck.WidgetBounds),
+                    "MiraBox opens at 800×520 DIPs where the current monitor's working area allows.");
+                var dpi = VisualTreeHelper.GetDpi(deck);
+                var deckPixels = PixelBounds(deck);
+                Check(Math.Abs(deckPixels[2] - expected.Width * dpi.DpiScaleX) <= 1 &&
+                    Math.Abs(deckPixels[3] - expected.Height * dpi.DpiScaleY) <= 1,
+                    "The landscape dimensions map to the monitor's physical pixel scale.");
+                deck.UpdateLayout();
+                var deckPin = (Button)deck.Template.FindName("PinButton", deck);
+                var native = new WindowInteropHelper(deck).Handle;
+                bool IsPinned() => (GetWindowLong(native, -20) & 8) != 0;
+                Check(deckPin is { IsVisible: true, IsEnabled: true, Focusable: true } && !IsPinned() &&
+                    AutomationProperties.GetName(deckPin) == "항상 위 켜기", "MiraBox starts unpinned with an accessible caption control.");
+                var toggle = (IInvokeProvider)new ButtonAutomationPeer(deckPin).GetPattern(PatternInterface.Invoke);
+                toggle.Invoke();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                main.Activate();
+                await Task.Delay(2200); // Allow the desktop layer to rearrange inactive windows.
+                Check(deck.Topmost && IsPinned() && AutomationProperties.GetName(deckPin).Contains("켜짐"),
+                    "Pinning the MiraBox survives desktop layering while it is inactive.");
+                toggle.Invoke();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Check(!deck.Topmost && !IsPinned(), "Toggling again returns MiraBox to ordinary widget layering.");
+                deck.SetWidgetSize(new Size(452, 344), work);
+                controller.ActivatePanel("settings/mirabox");
+                var deckSettings = Find("MiraBox · 위젯 설정")!;
+                deckSettings.UpdateLayout();
+                var defaults = Visuals<RadioButton>(deckSettings).Single(button => button.GroupName == "WidgetSize" && Equals(button.Content, "기본"));
+                Press(defaults);
+                Check(deck.WidgetBounds.Size == expected, "The settings default restores the same landscape size.");
+                deckSettings.Close();
+                deck.SetWidgetSize(new Size(452, 344), work);
+                var savedDeck = deck.WidgetBounds;
+                deck.RequestClose();
+                controller.ActivatePanel("mirabox");
+                var reopenedDeck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
+                Check(reopenedDeck.WidgetBounds == savedDeck && !reopenedDeck.Topmost,
+                    "MiraBox reopens at its saved custom bounds with pinning still off.");
+                reopenedDeck.RequestClose();
+                Console.WriteLine($"PASS MiraBox default, working area, saved placement and pin toggle at {dpi.DpiScaleX:P0} Windows DPI.");
+            }
             MenuItem Item(string label)
             {
                 var menu = Visuals<Menu>(main).Single(m => m.IsVisible);

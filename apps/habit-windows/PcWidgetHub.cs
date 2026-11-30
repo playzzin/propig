@@ -104,11 +104,20 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
         }
         if (!SameDevice()) return "웹에서 선택한 PC와 계정을 이 Windows 앱에서 열어 주세요.";
         if (CurrentSlot() is not PcSlot slot) return "키 배치가 변경되었거나 최신 측정값이 없습니다. 현재 페이지를 확인해 주세요.";
-        var prompt = $"이 PC의 MiraBox {index + 1}번 키({slot.Label})에 등록된 동작을 실행할까요?";
-        if (owner == null || MessageBox.Show(owner,prompt,"ProPig · MiraBox",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No) != MessageBoxResult.Yes)
+        if (!ConfirmKey(owner, index, slot.Label))
             return "키 실행을 취소했습니다.";
         if (!SameDevice() || CurrentSlot() == null) return "키 배치 또는 계정이 변경되어 요청을 취소했습니다.";
         return PcMiraBoxDevice.Press(layout,index);
+    }
+
+    internal string PressLocalMiraKey(PcMiraBoxDevice.Reader reader, Window? owner, long layout, int index, Func<bool> connected) =>
+        reader.PressLocal(layout, index, connected, label => ConfirmKey(owner, index, label));
+
+    private static bool ConfirmKey(Window? owner, int index, string label)
+    {
+        var prompt = $"이 PC의 MiraBox {index + 1}번 키({label})에 등록된 동작을 실행할까요?";
+        return owner != null && MessageBox.Show(owner, prompt, "ProPig · MiraBox", MessageBoxButton.YesNo,
+            MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 
     internal async Task Refresh(bool force = false)

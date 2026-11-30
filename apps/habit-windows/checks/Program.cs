@@ -43,6 +43,128 @@ static void CheckLayout(string root)
     Check(!JsonSerializer.Serialize(next).Contains("example.org", StringComparison.Ordinal), "Published snapshots contain no private targets.");
 }
 
+static void CheckLocalDeck(string root)
+{
+    var requests = new List<ProcessStartInfo>();
+    bool? online = true;
+    long ticks = 100;
+    var reader = new PcMiraBoxDevice.Reader(root, requests.Add, local: true, presence: () => online, clock: () => ticks);
+    Check(reader.ReadLocal() is { HasPage: false, Slots.Length: 0, LayoutId: null }, "An unconfigured deck has no actionable page.");
+    var config = Directory.CreateDirectory(Path.Combine(root, "config"));
+    var profile = Directory.CreateDirectory(Path.Combine(root, "profiles", "demo.sdProfile"));
+    var page = Directory.CreateDirectory(Path.Combine(profile.FullName, "profiles", "page.sdProfile"));
+    var pageImages = Directory.CreateDirectory(Path.Combine(page.FullName, "Images"));
+    var profileImages = Directory.CreateDirectory(Path.Combine(profile.FullName, "Images"));
+    using (var icon = new System.Drawing.Bitmap(2, 3))
+    {
+        icon.SetPixel(0, 0, System.Drawing.Color.Blue);
+        icon.Save(Path.Combine(pageImages.FullName, "page.png"), System.Drawing.Imaging.ImageFormat.Png);
+        icon.Save(Path.Combine(profileImages.FullName, "root.png"), System.Drawing.Imaging.ImageFormat.Png);
+        icon.Save(Path.Combine(root, "outside.png"), System.Drawing.Imaging.ImageFormat.Png);
+    }
+    File.WriteAllText(Path.Combine(pageImages.FullName, "corrupt.png"), "invalid PNG");
+    using (var ico = File.Create(Path.Combine(pageImages.FullName, "fixture.ico")))
+        System.Drawing.SystemIcons.Application.Save(ico);
+    void WriteDevice(string serial) => File.WriteAllText(Path.Combine(config.FullName, "StreamDockConfig.ini"),
+        $"[StreamDockCurrentDevice]\nDevice=XL\nXL\\SerialNumber={serial}\n[XL{serial}DeviceConfig]\nsdProfileName=demo.sdProfile\n");
+    void WriteProfile(string current) => File.WriteAllText(Path.Combine(profile.FullName, "manifest.json"),
+        JsonSerializer.Serialize(new
+        {
+            DeviceUUID = "XL", DeviceSerialNumber = "FIXTURE", Name = "로컬 테스트 프로필",
+            Pages = new { Current = current, Pages = new[] { "demo", "page" } }, Actions = new { }
+        }));
+    void WritePage(string url, string inactiveTitle = "Unused")
+    {
+        var actions = new Dictionary<string, object>
+        {
+            ["7,0"] = new { UUID = "com.hotspot.streamdock.system.website", ActionID = "1", State = "1",
+                States = new[] { new { Title = inactiveTitle, Image = "" }, new { Title = "테스트 링크\n제목", Image = "page.png" } },
+                Settings = new { path = url, browser = "", openInBrowser = true } },
+            ["0,1"] = new { UUID = "com.hotspot.streamdock.system.open", ActionID = "2",
+                States = new[] { new { Title = "테스트 폴더", Image = "root.png" } }, Settings = new { path = root } },
+            ["5,2"] = new { UUID = "com.hotspot.streamdock.system.hotkey", ActionID = "3",
+                States = new[] { new { Title = "물리 단축키", Image = "../../../../../outside.png" } } },
+            ["6,3"] = new { UUID = "com.local.mirabox.github.notifications", ActionID = "4",
+                States = new[] { new { Title = "테스트 알림", Image = "corrupt.png" } } },
+            ["7,3"] = new { UUID = "com.hotspot.streamdock.system.open",
+                States = new[] { new { Title = "테스트 앱", Image = "" } },
+                Settings = new { path = Path.Combine(Environment.SystemDirectory, "notepad.exe") } },
+            ["1,2"] = new { UUID = "com.hotspot.streamdock.system.open", Settings = new { path = Path.Combine(root, "outside.exe") },
+                States = new[] { new { Title = "허용되지 않은 앱", Image = "fixture.ico" } } }
+        };
+        File.WriteAllText(Path.Combine(page.FullName, "manifest.json"), JsonSerializer.Serialize(new { Actions = actions }));
+    }
+    File.WriteAllText(Path.Combine(root, "outside.exe"), "fixture only");
+    WriteDevice("FIXTURE");
+    WriteProfile("page");
+    WritePage("https://example.test/?value=private-fixture");
+    var local = reader.ReadLocal();
+    Check(local is { HasPage: true, Online: true, ProfileTitle: "로컬 테스트 프로필" } && local.LayoutId is > 0,
+        "Use the selected child page and its profile title.");
+    var slots = local.Slots.ToDictionary(slot => slot.Index);
+    Check(slots[7] is { Mode: "local", Kind: "웹", Title: "테스트 링크 제목", Art: not null } &&
+        slots[8] is { Mode: "local", Kind: "폴더", Title: "테스트 폴더", Art: not null },
+        "Use column,row and read the active state, with art on the page and in the profile root.");
+    Check(Convert.FromBase64String(slots[7].Art!).AsSpan().StartsWith(new byte[] { 137, 80, 78, 71 }) &&
+        slots[21] is { Mode: "hardware", Title: "물리 단축키", Art: null } &&
+        slots[30] is { Mode: "confirm", Art: null } && slots[17] is { Mode: "hardware", Art: not null },
+        "Only decoded profile-owned art is sent. Unsupported destinations stay on the hardware.");
+    var native = JsonSerializer.Serialize(local, PcWidgetSampler.Json);
+    var shared = JsonSerializer.Serialize(new PcMiraBoxDevice.Reader(root, requests.Add, presence: () => online).Read(), PcWidgetSampler.Json);
+    Check(!native.Contains("private-fixture") && !native.Contains("outside.exe") && !native.Contains("FIXTURE") &&
+        !shared.Contains("title", StringComparison.OrdinalIgnoreCase) && !shared.Contains("\"art\"") && !shared.Contains("private-fixture"),
+        "The local response has no launch details and the shared response has no presentation data.");
+    var id = local.LayoutId!.Value;
+    var approvals = 0;
+    string Run(int index, bool connected = true, bool approve = false) =>
+        reader.PressLocal(id, index, () => connected, _ => { approvals++; return approve; });
+    Run(7, connected: false);
+    Run(21);
+    Run(17);
+    Run(7);
+    Run(8);
+    Check(requests.Count == 2 && requests[0].FileName == "https://example.test/?value=private-fixture" &&
+        requests[1].ArgumentList.Single() == root && approvals == 0, "Only the allowed local website and folder run without approval.");
+    if (File.Exists(Path.Combine(Environment.SystemDirectory, "notepad.exe")))
+    {
+        Run(31);
+        Check(requests.Last().FileName == Path.Combine(Environment.SystemDirectory, "notepad.exe") && approvals == 0,
+            "An allowlisted Windows app runs through the fixture launcher.");
+    }
+    var count = requests.Count;
+    Run(30);
+    Check(requests.Count == count && approvals == 1, "GitHub retains its confirmation.");
+    Run(30, approve: true);
+    Check(requests.Count == ++count && approvals == 2, "Confirmed GitHub retains its existing action.");
+    reader.PressLocal(id, 30, () => true, _ =>
+    {
+        WriteProfile("demo");
+        return true;
+    });
+    Check(requests.Count == count, "Changes made while a confirmation is open block the action.");
+    WriteProfile("page");
+    id = reader.ReadLocal().LayoutId!.Value;
+    WritePage("https://example.test/?value=private-fixture", "Binding changed");
+    Run(7);
+    Check(requests.Count == count, "A changed binding invalidates the local revision even when its resolved command matches.");
+    id = reader.ReadLocal().LayoutId!.Value;
+    WriteDevice("DIFFERENT");
+    Run(7);
+    Check(requests.Count == count, "A changed selected device invalidates the local revision.");
+    WriteDevice("FIXTURE");
+    id = reader.ReadLocal().LayoutId!.Value;
+    ticks += 15_001;
+    Run(7);
+    Check(requests.Count == count, "An expired reading cannot launch.");
+    id = reader.ReadLocal().LayoutId!.Value;
+    online = null;
+    Run(7);
+    online = false;
+    Run(7);
+    Check(requests.Count == count && reader.ReadLocal() is { HasPage: true, Online: false, LayoutId: null },
+        "Unconfirmed and disconnected devices cannot launch one-click actions.");
+}
+
 static async Task CheckProviders(string root)
 {
     var settings = Path.Combine(root, "settings.json");
@@ -77,6 +199,12 @@ static async Task CheckProviders(string root)
 if (args is ["--desktop-layer-live"])
 {
     DesktopLayerChecks.Run();
+    return;
+}
+if (args is ["--mirabox-readonly"])
+{
+    var deck = PcMiraBoxDevice.CreateLocalReader().ReadLocal();
+    Console.WriteLine($"XL page={deck.HasPage}, connected={deck.Online}, filled={deck.Slots.Length}, titled={deck.Slots.Count(key => key.Title != null)}, art={deck.Slots.Count(key => key.Art != null)}");
     return;
 }
 if (args is ["--widget-session-live", var phase, var directory, ..] &&
@@ -117,7 +245,7 @@ if (args.Contains("--temperature-live"))
     return;
 }
 var fixture = Directory.CreateTempSubdirectory("propig-widget-check-");
-try { CheckLayout(fixture.FullName); await CheckProviders(fixture.FullName); }
+try { CheckLayout(fixture.FullName); CheckLocalDeck(Directory.CreateDirectory(Path.Combine(fixture.FullName, "local")).FullName); await CheckProviders(fixture.FullName); }
 finally { fixture.Delete(recursive: true); }
 
 using var sampler = new PcWidgetSampler();
