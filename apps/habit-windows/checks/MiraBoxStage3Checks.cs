@@ -25,6 +25,7 @@ internal static class MiraBoxStage3Checks
     internal static async Task Run(string root)
     {
         await CheckSync(root);
+        await CheckWatcher(Directory.CreateDirectory(Path.Combine(root, "change-events")).FullName);
         await CheckMonitors(root);
         await CheckNativeTargets(Directory.CreateDirectory(Path.Combine(root, "native-targets")).FullName);
         Console.WriteLine("PASS MiraBox opt-in switching and same-XL read-back, stale/changed/vendor/timeout recovery, local preference isolation and monitor placement fallbacks.");
@@ -33,6 +34,53 @@ internal static class MiraBoxStage3Checks
     private const string SettingsApp = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
     private const string SettingsTarget = @"shell:AppsFolder\" + SettingsApp;
     private const string CalculatorApp = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+
+    private static async Task CheckWatcher(string fixture)
+    {
+        var root = Path.Combine(fixture, "StreamDock");
+        var config = Directory.CreateDirectory(Path.Combine(root, "config")).FullName;
+        var ini = Path.Combine(config, "StreamDockConfig.ini");
+        var profile = Directory.CreateDirectory(Path.Combine(root, "profiles", "one.sdProfile")).FullName;
+        var manifest = Path.Combine(profile, "manifest.json");
+        var changes = new PcMiraBoxWatcher(root, TimeSpan.FromSeconds(5));
+        var callbacks = 0;
+        var secondCallbacks = 0;
+        using (changes.Subscribe(() => Interlocked.Increment(ref callbacks)))
+        {
+            using var duplicate = changes.Subscribe(() => Interlocked.Increment(ref secondCallbacks));
+            File.WriteAllText(Path.Combine(config, "unrelated.log"), "ignored");
+            await Task.Delay(275);
+            Check(callbacks == 0 && secondCallbacks == 0, "Unrelated vendor files don't invalidate a deck.");
+            var elapsed = Stopwatch.StartNew();
+            File.WriteAllText(ini + ".tmp", "new");
+            File.Move(ini + ".tmp", ini, overwrite: true);
+            File.WriteAllText(manifest, "{}");
+            File.WriteAllText(manifest, "{ }");
+            while (Volatile.Read(ref callbacks) == 0 && elapsed.ElapsedMilliseconds < 2_000) await Task.Delay(15);
+            var delay = elapsed.ElapsedMilliseconds;
+            await Task.Delay(320);
+            Check(delay < 2_000 && callbacks == 1 && secondCallbacks == 1,
+                "Atomic replacement and a profile write burst notify each renderer once.");
+            Console.WriteLine($"PASS scoped MiraBox file change burst, atomic rename and shared subscriptions ({delay} ms).");
+        }
+        File.WriteAllText(ini, "collapsed");
+        await Task.Delay(300);
+        Check(callbacks == 1 && secondCallbacks == 1, "No callbacks run while all renderers are collapsed or closed.");
+
+        // Start subscribed while the directory is away, then let the backstop reattach.
+        var backup = Path.Combine(fixture, "moved");
+        Directory.Move(root, backup);
+        var cooldown = new PcMiraBoxWatcher(root, TimeSpan.FromMilliseconds(650));
+        using var subscription = cooldown.Subscribe(() => Interlocked.Increment(ref callbacks));
+        Directory.Move(backup, root);
+        var wait = Stopwatch.StartNew();
+        while (Volatile.Read(ref callbacks) == 1 && wait.ElapsedMilliseconds < 3_000) await Task.Delay(15);
+        Check(callbacks == 2, "The backstop reconnects after a directory becomes available.");
+        wait.Restart();
+        File.WriteAllText(manifest, "{}");
+        while (Volatile.Read(ref callbacks) == 2 && wait.ElapsedMilliseconds < 450) await Task.Delay(15);
+        Check(wait.ElapsedMilliseconds < 450 && callbacks == 3, "The reattached watcher notifies before its next backstop.");
+    }
 
     private static async Task CheckNativeTargets(string root)
     {
@@ -77,7 +125,9 @@ internal static class MiraBoxStage3Checks
             Select("XL");
             Save("TEST");
             var starts = new List<ProcessStartInfo>();
-            var reader = new PcMiraBoxDevice.Reader(root, starts.Add, local: true, presence: () => true);
+            long now = 0;
+            bool? online = true;
+            var reader = new PcMiraBoxDevice.Reader(root, starts.Add, local: true, presence: () => online, clock: () => now);
             var view = reader.ReadLocal();
             var keys = view.Slots.ToDictionary(key => key.Index);
             Check(Enumerable.Range(0, 6).All(i => keys[i].Mode == "local") && keys[3].Kind == "폴더" && keys[5].Kind == "폴더",
@@ -92,11 +142,12 @@ internal static class MiraBoxStage3Checks
                 "Broader targets stay out of shared command authority and both snapshot types keep execution details private.");
             var id = view.LayoutId!.Value;
             string Press(int i) => reader.PressLocal(id, i, () => true, _ => throw new InvalidOperationException("Unexpected confirmation."));
+            now += 60_000;
             Press(2);
             Check(starts is [var start] && start.FileName == exe && start.WorkingDirectory == folder && !start.UseShellExecute &&
                 start.ArgumentList.SequenceEqual(["--label", "two words", "", "a & b"]) &&
                 PcMiraBoxTarget.Resolve(appLink)?.AppId == FixtureGroup,
-                "The shortcut launches its validated exe with an explicit argv, local working directory and authored window identity.");
+                "A 60-second-old face can still launch after fresh validation of the exact target and argv.");
             Press(3);
             Check(starts.Last().ArgumentList.SequenceEqual([folder]), "The folder shortcut launches the validated folder rather than the link.");
             if (keys[6].Mode == "local")
@@ -131,6 +182,15 @@ internal static class MiraBoxStage3Checks
             Save("");
             Check(reader.ReadLocal().Slots.Single(key => key.Index == 1).Mode == "hardware", "Only explicitly owned profiles get the broader authority.");
             Save("TEST");
+            id = reader.ReadLocal().LayoutId!.Value;
+            online = false;
+            Check(Press(1).Contains("USB") && starts.Count == launched, "Detaching an XL cancels the already displayed key.");
+            online = true;
+            File.WriteAllText(configFile, "");
+            Check(Press(1) == PcMiraBoxDevice.Reader.ConfigUnavailable &&
+                reader.ReadLocal() is { HasPage: true, LayoutId: null, UnavailableReason: "config-unavailable" },
+                "An unreadable configuration retains validated faces without a runnable revision.");
+            Select("XL");
             id = reader.ReadLocal().LayoutId!.Value;
             Select("Mini");
             Check(Press(1) == PcMiraBoxDevice.Reader.UnsupportedDevice && reader.ReadLocal() is { UnavailableReason: "unsupported-device", Slots.Length: 0 },
@@ -199,10 +259,10 @@ internal static class MiraBoxStage3Checks
             "A confirmed current page has no vendor side effect.");
 
         ticks += 16_000;
-        var expired = reader.ReadLocal();
+        var retained = reader.ReadLocal();
         ticks += 15_001;
-        Check(await Switch(expired, start, 1) == PcMiraBoxDevice.Reader.SyncChanged && observed.Count == 2,
-            "The offer expires even when the selected profile is valid.");
+        Check(await Switch(retained, destination, 2) == PcMiraBoxDevice.Reader.SyncConfirmed && observed.Count == 2,
+            "An older offer still revalidates the exact device and page without a vendor side effect.");
         var wrongDevice = reader.ReadLocal();
         Select(target, "DIFFERENT_DEVICE");
         Check(await Switch(wrongDevice, start, 1) == PcMiraBoxDevice.Reader.SyncChanged && observed.Count == 2,
@@ -312,7 +372,7 @@ internal static class MiraBoxStage3Checks
             File.Delete(Path.Combine(root, "config", "StreamDockConfig.ini"));
             return executable;
         }, (_, _, _) => throw new InvalidOperationException("The changed layout must block process start."));
-        Check((await reader.PressLocalOnMonitor(revision, 0, () => true, _ => false, edited, display.Id)).Contains("키 배치가 변경") &&
+        Check(await reader.PressLocalOnMonitor(revision, 0, () => true, _ => false, edited, display.Id) == PcMiraBoxDevice.Reader.ConfigUnavailable &&
             sent.Count == 2, "Revalidate the deck after resolving monitor and browser and immediately before launch.");
 
         const string image = @"C:\fixture\Messenger.exe", otherImage = @"D:\fixture\Messenger.exe", group = "ProPig.MiraBox.Fixture";

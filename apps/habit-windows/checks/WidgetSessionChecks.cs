@@ -531,10 +531,15 @@ internal static class WidgetSessionChecks
             var actions = new Dictionary<string, object>();
             if (number == 18)
             {
-                actions["0,0"] = new { UUID = "com.hotspot.streamdock.system.open", Settings = new { path = target } };
+                var images = Directory.CreateDirectory(Path.Combine(profile.FullName, "Images"));
+                using var icon = new System.Drawing.Bitmap(8, 8);
+                icon.SetPixel(4, 4, System.Drawing.Color.SeaGreen);
+                icon.Save(Path.Combine(images.FullName, "preview.png"), System.Drawing.Imaging.ImageFormat.Png);
+                actions["0,0"] = new { UUID = "com.hotspot.streamdock.system.open", Settings = new { path = target },
+                    States = new[] { new { Image = "preview.png" } } };
                 actions["1,0"] = new { UUID = "com.hotspot.streamdock.system.website",
                     Settings = new { path = "https://example.invalid/fixture", openInBrowser = true } };
-                actions["2,0"] = actions["0,0"];
+                actions["2,0"] = new { UUID = "com.hotspot.streamdock.system.open", Settings = new { path = target } };
                 actions["3,0"] = new { UUID = "com.hotspot.streamdock.system.open", Settings = new { path = Path.Combine(target, "gone.exe") } };
                 actions["4,0"] = new { UUID = "com.hotspot.streamdock.system.hotkey" };
                 actions["5,0"] = MiraBoxSpecialChecks.Fixture.Key(MiraBoxSpecialChecks.Notifications);
@@ -584,7 +589,8 @@ internal static class WidgetSessionChecks
             var local = Visuals<LocalPcWidgetView>(window).Single();
             await WaitFor(() => local.IsVisible && Visuals<Button>(local).Any(button => button.IsEnabled &&
                 AutomationProperties.GetName(button) == "다음 프로필 목록"), "MiraBox fallback scene pager did not open.");
-            bool ShowsLocation(string location) => Visuals<TextBlock>(local).Any(label => label.IsVisible && label.Text == location);
+            bool ShowsLocation(string location) => Visuals<TextBlock>(local).Any(label => label.IsVisible &&
+                (label.Text == location || AutomationProperties.GetName(label) == location));
             bool HasIndicator<T>(string name) where T : Shapes.Shape =>
                 Visuals<T>(NamedButton(local, name)).Any(shape => shape.IsVisible && shape.Fill != null && shape.ActualWidth > 0 && shape.ActualHeight > 0);
             const string activeLabel = "기기 활성 · Scene 01 · 2페이지";
@@ -604,13 +610,33 @@ internal static class WidgetSessionChecks
             var webKey = NamedButton(local, "2 · example.invalid");
             var missingKey = NamedButton(local, "4 · 앱");
             var hardwareKey = NamedButton(local, "5 · 단축키");
-            Check(!webKey.IsEnabled && AutomationProperties.GetHelpText(webKey) == PcMiraBoxDevice.Reader.OnlineRequired &&
-                !missingKey.IsEnabled && AutomationProperties.GetHelpText(missingKey) == PcMiraBoxDevice.Reader.LocalTargetUnavailable &&
-                !hardwareKey.IsEnabled && AutomationProperties.GetHelpText(hardwareKey).Contains("Stream Dock") &&
-                ShowsLocation(PcMiraBoxDevice.Reader.OnlineRequired) && ShowsLocation(PcMiraBoxDevice.Reader.LocalTargetUnavailable) &&
-                Visuals<TextBlock>(local).Any(label => label.IsVisible && label.Text.Contains(PcMiraBoxDevice.Reader.OnlineRequired) &&
-                    label.Text.Contains(PcMiraBoxDevice.Reader.LocalTargetUnavailable)),
-                "The fallback shows the web host and readable, accessible online, hardware and missing-target reasons in the keys and footer.");
+            Check(AutomationProperties.GetHelpText(webKey) == PcMiraBoxDevice.Reader.OnlineRequired &&
+                AutomationProperties.GetHelpText(missingKey) == PcMiraBoxDevice.Reader.LocalTargetUnavailable &&
+                AutomationProperties.GetHelpText(hardwareKey).Contains("Stream Dock") && launches.Count == 0,
+                "Non-runnable faces retain accessible reasons and focus.");
+            ClickButton(webKey);
+            Check(launches.Count == 0, "Focusing or clicking an unavailable WPF key cannot dispatch it.");
+            local.OpenSettings();
+            await WaitFor(() => ShowsLocation(PcMiraBoxDevice.Reader.OnlineRequired) && ShowsLocation(PcMiraBoxDevice.Reader.LocalTargetUnavailable),
+                "Expanded settings contain key availability explanations.");
+            Visuals<Expander>(local).Single().IsExpanded = false;
+            var keypad = Visuals<System.Windows.Controls.Primitives.UniformGrid>(local).Single(grid => grid.Rows == 4);
+            Check(keypad.Columns == 8 && keypad.Children.Count == 32 && keypad.Children[0] is Button && keypad.Children[31] is Grid,
+                "WPF uses the real slot indices, including empty positions.");
+            Check(Visuals<Image>(keypad.Children[0]).Any(image => image.Source != null) &&
+                !Visuals<Image>(keypad.Children[2]).Any(), "Only the authored slot renders profile artwork in WPF.");
+            foreach (var (width, height) in new[] { (800, 480), (288, 284) })
+            {
+                window.Width = width;
+                window.Height = height;
+                window.UpdateLayout();
+                var position = keypad.TranslatePoint(new Point(0, 0), local);
+                Check(position.Y >= 0 && position.Y + keypad.ActualHeight <= local.ActualHeight + 1 &&
+                    keypad.ActualHeight / 4 >= 18 && local.VerticalOffset == 0,
+                    $"All four WPF keypad rows fit at {width}×{height} without scrolling.");
+            }
+            window.Width = 800;
+            window.Height = 520;
             Check(ShowsLocation("실행 화면 · 1 · 기본 (자동)") &&
                 !Visuals<Button>(local).Any(button => AutomationProperties.GetName(button) == "7 · 왼쪽"),
                 "The WPF monitor selector shows the automatic target and five options per page.");
@@ -662,6 +688,7 @@ internal static class WidgetSessionChecks
                         profile.title === title && profile.pages.some(page => page.id === location.pageId && page.number === number));
                     return deck?.following === false && at(deck.selected, 'Scene 18', 1) && at(deck.deviceActive, 'Scene 01', 2) &&
                         deck.settings?.effectiveMonitorId === deck.settings?.monitorId && deck.settings?.monitors.length === 7 &&
+                        deck.slots.some(key => key.index === 0 && key.art?.startsWith('iVBORw0KGgo')) &&
                         deck.slots.some(key => key.index === 1 && key.title === 'example.invalid' && key.mode === 'local') &&
                         deck.slots.some(key => key.index === 3 && key.unavailableReason === 'local-target-unavailable') &&
                         deck.slots.some(key => key.index === 4 && key.unavailableReason === 'physical-only') &&
@@ -690,9 +717,15 @@ internal static class WidgetSessionChecks
             Check(launches.Count == 2 && File.ReadAllText(ini) == device &&
                 new PcMiraBoxPreferenceStore(directory, FixtureUid).Read() is { SyncDevice: false, PinnedScenes.Count: 0 },
                 "Follow active clears the pin and rejects its old key without touching the fixture hardware state.");
-            File.WriteAllText(ini, "[StreamDockCurrentDevice]\nDevice=Mini\n");
+            var changed = Stopwatch.StartNew();
+            var pendingReplacement = ini + ".tmp";
+            File.WriteAllText(pendingReplacement, "[StreamDockCurrentDevice]\nDevice=Mini\n");
+            File.Move(pendingReplacement, ini, overwrite: true);
+            await Wait("receive.at(-1)?.type === 'pc-widget-mira-changed'");
+            Check(changed.ElapsedMilliseconds < 3_000, "The signed-in WebView receives the native signal before the former poll.");
             await core.ExecuteScriptAsync("post('pc-widget-read');");
             await Wait("receive.at(-1)?.localMiraBox?.unavailableReason === 'unsupported-device' && receive.at(-1).localMiraBox.slots.length === 0");
+            Console.WriteLine($"PASS native WebView change signal and updated vendor state in {changed.ElapsedMilliseconds} ms.");
             Console.WriteLine("PASS isolated MiraBox WPF and signed-in WebView2 monitor routing, confirmations, plugin states, single-key feedback and retired pin rejection.");
         }
         finally { window.Close(); }

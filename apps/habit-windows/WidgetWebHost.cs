@@ -19,6 +19,8 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
     private bool disposed;
     internal WebView2 View { get; } = new();
     internal bool ShowingLocal => local?.Visibility == Visibility.Visible;
+    internal int? RemoteMiraFocus { private get; set; }
+    private int? localMiraFocus;
     internal event Action? ContentShown;
 
     internal WidgetWebHost(string loading, Thickness padding, Func<Task> recover)
@@ -44,6 +46,23 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
 
     internal void ApplyPresentation(DesktopWidgetPlacement value) => local?.ApplyPresentation(value);
     internal void OpenLocalSettings() => local?.OpenSettings();
+
+    internal int? TakeLocalMiraFocus()
+    {
+        var index = localMiraFocus;
+        localMiraFocus = null;
+        return index;
+    }
+
+    private void ShowLocal()
+    {
+        if (local == null) return;
+        var wasFocused = View.IsKeyboardFocusWithin;
+        View.Visibility = Visibility.Collapsed;
+        local.Visibility = Visibility.Visible;
+        if (RemoteMiraFocus is int index) local.RestoreMiraFocus(index, wasFocused);
+        RemoteMiraFocus = null;
+    }
 
     internal async Task<CoreWebView2?> InitializeAsync(string dataDirectory, string folder, string? profile,
         bool webMessages, CancellationToken cancel = default)
@@ -81,9 +100,9 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
     {
         remoteReady = false;
         if (local == null) { notice.Visibility = Visibility.Visible; return; }
-        notice.Visibility = View.Visibility = Visibility.Collapsed;
+        notice.Visibility = Visibility.Collapsed;
         local.SetConnectionStatus("온라인 화면을 확인하는 중입니다.");
-        local.Visibility = Visibility.Visible;
+        ShowLocal();
     }
 
     internal void ShowContent()
@@ -96,7 +115,11 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
     {
         if (!remoteReady || disposed || local?.IsRunning == true) return;
         notice.Visibility = Visibility.Collapsed;
-        if (local != null) local.Visibility = Visibility.Collapsed;
+        if (local != null)
+        {
+            if (ShowingLocal) localMiraFocus = local.FocusedMiraKey;
+            local.Visibility = Visibility.Collapsed;
+        }
         View.Visibility = Visibility.Visible;
         ContentShown?.Invoke();
     }
@@ -105,14 +128,14 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
     {
         if (disposed) return;
         remoteReady = false;
-        View.Visibility = Visibility.Collapsed;
         if (local != null)
         {
             local.SetConnectionStatus(message + " 이 PC의 화면을 표시합니다.", recoverLocal, checkedOnline: true,
                 retryLabel: renewConnection ? action : "온라인 화면 다시 확인");
-            local.Visibility = Visibility.Visible;
+            ShowLocal();
             return;
         }
+        View.Visibility = Visibility.Collapsed;
         status.Text = "⚠ " + message;
         AutomationProperties.SetName(status, message);
         retry.Content = action;

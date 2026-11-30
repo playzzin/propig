@@ -24,7 +24,7 @@ const deletionLabels = {
 };
 type DeletionStatus = keyof typeof deletionLabels;
 type Native = { requestId: string; sample: PcSnapshot; sharing: boolean; removing: boolean; deletionStatus: DeletionStatus | null;
-  cloudStatus: string; result: string; localMiraBox: LocalMiraBox | null };
+  cloudStatus: string; result: string; localMiraBox: LocalMiraBox | null; miraFocus?: number };
 type Bridge = {
   postMessage: (data: object) => void;
   addEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
@@ -66,21 +66,30 @@ function useNativeWidget(requestId?: string, standaloneMira = false, recoverActi
     if (!host || !requestId) return;
     const nativeVisibility = hasNativeVisibility();
     let expanded = !nativeVisibility;
+    let miraChanges = false;
+    let reading = false;
     let interval: number | undefined;
     const syncPolling = () => {
-      if (!expanded || document.visibilityState === 'hidden') {
+      const visible = expanded && document.visibilityState !== 'hidden';
+      if (visible && !reading) send();
+      reading = visible;
+      if (visible && !miraChanges) {
+        interval ??= window.setInterval(() => send(), 4000);
+      } else {
         window.clearInterval(interval);
         interval = undefined;
-      } else if (interval === undefined) {
-        send();
-        interval = window.setInterval(() => send(), 4000);
       }
     };
     const receive = ({data}: MessageEvent) => {
       if (data?.version !== 1 || data.requestId !== requestId) return;
       if (nativeVisibility && data.type === 'pc-widget-visibility' && typeof data.expanded === 'boolean') {
         expanded = data.expanded;
+        miraChanges = standaloneMira && data.miraChanges === true;
         syncPolling();
+        return;
+      }
+      if (data.type === 'pc-widget-mira-changed') {
+        if (miraChanges && reading) send();
         return;
       }
       const finish = (result: string, actionId?: number) => {
@@ -104,6 +113,8 @@ function useNativeWidget(requestId?: string, standaloneMira = false, recoverActi
       setState(previous => ({ requestId, sample, sharing: data.data.sharing === true, removing: data.data.removing === true,
         deletionStatus,
         localMiraBox: standaloneMira ? readLocalMiraBox(data.localMiraBox) : null,
+        miraFocus: standaloneMira && Number.isInteger(data.miraFocus) && data.miraFocus >= 0 && data.miraFocus < 32
+          ? data.miraFocus : previous?.requestId === requestId ? previous?.miraFocus : undefined,
         cloudStatus: typeof data.data.cloudStatus === 'string' ? data.data.cloudStatus : '',
         result: !recoverActions && typeof data.result === 'string' ? data.result : previous?.requestId === requestId ? previous.result : '' }));
       if (!recoverActions && typeof data.result === 'string') setPending(null);
@@ -165,9 +176,13 @@ function useNativeWidget(requestId?: string, standaloneMira = false, recoverActi
     send();
   };
   const feedback = actionResult?.requestId === requestId ? actionResult : null;
+  const reportMiraFocus = (index: number | null) => {
+    if (standaloneMira && requestId && hasNativeVisibility())
+      bridge()?.postMessage({version: 1, requestId, type: 'pc-widget-mira-focus', index});
+  };
   return { native: state?.requestId === requestId ? state : null, waiting, syncWaiting: pending?.startsWith('mira-sync/'),
     pendingPress: pendingAction?.requestId === requestId ? pendingAction?.press : undefined,
-    result: feedback?.message, resultPress: feedback?.press, action, refresh };
+    result: feedback?.message, resultPress: feedback?.press, action, refresh, reportMiraFocus };
 }
 
 function useCloudDevices(uid: string | undefined) {
@@ -214,7 +229,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
   const [now, setNow] = useState(0);
   const standaloneMira = desktop && panel === 'mirabox';
-  const {native, waiting, syncWaiting, pendingPress, result, resultPress, action, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId,
+  const {native, waiting, syncWaiting, pendingPress, result, resultPress, action, refresh, reportMiraFocus} = useNativeWidget(panel === 'market' ? undefined : requestId,
     standaloneMira, panel === 'mirabox' || panel === 'dock');
   const localMiraView = standaloneMira && (!native || !!native.localMiraBox || miraSettingsRequest > 0);
   const deletionStatus = native?.deletionStatus ?? (native?.removing
@@ -333,6 +348,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {panel === 'mirabox' && (localMiraView
         ? <StandaloneMiraBoxPanel deck={mira ?? null} summary={sample?.mirabox ?? null} result={result} resultPress={resultPress} pendingPress={pendingPress}
             waiting={waiting} syncWaiting={syncWaiting} settings={settings} localSettingsRequest={miraSettingsRequest}
+            restoreFocusIndex={native?.miraFocus} onKeyFocus={reportMiraFocus}
             onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
             onRefresh={refresh} onPress={(index, layoutId, name) => action(`mira-key/${layoutId}/${index}`, {index, layoutId, name})}
             onBrowse={(profileId, pageId) => {

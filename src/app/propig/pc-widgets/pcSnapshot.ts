@@ -78,7 +78,7 @@ export type LocalMiraBox = {
   navigation: LocalMiraNavigation | null;
   settings: LocalMiraSettings | null;
   syncRevision: string | null;
-  unavailableReason: 'unsupported-device' | null;
+  unavailableReason: 'unsupported-device' | 'config-unavailable' | null;
 };
 export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null };
 
@@ -189,7 +189,9 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
   const followsActive = !navigation || (navigation.following && !!navigation.selected &&
     navigation.selected.profileId === navigation.deviceActive?.profileId && navigation.selected.pageId === navigation.deviceActive.pageId);
   const canRunPage = followsActive || (navigation?.following === false && settings?.syncDevice === false);
-  const layoutId = hasPage && canRunPage && online !== false ? count(deck.layoutId, Number.MAX_SAFE_INTEGER) || null : null;
+  const unavailableReason = deck.unavailableReason === 'config-unavailable' ||
+    !hasPage && deck.unavailableReason === 'unsupported-device' ? deck.unavailableReason : null;
+  const layoutId = !unavailableReason && hasPage && canRunPage && online !== false ? count(deck.layoutId, Number.MAX_SAFE_INTEGER) || null : null;
   const slots = new Map<number, LocalMiraKey>();
   if (hasPage) for (const key of rows(deck.slots, 32)) {
     const index = count(key.index, 31);
@@ -210,8 +212,8 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
   }
   return { updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null,
     slots: [...slots.values()], navigation, settings,
-    syncRevision: online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null,
-    unavailableReason: !hasPage && deck.unavailableReason === 'unsupported-device' ? deck.unavailableReason : null };
+    syncRevision: !unavailableReason && online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null,
+    unavailableReason };
 }
 
 function readHardware(value: unknown): PcHardware | null {

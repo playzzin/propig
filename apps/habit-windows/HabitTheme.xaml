@@ -99,6 +99,32 @@
         <Setter Property="Foreground" Value="{StaticResource HabitInk}" />
     </Style>
 
+    <Style x:Key="HabitMiraKey" TargetType="Button" BasedOn="{StaticResource HabitButton}">
+        <Setter Property="Background" Value="{DynamicResource HabitWidgetSurface}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Tile" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5">
+                        <Grid ClipToBounds="True">
+                            <Border x:Name="Rim" VerticalAlignment="Top" Height="1" Background="{TemplateBinding Foreground}"
+                                    Opacity="0.18" IsHitTestVisible="False" />
+                            <ContentPresenter Margin="{TemplateBinding Padding}" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Tile" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Tile" Property="BorderBrush" Value="White" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="WidgetChoice" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{StaticResource HabitText}" />
         <Setter Property="Margin" Value="0,0,5,3" />

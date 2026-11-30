@@ -81,6 +81,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private readonly LocalPcWidgetView? localPcView;
     private ProPigWindow? pcWidgetWindow;
     private readonly PcMiraBoxDevice.Reader? localMiraBox;
+    private IDisposable? miraChanges;
+    private int miraWatchGeneration;
     private readonly PcMiraBoxPreferenceStore? miraPreferences;
     private readonly PcMiraBoxMonitor? miraMonitors;
     private readonly Action<string>? openPcPanel;
@@ -185,9 +187,12 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (LocalPcWidgetView.Supports(surface))
         {
             timeout.Interval = TimeSpan.FromSeconds(15);
-            localPcView = new(surface, RunLocalPcAction, CanUseLocal, localMiraBox == null ? null : () => ReadLocalMira(includeArt: false)!);
+            localPcView = new(surface, RunLocalPcAction, CanUseLocal,
+                localMiraBox == null ? null : () => ReadLocalMira(includeArt: true)!,
+                localMiraBox == null ? null : localMiraBox.Watch);
             host.UseLocalRenderer(localPcView);
             host.ContentShown += () => { PostPcVisibility(); _ = ShowPendingPcSettingsAsync(); };
+            if (localMiraBox != null) IsVisibleChanged += (_, _) => PostPcVisibility();
         }
         if (memo != null)
         {
@@ -417,6 +422,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         connected = false;
         offlineTodoSupported = false;
         if (localPcView?.IsRunning != true) localMiraBox?.ResetLocalView();
+        StopMiraChanges();
         currentMenuChanged?.Invoke();
         host.ShowLoading();
         timeout.Stop();
@@ -439,6 +445,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         string? id;
         string? target = null;
         int? actionId = null;
+        int? miraFocus = null;
         string? attemptId = null;
         string? memoStatus = null;
         var supportsOfflineTodo = false;
@@ -462,6 +469,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 if (rawActionId.ValueKind != JsonValueKind.Number || !rawActionId.TryGetInt32(out var ordinal) || ordinal <= 0) return;
                 actionId = ordinal;
             }
+            if (type == "pc-widget-mira-focus" && message.TryGetProperty("index", out var focus) &&
+                focus.ValueKind == JsonValueKind.Number && focus.TryGetInt32(out var index) && index is >= 0 and < 32) miraFocus = index;
             if (type == "workspace-memo-flushed" && message.TryGetProperty("attemptId", out var rawAttempt)
                 && rawAttempt.ValueKind == JsonValueKind.String && message.TryGetProperty("status", out var rawStatus)
                 && rawStatus.ValueKind == JsonValueKind.String)
@@ -517,11 +526,15 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                         WidgetEntry.ById(target == "pc-widgets" ? "system" : target);
                     if (destination != null) openWidget(destination);
                     break;
-                case "pc-widget-read" when connected && !host.ShowingLocal && pcWidgetWindow?.IsWidgetCollapsed != true && pcWidgets != null:
+                case "pc-widget-read" when connected && !host.ShowingLocal && pcWidgetWindow?.IsWidgetCollapsed != true &&
+                    pcWidgets != null && (localMiraBox == null || IsVisible):
                     PostPcReply(id!, navigation);
                     break;
                 case "pc-widget-visibility-ready" when connected:
                     PostPcVisibility();
+                    break;
+                case "pc-widget-mira-focus" when connected && localMiraBox != null && !host.ShowingLocal && IsVisible:
+                    host.RemoteMiraFocus = miraFocus;
                     break;
                 case "pc-widget-action" when connected && !host.ShowingLocal && pcWidgets != null:
                     if (actionId is int ordinal)
@@ -539,21 +552,50 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     private void PostPcVisibility()
     {
+        var expanded = !host.ShowingLocal && pcWidgetWindow?.IsWidgetCollapsed != true && (localMiraBox == null || IsVisible);
         if (pcWidgets == null || requestId is not { } id || !IsConnectedDocument(id, navigation) || web.CoreWebView2 is not { } core)
+        {
+            StopMiraChanges();
             return;
-        var json = JsonSerializer.Serialize(new { type = "pc-widget-visibility", version = ProtocolVersion, requestId = id,
-            expanded = !host.ShowingLocal && pcWidgetWindow?.IsWidgetCollapsed != true });
+        }
+        if (expanded && localMiraBox != null && miraChanges == null)
+        {
+            var document = navigation;
+            var generation = ++miraWatchGeneration;
+            miraChanges = localMiraBox.Watch(() => Dispatcher.BeginInvoke(() =>
+            {
+                if (generation != miraWatchGeneration || !IsVisible || host.ShowingLocal || pcWidgetWindow?.IsWidgetCollapsed == true ||
+                    !IsConnectedDocument(id, document) || web.CoreWebView2 is not { } current) return;
+                try { current.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "pc-widget-mira-changed", version = ProtocolVersion, requestId = id })); }
+                catch (Exception e) when (e is COMException or InvalidOperationException) { }
+            }));
+        }
+        else if (!expanded) StopMiraChanges();
+        object visibility = localMiraBox == null
+            ? new { type = "pc-widget-visibility", version = ProtocolVersion, requestId = id, expanded }
+            : new { type = "pc-widget-visibility", version = ProtocolVersion, requestId = id, expanded, miraChanges = true };
+        var json = JsonSerializer.Serialize(visibility);
         try { core.PostWebMessageAsJson(json); }
         catch (Exception e) when (e is COMException or InvalidOperationException) { }
+    }
+
+    private void StopMiraChanges()
+    {
+        miraWatchGeneration++;
+        miraChanges?.Dispose();
+        miraChanges = null;
     }
 
     private void PostPcReply(string id, int document, string? result = null)
     {
         if (!IsConnectedDocument(id, document) || pcWidgets == null || web.CoreWebView2 is not { } core) return;
         var mira = ReadLocalMira(includeArt: true);
-        var json = JsonSerializer.Serialize(new { type = "pc-widget-state", version = ProtocolVersion, requestId = id,
-            data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System),
-            localMiraBox = mira, result }, PcWidgetSampler.Json);
+        var data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System);
+        object message = mira == null
+            ? new { type = "pc-widget-state", version = ProtocolVersion, requestId = id, data, localMiraBox = mira, result }
+            : new { type = "pc-widget-state", version = ProtocolVersion, requestId = id, data, localMiraBox = mira,
+                miraFocus = host.TakeLocalMiraFocus(), result };
+        var json = JsonSerializer.Serialize(message, PcWidgetSampler.Json);
         if (!IsConnectedDocument(id, document)) return;
         try { core.PostWebMessageAsJson(json); }
         catch (Exception e) when (e is COMException or InvalidOperationException) { }
@@ -643,7 +685,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     {
         if (!IsConnectedDocument(id, document)) return;
         var cancel = lifetime.Token;
-        bool Connected() => OnDispatcher(() => !host.ShowingLocal && IsConnectedDocument(id, document), cancel);
+        bool Connected() => OnDispatcher(() => !host.ShowingLocal && IsConnectedDocument(id, document) &&
+            (localMiraBox == null || IsVisible && pcWidgetWindow?.IsWidgetCollapsed != true), cancel);
         void Reply(string result)
         {
             if (actionId != null) PostPcReply(id, document);
@@ -730,6 +773,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     private void Fail(string message, bool renewConnection = false)
     {
+        StopMiraChanges();
         if (failed || disposed) return;
         failed = true;
         currentMenuChanged?.Invoke();
@@ -742,6 +786,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     public void Dispose()
     {
+        StopMiraChanges();
         if (disposed) return;
         disposed = true;
         Loaded -= Start;

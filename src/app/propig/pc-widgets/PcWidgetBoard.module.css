@@ -3,6 +3,7 @@
 :global(html[data-widget-chrome='glass']) .board[data-compact] { --line: var(--border-medium); padding: var(--widget-gutter); background: transparent; }
 .board[data-local-mira] { padding: 8px; }
 :global(html[data-widget-chrome='glass']) .board[data-local-mira] { padding: 6px 8px; }
+.board[data-local-mira] > .panel { height: 100%; min-height: 0; }
 .heading, .title, .option, .status, .actions { display: flex; align-items: center; gap: 8px; }
 .heading { justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .heading .actions { flex-wrap: wrap; }

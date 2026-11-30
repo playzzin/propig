@@ -169,7 +169,7 @@ static void CheckLocalDeck(string root)
     id = reader.ReadLocal().LayoutId!.Value;
     ticks += 15_001;
     Run(7);
-    Check(requests.Count == count, "An expired reading cannot launch.");
+    Check(requests.Count == ++count, "Aged local layouts still launch after a fresh binding and connection check.");
     id = reader.ReadLocal().LayoutId!.Value;
     online = null;
     Run(7);

@@ -973,14 +973,14 @@ async function checkAccountAndBridge() {
     const changed = {...localMira, layoutId: localMira.layoutId + 2};
     await act(async () => response(second, fixture, changed, '키 배치가 변경되었습니다.'));
     assert.match(renderedText(view.root.findByProps({role: 'status'})), /키 배치가 변경/);
-    const refresh = view.root.findAllByType('button').find(button => renderedText(button) === '새로고침');
+    const refresh = view.root.findByProps({ 'aria-label': '새로고침' });
     await act(async () => refresh.props.onClick());
     assert.equal(messages.at(-1).type, 'pc-widget-read');
     assert.doesNotMatch(renderedText(view.root.findByProps({role: 'status'})), /키 배치가 변경/);
     await act(async () => view.root.findByProps({ 'aria-label': '31번 키, 테스트 알림 실행 확인' }).props.onClick());
     assert.equal(messages.at(-1).target, 'mira-key/' + changed.layoutId + '/30');
     await act(async () => response(second, fixture, {...changed, online: false}, '기기 오프라인'));
-    assert.equal(view.root.findAllByProps({ 'aria-label': '8번 키, 테스트 링크 실행' }).length, 0);
+    assert.equal(view.root.findByProps({ 'data-mira-index': 7 }).props['aria-disabled'], true);
     await act(async () => response(second, fixture, changed));
     const tab = view.root.findByProps({ role: 'tab', 'aria-label': '두 번째 프로필' });
     const browseClick = tab.props.onClick;
@@ -992,7 +992,6 @@ async function checkAccountAndBridge() {
     });
     await act(async () => response(second, fixture, manualMira, ''));
     assert.equal(tab.props['aria-selected'], true);
-    assert.match(renderedText(view.root.findByProps({ role: 'status' })), /고정한 페이지/);
     assert.equal(view.root.findAllByType('li').length, 32);
     assert.match(view.root.findAllByType('li')[31].props.title, /둘러보는 키/);
     await act(async () => view.root.findByProps({ 'aria-label': '32번 키, 둘러보는 키 실행' }).props.onClick());
@@ -1039,7 +1038,7 @@ async function checkAccountAndBridge() {
     assert.equal(messages.at(-1).target, 'mira-monitor/default');
     await act(async () => response(second, fixture, {...enabled, online: false}, ''));
     assert.equal(view.root.findByProps({ 'aria-label': '다음 페이지' }).props['aria-disabled'], true);
-    assert.match(renderedText(view.root), /위젯에서 둘러보려면 기기 동기화를 꺼/);
+    assert.match(renderedText(view.root), /USB 연결을 확인/);
     await act(async () => sync().props.onChange({target: {checked: false}}));
     assert.equal(messages.at(-1).target, 'mira-sync-off');
     await act(async () => response(second, fixture, disabled, ''));
@@ -1075,9 +1074,9 @@ async function checkAccountAndBridge() {
       const mira = panel === 'mirabox';
       const state = {...localMira, updatedAt: Date.now()};
       const button = () => mira
-        ? view.root.findByProps({'aria-label': '8번 키, 테스트 링크 실행'})
+        ? view.root.findByProps({'data-mira-index': 7})
         : view.root.findAllByType('button').find(button => renderedText(button) === 'Chrome');
-      const disabled = () => mira ? button().props['aria-disabled'] : button().props.disabled;
+      const disabled = () => mira ? button().props['aria-disabled'] === true : button().props.disabled;
       const feedback = value => view.root.findAllByType('li').filter(li => li.props['data-feedback'] === value);
       await act(async () => { view = create(element(Board, { requestId: first })); });
       try {
@@ -1156,8 +1155,8 @@ async function checkAccountAndBridge() {
     return id;
   };
   window.clearInterval = id => { polls.delete(id); clearInterval(id); };
-  const visibility = (id, expanded) => bridge.dispatchEvent(new MessageEvent('message', {
-    data: { version: 1, requestId: id, type: 'pc-widget-visibility', expanded },
+  const visibility = (id, expanded, miraChanges) => bridge.dispatchEvent(new MessageEvent('message', {
+    data: { version: 1, requestId: id, type: 'pc-widget-visibility', expanded, miraChanges },
   }));
   const tick = () => { for (const poll of polls.values()) poll(); };
   const reads = id => messages.filter(message => message.requestId === id && message.type === 'pc-widget-read').length;
@@ -1198,11 +1197,26 @@ async function checkAccountAndBridge() {
     assert.equal(reads(reloaded), 0, 'a reconnected folded document never inherits old visibility');
     await act(async () => visibility(reloaded, true));
     assert.equal(reads(reloaded), 1);
+    const mira = '5d1dbc3c-25d7-420a-984c-66442b14ad91';
+    window.location.search = '?panel=mirabox';
+    await act(async () => view.update(element(Board, { requestId: mira })));
+    const changed = id => bridge.dispatchEvent(new MessageEvent('message', {
+      data: { version: 1, requestId: id, type: 'pc-widget-mira-changed' },
+    }));
+    await act(async () => { visibility(mira, true, true); changed(first); tick(); });
+    assert.equal(reads(mira), 1, 'MiraBox uses the native change signal and ignores retired documents');
+    await act(async () => changed(mira));
+    assert.equal(reads(mira), 2, 'a vendor change requests fresh state immediately');
+    await act(async () => { visibility(mira, false, true); changed(mira); tick(); });
+    assert.equal(reads(mira), 2, 'the collapsed renderer ignores change signals');
+    await act(async () => visibility(mira, true, true));
+    assert.equal(reads(mira), 3, 'reopening obtains updates missed while collapsed');
   } finally {
     await act(async () => { view.unmount(); other?.unmount(); });
     window.setInterval = setInterval;
     window.clearInterval = clearInterval;
     document.visibilityState = 'visible';
+    window.location.search = '';
     delete window.__geuttunPcWidgetVisibility;
   }
   console.log('PASS native widget polling pauses per collapsed document, resumes immediately, and keeps actions connected.');
@@ -1429,6 +1443,7 @@ async function checkResponsiveWidgets() {
     } }],
     stdin: { loader: 'tsx', resolveDir: repo, contents: `
       import {createRoot} from 'react-dom/client';
+      import {flushSync} from 'react-dom';
       import {SystemPanel, MiraBoxPanel, StandaloneMiraBoxPanel} from './src/app/propig/pc-widgets/DevicePanels';
       import PcWidgetBoard from './src/app/propig/pc-widgets/PcWidgetBoard';
       import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
@@ -1475,7 +1490,7 @@ async function checkResponsiveWidgets() {
         const pc = ['system', 'calendar', 'clock', 'mirabox', 'mirabox-local'].includes(id);
         const surface = pc ? <main className={board.board} data-compact={desktop || undefined} data-local-mira={id === 'mirabox-local' || undefined}>{content}</main> : content;
         const viewport = pc && desktop ? <div className={session.workspace}>{surface}</div> : surface;
-        root.render(desktop ? <DesktopLayout>{viewport}</DesktopLayout> : viewport);
+        flushSync(() => root.render(desktop ? <DesktopLayout>{viewport}</DesktopLayout> : viewport));
       };
     ` },
   });
@@ -1700,8 +1715,8 @@ async function checkResponsiveWidgets() {
     await lastKey.click();
     assert.deepEqual(await page.evaluate(() => window.pressedKey), [31, layoutId], 'resizing keeps keys tied to their original device positions');
 
-    await page.setViewportSize({width: 782, height: 468}); // 800×520 DIPs minus the native frame and resize edges.
-    sample.localMira.updatedAt = Date.now();
+    await page.setViewportSize({width: 800, height: 480});
+    sample.localMira.updatedAt = Date.now() - 120_000;
     await render(page, 'mirabox-local');
     const localGrid = page.getByRole('list', {name: '선택한 페이지 키 배치'});
     const cells = localGrid.locator('li');
@@ -1717,14 +1732,33 @@ async function checkResponsiveWidgets() {
     await cells.nth(21).locator('svg').waitFor();
     assert.equal(await cells.nth(21).getAttribute('data-mode'), 'hardware');
     assert.equal(await cells.nth(22).getAttribute('data-mode'), 'empty');
+    const checkFixedGrid = async (width, height, compact) => {
+      await page.setViewportSize({width, height});
+      const fitted = await cells.evaluateAll(items => {
+        const rects = items.map(cell => cell.getBoundingClientRect());
+        const visible = items[7].querySelector('strong').getBoundingClientRect().height > 0;
+        const dot = getComputedStyle(items[22], '::after');
+        return { rows: new Set(rects.map(cell => cell.y)).size, columns: new Set(rects.map(cell => cell.x)).size,
+          bottom: rects.at(-1).bottom, top: rects[0].top, width: rects[0].width, height: rects[0].height,
+          visible, dot: dot.content !== 'none' && parseFloat(dot.opacity) < .5 };
+      });
+      assert.equal(fitted.rows, 4);
+      assert.equal(fitted.columns, 8);
+      assert.equal(fitted.visible, !compact);
+      assert(fitted.width > 12 && fitted.height >= 15 && fitted.top >= 0 && fitted.bottom <= height && fitted.dot,
+        'the entire fixed keypad and subdued empties fit ' + width + '×' + height + ': ' + JSON.stringify(fitted));
+    };
+    await checkFixedGrid(800, 480, false);
+    await checkFixedGrid(288, 284, true);
+    await checkFixedGrid(192, 189, true); // 288×284 at 150% content zoom.
+    await page.setViewportSize({width: 800, height: 480});
     const refresh = page.getByRole('button', {name: '새로고침'});
     await page.keyboard.press('Tab');
     assert(await refresh.evaluate(el => el === document.activeElement), 'refresh is reachable with Tab');
     await page.keyboard.press('Enter');
     assert.equal(await page.evaluate(() => window.refreshCount), 1);
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
     const activeTab = page.getByRole('tab', {name: '테스트 프로필 · 기기 활성'});
+    await activeTab.focus();
     const secondTab = page.getByRole('tab', {name: '두 번째 프로필'});
     const tabIndicators = tab => tab.evaluate(el => {
       const dot = getComputedStyle(el, '::before');
@@ -1753,11 +1787,17 @@ async function checkResponsiveWidgets() {
     await nextPage.press('Enter');
     assert.deepEqual(await page.evaluate(() => window.browsedDeckPages.at(-1)), [firstProfile, secondPage]);
     const localKey = page.getByRole('button', {name: '8번 키, 테스트 링크 실행'});
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
+    await localKey.focus();
     assert(await localKey.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('ArrowDown');
+    assert(await cells.nth(23).getByRole('button').evaluate(el => el === document.activeElement),
+      'down skips empty positions in the same column');
+    await page.keyboard.press('Home');
+    assert(await localKey.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('PageDown');
+    assert.deepEqual(await page.evaluate(() => window.browsedDeckPages.at(-1)), [firstProfile, secondPage]);
     await page.keyboard.press('Space');
-    assert.deepEqual(await page.evaluate(() => window.pressedKey), [7, localMira.layoutId]);
+    assert.deepEqual(await page.evaluate(() => window.pressedKey), [7, localMira.layoutId], 'a layout older than 15s is still offered for native revalidation');
     const pending = { index: 7, layoutId: localMira.layoutId, name: '테스트 링크' };
     sample.pendingPress = pending;
     await render(page, 'mirabox-local');
@@ -1780,11 +1820,13 @@ async function checkResponsiveWidgets() {
     await render(page, 'mirabox-local');
     for (const [index, hint] of [[21, '기기 전용'], [23, '대상 없음']]) {
       const face = cells.nth(index);
-      await face.getByText(hint, {exact: true}).waitFor();
-      assert.equal(await face.getByRole('button').count(), 0);
+      assert.equal(await face.getByRole('button').getAttribute('aria-disabled'), 'true');
       assert((await face.getAttribute('title')).includes(hint));
     }
+    const localSettings = page.getByRole('button', {name: 'MiraBox 로컬 설정'});
+    await localSettings.click();
     await page.getByText(/이 PC에서 찾거나 확인할 수 없는 로컬 대상이 있습니다/).waitFor();
+    await localSettings.click();
     sample.localMira = contract.readLocalMiraBox({...localMira, updatedAt: Date.now(), slots: [
       {index: 0, kind: 'Codex', title: '작성창 포커스', mode: 'confirm', state: 'confirmation-needed'},
       {index: 1, kind: 'GitHub', title: '리뷰 요청', mode: 'hardware', unavailableReason: 'plugin-unavailable'},
@@ -1792,14 +1834,13 @@ async function checkResponsiveWidgets() {
     ]});
     await render(page, 'mirabox-local');
     await page.getByRole('button', {name: /1번 키, 작성창 포커스, 확인 필요 실행 확인/}).waitFor();
-    await cells.nth(1).getByText('플러그인 없음', {exact: true}).waitFor();
-    assert.equal(await cells.nth(1).getByRole('button').count(), 0);
+    assert.equal(await cells.nth(1).getByRole('button', {name: /플러그인 없음/}).getAttribute('aria-disabled'), 'true');
     await page.getByRole('button', {name: /3번 키, 알림, 플러그인 응답 없음, 실행 확인 실패 실행 확인/}).waitFor();
-    await page.getByRole('status').filter({hasText: 'Stream Dock 기기에서 사용할 수 있습니다.'}).waitFor();
     sample.localMira = contract.readLocalMiraBox({ ...localMira, updatedAt: Date.now(), hasPage: false,
       unavailableReason: 'unsupported-device', online: null, profiles: [], selected: null, deviceActive: null });
     await render(page, 'mirabox-local');
     await page.getByRole('status').filter({hasText: 'Stream Dock에서 XL을 선택해야 키를 사용할 수 있습니다.'}).waitFor();
+    await page.getByRole('button', {name: 'Stream Dock 제어판'}).waitFor();
     sample.localMira = activeDeck;
     await render(page, 'mirabox-local');
     await secondTab.focus();
@@ -1858,7 +1899,7 @@ async function checkResponsiveWidgets() {
     sample.localMira = contract.readLocalMiraBox({ ...syncingMira, updatedAt: Date.now(),
       settings: { ...syncingMira.settings, syncDevice: false, monitors: [...syncingMira.settings.monitors, ...extraMonitors] } });
     await render(page, 'mirabox-local');
-    await page.getByText('MiraBox 로컬 설정 · 기기 동기화 끔').click();
+    await localSettings.click();
     const syncToggle = page.getByRole('checkbox', {name: '기기 동기화'});
     await syncToggle.click();
     assert.equal(await page.evaluate(() => window.toggledDeckSync), true);

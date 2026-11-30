@@ -272,19 +272,27 @@
 .slotLegend { flex-wrap: wrap; gap: .25rem .65rem; color: var(--pc-muted); font-size: .72rem; }
 .slotLegend > span { display: flex; gap: .22rem; }
 :global(html[data-desktop-widget='mirabox']) .slotLegend { display: flex; }
-.panel.localMira, :global(html[data-widget-chrome='glass']) .panel.localMira { grid-template-columns: minmax(0, 1fr); gap: .45rem; }
-.localMiraHeading, .localMiraIdentity, .localMiraActions, .localMiraCounts, .localMiraFooter, .localMiraLegend {
+.panel.localMira, :global(html[data-widget-chrome='glass']) .panel.localMira {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: .35rem;
+  padding: .4rem;
+}
+.localMira > :not(.miraGridPanel) { flex: none; }
+.miraGridPanel { flex: 1 1 0; min-height: 0; display: flex; }
+.localMiraHeading, .localMiraIdentity, .localMiraActions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: .35rem .65rem;
+  gap: .3rem;
 }
-.localMiraHeading, .localMiraFooter { justify-content: space-between; }
+.localMiraHeading { justify-content: space-between; position: relative; }
 .localMiraIdentity { min-width: 0; }
-.localMiraIdentity > strong { min-width: 0; overflow-wrap: anywhere; }
+.localMiraIdentity > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .localMiraIdentity > svg, .localKeyIcon { color: var(--pc-accent); }
-.localMiraActions { gap: .32rem; }
-.localMira :is(.localMiraActions, .localMiraFooter, .miraProfileBar, .miraProfiles, .miraPages, .miraPager, .miraMonitorHeading, .miraMonitorButtons) > button {
+.localMiraActions { flex: none; }
+.localMira :is(.localMiraActions, .miraProfileBar, .miraProfiles, .miraPages, .miraPager, .miraMonitorHeading, .miraMonitorButtons) > button {
   display: inline-flex;
   align-items: center;
   gap: .3rem;
@@ -296,15 +304,18 @@
   color: var(--pc-ink);
   font-size: .75rem;
 }
-.localMiraCounts, .localMiraLegend, .localMiraFooter p { color: var(--pc-muted); font-size: .73rem; }
-.localMiraCounts > div { display: flex; gap: .25rem; }
-.localMiraCounts dd { color: var(--pc-ink); }
 .miraNavigation { display: grid; grid-template-columns: minmax(0, 1fr); gap: .32rem; min-width: 0; }
-.miraLocalSettings { min-width: 0; padding: .3rem .45rem; border: 1px solid var(--pc-line); border-radius: .45rem; font-size: .75rem; }
+.miraLocalSettings { min-width: 0; font-size: .75rem; }
+.miraLocalSettings:not([open]) { position: absolute; }
+.miraLocalSettings:not([open]) summary { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.miraLocalSettings[open] { padding: .3rem .45rem; border: 1px solid var(--pc-line); border-radius: .45rem; }
+.localMira:has(.miraLocalSettings[open]) { height: auto; min-height: 100%; }
+.localMira:has(.miraLocalSettings[open]) .miraGridPanel { min-height: 140px; }
+.localMiraResult { min-width: 0; min-height: 1lh; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--pc-muted); font-size: .75rem; }
 .miraLocalSettings summary { cursor: pointer; color: var(--pc-ink); }
 .miraLocalSettings label { display: flex; align-items: center; flex-wrap: wrap; gap: .42rem; margin-block: .35rem; }
-.miraLocalSettings p, .miraLocalNotice { margin: 0; color: var(--pc-muted); font-size: .73rem; }
-.miraMonitors { display: grid; gap: .3rem; min-width: 0; }
+.miraLocalSettings p { margin: 0; color: var(--pc-muted); font-size: .73rem; }
+.miraMonitors { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; min-width: 0; }
 .miraMonitorHeading, .miraMonitorButtons { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; }
 .miraMonitorHeading { justify-content: space-between; color: var(--pc-muted); font-size: .75rem; }
 .miraMonitors button[data-effective], .miraMonitors button[aria-pressed='true'] {
@@ -341,80 +352,102 @@
 }
 .miraProfiles > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .miraPages, .miraPager { display: flex; align-items: center; gap: .3rem; }
-.miraPages { flex-wrap: wrap; }
+.miraPages { min-width: 0; }
 .miraPages > button { max-width: 100%; overflow-wrap: anywhere; }
-.miraPager { min-width: 0; max-width: 100%; color: var(--pc-ink); font-size: .75rem; }
+.miraPager { flex: 1 1 12rem; min-width: 0; max-width: 100%; color: var(--pc-ink); font-size: .75rem; }
 .miraPager > button { flex-shrink: 0; }
-.miraPager > span, .miraPageLabel { min-width: 0; overflow-wrap: anywhere; }
-.miraPageLabel { flex: 1 1 10rem; color: var(--pc-muted); font-size: .75rem; }
+.miraPager > span, .miraPageLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.miraPageLabel { flex: 1 1 8rem; color: var(--pc-muted); font-size: .75rem; }
 .miraPages button[aria-disabled='true'], .miraProfileBar > button[aria-disabled='true'] { color: var(--pc-muted); }
 :is(.miraProfileBar, .miraPager, .miraPages) > button:not([aria-disabled='true']):hover {
   border-color: var(--pc-accent);
 }
 .localMiraKeys {
+  flex: 1 1 0;
+  min-height: 0;
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: clamp(2px, .9cqi, 7px);
+  grid-template: repeat(4, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr));
+  gap: clamp(2px, .65cqi, 6px);
   padding: 0;
   list-style: none;
 }
 .localMiraKeys > li {
+  position: relative;
+  display: grid;
+  place-items: stretch;
   min-width: 0;
-  height: clamp(42px, 10cqi, 78px);
+  min-height: 0;
   border: 1px solid var(--pc-line);
-  border-radius: .45rem;
+  border-top-color: color-mix(in srgb, var(--pc-line), var(--pc-ink) 22%);
+  border-radius: .4rem;
   background: var(--pc-tile);
 }
-.localMira[data-page-navigation] .localMiraKeys > li {
-  height: clamp(42px, min(10cqi, calc((100dvh - 232px) / 4)), 78px);
-}
-.localMiraKeys > li[data-runnable] { border-color: color-mix(in srgb, var(--pc-accent) 66%, var(--pc-line)); }
-.localMiraKeys > li[data-mode='confirm'][data-runnable] { border-color: #a6854f; }
-.localMiraKeys > li[data-mode='empty'] { border-style: dashed; background: transparent; }
-.localMiraKeys > li:not([data-runnable]) .localKeyFace { color: var(--pc-muted); }
+.localMiraKeys > li[data-mode='empty'] { place-items: center; border-color: transparent; background: none; }
+.localMiraKeys > li[data-mode='empty']::after { content: ''; width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .25; }
+.localMiraKeys > li[data-feedback] { border-color: var(--pc-accent); background: color-mix(in srgb, var(--pc-accent) 16%, var(--pc-tile)); }
+.localMiraKeys > li[data-feedback='pending'] { border-style: dashed; cursor: wait; }
 .localKeyFace {
+  position: relative;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) 2.4em;
   justify-items: center;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   padding: clamp(1px, .45cqi, 4px);
   border: 0;
   border-radius: inherit;
   background: transparent;
   color: var(--pc-ink);
+  overflow: hidden;
 }
-.localMiraKeys button:not([aria-disabled='true']):hover { background: color-mix(in srgb, var(--pc-accent) 16%, transparent); }
-.localMiraKeys > li[data-feedback] { border-color: var(--pc-accent); }
-.localMiraKeys > li[data-feedback='pending'] { border-style: dashed; cursor: wait; }
-.localMiraKeys > li[data-feedback='result'] { background: color-mix(in srgb, var(--pc-accent) 16%, var(--pc-tile)); }
-.localMiraKeys button:focus-visible { outline-offset: 1px; z-index: 1; }
-.localKeyFace :is(img, svg) { display: block; width: min(100%, 42px); height: 100%; max-height: 42px; object-fit: contain; }
-.localKeyFace[data-hint] { grid-template-rows: minmax(0, 1fr) auto auto; }
-.localKeyHint {
-  max-width: 100%;
-  color: var(--pc-ink);
-  font-size: .63rem;
+.localMiraKeys button:hover { background: color-mix(in srgb, var(--pc-accent) 12%, transparent); }
+.localMiraKeys button:focus-visible { outline-offset: -2px; z-index: 1; }
+.localKeyFace :is(img, svg) { display: block; width: min(82%, 42px); height: 100%; max-height: 42px; object-fit: contain; }
+.localKeyMarker {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  min-width: 1em;
+  border-radius: .2rem;
+  background: var(--pc-tile);
+  font-size: .7rem;
+  font-weight: 700;
   line-height: 1.1;
-  text-align: center;
-  overflow-wrap: anywhere;
 }
 .localKeyTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   max-width: 100%;
-  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: clamp(.58rem, 1.6cqi, .76rem);
-  line-height: 1.3;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: clamp(.65rem, 1.65cqi, .85rem);
+  line-height: 1.16;
 }
-.localMiraLegend span { display: inline-flex; align-items: center; gap: .25rem; }
-.localMiraLegend span::before { content: ''; width: .45rem; height: .45rem; border-radius: .15rem; background: var(--pc-muted); }
-.localMiraLegend span[data-mode='local']::before { background: var(--pc-accent); }
-.localMiraLegend span[data-mode='confirm']::before { background: #c7a368; }
-.localMiraFooter p { flex-basis: 100%; min-height: 1lh; }
+@media (max-width: 470px), (max-height: 350px) {
+  .panel.localMira, :global(html[data-widget-chrome='glass']) .panel.localMira { gap: 3px; padding: 2px; }
+  .localMiraIdentity { font-size: .7rem; }
+  .localMiraIdentity > svg { display: none; }
+  .localMiraIdentity .connection { padding: 1px 3px; font-size: .64rem; white-space: nowrap; }
+  .localMira :is(.localMiraActions, .miraProfileBar, .miraProfiles, .miraPages, .miraPager, .miraMonitorHeading, .miraMonitorButtons) > button {
+    min-height: 23px;
+    padding: 1px 3px;
+    font-size: .7rem;
+  }
+  .miraNavigation, .miraPages, .miraPager, .miraProfileBar, .miraProfiles { gap: 2px; }
+  .miraPages > :is(.miraPager, .miraPageLabel) { font-size: .68rem; }
+  .miraMonitors { gap: 2px; }
+  .miraMonitorHeading { font-size: .68rem; }
+  .localKeyFace { grid-template-rows: minmax(0, 1fr); }
+  .localKeyTitle, .miraControlLabel { display: none; }
+  .localKeyFace :is(img, svg) { max-height: 24px; }
+  .localKeyMarker { font-size: .62rem; }
+}
 .primaryButton, .textButton, .shortcut {
   display: inline-flex; align-items: center; justify-content: center; gap: .42rem; color: var(--pc-ink);
 }
