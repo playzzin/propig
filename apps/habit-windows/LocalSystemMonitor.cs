@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Media;
 
 namespace ProPig.Habits;
@@ -14,8 +15,7 @@ internal sealed class LocalSystemMonitor : StackPanel
     private readonly StackPanel io = new();
     private DesktopWidgetPlacement placement = new();
     private bool compact;
-    private readonly TextBlock commitPercent = Caption();
-    private readonly SystemMeterBar commitBar = new(Brushes.LightSteelBlue);
+    private readonly UsageRow commit = new("커밋 메모리", Brushes.LightSteelBlue);
     private readonly StackPanel drives = new();
     private readonly Dictionary<string, (StackPanel Row, TextBlock Value, SystemMeterBar Bar)> driveRows = new();
     private readonly TextBlock noDrives = Caption("드라이브 측정 대기");
@@ -27,7 +27,6 @@ internal sealed class LocalSystemMonitor : StackPanel
         cpu = AddMetric("cpu", "CPU", "#87E8F9");
         gpu = AddMetric("gpu", "GPU", "#CDA7FC");
         memory = AddMetric("memory", "메모리", "#7EE4B1");
-        var commit = Section("커밋 메모리", new StackPanel { Children = { commitPercent, commitBar } });
         memory.Extra.Children.Add(commit);
         parts.Add("commit", commit);
         ioToggle.Checked += (_, _) => ApplyIo();
@@ -128,8 +127,7 @@ internal sealed class LocalSystemMonitor : StackPanel
         if (hw.MemorySpeeds.Length > 0) memorySpecs.Add(string.Join(", ", hw.MemorySpeeds) + " MT/s");
         memory.Update(pc.Ram, pc.MemoryAvailableBytes is ulong available ? $"{GiB(available)} 남음" : "남음 —",
             memorySpecs.Count > 0 ? string.Join("  ·  ", memorySpecs) : "메모리 사양 미제공");
-        commitPercent.Text = pc.Swap is double committed ? $"{committed:0.#}%" : "측정 대기";
-        commitBar.Update(pc.Swap);
+        commit.Update(pc.Swap);
         network.Text = pc.Network is { } rate
             ? $"수신  {Rate(rate.ReceiveBytesPerSecond)}    송신  {Rate(rate.SendBytesPerSecond)}" : "활성 연결 측정 대기";
         motherboard.Text = hw.BoardModel == null ? "확인 중" : $"{hw.BoardManufacturer} {hw.BoardModel}".Trim();
@@ -169,40 +167,76 @@ internal sealed class LocalSystemMonitor : StackPanel
 
     private static ToggleButton Disclosure() => new() { Style = (Style)Application.Current.FindResource("SystemDisclosure") };
 
+    private sealed class UsageRow : Grid
+    {
+        private readonly TextBlock reading = new() { FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        private readonly SystemMeterBar bar;
+
+        internal UsageRow(string name, Brush color, TextBlock? secondary = null)
+        {
+            var title = Caption(name);
+            title.FontSize = 13;
+            title.FontWeight = FontWeights.SemiBold;
+            title.Foreground = color;
+            title.VerticalAlignment = VerticalAlignment.Center;
+            title.Margin = reading.Margin = new Thickness(0, 0, 5, 0);
+            bar = new SystemMeterBar(color) { MinWidth = 32, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(reading, name + " 사용률");
+            AutomationProperties.SetName(bar, name + " 사용률 막대");
+
+            var line = new Grid();
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.Children.Add(title);
+            Grid.SetColumn(reading, 1);
+            line.Children.Add(reading);
+            Grid.SetColumn(bar, 2);
+            line.Children.Add(bar);
+            if (secondary != null)
+            {
+                secondary.Margin = new Thickness(5, 0, 0, 0);
+                secondary.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(secondary, 3);
+                line.Children.Add(secondary);
+            }
+            // Give spare width to the meter. Scale the whole row only when its labels and minimum bar cannot fit.
+            line.SetBinding(MinWidthProperty, new Binding(nameof(ActualWidth)) { Source = this });
+            Children.Add(new Viewbox
+            {
+                Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left,
+                Child = line
+            });
+        }
+
+        internal void Update(double? value)
+        {
+            reading.Text = value is double v ? $"{v:0.#}%" : "—";
+            bar.Update(value);
+        }
+    }
+
     private sealed class Metric : Border
     {
         internal readonly TextBlock Details = Caption();
         internal readonly TextBlock Secondary = Caption();
         internal readonly StackPanel Extra = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(3, 2, 3, 3) };
-        private readonly TextBlock reading = new() { FontSize = 16, FontWeight = FontWeights.SemiBold };
         private readonly ToggleButton summary = Disclosure();
-        private readonly SystemMeterBar bar;
+        private readonly UsageRow row;
 
         internal Metric(string name, string htmlColor)
         {
             var color = new SolidColorBrush((Color)ColorConverter.ConvertFromString(htmlColor));
             color.Freeze();
-            var title = Caption(name);
-            title.FontSize = 13;
-            title.FontWeight = FontWeights.SemiBold;
-            title.Foreground = color;
-            title.VerticalAlignment = Secondary.VerticalAlignment = VerticalAlignment.Center;
-            title.Margin = Secondary.Margin = new Thickness(0, 0, 7, 0);
-            reading.Margin = new Thickness(0, 0, 7, 0);
-            summary.Content = new Viewbox
-            {
-                Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left,
-                Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { title, reading, Secondary } }
-            };
-            AutomationProperties.SetName(summary, name + " 상세");
-            AutomationProperties.SetName(reading, name + " 사용률");
             AutomationProperties.SetName(Secondary, name == "메모리" ? "메모리 남은 용량" : name + " 온도");
+            row = new UsageRow(name, color, Secondary);
+            summary.Content = row;
+            AutomationProperties.SetName(summary, name + " 상세");
             Extra.Children.Add(Details);
             summary.Checked += (_, _) => Extra.Visibility = Visibility.Visible;
             summary.Unchecked += (_, _) => Extra.Visibility = Visibility.Collapsed;
-            bar = new SystemMeterBar(color) { Margin = new Thickness(3, 0, 3, 0) };
-            AutomationProperties.SetName(bar, name + " 사용률 막대");
-            Child = new StackPanel { Children = { summary, bar, Extra } };
+            Child = new StackPanel { Children = { summary, Extra } };
             Padding = new Thickness(0, 1, 0, 4);
         }
 
@@ -214,10 +248,9 @@ internal sealed class LocalSystemMonitor : StackPanel
 
         internal void Update(double? value, string secondary, string details)
         {
-            reading.Text = value is double v ? $"{v:0.#}%" : "—";
+            row.Update(value);
             Secondary.Text = secondary;
             Details.Text = details;
-            bar.Update(value);
         }
     }
 }

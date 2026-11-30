@@ -85,6 +85,15 @@ function MeterBar({ label, amount }: { label: string; amount: number | null }) {
     : <progress className={styles.meter} max={100} value={amount} aria-label={label} />;
 }
 
+function InlineUsage({ label, value, children }: { label: string; value: number | null | undefined; children?: ReactNode }) {
+  const amount = percent(value);
+  return <span className={styles.inlineUsage}>
+    <strong>{amount === null ? '—' : `${numberFormat.format(amount)}%`}</strong>
+    <MeterBar label={label} amount={amount} />
+    {children}
+  </span>;
+}
+
 function Meter({ label, value, detail }: { label: string; value: number | null | undefined; detail?: string }) {
   const amount = percent(value);
   return (
@@ -230,10 +239,10 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
   const availableGiB = system?.memoryAvailableBytes == null ? null : system.memoryAvailableBytes / 1024 ** 3;
   const availableLabel = availableGiB == null ? '남음 —'
     : availableGiB > 0 && availableGiB < 0.1 ? '< 0.1 GiB 남음' : `${numberFormat.format(availableGiB)} GiB 남음`;
-  const memory = <SystemSection collapsible part="memory" title="메모리" meter={{ label: '메모리', value: system?.ram }} preview={<>
-    <strong>{formatPercent(system?.ram) ?? '—'}</strong>
-    <span data-memory-available className={styles.secondaryReading}>{availableLabel}</span>
-  </>}>
+  const memory = <SystemSection collapsible part="memory" title="메모리" preview={
+    <InlineUsage label="메모리" value={system?.ram}>
+      <span data-memory-available className={styles.secondaryReading}>{availableLabel}</span>
+    </InlineUsage>}>
     {desktop && <HardwareDetails part="memory-details" values={hardware ? [
       ['RAM 종류', memoryTypes ?? '확인 불가'],
       ['설치 용량', installedMemory],
@@ -242,7 +251,9 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
       ['동작 속도', hardware.memorySpeeds.map(speed => `${numberFormat.format(speed)} MT/s`).join(' · ') || null],
       ['장착 모듈', hardware.memoryModules ? `${numberFormat.format(hardware.memoryModules)}개` : null],
     ] : []} />}
-    <div data-widget-part="commit"><Meter label="커밋 메모리" value={system?.swap} /></div>
+    <div data-widget-part="commit" className={styles.commitUsage}>
+      <span>커밋 메모리</span><InlineUsage label="커밋 메모리" value={system?.swap} />
+    </div>
   </SystemSection>;
   const receive = network && formatTransferRate(network.receiveBytesPerSecond);
   const send = network && formatTransferRate(network.sendBytesPerSecond);
@@ -288,14 +299,13 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
         </label>}
       </div>
       {chips.map(({ part, title, name, load, temp }) => (
-        <SystemSection key={part} collapsible part={part} title={title} meter={{ label: `${title} 사용률`, value: load }}
-          preview={<>
-            <strong>{formatPercent(load) ?? '—'}</strong>
+        <SystemSection key={part} collapsible part={part} title={title}
+          preview={<InlineUsage label={`${title} 사용률`} value={load}>
             <span data-widget-part="thermal-cards" className={styles.secondaryReading}
               aria-label={`${title} 온도 ${temp == null ? '미제공' : numberFormat.format(temp) + ' °C'}`}>
               {temp == null ? '온도 —' : `${numberFormat.format(temp)} °C`}
             </span>
-          </>}>
+          </InlineUsage>}>
           <p className={styles.model}>{[name, part === 'cpu' ? cpuTopology : null].filter(Boolean).join(' · ') || '모델 미제공'}</p>
           {part === 'cpu' && cpuHelp}
         </SystemSection>

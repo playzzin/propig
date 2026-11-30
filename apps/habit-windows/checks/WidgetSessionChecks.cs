@@ -370,17 +370,31 @@ internal static class WidgetSessionChecks
         var viewport = (ScrollContentPresenter)localSystem.Template.FindName("PART_ScrollContentPresenter", localSystem);
         var bounds = new Rect(viewport.RenderSize);
         Rect InViewport(FrameworkElement element) => element.TransformToAncestor(viewport).TransformBounds(new Rect(element.RenderSize));
+        Rect Reading(string name) => InViewport(Visuals<TextBlock>(localSystem).Single(t => AutomationProperties.GetName(t) == name));
+        Rect CheckMeter(string label)
+        {
+            var value = Reading(label + " 사용률");
+            var meter = InViewport(Visuals<SystemMeterBar>(localSystem).Single(b => b.IsVisible &&
+                AutomationProperties.GetName(b) == label + " 사용률 막대"));
+            Check(bounds.Contains(value) && bounds.Contains(meter) && meter.Width >= 20 && meter.Left >= value.Right - 1 &&
+                meter.Top >= value.Top - 1 && meter.Bottom <= value.Bottom + 1,
+                $"{label}: exactly one meter must fit immediately to the right of its percentage.");
+            return meter;
+        }
         Check(localSystem.VerticalOffset == 0, "Small system widgets must start at the top.");
         foreach (var label in new[] { "CPU", "GPU", "메모리" })
         {
-            FrameworkElement Reading(string name) => Visuals<TextBlock>(localSystem).Single(t => AutomationProperties.GetName(t) == name);
-            var primary = InViewport(Reading(label + " 사용률"));
-            var secondary = InViewport(Reading(label == "메모리" ? "메모리 남은 용량" : label + " 온도"));
-            var bar = Visuals<SystemMeterBar>(localSystem).Single(b => b.IsVisible && AutomationProperties.GetName(b) == label + " 사용률 막대");
-            Check(bounds.Contains(primary) && bounds.Contains(secondary) && bounds.Contains(InViewport(bar)) &&
-                primary.Right <= secondary.Left && primary.Top < secondary.Bottom && primary.Bottom > secondary.Top,
-                $"{label}: the small viewport must contain both readings on one line and the full bar.");
+            var meter = CheckMeter(label);
+            var secondary = Reading(label == "메모리" ? "메모리 남은 용량" : label + " 온도");
+            Check(bounds.Contains(secondary) && meter.Right <= secondary.Left + 1 &&
+                meter.Top < secondary.Bottom && meter.Bottom > secondary.Top,
+                $"{label}: temperature or available RAM must remain visible beside the meter.");
         }
+        var memoryToggle = Visuals<ToggleButton>(localSystem).Single(t => AutomationProperties.GetName(t) == "메모리 상세");
+        memoryToggle.IsChecked = true;
+        system.UpdateLayout();
+        CheckMeter("커밋 메모리");
+        memoryToggle.IsChecked = false;
         var ioToggle = Visuals<ToggleButton>(localSystem).Single(t => Equals(t.Content, "디스크·네트워크 보기"));
         Check(ioToggle.IsVisible && ioToggle.IsChecked == false, "Compact IO must start folded.");
         ioToggle.IsChecked = true;

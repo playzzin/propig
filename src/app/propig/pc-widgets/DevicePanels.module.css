@@ -87,6 +87,7 @@
 :global(html[data-propig-design='codeit']:not([data-widget-chrome='glass'])) .system [data-widget-part='cpu'] { --trace-color: #006979; }
 :global(html[data-propig-design='codeit']:not([data-widget-chrome='glass'])) .system [data-widget-part='gpu'] { --trace-color: #6542a6; }
 :global(html[data-propig-design='codeit']:not([data-widget-chrome='glass'])) .system [data-widget-part='memory'] { --trace-color: #216196; }
+:global(html[data-propig-design='codeit']:not([data-widget-chrome='glass'])) .system [data-widget-part='commit'] { --trace-color: #8e4b81; }
 .system .meter, .system .emptyMeter { --provider-accent: var(--trace-color, var(--pc-accent)); height: 4px; }
 .systemSummary > :is(.meter, .emptyMeter) { grid-column: 1/-1; }
 .system .emptyMeter { background: transparent; border-bottom: 1px dashed var(--pc-muted); }
@@ -135,16 +136,19 @@
   font-weight: 650;
   white-space: normal;
 }
-.systemSection:is([data-widget-part='cpu'], [data-widget-part='gpu'], [data-widget-part='memory']) .systemPreview {
+.inlineUsage {
   display: flex;
-  align-items: baseline;
-  justify-content: flex-end;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 0 clamp(.2rem, 1.4cqi, .65rem);
-  overflow: visible;
+  gap: clamp(.2rem, 1.4cqi, .65rem);
+  min-width: 0;
   line-height: 1.35;
 }
-.systemPreview strong { font-size: 1rem; white-space: nowrap; }
+.inlineUsage strong { font-size: 1rem; white-space: nowrap; }
+.inlineUsage > :is(.meter, .emptyMeter) { flex: 1 1 0; width: 0; min-width: 12px; }
+.commitUsage { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .45rem; align-items: center; white-space: nowrap; }
+.commitUsage > span:first-child { color: var(--pc-muted); font-size: .8rem; }
+.commitUsage strong { font-size: .85rem; }
 .secondaryReading { color: color-mix(in srgb, var(--pc-muted) 85%, var(--pc-ink)); font-weight: 500; white-space: nowrap; }
 .meterSetting { display: flex; align-items: center; gap: .4rem; color: var(--pc-muted); font-size: .78rem; }
 .meterSetting select {
@@ -155,8 +159,8 @@
   color: var(--pc-ink);
   font: inherit;
 }
-.system[data-meter-size='hidden'] :is([data-widget-part='cpu'], [data-widget-part='gpu'], [data-widget-part='memory']) > summary > :is(.meter, .emptyMeter) { display: none; }
-.system[data-meter-size='large'] :is([data-widget-part='cpu'], [data-widget-part='gpu'], [data-widget-part='memory']) > summary > :is(.meter, .emptyMeter) { height: 8px; }
+.system[data-meter-size='hidden'] .inlineUsage > :is(.meter, .emptyMeter) { display: none; }
+.system[data-meter-size='large'] .inlineUsage > :is(.meter, .emptyMeter) { height: 8px; }
 .ioDetails > summary {
   display: flex;
   align-items: center;
@@ -775,6 +779,19 @@
   .chartValue, .chartDate { overflow-wrap: normal; }
   .systemSection > .systemSummary { padding-inline: .4rem; column-gap: .25rem; }
   .systemPreview strong { font-size: .9rem; }
+}
+@container devicePanel (max-width: 14rem) {
+  .systemSection > .systemSummary:has(.inlineUsage) {
+    column-gap: .15rem;
+    padding-inline: .2rem;
+  }
+  .systemSummary:has(.inlineUsage) .systemName { font-size: .8rem; }
+  .systemSummary:has(.inlineUsage) > svg { width: .75rem; }
+  .systemPreview .inlineUsage { gap: .15rem; }
+  .systemPreview strong { font-size: .85rem; }
+}
+@media (max-width: 19rem) {
+  :global(html:not([data-desktop-widget])) .system { padding-inline: .35rem; }
 }
 @media (max-height: 26rem), (max-width: 19rem) {
   :global(html[data-desktop-widget]) .panel { gap: .6rem; }

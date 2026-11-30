@@ -1618,7 +1618,7 @@ async function checkResponsiveWidgets() {
       return page;
     }
     const page = await open(), web = await open();
-    const sample = { browserScope: 'fixture/pc-a', system: workstationReadings({ drives, network, hardware, ram: 25, memoryAvailableBytes: 47 * gib }),
+    const sample = { browserScope: 'fixture/pc-a', system: workstationReadings({ drives, network, hardware, ram: 25, swap: 33.7, memoryAvailableBytes: 47 * gib }),
       sensors: { ...fixture.sensors, gpuTemp: 58.5 }, mirabox: fixture.mirabox,
       localMira: contract.readLocalMiraBox({...localMira, updatedAt: Date.now()}) };
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
@@ -1724,50 +1724,75 @@ async function checkResponsiveWidgets() {
     await page.setViewportSize({ width: 270, height: 274 });
     await web.setViewportSize({ width: 390, height: 844 });
     const client = page.locator('main[data-compact-system]');
-    const clientBox = await client.boundingBox();
-    assert(clientBox && await client.evaluate(el => el.scrollTop) === 0);
-    for (const panel of [page, web]) {
+    async function checkInlineMeter(row, label, value, secondary) {
+      const meter = row.locator('progress');
+      assert.equal(await meter.count(), 1, label + ' has one usage bar');
+      assert.equal(await meter.getAttribute('aria-label'), label);
+      assert.equal(await meter.getAttribute('max'), '100');
+      assert.equal(await meter.getAttribute('value'), String(value));
+      const title = await row.getByText(label.replace(/ 사용률$/, ''), { exact: true }).boundingBox();
+      const usage = await row.getByText(value + '%', { exact: true }).boundingBox();
+      const bar = await meter.boundingBox();
+      const detail = secondary && await secondary.boundingBox();
+      assert(title && usage && bar && bar.width >= 12 && bar.height > 0 && (!secondary || detail), label + ' has a visible reading and bar');
+      const pieces = detail ? [title, usage, bar, detail] : [title, usage, bar];
+      assert(Math.max(...pieces.map(box => box.y)) < Math.min(...pieces.map(box => box.y + box.height)),
+        label + ' shows the usage bar on the same line as its readings');
+      assert(title.x + title.width <= usage.x + 1 && usage.x + usage.width <= bar.x + 1 && (!detail || bar.x + bar.width <= detail.x + 1),
+        label + ' places its bar between the percentage and optional secondary reading without overlap');
+      const box = await row.boundingBox();
+      assert(box && pieces.every(rect => rect.x >= box.x - 1 && rect.x + rect.width <= box.x + box.width + 1),
+        label + ' keeps the full width of each reading and meter inside its row');
+    }
+    async function checkSystemMeters(panel) {
+      const {width, height} = panel.viewportSize();
       assert.equal(await panel.locator('[data-widget-part="usage-history"]').count(), 0);
       for (const [part, label, value, secondary] of [['cpu', 'CPU 사용률', 0, '0 °C'],
         ['gpu', 'GPU 사용률', 39.5, '58.5 °C'], ['memory', '메모리', 25, '47 GiB 남음']]) {
         const row = summary(part, panel);
-        const meter = panel.locator(`progress[aria-label="${label}"]`);
-        assert.equal(await meter.count(), 1, label + ' has one meter even when details are closed');
-        assert.equal(await meter.getAttribute('max'), '100');
-        assert.equal(await meter.getAttribute('value'), String(value));
-        const usage = await row.getByText(value + '%', { exact: true }).boundingBox();
+        assert.equal(await panel.locator(`progress[aria-label="${label}"]`).count(), 1, label + ' has no second bar below its row');
         const detail = row.locator(part === 'memory' ? '[data-memory-available]' : '[data-widget-part="thermal-cards"]');
         assert((await detail.textContent()).includes(secondary), label + ': ' + secondary);
-        const detailBox = await detail.boundingBox();
-        const bar = await meter.boundingBox();
-        assert(usage && detailBox && bar && bar.width > 0 && bar.height > 0);
-        assert(Math.max(usage.y, detailBox.y) < Math.min(usage.y + usage.height, detailBox.y + detailBox.height),
-          `${label} in ${panel === page ? 'desktop' : 'web'}: readings should share a line (${JSON.stringify([usage, detailBox])})`);
-        assert(usage.x + usage.width <= detailBox.x + 1, label + ' readings do not overlap');
-        assert(bar.y >= Math.max(usage.y + usage.height, detailBox.y + detailBox.height) - 1, label + ' meter is below both readings');
-        if (panel === page) {
-          const box = await row.boundingBox();
-          for (const rect of [box, bar, usage, detailBox]) assert(rect && rect.y >= clientBox.y && rect.y + rect.height <= clientBox.y + clientBox.height + 1
-            && rect.x >= clientBox.x && rect.x + rect.width <= clientBox.x + clientBox.width + 1, label + ' fits the initial small viewport');
-        }
+        await checkInlineMeter(row, label, value, detail);
+        const box = await row.boundingBox();
+        assert(box.x >= -1 && box.x + box.width <= width + 1, label + ' fits the viewport width');
+        if (panel === page) assert(box.y >= 0 && box.y + box.height <= height + 1, label + ' fits the initial small viewport');
       }
+      if (panel === page) assert.equal(await client.evaluate(el => el.scrollTop), 0, 'three primary readings fit without scrolling');
+      const commit = panel.locator('[data-widget-part="commit"]');
+      assert.equal(await commit.isVisible(), false);
+      await summary('memory', panel).click();
+      await commit.scrollIntoViewIfNeeded();
+      await checkInlineMeter(commit, '커밋 메모리', 33.7);
+      assert.equal(await panel.getByRole('progressbar', { name: '커밋 메모리' }).count(), 1);
+      await summary('memory', panel).click();
     }
-    assert.equal(await client.evaluate(el => el.scrollTop), 0);
+    await checkSystemMeters(page);
+    // Effective CSS viewport of the small Windows widget with WebView2 at 125% zoom.
+    await page.setViewportSize({ width: 216, height: 219 });
+    await client.evaluate(el => { el.scrollTop = 0; });
+    await checkSystemMeters(page);
+    await page.setViewportSize({ width: 270, height: 274 });
+    await checkSystemMeters(web);
     await web.setViewportSize({ width: 250, height: 360 });
-    const narrowMemory = summary('memory', web);
-    const percentBox = await narrowMemory.getByText('25%', { exact: true }).boundingBox();
-    const availableBox = await narrowMemory.locator('[data-memory-available]').boundingBox();
-    assert(percentBox && availableBox && Math.max(percentBox.y, availableBox.y) <
-      Math.min(percentBox.y + percentBox.height, availableBox.y + availableBox.height), 'RAM readings fit even at 250px');
+    await checkSystemMeters(web);
     await web.setViewportSize({ width: 390, height: 844 });
     const browserMeter = summary('cpu', web).getByRole('progressbar', { name: 'CPU 사용률' });
     const meterSetting = web.getByRole('combobox', { name: '사용량 막대' });
+    const webMemory = summary('memory', web);
+    const commitMeter = web.locator('[data-widget-part="commit"] progress');
+    await webMemory.click();
     const normalHeight = (await browserMeter.boundingBox()).height;
+    const normalCommitHeight = (await commitMeter.boundingBox()).height;
     await meterSetting.selectOption('large');
     assert((await browserMeter.boundingBox()).height > normalHeight);
+    assert((await commitMeter.boundingBox()).height > normalCommitHeight);
     await meterSetting.selectOption('hidden');
     assert.equal(await browserMeter.isVisible(), false);
+    assert.equal(await commitMeter.isVisible(), false);
     assert(await summary('cpu', web).getByText('0%', { exact: true }).isVisible(), 'hiding bars preserves the reading');
+    assert(await web.locator('[data-widget-part="commit"]').getByText('33.7%', { exact: true }).isVisible());
+    await webMemory.click();
     sample.browserScope = 'fixture/pc-b';
     await render(web, 'system', false);
     await browserMeter.waitFor();
