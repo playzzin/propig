@@ -50,6 +50,7 @@ export type LocalMiraKey = {
   title: string | null;
   art: string | null;
   mode: 'local' | 'confirm' | 'hardware';
+  unavailableReason: 'physical-only' | 'local-target-unavailable' | 'plugin-unavailable' | null;
 };
 export type LocalMiraPage = { id: string; number: number };
 export type LocalMiraProfile = { id: string; title: string | null; preferredPageId: string; pages: LocalMiraPage[] };
@@ -76,6 +77,7 @@ export type LocalMiraBox = {
   navigation: LocalMiraNavigation | null;
   settings: LocalMiraSettings | null;
   syncRevision: string | null;
+  unavailableReason: 'unsupported-device' | null;
 };
 export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null };
 
@@ -197,11 +199,15 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
       ? 'data:image/png;base64,' + key.art : null;
     const mode = key.mode === 'local' && ['앱', '웹', '폴더'].includes(kind) ? 'local'
       : key.mode === 'confirm' && kind === 'GitHub' ? 'confirm' : 'hardware';
-    slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art, mode });
+    const unavailableReason = mode !== 'hardware' ? null :
+      key.unavailableReason === 'local-target-unavailable' && (kind === '앱' || kind === '폴더') ? key.unavailableReason :
+        key.unavailableReason === 'plugin-unavailable' && (kind === 'GitHub' || kind === 'Codex') ? key.unavailableReason : 'physical-only';
+    slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art, mode, unavailableReason });
   }
   return { updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null,
     slots: [...slots.values()], navigation, settings,
-    syncRevision: online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null };
+    syncRevision: online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null,
+    unavailableReason: !hasPage && deck.unavailableReason === 'unsupported-device' ? deck.unavailableReason : null };
 }
 
 function readHardware(value: unknown): PcHardware | null {

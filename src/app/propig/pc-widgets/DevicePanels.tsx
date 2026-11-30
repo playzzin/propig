@@ -610,6 +610,12 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
   </div>;
 }
 
+const miraKeyHints = {
+  'physical-only': ['기기 전용', 'Stream Dock 기기에서 사용할 수 있는 키가 있습니다.'],
+  'local-target-unavailable': ['대상 없음', '이 PC에서 찾거나 확인할 수 없는 로컬 대상이 있습니다.'],
+  'plugin-unavailable': ['플러그인 없음', '이 PC에서 필요한 플러그인을 찾을 수 없는 키가 있습니다.'],
+} as const;
+
 export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, result, pendingPress, resultPress, settings, localSettingsRequest, onSettings, onRefresh, onPress,
   onBrowse, onFollow, onControls, onSyncChange, onMonitorChange}: StandaloneMiraProps) {
   const panelId = useId();
@@ -632,13 +638,17 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
     : deck.online === false ? '기기 오프라인' : stale ? '새로고침 필요'
       : deck.online === true ? '기기 연결됨' : '기기 연결 미확인';
   const press = pendingPress ?? resultPress;
+  const keyHints = new Set(deck?.slots.flatMap(key => key.unavailableReason ? [miraKeyHints[key.unavailableReason][1]] : []));
+  const unsupportedDevice = deck?.unavailableReason === 'unsupported-device';
   const message = result || (waiting ? (pendingPress ? '실행을 요청하고 창 위치를 확인하는 중…'
     : syncWaiting ? 'Stream Dock XL 전환을 요청하고 기기에서 결과를 확인하는 중…' : 'Windows에 요청하는 중…')
     : (!deck ? '이 PC의 MiraBox를 확인하는 중입니다.'
-      : !deck.hasPage ? '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.'
+      : unsupportedDevice ? 'Stream Dock에서 XL을 선택해야 키를 사용할 수 있습니다.'
+        : !deck.hasPage ? '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.'
         : deck.navigation?.following === false && syncEnabled ? '기기 활성 페이지로 돌아가거나 기기 동기화를 끄면 키를 실행할 수 있습니다.'
           : deck.online !== true || stale ? '기기 연결을 확인하고 새로고침해 주세요.'
-            : slots.size ? (deck.navigation?.following === false ? '고정한 페이지' : '현재 페이지') + ' · ' + slots.size + '개 키'
+            : keyHints.size ? [...keyHints].join(' ')
+              : slots.size ? (deck.navigation?.following === false ? '고정한 페이지' : '현재 페이지') + ' · ' + slots.size + '개 키'
               : '현재 페이지에 등록된 키가 없습니다.'));
   const status = press ? `${press.name} · ${message}` : message;
   return <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox" data-page-navigation={!!deck?.navigation || undefined}>
@@ -675,7 +685,10 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
         const kind = key && (slotLabels.get(key.kind) ?? '등록 키');
         const title = key?.title || kind;
         const mode = key?.mode ?? 'empty';
-        const description = `${index + 1}번 키, ${title ?? '비어 있음'}${mode === 'hardware' ? ', 장치 전용' : ''}`;
+        const hint = key?.unavailableReason ? miraKeyHints[key.unavailableReason][0]
+          : mode === 'hardware' ? miraKeyHints['physical-only'][0] : key && !layoutId ? '실행 대기' : key && stale ? '새로고침 필요'
+            : mode === 'local' && deck?.online !== true ? '기기 연결 필요' : null;
+        const description = `${index + 1}번 키, ${title ?? '비어 있음'}${hint ? ', ' + hint : ''}`;
         const runnable = !!layoutId && !stale && (mode === 'confirm' || (mode === 'local' && deck?.online === true));
         const face = key && <>
           <MiraKeyArt key={key.art} src={key.art} icon={localSlotIcons[kind!] ?? Keyboard} />
@@ -687,7 +700,10 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
             aria-busy={feedback === 'pending' || undefined}
             aria-label={description + (mode === 'confirm' ? ' 실행 확인' : ' 실행')}
             onClick={() => { if (!waiting) onPress(index, layoutId, title ?? `${index + 1}번 키`); }}>{face}</button>
-            : <span className={styles.localKeyFace}><span className={styles.srOnly}>{description}</span><span className={styles.readOnlyFace} aria-hidden="true">{face}</span></span>}
+            : <span className={styles.localKeyFace} data-hint={!!hint || undefined}><span className={styles.srOnly}>{description}</span>
+                <span className={styles.readOnlyFace} aria-hidden="true">{face}</span>
+                {hint && <span className={styles.localKeyHint} aria-hidden="true">{hint}</span>}
+              </span>}
         </li>;
       })}
     </ol>

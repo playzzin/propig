@@ -392,6 +392,15 @@
 .localMiraKeys > li[data-feedback='result'] { background: color-mix(in srgb, var(--pc-accent) 16%, var(--pc-tile)); }
 .localMiraKeys button:focus-visible { outline-offset: 1px; z-index: 1; }
 .localKeyFace :is(img, svg) { display: block; width: min(100%, 42px); height: 100%; max-height: 42px; object-fit: contain; }
+.localKeyFace[data-hint] { grid-template-rows: minmax(0, 1fr) auto auto; }
+.localKeyHint {
+  max-width: 100%;
+  color: var(--pc-ink);
+  font-size: .63rem;
+  line-height: 1.1;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
 .localKeyTitle {
   max-width: 100%;
   min-width: 0;

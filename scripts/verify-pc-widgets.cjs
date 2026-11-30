@@ -63,6 +63,7 @@ const localMira = {
     { index: 7, kind: '웹', title: '테스트 링크', art: fixtureArt, mode: 'local' },
     { index: 8, kind: '폴더', title: '테스트 폴더', art: 'https://example.invalid/private.png', mode: 'local' },
     { index: 21, kind: '단축키', title: '테스트 단축키', art: 'iVBORw0KGgo=', mode: 'hardware' },
+    { index: 23, kind: '앱', title: '테스트 로컬 앱', mode: 'hardware', unavailableReason: 'local-target-unavailable' },
     { index: 30, kind: 'GitHub', title: '테스트 알림', mode: 'confirm' },
     { index: 31, kind: '앱', title: '테스트 앱', mode: 'local' },
   ],
@@ -187,7 +188,8 @@ function checkDecoder() {
     ...fixture, localMiraBox: localMira, mirabox: {...fixture.mirabox, profileTitle: localMira.profileTitle,
       profileRecords: localMira.profiles, deviceActive: localMira.deviceActive, selected: localMira.selected, following: true,
       syncRevision, settings: syncingMira.settings,
-      slots: [{index: 7, label: '웹', runnable: true, title: '테스트 링크', art: fixtureArt}]},
+      unavailableReason: 'unsupported-device',
+      slots: [{index: 7, label: '웹', runnable: true, title: '테스트 링크', art: fixtureArt, unavailableReason: 'physical-only'}]},
   });
   assert.equal(withPrivateMira.localMiraBox, undefined);
   assert.equal(withPrivateMira.mirabox.profileTitle, undefined);
@@ -197,13 +199,18 @@ function checkDecoder() {
   assert.equal(withPrivateMira.mirabox.following, undefined);
   assert.equal(withPrivateMira.mirabox.syncRevision, undefined);
   assert.equal(withPrivateMira.mirabox.settings, undefined);
+  assert.equal(withPrivateMira.mirabox.unavailableReason, undefined);
   assert.deepEqual(withPrivateMira.mirabox.slots, [{index: 7, label: '웹', runnable: true}]);
   const localDeck = contract.readLocalMiraBox({
     ...localMira, slots: [...localMira.slots, {index: 7, kind: '앱'}, {index: 32, kind: '앱'}],
   });
-  assert.equal(localDeck.slots.length, 5);
+  assert.equal(localDeck.slots.length, 6);
   assert.equal(localDeck.slots[0].art, 'data:image/png;base64,' + fixtureArt);
   assert.equal(localDeck.slots[1].art, null);
+  assert.equal(localDeck.slots.find(key => key.index === 21).unavailableReason, 'physical-only');
+  assert.equal(localDeck.slots.find(key => key.index === 23).unavailableReason, 'local-target-unavailable');
+  assert.equal(contract.readLocalMiraBox({...localMira, hasPage: false, unavailableReason: 'unsupported-device'}).unavailableReason, 'unsupported-device');
+  assert.equal(contract.readLocalMiraBox({...localMira, unavailableReason: 'unsupported-device'}).unavailableReason, null);
   assert.equal(contract.readLocalMiraBox({...localMira, online: false}).layoutId, null);
   assert.equal(contract.readLocalMiraBox({...localMira, hasPage: false}).slots.length, 0);
   assert.deepEqual(localDeck.navigation.selected, firstLocation);
@@ -1752,6 +1759,20 @@ async function checkResponsiveWidgets() {
     delete sample.resultPress;
     delete sample.pressResult;
     const activeDeck = sample.localMira;
+    await render(page, 'mirabox-local');
+    for (const [index, hint] of [[21, '기기 전용'], [23, '대상 없음']]) {
+      const face = cells.nth(index);
+      await face.getByText(hint, {exact: true}).waitFor();
+      assert.equal(await face.getByRole('button').count(), 0);
+      assert((await face.getAttribute('title')).includes(hint));
+    }
+    await page.getByText(/이 PC에서 찾거나 확인할 수 없는 로컬 대상이 있습니다/).waitFor();
+    sample.localMira = contract.readLocalMiraBox({ ...localMira, updatedAt: Date.now(), hasPage: false,
+      unavailableReason: 'unsupported-device', online: null, profiles: [], selected: null, deviceActive: null });
+    await render(page, 'mirabox-local');
+    await page.getByRole('status').filter({hasText: 'Stream Dock에서 XL을 선택해야 키를 사용할 수 있습니다.'}).waitFor();
+    sample.localMira = activeDeck;
+    await render(page, 'mirabox-local');
     await secondTab.focus();
     sample.localMira = contract.readLocalMiraBox({...manualMira, deviceActive: secondLocation, updatedAt: Date.now()});
     await render(page, 'mirabox-local');

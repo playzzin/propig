@@ -27,7 +27,8 @@ internal static class PcMiraBoxDevice
     internal static string PressConfirmed(long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
         Installed.PressConfirmed(layout, index, connected, confirm);
     internal static Reader CreateLocalReader(PcMiraBoxPreferenceStore? preferences = null) =>
-        new(VendorHome, Start, local: true, controls: new PcMiraBoxStreamDock(VendorApps), preferences: preferences);
+        new(VendorHome, Start, local: true, controls: new PcMiraBoxStreamDock(VendorApps), preferences: preferences,
+            activatePackage: PcMiraBoxTarget.ActivatePackage);
     internal static string OpenControls()
     {
         try
@@ -56,10 +57,11 @@ internal static class PcMiraBoxDevice
         internal string? PinKey => Serial == null ? null :
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{Model}/{Serial}")));
     }
-    private sealed record Command(string Target, string? Argument = null, bool Shell = false, string? Shortcut = null)
+    private sealed record Command(string Target, string? Argument = null, bool Shell = false, string? Shortcut = null, PcMiraBoxTarget? LocalTarget = null)
     {
         internal ProcessStartInfo StartInfo()
         {
+            if (LocalTarget != null) return LocalTarget.StartInfo();
             var info = new ProcessStartInfo(Target) { UseShellExecute = Shell };
             if (Argument != null) info.ArgumentList.Add(Argument);
             return info;
@@ -68,6 +70,8 @@ internal static class PcMiraBoxDevice
     private sealed record Key(int Index, string Label, string Id, string Type, Command? Command)
     {
         public string? BindingHash { get; init; }
+        public string? UnavailableReason { get; init; }
+        public string? WebHost { get; init; }
         public string Mode => Command == null ? "hardware" : Label is "앱" or "웹" or "폴더" ? "local" : "confirm";
     }
     private sealed record Layout(Selection Device, string Page, Key[] Keys)
@@ -87,7 +91,7 @@ internal static class PcMiraBoxDevice
 
     internal sealed class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
         Func<bool?>? presence = null, Func<long>? clock = null, IPcMiraBoxControls? controls = null,
-        PcMiraBoxPreferenceStore? preferences = null)
+        PcMiraBoxPreferenceStore? preferences = null, Func<string, uint>? activatePackage = null)
     {
         private readonly object gate = new();
         private readonly byte[] viewSalt = local ? RandomNumberGenerator.GetBytes(16) : [];
@@ -105,6 +109,10 @@ internal static class PcMiraBoxDevice
             internal bool Matches(SwitchTarget? other) => other != null && Name == other.Name && Pages.SequenceEqual(other.Pages) && Layout.Matches(other.Layout);
         }
         private const string Changed = "키 배치가 변경되었거나 확인 시간이 지났습니다. 현재 페이지를 다시 확인해 주세요.";
+        internal const string LocalTargetUnavailable = "이 키의 로컬 대상을 찾거나 확인할 수 없습니다.";
+        internal const string LocalTargetChanged = "이 키의 로컬 대상이 변경되었거나 사라졌습니다. 새로고침해 주세요.";
+        internal const string OnlineRequired = "이 키는 온라인 화면에서 실행할 수 있습니다.";
+        internal const string UnsupportedDevice = "Stream Dock에서 XL을 선택해야 키를 사용할 수 있습니다.";
         internal const string FollowToRun = "기기 활성 페이지로 돌아간 뒤 키를 실행해 주세요.";
         internal const string SyncConfirmed = "같은 Stream Dock XL에서 요청한 프로필과 페이지를 확인했습니다.";
         internal const string SyncChanged = "기기 또는 페이지가 변경되었거나 측정값이 오래되었습니다. 새로고침한 뒤 다시 선택해 주세요.";
@@ -219,7 +227,8 @@ internal static class PcMiraBoxDevice
             catalogue = [];
             try
             {
-                if (local && ReadSelection(root, local: true) is { Model: "XL" } device)
+                var device = local ? ReadSelection(root, local: true) : null;
+                if (device is { Model: "XL" })
                 {
                     online = presence == null ? PhysicalPresence(device) : presence();
                     var directory = Path.Combine(root, "profiles");
@@ -258,6 +267,11 @@ internal static class PcMiraBoxDevice
                     }
                     return new(time, online, layout != null, displayed == null ? null : revision, selected?.Record.Title, layout?.Faces ?? [],
                         catalogue.Select(profile => profile.Record).ToArray(), active, pinnedLocation ?? active, pinned == null) { SyncRevision = syncOffer?.Id };
+                }
+                if (device != null)
+                {
+                    Authorize(null);
+                    return new(time, null, false, null, null, [], [], null, null, true) { UnavailableReason = "unsupported-device" };
                 }
             }
             catch (Exception e) when (Unavailable(e)) { }
@@ -471,7 +485,7 @@ internal static class PcMiraBoxDevice
         internal Task<string> PressLocalOnMonitor(long layout, int index, Func<bool> connected, Func<string, bool> confirm,
             PcMiraBoxMonitor monitor, string? monitorId, bool localOnly = false, nint hostMonitor = 0) => Run(layout, index, connected, confirm,
                 (command, kind, validate) => monitor.LaunchOnDisplay(command.StartInfo(), kind, monitorId, dispatch, connected,
-                    validate, hostMonitor, command.Shortcut),
+                    validate, hostMonitor, command.Shortcut, command.LocalTarget?.AppId, command.LocalTarget?.Packaged == true ? activatePackage : null),
                 localOnly);
 
         private async Task<string> Run(long layout, int index, Func<bool>? connected, Func<string, bool>? confirm,
@@ -488,7 +502,7 @@ internal static class PcMiraBoxDevice
                 }
                 var approvedKey = key!;
                 if (localOnly && approvedKey.Label is not ("앱" or "폴더"))
-                    return "이 키는 온라인 화면 또는 Stream Dock에서 사용할 수 있습니다.";
+                    return OnlineRequired;
                 var needsConfirmation = local ? approvedKey.Mode == "confirm" : confirm != null;
                 if (needsConfirmation && confirm?.Invoke(approvedKey.Label) != true) return "키 실행을 취소했습니다.";
 
@@ -506,7 +520,8 @@ internal static class PcMiraBoxDevice
                     else
                     {
                         if (ValidateLaunch() is string error) return error;
-                        dispatch(command.StartInfo());
+                        if (command.LocalTarget is { Packaged: true, AppId: { } appId } && activatePackage != null) activatePackage(appId);
+                        else dispatch(command.StartInfo());
                         return approvedKey.Label switch
                         {
                             "웹" => "기본 브라우저에 이 키의 웹 페이지 열기를 요청했습니다.",
@@ -528,11 +543,19 @@ internal static class PcMiraBoxDevice
             const string disconnected = "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
             if ((local || connected != null) && connected?.Invoke() != true) return disconnected;
             if (layout <= 0 || layout != revision || index is < 0 or >= 32 || !confirmed && Ticks() - observedAt > 15_000) return Changed;
+            Selection? selected = null;
+            if (local)
+            {
+                try { selected = ReadSelection(root, local: true); }
+                catch (Exception e) when (Unavailable(e)) { }
+                if (selected == null) return Changed;
+                if (selected.Model != "XL") return UnsupportedDevice;
+            }
             Layout? current;
             bool? online;
             if (local && pinned is { } pin)
             {
-                var device = ReadSelection(root, local: true);
+                var device = selected;
                 var settings = preferences?.Read();
                 if (device == null || !device.SameDevice(catalogueDevice) || settings?.SyncDevice != false || PinFor(device, settings) != pin)
                 {
@@ -550,15 +573,19 @@ internal static class PcMiraBoxDevice
                 current = fresh?.Layout;
                 if (current != null && current.Device != ReadSelection(root, local)) current = null;
             }
+            key = current?.Keys.FirstOrDefault(k => k.Index == index);
             if (online == false || current == null || !current.Matches(displayed))
             {
+                var changedTarget = local && current != null && displayed != null && current.Device == displayed.Device && current.Page == displayed.Page &&
+                    displayed.Keys.FirstOrDefault(k => k.Index == index)?.Command?.LocalTarget is { } previous &&
+                    key?.Command?.LocalTarget != previous;
                 displayed = null;
                 revision = 0;
-                return online == false ? "선택한 MiraBox가 이 PC에서 분리되었습니다." : Changed;
+                return online == false ? "선택한 MiraBox가 이 PC에서 분리되었습니다." : changedTarget ? LocalTargetChanged : Changed;
             }
-            key = current.Keys.FirstOrDefault(k => k.Index == index);
             if (key == null) return "이 위치에는 등록된 키가 없습니다.";
-            if (key.Command == null) return "이 키의 동작은 Stream Dock에서 사용할 수 있습니다.";
+            if (key.Command == null) return key.UnavailableReason == "local-target-unavailable" ? LocalTargetUnavailable
+                : "이 키의 동작은 Stream Dock에서 사용할 수 있습니다.";
             if ((confirmed || local && key.Mode == "local") && online != true)
                 return "MiraBox 연결을 확인한 뒤 다시 시도해 주세요.";
             return connected?.Invoke() == false ? disconnected : null;
@@ -568,10 +595,12 @@ internal static class PcMiraBoxDevice
     private static Selection? ReadSelection(string root, bool local)
     {
         var configDirectory = Path.Combine(root, "config");
-        if (local && (!PlainDirectory(root) || !PlainDirectory(configDirectory) || !PlainDirectory(Path.Combine(root, "profiles")))) return null;
+        if (local && (!PlainDirectory(root) || !PlainDirectory(configDirectory))) return null;
         var config = Encoding.UTF8.GetString(ReadBytes(Path.Combine(configDirectory, "StreamDockConfig.ini"), 131072)).TrimStart('\uFEFF');
         var model = Setting(config, "StreamDockCurrentDevice", "Device");
         if (model == null || !Regex.IsMatch(model, @"\A[A-Za-z0-9 _\[\]-]{1,64}\z")) return null;
+        if (local && model != "XL") return new(model, null, "");
+        if (local && !PlainDirectory(Path.Combine(root, "profiles"))) return null;
         var serial = Setting(config, "StreamDockCurrentDevice", model + @"\SerialNumber");
         if (serial != null && !Regex.IsMatch(serial, @"\A[A-Za-z0-9_-]{1,80}\z")) return null;
         var section = model.Replace("[", "").Replace("]", "").Replace(" ", "") + serial + "DeviceConfig";
@@ -615,11 +644,12 @@ internal static class PcMiraBoxDevice
         if (pageDir == null) return null;
         using var child = pageDir == dir ? null : Manifest(pageDir);
         var actions = Field(pageDir == dir ? profile : child?.RootElement ?? default, "Actions");
-        return actions.ValueKind == JsonValueKind.Object ? BuildLayout(device, page, dir, pageDir, actions, local, withArt, withFaces) : null;
+        var ownedLocal = local && device.Serial != null && Str(profile, "DeviceSerialNumber") == device.Serial;
+        return actions.ValueKind == JsonValueKind.Object ? BuildLayout(device, page, dir, pageDir, actions, local, ownedLocal, withArt, withFaces) : null;
     }
 
     private static Layout? BuildLayout(Selection device, string page, string dir, string pageDir, JsonElement actions, bool local,
-        bool withArt, bool withFaces = false)
+        bool ownedLocal, bool withArt, bool withFaces = false)
     {
         var keys = new List<Key>();
         var faces = new List<PcLocalMiraKey>();
@@ -629,7 +659,7 @@ internal static class PcMiraBoxDevice
             if (!Coordinate(action.Name, out var x, out var y) || action.Value.ValueKind != JsonValueKind.Object) continue;
             // The XL profile uses column,row. Its panel has 8 columns and 4 rows.
             if (x >= 8 || y >= 4 || !seen.Add(y * 8 + x)) return null;
-            var key = Binding(y * 8 + x, action.Value);
+            var key = Binding(y * 8 + x, action.Value, local, ownedLocal);
             key = key with { BindingHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(action.Value.GetRawText()))) };
             keys.Add(key);
             if (withFaces) faces.Add(Face(key, action.Value, dir, pageDir, withArt));
@@ -682,7 +712,8 @@ internal static class PcMiraBoxDevice
                     keyCount += actions.EnumerateObject().Count(action =>
                         Coordinate(action.Name, out _, out _) && action.Value.ValueKind == JsonValueKind.Object);
                     if (id == device.Profile && page == selectedPage && device.Model == "XL")
-                        current = BuildLayout(device, page, dir, pageDirectory, actions, local, withArt: false);
+                        current = BuildLayout(device, page, dir, pageDirectory, actions, local,
+                            local && device.Serial != null && Str(profile, "DeviceSerialNumber") == device.Serial, withArt: false);
                 }
             }
             return new(profileCount, pageCount, keyCount, online, current);
@@ -761,7 +792,7 @@ internal static class PcMiraBoxDevice
         if (withArt && name is { Length: <= 160 } && Regex.IsMatch(name, @"\A[\p{L}\p{N} _.-]+\.(png|jpe?g|bmp|gif|ico)\z",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             art = ReadArt(page, name) ?? (profile == page ? null : ReadArt(profile, name));
-        return new(key.Index, key.Label, DisplayTitle(Str(state, "Title")), art, key.Mode);
+        return new(key.Index, key.Label, DisplayTitle(Str(state, "Title")) ?? DisplayTitle(key.WebHost), art, key.Mode, key.UnavailableReason);
     }
 
     private static string? DisplayTitle(string? value)
@@ -802,37 +833,55 @@ internal static class PcMiraBoxDevice
     }
 
     private const string GitHubPrefix = "com.local.mirabox.github.";
-    private static Key Binding(int index, JsonElement action)
+    private static Key Binding(int index, JsonElement action, bool local, bool ownedLocal)
     {
         var uuid = Str(action, "UUID") ?? "";
         var id = Str(action, "ActionID") ?? "";
         var settings = Field(action, "Settings");
         Command? command = null;
+        string? reason = null, webHost = null;
         string label;
+        var valid = Str(action, "Controller") is null or "" or "Keypad" && id.Length <= 128 && uuid.Length <= 200;
         if (uuid == "com.hotspot.streamdock.system.website")
         {
             label = "웹";
             var path = Str(settings, "path");
-            if (Field(settings, "openInBrowser").ValueKind == JsonValueKind.True && string.IsNullOrEmpty(Str(settings, "browser"))
-                && path is { Length: > 0 and <= 8192 } && !path.Any(char.IsControl) && path.IndexOfAny(['"', '\\']) < 0
+            if (path is { Length: > 0 and <= 8192 } && !path.Any(char.IsControl) && path.IndexOfAny(['"', '\\']) < 0
                 && Uri.TryCreate(path, UriKind.Absolute, out var url) && url.Scheme is "http" or "https"
                 && url.Host.Length > 0 && url.UserInfo.Length == 0)
-                command = new(url.AbsoluteUri, Shell: true);
+            {
+                if (local) webHost = url.Host;
+                if (Field(settings, "openInBrowser").ValueKind == JsonValueKind.True && string.IsNullOrEmpty(Str(settings, "browser")))
+                    command = new(url.AbsoluteUri, Shell: true);
+            }
         }
         else if (uuid == "com.hotspot.streamdock.system.open")
         {
             label = "앱";
-            try
+            if (ownedLocal && valid)
             {
-                var path = LocalPath(Str(settings, "path"));
-                if (path != null && Directory.Exists(path))
+                if (PcMiraBoxTarget.Resolve(Str(settings, "path")) is { } target)
                 {
-                    label = "폴더";
-                    command = new(Path.Combine(Windows, "explorer.exe"), path);
+                    if (target.Folder != null) label = "폴더";
+                    command = new(target.Executable, LocalTarget: target);
                 }
-                else if (path != null && File.Exists(path)) command = App(path);
+                else reason = "local-target-unavailable";
             }
-            catch (Exception e) when (Unavailable(e)) { }
+            else if (valid)
+            {
+                try
+                {
+                    var path = LocalPath(Str(settings, "path"));
+                    if (path != null && Directory.Exists(path))
+                    {
+                        label = "폴더";
+                        command = new(Path.Combine(Windows, "explorer.exe"), path);
+                    }
+                    else if (path != null && File.Exists(path)) command = SharedApp(path);
+                }
+                catch (Exception e) when (Unavailable(e)) { }
+                if (local && command == null) reason = "local-target-unavailable";
+            }
         }
         else if (uuid.StartsWith(GitHubPrefix, StringComparison.Ordinal))
         {
@@ -842,8 +891,9 @@ internal static class PcMiraBoxDevice
         else if (uuid.StartsWith("com.local.mirabox.codex.desktop.", StringComparison.Ordinal)) label = "Codex";
         else if (uuid == "com.hotspot.streamdock.system.hotkey") label = "단축키";
         else label = "동작";
-        if (Str(action, "Controller") is not (null or "" or "Keypad") || id.Length > 128 || uuid.Length > 200) command = null;
-        return new(index, label, id, uuid, command);
+        if (!valid) command = null;
+        return new(index, label, id, uuid, command) { WebHost = webHost,
+            UnavailableReason = local && command == null ? reason ?? "physical-only" : null };
     }
 
     private static string? LocalPath(string? text)
@@ -873,7 +923,8 @@ internal static class PcMiraBoxDevice
         return allowed;
     }
 
-    private static Command? App(string path)
+    // The shared command authority keeps its existing executable and argument restrictions.
+    private static Command? SharedApp(string path)
     {
         string? argument = null;
         string? shortcut = null;

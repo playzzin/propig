@@ -439,6 +439,11 @@ if (args is ["--mira-stage3-monitor-live"])
     await MiraBoxStage3Checks.VerifyLiveMonitor();
     return;
 }
+if (args is ["--mira-targets-live"])
+{
+    await MiraBoxStage3Checks.VerifyLiveTargets();
+    return;
+}
 if (args is ["--mira-stage3-device-readback"])
 {
     await MiraBoxStage3Checks.VerifyLiveDeviceReadBack();
@@ -449,6 +454,8 @@ if (args is ["--mirabox-readonly"])
     var reader = PcMiraBoxDevice.CreateLocalReader();
     var deck = reader.ReadLocal();
     Console.WriteLine($"XL page={deck.HasPage}, connected={deck.Online}, filled={deck.Slots.Length}, titled={deck.Slots.Count(key => key.Title != null)}, art={deck.Slots.Count(key => key.Art != null)}");
+    foreach (var group in deck.Slots.GroupBy(key => (key.Kind, key.Mode, key.UnavailableReason)))
+        Console.WriteLine($"Key kind={group.Key.Kind}, mode={group.Key.Mode}, reason={group.Key.UnavailableReason ?? "-"}, count={group.Count()}");
     Console.WriteLine($"XL catalog profiles={deck.Profiles.Length}, pages={deck.Profiles.Sum(profile => profile.Pages.Length)}, following={deck.Following && deck.Selected == deck.DeviceActive}");
     var alternate = deck.Profiles.SelectMany(profile => profile.Pages.Select(page => new PcLocalMiraLocation(profile.Id, page.Id)))
         .FirstOrDefault(location => location != deck.DeviceActive);
