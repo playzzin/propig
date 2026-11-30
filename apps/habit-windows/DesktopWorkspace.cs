@@ -186,7 +186,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         {
             timeout.Interval = TimeSpan.FromSeconds(15);
             localPcView = new(surface, RunLocalPcAction, CanUseLocal,
-                localMiraBox == null ? null : () => ReadLocalMira(includeArt: true)!, localMiraBox);
+                localMiraBox == null ? null : () => ReadLocalMira(includeArt: true)!, localMiraBox,
+                surface == DesktopSurface.Dock && this.pcWidgets != null ? () => this.pcWidgets.Dock(AccountUid) : null);
             localPcView.MiraFilesChanged += RefreshOnlineMira;
             host.UseLocalRenderer(localPcView);
             host.ContentShown += () => { PostPcVisibility(); _ = ShowPendingPcSettingsAsync(); };
@@ -586,7 +587,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (!IsConnectedDocument(id, document) || pcWidgets == null || web.CoreWebView2 is not { } core) return;
         var mira = ReadLocalMira(includeArt: true);
         var json = JsonSerializer.Serialize(new { type = "pc-widget-state", version = ProtocolVersion, requestId = id,
-            data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System),
+            data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System, includeDock: surface == DesktopSurface.Dock),
             localMiraBox = mira, result }, PcWidgetSampler.Json);
         if (!IsConnectedDocument(id, document)) return;
         try { core.PostWebMessageAsJson(json); }
@@ -637,8 +638,14 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     {
         bool Current() => OnDispatcher(CanUseLocal);
         if (!Current()) return "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
-        if (surface == DesktopSurface.Dock && PcWidgetActions.IsLocalDockAction(target))
-            return await pcWidgets!.Execute(target, Window.GetWindow(this), AccountUid, Current);
+        if (surface == DesktopSurface.Dock)
+        {
+            if (target == "dock-edit") return pcWidgets!.EditDock(AccountUid, Window.GetWindow(this), Current);
+            if (target.Split('/') is ["dock-item", var id])
+                return await pcWidgets!.ExecuteDock(id, Window.GetWindow(this), AccountUid, Current, localOnly: true);
+            if (PcWidgetActions.IsLocalDockAction(target))
+                return await pcWidgets!.Execute(target, Window.GetWindow(this), AccountUid, Current);
+        }
         if (surface == DesktopSurface.MiraBox)
         {
             if (target == "mira-controls") return PcMiraBoxDevice.OpenControls();
@@ -704,7 +711,11 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             else if (target?.Split('/') is ["key", var version, var slot] && PcWidgetWindows.ValidKey(version,slot,out var layout,out var index))
                 Reply(localMiraBox?.IsBrowsing == true ? PcMiraBoxDevice.Reader.FollowToRun
                     : pcWidgets!.PressKey(Window.GetWindow(this), AccountUid, layout, index, connected: Connected));
-            else Reply(await pcWidgets!.Execute(target, Window.GetWindow(this), AccountUid));
+            else if (target == "dock-edit" && surface == DesktopSurface.Dock)
+                Reply(pcWidgets!.EditDock(AccountUid, Window.GetWindow(this), Connected));
+            else if (surface == DesktopSurface.Dock && target?.Split('/') is ["dock-item", var dockId])
+                Reply(await pcWidgets!.ExecuteDock(dockId, Window.GetWindow(this), AccountUid, Connected, localOnly: false));
+            else Reply(await pcWidgets!.Execute(target, Window.GetWindow(this), AccountUid, Connected));
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
         {

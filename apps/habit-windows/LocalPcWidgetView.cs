@@ -23,6 +23,10 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private readonly Func<string, Task<string>>? execute;
     private readonly Func<bool>? canRun;
     private readonly Func<PcLocalMiraBox>? readMira;
+    private readonly Func<PcDockItem[]>? readDock;
+    private readonly WrapPanel? dockArea;
+    private PcDockItem[]? dockItems;
+    private readonly List<Button> dockCommands = [];
     private readonly StackPanel content = new() { Margin = new Thickness(12, 9, 12, 10) };
     private readonly Dictionary<string, FrameworkElement> parts = new();
     private readonly TextBlock connection = Notice(), result = Notice(), measured = Notice();
@@ -61,12 +65,13 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     internal event Action? ActionFinished;
 
     internal LocalPcWidgetView(DesktopSurface surface, Func<string, Task<string>>? execute = null,
-        Func<bool>? canRun = null, Func<PcLocalMiraBox>? readMira = null, PcMiraBoxDevice.Reader? miraReader = null)
+        Func<bool>? canRun = null, Func<PcLocalMiraBox>? readMira = null, PcMiraBoxDevice.Reader? miraReader = null, Func<PcDockItem[]>? readDock = null)
     {
         this.surface = surface;
         this.execute = execute;
         this.canRun = canRun;
         this.readMira = readMira;
+        this.readDock = readDock;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         Content = content;
         AutomationProperties.SetName(this, "이 PC의 위젯 화면");
@@ -104,9 +109,9 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         }
         else if (surface == DesktopSurface.Dock)
         {
-            AddPart("web-shortcuts", Label("웹 서비스 · 인터넷 연결 후 온라인 화면에서 열 수 있습니다."));
-            AddDockGroup("app-shortcuts", "Windows 앱", PcWidgetActions.LocalApps);
-            AddDockGroup("tool-shortcuts", "폴더와 도구", PcWidgetActions.LocalTools);
+            content.Children.Add(Button("바로가기 편집", () => Run("dock-edit"), command: true));
+            dockArea = new WrapPanel();
+            content.Children.Add(dockArea);
             settings = Settings("이 PC 연결 설정", Button("작업 폴더 선택", () => Run("choose-workspace"), command: true));
         }
         else if (surface == DesktopSurface.MiraBox)
@@ -206,6 +211,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             control.Visibility = value.IsVisible(key) ? Visibility.Visible : Visibility.Collapsed;
         if (skin != null) { skin.ScaleContent(WidgetPresentation.ValidScale(value.ScalePercent)); UpdateMiraHeader(); }
         systemMonitor?.ApplyPresentation(value);
+        if (dockArea != null) RefreshDock();
     }
 
     private bool Expanded => !disposed && IsLoaded && IsVisible && owner?.IsWidgetCollapsed != true;
@@ -235,6 +241,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
                 date!.Text = now.ToString("M월 d일 dddd", Korean);
                 break;
             case DesktopSurface.System: RefreshSystemDetails(); break;
+            case DesktopSurface.Dock: RefreshDock(); break;
             case DesktopSurface.MiraBox: RefreshMira(); break;
         }
         UpdateCommands();
@@ -300,14 +307,29 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         finally { pendingProfile = null; if (!disposed) RenderMira(); }
     }
 
-    private void AddDockGroup(string part, string heading, string[] ids)
+    private void RefreshDock()
     {
-        var group = new StackPanel();
-        group.Children.Add(Label(heading));
-        var buttons = new WrapPanel();
-        foreach (var id in ids) buttons.Children.Add(Button(PcWidgetActions.Names[id], () => Run(id), command: true));
-        group.Children.Add(buttons);
-        AddPart(part, group);
+        var next = (readDock?.Invoke() ?? PcDockLayout.Read(null).Select(row => row.Item).ToArray())
+            .Where(item => placement?.IsVisible(item.Part) != false).ToArray();
+        if (dockItems?.SequenceEqual(next) == true) return;
+        dockItems = next;
+        foreach (var button in dockCommands) commands.Remove(button);
+        dockCommands.Clear();
+        dockArea!.Children.Clear();
+        foreach (var item in next)
+        {
+            var button = Button(item.Label, () => Run("dock-item/" + item.Id), command: item.Offline);
+            button.IsEnabled = item.Offline && canRun?.Invoke() == true && !IsRunning;
+            if (item.Offline) dockCommands.Add(button);
+            else
+            {
+                const string hint = "온라인 화면에서 열 수 있습니다.";
+                button.ToolTip = hint;
+                ToolTipService.SetShowOnDisabled(button, true);
+                AutomationProperties.SetHelpText(button, hint);
+            }
+            dockArea.Children.Add(button);
+        }
     }
 
     private T AddPart<T>(string name, T item) where T : FrameworkElement
