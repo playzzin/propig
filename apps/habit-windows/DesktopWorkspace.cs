@@ -249,6 +249,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         requestId = null;
         tokenDelivered = false;
         connected = false;
+        localMiraBox?.ResetLocalView();
         currentMenuChanged?.Invoke();
         host.ShowLoading();
         timeout.Stop();
@@ -348,6 +349,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     private async Task PcAction(string id, int document, string? target)
     {
+        if (!IsConnectedDocument(id, document)) return;
         actionPending = true;
         try
         {
@@ -356,12 +358,17 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 await pcWidgets!.ChangeSharing(AccountUid, target == "share-on");
                 PostPcReply(id, document, target == "share-on" ? "웹 공유를 켰습니다." : "측정값 공유를 중지했습니다.");
             }
+            else if (localMiraBox != null && target == "mira-follow")
+                PostPcReply(id, document, localMiraBox.FollowLocalPage());
+            else if (localMiraBox != null && target?.Split('/') is ["mira-view", var profile, var page])
+                PostPcReply(id, document, localMiraBox.BrowseLocalPage(profile, page));
             else if (localMiraBox != null && target?.Split('/') is ["mira-key", var localVersion, var localSlot] &&
                 PcWidgetWindows.ValidKey(localVersion, localSlot, out var localLayout, out var localIndex))
                 PostPcReply(id, document, pcWidgets!.PressLocalMiraKey(localMiraBox, Window.GetWindow(this), localLayout, localIndex,
                     () => IsConnectedDocument(id, document)));
             else if (target?.Split('/') is ["key", var version, var slot] && PcWidgetWindows.ValidKey(version,slot,out var layout,out var index))
-                PostPcReply(id, document, pcWidgets!.PressKey(Window.GetWindow(this), AccountUid, layout, index));
+                PostPcReply(id, document, localMiraBox?.IsBrowsing == true ? PcMiraBoxDevice.Reader.FollowToRun
+                    : pcWidgets!.PressKey(Window.GetWindow(this), AccountUid, layout, index));
             else PostPcReply(id, document, await pcWidgets!.Execute(target, Window.GetWindow(this), AccountUid));
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException)

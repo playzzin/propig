@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useId, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  Activity, AppWindow, ArrowUpRight, Ban, Blocks, Bot, ChartNoAxesCombined, ChevronDown, Cloud, Cpu,
+  Activity, AppWindow, ArrowUpRight, Ban, Blocks, Bot, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Cloud, Cpu,
   Download, ExternalLink, Folder, FolderOpen, GitBranch, Globe, Grid2X2, HardDrive, Keyboard, LayoutGrid,
   MessageCircle, Monitor, PanelBottom, PanelsTopLeft, RefreshCw, Settings, Settings2, Sparkles, SquareTerminal,
   type LucideIcon,
@@ -404,10 +404,76 @@ type StandaloneMiraProps = {
   onSettings?: () => void;
   onRefresh: () => void;
   onPress: (index: number, layoutId: number) => void;
+  onBrowse: (profileId: string, pageId: string) => void;
+  onFollow: () => void;
   onControls: () => void;
 };
 
-export function StandaloneMiraBoxPanel({deck, summary, waiting, result, settings, onSettings, onRefresh, onPress, onControls}: StandaloneMiraProps) {
+function MiraBoxNavigation({navigation, panelId, waiting, onBrowse, onFollow}: {
+  navigation: NonNullable<LocalMiraBox['navigation']>;
+  panelId: string;
+} & Pick<StandaloneMiraProps, 'waiting' | 'onBrowse' | 'onFollow'>) {
+  const { profiles, selected, deviceActive, following } = navigation;
+  const [focusedTab, setFocusedTab] = useState<string | null>(null);
+  const selectedProfile = profiles.find(profile => profile.id === selected?.profileId);
+  const activeIndex = profiles.findIndex(profile => profile.id === deviceActive?.profileId);
+  const activeProfile = profiles[activeIndex];
+  const activePage = activeProfile?.pages.find(page => page.id === deviceActive?.pageId);
+  const activeLabel = activeProfile && activePage
+    ? `기기 활성 · ${activeProfile.title || `프로필 ${activeIndex + 1}`} · ${activePage.number}페이지`
+    : '기기 활성 페이지 확인 불가';
+  const selectedPageIndex = selectedProfile?.pages.findIndex(page => page.id === selected?.pageId) ?? -1;
+  const selectedPage = selectedProfile?.pages[selectedPageIndex];
+  const previous = selectedProfile?.pages[selectedPageIndex - 1];
+  const next = selectedPageIndex >= 0 ? selectedProfile?.pages[selectedPageIndex + 1] : undefined;
+  const tabbableId = profiles.some(profile => profile.id === focusedTab) ? focusedTab : selected?.profileId ?? profiles[0]?.id;
+  const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? profiles.length - 1
+      : event.key === 'ArrowLeft' ? (index + profiles.length - 1) % profiles.length
+        : event.key === 'ArrowRight' ? (index + 1) % profiles.length : null;
+    if (target === null) return;
+    event.preventDefault();
+    document.getElementById(`${panelId}-${profiles[target].id}`)?.focus();
+  };
+  return <div className={styles.miraNavigation}>
+    {profiles.length > 0 && <div className={styles.miraProfiles} role="tablist" aria-label="MiraBox 프로필"
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(null); }}>
+      {profiles.map((profile, index) => {
+        const title = profile.title || `프로필 ${index + 1}`;
+        const active = index === activeIndex;
+        return <button key={profile.id} type="button" role="tab" id={`${panelId}-${profile.id}`} aria-controls={panelId}
+          aria-selected={profile.id === selected?.profileId} aria-disabled={waiting || undefined}
+          aria-label={active ? `${title} · 기기 활성` : title} data-device-active={active || undefined} title={title}
+          tabIndex={profile.id === tabbableId ? 0 : -1}
+          onFocus={() => setFocusedTab(profile.id)} onKeyDown={event => moveTab(event, index)}
+          onClick={() => { if (!waiting && profile.id !== selected?.profileId) onBrowse(profile.id, profile.preferredPageId); }}>
+          <span>{title}</span>
+        </button>;
+      })}
+    </div>}
+    <div className={styles.miraPages}>
+      {selectedProfile && selectedPage && <div className={styles.miraPager} role="group" aria-label="MiraBox 페이지">
+        <button type="button" aria-label="이전 페이지" aria-disabled={waiting || !previous}
+          onClick={() => { if (!waiting && previous) onBrowse(selectedProfile.id, previous.id); }}>
+          <ChevronLeft size={16} aria-hidden="true"/>
+        </button>
+        <span aria-live="polite">{selectedPage.number} / {selectedProfile.pages.length} 페이지</span>
+        <button type="button" aria-label="다음 페이지" aria-disabled={waiting || !next}
+          onClick={() => { if (!waiting && next) onBrowse(selectedProfile.id, next.id); }}>
+          <ChevronRight size={16} aria-hidden="true"/>
+        </button>
+      </div>}
+      <span className={styles.miraActivePage} aria-live="polite" title={activeLabel}>{activeLabel}</span>
+      <button type="button" aria-disabled={waiting || following}
+        onClick={() => { if (!waiting && !following) onFollow(); }}>
+        {following ? '기기 따라가는 중' : '기기 활성 페이지로 돌아가기'}
+      </button>
+    </div>
+  </div>;
+}
+
+export function StandaloneMiraBoxPanel({deck, summary, waiting, result, settings, onSettings, onRefresh, onPress, onBrowse, onFollow, onControls}: StandaloneMiraProps) {
+  const panelId = useId();
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
   const slots = new Map(deck?.slots.map(key => [key.index, key]));
   const stale = !!deck && now - deck.updatedAt > 15_000;
@@ -417,9 +483,10 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, result, settings
       : deck.online === true ? '기기 연결됨' : '기기 연결 미확인';
   const status = waiting ? 'Windows에 요청하는 중…' : result || (!deck ? '이 PC의 MiraBox를 확인하는 중입니다.'
     : !deck.hasPage ? '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.'
-      : deck.online !== true || stale ? '기기 연결을 확인하고 새로고침해 주세요.'
-        : slots.size ? '현재 페이지 · ' + slots.size + '개 키' : '현재 페이지에 등록된 키가 없습니다.');
-  return <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox">
+      : deck.navigation?.following === false ? '위젯에서 둘러보는 중 · 키를 실행하려면 기기 활성 페이지로 돌아가세요.'
+        : deck.online !== true || stale ? '기기 연결을 확인하고 새로고침해 주세요.'
+          : slots.size ? '현재 페이지 · ' + slots.size + '개 키' : '현재 페이지에 등록된 키가 없습니다.');
+  return <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox" data-page-navigation={!!deck?.navigation || undefined}>
     <div className={styles.localMiraHeading}>
       <div className={styles.localMiraIdentity}>
         <Keyboard size={17} aria-hidden="true" />
@@ -436,7 +503,12 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, result, settings
       <div><dt>페이지</dt><dd>{summary.pages}</dd></div>
       <div><dt>등록 키</dt><dd>{summary.keys}</dd></div>
     </dl>}
-    <ol className={styles.localMiraKeys} aria-label="현재 페이지 키 배치">
+    {deck?.navigation && <MiraBoxNavigation navigation={deck.navigation} panelId={panelId}
+      waiting={waiting} onBrowse={onBrowse} onFollow={onFollow}/>}
+    <div id={panelId} role={deck?.navigation?.profiles.length ? 'tabpanel' : undefined}
+      aria-labelledby={deck?.navigation?.selected ? `${panelId}-${deck.navigation.selected.profileId}` : undefined}
+      aria-label={deck?.navigation?.profiles.length && !deck.navigation.selected ? 'MiraBox 키' : undefined}>
+    <ol className={styles.localMiraKeys} aria-label="선택한 페이지 키 배치">
       {Array.from({length: 32}, (_, index) => {
         const key = slots.get(index);
         const kind = key && (slotLabels.get(key.kind) ?? '등록 키');
@@ -456,6 +528,7 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, result, settings
         </li>;
       })}
     </ol>
+    </div>
     <div className={styles.localMiraFooter}>
       <div className={styles.localMiraLegend} data-widget-part="legend" aria-hidden="true">
         <span data-mode="local">실행</span><span data-mode="confirm">확인 후 실행</span><span data-mode="hardware">장치 전용</span>

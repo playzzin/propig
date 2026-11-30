@@ -165,6 +165,113 @@ static void CheckLocalDeck(string root)
         "Unconfirmed and disconnected devices cannot launch one-click actions.");
 }
 
+static void CheckMiraBrowsing(string root)
+{
+    var launches = new List<ProcessStartInfo>();
+    const string serial = "fixture-only-serial";
+    var config = Directory.CreateDirectory(Path.Combine(root, "config"));
+    var profiles = Directory.CreateDirectory(Path.Combine(root, "profiles"));
+    var reader = new PcMiraBoxDevice.Reader(root, launches.Add, local: true, presence: () => true);
+    var sharedReader = new PcMiraBoxDevice.Reader(root, launches.Add, presence: () => true);
+    void Activate(string id) => File.WriteAllText(Path.Combine(config.FullName, "StreamDockConfig.ini"),
+        $"[StreamDockCurrentDevice]\nDevice=XL\nXL\\SerialNumber={serial}\n[XL{serial}DeviceConfig]\nsdProfileName={id}\n");
+    string PathFor(string id) => Path.Combine(profiles.FullName, id + ".sdProfile");
+    void SaveProfile(string id, string name, string current, string[] pages, string owner = serial) =>
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(PathFor(id)).FullName, "manifest.json"),
+            JsonSerializer.Serialize(new { DeviceUUID = "XL", DeviceSerialNumber = owner, Name = name, Pages = new { Current = current, Pages = pages } }));
+    void SavePage(string profile, string id, string coordinate, string title)
+    {
+        var page = Directory.CreateDirectory(Path.Combine(PathFor(profile), "profiles", id + ".sdProfile"));
+        var actions = new Dictionary<string, object> { [coordinate] = new
+        {
+            UUID = "com.hotspot.streamdock.system.website", States = new[] { new { Title = title } },
+            Settings = new { path = "https://example.test/fixture-only-target", openInBrowser = true }
+        } };
+        File.WriteAllText(Path.Combine(page.FullName, "manifest.json"), JsonSerializer.Serialize(new { Actions = actions }));
+    }
+    SaveProfile("first", "Fixture One", "a", ["a", "b", "../outside", "A"]);
+    SaveProfile("second", "Fixture Two", "d", ["c", "d", "missing", "bad"]);
+    SaveProfile("other-device", "Other device", "a", ["a"], "different");
+    SaveProfile("unowned", "No serial", "a", ["a"], "");
+    SavePage("first", "a", "7,3", "First last key");
+    SavePage("first", "b", "0,1", "First second page");
+    SavePage("second", "c", "7,0", "Private inactive key");
+    SavePage("second", "d", "0,0", "Second active key");
+    SavePage("second", "bad", "8,0", "Outside XL grid");
+    Activate("first");
+
+    var initial = reader.ReadLocal();
+    var first = initial.Profiles.Single(profile => profile.Title == "Fixture One");
+    var second = initial.Profiles.Single(profile => profile.Title == "Fixture Two");
+    var initialRevision = initial.LayoutId!.Value;
+    Check(initial is { Following: true, HasPage: true, Profiles.Length: 2 } && initial.Selected == initial.DeviceActive &&
+        first.Pages.Select(page => page.Number).SequenceEqual([1, 2]) && second.PreferredPageId == second.Pages[1].Id &&
+        initial.Slots is [{ Index: 31, Title: "First last key" }], "Catalogue and default selection use the configured XL and column,row indexing.");
+    Check(reader.BrowseLocalPage(first.Id, second.Pages[0].Id).Length > 0 &&
+        reader.BrowseLocalPage("../first", first.Pages[0].Id).Length > 0 && reader.ReadLocal().LayoutId == initialRevision,
+        "Reject unlisted, cross-profile and path-shaped requests without changing a valid view.");
+
+    SaveProfile("first", "Fixture One", "b", ["a", "b"]);
+    reader.PressLocal(initialRevision, 31, () => true, _ => false);
+    var moved = reader.ReadLocal();
+    Check(launches.Count == 0 && moved.Selected == moved.DeviceActive && moved.DeviceActive?.PageId == first.Pages[1].Id &&
+        moved.Slots is [{ Index: 8, Title: "First second page" }] && moved.LayoutId != initialRevision,
+        "Following moves with the physical page and a stale revision cannot run before polling.");
+
+    var followRevision = moved.LayoutId!.Value;
+    Check(reader.BrowseLocalPage(second.Id, second.Pages[0].Id) == "", "Open an inactive profile and page from the catalogue.");
+    var manual = reader.ReadLocal();
+    Check(manual is { Following: false, HasPage: true, LayoutId: null } && manual.Selected == new PcLocalMiraLocation(second.Id, second.Pages[0].Id) &&
+        manual.DeviceActive == moved.DeviceActive && manual.Slots is [{ Index: 7, Title: "Private inactive key" }],
+        "Manual browsing has its own selected page, the same slot indexing, and no runnable revision.");
+    Activate("second");
+    SaveProfile("second", "Fixture Two", "c", ["c", "d", "missing", "bad"]);
+    var caughtUp = reader.ReadLocal();
+    Check(caughtUp.Selected == manual.Selected && caughtUp.DeviceActive == manual.Selected && caughtUp.LayoutId == null &&
+        reader.PressLocal(followRevision, 8, () => true, _ => true) == PcMiraBoxDevice.Reader.FollowToRun && launches.Count == 0,
+        "A hardware profile or page change updates only the active marker while browsing, even when the hardware catches up.");
+    SaveProfile("second", "Fixture Two", "d", ["c", "d", "missing", "bad"]);
+    var movedAway = reader.ReadLocal();
+    Check(movedAway.Selected == manual.Selected && movedAway.DeviceActive?.PageId == second.Pages[1].Id,
+        "Physical page changes do not overwrite the manually selected page.");
+    foreach (var unavailable in second.Pages[2..])
+    {
+        reader.BrowseLocalPage(second.Id, unavailable.Id);
+        var blank = reader.ReadLocal();
+        Check(blank is { Following: false, HasPage: false, LayoutId: null, Slots.Length: 0 } && blank.Selected?.PageId == unavailable.Id,
+            "A missing manifest or an out-of-grid coordinate gives a read-only unavailable page.");
+    }
+    SaveProfile("second", "Fixture Two", "d", ["c", "d"]);
+    Check(reader.ReadLocal() is { Following: false, HasPage: false, Selected: null, LayoutId: null },
+        "Removing a browsed page discards its keys while keeping the explicit return control available.");
+    reader.FollowLocalPage();
+    var returned = reader.ReadLocal();
+    Check(returned is { Following: true, HasPage: true, LayoutId: > 0, Slots: [{ Index: 0 }] } && returned.Selected == returned.DeviceActive,
+        "Return to device rejoins the newest hardware profile and page.");
+    reader.PressLocal(returned.LayoutId!.Value, 0, () => false, _ => true);
+    Check(launches.Count == 0, "A disconnected session cannot use the new revision.");
+    reader.PressLocal(returned.LayoutId.Value, 0, () => true, _ => false);
+    Check(launches.Count == 1, "The newly displayed active page retains its allowlisted action.");
+    reader.ResetLocalView();
+    Check(reader.BrowseLocalPage(second.Id, second.Pages[0].Id).Length > 0 &&
+        reader.ReadLocal().LayoutId != returned.LayoutId, "Navigation clears the previous document's choices and execution revision.");
+    var localJson = JsonSerializer.Serialize(manual, PcWidgetSampler.Json);
+    var sharedJson = JsonSerializer.Serialize(sharedReader.Read(), PcWidgetSampler.Json);
+    Check(!localJson.Contains(serial) && !localJson.Contains(".sdProfile") && !localJson.Contains("fixture-only-target") &&
+        !sharedJson.Contains("Fixture Two") && !sharedJson.Contains("Private inactive key") && !sharedJson.Contains("deviceActive") &&
+        !sharedJson.Contains("\"following\"") && !sharedJson.Contains(second.Id),
+        "Navigation, titles, local addresses and key presentation are limited to the local reply.");
+    Check(PcWidgetWindows.FromCommandLine(["propig-widgets:mira-follow"]) == null &&
+        PcWidgetWindows.FromCommandLine([$"propig-widgets:mira-view/{second.Id}/{second.Pages[0].Id}"]) == null,
+        "MiraBox navigation is unavailable to the public Windows activation protocol.");
+
+    for (var i = 0; i < 20; i++) SaveProfile($"extra-{i}", "Extra", "p0", Enumerable.Range(0, 270).Select(i => $"p{i}").ToArray());
+    var bounded = reader.ReadLocal();
+    Check(bounded.Profiles.Length == 16 && bounded.Profiles.Max(profile => profile.Pages.Length) == 256 &&
+        bounded.DeviceActive?.ProfileId == second.Id && bounded.Selected == bounded.DeviceActive,
+        "The profile/page limits retain the device active profile when the catalogue fills.");
+}
+
 static async Task CheckProviders(string root)
 {
     var settings = Path.Combine(root, "settings.json");
@@ -203,8 +310,20 @@ if (args is ["--desktop-layer-live"])
 }
 if (args is ["--mirabox-readonly"])
 {
-    var deck = PcMiraBoxDevice.CreateLocalReader().ReadLocal();
+    var reader = PcMiraBoxDevice.CreateLocalReader();
+    var deck = reader.ReadLocal();
     Console.WriteLine($"XL page={deck.HasPage}, connected={deck.Online}, filled={deck.Slots.Length}, titled={deck.Slots.Count(key => key.Title != null)}, art={deck.Slots.Count(key => key.Art != null)}");
+    Console.WriteLine($"XL catalog profiles={deck.Profiles.Length}, pages={deck.Profiles.Sum(profile => profile.Pages.Length)}, following={deck.Following && deck.Selected == deck.DeviceActive}");
+    var alternate = deck.Profiles.SelectMany(profile => profile.Pages.Select(page => new PcLocalMiraLocation(profile.Id, page.Id)))
+        .FirstOrDefault(location => location != deck.DeviceActive);
+    if (alternate != null)
+    {
+        reader.BrowseLocalPage(alternate.ProfileId, alternate.PageId);
+        var manual = reader.ReadLocal();
+        reader.FollowLocalPage();
+        var following = reader.ReadLocal();
+        Console.WriteLine($"XL browsed={manual.Selected == alternate}, page readable={manual.HasPage}, read-only={manual.LayoutId == null}, resumed={following.Following && following.Selected == following.DeviceActive}");
+    }
     return;
 }
 if (args is ["--widget-session-live", var phase, var directory, ..] &&
@@ -245,7 +364,13 @@ if (args.Contains("--temperature-live"))
     return;
 }
 var fixture = Directory.CreateTempSubdirectory("propig-widget-check-");
-try { CheckLayout(fixture.FullName); CheckLocalDeck(Directory.CreateDirectory(Path.Combine(fixture.FullName, "local")).FullName); await CheckProviders(fixture.FullName); }
+try
+{
+    CheckLayout(fixture.FullName);
+    CheckLocalDeck(Directory.CreateDirectory(Path.Combine(fixture.FullName, "local")).FullName);
+    CheckMiraBrowsing(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-browsing")).FullName);
+    await CheckProviders(fixture.FullName);
+}
 finally { fixture.Delete(recursive: true); }
 
 using var sampler = new PcWidgetSampler();
@@ -279,4 +404,4 @@ if (args.Contains("--live"))
     Console.WriteLine($"MiraBox connected={live.Mirabox?.Online}, visible keys={live.Mirabox?.Slots.Length}, supported keys={live.Mirabox?.Slots.Count(s => s.Runnable)}");
     Console.WriteLine("System resources: " + JsonSerializer.Serialize(new { live.System.Drives, live.System.Network }, PcWidgetSampler.Json));
 }
-Console.WriteLine("PASS CPU temperature providers, stock widget activation, native sampling, deck layout, optional quota connections and expiry.");
+Console.WriteLine("PASS CPU temperature providers, stock widget activation, native sampling, MiraBox layout and browsing, optional quota connections and expiry.");

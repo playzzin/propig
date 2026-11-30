@@ -64,37 +64,50 @@ internal static class PcMiraBoxDevice
     private sealed record Layout(Selection Device, string Page, Key[] Keys)
     {
         public PcLocalMiraKey[] Faces { get; init; } = [];
-        public string? ProfileTitle { get; init; }
         internal bool Matches(Layout? other) => other != null && Device == other.Device && Page == other.Page && Keys.SequenceEqual(other.Keys);
     }
     private sealed record Observation(int Profiles, int Pages, int Keys, bool? Online, Layout? Layout);
+    private sealed record LocalProfile(string Id, string? Current, string[] PageIds, PcLocalMiraProfile Record)
+    {
+        internal PcLocalMiraLocation? Active
+        {
+            get
+            {
+                var index = Array.IndexOf(PageIds, Current);
+                return index >= 0 ? new(Record.Id, Record.Pages[index].Id) : null;
+            }
+        }
+    }
 
     internal sealed class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
         Func<bool?>? presence = null, Func<long>? clock = null)
     {
         private readonly object gate = new();
+        private readonly byte[] viewSalt = local ? RandomNumberGenerator.GetBytes(16) : [];
+        private PcLocalMiraProfile[] profiles = [];
+        private PcLocalMiraLocation? browse;
         private Layout? displayed;
         private long revision, observedAt;
         private const string Changed = "키 배치가 변경되었거나 확인 시간이 지났습니다. 현재 페이지를 다시 확인해 주세요.";
+        internal const string FollowToRun = "기기 활성 페이지로 돌아간 뒤 키를 실행해 주세요.";
+        internal bool IsBrowsing { get { lock (gate) return browse != null; } }
 
         private long Ticks() => clock?.Invoke() ?? Environment.TickCount64;
 
-        private Observation? Measure()
+        private void Authorize(Layout? available)
         {
-            var sample = Observe(root, currentOnly: local, local: local, withArt: local, presence: presence);
-            var available = sample?.Online == false ? null : sample?.Layout;
             if (available == null || !available.Matches(displayed))
                 revision = available == null ? 0 : Math.Max(1L, BitConverter.ToInt64(RandomNumberGenerator.GetBytes(8)) & ((1L << 53) - 1));
             displayed = available;
             observedAt = Ticks();
-            return sample;
         }
 
         internal PcMiraBox? Read()
         {
             lock (gate)
             {
-                var sample = Measure();
+                var sample = Observe(root, currentOnly: local, local: local, presence: presence);
+                Authorize(!local && sample?.Online != false ? sample?.Layout : null);
                 return sample == null ? null : new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sample.Profiles, sample.Pages,
                     sample.Keys, sample.Layout?.Keys.Select(k => new PcSlot(k.Index, k.Label, k.Command != null && sample.Online != false)).ToArray() ?? [],
                     sample.Online, displayed == null ? null : revision);
@@ -105,10 +118,112 @@ internal static class PcMiraBoxDevice
         {
             lock (gate)
             {
-                var sample = Measure();
-                return new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sample?.Online, sample?.Layout != null,
-                    displayed == null ? null : revision, sample?.Layout?.ProfileTitle, sample?.Layout?.Faces ?? []);
+                var sample = ReadLocalView();
+                profiles = sample.Profiles;
+                return sample;
             }
+        }
+
+        internal string BrowseLocalPage(string profileId, string pageId)
+        {
+            lock (gate)
+            {
+                if (!profiles.Any(profile => profile.Id == profileId && profile.Pages.Any(page => page.Id == pageId)))
+                    return "이 페이지를 찾을 수 없습니다. 새로고침해 주세요.";
+                browse = new(profileId, pageId);
+                Authorize(null);
+                return "";
+            }
+        }
+
+        internal string FollowLocalPage()
+        {
+            lock (gate)
+            {
+                browse = null;
+                Authorize(null);
+                return "";
+            }
+        }
+
+        internal void ResetLocalView()
+        {
+            lock (gate)
+            {
+                FollowLocalPage();
+                profiles = [];
+            }
+        }
+
+        private PcLocalMiraBox ReadLocalView()
+        {
+            var time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            bool? online = null;
+            try
+            {
+                if (local && ReadSelection(root, local: true) is { Model: "XL" } device)
+                {
+                    online = presence == null ? PhysicalPresence(device) : presence();
+                    var directory = Path.Combine(root, "profiles");
+                    var catalogue = ReadCatalogue(directory, device);
+                    var active = catalogue.FirstOrDefault(profile => profile.Id == device.Profile)?.Active;
+                    var selection = browse ?? active;
+                    var selected = catalogue.FirstOrDefault(profile => profile.Record.Id == selection?.ProfileId);
+                    Layout? layout = null;
+                    var index = selected == null ? -1 : Array.FindIndex(selected.Record.Pages, page => page.Id == selection?.PageId);
+                    if (selected != null && index >= 0)
+                    {
+                        var page = selected.PageIds[index];
+                        var dir = Path.Combine(directory, selected.Id);
+                        using var manifest = Manifest(dir);
+                        if (manifest != null && OwnedProfile(manifest.RootElement, device, selected.Id) &&
+                            PageIds(manifest.RootElement, selected.Id).Contains(page) &&
+                            (browse != null || CurrentPage(manifest.RootElement, selected.Id) == page))
+                            layout = ReadLayout(device with { Profile = selected.Id }, page, dir, manifest.RootElement, local: true, withArt: true);
+                    }
+                    else selection = null;
+
+                    Authorize(browse == null && online != false ? layout : null);
+                    return new(time, online, layout != null, displayed == null ? null : revision, selected?.Record.Title, layout?.Faces ?? [],
+                        catalogue.Select(profile => profile.Record).ToArray(), active, selection, browse == null);
+                }
+            }
+            catch (Exception e) when (Unavailable(e)) { }
+            Authorize(null);
+            return new(time, online, false, null, null, [], [], null, null, browse == null);
+        }
+
+        private LocalProfile[] ReadCatalogue(string directory, Selection device)
+        {
+            IEnumerable<string> ProfilePaths()
+            {
+                yield return Path.Combine(directory, device.Profile);
+                foreach (var path in Directory.EnumerateDirectories(directory, "*.sdProfile",
+                    new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true }).Take(128))
+                    yield return path;
+            }
+
+            string ViewId(string value) =>
+                Convert.ToHexStringLower(HMACSHA256.HashData(viewSalt, Encoding.UTF8.GetBytes($"{device.Model}/{device.Serial}/{value}")).AsSpan(0, 16));
+
+            var result = new List<LocalProfile>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var path in ProfilePaths())
+            {
+                var id = ProfileId(Path.GetFileName(path));
+                if (id == null || !seen.Add(id)) continue;
+                using var manifest = Manifest(path);
+                if (manifest == null || !OwnedProfile(manifest.RootElement, device, id)) continue;
+                var profile = manifest.RootElement;
+                var pages = PageIds(profile, id);
+                var current = CurrentPage(profile, id);
+                var options = pages.Select((page, index) => new PcLocalMiraPage(ViewId(id + "/" + page), index + 1)).ToArray();
+                var preferred = Array.IndexOf(pages, current);
+                result.Add(new(id, current, pages, new(ViewId(id), DisplayTitle(Str(profile, "Name")),
+                    options[preferred >= 0 ? preferred : 0].Id, options)));
+                if (result.Count == 16) break;
+            }
+            return result.OrderBy(profile => profile.Id, StringComparer.Ordinal).ToArray();
         }
 
         internal string Press(long layout, int index) => Run(layout, index, null, null);
@@ -148,6 +263,7 @@ internal static class PcMiraBoxDevice
         {
             key = null;
             if (local && connected?.Invoke() != true) return "기존 계정으로 다시 연결해 주세요.";
+            if (local && browse != null) return FollowToRun;
             if (layout <= 0 || layout != revision || index is < 0 or >= 32 || Ticks() - observedAt > 15_000) return Changed;
             var fresh = Observe(root, currentOnly: true, local: local, presence: presence);
             if (fresh?.Online == false || fresh?.Layout is not { } current || !current.Matches(displayed))
@@ -163,29 +279,89 @@ internal static class PcMiraBoxDevice
         }
     }
 
-    private static Observation? Observe(string root, bool currentOnly = false, bool local = false, bool withArt = false,
-        Func<bool?>? presence = null)
+    private static Selection? ReadSelection(string root, bool local)
+    {
+        var configDirectory = Path.Combine(root, "config");
+        if (local && (!PlainDirectory(root) || !PlainDirectory(configDirectory) || !PlainDirectory(Path.Combine(root, "profiles")))) return null;
+        var config = Encoding.UTF8.GetString(ReadBytes(Path.Combine(configDirectory, "StreamDockConfig.ini"), 131072)).TrimStart('\uFEFF');
+        var model = Setting(config, "StreamDockCurrentDevice", "Device");
+        if (model == null || !Regex.IsMatch(model, @"\A[A-Za-z0-9 _\[\]-]{1,64}\z")) return null;
+        var serial = Setting(config, "StreamDockCurrentDevice", model + @"\SerialNumber");
+        if (serial != null && !Regex.IsMatch(serial, @"\A[A-Za-z0-9_-]{1,80}\z")) return null;
+        var section = model.Replace("[", "").Replace("]", "").Replace(" ", "") + serial + "DeviceConfig";
+        var selected = ProfileId(Setting(config, section, "sdProfileName"));
+        return selected == null ? null : new(model, serial, selected);
+    }
+
+    private static bool OwnedProfile(JsonElement profile, Selection device, string id)
+    {
+        var owner = Str(profile, "DeviceSerialNumber");
+        return Str(profile, "DeviceUUID") == device.Model &&
+            (string.IsNullOrEmpty(owner) ? id == device.Profile : owner == device.Serial);
+    }
+
+    private static string[] PageIds(JsonElement profile, string id)
+    {
+        var listed = Field(Field(profile, "Pages"), "Pages");
+        var ids = listed.ValueKind == JsonValueKind.Array
+            ? listed.EnumerateArray().Take(256).Where(page => page.ValueKind == JsonValueKind.String).Select(page => ProfileId(page.GetString()))
+                .OfType<string>().Distinct(StringComparer.Ordinal).ToArray() : [];
+        return ids.Length == 0 ? [id] : ids;
+    }
+
+    private static string? CurrentPage(JsonElement profile, string id)
+    {
+        var pages = Field(profile, "Pages");
+        return pages.ValueKind == JsonValueKind.Undefined ? id : ProfileId(Str(pages, "Current"));
+    }
+
+    private static string? PageDirectory(string profileDirectory, string profileId, string page, bool local)
+    {
+        if (page == profileId) return profileDirectory;
+        var children = Path.Combine(profileDirectory, "profiles");
+        return local && (!Directory.Exists(children) || !PlainDirectory(children)) ? null : Path.Combine(children, page);
+    }
+
+    private static Layout? ReadLayout(Selection device, string page, string dir, JsonElement profile, bool local, bool withArt = false)
+    {
+        var pageDir = PageDirectory(dir, device.Profile, page, local);
+        if (pageDir == null) return null;
+        using var child = pageDir == dir ? null : Manifest(pageDir);
+        var actions = Field(pageDir == dir ? profile : child?.RootElement ?? default, "Actions");
+        return actions.ValueKind == JsonValueKind.Object ? BuildLayout(device, page, dir, pageDir, actions, local, withArt) : null;
+    }
+
+    private static Layout? BuildLayout(Selection device, string page, string dir, string pageDir, JsonElement actions, bool local, bool withArt)
+    {
+        var keys = new List<Key>();
+        var faces = new List<PcLocalMiraKey>();
+        var seen = new HashSet<int>();
+        foreach (var action in actions.EnumerateObject())
+        {
+            if (!Coordinate(action.Name, out var x, out var y) || action.Value.ValueKind != JsonValueKind.Object) continue;
+            // The XL profile uses column,row. Its panel has 8 columns and 4 rows.
+            if (x >= 8 || y >= 4 || !seen.Add(y * 8 + x)) return null;
+            var key = Binding(y * 8 + x, action.Value);
+            if (local)
+                key = key with { BindingHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(action.Value.GetRawText()))) };
+            keys.Add(key);
+            if (withArt) faces.Add(Face(key, action.Value, dir, pageDir));
+        }
+        return new(device, page, keys.OrderBy(k => k.Index).ToArray()) { Faces = faces.ToArray() };
+    }
+
+    private static Observation? Observe(string root, bool currentOnly = false, bool local = false, Func<bool?>? presence = null)
     {
         try
         {
-            var configDirectory = Path.Combine(root, "config");
+            if (ReadSelection(root, local) is not { } device) return null;
             var directory = Path.Combine(root, "profiles");
-            if (local && (!PlainDirectory(root) || !PlainDirectory(configDirectory) || !PlainDirectory(directory))) return null;
-            var config = Encoding.UTF8.GetString(ReadBytes(Path.Combine(configDirectory, "StreamDockConfig.ini"), 131072)).TrimStart('\uFEFF');
-            var model = Setting(config, "StreamDockCurrentDevice", "Device");
-            if (model == null || !Regex.IsMatch(model, @"\A[A-Za-z0-9 _\[\]-]{1,64}\z")) return null;
-            var serial = Setting(config, "StreamDockCurrentDevice", model + @"\SerialNumber");
-            if (serial != null && !Regex.IsMatch(serial, @"\A[A-Za-z0-9_-]{1,80}\z")) return null;
-            var section = model.Replace("[", "").Replace("]", "").Replace(" ", "") + serial + "DeviceConfig";
-            var selected = ProfileId(Setting(config, section, "sdProfileName"));
-            if (selected == null) return null;
-            var device = new Selection(model, serial, selected);
             var online = presence == null ? PhysicalPresence(device) : presence();
             var profileCount = 0;
             var pageCount = 0;
             var keyCount = 0;
             Layout? current = null;
-            IEnumerable<string> paths = currentOnly ? [Path.Combine(directory, selected)] : Directory.EnumerateDirectories(directory,
+            IEnumerable<string> paths = currentOnly ? [Path.Combine(directory, device.Profile)] : Directory.EnumerateDirectories(directory,
                 "*.sdProfile", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true });
             foreach (var dir in paths.Take(4096))
             {
@@ -194,50 +370,22 @@ internal static class PcMiraBoxDevice
                 using var manifest = Manifest(dir);
                 if (manifest == null) continue;
                 var profile = manifest.RootElement;
-                var active = id == selected;
-                var owner = Str(profile, "DeviceSerialNumber");
-                if (Str(profile, "DeviceUUID") != model || (string.IsNullOrEmpty(owner) ? !active : owner != serial)) continue;
+                if (!OwnedProfile(profile, device, id)) continue;
                 profileCount++;
-                var pages = Field(profile, "Pages");
-                var listed = Field(pages, "Pages");
-                var ids = listed.ValueKind == JsonValueKind.Array
-                    ? listed.EnumerateArray().Take(256).Where(p => p.ValueKind == JsonValueKind.String).Select(p => ProfileId(p.GetString()))
-                        .OfType<string>().Distinct(StringComparer.Ordinal).ToList() : [];
-                if (ids.Count == 0) ids.Add(id);
-                var selectedPage = pages.ValueKind == JsonValueKind.Undefined ? id : ProfileId(Str(pages, "Current"));
-                foreach (var page in ids)
+                var selectedPage = CurrentPage(profile, id);
+                foreach (var page in PageIds(profile, id))
                 {
                     if (currentOnly && page != selectedPage) continue;
-                    var children = Path.Combine(dir, "profiles");
-                    var pageDirectory = page == id ? dir : Path.Combine(children, page);
-                    if (local && page != id && !PlainDirectory(children)) continue;
+                    var pageDirectory = PageDirectory(dir, id, page, local);
+                    if (pageDirectory == null) continue;
                     using var child = page == id ? null : Manifest(pageDirectory);
                     var actions = Field(page == id ? profile : child?.RootElement ?? default, "Actions");
                     if (actions.ValueKind != JsonValueKind.Object) continue;
                     pageCount++;
-                    var keys = new List<Key>();
-                    var faces = new List<PcLocalMiraKey>();
-                    var seen = new HashSet<int>();
-                    var valid = true;
-                    // The XL profile uses column,row. Its panel has 8 columns and 4 rows.
-                    bool show = active && page == selectedPage && model == "XL";
-                    foreach (var action in actions.EnumerateObject())
-                    {
-                        if (!Coordinate(action.Name, out var x, out var y) || action.Value.ValueKind != JsonValueKind.Object) continue;
-                        keyCount++;
-                        if (!show) continue;
-                        if (x >= 8 || y >= 4 || !seen.Add(y * 8 + x)) { valid = false; continue; }
-                        var key = Binding(y * 8 + x, action.Value);
-                        if (local)
-                            key = key with { BindingHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(action.Value.GetRawText()))) };
-                        keys.Add(key);
-                        if (withArt) faces.Add(Face(key, action.Value, dir, pageDirectory));
-                    }
-                    if (show && valid) current = new(device, page, keys.OrderBy(k => k.Index).ToArray())
-                    {
-                        Faces = faces.ToArray(),
-                        ProfileTitle = withArt ? DisplayTitle(Str(profile, "Name")) : null
-                    };
+                    keyCount += actions.EnumerateObject().Count(action =>
+                        Coordinate(action.Name, out _, out _) && action.Value.ValueKind == JsonValueKind.Object);
+                    if (id == device.Profile && page == selectedPage && device.Model == "XL")
+                        current = BuildLayout(device, page, dir, pageDirectory, actions, local, withArt: false);
                 }
             }
             return new(profileCount, pageCount, keyCount, online, current);

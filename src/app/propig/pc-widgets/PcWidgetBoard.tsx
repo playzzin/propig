@@ -69,16 +69,16 @@ function useNativeWidget(requestId?: string, standaloneMira = false) {
     return () => { host.removeEventListener('message', receive); clearInterval(interval); document.removeEventListener('visibilitychange', read); };
   }, [requestId, send, standaloneMira]);
   const action = (id: string) => { setWaiting(true); send(id); };
-  const pressLocal = (index: number, layoutId: number) => {
+  const localMiraAction = (target: string) => {
     if (!standaloneMira || !requestId || waiting || localPending.current === requestId) return;
     localPending.current = requestId;
-    action('mira-key/' + layoutId + '/' + index);
+    action(target);
   };
   const refresh = () => {
     setState(previous => previous?.requestId === requestId && previous ? { ...previous, result: '' } : previous);
     send();
   };
-  return { native: state?.requestId === requestId ? state : null, waiting, action, pressLocal, refresh };
+  return { native: state?.requestId === requestId ? state : null, waiting, action, localMiraAction, refresh };
 }
 
 function useCloudDevices(uid: string | undefined) {
@@ -123,7 +123,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
   const [now, setNow] = useState(0);
   const standaloneMira = desktop && panel === 'mirabox';
-  const {native, waiting, action, pressLocal, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId, standaloneMira);
+  const {native, waiting, action, localMiraAction, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId, standaloneMira);
   const localMiraView = standaloneMira && (!native || !!native.localMiraBox);
   const cloud = useCloudDevices(desktop || localPanel ? undefined : currentUser?.uid);
   useEffect(() => {
@@ -219,7 +219,9 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {panel === 'mirabox' && (localMiraView
         ? <StandaloneMiraBoxPanel deck={native?.localMiraBox ?? null} summary={sample?.mirabox ?? null} result={native?.result}
             waiting={waiting} settings={settings} onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
-            onRefresh={refresh} onPress={pressLocal}
+            onRefresh={refresh} onPress={(index, layoutId) => localMiraAction(`mira-key/${layoutId}/${index}`)}
+            onBrowse={(profileId, pageId) => localMiraAction(`mira-view/${profileId}/${pageId}`)}
+            onFollow={() => localMiraAction('mira-follow')}
             onControls={() => action('mira-controls')}/>
         : <MiraBoxPanel mirabox={sample?.mirabox ?? null} onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}/>)}
       {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop}/>}

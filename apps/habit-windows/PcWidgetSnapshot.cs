@@ -21,7 +21,11 @@ internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] D
 internal sealed record PcSlot(int Index, string Label, bool Runnable = false);
 internal sealed record PcMiraBox(long UpdatedAt, int Profiles, int Pages, int Keys, PcSlot[] Slots, bool? Online, long? LayoutId);
 internal sealed record PcLocalMiraKey(int Index, string Kind, string? Title, string? Art, string Mode);
-internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage, long? LayoutId, string? ProfileTitle, PcLocalMiraKey[] Slots);
+internal sealed record PcLocalMiraPage(string Id, int Number);
+internal sealed record PcLocalMiraProfile(string Id, string? Title, string PreferredPageId, PcLocalMiraPage[] Pages);
+internal sealed record PcLocalMiraLocation(string ProfileId, string PageId);
+internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage, long? LayoutId, string? ProfileTitle, PcLocalMiraKey[] Slots,
+    PcLocalMiraProfile[] Profiles, PcLocalMiraLocation? DeviceActive, PcLocalMiraLocation? Selected, bool Following);
 internal sealed record PcSnapshot(int Version, long SampledAt, PcSystem System, PcSensors? Sensors, PcUsage? Usage, PcMiraBox? Mirabox)
 {
     public string Source => "windows";
