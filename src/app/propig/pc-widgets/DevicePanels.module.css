@@ -313,10 +313,16 @@
 .miraProfileBar[data-paged] { grid-template-columns: auto minmax(0, 1fr) auto; }
 .miraProfileBar > button { justify-content: center; }
 .miraProfiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .3rem; min-width: 0; }
-.miraProfiles > button { min-width: 0; }
+.miraProfiles > button { position: relative; min-width: 0; }
 .miraProfiles > button[aria-selected='true'] {
-  border-color: var(--pc-accent);
   background: color-mix(in srgb, var(--pc-accent) 16%, var(--pc-tile));
+}
+.miraProfiles > button[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: .35rem;
+  inset-block-end: 2px;
+  border-bottom: 2px solid var(--pc-accent);
 }
 .miraProfiles > button[data-device-active]::before {
   content: '';
@@ -325,12 +331,14 @@
   border-radius: 50%;
   background: var(--pc-accent);
 }
-.miraProfiles > button > span, .miraActivePage { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.miraProfiles > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .miraPages, .miraPager { display: flex; align-items: center; gap: .3rem; }
 .miraPages { flex-wrap: wrap; }
 .miraPages > button { max-width: 100%; overflow-wrap: anywhere; }
-.miraPager { white-space: nowrap; color: var(--pc-ink); font-size: .75rem; }
-.miraActivePage { flex: 1 1 8rem; min-width: 0; color: var(--pc-muted); font-size: .75rem; }
+.miraPager { min-width: 0; max-width: 100%; color: var(--pc-ink); font-size: .75rem; }
+.miraPager > button { flex-shrink: 0; }
+.miraPager > span, .miraPageLabel { min-width: 0; overflow-wrap: anywhere; }
+.miraPageLabel { flex: 1 1 10rem; color: var(--pc-muted); font-size: .75rem; }
 .miraPages button[aria-disabled='true'], .miraProfileBar > button[aria-disabled='true'] { color: var(--pc-muted); }
 :is(.miraProfileBar, .miraPager, .miraPages) > button:not([aria-disabled='true']):hover {
   border-color: var(--pc-accent);

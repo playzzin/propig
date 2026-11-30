@@ -1685,7 +1685,17 @@ async function checkResponsiveWidgets() {
     await page.keyboard.press('Tab');
     const activeTab = page.getByRole('tab', {name: '테스트 프로필 · 기기 활성'});
     const secondTab = page.getByRole('tab', {name: '두 번째 프로필'});
+    const tabIndicators = tab => tab.evaluate(el => {
+      const dot = getComputedStyle(el, '::before');
+      const underline = getComputedStyle(el, '::after');
+      return {
+        dot: dot.content !== 'none' && parseFloat(dot.width) > 0 && parseFloat(dot.height) > 0 && parseFloat(dot.borderRadius) > 0,
+        underline: underline.content !== 'none' && parseFloat(underline.width) > 0 && parseFloat(underline.borderBottomWidth) > 0,
+      };
+    });
     assert(await activeTab.evaluate(el => el === document.activeElement));
+    assert.deepEqual(await tabIndicators(activeTab), { dot: true, underline: true });
+    assert.deepEqual(await tabIndicators(secondTab), { dot: false, underline: false });
     await page.keyboard.press('ArrowRight');
     assert(await secondTab.evaluate(el => el === document.activeElement));
     assert.equal(await secondTab.getAttribute('aria-selected'), 'false', 'moving keyboard focus does not switch pages');
@@ -1708,10 +1718,18 @@ async function checkResponsiveWidgets() {
     await page.keyboard.press('Space');
     assert.deepEqual(await page.evaluate(() => window.pressedKey), [7, localMira.layoutId]);
     const activeDeck = sample.localMira;
+    await secondTab.focus();
     sample.localMira = contract.readLocalMiraBox({...manualMira, deviceActive: secondLocation, updatedAt: Date.now()});
     await render(page, 'mirabox-local');
-    await page.getByText('기기 활성 · 테스트 프로필 · 2페이지').waitFor();
+    const widgetPage = page.getByText('위젯 표시 · 두 번째 프로필 · 1 / 2 페이지', { exact: true });
+    const devicePage = page.getByText('기기 활성 · 테스트 프로필 · 2페이지', { exact: true });
+    await widgetPage.waitFor();
+    await devicePage.waitFor();
     assert.equal(await secondTab.getAttribute('aria-selected'), 'true');
+    assert.deepEqual(await tabIndicators(secondTab), { dot: false, underline: true });
+    assert.deepEqual(await tabIndicators(activeTab), { dot: true, underline: false });
+    assert(await secondTab.evaluate(el => el === document.activeElement), 'updating the two page labels keeps tab focus');
+    await checkSizes('MiraBox separate locations', 'ol > li', 8, 8);
     assert.equal(await cells.locator('button').count(), 1);
     await page.getByRole('button', {name: '32번 키, 둘러보는 키 실행'}).press('Enter');
     assert.deepEqual(await page.evaluate(() => window.pressedKey), [31, manualMira.layoutId]);
@@ -1744,6 +1762,8 @@ async function checkResponsiveWidgets() {
       following: false, selected: lateSceneLocation, profileTitle: lateScene.title });
     await render(page, 'mirabox-local');
     await profileTabs.getByRole('tab', { name: '장면 18', selected: true }).waitFor();
+    await page.getByText('위젯 표시 · 장면 18 · 1 / 1 페이지', { exact: true }).waitFor();
+    await page.getByText('기기 활성 · 테스트 프로필 · 1페이지', { exact: true }).waitFor();
     await checkSizes('MiraBox paged scene tabs', 'ol > li', 8, 8);
     sample.localMira = contract.readLocalMiraBox(manyScenes);
     await render(page, 'mirabox-local');

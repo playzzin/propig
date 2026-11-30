@@ -21,6 +21,7 @@ using System.Windows.Threading;
 using ProPig.Habits;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using Shapes = System.Windows.Shapes;
 
 internal static class WidgetSessionChecks
 {
@@ -519,7 +520,19 @@ internal static class WidgetSessionChecks
                 actions["1,0"] = new { UUID = "com.hotspot.streamdock.system.website",
                     Settings = new { path = "https://example.invalid/fixture", openInBrowser = true } };
             }
-            File.WriteAllText(Path.Combine(profile.FullName, "manifest.json"), JsonSerializer.Serialize(new
+            var manifest = Path.Combine(profile.FullName, "manifest.json");
+            if (number == 1)
+            {
+                const string activePage = "scene-01-second-page";
+                var pageDirectory = Directory.CreateDirectory(Path.Combine(profile.FullName, "profiles", activePage + ".sdProfile"));
+                File.WriteAllText(Path.Combine(pageDirectory.FullName, "manifest.json"), """{"Actions":{}}""");
+                File.WriteAllText(manifest, JsonSerializer.Serialize(new
+                {
+                    DeviceUUID = "XL", DeviceSerialNumber = "FIXTURE", Name = "Scene 01", Actions = actions,
+                    Pages = new { Current = activePage, Pages = new[] { "scene-01", activePage } }
+                }));
+            }
+            else File.WriteAllText(manifest, JsonSerializer.Serialize(new
             {
                 DeviceUUID = "XL", DeviceSerialNumber = "FIXTURE", Name = $"Scene {number:D2}", Actions = actions
             }));
@@ -538,10 +551,23 @@ internal static class WidgetSessionChecks
             var local = Visuals<LocalPcWidgetView>(window).Single();
             await WaitFor(() => local.IsVisible && Visuals<Button>(local).Any(button => button.IsEnabled &&
                 AutomationProperties.GetName(button) == "다음 프로필 목록"), "MiraBox fallback scene pager did not open.");
+            bool ShowsLocation(string location) => Visuals<TextBlock>(local).Any(label => label.IsVisible && label.Text == location);
+            bool HasIndicator<T>(string name) where T : Shapes.Shape =>
+                Visuals<T>(NamedButton(local, name)).Any(shape => shape.IsVisible && shape.Fill != null && shape.ActualWidth > 0 && shape.ActualHeight > 0);
+            const string activeLabel = "기기 활성 · Scene 01 · 2페이지";
+            Check(ShowsLocation("위젯 표시 · Scene 01 · 2 / 2 페이지") && ShowsLocation(activeLabel) &&
+                HasIndicator<Shapes.Rectangle>("Scene 01 · 선택됨 · 기기 활성") && HasIndicator<Shapes.Ellipse>("Scene 01 · 선택됨 · 기기 활성"),
+                "While following the XL, its tab shows the selected underline and the device-active dot together.");
+            ClickButton(NamedButton(local, "Scene 02"));
+            await WaitFor(() => ShowsLocation("위젯 표시 · Scene 02 · 1 / 1 페이지") && ShowsLocation(activeLabel) &&
+                HasIndicator<Shapes.Rectangle>("Scene 02 · 선택됨") && HasIndicator<Shapes.Ellipse>("Scene 01 · 기기 활성"),
+                "The fallback shows the pinned scene and page and the different active scene and page with their indicators.");
+            Check(!HasIndicator<Shapes.Ellipse>("Scene 02 · 선택됨") && !HasIndicator<Shapes.Rectangle>("Scene 01 · 기기 활성"),
+                "The underline only marks the pinned profile and the dot only marks the active device profile.");
             for (var step = 0; step < 3; step++) ClickButton(NamedButton(local, "다음 프로필 목록"));
             ClickButton(NamedButton(local, "Scene 18"));
-            await WaitFor(() => Visuals<Button>(local).Any(button => AutomationProperties.GetName(button) == "Scene 18 · 선택됨"),
-                "The selected scene should be visible in the WPF scene pager.");
+            await WaitFor(() => ShowsLocation("위젯 표시 · Scene 18 · 1 / 1 페이지") && ShowsLocation(activeLabel) &&
+                HasIndicator<Shapes.Rectangle>("Scene 18 · 선택됨"), "The WPF pager keeps both locations visible when the active tab is off-screen.");
             Check(!NamedButton(local, "2 · 웹").IsEnabled, "The fallback keeps web keys unavailable.");
             ClickButton(NamedButton(local, "1 · 폴더"));
             await WaitFor(() => launches.Count == 1, "The WPF fallback did not dispatch the pinned folder.");
@@ -561,7 +587,14 @@ internal static class WidgetSessionChecks
             await Wait("window.sessionReady === true");
             var core = view.CoreWebView2;
             await core.ExecuteScriptAsync("post('workspace-connected'); post('pc-widget-read');");
-            await Wait("receive.at(-1)?.localMiraBox?.profileTitle === 'Scene 18'");
+            await Wait("""
+                (() => {
+                    const deck = receive.at(-1)?.localMiraBox;
+                    const at = (location, title, number) => deck?.profiles.some(profile => profile.id === location?.profileId &&
+                        profile.title === title && profile.pages.some(page => page.id === location.pageId && page.number === number));
+                    return deck?.following === false && at(deck.selected, 'Scene 18', 1) && at(deck.deviceActive, 'Scene 01', 2);
+                })()
+                """);
             Check(view.IsVisible && !local.IsVisible, "The signed-in WebView restores the pin from WPF.");
             await core.ExecuteScriptAsync("""
                 const pinnedLayout = receive.at(-1).localMiraBox.layoutId;
@@ -577,7 +610,7 @@ internal static class WidgetSessionChecks
             Check(launches.Count == 2 && File.ReadAllText(ini) == device &&
                 new PcMiraBoxPreferenceStore(directory, FixtureUid).Read() is { SyncDevice: false, PinnedScenes.Count: 0 },
                 "Follow active clears the pin and rejects its old key without touching the fixture hardware state.");
-            Console.WriteLine("PASS isolated MiraBox WPF paging and offline local key, signed-in WebView launch and retired pin rejection.");
+            Console.WriteLine("PASS isolated MiraBox WPF locations, indicators, paging and offline key, and WebView pin restoration, launch and retired pin rejection.");
         }
         finally { window.Close(); }
     }

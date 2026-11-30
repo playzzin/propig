@@ -6,6 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace ProPig.Habits;
@@ -240,7 +241,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         commands.Clear();
         miraRows!.Children.Clear();
         miraOptions!.Children.Clear();
-        miraRows.Children.Add(Label(deck.HasPage ? deck.ProfileTitle ?? "Stream Dock XL" : "표시할 Stream Dock XL 페이지가 없습니다."));
+        var canSelect = false;
         if (deck.Settings is { } config)
         {
             miraOptions.Children.Add(Button(config.SyncDevice ? "기기 동기화 끄기" : "기기 동기화 켜기",
@@ -252,10 +253,12 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             foreach (var display in config.Monitors)
                 displays.Children.Add(Button(display.Label, () => Run("mira-monitor/" + display.Id), command: true));
             miraOptions.Children.Add(displays);
-            var canSelect = !config.SyncDevice || deck.SyncRevision != null;
+            canSelect = !config.SyncDevice || deck.SyncRevision != null;
             AddMiraTabs(deck, canSelect, config.SyncDevice, focus);
             if (!canSelect) miraRows.Children.Add(Label("기기 동기화를 사용하려면 Stream Dock에서 연결된 XL을 선택하고 새로고침해 주세요."));
         }
+        AddMiraPages(deck, canSelect);
+        if (!deck.HasPage && deck.Selected != null) miraRows.Children.Add(Label("표시할 Stream Dock XL 페이지가 없습니다."));
         if (!deck.Following) miraRows.Children.Add(Button("기기 활성 페이지로 돌아가기", () => Run("mira-follow"), command: true));
         var keys = new WrapPanel();
         var layout = deck.LayoutId;
@@ -312,15 +315,34 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             var profile = profiles[index];
             var selected = current.Selected?.ProfileId == profile.Id;
             var active = current.DeviceActive?.ProfileId == profile.Id;
-            var name = profile.Title ?? $"프로필 {index + 1}";
+            var name = MiraProfileName(profile, index);
             var tab = Button(name, () => !selected || (current.Following ? !sync : sync)
                 ? ChoosePage(profile.Id, selected ? current.Selected!.PageId : profile.PreferredPageId)
                 : Task.CompletedTask, command: canSelect);
             tab.IsEnabled = canSelect;
             tab.HorizontalAlignment = HorizontalAlignment.Stretch;
-            ((TextBlock)tab.Content).TextWrapping = TextWrapping.NoWrap;
-            ((TextBlock)tab.Content).TextTrimming = TextTrimming.CharacterEllipsis;
-            if (selected) tab.SetResourceReference(BorderBrushProperty, "HabitMint");
+            var title = (TextBlock)tab.Content;
+            title.TextWrapping = TextWrapping.NoWrap;
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            var face = new Grid();
+            tab.Content = face;
+            var caption = new DockPanel();
+            if (active)
+            {
+                var dot = new Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 4, 2), IsHitTestVisible = false };
+                dot.SetResourceReference(Shape.FillProperty, "HabitMint");
+                caption.Children.Add(dot);
+            }
+            caption.Children.Add(title);
+            face.Children.Add(caption);
+            if (selected)
+            {
+                var underline = new Rectangle { Height = 2, MinWidth = 6, VerticalAlignment = VerticalAlignment.Bottom,
+                    IsHitTestVisible = false };
+                underline.SetResourceReference(Shape.FillProperty, "HabitMint");
+                face.Children.Add(underline);
+            }
             var description = name + (selected ? " · 선택됨" : "") + (active ? " · 기기 활성" : "");
             AutomationProperties.SetName(tab, description);
             tab.ToolTip = description;
@@ -354,26 +376,50 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
                 ?? buttons.Values.FirstOrDefault(candidate => candidate.IsEnabled);
             available?.Focus();
         }
+    }
 
-        if (current.Selected == null) return;
-        var selectedProfile = profiles.First(profile => profile.Id == current.Selected.ProfileId);
-        var pageIndex = Array.FindIndex(selectedProfile.Pages, page => page.Id == current.Selected.PageId);
-        if (pageIndex < 0) return;
-        var pages = new WrapPanel();
-        void Page(int offset, string label, string icon)
+    private static string MiraProfileName(PcLocalMiraProfile profile, int index) => profile.Title ?? $"프로필 {index + 1}";
+
+    private void AddMiraPages(PcLocalMiraBox current, bool canSelect)
+    {
+        var profiles = current.Profiles;
+        var selectedIndex = Array.FindIndex(profiles, profile => profile.Id == current.Selected?.ProfileId);
+        var selected = selectedIndex < 0 ? null : profiles[selectedIndex];
+        var pageIndex = selected == null ? -1 : Array.FindIndex(selected.Pages, page => page.Id == current.Selected?.PageId);
+        if (selected == null || pageIndex < 0)
         {
-            var index = pageIndex + offset;
-            var enabled = canSelect && index >= 0 && index < selectedProfile.Pages.Length;
-            var page = Button(icon, () => ChoosePage(selectedProfile.Id, selectedProfile.Pages[index].Id), command: enabled);
-            page.IsEnabled = enabled;
-            AutomationProperties.SetName(page, label);
-            page.ToolTip = label;
-            pages.Children.Add(page);
+            miraRows!.Children.Add(Label("위젯 표시 · 페이지 확인 불가"));
         }
-        Page(-1, "이전 페이지", "‹");
-        pages.Children.Add(Label($"{selectedProfile.Pages[pageIndex].Number} / {selectedProfile.Pages.Length} 페이지"));
-        Page(1, "다음 페이지", "›");
-        miraRows.Children.Add(pages);
+        else
+        {
+            var displayed = Label($"위젯 표시 · {MiraProfileName(selected, selectedIndex)} · {selected.Pages[pageIndex].Number} / {selected.Pages.Length} 페이지");
+            if (current.Settings == null) miraRows!.Children.Add(displayed);
+            else
+            {
+                var pager = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
+                void Page(int offset, string label, string icon, Dock position)
+                {
+                    var index = pageIndex + offset;
+                    var enabled = canSelect && index >= 0 && index < selected.Pages.Length;
+                    var page = Button(icon, () => ChoosePage(selected.Id, selected.Pages[index].Id), command: enabled);
+                    page.IsEnabled = enabled;
+                    AutomationProperties.SetName(page, label);
+                    page.ToolTip = label;
+                    DockPanel.SetDock(page, position);
+                    pager.Children.Add(page);
+                }
+                Page(-1, "이전 페이지", "‹", Dock.Left);
+                Page(1, "다음 페이지", "›", Dock.Right);
+                displayed.VerticalAlignment = VerticalAlignment.Center;
+                displayed.Margin = new Thickness(0, 2, 5, 3);
+                pager.Children.Add(displayed);
+                miraRows!.Children.Add(pager);
+            }
+        }
+        var activeIndex = Array.FindIndex(profiles, profile => profile.Id == current.DeviceActive?.ProfileId);
+        var activePage = activeIndex < 0 ? null : profiles[activeIndex].Pages.FirstOrDefault(page => page.Id == current.DeviceActive!.PageId);
+        miraRows!.Children.Add(Label(activePage == null ? "기기 활성 · 페이지 확인 불가" :
+            $"기기 활성 · {MiraProfileName(profiles[activeIndex], activeIndex)} · {activePage.Number}페이지"));
     }
 
     private Task ChoosePage(string profile, string page) => deck?.Settings?.SyncDevice == true
