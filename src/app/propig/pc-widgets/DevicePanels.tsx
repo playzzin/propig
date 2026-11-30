@@ -665,7 +665,7 @@ function MiraKeyCell({slot, index, layoutId, online, waiting, pendingPress, resu
   const art = <MiraKeyArt key={slot.animation || slot.art} src={slot.art} animation={slot.animation}
     icon={slot.kind === '웹' ? ArrowUpRight : codex ? SquareTerminal : github ? GitBranch : Square}/>;
   const face = <>
-    {art}
+    <span className={styles.miraKeyArtSlot} aria-hidden="true">{art}</span>
     <span className={styles.localKeyCaption}>
       {detail && <span className={styles.localKeyDetail}>{detail}</span>}
       <strong className={styles.localKeyTitle}>{title}</strong>
@@ -782,7 +782,7 @@ export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pend
       </header>
       {navigation && <MiraBoxNavigation navigation={navigation} panelId={panelId} reveal={reveal} syncEnabled={syncEnabled}
         canSelect={!waiting && (!syncEnabled || syncReady)} onBrowse={onBrowse} onFollow={follow}/>}
-      <div id={panelId} role={deck?.navigation?.profiles.length ? 'tabpanel' : undefined}
+      <div id={panelId} className={styles.miraKeyArea} role={deck?.navigation?.profiles.length ? 'tabpanel' : undefined}
         aria-label={deck?.navigation?.profiles.length ? deck.profileTitle || 'MiraBox 키' : undefined}>
         <ol className={styles.localMiraKeys} aria-label="선택한 페이지 키 배치">
           {Array.from({length: 32}, (_, index) => <MiraKeyCell key={index} index={index} slot={slots.get(index)}

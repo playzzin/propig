@@ -480,7 +480,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             supportsOfflineTodo = surface == DesktopSurface.Todo && type == "workspace-ready" &&
                 message.TryGetProperty("offlineTodo", out var offlineTodo) && offlineTodo.ValueKind == JsonValueKind.True;
             supportsMiraPresentation = type == "workspace-ready" &&
-                message.TryGetProperty("miraSkinSurface", out var miraSkinSurface) && miraSkinSurface.ValueKind == JsonValueKind.True;
+                message.TryGetProperty("miraFluidLayout", out var miraFluidLayout) && miraFluidLayout.ValueKind == JsonValueKind.True;
         }
         catch (JsonException) { return; }
 

@@ -1,8 +1,6 @@
 .board { --line: #354542; width: min(100%, 820px); margin: 0 auto; padding: clamp(16px, 4vw, 40px); color: #e5f2ef; background: #131e20; border-radius: 16px; font-family: var(--font-sans, system-ui), sans-serif; color-scheme: dark; }
 .board[data-compact] { width: 100%; max-width: none; min-width: 0; height: 100dvh; min-height: 0; overflow: auto; scrollbar-width: thin; border-radius: 0; padding: clamp(6px, 3vw, 16px); overflow-wrap: anywhere; }
 :global(html[data-widget-chrome='glass']) .board[data-compact] { --line: var(--border-medium); padding: var(--widget-gutter); background: transparent; }
-.board[data-local-mira] { padding: 8px; }
-:global(html[data-widget-chrome='glass']) .board[data-local-mira] { padding: 6px 8px; }
 .heading, .title, .option, .status, .actions { display: flex; align-items: center; gap: 8px; }
 .heading { justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .heading .actions { flex-wrap: wrap; }
@@ -48,3 +46,15 @@
   .board[data-compact] .settings { padding: .5rem; margin-block: .45rem; }
 }
 @media (max-width: 420px) { .tabs button { padding: 8px 7px; } }
+
+.board[data-local-mira], :global(html[data-widget-chrome='glass']) .board[data-local-mira] {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: #142131;
+}
+.board[data-local-mira] > .panel {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}

@@ -150,10 +150,10 @@ internal sealed partial class LocalPcWidgetView
         {
             var id = $"mira-{(profiles ? "scenes" : "monitor")}-{(step < 0 ? "previous" : "next")}";
             var name = (step < 0 ? "이전" : "다음") + (profiles ? " 프로필 목록" : " 모니터 목록");
-            var button = skin!.Chip(step < 0 ? "‹" : "›", name, () => { Slide(profiles, step); return Task.CompletedTask; }, profiles ? 30 : 22, id);
+            var button = skin!.Chip(step < 0 ? "‹" : "›", name, () => { Slide(profiles, step); return Task.CompletedTask; }, 21, id);
             button.IsEnabled = offset + step >= 0 && offset + step <= MaxOffset(count);
             button.Opacity = button.IsEnabled ? 1 : .48;
-            button.Margin = new Thickness(0, 0, profiles ? 5 : 2, 0);
+            button.Margin = new Thickness(0, 0, 2, 0);
             container.Children.Add(button);
             miraControls[id] = button;
         }
@@ -196,12 +196,12 @@ internal sealed partial class LocalPcWidgetView
             var title = profile.Title ?? $"프로필 {i + 1}";
             var name = title + (selected ? " · 선택됨" : "") + (device ? " · 기기 활성" : "");
             var button = skin!.Chip(title, name, () => current.Settings?.SyncDevice == true && device ? Run("mira-follow") :
-                ChoosePage(profile.Id, selected ? current.Selected!.PageId : profile.PreferredPageId), 100, profile.Id);
-            button.Margin = new Thickness(0, 0, 6, 0);
+                ChoosePage(profile.Id, selected ? current.Selected!.PageId : profile.PreferredPageId), id: profile.Id);
+            button.Margin = new Thickness(0, 0, 3, 0);
             button.IsEnabled = canSelect;
             if (canSelect) commands.Add(button);
             MiraBoxSkin.MarkSelected(button, selected);
-            var face = new Grid();
+            var face = new Grid { ClipToBounds = true };
             face.Children.Add(MiraBoxSkin.Caption(title, 14));
             if (selected) face.Children.Add(new Rectangle { Fill = MiraBoxSkin.Cyan, Width = 30, Height = 2,
                 RadiusX = 1, RadiusY = 1, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 3) });
@@ -222,18 +222,21 @@ internal sealed partial class LocalPcWidgetView
         var page = profile == null ? -1 : Array.FindIndex(profile.Pages, p => p.Id == deck.Selected?.PageId);
         if (profile == null || page < 0) return;
         var pager = skin!.Pages;
-        pager.Children.Add(new Border { Background = MiraBoxSkin.Paint(42, 62, 84, 200), BorderBrush = MiraBoxSkin.Paint(112, 146, 179, 121),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8) });
-        var caption = MiraBoxSkin.Caption($"{page + 1} / {profile.Pages.Length}");
+        var plate = new Border { Background = MiraBoxSkin.Paint(42, 62, 84, 200), BorderBrush = MiraBoxSkin.Paint(112, 146, 179, 121),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8) };
+        Grid.SetColumnSpan(plate, 3);
+        pager.Children.Add(plate);
+        var caption = MiraBoxSkin.Caption($"{page + 1} / {profile.Pages.Length}", 12);
         caption.ToolTip = $"위젯 표시 · {profile.Title} · {page + 1} / {profile.Pages.Length} 페이지\n기기 활성 · {Location(deck.DeviceActive)}";
         AutomationProperties.SetName(caption, (string)caption.ToolTip);
+        Grid.SetColumn(caption, 1);
         pager.Children.Add(caption);
         foreach (var step in new[] { -1, 1 })
         {
             var index = page + step;
             var button = skin.Chip(step < 0 ? "‹" : "›", step < 0 ? "이전 페이지" : "다음 페이지",
-                () => ChoosePage(profile.Id, profile.Pages[index].Id), 34);
-            button.HorizontalAlignment = step < 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                () => ChoosePage(profile.Id, profile.Pages[index].Id));
+            Grid.SetColumn(button, step < 0 ? 0 : 2);
             button.BorderThickness = new Thickness(0);
             button.Background = Brushes.Transparent;
             button.IsEnabled = canSelect && index >= 0 && index < profile.Pages.Length;
@@ -262,8 +265,8 @@ internal sealed partial class LocalPcWidgetView
             var display = monitors[i];
             var name = display.Label + (i == selected ? config?.MonitorId == null ? " · 자동 실행 화면" :
                 display.Id == config.MonitorId ? " · 선택됨" : " · 대체 실행 화면" : "");
-            var button = skin.Chip(display.Label, name, () => Run("mira-monitor/" + display.Id), 113, display.Id);
-            button.Margin = new Thickness(0, 0, 5, 0);
+            var button = skin.Chip(display.Label, name, () => Run("mira-monitor/" + display.Id), id: display.Id);
+            button.Margin = new Thickness(0, 0, 3, 0);
             MiraBoxSkin.MarkSelected(button, i == selected);
             commands.Add(button);
             miraControls[display.Id] = button;
@@ -283,7 +286,7 @@ internal sealed partial class LocalPcWidgetView
             {
                 var dot = MiraBoxSkin.Caption("·", 28);
                 dot.Foreground = MiraBoxSkin.Paint(116, 165, 201, 88);
-                var empty = new Border { Margin = new Thickness(4), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
+                var empty = new Border { Margin = new Thickness(2.5), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
                     BorderBrush = MiraBoxSkin.Paint(112, 148, 182, 98), Background = (Brush)skin!.Resources["TileSurface"], Child = dot,
                     IsHitTestVisible = false };
                 skin.Keys.Children.Add(empty);
@@ -323,6 +326,11 @@ internal sealed partial class LocalPcWidgetView
     {
         var face = new Grid { ClipToBounds = true };
         var codex = key.Kind == "Codex" && key.Accent != null;
+        var body = new Grid { Margin = new Thickness(codex ? 4 : 2, 2, 2, 2), MaxHeight = 85 };
+        body.RowDefinitions.Add(new RowDefinition());
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        face.Children.Add(body);
         var size = codex ? 32d : 40d;
         var frames = key.Animation is "google" or "youtube" or "propig" ? ReadMiraFrames(key.Animation) : [];
         BitmapSource? bitmap = frames.Length > 0 ? frames[miraFrame % frames.Length] : ReadKeyPng(key.Art);
@@ -336,26 +344,23 @@ internal sealed partial class LocalPcWidgetView
         }
         else
         {
-            symbol = MiraBoxSkin.Caption(key.Kind == "웹" ? "↗" : "□", 26);
+            symbol = MiraBoxSkin.Caption(key.Kind == "웹" ? "↗" : "□", 23);
             ((TextBlock)symbol).Foreground = MiraBoxSkin.Cyan;
-            symbol.Height = size;
         }
-        symbol.HorizontalAlignment = HorizontalAlignment.Center;
-        symbol.VerticalAlignment = VerticalAlignment.Top;
-        symbol.Margin = new Thickness(0, codex ? 3 : 4, 0, 0);
         if (key.Mode == "hardware" && !codex) symbol.Opacity = .45;
-        face.Children.Add(symbol);
+        body.Children.Add(new Viewbox { Child = symbol, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         var caption = MiraBoxSkin.Caption(title, 12);
+        caption.Style = (Style)skin!.Resources["KeyCaption"];
         caption.FontWeight = FontWeights.SemiBold;
-        caption.Margin = new Thickness(3, 0, 3, 4);
-        caption.VerticalAlignment = VerticalAlignment.Bottom;
+        Grid.SetRow(caption, 2);
         if (key.Mode == "hardware" && !codex) caption.Foreground = MiraBoxSkin.Muted;
         if (key.Kind == "GitHub" && title.Length >= 4 && title[3] is >= '1' and <= '9')
         {
             if (title.StartsWith("실패 ", StringComparison.Ordinal)) caption.Foreground = MiraBoxSkin.Paint(255, 143, 161);
             if (title.StartsWith("리뷰 ", StringComparison.Ordinal)) caption.Foreground = MiraBoxSkin.Paint(255, 217, 138);
         }
-        face.Children.Add(caption);
+        body.Children.Add(caption);
         if (codex)
         {
             var color = key.State switch
@@ -373,9 +378,9 @@ internal sealed partial class LocalPcWidgetView
                 var value = MiraBoxSkin.Caption(detail, 10.5);
                 value.FontWeight = FontWeights.Bold;
                 value.Foreground = brush;
-                value.VerticalAlignment = VerticalAlignment.Top;
-                value.Margin = new Thickness(3, 35, 3, 0);
-                face.Children.Add(value);
+                value.Style = (Style)skin!.Resources["KeyDetail"];
+                Grid.SetRow(value, 1);
+                body.Children.Add(value);
             }
         }
         return face;

@@ -8,13 +8,14 @@ namespace ProPig.Habits;
 internal sealed partial class ProPigWindow
 {
     private const int ExtendedStyle = -20, LayeredStyle = 0x80000;
-    private const int ImmersiveDarkMode = 20, SystemBackdropType = 38;
+    private const int ImmersiveDarkMode = 20, DwmBorderColor = 34, SystemBackdropType = 38;
     private const uint StyleChanging = 0x007C;
     private const nuint LayeredStyleSubclass = 0x5070;
     private static readonly SubclassProcedure AllowLayeredStyle = (window, message, style, data, _, _) =>
         message == StyleChanging && style == ExtendedStyle ? 0 : DefSubclassProc(window, message, style, data);
     private static readonly Brush BackdropTint = new SolidColorBrush(Color.FromArgb(112, 12, 24, 27));
-    private (int Opacity, WidgetBackdrop Backdrop)? appliedEffect;
+    private Color WidgetCanvasColor => HasMiraSkinFrame ? Color.FromRgb(20, 33, 49) : Color.FromRgb(12, 24, 27);
+    private (int Opacity, WidgetBackdrop Backdrop, bool HighContrast)? appliedEffect;
 
     private void ApplyWindowOptions()
     {
@@ -26,7 +27,8 @@ internal sealed partial class ProPigWindow
         var opacity = options.OpacityPercent is 70 or 85 ? options.OpacityPercent : 100;
         var style = GetWindowLong(hwnd, ExtendedStyle);
         var isLayered = (style & LayeredStyle) != 0;
-        if (appliedEffect == (opacity, options.Backdrop) && isLayered == (opacity < 100)) return;
+        var highContrast = SystemParameters.HighContrast;
+        if (appliedEffect == (opacity, options.Backdrop, highContrast) && isLayered == (opacity < 100)) return;
         if (opacity == 100 && isLayered)
             SetLayeredStyle(hwnd, style & ~LayeredStyle);
         else if (opacity < 100)
@@ -34,7 +36,14 @@ internal sealed partial class ProPigWindow
             if (!isLayered) SetLayeredStyle(hwnd, style | LayeredStyle);
             SetLayeredWindowAttributes(hwnd, 0, (byte)Math.Round(255 * opacity / 100d), 2);
         }
-        appliedEffect = (opacity, options.Backdrop);
+        appliedEffect = (opacity, options.Backdrop, highContrast);
+
+        // The widget template draws the rim. Let Windows own the accessible outline in high contrast.
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            var border = highContrast ? -1 : -2; // DWMWA_COLOR_DEFAULT / DWMWA_COLOR_NONE
+            DwmSetWindowAttribute(hwnd, DwmBorderColor, ref border, sizeof(int));
+        }
 
         var material = opacity == 100 && options.Backdrop is WidgetBackdrop.Mica or WidgetBackdrop.Acrylic;
         var backdrop = material ? options.Backdrop == WidgetBackdrop.Mica ? 2 : 3 : 1;
@@ -50,7 +59,7 @@ internal sealed partial class ProPigWindow
         SetValue(WidgetBackdropBrushPropertyKey, visible ? BackdropTint : null);
         SetValue(HasWidgetBackdropPropertyKey, visible);
         if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target)
-            target.BackgroundColor = visible ? Colors.Transparent : SystemColors.WindowColor;
+            target.BackgroundColor = visible ? Colors.Transparent : WidgetCanvasColor;
     }
 
     private static void SetLayeredStyle(nint window, int style)

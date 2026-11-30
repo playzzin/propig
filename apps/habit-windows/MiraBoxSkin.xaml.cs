@@ -7,7 +7,43 @@ namespace ProPig.Habits;
 
 internal partial class MiraBoxSkin : UserControl
 {
-    internal MiraBoxSkin() => InitializeComponent();
+    public static readonly DependencyProperty HasKeyDetailRoomProperty = DependencyProperty.Register(
+        nameof(HasKeyDetailRoom), typeof(bool), typeof(MiraBoxSkin), new PropertyMetadata(true));
+    public bool HasKeyDetailRoom => (bool)GetValue(HasKeyDetailRoomProperty);
+
+    internal MiraBoxSkin()
+    {
+        InitializeComponent();
+        SizeChanged += (_, e) => FitChrome(e.NewSize);
+    }
+
+    private void FitChrome(Size viewport)
+    {
+        if (viewport.Width <= 0 || viewport.Height <= 0) return;
+        // Scale the controls and their hit targets together. The four key rows divide the remaining height.
+        var scale = Math.Round(Math.Clamp(Math.Min(viewport.Width / 620, viewport.Height / 390), .76, 1.16), 2);
+        if (DeckLayout.LayoutTransform.Value.M11 != scale)
+        {
+            var transform = new ScaleTransform(scale, scale);
+            transform.Freeze();
+            DeckLayout.LayoutTransform = transform;
+        }
+        var narrow = viewport.Width / scale < 520;
+        Reload.Width = narrow ? 28 : 72;
+        ReloadCaption.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        ReloadGlyph.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
+        DeckTitle.FontSize = narrow ? 16 : 19;
+        Grid.SetColumn(StatusText, narrow ? 0 : 1);
+        Grid.SetRow(StatusText, narrow ? 1 : 0);
+        if (narrow) Grid.SetColumnSpan(StatusText, 2);
+        else StatusText.ClearValue(Grid.ColumnSpanProperty);
+        StatusText.Margin = narrow ? new Thickness(0, 0, 4, 0) : new Thickness(12, 0, 4, 0);
+        PagerColumn.Width = new GridLength(narrow ? 64 : 100);
+        MonitorTitle.Text = narrow ? "모니터" : "실행 모니터";
+        var rows = DeckLayout.RowDefinitions;
+        var controlsHeight = rows[0].Height.Value + rows[1].Height.Value + rows[3].Height.Value + rows[4].Height.Value;
+        SetValue(HasKeyDetailRoomProperty, (viewport.Height / scale - controlsHeight) / 4 >= 55);
+    }
 
     internal void ScaleContent(int percent)
     {
@@ -23,7 +59,7 @@ internal partial class MiraBoxSkin : UserControl
             }
             foreach (var child in LogicalTreeHelper.GetChildren(item).OfType<DependencyObject>()) Apply(child);
         }
-        Apply(DeckCanvas);
+        Apply(DeckLayout);
     }
 
     internal static TextBlock Caption(string label, double size = 13) => new()
@@ -32,7 +68,7 @@ internal partial class MiraBoxSkin : UserControl
         TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
     };
 
-    internal Button Chip(string label, string accessibleName, Func<Task> action, double width, string? id = null)
+    internal Button Chip(string label, string accessibleName, Func<Task> action, double width = double.NaN, string? id = null)
     {
         var button = new Button { Content = Caption(label), Style = (Style)Resources["Chip"], Width = width,
             ToolTip = accessibleName, Padding = new Thickness(2, 0, 2, 0) };
