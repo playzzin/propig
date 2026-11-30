@@ -39,6 +39,10 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
     private LocalPcSystem? system;
     private readonly PcMiraBoxDevice.Reader? miraReader;
     private readonly DispatcherTimer? miraChangeTimer;
+    private readonly DispatcherTimer? miraAnimationTimer;
+    private readonly Dictionary<string, BitmapFrame[]> miraFrames = new();
+    private readonly List<(Image Image, BitmapFrame[] Frames)> miraAnimations = [];
+    private int miraFrame;
     private FileSystemWatcher? miraWatcher;
     private UniformGrid? miraGrid;
     internal event Action? MiraFilesChanged;
@@ -51,6 +55,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
     private (long Layout, int Index)? keyFeedback;
     private (string? Profile, bool Following) miraSelection;
     private bool disposed;
+    internal bool WebKeysAvailable { get; set; }
 
     internal bool IsRunning { get; private set; }
     internal event Action? ActionFinished;
@@ -104,6 +109,17 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         else if (surface == DesktopSurface.MiraBox)
         {
             this.miraReader = miraReader ?? PcMiraBoxDevice.CreateLocalReader();
+            miraAnimationTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(60) };
+            miraAnimationTimer.Tick += (_, _) =>
+            {
+                if (!Expanded || !SystemParameters.ClientAreaAnimation)
+                {
+                    miraAnimationTimer.Stop();
+                    return;
+                }
+                miraFrame = (miraFrame + 1) % 1_000_000;
+                foreach (var (image, frames) in miraAnimations) image.Source = frames[miraFrame % frames.Length];
+            };
             miraChangeTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(140) };
             miraChangeTimer.Tick += (_, _) =>
             {
@@ -176,6 +192,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         if (!Expanded)
         {
             timer.Stop();
+            miraAnimationTimer?.Stop();
             system?.Pause();
             return;
         }
@@ -267,8 +284,8 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             selectedMiraTabPage = miraTabPage = selectedPage;
         }
         var shape = JsonSerializer.Serialize(new { deck.Online, deck.LayoutId, deck.HasPage, deck.UnavailableReason, deck.Selected, deck.DeviceActive,
-            deck.Following, deck.Profiles, deck.Slots, deck.Settings, CanSync = deck.SyncRevision != null });
-        if (miraShape == shape) return;
+            deck.Following, deck.Profiles, deck.Slots, deck.Settings, deck.Status, WebKeysAvailable, CanSync = deck.SyncRevision != null });
+        if (miraShape == shape) { UpdateMiraAnimation(); return; }
         miraShape = shape;
         RenderMira();
     }
@@ -280,20 +297,27 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             focus = AutomationProperties.GetAutomationId(button);
         commands.Clear();
         miraKeyButtons.Clear();
+        miraAnimations.Clear();
         miraRows!.Children.Clear();
         miraOptions!.Children.Clear();
         var canSelect = false;
         if (deck.Settings is { } config)
         {
-            miraOptions.Children.Add(Button(config.SyncDevice ? "기기 동기화 끄기" : "기기 동기화 켜기",
+            var tools = new WrapPanel();
+            if (!deck.Following)
+                tools.Children.Add(Button("기기 활성 페이지로 돌아가기", () => Run("mira-follow"), command: true));
+            tools.Children.Add(Button(config.SyncDevice ? "기기 동기화 끄기" : "기기 동기화 켜기",
                 () => Run(config.SyncDevice ? "mira-sync-off" : "mira-sync-on"), command: true));
+            tools.Children.Add(Button("새로고침", () => { RefreshMira(); return Task.CompletedTask; }));
+            miraRows.Children.Add(tools);
             canSelect = !config.SyncDevice || deck.SyncRevision != null;
             AddMiraTabs(deck, canSelect, config.SyncDevice, focus);
             if (!canSelect) miraRows.Children.Add(Label("기기 동기화를 사용하려면 Stream Dock에서 연결된 XL을 선택하고 새로고침해 주세요."));
         }
         AddMiraPages(deck, canSelect);
         if (!deck.HasPage && deck.Selected != null) miraRows.Children.Add(Label("표시할 Stream Dock XL 페이지가 없습니다."));
-        if (!deck.Following) miraRows.Children.Add(Button("기기 활성 페이지로 돌아가기", () => Run("mira-follow"), command: true));
+        if (deck.Status?.Codex is { } codex) AddMiraStatus(codex);
+        if (deck.Status?.GitHub is { } github) AddMiraStatus(github);
         var keys = new UniformGrid { Columns = 8, Rows = 4 };
         miraGrid = keys;
         ResizeMiraGrid();
@@ -316,7 +340,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
                 "local-target-unavailable" => PcMiraBoxDevice.Reader.LocalTargetUnavailable,
                 PcMiraBoxSpecial.Missing or PcMiraBoxSpecial.Invalid or PcMiraBoxSpecial.Unresponsive => PcMiraBoxSpecial.Explain(key.UnavailableReason),
                 _ when key.Mode == "hardware" => "이 키는 Stream Dock 기기에서 사용할 수 있습니다.",
-                _ when key.Kind == "웹" => PcMiraBoxDevice.Reader.OnlineRequired,
+                _ when key.Kind == "웹" && !WebKeysAvailable => PcMiraBoxDevice.Reader.OnlineRequired,
                 _ when deck.Online != true => "Stream Dock XL 연결을 확인해 주세요.",
                 _ when !layout.HasValue => PcMiraBoxDevice.Reader.FollowToRun,
                 _ => null
@@ -334,12 +358,14 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             keyButton.MinHeight = 0;
             AutomationProperties.SetAutomationId(keyButton, $"mira-key-{key.Index}");
             if (runnable) miraKeyButtons.Add(key.Index, keyButton);
-            keyButton.ToolTip = string.Join(" · ", new[] { name, hint, state }.Where(value => value != null));
+            keyButton.ToolTip = string.Join(" · ", new[] { name, key.Detail, hint, state }.Where(value => value != null));
             AutomationProperties.SetHelpText(keyButton, hint ?? state ?? "");
             ToolTipService.SetShowOnDisabled(keyButton, true);
             keys.Children.Add(keyButton);
         }
         miraRows.Children.Add(keys);
+        if (deck.Status?.GitHubFooter is { } footer) AddMiraStatus(footer);
+        UpdateMiraAnimation();
         if (deck.UnavailableReason == "unsupported-device")
         {
             miraRows.Children.Add(Label(PcMiraBoxDevice.Reader.UnsupportedDevice));
@@ -356,6 +382,22 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         if (focus != null) miraKeyButtons.Values.FirstOrDefault(button => AutomationProperties.GetAutomationId(button) == focus)?.Focus();
     }
 
+    private void AddMiraStatus(string text)
+    {
+        var status = Notice();
+        status.Text = text;
+        status.ToolTip = text;
+        status.TextWrapping = TextWrapping.NoWrap;
+        status.TextTrimming = TextTrimming.CharacterEllipsis;
+        miraRows!.Children.Add(status);
+    }
+
+    private void UpdateMiraAnimation()
+    {
+        if (miraAnimations.Count > 0 && Expanded && SystemParameters.ClientAreaAnimation) miraAnimationTimer?.Start();
+        else miraAnimationTimer?.Stop();
+    }
+
     private void ResizeMiraGrid()
     {
         if (miraGrid == null) return;
@@ -365,14 +407,20 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         miraGrid.Height = 4 * Math.Clamp(Math.Min(width, height), 25, 72);
     }
 
-    private static FrameworkElement MiraKeyFace(PcLocalMiraKey key, string title)
+    private FrameworkElement MiraKeyFace(PcLocalMiraKey key, string title)
     {
         var face = new Grid();
         face.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         face.RowDefinitions.Add(new() { Height = GridLength.Auto });
         FrameworkElement icon;
         const string png = "data:image/png;base64,";
-        if (key.Art is { } art && art.StartsWith(png, StringComparison.Ordinal))
+        if (key.Animation is "google" or "youtube" or "propig" && ReadMiraFrames(key.Animation) is { Length: > 0 } frames)
+        {
+            var image = new Image { Source = frames[miraFrame % frames.Length], Stretch = Stretch.Uniform, MaxHeight = 36, MaxWidth = 36 };
+            miraAnimations.Add((image, frames));
+            icon = image;
+        }
+        else if (key.Art is { } art && art.StartsWith(png, StringComparison.Ordinal))
         {
             using var stream = new MemoryStream(Convert.FromBase64String(art[png.Length..]));
             var bitmap = new BitmapImage();
@@ -400,12 +448,30 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         }
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         icon.VerticalAlignment = VerticalAlignment.Center;
-        var caption = new TextBlock { Text = title, TextAlignment = TextAlignment.Center, FontSize = 9,
+        var detail = PcMiraBoxSpecial.StateLabel(key.State) ?? key.Detail;
+        var caption = new TextBlock { Text = detail == null ? title : title + "\n" + detail, TextAlignment = TextAlignment.Center, FontSize = 9,
             TextTrimming = TextTrimming.CharacterEllipsis };
         Grid.SetRow(caption, 1);
         face.Children.Add(icon);
         face.Children.Add(caption);
-        return face;
+        if (key.Kind is not ("Codex" or "GitHub")) return face;
+        var tile = new Border { BorderThickness = new Thickness(2, 0, 0, 0), Padding = new Thickness(2, 0, 0, 0), Child = face };
+        tile.SetResourceReference(BorderBrushProperty, key.State == PcMiraBoxSpecial.Failed ? "HabitMuted" : "HabitMint");
+        return tile;
+    }
+
+    private BitmapFrame[] ReadMiraFrames(string animation)
+    {
+        if (miraFrames.TryGetValue(animation, out var frames)) return frames;
+        try
+        {
+            var asset = Application.GetResourceStream(new Uri($"pack://application:,,,/ProPig.Habits;component/Assets/MiraBox/{animation}.gif"));
+            using var stream = asset?.Stream;
+            return miraFrames[animation] = stream == null ? [] :
+                new GifBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames.ToArray();
+        }
+        catch (Exception error) when (error is IOException or NotSupportedException or FileFormatException)
+        { return miraFrames[animation] = []; }
     }
 
     private void AddMiraMonitors(PcLocalMiraSettings config, string? focus)
@@ -439,6 +505,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         if (monitors.Length == 0) return;
         var displays = new WrapPanel();
         AutomationProperties.SetName(displays, "실행 모니터");
+        UseMiraWheel(displays, () => miraMonitorPage, lastPage, page => miraMonitorPage = page);
         void Pager(int step, string id, string label, string glyph)
         {
             var target = miraMonitorPage + step;
@@ -496,6 +563,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         var lastPage = (profiles.Length - 1) / MiraTabsPerPage;
         miraTabPage = Math.Min(miraTabPage, lastPage);
         var row = new Grid();
+        UseMiraWheel(row, () => miraTabPage, lastPage, page => miraTabPage = page);
         var buttons = new Dictionary<string, Button>();
         void Add(string id, Button button, GridLength width)
         {
@@ -588,6 +656,19 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
                 ?? buttons.Values.FirstOrDefault(candidate => candidate.IsEnabled);
             available?.Focus();
         }
+    }
+
+    private void UseMiraWheel(FrameworkElement element, Func<int> current, int lastPage, Action<int> select)
+    {
+        if (lastPage == 0) return;
+        element.PreviewMouseWheel += (_, args) =>
+        {
+            var next = Math.Clamp(current() - Math.Sign(args.Delta), 0, lastPage);
+            if (next == current()) return;
+            args.Handled = true;
+            select(next);
+            RenderMira();
+        };
     }
 
     private static string MiraProfileName(PcLocalMiraProfile profile, int index) => profile.Title ?? $"프로필 {index + 1}";
@@ -734,6 +815,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         if (disposed) return;
         disposed = true;
         timer.Stop();
+        miraAnimationTimer?.Stop();
         miraChangeTimer?.Stop();
         miraWatcher?.Dispose();
         if (owner != null) owner.WidgetCollapseChanged -= UpdatePolling;

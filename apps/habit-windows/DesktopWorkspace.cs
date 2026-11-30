@@ -109,6 +109,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private bool disposed;
     private bool pcSettingsPending;
     private bool offlineTodoSupported;
+    private bool miraUsesBundledRenderer;
 
     internal string AccountUid { get; }
     internal WidgetEntry? CurrentMenu => !disposed && connected && !failed && firebase.Uid == AccountUid && openPcPanel != null
@@ -418,6 +419,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         tokenDelivered = false;
         connected = false;
         offlineTodoSupported = false;
+        miraUsesBundledRenderer = false;
+        if (localPcView != null) localPcView.WebKeysAvailable = false;
         if (localPcView?.IsRunning != true) localMiraBox?.ResetLocalView();
         currentMenuChanged?.Invoke();
         host.ShowLoading();
@@ -444,6 +447,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         string? attemptId = null;
         string? memoStatus = null;
         var supportsOfflineTodo = false;
+        var supportsMiraPresentation = false;
         try
         {
             using var payload = JsonDocument.Parse(json);
@@ -473,6 +477,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             }
             supportsOfflineTodo = surface == DesktopSurface.Todo && type == "workspace-ready" &&
                 message.TryGetProperty("offlineTodo", out var offlineTodo) && offlineTodo.ValueKind == JsonValueKind.True;
+            supportsMiraPresentation = type == "workspace-ready" &&
+                message.TryGetProperty("miraPresentation", out var miraPresentation) && miraPresentation.ValueKind == JsonValueKind.True;
         }
         catch (JsonException) { return; }
 
@@ -480,6 +486,14 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (type == "workspace-ready" && requestId == null)
         {
             requestId = id;
+            if (surface == DesktopSurface.MiraBox && !supportsMiraPresentation && localPcView != null)
+            {
+                miraUsesBundledRenderer = true;
+                localPcView.WebKeysAvailable = true;
+                timeout.Stop();
+                host.KeepLocal("이 PC의 MiraBox 화면");
+                return;
+            }
             offlineTodoSupported = supportsOfflineTodo;
             await ConnectRenderer(id!, navigation);
         }
@@ -614,7 +628,10 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (surface == DesktopSurface.Dock && PcWidgetActions.IsLocalDockAction(target))
             return await pcWidgets!.Execute(target, Window.GetWindow(this), AccountUid, Current);
         if (surface == DesktopSurface.MiraBox)
-            return await RunMiraAction(target, Current, localOnly: true) ?? "지원하지 않는 로컬 동작입니다.";
+        {
+            if (target == "mira-controls") return PcMiraBoxDevice.OpenControls();
+            return await RunMiraAction(target, Current, localOnly: !miraUsesBundledRenderer) ?? "지원하지 않는 로컬 동작입니다.";
+        }
         return "지원하지 않는 로컬 동작입니다.";
     }
 

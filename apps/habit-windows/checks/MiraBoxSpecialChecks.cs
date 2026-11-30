@@ -37,7 +37,12 @@ internal static class MiraBoxSpecialChecks
             var mirror = Path.Combine(root, "Programs", "Rainmeter", "Skins", "Neon Glass", "@Resources", "MiraBox", "MiraBox.exe");
             Directory.CreateDirectory(Path.GetDirectoryName(mirror)!);
             Write(Path.Combine(github, "config.json"), new { mirrorExe = mirror, webProfile = "fixture.sdprofile", repository = Private });
-            Write(Path.Combine(githubData, "view.json"), new { summary = Private, footer = Private });
+            Write(Path.Combine(githubData, "view.json"), new
+            {
+                summary = "테스트 저장소 · PR #12", footer = "리뷰 요청 2 · 최근 실패 1",
+                attempt = DateTimeOffset.UtcNow, repository = Private,
+                labels = new { notifications = "알림 3" }
+            });
             var trust = new PcMiraBoxSpecial.Trust(
                 Stub(Path.Combine(codex, "plugin", "index.js"), "codex script"),
                 Stub(Path.Combine(codex, "desktop", "DesktopAction.exe"), "codex helper"),
@@ -135,6 +140,10 @@ internal static class MiraBoxSpecialChecks
         Check(Slot(0) is { Title: "작성창 포커스", Mode: "confirm" } && Slot(1) is { Title: "알림", Mode: "confirm" } &&
             Slot(2) is { Mode: "hardware", Title: null } && Slot(3) is { Mode: "confirm" } &&
             !JsonSerializer.Serialize(deck).Contains(Private), "Local catalog labels replace private profile and plugin data.");
+        Check(deck.Status is { GitHub: "테스트 저장소 · PR #12", GitHubFooter: "리뷰 요청 2 · 최근 실패 1" } &&
+            Slot(1).Detail == "알림 3" && new PcMiraBoxDevice.Reader(root, _ => { }, local: true,
+                presence: () => true, special: fixture.Special).ReadLocal(includeArt: false, allowSpecial: false).Status == null,
+            "Only the authenticated widget gets GitHub presentation fields from the local cache.");
         var guest = new PcMiraBoxDevice.Reader(root, _ => throw new InvalidOperationException(), local: true, presence: () => true);
         var shared = new PcMiraBoxDevice.Reader(root, _ => throw new InvalidOperationException(), presence: () => true);
         var summary = shared.Read()!;

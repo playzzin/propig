@@ -216,6 +216,19 @@ function checkDecoder() {
   ]);
   assert.equal(specialKeys.slots[0].art, null);
   assert(!JSON.stringify(specialKeys).includes(privateText));
+  const presentation = contract.readLocalMiraBox({
+    ...localMira,
+    status: { codex: 'Codex 상태 연결됨', gitHub: '테스트 저장소 · PR #12', gitHubFooter: '최근 실패 1', token: privateText },
+    slots: [{ ...pluginSlots[1], detail: '개발 프로젝트' },
+      { index: 12, kind: 'GitHub', mode: 'confirm', detail: '리뷰 2' },
+      { index: 13, kind: '웹', mode: 'local', animation: 'google', art: fixtureArt },
+      { index: 14, kind: '웹', mode: 'local', animation: '../private', art: fixtureArt }],
+  });
+  assert.equal(presentation.status.gitHubFooter, '최근 실패 1');
+  assert.equal(presentation.slots[0].detail, '개발 프로젝트');
+  assert.equal(presentation.slots[2].animation, 'google');
+  assert.equal(presentation.slots[3].animation, undefined);
+  assert(!JSON.stringify(presentation).includes(privateText));
   const sharedKeys = contract.readPcSnapshot({...fixture, mirabox: {...fixture.mirabox, slots: pluginSlots.slice(0, 4)
     .map(key => ({...key, label: key.kind, runnable: true, token: privateText}))}}).mirabox.slots;
   assert.deepEqual(sharedKeys, pluginSlots.slice(0, 4).map(key => ({index: key.index, label: key.kind, runnable: false})));

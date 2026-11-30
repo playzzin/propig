@@ -26,6 +26,8 @@ internal sealed class PcMiraBoxSpecial(string dock, string localData, string roa
     internal sealed record Binding(string Uuid, string Kind, string Action, string Title);
     internal sealed record Offer(string? Problem, string? Revision);
     internal sealed record Result(string Message, string? State = null, string? Problem = null);
+    internal sealed record Presentation(PcLocalMiraStatus? Status, Dictionary<string, string> Labels,
+        Dictionary<string, string> States);
     internal sealed record Trust(string CodexScript, string CodexHelper, string GitHubExe, string GitHubKeys, string MirrorExe,
         Func<NamedPipeClientStream, string, bool> PipeServer);
     private sealed record Bridge(string Name, string Token);
@@ -41,6 +43,8 @@ internal sealed class PcMiraBoxSpecial(string dock, string localData, string roa
     private readonly Dictionary<string, (Fingerprint Stamp, string Hash)> hashes = new(StringComparer.OrdinalIgnoreCase);
     private readonly TimeSpan deadline = responseLimit ?? TimeSpan.FromSeconds(10);
     private Process? githubProcess;
+    private Task? githubRefresh;
+    private DateTimeOffset nextGitHubRefresh;
 
     private string Plugin(string kind) => Path.Combine(dock, "plugins", $"com.local.mirabox.{kind.ToLowerInvariant()}.sdPlugin");
     private string CodexData(string name) => Path.Combine(localData, "MiraboxCodexControl", name);
@@ -178,11 +182,7 @@ internal sealed class PcMiraBoxSpecial(string dock, string localData, string roa
             if (Inspect(key, files).Offer != offered) return new(Changed, Failed);
             if (Target(display()) is not { } screen) return new("사용할 실행 모니터를 확인하지 못했습니다.", Failed);
             var folder = Plugin(key.Kind);
-            var start = new ProcessStartInfo(Path.Combine(folder, "GitHub.exe"))
-            {
-                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder,
-                RedirectStandardOutput = true, RedirectStandardError = true
-            };
+            var start = GitHubStart(folder);
             start.ArgumentList.Add("press");
             start.ArgumentList.Add(key.Action);
             start.Environment[DisplayVariable] = screen;
@@ -212,15 +212,110 @@ internal sealed class PcMiraBoxSpecial(string dock, string localData, string roa
         catch (Exception error) when (LocalError(error) || error is OperationCanceledException) { return false; }
     }
 
-    internal Dictionary<string, string> CodexStates()
+    internal Presentation ReadPresentation(IEnumerable<Binding> bindings, bool live, bool refreshGitHub)
     {
+        var available = bindings.ToArray();
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
         var states = new Dictionary<string, string>(StringComparer.Ordinal);
+        var codex = available.Any(key => key.Kind == "Codex") ? ReadCodex() : null;
+        var (github, footer) = available.Any(key => key.Kind == "GitHub") ? ReadGitHub() : (null, null);
+        return new(codex == null && github == null && footer == null ? null : new(codex, github, footer), labels, states);
+
+        string? ReadCodex()
+        {
+            try
+            {
+                using var document = ReadState(CodexData("desktop-status.json"), 256 * 1024);
+                var root = document.RootElement;
+                var now = DateTimeOffset.UtcNow;
+                ReadCodexStates(root, now, states);
+                var fresh = live && Age(root, "observedAt", now, 30);
+                if (!fresh)
+                    foreach (var key in states.Where(state => state.Value == Running).Select(state => state.Key).ToArray())
+                        states.Remove(key);
+                var connection = String(root, "connection");
+                if (connection == "READY")
+                {
+                    foreach (var (action, field) in new[] { ("workspace", "project"), ("model", "model"),
+                                 ("effort", "effort"), ("effortdown", "effort") })
+                        if (StatusText(String(root, field), 72) is { } value) labels[CodexPrefix + action] = value;
+                    return fresh ? "Codex 상태 연결됨" : "Codex 최근 확인값";
+                }
+                return fresh && connection == "DISCONNECTED" ? "Codex 연결 끊김" : "Codex 상태 확인 대기";
+            }
+            catch (Exception error) when (LocalError(error)) { return "Codex 상태 확인 대기"; }
+        }
+
+        (string?, string?) ReadGitHub()
+        {
+            try
+            {
+                using var document = ReadState(GitHubData("view.json"), 512 * 1024);
+                var root = document.RootElement;
+                var viewLabels = Field(root, "labels");
+                foreach (var binding in available.Where(key => key.Kind == "GitHub"))
+                    if (StatusText(String(viewLabels, binding.Action), 72) is { } value) labels[binding.Uuid] = value;
+                var summary = StatusText(String(root, "summary"), 180) ?? "GitHub";
+                var footer = StatusText(String(root, "footer"), 110);
+                if (!Age(root, "attempt", DateTimeOffset.UtcNow, 360))
+                {
+                    if (refreshGitHub) RefreshGitHub();
+                    footer = footer == null ? "GitHub 최근 확인값" : $"최근 확인값 · {footer}";
+                }
+                return (summary, footer);
+            }
+            catch (Exception error) when (LocalError(error))
+            {
+                if (refreshGitHub) RefreshGitHub();
+                return ("GitHub 상태 확인 대기", null);
+            }
+        }
+    }
+
+    private static ProcessStartInfo GitHubStart(string folder) => new(Path.Combine(folder, "GitHub.exe"))
+    {
+        UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder,
+        RedirectStandardOutput = true, RedirectStandardError = true
+    };
+
+    private void RefreshGitHub()
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (launch != null || now < nextGitHubRefresh || githubRefresh is { IsCompleted: false } ||
+            githubProcess is { HasExited: false }) return;
+        nextGitHubRefresh = now.AddMinutes(6);
+        using var files = new OpenFiles(fresh: true);
+        var key = Catalog[GitHubPrefix + "refresh"];
+        if (Inspect(key, files).Offer.Problem != null) return;
+        var start = GitHubStart(Plugin("GitHub"));
+        start.ArgumentList.Add("refresh");
+        githubRefresh = RunGitHubRefresh(start);
+    }
+
+    private static async Task RunGitHubRefresh(ProcessStartInfo start)
+    {
         try
         {
-            using var document = ReadState(CodexData("desktop-status.json"), 256 * 1024);
-            var root = document.RootElement;
-            var now = DateTimeOffset.UtcNow;
-            if (Field(root, "recent") is not { ValueKind: JsonValueKind.Array } recent) return states;
+            using var process = Process.Start(start);
+            if (process == null) return;
+            await Task.WhenAll(process.StandardOutput.BaseStream.CopyToAsync(Stream.Null),
+                process.StandardError.BaseStream.CopyToAsync(Stream.Null), process.WaitForExitAsync());
+        }
+        catch (Exception error) when (LocalError(error)) { }
+    }
+
+    private static string? StatusText(string? value, int max)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var text = Regex.Replace(value, @"[\s\p{Cc}\p{Cf}]+", " ").Trim();
+        if (text.Length == 0 || text.Contains("://", StringComparison.Ordinal) ||
+            text.Contains('\\') || Regex.IsMatch(text, @"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{8,}")) return null;
+        return text.Length <= max ? text : text[..(char.IsHighSurrogate(text[max - 1]) ? max - 1 : max)];
+    }
+
+    private static void ReadCodexStates(JsonElement root, DateTimeOffset now, Dictionary<string, string> states)
+    {
+            if (Field(root, "recent") is not { ValueKind: JsonValueKind.Array } recent) return;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var item in recent.EnumerateArray().Reverse().Take(80))
             {
@@ -244,9 +339,6 @@ internal sealed class PcMiraBoxSpecial(string dock, string localData, string roa
                 };
                 if (state != null) states[uuid] = state;
             }
-        }
-        catch (Exception error) when (LocalError(error)) { }
-        return states;
     }
 
     internal static string Explain(string problem) => (problem switch

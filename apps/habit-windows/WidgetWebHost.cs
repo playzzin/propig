@@ -92,6 +92,16 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
         ShowReadyContent();
     }
 
+    internal void KeepLocal(string message)
+    {
+        if (disposed || local == null) return;
+        remoteReady = false;
+        notice.Visibility = View.Visibility = Visibility.Collapsed;
+        local.SetConnectionStatus(message);
+        local.Visibility = Visibility.Visible;
+        ContentShown?.Invoke();
+    }
+
     private void ShowReadyContent()
     {
         if (!remoteReady || disposed || local?.IsRunning == true) return;

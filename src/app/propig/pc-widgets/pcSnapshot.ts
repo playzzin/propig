@@ -52,6 +52,8 @@ export type LocalMiraKey = {
   mode: 'local' | 'confirm' | 'hardware';
   unavailableReason: 'physical-only' | 'local-target-unavailable' | 'plugin-unavailable' | 'plugin-unsupported' | 'plugin-unresponsive' | null;
   state: 'running' | 'completed' | 'failed' | 'confirmation-needed' | null;
+  detail?: string;
+  animation?: 'google' | 'youtube' | 'propig';
 };
 export type LocalMiraPage = { id: string; number: number };
 export type LocalMiraProfile = { id: string; title: string | null; preferredPageId: string; pages: LocalMiraPage[] };
@@ -78,6 +80,7 @@ export type LocalMiraBox = {
   navigation: LocalMiraNavigation | null;
   settings: LocalMiraSettings | null;
   syncRevision: string | null;
+  status?: { codex: string | null; gitHub: string | null; gitHubFooter: string | null };
   unavailableReason: 'unsupported-device' | null;
 };
 export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null };
@@ -206,10 +209,22 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
     const unavailableReason = pluginProblem ?? (mode !== 'hardware' ? null :
       problem === 'local-target-unavailable' && (kind === '앱' || kind === '폴더') ? problem : 'physical-only');
     const state = plugin && (key.state === 'running' || key.state === 'completed' || key.state === 'failed' || key.state === 'confirmation-needed') ? key.state : null;
-    slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art: plugin ? null : art, mode, unavailableReason, state });
+    const detail = plugin && (!pluginProblem || (kind === 'Codex' && pluginProblem === 'plugin-unresponsive')) ?
+      hardwareLabel(key.detail, 72) : null;
+    const animation = kind === '웹' && (key.animation === 'google' || key.animation === 'youtube' || key.animation === 'propig') ?
+      key.animation : null;
+    slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art: plugin ? null : art, mode, unavailableReason, state,
+      ...(detail && { detail }), ...(animation && { animation }) });
   }
+  const status = fields(deck.status);
+  const hasCodex = [...slots.values()].some(key => key.kind === 'Codex' && (!key.unavailableReason || key.unavailableReason === 'plugin-unresponsive'));
+  const hasGitHub = [...slots.values()].some(key => key.kind === 'GitHub' && !key.unavailableReason);
+  const codex = hasCodex ? hardwareLabel(status.codex, 64) : null;
+  const gitHub = hasGitHub ? hardwareLabel(status.gitHub, 180) : null;
+  const gitHubFooter = hasGitHub ? hardwareLabel(status.gitHubFooter, 128) : null;
   return { updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null,
     slots: [...slots.values()], navigation, settings,
+    ...((codex || gitHub || gitHubFooter) && { status: { codex, gitHub, gitHubFooter } }),
     syncRevision: online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null,
     unavailableReason: !hasPage && deck.unavailableReason === 'unsupported-device' ? deck.unavailableReason : null };
 }
