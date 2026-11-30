@@ -50,7 +50,8 @@ export type LocalMiraKey = {
   title: string | null;
   art: string | null;
   mode: 'local' | 'confirm' | 'hardware';
-  unavailableReason: 'physical-only' | 'local-target-unavailable' | 'plugin-unavailable' | null;
+  unavailableReason: 'physical-only' | 'local-target-unavailable' | 'plugin-unavailable' | 'plugin-unsupported' | 'plugin-unresponsive' | null;
+  state: 'running' | 'completed' | 'failed' | 'confirmation-needed' | null;
 };
 export type LocalMiraPage = { id: string; number: number };
 export type LocalMiraProfile = { id: string; title: string | null; preferredPageId: string; pages: LocalMiraPage[] };
@@ -197,12 +198,15 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
     const art = typeof key.art === 'string' && key.art.length <= 19116 &&
       key.art.startsWith('iVBORw0KGgo') && key.art.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(key.art)
       ? 'data:image/png;base64,' + key.art : null;
+    const plugin = kind === 'GitHub' || kind === 'Codex';
+    const problem = key.unavailableReason;
+    const pluginProblem = plugin && (problem === 'plugin-unavailable' || problem === 'plugin-unsupported' || problem === 'plugin-unresponsive') ? problem : null;
     const mode = key.mode === 'local' && ['앱', '웹', '폴더'].includes(kind) ? 'local'
-      : key.mode === 'confirm' && kind === 'GitHub' ? 'confirm' : 'hardware';
-    const unavailableReason = mode !== 'hardware' ? null :
-      key.unavailableReason === 'local-target-unavailable' && (kind === '앱' || kind === '폴더') ? key.unavailableReason :
-        key.unavailableReason === 'plugin-unavailable' && (kind === 'GitHub' || kind === 'Codex') ? key.unavailableReason : 'physical-only';
-    slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art, mode, unavailableReason });
+      : key.mode === 'confirm' && plugin && (pluginProblem === null || pluginProblem === 'plugin-unresponsive') ? 'confirm' : 'hardware';
+    const unavailableReason = pluginProblem ?? (mode !== 'hardware' ? null :
+      problem === 'local-target-unavailable' && (kind === '앱' || kind === '폴더') ? problem : 'physical-only');
+    const state = plugin && (key.state === 'running' || key.state === 'completed' || key.state === 'failed' || key.state === 'confirmation-needed') ? key.state : null;
+    slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art: plugin ? null : art, mode, unavailableReason, state });
   }
   return { updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null,
     slots: [...slots.values()], navigation, settings,
@@ -272,6 +276,6 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
     mirabox: standalone && miraAt && profiles !== null && pages !== null && keys !== null ? { updatedAt: miraAt, online: typeof m.online === 'boolean' ? m.online : null, profiles, pages, keys,
       layoutId: count(m.layoutId, Number.MAX_SAFE_INTEGER) || null,
       slots: rows(m.slots, 32).flatMap(r => typeof r.index === 'number' && Number.isInteger(r.index) && r.index >= 0 && r.index < 32
-        ? [{ index: r.index, label: typeof r.label === 'string' && slotLabels.has(r.label) ? r.label : '키 ' + (r.index + 1), runnable: r.runnable === true && typeof r.label === 'string' && slotLabels.has(r.label) }] : []) } : null,
+        ? [{ index: r.index, label: typeof r.label === 'string' && slotLabels.has(r.label) ? r.label : '키 ' + (r.index + 1), runnable: r.runnable === true && typeof r.label === 'string' && slotLabels.has(r.label) && r.label !== 'Codex' && r.label !== 'GitHub' }] : []) } : null,
     usage: standalone ? readUsage(s.usage) : null };
 }

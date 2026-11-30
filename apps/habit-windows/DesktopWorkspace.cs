@@ -578,8 +578,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     private PcLocalMiraBox? ReadLocalMira(bool includeArt)
     {
-        var mira = localMiraBox?.ReadLocal(includeArt);
-        if (mira == null || miraPreferences == null || miraMonitors == null || firebase.Uid != AccountUid || reconnectRequired) return mira;
+        var authorized = firebase.Uid == AccountUid && !reconnectRequired;
+        var mira = localMiraBox?.ReadLocal(includeArt, allowSpecial: authorized);
+        if (mira == null || miraPreferences == null || miraMonitors == null || !authorized) return mira;
         var preferences = miraPreferences.Read();
         var window = Window.GetWindow(this);
         return mira with { Settings = miraMonitors.Settings(preferences.SyncDevice, preferences.MonitorId,

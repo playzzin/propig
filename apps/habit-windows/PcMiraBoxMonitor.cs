@@ -20,6 +20,12 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
     internal PcLocalMiraMonitor[] Options() => Displays().Select(screen => new PcLocalMiraMonitor(screen.Id, screen.Label)).ToArray();
     internal bool HasDisplay(string id) => Displays().Any(screen => screen.Id == id);
 
+    internal Display? ResolveTarget(string? id, nint host)
+    {
+        var displays = Displays();
+        return Resolve(displays, id, displays.FirstOrDefault(screen => host != 0 && screen.Handle == host)?.Id);
+    }
+
     internal PcLocalMiraSettings Settings(bool syncDevice, string? id, nint host)
     {
         var displays = Displays();

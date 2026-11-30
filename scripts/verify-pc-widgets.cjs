@@ -201,6 +201,24 @@ function checkDecoder() {
   assert.equal(withPrivateMira.mirabox.settings, undefined);
   assert.equal(withPrivateMira.mirabox.unavailableReason, undefined);
   assert.deepEqual(withPrivateMira.mirabox.slots, [{index: 7, label: '웹', runnable: true}]);
+  const pluginSlots = [
+    {index: 0, kind: 'Codex', title: '새 채팅', mode: 'confirm', state: 'running', art: fixtureArt},
+    {index: 1, kind: 'Codex', title: '프로젝트 전환', mode: 'confirm', state: 'confirmation-needed'},
+    {index: 2, kind: 'GitHub', title: '리뷰 요청', mode: 'hardware', unavailableReason: 'plugin-unavailable'},
+    {index: 3, kind: 'GitHub', title: '알림', mode: 'confirm', state: 'failed', unavailableReason: 'plugin-unresponsive'},
+    {index: 4, kind: 'Codex', title: '분석', mode: 'confirm', state: 'completed', unavailableReason: 'plugin-unsupported'},
+    {index: 5, kind: '앱', title: '앱', mode: 'local', state: 'running', unavailableReason: 'plugin-unavailable'},
+  ];
+  const specialKeys = contract.readLocalMiraBox({...localMira, slots: pluginSlots.map(key => ({...key, bridge: privateText, token: privateText}))});
+  assert.deepEqual(specialKeys.slots.map(key => [key.mode, key.state, key.unavailableReason]), [
+    ['confirm', 'running', null], ['confirm', 'confirmation-needed', null], ['hardware', null, 'plugin-unavailable'],
+    ['confirm', 'failed', 'plugin-unresponsive'], ['hardware', 'completed', 'plugin-unsupported'], ['local', null, null],
+  ]);
+  assert.equal(specialKeys.slots[0].art, null);
+  assert(!JSON.stringify(specialKeys).includes(privateText));
+  const sharedKeys = contract.readPcSnapshot({...fixture, mirabox: {...fixture.mirabox, slots: pluginSlots.slice(0, 4)
+    .map(key => ({...key, label: key.kind, runnable: true, token: privateText}))}}).mirabox.slots;
+  assert.deepEqual(sharedKeys, pluginSlots.slice(0, 4).map(key => ({index: key.index, label: key.kind, runnable: false})));
   const localDeck = contract.readLocalMiraBox({
     ...localMira, slots: [...localMira.slots, {index: 7, kind: '앱'}, {index: 32, kind: '앱'}],
   });
@@ -1767,6 +1785,17 @@ async function checkResponsiveWidgets() {
       assert((await face.getAttribute('title')).includes(hint));
     }
     await page.getByText(/이 PC에서 찾거나 확인할 수 없는 로컬 대상이 있습니다/).waitFor();
+    sample.localMira = contract.readLocalMiraBox({...localMira, updatedAt: Date.now(), slots: [
+      {index: 0, kind: 'Codex', title: '작성창 포커스', mode: 'confirm', state: 'confirmation-needed'},
+      {index: 1, kind: 'GitHub', title: '리뷰 요청', mode: 'hardware', unavailableReason: 'plugin-unavailable'},
+      {index: 2, kind: 'GitHub', title: '알림', mode: 'confirm', state: 'failed', unavailableReason: 'plugin-unresponsive'},
+    ]});
+    await render(page, 'mirabox-local');
+    await page.getByRole('button', {name: /1번 키, 작성창 포커스, 확인 필요 실행 확인/}).waitFor();
+    await cells.nth(1).getByText('플러그인 없음', {exact: true}).waitFor();
+    assert.equal(await cells.nth(1).getByRole('button').count(), 0);
+    await page.getByRole('button', {name: /3번 키, 알림, 플러그인 응답 없음, 실행 확인 실패 실행 확인/}).waitFor();
+    await page.getByRole('status').filter({hasText: 'Stream Dock 기기에서 사용할 수 있습니다.'}).waitFor();
     sample.localMira = contract.readLocalMiraBox({ ...localMira, updatedAt: Date.now(), hasPage: false,
       unavailableReason: 'unsupported-device', online: null, profiles: [], selected: null, deviceActive: null });
     await render(page, 'mirabox-local');

@@ -267,18 +267,22 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             var hint = key.UnavailableReason switch
             {
                 "local-target-unavailable" => PcMiraBoxDevice.Reader.LocalTargetUnavailable,
-                "plugin-unavailable" => "이 PC에서 이 키에 필요한 플러그인을 찾을 수 없습니다.",
+                PcMiraBoxSpecial.Missing or PcMiraBoxSpecial.Invalid or PcMiraBoxSpecial.Unresponsive => PcMiraBoxSpecial.Explain(key.UnavailableReason),
                 _ when key.Mode == "hardware" => "이 키는 Stream Dock 기기에서 사용할 수 있습니다.",
-                _ when key.Kind is not ("앱" or "폴더") => PcMiraBoxDevice.Reader.OnlineRequired,
+                _ when key.Kind == "웹" => PcMiraBoxDevice.Reader.OnlineRequired,
                 _ when deck.Online != true => "Stream Dock XL 연결을 확인해 주세요.",
                 _ when !layout.HasValue => PcMiraBoxDevice.Reader.FollowToRun,
                 _ => null
             };
             if (hint != null) hints.Add(hint);
-            var keyButton = Button(name, () => Run($"mira-key/{layout}/{key.Index}", name, (layout!.Value, key.Index)));
-            keyButton.IsEnabled = hint == null;
+            var state = PcMiraBoxSpecial.StateLabel(key.State);
+            var runnable = layout.HasValue && deck.Online == true && (hint == null ||
+                key is { Mode: "confirm", UnavailableReason: PcMiraBoxSpecial.Unresponsive });
+            var keyButton = Button(state == null ? name : $"{name} · {state}",
+                () => Run($"mira-key/{layout}/{key.Index}", name, (layout!.Value, key.Index), key.Mode == "confirm"));
+            keyButton.IsEnabled = runnable;
             AutomationProperties.SetAutomationId(keyButton, $"mira-key-{key.Index}");
-            if (hint == null) miraKeyButtons.Add(key.Index, keyButton);
+            if (runnable) miraKeyButtons.Add(key.Index, keyButton);
             keyButton.MaxWidth = 180;
             keyButton.ToolTip = hint ?? name;
             if (hint == null) keys.Children.Add(keyButton);
@@ -598,20 +602,20 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
                 button.ClearValue(BackgroundProperty);
                 button.ClearValue(CursorProperty);
             }
-            AutomationProperties.SetHelpText(button, highlighted ? result.Text : "");
+            AutomationProperties.SetHelpText(button, highlighted ? result.Text : button.ToolTip as string ?? "");
         }
         retry.IsEnabled = !IsRunning;
         if (localWarning != null)
             localWarning.Text = permitted ? "" : "Windows 동작을 사용하려면 기존 계정으로 연결해 주세요.";
     }
 
-    private async Task Run(string target, string? keyName = null, (long Layout, int Index)? key = null)
+    private async Task Run(string target, string? keyName = null, (long Layout, int Index)? key = null, bool plugin = false)
     {
         if (IsRunning || !Expanded || canRun?.Invoke() != true || execute == null) return;
         IsRunning = true;
         keyFeedback = key;
         string Format(string message) => keyName == null ? message : $"{keyName} · {message}";
-        result.Text = Format(key == null ? "Windows에 요청하는 중…" : "실행을 요청하고 창 위치를 확인하는 중…");
+        result.Text = Format(key == null ? "Windows에 요청하는 중…" : plugin ? "플러그인 키 요청을 처리하는 중…" : "실행을 요청하고 창 위치를 확인하는 중…");
         UpdateCommands();
         try { result.Text = Format(await execute(target)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
