@@ -100,7 +100,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             AddPart("counts", Label());
             miraRows = new StackPanel();
             content.Children.Add(miraRows);
-            AddPart("legend", Label("앱·폴더 키 실행 · 웹 키는 온라인 화면에서 사용 · 기타 키는 기기에서 사용"));
+            AddPart("legend", Label());
             content.Children.Add(result);
             miraOptions = new StackPanel();
             settings = Settings("MiraBox 로컬 설정", miraOptions);
@@ -230,7 +230,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             miraSelection = selection;
             selectedMiraTabPage = miraTabPage = selectedPage;
         }
-        var shape = JsonSerializer.Serialize(new { deck.Online, deck.LayoutId, deck.HasPage, deck.Selected, deck.DeviceActive,
+        var shape = JsonSerializer.Serialize(new { deck.Online, deck.LayoutId, deck.HasPage, deck.UnavailableReason, deck.Selected, deck.DeviceActive,
             deck.Following, deck.Profiles, deck.Slots, deck.Settings, CanSync = deck.SyncRevision != null });
         if (miraShape == shape) return;
         miraShape = shape;
@@ -260,18 +260,42 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         if (!deck.Following) miraRows.Children.Add(Button("기기 활성 페이지로 돌아가기", () => Run("mira-follow"), command: true));
         var keys = new WrapPanel();
         var layout = deck.LayoutId;
+        var hints = new HashSet<string>();
         foreach (var key in deck.Slots)
         {
             var name = $"{key.Index + 1} · {key.Title ?? key.Kind}";
-            var runnable = deck.Online == true && layout.HasValue && key.Mode is "local" or "confirm" && key.Kind is "앱" or "폴더";
+            var hint = key.UnavailableReason switch
+            {
+                "local-target-unavailable" => PcMiraBoxDevice.Reader.LocalTargetUnavailable,
+                "plugin-unavailable" => "이 PC에서 이 키에 필요한 플러그인을 찾을 수 없습니다.",
+                _ when key.Mode == "hardware" => "이 키는 Stream Dock 기기에서 사용할 수 있습니다.",
+                _ when key.Kind is not ("앱" or "폴더") => PcMiraBoxDevice.Reader.OnlineRequired,
+                _ when deck.Online != true => "Stream Dock XL 연결을 확인해 주세요.",
+                _ when !layout.HasValue => PcMiraBoxDevice.Reader.FollowToRun,
+                _ => null
+            };
+            if (hint != null) hints.Add(hint);
             var keyButton = Button(name, () => Run($"mira-key/{layout}/{key.Index}", name, (layout!.Value, key.Index)));
-            keyButton.IsEnabled = runnable;
+            keyButton.IsEnabled = hint == null;
             AutomationProperties.SetAutomationId(keyButton, $"mira-key-{key.Index}");
-            if (runnable) miraKeyButtons.Add(key.Index, keyButton);
+            if (hint == null) miraKeyButtons.Add(key.Index, keyButton);
             keyButton.MaxWidth = 180;
-            keyButton.ToolTip = name;
-            keys.Children.Add(keyButton);
+            keyButton.ToolTip = hint ?? name;
+            if (hint == null) keys.Children.Add(keyButton);
+            else
+            {
+                var face = new StackPanel { MaxWidth = 180 };
+                var explanation = Notice();
+                explanation.Text = hint;
+                AutomationProperties.SetHelpText(keyButton, hint);
+                ToolTipService.SetShowOnDisabled(keyButton, true);
+                face.Children.Add(keyButton);
+                face.Children.Add(explanation);
+                keys.Children.Add(face);
+            }
         }
+        ((TextBlock)parts["legend"]).Text = deck.UnavailableReason == "unsupported-device" ? PcMiraBoxDevice.Reader.UnsupportedDevice
+            : string.Join(" ", hints);
         miraRows.Children.Add(keys);
         if (deck.Settings is { } monitors) AddMiraMonitors(monitors, focus);
         miraRows.Children.Add(Button("Stream Dock 제어판", () => Run("mira-controls"), command: true));

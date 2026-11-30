@@ -532,6 +532,8 @@ internal static class WidgetSessionChecks
                 actions["1,0"] = new { UUID = "com.hotspot.streamdock.system.website",
                     Settings = new { path = "https://example.invalid/fixture", openInBrowser = true } };
                 actions["2,0"] = actions["0,0"];
+                actions["3,0"] = new { UUID = "com.hotspot.streamdock.system.open", Settings = new { path = Path.Combine(target, "gone.exe") } };
+                actions["4,0"] = new { UUID = "com.hotspot.streamdock.system.hotkey" };
             }
             var manifest = Path.Combine(profile.FullName, "manifest.json");
             if (number == 1)
@@ -592,7 +594,16 @@ internal static class WidgetSessionChecks
             ClickButton(NamedButton(local, "Scene 18"));
             await WaitFor(() => ShowsLocation("위젯 표시 · Scene 18 · 1 / 1 페이지") && ShowsLocation(activeLabel) &&
                 HasIndicator<Shapes.Rectangle>("Scene 18 · 선택됨"), "The WPF pager keeps both locations visible when the active tab is off-screen.");
-            Check(!NamedButton(local, "2 · 웹").IsEnabled, "The fallback keeps web keys unavailable.");
+            var webKey = NamedButton(local, "2 · example.invalid");
+            var missingKey = NamedButton(local, "4 · 앱");
+            var hardwareKey = NamedButton(local, "5 · 단축키");
+            Check(!webKey.IsEnabled && AutomationProperties.GetHelpText(webKey) == PcMiraBoxDevice.Reader.OnlineRequired &&
+                !missingKey.IsEnabled && AutomationProperties.GetHelpText(missingKey) == PcMiraBoxDevice.Reader.LocalTargetUnavailable &&
+                !hardwareKey.IsEnabled && AutomationProperties.GetHelpText(hardwareKey).Contains("Stream Dock") &&
+                ShowsLocation(PcMiraBoxDevice.Reader.OnlineRequired) && ShowsLocation(PcMiraBoxDevice.Reader.LocalTargetUnavailable) &&
+                Visuals<TextBlock>(local).Any(label => label.IsVisible && label.Text.Contains(PcMiraBoxDevice.Reader.OnlineRequired) &&
+                    label.Text.Contains(PcMiraBoxDevice.Reader.LocalTargetUnavailable)),
+                "The fallback shows the web host and readable, accessible online, hardware and missing-target reasons in the keys and footer.");
             Check(ShowsLocation("실행 화면 · 1 · 기본 (자동)") &&
                 !Visuals<Button>(local).Any(button => AutomationProperties.GetName(button) == "7 · 왼쪽"),
                 "The WPF monitor selector shows the automatic target and five options per page.");
@@ -639,7 +650,10 @@ internal static class WidgetSessionChecks
                         profile.title === title && profile.pages.some(page => page.id === location.pageId && page.number === number));
                     return deck?.following === false && at(deck.selected, 'Scene 18', 1) && at(deck.deviceActive, 'Scene 01', 2) &&
                         deck.settings?.effectiveMonitorId === deck.settings?.monitorId && deck.settings?.monitors.length === 7 &&
-                        !receive.at(-1).data.sample.mirabox?.settings;
+                        deck.slots.some(key => key.index === 1 && key.title === 'example.invalid' && key.mode === 'local') &&
+                        deck.slots.some(key => key.index === 3 && key.unavailableReason === 'local-target-unavailable') &&
+                        deck.slots.some(key => key.index === 4 && key.unavailableReason === 'physical-only') &&
+                        !JSON.stringify(deck).includes('gone.exe') && !receive.at(-1).data.sample.mirabox?.settings;
                 })()
                 """);
             Check(view.IsVisible && !local.IsVisible, "The signed-in WebView restores the pin from WPF.");
@@ -657,6 +671,9 @@ internal static class WidgetSessionChecks
             Check(launches.Count == 2 && File.ReadAllText(ini) == device &&
                 new PcMiraBoxPreferenceStore(directory, FixtureUid).Read() is { SyncDevice: false, PinnedScenes.Count: 0 },
                 "Follow active clears the pin and rejects its old key without touching the fixture hardware state.");
+            File.WriteAllText(ini, "[StreamDockCurrentDevice]\nDevice=Mini\n");
+            await core.ExecuteScriptAsync("post('pc-widget-read');");
+            await Wait("receive.at(-1)?.localMiraBox?.unavailableReason === 'unsupported-device' && receive.at(-1).localMiraBox.slots.length === 0");
             Console.WriteLine("PASS isolated MiraBox WPF monitor paging, selection, single-key feedback and duplicate guard, and signed-in WebView route result and retired pin rejection.");
         }
         finally { window.Close(); }

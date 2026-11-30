@@ -26,7 +26,118 @@ internal static class MiraBoxStage3Checks
     {
         await CheckSync(root);
         await CheckMonitors(root);
+        await CheckNativeTargets(Directory.CreateDirectory(Path.Combine(root, "native-targets")).FullName);
         Console.WriteLine("PASS MiraBox opt-in switching and same-XL read-back, stale/changed/vendor/timeout recovery, local preference isolation and monitor placement fallbacks.");
+    }
+
+    private const string SettingsApp = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+    private const string SettingsTarget = @"shell:AppsFolder\" + SettingsApp;
+    private const string CalculatorApp = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+
+    private static async Task CheckNativeTargets(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "local folder")).FullName;
+        var exe = Path.Combine(root, "fixture program.exe");
+        File.Copy(Environment.ProcessPath!, exe);
+        var appLink = Path.Combine(root, "program.lnk");
+        var folderLink = Path.Combine(root, "folder.lnk");
+        var appFolderLink = Path.Combine(root, "settings.lnk");
+        var malformed = Path.Combine(root, "malformed.lnk");
+        var badType = Path.Combine(root, "program.cmd");
+        var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        File.WriteAllText(malformed, new string('x', 100));
+        File.WriteAllText(badType, "fixture");
+        File.WriteAllText(Path.Combine(root, "not-an-app.exe"), "fixture");
+        CreateFixtureShortcut(appLink, exe, "--label \"two words\" \"\" \"a & b\"", folder, group: true);
+        CreateFixtureShortcut(folderLink, folder);
+        CreateFixtureShortcut(appFolderLink, explorer, $"\"{SettingsTarget}\"");
+        var config = Directory.CreateDirectory(Path.Combine(root, "config"));
+        var profile = Directory.CreateDirectory(Path.Combine(root, "profiles", "owned.sdProfile"));
+        var configFile = Path.Combine(config.FullName, "StreamDockConfig.ini");
+        void Select(string model) => File.WriteAllText(configFile,
+            $"[StreamDockCurrentDevice]\nDevice={model}\n{model}\\SerialNumber=TEST\n[{model}TESTDeviceConfig]\nsdProfileName=owned\n");
+        const string variable = "PROPIG_MIRABOX_CHECK_TARGET";
+        var saved = Environment.GetEnvironmentVariable(variable);
+        Environment.SetEnvironmentVariable(variable, root);
+        try
+        {
+            var paths = new[] { "%" + variable + "%/fixture program.exe", exe, appLink, folderLink, folder, Path.GetPathRoot(root)!,
+                SettingsTarget, appFolderLink, malformed, badType, @"\\invalid.invalid\share\app.exe", @"ms-settings:display",
+                @"shell:AppsFolder\Not.Installed_1234567890123!App", @"relative\missing.exe", Path.Combine(root, "not-an-app.exe"),
+                @"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!NoSuchApp", @"%PROPIG_MIRABOX_UNSET%\app.exe" };
+            var actions = paths.Select((path, i) => (Index: $"{i % 8},{i / 8}", Action: (object)new
+                { UUID = "com.hotspot.streamdock.system.open", Settings = new { path } })).ToDictionary(row => row.Index, row => row.Action);
+            actions["4,3"] = new { UUID = "com.local.mirabox.codex.desktop.open" };
+            actions["5,3"] = new { UUID = "com.fixture.unknown.plugin" };
+            actions["6,3"] = new { UUID = "com.hotspot.streamdock.system.website",
+                States = new[] { new { Title = "  " } }, Settings = new { path = "https://www.example.invalid/hidden?key=fixture", openInBrowser = true } };
+            actions["7,3"] = new { UUID = "com.hotspot.streamdock.system.hotkey" };
+            void Save(string owner) => File.WriteAllText(Path.Combine(profile.FullName, "manifest.json"),
+                JsonSerializer.Serialize(new { DeviceUUID = "XL", DeviceSerialNumber = owner, Name = "Fixture", Actions = actions }));
+            Select("XL");
+            Save("TEST");
+            var starts = new List<ProcessStartInfo>();
+            var reader = new PcMiraBoxDevice.Reader(root, starts.Add, local: true, presence: () => true);
+            var view = reader.ReadLocal();
+            var keys = view.Slots.ToDictionary(key => key.Index);
+            Check(Enumerable.Range(0, 6).All(i => keys[i].Mode == "local") && keys[3].Kind == "폴더" && keys[5].Kind == "폴더",
+                "A trusted XL supports existing direct, environment, shortcut, folder and drive targets.");
+            Check(Enumerable.Range(8, paths.Length - 8).All(i => keys[i].UnavailableReason == "local-target-unavailable") &&
+                keys[30].Title == "www.example.invalid" && new[] { 28, 29, 31 }.All(i => keys[i].UnavailableReason == "physical-only"),
+                "Malformed, unsupported, unregistered and remote targets have a reason. Web labels use only the validated host.");
+            var shared = new PcMiraBoxDevice.Reader(root, starts.Add, presence: () => true).Read()!;
+            Check(shared.Slots.Where(slot => slot.Index is 0 or 1 or 2 or 3 or 6 or 7).All(slot => !slot.Runnable) &&
+                !JsonSerializer.Serialize(shared, PcWidgetSampler.Json).Contains("example.invalid") &&
+                !JsonSerializer.Serialize(view, PcWidgetSampler.Json).Contains("fixture program.exe"),
+                "Broader targets stay out of shared command authority and both snapshot types keep execution details private.");
+            var id = view.LayoutId!.Value;
+            string Press(int i) => reader.PressLocal(id, i, () => true, _ => throw new InvalidOperationException("Unexpected confirmation."));
+            Press(2);
+            Check(starts is [var start] && start.FileName == exe && start.WorkingDirectory == folder && !start.UseShellExecute &&
+                start.ArgumentList.SequenceEqual(["--label", "two words", "", "a & b"]) &&
+                PcMiraBoxTarget.Resolve(appLink)?.AppId == FixtureGroup,
+                "The shortcut launches its validated exe with an explicit argv, local working directory and authored window identity.");
+            Press(3);
+            Check(starts.Last().ArgumentList.SequenceEqual([folder]), "The folder shortcut launches the validated folder rather than the link.");
+            if (keys[6].Mode == "local")
+            {
+                var namespaceLink = Path.Combine(root, "apps folder namespace.lnk");
+                CreateAppsFolderShortcut(namespaceLink);
+                Check(keys[7].Mode == "local", "A registered AppsFolder app can also be the target of an authored shortcut.");
+                Check(PcMiraBoxTarget.Resolve(namespaceLink)?.AppId == SettingsApp, "A native shell-namespace shortcut resolves the exact registered app.");
+                Press(6);
+                Press(7);
+                Check(starts.TakeLast(2).All(info => info.FileName == explorer && !info.UseShellExecute &&
+                    info.ArgumentList.SequenceEqual([SettingsTarget])), "Packaged app activation uses only the validated registration.");
+            }
+            else Console.WriteLine("Windows Settings is not registered for the current fixture account; live package activation is a separate check.");
+            var launched = starts.Count;
+            Check(await reader.PressLocalOnMonitor(id, 30, () => true, _ => false, new(() => []), null, localOnly: true) ==
+                PcMiraBoxDevice.Reader.OnlineRequired && starts.Count == launched, "The WPF path keeps external web offline.");
+            CreateFixtureShortcut(appLink, exe, "--changed", folder);
+            Check(Press(2) == PcMiraBoxDevice.Reader.LocalTargetChanged && starts.Count == launched, "An edited shortcut cannot run using a displayed revision.");
+            id = reader.ReadLocal().LayoutId!.Value;
+            var monitor = new PcMiraBoxMonitor(inventory: () => { File.Delete(exe); return []; });
+            Check(await reader.PressLocalOnMonitor(id, 1, () => true, _ => false, monitor, null) ==
+                PcMiraBoxDevice.Reader.LocalTargetChanged && starts.Count == launched, "The target is rechecked after monitor selection and before dispatch.");
+            Check(reader.ReadLocal().Slots.Single(key => key.Index == 1).UnavailableReason == "local-target-unavailable",
+                "The disappeared exe now displays its unavailable reason.");
+            File.Copy(Environment.ProcessPath!, exe);
+            id = reader.ReadLocal().LayoutId!.Value;
+            File.Move(exe, Path.Combine(root, "previous-fixture.exe"));
+            File.Copy(Environment.ProcessPath!, exe);
+            Check(Press(1) == PcMiraBoxDevice.Reader.LocalTargetChanged && starts.Count == launched,
+                "A replacement executable at the same path cannot run using the old revision.");
+            Save("");
+            Check(reader.ReadLocal().Slots.Single(key => key.Index == 1).Mode == "hardware", "Only explicitly owned profiles get the broader authority.");
+            Save("TEST");
+            id = reader.ReadLocal().LayoutId!.Value;
+            Select("Mini");
+            Check(Press(1) == PcMiraBoxDevice.Reader.UnsupportedDevice && reader.ReadLocal() is { UnavailableReason: "unsupported-device", Slots.Length: 0 },
+                "A selected non-XL has a specific message and no executable keys.");
+            Console.WriteLine("PASS MiraBox desktop Windows target identity, explicit shortcut arguments, unavailable reasons and shared/offline boundaries.");
+        }
+        finally { Environment.SetEnvironmentVariable(variable, saved); }
     }
 
     private static async Task CheckSync(string root)
@@ -283,6 +394,64 @@ internal static class MiraBoxStage3Checks
         return launch;
     }
 
+    internal static async Task VerifyLiveTargets()
+    {
+        HabitApp.EnablePerMonitorDpi();
+        var token = Guid.NewGuid().ToString("N");
+        var root = Directory.CreateTempSubdirectory("propig-mirabox-c-").FullName;
+        var config = Directory.CreateDirectory(Path.Combine(root, "config"));
+        var profile = Directory.CreateDirectory(Path.Combine(root, "profiles", "owned.sdProfile"));
+        var folder = Directory.CreateDirectory(Path.Combine(root, "fixture folder")).FullName;
+        var shortcut = Path.Combine(root, "fixture launcher.lnk");
+        var target = PcMiraBoxMonitor.ReadDisplays().FirstOrDefault(display => !display.Primary) ?? PcMiraBoxMonitor.ReadDisplays().First();
+        var monitor = new PcMiraBoxMonitor();
+        var probe = Probe(token, "single");
+        var args = string.Join(" ", probe.ArgumentList.Select(argument => $"\"{argument}\""));
+        var appWindow = () => FindWindow(null, ProbeTitle(token, 1));
+        var folderWindow = () => PcMiraBoxMonitor.ExplorerFolders().SingleOrDefault(item => item.Value == folder).Key;
+        var package = new[] { SettingsApp, CalculatorApp }.FirstOrDefault(app =>
+            PcMiraBoxTarget.Resolve(@"shell:AppsFolder\" + app) != null && PcMiraBoxMonitor.VisibleAppWindows(app).Length == 0);
+        nint packagedWindow = 0;
+        try
+        {
+            CreateFixtureShortcut(shortcut, probe.FileName, args);
+            File.WriteAllText(Path.Combine(config.FullName, "StreamDockConfig.ini"),
+                "[StreamDockCurrentDevice]\nDevice=XL\nXL\\SerialNumber=TEST\n[XLTESTDeviceConfig]\nsdProfileName=owned\n");
+            var actions = new[] { shortcut, folder, @"shell:AppsFolder\" + package }.Select((path, i) => (Index: $"{i},0", Action: new
+                { UUID = "com.hotspot.streamdock.system.open", Settings = new { path } })).ToDictionary(row => row.Index, row => row.Action);
+            File.WriteAllText(Path.Combine(profile.FullName, "manifest.json"),
+                JsonSerializer.Serialize(new { DeviceUUID = "XL", DeviceSerialNumber = "TEST", Name = "Live fixture", Actions = actions }));
+            var reader = new PcMiraBoxDevice.Reader(root, _ => throw new InvalidOperationException("A display is required."),
+                local: true, presence: () => true, activatePackage: PcMiraBoxTarget.ActivatePackage);
+            async Task<string> Press(int index) => await reader.PressLocalOnMonitor(reader.ReadLocal().LayoutId!.Value, index,
+                () => true, _ => false, monitor, target.Id);
+            var appResult = await Press(0);
+            Check(appResult == $"{target.Label}에서 창을 확인했습니다." && appWindow() != 0 &&
+                System.Windows.Forms.Screen.FromHandle(appWindow()).DeviceName == target.DeviceName, "The real shortcut app window reached the planned monitor. " + appResult);
+            var folderResult = await Press(1);
+            Check(folderResult == $"{target.Label}에서 창을 확인했습니다." && folderWindow() != 0 &&
+                System.Windows.Forms.Screen.FromHandle(folderWindow()).DeviceName == target.DeviceName, "The real exact Explorer folder reached the planned monitor. " + folderResult);
+            Console.WriteLine($"PASS local shortcut and Explorer folder opened on {target.DeviceName}.");
+            Check(PcMiraBoxTarget.Resolve(SettingsTarget)?.AppId == SettingsApp, "Windows Settings must resolve to its actual AppsFolder registration.");
+            if (package != null)
+            {
+                var result = await Press(2);
+                packagedWindow = PcMiraBoxMonitor.VisibleAppWindows(package).SingleOrDefault();
+                Check(packagedWindow != 0, "The packaged app did not open from its exact registration. " + result);
+                Check(result == $"{target.Label}에서 창을 확인했습니다." &&
+                    System.Windows.Forms.Screen.FromHandle(packagedWindow).DeviceName == target.DeviceName, "The real packaged app reached the planned monitor. " + result);
+                Console.WriteLine($"PASS registered {(package == SettingsApp ? "Windows Settings" : "Windows Calculator")} activated and observed on {target.DeviceName}.");
+            }
+            else Console.WriteLine("No closed, registered Settings or Calculator fixture was available; existing windows stayed in place.");
+        }
+        finally
+        {
+            foreach (var window in new[] { packagedWindow, appWindow(), folderWindow() }.Where(window => window != 0))
+                PostMessage(window, 0x0010, 0, 0);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     internal static async Task VerifyLiveMonitor()
     {
         HabitApp.EnablePerMonitorDpi();
@@ -337,7 +506,7 @@ internal static class MiraBoxStage3Checks
             Check(minimized == $"{target.Label}에서 창을 확인했습니다." && !IsIconic(Window(tokens[3])) &&
                 IsZoomed(Window(tokens[3])) && ScreenOf(Window(tokens[3])) == target.DeviceName,
                 "A minimized target that restores maximized is routed with its maximization preserved. " + minimized);
-            CreateFixtureShortcut(shortcut);
+            CreateFixtureShortcut(shortcut, Environment.ProcessPath!, group: true);
             Check(PcMiraBoxMonitor.ShortcutAppId(shortcut) == FixtureGroup, "The registered Windows shortcut exposes its own application group.");
             var grouped = await Launch(tokens[5], "delegate-group", shortcut);
             Check(grouped == $"{target.Label}에서 창을 확인했습니다." && ScreenOf(Window(tokens[5])) == target.DeviceName,
@@ -394,14 +563,43 @@ internal static class MiraBoxStage3Checks
 
     private const string FixtureGroup = "ProPig.MiraBox.WindowRoutingFixture";
 
-    private static void CreateFixtureShortcut(string path)
+    private static void CreateAppsFolderShortcut(string path)
+    {
+        Marshal.ThrowExceptionForHR(SHParseDisplayName(SettingsTarget, 0, out var idl, 0, out _));
+        var link = new FixtureShellLink();
+        try
+        {
+            ((FixtureShellLinkTarget)link).SetIdList(idl);
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(path, true);
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(idl);
+            Marshal.ReleaseComObject(link);
+        }
+    }
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface FixtureShellLinkTarget
+    {
+        void GetPath(nint path, int length, nint data, uint flags);
+        void GetIdList(out nint idl);
+        void SetIdList(nint idl);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SHParseDisplayName(string name, nint context, out nint idl, uint attributes, out uint outputAttributes);
+
+    private static void CreateFixtureShortcut(string path, string target, string? arguments = null, string? working = null, bool group = false)
     {
         var shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
         object? shortcut = null;
         try
         {
             shortcut = ((dynamic)shell).CreateShortcut(path);
-            ((dynamic)shortcut!).TargetPath = Environment.ProcessPath!;
+            ((dynamic)shortcut!).TargetPath = target;
+            ((dynamic)shortcut).Arguments = arguments ?? "";
+            ((dynamic)shortcut).WorkingDirectory = working ?? "";
             ((dynamic)shortcut).Save();
         }
         finally
@@ -409,6 +607,7 @@ internal static class MiraBoxStage3Checks
             if (shortcut != null) Marshal.ReleaseComObject(shortcut);
             Marshal.ReleaseComObject(shell);
         }
+        if (!group) return;
         var link = new FixtureShellLink();
         try
         {

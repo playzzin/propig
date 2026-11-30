@@ -20,7 +20,7 @@ internal sealed record PcFlow(double? Balance, string? Reset, string? Recorded);
 internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] Daily, PcReset[] Resets, PcFlow? Flow);
 internal sealed record PcSlot(int Index, string Label, bool Runnable = false);
 internal sealed record PcMiraBox(long UpdatedAt, int Profiles, int Pages, int Keys, PcSlot[] Slots, bool? Online, long? LayoutId);
-internal sealed record PcLocalMiraKey(int Index, string Kind, string? Title, string? Art, string Mode);
+internal sealed record PcLocalMiraKey(int Index, string Kind, string? Title, string? Art, string Mode, string? UnavailableReason = null);
 internal sealed record PcLocalMiraPage(string Id, int Number);
 internal sealed record PcLocalMiraProfile(string Id, string? Title, string PreferredPageId, PcLocalMiraPage[] Pages);
 internal sealed record PcLocalMiraLocation(string ProfileId, string PageId);
@@ -29,6 +29,7 @@ internal sealed record PcLocalMiraSettings(bool SyncDevice, string? MonitorId, P
 internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage, long? LayoutId, string? ProfileTitle, PcLocalMiraKey[] Slots,
     PcLocalMiraProfile[] Profiles, PcLocalMiraLocation? DeviceActive, PcLocalMiraLocation? Selected, bool Following)
 {
+    public string? UnavailableReason { get; init; }
     public string? SyncRevision { get; init; }
     public PcLocalMiraSettings? Settings { get; init; }
 }

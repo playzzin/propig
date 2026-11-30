@@ -34,15 +34,17 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
 
     internal async Task<string> LaunchOnDisplay(ProcessStartInfo launch, string kind, string? id,
         Action<ProcessStartInfo> startNormally, Func<bool> stillConnected, Func<string?>? validateLaunch = null,
-        nint hostMonitor = 0, string? shortcut = null)
+        nint hostMonitor = 0, string? shortcut = null, string? appId = null, Func<string, uint>? activatePackage = null)
     {
         const string cancelled = "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
         const string unknown = "실행을 요청했습니다. 열린 창의 위치를 확인하지 못했습니다.";
+        var packaged = activatePackage != null && appId != null;
         string? Validate() => !stillConnected() ? cancelled : validateLaunch?.Invoke();
         string OpenNormally(string message)
         {
             if (Validate() is string error) return error;
-            startNormally(launch);
+            if (packaged) activatePackage!(appId!);
+            else startNormally(launch);
             return message;
         }
 
@@ -73,7 +75,7 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
             request = new ProcessStartInfo(launch.FileName, $"/n,\"{path}\"");
         }
 
-        var appId = shortcut == null ? null : ShortcutAppId(shortcut);
+        if (shortcut != null) appId ??= ShortcutAppId(shortcut);
         var before = place == null ? DesktopWindows() : new Dictionary<nint, AppWindow>();
         var beforeActivation = ReadActivation();
         var displays = Displays();
@@ -88,8 +90,9 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
         }
 
         var launchTime = DateTime.UtcNow;
-        using var started = Process.Start(request);
-        var process = started == null ? null : ReadProcess((uint)started.Id, started.SafeHandle.DangerousGetHandle());
+        using var started = packaged ? null : Process.Start(request);
+        var process = packaged ? ReadProcess(activatePackage!(appId!)) :
+            started == null ? null : ReadProcess((uint)started.Id, started.SafeHandle.DangerousGetHandle());
         if (kind == "앱") appId ??= process?.AppId;
         var observation = new TaskCompletionSource<Placement>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var timeout = new CancellationTokenSource();
@@ -101,8 +104,9 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
             bool Current() => !cancel.IsCancellationRequested && stillConnected();
             try
             {
-                observation.TrySetResult(FindAndPlace(request.FileName, appId, folder, kind == "웹", process,
-                    launchTime, before, beforeActivation, id, hostId, Current));
+                // Packaged windows use their exact app ID, including frames hosted by a different process.
+                observation.TrySetResult(FindAndPlace(packaged ? "" : request.FileName, appId, folder, kind == "웹", process,
+                    launchTime, before, beforeActivation, id, hostId, Current, packaged));
             }
             catch (Exception error) when (error is COMException or InvalidOperationException or Win32Exception)
             { observation.TrySetResult(new(null)); }
@@ -131,7 +135,7 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
 
     private Placement FindAndPlace(string executable, string? appId, string? folder, bool newWindowOnly, AppProcess? launched,
         DateTime launchTime, Dictionary<nint, AppWindow> before, (nint Window, uint? InputTick) beforeActivation,
-        string? id, string? hostId, Func<bool> current)
+        string? id, string? hostId, Func<bool> current, bool packaged)
     {
         var previousDpi = SetThreadDpiAwarenessContext(-4); // Per-monitor v2 physical pixels.
         try
@@ -153,21 +157,24 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
                 {
                     if (!window.Visible || folder != null && window.Class != "CabinetWClass") continue;
                     var fresh = !before.TryGetValue(window.Handle, out var old);
+                    var newlyShown = packaged && !fresh && !old!.Visible;
                     // A pre-existing Explorer frame can contain unrelated tabs. Only move an
                     // independently created frame with a single exact folder observation.
-                    if (!fresh && (folder != null || newWindowOnly || newInput || foreground != window.Handle ||
+                    if (!fresh && !newlyShown && (folder != null || newWindowOnly || newInput || foreground != window.Handle ||
                         foreground == beforeActivation.Window || old!.ProcessId != window.ProcessId || old.ThreadId != window.ThreadId)) continue;
                     if (!processes.TryGetValue(window.ProcessId, out var owner))
                         processes[window.ProcessId] = owner = ReadProcess(window.ProcessId);
                     if (owner == null) continue;
-                    var direct = launched != null && launched.Id == owner.Id && launched.Started == owner.Started;
+                    var direct = launched != null && (launched.Id == owner.Id && launched.Started == owner.Started ||
+                        packaged && FrameContains(window, launched));
                     if (!MatchesIdentity(executable, appId, owner.Image, owner.AppId, () => WindowAppId(window), direct)) continue;
+                    if (newlyShown && !direct) continue;
                     if (folder != null && (!folders!.TryGetValue(window.Handle, out var location) || !Same(location, folder))) continue;
                     // An existing process creating a window after launcher exit needs activation
                     // evidence. Existing windows additionally need a visible change or a direct
                     // process association returned by the launch itself.
-                    var observeActivation = !fresh || folder == null && !direct && owner.Started < launchTime;
-                    if (fresh)
+                    var observeActivation = !fresh && !newlyShown || folder == null && !direct && owner.Started < launchTime;
+                    if (fresh || newlyShown)
                     {
                         if (++freshMatches > 1) return new(null, Ambiguous: true);
                         if (observeActivation && (newInput || window.Handle != foreground)) continue;
@@ -197,6 +204,8 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
                                 pid != next.Process.Id || ReadProcess(pid) is not { } owner || owner.Started != next.Process.Started) return false;
                             if (appId != null && !MatchesIdentity(executable, appId, owner.Image, owner.AppId, () => WindowAppId(next.Window),
                                 launched?.Id == pid && launched.Started == owner.Started)) return false;
+                            if (packaged && !next.ObserveActivation && launched != null && pid != launched.Id &&
+                                owner.Started < launchTime && !FrameContains(next.Window, launched)) return false;
                             if (folder == null) return true;
                             return ExplorerFolders().TryGetValue(next.Window.Handle, out var location) && Same(location, folder) && current();
                         }
@@ -235,6 +244,22 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
     }
 
     private static bool Same(string? left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    internal static nint[] VisibleAppWindows(string appId) => DesktopWindows().Values.Where(window => window.Visible &&
+        Same(WindowAppId(window) ?? ReadProcess(window.ProcessId)?.AppId, appId)).Select(window => window.Handle).ToArray();
+
+    private static bool FrameContains(AppWindow window, AppProcess app)
+    {
+        if (window.Class != "ApplicationFrameWindow") return false;
+        var found = false;
+        EnumChildWindows(window.Handle, (child, _) =>
+        {
+            GetWindowThreadProcessId(child, out var pid);
+            found = pid == app.Id && ReadProcess(pid)?.Started == app.Started;
+            return !found;
+        }, 0);
+        return found;
+    }
 
     private bool Place(nint handle, Display target, Func<bool> ownsWindow)
     {
