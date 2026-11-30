@@ -69,6 +69,9 @@ const localMira = {
 };
 const manualMira = { ...localMira, following: false, selected: thirdLocation, profileTitle: '두 번째 프로필',
   slots: [{ index: 31, kind: '웹', title: '둘러보는 키', mode: 'local' }] };
+const syncRevision = 'a'.repeat(32), monitorId = 'b'.repeat(32);
+const executionDisplay = { id: monitorId, label: '디스플레이 2' };
+const syncingMira = { ...localMira, syncRevision, settings: { syncDevice: true, monitorId: null, monitors: [executionDisplay] } };
 const gib = 1024 ** 3;
 const drives = [
   { letter: 'C:', totalBytes: 128 * gib, freeBytes: 32 * gib },
@@ -175,6 +178,7 @@ function checkDecoder() {
   const withPrivateMira = contract.readPcSnapshot({
     ...fixture, localMiraBox: localMira, mirabox: {...fixture.mirabox, profileTitle: localMira.profileTitle,
       profileRecords: localMira.profiles, deviceActive: localMira.deviceActive, selected: localMira.selected, following: true,
+      syncRevision, settings: syncingMira.settings,
       slots: [{index: 7, label: '웹', runnable: true, title: '테스트 링크', art: fixtureArt}]},
   });
   assert.equal(withPrivateMira.localMiraBox, undefined);
@@ -183,6 +187,8 @@ function checkDecoder() {
   assert.equal(withPrivateMira.mirabox.deviceActive, undefined);
   assert.equal(withPrivateMira.mirabox.selected, undefined);
   assert.equal(withPrivateMira.mirabox.following, undefined);
+  assert.equal(withPrivateMira.mirabox.syncRevision, undefined);
+  assert.equal(withPrivateMira.mirabox.settings, undefined);
   assert.deepEqual(withPrivateMira.mirabox.slots, [{index: 7, label: '웹', runnable: true}]);
   const localDeck = contract.readLocalMiraBox({
     ...localMira, slots: [...localMira.slots, {index: 7, kind: '앱'}, {index: 32, kind: '앱'}],
@@ -199,6 +205,12 @@ function checkDecoder() {
   assert.equal(contract.readLocalMiraBox(manualMira).layoutId, null);
   assert.equal(contract.readLocalMiraBox({...manualMira, deviceActive: thirdLocation}).layoutId, null);
   assert.equal(contract.readLocalMiraBox({...localMira, deviceActive: secondLocation}).layoutId, null);
+  assert.equal(contract.readLocalMiraBox(syncingMira).syncRevision, syncRevision);
+  assert.equal(contract.readLocalMiraBox({...syncingMira, online: null}).syncRevision, null);
+  assert.equal(contract.readLocalMiraBox({...syncingMira, syncRevision: '../unsafe'}).syncRevision, null);
+  assert.deepEqual(contract.readLocalMiraBox({...syncingMira, settings: { ...syncingMira.settings, monitorId,
+    monitors: [executionDisplay, {...executionDisplay, label: 'Duplicate'}, { id: '../unsafe', label: 'Invalid' }],
+  }}).settings, { syncDevice: true, monitorId, monitors: [executionDisplay] });
   const unknownSelection = contract.readLocalMiraBox({...localMira, selected: {...firstLocation, pageId: thirdPage}});
   assert.equal(unknownSelection.hasPage, false);
   assert.equal(unknownSelection.slots.length, 0);
@@ -932,6 +944,44 @@ async function checkAccountAndBridge() {
     await act(async () => response(second, fixture, {...changed, selected: secondLocation, deviceActive: secondLocation, slots: []}, ''));
     assert.equal(view.root.findByProps({ role: 'tab', 'aria-label': '테스트 프로필 · 기기 활성' }).props['aria-selected'], true);
     assert.equal(view.root.findByProps({ 'aria-label': '다음 페이지' }).props['aria-disabled'], true);
+    const enabled = { ...syncingMira, updatedAt: Date.now() };
+    const disabled = {...enabled, settings: {...enabled.settings, syncDevice: false }};
+    await act(async () => response(second, fixture, disabled, ''));
+    const sync = () => view.root.findByProps({ type: 'checkbox' });
+    assert.equal(sync().props.checked, false);
+    await act(async () => sync().props.onChange({target: {checked: true}}));
+    assert.equal(messages.at(-1).target, 'mira-sync-on');
+    await act(async () => response(second, fixture, enabled, '동기화 켜짐'));
+    assert.equal(sync().props.checked, true);
+    await act(async () => view.root.findByProps({ 'aria-label': '다음 페이지' }).props.onClick());
+    assert.equal(messages.at(-1).target, `mira-sync/${syncRevision}/${firstProfile}/${secondPage}`);
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /기기에서 결과를 확인하는 중/);
+    await act(async () => response(second, fixture, enabled));
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /기기에서 결과를 확인하는 중/);
+    const switched = { ...enabled, selected: secondLocation, deviceActive: secondLocation };
+    await act(async () => response(second, fixture, switched, '같은 Stream Dock XL에서 요청한 프로필과 페이지를 확인했습니다.'));
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /요청한 프로필과 페이지를 확인/);
+    await act(async () => view.root.findByProps({ role: 'tab', 'aria-label': '두 번째 프로필' }).props.onClick());
+    assert.equal(messages.at(-1).target, `mira-sync/${syncRevision}/${secondProfile}/${thirdPage}`);
+    await act(async () => response(second, fixture, switched, 'Stream Dock 제어판을 열어 주세요.'));
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /제어판을 열어/);
+    const select = () => view.root.findByType('select');
+    assert.equal(select().props.value, '');
+    await act(async () => select().props.onChange({target: {value: monitorId}}));
+    assert.equal(messages.at(-1).target, `mira-monitor/${monitorId}`);
+    await act(async () => response(second, fixture, {...switched, settings: {...enabled.settings, monitorId, monitors: []}}, ''));
+    assert.equal(select().props.value, monitorId);
+    assert.match(renderedText(view.root), /모니터 연결이 끊겨 Windows 기본 위치/);
+    await act(async () => select().props.onChange({target: {value: ''}}));
+    assert.equal(messages.at(-1).target, 'mira-monitor/default');
+    await act(async () => response(second, fixture, {...enabled, online: false}, ''));
+    assert.equal(view.root.findByProps({ 'aria-label': '다음 페이지' }).props['aria-disabled'], true);
+    assert.match(renderedText(view.root), /위젯에서 둘러보려면 기기 동기화를 꺼/);
+    await act(async () => sync().props.onChange({target: {checked: false}}));
+    assert.equal(messages.at(-1).target, 'mira-sync-off');
+    await act(async () => response(second, fixture, disabled, ''));
+    await act(async () => view.root.findByProps({ 'aria-label': '다음 페이지' }).props.onClick());
+    assert.equal(messages.at(-1).target, `mira-view/${firstProfile}/${secondPage}`);
   } finally {
     await act(async () => view.unmount());
     window.location.search = '';
@@ -1172,6 +1222,8 @@ async function checkResponsiveWidgets() {
             onSettings={() => {}} onControls={() => {}} onRefresh={() => { window.refreshCount = (window.refreshCount ?? 0) + 1; }}
             onBrowse={(profile, page) => { (window.browsedDeckPages ||= []).push([profile, page]); }}
             onFollow={() => { window.followedDeck = true; }}
+            onSyncChange={enabled => { window.toggledDeckSync = enabled; }}
+            onMonitorChange={id => { window.chosenDeckMonitor = id; }}
             onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
           calendar: <CalendarPanel/>, clock: <WeatherPanel externalLinks={false}/>, memo: <Memo/>,
           'memo-list': <Memo key="memo-list" openNote={note => { window.openedMemo = note; }}/>,
@@ -1415,6 +1467,25 @@ async function checkResponsiveWidgets() {
     sample.localMira = activeDeck;
     await render(page, 'mirabox-local');
     await checkSizes('standalone MiraBox', 'ol > li', 8, 8);
+
+    sample.localMira = contract.readLocalMiraBox({ ...syncingMira, updatedAt: Date.now(),
+      settings: { ...syncingMira.settings, syncDevice: false } });
+    await render(page, 'mirabox-local');
+    await page.getByText('MiraBox 로컬 설정 · 기기 동기화 끔').click();
+    const syncToggle = page.getByRole('checkbox', {name: '기기 동기화'});
+    await syncToggle.click();
+    assert.equal(await page.evaluate(() => window.toggledDeckSync), true);
+    const monitorChoice = page.getByRole('combobox', {name: '실행 모니터'});
+    assert.equal(await monitorChoice.inputValue(), '');
+    await monitorChoice.selectOption(monitorId);
+    assert.equal(await page.evaluate(() => window.chosenDeckMonitor), monitorId);
+    sample.localMira = contract.readLocalMiraBox({ ...syncingMira, updatedAt: Date.now(), online: false,
+      settings: { ...syncingMira.settings, monitorId, monitors: [] } });
+    await render(page, 'mirabox-local');
+    await page.getByText('선택한 모니터 연결이 끊겨 Windows 기본 위치를 사용합니다.').waitFor();
+    assert.equal(await monitorChoice.inputValue(), monitorId);
+    assert.equal(await nextPage.getAttribute('aria-disabled'), 'true');
+    await checkSizes('MiraBox local device settings', 'ol > li', 8, 8);
 
     await render(page, 'memo-list');
     await page.getByRole('button', { name: '검토 메모 열기' }).waitFor();

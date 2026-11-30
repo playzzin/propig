@@ -399,6 +399,7 @@ type StandaloneMiraProps = {
   deck: LocalMiraBox | null;
   summary: PcMiraBox | null;
   waiting: boolean;
+  syncWaiting?: boolean;
   result?: string;
   settings: boolean;
   onSettings?: () => void;
@@ -407,11 +408,15 @@ type StandaloneMiraProps = {
   onBrowse: (profileId: string, pageId: string) => void;
   onFollow: () => void;
   onControls: () => void;
+  onSyncChange?: (enabled: boolean) => void;
+  onMonitorChange?: (id: string) => void;
 };
 
-function MiraBoxNavigation({navigation, panelId, waiting, onBrowse, onFollow}: {
+function MiraBoxNavigation({navigation, panelId, waiting, syncEnabled, canSelect, onBrowse, onFollow}: {
   navigation: NonNullable<LocalMiraBox['navigation']>;
   panelId: string;
+  syncEnabled: boolean;
+  canSelect: boolean;
 } & Pick<StandaloneMiraProps, 'waiting' | 'onBrowse' | 'onFollow'>) {
   const { profiles, selected, deviceActive, following } = navigation;
   const [focusedTab, setFocusedTab] = useState<string | null>(null);
@@ -441,25 +446,30 @@ function MiraBoxNavigation({navigation, panelId, waiting, onBrowse, onFollow}: {
       {profiles.map((profile, index) => {
         const title = profile.title || `프로필 ${index + 1}`;
         const active = index === activeIndex;
+        const alreadySelected = profile.id === selected?.profileId;
         return <button key={profile.id} type="button" role="tab" id={`${panelId}-${profile.id}`} aria-controls={panelId}
-          aria-selected={profile.id === selected?.profileId} aria-disabled={waiting || undefined}
+          aria-selected={alreadySelected} aria-disabled={!canSelect || undefined}
           aria-label={active ? `${title} · 기기 활성` : title} data-device-active={active || undefined} title={title}
           tabIndex={profile.id === tabbableId ? 0 : -1}
           onFocus={() => setFocusedTab(profile.id)} onKeyDown={event => moveTab(event, index)}
-          onClick={() => { if (!waiting && profile.id !== selected?.profileId) onBrowse(profile.id, profile.preferredPageId); }}>
+          onClick={() => {
+            if (!canSelect) return;
+            if (!alreadySelected) onBrowse(profile.id, profile.preferredPageId);
+            else if (syncEnabled && !following && selectedPage) onBrowse(profile.id, selectedPage.id);
+          }}>
           <span>{title}</span>
         </button>;
       })}
     </div>}
     <div className={styles.miraPages}>
       {selectedProfile && selectedPage && <div className={styles.miraPager} role="group" aria-label="MiraBox 페이지">
-        <button type="button" aria-label="이전 페이지" aria-disabled={waiting || !previous}
-          onClick={() => { if (!waiting && previous) onBrowse(selectedProfile.id, previous.id); }}>
+        <button type="button" aria-label="이전 페이지" aria-disabled={!canSelect || !previous}
+          onClick={() => { if (canSelect && previous) onBrowse(selectedProfile.id, previous.id); }}>
           <ChevronLeft size={16} aria-hidden="true"/>
         </button>
         <span aria-live="polite">{selectedPage.number} / {selectedProfile.pages.length} 페이지</span>
-        <button type="button" aria-label="다음 페이지" aria-disabled={waiting || !next}
-          onClick={() => { if (!waiting && next) onBrowse(selectedProfile.id, next.id); }}>
+        <button type="button" aria-label="다음 페이지" aria-disabled={!canSelect || !next}
+          onClick={() => { if (canSelect && next) onBrowse(selectedProfile.id, next.id); }}>
           <ChevronRight size={16} aria-hidden="true"/>
         </button>
       </div>}
@@ -472,20 +482,27 @@ function MiraBoxNavigation({navigation, panelId, waiting, onBrowse, onFollow}: {
   </div>;
 }
 
-export function StandaloneMiraBoxPanel({deck, summary, waiting, result, settings, onSettings, onRefresh, onPress, onBrowse, onFollow, onControls}: StandaloneMiraProps) {
+export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, result, settings, onSettings, onRefresh, onPress,
+  onBrowse, onFollow, onControls, onSyncChange, onMonitorChange}: StandaloneMiraProps) {
   const panelId = useId();
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
   const slots = new Map(deck?.slots.map(key => [key.index, key]));
   const stale = !!deck && now - deck.updatedAt > 15_000;
   const layoutId = deck?.layoutId;
+  const localSettings = deck?.settings;
+  const syncEnabled = localSettings?.syncDevice === true;
+  const syncReady = !!deck?.syncRevision && !stale;
+  const selectedMonitor = localSettings?.monitorId;
+  const missingMonitor = !!selectedMonitor && !localSettings?.monitors.some(monitor => monitor.id === selectedMonitor);
   const connection = !deck ? '키 배치 확인 중'
     : deck.online === false ? '기기 오프라인' : stale ? '새로고침 필요'
       : deck.online === true ? '기기 연결됨' : '기기 연결 미확인';
-  const status = waiting ? 'Windows에 요청하는 중…' : result || (!deck ? '이 PC의 MiraBox를 확인하는 중입니다.'
-    : !deck.hasPage ? '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.'
-      : deck.navigation?.following === false ? '위젯에서 둘러보는 중 · 키를 실행하려면 기기 활성 페이지로 돌아가세요.'
-        : deck.online !== true || stale ? '기기 연결을 확인하고 새로고침해 주세요.'
-          : slots.size ? '현재 페이지 · ' + slots.size + '개 키' : '현재 페이지에 등록된 키가 없습니다.');
+  const status = waiting ? (syncWaiting ? 'Stream Dock XL 전환을 요청하고 기기에서 결과를 확인하는 중…' : 'Windows에 요청하는 중…')
+    : result || (!deck ? '이 PC의 MiraBox를 확인하는 중입니다.'
+      : !deck.hasPage ? '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.'
+        : deck.navigation?.following === false ? '위젯에서 둘러보는 중 · 키를 실행하려면 기기 활성 페이지로 돌아가세요.'
+          : deck.online !== true || stale ? '기기 연결을 확인하고 새로고침해 주세요.'
+            : slots.size ? '현재 페이지 · ' + slots.size + '개 키' : '현재 페이지에 등록된 키가 없습니다.');
   return <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox" data-page-navigation={!!deck?.navigation || undefined}>
     <div className={styles.localMiraHeading}>
       <div className={styles.localMiraIdentity}>
@@ -503,8 +520,23 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, result, settings
       <div><dt>페이지</dt><dd>{summary.pages}</dd></div>
       <div><dt>등록 키</dt><dd>{summary.keys}</dd></div>
     </dl>}
-    {deck?.navigation && <MiraBoxNavigation navigation={deck.navigation} panelId={panelId}
-      waiting={waiting} onBrowse={onBrowse} onFollow={onFollow}/>}
+    {localSettings && <details className={styles.miraLocalSettings}>
+      <summary>MiraBox 로컬 설정 · 기기 동기화 {syncEnabled ? '켬' : '끔'}</summary>
+      <label><input type="checkbox" checked={syncEnabled} disabled={waiting} onChange={event => onSyncChange?.(event.target.checked)}/>
+        기기 동기화</label>
+      <label>실행 모니터
+        <select value={selectedMonitor ?? ''} disabled={waiting} onChange={event => onMonitorChange?.(event.target.value)}>
+          <option value="">Windows 기본 위치</option>
+          {missingMonitor && <option value={selectedMonitor} disabled>선택한 모니터 연결 끊김</option>}
+          {localSettings.monitors.map(monitor => <option key={monitor.id} value={monitor.id}>{monitor.label}</option>)}
+        </select>
+      </label>
+      <p>실행 모니터는 지원되는 앱·웹 키에 적용됩니다. 위젯 위치는 위젯 설정에서 관리합니다.</p>
+    </details>}
+    {syncEnabled && !syncReady && !waiting && <p className={styles.miraLocalNotice}>Stream Dock에서 이 XL을 선택하고 새로고침해 주세요. 위젯에서 둘러보려면 기기 동기화를 꺼 주세요.</p>}
+    {missingMonitor && <p className={styles.miraLocalNotice} role="status">선택한 모니터 연결이 끊겨 Windows 기본 위치를 사용합니다.</p>}
+    {deck?.navigation && <MiraBoxNavigation navigation={deck.navigation} panelId={panelId} syncEnabled={syncEnabled}
+      canSelect={!waiting && (!syncEnabled || syncReady)} waiting={waiting} onBrowse={onBrowse} onFollow={onFollow}/>}
     <div id={panelId} role={deck?.navigation?.profiles.length ? 'tabpanel' : undefined}
       aria-labelledby={deck?.navigation?.selected ? `${panelId}-${deck.navigation.selected.profileId}` : undefined}
       aria-label={deck?.navigation?.profiles.length && !deck.navigation.selected ? 'MiraBox 키' : undefined}>

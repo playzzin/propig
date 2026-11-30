@@ -110,8 +110,9 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
         return PcMiraBoxDevice.Press(layout,index);
     }
 
-    internal string PressLocalMiraKey(PcMiraBoxDevice.Reader reader, Window? owner, long layout, int index, Func<bool> connected) =>
-        reader.PressLocal(layout, index, connected, label => ConfirmKey(owner, index, label));
+    internal Task<string> PressLocalMiraKey(PcMiraBoxDevice.Reader reader, Window? owner, long layout, int index, Func<bool> connected,
+        PcMiraBoxMonitor monitor, string? monitorId) =>
+        reader.PressLocalOnMonitor(layout, index, connected, label => ConfirmKey(owner, index, label), monitor, monitorId);
 
     private static bool ConfirmKey(Window? owner, int index, string label)
     {

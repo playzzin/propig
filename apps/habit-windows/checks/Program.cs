@@ -308,6 +308,24 @@ if (args is ["--desktop-layer-live"])
     DesktopLayerChecks.Run();
     return;
 }
+if (args is ["--mira-stage3-display-probe"])
+{
+    var probe = new Thread(MiraBoxStage3Checks.RunMonitorProbe);
+    probe.SetApartmentState(ApartmentState.STA);
+    probe.Start();
+    probe.Join();
+    return;
+}
+if (args is ["--mira-stage3-monitor-live"])
+{
+    await MiraBoxStage3Checks.VerifyLiveMonitor();
+    return;
+}
+if (args is ["--mira-stage3-device-readback"])
+{
+    await MiraBoxStage3Checks.VerifyLiveDeviceReadBack();
+    return;
+}
 if (args is ["--mirabox-readonly"])
 {
     var reader = PcMiraBoxDevice.CreateLocalReader();
@@ -369,6 +387,7 @@ try
     CheckLayout(fixture.FullName);
     CheckLocalDeck(Directory.CreateDirectory(Path.Combine(fixture.FullName, "local")).FullName);
     CheckMiraBrowsing(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-browsing")).FullName);
+    await MiraBoxStage3Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-stage3")).FullName);
     await CheckProviders(fixture.FullName);
 }
 finally { fixture.Delete(recursive: true); }
