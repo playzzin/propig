@@ -340,7 +340,11 @@ internal static class WidgetSessionChecks
             .Single(block => block.Text.Contains(fragment, StringComparison.Ordinal)).Text;
         var ramReading = Visuals<TextBlock>(Local("system")).Single(block => AutomationProperties.GetName(block) == "메모리 사용률");
         await WaitFor(() => ramReading.Text.EndsWith('%'), "RAM must receive a local measurement without an account server.");
-        Check(Visuals<SystemUsageTrace>(Local("system")).Count() == 3, "All local usage graphs must be present.");
+        var localSystem = Local("system");
+        foreach (var label in new[] { "CPU", "GPU", "메모리" })
+            Check(Visuals<SystemMeterBar>(localSystem).Count(bar => bar.IsVisible &&
+                AutomationProperties.GetName(bar) == label + " 사용률 막대") == 1, $"{label} must show one live usage bar.");
+        Check(!Visuals<Expander>(localSystem).Any(), "Local system readings must open without a connection panel.");
         Check(Text("mirabox", "기기 연결") is "기기 연결됨" or "기기 연결 끊김" or "기기 연결 미확인",
             "MiraBox must report its local connection state without an account server.");
         var clock = Find(WidgetEntry.ById("clock")!);
@@ -359,6 +363,13 @@ internal static class WidgetSessionChecks
         var prefs = new PcMiraBoxPreferenceStore(directory, FixtureUid);
         if (account)
         {
+            ProPigWindow.DeviceSettingsCommand.Execute(null, system);
+            system.UpdateLayout();
+            var connectionSettings = Visuals<Expander>(localSystem).Single();
+            Check(connectionSettings.IsExpanded && connectionSettings.IsVisible &&
+                Equals(connectionSettings.Header, "이 PC 연결 설정"), "The title bar must still open local connection settings.");
+            connectionSettings.IsExpanded = false;
+            Check(!connectionSettings.IsVisible, "Closing connection settings must return the body to readings only.");
             Check(prefs.Read().SyncDevice == (phase == "offline-restore"), "MiraBox preferences must persist across offline processes.");
             if (phase == "offline-manage")
             {

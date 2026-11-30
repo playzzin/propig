@@ -29,7 +29,6 @@ internal sealed class LocalSystemMonitor : StackPanel
         temperatures.Children.Add(cpuTile);
         temperatures.Children.Add(gpuTile);
         Add("thermal-cards", temperatures);
-        Add("usage-history", Caption("최근 30회 사용률  ·  0–100%"));
         cpu = AddMetric("cpu", "CPU", "#87E8F9");
         gpu = AddMetric("gpu", "GPU", "#CDA7FC");
         memory = AddMetric("memory", "메모리", "#7EE4B1");
@@ -88,7 +87,6 @@ internal sealed class LocalSystemMonitor : StackPanel
     {
         foreach (var (key, element) in parts)
             element.Visibility = layout.IsVisible(key) ? Visibility.Visible : Visibility.Collapsed;
-        var anyMetric = layout.IsVisible("cpu") || layout.IsVisible("gpu") || layout.IsVisible("memory");
         var showCpuTile = layout.IsVisible("cpu") && layout.IsVisible("thermal-cards");
         var showGpuTile = layout.IsVisible("gpu") && layout.IsVisible("thermal-cards");
         temperatures.Visibility = showCpuTile || showGpuTile ? Visibility.Visible : Visibility.Collapsed;
@@ -99,9 +97,6 @@ internal sealed class LocalSystemMonitor : StackPanel
         cpuTile.Margin = new Thickness(0, 0, showCpuTile && showGpuTile ? 5 : 0, 0);
         cpu.Details.Visibility = showCpuTile ? Visibility.Collapsed : Visibility.Visible;
         gpu.Details.Visibility = showGpuTile ? Visibility.Collapsed : Visibility.Visible;
-        var charts = anyMetric && layout.IsVisible("usage-history") ? Visibility.Visible : Visibility.Collapsed;
-        parts["usage-history"].Visibility = charts;
-        cpu.Trace.Visibility = gpu.Trace.Visibility = memory.Trace.Visibility = charts;
         memory.Details.Visibility = layout.IsVisible("memory-details") ? Visibility.Visible : Visibility.Collapsed;
         empty.Visibility = parts.Values.Any(item => item.Visibility == Visibility.Visible) ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -114,14 +109,14 @@ internal sealed class LocalSystemMonitor : StackPanel
         static string WithTemp(string? name, double? temperature) => temperature is double t
             ? string.Join("  ·  ", new[] { name, $"{t:0.#} °C" }.Where(s => !string.IsNullOrWhiteSpace(s)))
             : name ?? "";
-        cpu.Update(pc.UpdatedAt, pc.Cpu, WithTemp(pc.CpuName, sensor?.CpuTemp));
-        gpu.Update(sensor?.UpdatedAt ?? pc.UpdatedAt, sensor?.Gpu, WithTemp(pc.GpuName, sensor?.GpuTemp));
+        cpu.Update(pc.Cpu, WithTemp(pc.CpuName, sensor?.CpuTemp));
+        gpu.Update(sensor?.Gpu, WithTemp(pc.GpuName, sensor?.GpuTemp));
         var memorySpecs = new List<string>();
         if (hw.MemoryUsedBytes is ulong used && hw.MemoryUsableBytes is ulong total)
             memorySpecs.Add($"{GiB(used)} / {GiB(total)}");
         memorySpecs.AddRange(hw.MemoryTypes);
         if (hw.MemorySpeeds.Length > 0) memorySpecs.Add(string.Join(", ", hw.MemorySpeeds) + " MT/s");
-        memory.Update(pc.UpdatedAt, pc.Ram, string.Join("  ·  ", memorySpecs));
+        memory.Update(pc.Ram, string.Join("  ·  ", memorySpecs));
         commitPercent.Text = pc.Swap is double committed ? $"{committed:0.#}%" : "측정 대기";
         commitBar.Update(pc.Swap);
         network.Text = pc.Network is { } rate
@@ -159,11 +154,6 @@ internal sealed class LocalSystemMonitor : StackPanel
             line.Bar.Update(ratio * 100);
             line.Value.Text = $"{drive.Letter}   {ratio:P0} 사용  ·  {GiB(usedBytes)} / {GiB(drive.TotalBytes)}\n남음  {GiB(drive.FreeBytes)}";
         }
-    }
-
-    internal void Pause()
-    {
-        cpu.Trace.Clear(); gpu.Trace.Clear(); memory.Trace.Clear();
     }
 
     private sealed class SensorTile : Border
@@ -209,7 +199,6 @@ internal sealed class LocalSystemMonitor : StackPanel
 
     private sealed class Metric : Border
     {
-        internal readonly SystemUsageTrace Trace;
         internal readonly TextBlock Details = Caption();
         private readonly TextBlock reading = new() { FontSize = 16, FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center };
@@ -219,32 +208,26 @@ internal sealed class LocalSystemMonitor : StackPanel
         {
             var color = new SolidColorBrush((Color)ColorConverter.ConvertFromString(htmlColor));
             color.Freeze();
-            Trace = new SystemUsageTrace(name, color) { Margin = new Thickness(10, 0, 0, 0) };
             var title = Caption(name);
             title.Foreground = color;
             title.FontWeight = FontWeights.SemiBold;
             title.VerticalAlignment = VerticalAlignment.Center;
             title.Margin = new Thickness(0, 0, 6, 0);
-            var header = new Grid();
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
-            header.Children.Add(new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, reading } });
-            Grid.SetColumn(Trace, 1);
-            header.Children.Add(Trace);
+            var header = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, reading } };
             Details.Margin = new Thickness(0, 2, 0, 0);
             bar = new SystemMeterBar(color);
+            AutomationProperties.SetName(bar, name + " 사용률 막대");
             var panel = new StackPanel { Children = { header, bar, Details } };
             Child = panel;
             Padding = new Thickness(0, 2, 0, 2);
             AutomationProperties.SetName(reading, name + " 사용률");
         }
 
-        internal void Update(long time, double? value, string details)
+        internal void Update(double? value, string details)
         {
             reading.Text = value is double v ? $"{v:0.#}%" : "—";
             Details.Text = details;
             bar.Update(value);
-            Trace.Add(time, value);
         }
     }
 }
@@ -268,62 +251,5 @@ internal sealed class SystemMeterBar(Brush color) : FrameworkElement
         dc.DrawRoundedRectangle(track, null, new Rect(0, 1, ActualWidth, 4), 2, 2);
         if (value is double v && double.IsFinite(v) && v > 0)
             dc.DrawRoundedRectangle(color, null, new Rect(0, 1, ActualWidth * Math.Clamp(v, 0, 100) / 100, 4), 2, 2);
-    }
-}
-
-internal sealed class SystemUsageTrace : FrameworkElement
-{
-    private const int Capacity = 30;
-    private readonly List<(long Time, double? Value)> history = new(Capacity);
-    private readonly Pen line;
-    private readonly Pen guide = new(new SolidColorBrush(Color.FromArgb(70, 136, 169, 167)), 1);
-
-    internal SystemUsageTrace(string metric, Brush color)
-    {
-        Height = 23;
-        VerticalAlignment = VerticalAlignment.Center;
-        line = new Pen(color, 1.6) { LineJoin = PenLineJoin.Round };
-        line.Freeze();
-        guide.Freeze();
-        ToolTip = $"{metric} 사용률 · 최근 {Capacity}회 · 0–100%";
-        AutomationProperties.SetName(this, ToolTip.ToString());
-    }
-
-    internal void Clear()
-    {
-        history.Clear();
-        InvalidateVisual();
-    }
-
-    internal void Add(long time, double? value)
-    {
-        if (history.Count > 0 && time <= history[^1].Time) return;
-        if (history.Count == Capacity) history.RemoveAt(0);
-        history.Add((time, value));
-        InvalidateVisual();
-    }
-
-    protected override void OnRender(DrawingContext dc)
-    {
-        var width = ActualWidth - 6;
-        var height = ActualHeight - 6;
-        if (width <= 0 || height <= 0) return;
-        foreach (var level in new[] { 0d, .5, 1d })
-        {
-            var y = 3 + level * height;
-            dc.DrawLine(guide, new Point(3, y), new Point(width + 3, y));
-        }
-        Point? previous = null;
-        for (var i = 0; i < history.Count; i++)
-        {
-            var (time, value) = history[i];
-            if (value is not double v || !double.IsFinite(v)) { previous = null; continue; }
-            var x = 3 + (Capacity - history.Count + i) * width / (Capacity - 1);
-            var point = new Point(x, 3 + (1 - Math.Clamp(v, 0, 100) / 100) * height);
-            if (previous is Point origin && time - history[i - 1].Time < 20_000) dc.DrawLine(line, origin, point);
-            else dc.DrawEllipse(line.Brush, null, point, 1.6, 1.6);
-            if (i == history.Count - 1) dc.DrawEllipse(line.Brush, null, point, 2.4, 2.4);
-            previous = point;
-        }
     }
 }

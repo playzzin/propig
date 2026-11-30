@@ -33,7 +33,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private readonly TextBlock? clock, date;
     private readonly MiraBoxSkin? skin;
     private readonly StackPanel? miraCommands;
-    private readonly Expander? settings;
+    private Expander? settings;
     private readonly TextBlock? localWarning;
     private Func<Task>? recover;
     private ProPigWindow? owner;
@@ -98,9 +98,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             content.Children.Add(measured);
             systemMonitor = new LocalSystemMonitor();
             content.Children.Add(systemMonitor);
-            var controls = new StackPanel { Children = { connection, retry } };
-            settings = Settings("온라인 화면 연결", controls);
-            settings.Header = new TextBlock { Text = "온라인 화면 연결", Foreground = (Brush)FindResource("HabitText") };
         }
         else if (surface == DesktopSurface.Dock)
         {
@@ -189,6 +186,14 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
 
     internal void OpenSettings()
     {
+        if (surface == DesktopSurface.System && settings == null)
+        {
+            var controls = new StackPanel { Children = { connection, retry } };
+            var section = Settings("이 PC 연결 설정", controls);
+            section.SetResourceReference(ForegroundProperty, "HabitText");
+            section.Collapsed += (_, _) => section.Visibility = Visibility.Collapsed;
+            settings = section;
+        }
         if (settings == null) return;
         settings.Visibility = Visibility.Visible;
         settings.IsExpanded = true;
@@ -216,7 +221,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             timer.Stop();
             UpdateMiraAnimation();
             system?.Pause();
-            systemMonitor?.Pause();
             return;
         }
         if (timer.IsEnabled) return;
