@@ -30,9 +30,9 @@ type CatalogCategory = {
 const CATALOG = [
   {
     id: 'web-app',
-    label: '웹·앱·ERP',
-    eyebrow: 'WEB · APP · ERP',
-    description: '웹과 앱의 사용자 업무를 운영 대시보드와 ERP로 연결하는 구축 패키지입니다.',
+    label: '프로젝트 개발',
+    eyebrow: 'PROJECT DEVELOPMENT',
+    description: '웹사이트와 모바일 앱부터 IoT 센서, ERP, 데이터 분석까지 업무 흐름에 맞춰 구축합니다.',
     accent: '#60a5fa',
     products: [
       {
@@ -44,6 +44,36 @@ const CATALOG = [
         delivery: '맞춤 견적 · 도입 상담 후 범위 확정',
         image: '/images/corp/technology/web-app-stack.webp',
         imageAlt: '웹 제품의 기술 구성을 보여주는 인포그래픽',
+      },
+      {
+        id: 'web-mobile-app',
+        name: '모바일 앱 개발',
+        summary: '고객과 현장 담당자가 휴대폰에서 필요한 일을 끝낼 수 있는 앱을 만듭니다.',
+        description: 'iOS·Android와 반응형 웹앱의 사용 환경을 고려해 화면과 기록 흐름을 설계하고, 필요한 기기 기능을 연결합니다.',
+        includes: ['고객용 예약·결제 앱, 현장 작업·점검 앱', '사진·바코드·위치 입력과 푸시 알림', '관리자 화면 연결과 기기별 테스트'],
+        delivery: '맞춤 견적 · 지원 기기와 배포 범위 협의',
+        image: '/images/corp/products/project-development/app.webp',
+        imageAlt: '그뚠이가 두 대의 휴대폰으로 앱을 시험하는 웹툰 컷',
+      },
+      {
+        id: 'web-iot-sensor',
+        name: 'IoT 센서·설비 모니터링',
+        summary: '센서가 보내는 값을 모아 현장의 상태를 한 화면에서 확인합니다.',
+        description: '온습도, 전력, 설비 가동 정보를 수집해 현장별 상태와 변화 추이를 표시하고 기준을 벗어나면 담당자에게 알립니다.',
+        includes: ['온습도·전력·설비 센서와 게이트웨이 연동', '실시간 현황, 이력 조회와 임계치 알림', '통신 끊김·배터리·기기 상태 확인'],
+        delivery: '맞춤 견적 · 센서와 현장 통신 환경 검토',
+        image: '/images/corp/products/project-development/iot.webp',
+        imageAlt: '그뚠이가 무선 온도 센서와 상태 화면을 확인하는 웹툰 컷',
+      },
+      {
+        id: 'web-data-pipeline',
+        name: '데이터 연동·분석 개발',
+        summary: '흩어진 원본 자료를 정리하고 의사결정에 필요한 지표를 만듭니다.',
+        description: '엑셀·API·기존 데이터베이스에서 자료를 수집해 중복과 누락을 확인하고, 보고서와 분석 대시보드로 연결합니다.',
+        includes: ['엑셀·API·DB 이관과 정기 데이터 수집', '데이터 검증·정제, 오류와 지연 추적', '지표 설계, 대시보드, 보고서 내보내기'],
+        delivery: '맞춤 견적 · 데이터 접근 권한과 볼륨 확인',
+        image: '/images/corp/products/project-development/data.webp',
+        imageAlt: '그뚠이가 파일이 쌓인 데이터 병목 구간을 바라보는 웹툰 컷',
       },
       {
         id: 'web-operations-dashboard',

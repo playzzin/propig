@@ -319,9 +319,9 @@ try {
       await playback(showcase, true);
       await artwork.scrollIntoViewIfNeeded();
       assert.equal(await showcase.getByRole('button', { name: '현재 장면 반복', exact: true }).count(), 0);
-      await page.waitForFunction(() => document.querySelector('#product-business-panorama')?.getAttribute('data-step-id') === 'pc-web', undefined, { timeout: 6500 });
+      await page.waitForFunction(() => document.querySelector('#product-business-panorama')?.getAttribute('data-step-id') === 'project-web', undefined, { timeout: 6500 });
       assert.equal(await showcase.getAttribute('data-chapter'), '0');
-      assert.equal(await showcase.getAttribute('data-step-id'), 'pc-web', 'The final selling scene returns to the start of the tour.');
+      assert.equal(await showcase.getAttribute('data-step-id'), 'project-web', 'The final selling scene returns to the start of the tour.');
       result.modeMemoryAndTourWrap = 'pass';
 
       await chapter.click();

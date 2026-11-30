@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import { ArrowRight, Barcode, Boxes, Check, ClipboardList, ReceiptText } from 'lucide-react';
 import styled from 'styled-components';
-import { ERP_ORDER_NUMBER, type WebStory } from './productWebStories';
+import { ERP_ORDER_NUMBER, type ErpDemo } from './productErpExamples';
 
 const steps = [
   { id: 'orders', label: '주문 승인', title: '주문 관리', icon: ClipboardList, note: '주문 번호와 수량을 확인한 뒤 출고 요청을 보냅니다.' },
@@ -11,11 +11,11 @@ const steps = [
   { id: 'settlement', label: 'ERP 정산', title: '정산 대시보드', icon: ReceiptText, note: '주문·출고 내역과 실제 입금액을 대조해 차액이 0원인지 확인합니다.' },
 ] as const;
 
-export default function ProductErpDemo({ story }: { story: WebStory }) {
-  const active = steps.find(step => step.id === story.screen) ?? steps[0];
+export default function ProductErpDemo({ demo }: { demo: ErpDemo }) {
+  const active = steps.find(step => step.id === demo.screen) ?? steps[0];
 
   return (
-    <Dashboard data-product-motion-artwork="0" data-erp-demo={active.id} aria-label={`${story.label} 시연 화면`}>
+    <Dashboard data-product-motion-artwork="0" data-erp-demo={active.id} aria-label={`${demo.label} 시연 화면`}>
       <div className="workspace">
         <header className="workspace-header">
           <div>
@@ -37,7 +37,7 @@ export default function ProductErpDemo({ story }: { story: WebStory }) {
       </div>
       <aside aria-label="그뚠이의 확인 항목">
         <div className="guide-image">
-          <Image src={story.image} alt={story.shots[3].alt} width={1536} height={1024} unoptimized draggable={false} />
+          <Image src={demo.image} alt={demo.alt} width={1536} height={1024} unoptimized draggable={false} />
         </div>
         <p>{active.note}</p>
       </aside>

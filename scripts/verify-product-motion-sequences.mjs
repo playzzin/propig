@@ -69,9 +69,9 @@ try {
     assert.notEqual(await packet.evaluate(el => getComputedStyle(el).strokeDashoffset), packetBefore, 'Communication packet travels along its path.');
     await artwork.screenshot({ path: path.join(output, `signals-${width}.png`) });
     await startPausedTimeline(0);
-    await artwork.locator('[data-web-video="pc-web"]').waitFor();
-    await sample(11950);
-    await showcase.getByRole('link', { name: '웹·앱·ERP 제품 보기', exact: true }).focus();
+    await artwork.locator('[data-project-frame]').waitFor();
+    await sample(4400);
+    await showcase.getByRole('link', { name: '개발 항목 보기', exact: true }).focus();
     assert.equal(await stage.getAttribute('data-reduced-motion'), 'true');
     assert.equal(await stage.evaluate(el => getComputedStyle(el.firstElementChild).opacity), '1', 'Focus during exit restores readable content.');
 
@@ -114,10 +114,10 @@ try {
     // Establish the resumed RAF baseline before deliberately blocking its next frame.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const delayedFrame = await showcase.evaluate(el => {
-      const before = Number(el.style.getPropertyValue('--scene-progress')) * 12_000;
+      const before = Number(el.style.getPropertyValue('--scene-progress')) * 4_500;
       const start = performance.now();
       while (performance.now() - start < 1100) { /* Simulate one busy foreground frame. */ }
-      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve({ before, after: Number(el.style.getPropertyValue('--scene-progress')) * 12_000 }))));
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve({ before, after: Number(el.style.getPropertyValue('--scene-progress')) * 4_500 }))));
     });
     assert.ok(delayedFrame.after - delayedFrame.before >= 1000, 'The chapter clock stays aligned with CSS after a delayed foreground frame.');
     assert.deepEqual(errors, []);

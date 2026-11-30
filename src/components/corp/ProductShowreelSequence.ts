@@ -1,7 +1,7 @@
 import type { ProductCategoryId, ProductId } from './productCatalogData';
 import { RESELLER_EPISODES, RESELLER_EPISODE_MS } from './productResellerEpisodes';
 import { SHOWREEL_MEDIA, YOUTUBE_SHORT } from './productShowreelMedia';
-import { WEB_STORIES, WEB_STORY_MS } from './productWebStories';
+import { PROJECT_SCENES, PROJECT_SCENE_MS } from './productDevelopmentScenes';
 
 const AUTOMATION_IMAGES = Object.values(SHOWREEL_MEDIA.automation);
 const CONTENT_SALE_IMAGES = [
@@ -19,7 +19,7 @@ type ShowreelChapter = {
 };
 
 export const SHOWREEL_CHAPTERS = [
-  { id: 'web-app', label: '웹·앱·ERP', title: ['그뚠이의', 'ERP 한 바퀴'], description: '웹 주문부터 앱 출고, ERP 정산까지.', cta: '웹·앱·ERP 제품 보기' },
+  { id: 'web-app', label: '프로젝트 개발', title: ['그뚠이의', '개발 일지'], description: '웹·앱·IoT 센서·ERP·데이터를 잇는 8장면 웹툰.', cta: '개발 항목 보기' },
   { id: 'automation', label: '업무자동화', title: ['서류부터 프로그램까지,', '업무가 이어지도록.'], description: '18종 서류 작성부터 발행·이체·메시지·결제 연동까지.\n브라우저와 에이전트의 반복 작업도 자동화합니다.', cta: '자동화 제품 보기' },
   { id: 'media', label: '생성형 콘텐츠', title: ['브랜드의 이야기를,', '채널에 맞는 콘텐츠로.'], description: 'YouTube 영상, TikTok 숏폼, 블로그 글, Instagram 웹툰.\n채널을 선택해 완성된 콘텐츠를 직접 살펴보세요.', cta: null },
   { id: 'partner', label: '크리에디터', title: ['콘텐츠를 상품으로,', '추천을 판매로.'], description: '생성형 콘텐츠 판매와 광고형 리셀러를 한곳에서.\n네이버스토어·쿠팡파트너스·알리·테무로 연결합니다.', cta: '크리에디터 제품 보기' },
@@ -46,8 +46,8 @@ export type ShowreelStep = {
 }[ProductCategoryId];
 
 export const SHOWREEL_STEPS: readonly ShowreelStep[] = [
-  ...WEB_STORIES.map<ShowreelStep>(({ id, label, productId, image }, variant) => ({
-    id, label, chapterId: 'web-app', productId, variant, images: [image], durationMs: WEB_STORY_MS,
+  ...PROJECT_SCENES.map<ShowreelStep>(({ id, label, productId, image }, variant) => ({
+    id, label, chapterId: 'web-app', productId, variant, images: [image], durationMs: PROJECT_SCENE_MS,
   })),
   { id: 'payroll-documents', label: '급여·거래', chapterId: 'automation', productId: 'automation-document', variant: 1, images: AUTOMATION_IMAGES, durationMs: 12_000 },
   { id: 'contract-documents', label: '계약·발주', chapterId: 'automation', productId: 'automation-document', variant: 2, images: AUTOMATION_IMAGES, durationMs: 12_000 },
