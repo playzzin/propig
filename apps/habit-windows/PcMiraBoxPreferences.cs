@@ -7,7 +7,10 @@ internal sealed class PcMiraBoxPreferences
 {
     public bool SyncDevice { get; set; }
     public string? MonitorId { get; set; }
+    public Dictionary<string, PcMiraBoxPin>? PinnedScenes { get; set; }
 }
+
+internal sealed record PcMiraBoxPin(string Profile, string Page, Guid Revision);
 
 internal sealed class PcMiraBoxPreferenceStore(string directory, string account)
 {
@@ -22,4 +25,13 @@ internal sealed class PcMiraBoxPreferenceStore(string directory, string account)
 
     internal void SetSync(bool enabled) => file.ReadOrUpdate(() => new(), settings => settings.SyncDevice = enabled);
     internal void SetMonitor(string? id) => file.ReadOrUpdate(() => new(), settings => settings.MonitorId = id);
+
+    internal void SetPin(string device, PcMiraBoxPin pin) => file.ReadOrUpdate(() => new(), settings =>
+        (settings.PinnedScenes ??= new())[device] = pin);
+
+    internal void ClearPin(string device, PcMiraBoxPin? expected = null) => file.ReadOrUpdate(() => new(), settings =>
+    {
+        if (settings.PinnedScenes is { } pins && (expected == null || pins.GetValueOrDefault(device) == expected))
+            pins.Remove(device);
+    });
 }

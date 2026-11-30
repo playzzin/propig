@@ -67,8 +67,14 @@ const localMira = {
     { index: 31, kind: '앱', title: '테스트 앱', mode: 'local' },
   ],
 };
-const manualMira = { ...localMira, following: false, selected: thirdLocation, profileTitle: '두 번째 프로필',
+const manualMira = { ...localMira, following: false, selected: thirdLocation, profileTitle: '두 번째 프로필', layoutId: layoutId + 2,
+  settings: { syncDevice: false, monitorId: null, monitors: [] },
   slots: [{ index: 31, kind: '웹', title: '둘러보는 키', mode: 'local' }] };
+const manyMiraProfiles = Array.from({ length: 18 }, (_, index) => {
+  const id = (100 + index).toString(16).padStart(32, '0');
+  const page = (200 + index).toString(16).padStart(32, '0');
+  return { id, title: '장면 ' + String(index + 1).padStart(2, '0'), preferredPageId: page, pages: [{ id: page, number: 1 }] };
+});
 const syncRevision = 'a'.repeat(32), monitorId = 'b'.repeat(32);
 const executionDisplay = { id: monitorId, label: '디스플레이 2' };
 const syncingMira = { ...localMira, syncRevision, settings: { syncDevice: true, monitorId: null, monitors: [executionDisplay] } };
@@ -202,8 +208,10 @@ function checkDecoder() {
   assert.deepEqual(localDeck.navigation.profiles[1].pages, [{ id: thirdPage, number: 1 }, { id: fourthPage, number: 2 }]);
   assert.equal(contract.readLocalMiraBox({...localMira, following: undefined}).navigation, null, 'previous native replies still display their active page');
   assert.equal(contract.readLocalMiraBox({...localMira, following: 'yes'}), null);
-  assert.equal(contract.readLocalMiraBox(manualMira).layoutId, null);
-  assert.equal(contract.readLocalMiraBox({...manualMira, deviceActive: thirdLocation}).layoutId, null);
+  assert.equal(contract.readLocalMiraBox(manualMira).layoutId, manualMira.layoutId);
+  assert.equal(contract.readLocalMiraBox({...manualMira, deviceActive: thirdLocation}).layoutId, manualMira.layoutId);
+  assert.equal(contract.readLocalMiraBox({...manualMira, settings: undefined}).layoutId, null);
+  assert.equal(contract.readLocalMiraBox({...manualMira, settings: syncingMira.settings}).layoutId, null);
   assert.equal(contract.readLocalMiraBox({...localMira, deviceActive: secondLocation}).layoutId, null);
   assert.equal(contract.readLocalMiraBox(syncingMira).syncRevision, syncRevision);
   assert.equal(contract.readLocalMiraBox({...syncingMira, online: null}).syncRevision, null);
@@ -215,9 +223,9 @@ function checkDecoder() {
   assert.equal(unknownSelection.hasPage, false);
   assert.equal(unknownSelection.slots.length, 0);
   const numberedPages = Array.from({ length: 257 }, (_, index) => ({ id: (index + 10).toString(16).padStart(32, '0'), number: index + 1 }));
-  const catalogue = Array.from({ length: 17 }, (_, index) => ({ id: (index + 10).toString(16).padStart(32, '0'), pages: numberedPages }));
+  const catalogue = Array.from({ length: 129 }, (_, index) => ({ id: (index + 10).toString(16).padStart(32, '0'), pages: numberedPages }));
   const bounded = contract.readLocalMiraBox({...localMira, profiles: catalogue});
-  assert.equal(bounded.navigation.profiles.length, 16);
+  assert.equal(bounded.navigation.profiles.length, 128);
   assert.equal(bounded.navigation.profiles[0].pages.length, 256);
   const malformed = contract.readLocalMiraBox({...localMira, profiles: [
     { ...localMira.profiles[0], preferredPageId: '../bad', pages: [{ id: '../bad', number: 1 }, { id: firstPage, number: 1 },
@@ -957,13 +965,15 @@ async function checkAccountAndBridge() {
     });
     await act(async () => response(second, fixture, manualMira, ''));
     assert.equal(tab.props['aria-selected'], true);
-    assert.match(renderedText(view.root.findByProps({ role: 'status' })), /둘러보는 중/);
+    assert.match(renderedText(view.root.findByProps({ role: 'status' })), /고정한 페이지/);
     assert.equal(view.root.findAllByType('li').length, 32);
     assert.match(view.root.findAllByType('li')[31].props.title, /둘러보는 키/);
-    assert.equal(view.root.findAllByType('li').flatMap(row => row.findAllByType('button')).length, 0);
+    await act(async () => view.root.findByProps({ 'aria-label': '32번 키, 둘러보는 키 실행' }).props.onClick());
+    assert.equal(messages.at(-1).target, 'mira-key/' + manualMira.layoutId + '/31');
+    await act(async () => response(second, fixture, manualMira, ''));
     await act(async () => response(second, fixture, {...manualMira, deviceActive: thirdLocation}));
     assert.equal(tab.props['data-device-active'], true);
-    assert.equal(view.root.findAllByType('li').flatMap(row => row.findAllByType('button')).length, 0);
+    assert.equal(view.root.findAllByType('li').flatMap(row => row.findAllByType('button')).length, 1);
     const returnButton = view.root.findAllByType('button').find(button => renderedText(button) === '기기 활성 페이지로 돌아가기');
     await act(async () => returnButton.props.onClick());
     assert.equal(messages.at(-1).target, 'mira-follow');
@@ -1675,7 +1685,17 @@ async function checkResponsiveWidgets() {
     await page.keyboard.press('Tab');
     const activeTab = page.getByRole('tab', {name: '테스트 프로필 · 기기 활성'});
     const secondTab = page.getByRole('tab', {name: '두 번째 프로필'});
+    const tabIndicators = tab => tab.evaluate(el => {
+      const dot = getComputedStyle(el, '::before');
+      const underline = getComputedStyle(el, '::after');
+      return {
+        dot: dot.content !== 'none' && parseFloat(dot.width) > 0 && parseFloat(dot.height) > 0 && parseFloat(dot.borderRadius) > 0,
+        underline: underline.content !== 'none' && parseFloat(underline.width) > 0 && parseFloat(underline.borderBottomWidth) > 0,
+      };
+    });
     assert(await activeTab.evaluate(el => el === document.activeElement));
+    assert.deepEqual(await tabIndicators(activeTab), { dot: true, underline: true });
+    assert.deepEqual(await tabIndicators(secondTab), { dot: false, underline: false });
     await page.keyboard.press('ArrowRight');
     assert(await secondTab.evaluate(el => el === document.activeElement));
     assert.equal(await secondTab.getAttribute('aria-selected'), 'false', 'moving keyboard focus does not switch pages');
@@ -1698,11 +1718,21 @@ async function checkResponsiveWidgets() {
     await page.keyboard.press('Space');
     assert.deepEqual(await page.evaluate(() => window.pressedKey), [7, localMira.layoutId]);
     const activeDeck = sample.localMira;
+    await secondTab.focus();
     sample.localMira = contract.readLocalMiraBox({...manualMira, deviceActive: secondLocation, updatedAt: Date.now()});
     await render(page, 'mirabox-local');
-    await page.getByText('기기 활성 · 테스트 프로필 · 2페이지').waitFor();
+    const widgetPage = page.getByText('위젯 표시 · 두 번째 프로필 · 1 / 2 페이지', { exact: true });
+    const devicePage = page.getByText('기기 활성 · 테스트 프로필 · 2페이지', { exact: true });
+    await widgetPage.waitFor();
+    await devicePage.waitFor();
     assert.equal(await secondTab.getAttribute('aria-selected'), 'true');
-    assert.equal(await cells.locator('button').count(), 0);
+    assert.deepEqual(await tabIndicators(secondTab), { dot: false, underline: true });
+    assert.deepEqual(await tabIndicators(activeTab), { dot: true, underline: false });
+    assert(await secondTab.evaluate(el => el === document.activeElement), 'updating the two page labels keeps tab focus');
+    await checkSizes('MiraBox separate locations', 'ol > li', 8, 8);
+    assert.equal(await cells.locator('button').count(), 1);
+    await page.getByRole('button', {name: '32번 키, 둘러보는 키 실행'}).press('Enter');
+    assert.deepEqual(await page.evaluate(() => window.pressedKey), [31, manualMira.layoutId]);
     assert.equal(await cells.count(), 32);
     const returnToDevice = page.getByRole('button', {name: '기기 활성 페이지로 돌아가기'});
     await returnToDevice.press('Enter');
@@ -1710,6 +1740,34 @@ async function checkResponsiveWidgets() {
     sample.localMira = activeDeck;
     await render(page, 'mirabox-local');
     await checkSizes('standalone MiraBox', 'ol > li', 8, 8);
+
+    const lateScene = manyMiraProfiles.at(-1);
+    const lateSceneLocation = { profileId: lateScene.id, pageId: lateScene.preferredPageId };
+    const manyScenes = { ...localMira, updatedAt: Date.now(), profiles: [...localMira.profiles, ...manyMiraProfiles] };
+    sample.localMira = contract.readLocalMiraBox(manyScenes);
+    await render(page, 'mirabox-local');
+    const profileTabs = page.getByRole('tablist', { name: 'MiraBox 프로필' });
+    assert.equal(await profileTabs.getByRole('tab').count(), 5);
+    const nextScenes = page.getByRole('button', { name: '다음 프로필 목록' });
+    await nextScenes.press('Enter');
+    assert.equal(await profileTabs.getByRole('tab').first().getAttribute('title'), '장면 04');
+    await profileTabs.getByRole('tab').first().press('End');
+    const finalTab = profileTabs.getByRole('tab', { name: '장면 18' });
+    await finalTab.waitFor();
+    assert(await finalTab.evaluate(el => el === document.activeElement));
+    assert.equal(await nextScenes.getAttribute('aria-disabled'), 'true');
+    await finalTab.press('Space');
+    assert.deepEqual(await page.evaluate(() => window.browsedDeckPages.at(-1)), [lateScene.id, lateScene.preferredPageId]);
+    sample.localMira = contract.readLocalMiraBox({ ...manyScenes, settings: manualMira.settings,
+      following: false, selected: lateSceneLocation, profileTitle: lateScene.title });
+    await render(page, 'mirabox-local');
+    await profileTabs.getByRole('tab', { name: '장면 18', selected: true }).waitFor();
+    await page.getByText('위젯 표시 · 장면 18 · 1 / 1 페이지', { exact: true }).waitFor();
+    await page.getByText('기기 활성 · 테스트 프로필 · 1페이지', { exact: true }).waitFor();
+    await checkSizes('MiraBox paged scene tabs', 'ol > li', 8, 8);
+    sample.localMira = contract.readLocalMiraBox(manyScenes);
+    await render(page, 'mirabox-local');
+    await profileTabs.getByRole('tab', { name: '테스트 프로필 · 기기 활성', selected: true }).waitFor();
 
     sample.localMira = contract.readLocalMiraBox({ ...syncingMira, updatedAt: Date.now(),
       settings: { ...syncingMira.settings, syncDevice: false } });

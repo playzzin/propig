@@ -125,7 +125,7 @@ function localMiraId(value: unknown) {
 function readMiraNavigation(deck: Fields): LocalMiraNavigation | null {
   if (typeof deck.following !== 'boolean') return null;
   const profiles = new Map<string, LocalMiraProfile>();
-  for (const row of rows(deck.profiles, 16)) {
+  for (const row of rows(deck.profiles, 128)) {
     const id = localMiraId(row.id);
     if (!id || profiles.has(id)) continue;
     const pages = new Map<string, LocalMiraPage>();
@@ -176,11 +176,13 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
   if (!updatedAt || typeof deck.hasPage !== 'boolean') return null;
   const online = typeof deck.online === 'boolean' ? deck.online : null;
   const navigation = readMiraNavigation(deck);
+  const settings = readMiraSettings(deck.settings);
   if (!navigation && deck.following !== undefined) return null;
   const hasPage = deck.hasPage && (!navigation || !!navigation.selected);
   const followsActive = !navigation || (navigation.following && !!navigation.selected &&
     navigation.selected.profileId === navigation.deviceActive?.profileId && navigation.selected.pageId === navigation.deviceActive.pageId);
-  const layoutId = hasPage && followsActive && online !== false ? count(deck.layoutId, Number.MAX_SAFE_INTEGER) || null : null;
+  const canRunPage = followsActive || (navigation?.following === false && settings?.syncDevice === false);
+  const layoutId = hasPage && canRunPage && online !== false ? count(deck.layoutId, Number.MAX_SAFE_INTEGER) || null : null;
   const slots = new Map<number, LocalMiraKey>();
   if (hasPage) for (const key of rows(deck.slots, 32)) {
     const index = count(key.index, 31);
@@ -193,7 +195,6 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
       : key.mode === 'confirm' && kind === 'GitHub' ? 'confirm' : 'hardware';
     slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art, mode });
   }
-  const settings = readMiraSettings(deck.settings);
   return { updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null,
     slots: [...slots.values()], navigation, settings,
     syncRevision: online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null };

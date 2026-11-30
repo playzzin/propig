@@ -26,7 +26,8 @@ internal static class PcMiraBoxDevice
     internal static PcMiraBox? Read() => Installed.Read();
     internal static string PressConfirmed(long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
         Installed.PressConfirmed(layout, index, connected, confirm);
-    internal static Reader CreateLocalReader() => new(VendorHome, Start, local: true, controls: new PcMiraBoxStreamDock(VendorApps));
+    internal static Reader CreateLocalReader(PcMiraBoxPreferenceStore? preferences = null) =>
+        new(VendorHome, Start, local: true, controls: new PcMiraBoxStreamDock(VendorApps), preferences: preferences);
     internal static string OpenControls()
     {
         try
@@ -49,7 +50,12 @@ internal static class PcMiraBoxDevice
         catch (Exception e) when (Unavailable(e)) { return "Stream Dock 제어판을 열지 못했습니다."; }
     }
 
-    private sealed record Selection(string Model, string? Serial, string Profile);
+    private sealed record Selection(string Model, string? Serial, string Profile)
+    {
+        internal bool SameDevice(Selection? other) => other != null && Model == other.Model && Serial == other.Serial;
+        internal string? PinKey => Serial == null ? null :
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{Model}/{Serial}")));
+    }
     private sealed record Command(string Target, string? Argument = null, bool Shell = false)
     {
         internal ProcessStartInfo StartInfo()
@@ -72,23 +78,23 @@ internal static class PcMiraBoxDevice
     private sealed record Observation(int Profiles, int Pages, int Keys, bool? Online, Layout? Layout);
     private sealed record LocalProfile(string Id, string? Name, string? Current, string[] PageIds, PcLocalMiraProfile Record)
     {
-        internal PcLocalMiraLocation? Active
+        internal PcLocalMiraLocation? Location(string? page)
         {
-            get
-            {
-                var index = Array.IndexOf(PageIds, Current);
-                return index >= 0 ? new(Record.Id, Record.Pages[index].Id) : null;
-            }
+            var index = Array.IndexOf(PageIds, page);
+            return index >= 0 ? new(Record.Id, Record.Pages[index].Id) : null;
         }
     }
 
     internal sealed class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
-        Func<bool?>? presence = null, Func<long>? clock = null, IPcMiraBoxControls? controls = null)
+        Func<bool?>? presence = null, Func<long>? clock = null, IPcMiraBoxControls? controls = null,
+        PcMiraBoxPreferenceStore? preferences = null)
     {
         private readonly object gate = new();
         private readonly byte[] viewSalt = local ? RandomNumberGenerator.GetBytes(16) : [];
         private LocalProfile[] catalogue = [];
-        private PcLocalMiraLocation? browse;
+        private Selection? catalogueDevice;
+        private PcMiraBoxPin? pinned;
+        private (Selection Device, PcMiraBoxPin Pin)? transientPin;
         private Layout? displayed;
         private long revision, observedAt;
         private int running;
@@ -102,10 +108,11 @@ internal static class PcMiraBoxDevice
         internal const string FollowToRun = "기기 활성 페이지로 돌아간 뒤 키를 실행해 주세요.";
         internal const string SyncConfirmed = "같은 Stream Dock XL에서 요청한 프로필과 페이지를 확인했습니다.";
         internal const string SyncChanged = "기기 또는 페이지가 변경되었거나 측정값이 오래되었습니다. 새로고침한 뒤 다시 선택해 주세요.";
-        internal const string SyncUnavailable = "Stream Dock에서 이 XL을 선택하고 제어판을 열어 주세요. 필요하면 동기화를 끄고 위젯에서 둘러볼 수 있습니다.";
+        internal const string SyncUnavailable = "Stream Dock에서 프로필 전환을 사용할 수 없습니다. 트레이에서 제어판을 열고 이 XL과 프로필을 확인해 주세요.";
+        internal const string SyncPageUnavailable = "Stream Dock에서 페이지 전환 버튼을 사용할 수 없습니다. 트레이에서 제어판을 열고 XL 미리보기 아래에 페이지 버튼이 보이는지 확인해 주세요.";
         internal const string SyncTimedOut = "제한 시간 안에 전환 결과를 확인하지 못했습니다. Stream Dock에서 활성 페이지를 확인하고 새로고침해 주세요.";
         private const int SyncDeadlineMs = 8500, ReadBackMs = 2800;
-        internal bool IsBrowsing { get { lock (gate) return browse != null; } }
+        internal bool IsBrowsing { get { lock (gate) return pinned != null; } }
 
         private long Ticks() => clock?.Invoke() ?? Environment.TickCount64;
 
@@ -143,9 +150,17 @@ internal static class PcMiraBoxDevice
         {
             lock (gate)
             {
-                if (!catalogue.Any(profile => profile.Record.Id == profileId && profile.Record.Pages.Any(page => page.Id == pageId)))
+                var profile = catalogue.FirstOrDefault(candidate => candidate.Record.Id == profileId);
+                var index = profile == null ? -1 : Array.FindIndex(profile.Record.Pages, page => page.Id == pageId);
+                if (profile == null || index < 0)
                     return "이 페이지를 찾을 수 없습니다. 새로고침해 주세요.";
-                browse = new(profileId, pageId);
+                var device = ReadSelection(root, local: true);
+                if (device == null || !device.SameDevice(catalogueDevice) || preferences?.Read().SyncDevice == true)
+                    return SyncChanged;
+                var pin = new PcMiraBoxPin(profile.Id, profile.PageIds[index], Guid.NewGuid());
+                if (preferences != null && device.PinKey is { } key) preferences.SetPin(key, pin);
+                else transientPin = (device, pin);
+                pinned = pin;
                 Authorize(null);
                 return "";
             }
@@ -155,23 +170,43 @@ internal static class PcMiraBoxDevice
         {
             lock (gate)
             {
-                browse = null;
-                Authorize(null);
+                if (catalogueDevice == null || !catalogueDevice.SameDevice(ReadSelection(root, local: true))) return SyncChanged;
+                ClearPin(catalogueDevice);
                 return "";
             }
+        }
+
+        private PcMiraBoxPin? PinFor(Selection device, PcMiraBoxPreferences? settings) =>
+            preferences != null && device.PinKey is { } key ? settings?.PinnedScenes?.GetValueOrDefault(key)
+            : transientPin is { } saved && device.SameDevice(saved.Device) ? saved.Pin : null;
+
+        private void ClearPin(Selection device, PcMiraBoxPin? expected = null)
+        {
+            if (preferences != null && device.PinKey is { } key) preferences.ClearPin(key, expected);
+            if (transientPin is { } saved && device.SameDevice(saved.Device)) transientPin = null;
+            pinned = null;
+            Authorize(null);
         }
 
         internal void ResetLocalView()
         {
             lock (gate)
             {
-                FollowLocalPage();
+                Authorize(null);
+                catalogueDevice = null;
                 catalogue = [];
                 syncOffer = null;
             }
         }
 
-        internal void ClearSyncOffer() { lock (gate) syncOffer = null; }
+        internal void ClearSyncOffer()
+        {
+            lock (gate)
+            {
+                syncOffer = null;
+                Authorize(null);
+            }
+        }
 
         private PcLocalMiraBox ReadLocalView(bool includeArt)
         {
@@ -180,6 +215,7 @@ internal static class PcMiraBoxDevice
             var previousOffer = syncOffer;
             var previousCatalogue = catalogue;
             syncOffer = null;
+            catalogueDevice = null;
             catalogue = [];
             try
             {
@@ -187,29 +223,30 @@ internal static class PcMiraBoxDevice
                 {
                     online = presence == null ? PhysicalPresence(device) : presence();
                     var directory = Path.Combine(root, "profiles");
-                    catalogue = ReadCatalogue(directory, device);
-                    var active = catalogue.FirstOrDefault(profile => profile.Id == device.Profile)?.Active;
-                    var selection = browse ?? active;
-                    var selected = catalogue.FirstOrDefault(profile => profile.Record.Id == selection?.ProfileId);
-                    Layout? layout = null;
-                    var index = selected == null ? -1 : Array.FindIndex(selected.Record.Pages, page => page.Id == selection?.PageId);
-                    if (selected != null && index >= 0)
+                    var settings = preferences?.Read();
+                    var saved = PinFor(device, settings);
+                    catalogue = ReadCatalogue(directory, device, saved?.Profile);
+                    catalogueDevice = device;
+                    var activeProfile = catalogue.FirstOrDefault(profile => profile.Id == device.Profile);
+                    var active = activeProfile?.Location(activeProfile.Current);
+                    var pinnedProfile = saved == null ? null : catalogue.FirstOrDefault(profile => profile.Id == saved.Profile);
+                    var pinnedLocation = pinnedProfile?.Location(saved?.Page);
+                    if (saved != null && pinnedLocation == null)
                     {
-                        var page = selected.PageIds[index];
-                        var dir = Path.Combine(directory, selected.Id);
-                        using var manifest = Manifest(dir);
-                        if (manifest != null && OwnedProfile(manifest.RootElement, device, selected.Id) &&
-                            PageIds(manifest.RootElement, selected.Id).Contains(page) &&
-                            (browse != null || CurrentPage(manifest.RootElement, selected.Id) == page))
-                            layout = ReadLayout(device with { Profile = selected.Id }, page, dir, manifest.RootElement, local: true,
-                                withArt: includeArt, withFaces: true);
+                        // Keep a saved scene across a temporarily unavailable catalogue.
+                        if (active != null) ClearPin(device, saved);
+                        saved = null;
                     }
-                    else selection = null;
-
-                    Authorize(browse == null && online != false ? layout : null);
+                    if (pinned != saved) Authorize(null);
+                    pinned = saved;
+                    var selected = pinned == null ? activeProfile : pinnedProfile;
+                    var page = pinned?.Page ?? activeProfile?.Current;
+                    var layout = selected != null && page != null
+                        ? ReadBoundPage(device, selected.Id, page, pinned == null, includeArt, withFaces: true) : null;
+                    Authorize(online != false && (pinned == null || settings?.SyncDevice == false) ? layout : null);
                     if (controls != null && online == true && device.Serial != null)
                     {
-                        var activeLayout = browse == null ? layout : Observe(root, currentOnly: true, local: true, presence: presence)?.Layout;
+                        var activeLayout = pinned == null ? layout : Observe(root, currentOnly: true, local: true, presence: presence)?.Layout;
                         if (activeLayout != null && activeLayout.Device == device)
                         {
                             var unchanged = previousOffer != null && Ticks() - previousOffer.At < 8_000 && activeLayout.Matches(previousOffer.Active)
@@ -220,19 +257,31 @@ internal static class PcMiraBoxDevice
                         }
                     }
                     return new(time, online, layout != null, displayed == null ? null : revision, selected?.Record.Title, layout?.Faces ?? [],
-                        catalogue.Select(profile => profile.Record).ToArray(), active, selection, browse == null) { SyncRevision = syncOffer?.Id };
+                        catalogue.Select(profile => profile.Record).ToArray(), active, pinnedLocation ?? active, pinned == null) { SyncRevision = syncOffer?.Id };
                 }
             }
             catch (Exception e) when (Unavailable(e)) { }
             Authorize(null);
-            return new(time, online, false, null, null, [], [], null, null, browse == null);
+            return new(time, online, false, null, null, [], [], null, null, pinned == null);
         }
 
-        private LocalProfile[] ReadCatalogue(string directory, Selection device)
+        private Layout? ReadBoundPage(Selection device, string profile, string page, bool follow, bool withArt = false, bool withFaces = false)
+        {
+            var dir = Path.Combine(root, "profiles", profile);
+            using var manifest = Manifest(dir);
+            if (manifest == null || !OwnedProfile(manifest.RootElement, device, profile) ||
+                !PageIds(manifest.RootElement, profile).Contains(page) ||
+                follow && CurrentPage(manifest.RootElement, profile) != page) return null;
+            return ReadLayout(device with { Profile = profile }, page, dir, manifest.RootElement, local: true, withArt, withFaces);
+        }
+
+        private LocalProfile[] ReadCatalogue(string directory, Selection device, string? savedProfile)
         {
             IEnumerable<string> ProfilePaths()
             {
                 yield return Path.Combine(directory, device.Profile);
+                if (savedProfile != null && ProfileId(savedProfile) == savedProfile)
+                    yield return Path.Combine(directory, savedProfile);
                 foreach (var path in Directory.EnumerateDirectories(directory, "*.sdProfile",
                     new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true }).Take(128))
                     yield return path;
@@ -257,9 +306,10 @@ internal static class PcMiraBoxDevice
                 var name = Str(profile, "Name");
                 result.Add(new(id, name, current, pages, new(ViewId(id), DisplayTitle(name),
                     options[preferred >= 0 ? preferred : 0].Id, options)));
-                if (result.Count == 16) break;
+                if (result.Count == 128) break;
             }
-            return result.OrderBy(profile => profile.Id, StringComparer.Ordinal).ToArray();
+            return result.OrderBy(profile => profile.Record.Title, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(profile => profile.Id, StringComparer.Ordinal).ToArray();
         }
 
         internal async Task<string> SyncLocalPage(string offerId, string profileId, string pageId, Func<bool> allowed)
@@ -293,7 +343,14 @@ internal static class PcMiraBoxDevice
             string result;
             try { result = await operation.WaitAsync(TimeSpan.FromMilliseconds(SyncDeadlineMs)); }
             catch (TimeoutException) { return SyncTimedOut; }
-            if (result == SyncConfirmed && allowed()) FollowLocalPage();
+            if (result == SyncConfirmed)
+            {
+                lock (gate)
+                {
+                    if (allowed() && offer.Active.Device.SameDevice(ReadSelection(root, local: true)))
+                        ClearPin(offer.Active.Device);
+                }
+            }
             return result;
         }
 
@@ -362,7 +419,7 @@ internal static class PcMiraBoxDevice
                     ? SyncConfirmed : SyncChanged;
             }
             var invoke = ui.FindPage(Array.IndexOf(target.Pages, target.Page) + 1, target.Pages.Length);
-            if (invoke == null) return SyncUnavailable;
+            if (invoke == null) return SyncPageUnavailable;
             var latestTarget = Target();
             if (!active.Matches(ReadActive()) || !target.Matches(latestTarget) || latestTarget?.Current != active.Page || !allowed())
                 return SyncChanged;
@@ -469,20 +526,39 @@ internal static class PcMiraBoxDevice
             key = null;
             const string disconnected = "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
             if ((local || connected != null) && connected?.Invoke() != true) return disconnected;
-            if (local && browse != null) return FollowToRun;
             if (layout <= 0 || layout != revision || index is < 0 or >= 32 || !confirmed && Ticks() - observedAt > 15_000) return Changed;
-            var fresh = Observe(root, currentOnly: true, local: local, presence: presence, activeOnly: true);
-            if (fresh?.Online == false || fresh?.Layout is not { } current || !current.Matches(displayed) ||
-                current.Device != ReadSelection(root, local))
+            Layout? current;
+            bool? online;
+            if (local && pinned is { } pin)
+            {
+                var device = ReadSelection(root, local: true);
+                var settings = preferences?.Read();
+                if (device == null || !device.SameDevice(catalogueDevice) || settings?.SyncDevice != false || PinFor(device, settings) != pin)
+                {
+                    Authorize(null);
+                    return Changed;
+                }
+                online = presence == null ? PhysicalPresence(device) : presence();
+                current = ReadBoundPage(device, pin.Profile, pin.Page, follow: false);
+                if (!device.SameDevice(ReadSelection(root, local: true))) current = null;
+            }
+            else
+            {
+                var fresh = Observe(root, currentOnly: true, local: local, presence: presence, activeOnly: true);
+                online = fresh?.Online;
+                current = fresh?.Layout;
+                if (current != null && current.Device != ReadSelection(root, local)) current = null;
+            }
+            if (online == false || current == null || !current.Matches(displayed))
             {
                 displayed = null;
                 revision = 0;
-                return fresh?.Online == false ? "선택한 MiraBox가 이 PC에서 분리되었습니다." : Changed;
+                return online == false ? "선택한 MiraBox가 이 PC에서 분리되었습니다." : Changed;
             }
             key = current.Keys.FirstOrDefault(k => k.Index == index);
             if (key == null) return "이 위치에는 등록된 키가 없습니다.";
             if (key.Command == null) return "이 키의 동작은 Stream Dock에서 사용할 수 있습니다.";
-            if ((confirmed || local && key.Mode == "local") && fresh.Online != true)
+            if ((confirmed || local && key.Mode == "local") && online != true)
                 return "MiraBox 연결을 확인한 뒤 다시 시도해 주세요.";
             return connected?.Invoke() == false ? disconnected : null;
         }
