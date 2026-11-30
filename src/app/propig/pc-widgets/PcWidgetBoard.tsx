@@ -39,7 +39,9 @@ const bridge = () => (window as Window & {chrome?: {webview?: Bridge}}).chrome?.
 
 function useNativeWidget(requestId?: string, standaloneMira = false) {
   const [state, setState] = useState<Native | null>(null);
-  const [waiting, setWaiting] = useState(false);
+  const [pendingAction, setPending] = useState<{ requestId: string; target: string } | null>(null);
+  const pending = pendingAction?.requestId === requestId ? pendingAction?.target ?? null : null;
+  const waiting = pending !== null;
   const localPending = useRef<string | null>(null);
   const send = useCallback((target?: string) => {
     if (!requestId) return;
@@ -58,7 +60,7 @@ function useNativeWidget(requestId?: string, standaloneMira = false) {
         result: typeof data.result === 'string' ? data.result : previous?.requestId === requestId ? previous.result : '' }));
       if (typeof data.result === 'string') {
         localPending.current = null;
-        setWaiting(false);
+        setPending(null);
       }
     };
     host.addEventListener('message', receive);
@@ -68,7 +70,7 @@ function useNativeWidget(requestId?: string, standaloneMira = false) {
     document.addEventListener('visibilitychange', read);
     return () => { host.removeEventListener('message', receive); clearInterval(interval); document.removeEventListener('visibilitychange', read); };
   }, [requestId, send, standaloneMira]);
-  const action = (id: string) => { setWaiting(true); send(id); };
+  const action = (id: string) => { if (requestId) { setPending({requestId, target: id}); send(id); } };
   const localMiraAction = (target: string) => {
     if (!standaloneMira || !requestId || waiting || localPending.current === requestId) return;
     localPending.current = requestId;
@@ -78,7 +80,8 @@ function useNativeWidget(requestId?: string, standaloneMira = false) {
     setState(previous => previous?.requestId === requestId && previous ? { ...previous, result: '' } : previous);
     send();
   };
-  return { native: state?.requestId === requestId ? state : null, waiting, action, localMiraAction, refresh };
+  return { native: state?.requestId === requestId ? state : null, waiting, syncWaiting: pending?.startsWith('mira-sync/'),
+    action, localMiraAction, refresh };
 }
 
 function useCloudDevices(uid: string | undefined) {
@@ -123,8 +126,9 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
   const [now, setNow] = useState(0);
   const standaloneMira = desktop && panel === 'mirabox';
-  const {native, waiting, action, localMiraAction, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId, standaloneMira);
+  const {native, waiting, syncWaiting, action, localMiraAction, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId, standaloneMira);
   const localMiraView = standaloneMira && (!native || !!native.localMiraBox);
+  const mira = native?.localMiraBox;
   const cloud = useCloudDevices(desktop || localPanel ? undefined : currentUser?.uid);
   useEffect(() => {
     if (!desktop || !nativeSettings) return;
@@ -217,12 +221,17 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {panel === 'usage' && <><UsagePanel usage={sample?.usage ?? null}/>
         {desktop && onPc && <UsageNotes key={requestId} action={action} waiting={waiting} usage={sample?.usage ?? null}/>}</>}
       {panel === 'mirabox' && (localMiraView
-        ? <StandaloneMiraBoxPanel deck={native?.localMiraBox ?? null} summary={sample?.mirabox ?? null} result={native?.result}
-            waiting={waiting} settings={settings} onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
+        ? <StandaloneMiraBoxPanel deck={mira ?? null} summary={sample?.mirabox ?? null} result={native?.result}
+            waiting={waiting} syncWaiting={syncWaiting} settings={settings} onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
             onRefresh={refresh} onPress={(index, layoutId) => localMiraAction(`mira-key/${layoutId}/${index}`)}
-            onBrowse={(profileId, pageId) => localMiraAction(`mira-view/${profileId}/${pageId}`)}
+            onBrowse={(profileId, pageId) => {
+              if (!mira?.settings?.syncDevice) localMiraAction(`mira-view/${profileId}/${pageId}`);
+              else if (mira.syncRevision) localMiraAction(`mira-sync/${mira.syncRevision}/${profileId}/${pageId}`);
+            }}
+            onSyncChange={enabled => localMiraAction(enabled ? 'mira-sync-on' : 'mira-sync-off')}
+            onMonitorChange={id => localMiraAction(`mira-monitor/${id || 'default'}`)}
             onFollow={() => localMiraAction('mira-follow')}
-            onControls={() => action('mira-controls')}/>
+            onControls={() => localMiraAction('mira-controls')}/>
         : <MiraBoxPanel mirabox={sample?.mirabox ?? null} onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}/>)}
       {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop}/>}
       {panel === 'market' && <MarketDashboard compact={desktop}/>}

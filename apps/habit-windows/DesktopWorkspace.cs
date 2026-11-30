@@ -52,8 +52,10 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private readonly FirebaseHabits firebase;
     private readonly PcWidgetHub? pcWidgets;
     private readonly PcMiraBoxDevice.Reader? localMiraBox;
+    private readonly PcMiraBoxPreferenceStore? miraPreferences;
+    private readonly PcMiraBoxMonitor? miraMonitors;
     private readonly Action<string>? openPcPanel;
-    private bool actionPending;
+    private int? actionDocument;
     private readonly Action? recordsChanged;
     private readonly Action<WidgetEntry>? openWidget;
     private readonly Action<MemoWindowTarget>? openMemo;
@@ -106,7 +108,12 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         this.surface = surface;
         storage = StorageFor(surface, uid);
         this.pcWidgets = surface != DesktopSurface.Market && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
-        if (surface == DesktopSurface.MiraBox && this.pcWidgets != null) localMiraBox = PcMiraBoxDevice.CreateLocalReader();
+        if (surface == DesktopSurface.MiraBox && this.pcWidgets != null)
+        {
+            localMiraBox = PcMiraBoxDevice.CreateLocalReader();
+            miraPreferences = new(firebase.DataDirectory, uid);
+            miraMonitors = new();
+        }
         if (surface == DesktopSurface.Memo)
         {
             this.openWidget = openWidget;
@@ -325,8 +332,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 case "pc-widget-read" when connected && pcWidgets != null:
                     PostPcReply(id!, navigation);
                     break;
-                case "pc-widget-action" when connected && pcWidgets != null && !actionPending:
-                    await PcAction(id!, navigation, target);
+                case "pc-widget-action" when connected && pcWidgets != null:
+                    if (actionDocument == null) await PcAction(id!, navigation, target);
+                    else if (actionDocument != navigation) PostPcReply(id!, navigation, "이전 Windows 요청을 처리 중입니다. 잠시 뒤 다시 시도해 주세요.");
                     break;
             }
         }
@@ -335,9 +343,15 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private void PostPcReply(string id, int document, string? result = null)
     {
         if (!IsConnectedDocument(id, document) || pcWidgets == null || web.CoreWebView2 is not { } core) return;
+        var mira = localMiraBox?.ReadLocal();
+        if (mira != null && miraPreferences != null && miraMonitors != null)
+        {
+            var preferences = miraPreferences.Read();
+            mira = mira with { Settings = new(preferences.SyncDevice, preferences.MonitorId, miraMonitors.Options()) };
+        }
         var json = JsonSerializer.Serialize(new { type = "pc-widget-state", version = ProtocolVersion, requestId = id,
             data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System),
-            localMiraBox = localMiraBox?.ReadLocal(), result }, PcWidgetSampler.Json);
+            localMiraBox = mira, result }, PcWidgetSampler.Json);
         if (!IsConnectedDocument(id, document)) return;
         try { core.PostWebMessageAsJson(json); }
         catch (Exception e) when (e is COMException or InvalidOperationException) { }
@@ -350,7 +364,18 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private async Task PcAction(string id, int document, string? target)
     {
         if (!IsConnectedDocument(id, document)) return;
-        actionPending = true;
+        var cancel = lifetime.Token;
+        bool Connected()
+        {
+            if (cancel.IsCancellationRequested) return false;
+            if (Dispatcher.CheckAccess()) return IsConnectedDocument(id, document);
+            try
+            {
+                return Dispatcher.Invoke(() => IsConnectedDocument(id, document), DispatcherPriority.Normal, cancel, TimeSpan.FromMilliseconds(500));
+            }
+            catch (Exception e) when (e is TimeoutException or OperationCanceledException or InvalidOperationException) { return false; }
+        }
+        actionDocument = document;
         try
         {
             if (target is "share-on" or "share-off")
@@ -362,20 +387,40 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 PostPcReply(id, document, localMiraBox.FollowLocalPage());
             else if (localMiraBox != null && target?.Split('/') is ["mira-view", var profile, var page])
                 PostPcReply(id, document, localMiraBox.BrowseLocalPage(profile, page));
-            else if (localMiraBox != null && target?.Split('/') is ["mira-key", var localVersion, var localSlot] &&
+            else if (localMiraBox != null && miraPreferences != null && target is "mira-sync-on" or "mira-sync-off")
+            {
+                var enabled = target == "mira-sync-on";
+                miraPreferences.SetSync(enabled);
+                localMiraBox.ClearSyncOffer();
+                PostPcReply(id, document, enabled ? "기기 동기화를 켰습니다. 다음 프로필 또는 페이지 선택부터 적용됩니다."
+                    : "기기 동기화를 껐습니다. 위젯에서 프로필과 페이지를 둘러볼 수 있습니다.");
+            }
+            else if (localMiraBox != null && miraPreferences != null && target?.Split('/') is ["mira-sync", var offer, var syncProfile, var syncPage])
+                PostPcReply(id, document, await localMiraBox.SyncLocalPage(offer, syncProfile, syncPage,
+                    () => Connected() && miraPreferences.Read().SyncDevice));
+            else if (miraPreferences != null && miraMonitors != null && target?.Split('/') is ["mira-monitor", var monitor])
+            {
+                if (monitor == "default" || miraMonitors.HasDisplay(monitor))
+                {
+                    miraPreferences.SetMonitor(monitor == "default" ? null : monitor);
+                    PostPcReply(id, document, "실행 모니터 설정을 저장했습니다.");
+                }
+                else PostPcReply(id, document, "선택한 모니터를 찾지 못했습니다. 목록에서 다시 선택해 주세요.");
+            }
+            else if (localMiraBox != null && miraPreferences != null && miraMonitors != null && target?.Split('/') is ["mira-key", var localVersion, var localSlot] &&
                 PcWidgetWindows.ValidKey(localVersion, localSlot, out var localLayout, out var localIndex))
-                PostPcReply(id, document, pcWidgets!.PressLocalMiraKey(localMiraBox, Window.GetWindow(this), localLayout, localIndex,
-                    () => IsConnectedDocument(id, document)));
+                PostPcReply(id, document, await pcWidgets!.PressLocalMiraKey(localMiraBox, Window.GetWindow(this), localLayout, localIndex,
+                    Connected, miraMonitors, miraPreferences.Read().MonitorId));
             else if (target?.Split('/') is ["key", var version, var slot] && PcWidgetWindows.ValidKey(version,slot,out var layout,out var index))
                 PostPcReply(id, document, localMiraBox?.IsBrowsing == true ? PcMiraBoxDevice.Reader.FollowToRun
                     : pcWidgets!.PressKey(Window.GetWindow(this), AccountUid, layout, index));
             else PostPcReply(id, document, await pcWidgets!.Execute(target, Window.GetWindow(this), AccountUid));
         }
-        catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
         {
             PostPcReply(id, document, "설정을 저장하지 못했습니다.");
         }
-        finally { actionPending = false; }
+        finally { actionDocument = null; }
     }
 
     private async Task ConnectRenderer(string id, int document)

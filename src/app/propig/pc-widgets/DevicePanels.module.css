@@ -268,7 +268,7 @@
 .slotLegend { flex-wrap: wrap; gap: .25rem .65rem; color: var(--pc-muted); font-size: .72rem; }
 .slotLegend > span { display: flex; gap: .22rem; }
 :global(html[data-desktop-widget='mirabox']) .slotLegend { display: flex; }
-.panel.localMira, :global(html[data-widget-chrome='glass']) .panel.localMira { gap: .45rem; }
+.panel.localMira, :global(html[data-widget-chrome='glass']) .panel.localMira { grid-template-columns: minmax(0, 1fr); gap: .45rem; }
 .localMiraHeading, .localMiraIdentity, .localMiraActions, .localMiraCounts, .localMiraFooter, .localMiraLegend {
   display: flex;
   align-items: center;
@@ -296,6 +296,11 @@
 .localMiraCounts > div { display: flex; gap: .25rem; }
 .localMiraCounts dd { color: var(--pc-ink); }
 .miraNavigation { display: grid; grid-template-columns: minmax(0, 1fr); gap: .32rem; min-width: 0; }
+.miraLocalSettings { min-width: 0; padding: .3rem .45rem; border: 1px solid var(--pc-line); border-radius: .45rem; font-size: .75rem; }
+.miraLocalSettings summary { cursor: pointer; color: var(--pc-ink); }
+.miraLocalSettings label { display: flex; align-items: center; flex-wrap: wrap; gap: .42rem; margin-block: .35rem; }
+.miraLocalSettings select { min-width: 0; max-width: 100%; font: inherit; color: var(--pc-ink); background: var(--pc-surface); }
+.miraLocalSettings p, .miraLocalNotice { margin: 0; color: var(--pc-muted); font-size: .73rem; }
 .miraProfiles {
   display: flex;
   gap: .3rem;

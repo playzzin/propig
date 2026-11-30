@@ -60,6 +60,11 @@ type LocalMiraNavigation = {
   selected: LocalMiraLocation | null;
   following: boolean;
 };
+type LocalMiraSettings = {
+  syncDevice: boolean;
+  monitorId: string | null;
+  monitors: { id: string; label: string }[];
+};
 export type LocalMiraBox = {
   updatedAt: number;
   online: boolean | null;
@@ -68,6 +73,8 @@ export type LocalMiraBox = {
   profileTitle: string | null;
   slots: LocalMiraKey[];
   navigation: LocalMiraNavigation | null;
+  settings: LocalMiraSettings | null;
+  syncRevision: string | null;
 };
 export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null };
 
@@ -148,6 +155,19 @@ function readMiraNavigation(deck: Fields): LocalMiraNavigation | null {
   return { profiles: [...profiles.values()], deviceActive, selected, following };
 }
 
+function readMiraSettings(value: unknown): LocalMiraSettings | null {
+  const settings = fields(value);
+  if (typeof settings.syncDevice !== 'boolean') return null;
+  const monitors = new Map<string, string>();
+  for (const row of rows(settings.monitors, 32)) {
+    const id = localMiraId(row.id);
+    const label = hardwareLabel(row.label, 64);
+    if (id && label && !monitors.has(id)) monitors.set(id, label);
+  }
+  return { syncDevice: settings.syncDevice, monitorId: localMiraId(settings.monitorId),
+    monitors: [...monitors].map(([id, label]) => ({ id, label })) };
+}
+
 // This decoder is only used on the authenticated native message. The shared snapshot
 // decoder never passes through presentation data.
 export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
@@ -173,8 +193,10 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
       : key.mode === 'confirm' && kind === 'GitHub' ? 'confirm' : 'hardware';
     slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art, mode });
   }
+  const settings = readMiraSettings(deck.settings);
   return { updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null,
-    slots: [...slots.values()], navigation };
+    slots: [...slots.values()], navigation, settings,
+    syncRevision: online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null };
 }
 
 function readHardware(value: unknown): PcHardware | null {

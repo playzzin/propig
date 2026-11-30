@@ -9,6 +9,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Windows.Automation;
 
 namespace ProPig.Habits;
 
@@ -20,10 +21,11 @@ internal static class PcMiraBoxDevice
     private static readonly string[] ProgramRoots = [Folder(Environment.SpecialFolder.ProgramFilesX86), Folder(Environment.SpecialFolder.ProgramFiles)];
     private static readonly string[] VendorApps = ProgramRoots.Select(p => Path.Combine(p, "StreamDock", "StreamDock.exe")).ToArray();
     private static readonly Reader Installed = new(VendorHome, Start);
+    private static readonly SemaphoreSlim SyncOperation = new(1, 1);
 
     internal static PcMiraBox? Read() => Installed.Read();
     internal static string Press(long layout, int index) => Installed.Press(layout, index);
-    internal static Reader CreateLocalReader() => new(VendorHome, Start, local: true);
+    internal static Reader CreateLocalReader() => new(VendorHome, Start, local: true, controls: new PcMiraBoxStreamDock(VendorApps));
     internal static string OpenControls()
     {
         try
@@ -67,7 +69,7 @@ internal static class PcMiraBoxDevice
         internal bool Matches(Layout? other) => other != null && Device == other.Device && Page == other.Page && Keys.SequenceEqual(other.Keys);
     }
     private sealed record Observation(int Profiles, int Pages, int Keys, bool? Online, Layout? Layout);
-    private sealed record LocalProfile(string Id, string? Current, string[] PageIds, PcLocalMiraProfile Record)
+    private sealed record LocalProfile(string Id, string? Name, string? Current, string[] PageIds, PcLocalMiraProfile Record)
     {
         internal PcLocalMiraLocation? Active
         {
@@ -80,16 +82,27 @@ internal static class PcMiraBoxDevice
     }
 
     internal sealed class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
-        Func<bool?>? presence = null, Func<long>? clock = null)
+        Func<bool?>? presence = null, Func<long>? clock = null, IPcMiraBoxControls? controls = null)
     {
         private readonly object gate = new();
         private readonly byte[] viewSalt = local ? RandomNumberGenerator.GetBytes(16) : [];
-        private PcLocalMiraProfile[] profiles = [];
+        private LocalProfile[] catalogue = [];
         private PcLocalMiraLocation? browse;
         private Layout? displayed;
         private long revision, observedAt;
+        private SyncOffer? syncOffer;
+        private sealed record SyncOffer(string Id, long At, Layout Active);
+        private sealed record SwitchTarget(string Profile, string Page, string Name, string[] Pages, string? Current, Layout Layout)
+        {
+            internal bool Matches(SwitchTarget? other) => other != null && Name == other.Name && Pages.SequenceEqual(other.Pages) && Layout.Matches(other.Layout);
+        }
         private const string Changed = "키 배치가 변경되었거나 확인 시간이 지났습니다. 현재 페이지를 다시 확인해 주세요.";
         internal const string FollowToRun = "기기 활성 페이지로 돌아간 뒤 키를 실행해 주세요.";
+        internal const string SyncConfirmed = "같은 Stream Dock XL에서 요청한 프로필과 페이지를 확인했습니다.";
+        internal const string SyncChanged = "기기 또는 페이지가 변경되었거나 측정값이 오래되었습니다. 새로고침한 뒤 다시 선택해 주세요.";
+        internal const string SyncUnavailable = "Stream Dock에서 이 XL을 선택하고 제어판을 열어 주세요. 필요하면 동기화를 끄고 위젯에서 둘러볼 수 있습니다.";
+        internal const string SyncTimedOut = "제한 시간 안에 전환 결과를 확인하지 못했습니다. Stream Dock에서 활성 페이지를 확인하고 새로고침해 주세요.";
+        private const int SyncDeadlineMs = 8500, ReadBackMs = 2800;
         internal bool IsBrowsing { get { lock (gate) return browse != null; } }
 
         private long Ticks() => clock?.Invoke() ?? Environment.TickCount64;
@@ -118,9 +131,7 @@ internal static class PcMiraBoxDevice
         {
             lock (gate)
             {
-                var sample = ReadLocalView();
-                profiles = sample.Profiles;
-                return sample;
+                return ReadLocalView();
             }
         }
 
@@ -128,7 +139,7 @@ internal static class PcMiraBoxDevice
         {
             lock (gate)
             {
-                if (!profiles.Any(profile => profile.Id == profileId && profile.Pages.Any(page => page.Id == pageId)))
+                if (!catalogue.Any(profile => profile.Record.Id == profileId && profile.Record.Pages.Any(page => page.Id == pageId)))
                     return "이 페이지를 찾을 수 없습니다. 새로고침해 주세요.";
                 browse = new(profileId, pageId);
                 Authorize(null);
@@ -151,21 +162,28 @@ internal static class PcMiraBoxDevice
             lock (gate)
             {
                 FollowLocalPage();
-                profiles = [];
+                catalogue = [];
+                syncOffer = null;
             }
         }
+
+        internal void ClearSyncOffer() { lock (gate) syncOffer = null; }
 
         private PcLocalMiraBox ReadLocalView()
         {
             var time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             bool? online = null;
+            var previousOffer = syncOffer;
+            var previousCatalogue = catalogue;
+            syncOffer = null;
+            catalogue = [];
             try
             {
                 if (local && ReadSelection(root, local: true) is { Model: "XL" } device)
                 {
                     online = presence == null ? PhysicalPresence(device) : presence();
                     var directory = Path.Combine(root, "profiles");
-                    var catalogue = ReadCatalogue(directory, device);
+                    catalogue = ReadCatalogue(directory, device);
                     var active = catalogue.FirstOrDefault(profile => profile.Id == device.Profile)?.Active;
                     var selection = browse ?? active;
                     var selected = catalogue.FirstOrDefault(profile => profile.Record.Id == selection?.ProfileId);
@@ -184,8 +202,20 @@ internal static class PcMiraBoxDevice
                     else selection = null;
 
                     Authorize(browse == null && online != false ? layout : null);
+                    if (controls != null && online == true && device.Serial != null)
+                    {
+                        var activeLayout = browse == null ? layout : Observe(root, currentOnly: true, local: true, presence: presence)?.Layout;
+                        if (activeLayout != null && activeLayout.Device == device)
+                        {
+                            var unchanged = previousOffer != null && Ticks() - previousOffer.At < 8_000 && activeLayout.Matches(previousOffer.Active)
+                                && previousCatalogue.Length == catalogue.Length && previousCatalogue.Zip(catalogue).All(pair =>
+                                    pair.First.Id == pair.Second.Id && pair.First.Name == pair.Second.Name && pair.First.Current == pair.Second.Current &&
+                                    pair.First.PageIds.SequenceEqual(pair.Second.PageIds));
+                            syncOffer = unchanged ? previousOffer : new(Guid.NewGuid().ToString("N"), Ticks(), activeLayout);
+                        }
+                    }
                     return new(time, online, layout != null, displayed == null ? null : revision, selected?.Record.Title, layout?.Faces ?? [],
-                        catalogue.Select(profile => profile.Record).ToArray(), active, selection, browse == null);
+                        catalogue.Select(profile => profile.Record).ToArray(), active, selection, browse == null) { SyncRevision = syncOffer?.Id };
                 }
             }
             catch (Exception e) when (Unavailable(e)) { }
@@ -219,44 +249,191 @@ internal static class PcMiraBoxDevice
                 var current = CurrentPage(profile, id);
                 var options = pages.Select((page, index) => new PcLocalMiraPage(ViewId(id + "/" + page), index + 1)).ToArray();
                 var preferred = Array.IndexOf(pages, current);
-                result.Add(new(id, current, pages, new(ViewId(id), DisplayTitle(Str(profile, "Name")),
+                var name = Str(profile, "Name");
+                result.Add(new(id, name, current, pages, new(ViewId(id), DisplayTitle(name),
                     options[preferred >= 0 ? preferred : 0].Id, options)));
                 if (result.Count == 16) break;
             }
             return result.OrderBy(profile => profile.Id, StringComparer.Ordinal).ToArray();
         }
 
-        internal string Press(long layout, int index) => Run(layout, index, null, null);
-
-        internal string PressLocal(long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
-            Run(layout, index, connected, confirm);
-
-        private string Run(long layout, int index, Func<bool>? connected, Func<string, bool>? confirm)
+        internal async Task<string> SyncLocalPage(string offerId, string profileId, string pageId, Func<bool> allowed)
         {
+            if (controls == null || !allowed()) return SyncUnavailable;
+            SyncOffer offer;
+            LocalProfile profile;
+            string page;
             lock (gate)
             {
-                var error = Revalidate(layout, index, connected, out var key);
-                if (error != null) return error;
-                if (local && key!.Mode == "confirm")
-                {
-                    if (confirm?.Invoke(key.Label) != true) return "키 실행을 취소했습니다.";
-                    error = Revalidate(layout, index, connected, out key);
-                    if (error != null) return error;
-                }
-                if (local && connected?.Invoke() != true) return "기존 계정으로 다시 연결해 주세요.";
-                try
-                {
-                    dispatch(key!.Command!.StartInfo());
-                    return key.Label switch
-                    {
-                        "웹" => "기본 브라우저에 이 키의 웹 페이지 열기를 요청했습니다.",
-                        "폴더" => "파일 탐색기에 이 키의 폴더 열기를 요청했습니다.",
-                        "GitHub" => "기본 브라우저에 GitHub 알림 페이지 열기를 요청했습니다.",
-                        _ => "Windows에 이 키의 앱 실행을 요청했습니다."
-                    };
-                }
-                catch (Exception e) when (Unavailable(e)) { return "Windows에서 이 키의 동작을 시작하지 못했습니다."; }
+                if (syncOffer is not { } latest || latest.Id != offerId || Ticks() - latest.At > 15_000) return SyncChanged;
+                var selected = catalogue.SingleOrDefault(candidate => candidate.Record.Id == profileId);
+                var index = selected == null ? -1 : Array.FindIndex(selected.Record.Pages, item => item.Id == pageId);
+                if (selected == null || index < 0) return SyncChanged;
+                offer = latest;
+                profile = selected;
+                page = profile.PageIds[index];
+                if (!SyncOperation.Wait(0)) return "Stream Dock의 이전 요청을 처리 중입니다. 잠시 뒤 다시 선택해 주세요.";
+                syncOffer = null;
+                Authorize(null);
             }
+
+            var elapsed = Stopwatch.StartNew();
+            bool MayContinue() => elapsed.ElapsedMilliseconds < SyncDeadlineMs && allowed() && elapsed.ElapsedMilliseconds < SyncDeadlineMs;
+            var operation = Task.Run(() =>
+            {
+                try { return SwitchPage(offer.Active, profile, page, controls, MayContinue); }
+                catch (Exception e) when (Unavailable(e) || e is ElementNotAvailableException or ElementNotEnabledException) { return SyncUnavailable; }
+                finally { SyncOperation.Release(); }
+            });
+            string result;
+            try { result = await operation.WaitAsync(TimeSpan.FromMilliseconds(SyncDeadlineMs)); }
+            catch (TimeoutException) { return SyncTimedOut; }
+            if (result == SyncConfirmed && allowed()) FollowLocalPage();
+            return result;
+        }
+
+        private string SwitchPage(Layout source, LocalProfile profile, string page, IPcMiraBoxControls ui, Func<bool> allowed)
+        {
+            var device = source.Device;
+            bool SameDevice(Selection? current) => current != null && current.Model == device.Model && current.Serial == device.Serial;
+            Layout? ReadActive()
+            {
+                var sample = Observe(root, currentOnly: true, local: true, presence: presence);
+                return sample?.Online == true && sample.Layout is { } layout && SameDevice(layout.Device) &&
+                    layout.Device == CurrentSelection() ? layout : null;
+            }
+            Selection? CurrentSelection()
+            {
+                try { return ReadSelection(root, local: true); }
+                catch (Exception e) when (Unavailable(e)) { return null; }
+            }
+
+            SwitchTarget? Target() => ReadSwitchTarget(device, profile.Id, page);
+            var target = Target();
+            if (!allowed() || !source.Matches(ReadActive()) || target == null || target.Name != profile.Name ||
+                target.Current != profile.Current || !target.Pages.SequenceEqual(profile.PageIds)) return SyncChanged;
+
+            string? WaitFor(Layout expected, Func<Layout, bool> completed, bool waitForProfile)
+            {
+                var wait = Stopwatch.StartNew();
+                while (wait.ElapsedMilliseconds < ReadBackMs && allowed())
+                {
+                    var current = CurrentSelection();
+                    if (current != null && (!SameDevice(current) || current.Profile != expected.Device.Profile &&
+                        (!waitForProfile || current.Profile != target.Profile))) return SyncChanged;
+                    if ((presence == null ? PhysicalPresence(device) : presence()) != true) return SyncChanged;
+                    var active = ReadActive();
+                    if (active != null)
+                    {
+                        if (!target.Matches(Target())) return SyncChanged;
+                        if (completed(active)) return allowed() ? null : SyncChanged;
+                        if (!expected.Matches(active)) return SyncChanged;
+                    }
+                    Thread.Sleep(90);
+                }
+                return SyncTimedOut;
+            }
+
+            var active = source;
+            if (source.Device.Profile != target.Profile)
+            {
+                if (!UniqueProfileName(device, target)) return SyncUnavailable;
+                var select = ui.FindProfile(target.Name);
+                if (select == null) return SyncUnavailable;
+                var next = Target();
+                if (!source.Matches(ReadActive()) || !target.Matches(next) || target.Current != next?.Current || !allowed()) return SyncChanged;
+                select();
+                var result = WaitFor(source, layout => layout.Device.Profile == target.Profile, waitForProfile: true);
+                if (result != null) return result;
+                if (ReadActive() is not { } switched || switched.Device.Profile != target.Profile) return SyncChanged;
+                active = switched;
+            }
+
+            if (target.Layout.Matches(active))
+                return allowed() && target.Layout.Matches(ReadActive()) && target.Matches(Target()) ? SyncConfirmed : SyncChanged;
+            var invoke = ui.FindPage(Array.IndexOf(target.Pages, target.Page) + 1, target.Pages.Length);
+            if (invoke == null) return SyncUnavailable;
+            if (!active.Matches(ReadActive()) || !target.Matches(Target()) || !allowed()) return SyncChanged;
+            invoke();
+            return WaitFor(active, target.Layout.Matches, waitForProfile: false) ?? SyncConfirmed;
+        }
+
+        private bool UniqueProfileName(Selection device, SwitchTarget target)
+        {
+            var directory = Path.Combine(root, "profiles");
+            var scanned = 0;
+            foreach (var path in Directory.EnumerateDirectories(directory, "*.sdProfile",
+                new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true }))
+            {
+                if (++scanned > 4096) return false;
+                var id = ProfileId(Path.GetFileName(path));
+                if (id == null || id == target.Profile) continue;
+                using var profile = Manifest(path);
+                if (profile != null && OwnedProfile(profile.RootElement, device, id) && Str(profile.RootElement, "Name") == target.Name)
+                    return false;
+            }
+            return true;
+        }
+
+        private SwitchTarget? ReadSwitchTarget(Selection device, string profileId, string page)
+        {
+            var dir = Path.Combine(root, "profiles", profileId);
+            using var manifest = Manifest(dir);
+            if (manifest == null) return null;
+            var profile = manifest.RootElement;
+            var name = Str(profile, "Name");
+            if (Str(profile, "DeviceSerialNumber") != device.Serial || Str(profile, "DeviceUUID") != "XL" ||
+                name is not { Length: > 0 and <= 256 } || name.Any(char.IsControl)) return null;
+            var pages = PageIds(profile, profileId);
+            var rawPages = Field(Field(profile, "Pages"), "Pages");
+            if (!pages.Contains(page) || rawPages.ValueKind == JsonValueKind.Array && rawPages.GetArrayLength() != pages.Length) return null;
+            var layout = ReadLayout(device with { Profile = profileId }, page, dir, profile, local: true);
+            return layout == null ? null : new(profileId, page, name, pages, CurrentPage(profile, profileId), layout);
+        }
+
+        internal string Press(long layout, int index) => Run(layout, index, null, null, null).GetAwaiter().GetResult();
+
+        internal string PressLocal(long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
+            Run(layout, index, connected, confirm, null).GetAwaiter().GetResult();
+
+        internal Task<string> PressLocalOnMonitor(long layout, int index, Func<bool> connected, Func<string, bool> confirm,
+            PcMiraBoxMonitor monitor, string? monitorId) => Run(layout, index, connected, confirm,
+                monitorId == null ? null : (start, kind) => monitor.LaunchOnDisplay(start, kind, monitorId, dispatch, connected));
+
+        private async Task<string> Run(long layout, int index, Func<bool>? connected, Func<string, bool>? confirm,
+            Func<ProcessStartInfo, string, Task<string>>? route)
+        {
+            try
+            {
+                Task<string> placement;
+                lock (gate)
+                {
+                    var error = Revalidate(layout, index, connected, out var key);
+                    if (error != null) return error;
+                    if (local && key!.Mode == "confirm")
+                    {
+                        if (confirm?.Invoke(key.Label) != true) return "키 실행을 취소했습니다.";
+                        error = Revalidate(layout, index, connected, out key);
+                        if (error != null) return error;
+                    }
+                    if (local && connected?.Invoke() != true) return "기존 계정으로 다시 연결해 주세요.";
+                    var start = key!.Command!.StartInfo();
+                    if (route != null && key.Label is "앱" or "웹") placement = route(start, key.Label);
+                    else
+                    {
+                        dispatch(start);
+                        return key.Label switch
+                        {
+                            "웹" => "기본 브라우저에 이 키의 웹 페이지 열기를 요청했습니다.",
+                            "폴더" => "파일 탐색기에 이 키의 폴더 열기를 요청했습니다.",
+                            "GitHub" => "기본 브라우저에 GitHub 알림 페이지 열기를 요청했습니다.",
+                            _ => "Windows에 이 키의 앱 실행을 요청했습니다."
+                        };
+                    }
+                }
+                return await placement;
+            }
+            catch (Exception e) when (Unavailable(e)) { return "Windows에서 이 키의 동작을 시작하지 못했습니다."; }
         }
 
         private string? Revalidate(long layout, int index, Func<bool>? connected, out Key? key)
