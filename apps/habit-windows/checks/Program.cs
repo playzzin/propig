@@ -131,6 +131,16 @@ static void CheckLocalDeck(string root)
         Check(requests.Last().FileName == Path.Combine(Environment.SystemDirectory, "notepad.exe") && approvals == 0,
             "An allowlisted Windows app runs through the fixture launcher.");
     }
+    Check(reader.ReadLocal(includeArt: false).Slots.All(slot => slot.Art == null), "The native key list needs no image decoding.");
+    var offlineCount = requests.Count;
+    var monitor = new PcMiraBoxMonitor();
+    foreach (var index in new[] { 7, 30 })
+        reader.PressLocalOnMonitor(id, index, () => true, _ => throw new InvalidOperationException("Offline web keys cannot request approval."),
+            monitor, null, localOnly: true).GetAwaiter().GetResult();
+    Check(requests.Count == offlineCount, "Offline MiraBox must reject fixed or configured web targets before dispatch.");
+    reader.PressLocalOnMonitor(id, 8, () => true, _ => false, monitor, null, localOnly: true).GetAwaiter().GetResult();
+    Check(requests.Count == offlineCount + 1 && requests.Last().ArgumentList.Single() == root,
+        "A local folder action can run with the current layout and account.");
     var count = requests.Count;
     Run(30);
     Check(requests.Count == count && approvals == 1, "GitHub retains its confirmation.");
@@ -399,6 +409,9 @@ StartupChecks.Run();
 WidgetSessionChecks.CheckPreferences();
 WidgetPlacementChecks.Run();
 WidgetSessionChecks.CheckMenuWidgets();
+Check(PcWidgetActions.IsLocalDockAction("explorer") && !PcWidgetActions.IsLocalDockAction("https://example.invalid/") &&
+    !PcWidgetActions.IsLocalDockAction("share-on") && !PcWidgetActions.IsLocalDockAction("drive"),
+    "Offline Dock action allowlist must exclude URLs, web services and account operations.");
 TemperatureChecks.CheckReadings();
 var adapter = Guid.NewGuid();
 var counters = new PcSystemResources.NetworkCounters(adapter, 1000, 100, 200);

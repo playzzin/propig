@@ -129,11 +129,13 @@ internal static class PcMiraBoxDevice
             }
         }
 
-        internal PcLocalMiraBox ReadLocal()
+        internal PcLocalMiraBox ReadLocal() => ReadLocal(includeArt: true);
+
+        internal PcLocalMiraBox ReadLocal(bool includeArt)
         {
             lock (gate)
             {
-                return ReadLocalView();
+                return ReadLocalView(includeArt);
             }
         }
 
@@ -171,7 +173,7 @@ internal static class PcMiraBoxDevice
 
         internal void ClearSyncOffer() { lock (gate) syncOffer = null; }
 
-        private PcLocalMiraBox ReadLocalView()
+        private PcLocalMiraBox ReadLocalView(bool includeArt)
         {
             var time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             bool? online = null;
@@ -199,7 +201,8 @@ internal static class PcMiraBoxDevice
                         if (manifest != null && OwnedProfile(manifest.RootElement, device, selected.Id) &&
                             PageIds(manifest.RootElement, selected.Id).Contains(page) &&
                             (browse != null || CurrentPage(manifest.RootElement, selected.Id) == page))
-                            layout = ReadLayout(device with { Profile = selected.Id }, page, dir, manifest.RootElement, local: true, withArt: true);
+                            layout = ReadLayout(device with { Profile = selected.Id }, page, dir, manifest.RootElement, local: true,
+                                withArt: includeArt, withFaces: true);
                     }
                     else selection = null;
 
@@ -409,11 +412,12 @@ internal static class PcMiraBoxDevice
             Run(layout, index, connected, confirm, null).GetAwaiter().GetResult();
 
         internal Task<string> PressLocalOnMonitor(long layout, int index, Func<bool> connected, Func<string, bool> confirm,
-            PcMiraBoxMonitor monitor, string? monitorId) => Run(layout, index, connected, confirm,
-                monitorId == null ? null : (start, kind, validate) => monitor.LaunchOnDisplay(start, kind, monitorId, dispatch, connected, validate));
+            PcMiraBoxMonitor monitor, string? monitorId, bool localOnly = false) => Run(layout, index, connected, confirm,
+                monitorId == null ? null : (start, kind, validate) => monitor.LaunchOnDisplay(start, kind, monitorId, dispatch, connected, validate),
+                localOnly);
 
         private async Task<string> Run(long layout, int index, Func<bool>? connected, Func<string, bool>? confirm,
-            Func<ProcessStartInfo, string, Func<string?>, Task<string>>? route)
+            Func<ProcessStartInfo, string, Func<string?>, Task<string>>? route, bool localOnly = false)
         {
             if (Interlocked.Exchange(ref running, 1) != 0) return "이전 MiraBox 키 요청을 처리 중입니다.";
             try
@@ -425,6 +429,8 @@ internal static class PcMiraBoxDevice
                     if (error != null) return error;
                 }
                 var approvedKey = key!;
+                if (localOnly && approvedKey.Label is not ("앱" or "폴더"))
+                    return "이 키는 온라인 화면 또는 Stream Dock에서 사용할 수 있습니다.";
                 var needsConfirmation = local ? approvedKey.Mode == "confirm" : confirm != null;
                 if (needsConfirmation && confirm?.Invoke(approvedKey.Label) != true) return "키 실행을 취소했습니다.";
 
@@ -525,16 +531,18 @@ internal static class PcMiraBoxDevice
         return local && (!Directory.Exists(children) || !PlainDirectory(children)) ? null : Path.Combine(children, page);
     }
 
-    private static Layout? ReadLayout(Selection device, string page, string dir, JsonElement profile, bool local, bool withArt = false)
+    private static Layout? ReadLayout(Selection device, string page, string dir, JsonElement profile, bool local,
+        bool withArt = false, bool withFaces = false)
     {
         var pageDir = PageDirectory(dir, device.Profile, page, local);
         if (pageDir == null) return null;
         using var child = pageDir == dir ? null : Manifest(pageDir);
         var actions = Field(pageDir == dir ? profile : child?.RootElement ?? default, "Actions");
-        return actions.ValueKind == JsonValueKind.Object ? BuildLayout(device, page, dir, pageDir, actions, local, withArt) : null;
+        return actions.ValueKind == JsonValueKind.Object ? BuildLayout(device, page, dir, pageDir, actions, local, withArt, withFaces) : null;
     }
 
-    private static Layout? BuildLayout(Selection device, string page, string dir, string pageDir, JsonElement actions, bool local, bool withArt)
+    private static Layout? BuildLayout(Selection device, string page, string dir, string pageDir, JsonElement actions, bool local,
+        bool withArt, bool withFaces = false)
     {
         var keys = new List<Key>();
         var faces = new List<PcLocalMiraKey>();
@@ -547,7 +555,7 @@ internal static class PcMiraBoxDevice
             var key = Binding(y * 8 + x, action.Value);
             key = key with { BindingHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(action.Value.GetRawText()))) };
             keys.Add(key);
-            if (withArt) faces.Add(Face(key, action.Value, dir, pageDir));
+            if (withFaces) faces.Add(Face(key, action.Value, dir, pageDir, withArt));
         }
         return new(device, page, keys.OrderBy(k => k.Index).ToArray()) { Faces = faces.ToArray() };
     }
@@ -662,7 +670,7 @@ internal static class PcMiraBoxDevice
     private static bool PlainDirectory(string path) =>
         (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
 
-    private static PcLocalMiraKey Face(Key key, JsonElement action, string profile, string page)
+    private static PcLocalMiraKey Face(Key key, JsonElement action, string profile, string page, bool withArt)
     {
         var states = Field(action, "States");
         var active = Field(action, "State");
@@ -673,7 +681,7 @@ internal static class PcMiraBoxDevice
             ? states[index >= 0 && index < states.GetArrayLength() ? index : 0] : default;
         var name = Str(state, "Image");
         string? art = null;
-        if (name is { Length: <= 160 } && Regex.IsMatch(name, @"\A[\p{L}\p{N} _.-]+\.(png|jpe?g|bmp|gif|ico)\z",
+        if (withArt && name is { Length: <= 160 } && Regex.IsMatch(name, @"\A[\p{L}\p{N} _.-]+\.(png|jpe?g|bmp|gif|ico)\z",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             art = ReadArt(page, name) ?? (profile == page ? null : ReadArt(profile, name));
         return new(key.Index, key.Label, DisplayTitle(Str(state, "Title")), art, key.Mode);
