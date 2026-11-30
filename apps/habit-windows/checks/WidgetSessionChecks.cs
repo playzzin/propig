@@ -235,6 +235,7 @@ internal static class WidgetSessionChecks
         {
             try
             {
+                HabitApp.EnablePerMonitorDpi();
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary
                 {

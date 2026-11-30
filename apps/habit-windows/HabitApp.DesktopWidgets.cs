@@ -5,7 +5,6 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -463,7 +462,7 @@ internal sealed partial class HabitApp
         var monitors = ProPigWindow.WidgetMonitors();
         var saved = WidgetMonitor.Restore(placement, monitors);
         var preferredWindow = detachedMemo ? desktopWidgets.GetValueOrDefault(DesktopSurface.Memo) : main;
-        var preferredMonitor = preferredWindow == null ? 0 : ProPigWindow.WithPhysicalDpi(() => ProPigWindow.GetMonitor(preferredWindow));
+        var preferredMonitor = preferredWindow == null ? 0 : ProPigWindow.GetMonitor(preferredWindow);
         var monitor = saved?.Monitor ?? monitors.FirstOrDefault(screen => screen.Handle == preferredMonitor)
             ?? monitors.FirstOrDefault(screen => screen.Primary) ?? monitors.FirstOrDefault();
         var work = monitor?.Work ?? SystemParameters.WorkArea;
@@ -542,7 +541,6 @@ internal sealed partial class HabitApp
             if (memo == null && window.UnloadRequested) changedActive[(entry, uid)] = false;
             FlushPlacement();
         };
-        ProPigWindow.WithPhysicalDpi(() => new WindowInteropHelper(window).EnsureHandle());
         window.Show();
         RememberBounds();
         if (memo == null && !restore)

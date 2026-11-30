@@ -1,7 +1,6 @@
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Interop;
 using System.Windows.Media;
 using ProPig.Habits;
 
@@ -58,6 +57,7 @@ internal static class WidgetPlacementChecks
         {
             try
             {
+                HabitApp.EnablePerMonitorDpi();
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary
                 {
@@ -94,7 +94,6 @@ internal static class WidgetPlacementChecks
         {
             window.UseWidgetFrame();
             window.PlaceOnWidgetMonitor(monitor, bounds);
-            ProPigWindow.WithPhysicalDpi(() => new WindowInteropHelper(window).EnsureHandle());
             window.Show();
             var pixels = ProPigWindow.WidgetScreenBounds(window);
             var dpi = VisualTreeHelper.GetDpi(window);

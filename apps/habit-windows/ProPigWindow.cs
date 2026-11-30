@@ -350,14 +350,11 @@ internal sealed partial class ProPigWindow : Window
 
     internal Rect MonitorWorkArea()
     {
-        return WithPhysicalDpi(() =>
-        {
-            if (ReadWidgetMonitor(GetMonitor(this)) is not { } monitor) return SystemParameters.WorkArea;
-            var work = monitor.WorkPixels;
-            var dpi = VisualTreeHelper.GetDpi(this);
-            return new Rect(work.Left / dpi.DpiScaleX, work.Top / dpi.DpiScaleY,
-                work.Width / dpi.DpiScaleX, work.Height / dpi.DpiScaleY);
-        });
+        if (ReadWidgetMonitor(GetMonitor(this)) is not { } monitor) return SystemParameters.WorkArea;
+        var work = monitor.WorkPixels;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        return new Rect(work.Left / dpi.DpiScaleX, work.Top / dpi.DpiScaleY,
+            work.Width / dpi.DpiScaleX, work.Height / dpi.DpiScaleY);
     }
 
     internal static nint GetMonitor(Window window)
@@ -366,14 +363,7 @@ internal sealed partial class ProPigWindow : Window
         return hwnd == 0 ? 0 : MonitorFromWindow(hwnd, MonitorDefaultToNearest);
     }
 
-    internal static T WithPhysicalDpi<T>(Func<T> operation)
-    {
-        var previous = SetThreadDpiAwarenessContext(-4); // Per-monitor v2
-        try { return operation(); }
-        finally { if (previous != 0) SetThreadDpiAwarenessContext(previous); }
-    }
-
-    internal static IReadOnlyList<WidgetMonitor> WidgetMonitors() => WithPhysicalDpi(() =>
+    internal static IReadOnlyList<WidgetMonitor> WidgetMonitors()
     {
         var monitors = new List<WidgetMonitor>();
         EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
@@ -393,7 +383,7 @@ internal sealed partial class ProPigWindow : Window
             return true;
         }, 0);
         return monitors;
-    });
+    }
 
     private static WidgetMonitor? ReadWidgetMonitor(nint monitor)
     {
@@ -403,10 +393,10 @@ internal sealed partial class ProPigWindow : Window
             : null;
     }
 
-    internal static Rect WidgetScreenBounds(Window window) => WithPhysicalDpi(() =>
-        GetWindowRect(new WindowInteropHelper(window).Handle, out var bounds) ? bounds.Rectangle : Rect.Empty);
+    internal static Rect WidgetScreenBounds(Window window) =>
+        GetWindowRect(new WindowInteropHelper(window).Handle, out var bounds) ? bounds.Rectangle : Rect.Empty;
 
-    internal WidgetMonitorAnchor? CaptureMonitorAnchor(Rect bounds) => WithPhysicalDpi(() =>
+    internal WidgetMonitorAnchor? CaptureMonitorAnchor(Rect bounds)
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         var dpi = GetDpiForWindow(hwnd);
@@ -416,7 +406,7 @@ internal sealed partial class ProPigWindow : Window
         var top = bounds.Top * scale;
         if (WindowState == WindowState.Normal && GetWindowRect(hwnd, out var pixels)) (left, top) = (pixels.Left, pixels.Top);
         return new WidgetMonitorAnchor(monitor.Device, (left - monitor.WorkPixels.Left) / scale, (top - monitor.WorkPixels.Top) / scale);
-    });
+    }
 
     internal void PlaceOnWidgetMonitor(WidgetMonitor monitor, Rect bounds)
     {
@@ -445,7 +435,7 @@ internal sealed partial class ProPigWindow : Window
     }
 
     // WindowChrome clips the maximized HWND to the work area. Fit the layout to that area too.
-    private Thickness GetMaximizedPadding() => WithPhysicalDpi(() =>
+    private Thickness GetMaximizedPadding()
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
@@ -460,7 +450,7 @@ internal sealed partial class ProPigWindow : Window
             Math.Max(0, work.Top - bounds.Top) / dpi.DpiScaleY,
             Math.Max(0, bounds.Right - work.Right) / dpi.DpiScaleX,
             Math.Max(0, bounds.Bottom - work.Bottom) / dpi.DpiScaleY);
-    });
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect
@@ -480,7 +470,6 @@ internal sealed partial class ProPigWindow : Window
 
     private delegate bool MonitorEnumerator(nint monitor, nint dc, nint rect, nint data);
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorEnumerator callback, nint data);
-    [DllImport("user32.dll")] private static extern nint SetThreadDpiAwarenessContext(nint context);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
     [DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode)]
     private static extern nint CreateWindowEx(uint extendedStyle, string className, string? name, uint style,
