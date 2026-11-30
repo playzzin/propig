@@ -114,6 +114,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             };
             SizeChanged += (_, _) => ResizeMiraGrid();
             measured.TextWrapping = TextWrapping.NoWrap;
+            measured.TextTrimming = TextTrimming.CharacterEllipsis;
             AddPart("connection", measured);
             miraRows = new StackPanel();
             content.Children.Add(miraRows);
@@ -253,7 +254,9 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
     {
         StartMiraWatch();
         deck = readMira?.Invoke() ?? miraReader!.ReadLocal();
-        measured.Text = deck.Online switch { true => "기기 연결됨", false => "기기 연결 끊김", _ => "기기 연결 미확인" };
+        var deviceStatus = deck.Online switch { true => "기기 연결됨", false => "기기 연결 끊김", _ => "기기 연결 미확인" };
+        measured.Text = deviceStatus + " · " + Stamp(DateTimeOffset.FromUnixTimeMilliseconds(deck.UpdatedAt));
+        measured.ToolTip = measured.Text;
         // Timestamps and refreshed one-use switch offers do not move keyboard focus.
         var selection = (deck.Selected?.ProfileId, deck.Following);
         var selectedIndex = Array.FindIndex(deck.Profiles, profile => profile.Id == selection.Item1);
