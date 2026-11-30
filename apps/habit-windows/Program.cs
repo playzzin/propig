@@ -27,6 +27,8 @@ internal sealed class DesktopWidgetPlacement
     public WidgetWindowOptions Window { get; set; } = new();
     public int ScalePercent { get; set; } = 100;
     public HashSet<string> HiddenParts { get; set; } = new();
+    public HashSet<string>? CustomSystemHiddenParts { get; set; }
+    public bool UsesCustomSystemView { get; set; }
     internal bool IsVisible(string part) => HiddenParts?.Contains(part) != true;
     internal void SetVisible(string part, bool visible)
     {

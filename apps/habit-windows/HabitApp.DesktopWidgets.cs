@@ -20,6 +20,7 @@ internal sealed partial class HabitApp
     private readonly Dictionary<string, Size> changedSizes = new();
     private readonly Dictionary<string, int> changedScales = new();
     private readonly Dictionary<(string Id, string Part), bool> changedParts = new();
+    private Action<DesktopWidgetPlacement>? changeSystemView;
     private readonly Dictionary<string, WidgetWindowOptions> changedWindowOptions = new();
     private readonly DispatcherTimer savePlacement = new();
     private WidgetSettings? settings;
@@ -354,20 +355,31 @@ internal sealed partial class HabitApp
                 if (entry == WidgetEntry.Habit && widget != null) PaintWindow(compact: true);
                 RefreshSettings(target);
             }
+            void SelectSystemView(string label)
+            {
+                if (!CanConfigure(target)) return;
+                changeSystemView += placement => WidgetPresentation.ApplySystemView(placement, label);
+                Apply();
+            }
             settings = new WidgetSettings(entry, size => ResizeWidget(target, size),
                 percent => { if (CanConfigure(target)) { changedScales[placementId] = percent; Apply(); } },
-                selection =>
+                (part, visible) =>
                 {
                     if (!CanConfigure(target)) return;
-                    foreach (var (part, visible) in selection) changedParts[(placementId, part)] = visible;
+                    if (entry.Id == "system" && part != WidgetPresentation.Toolbar)
+                        changeSystemView += placement => WidgetPresentation.SetCustomSystemPart(placement, part, visible);
+                    else changedParts[(placementId, part)] = visible;
                     Apply();
                 },
+                entry.Id == "system" ? SelectSystemView : null,
                 () =>
                 {
                     if (!CanConfigure(target)) return;
                     changedScales[placementId] = 100;
-                    foreach (var part in WidgetPresentation.Parts(entry.Id)) changedParts[(placementId, part.Key)] = true;
-                    changedParts[(placementId, WidgetPresentation.Toolbar)] = true;
+                    if (entry.Id == "system")
+                        changeSystemView += placement => WidgetPresentation.ApplySystemView(placement, WidgetPresentation.FullSystemView);
+                    else
+                        foreach (var part in WidgetPresentation.Parts(entry.Id)) changedParts[(placementId, part.Key)] = true;
                     Apply();
                 }, change => SetWindowOptions(target, change), () =>
                 {
@@ -596,7 +608,8 @@ internal sealed partial class HabitApp
     {
         savePlacement.Stop();
         if (changedBounds.Count == 0 && changedActive.Count == 0 &&
-            changedSizes.Count == 0 && changedScales.Count == 0 && changedParts.Count == 0 && changedWindowOptions.Count == 0) return;
+            changedSizes.Count == 0 && changedScales.Count == 0 && changedParts.Count == 0 &&
+            changedWindowOptions.Count == 0 && changeSystemView == null) return;
         void Apply(DesktopLayout layout)
         {
             foreach (var (id, (bounds, monitor)) in changedBounds)
@@ -617,6 +630,7 @@ internal sealed partial class HabitApp
             foreach (var (id, percent) in changedScales) layout.Placement(id).ScalePercent = percent;
             foreach (var ((id, part), visible) in changedParts) layout.Placement(id).SetVisible(part, visible);
             foreach (var (id, options) in changedWindowOptions) layout.Placement(id).Window = options;
+            if (changeSystemView is { } change) change(layout.Placement("system"));
         }
         try
         {
@@ -627,6 +641,7 @@ internal sealed partial class HabitApp
             changedScales.Clear();
             changedParts.Clear();
             changedWindowOptions.Clear();
+            changeSystemView = null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {

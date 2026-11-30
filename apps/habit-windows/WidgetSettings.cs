@@ -11,6 +11,8 @@ internal sealed class WidgetSettings
     internal WidgetEntry Entry { get; }
     internal ProPigWindow Window { get; }
     private readonly TextBlock dimensions = new();
+    private readonly TextBlock appearanceSummary = new();
+    private readonly TextBlock? memoryHelp;
     private readonly Button showWidget;
     private readonly Dictionary<Size, RadioButton> sizes = new();
     private readonly Dictionary<int, RadioButton> scales = new();
@@ -21,22 +23,67 @@ internal sealed class WidgetSettings
     private readonly CheckBox alwaysOnTop, hideTaskbar, lockPosition;
 
     internal WidgetSettings(WidgetEntry entry, Action<Size> resize, Action<int> scale,
-        Action<IReadOnlyDictionary<string, bool>> setParts, Action resetDisplay, Action<Func<WidgetWindowOptions, WidgetWindowOptions>> setWindow,
+        Action<string, bool> setPart, Action<string>? selectSystemView, Action resetDisplay,
+        Action<Func<WidgetWindowOptions, WidgetWindowOptions>> setWindow,
         Action show, Action? chooseHabits)
     {
         Entry = entry;
         Window = new ProPigWindow(entry.Label + " · 위젯 설정", 400, 550, "위젯 설정")
             { MinWidth = 305, MinHeight = 275 };
-        var panel = new StackPanel { Margin = new Thickness(18, 14, 18, 18) };
+        var muted = (Brush)Window.FindResource("HabitMuted");
         var title = new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, FontSize = 23, FontWeight = FontWeights.Bold };
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
-        panel.Children.Add(title);
-        showWidget = new Button { Style = (Style)Window.FindResource("HabitButton"), HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, 8, 0, 0) };
+        showWidget = new Button { Style = (Style)Window.FindResource("HabitButton"), VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0) };
         showWidget.Click += (_, _) => show();
-        panel.Children.Add(showWidget);
+        DockPanel.SetDock(showWidget, Dock.Right);
+        var heading = new DockPanel { Children = { showWidget, title } };
+        var header = new StackPanel { Margin = new Thickness(18, 12, 18, 8), Children = { heading, Hint("변경 즉시 적용 · 자동 저장") } };
+        DockPanel.SetDock(header, Dock.Top);
+        var tabs = new TabControl { Style = (Style)Window.FindResource("WidgetSettingsTabs") };
+        var display = AddTab("표시 항목");
+        var behavior = AddTab("창 동작");
+        var appearance = AddTab("모양");
+        tabs.SelectedIndex = 0;
 
-        panel.Children.Add(Section("창 크기"));
+        if (selectSystemView != null)
+        {
+            display.Children.Add(Section("시스템 정보 보기"));
+            var views = new WrapPanel();
+            foreach (var label in WidgetPresentation.SystemViews.Select(view => view.Label).Append(WidgetPresentation.CustomSystemView))
+            {
+                var option = Choice(label, "SystemView", () => selectSystemView(label));
+                if (label == WidgetPresentation.CustomSystemView)
+                {
+                    option.ToolTip = "직접 고른 표시 항목으로 돌아갑니다.";
+                    ToolTipService.SetShowOnDisabled(option, true);
+                }
+                systemViews.Add(label, option);
+                views.Children.Add(option);
+            }
+            display.Children.Add(views);
+            display.Children.Add(Hint("직접 고른 항목은 내 설정에 저장됩니다."));
+            memoryHelp = Hint("메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다.");
+            memoryHelp.Margin = new Thickness(24, 0, 0, 6);
+        }
+        foreach (var part in WidgetPresentation.Parts(entry.Id)) AddPart(display, part);
+        if (chooseHabits != null)
+        {
+            var select = new Button { Content = "표시할 습관 선택…", HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 5, 0, 0), Style = (Style)Window.FindResource("HabitButton") };
+            select.Click += (_, _) => { Window.Close(); chooseHabits(); };
+            display.Children.Add(select);
+        }
+
+        alwaysOnTop = Check("항상 위", value => setWindow(options => options with { AlwaysOnTop = value }));
+        lockPosition = Check("위치 잠금", value => setWindow(options => options with { LockPosition = value }));
+        hideTaskbar = Check("작업 표시줄에서 숨기기", value => setWindow(options => options with { HideFromTaskbar = value }));
+        behavior.Children.Add(alwaysOnTop);
+        behavior.Children.Add(lockPosition);
+        behavior.Children.Add(hideTaskbar);
+        AddPart(behavior, new(WidgetPresentation.Toolbar, "위젯 도구 모음"));
+
+        behavior.Children.Add(Section("창 크기"));
         var sizeOptions = new WrapPanel();
         foreach (var (label, size) in WidgetPresentation.Sizes(entry))
         {
@@ -46,12 +93,12 @@ internal sealed class WidgetSettings
             sizes.Add(size, option);
             sizeOptions.Children.Add(option);
         }
-        panel.Children.Add(sizeOptions);
-        dimensions.Foreground = (Brush)Window.FindResource("HabitMuted");
+        behavior.Children.Add(sizeOptions);
+        dimensions.Foreground = muted;
         dimensions.FontSize = 12;
         dimensions.Margin = new Thickness(1, 4, 0, 0);
-        panel.Children.Add(dimensions);
-        panel.Children.Add(Section("글자와 내용 크기"));
+        behavior.Children.Add(dimensions);
+        appearance.Children.Add(Section("글자와 내용 크기"));
         var scaleOptions = new WrapPanel();
         foreach (var percent in WidgetPresentation.Scales)
         {
@@ -59,43 +106,16 @@ internal sealed class WidgetSettings
             scales.Add(percent, option);
             scaleOptions.Children.Add(option);
         }
-        panel.Children.Add(scaleOptions);
+        appearance.Children.Add(scaleOptions);
 
-        if (entry.Id == "system")
-        {
-            panel.Children.Add(Section("시스템 정보 보기"));
-            var views = new WrapPanel();
-            foreach (var (label, visible) in WidgetPresentation.SystemViews)
-            {
-                var option = Choice(label, "SystemView", () => setParts(WidgetPresentation.Parts("system")
-                    .ToDictionary(part => part.Key, part => visible.Contains(part.Key))));
-                systemViews.Add(label, option);
-                views.Children.Add(option);
-            }
-            panel.Children.Add(views);
-        }
-        panel.Children.Add(Section("화면에 표시할 항목"));
-        panel.Children.Add(new TextBlock { Text = "체크를 해제한 항목은 다음에 위젯을 열 때도 숨겨집니다.",
-            TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = dimensions.Foreground,
-            Margin = new Thickness(0, 0, 0, 5) });
-        foreach (var part in WidgetPresentation.Parts(entry.Id)) AddPart(part);
-        if (chooseHabits != null)
-        {
-            var select = new Button { Content = "표시할 습관 선택…", HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 5, 0, 0), Style = (Style)Window.FindResource("HabitButton") };
-            select.Click += (_, _) => { Window.Close(); chooseHabits(); };
-            panel.Children.Add(select);
-        }
-        panel.Children.Add(Section("창 옵션"));
-        AddPart(new(WidgetPresentation.Toolbar, "위젯 도구 모음"));
-        alwaysOnTop = Check("항상 위", value => setWindow(options => options with { AlwaysOnTop = value }));
-        hideTaskbar = Check("작업 표시줄에서 숨기기", value => setWindow(options => options with { HideFromTaskbar = value }));
-        lockPosition = Check("위치 잠금", value => setWindow(options => options with { LockPosition = value }));
-        panel.Children.Add(alwaysOnTop);
-        panel.Children.Add(hideTaskbar);
-        panel.Children.Add(lockPosition);
-
-        panel.Children.Add(Section("창 불투명도"));
+        appearance.Children.Add(Section("창 모양"));
+        var effects = new StackPanel { Margin = new Thickness(12, 8, 12, 12) };
+        appearanceSummary.FontSize = 13;
+        appearanceSummary.FontWeight = FontWeights.SemiBold;
+        appearanceSummary.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetLiveSetting(appearanceSummary, AutomationLiveSetting.Polite);
+        effects.Children.Add(appearanceSummary);
+        effects.Children.Add(Section("불투명도"));
         var opacityOptions = new WrapPanel();
         foreach (var percent in new[] { 100, 85, 70 })
         {
@@ -108,46 +128,60 @@ internal sealed class WidgetSettings
             opacities.Add(percent, option);
             opacityOptions.Children.Add(option);
         }
-        panel.Children.Add(opacityOptions);
-        panel.Children.Add(Section("창 배경"));
+        effects.Children.Add(opacityOptions);
+        effects.Children.Add(Section("배경 효과"));
         var backdropOptions = new WrapPanel();
-        foreach (var (appearance, label) in new[] { (WidgetBackdrop.Solid, "기본"), (WidgetBackdrop.Mica, "Mica"), (WidgetBackdrop.Acrylic, "Acrylic") })
+        foreach (var (backdrop, label) in new[] { (WidgetBackdrop.Solid, "기본"), (WidgetBackdrop.Mica, "Mica"), (WidgetBackdrop.Acrylic, "Acrylic") })
         {
-            var option = Choice(label, "WidgetBackdrop", () => setWindow(options => options with { Backdrop = appearance, OpacityPercent = 100 }));
-            if (appearance != WidgetBackdrop.Solid)
+            var option = Choice(label, "WidgetBackdrop", () => setWindow(options => options with
+            {
+                Backdrop = backdrop,
+                OpacityPercent = backdrop == WidgetBackdrop.Solid ? options.OpacityPercent : 100
+            }));
+            if (backdrop != WidgetBackdrop.Solid)
                 option.ToolTip = "Windows 11에서 창 불투명도 100%로 적용됩니다.";
-            backdrops.Add(appearance, option);
+            backdrops.Add(backdrop, option);
             backdropOptions.Children.Add(option);
         }
-        panel.Children.Add(backdropOptions);
-        panel.Children.Add(new TextBlock
-        {
-            Text = "Mica 또는 Acrylic을 선택하면 불투명도가 100%로 바뀝니다. 85% 또는 70%를 선택하면 배경이 기본으로 바뀝니다.",
-            TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = dimensions.Foreground,
-            Margin = new Thickness(0, 6, 0, 0)
-        });
+        effects.Children.Add(backdropOptions);
+        effects.Children.Add(Hint("Mica·Acrylic은 불투명도 100%에서 적용됩니다. 85%나 70%를 선택하면 기본 배경으로 바뀝니다."));
+        appearance.Children.Add(new Border { BorderBrush = (Brush)Window.FindResource("HabitLine"),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = effects });
 
-        var reset = new Button { Content = "표시 초기화", Style = (Style)Window.FindResource("HabitButton"),
-            ToolTip = "내용 배율과 표시 항목을 기본값으로 되돌립니다." };
+        var reset = new Button { Content = "글자 크기·표시 항목 초기화", Style = (Style)Window.FindResource("HabitButton") };
         reset.Click += (_, _) => resetDisplay();
-        var done = new Button { Content = "완료", Style = (Style)Window.FindResource("HabitPrimaryButton"), MinWidth = 72,
+        var done = new Button { Content = "닫기", Style = (Style)Window.FindResource("HabitPrimaryButton"), MinWidth = 72,
             HorizontalAlignment = HorizontalAlignment.Right };
         done.Click += (_, _) => Window.Close();
         DockPanel.SetDock(reset, Dock.Left);
         var footer = new Border { Padding = new Thickness(16, 9, 16, 10), BorderThickness = new Thickness(0, 1, 0, 0),
             BorderBrush = (Brush)Window.FindResource("HabitLine"), Child = new DockPanel { Children = { reset, done } } };
         DockPanel.SetDock(footer, Dock.Bottom);
-        var scroll = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        scroll.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), Window.FindResource("HabitScrollBar"));
-        Window.Content = new DockPanel { Children = { footer, scroll } };
+        Window.Content = new DockPanel { Children = { header, footer, tabs } };
         Window.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Window.Close(); } };
 
-        void AddPart(WidgetPart part)
+        StackPanel AddTab(string name)
         {
-            var option = Check(part.Label, value => setParts(new Dictionary<string, bool> { [part.Key] = value }));
+            var panel = new StackPanel { Margin = new Thickness(18, 8, 12, 14) };
+            var scroll = new ScrollViewer { Content = panel, Style = (Style)Window.FindResource("HabitScrollViewer") };
+            tabs.Items.Add(new TabItem { Header = name, Content = scroll, Style = (Style)Window.FindResource("WidgetSettingsTab") });
+            return panel;
+        }
+
+        TextBlock Hint(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 12,
+            Foreground = muted, Margin = new Thickness(0, 4, 0, 3) };
+
+        void AddPart(Panel panel, WidgetPart part)
+        {
+            var option = Check(part.Label, value => setPart(part.Key, value));
+            ToolTipService.SetShowOnDisabled(option, true);
             parts.Add(part.Key, option);
             panel.Children.Add(option);
+            if (part.Key == "memory-details" && memoryHelp != null)
+            {
+                option.Margin = new Thickness(24, 0, 0, 0);
+                panel.Children.Add(memoryHelp);
+            }
         }
     }
 
@@ -167,17 +201,22 @@ internal sealed class WidgetSettings
         alwaysOnTop.IsChecked = options.AlwaysOnTop;
         hideTaskbar.IsChecked = options.HideFromTaskbar;
         lockPosition.IsChecked = options.LockPosition;
-        opacities.GetValueOrDefault(options.OpacityPercent, opacities[100]).IsChecked = true;
-        backdrops.GetValueOrDefault(options.OpacityPercent == 100 ? options.Backdrop : WidgetBackdrop.Solid,
-            backdrops[WidgetBackdrop.Solid]).IsChecked = true;
+        var opacity = opacities.ContainsKey(options.OpacityPercent) ? options.OpacityPercent : 100;
+        opacities[opacity].IsChecked = true;
+        var materialsSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
+        var activeBackdrop = opacity == 100 && materialsSupported ? options.Backdrop : WidgetBackdrop.Solid;
+        var background = backdrops.GetValueOrDefault(activeBackdrop, backdrops[WidgetBackdrop.Solid]);
+        background.IsChecked = true;
+        appearanceSummary.Text = $"{background.Content} · 불투명도 {opacity}%";
         foreach (var (appearance, option) in backdrops)
-            option.IsEnabled = appearance == WidgetBackdrop.Solid || OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
+            option.IsEnabled = appearance == WidgetBackdrop.Solid || materialsSupported;
         var dockGroups = Entry.Id == "dock" ? WidgetPresentation.Parts("dock").Count(part => placement.IsVisible(part.Key)) : 0;
         if (Entry.Id == "system")
         {
-            foreach (var (label, visible) in WidgetPresentation.SystemViews)
-                systemViews[label].IsChecked = WidgetPresentation.Parts("system")
-                    .All(part => placement.IsVisible(part.Key) == visible.Contains(part.Key));
+            var selected = WidgetPresentation.SelectedSystemView(placement);
+            systemViews[WidgetPresentation.CustomSystemView].IsEnabled = WidgetPresentation.HasCustomSystemView(placement);
+            foreach (var (label, option) in systemViews) option.IsChecked = label == selected;
+            memoryHelp!.Visibility = placement.IsVisible("memory") ? Visibility.Collapsed : Visibility.Visible;
         }
         foreach (var (key, option) in parts)
         {
@@ -189,6 +228,7 @@ internal sealed class WidgetSettings
             option.ToolTip = lastGroup ? "바로가기 그룹은 하나 이상 표시해야 합니다."
                 : memoryHidden ? "메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다."
                 : noMetrics ? "CPU, GPU 또는 메모리를 표시하면 그래프를 선택할 수 있습니다." : null;
+            AutomationProperties.SetHelpText(option, option.ToolTip as string ?? "");
         }
     }
 

@@ -8,6 +8,8 @@ internal sealed record WidgetPart(string Key, string Label);
 internal static class WidgetPresentation
 {
     internal const string Toolbar = "toolbar";
+    internal const string CustomSystemView = "내 설정";
+    internal const string FullSystemView = "전체 정보";
     internal static readonly int[] Scales = [85, 100, 115, 125];
     internal static int ValidScale(int value) => Scales.Contains(value) ? value : 100;
     // Keep the 802 × 514 deck inside the native resize edges at each preset.
@@ -44,13 +46,14 @@ internal static class WidgetPresentation
     // Only registered parts take effect. Layout files from older or newer versions remain readable.
     internal static WidgetPart[] Parts(string id) => id switch
     {
-        "memo" => [new("memo-body", "본문 미리보기"), new("memo-checklist", "체크리스트 진행률"), new("memo-pin", "고정 아이콘")],
+        "memo" => [new("memo-body", "본문 미리보기"), new("memo-checklist", "체크리스트 진행률"), new("memo-pin", "목록에서 메모 고정 버튼 표시")],
         "memo-note" => [new("memo-editor-color", "메모 색상 선택"), new("memo-editor-status", "저장 상태")],
-        "todo" => [new("todo-date", "오늘 날짜"), new("todo-completed", "완료한 할 일"), new("todo-anytime", "상시 할 일"), new("todo-details", "시간과 분류")],
+        "todo" => [new("todo-date", "오늘 날짜"), new("todo-completed", "완료한 할 일"), new("todo-anytime", "상시 할 일"), new("todo-details", "할 일 목록에 시간·분류 표시")],
         "habit" => [new("progress", "완료 진행 막대"), new("navigation", "날짜와 보기 전환"), new("habit-completed", "완료한 습관")],
-        "system" => [new("thermal-cards", "CPU·GPU 온도 카드"), new("cpu", "CPU"), new("gpu", "GPU"), new("memory", "메모리"),
-            new("usage-history", "최근 30회 사용량 그래프"), new("memory-details", "RAM 종류·용량·속도"), new("commit", "커밋 메모리"),
-            new("motherboard", "메인보드"), new("operating-system", "Windows 정보"), new("disks", "드라이브 용량"),
+        "system" => [new("motherboard", "메인보드"), new("memory", "메모리"), new("memory-details", "RAM 종류·용량·속도"),
+            new("thermal-cards", "CPU·GPU 온도 카드"), new("cpu", "CPU"), new("gpu", "GPU"),
+            new("usage-history", "최근 30회 사용량 그래프"), new("commit", "커밋 메모리"),
+            new("operating-system", "Windows 정보"), new("disks", "드라이브 용량"),
             new("network", "네트워크 사용량"), new("speed-test", "인터넷 속도 측정"), new("sensors", "센서 출처와 측정 시각")],
         "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보")],
         "calendar" => [new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
@@ -76,11 +79,52 @@ internal static class WidgetPresentation
     // Presets change only system content. Window size, scale and toolbar have their own controls.
     internal static readonly (string Label, string[] Visible)[] SystemViews =
     [
+        ("하드웨어 요약", ["motherboard", "memory", "memory-details", "thermal-cards", "cpu"]),
         ("레인미터", ["thermal-cards", "cpu", "gpu", "memory", "usage-history", "commit", "disks"]),
         ("성능 중심", ["cpu", "gpu", "memory", "network", "usage-history"]),
         ("저장 공간·통신", ["disks", "network", "speed-test"]),
-        ("전체 정보", Parts("system").Select(part => part.Key).ToArray()),
+        (FullSystemView, Parts("system").Select(part => part.Key).ToArray()),
     ];
+
+    internal static string SelectedSystemView(DesktopWidgetPlacement placement)
+    {
+        if (placement.UsesCustomSystemView) return CustomSystemView;
+        var parts = Parts("system");
+        return SystemViews.FirstOrDefault(view => parts.All(part =>
+            placement.IsVisible(part.Key) == view.Visible.Contains(part.Key))).Label ?? CustomSystemView;
+    }
+
+    internal static bool HasCustomSystemView(DesktopWidgetPlacement placement) =>
+        placement.CustomSystemHiddenParts != null || SelectedSystemView(placement) == CustomSystemView;
+
+    private static HashSet<string> HiddenSystemParts(DesktopWidgetPlacement placement) =>
+        Parts("system").Where(part => !placement.IsVisible(part.Key)).Select(part => part.Key).ToHashSet();
+
+    internal static void SetCustomSystemPart(DesktopWidgetPlacement placement, string part, bool visible)
+    {
+        placement.SetVisible(part, visible);
+        placement.CustomSystemHiddenParts = HiddenSystemParts(placement);
+        placement.UsesCustomSystemView = true;
+    }
+
+    internal static void ApplySystemView(DesktopWidgetPlacement placement, string label)
+    {
+        // Layouts saved before presets remembered their active hand-picked parts only.
+        if (placement.CustomSystemHiddenParts == null && SelectedSystemView(placement) == CustomSystemView)
+            placement.CustomSystemHiddenParts = HiddenSystemParts(placement);
+
+        if (label == CustomSystemView)
+        {
+            if (placement.CustomSystemHiddenParts is not { } hidden) return;
+            foreach (var part in Parts("system")) placement.SetVisible(part.Key, !hidden.Contains(part.Key));
+            placement.UsesCustomSystemView = true;
+            return;
+        }
+
+        var visible = SystemViews.Single(view => view.Label == label).Visible;
+        foreach (var part in Parts("system")) placement.SetVisible(part.Key, visible.Contains(part.Key));
+        placement.UsesCustomSystemView = false;
+    }
 
     internal static string WebScript(WidgetEntry entry, DesktopWidgetPlacement placement, bool backdrop = false)
     {

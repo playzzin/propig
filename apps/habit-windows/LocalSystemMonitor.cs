@@ -117,9 +117,11 @@ internal sealed class LocalSystemMonitor : StackPanel
         cpu.Update(pc.UpdatedAt, pc.Cpu, WithTemp(pc.CpuName, sensor?.CpuTemp));
         gpu.Update(sensor?.UpdatedAt ?? pc.UpdatedAt, sensor?.Gpu, WithTemp(pc.GpuName, sensor?.GpuTemp));
         var memorySpecs = new List<string>();
+        if (hw.MemoryInstalledBytes is ulong installed && installed > 0)
+            memorySpecs.Add($"설치 {GiB(installed)}");
+        memorySpecs.AddRange(hw.MemoryTypes);
         if (hw.MemoryUsedBytes is ulong used && hw.MemoryUsableBytes is ulong total)
             memorySpecs.Add($"{GiB(used)} / {GiB(total)}");
-        memorySpecs.AddRange(hw.MemoryTypes);
         if (hw.MemorySpeeds.Length > 0) memorySpecs.Add(string.Join(", ", hw.MemorySpeeds) + " MT/s");
         memory.Update(pc.UpdatedAt, pc.Ram, string.Join("  ·  ", memorySpecs));
         commitPercent.Text = pc.Swap is double committed ? $"{committed:0.#}%" : "측정 대기";
