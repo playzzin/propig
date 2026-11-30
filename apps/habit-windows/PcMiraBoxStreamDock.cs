@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
@@ -23,9 +24,12 @@ internal sealed class PcMiraBoxStreamDock(string[] installedPaths) : IPcMiraBoxC
             var matches = root.FindAll(TreeScope.Descendants, new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton),
                 new PropertyCondition(AutomationElement.NameProperty, title)));
-            if (matches.Count != 1 || matches[0].Current.ProcessId != (int)pid || !matches[0].Current.IsEnabled ||
-                !matches[0].TryGetCurrentPattern(SelectionItemPattern.Pattern, out var pattern)) return null;
-            return Guard(handle, pid, ((SelectionItemPattern)pattern).Select);
+            if (matches.Count != 1 || matches[0].Current.ProcessId != (int)pid || !matches[0].Current.IsEnabled) return null;
+            if (matches[0].TryGetCurrentPattern(SelectionItemPattern.Pattern, out var select))
+                return Guard(handle, pid, ((SelectionItemPattern)select).Select);
+            if (matches[0].TryGetCurrentPattern(InvokePattern.Pattern, out var invoke))
+                return Guard(handle, pid, ((InvokePattern)invoke).Invoke);
+            return null;
         });
     }
 
@@ -65,6 +69,50 @@ internal sealed class PcMiraBoxStreamDock(string[] installedPaths) : IPcMiraBoxC
 
     private Action? Find(Func<AutomationElement, nint, uint, Action?> find)
     {
+        if (FindVendorWindow() is not { } window) return null;
+        Action? Query()
+        {
+            try
+            {
+                return IsVendorWindow(window.Handle, window.Owner)
+                    ? find(AutomationElement.FromHandle(window.Handle), window.Handle, window.Owner) : null;
+            }
+            catch (ElementNotAvailableException) { return null; }
+        }
+        var action = Query();
+        if (action != null || IsWindowVisible(window.Handle) && !IsIconic(window.Handle)) return action;
+
+        // The vendor may only populate its accessibility tree after its window is restored.
+        Guard(window.Handle, window.Owner, () => Restore(window.Handle))();
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            Thread.Sleep(80);
+            if (Query() is { } restored) return restored;
+        }
+        return null;
+    }
+
+    internal string Open()
+    {
+        if (FindVendorWindow() is { } window)
+        {
+            Guard(window.Handle, window.Owner, () => Restore(window.Handle))();
+            SetForegroundWindow(window.Handle);
+            return "Stream Dock 제어판 열기를 요청했습니다.";
+        }
+        var exe = installedPaths.FirstOrDefault(File.Exists);
+        if (exe == null) return "Stream Dock 제어판을 찾지 못했습니다.";
+        using var process = Process.Start(new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)!
+        });
+        return "Windows에 Stream Dock 제어판 열기를 요청했습니다.";
+    }
+
+    private static void Restore(nint window) => ShowWindowAsync(window, IsIconic(window) ? 9 : 4);
+
+    private (nint Handle, uint Owner)? FindVendorWindow()
+    {
         using var self = Process.GetCurrentProcess();
         var trusted = new HashSet<uint>();
         foreach (var process in Process.GetProcessesByName("StreamDock"))
@@ -75,17 +123,14 @@ internal sealed class PcMiraBoxStreamDock(string[] installedPaths) : IPcMiraBoxC
             }
         }
         if (trusted.Count == 0) return null;
-        var windows = new List<(nint Handle, uint Pid)>();
+        var windows = new List<(nint Handle, uint Owner)>();
         EnumWindows((handle, _) =>
         {
             GetWindowThreadProcessId(handle, out var pid);
             if (trusted.Contains(pid) && IsVendorWindow(handle, pid)) windows.Add((handle, pid));
             return windows.Count < 2;
         }, 0);
-        if (windows.Count != 1) return null;
-        var (window, owner) = windows[0];
-        try { return find(AutomationElement.FromHandle(window), window, owner); }
-        catch (ElementNotAvailableException) { return null; }
+        return windows.Count == 1 ? windows[0] : null;
     }
 
     private Action Guard(nint handle, uint owner, Action invoke) => () =>
@@ -117,6 +162,10 @@ internal sealed class PcMiraBoxStreamDock(string[] installedPaths) : IPcMiraBoxC
     }
 
     private delegate bool WindowCallback(nint window, nint data);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint window, int command);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, nint data);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint window, StringBuilder text, int length);

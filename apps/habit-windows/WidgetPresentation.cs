@@ -50,7 +50,7 @@ internal static class WidgetPresentation
         "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보")],
         "calendar" => [new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
         "usage" => [new("history", "7일 토큰 사용량"), new("credits", "초기화권과 크레딧")],
-        "mirabox" => [new("counts", "프로필·페이지·키 개수"), new("legend", "키 종류 범례")],
+        "mirabox" => [new("connection", "기기 연결 상태")],
         "dock" => [new("web-shortcuts", "웹 서비스"), new("app-shortcuts", "Windows 앱"), new("tool-shortcuts", "폴더와 도구")],
         "market" => [new("indices", "코스피·코스닥 지수"), new("search", "종목 검색"), new("chart", "가격 차트")],
         "dashboard" => [new("date", "오늘 날짜"), new("progress", "오늘 루틴 진행률")],

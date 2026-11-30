@@ -32,24 +32,8 @@ internal static class PcMiraBoxDevice
                 Folder(Environment.SpecialFolder.LocalApplicationData), Folder(Environment.SpecialFolder.ApplicationData)));
     internal static string OpenControls()
     {
-        try
-        {
-            var exe = VendorApps.FirstOrDefault(File.Exists);
-            if (exe == null) return "이 PC에서 Stream Dock 제어판을 찾지 못했습니다.";
-            foreach (var process in Process.GetProcessesByName("StreamDock"))
-            {
-                using (process)
-                {
-                    var window = process.MainWindowHandle;
-                    if (window == IntPtr.Zero || !exe.Equals(process.MainModule?.FileName, StringComparison.OrdinalIgnoreCase)) continue;
-                    ShowWindowAsync(window, IsIconic(window) ? 9 : 5);
-                    if (SetForegroundWindow(window)) return "Stream Dock 제어판을 열었습니다.";
-                }
-            }
-            Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! });
-            return "Windows에 Stream Dock 제어판 열기를 요청했습니다.";
-        }
-        catch (Exception e) when (Unavailable(e)) { return "Stream Dock 제어판을 열지 못했습니다."; }
+        try { return new PcMiraBoxStreamDock(VendorApps).Open(); }
+        catch (Exception e) when (Unavailable(e) || e is InvalidOperationException or ArgumentException) { return "Stream Dock 제어판을 열지 못했습니다."; }
     }
 
     private sealed record Selection(string Model, string? Serial, string Profile)
@@ -112,7 +96,7 @@ internal static class PcMiraBoxDevice
         {
             internal bool Matches(SwitchTarget? other) => other != null && Name == other.Name && Pages.SequenceEqual(other.Pages) && Layout.Matches(other.Layout);
         }
-        private const string Changed = "키 배치가 변경되었거나 확인 시간이 지났습니다. 현재 페이지를 다시 확인해 주세요.";
+        private const string Changed = "키 배치가 변경되었습니다. 현재 페이지를 다시 확인해 주세요.";
         internal const string LocalTargetUnavailable = "이 키의 로컬 대상을 찾거나 확인할 수 없습니다.";
         internal const string LocalTargetChanged = "이 키의 로컬 대상이 변경되었거나 사라졌습니다. 새로고침해 주세요.";
         internal const string OnlineRequired = "이 키는 온라인 화면에서 실행할 수 있습니다.";
@@ -150,6 +134,40 @@ internal static class PcMiraBoxDevice
                     sample.Keys, sample.Layout?.Keys.Select(k => new PcSlot(k.Index, k.Label, k.Command != null && sample.Online != false)).ToArray() ?? [],
                     sample.Online, displayed == null ? null : revision);
             }
+        }
+
+        internal FileSystemWatcher? WatchFiles(Action changed)
+        {
+            try
+            {
+                if (!PlainDirectory(root)) return null;
+                var watcher = new FileSystemWatcher(root)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite
+                };
+                bool Relevant(string path)
+                {
+                    var relative = Path.GetRelativePath(root, path);
+                    return relative.Equals("config", StringComparison.OrdinalIgnoreCase) ||
+                        relative.Equals(Path.Combine("config", "StreamDockConfig.ini"), StringComparison.OrdinalIgnoreCase) ||
+                        relative.Equals("profiles", StringComparison.OrdinalIgnoreCase) ||
+                        relative.StartsWith("profiles" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                }
+                void Changed(object sender, FileSystemEventArgs e)
+                {
+                    if (Relevant(e.FullPath) || e is RenamedEventArgs rename && Relevant(rename.OldFullPath)) changed();
+                }
+                watcher.Changed += Changed;
+                watcher.Created += Changed;
+                watcher.Deleted += Changed;
+                watcher.Renamed += Changed;
+                watcher.Error += (_, _) => changed();
+                try { watcher.EnableRaisingEvents = true; }
+                catch { watcher.Dispose(); throw; }
+                return watcher;
+            }
+            catch (Exception e) when (Unavailable(e)) { return null; }
         }
 
         internal PcLocalMiraBox ReadLocal() => ReadLocal(includeArt: true);
@@ -604,7 +622,7 @@ internal static class PcMiraBoxDevice
             key = null;
             const string disconnected = "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
             if ((local || connected != null) && connected?.Invoke() != true) return disconnected;
-            if (layout <= 0 || layout != revision || index is < 0 or >= 32 || !confirmed && Ticks() - observedAt > 15_000) return Changed;
+            if (layout <= 0 || layout != revision || index is < 0 or >= 32 || !local && !confirmed && Ticks() - observedAt > 15_000) return Changed;
             Selection? selected = null;
             if (local)
             {
@@ -1030,9 +1048,6 @@ internal static class PcMiraBoxDevice
 
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern uint CM_Locate_DevNodeW(out uint device, string instance, uint flags);
-    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
-    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     private static JsonElement Field(JsonElement j, string key) => j.ValueKind == JsonValueKind.Object && j.TryGetProperty(key, out var v) ? v : default;
     private static string? Str(JsonElement j, string key) => Field(j, key) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
     private static void Start(ProcessStartInfo info) => Process.Start(info)?.Dispose();

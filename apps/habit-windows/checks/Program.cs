@@ -169,7 +169,10 @@ static void CheckLocalDeck(string root)
     id = reader.ReadLocal().LayoutId!.Value;
     ticks += 15_001;
     Run(7);
-    Check(requests.Count == count, "An expired reading cannot launch.");
+    Check(requests.Count == ++count, "An older local layout still launches after its device and binding are revalidated.");
+    WritePage("https://example.test/?value=private-fixture", "Binding changed after the last observation");
+    Run(7);
+    Check(requests.Count == count, "An older layout cannot launch after the binding changes.");
     id = reader.ReadLocal().LayoutId!.Value;
     online = null;
     Run(7);

@@ -423,7 +423,6 @@ export type MiraPress = { index: number; layoutId: number; name: string };
 
 type StandaloneMiraProps = {
   deck: LocalMiraBox | null;
-  summary: PcMiraBox | null;
   waiting: boolean;
   syncWaiting?: boolean;
   result?: string;
@@ -540,10 +539,8 @@ function MiraBoxNavigation({navigation, panelId, waiting, syncEnabled, canSelect
         </button>
       </div> : <span className={styles.miraPageLabel} aria-live="polite" aria-atomic="true">{displayedLabel}</span>}
       <span className={styles.miraPageLabel} aria-live="polite" aria-atomic="true">{activeLabel}</span>
-      <button type="button" aria-disabled={waiting || following}
-        onClick={() => { if (!waiting && !following) onFollow(); }}>
-        {following ? '기기 따라가는 중' : '기기 활성 페이지로 돌아가기'}
-      </button>
+      {!following && <button type="button" aria-disabled={waiting}
+        onClick={() => { if (!waiting) onFollow(); }}>기기 활성 페이지로 돌아가기</button>}
     </div>
   </div>;
 }
@@ -611,16 +608,16 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
 }
 
 const miraKeyHints = {
-  'physical-only': ['기기 전용', 'Stream Dock 기기에서 사용할 수 있는 키가 있습니다.'],
-  'local-target-unavailable': ['대상 없음', '이 PC에서 찾거나 확인할 수 없는 로컬 대상이 있습니다.'],
-  'plugin-unavailable': ['플러그인 없음', '이 PC에서 필요한 플러그인을 찾을 수 없는 키가 있습니다. Stream Dock 기기에서 사용할 수 있습니다.'],
-  'plugin-unsupported': ['플러그인 확인 필요', '플러그인 버전이나 실행 연결을 확인하지 못했습니다. Stream Dock 기기에서 사용할 수 있습니다.'],
-  'plugin-unresponsive': ['플러그인 응답 없음', '플러그인 응답을 확인하지 못했습니다. 열린 앱에서 결과를 확인하거나 Stream Dock 기기에서 사용할 수 있습니다.'],
+  'physical-only': '기기 전용',
+  'local-target-unavailable': '대상 없음',
+  'plugin-unavailable': '플러그인 없음',
+  'plugin-unsupported': '플러그인 확인 필요',
+  'plugin-unresponsive': '플러그인 응답 없음',
 } as const;
 
 const miraKeyStates = {running: '실행 중', completed: '완료', failed: '실행 확인 실패', 'confirmation-needed': '확인 필요'} as const;
 
-export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, result, pendingPress, resultPress, settings, localSettingsRequest, onSettings, onRefresh, onPress,
+export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pendingPress, resultPress, settings, localSettingsRequest, onSettings, onRefresh, onPress,
   onBrowse, onFollow, onControls, onSyncChange, onMonitorChange}: StandaloneMiraProps) {
   const panelId = useId();
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
@@ -636,50 +633,36 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
     settingsSummary.current?.focus();
   }, [localSettingsRequest]);
   const syncEnabled = localSettings?.syncDevice === true;
-  const syncReady = !!deck?.syncRevision && !stale;
+  const syncReady = !!deck?.syncRevision;
   const heading = (!deck?.navigation && deck?.profileTitle) || 'Stream Dock XL';
   const connection = !deck ? '키 배치 확인 중'
-    : deck.online === false ? '기기 오프라인' : stale ? '새로고침 필요'
+    : deck.online === false ? '기기 오프라인' : stale ? '마지막 확인 배치'
       : deck.online === true ? '기기 연결됨' : '기기 연결 미확인';
   const press = pendingPress ?? resultPress;
-  const keyHints = new Set(deck?.slots.flatMap(key => key.unavailableReason ? [miraKeyHints[key.unavailableReason][1]] : []));
   const unsupportedDevice = deck?.unavailableReason === 'unsupported-device';
   const pendingKey = pendingPress && slots.get(pendingPress.index);
   const message = result || (waiting ? (pendingPress ? (pendingKey?.mode === 'confirm' ? '플러그인 키 요청을 처리하는 중…' : '실행을 요청하고 창 위치를 확인하는 중…')
     : syncWaiting ? 'Stream Dock XL 전환을 요청하고 기기에서 결과를 확인하는 중…' : 'Windows에 요청하는 중…')
     : (!deck ? '이 PC의 MiraBox를 확인하는 중입니다.'
       : unsupportedDevice ? 'Stream Dock에서 XL을 선택해야 키를 사용할 수 있습니다.'
+        : syncEnabled && !syncReady ? 'Stream Dock에서 XL을 확인해 주세요. 위젯에서 둘러보려면 기기 동기화를 꺼 주세요.'
         : !deck.hasPage ? '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.'
         : deck.navigation?.following === false && syncEnabled ? '기기 활성 페이지로 돌아가거나 기기 동기화를 끄면 키를 실행할 수 있습니다.'
-          : deck.online !== true || stale ? '기기 연결을 확인하고 새로고침해 주세요.'
-            : keyHints.size ? [...keyHints].join(' ')
-              : slots.size ? (deck.navigation?.following === false ? '고정한 페이지' : '현재 페이지') + ' · ' + slots.size + '개 키'
-              : '현재 페이지에 등록된 키가 없습니다.'));
+          : deck.online !== true ? 'Stream Dock XL 연결을 확인해 주세요.'
+            : deck.navigation?.following === false ? '고정한 페이지' : ''));
   const status = press ? `${press.name} · ${message}` : message;
   return <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox" data-page-navigation={!!deck?.navigation || undefined}>
     <div className={styles.localMiraHeading}>
       <div className={styles.localMiraIdentity}>
         <Keyboard size={17} aria-hidden="true" />
         <strong>{heading}</strong>
-        <span className={styles.connection} data-live={deck?.online === true && !stale}>{connection}</span>
+        <span className={styles.connection} data-widget-part="connection" data-live={deck?.online === true && !stale}>{connection}</span>
       </div>
       <div className={styles.localMiraActions}>
         <button type="button" onClick={onRefresh}><RefreshCw size={15} aria-hidden="true"/>새로고침</button>
         {onSettings && <button type="button" aria-label="PC 연결 설정" aria-expanded={settings} onClick={onSettings}><Settings2 size={15} aria-hidden="true"/></button>}
       </div>
     </div>
-    {summary && <dl className={styles.localMiraCounts} data-widget-part="counts">
-      <div><dt>프로필</dt><dd>{summary.profiles}</dd></div>
-      <div><dt>페이지</dt><dd>{summary.pages}</dd></div>
-      <div><dt>등록 키</dt><dd>{summary.keys}</dd></div>
-    </dl>}
-    {(localSettings || !!localSettingsRequest) && <details className={styles.miraLocalSettings} ref={settingsDetails}>
-      <summary ref={settingsSummary}>MiraBox 로컬 설정{localSettings && ` · 기기 동기화 ${syncEnabled ? '켬' : '끔'}`}</summary>
-      {localSettings ? <label><input type="checkbox" checked={syncEnabled} disabled={waiting} onChange={event => onSyncChange?.(event.target.checked)}/>
-        기기 동기화</label>
-        : <p>로컬 설정을 아직 읽지 못했습니다. 이 PC에서 Stream Dock을 확인하고 새로고침해 주세요.</p>}
-    </details>}
-    {syncEnabled && !syncReady && !waiting && <p className={styles.miraLocalNotice}>Stream Dock에서 이 XL을 선택하고 새로고침해 주세요. 위젯에서 둘러보려면 기기 동기화를 꺼 주세요.</p>}
     {deck?.navigation && <MiraBoxNavigation navigation={deck.navigation} panelId={panelId} syncEnabled={syncEnabled}
       canSelect={!waiting && (!syncEnabled || syncReady)} waiting={waiting} onBrowse={onBrowse} onFollow={onFollow}/>}
     <div id={panelId} role={deck?.navigation?.profiles.length ? 'tabpanel' : undefined}
@@ -690,25 +673,23 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
         const kind = key && (slotLabels.get(key.kind) ?? '등록 키');
         const title = key?.title || kind;
         const mode = key?.mode ?? 'empty';
-        const hint = key?.unavailableReason ? miraKeyHints[key.unavailableReason][0]
-          : mode === 'hardware' ? miraKeyHints['physical-only'][0] : key && !layoutId ? '실행 대기' : key && stale ? '새로고침 필요'
+        const hint = key?.unavailableReason ? miraKeyHints[key.unavailableReason]
+          : mode === 'hardware' ? miraKeyHints['physical-only'] : key && !layoutId ? '실행 대기'
             : key && deck?.online !== true ? '기기 연결 필요' : null;
         const state = key?.state ? miraKeyStates[key.state] : null;
         const description = [index + 1 + '번 키', title ?? '비어 있음', hint, state].filter(Boolean).join(', ');
-        const runnable = !!layoutId && !stale && deck?.online === true && (mode === 'confirm' || mode === 'local');
-        const detail = hint || state;
+        const runnable = !!layoutId && deck?.online === true && (mode === 'confirm' || mode === 'local');
         const face = key && <>
           <MiraKeyArt key={key.art} src={key.art} icon={localSlotIcons[kind!] ?? Keyboard} />
           <strong className={styles.localKeyTitle}>{title}</strong>
-          {detail && <span className={styles.localKeyHint}>{detail}</span>}
         </>;
         const feedback = press && press.layoutId === layoutId && press.index === index ? pendingPress ? 'pending' : 'result' : undefined;
         return <li key={index} data-mode={mode} data-runnable={runnable || undefined} data-feedback={feedback} title={description}>
-          {runnable ? <button type="button" className={styles.localKeyFace} data-hint={!!detail || undefined} aria-disabled={waiting}
+          {runnable ? <button type="button" className={styles.localKeyFace} aria-disabled={waiting}
             aria-busy={feedback === 'pending' || key?.state === 'running' || undefined}
             aria-label={description + (mode === 'confirm' ? ' 실행 확인' : ' 실행')}
             onClick={() => { if (!waiting) onPress(index, layoutId, title ?? `${index + 1}번 키`); }}>{face}</button>
-            : <span className={styles.localKeyFace} data-hint={!!detail || undefined}><span className={styles.srOnly}>{description}</span>
+            : !key ? <span className={styles.emptyKey} aria-hidden="true" /> : <span className={styles.localKeyFace}><span className={styles.srOnly}>{description}</span>
                 <span className={styles.readOnlyFace} aria-hidden="true">{face}</span>
               </span>}
         </li>;
@@ -717,13 +698,16 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
     </div>
     {localSettings && <MiraMonitorSelector config={localSettings} waiting={waiting} onSelect={onMonitorChange}/>}
     <div className={styles.localMiraFooter}>
-      <div className={styles.localMiraLegend} data-widget-part="legend" aria-hidden="true">
-        <span data-mode="local">실행</span><span data-mode="confirm">확인 후 실행</span><span data-mode="hardware">장치 전용</span>
-      </div>
-      <button type="button" disabled={waiting} onClick={onControls}><PanelsTopLeft size={15} aria-hidden="true"/>Stream Dock 제어판</button>
-      <p role="status">{status}</p>
-      {keyHints.size > 0 && (result || waiting) && <p>{[...keyHints].join(' ')}</p>}
+      {unsupportedDevice && <button type="button" disabled={waiting} onClick={onControls}><PanelsTopLeft size={15} aria-hidden="true"/>Stream Dock 열기</button>}
+      <p className={styles.miraResult} role="status" title={status}>{status}</p>
     </div>
+    {(localSettings || !!localSettingsRequest) && <details className={styles.miraLocalSettings} ref={settingsDetails}>
+      <summary ref={settingsSummary}>MiraBox 로컬 설정</summary>
+      {localSettings ? <label><input type="checkbox" checked={syncEnabled} disabled={waiting} onChange={event => onSyncChange?.(event.target.checked)}/>
+        기기 동기화</label>
+        : <p>이 PC에서 Stream Dock을 확인하고 새로고침해 주세요.</p>}
+      {!unsupportedDevice && <button type="button" disabled={waiting} onClick={onControls}>Stream Dock 열기</button>}
+    </details>}
   </section>;
 }
 
@@ -733,63 +717,39 @@ export function MiraBoxPanel({ mirabox, onAction, onPress, waiting, result }: Mi
   const revision = mirabox?.layoutId;
   const layoutId = typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0 ? revision : null;
   const runnable = new Set(mirabox?.slots.filter(slot => slot.runnable).map(slot => slot.index));
-  const canPress = onPress && layoutId !== null && runnable.size > 0;
   const measuredAt = timestamp(mirabox?.updatedAt);
   const old = measuredAt !== null && now - measuredAt > 2 * minute;
   const connection = mirabox?.online == null || !measuredAt || !now ? '기기 연결 미확인'
     : mirabox.online ? (old ? '마지막 측정 시 연결됨' : '기기 연결됨') : '측정 시 기기 오프라인';
   return (
-    <section className={styles.panel} aria-label="MiraBox">
+    <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox">
       <div className={styles.headingRow}>
         <PanelHeading icon={Keyboard} title="MiraBox" />
-        <span className={styles.connection} data-live={mirabox?.online === true && !!measuredAt && !!now && !old}>{connection}</span>
+        <span className={styles.connection} data-widget-part="connection" data-live={mirabox?.online === true && !!measuredAt && !!now && !old}>{connection}</span>
       </div>
-      <dl className={styles.counts} data-widget-part="counts">
-        <div><dt>프로필</dt><dd>{mirabox?.profiles ?? '—'}</dd></div>
-        <div><dt>페이지</dt><dd>{mirabox?.pages ?? '—'}</dd></div>
-        <div><dt>등록 키</dt><dd>{mirabox?.keys ?? '—'}</dd></div>
-      </dl>
-      {slots.size > 0 ? (
-        <div className={styles.block}>
-          <div className={styles.blockHeading}><h3>현재 페이지 키 배치</h3><span>{slots.size} / 32</span></div>
-          <ol className={styles.slots}>
-            {Array.from({ length: 32 }, (_, index) => {
-              const label = slots.get(index);
-              const Icon = label && slotIcons[label];
-              const description = `${index + 1}번 키, ${label ?? '비어 있음'}`;
-              const press = onPress && layoutId !== null && runnable.has(index) ? () => onPress(index, layoutId) : null;
-              const face = <>
-                <span className={styles.slotNumber}>{index + 1}</span><strong className={styles.slotLabel}>{label ?? '—'}</strong>
-                {Icon && <Icon size={13} className={styles.slotIcon} aria-hidden="true" />}
-              </>;
-              return (
-                <li key={index} data-filled={!!label} title={description}>
-                  {press ? (
-                    <button type="button" className={styles.keyFace} disabled={waiting} onClick={press} aria-label={`${description} 실행 확인`}>{face}</button>
-                  ) : (
-                    <span className={styles.keyFace}><span className={styles.srOnly}>{description}</span><span className={styles.readOnlyFace} aria-hidden="true">{face}</span></span>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-          <div className={styles.slotLegend} data-widget-part="legend" aria-hidden="true">
-            {Array.from(new Set(slots.values()), label => {
-              const Icon = slotIcons[label] ?? Keyboard;
-              return <span key={label}><Icon size={12} />{label}</span>;
-            })}
-          </div>
-          {canPress && <p className={styles.notice}>키를 선택하면 ProPig Windows 앱에서 실행 여부를 확인합니다.</p>}
-        </div>
-      ) : <p className={styles.notice}>{mirabox ? '현재 페이지에 표시할 키가 없습니다.' : 'PC에서 키 배치를 수집하면 여기에 표시됩니다.'}</p>}
+      <ol className={styles.localMiraKeys} aria-label="현재 페이지 키 배치">
+        {Array.from({ length: 32 }, (_, index) => {
+          const label = slots.get(index);
+          const Icon = label ? localSlotIcons[label] ?? Keyboard : Keyboard;
+          const description = (index + 1) + '번 키, ' + (label ?? '비어 있음');
+          const press = onPress && layoutId !== null && runnable.has(index) ? () => onPress(index, layoutId) : null;
+          const face = <><Icon className={styles.localKeyIcon} aria-hidden="true" /><strong className={styles.localKeyTitle}>{label}</strong></>;
+          return (
+            <li key={index} data-mode={label ? 'shared' : 'empty'} title={description}>
+              {press ? <button type="button" className={styles.localKeyFace} disabled={waiting} onClick={press} aria-label={description + ' 실행 확인'}>{face}</button>
+                : label ? <span className={styles.localKeyFace}><span className={styles.srOnly}>{description}</span><span className={styles.readOnlyFace} aria-hidden="true">{face}</span></span>
+                  : <span className={styles.emptyKey} aria-hidden="true" />}
+            </li>
+          );
+        })}
+      </ol>
       <div className={styles.controls}>
         <button type="button" className={styles.primaryButton} disabled={!onAction || waiting} onClick={() => onAction?.('mira-controls')}>
           <PanelsTopLeft size={16} aria-hidden="true" /> PC에서 MiraBox 컨트롤 열기
         </button>
         <Stamp value={mirabox?.updatedAt} now={now} staleAfter={2 * minute} />
       </div>
-      {(waiting || result) && <p className={styles.notice} role="status">{result || 'Windows에 요청하는 중…'}</p>}
-      <p className={styles.notice}>전용 플러그인과 단축키는 장치에서 누를 수 있습니다. 키 배치는 Stream Dock에서 관리합니다.</p>
+      {(waiting || result) && <p className={styles.miraResult} role="status" title={result}>{result || 'Windows에 요청하는 중…'}</p>}
     </section>
   );
 }

@@ -185,7 +185,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (LocalPcWidgetView.Supports(surface))
         {
             timeout.Interval = TimeSpan.FromSeconds(15);
-            localPcView = new(surface, RunLocalPcAction, CanUseLocal, localMiraBox == null ? null : () => ReadLocalMira(includeArt: false)!);
+            localPcView = new(surface, RunLocalPcAction, CanUseLocal,
+                localMiraBox == null ? null : () => ReadLocalMira(includeArt: true)!, localMiraBox);
+            localPcView.MiraFilesChanged += RefreshOnlineMira;
             host.UseLocalRenderer(localPcView);
             host.ContentShown += () => { PostPcVisibility(); _ = ShowPendingPcSettingsAsync(); };
         }
@@ -545,6 +547,12 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             expanded = !host.ShowingLocal && pcWidgetWindow?.IsWidgetCollapsed != true });
         try { core.PostWebMessageAsJson(json); }
         catch (Exception e) when (e is COMException or InvalidOperationException) { }
+    }
+
+    private void RefreshOnlineMira()
+    {
+        if (requestId is { } id && IsVisible && !host.ShowingLocal && pcWidgetWindow?.IsWidgetCollapsed != true)
+            PostPcReply(id, navigation);
     }
 
     private void PostPcReply(string id, int document, string? result = null)

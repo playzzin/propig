@@ -230,50 +230,9 @@
 .flow .blockHeading { flex-basis: 100%; }
 .flow > strong { font-size: .95rem; }
 .flow > span { font-size: .73rem; }
-.counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid var(--pc-line); }
-.counts > div { display: grid; gap: .12rem; padding: .65rem .5rem; }
-.counts > div + div { border-left: 1px solid var(--pc-line); padding-left: .85rem; }
-.counts dt { font-size: .76rem; color: var(--pc-muted); }
-.counts dd { font-size: 1.35rem; font-weight: 650; letter-spacing: -.045em; }
-.slots {
-  display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: .25rem; padding: 0; list-style: none;
-}
-.slots li {
-  display: flex;
-  min-width: 0;
-  border: 1px dashed var(--pc-line);
-  border-radius: .36rem;
-  color: var(--pc-muted);
-}
-.slots li[data-filled='true'] { border-style: solid; background: var(--pc-tile); color: var(--pc-ink); }
-.keyFace {
-  display: grid;
-  align-content: space-between;
-  justify-items: start;
-  gap: .28rem;
-  width: 100%;
-  min-width: 0;
-  min-height: 2.55rem;
-  padding: .3rem;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-}
-.slots li:has(button) { border-color: color-mix(in srgb, var(--pc-accent) 60%, var(--pc-line)); }
-.slots button:hover { background: color-mix(in srgb, var(--pc-accent) 16%, var(--pc-tile)); }
-.slots button:focus-visible { outline-offset: 1px; }
-.slotNumber { font-size: .58rem; color: var(--pc-muted); }
-.slotLabel { font-size: .67rem; line-height: 1.12; font-weight: 600; }
 .readOnlyFace { display: contents; }
-.slotIcon, .slotLegend { display: none; }
-.slotLegend, .slotLegend > span { align-items: center; }
-.slotLegend { flex-wrap: wrap; gap: .25rem .65rem; color: var(--pc-muted); font-size: .72rem; }
-.slotLegend > span { display: flex; gap: .22rem; }
-:global(html[data-desktop-widget='mirabox']) .slotLegend { display: flex; }
 .panel.localMira, :global(html[data-widget-chrome='glass']) .panel.localMira { grid-template-columns: minmax(0, 1fr); gap: .45rem; }
-.localMiraHeading, .localMiraIdentity, .localMiraActions, .localMiraCounts, .localMiraFooter, .localMiraLegend {
+.localMiraHeading, .localMiraIdentity, .localMiraActions, .localMiraFooter {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -296,9 +255,6 @@
   color: var(--pc-ink);
   font-size: .75rem;
 }
-.localMiraCounts, .localMiraLegend, .localMiraFooter p { color: var(--pc-muted); font-size: .73rem; }
-.localMiraCounts > div { display: flex; gap: .25rem; }
-.localMiraCounts dd { color: var(--pc-ink); }
 .miraNavigation { display: grid; grid-template-columns: minmax(0, 1fr); gap: .32rem; min-width: 0; }
 .miraLocalSettings { min-width: 0; padding: .3rem .45rem; border: 1px solid var(--pc-line); border-radius: .45rem; font-size: .75rem; }
 .miraLocalSettings summary { cursor: pointer; color: var(--pc-ink); }
@@ -359,25 +315,23 @@
   list-style: none;
 }
 .localMiraKeys > li {
+  display: grid;
+  place-items: center;
   min-width: 0;
-  height: clamp(42px, 10cqi, 78px);
+  height: clamp(25px, min(10cqi, calc((100dvh - 120px) / 4)), 72px);
   border: 1px solid var(--pc-line);
   border-radius: .45rem;
   background: var(--pc-tile);
 }
-.localMira[data-page-navigation] .localMiraKeys > li {
-  height: clamp(42px, min(10cqi, calc((100dvh - 232px) / 4)), 78px);
-}
-.localMiraKeys > li[data-runnable] { border-color: color-mix(in srgb, var(--pc-accent) 66%, var(--pc-line)); }
-.localMiraKeys > li[data-mode='confirm'][data-runnable] { border-color: #a6854f; }
-.localMiraKeys > li[data-mode='empty'] { border-style: dashed; background: transparent; }
-.localMiraKeys > li:not([data-runnable]) .localKeyFace { color: var(--pc-muted); }
+.localMiraKeys > li[data-mode='empty'] { border-color: transparent; background: transparent; }
+.emptyKey { width: 3px; height: 3px; border-radius: 50%; background: var(--pc-muted); opacity: .42; }
 .localKeyFace {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   justify-items: center;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
+  min-width: 0;
   width: 100%;
   height: 100%;
   padding: clamp(1px, .45cqi, 4px);
@@ -392,15 +346,6 @@
 .localMiraKeys > li[data-feedback='result'] { background: color-mix(in srgb, var(--pc-accent) 16%, var(--pc-tile)); }
 .localMiraKeys button:focus-visible { outline-offset: 1px; z-index: 1; }
 .localKeyFace :is(img, svg) { display: block; width: min(100%, 42px); height: 100%; max-height: 42px; object-fit: contain; }
-.localKeyFace[data-hint] { grid-template-rows: minmax(0, 1fr) auto auto; }
-.localKeyHint {
-  max-width: 100%;
-  color: var(--pc-ink);
-  font-size: .63rem;
-  line-height: 1.1;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
 .localKeyTitle {
   max-width: 100%;
   min-width: 0;
@@ -410,11 +355,23 @@
   font-size: clamp(.58rem, 1.6cqi, .76rem);
   line-height: 1.3;
 }
-.localMiraLegend span { display: inline-flex; align-items: center; gap: .25rem; }
-.localMiraLegend span::before { content: ''; width: .45rem; height: .45rem; border-radius: .15rem; background: var(--pc-muted); }
-.localMiraLegend span[data-mode='local']::before { background: var(--pc-accent); }
-.localMiraLegend span[data-mode='confirm']::before { background: #c7a368; }
-.localMiraFooter p { flex-basis: 100%; min-height: 1lh; }
+.miraResult {
+  min-width: 0;
+  min-height: 1lh;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pc-muted);
+  font-size: .73rem;
+}
+.localMiraFooter .miraResult { flex-basis: 100%; }
+@media (max-height: 360px) {
+  .miraPages { gap: .15rem .3rem; }
+  .miraPager > span, .miraPageLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .localMiraKeys > li { height: clamp(25px, min(10cqi, calc((100dvh - 170px) / 4)), 42px); }
+}
 .primaryButton, .textButton, .shortcut {
   display: inline-flex; align-items: center; justify-content: center; gap: .42rem; color: var(--pc-ink);
 }
@@ -449,17 +406,10 @@
   position: absolute; width: 1px; height: 1px; padding: 0; border: 0; clip-path: inset(50%); white-space: nowrap; overflow: hidden;
 }
 @container devicePanel (max-width: 23rem) {
-  .slots { gap: .18rem; }
-  .keyFace { padding: .2rem; min-height: 2.45rem; }
-  .slotLabel { display: none; }
-  .slotIcon { display: block; }
-  .slotLegend { display: flex; }
   .chartDate, .chartValue { font-size: .64rem; }
   .quotaGrid { grid-template-columns: minmax(0, 1fr); }
 }
 @container devicePanel (max-width: 17rem) {
-  .slots { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
-  .keyFace { padding: .35rem; min-height: 2.65rem; }
   .chartValue, .chartDate { overflow-wrap: normal; }
 }
 @container devicePanel (min-width: 32rem) {
