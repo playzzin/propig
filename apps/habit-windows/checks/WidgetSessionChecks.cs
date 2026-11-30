@@ -560,6 +560,34 @@ internal static class WidgetSessionChecks
                 controller.OpenMemoWindow(secondTarget);
                 var secondNote = Notes().Single(window => window != firstNote);
                 Check(!firstNote.Topmost && !secondNote.Topmost, "Memo editors must be independent ordinary windows.");
+                async Task WaitForMemoPresentation(ProPigWindow note, bool configured)
+                {
+                    var web = Visuals<WebView2>(note).Single();
+                    var expectedZoom = configured ? 1.25 : 1;
+                    var expectedDisplay = configured ? "\"hidden\"" : "\"visible\"";
+                    var observed = "initializing";
+                    var deadline = DateTime.UtcNow.AddSeconds(18);
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        if (web.CoreWebView2 is { } core)
+                        {
+                            observed = await core.ExecuteScriptAsync("""
+                                (() => {
+                                    const part = document.querySelector('[data-widget-part=memo-editor-status]');
+                                    if (!part) return 'waiting for the fixture document';
+                                    if (document.documentElement.dataset.desktopWidget !== 'memo-note') return 'waiting for widget styles';
+                                    return getComputedStyle(part).display === 'none' ? 'hidden' : 'visible';
+                                })()
+                                """).WaitAsync(TimeSpan.FromSeconds(4));
+                            if (Math.Abs(web.ZoomFactor - expectedZoom) < 0.001 && observed == expectedDisplay) return;
+                        }
+                        await Task.Delay(50);
+                    }
+                    throw new InvalidOperationException(
+                        $"Memo presentation expected zoom {expectedZoom} and {expectedDisplay}; observed {web.ZoomFactor} and {observed}.");
+                }
+                await WaitForMemoPresentation(firstNote, configured: false);
+                await WaitForMemoPresentation(secondNote, configured: false);
                 ProPigWindow.WidgetSettingsCommand.Execute(null, firstNote);
                 var noteSettings = Find("개별 메모 · 위젯 설정")!;
                 Check(noteSettings?.Owner == firstNote, "Detached memo settings must open on the originating editor.");
@@ -577,20 +605,6 @@ internal static class WidgetSessionChecks
                 var noteHandle = new WindowInteropHelper(firstNote).Handle;
                 Check(GetLayeredWindowAttributes(noteHandle, out _, out var noteAlpha, out _) && noteAlpha == 217,
                     "Opacity applies to the individual memo window.");
-                async Task WaitForMemoPresentation(ProPigWindow note, bool configured)
-                {
-                    var web = Visuals<WebView2>(note).Single();
-                    var expression = configured
-                        ? "document.documentElement.dataset.desktopWidget === 'memo-note' && getComputedStyle(document.querySelector('[data-widget-part]')).display === 'none'"
-                        : "document.documentElement.dataset.desktopWidget === 'memo-note' && getComputedStyle(document.querySelector('[data-widget-part]')).display !== 'none'";
-                    for (var attempt = 0; attempt < 120; attempt++)
-                    {
-                        if (web.CoreWebView2 is { } core && Math.Abs(web.ZoomFactor - (configured ? 1.25 : 1)) < 0.001 &&
-                            await core.ExecuteScriptAsync(expression) == "true") return;
-                        await Task.Delay(50);
-                    }
-                    throw new InvalidOperationException("The individual memo WebView did not apply its display and scale settings.");
-                }
                 await WaitForMemoPresentation(firstNote, configured: true);
                 await WaitForMemoPresentation(secondNote, configured: false);
                 noteSettings.Close();
