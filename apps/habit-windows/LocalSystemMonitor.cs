@@ -120,9 +120,11 @@ internal sealed class LocalSystemMonitor : StackPanel
         cpu.Update(pc.Cpu, Temperature(sensor?.CpuTemp), pc.CpuName ?? "CPU 모델 미제공");
         gpu.Update(sensor?.Gpu, Temperature(sensor?.GpuTemp), pc.GpuName ?? "GPU 모델 미제공");
         var memorySpecs = new List<string>();
+        if (hw.MemoryInstalledBytes is ulong installed && installed > 0)
+            memorySpecs.Add($"설치 {GiB(installed)}");
+        memorySpecs.AddRange(hw.MemoryTypes);
         if (hw.MemoryUsedBytes is ulong used && hw.MemoryUsableBytes is ulong total)
             memorySpecs.Add($"{GiB(used)} / {GiB(total)}");
-        memorySpecs.AddRange(hw.MemoryTypes);
         if (hw.MemorySpeeds.Length > 0) memorySpecs.Add(string.Join(", ", hw.MemorySpeeds) + " MT/s");
         memory.Update(pc.Ram, pc.MemoryAvailableBytes is ulong available ? $"{GiB(available)} 남음" : "남음 —",
             memorySpecs.Count > 0 ? string.Join("  ·  ", memorySpecs) : "메모리 사양 미제공");

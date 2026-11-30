@@ -147,6 +147,52 @@
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="ChoiceFrame" Property="BorderBrush" Value="White" />
                         </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ChoiceFrame" Property="Opacity" Value="0.5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WidgetSettingsTabs" TargetType="TabControl">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabControl">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" BorderBrush="{StaticResource HabitLine}" BorderThickness="0,0,0,1"
+                                Padding="14,0,14,4">
+                            <TabPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Once" />
+                        </Border>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" />
+                    </DockPanel>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WidgetSettingsTab" TargetType="TabItem">
+        <Setter Property="Foreground" Value="{StaticResource HabitMuted}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabItem">
+                    <Border x:Name="TabFrame" Margin="0,0,4,0" Padding="11,7" CornerRadius="6"
+                            Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                        <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="TabFrame" Property="Background" Value="#224B40" />
+                            <Setter Property="Foreground" Value="{StaticResource HabitMint}" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="TabFrame" Property="BorderBrush" Value="{StaticResource HabitMuted}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="TabFrame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

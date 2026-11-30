@@ -45,6 +45,26 @@ internal static class WidgetSessionChecks
 
     internal static void CheckPreferences()
     {
+        var system = JsonSerializer.Deserialize<DesktopWidgetPlacement>("""
+            {"HiddenParts":["memory-details","toolbar","future-part"],"ScalePercent":115,"Width":410}
+            """)!;
+        Check(WidgetPresentation.SelectedSystemView(system) == WidgetPresentation.CustomSystemView,
+            "A previously hand-picked system layout must be recognized as custom.");
+        WidgetPresentation.ApplySystemView(system, "하드웨어 요약");
+        Check(system.IsVisible("motherboard") && system.IsVisible("memory-details") && system.IsVisible("thermal-cards") &&
+            !system.IsVisible("gpu") && !system.IsVisible("toolbar") && !system.IsVisible("future-part") &&
+            system.ScalePercent == 115 && system.Width == 410,
+            "Hardware Summary must show the core specs and preserve unrelated preferences.");
+        system = JsonSerializer.Deserialize<DesktopWidgetPlacement>(JsonSerializer.Serialize(system))!;
+        WidgetPresentation.ApplySystemView(system, WidgetPresentation.CustomSystemView);
+        Check(!system.IsVisible("memory-details") && system.IsVisible("network"),
+            "My Settings must restore hand-picked items after restarting while a preset is active.");
+        WidgetPresentation.SetCustomSystemPart(system, "network", false);
+        WidgetPresentation.ApplySystemView(system, WidgetPresentation.FullSystemView);
+        WidgetPresentation.ApplySystemView(system, WidgetPresentation.CustomSystemView);
+        Check(!system.IsVisible("memory-details") && !system.IsVisible("network") && !system.IsVisible("toolbar"),
+            "Further edits must update My Settings, and resetting the display must preserve it and the window toolbar.");
+
         var choices = JsonSerializer.Deserialize<Choices>("""{"Width":348,"DesktopWidgets":{"Memo":{"Left":32}}}""")!;
         Check(!WidgetEntry.ToRestore(choices, "first").Any(), "Existing settings must migrate with no active widgets.");
         var clock = WidgetEntry.ForSurface(DesktopSurface.Clock);
@@ -1065,6 +1085,13 @@ internal static class WidgetSessionChecks
         }
         static void Click(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
         static void Press(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        static void SettingsTab(Window editor, string name)
+        {
+            editor.UpdateLayout();
+            var tabs = Visuals<TabControl>(editor).Single();
+            tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Header, name));
+            editor.UpdateLayout();
+        }
         static CheckBox DisplayOption(Window editor, string name) =>
             Visuals<CheckBox>(editor).Single(button => AutomationProperties.GetName(button) == name);
         static void Display(Window editor, string name, bool show)
@@ -1097,6 +1124,9 @@ internal static class WidgetSessionChecks
             if (account)
             {
                 pcSettings!.UpdateLayout();
+                Check(Visuals<TabControl>(pcSettings).Single().SelectedItem is TabItem { Header: "표시 항목" } &&
+                    DisplayOption(pcSettings, "메인보드").IsVisible, "Widget Settings must open directly at the display controls.");
+                SettingsTab(pcSettings, "모양");
                 var colors = Visuals<RadioButton>(pcSettings).ToArray();
                 var mica = colors.Single(button => button.GroupName == "WidgetBackdrop" && Equals(button.Content, "Mica"));
                 var solid = colors.Single(button => button.GroupName == "WidgetBackdrop" && Equals(button.Content, "기본"));
@@ -1106,18 +1136,33 @@ internal static class WidgetSessionChecks
                 {
                     Press(mica);
                     Check(mica.IsChecked == true && Opacity("100%").IsChecked == true, "Mica switches to full opacity.");
+                    Check(Visuals<TextBlock>(pcSettings).Any(block => block.Text == "Mica · 불투명도 100%"),
+                        "The appearance pane must say which backdrop and opacity are selected.");
                     Press(Opacity("85%"));
                     Check(solid.IsChecked == true && Opacity("85%").IsChecked == true, "85 percent switches to the base background.");
+                    Press(solid);
+                    Check(Opacity("85%").IsChecked == true, "Selecting the basic background must preserve a working opacity value.");
                     Press(Opacity("100%"));
                     Check(solid.IsChecked == true, "Increasing opacity alone must keep the base background.");
                 }
+                SettingsTab(pcSettings, "표시 항목");
                 var ramDetails = DisplayOption(pcSettings, "RAM 종류·용량·속도");
+                Check(ramDetails.Margin.Left > DisplayOption(pcSettings, "메모리").Margin.Left,
+                    "RAM details should appear visibly nested below memory.");
                 Display(pcSettings, "RAM 종류·용량·속도", false);
                 Display(pcSettings, "메모리", false);
                 Check(!ramDetails.IsEnabled, "RAM details belong to the memory section.");
                 Display(pcSettings, "메모리", true);
                 Check(ramDetails.IsEnabled && ramDetails.IsChecked == false, "Keep the RAM details preference after re-enabling memory.");
                 Display(pcSettings, "메인보드", false);
+                RadioButton View(string name) => Visuals<RadioButton>(pcSettings).Single(option => Equals(option.Content, name));
+                Press(View("하드웨어 요약"));
+                Check(DisplayOption(pcSettings, "메인보드").IsChecked == true && ramDetails.IsChecked == true &&
+                    DisplayOption(pcSettings, "CPU·GPU 온도").IsChecked == true,
+                    "The hardware preset must show the board, the installed RAM specs, and CPU temperature.");
+                Press(View("내 설정"));
+                Check(DisplayOption(pcSettings, "메인보드").IsChecked == false && ramDetails.IsChecked == false,
+                    "My Settings restores the display choices made before switching to a preset.");
             }
             pcSettings!.Close();
             if (account)
@@ -1163,7 +1208,7 @@ internal static class WidgetSessionChecks
                 deck.SetWidgetSize(new Size(452, 344), work);
                 controller.ActivatePanel("settings/mirabox");
                 var deckSettings = Find("MiraBox · 위젯 설정")!;
-                deckSettings.UpdateLayout();
+                SettingsTab(deckSettings, "창 동작");
                 var defaults = Visuals<RadioButton>(deckSettings).Single(button => button.GroupName == "WidgetSize" && Equals(button.Content, "기본"));
                 Press(defaults);
                 Check(deck.WidgetBounds.Size == expected, "The settings default restores the same landscape size.");
@@ -1321,16 +1366,20 @@ internal static class WidgetSessionChecks
                     "Unfolding one note must leave the other folded.");
                 secondNote.SetWidgetCollapsed(false);
                 ProPigWindow.WidgetSettingsCommand.Execute(null, firstNote);
-                var noteSettings = Find("개별 메모 · 위젯 설정")!;
-                Check(noteSettings?.Owner == firstNote, "Detached memo settings must open on the originating editor.");
-                noteSettings!.UpdateLayout();
+                var noteSettings = Find("개별 메모 · 위젯 설정")
+                    ?? throw new InvalidOperationException("Detached memo settings did not open.");
+                Check(noteSettings.Owner == firstNote, "Detached memo settings must open on the originating editor.");
+                SettingsTab(noteSettings, "창 동작");
                 Press(Visuals<RadioButton>(noteSettings).Single(option => Equals(option.Content, "작게")));
+                SettingsTab(noteSettings, "모양");
                 Press(Visuals<RadioButton>(noteSettings).Single(option => Equals(option.Content, "125%")));
                 Press(Visuals<RadioButton>(noteSettings).Single(option => AutomationProperties.GetName(option) == "창 불투명도 85%"));
+                SettingsTab(noteSettings, "창 동작");
                 Display(noteSettings, "항상 위", true);
                 Display(noteSettings, "위치 잠금", true);
-                Display(noteSettings, "저장 상태", false);
                 Display(noteSettings, "위젯 도구 모음", false);
+                SettingsTab(noteSettings, "표시 항목");
+                Display(noteSettings, "저장 상태", false);
                 Check(firstNote.WidgetBounds.Size == new Size(288, 324) && firstNote.Topmost && !secondNote.Topmost &&
                     firstNote.WidgetActionLabel == null && secondNote.WidgetActionLabel != null,
                     "Size, pin and toolbar visibility affect only the selected memo window.");
@@ -1419,13 +1468,25 @@ internal static class WidgetSessionChecks
             var configure = Visuals<Button>(row).Single(b => Equals(b.Content, "설정"));
             Press(configure);
             var settings = Find("시계·날씨 · 위젯 설정")!;
-            settings.UpdateLayout();
+            SettingsTab(settings, "창 동작");
             var compact = Visuals<RadioButton>(settings).Single(option => Equals(option.Content, "작게"));
-            var zoom = Visuals<RadioButton>(settings).Single(option => Equals(option.Content, "125%"));
             Press(compact);
-            Press(zoom);
-            Display(settings, "7일 예보", false);
             Display(settings, "위젯 도구 모음", false);
+            SettingsTab(settings, "모양");
+            var zoom = Visuals<RadioButton>(settings).Single(option => Equals(option.Content, "125%"));
+            Press(zoom);
+            SettingsTab(settings, "표시 항목");
+            Display(settings, "7일 예보", false);
+            Press(Visuals<Button>(settings).Single(button => Equals(button.Content, "글자 크기·표시 항목 초기화")));
+            Check(DisplayOption(settings, "7일 예보").IsChecked == true && zoom.IsChecked == false &&
+                compact.IsChecked == true, "Display reset restores widget contents and scale without resetting window size.");
+            SettingsTab(settings, "창 동작");
+            Check(DisplayOption(settings, "위젯 도구 모음").IsChecked == false,
+                "Display reset must preserve the window toolbar choice.");
+            SettingsTab(settings, "모양");
+            Press(zoom);
+            SettingsTab(settings, "표시 항목");
+            Display(settings, "7일 예보", false);
             Check(Clock() == null && compact.IsChecked == true && zoom.IsChecked == true,
                 "Editing a closed widget should save first-open size and scale without opening it.");
             settings.Close();
@@ -1474,18 +1535,21 @@ internal static class WidgetSessionChecks
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             settings = Find("시계·날씨 · 위젯 설정")!;
             Check(settings.Owner == clockWindow, "The caption should open settings on the originating widget.");
-            settings.UpdateLayout();
+            SettingsTab(settings, "모양");
             RadioButton OpacityOption(int percent) => Visuals<RadioButton>(settings)
                 .Single(option => AutomationProperties.GetName(option) == $"창 불투명도 {percent}%");
             var clockHandle = new WindowInteropHelper(clockWindow).Handle;
             Press(OpacityOption(85));
             Check(GetLayeredWindowAttributes(clockHandle, out _, out var opacity, out var flags) && opacity == 217 && flags == 2,
                 "The widget's 85% setting must set alpha on the whole native window.");
+            SettingsTab(settings, "창 동작");
             Display(settings, "작업 표시줄에서 숨기기", true);
             Check(!clockWindow.ShowInTaskbar && GetLayeredWindowAttributes(clockHandle, out _, out opacity, out _) && opacity == 217,
                 "Hiding a widget from the taskbar must preserve its opacity.");
             Display(settings, "작업 표시줄에서 숨기기", false);
+            SettingsTab(settings, "모양");
             Press(OpacityOption(100));
+            SettingsTab(settings, "표시 항목");
             if (!account) await CheckGuestDocument(Clock()!, () => Display(settings, "7일 예보", true));
             Display(settings, "7일 예보", false);
             settings.Close();
