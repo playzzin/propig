@@ -36,9 +36,28 @@ internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage
     public PcLocalMiraSettings? Settings { get; init; }
     public PcLocalMiraStatus? Status { get; init; }
 }
+internal sealed record PcShareItems(bool System, bool Usage, bool Mirabox)
+{
+    internal static readonly PcShareItems All = new(true, true, true);
+}
+
 internal sealed record PcSnapshot(int Version, long SampledAt, PcSystem System, PcSensors? Sensors, PcUsage? Usage, PcMiraBox? Mirabox)
 {
     public string Source => "windows";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Alias { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PcShareItems? SharedItems { get; init; }
+
+    internal PcSnapshot ForSharing(string? alias, PcShareItems items) => this with
+    {
+        Alias = alias,
+        SharedItems = items,
+        System = items.System ? System : new(SampledAt, null, null, null, null, null, null, [], null),
+        Sensors = items.System ? Sensors : null,
+        Usage = items.Usage ? Usage : null,
+        Mirabox = items.Mirabox ? Mirabox : null
+    };
 }
 
 internal sealed class PcWidgetSampler : IDisposable

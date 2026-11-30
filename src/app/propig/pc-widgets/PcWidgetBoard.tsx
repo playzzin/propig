@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import { CalendarDays, ChartCandlestick, Clock3, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, NotebookPen, PanelsTopLeft, Settings2, Target } from 'lucide-react';
@@ -11,7 +11,7 @@ import { CalendarPanel } from './ClockCalendar';
 import { WeatherPanel } from './WeatherPanel';
 import { UsageNotes } from './UsageNotes';
 import { DockPanel, MiraBoxPanel, StandaloneMiraBoxPanel, SystemPanel, UsagePanel, type MiraPress } from './DevicePanels';
-import { isPcPanel, pcPanels, readLocalMiraBox, readPcSnapshot, type LocalMiraBox, type PcPanel, type PcSnapshot } from './pcSnapshot';
+import { isPcPanel, pcPanels, readLocalMiraBox, readPcAlias, readPcDock, readPcShareItems, readPcSnapshot, type LocalMiraBox, type PcDockItem, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
 import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
@@ -23,8 +23,9 @@ const deletionLabels = {
   complete: '웹에서 이 PC의 측정값을 삭제했어요.',
 };
 type DeletionStatus = keyof typeof deletionLabels;
+type Personalization = { alias: string | null; shareItems: PcShareItems; dock: PcDockItem[] | null };
 type Native = { requestId: string; sample: PcSnapshot; sharing: boolean; removing: boolean; deletionStatus: DeletionStatus | null;
-  cloudStatus: string; result: string; localMiraBox: LocalMiraBox | null };
+  cloudStatus: string; result: string; localMiraBox: LocalMiraBox | null; personalization: Personalization | null };
 type Bridge = {
   postMessage: (data: object) => void;
   addEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
@@ -103,7 +104,12 @@ function useNativeWidget(requestId?: string, standaloneMira = false, recoverActi
       if (!sample) return;
       const deletion = data.data.deletionStatus;
       const deletionStatus = typeof deletion === 'string' && Object.hasOwn(deletionLabels, deletion) ? deletion as DeletionStatus : null;
-      setState(previous => ({ requestId, sample, sharing: data.data.sharing === true, removing: data.data.removing === true,
+      const preferences = data.data.personalization;
+      const shareItems = readPcShareItems(preferences?.shareItems);
+      const personalization = shareItems ? { alias: readPcAlias(preferences?.alias), shareItems,
+        dock: readPcDock(preferences?.dock),
+      } : null;
+      setState(previous => ({ requestId, sample, personalization, sharing: data.data.sharing === true, removing: data.data.removing === true,
         deletionStatus,
         localMiraBox: standaloneMira ? readLocalMiraBox(data.localMiraBox) : null,
         cloudStatus: typeof data.data.cloudStatus === 'string' ? data.data.cloudStatus : '',
@@ -193,6 +199,44 @@ function useCloudDevices(uid: string | undefined) {
   return uid && state?.uid === uid ? state : null;
 }
 
+const shareOptions = [
+  { id: 'system', label: '시스템 정보와 센서' },
+  { id: 'usage', label: 'AI 사용량' },
+  { id: 'mirabox', label: 'MiraBox 키 종류' },
+] as const;
+
+function shareMask(items: PcShareItems) {
+  return shareOptions.map(({id}) => items[id] ? '1' : '0').join('');
+}
+
+function PcSharingSettings({personalization, waiting, save, shareControl}: {
+  personalization: Personalization; waiting: boolean; save: (target: string) => void;
+  shareControl: (hasUnsavedChanges: boolean) => ReactNode;
+}) {
+  const [alias, setAlias] = useState(personalization.alias ?? '');
+  const [items, setItems] = useState(personalization.shareItems);
+  const mask = shareMask(items);
+  const changed = alias.trim() !== (personalization.alias ?? '') || mask !== shareMask(personalization.shareItems);
+  return <><form className={styles.personalization} onSubmit={event => {
+    event.preventDefault();
+    save('pc-personalize/' + mask + '/' + encodeURIComponent(alias.trim()));
+  }}>
+    <label className={styles.alias}>PC 별칭
+      <input type="text" value={alias} maxLength={32} disabled={waiting} onChange={event => setAlias(event.target.value)} />
+    </label>
+    <fieldset disabled={waiting}>
+      <legend>웹 공유 항목</legend>
+      {shareOptions.map(({id, label}) => <label key={id}>
+        <input type="checkbox" checked={items[id]} onChange={event => setItems({...items, [id]: event.target.checked})} />
+        {label}
+      </label>)}
+    </fieldset>
+    <button type="submit" disabled={waiting || !changed}>
+      PC 설정 저장
+    </button>
+  </form>{shareControl(changed)}</>;
+}
+
 export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const { currentUser, loading } = useAuth();
   const desktop = Boolean(requestId);
@@ -252,6 +296,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const sample = desktop ? native?.sample : device?.sample;
   const systemScope = desktop ? requestId : `${currentUser?.uid ?? ''}/${device?.id ?? ''}`;
   const onPc = sample?.source === 'windows';
+  const sharedItems = desktop ? undefined : sample?.sharedItems;
+  const omitted = sharedItems && (panel === 'system' || panel === 'usage' || panel === 'mirabox') && !sharedItems[panel];
   const fresh = !!sample && now - sample.sampledAt <= 180_000;
   const stamp = sample && new Date(sample.sampledAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul'});
   const status = sample ? ((fresh ? '측정 ' : '마지막 수신 ') + stamp + ' · 한국 시각')
@@ -265,6 +311,16 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     if (desktop) action('key/' + layoutId + '/' + index);
     else if (device) window.location.href = 'propig-widgets:press/' + device.id + '/' + layoutId + '/' + index;
   };
+  const shareControl = (hasUnsavedChanges: boolean) => native?.removing ? (
+    <button type="button" disabled={waiting || deletionStatus === 'deleting'}
+      onClick={() => action(native.deletionStatus ? 'share-delete-retry' : 'share-off')}>웹 사본 삭제 다시 시도</button>
+  ) : (
+    <button type="button" disabled={waiting || !native || (!native.sharing && hasUnsavedChanges)}
+      title={!native?.sharing && hasUnsavedChanges ? 'PC 설정을 먼저 저장해 주세요.' : undefined}
+      onClick={() => action(native?.sharing ? 'share-off' : 'share-on')}>
+      {native?.sharing ? '공유 중지 및 웹 측정값 삭제' : '이 PC를 내 웹에 공유'}
+    </button>
+  );
   return <main className={styles.board} data-compact={desktop || undefined} data-compact-system={compactSystem || undefined}
     data-local-mira={localMiraView || undefined}>
     {!localMiraView && (!desktop || !nativeSettings) && <header className={styles.heading}>
@@ -298,23 +354,19 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     </nav>}
     {!localPanel && !localMiraView && (!compactSystem || !fresh) && <div className={styles.status}>
       <span className={styles.dot} data-live={fresh || undefined}/>{status}
+      {cloud?.devices.length === 1 && device?.sample.alias && <strong>{device.sample.alias}</strong>}
       {cloud && cloud.devices.length > 1 && <select aria-label="표시할 PC" value={device?.id ?? ''} onChange={e => chooseDevice(e.target.value)}>
-        {cloud.devices.map(row => <option key={row.id} value={row.id}>PC · {row.id.slice(-6).toUpperCase()}</option>)}
+        {cloud.devices.map(row => <option key={row.id} value={row.id}>{row.sample.alias || 'PC · ' + row.id.slice(-6).toUpperCase()}</option>)}
       </select>}
     </div>}
     {desktop && settings && panel !== 'market' && <section className={styles.settings} aria-label="PC 연결 설정">
       <h2 tabIndex={-1} ref={connectionHeading}>이 PC 연결</h2>
       {nativeSettings && <button type="button" onClick={() => setSettings(false)}>연결 설정 닫기</button>}
-      <p>웹 공유를 켜면 약 1분마다 PC 모델, 사용률과 온도, 드라이브별 용량과 남은 공간, 네트워크 수신·송신 속도, AI 사용량, MiraBox 키 종류를 내 계정에 보냅니다.</p>
-      {native?.removing ? (
-        <button type="button" disabled={waiting || deletionStatus === 'deleting'}
-          onClick={() => action(native.deletionStatus ? 'share-delete-retry' : 'share-off')}>웹 사본 삭제 다시 시도</button>
-      ) : (
-        <button type="button" disabled={waiting || !native}
-          onClick={() => action(native?.sharing ? 'share-off' : 'share-on')}>
-          {native?.sharing ? '공유 중지 및 웹 측정값 삭제' : '이 PC를 내 웹에 공유'}
-        </button>
-      )}
+      <p>웹 공유를 켜면 약 1분마다 내 계정에 측정값을 보냅니다.</p>
+      {native?.personalization ? <PcSharingSettings
+        key={JSON.stringify([native.personalization.alias, native.personalization.shareItems])}
+        personalization={native.personalization} waiting={waiting} save={action} shareControl={shareControl}/>
+        : <><p>공유 데이터는 시스템 정보, AI 사용량, MiraBox 키 종류입니다.</p>{shareControl(false)}</>}
       {sharingStatus && <p role={deletionStatus === 'failed' ? 'alert' : 'status'}>{sharingStatus}</p>}
       {onPc && <>
         <h3>AI 사용량 연결</h3>
@@ -328,7 +380,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     </section>}
     {!localPanel && sample?.source === 'legacy' && <p className={styles.help}>이 PC는 이전 버전으로 연결되어 있습니다. 독립형 위젯을 사용하려면 ProPig Windows 앱을 업데이트해 주세요.</p>}
     {!localPanel && !desktop && !sample && !loading && <p className={styles.help}>Windows 앱의 <strong>위젯 → 시스템 정보 → 연결 설정</strong>에서 이 PC를 웹에 공유할 수 있습니다.</p>}
-    <section className={styles.panel} aria-label={panelLabel}>
+    {omitted && <p className={styles.help} role="status">이 PC의 웹 공유에서 선택하지 않은 항목입니다.</p>}
+    {!omitted && <section className={styles.panel} aria-label={panelLabel}>
       {panel === 'system' && <SystemPanel key={`${systemScope}/${sample?.source ?? ''}`} browserScope={desktop ? undefined : systemScope}
         system={sample?.system ?? null} sensors={sample?.sensors ?? null} desktop={desktop}
         onSensorHelp={desktop || isWindowsDashboard ? () => launch('core-temp-info') : undefined}/>}
@@ -353,9 +406,10 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
             onControls={() => action('mira-controls')}/>
         : <MiraBoxPanel mirabox={sample?.mirabox ?? null} onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}
             waiting={waiting} result={result}/>)}
-      {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop} waiting={waiting} result={result}/>}
+      {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop} waiting={waiting} result={result}
+        items={native?.personalization?.dock} onEdit={native?.personalization?.dock ? () => action('dock-edit') : undefined}/>}
       {panel === 'market' && <MarketDashboard compact={desktop}/>}
-    </section>
+    </section>}
     {!localMiraView && native?.result && <p className={styles.help} role="status">{native.result}</p>}
   </main>;
 }
