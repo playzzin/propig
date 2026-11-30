@@ -220,8 +220,8 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
               {temp == null ? '—' : numberFormat.format(temp)}<small> °C</small>
             </strong>
           </div>
-          <span className={styles.thermalModel} title={name || undefined}>
-            {name?.replace(/^(?:AMD |NVIDIA )/i, '').replace(/\s+\d+-Core Processor$/i, '') || '모델 미제공'}
+          <span className={styles.thermalModel} title={name || undefined} aria-label={name || undefined}>
+            {name?.replace(/^(?:AMD |NVIDIA )/i, '').replace(/^Radeon (?=RX )/i, '').replace(/\s+\d+-Core Processor$/i, '') || '모델 미제공'}
           </span>
         </div>)}
       </div>

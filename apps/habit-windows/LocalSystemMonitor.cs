@@ -198,8 +198,9 @@ internal sealed class LocalSystemMonitor : StackPanel
             if (fullModel != name)
             {
                 fullModel = name;
-                model.Text = System.Text.RegularExpressions.Regex.Replace(name, @"^(?:AMD |NVIDIA )|\s+\d+-Core Processor$", "",
+                var shortName = System.Text.RegularExpressions.Regex.Replace(name, @"^(?:AMD |NVIDIA )|\s+\d+-Core Processor$", "",
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+                model.Text = shortName.StartsWith("Radeon RX ", StringComparison.OrdinalIgnoreCase) ? shortName["Radeon ".Length..] : shortName;
                 AutomationProperties.SetName(model, name);
             }
             ToolTip = name + " · " + (degrees == null ? "온도 미제공" : temperature.Text);
