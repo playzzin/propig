@@ -1861,7 +1861,7 @@ async function checkResponsiveWidgets() {
     sample.localMira = contract.readLocalMiraBox({ ...syncingMira, updatedAt: Date.now(),
       settings: { ...syncingMira.settings, syncDevice: false, monitors: [...syncingMira.settings.monitors, ...extraMonitors] } });
     await render(page, 'mirabox-local');
-    await page.getByText('MiraBox 로컬 설정 · 기기 동기화 끔').click();
+    await page.locator('summary').filter({hasText: 'MiraBox 로컬 설정'}).click();
     const syncToggle = page.getByRole('checkbox', {name: '기기 동기화'});
     await syncToggle.click();
     assert.equal(await page.evaluate(() => window.toggledDeckSync), true);
