@@ -346,7 +346,7 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
 
     internal static Display[] LabelDisplays(IEnumerable<Display> displays)
     {
-        var ordered = displays.OrderByDescending(screen => screen.Primary).ThenBy(screen => screen.Bounds.Top)
+        var ordered = displays.OrderBy(screen => screen.Bounds.Top)
             .ThenBy(screen => screen.Bounds.Left).ThenBy(screen => screen.Id, StringComparer.Ordinal).ToArray();
         var primary = ordered.FirstOrDefault(screen => screen.Primary);
         return ordered.Select((screen, index) => screen with { Label = $"{index + 1} · {Direction(screen)}" }).ToArray();

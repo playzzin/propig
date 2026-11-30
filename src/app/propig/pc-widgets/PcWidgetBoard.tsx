@@ -46,6 +46,7 @@ const noNativeSettings = () => false;
 const bridge = () => (window as Window & {chrome?: {webview?: Bridge}}).chrome?.webview;
 const hasNativeVisibility = () => (window as Window & { __geuttunPcWidgetVisibility?: boolean }).__geuttunPcWidgetVisibility === true;
 const hasNativeActionIds = () => (window as Window & { __geuttunPcWidgetActionIds?: boolean }).__geuttunPcWidgetActionIds === true;
+const hasMiraSkinFrame = () => (window as Window & { __geuttunMiraSkinFrame?: boolean }).__geuttunMiraSkinFrame === true;
 const actionTimeout = 30_000;
 const missingActionResult = 'Windows 응답을 받지 못했습니다. 확인 창이나 실행된 창에서 동작 결과를 확인해 주세요.';
 
@@ -68,6 +69,7 @@ function useNativeWidget(requestId?: string, standaloneMira = false, recoverActi
     let expanded = !nativeVisibility;
     let interval: number | undefined;
     const syncPolling = () => {
+      if (standaloneMira) document.documentElement.toggleAttribute('data-mira-collapsed', !expanded || document.visibilityState === 'hidden');
       if (!expanded || document.visibilityState === 'hidden') {
         window.clearInterval(interval);
         interval = undefined;
@@ -121,6 +123,7 @@ function useNativeWidget(requestId?: string, standaloneMira = false, recoverActi
         inFlight.current = null;
       }
       document.removeEventListener('visibilitychange', syncPolling);
+      if (standaloneMira) document.documentElement.removeAttribute('data-mira-collapsed');
     };
   }, [requestId, send, standaloneMira, recoverActions]);
   const action = (target: string, press?: MiraPress) => {
@@ -167,7 +170,7 @@ function useNativeWidget(requestId?: string, standaloneMira = false, recoverActi
   const feedback = actionResult?.requestId === requestId ? actionResult : null;
   return { native: state?.requestId === requestId ? state : null, waiting, syncWaiting: pending?.startsWith('mira-sync/'),
     pendingPress: pendingAction?.requestId === requestId ? pendingAction?.press : undefined,
-    result: feedback?.message, resultPress: feedback?.press, action, refresh };
+    result: feedback?.message, resultPress: feedback?.press, action, refresh, windowAction: send };
 }
 
 function useCloudDevices(uid: string | undefined) {
@@ -212,9 +215,10 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const [miraSettingsRequest, setMiraSettingsRequest] = useState(0);
   const connectionHeading = useRef<HTMLHeadingElement>(null);
   const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
+  const skinFrame = useSyncExternalStore(subscribeRoute, hasMiraSkinFrame, noNativeSettings);
   const [now, setNow] = useState(0);
   const standaloneMira = desktop && panel === 'mirabox';
-  const {native, waiting, syncWaiting, pendingPress, result, resultPress, action, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId,
+  const {native, waiting, syncWaiting, pendingPress, result, resultPress, action, refresh, windowAction} = useNativeWidget(panel === 'market' ? undefined : requestId,
     standaloneMira, panel === 'mirabox' || panel === 'dock');
   const localMiraView = standaloneMira && (!native || !!native.localMiraBox || miraSettingsRequest > 0);
   const deletionStatus = native?.deletionStatus ?? (native?.removing
@@ -334,6 +338,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
         ? <StandaloneMiraBoxPanel deck={mira ?? null} result={result} resultPress={resultPress} pendingPress={pendingPress}
             waiting={waiting} syncWaiting={syncWaiting} settings={settings} localSettingsRequest={miraSettingsRequest}
             onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
+            onClose={skinFrame ? () => windowAction('mira-window-close') : undefined}
+            onWindowSettings={skinFrame ? () => windowAction('mira-window-settings') : undefined}
             onRefresh={refresh} onPress={(index, layoutId, name) => action(`mira-key/${layoutId}/${index}`, {index, layoutId, name})}
             onBrowse={(profileId, pageId) => {
               if (!mira?.settings?.syncDevice) action(`mira-view/${profileId}/${pageId}`);

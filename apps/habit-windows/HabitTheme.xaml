@@ -327,6 +327,15 @@
                         <Trigger Property="DeviceSettingsLabel" Value="{x:Null}">
                             <Setter TargetName="DeviceSettingsButton" Property="Visibility" Value="Collapsed" />
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="HasMiraSkinFrame" Value="True"/>
+                                <Condition Property="IsWidgetCollapsed" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="TitleBar" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="Frame" Property="Background" Value="#111E30"/>
+                            <Setter TargetName="Frame" Property="BorderThickness" Value="0"/>
+                        </MultiTrigger>
                         <Trigger Property="HasWidgetBackdrop" Value="True">
                             <Setter TargetName="Frame" Property="Background" Value="{Binding WidgetBackdropBrush, RelativeSource={RelativeSource TemplatedParent}}" />
                         </Trigger>

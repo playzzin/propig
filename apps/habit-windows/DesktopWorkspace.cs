@@ -226,6 +226,11 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             var core = await host.InitializeAsync(firebase.DataDirectory, storage.Folder, storage.Profile,
                 webMessages: true, lifetime.Token);
             if (core == null || lifetime.IsCancellationRequested) return;
+            if (surface == DesktopSurface.MiraBox)
+            {
+                core.Settings.IsNonClientRegionSupportEnabled = true;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("Object.defineProperty(window, '__geuttunMiraSkinFrame', {value:true});");
+            }
             core.NewWindowRequested += (_, e) =>
             {
                 e.Handled = true;
@@ -475,7 +480,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             supportsOfflineTodo = surface == DesktopSurface.Todo && type == "workspace-ready" &&
                 message.TryGetProperty("offlineTodo", out var offlineTodo) && offlineTodo.ValueKind == JsonValueKind.True;
             supportsMiraPresentation = type == "workspace-ready" &&
-                message.TryGetProperty("miraPresentation", out var miraPresentation) && miraPresentation.ValueKind == JsonValueKind.True;
+                message.TryGetProperty("miraSkinSurface", out var miraSkinSurface) && miraSkinSurface.ValueKind == JsonValueKind.True;
         }
         catch (JsonException) { return; }
 
@@ -535,6 +540,18 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     PostPcVisibility();
                     break;
                 case "pc-widget-action" when connected && !host.ShowingLocal && pcWidgets != null:
+                    if (surface == DesktopSurface.MiraBox && target is "mira-window-close" or "mira-window-settings"
+                        && pcWidgetWindow is { HasMiraSkinFrame: true } skinWindow)
+                    {
+                        var document = navigation;
+                        await Dispatcher.Yield(DispatcherPriority.Normal);
+                        if (!host.ShowingLocal && IsConnectedDocument(id!, document))
+                        {
+                            if (target == "mira-window-close") skinWindow.RequestClose();
+                            else ProPigWindow.WidgetSettingsCommand.Execute(null, skinWindow);
+                        }
+                        break;
+                    }
                     if (actionId is int ordinal)
                     {
                         if (ordinal <= lastActionId) break;

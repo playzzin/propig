@@ -82,6 +82,7 @@ internal static class PcMiraBoxDevice
         private readonly object gate = new();
         private readonly byte[] viewSalt = local ? RandomNumberGenerator.GetBytes(16) : [];
         private LocalProfile[] catalogue = [];
+        private readonly Dictionary<string, string> pageChoices = new();
         private Selection? catalogueDevice;
         private PcMiraBoxPin? pinned;
         private (Selection Device, PcMiraBoxPin Pin)? transientPin;
@@ -191,6 +192,8 @@ internal static class PcMiraBoxDevice
                 var device = ReadSelection(root, local: true);
                 if (device == null || !device.SameDevice(catalogueDevice) || preferences?.Read().SyncDevice == true)
                     return SyncChanged;
+                if (profile.PageIds[index] == profile.Current) pageChoices.Remove(profile.Record.Id);
+                else pageChoices[profile.Record.Id] = profile.PageIds[index];
                 var pin = new PcMiraBoxPin(profile.Id, profile.PageIds[index], Guid.NewGuid());
                 if (preferences != null && device.PinKey is { } key) preferences.SetPin(key, pin);
                 else transientPin = (device, pin);
@@ -205,6 +208,8 @@ internal static class PcMiraBoxDevice
             lock (gate)
             {
                 if (catalogueDevice == null || !catalogueDevice.SameDevice(ReadSelection(root, local: true))) return SyncChanged;
+                if (catalogue.FirstOrDefault(profile => profile.Id == catalogueDevice.Profile) is { } active)
+                    pageChoices.Remove(active.Record.Id);
                 ClearPin(catalogueDevice);
                 return "";
             }
@@ -266,6 +271,7 @@ internal static class PcMiraBoxDevice
                     var active = activeProfile?.Location(activeProfile.Current);
                     var pinnedProfile = saved == null ? null : catalogue.FirstOrDefault(profile => profile.Id == saved.Profile);
                     var pinnedLocation = pinnedProfile?.Location(saved?.Page);
+                    if (pinnedLocation != null && pinnedProfile!.Current != saved!.Page) pageChoices[pinnedLocation.ProfileId] = saved.Page;
                     if (saved != null && pinnedLocation == null)
                     {
                         // Keep a saved scene across a temporarily unavailable catalogue.
@@ -279,7 +285,7 @@ internal static class PcMiraBoxDevice
                     var layout = selected != null && page != null
                         ? ReadBoundPage(device, selected.Id, page, pinned == null, includeArt, withFaces: true) : null;
                     Authorize((allowSpecial || special == null) && online != false && (pinned == null || settings?.SyncDevice == false) ? layout : null);
-                    var (faces, status) = SpecialFaces(layout, allowSpecial, pinned == null && online == true, online == true);
+                    var (faces, status) = SpecialFaces(layout, allowSpecial, active != null && (pinnedLocation ?? active) == active && online == true, online == true, includeArt);
                     if (controls != null && online == true && device.Serial != null)
                     {
                         var activeLayout = pinned == null ? layout : Observe(root, currentOnly: true, local: true, presence: presence)?.Layout;
@@ -307,7 +313,7 @@ internal static class PcMiraBoxDevice
             return new(time, online, false, null, null, [], [], null, null, pinned == null);
         }
 
-        private (PcLocalMiraKey[] Keys, PcLocalMiraStatus? Status) SpecialFaces(Layout? layout, bool allowed, bool live, bool connected)
+        private (PcLocalMiraKey[] Keys, PcLocalMiraStatus? Status) SpecialFaces(Layout? layout, bool allowed, bool live, bool connected, bool includeArt)
         {
             var faces = layout?.Faces ?? [];
             var bindings = layout?.Keys.Where(key => key.Special != null).ToArray() ?? [];
@@ -335,8 +341,15 @@ internal static class PcMiraBoxDevice
                     // A slow request can be tried again manually. A missing or unchecked endpoint must be re-detected first.
                     if (feedback.Problem != null && problem == null) problem = feedback.Problem;
                 }
-                return face with { Title = binding.Title, Mode = problem == null || problem == PcMiraBoxSpecial.Unresponsive &&
-                    specialOffers[key.Type].Problem == null ? "confirm" : "hardware", UnavailableReason = problem, State = state, Detail = detail };
+                var design = binding.Kind == "Codex" ? PcMiraBoxSpecial.CodexDesign(binding.Action) : null;
+                var art = includeArt ? design?.Art : null;
+                if (includeArt && binding.Kind == "GitHub" && problem == null) art = special.ReadGitHubIcon(binding.Action);
+                return face with {
+                    Title = design?.Caption ?? (binding.Kind == "GitHub" ? detail : null) ?? binding.Title,
+                    Art = art, Accent = design?.Accent, Group = design?.Group,
+                    Mode = problem == null || problem == PcMiraBoxSpecial.Unresponsive && specialOffers[key.Type].Problem == null ? "confirm" : "hardware",
+                    UnavailableReason = problem, State = state, Detail = binding.Kind == "Codex" ? detail : null
+                };
             }).ToArray(), presentation.Status);
         }
 
@@ -377,15 +390,31 @@ internal static class PcMiraBoxDevice
                 var pages = PageIds(profile, id);
                 var current = CurrentPage(profile, id);
                 var options = pages.Select((page, index) => new PcLocalMiraPage(ViewId(id + "/" + page), index + 1)).ToArray();
-                var preferred = Array.IndexOf(pages, current);
+                var profileId = ViewId(id);
+                var preferred = Array.IndexOf(pages, pageChoices.GetValueOrDefault(profileId));
+                if (preferred < 0) preferred = Array.IndexOf(pages, current);
                 var name = Str(profile, "Name");
-                result.Add(new(id, name, current, pages, new(ViewId(id), DisplayTitle(name),
+                result.Add(new(id, name, current, pages, new(profileId, DisplayTitle(name),
                     options[preferred >= 0 ? preferred : 0].Id, options)));
                 if (result.Count == 128) break;
             }
-            return result.OrderBy(profile => profile.Record.Title, StringComparer.CurrentCultureIgnoreCase)
+            var visibleIds = result.Select(profile => profile.Record.Id).ToHashSet();
+            foreach (var missing in pageChoices.Keys.Where(id => !visibleIds.Contains(id)).ToArray()) pageChoices.Remove(missing);
+            return result.OrderBy(profile => profile.Record.Title ?? "", WindowsSceneNames)
                 .ThenBy(profile => profile.Id, StringComparer.Ordinal).ToArray();
         }
+
+        // The original .NET Framework helper sorts with Windows NLS. .NET's ICU order
+        // places Hangul before Latin on a Korean PC, swapping the visible profile tabs.
+        private static readonly IComparer<string> WindowsSceneNames = Comparer<string>.Create((left, right) =>
+        {
+            var result = CompareStringEx(CultureInfo.CurrentCulture.Name, 1, left, left.Length, right, right.Length, 0, 0, 0);
+            return result == 0 ? StringComparer.CurrentCultureIgnoreCase.Compare(left, right) : result - 2;
+        });
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int CompareStringEx(string locale, uint flags, string left, int leftLength,
+            string right, int rightLength, nint version, nint reserved, nint parameter);
 
         internal async Task<string> SyncLocalPage(string offerId, string profileId, string pageId, Func<bool> allowed)
         {
@@ -423,7 +452,10 @@ internal static class PcMiraBoxDevice
                 lock (gate)
                 {
                     if (allowed() && offer.Active.Device.SameDevice(ReadSelection(root, local: true)))
+                    {
+                        pageChoices.Remove(profile.Record.Id);
                         ClearPin(offer.Active.Device);
+                    }
                 }
             }
             return result;
@@ -876,7 +908,7 @@ internal static class PcMiraBoxDevice
         string? art = null;
         if (withArt && name is { Length: <= 160 } && Regex.IsMatch(name, @"\A[\p{L}\p{N} _.-]+\.(png|jpe?g|bmp|gif|ico)\z",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-            art = ReadArt(page, name) ?? (profile == page ? null : ReadArt(profile, name));
+            art = ReadArt(Path.Combine(page, "Images"), name) ?? (profile == page ? null : ReadArt(Path.Combine(profile, "Images"), name));
         var animation = key.Label == "웹" ? name switch
         {
             "neon-web-google-spin.gif" => "google",
@@ -884,7 +916,10 @@ internal static class PcMiraBoxDevice
             "propig-xl-motion.gif" => "propig",
             _ => null
         } : null;
-        return new(key.Index, key.Label, DisplayTitle(Str(state, "Title")) ?? DisplayTitle(key.WebHost), art, key.Mode, key.UnavailableReason,
+        var webTitle = key.WebHost?.StartsWith("www.", StringComparison.OrdinalIgnoreCase) == true ? key.WebHost[4..] : key.WebHost;
+        var localName = key.Command?.LocalTarget is { } target ? Path.GetFileNameWithoutExtension((target.Folder ?? target.Executable).TrimEnd('\\', '/')) : null;
+        var title = DisplayTitle(Str(state, "Title")) ?? DisplayTitle(webTitle) ?? DisplayTitle(localName) ?? DisplayTitle(Str(action, "Name"));
+        return new(key.Index, key.Label, title, art, key.Mode, key.UnavailableReason,
             Animation: animation);
     }
 
@@ -897,11 +932,10 @@ internal static class PcMiraBoxDevice
         return title.Length == 0 ? null : title;
     }
 
-    private static string? ReadArt(string directory, string name)
+    internal static string? ReadArt(string images, string name)
     {
         try
         {
-            var images = Path.Combine(directory, "Images");
             if (!PlainDirectory(images)) return null;
             using var source = new MemoryStream(ReadBytes(Path.Combine(images, name), 512 * 1024));
             const int edge = 56;

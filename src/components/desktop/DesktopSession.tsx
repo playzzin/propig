@@ -123,7 +123,7 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
       try {
         bridge.postMessage({ type, version: 1, requestId, ...(target && { target }),
           ...(nativeTodo && type === 'workspace-ready' && { offlineTodo: true }),
-          ...(miraPresentation && type === 'workspace-ready' && { miraPresentation: true }) });
+          ...(miraPresentation && type === 'workspace-ready' && { miraPresentation: true, miraSkinSurface: true }) });
         return true;
       } catch {
         return false;

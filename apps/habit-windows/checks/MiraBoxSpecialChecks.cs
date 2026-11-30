@@ -137,13 +137,17 @@ internal static class MiraBoxSpecialChecks
         var monitor = new PcMiraBoxMonitor(() => displays);
         Task<string> Press(int index, Func<string, bool>? approval = null, Func<bool>? connected = null, bool offline = false) =>
             reader.PressLocalOnMonitor(layout, index, connected ?? (() => true), approval ?? (_ => true), monitor, "missing", offline, 9);
-        Check(Slot(0) is { Title: "작성창 포커스", Mode: "confirm" } && Slot(1) is { Title: "알림", Mode: "confirm" } &&
+        Check(Slot(0) is { Title: "작성창", Group: "채팅 및 탐색", Accent: "#6AE9F5", Mode: "confirm" } && Slot(1) is { Title: "알림 3", Mode: "confirm" } &&
             Slot(2) is { Mode: "hardware", Title: null } && Slot(3) is { Mode: "confirm" } &&
             !JsonSerializer.Serialize(deck).Contains(Private), "Local catalog labels replace private profile and plugin data.");
         Check(deck.Status is { GitHub: "테스트 저장소 · PR #12", GitHubFooter: "리뷰 요청 2 · 최근 실패 1" } &&
-            Slot(1).Detail == "알림 3" && new PcMiraBoxDevice.Reader(root, _ => { }, local: true,
+            Slot(1).Detail == null && new PcMiraBoxDevice.Reader(root, _ => { }, local: true,
                 presence: () => true, special: fixture.Special).ReadLocal(includeArt: false, allowSpecial: false).Status == null,
             "Only the authenticated widget gets GitHub presentation fields from the local cache.");
+        var drawings = reader.ReadLocal(includeArt: true);
+        Check(drawings.Slots.Single(key => key.Index == 0).Art is { } codexPng &&
+            LocalPcWidgetView.ReadKeyPng(codexPng) is { PixelWidth: 80, PixelHeight: 80 } &&
+            Slot(0).Art == null, "The native renderer decodes the transported PNG and list-only reads omit the bitmap.");
         var guest = new PcMiraBoxDevice.Reader(root, _ => throw new InvalidOperationException(), local: true, presence: () => true);
         var shared = new PcMiraBoxDevice.Reader(root, _ => throw new InvalidOperationException(), presence: () => true);
         var summary = shared.Read()!;

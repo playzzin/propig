@@ -16,8 +16,8 @@ internal sealed partial class ProPigWindow : Window
 {
     private const double TitleBarHeight = 44;
     private const double WidgetTitleBarHeight = 36;
-    private const double ResizeBorder = 8;
-    public static Thickness ResizeContentInset { get; } = new(ResizeBorder, 0, ResizeBorder, 14);
+    internal const double ResizeBorder = 8, BottomResizeInset = 14;
+    public static Thickness ResizeContentInset { get; } = new(ResizeBorder, 0, ResizeBorder, BottomResizeInset);
     private const uint MonitorDefaultToNearest = 2;
     internal static readonly Uri IconResource = new("pack://application:,,,/ProPig.Habits;component/Assets/ProPig.ico");
     private static readonly BitmapFrame AppIcon = BitmapFrame.Create(IconResource);
@@ -36,6 +36,10 @@ internal sealed partial class ProPigWindow : Window
         nameof(IsDesktopWidget), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
     public static readonly DependencyProperty IsDesktopWidgetProperty = IsDesktopWidgetPropertyKey.DependencyProperty;
     public bool IsDesktopWidget => (bool)GetValue(IsDesktopWidgetProperty);
+    private static readonly DependencyPropertyKey HasMiraSkinFramePropertyKey = DependencyProperty.RegisterReadOnly(
+        nameof(HasMiraSkinFrame), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
+    public static readonly DependencyProperty HasMiraSkinFrameProperty = HasMiraSkinFramePropertyKey.DependencyProperty;
+    public bool HasMiraSkinFrame => (bool)GetValue(HasMiraSkinFrameProperty);
     private static readonly DependencyPropertyKey WidgetActionLabelPropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(WidgetActionLabel), typeof(string), typeof(ProPigWindow), new PropertyMetadata(null));
     public static readonly DependencyProperty WidgetActionLabelProperty = WidgetActionLabelPropertyKey.DependencyProperty;
@@ -109,7 +113,23 @@ internal sealed partial class ProPigWindow : Window
         Func<IEnumerable<Window>> peers, Action movedOrResized)
     {
         widgetEntry = entry;
-        if (entry.Surface == DesktopSurface.MiraBox) Loaded += (_, _) => FitToMonitorWorkArea();
+        if (entry.Surface == DesktopSurface.MiraBox)
+        {
+            SetValue(HasMiraSkinFramePropertyKey, true);
+            UpdateCaptionHeight();
+            Loaded += (_, _) => FitToMonitorWorkArea();
+            void ResizeDeck(int step)
+            {
+                var work = MonitorWorkArea();
+                var reference = WidgetPresentation.DefaultSize(entry);
+                var percent = step == 0 ? 100 : Math.Clamp((int)Math.Round(WidgetBounds.Width / reference.Width * 100) + step, 70, 160);
+                var scale = Math.Min(percent / 100d, Math.Min(work.Width / reference.Width, work.Height / reference.Height));
+                SetWidgetSize(new Size(reference.Width * scale, reference.Height * scale), work);
+            }
+            AddWidgetAction("크기 키우기 (+10%p)", () => ResizeDeck(10));
+            AddWidgetAction("크기 줄이기 (−10%p)", () => ResizeDeck(-10));
+            AddWidgetAction("기본 크기 (100%)", () => ResizeDeck(0));
+        }
         manageWidgets = manage;
         showSettings = configure;
         toggleWidgetPositionLock = togglePositionLock;
@@ -136,6 +156,11 @@ internal sealed partial class ProPigWindow : Window
         if (widgetMenuActions.Count > 0) context.Items.Add(new Separator());
         context.Items.Add(settings);
         context.Items.Add(manager);
+        if (entry.Surface == DesktopSurface.MiraBox)
+        {
+            var collapse = new MenuItem { Header = "창 접기 / 펼치기", Command = ToggleWidgetCollapseCommand, CommandTarget = this };
+            context.Items.Add(collapse);
+        }
         context.Items.Add(lockPosition);
         context.Items.Add(close);
         context.Closed += (_, _) =>
@@ -273,6 +298,7 @@ internal sealed partial class ProPigWindow : Window
             MinHeight = WidgetTitleBarHeight + 2;
             Height = MinHeight;
         }
+        UpdateCaptionHeight();
         WidgetCollapseChanged?.Invoke();
     }
 
@@ -362,8 +388,11 @@ internal sealed partial class ProPigWindow : Window
         var padding = WindowState == WindowState.Maximized ? GetMaximizedPadding() : default;
         if (Padding == padding) return;
         Padding = padding;
-        WindowChrome.GetWindowChrome(this).CaptionHeight = (IsDesktopWidget ? WidgetTitleBarHeight : TitleBarHeight) - ResizeBorder + padding.Top;
+        UpdateCaptionHeight();
     }
+
+    private void UpdateCaptionHeight() => WindowChrome.GetWindowChrome(this).CaptionHeight =
+        HasMiraSkinFrame && !IsWidgetCollapsed ? 0 : (IsDesktopWidget ? WidgetTitleBarHeight : TitleBarHeight) - ResizeBorder + Padding.Top;
 
     internal Rect MonitorWorkArea()
     {

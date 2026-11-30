@@ -24,6 +24,7 @@ internal sealed class PcMiraBoxSpecial(string dock, string localData, string roa
     private const string DisplayVariable = "MIRABOX_TARGET_DISPLAY";
 
     internal sealed record Binding(string Uuid, string Kind, string Action, string Title);
+    internal sealed record TileDesign(string Caption, string Group, string Accent, string Art);
     internal sealed record Offer(string? Problem, string? Revision);
     internal sealed record Result(string Message, string? State = null, string? Problem = null);
     internal sealed record Presentation(PcLocalMiraStatus? Status, Dictionary<string, string> Labels,
@@ -75,6 +76,28 @@ internal sealed class PcMiraBoxSpecial(string dock, string localData, string roa
         .ToDictionary(key => key.Uuid, StringComparer.Ordinal);
 
     internal static Binding? Recognize(string uuid) => Catalog.GetValueOrDefault(uuid);
+
+    // The skin's 32 desktop designs differ from the pictures on the physical keys.
+    private static readonly Lazy<Dictionary<string, TileDesign>> DesktopArt = new(() =>
+    {
+        var assembly = typeof(PcMiraBoxSpecial).Assembly;
+        using var metadata = assembly.GetManifestResourceStream("MiraBox.Codex.desktop-design.json")!;
+        using var document = JsonDocument.Parse(metadata);
+        var designs = new Dictionary<string, TileDesign>(StringComparer.Ordinal);
+        foreach (var entry in document.RootElement.EnumerateObject())
+        {
+            using var png = assembly.GetManifestResourceStream($"MiraBox.Codex.{entry.Name}.png")!;
+            using var bytes = new MemoryStream();
+            png.CopyTo(bytes);
+            designs[entry.Name] = new(entry.Value.GetProperty("caption").GetString()!, entry.Value.GetProperty("label").GetString()!,
+                entry.Value.GetProperty("accent").GetString()!, Convert.ToBase64String(bytes.ToArray()));
+        }
+        return designs;
+    });
+
+    internal static TileDesign? CodexDesign(string action) => DesktopArt.Value.GetValueOrDefault(action);
+    internal string? ReadGitHubIcon(string action) =>
+        PcMiraBoxDevice.ReadArt(Path.Combine(Plugin("GitHub"), "icons"), action + ".png");
 
     internal Dictionary<string, Offer> Offers(IEnumerable<Binding> bindings)
     {

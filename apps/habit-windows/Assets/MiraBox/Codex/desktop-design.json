@@ -1,0 +1,162 @@
+{
+  "workspace": {
+    "label": "작업 환경",
+    "accent": "#8CC9FF",
+    "caption": "프로젝트"
+  },
+  "model": {
+    "label": "작업 환경",
+    "accent": "#8CC9FF",
+    "caption": "모델"
+  },
+  "effort": {
+    "label": "작업 환경",
+    "accent": "#8CC9FF",
+    "caption": "추론높게"
+  },
+  "new": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "새 채팅"
+  },
+  "compose": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "작성창"
+  },
+  "attention": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "확인 요청"
+  },
+  "palette": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "명령 메뉴"
+  },
+  "projects": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "프로젝트 목록"
+  },
+  "previous": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "이전 채팅"
+  },
+  "next": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "다음 채팅"
+  },
+  "find": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "채팅 찾기"
+  },
+  "sidebar": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "사이드바"
+  },
+  "files": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "파일 찾기"
+  },
+  "tree": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "파일 트리"
+  },
+  "recent1": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "최근 채팅 1"
+  },
+  "recent2": {
+    "label": "채팅 및 탐색",
+    "accent": "#6AE9F5",
+    "caption": "최근 채팅 2"
+  },
+  "bug": {
+    "label": "개발 작업",
+    "accent": "#C6A9FF",
+    "caption": "버그 수정"
+  },
+  "feature": {
+    "label": "개발 작업",
+    "accent": "#C6A9FF",
+    "caption": "기능 개발"
+  },
+  "analysis": {
+    "label": "개발 작업",
+    "accent": "#C6A9FF",
+    "caption": "코드 분석"
+  },
+  "refactor": {
+    "label": "개발 작업",
+    "accent": "#C6A9FF",
+    "caption": "리팩터링"
+  },
+  "typecheck": {
+    "label": "검증",
+    "accent": "#7AEAC1",
+    "caption": "타입 검사"
+  },
+  "test": {
+    "label": "검증",
+    "accent": "#7AEAC1",
+    "caption": "테스트"
+  },
+  "build": {
+    "label": "검증",
+    "accent": "#7AEAC1",
+    "caption": "빌드"
+  },
+  "verify": {
+    "label": "검증",
+    "accent": "#7AEAC1",
+    "caption": "전체 검증"
+  },
+  "skills": {
+    "label": "스킬",
+    "accent": "#FFC786",
+    "caption": "스킬 목록"
+  },
+  "skill": {
+    "label": "스킬",
+    "accent": "#FFC786",
+    "caption": "스킬 사용"
+  },
+  "creator": {
+    "label": "스킬",
+    "accent": "#FFC786",
+    "caption": "스킬 만들기"
+  },
+  "prompt1": {
+    "label": "사용자 프롬프트",
+    "accent": "#E7A5EF",
+    "caption": "프롬프트 1"
+  },
+  "prompt2": {
+    "label": "사용자 프롬프트",
+    "accent": "#E7A5EF",
+    "caption": "프롬프트 2"
+  },
+  "prompt3": {
+    "label": "사용자 프롬프트",
+    "accent": "#E7A5EF",
+    "caption": "프롬프트 3"
+  },
+  "review": {
+    "label": "관리",
+    "accent": "#9FB6DF",
+    "caption": "Git 검토"
+  },
+  "effortdown": {
+    "label": "작업 환경",
+    "accent": "#8CC9FF",
+    "caption": "추론낮게"
+  }
+}

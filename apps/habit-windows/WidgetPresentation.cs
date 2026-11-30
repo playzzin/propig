@@ -10,6 +10,9 @@ internal static class WidgetPresentation
     internal const string Toolbar = "toolbar";
     internal static readonly int[] Scales = [85, 100, 115, 125];
     internal static int ValidScale(int value) => Scales.Contains(value) ? value : 100;
+    // Keep the 802 × 514 deck inside the native resize edges at each preset.
+    private static Size MiraBoxSize(double scale) => new(Math.Ceiling(802 * scale) + 2 * ProPigWindow.ResizeBorder,
+        Math.Ceiling(514 * scale) + ProPigWindow.BottomResizeInset);
 
     internal static Size DefaultSize(WidgetEntry entry) => entry.Id switch
     {
@@ -18,21 +21,22 @@ internal static class WidgetPresentation
         "todo" => new(330, 430),
         "clock" or "calendar" => new(306, 392),
         "system" => new(344, 462),
-        "mirabox" => new(800, 520),
+        "mirabox" => MiraBoxSize(1),
         "market" => new(560, 560),
         _ when entry.UsesMenuPage => new(690, 565),
         _ => new(332, 430)
     };
 
     internal static (string Label, Size Size)[] Sizes(WidgetEntry entry) =>
-        [("작게", new(288, 324)), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
+        [("작게", entry.Id == "mirabox" ? MiraBoxSize(.70) : new(288, 324)), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
 
     private static Size WideSize(WidgetEntry entry) => entry.Id switch
     {
         "clock" => new(420, 440),
         "calendar" => new(470, 470),
         "system" => new(520, 510),
-        "mirabox" or "market" => new(900, 680),
+        "mirabox" => MiraBoxSize(1.25),
+        "market" => new(900, 680),
         _ when entry.IsFullScreenTool => new(900, 680),
         _ => new(510, 570),
     };
