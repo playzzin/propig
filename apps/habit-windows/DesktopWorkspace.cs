@@ -6,9 +6,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -25,29 +23,44 @@ internal enum DesktopSurface
     HabitManual, Bucket, Calculator, Bookmarks, Guide
 }
 
+internal sealed record MemoWindowTarget(string Id, bool Creation)
+{
+    internal string Query => "?note=" + Id + (Creation ? "&new=1" : "");
+
+    internal static MemoWindowTarget? Parse(string target)
+    {
+        const string prefix = "memo-note/", newSuffix = "/new";
+        if (!target.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        var id = target[prefix.Length..];
+        var creation = id.EndsWith(newSuffix, StringComparison.Ordinal);
+        if (creation) id = id[..^newSuffix.Length];
+        return id.Length is >= 1 and <= 128 && id.All(value => char.IsAsciiLetterOrDigit(value) || value is '-' or '_')
+            ? new MemoWindowTarget(id, creation) : null;
+    }
+}
+
 internal sealed class DesktopWorkspace : DockPanel, IDisposable
 {
     private const int ProtocolVersion = 1;
     private readonly Uri entry;
     private readonly DesktopSurface surface;
     private readonly (string Folder, string? Profile) storage;
-    private readonly WebView2 web = new();
+    private readonly WidgetWebHost host;
+    private WebView2 web => host.View;
     private readonly DispatcherTimer timeout = new() { Interval = TimeSpan.FromSeconds(40) };
     private readonly CancellationTokenSource lifetime = new();
-    private readonly TextBlock status = new() { Text = "그뚠뎃 화면을 여는 중", TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel notice = new() { Margin = new Thickness(16, 10, 16, 8) };
-    private readonly Button recovery = new()
-    {
-        Visibility = Visibility.Collapsed,
-        HorizontalAlignment = HorizontalAlignment.Left,
-        Margin = new Thickness(0, 8, 0, 0)
-    };
     private readonly FirebaseHabits firebase;
     private readonly PcWidgetHub? pcWidgets;
+    private readonly PcMiraBoxDevice.Reader? localMiraBox;
+    private readonly PcMiraBoxPreferenceStore? miraPreferences;
+    private readonly PcMiraBoxMonitor? miraMonitors;
     private readonly Action<string>? openPcPanel;
-    private bool actionPending;
+    private int? actionDocument;
     private readonly Action? recordsChanged;
     private readonly Action<WidgetEntry>? openWidget;
+    private readonly Action<MemoWindowTarget>? openMemo;
+    private readonly MemoWindowTarget? memo;
+    private TaskCompletionSource? memoFlush;
     private readonly Action? currentMenuChanged;
     private readonly bool opensWebLinks;
     private readonly Action retry;
@@ -67,7 +80,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     internal static string EntryPath(DesktopSurface surface) => surface switch
     {
         DesktopSurface.Workspace => "/propig?windows=dashboard",
-        DesktopSurface.Memo => "/propig/desktop/memo",
+        DesktopSurface.Memo => "/propig/desktop/memo?launcher=1",
         DesktopSurface.Todo => "/propig/desktop/todo",
         DesktopSurface.Market => "/propig/desktop/market?account=1",
         _ when PcWidgetWindows.PanelId(surface) is string panel => "/propig/desktop/pc-widgets?panel=" + panel,
@@ -78,6 +91,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     internal static (string Folder, string? Profile) StorageFor(DesktopSurface surface, string uid) => surface switch
     {
         DesktopSurface.Market => ("MarketWebView", PublicWidgetView.AccountProfileName(uid)),
+        DesktopSurface.Memo => ("MemoWebView", PublicWidgetView.AccountProfileName(uid)),
         // Doodles, planner defaults and offline calculator records live on this PC.
         DesktopSurface.MemoWorkspace or DesktopSurface.TodoPlanner or DesktopSurface.Calculator =>
             ("MenuWebView", PublicWidgetView.AccountProfileName(uid)),
@@ -86,14 +100,27 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     internal DesktopWorkspace(FirebaseHabits firebase, string uid, DesktopSurface surface, Action retry, Func<Task> reconnect,
         Action? recordsChanged = null, Action<WidgetEntry>? openWidget = null, PcWidgetHub? pcWidgets = null,
-        Action<string>? openPcPanel = null, Action? currentMenuChanged = null)
+        Action<string>? openPcPanel = null, Action? currentMenuChanged = null,
+        Action<MemoWindowTarget>? openMemo = null, MemoWindowTarget? memo = null)
     {
-        entry = new Uri(FirebaseHabits.WebOrigin + EntryPath(surface));
+        entry = new Uri(FirebaseHabits.WebOrigin + (memo == null ? EntryPath(surface) : "/propig/desktop/memo" + memo.Query));
         this.firebase = firebase;
         this.surface = surface;
         storage = StorageFor(surface, uid);
         this.pcWidgets = surface != DesktopSurface.Market && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
-        if (surface == DesktopSurface.Workspace || WidgetEntry.ForSurface(surface).UsesMenuPage)
+        if (surface == DesktopSurface.MiraBox && this.pcWidgets != null)
+        {
+            localMiraBox = PcMiraBoxDevice.CreateLocalReader();
+            miraPreferences = new(firebase.DataDirectory, uid);
+            miraMonitors = new();
+        }
+        if (surface == DesktopSurface.Memo)
+        {
+            this.openWidget = openWidget;
+            this.openMemo = openMemo;
+            this.memo = memo;
+        }
+        else if (surface == DesktopSurface.Workspace || WidgetEntry.ForSurface(surface).UsesMenuPage)
         {
             this.recordsChanged = recordsChanged;
             this.openWidget = openWidget;
@@ -107,19 +134,12 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         this.retry = retry;
         this.reconnect = reconnect;
         AccountUid = uid;
-        recovery.Style = (Style)Application.Current.FindResource("HabitButton");
-        recovery.Click += async (_, _) =>
+        host = new("그뚠뎃 화면을 여는 중", new Thickness(16, 10, 16, 8), async () =>
         {
             if (reconnectRequired) await this.reconnect();
             else this.retry();
-        };
-        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        notice.Children.Add(status);
-        notice.Children.Add(recovery);
-        var noticeFrame = new Border { Child = notice, Background = new SolidColorBrush(Color.FromRgb(17, 35, 38)) };
-        SetDock(noticeFrame, Dock.Top);
-        Children.Add(noticeFrame);
-        Children.Add(web);
+        });
+        Children.Add(host);
 
         timeout.Tick += (_, _) => Fail("그뚠뎃 화면 연결에 시간이 걸리고 있습니다.");
         Loaded += Start;
@@ -131,20 +151,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         timeout.Start();
         try
         {
-            var environment = await CoreWebView2Environment.CreateAsync(
-                userDataFolder: Path.Combine(firebase.DataDirectory, storage.Folder));
-            if (lifetime.IsCancellationRequested) return;
-            var options = environment.CreateCoreWebView2ControllerOptions();
-            if (storage.Profile == null) options.IsInPrivateModeEnabled = true;
-            else options.ProfileName = storage.Profile;
-            await web.EnsureCoreWebView2Async(environment, options);
-            if (lifetime.IsCancellationRequested) return;
-
-            var core = web.CoreWebView2;
-            core.Settings.AreHostObjectsAllowed = false;
-            core.Settings.AreDevToolsEnabled = false;
-            ProPigWindow.ConfigureWebWidgetMenu(this, core);
-            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            var core = await host.InitializeAsync(firebase.DataDirectory, storage.Folder, storage.Profile,
+                webMessages: true, lifetime.Token);
+            if (core == null || lifetime.IsCancellationRequested) return;
             core.NewWindowRequested += (_, e) =>
             {
                 e.Handled = true;
@@ -165,18 +174,18 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     Fail("그뚠뎃 화면을 불러오지 못했습니다.");
             };
             core.ProcessFailed += (_, _) => Fail("그뚠뎃 화면 연결이 끊겼습니다.");
-            core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
             core.WebMessageReceived += OnWebMessage;
+            if (pcWidgets != null)
+            {
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    "if (window === window.top) Object.defineProperty(window, '__geuttunCaptionSettings', {value: true});");
+                if (lifetime.IsCancellationRequested) return;
+            }
             if (openWidget != null)
             {
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     "if (window === window.top) Object.defineProperty(window, '__geuttunMenuWidgets', {value: true});");
                 if (lifetime.IsCancellationRequested) return;
-            }
-            if (storage.Profile != null)
-            {
-                core.Settings.IsPasswordAutosaveEnabled = false;
-                core.Settings.IsGeneralAutofillEnabled = false;
             }
             if (surface == DesktopSurface.Market)
             {
@@ -196,10 +205,33 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         }
     }
 
-    private bool IsWorkspacePage(string? value) =>
-        Uri.TryCreate(value, UriKind.Absolute, out var uri)
-        && uri.GetLeftPart(UriPartial.Authority) == entry.GetLeftPart(UriPartial.Authority)
-        && uri.AbsolutePath.TrimEnd('/') == entry.AbsolutePath && uri.Query == entry.Query;
+    // The dashboard switches menus in the loaded client. Require the exact entry for new documents and bridge sign-in.
+    private bool IsWorkspacePage(string? value) => WidgetWebHost.IsEntry(entry, value);
+
+    internal async Task OpenPcConnectionSettings()
+    {
+        var core = web.CoreWebView2;
+        if (pcWidgets == null || core == null || !connected || failed || firebase.Uid != AccountUid ||
+            !IsWorkspacePage(core.Source)) return;
+        try { await core.ExecuteScriptAsync("window.dispatchEvent(new Event('geuttun-pc-connection-settings'))"); }
+        catch (Exception error) when (error is InvalidOperationException or COMException) { }
+    }
+
+    internal async Task FlushMemoAsync()
+    {
+        var core = web.CoreWebView2;
+        if (memo == null || !connected || failed || firebase.Uid != AccountUid || requestId == null ||
+            core == null || !IsWorkspacePage(core.Source)) return;
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        memoFlush = completed;
+        try
+        {
+            core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "workspace-memo-flush", version = ProtocolVersion, requestId }));
+            await Task.WhenAny(completed.Task, Task.Delay(TimeSpan.FromSeconds(2), lifetime.Token));
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException) { }
+        finally { memoFlush = null; }
+    }
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
@@ -207,7 +239,11 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             PcWidgetWindows.FromCommandLine([args.Uri]) is string target)
         {
             args.Cancel = true;
-            if (openPcPanel != null && CurrentMenu != null) openPcPanel(target);
+            if (PcWidgetWindows.SettingsEntry(target) is { } settingsEntry)
+            {
+                if (args.IsUserInitiated && openPcPanel != null && CurrentMenu == settingsEntry) openPcPanel(target);
+            }
+            else if (openPcPanel != null && CurrentMenu != null) openPcPanel(target);
             else if (IsWorkspacePage(web.CoreWebView2?.Source) && WidgetEntry.ById(target) is { } widget) openWidget(widget);
             return;
         }
@@ -220,8 +256,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         requestId = null;
         tokenDelivered = false;
         connected = false;
+        localMiraBox?.ResetLocalView();
         currentMenuChanged?.Invoke();
-        notice.Visibility = Visibility.Visible;
+        host.ShowLoading();
         timeout.Stop();
         timeout.Start();
     }
@@ -273,13 +310,19 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     connected = true;
                     currentMenuChanged?.Invoke();
                     timeout.Stop();
-                    notice.Visibility = Visibility.Collapsed;
+                    host.ShowContent();
                     break;
                 case "workspace-sign-in-failed":
                     Fail("ProPig 계정에 연결하지 못했습니다.");
                     break;
                 case "workspace-records-changed" when connected:
                     recordsChanged?.Invoke();
+                    break;
+                case "workspace-memo-flushed" when atEntry && connected:
+                    memoFlush?.TrySetResult();
+                    break;
+                case "workspace-open" when connected && openMemo != null && target != null && MemoWindowTarget.Parse(target) is { } note:
+                    openMemo(note);
                     break;
                 case "workspace-open" when connected && openWidget != null && target != null:
                     var destination = target.StartsWith('/') ? WidgetEntry.ForMenu(target) :
@@ -289,8 +332,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 case "pc-widget-read" when connected && pcWidgets != null:
                     PostPcReply(id!, navigation);
                     break;
-                case "pc-widget-action" when connected && pcWidgets != null && !actionPending:
-                    await PcAction(id!, navigation, target);
+                case "pc-widget-action" when connected && pcWidgets != null:
+                    if (actionDocument == null) await PcAction(id!, navigation, target);
+                    else if (actionDocument != navigation) PostPcReply(id!, navigation, "이전 Windows 요청을 처리 중입니다. 잠시 뒤 다시 시도해 주세요.");
                     break;
             }
         }
@@ -298,17 +342,40 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     private void PostPcReply(string id, int document, string? result = null)
     {
-        if (disposed || failed || id != requestId || document != navigation || firebase.Uid != AccountUid ||
-            pcWidgets == null || web.CoreWebView2 is not { } core || !IsWorkspacePage(core.Source)) return;
+        if (!IsConnectedDocument(id, document) || pcWidgets == null || web.CoreWebView2 is not { } core) return;
+        var mira = localMiraBox?.ReadLocal();
+        if (mira != null && miraPreferences != null && miraMonitors != null)
+        {
+            var preferences = miraPreferences.Read();
+            mira = mira with { Settings = new(preferences.SyncDevice, preferences.MonitorId, miraMonitors.Options()) };
+        }
         var json = JsonSerializer.Serialize(new { type = "pc-widget-state", version = ProtocolVersion, requestId = id,
-            data = pcWidgets.Read(AccountUid), result }, PcWidgetSampler.Json);
+            data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System),
+            localMiraBox = mira, result }, PcWidgetSampler.Json);
+        if (!IsConnectedDocument(id, document)) return;
         try { core.PostWebMessageAsJson(json); }
         catch (Exception e) when (e is COMException or InvalidOperationException) { }
     }
 
+    private bool IsConnectedDocument(string id, int document) =>
+        connected && !disposed && !failed && !lifetime.IsCancellationRequested && id == requestId && document == navigation &&
+        firebase.Uid == AccountUid && IsWorkspacePage(web.CoreWebView2?.Source);
+
     private async Task PcAction(string id, int document, string? target)
     {
-        actionPending = true;
+        if (!IsConnectedDocument(id, document)) return;
+        var cancel = lifetime.Token;
+        bool Connected()
+        {
+            if (cancel.IsCancellationRequested) return false;
+            if (Dispatcher.CheckAccess()) return IsConnectedDocument(id, document);
+            try
+            {
+                return Dispatcher.Invoke(() => IsConnectedDocument(id, document), DispatcherPriority.Normal, cancel, TimeSpan.FromMilliseconds(500));
+            }
+            catch (Exception e) when (e is TimeoutException or OperationCanceledException or InvalidOperationException) { return false; }
+        }
+        actionDocument = document;
         try
         {
             if (target is "share-on" or "share-off")
@@ -316,15 +383,44 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 await pcWidgets!.ChangeSharing(AccountUid, target == "share-on");
                 PostPcReply(id, document, target == "share-on" ? "웹 공유를 켰습니다." : "측정값 공유를 중지했습니다.");
             }
+            else if (localMiraBox != null && target == "mira-follow")
+                PostPcReply(id, document, localMiraBox.FollowLocalPage());
+            else if (localMiraBox != null && target?.Split('/') is ["mira-view", var profile, var page])
+                PostPcReply(id, document, localMiraBox.BrowseLocalPage(profile, page));
+            else if (localMiraBox != null && miraPreferences != null && target is "mira-sync-on" or "mira-sync-off")
+            {
+                var enabled = target == "mira-sync-on";
+                miraPreferences.SetSync(enabled);
+                localMiraBox.ClearSyncOffer();
+                PostPcReply(id, document, enabled ? "기기 동기화를 켰습니다. 다음 프로필 또는 페이지 선택부터 적용됩니다."
+                    : "기기 동기화를 껐습니다. 위젯에서 프로필과 페이지를 둘러볼 수 있습니다.");
+            }
+            else if (localMiraBox != null && miraPreferences != null && target?.Split('/') is ["mira-sync", var offer, var syncProfile, var syncPage])
+                PostPcReply(id, document, await localMiraBox.SyncLocalPage(offer, syncProfile, syncPage,
+                    () => Connected() && miraPreferences.Read().SyncDevice));
+            else if (miraPreferences != null && miraMonitors != null && target?.Split('/') is ["mira-monitor", var monitor])
+            {
+                if (monitor == "default" || miraMonitors.HasDisplay(monitor))
+                {
+                    miraPreferences.SetMonitor(monitor == "default" ? null : monitor);
+                    PostPcReply(id, document, "실행 모니터 설정을 저장했습니다.");
+                }
+                else PostPcReply(id, document, "선택한 모니터를 찾지 못했습니다. 목록에서 다시 선택해 주세요.");
+            }
+            else if (localMiraBox != null && miraPreferences != null && miraMonitors != null && target?.Split('/') is ["mira-key", var localVersion, var localSlot] &&
+                PcWidgetWindows.ValidKey(localVersion, localSlot, out var localLayout, out var localIndex))
+                PostPcReply(id, document, await pcWidgets!.PressLocalMiraKey(localMiraBox, Window.GetWindow(this), localLayout, localIndex,
+                    Connected, miraMonitors, miraPreferences.Read().MonitorId));
             else if (target?.Split('/') is ["key", var version, var slot] && PcWidgetWindows.ValidKey(version,slot,out var layout,out var index))
-                PostPcReply(id, document, pcWidgets!.PressKey(Window.GetWindow(this), AccountUid, layout, index));
+                PostPcReply(id, document, localMiraBox?.IsBrowsing == true ? PcMiraBoxDevice.Reader.FollowToRun
+                    : pcWidgets!.PressKey(Window.GetWindow(this), AccountUid, layout, index));
             else PostPcReply(id, document, await pcWidgets!.Execute(target, Window.GetWindow(this), AccountUid));
         }
-        catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
         {
             PostPcReply(id, document, "설정을 저장하지 못했습니다.");
         }
-        finally { actionPending = false; }
+        finally { actionDocument = null; }
     }
 
     private async Task ConnectRenderer(string id, int document)
@@ -356,12 +452,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         currentMenuChanged?.Invoke();
         lifetime.Cancel();
         timeout.Stop();
-        web.Visibility = Visibility.Collapsed;
-        status.Text = message;
-        notice.Visibility = Visibility.Visible;
         reconnectRequired = renewConnection;
-        recovery.Content = renewConnection ? "Windows 앱 연결 갱신" : "다시 열기";
-        recovery.Visibility = Visibility.Visible;
+        host.ShowFailure(message, renewConnection ? "Windows 앱 연결 갱신" : "다시 열기");
     }
 
     public void Dispose()
@@ -371,7 +463,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         Loaded -= Start;
         lifetime.Cancel();
         timeout.Stop();
-        web.Dispose();
+        host.Dispose();
         lifetime.Dispose();
     }
 }

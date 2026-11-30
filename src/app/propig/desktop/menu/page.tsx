@@ -71,11 +71,13 @@ function isMenuPath(path: string): path is `/${string}` {
   return path.startsWith('/') && !path.startsWith('//');
 }
 
-function WidgetSurface({ screen: Screen, openTarget, notifyHabitWrite }: {
-  screen: ComponentType<MenuActions>;
+function WidgetSurface({ widget, openTarget, notifyHabitWrite }: {
+  widget: keyof typeof screens;
   openTarget: (target: DesktopTarget) => void;
   notifyHabitWrite: () => void;
 }) {
+  const Screen = screens[widget];
+
   function openPath(path: string) {
     if (isMenuPath(path)) openTarget(path);
   }
@@ -90,7 +92,7 @@ function WidgetSurface({ screen: Screen, openTarget, notifyHabitWrite }: {
   }
 
   return (
-    <div className={styles.surface} onClickCapture={openMenuLink}>
+    <div className={styles.surface} data-menu-widget={widget} onClickCapture={openMenuLink}>
       <Suspense fallback={<LoadingScreen />}>
         <Screen openPath={openPath} notifyHabitWrite={notifyHabitWrite} />
       </Suspense>
@@ -102,7 +104,7 @@ function MenuWidget() {
   const widget = useSearchParams()?.get('widget') ?? null;
   if (!isScreen(widget)) return <p className={styles.status} role="status">그뚠뎃 위젯 관리에서 열 위젯을 선택해 주세요.</p>;
   return <DesktopSession key={widget}>{({ openTarget, notifyHabitWrite }) => (
-    <WidgetSurface screen={screens[widget]} openTarget={openTarget} notifyHabitWrite={notifyHabitWrite} />
+    <WidgetSurface widget={widget} openTarget={openTarget} notifyHabitWrite={notifyHabitWrite} />
   )}</DesktopSession>;
 }
 

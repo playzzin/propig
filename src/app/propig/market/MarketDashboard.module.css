@@ -1,4 +1,5 @@
 .dashboard {
+  container: marketPanel / inline-size;
   --market-surface: var(--bg-card, #192429);
   --market-field: var(--bg-elevated, #21333a);
   --market-border: var(--border-medium, #3a5058);
@@ -34,6 +35,12 @@
   padding: 11px;
 }
 
+:global(html[data-widget-chrome='glass']) .dashboard[data-compact] { gap: 7px; }
+:global(html[data-widget-chrome='glass']) .dashboard[data-compact] :is(.connectCard, .chartCard, .searchCard, .index) {
+  padding: 8px;
+  border-radius: 9px;
+}
+
 .connectCard h2,
 .chartHeading h2 {
   margin: 0 0 4px;
@@ -54,7 +61,7 @@
 
 .indices {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   gap: 10px;
 }
 
@@ -104,13 +111,14 @@
 
 .form {
   display: flex;
+  flex-wrap: wrap;
   align-items: end;
   gap: 8px;
 }
 
 .field {
   display: grid;
-  flex: 1;
+  flex: 1 1 9rem;
   gap: 5px;
   min-width: 0;
   font-size: .82rem;
@@ -178,6 +186,7 @@
 
 .matches button {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 7px;
@@ -227,6 +236,8 @@
 
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   border: 1px solid var(--market-border);
   border-radius: 8px;
   padding: 2px;
@@ -310,6 +321,18 @@
   accent-color: var(--market-line);
 }
 
+@container marketPanel (max-width: 20rem) {
+  .switches, .chartHeading > div { min-width: 0; max-width: 100%; }
+  .segmented { gap: 1px; }
+  .indices { grid-template-columns: minmax(0, 1fr); }
+  .index { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
+  .indexDate { grid-column: 1 / -1; }
+  .chartReadout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chartReadout time { grid-column: 1 / -1; }
+  .sessionControls > button, .connectCard button { max-width: 100%; white-space: normal; }
+  .chartHeading :is(h2, p), .matches strong { overflow-wrap: anywhere; }
+}
+
 .empty {
   display: grid;
   justify-items: center;
@@ -343,6 +366,13 @@
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+@media (max-height: 26rem) {
+  .dashboard[data-compact] { gap: 6px; }
+  .dashboard[data-compact] :is(.connectCard, .chartCard, .searchCard, .index) { padding: 7px; }
+  .dashboard[data-compact] .indices { gap: 6px; }
+  .dashboard[data-compact] .plot { height: clamp(5.5rem, 38vh, 9rem); }
 }
 
 @media (pointer: coarse) {

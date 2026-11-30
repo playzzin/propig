@@ -147,7 +147,7 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
   return (
     <section className={clock.panel} aria-label="시계와 날씨">
       <header className={clock.header}>
-        <h2>시계 · 날씨</h2>
+        <h2 className={styles.caption}>시계<span className={styles.weatherInfo}> · 날씨</span></h2>
         <div className={styles.controls}>
           <select className={styles.city} aria-label="예보 지역" value={(city ?? forecastCities[0]).station}
             onChange={event => choose(event.target.value)}>
@@ -162,7 +162,7 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
       <div className={clock.now}>
         <ClockFace />
         {current && (
-          <div className={clock.currentWeather}>
+          <div className={clock.currentWeather} data-widget-part="weather">
             <span className={clock.label}>
               {current.time > now ? '다음 예보' : now - current.time >= forecastHour ? '마지막 예보' : '현재 시각 예보'}
             </span>
@@ -172,15 +172,21 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
           </div>
         )}
       </div>
-      <p className={styles.status} role="status">
+      <p className={`${styles.status} ${styles.weatherInfo}`} role="status">
         {message}
         {forecast && <>{message && ' · '}예보 확인 <time dateTime={new Date(forecast.fetchedAt).toISOString()}>{stamp.format(forecast.fetchedAt)}</time> KST</>}
       </p>
       {view && (
         <>
-          <table className={clock.forecast}>
+          <table className={clock.forecast} data-widget-part="forecast">
             <caption>{view.archived ? '저장된 7일 예보' : '7일 예보'}</caption>
-            <thead><tr><th scope="col">날짜</th><th scope="col">낮 예보</th><th scope="col">최고 / 최저</th><th scope="col">최대 강수확률</th></tr></thead>
+            <thead><tr>
+              <th scope="col">날짜</th><th scope="col">낮 예보</th><th scope="col">최고 / 최저</th>
+              <th scope="col" aria-label="최대 강수확률">
+                <span className={clock.fullRainLabel}>최대 강수확률</span>
+                <abbr className={clock.shortRainLabel} title="최대 강수확률">강수</abbr>
+              </th>
+            </tr></thead>
             <tbody>{view.days.map(entry => (
               <tr key={entry.date}>
                 <th scope="row">
@@ -193,10 +199,10 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
               </tr>
             ))}</tbody>
           </table>
-          <p className={styles.note}>낮 예보는 정오에 가장 가까운 시각 기준입니다. 최고·최저는 제공된 시간별 기온으로 계산했습니다. 강수확률은 1·6시간 예보 중 가장 높은 값입니다.</p>
+          <p className={styles.note} data-widget-part="forecast">낮 예보는 정오에 가장 가까운 시각 기준입니다. 최고·최저는 제공된 시간별 기온으로 계산했습니다. 강수확률은 1·6시간 예보 중 가장 높은 값입니다.</p>
         </>
       )}
-      <p className={clock.source}>
+      <p className={`${clock.source} ${styles.weatherInfo}`}>
         {externalLinks ? <>
           <a href="https://www.dwd.de/EN/service/legal_notice/legal_notice.html" target="_blank" rel="noreferrer">독일 기상청(DWD)</a>
           {' · '}<a href="https://brightsky.dev/" target="_blank" rel="noreferrer">Bright Sky</a>

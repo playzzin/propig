@@ -7,7 +7,6 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.Wpf;
 
 namespace ProPig.Habits;
 
@@ -24,10 +23,7 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
         "https://www.data.go.kr/data/15094808/openapi.do",
     };
 
-    private readonly WebView2 web = new();
-    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly Button retry = new() { Content = "다시 시도", Visibility = Visibility.Collapsed };
-    private readonly StackPanel notice = new() { Margin = new Thickness(14) };
+    private readonly WidgetWebHost host;
     private bool disposed;
 
     // WebView2 appends this name to the IndexedDB paths in the Store app's data folder.
@@ -54,16 +50,9 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
             DesktopSurface.Calendar => "/propig/desktop/pc-widgets?public=calendar",
             _ => throw new ArgumentOutOfRangeException(nameof(surface))
         }));
-        status.Text = title + " 위젯을 여는 중…";
-        retry.Style = (Style)Application.Current.FindResource("HabitButton");
-        retry.HorizontalAlignment = HorizontalAlignment.Left;
-        retry.Click += (_, _) => retryLoad();
-        notice.Children.Add(status);
-        notice.Children.Add(retry);
-        SetDock(notice, Dock.Top);
-        Children.Add(notice);
-        web.Visibility = Visibility.Collapsed;
-        Children.Add(web);
+        host = new(title + " 위젯을 여는 중…", new Thickness(14), () => { retryLoad(); return Task.CompletedTask; });
+        host.View.Visibility = Visibility.Collapsed;
+        Children.Add(host);
         Loaded += Start;
     }
 
@@ -72,28 +61,10 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
         Loaded -= Start;
         try
         {
-            var environment = await CoreWebView2Environment.CreateAsync(
-                userDataFolder: Path.Combine(dataDirectory, market ? "MarketWebView" : "PublicWidgetsWebView"));
-            if (disposed) return;
-            var options = environment.CreateCoreWebView2ControllerOptions();
-            if (marketProfile != null) options.ProfileName = marketProfile;
-            await web.EnsureCoreWebView2Async(environment, options);
-            if (disposed) return;
-
-            var core = web.CoreWebView2;
-            core.Settings.AreHostObjectsAllowed = false;
-            core.Settings.IsWebMessageEnabled = false;
-            core.Settings.AreDevToolsEnabled = false;
-            ProPigWindow.ConfigureWebWidgetMenu(this, core);
-            core.Settings.IsGeneralAutofillEnabled = false;
-            core.Settings.IsPasswordAutosaveEnabled = false;
-            core.PermissionRequested += (_, request) => request.State = CoreWebView2PermissionState.Deny;
-            core.NavigationStarting += (_, navigation) =>
-            {
-                navigation.Cancel = !Uri.TryCreate(navigation.Uri, UriKind.Absolute, out var uri)
-                    || uri.GetLeftPart(UriPartial.Authority) != entry.GetLeftPart(UriPartial.Authority)
-                    || uri.AbsolutePath.TrimEnd('/') != entry.AbsolutePath || uri.Query != entry.Query;
-            };
+            var core = await host.InitializeAsync(dataDirectory, market ? "MarketWebView" : "PublicWidgetsWebView",
+                marketProfile, webMessages: false);
+            if (core == null || disposed) return;
+            core.NavigationStarting += (_, navigation) => navigation.Cancel = !WidgetWebHost.IsEntry(entry, navigation.Uri);
             core.NewWindowRequested += (_, request) =>
             {
                 request.Handled = true;
@@ -103,8 +74,7 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
             {
                 if (navigation.IsSuccess && navigation.HttpStatusCode == 200)
                 {
-                    notice.Visibility = Visibility.Collapsed;
-                    web.Visibility = Visibility.Visible;
+                    host.ShowContent();
                 }
                 else Fail(title + " 화면을 불러오지 못했습니다.");
             };
@@ -115,7 +85,7 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
                     "if (window === window.top) Object.defineProperty(window, '__geuttunMarketProfile', {value: 'persistent'});");
                 if (disposed) return;
             }
-            web.Source = entry;
+            host.View.Source = entry;
         }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -129,15 +99,13 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
 
     private void Fail(string message)
     {
-        if (disposed) return;
-        web.Visibility = Visibility.Collapsed;
-        status.Text = message;
-        retry.Visibility = notice.Visibility = Visibility.Visible;
+        host.ShowFailure(message, "다시 시도");
     }
 
     public void Dispose()
     {
         disposed = true;
-        web.Dispose();
+        Loaded -= Start;
+        host.Dispose();
     }
 }

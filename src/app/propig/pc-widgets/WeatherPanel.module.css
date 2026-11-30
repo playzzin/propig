@@ -1,4 +1,5 @@
 .controls { display: flex; align-items: center; gap: 0.4rem; }
+:global(html[data-widget-hidden~='weather'][data-widget-hidden~='forecast']) :is(.controls, .weatherInfo) { display: none; }
 .city {
   max-width: 100%;
   min-height: 2rem;
@@ -15,3 +16,5 @@
 .timeNote { font-size: 0.71rem; }
 .status { margin: 0.45rem 0; font-size: 0.78rem; }
 .note { margin: 0 0 0.4rem; font-size: 0.73rem; line-height: 1.5; }
+:global(html[data-widget-chrome='glass']) .caption { display: none; }
+:global(html[data-widget-chrome='glass']) .controls { margin-inline-start: auto; }

@@ -15,7 +15,8 @@ internal sealed class PcDeviceLink
     public PcFlow? Flow { get; set; }
 }
 
-internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<string, PcDeviceLink>> devices, Action persist, Action<string> openPanel, CancellationToken lifetime) : IDisposable
+internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<string, PcDeviceLink>> devices,
+    Func<string, Action<PcDeviceLink>, PcDeviceLink> updateDevice, Action<string> openPanel, CancellationToken lifetime) : IDisposable
 {
     private readonly Lazy<PcWidgetSampler> sampler = new(() => new PcWidgetSampler());
     private readonly SemaphoreSlim transfer = new(1, 1);
@@ -23,16 +24,16 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
     private DateTime lastAttempt;
     private string? cloudStatus;
 
-    internal object Read(string account)
+    internal object Read(string account, bool includeHardware)
     {
         var link = devices().GetValueOrDefault(account);
-        return new { sample = WithNotes(link), sharing = link?.Share == true,
+        return new { sample = WithNotes(link, includeHardware), sharing = link?.Share == true,
             removing = link?.Removing == true, cloudStatus = account == lastAccount ? cloudStatus : null };
     }
 
-    private PcSnapshot WithNotes(PcDeviceLink? link)
+    private PcSnapshot WithNotes(PcDeviceLink? link, bool includeHardware = false)
     {
-        var sample = sampler.Value.Sample();
+        var sample = sampler.Value.Sample(includeHardware);
         if (link == null || sample.Usage is not { } usage) return sample;
         var rows = usage.Providers;
         if (link.ManualGemini is { } note && !rows.Any(p => p.Id == "antigravity" && p.Status == "OK"))
@@ -58,22 +59,21 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
                 result = value;
                 return true;
             }
-            var table = devices();
-            var settings = table.GetValueOrDefault(account) ?? new PcDeviceLink();
+            PcDeviceLink settings;
             if (type == "antigravity")
             {
                 if (!Amount(first, 100, out var shortValue) || !Amount(second, 100, out var weekly)) return "잔여량은 0~100 사이로 입력해 주세요.";
-                settings.ManualGemini = clear ? null : new("antigravity", "MANUAL", shortValue, weekly, null, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                settings = updateDevice(account, link => link.ManualGemini = clear ? null :
+                    new("antigravity", "MANUAL", shortValue, weekly, null, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
             }
             else
             {
                 if (!Amount(first, 1e12, out var balance) || (!clear && balance == null) ||
                     (second != "-" && !DateOnly.TryParseExact(second, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
                     return "크레딧 잔액과 리셋 날짜를 확인해 주세요.";
-                settings.Flow = clear ? null : new(balance, second == "-" ? null : second, DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                settings = updateDevice(account, link => link.Flow = clear ? null :
+                    new(balance, second == "-" ? null : second, DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
             }
-            table[account] = settings;
-            persist();
             if (settings.Share) await Refresh(force: true);
             return clear ? "직접 입력한 기록을 지웠습니다." : "직접 입력한 기록을 저장했습니다.";
         }
@@ -83,15 +83,12 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
     internal async Task ChangeSharing(string account, bool share)
     {
         if (firebase.Uid != account) return;
-        var table = devices();
-        if (!table.TryGetValue(account, out var link))
+        if (!share && !devices().ContainsKey(account)) return;
+        updateDevice(account, link =>
         {
-            if (!share) return;
-            table[account] = link = new PcDeviceLink();
-        }
-        link.Share = share;
-        link.Removing = !share;
-        persist();
+            link.Share = share;
+            link.Removing = !share;
+        });
         await Refresh(force: true);
     }
 
@@ -107,11 +104,21 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
         }
         if (!SameDevice()) return "웹에서 선택한 PC와 계정을 이 Windows 앱에서 열어 주세요.";
         if (CurrentSlot() is not PcSlot slot) return "키 배치가 변경되었거나 최신 측정값이 없습니다. 현재 페이지를 확인해 주세요.";
-        var prompt = $"이 PC의 MiraBox {index + 1}번 키({slot.Label})에 등록된 동작을 실행할까요?";
-        if (owner == null || MessageBox.Show(owner,prompt,"ProPig · MiraBox",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No) != MessageBoxResult.Yes)
+        if (!ConfirmKey(owner, index, slot.Label))
             return "키 실행을 취소했습니다.";
         if (!SameDevice() || CurrentSlot() == null) return "키 배치 또는 계정이 변경되어 요청을 취소했습니다.";
         return PcMiraBoxDevice.Press(layout,index);
+    }
+
+    internal Task<string> PressLocalMiraKey(PcMiraBoxDevice.Reader reader, Window? owner, long layout, int index, Func<bool> connected,
+        PcMiraBoxMonitor monitor, string? monitorId) =>
+        reader.PressLocalOnMonitor(layout, index, connected, label => ConfirmKey(owner, index, label), monitor, monitorId);
+
+    private static bool ConfirmKey(Window? owner, int index, string label)
+    {
+        var prompt = $"이 PC의 MiraBox {index + 1}번 키({label})에 등록된 동작을 실행할까요?";
+        return owner != null && MessageBox.Show(owner, prompt, "ProPig · MiraBox", MessageBoxButton.YesNo,
+            MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 
     internal async Task Refresh(bool force = false)
@@ -130,11 +137,10 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
                 var removing = !link.Share;
                 await firebase.WritePcSnapshotAsync(account, link.Id, removing ? null : WithNotes(link), lifetime);
                 if (firebase.Uid != account) return;
-                if (removing && !link.Share)
+                if (removing) updateDevice(account, current =>
                 {
-                    link.Removing = false;
-                    persist();
-                }
+                    if (current.Id == link.Id && !current.Share) current.Removing = false;
+                });
                 cloudStatus = removing ? "웹에서 이 PC의 측정값을 지웠습니다." : "웹에 측정값을 보냈습니다.";
             }
             finally { transfer.Release(); }

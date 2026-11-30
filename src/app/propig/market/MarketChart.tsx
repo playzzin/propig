@@ -46,7 +46,7 @@ export default function MarketChart({ bars, mode, name, unit }: {
   }
 
   return (
-    <div className={styles.chart}>
+    <div className={styles.chart} data-widget-part="chart">
       <div className={styles.chartReadout}>
         <time dateTime={selected.date}>{selected.date}</time>
         <span>시가 <b>{selected.open === null ? '—' : priceText(selected.open)}</b></span>

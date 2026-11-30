@@ -10,7 +10,7 @@ import ProductYouTubeShort from './ProductYouTubeShort';
 import type { ContentChannelId } from './ProductShowreelSequence';
 import { BlogPlatformLogos, ContentBrandMark, ContentChannelMotion } from './ProductContentBrands';
 import { useShowcaseYouTubePlayer } from './useShowcaseYouTubePlayer';
-import { DUCK_DIRECTOR_SHORT, SHOWREEL_MEDIA, YOUTUBE_SHORT } from './productShowreelMedia';
+import { DUCK_DIRECTOR_SHORT, SHOWREEL_MEDIA, SIMPLYPIG_INTRO_SHORT, YOUTUBE_SHORT } from './productShowreelMedia';
 
 type ProductContentStudioProps = {
   playing: boolean;
@@ -32,7 +32,7 @@ const CHANNELS = [
   { id: 'blog', label: '블로그', format: '브랜드 아티클', ratio: 'ARTICLE' },
   { id: 'instagram', label: 'Instagram', format: '스토리 웹툰', ratio: 'WEBTOON' },
 ] as const;
-const YOUTUBE_FILMS = [YOUTUBE_SHORT, DUCK_DIRECTOR_SHORT];
+const YOUTUBE_FILMS = [YOUTUBE_SHORT, DUCK_DIRECTOR_SHORT, SIMPLYPIG_INTRO_SHORT];
 
 const COMIC_CAPTIONS = [
   '문은 열렸다. 다시 시작하는 이야기.',

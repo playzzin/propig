@@ -8,6 +8,22 @@
     <SolidColorBrush x:Key="HabitMuted" Color="#ACC4BC" />
     <SolidColorBrush x:Key="HabitLine" Color="#375659" />
     <SolidColorBrush x:Key="HabitWidgetSurface" Color="#112326" />
+    <!-- The fixed-height reflection ends at the WebView's background color. -->
+    <LinearGradientBrush x:Key="WidgetGlassSurface" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,35">
+        <GradientStop Color="#223D40" Offset="0" />
+        <GradientStop Color="#152A2D" Offset="0.35" />
+        <GradientStop Color="#0C181B" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="WidgetGlassEdge" StartPoint="0,0" EndPoint="0.75,1">
+        <GradientStop Color="#587A74" Offset="0" />
+        <GradientStop Color="#36534F" Offset="0.47" />
+        <GradientStop Color="#28413F" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="WidgetGlassActiveEdge" StartPoint="0,0" EndPoint="0.75,1">
+        <GradientStop Color="#9BBEBF" Offset="0" />
+        <GradientStop Color="#446477" Offset="0.45" />
+        <GradientStop Color="#304759" Offset="1" />
+    </LinearGradientBrush>
 
     <Style x:Key="WidgetManagerRow" TargetType="ListBoxItem">
         <Setter Property="Padding" Value="12,10" />
@@ -83,6 +99,36 @@
         <Setter Property="Foreground" Value="{StaticResource HabitInk}" />
     </Style>
 
+    <Style x:Key="WidgetChoice" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{StaticResource HabitText}" />
+        <Setter Property="Margin" Value="0,0,5,3" />
+        <Setter Property="MinWidth" Value="54" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="ChoiceFrame" Padding="10,7" CornerRadius="7" Background="#1B3436"
+                            BorderBrush="{StaticResource HabitLine}" BorderThickness="1">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="ChoiceFrame" Property="Background" Value="#224B40" />
+                            <Setter TargetName="ChoiceFrame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                            <Setter Property="Foreground" Value="{StaticResource HabitMint}" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ChoiceFrame" Property="BorderBrush" Value="{StaticResource HabitMuted}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="ChoiceFrame" Property="BorderBrush" Value="White" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="ProPigCaptionButton" TargetType="Button">
         <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
         <Setter Property="Background" Value="Transparent" />
@@ -126,13 +172,25 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsDesktopWidget, RelativeSource={RelativeSource AncestorType={x:Type local:ProPigWindow}}}" Value="True">
+                <Setter Property="Width" Value="27" />
+                <Setter Property="Height" Value="25" />
+                <Setter Property="Foreground" Value="#BFD3E1" />
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
     <Geometry x:Key="ProPigMinimizeGlyph">M 1,6 H 11</Geometry>
     <Geometry x:Key="ProPigMaximizeGlyph">M 1,1 H 11 V 11 H 1 Z</Geometry>
     <Geometry x:Key="ProPigRestoreGlyph">M 4,4 V 1 H 11 V 8 H 8 M 1,4 H 8 V 11 H 1 Z</Geometry>
+    <Geometry x:Key="ProPigCollapseGlyph">M 2,8 L 6,4 L 10,8</Geometry>
+    <Geometry x:Key="ProPigExpandGlyph">M 2,4 L 6,8 L 10,4</Geometry>
     <Geometry x:Key="ProPigCloseGlyph">M 2,2 L 10,10 M 10,2 L 2,10</Geometry>
-
+    <Geometry x:Key="ProPigSettingsGlyph">M 1,3 H 11 M 4,1 V 5 M 1,9 H 11 M 8,7 V 11</Geometry>
+    <Geometry x:Key="ProPigOptionsGlyph">M 2,6 H 2.5 M 5.75,6 H 6.25 M 9.5,6 H 10</Geometry>
+    <Geometry x:Key="ProPigPinGlyph">M 3,2 H 9 M 4,2 V 6 L 2,8 H 10 L 8,6 V 2 M 6,8 V 11</Geometry>
+    <Geometry x:Key="ProPigLinkGlyph">M 5,2 H 2 V 10 H 10 V 7 M 7,2 H 10 V 5 M 6,6 L 10,2</Geometry>
     <Style x:Key="ProPigWindowStyle" TargetType="{x:Type local:ProPigWindow}">
         <Setter Property="WindowStyle" Value="None" />
         <Setter Property="ResizeMode" Value="CanResize" />
@@ -156,21 +214,35 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Border Width="25" Height="25" CornerRadius="6" Margin="0,0,8,0"
+                                        <Border x:Name="BrandIcon" Width="25" Height="25" CornerRadius="6" Margin="0,0,8,0"
                                                 Background="#23393A" BorderBrush="#365052" BorderThickness="1">
                                             <Image Source="Assets/ProPig.png" Width="18" Height="18"
                                                    RenderOptions.BitmapScalingMode="HighQuality" />
                                         </Border>
-                                        <TextBlock Text="그뚠뎃" FontFamily="Segoe UI" FontSize="14" FontWeight="SemiBold"
+                                        <Border x:Name="WidgetMark" Width="6" Height="6" CornerRadius="3" Margin="3,0,8,0"
+                                                Background="#7899AA" Visibility="Collapsed" />
+                                        <TextBlock x:Name="BrandLabel" Text="그뚠뎃" FontFamily="Segoe UI" FontSize="14" FontWeight="SemiBold"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
                                     <DockPanel x:Name="SurfaceLabel" Grid.Column="1" Margin="7,0,4,0" VerticalAlignment="Center">
-                                        <Border DockPanel.Dock="Left" Width="1" Height="13" Background="#42605F" Margin="0,0,7,0" />
-                                        <TextBlock Text="{TemplateBinding SurfaceName}"
+                                        <Border x:Name="TitleDivider" DockPanel.Dock="Left" Width="1" Height="13" Background="#42605F" Margin="0,0,7,0" />
+                                        <TextBlock x:Name="SurfaceTitle" Text="{TemplateBinding SurfaceName}"
                                                    FontSize="12" Foreground="{StaticResource HabitMuted}" TextTrimming="CharacterEllipsis" />
                                     </DockPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal">
-                                        <Button Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigMinimizeGlyph}"
+                                        <Button x:Name="WidgetActionButton" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigOptionsGlyph}" Command="{x:Static local:ProPigWindow.WidgetActionCommand}"
+                                                ToolTip="{TemplateBinding WidgetActionLabel}" AutomationProperties.Name="{TemplateBinding WidgetActionLabel}" />
+                                        <Button x:Name="PinButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigPinGlyph}" Command="{x:Static local:ProPigWindow.ToggleWidgetPinCommand}"
+                                                ToolTip="항상 위 켜기" AutomationProperties.Name="항상 위 켜기" />
+                                        <Button x:Name="CollapseButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigCollapseGlyph}" Command="{x:Static local:ProPigWindow.ToggleWidgetCollapseCommand}"
+                                                ToolTip="창 접기" AutomationProperties.Name="창 접기" />
+                                        <Button x:Name="SettingsButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigSettingsGlyph}" Command="{x:Static local:ProPigWindow.WidgetSettingsCommand}"
+                                                ToolTip="위젯 설정" AutomationProperties.Name="위젯 설정" />
+                                        <Button x:Name="MinimizeButton" Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigMinimizeGlyph}"
                                                 Command="{x:Static SystemCommands.MinimizeWindowCommand}" ToolTip="최소화"
                                                 AutomationProperties.Name="최소화" />
                                         <Button x:Name="ResizeButton" Style="{StaticResource ProPigCaptionButton}"
@@ -183,20 +255,81 @@
                                     </StackPanel>
                                 </Grid>
                             </Border>
-                            <AdornerDecorator>
-                                <ContentPresenter />
-                            </AdornerDecorator>
+                            <Grid x:Name="WidgetContent">
+                                <!-- A WebView2 has its own HWND. Keep it physically inside the native resize edges. -->
+                                <AdornerDecorator x:Name="ClientArea" Margin="{x:Static local:ProPigWindow.ResizeContentInset}">
+                                    <ContentPresenter />
+                                </AdornerDecorator>
+                                <Border x:Name="BottomEdge" Height="14" Margin="8,0,8,0" VerticalAlignment="Bottom"
+                                        Background="Transparent" shell:WindowChrome.ResizeGripDirection="Bottom" />
+                                <Border x:Name="CornerGrip" Width="22" Height="14" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                        Background="Transparent" shell:WindowChrome.ResizeGripDirection="BottomRight"
+                                        AutomationProperties.Name="창 크기 조절">
+                                    <Path Data="M 1,10 L 10,1 M 6,10 L 10,6" Stroke="{StaticResource HabitMuted}"
+                                          StrokeThickness="1.25" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,3,2" />
+                                </Border>
+                            </Grid>
                         </DockPanel>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="HasWidgetSettings" Value="True">
+                            <Setter TargetName="SettingsButton" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="PinButton" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="CollapseButton" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="BrandLabel" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="TitleDivider" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="SurfaceLabel" Property="Margin" Value="0,0,6,0" />
+                        </Trigger>
                         <Trigger Property="IsActive" Value="True">
                             <Setter TargetName="Frame" Property="BorderBrush" Value="#63877D" />
                             <Setter TargetName="TitleBar" Property="Background" Value="#1A3033" />
+                        </Trigger>
+                        <Trigger Property="IsDesktopWidget" Value="True">
+                            <Setter TargetName="Frame" Property="Background" Value="{StaticResource WidgetGlassSurface}" />
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource WidgetGlassEdge}" />
+                            <Setter TargetName="Frame" Property="CornerRadius" Value="16" />
+                            <Setter TargetName="TitleBar" Property="Height" Value="35" />
+                            <Setter TargetName="TitleBar" Property="Padding" Value="9,0,8,0" />
+                            <Setter TargetName="TitleBar" Property="Background" Value="Transparent" />
+                            <Setter TargetName="TitleBar" Property="BorderThickness" Value="0" />
+                            <Setter TargetName="BrandIcon" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="BrandLabel" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="TitleDivider" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="WidgetMark" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="SurfaceLabel" Property="Margin" Value="0,0,4,0" />
+                            <Setter TargetName="SurfaceTitle" Property="FontWeight" Value="SemiBold" />
+                            <Setter TargetName="SurfaceTitle" Property="Foreground" Value="#DEE9F1" />
+                            <Setter TargetName="MinimizeButton" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="ResizeButton" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="Topmost" Value="True">
+                            <Setter TargetName="PinButton" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                            <Setter TargetName="PinButton" Property="Foreground" Value="{StaticResource HabitMint}" />
+                            <Setter TargetName="PinButton" Property="ToolTip" Value="항상 위 끄기" />
+                            <Setter TargetName="PinButton" Property="AutomationProperties.Name" Value="항상 위 켜짐 · 끄기" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsDesktopWidget" Value="True" />
+                                <Condition Property="IsActive" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource WidgetGlassActiveEdge}" />
+                            <Setter TargetName="WidgetMark" Property="Background" Value="{StaticResource HabitMint}" />
+                        </MultiTrigger>
+                        <Trigger Property="WidgetActionLabel" Value="{x:Null}">
+                            <Setter TargetName="WidgetActionButton" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="HasWidgetBackdrop" Value="True">
+                            <Setter TargetName="Frame" Property="Background" Value="{Binding WidgetBackdropBrush, RelativeSource={RelativeSource TemplatedParent}}" />
                         </Trigger>
                         <Trigger Property="SurfaceName" Value="{x:Null}">
                             <Setter TargetName="SurfaceLabel" Property="Visibility" Value="Collapsed" />
                         </Trigger>
                         <Trigger Property="WindowState" Value="Maximized">
+                            <Setter TargetName="ClientArea" Property="Margin" Value="0" />
+                            <Setter TargetName="BottomEdge" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="CornerGrip" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="Frame" Property="CornerRadius" Value="0" />
                             <Setter TargetName="TitleBar" Property="CornerRadius" Value="0" />
                             <Setter TargetName="ResizeButton" Property="Content" Value="{StaticResource ProPigRestoreGlyph}" />
@@ -204,10 +337,23 @@
                             <Setter TargetName="ResizeButton" Property="ToolTip" Value="이전 크기로 복원" />
                             <Setter TargetName="ResizeButton" Property="AutomationProperties.Name" Value="이전 크기로 복원" />
                         </Trigger>
+                        <Trigger Property="IsWidgetCollapsed" Value="True">
+                            <Setter TargetName="WidgetContent" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="ResizeButton" Property="Visibility" Value="Hidden" />
+                            <Setter TargetName="TitleBar" Property="CornerRadius" Value="9" />
+                            <Setter TargetName="CollapseButton" Property="Content" Value="{StaticResource ProPigExpandGlyph}" />
+                            <Setter TargetName="CollapseButton" Property="ToolTip" Value="창 펼치기" />
+                            <Setter TargetName="CollapseButton" Property="AutomationProperties.Name" Value="창 펼치기" />
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsWidgetCollapsed" Value="True">
+                <Setter Property="ResizeMode" Value="CanMinimize" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="HabitScrollPage" TargetType="RepeatButton">

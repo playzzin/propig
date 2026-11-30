@@ -51,7 +51,7 @@ export function InternetSpeedTest() {
   }
 
   return (
-    <section className={styles.test} aria-label="인터넷 속도 측정">
+    <section className={styles.test} aria-label="인터넷 속도 측정" data-widget-part="speed-test">
       <div className={styles.heading}>
         <h3>인터넷 속도 측정</h3>
         {test.status === 'running'

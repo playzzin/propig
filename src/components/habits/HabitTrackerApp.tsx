@@ -5431,7 +5431,7 @@ const ManualPill = styled.span<{ $color?: string }>`
 
 const ManualGrid = styled.div`
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 10px;
 `;
 
@@ -5694,7 +5694,7 @@ const ManualProcessNode = styled.div<{ $color: string }>`
 
 const ManualSpecGrid = styled.div`
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 10px;
 `;
 
@@ -8116,7 +8116,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
             </ManualInlineActions>
           </ManualHeroCopy>
 
-          <ManualVisualFrame role="img" aria-label="습관 트래커 화면 구성 미리보기">
+          <ManualVisualFrame data-widget-part="illustration" role="img" aria-label="습관 트래커 화면 구성 미리보기">
             <ManualMockToolbar>
               <span>기록</span>
               <span>통계</span>
@@ -9099,7 +9099,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
         ) : (
           <>
         {initialView === 'stats' || initialView === 'manual' ? (
-          <MetricGrid>
+          <MetricGrid data-widget-part="summary">
             {initialView === 'manual' ? (
               <>
                 <MetricTile>
@@ -9430,7 +9430,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                               <HabitCardHead>
                                 <div>
                                   <HabitName>{habit.name}</HabitName>
-                                  <HabitMeta>
+                                  <HabitMeta data-widget-part="metadata">
                                     <ModePill $color={color}>
                                       <ModeIcon size={13} />
                                       {meta.label}
@@ -9722,7 +9722,7 @@ function HabitTrackerAccount({ initialView = 'daily', onViewChange, onWorkspaceW
                             <HabitCardHead>
                               <div>
                                 <HabitName>{habit.name}</HabitName>
-                                <HabitMeta>
+                                <HabitMeta data-widget-part="metadata">
                                   <ModePill $color={color}>
                                     <ModeIcon size={13} />
                                     {meta.label}

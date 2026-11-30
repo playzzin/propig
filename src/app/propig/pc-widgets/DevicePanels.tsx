@@ -1,13 +1,13 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { useId, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  Activity, AppWindow, ArrowUpRight, Ban, Blocks, Bot, ChartNoAxesCombined, Cloud, Cpu,
+  Activity, AppWindow, ArrowUpRight, Ban, Blocks, Bot, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Cloud, Cpu,
   Download, ExternalLink, Folder, FolderOpen, GitBranch, Globe, Grid2X2, HardDrive, Keyboard, LayoutGrid,
-  MessageCircle, Monitor, PanelBottom, PanelsTopLeft, Settings, Sparkles, SquareTerminal,
+  MessageCircle, Monitor, PanelBottom, PanelsTopLeft, RefreshCw, Settings, Settings2, Sparkles, SquareTerminal,
   type LucideIcon,
 } from 'lucide-react';
-import type { PcMiraBox, PcSensors, PcSystem, PcUsage } from './pcSnapshot';
+import type { LocalMiraBox, PcMiraBox, PcSensors, PcSystem, PcUsage } from './pcSnapshot';
 import { InternetSpeedTest } from './InternetSpeedTest';
 import styles from './DevicePanels.module.css';
 
@@ -95,73 +95,161 @@ function Meter({ label, value, detail }: { label: string; value: number | null |
   );
 }
 
-export function SystemPanel({ system, sensors, onSensorHelp }: { system: PcSystem | null; sensors: PcSensors | null; onSensorHelp?: () => void }) {
+function SystemSection({ desktop, part, title, preview, initiallyOpen, children }: {
+  desktop: boolean; part: string; title: string; preview?: ReactNode; initiallyOpen?: boolean; children: ReactNode;
+}) {
+  if (!desktop) return children;
+  return (
+    <details className={styles.systemSection} data-widget-part={part} open={initiallyOpen}>
+      <summary className={styles.systemSummary}>
+        <span>{title}</span>
+        {preview && <span className={styles.systemPreview}>{preview}</span>}
+        <span className={`${styles.srOnly} ${styles.expandDetails}`}>세부 정보 펼치기</span>
+        <span className={`${styles.srOnly} ${styles.collapseDetails}`}>세부 정보 접기</span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <div className={styles.systemContent}>{children}</div>
+    </details>
+  );
+}
+
+function HardwareDetails({ values, part }: { values: [string, string | null][]; part?: string }) {
+  const available = values.filter(([, value]) => value !== null);
+  return available.length > 0 ? (
+    <dl className={styles.hardwareDetails} data-widget-part={part}>
+      {available.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>
+  ) : <p className={styles.model} data-widget-part={part}>확인 가능한 정보가 없습니다.</p>;
+}
+
+function formatPercent(value: number | null | undefined) {
+  const amount = percent(value);
+  return amount === null ? null : `${numberFormat.format(amount)}%`;
+}
+
+export function SystemPanel({ system, sensors, onSensorHelp, desktop = false }: {
+  system: PcSystem | null; sensors: PcSensors | null; onSensorHelp?: () => void; desktop?: boolean;
+}) {
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
   const drives = system?.drives ?? [];
   const network = system?.network;
+  const hardware = desktop ? system?.hardware : undefined;
   const chips = [
-    { title: 'CPU', name: system?.cpuName, load: system?.cpu, temp: sensors?.cpuTemp },
-    { title: 'GPU', name: system?.gpuName, load: sensors?.gpu, temp: sensors?.gpuTemp },
+    { part: 'cpu', title: 'CPU', name: system?.cpuName, load: system?.cpu, temp: sensors?.cpuTemp },
+    { part: 'gpu', title: 'GPU', name: system?.gpuName, load: sensors?.gpu, temp: sensors?.gpuTemp },
   ];
-  return (
-    <section className={styles.panel} aria-label="시스템 정보">
-      <div className={styles.headingRow}><PanelHeading icon={Cpu} title="시스템 정보" /></div>
-      <div className={styles.chips}>
-        {chips.map(({ title, name, load, temp }) => (
-          <div className={styles.chip} key={title}>
-            <div className={styles.chipHeading}>
-              <h3>{title}</h3>
-              <span>{temp == null ? (sensors ? '온도 미제공' : '온도 —') : <><span className={styles.srOnly}>{title} 온도 </span>{numberFormat.format(temp)} °C</>}</span>
-            </div>
-            {name && <p className={styles.model}>{name}</p>}
-            <Meter label={`${title} 사용률`} value={load} />
-          </div>
-        ))}
-      </div>
-      <div className={styles.resourceMeters}>
+  const cpuTopology = [
+    hardware?.cpuCores && `${numberFormat.format(hardware.cpuCores)}코어`,
+    hardware?.cpuThreads && `${numberFormat.format(hardware.cpuThreads)}스레드`,
+  ].filter(Boolean).join(' · ');
+  const cpuHelp = system?.cpuName && sensors?.cpuTemp == null && (
+    <details className={styles.notice} data-widget-part={desktop ? undefined : 'cpu'}>
+      <summary>CPU 온도 연결 방법</summary>
+      <p>Windows가 CPU 온도를 제공하면 자동으로 표시됩니다. 값이 비어 있으면 측정할 PC에서 Core Temp를 실행하세요. 여러 코어 온도가 있으면 가장 높은 값을 표시합니다.</p>
+      {onSensorHelp
+        ? <button className={styles.textButton} type="button" onClick={onSensorHelp}>Core Temp 공식 사이트</button>
+        : <a href="https://www.alcpu.com/CoreTemp/" target="_blank" rel="noreferrer">Core Temp 공식 사이트</a>}
+    </details>
+  );
+  const installedMemory = hardware?.memoryInstalledBytes ? formatCapacity(hardware.memoryInstalledBytes) : null;
+  const memoryTypes = hardware?.memoryTypes.join(' · ') || null;
+  const memorySpecs = [installedMemory, memoryTypes].filter(Boolean).join(' · ');
+  const memoryUsage = formatPercent(system?.ram);
+  const memory = (
+    <SystemSection desktop={desktop} part="memory" title="메모리 (RAM)" preview={
+      <span className={styles.memoryPreview}>
+        {memorySpecs && <span data-widget-part="memory-details">{memorySpecs}</span>}
+        {memoryUsage && <span className={styles.memoryUsage}>{memoryUsage}</span>}
+      </span>
+    }>
+      {hardware && <HardwareDetails part="memory-details" values={[
+        ['RAM 종류', memoryTypes ?? '확인 불가'],
+        ['설치 용량', installedMemory],
+        ['사용 중', hardware.memoryUsedBytes !== null ? formatCapacity(hardware.memoryUsedBytes) : null],
+        ['인식 용량', hardware.memoryUsableBytes ? formatCapacity(hardware.memoryUsableBytes) : null],
+        ['동작 속도', hardware.memorySpeeds.map(speed => `${numberFormat.format(speed)} MT/s`).join(' · ') || null],
+        ['장착 모듈', hardware.memoryModules ? `${numberFormat.format(hardware.memoryModules)}개` : null],
+      ]} />}
+      <div className={styles.resourceMeters} data-widget-part={desktop ? undefined : 'memory'}>
         <Meter label="메모리" value={system?.ram} />
         <Meter label="커밋 메모리" value={system?.swap} />
-        {drives.length === 0 && <Meter label="시스템 드라이브" value={system?.disk} />}
       </div>
-      {drives.length > 0 && <section className={styles.block} aria-label="저장 공간">
-        <div className={styles.blockHeading}><h3><HardDrive size={16} aria-hidden="true" />저장 공간</h3></div>
-        {drives.map(drive => {
-          const usedBytes = drive.totalBytes - drive.freeBytes;
-          return <div className={styles.drive} key={drive.letter}>
-            <Meter label={`${drive.letter} 드라이브`} value={100 * (usedBytes / drive.totalBytes)} />
-            <dl className={styles.driveCapacity}>
-              <div><dt>사용</dt><dd>{formatCapacity(usedBytes)}</dd></div>
-              <div><dt>전체</dt><dd>{formatCapacity(drive.totalBytes)}</dd></div>
-              <div><dt>남음</dt><dd>{formatCapacity(drive.freeBytes)}</dd></div>
+    </SystemSection>
+  );
+  return (
+    <section className={`${styles.panel} ${styles.system}`} aria-label="시스템 정보">
+      <div className={styles.headingRow}><PanelHeading icon={Cpu} title="시스템 정보" /></div>
+      {hardware && <SystemSection desktop part="motherboard" title="메인보드" preview={hardware.boardModel ?? hardware.boardManufacturer}>
+        <HardwareDetails values={[
+          ['제조사', hardware.boardManufacturer],
+          ['모델', hardware.boardModel],
+        ]} />
+      </SystemSection>}
+      {desktop && memory}
+      {chips.map(({ part, title, name, load, temp }) => (
+        <SystemSection key={part} desktop={desktop} part={part} title={title} initiallyOpen={part === 'cpu'}
+          preview={[temp == null ? (part === 'cpu' ? '온도 미제공' : null) : `온도 ${numberFormat.format(temp)} °C`, formatPercent(load)].filter(Boolean).join(' · ')}>
+          <div className={desktop ? styles.block : styles.chip} data-widget-part={desktop ? undefined : part}>
+            {!desktop && <div className={styles.chipHeading}>
+              <h3>{title}</h3>
+              <span>{temp == null ? (sensors ? '온도 미제공' : '온도 —') : <><span className={styles.srOnly}>{title} 온도 </span>{numberFormat.format(temp)} °C</>}</span>
+            </div>}
+            {(name || (part === 'cpu' && cpuTopology)) && <p className={styles.model}>
+              {[name, part === 'cpu' ? cpuTopology : null].filter(Boolean).join(' · ')}
+            </p>}
+            <Meter label={`${title} 사용률`} value={load} />
+            {desktop && part === 'cpu' && cpuHelp}
+          </div>
+        </SystemSection>
+      ))}
+      {!desktop && memory}
+      {hardware && <SystemSection desktop part="operating-system" title="Windows" preview={hardware.osArchitecture}>
+        <HardwareDetails values={[
+          ['Windows 빌드', hardware.osBuild?.toString() ?? null],
+          ['시스템 아키텍처', hardware.osArchitecture],
+        ]} />
+      </SystemSection>}
+      <SystemSection desktop={desktop} part="disks" title="저장 공간"
+        preview={drives.length ? `드라이브 ${drives.length}개` : formatPercent(system?.disk)}>
+        {drives.length === 0 ? (
+          <div data-widget-part={desktop ? undefined : 'disks'}><Meter label="시스템 드라이브" value={system?.disk} /></div>
+        ) : <section className={styles.block} aria-label="저장 공간" data-widget-part={desktop ? undefined : 'disks'}>
+          {!desktop && <div className={styles.blockHeading}><h3><HardDrive size={16} aria-hidden="true" />저장 공간</h3></div>}
+          {drives.map(drive => {
+            const usedBytes = drive.totalBytes - drive.freeBytes;
+            return <div className={styles.drive} key={drive.letter}>
+              <Meter label={`${drive.letter} 드라이브`} value={100 * (usedBytes / drive.totalBytes)} />
+              <dl className={styles.driveCapacity}>
+                <div><dt>사용</dt><dd>{formatCapacity(usedBytes)}</dd></div>
+                <div><dt>전체</dt><dd>{formatCapacity(drive.totalBytes)}</dd></div>
+                <div><dt>남음</dt><dd>{formatCapacity(drive.freeBytes)}</dd></div>
+              </dl>
+            </div>;
+          })}
+        </section>}
+      </SystemSection>
+      <SystemSection desktop={desktop} part="network" title="네트워크 사용량"
+        preview={network ? `수신 ${formatTransferRate(network.receiveBytesPerSecond)}` : null}>
+        <section className={styles.block} aria-label="PC 네트워크 사용량" data-widget-part={desktop ? undefined : 'network'}>
+          {!desktop && <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>}
+          {network ? <>
+            <dl className={styles.networkRates}>
+              <div><dt>수신</dt><dd>{formatTransferRate(network.receiveBytesPerSecond)}</dd></div>
+              <div><dt>송신</dt><dd>{formatTransferRate(network.sendBytesPerSecond)}</dd></div>
             </dl>
-          </div>;
-        })}
-      </section>}
-      <section className={styles.block} aria-label="PC 네트워크 사용량">
-        <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>
-        {network ? <>
-          <dl className={styles.networkRates}>
-            <div><dt>수신</dt><dd>{formatTransferRate(network.receiveBytesPerSecond)}</dd></div>
-            <div><dt>송신</dt><dd>{formatTransferRate(network.sendBytesPerSecond)}</dd></div>
-          </dl>
-          <p className={styles.model}>로컬 네트워크 통신 포함</p>
-        </> : <p className={styles.model}>측정값 없음</p>}
-      </section>
-      <InternetSpeedTest />
-      <dl className={styles.sources}>
-        {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{sensors.cpuTempSource === 'firmware' ? 'Windows CPU 온도 영역' : 'Core Temp · 최고 측정 온도'}</dd></div>}
-        <div><dt>Windows 리소스</dt><dd><Stamp value={system?.updatedAt} now={now} staleAfter={2 * minute} /></dd></div>
-        <div><dt>하드웨어 센서</dt><dd><Stamp value={sensors?.updatedAt} now={now} staleAfter={30_000} /></dd></div>
-      </dl>
-      {system?.cpuName && sensors?.cpuTemp == null && (
-        <details className={styles.notice}>
-          <summary>CPU 온도 연결 방법</summary>
-          <p>Windows가 CPU 온도를 제공하면 자동으로 표시됩니다. 값이 비어 있으면 측정할 PC에서 Core Temp를 실행하세요. 여러 코어 온도가 있으면 가장 높은 값을 표시합니다.</p>
-          {onSensorHelp
-            ? <button className={styles.textButton} type="button" onClick={onSensorHelp}>Core Temp 공식 사이트</button>
-            : <a href="https://www.alcpu.com/CoreTemp/" target="_blank" rel="noreferrer">Core Temp 공식 사이트</a>}
-        </details>
-      )}
+            <p className={styles.model}>로컬 네트워크 통신 포함</p>
+          </> : <p className={styles.model}>측정값 없음</p>}
+        </section>
+      </SystemSection>
+      <SystemSection desktop={desktop} part="speed-test" title="인터넷 속도 측정"><InternetSpeedTest /></SystemSection>
+      <SystemSection desktop={desktop} part="sensors" title="센서 출처와 측정 시각">
+        <dl className={styles.sources} data-widget-part={desktop ? undefined : 'sensors'}>
+          {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{sensors.cpuTempSource === 'firmware' ? 'Windows CPU 온도 영역' : 'Core Temp · 최고 측정 온도'}</dd></div>}
+          <div><dt>Windows 리소스</dt><dd><Stamp value={system?.updatedAt} now={now} staleAfter={2 * minute} /></dd></div>
+          <div><dt>하드웨어 센서</dt><dd><Stamp value={sensors?.updatedAt} now={now} staleAfter={30_000} /></dd></div>
+        </dl>
+      </SystemSection>
+      {!desktop && cpuHelp}
     </section>
   );
 }
@@ -206,7 +294,7 @@ function TokenHistory({ daily }: { daily: PcUsage['daily'] }) {
   const peak = Math.max(1, ...values);
   const average = values.length ? values.reduce((total, value) => total + value, 0) / values.length : null;
   return (
-    <div className={styles.block}>
+    <div className={styles.block} data-widget-part="history">
       <div className={styles.blockHeading}>
         <h3>Codex 최근 7일 토큰</h3>
         {average !== null && <span>집계일 평균 {compactNumber.format(average)}</span>}
@@ -262,7 +350,7 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
         })}
       </div>
       <TokenHistory daily={usage?.daily ?? []} />
-      <details className={styles.credits}>
+      <details className={styles.credits} data-widget-part="credits">
         <summary>Codex 초기화권 <span>{usage?.resets.length ? `지급 내역 ${usage.resets.length}건` : '내역 없음'}</span></summary>
         {usage?.resets.length ? (
           <ul>{usage.resets.map(({ granted, expires }, index) => (
@@ -270,7 +358,7 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
           ))}</ul>
         ) : <p className={styles.notice}>수집된 초기화권 내역이 없습니다.</p>}
       </details>
-      <div className={styles.flow}>
+      <div className={styles.flow} data-widget-part="credits">
         <div className={styles.blockHeading}><h3>Flow 크레딧</h3><span>수동 기록</span></div>
         <strong>{usage?.flow?.balance != null ? `${numberFormat.format(usage.flow.balance)} 크레딧` : '잔액 기록 없음'}</strong>
         {usage?.flow?.recorded && <span>기록 {usage.flow.recorded}</span>}
@@ -294,6 +382,195 @@ type MiraBoxProps = ActionProps & {
   onPress?: (index: number, layoutId: number) => void;
 };
 
+const localSlotIcons: Record<string, LucideIcon> = {
+  ...slotIcons, 폴더: Folder, 단축키: Keyboard, 프로필: LayoutGrid, 페이지: PanelsTopLeft,
+  Claude: Bot, Antigravity: Sparkles, Gemini: Sparkles, 동작: Blocks,
+};
+
+function MiraKeyArt({src, icon: Icon}: {src: string | null; icon: LucideIcon}) {
+  const [failed, setFailed] = useState(false);
+  // The bridge supplies a bounded PNG already sized for a key face.
+  return src && !failed
+    ? <img src={src} alt="" draggable={false} onError={() => setFailed(true)} />
+    : <Icon className={styles.localKeyIcon} aria-hidden="true" />;
+}
+
+type StandaloneMiraProps = {
+  deck: LocalMiraBox | null;
+  summary: PcMiraBox | null;
+  waiting: boolean;
+  syncWaiting?: boolean;
+  result?: string;
+  settings: boolean;
+  onSettings?: () => void;
+  onRefresh: () => void;
+  onPress: (index: number, layoutId: number) => void;
+  onBrowse: (profileId: string, pageId: string) => void;
+  onFollow: () => void;
+  onControls: () => void;
+  onSyncChange?: (enabled: boolean) => void;
+  onMonitorChange?: (id: string) => void;
+};
+
+function MiraBoxNavigation({navigation, panelId, waiting, syncEnabled, canSelect, onBrowse, onFollow}: {
+  navigation: NonNullable<LocalMiraBox['navigation']>;
+  panelId: string;
+  syncEnabled: boolean;
+  canSelect: boolean;
+} & Pick<StandaloneMiraProps, 'waiting' | 'onBrowse' | 'onFollow'>) {
+  const { profiles, selected, deviceActive, following } = navigation;
+  const [focusedTab, setFocusedTab] = useState<string | null>(null);
+  const selectedProfile = profiles.find(profile => profile.id === selected?.profileId);
+  const activeIndex = profiles.findIndex(profile => profile.id === deviceActive?.profileId);
+  const activeProfile = profiles[activeIndex];
+  const activePage = activeProfile?.pages.find(page => page.id === deviceActive?.pageId);
+  const activeLabel = activeProfile && activePage
+    ? `기기 활성 · ${activeProfile.title || `프로필 ${activeIndex + 1}`} · ${activePage.number}페이지`
+    : '기기 활성 페이지 확인 불가';
+  const selectedPageIndex = selectedProfile?.pages.findIndex(page => page.id === selected?.pageId) ?? -1;
+  const selectedPage = selectedProfile?.pages[selectedPageIndex];
+  const previous = selectedProfile?.pages[selectedPageIndex - 1];
+  const next = selectedPageIndex >= 0 ? selectedProfile?.pages[selectedPageIndex + 1] : undefined;
+  const tabbableId = profiles.some(profile => profile.id === focusedTab) ? focusedTab : selected?.profileId ?? profiles[0]?.id;
+  const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? profiles.length - 1
+      : event.key === 'ArrowLeft' ? (index + profiles.length - 1) % profiles.length
+        : event.key === 'ArrowRight' ? (index + 1) % profiles.length : null;
+    if (target === null) return;
+    event.preventDefault();
+    document.getElementById(`${panelId}-${profiles[target].id}`)?.focus();
+  };
+  return <div className={styles.miraNavigation}>
+    {profiles.length > 0 && <div className={styles.miraProfiles} role="tablist" aria-label="MiraBox 프로필"
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(null); }}>
+      {profiles.map((profile, index) => {
+        const title = profile.title || `프로필 ${index + 1}`;
+        const active = index === activeIndex;
+        const alreadySelected = profile.id === selected?.profileId;
+        return <button key={profile.id} type="button" role="tab" id={`${panelId}-${profile.id}`} aria-controls={panelId}
+          aria-selected={alreadySelected} aria-disabled={!canSelect || undefined}
+          aria-label={active ? `${title} · 기기 활성` : title} data-device-active={active || undefined} title={title}
+          tabIndex={profile.id === tabbableId ? 0 : -1}
+          onFocus={() => setFocusedTab(profile.id)} onKeyDown={event => moveTab(event, index)}
+          onClick={() => {
+            if (!canSelect) return;
+            if (!alreadySelected) onBrowse(profile.id, profile.preferredPageId);
+            else if (syncEnabled && !following && selectedPage) onBrowse(profile.id, selectedPage.id);
+          }}>
+          <span>{title}</span>
+        </button>;
+      })}
+    </div>}
+    <div className={styles.miraPages}>
+      {selectedProfile && selectedPage && <div className={styles.miraPager} role="group" aria-label="MiraBox 페이지">
+        <button type="button" aria-label="이전 페이지" aria-disabled={!canSelect || !previous}
+          onClick={() => { if (canSelect && previous) onBrowse(selectedProfile.id, previous.id); }}>
+          <ChevronLeft size={16} aria-hidden="true"/>
+        </button>
+        <span aria-live="polite">{selectedPage.number} / {selectedProfile.pages.length} 페이지</span>
+        <button type="button" aria-label="다음 페이지" aria-disabled={!canSelect || !next}
+          onClick={() => { if (canSelect && next) onBrowse(selectedProfile.id, next.id); }}>
+          <ChevronRight size={16} aria-hidden="true"/>
+        </button>
+      </div>}
+      <span className={styles.miraActivePage} aria-live="polite" title={activeLabel}>{activeLabel}</span>
+      <button type="button" aria-disabled={waiting || following}
+        onClick={() => { if (!waiting && !following) onFollow(); }}>
+        {following ? '기기 따라가는 중' : '기기 활성 페이지로 돌아가기'}
+      </button>
+    </div>
+  </div>;
+}
+
+export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, result, settings, onSettings, onRefresh, onPress,
+  onBrowse, onFollow, onControls, onSyncChange, onMonitorChange}: StandaloneMiraProps) {
+  const panelId = useId();
+  const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
+  const slots = new Map(deck?.slots.map(key => [key.index, key]));
+  const stale = !!deck && now - deck.updatedAt > 15_000;
+  const layoutId = deck?.layoutId;
+  const localSettings = deck?.settings;
+  const syncEnabled = localSettings?.syncDevice === true;
+  const syncReady = !!deck?.syncRevision && !stale;
+  const selectedMonitor = localSettings?.monitorId;
+  const missingMonitor = !!selectedMonitor && !localSettings?.monitors.some(monitor => monitor.id === selectedMonitor);
+  const connection = !deck ? '키 배치 확인 중'
+    : deck.online === false ? '기기 오프라인' : stale ? '새로고침 필요'
+      : deck.online === true ? '기기 연결됨' : '기기 연결 미확인';
+  const status = waiting ? (syncWaiting ? 'Stream Dock XL 전환을 요청하고 기기에서 결과를 확인하는 중…' : 'Windows에 요청하는 중…')
+    : result || (!deck ? '이 PC의 MiraBox를 확인하는 중입니다.'
+      : !deck.hasPage ? '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.'
+        : deck.navigation?.following === false ? '위젯에서 둘러보는 중 · 키를 실행하려면 기기 활성 페이지로 돌아가세요.'
+          : deck.online !== true || stale ? '기기 연결을 확인하고 새로고침해 주세요.'
+            : slots.size ? '현재 페이지 · ' + slots.size + '개 키' : '현재 페이지에 등록된 키가 없습니다.');
+  return <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox" data-page-navigation={!!deck?.navigation || undefined}>
+    <div className={styles.localMiraHeading}>
+      <div className={styles.localMiraIdentity}>
+        <Keyboard size={17} aria-hidden="true" />
+        <strong title={deck?.profileTitle ?? undefined}>{deck?.profileTitle || 'Stream Dock XL'}</strong>
+        <span className={styles.connection} data-live={deck?.online === true && !stale}>{connection}</span>
+      </div>
+      <div className={styles.localMiraActions}>
+        <button type="button" onClick={onRefresh}><RefreshCw size={15} aria-hidden="true"/>새로고침</button>
+        {onSettings && <button type="button" aria-label="PC 연결 설정" aria-expanded={settings} onClick={onSettings}><Settings2 size={15} aria-hidden="true"/></button>}
+      </div>
+    </div>
+    {summary && <dl className={styles.localMiraCounts} data-widget-part="counts">
+      <div><dt>프로필</dt><dd>{summary.profiles}</dd></div>
+      <div><dt>페이지</dt><dd>{summary.pages}</dd></div>
+      <div><dt>등록 키</dt><dd>{summary.keys}</dd></div>
+    </dl>}
+    {localSettings && <details className={styles.miraLocalSettings}>
+      <summary>MiraBox 로컬 설정 · 기기 동기화 {syncEnabled ? '켬' : '끔'}</summary>
+      <label><input type="checkbox" checked={syncEnabled} disabled={waiting} onChange={event => onSyncChange?.(event.target.checked)}/>
+        기기 동기화</label>
+      <label>실행 모니터
+        <select value={selectedMonitor ?? ''} disabled={waiting} onChange={event => onMonitorChange?.(event.target.value)}>
+          <option value="">Windows 기본 위치</option>
+          {missingMonitor && <option value={selectedMonitor} disabled>선택한 모니터 연결 끊김</option>}
+          {localSettings.monitors.map(monitor => <option key={monitor.id} value={monitor.id}>{monitor.label}</option>)}
+        </select>
+      </label>
+      <p>실행 모니터는 지원되는 앱·웹 키에 적용됩니다. 위젯 위치는 위젯 설정에서 관리합니다.</p>
+    </details>}
+    {syncEnabled && !syncReady && !waiting && <p className={styles.miraLocalNotice}>Stream Dock에서 이 XL을 선택하고 새로고침해 주세요. 위젯에서 둘러보려면 기기 동기화를 꺼 주세요.</p>}
+    {missingMonitor && <p className={styles.miraLocalNotice} role="status">선택한 모니터 연결이 끊겨 Windows 기본 위치를 사용합니다.</p>}
+    {deck?.navigation && <MiraBoxNavigation navigation={deck.navigation} panelId={panelId} syncEnabled={syncEnabled}
+      canSelect={!waiting && (!syncEnabled || syncReady)} waiting={waiting} onBrowse={onBrowse} onFollow={onFollow}/>}
+    <div id={panelId} role={deck?.navigation?.profiles.length ? 'tabpanel' : undefined}
+      aria-labelledby={deck?.navigation?.selected ? `${panelId}-${deck.navigation.selected.profileId}` : undefined}
+      aria-label={deck?.navigation?.profiles.length && !deck.navigation.selected ? 'MiraBox 키' : undefined}>
+    <ol className={styles.localMiraKeys} aria-label="선택한 페이지 키 배치">
+      {Array.from({length: 32}, (_, index) => {
+        const key = slots.get(index);
+        const kind = key && (slotLabels.get(key.kind) ?? '등록 키');
+        const title = key?.title || kind;
+        const mode = key?.mode ?? 'empty';
+        const description = `${index + 1}번 키, ${title ?? '비어 있음'}${mode === 'hardware' ? ', 장치 전용' : ''}`;
+        const runnable = !!layoutId && !stale && (mode === 'confirm' || (mode === 'local' && deck?.online === true));
+        const face = key && <>
+          <MiraKeyArt key={key.art} src={key.art} icon={localSlotIcons[kind!] ?? Keyboard} />
+          <strong className={styles.localKeyTitle}>{title}</strong>
+        </>;
+        return <li key={index} data-mode={mode} data-runnable={runnable || undefined} title={description}>
+          {runnable ? <button type="button" className={styles.localKeyFace} aria-disabled={waiting}
+            aria-label={description + (mode === 'confirm' ? ' 실행 확인' : ' 실행')}
+            onClick={() => { if (!waiting) onPress(index, layoutId); }}>{face}</button>
+            : <span className={styles.localKeyFace}><span className={styles.srOnly}>{description}</span><span className={styles.readOnlyFace} aria-hidden="true">{face}</span></span>}
+        </li>;
+      })}
+    </ol>
+    </div>
+    <div className={styles.localMiraFooter}>
+      <div className={styles.localMiraLegend} data-widget-part="legend" aria-hidden="true">
+        <span data-mode="local">실행</span><span data-mode="confirm">확인 후 실행</span><span data-mode="hardware">장치 전용</span>
+      </div>
+      <button type="button" disabled={waiting} onClick={onControls}><PanelsTopLeft size={15} aria-hidden="true"/>Stream Dock 제어판</button>
+      <p role="status">{status}</p>
+    </div>
+  </section>;
+}
+
 export function MiraBoxPanel({ mirabox, onAction, onPress }: MiraBoxProps) {
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
   const slots = new Map(mirabox?.slots.map(({ index, label }) => [index, slotLabels.get(label) ?? '등록 키']));
@@ -311,7 +588,7 @@ export function MiraBoxPanel({ mirabox, onAction, onPress }: MiraBoxProps) {
         <PanelHeading icon={Keyboard} title="MiraBox" />
         <span className={styles.connection} data-live={mirabox?.online === true && !!measuredAt && !!now && !old}>{connection}</span>
       </div>
-      <dl className={styles.counts}>
+      <dl className={styles.counts} data-widget-part="counts">
         <div><dt>프로필</dt><dd>{mirabox?.profiles ?? '—'}</dd></div>
         <div><dt>페이지</dt><dd>{mirabox?.pages ?? '—'}</dd></div>
         <div><dt>등록 키</dt><dd>{mirabox?.keys ?? '—'}</dd></div>
@@ -340,7 +617,7 @@ export function MiraBoxPanel({ mirabox, onAction, onPress }: MiraBoxProps) {
               );
             })}
           </ol>
-          <div className={styles.slotLegend} aria-hidden="true">
+          <div className={styles.slotLegend} data-widget-part="legend" aria-hidden="true">
             {Array.from(new Set(slots.values()), label => {
               const Icon = slotIcons[label] ?? Keyboard;
               return <span key={label}><Icon size={12} />{label}</span>;
@@ -411,16 +688,16 @@ export function DockPanel({ onAction, desktop = false }: ActionProps & { desktop
           PC 도크 열기 <ArrowUpRight size={14} aria-hidden="true" />
         </button>
       </div>
-      <div className={styles.block}>
+      <div className={styles.block} data-widget-part="web-shortcuts">
         <div className={styles.blockHeading}><h3>웹 서비스</h3></div>
         <ShortcutGrid items={desktop ? webShortcuts : [...webShortcuts, drive]} onAction={onAction} desktop={desktop} />
       </div>
-      <div className={styles.block}>
+      <div className={styles.block} data-widget-part="app-shortcuts">
         <div className={styles.blockHeading}><h3><AppWindow size={15} aria-hidden="true" /> Windows 앱</h3></div>
         {!desktop && <p className={styles.notice}>PC 바로가기는 설치한 ProPig Windows 앱에서 실행 여부를 확인합니다.</p>}
         <ShortcutGrid items={appShortcuts} onAction={onAction} />
       </div>
-      <div className={styles.block}>
+      <div className={styles.block} data-widget-part="tool-shortcuts">
         <div className={styles.blockHeading}><h3><Grid2X2 size={15} aria-hidden="true" /> 폴더와 도구</h3></div>
         <ShortcutGrid items={desktop ? [drive, ...pcShortcuts] : pcShortcuts} onAction={onAction} desktop={desktop} />
       </div>

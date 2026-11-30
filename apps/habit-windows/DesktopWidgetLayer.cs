@@ -9,18 +9,16 @@ namespace ProPig.Habits;
 // top-level HWNDs so WebView2 input, taskbar icons and per-monitor DPI still work.
 internal sealed class DesktopWidgetLayer : IDisposable
 {
-    private const int WindowPosChanging = 0x0046;
     private const int Style = -16, ExtendedStyle = -20;
     private const uint MinimizeBox = 0x20000, TopmostStyle = 0x8;
-    private const uint Previous = 3, ForegroundChanged = 3, SkipOwnProcess = 2;
-    private const uint NoZOrder = 0x4;
+    private const uint Previous = 3, RootOwner = 3, ForegroundChanged = 3, SkipOwnProcess = 2;
     // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING
     private const uint PlaceFlags = 0x1 | 0x2 | 0x10 | 0x200 | 0x400;
 
     private readonly List<Window> windows = new();
-    private readonly Dictionary<nint, Window> handles = new();
+    private readonly Dictionary<Window, nint> handles = new();
     private readonly HashSet<nint> clearedMinimizeBoxes = new();
-    private readonly List<nint> pinned = new();
+    private readonly List<nint> desktopWindows = new();
     private readonly NotifyWindowEvent foregroundChanged;
     private readonly DispatcherTimer refresh = new(DispatcherPriority.Background)
     {
@@ -29,7 +27,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
         Interval = TimeSpan.FromSeconds(2)
     };
     private DispatcherOperation? pending;
-    private nint foregroundHook, iconHost;
+    private nint foregroundHook;
 
     internal DesktopWidgetLayer()
     {
@@ -50,6 +48,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
         window.SourceInitialized += Attach;
         window.Loaded += Loaded;
         window.Activated += Activated;
+        window.Deactivated += Deactivated;
         window.Closed += Closed;
         Attach(window, EventArgs.Empty);
     }
@@ -58,8 +57,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
     {
         var window = (Window)sender!;
         var hwnd = new WindowInteropHelper(window).Handle;
-        if (hwnd == 0 || !handles.TryAdd(hwnd, window)) return;
-        HwndSource.FromHwnd(hwnd)?.AddHook(WindowMessage);
+        if (hwnd == 0 || !handles.TryAdd(window, hwnd)) return;
         Arrange();
     }
 
@@ -73,6 +71,8 @@ internal sealed class DesktopWidgetLayer : IDisposable
         QueueArrange();
     }
 
+    private void Deactivated(object? sender, EventArgs args) => QueueArrange();
+
     private void QueueArrange()
     {
         if (windows.Count != 0 && pending?.Status != DispatcherOperationStatus.Pending)
@@ -85,45 +85,27 @@ internal sealed class DesktopWidgetLayer : IDisposable
         window.SourceInitialized -= Attach;
         window.Loaded -= Loaded;
         window.Activated -= Activated;
+        window.Deactivated -= Deactivated;
         window.Closed -= Closed;
         windows.Remove(window);
-        var hwnd = handles.FirstOrDefault(pair => pair.Value == window).Key;
-        if (handles.Remove(hwnd))
+        if (handles.Remove(window, out var hwnd))
         {
             // Closed may arrive after native destruction; only touch a still
             // connected WPF source (also used when disposing live windows).
-            if (HwndSource.FromHwnd(hwnd) is { IsDisposed: false } source)
-            {
-                source.RemoveHook(WindowMessage);
+            if (HwndSource.FromHwnd(hwnd) is { IsDisposed: false })
                 ConfigureMinimizeBox(hwnd, desktop: false);
-            }
             clearedMinimizeBoxes.Remove(hwnd);
         }
         if (windows.Count != 0) return;
         refresh.Stop();
         pending?.Abort();
         if (foregroundHook != 0) UnhookWinEvent(foregroundHook);
-        foregroundHook = iconHost = 0;
+        foregroundHook = 0;
     }
 
     public void Dispose()
     {
         foreach (var window in windows.ToArray()) Closed(window, EventArgs.Empty);
-    }
-
-    private nint WindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
-    {
-        if (message != WindowPosChanging || iconHost == 0 || !handles.TryGetValue(hwnd, out var window)) return 0;
-        var pos = Marshal.PtrToStructure<WindowPosition>(lParam);
-        if ((pos.Flags & NoZOrder) != 0) return 0;
-        if (pos.After == -1 || pos.After == -2) QueueArrange(); // WPF's explicit topmost change
-        else if (!window.Topmost && window.IsVisible)
-        {
-            // Accept keyboard/mouse focus without rising above overlapping apps.
-            pos.Flags |= NoZOrder;
-            Marshal.StructureToPtr(pos, lParam, false);
-        }
-        return 0;
     }
 
     private void ConfigureMinimizeBox(nint hwnd, bool desktop)
@@ -141,38 +123,40 @@ internal sealed class DesktopWidgetLayer : IDisposable
 
     private void Arrange()
     {
-        iconHost = FindIconHost();
-        pinned.Clear();
+        var iconHost = FindIconHost();
+        // Keep the selected widget and its owned settings window in the normal
+        // foreground order while the user is working with either one.
+        var selected = GetAncestor(GetForegroundWindow(), RootOwner);
+        desktopWindows.Clear();
         foreach (var window in windows)
         {
-            var hwnd = new WindowInteropHelper(window).Handle;
-            if (hwnd == 0) continue;
+            if (!handles.TryGetValue(window, out var hwnd)) continue;
             ConfigureMinimizeBox(hwnd, desktop: iconHost != 0);
-            if (iconHost != 0 && !window.Topmost && window.IsVisible && window.WindowState != WindowState.Minimized)
-                pinned.Add(hwnd);
+            if (iconHost != 0 && hwnd != selected && !window.Topmost && window.IsVisible && window.WindowState != WindowState.Minimized)
+                desktopWindows.Add(hwnd);
         }
-        if (pinned.Count == 0) return;
+        if (desktopWindows.Count == 0) return;
 
         var above = GetWindow(iconHost, Previous);
         var next = above;
         var index = 0;
-        while (index < pinned.Count && next == pinned[index])
+        while (index < desktopWindows.Count && next == desktopWindows[index])
         {
             next = GetWindow(next, Previous);
             index++;
         }
-        if (index == pinned.Count) return;
+        if (index == desktopWindows.Count) return;
 
         // Only position our HWNDs. Pick the first foreign window above the icon
         // host as our upper bound and keep a stable order inside our own group.
-        for (var i = 0; i < pinned.Count && pinned.Contains(above); i++)
+        for (var i = 0; i < desktopWindows.Count && desktopWindows.Contains(above); i++)
             above = GetWindow(above, Previous);
         if (above != 0 && (GetWindowLong(above, ExtendedStyle) & TopmostStyle) != 0)
             above = 0; // HWND_TOP in the ordinary window band.
-        for (var i = pinned.Count - 1; i >= 0; i--)
+        for (var i = desktopWindows.Count - 1; i >= 0; i--)
         {
-            if (!SetWindowPos(pinned[i], above, 0, 0, 0, 0, PlaceFlags)) return;
-            above = pinned[i];
+            if (!SetWindowPos(desktopWindows[i], above, 0, 0, 0, 0, PlaceFlags)) return;
+            above = desktopWindows[i];
         }
     }
 
@@ -192,18 +176,12 @@ internal sealed class DesktopWidgetLayer : IDisposable
         return 0;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WindowPosition
-    {
-        internal nint Window, After;
-        internal int X, Y, Width, Height;
-        internal uint Flags;
-    }
-
     private delegate void NotifyWindowEvent(nint hook, uint eventId, nint hwnd, int objectId, int child, uint thread, uint time);
     [DllImport("user32.dll")] private static extern nint SetWinEventHook(uint min, uint max, nint module, NotifyWindowEvent callback, uint process, uint thread, uint flags);
     [DllImport("user32.dll")] private static extern bool UnhookWinEvent(nint hook);
     [DllImport("user32.dll")] private static extern nint GetShellWindow();
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindowEx(nint parent, nint after, string name, string? title);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint process);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);

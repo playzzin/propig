@@ -581,7 +581,7 @@ export default function PropigCalculator() {
               }}
               spellCheck={false}
             />
-            <ResultStrip>
+            <ResultStrip data-widget-part="result">
               <span>마지막</span>
               <strong>{lastCalculationText}</strong>
             </ResultStrip>

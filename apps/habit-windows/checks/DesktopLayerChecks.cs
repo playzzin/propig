@@ -72,23 +72,35 @@ internal static class DesktopLayerChecks
             var secondPoint = second.PointToScreen(new Point(90, 90));
             bool Covered() => RootAt(firstPoint) == coverHandle && RootAt(secondPoint) == coverHandle;
             bool BothVisible() => RootAt(firstPoint) == firstHandle && RootAt(secondPoint) == secondHandle;
-            void Wait(Func<bool> condition, string expectation)
+            void Wait(Func<bool> condition, string expectation, int seconds = 5)
             {
                 var limit = Stopwatch.StartNew();
                 do
                 {
                     Pump(100);
                     if (condition()) return;
-                } while (limit.Elapsed < TimeSpan.FromSeconds(5));
-                throw new InvalidOperationException($"{expectation}. Window states: {first.WindowState}, {second.WindowState}, {cover.WindowState}.");
+                } while (limit.Elapsed < TimeSpan.FromSeconds(seconds));
+                throw new InvalidOperationException($"{expectation}. Window states: {first.WindowState}, {second.WindowState}, {cover.WindowState}. " +
+                    $"Test HWNDs: {firstHandle}, {secondHandle}, {coverHandle}; hit HWNDs: {RootAt(firstPoint)}, {RootAt(secondPoint)}; foreground: {GetForegroundWindow()}.");
             }
 
-            Wait(Covered, "An ordinary app must cover both widgets");
+            Wait(Covered, "Bring the test's ordinary window to the foreground so it can cover both widgets", 15);
             // Foreground activation by a background test runner can be denied.
             // Only click if the point is verifiably inside this test's own window.
             if (GetForegroundWindow() != coverHandle) Click(firstPoint, () => RootAt(firstPoint) == coverHandle);
             Wait(() => GetForegroundWindow() == coverHandle, "Could not focus the test cover");
             Console.WriteLine("PASS ordinary foreground app covers both widgets.");
+
+            first.Activate(); // Select a widget even when the foreground window fully covers it.
+            Wait(() => GetForegroundWindow() == firstHandle && RootAt(firstPoint) == firstHandle && RootAt(secondPoint) == coverHandle,
+                "Selecting a widget must raise just that widget above overlapping ordinary windows");
+            Pump(2200); // A later background arrange must leave the active widget in place.
+            if (first.Topmost || RootAt(firstPoint) != firstHandle)
+                throw new InvalidOperationException("The active widget must stay in the ordinary foreground band.");
+            Click(secondPoint, () => RootAt(secondPoint) == coverHandle);
+            Wait(() => Covered() && GetForegroundWindow() == coverHandle && IsImmediatelyAboveDesktop(firstHandle, secondHandle, desktop),
+                "Switching to another app must return the idle widget to the desktop");
+            Console.WriteLine("PASS selecting a widget raises it until another window takes focus.");
 
             ToggleDesktop();
             Wait(BothVisible, "Show Desktop must reveal both interactive widget HWNDs");
@@ -97,18 +109,12 @@ internal static class DesktopLayerChecks
             Click(blank, () => IsBlankDesktop(blank, desktop));
             Wait(BothVisible, "Clicking empty desktop must leave both widgets accessible");
             Console.WriteLine("PASS Show Desktop and clicking blank desktop leave both widget HWNDs accessible.");
+            ToggleDesktop();
+            // Clicking the desktop can leave this ordinary window minimized even after toggling.
+            if (cover.WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(cover);
+            cover.Activate();
+            Wait(Covered, "Returning to an ordinary app must cover both idle widgets");
 
-            ToggleDesktop();
-            Wait(Covered, "Leaving Show Desktop must put ordinary apps back above the widgets");
-            first.Topmost = true;
-            Wait(() => RootAt(firstPoint) == firstHandle, "Always-on-top must take precedence");
-            ToggleDesktop();
-            Wait(BothVisible, "Both the always-on-top widget and the desktop widget must survive Show Desktop");
-            ToggleDesktop();
-            Wait(() => RootAt(firstPoint) == firstHandle && RootAt(secondPoint) == coverHandle,
-                "Returning to apps must preserve the explicit always-on-top setting");
-            first.Topmost = false;
-            Wait(Covered, "Turning always-on-top off must return the widget to the desktop");
             SystemCommands.MinimizeWindow(second);
             Wait(() => second.WindowState == WindowState.Minimized, "The widget's titlebar minimize command must still work");
             ToggleDesktop();
@@ -117,7 +123,7 @@ internal static class DesktopLayerChecks
                 throw new InvalidOperationException("A deliberately minimized widget was reopened.");
             second.Close();
             Wait(() => !IsWindow(secondHandle), "A closed widget must release its window");
-            Console.WriteLine("PASS ordinary stacking, always-on-top, deliberate titlebar minimize, close and repeat Show Desktop.");
+            Console.WriteLine("PASS foreground activation, idle desktop stacking, deliberate titlebar minimize, close and repeat Show Desktop.");
         }
         finally
         {
@@ -147,6 +153,14 @@ internal static class DesktopLayerChecks
 
     private static nint RootAt(Point point) =>
         GetAncestor(WindowFromPoint(new NativePoint((int)point.X, (int)point.Y)), 2);
+
+    private static bool IsImmediatelyAboveDesktop(nint first, nint second, nint desktop)
+    {
+        const uint previous = 3;
+        var lower = GetWindow(desktop, previous);
+        var upper = GetWindow(lower, previous);
+        return (lower == first && upper == second) || (lower == second && upper == first);
+    }
 
     private static void Click(Point point, Func<bool> allowed)
     {
@@ -191,6 +205,7 @@ internal static class DesktopLayerChecks
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(NativePoint point);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flag);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint command);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);

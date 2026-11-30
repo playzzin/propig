@@ -1336,7 +1336,7 @@ function TodoListSession() {
             </StatusBanner>
           ) : null}
 
-          <PlannerStats aria-label="현재 보기 요약">
+          <PlannerStats data-widget-part="summary" aria-label="현재 보기 요약">
             <PlannerStat>
               <Clock3 size={15} />
               <span>{view === 'list' ? '미완료' : '남은 일정'}</span>
@@ -1421,7 +1421,7 @@ function TodoListSession() {
             </CategoryRail>
           </CategoryFilterSection>
 
-          <ProgressTrack aria-label={`완료율 ${completionPercent}%`}>
+          <ProgressTrack data-widget-part="progress" aria-label={`완료율 ${completionPercent}%`}>
             <ProgressFill $value={completionPercent} />
           </ProgressTrack>
 

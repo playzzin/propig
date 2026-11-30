@@ -45,12 +45,44 @@ const speedTestView = load('InternetSpeedTest.tsx', { './measureInternetSpeed': 
 const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView });
 const sourceTime = Date.parse('2024-02-29T14:59:00Z'); // 23:59 on leap day in Korea
 const layoutId = 1_812_365_004_517;
+const fixtureArt = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRfcAAAAASUVORK5CYII=';
+const [firstProfile, secondProfile, firstPage, secondPage, thirdPage, fourthPage] = ['1', '2', '3', '4', '5', '6'].map(id => id.repeat(32));
+const firstLocation = { profileId: firstProfile, pageId: firstPage };
+const secondLocation = { profileId: firstProfile, pageId: secondPage };
+const thirdLocation = { profileId: secondProfile, pageId: thirdPage };
+const localMira = {
+  updatedAt: sourceTime, online: true, hasPage: true, layoutId: layoutId + 1, profileTitle: '테스트 프로필',
+  following: true, selected: firstLocation, deviceActive: firstLocation,
+  profiles: [
+    { id: firstProfile, title: '테스트 프로필', preferredPageId: firstPage,
+      pages: [{ id: firstPage, number: 1 }, { id: secondPage, number: 2 }] },
+    { id: secondProfile, title: '두 번째 프로필', preferredPageId: thirdPage,
+      pages: [{ id: thirdPage, number: 1 }, { id: fourthPage, number: 2 }] },
+  ],
+  slots: [
+    { index: 7, kind: '웹', title: '테스트 링크', art: fixtureArt, mode: 'local' },
+    { index: 8, kind: '폴더', title: '테스트 폴더', art: 'https://example.invalid/private.png', mode: 'local' },
+    { index: 21, kind: '단축키', title: '테스트 단축키', art: 'iVBORw0KGgo=', mode: 'hardware' },
+    { index: 30, kind: 'GitHub', title: '테스트 알림', mode: 'confirm' },
+    { index: 31, kind: '앱', title: '테스트 앱', mode: 'local' },
+  ],
+};
+const manualMira = { ...localMira, following: false, selected: thirdLocation, profileTitle: '두 번째 프로필',
+  slots: [{ index: 31, kind: '웹', title: '둘러보는 키', mode: 'local' }] };
+const syncRevision = 'a'.repeat(32), monitorId = 'b'.repeat(32);
+const executionDisplay = { id: monitorId, label: '디스플레이 2' };
+const syncingMira = { ...localMira, syncRevision, settings: { syncDevice: true, monitorId: null, monitors: [executionDisplay] } };
 const gib = 1024 ** 3;
 const drives = [
   { letter: 'C:', totalBytes: 128 * gib, freeBytes: 32 * gib },
   { letter: 'D:', totalBytes: 2 * 1024 * gib, freeBytes: 0 },
 ];
 const network = { receiveBytesPerSecond: 1_250_000, sendBytesPerSecond: 0 };
+const hardware = {
+  boardManufacturer: 'Fixture maker', boardModel: 'Fixture board', memoryTypes: ['DDR5'], memorySpeeds: [6000],
+  memoryModules: 2, memoryInstalledBytes: 64 * gib, memoryUsableBytes: 63 * gib, memoryUsedBytes: 16 * gib,
+  cpuCores: 16, cpuThreads: 32, osBuild: 26100, osArchitecture: 'X64',
+};
 let now = sourceTime;
 const daily = Array.from({ length: 7 }, (_, index) => ({
   date: new Date(sourceTime + index * 86400000).toISOString().slice(0, 10), tokens: index === 1 ? null : index,
@@ -102,6 +134,13 @@ function checkDecoder() {
   assert.equal(snapshot.system.ram, null);
   assert.deepEqual(snapshot.system.drives, []);
   assert.equal(snapshot.system.network, null);
+  assert.equal(snapshot.system.hardware, undefined);
+  assert.deepEqual(workstationReadings({ hardware }).hardware, hardware);
+  const unreliable = workstationReadings({ hardware: { ...hardware, boardModel: 'invalid\u0000model',
+    memorySpeeds: [0, 6000, 6000, '5000'], memoryUsedBytes: hardware.memoryUsableBytes + 1 } }).hardware;
+  assert.equal(unreliable.boardModel, null);
+  assert.deepEqual(unreliable.memorySpeeds, [6000]);
+  assert.equal(unreliable.memoryUsedBytes, null);
   const storage = workstationReadings({ drives, network });
   assert.deepEqual(storage.drives, drives);
   assert.deepEqual(storage.network, network);
@@ -136,6 +175,58 @@ function checkDecoder() {
   assert(!('weather' in snapshot));
   assert.equal(snapshot.mirabox.online, null);
   assert.equal(snapshot.mirabox.layoutId, layoutId);
+  const withPrivateMira = contract.readPcSnapshot({
+    ...fixture, localMiraBox: localMira, mirabox: {...fixture.mirabox, profileTitle: localMira.profileTitle,
+      profileRecords: localMira.profiles, deviceActive: localMira.deviceActive, selected: localMira.selected, following: true,
+      syncRevision, settings: syncingMira.settings,
+      slots: [{index: 7, label: '웹', runnable: true, title: '테스트 링크', art: fixtureArt}]},
+  });
+  assert.equal(withPrivateMira.localMiraBox, undefined);
+  assert.equal(withPrivateMira.mirabox.profileTitle, undefined);
+  assert.equal(withPrivateMira.mirabox.profileRecords, undefined);
+  assert.equal(withPrivateMira.mirabox.deviceActive, undefined);
+  assert.equal(withPrivateMira.mirabox.selected, undefined);
+  assert.equal(withPrivateMira.mirabox.following, undefined);
+  assert.equal(withPrivateMira.mirabox.syncRevision, undefined);
+  assert.equal(withPrivateMira.mirabox.settings, undefined);
+  assert.deepEqual(withPrivateMira.mirabox.slots, [{index: 7, label: '웹', runnable: true}]);
+  const localDeck = contract.readLocalMiraBox({
+    ...localMira, slots: [...localMira.slots, {index: 7, kind: '앱'}, {index: 32, kind: '앱'}],
+  });
+  assert.equal(localDeck.slots.length, 5);
+  assert.equal(localDeck.slots[0].art, 'data:image/png;base64,' + fixtureArt);
+  assert.equal(localDeck.slots[1].art, null);
+  assert.equal(contract.readLocalMiraBox({...localMira, online: false}).layoutId, null);
+  assert.equal(contract.readLocalMiraBox({...localMira, hasPage: false}).slots.length, 0);
+  assert.deepEqual(localDeck.navigation.selected, firstLocation);
+  assert.deepEqual(localDeck.navigation.profiles[1].pages, [{ id: thirdPage, number: 1 }, { id: fourthPage, number: 2 }]);
+  assert.equal(contract.readLocalMiraBox({...localMira, following: undefined}).navigation, null, 'previous native replies still display their active page');
+  assert.equal(contract.readLocalMiraBox({...localMira, following: 'yes'}), null);
+  assert.equal(contract.readLocalMiraBox(manualMira).layoutId, null);
+  assert.equal(contract.readLocalMiraBox({...manualMira, deviceActive: thirdLocation}).layoutId, null);
+  assert.equal(contract.readLocalMiraBox({...localMira, deviceActive: secondLocation}).layoutId, null);
+  assert.equal(contract.readLocalMiraBox(syncingMira).syncRevision, syncRevision);
+  assert.equal(contract.readLocalMiraBox({...syncingMira, online: null}).syncRevision, null);
+  assert.equal(contract.readLocalMiraBox({...syncingMira, syncRevision: '../unsafe'}).syncRevision, null);
+  assert.deepEqual(contract.readLocalMiraBox({...syncingMira, settings: { ...syncingMira.settings, monitorId,
+    monitors: [executionDisplay, {...executionDisplay, label: 'Duplicate'}, { id: '../unsafe', label: 'Invalid' }],
+  }}).settings, { syncDevice: true, monitorId, monitors: [executionDisplay] });
+  const unknownSelection = contract.readLocalMiraBox({...localMira, selected: {...firstLocation, pageId: thirdPage}});
+  assert.equal(unknownSelection.hasPage, false);
+  assert.equal(unknownSelection.slots.length, 0);
+  const numberedPages = Array.from({ length: 257 }, (_, index) => ({ id: (index + 10).toString(16).padStart(32, '0'), number: index + 1 }));
+  const catalogue = Array.from({ length: 17 }, (_, index) => ({ id: (index + 10).toString(16).padStart(32, '0'), pages: numberedPages }));
+  const bounded = contract.readLocalMiraBox({...localMira, profiles: catalogue});
+  assert.equal(bounded.navigation.profiles.length, 16);
+  assert.equal(bounded.navigation.profiles[0].pages.length, 256);
+  const malformed = contract.readLocalMiraBox({...localMira, profiles: [
+    { ...localMira.profiles[0], preferredPageId: '../bad', pages: [{ id: '../bad', number: 1 }, { id: firstPage, number: 1 },
+      { id: thirdPage, number: 1 }, { id: firstPage, number: 2 }] },
+    { ...localMira.profiles[0], title: 'Duplicate profile' },
+    { id: '../path', pages: numberedPages },
+  ]});
+  assert.deepEqual(malformed.navigation.profiles, [{ id: firstProfile, title: '테스트 프로필', preferredPageId: firstPage,
+    pages: [{ id: firstPage, number: 1 }] }]);
   for (const invalidLayout of [undefined, 0, -1, '2', 3.5, Number.MAX_SAFE_INTEGER + 1]) {
     assert.equal(readPcSnapshot({ ...fixture, mirabox: { ...fixture.mirabox, layoutId: invalidLayout } }).mirabox.layoutId, null);
   }
@@ -319,6 +410,11 @@ async function checkPanels(sample) {
     const mira = view.root.findByType(panels.MiraBoxPanel);
     const usage = view.root.findByType(panels.UsagePanel);
     const system = view.root.findByType(panels.SystemPanel);
+    const marked = (panel, token) => panel.findAll(node => typeof node.type === 'string' && node.props['data-widget-part'] === token);
+    for (const [panel, tokens] of [[system, ['cpu', 'gpu', 'memory', 'disks', 'network', 'speed-test', 'sensors']],
+      [calendar, ['weekends', 'adjacent-dates']], [weather, ['date']], [usage, ['credits', 'history']], [mira, ['counts', 'legend']]]) {
+      for (const token of tokens) assert(marked(panel, token).length > 0, `widget settings require content marked ${token}`);
+    }
     assert.equal(heading(calendar), '2024년 2월');
     assert.equal(calendar.findByProps({ 'aria-current': 'date' }).props.dateTime, '2024-02-29');
     assert.equal(calendar.findAllByType('td').length, 42);
@@ -367,6 +463,7 @@ async function checkPanels(sample) {
     await act(async () => view.update(render({ ...sample, mirabox: { ...sample.mirabox, layoutId: null } })));
     assert(mira.findAllByType('li').every(slot => slot.findAllByType('button').length === 0), 'a legacy layout can be viewed without executing keys');
     const dock = view.root.findByType(panels.DockPanel);
+    for (const token of ['web-shortcuts', 'app-shortcuts', 'tool-shortcuts']) assert(marked(dock, token).length > 0, token);
     assert(dock.findAllByType('button').every(button => button.props.disabled));
     assert(dock.findAllByType('a').some(link => link.props.href === 'https://chatgpt.com/'));
     await act(async () => view.update(render(sample, true)));
@@ -663,7 +760,7 @@ async function checkAccountAndBridge() {
   const device = (hex, model, revision = layoutId) => ({
     id: hex.repeat(32),
     get: key => key === 'sample' ? JSON.stringify({
-      ...fixture, system: { ...fixture.system, cpuName: model }, mirabox: { ...fixture.mirabox, layoutId: revision },
+      ...fixture, system: { ...fixture.system, cpuName: model, hardware }, mirabox: { ...fixture.mirabox, layoutId: revision },
     }) : undefined,
   });
   let view;
@@ -671,8 +768,17 @@ async function checkAccountAndBridge() {
   try {
     assert.equal(accounts[0].query.source, 'users/account-a/pcWidgetDevices');
     assert.equal(messages.length, 0, 'a normal page cannot send native requests');
+    const everyday = view.root.findByProps({ 'aria-labelledby': 'everyday-widgets-title' });
+    assert.deepEqual(everyday.findAllByType('a').map(link => link.props.href), [
+      'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:bucket', 'propig-widgets:memo',
+      'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit', 'propig-widgets:habit-daily',
+    ], 'the PC widget page launches each independent everyday widget');
+    const settingsLink = label => view.root.findByProps({ 'aria-label': `${label} Windows 위젯 설정` });
+    assert.equal(settingsLink('시스템 정보').props.href, 'propig-widgets:settings/system');
+    assert.equal(renderedText(settingsLink('시스템 정보')), 'Windows 위젯 설정');
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8), device('a', 'A primary')] }));
     assert.match(renderedText(view.root), /A primary/);
+    assert.doesNotMatch(renderedText(view.root), /Fixture board|DDR5/, 'new hardware details appear only in the native widget');
     const chooser = view.root.findByProps({ 'aria-label': '표시할 PC' });
     await act(async () => chooser.props.onChange({ target: { value: 'b'.repeat(32) } }));
     assert.match(renderedText(view.root), /A secondary/);
@@ -729,6 +835,8 @@ async function checkAccountAndBridge() {
     try {
       for (const { id, label } of contract.pcPanels) {
         await act(async () => choosePanel(label).props.onClick());
+        assert.equal(settingsLink(label).props.href, `propig-widgets:settings/${id}`);
+        assert.equal(renderedText(settingsLink(label)), '위젯 설정');
         assert.equal(window.location.searchParams.get('panel'), id, `Windows must detach the visible ${id} panel`);
         assert.equal(window.location.searchParams.get('keep'), '1');
         assert.equal(window.location.hash, '#pc');
@@ -745,20 +853,32 @@ async function checkAccountAndBridge() {
     }
   } finally { await act(async () => view.unmount()); }
 
-  const response = (id, data) => bridge.dispatchEvent(new MessageEvent('message', {
-    data: { version: 1, requestId: id, type: 'pc-widget-state', data: { sample: data, sharing: false } },
+  const response = (id, data, localMiraBox, result) => bridge.dispatchEvent(new MessageEvent('message', {
+    data: { version: 1, requestId: id, type: 'pc-widget-state', data: { sample: data, sharing: false }, localMiraBox, result },
   }));
   auth.currentUser = { uid: 'account-a' };
   const first = '2f72dd63-74df-4768-ad80-836fb7f73122';
   const second = '962b86f5-5b40-4120-b4ec-a93f0faedd13';
   await act(async () => { view = create(element(Board, { requestId: first })); });
   try {
+    assert.equal(view.root.findAllByProps({ 'aria-labelledby': 'everyday-widgets-title' }).length, 0,
+      'the everyday catalog must not take space in an independent widget');
+    assert(!view.root.findAllByType('a').some(link => link.props.href?.startsWith('propig-widgets:settings/')),
+      'standalone widgets use their native caption settings button');
     assert.equal(accounts.length, 2, 'native panel reads its own PC');
     assert.deepEqual(messages[0], { version: 1, requestId: first, type: 'pc-widget-read' });
     await act(async () => { response(second, fixture); response(first, { version: 2 }); });
     assert.doesNotMatch(renderedText(view.root), /Fixture CPU/);
-    await act(async () => response(first, fixture));
-    assert.match(renderedText(view.root), /Fixture CPU/);
+    await act(async () => response(first, { ...fixture, system: { ...fixture.system, hardware } }, localMira));
+    assert.doesNotMatch(renderedText(view.root), /테스트 프로필|두 번째 프로필|테스트 링크/);
+    const section = part => view.root.findAllByType('details').find(node => node.props['data-widget-part'] === part);
+    assert.equal(section('cpu').props.open, true);
+    assert.match(renderedText(section('cpu')), /Fixture CPU · 16코어 · 32스레드/);
+    assert.equal(section('memory').props.open, undefined);
+    assert.match(renderedText(section('memory')), /DDR5.*64 GiB.*16 GiB.*6,000 MT\/s/);
+    assert.equal(section('motherboard').props.open, undefined);
+    assert.match(renderedText(section('motherboard')), /Fixture maker/);
+    assert.match(renderedText(section('operating-system')), /26100/);
     await act(async () => view.root.findByProps({ 'aria-expanded': false }).props.onClick());
     const share = view.root.findAllByType('button').find(button => renderedText(button) === '이 PC를 내 웹에 공유');
     await act(async () => share.props.onClick());
@@ -776,6 +896,92 @@ async function checkAccountAndBridge() {
     assert.deepEqual(messages.at(-1), {
       version: 1, requestId: second, type: 'pc-widget-action', target: 'key/' + layoutId + '/31',
     });
+    await act(async () => response(first, fixture, localMira, '오래된 응답'));
+    assert.doesNotMatch(renderedText(view.root), /테스트 프로필|오래된 응답/);
+    await act(async () => response(second, fixture, localMira, '준비됨'));
+    assert.equal(view.root.findAllByType('li').length, 32);
+    assert.match(renderedText(view.root), /테스트 프로필/);
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /준비됨/);
+    const clickLocal = view.root.findByProps({ 'aria-label': '8번 키, 테스트 링크 실행' }).props.onClick;
+    const beforePress = messages.length;
+    await act(async () => { clickLocal(); clickLocal(); });
+    assert.equal(messages.length, beforePress + 1, 'only one local key action can be pending');
+    assert.equal(messages.at(-1).target, 'mira-key/' + localMira.layoutId + '/7');
+    await act(async () => response(second, fixture, localMira));
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /요청하는 중/);
+    const changed = {...localMira, layoutId: localMira.layoutId + 2};
+    await act(async () => response(second, fixture, changed, '키 배치가 변경되었습니다.'));
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /키 배치가 변경/);
+    const refresh = view.root.findAllByType('button').find(button => renderedText(button) === '새로고침');
+    await act(async () => refresh.props.onClick());
+    assert.equal(messages.at(-1).type, 'pc-widget-read');
+    assert.doesNotMatch(renderedText(view.root.findByProps({role: 'status'})), /키 배치가 변경/);
+    await act(async () => view.root.findByProps({ 'aria-label': '31번 키, 테스트 알림 실행 확인' }).props.onClick());
+    assert.equal(messages.at(-1).target, 'mira-key/' + changed.layoutId + '/30');
+    await act(async () => response(second, fixture, {...changed, online: false}, '기기 오프라인'));
+    assert.equal(view.root.findAllByProps({ 'aria-label': '8번 키, 테스트 링크 실행' }).length, 0);
+    await act(async () => response(second, fixture, changed));
+    const tab = view.root.findByProps({ role: 'tab', 'aria-label': '두 번째 프로필' });
+    const browseClick = tab.props.onClick;
+    const beforeBrowse = messages.length;
+    await act(async () => { browseClick(); browseClick(); });
+    assert.equal(messages.length, beforeBrowse + 1, 'a browse request shares the local key action lock');
+    assert.deepEqual(messages.at(-1), {
+      version: 1, type: 'pc-widget-action', requestId: second, target: `mira-view/${secondProfile}/${thirdPage}`,
+    });
+    await act(async () => response(second, fixture, manualMira, ''));
+    assert.equal(tab.props['aria-selected'], true);
+    assert.match(renderedText(view.root.findByProps({ role: 'status' })), /둘러보는 중/);
+    assert.equal(view.root.findAllByType('li').length, 32);
+    assert.match(view.root.findAllByType('li')[31].props.title, /둘러보는 키/);
+    assert.equal(view.root.findAllByType('li').flatMap(row => row.findAllByType('button')).length, 0);
+    await act(async () => response(second, fixture, {...manualMira, deviceActive: thirdLocation}));
+    assert.equal(tab.props['data-device-active'], true);
+    assert.equal(view.root.findAllByType('li').flatMap(row => row.findAllByType('button')).length, 0);
+    const returnButton = view.root.findAllByType('button').find(button => renderedText(button) === '기기 활성 페이지로 돌아가기');
+    await act(async () => returnButton.props.onClick());
+    assert.equal(messages.at(-1).target, 'mira-follow');
+    await act(async () => response(second, fixture, {...changed, selected: secondLocation, deviceActive: secondLocation, slots: []}, ''));
+    assert.equal(view.root.findByProps({ role: 'tab', 'aria-label': '테스트 프로필 · 기기 활성' }).props['aria-selected'], true);
+    assert.equal(view.root.findByProps({ 'aria-label': '다음 페이지' }).props['aria-disabled'], true);
+    const enabled = { ...syncingMira, updatedAt: Date.now() };
+    const disabled = {...enabled, settings: {...enabled.settings, syncDevice: false }};
+    await act(async () => response(second, fixture, disabled, ''));
+    const sync = () => view.root.findByProps({ type: 'checkbox' });
+    assert.equal(sync().props.checked, false);
+    await act(async () => sync().props.onChange({target: {checked: true}}));
+    assert.equal(messages.at(-1).target, 'mira-sync-on');
+    await act(async () => response(second, fixture, enabled, '동기화 켜짐'));
+    assert.equal(sync().props.checked, true);
+    await act(async () => view.root.findByProps({ 'aria-label': '다음 페이지' }).props.onClick());
+    assert.equal(messages.at(-1).target, `mira-sync/${syncRevision}/${firstProfile}/${secondPage}`);
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /기기에서 결과를 확인하는 중/);
+    await act(async () => response(second, fixture, enabled));
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /기기에서 결과를 확인하는 중/);
+    const switched = { ...enabled, selected: secondLocation, deviceActive: secondLocation };
+    await act(async () => response(second, fixture, switched, '같은 Stream Dock XL에서 요청한 프로필과 페이지를 확인했습니다.'));
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /요청한 프로필과 페이지를 확인/);
+    await act(async () => view.root.findByProps({ role: 'tab', 'aria-label': '두 번째 프로필' }).props.onClick());
+    assert.equal(messages.at(-1).target, `mira-sync/${syncRevision}/${secondProfile}/${thirdPage}`);
+    await act(async () => response(second, fixture, switched, 'Stream Dock 제어판을 열어 주세요.'));
+    assert.match(renderedText(view.root.findByProps({role: 'status'})), /제어판을 열어/);
+    const select = () => view.root.findByType('select');
+    assert.equal(select().props.value, '');
+    await act(async () => select().props.onChange({target: {value: monitorId}}));
+    assert.equal(messages.at(-1).target, `mira-monitor/${monitorId}`);
+    await act(async () => response(second, fixture, {...switched, settings: {...enabled.settings, monitorId, monitors: []}}, ''));
+    assert.equal(select().props.value, monitorId);
+    assert.match(renderedText(view.root), /모니터 연결이 끊겨 Windows 기본 위치/);
+    await act(async () => select().props.onChange({target: {value: ''}}));
+    assert.equal(messages.at(-1).target, 'mira-monitor/default');
+    await act(async () => response(second, fixture, {...enabled, online: false}, ''));
+    assert.equal(view.root.findByProps({ 'aria-label': '다음 페이지' }).props['aria-disabled'], true);
+    assert.match(renderedText(view.root), /위젯에서 둘러보려면 기기 동기화를 꺼/);
+    await act(async () => sync().props.onChange({target: {checked: false}}));
+    assert.equal(messages.at(-1).target, 'mira-sync-off');
+    await act(async () => response(second, fixture, disabled, ''));
+    await act(async () => view.root.findByProps({ 'aria-label': '다음 페이지' }).props.onClick());
+    assert.equal(messages.at(-1).target, `mira-view/${firstProfile}/${secondPage}`);
   } finally {
     await act(async () => view.unmount());
     window.location.search = '';
@@ -918,6 +1124,13 @@ async function main() {
   console.log('PASS PC widgets: temperature sources, market registration and launch, KST rollover, account changes, device-scoped key links and native session isolation.');
 }
 
+function forecastPayload(station, start) {
+  const sources = [{ id: 3, observation_type: 'forecast', wmo_station_id: station }];
+  const weather = Array.from({ length: 168 }, (_, hour) => ({ source_id: 3, timestamp: new Date(start + hour * 3_600_000).toISOString(),
+    temperature: hour % 24 - 3, precipitation_probability_6h: hour < 24 ? 0 : null, icon: 'clear-day' }));
+  return { sources, weather };
+}
+
 async function checkForecast() {
   const { forecastCities, forecastUrl, startOfKoreanDay, koreanDate, parseForecast, describeForecast, loadForecast } = forecast;
   const seoul = forecastCities[0], start = startOfKoreanDay(sourceTime);
@@ -926,10 +1139,7 @@ async function checkForecast() {
   assert.equal(url.searchParams.get('tz'), 'Asia/Seoul');
   assert.equal(url.searchParams.get('wmo_station_id'), seoul.station);
   assert.equal(koreanDate(start), '2024-02-29');
-  const stations = [{ id: 3, observation_type: 'forecast', wmo_station_id: seoul.station }];
-  const rows = Array.from({ length: 168 }, (_, hour) => ({ source_id: 3, timestamp: new Date(start + hour * 3_600_000).toISOString(),
-    temperature: hour % 24 - 3, precipitation_probability_6h: hour < 24 ? 0 : null, icon: 'clear-day' }));
-  const payload = { sources: stations, weather: rows };
+  const payload = forecastPayload(seoul.station, start);
   const result = describeForecast(parseForecast(payload, seoul, sourceTime), sourceTime);
   assert.equal(result.days.length, 7);
   assert.equal(result.days[0].high, 20);
@@ -937,7 +1147,7 @@ async function checkForecast() {
   assert.equal(result.days[0].rain, 0);
   assert.equal(result.days[1].rain, null);
   assert.throws(() => parseForecast(payload, forecastCities[1], sourceTime));
-  assert.throws(() => parseForecast({ sources: stations, weather: [] }, seoul, sourceTime));
+  assert.throws(() => parseForecast({ ...payload, weather: [] }, seoul, sourceTime));
   const originalFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (target, options) => { requests.push({target, options}); return {ok:true, json: async () => payload}; };
@@ -953,4 +1163,408 @@ async function checkForecast() {
     assert.equal(forecast.readCachedForecast(seoul).fetchedAt, first.fetchedAt);
   } finally { globalThis.fetch = originalFetch; }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+// Run with --responsive and CHROME_PATH (or an installed Playwright Chromium).
+// Only account I/O is replaced. The widgets, controls and bundled CSS modules are the app's own.
+async function checkResponsiveWidgets() {
+  const { chromium } = runtime('playwright-core');
+  const services = {
+    '@/contexts/AuthContext': "export const useAuth = () => ({currentUser: document.documentElement.dataset.desktopWidget === 'clock' ? null : {uid: 'widget-fixture'}})",
+    '@/firebase/config': "export const auth = {currentUser: {uid: 'widget-fixture'}}, db = {}, ensureFirestorePersistence = async () => {}",
+    '@/hooks/useStickyNotes': `
+      export function subscribeStickyNotes(_, next) {
+        const notes = ['검토 메모', '공유 일정', '내용이 긴 메모', '회의 기록', '보관한 메모'].map((title, index) => ({
+          id: 'note-' + index, content: title + '\\n' + (index ? '본문 ' + index : '확인할 본문'),
+          isPinned: !index, isArchived: index === 4, tags: [], updatedAt: 10 - index, color: 'sun',
+        }));
+        window.memoSnapshot = cached => next(notes, cached);
+        window.memoSnapshot(Boolean(window.memoOffline));
+        return () => { window.memoSnapshot = undefined; };
+      }
+      export function startStickyNoteText() { return { id: 'new', content: '' }; }
+      export async function saveStickyNoteText(_, note) {
+        if (window.memoOffline) throw new Error('오프라인');
+        (window.memoWrites ||= []).push(note);
+      }
+    `,
+  };
+  const { outputFiles } = await runtime('esbuild').build({
+    absWorkingDir: repo, bundle: true, write: false, outfile: 'widget-fixture.js', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    plugins: [{ name: 'widget-fixtures', setup(build) {
+      build.onResolve({ filter: /^@\// }, ({ path }) => Object.hasOwn(services, path) ? { path, namespace: 'fixture' } : undefined);
+      build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: services[path] }));
+    } }],
+    stdin: { loader: 'tsx', resolveDir: repo, contents: `
+      import {createRoot} from 'react-dom/client';
+      import {SystemPanel, MiraBoxPanel, StandaloneMiraBoxPanel} from './src/app/propig/pc-widgets/DevicePanels';
+      import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
+      import {WeatherPanel} from './src/app/propig/pc-widgets/WeatherPanel';
+      import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
+      import session from './src/components/desktop/DesktopSession.module.css';
+      import DesktopLayout from './src/app/propig/desktop/layout';
+      import Memo from './src/app/propig/desktop/_components/DesktopMemoWidget';
+      import Todo from './src/app/propig/desktop/_components/DesktopTodoWidget';
+      import {todoListService, TODO_ANYTIME_COMPLETION_KEY} from './src/services/todoListService';
+      todoListService.subscribeTasks = (_, next) => {
+        next([{id: 'done', title: '완료한 항목', categoryId: 'work', time: '08:30',
+          recurrence: {mode: 'unscheduled'}, completedDates: [TODO_ANYTIME_COMPLETION_KEY]}]);
+        return () => {};
+      };
+      todoListService.subscribeCategories = (_, next) => {
+        next([{id: 'work', label: '업무', color: '#338855'}]);
+        return () => {};
+      };
+      const root = createRoot(document.querySelector('#root'));
+      window.showWidget = (id, sample, desktop) => {
+        const content = {system: <SystemPanel system={sample.system} sensors={sample.sensors}/>,
+          mirabox: <MiraBoxPanel mirabox={sample.mirabox} onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
+          'mirabox-local': <StandaloneMiraBoxPanel deck={sample.localMira} summary={sample.mirabox} settings={false} waiting={false}
+            onSettings={() => {}} onControls={() => {}} onRefresh={() => { window.refreshCount = (window.refreshCount ?? 0) + 1; }}
+            onBrowse={(profile, page) => { (window.browsedDeckPages ||= []).push([profile, page]); }}
+            onFollow={() => { window.followedDeck = true; }}
+            onSyncChange={enabled => { window.toggledDeckSync = enabled; }}
+            onMonitorChange={id => { window.chosenDeckMonitor = id; }}
+            onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
+          calendar: <CalendarPanel/>, clock: <WeatherPanel externalLinks={false}/>, memo: <Memo/>,
+          'memo-list': <Memo key="memo-list" openNote={note => { window.openedMemo = note; }}/>,
+          'memo-note': <Memo key={'memo-' + sample.note.id} detached={sample.note} flushRequestId="fixture-memo"/>, todo: <Todo/>}[id];
+        const pc = ['system', 'calendar', 'clock', 'mirabox', 'mirabox-local'].includes(id);
+        const surface = pc ? <main className={board.board} data-compact={desktop || undefined} data-local-mira={id === 'mirabox-local' || undefined}>{content}</main> : content;
+        const viewport = pc && desktop ? <div className={session.workspace}>{surface}</div> : surface;
+        root.render(desktop ? <DesktopLayout>{viewport}</DesktopLayout> : viewport);
+      };
+    ` },
+  });
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || chromium.executablePath() });
+  try {
+    const context = await browser.newContext({ viewport: { width: 250, height: 360 } });
+    const errors = [];
+    const layoutErrors = new Set();
+    context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+    await context.route(/^https?:/, route => { errors.push('Unexpected network request: ' + route.request().url()); return route.abort(); });
+    const fixtureOrigin = 'https://widget-fixture.invalid/';
+    await context.route(fixtureOrigin, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Fixture</title>' }));
+    const forecastDate = new Date('2026-11-22T00:00:00Z');
+    const forecastWeek = forecastPayload(forecast.forecastCities[0].station, forecast.startOfKoreanDay(+forecastDate));
+    await context.route('https://api.brightsky.dev/weather?*', route => route.fulfill({
+      json: forecastWeek, headers: { 'Access-Control-Allow-Origin': '*' },
+    }));
+    async function open() {
+      const page = await context.newPage();
+      await page.goto(fixtureOrigin);
+      // The hosted app shell also supplies base table-cell padding.
+      await page.setContent('<!doctype html><html lang="ko"><meta charset="utf-8"><style>*,::before,::after{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}th{padding:14px 24px;text-align:left}td{padding:16px 24px}</style><div id="root"></div></html>');
+      await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
+      await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
+      return page;
+    }
+    const page = await open(), web = await open();
+    const sample = { system: workstationReadings({ drives, network }), sensors: fixture.sensors, mirabox: fixture.mirabox,
+      localMira: contract.readLocalMiraBox({...localMira, updatedAt: Date.now()}) };
+    async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
+      await target.evaluate(({ id, sample, desktop }) => {
+        if (desktop) document.documentElement.dataset.desktopWidget = id;
+        window.__geuttunWidgetGlass = desktop;
+        window.showWidget(id, sample, desktop);
+      }, { id, sample: { ...sample, note }, desktop });
+    }
+    // Reproduce the native host's per-document presentation contract while keeping React mounted.
+    async function hide(...parts) {
+      await page.evaluate(tokens => {
+        const html = document.documentElement;
+        html.dataset.widgetHidden = tokens.join(' ');
+        const style = document.querySelector('#widget-presentation') || document.head.appendChild(document.createElement('style'));
+        style.id = 'widget-presentation';
+        style.textContent = tokens.map(token => `[data-widget-part="${token}"]{display:none!important}`).join('\n');
+      }, parts);
+    }
+    async function checkSizes(id, selector, narrowColumns, wideColumns) {
+      const shapes = new Map();
+      const instance = await page.locator('#root > :first-child').elementHandle();
+      // At 125% WebView zoom a 220 DIP client area has 176 CSS px for its content.
+      // The 224px step also exercises the larger browser default font size.
+      for (const [width, height] of [[176, 170], [224, 200], [420, 360], [900, 650], [420, 360], [224, 200], [176, 170]]) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(enlarge => { document.documentElement.style.fontSize = enlarge ? '125%' : ''; }, width === 224);
+        const overflow = await page.evaluate(() => {
+          const limit = document.documentElement.clientWidth;
+          const nodes = [...document.querySelectorAll('main,section,form,button,input,textarea,select,progress,table,th,td,ul,ol,li,label,h1,h2')];
+          const outside = nodes.filter(node => {
+            const box = node.getBoundingClientRect();
+            return box.width > 1 && (box.x < -1 || box.right > limit + 1);
+          }).map(node => node.getAttribute('aria-label') || node.tagName);
+          if (document.documentElement.scrollWidth > limit + 1) outside.push('document');
+          if (document.documentElement.dataset.desktopWidget === 'calendar') {
+            for (const cell of document.querySelectorAll('table th')) {
+              const edges = cell.getBoundingClientRect();
+              const label = document.createRange();
+              label.selectNodeContents(cell);
+              if ([...label.getClientRects()].some(box => box.left < edges.left - 1 || box.right > edges.right + 1)) {
+                outside.push(cell.textContent);
+              }
+            }
+          }
+          for (const cell of document.querySelectorAll('[data-widget-part="forecast"] th[scope="row"]')) {
+            const edges = cell.getBoundingClientRect();
+            for (const date of cell.querySelectorAll('time, span')) {
+              const text = document.createRange();
+              text.selectNodeContents(date);
+              if ([...text.getClientRects()].some(box => box.left < edges.left - 1 || box.right > edges.right + 1)) {
+                outside.push(date.textContent);
+              }
+            }
+          }
+          const title = document.querySelector('input[aria-label="할 일 제목"]');
+          if (title) {
+            const style = getComputedStyle(title), canvas = document.createElement('canvas').getContext('2d');
+            canvas.font = style.font;
+            const available = title.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd);
+            if (canvas.measureText(title.placeholder).width > available + 1) outside.push('할 일 입력 안내');
+          }
+          return outside;
+        });
+        if (overflow.length) layoutErrors.add(`${id} at ${width}×${height}: ${[...new Set(overflow)].join(', ')}`);
+        const columns = await page.locator(selector).evaluateAll(nodes => {
+          const boxes = nodes.map(node => node.getBoundingClientRect()).filter(box => box.width && box.height);
+          return boxes.filter(box => Math.abs(box.y - boxes[0].y) <= 1).length;
+        });
+        if (shapes.has(width)) assert.equal(columns, shapes.get(width), `${id} restores its layout at ${width}px`);
+        shapes.set(width, columns);
+      }
+      const counts = [...shapes.values()];
+      assert.equal(counts[0], narrowColumns, `${id} at 176px`);
+      assert.equal(counts.at(-1), wideColumns, `${id} at 900px`);
+      assert.deepEqual(counts, [...counts].sort((a, b) => a - b), `${id} layout fits the available width`);
+      assert(await instance.evaluate(node => node.isConnected), `${id} keeps the same mounted surface`);
+      await instance.dispose();
+    }
+
+    async function checkShortLayout(name, area) {
+      await page.setViewportSize({ width: 420, height: 680 });
+      const tall = await area.boundingBox();
+      await page.setViewportSize({ width: 420, height: 360 });
+      const short = await area.boundingBox();
+      assert(tall && short && short.height < tall.height - 6, `${name} uses less vertical space in a short widget`);
+    }
+
+    await render(page, 'system');
+    await render(web, 'system', false);
+    const storage = page.getByRole('region', { name: '저장 공간' });
+    await storage.waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-widget-chrome'), 'glass');
+    assert.equal(await page.locator('main[data-compact]').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert(await page.locator('main[data-compact]').evaluate(element => parseFloat(getComputedStyle(element).paddingInlineStart) <= 10));
+    assert.equal(await page.getByRole('heading', { name: '시스템 정보', exact: true }).isVisible(), false);
+    assert(await web.getByRole('heading', { name: '시스템 정보', exact: true }).isVisible());
+    assert.equal(await web.locator('html').getAttribute('data-widget-chrome'), null);
+    await checkSizes('system', 'div[data-widget-part="cpu"],div[data-widget-part="gpu"]', 1, 2);
+    await checkShortLayout('System CPU card', page.locator('div[data-widget-part="cpu"]'));
+    await hide('disks', 'gpu');
+    assert.equal(await storage.isVisible(), false);
+    assert.equal(await page.getByRole('progressbar', { name: 'GPU 사용률' }).isVisible(), false);
+    assert(await page.getByRole('progressbar', { name: 'CPU 사용률' }).isVisible());
+    assert(await page.getByRole('button', { name: '속도 측정' }).isEnabled());
+    await page.getByRole('button', { name: '속도 측정' }).click({ trial: true });
+    assert(await web.getByRole('region', { name: '저장 공간' }).isVisible());
+    await hide();
+    assert(await storage.isVisible());
+
+    await render(page, 'calendar');
+    await page.getByRole('cell').first().waitFor();
+    const previousMonth = await page.getByRole('heading', { level: 2 }).textContent();
+    await page.getByRole('button', { name: '다음 달' }).click();
+    const selectedMonth = await page.getByRole('heading', { level: 2 }).textContent();
+    assert.notEqual(selectedMonth, previousMonth);
+    await checkSizes('calendar', 'thead th', 7, 7);
+    assert.equal(await page.getByRole('heading', { level: 2 }).textContent(), selectedMonth);
+    await hide('weekends', 'adjacent-dates');
+    assert.equal(await page.getByRole('columnheader').count(), 5);
+    await page.getByRole('button', { name: '다음 달' }).click();
+    await page.getByRole('button', { name: '오늘' }).click();
+    await hide();
+    assert.equal(await page.getByRole('columnheader').count(), 7);
+
+    await page.clock.setFixedTime(forecastDate);
+    await render(page, 'clock');
+    await page.getByRole('table', { name: '7일 예보' }).waitFor();
+    assert.equal(await page.getByRole('rowheader').count(), 7);
+    await checkSizes('clock forecast', 'thead th', 4, 4);
+    await checkShortLayout('Weekly weather', page.getByRole('table', { name: '7일 예보' }));
+    const lastForecast = page.getByRole('rowheader').last();
+    const scroller = page.locator('main[data-compact]');
+    await scroller.hover();
+    await page.mouse.wheel(0, 580);
+    await page.waitForFunction(() => document.querySelector('main[data-compact]').scrollTop > 0);
+    const row = await lastForecast.boundingBox(), viewport = await scroller.boundingBox();
+    assert(row && viewport && row.y >= viewport.y && row.y + row.height <= viewport.y + viewport.height,
+      'Wheel scrolling in a signed-in short widget reveals the last forecast inside the viewport');
+
+    await render(page, 'mirabox');
+    const lastKey = page.getByRole('button', { name: '32번 키, 폴더 실행 확인' });
+    await lastKey.waitFor();
+    await checkSizes('mirabox', 'ol > li', 4, 8);
+    await lastKey.click();
+    assert.deepEqual(await page.evaluate(() => window.pressedKey), [31, layoutId], 'resizing keeps keys tied to their original device positions');
+
+    await page.setViewportSize({width: 782, height: 468}); // 800×520 DIPs minus the native frame and resize edges.
+    sample.localMira.updatedAt = Date.now();
+    await render(page, 'mirabox-local');
+    const localGrid = page.getByRole('list', {name: '선택한 페이지 키 배치'});
+    const cells = localGrid.locator('li');
+    await localGrid.waitFor();
+    assert.equal(await cells.count(), 32);
+    const shell = page.locator('main[data-local-mira]');
+    const height = await shell.evaluate(el => [el.scrollHeight, el.clientHeight]);
+    assert(height[0] <= height[1] + 1, `all keys and the status fit the default client area (${height.join(' / ')}px)`);
+    const painted = cells.nth(7).locator('img');
+    await painted.waitFor();
+    assert(await painted.evaluate(el => el.complete && el.naturalWidth > 0), 'profile key art reaches the rendered key');
+    assert.equal(await cells.nth(8).locator('svg').count(), 1, 'absent profile art uses the kind icon');
+    await cells.nth(21).locator('svg').waitFor();
+    assert.equal(await cells.nth(21).getAttribute('data-mode'), 'hardware');
+    assert.equal(await cells.nth(22).getAttribute('data-mode'), 'empty');
+    const refresh = page.getByRole('button', {name: '새로고침'});
+    await page.keyboard.press('Tab');
+    assert(await refresh.evaluate(el => el === document.activeElement), 'refresh is reachable with Tab');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.refreshCount), 1);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    const activeTab = page.getByRole('tab', {name: '테스트 프로필 · 기기 활성'});
+    const secondTab = page.getByRole('tab', {name: '두 번째 프로필'});
+    assert(await activeTab.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('ArrowRight');
+    assert(await secondTab.evaluate(el => el === document.activeElement));
+    assert.equal(await secondTab.getAttribute('aria-selected'), 'false', 'moving keyboard focus does not switch pages');
+    await page.keyboard.press('Home');
+    assert(await activeTab.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('End');
+    await page.keyboard.press('Space');
+    assert.deepEqual(await page.evaluate(() => window.browsedDeckPages), [[secondProfile, thirdPage]]);
+    const previousPage = page.getByRole('button', {name: '이전 페이지'});
+    const nextPage = page.getByRole('button', {name: '다음 페이지'});
+    assert.equal(await previousPage.getAttribute('aria-disabled'), 'true');
+    await previousPage.press('Enter');
+    assert.equal(await page.evaluate(() => window.browsedDeckPages.length), 1);
+    await nextPage.press('Enter');
+    assert.deepEqual(await page.evaluate(() => window.browsedDeckPages.at(-1)), [firstProfile, secondPage]);
+    const localKey = page.getByRole('button', {name: '8번 키, 테스트 링크 실행'});
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    assert(await localKey.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Space');
+    assert.deepEqual(await page.evaluate(() => window.pressedKey), [7, localMira.layoutId]);
+    const activeDeck = sample.localMira;
+    sample.localMira = contract.readLocalMiraBox({...manualMira, deviceActive: secondLocation, updatedAt: Date.now()});
+    await render(page, 'mirabox-local');
+    await page.getByText('기기 활성 · 테스트 프로필 · 2페이지').waitFor();
+    assert.equal(await secondTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await cells.locator('button').count(), 0);
+    assert.equal(await cells.count(), 32);
+    const returnToDevice = page.getByRole('button', {name: '기기 활성 페이지로 돌아가기'});
+    await returnToDevice.press('Enter');
+    assert(await page.evaluate(() => window.followedDeck));
+    sample.localMira = activeDeck;
+    await render(page, 'mirabox-local');
+    await checkSizes('standalone MiraBox', 'ol > li', 8, 8);
+
+    sample.localMira = contract.readLocalMiraBox({ ...syncingMira, updatedAt: Date.now(),
+      settings: { ...syncingMira.settings, syncDevice: false } });
+    await render(page, 'mirabox-local');
+    await page.getByText('MiraBox 로컬 설정 · 기기 동기화 끔').click();
+    const syncToggle = page.getByRole('checkbox', {name: '기기 동기화'});
+    await syncToggle.click();
+    assert.equal(await page.evaluate(() => window.toggledDeckSync), true);
+    const monitorChoice = page.getByRole('combobox', {name: '실행 모니터'});
+    assert.equal(await monitorChoice.inputValue(), '');
+    await monitorChoice.selectOption(monitorId);
+    assert.equal(await page.evaluate(() => window.chosenDeckMonitor), monitorId);
+    sample.localMira = contract.readLocalMiraBox({ ...syncingMira, updatedAt: Date.now(), online: false,
+      settings: { ...syncingMira.settings, monitorId, monitors: [] } });
+    await render(page, 'mirabox-local');
+    await page.getByText('선택한 모니터 연결이 끊겨 Windows 기본 위치를 사용합니다.').waitFor();
+    assert.equal(await monitorChoice.inputValue(), monitorId);
+    assert.equal(await nextPage.getAttribute('aria-disabled'), 'true');
+    await checkSizes('MiraBox local device settings', 'ol > li', 8, 8);
+
+    await render(page, 'memo-list');
+    await page.getByRole('button', { name: '검토 메모 열기' }).waitFor();
+    await checkSizes('memo list', 'ul[aria-label="메모 목록"] > li', 1, 3);
+    await hide('memo-body', 'memo-pin');
+    assert.equal(await page.getByText('확인할 본문', { exact: true }).isVisible(), false);
+    await hide();
+    assert(await page.getByText('확인할 본문', { exact: true }).isVisible());
+    await page.keyboard.press('Control+f');
+    const search = page.getByRole('searchbox', { name: '메모 검색' });
+    assert(await search.evaluate(input => input === document.activeElement));
+    await search.fill('확인할 본문');
+    assert.equal(await page.getByRole('listitem').count(), 1);
+    await page.getByRole('button', { name: '검토 메모 열기' }).click();
+    assert.deepEqual(await page.evaluate(() => window.openedMemo), { id: 'note-0', creation: false });
+    await page.keyboard.press('Control+n');
+    assert.deepEqual(await page.evaluate(() => window.openedMemo), { id: 'new', creation: true });
+    await page.getByRole('button', { name: '보관함' }).click();
+    await page.getByRole('button', { name: '보관한 메모 복원' }).click();
+    assert.deepEqual(await page.evaluate(() => [window.memoWrites.at(-1).id, window.memoWrites.at(-1).archive]), ['note-4', false]);
+    await page.getByRole('button', { name: '전체 메모' }).click();
+
+    await page.evaluate(() => {
+      window.memoBridge = new EventTarget();
+      window.memoBridge.postMessage = message => { window.memoReply = message; };
+      window.chrome ||= {};
+      window.chrome.webview = window.memoBridge;
+    });
+    await render(page, 'memo-note');
+    const editor = page.getByRole('textbox', { name: '메모 내용' });
+    await editor.waitFor();
+    await page.getByRole('button', { name: '색상' }).click();
+    await page.getByRole('button', { name: '보라' }).click();
+    await editor.fill('크기를 바꾸며 편집');
+    await page.setViewportSize({ width: 176, height: 170 });
+    assert(await editor.evaluate(input => input === document.activeElement));
+    assert.equal(await editor.inputValue(), '크기를 바꾸며 편집');
+    await page.waitForFunction(() => window.memoWrites?.some(note => note.content === '크기를 바꾸며 편집' && note.color === 'violet'));
+
+    await editor.fill('닫기 직전의 마지막 입력');
+    await page.evaluate(() => window.memoBridge.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'workspace-memo-flush', requestId: 'fixture-memo', version: 1 },
+    })));
+    await page.waitForFunction(() => window.memoReply?.type === 'workspace-memo-flushed');
+    assert.equal(await page.evaluate(() => window.memoWrites.at(-1).content), '닫기 직전의 마지막 입력');
+
+    await page.evaluate(() => { window.memoOffline = true; window.memoSnapshot(true); });
+    await editor.fill('오프라인에서 쓴 초안');
+    await web.evaluate(() => { window.memoOffline = true; });
+    await render(web, 'memo-note');
+    assert.equal(await web.getByRole('textbox', { name: '메모 내용' }).inputValue(), '오프라인에서 쓴 초안');
+    await render(page, 'memo-list');
+    await page.getByRole('button', { name: '오프라인에서 쓴 초안 열기' }).waitFor();
+    await web.evaluate(() => { window.memoOffline = false; window.memoSnapshot(false); });
+    await web.waitForFunction(() => window.memoWrites?.at(-1)?.content === '오프라인에서 쓴 초안');
+    await page.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('geuttun-memo-draft:')));
+    await page.evaluate(() => { window.memoOffline = false; });
+
+    await render(page, 'todo');
+    const task = page.getByRole('checkbox', { name: '완료한 항목' });
+    assert.equal(await task.isVisible(), false);
+    await page.locator('summary').filter({ hasText: '완료한 할 일' }).click();
+    await task.waitFor();
+    const title = page.getByRole('textbox', { name: '할 일 제목' });
+    await title.fill('작성 중');
+    await hide('todo-completed', 'todo-date');
+    assert.equal(await task.isVisible(), false);
+    await checkSizes('todo composer', 'section[aria-label="오늘 일정"],section[aria-label="상시 할 일"]', 1, 2);
+    assert(await title.evaluate(input => input === document.activeElement), 'resizing keeps focus in the task title');
+    assert.equal(await title.inputValue(), '작성 중');
+    assert(await page.getByRole('button', { name: '추가', exact: true }).isEnabled());
+    await hide();
+    assert(await task.isChecked());
+    await task.click({ trial: true }); // The restored task remains reachable below the composer in a short window.
+    assert.deepEqual([...layoutErrors], [], 'visible controls and text must fit their resized window and cells');
+    assert.deepEqual(errors, []);
+    console.log('PASS Chromium widget resizing, MiraBox keyboard navigation, notes search, detached launch, auto-save, close flush, offline recovery, editor focus and web isolation.');
+  } finally { await browser.close(); }
+}
+
+const verify = process.argv.includes('--responsive') ? checkResponsiveWidgets : main;
+verify().catch(error => { console.error(error); process.exitCode = 1; });

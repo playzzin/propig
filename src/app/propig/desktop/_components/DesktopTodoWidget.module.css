@@ -1,28 +1,39 @@
 .widget {
-  --surface: #101a21;
-  --line: #2b3a44;
+  --surface: var(--widget-base);
+  --line: var(--widget-line);
   --accent: #99dcf7;
-  --muted: #a6b6c3;
+  --muted: var(--widget-muted);
+  --gutter: clamp(8px, 3%, 18px);
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  width: 100%;
-  height: 100%;
-  color: #edf5fa;
-  background: var(--surface);
   overflow: hidden;
 }
 
 .header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 14px 14px 12px;
+  padding: 12px var(--gutter);
   border-bottom: 1px solid var(--line);
-  background: #15252e;
+  background: var(--widget-card);
 }
+
+:global(html[data-widget-chrome='glass']) .widget {
+  --gutter: var(--widget-gutter);
+}
+
+:global(html[data-widget-chrome='glass']) .header {
+  gap: 6px;
+  padding-block: 6px;
+  border: 0;
+  background: transparent;
+}
+
+:global(html[data-widget-chrome='glass']) .header :is(.icon, h1) { display: none; }
+
+:global(html[data-widget-chrome='glass']) .composer { padding-block: 8px; gap: 6px; }
 
 .header h1,
 .groupHeading h2,
@@ -61,14 +72,18 @@
 }
 
 .sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin-inline-start: auto;
   white-space: nowrap;
 }
 
 .composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  padding: 12px 14px;
+  padding: 12px var(--gutter);
   border-bottom: 1px solid var(--line);
 }
 
@@ -77,15 +92,43 @@
   font-size: .82rem;
 }
 
-.addRow,
-.fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+.addRow {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
+.options[open] .fields { margin-block-start: 6px; }
+
+.disclosure {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px;
+  border-radius: 5px;
+  color: var(--accent);
+  font-size: .78rem;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+}
+
+.disclosure::-webkit-details-marker { display: none; }
+.disclosure svg { flex: none; }
+details[open] > .disclosure svg { transform: rotate(180deg); }
+.disclosure span {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
 .fields {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.25rem), 1fr));
+  gap: 8px;
 }
 
 .fields label {
@@ -110,7 +153,12 @@
 }
 
 .addRow input {
+  flex: 1 1 7.5rem;
   min-height: 36px;
+}
+
+.addRow button {
+  margin-inline-start: auto;
 }
 
 .composer button,
@@ -142,6 +190,7 @@
 }
 
 .composer :focus-visible,
+.disclosure:focus-visible,
 .notice button:focus-visible,
 .task:has(input:focus-visible) {
   outline: 2px solid var(--accent);
@@ -164,10 +213,15 @@
 }
 
 .list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-content: start;
+  align-items: start;
+  column-gap: 16px;
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 3px 12px 12px 14px;
+  padding: 3px var(--gutter) 12px;
 }
 
 .group {
@@ -176,6 +230,7 @@
 
 .groupHeading {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
@@ -195,6 +250,9 @@
   list-style: none;
 }
 
+.completed { margin-block-start: 5px; }
+.completed[open] .items { margin-block-start: 4px; }
+
 .task {
   display: flex;
   align-items: center;
@@ -203,11 +261,11 @@
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #172630;
+  background: var(--widget-card);
 }
 
 .task[data-completed='true'] {
-  background: #142028;
+  background: var(--surface);
 }
 
 .task input {
@@ -235,12 +293,21 @@
   padding: 6px 2px;
 }
 
-@media (max-height: 360px) {
+@media (max-height: 27rem) {
   .widget {
     overflow-y: auto;
   }
 
+  .header, .composer { gap: 5px; padding-block: 6px; }
+  .fields, .addRow { gap: 5px; }
+  .icon { width: 26px; height: 26px; flex-basis: 26px; }
+
+  .widget > * {
+    flex: none;
+  }
+
   .list {
     overflow-y: visible;
+    scrollbar-gutter: auto;
   }
 }

@@ -21,7 +21,7 @@ const resellerEntryPath = id => `${productPath}?ad=${id}#reseller-film`;
 const steps = [
   { id: 'pc-web', label: '그뚠웹', chapter: 0, variant: 0 },
   { id: 'mobile-web', label: '그뚠앱', chapter: 0, variant: 1 },
-  { id: 'global-web', label: '글로벌 연결', chapter: 0, variant: 2 },
+  { id: 'erp-settlement', label: 'ERP 정산', chapter: 0, variant: 2 },
   { id: 'payroll-documents', label: '급여·거래', chapter: 1, variant: 1 },
   { id: 'contract-documents', label: '계약·발주', chapter: 1, variant: 2 },
   { id: 'report-documents', label: '보고·증명', chapter: 1, variant: 3 },
@@ -31,7 +31,7 @@ const steps = [
   { id: 'pg-payment', label: 'PG 결제 연결', chapter: 1, variant: 7, flow: 'pg-payment' },
   { id: 'browser-agent', label: '브라우저 자동화', chapter: 1, variant: 8, flow: 'browser' },
   { id: 'task-agent', label: '에이전트 봇', chapter: 1, variant: 9, flow: 'agent' },
-  { id: 'youtube', label: 'YouTube 영상', chapter: 2, channel: 'youtube', duration: 20_000 },
+  { id: 'youtube', label: 'YouTube 영상', chapter: 2, channel: 'youtube', duration: 24_000 },
   { id: 'tiktok', label: 'TikTok 영상', chapter: 2, channel: 'tiktok', duration: 15_000 },
   { id: 'blog', label: '블로그 콘텐츠', chapter: 2, channel: 'blog', duration: 24_000 },
   { id: 'instagram', label: 'Instagram 웹툰', chapter: 2, channel: 'instagram', duration: 48_000 },
@@ -41,7 +41,7 @@ const steps = [
   { id: 'aliexpress', label: '알리익스프레스', chapter: 3, variant: 1, platform: 'aliexpress' },
   { id: 'temu', label: '테무', chapter: 3, variant: 1, platform: 'temu' },
 ];
-assert.equal(steps.reduce((sum, step) => sum + (step.duration || 12_000), 0), 311_000);
+assert.equal(steps.reduce((sum, step) => sum + (step.duration || 12_000), 0), 315_000);
 const candidates = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium'].filter(Boolean);
 let executablePath;
 for (const candidate of candidates) {
@@ -220,7 +220,7 @@ async function firstResellerFrame(page, ad, reducedMotion = false) {
   }, ad.id);
   const { source, elapsed, duration } = await playing.jsonValue();
   await playing.dispose();
-  assert.equal(source, `/videos/corp/reseller-${ad.image}.mp4`);
+  assert.equal(source, `/videos/corp/reseller-${ad.image}-motion.mp4`);
   assert.ok(elapsed < 3 && Math.abs(duration - 12) < .5, 'The ad starts with its first shot and decodes as a full episode.');
   const progressing = await page.waitForFunction(({ id, elapsed }) => {
     const video = document.querySelector(`video[data-reseller-video="${id}"]`);
@@ -369,7 +369,7 @@ try {
       await showcase.locator('[data-product-canvas]').scrollIntoViewIfNeeded();
       await page.clock.runFor(64);
       assert.equal(await showcase.getAttribute('data-playback-mode'), 'tour');
-      assert.equal(await showcase.locator('[aria-label^="전체 311초"]').count(), 1, 'Elapsed time includes the 20-second YouTube and 15-second TikTok scenes.');
+      assert.equal(await showcase.locator('[aria-label^="전체 315초"]').count(), 1, 'Elapsed time includes the 24-second YouTube and 15-second TikTok scenes.');
       const initialTourCycle = Number(await showcase.getAttribute('data-tour-cycle'));
       let cycle = Number(await showcase.getAttribute('data-cycle'));
 
@@ -512,7 +512,7 @@ try {
   }
 
   // No fake clock here: prove that native RAF and CSS really progress through
-  // PC -> mobile -> global -> payroll without user interaction or a timer shim.
+  // Order -> inventory -> settlement -> payroll without user interaction or a timer shim.
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, reducedMotion: 'no-preference' });
   const page = await context.newPage();
   const errors = captureErrors(page);
@@ -535,7 +535,7 @@ try {
     assert.deepEqual(errors, []);
     await page.screenshot({ path: path.join(output, 'sequence-real-time.png') });
     results.push({ realTimeFirst36Seconds: observed, errors });
-    console.log('PASS real-time PC → mobile → global → payroll (36 seconds)');
+    console.log('PASS real-time web orders → app inventory → ERP settlement → payroll (36 seconds)');
   } finally { await context.close(); }
   await writeFile(path.join(output, process.env.SHOWREEL_REAL_TIME_ONLY === '1' ? 'showreel-real-time-results.json' : 'showreel-sequence-results.json'), JSON.stringify(results, null, 2));
 } finally { await browser.close(); }

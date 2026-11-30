@@ -1,12 +1,17 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
 
 namespace ProPig.Habits;
 
 internal sealed record PcSystem(long UpdatedAt, double? Cpu, double? Ram, double? Swap, double? Disk, string? CpuName, string? GpuName,
-    PcDrive[] Drives, PcNetworkRate? Network);
+    PcDrive[] Drives, PcNetworkRate? Network)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PcHardware? Hardware { get; init; }
+}
 internal sealed record PcSensors(long UpdatedAt, double? CpuTemp, double? GpuTemp, double? Gpu, string? CpuTempSource = null);
 internal sealed record PcProvider(string Id, string Status, double? Short, double? Weekly, long? ShortReset, long? WeeklyReset, long? MeasuredAt = null);
 internal sealed record PcDay(string Date, long? Tokens);
@@ -15,6 +20,18 @@ internal sealed record PcFlow(double? Balance, string? Reset, string? Recorded);
 internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] Daily, PcReset[] Resets, PcFlow? Flow);
 internal sealed record PcSlot(int Index, string Label, bool Runnable = false);
 internal sealed record PcMiraBox(long UpdatedAt, int Profiles, int Pages, int Keys, PcSlot[] Slots, bool? Online, long? LayoutId);
+internal sealed record PcLocalMiraKey(int Index, string Kind, string? Title, string? Art, string Mode);
+internal sealed record PcLocalMiraPage(string Id, int Number);
+internal sealed record PcLocalMiraProfile(string Id, string? Title, string PreferredPageId, PcLocalMiraPage[] Pages);
+internal sealed record PcLocalMiraLocation(string ProfileId, string PageId);
+internal sealed record PcLocalMiraMonitor(string Id, string Label);
+internal sealed record PcLocalMiraSettings(bool SyncDevice, string? MonitorId, PcLocalMiraMonitor[] Monitors);
+internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage, long? LayoutId, string? ProfileTitle, PcLocalMiraKey[] Slots,
+    PcLocalMiraProfile[] Profiles, PcLocalMiraLocation? DeviceActive, PcLocalMiraLocation? Selected, bool Following)
+{
+    public string? SyncRevision { get; init; }
+    public PcLocalMiraSettings? Settings { get; init; }
+}
 internal sealed record PcSnapshot(int Version, long SampledAt, PcSystem System, PcSensors? Sensors, PcUsage? Usage, PcMiraBox? Mirabox)
 {
     public string Source => "windows";
@@ -29,6 +46,8 @@ internal sealed class PcWidgetSampler : IDisposable
     private ulong previousIdle, previousTotal;
     private PcSnapshot? last;
     private readonly string? cpuName, gpuName;
+    private Task<PcHardware>? hardwareScan;
+    private ulong? memoryUsableBytes, memoryUsedBytes;
 
     internal PcWidgetSampler()
     {
@@ -48,10 +67,22 @@ internal sealed class PcWidgetSampler : IDisposable
         sensors = new PcWindowsSensors(displayName);
     }
 
-    internal PcSnapshot Sample()
+    internal PcSnapshot Sample(bool includeHardware = false)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (last != null && now >= last.SampledAt && now - last.SampledAt < 1500) return last;
+        if (last == null || now < last.SampledAt || now - last.SampledAt >= 1500) last = Capture(now);
+        if (!includeHardware) return last;
+        hardwareScan ??= Task.Run(PcHardware.Read);
+        var hardware = hardwareScan.IsCompletedSuccessfully ? hardwareScan.Result : new PcHardware();
+        return last with { System = last.System with { Hardware = hardware with
+        {
+            MemoryUsableBytes = memoryUsableBytes,
+            MemoryUsedBytes = memoryUsedBytes,
+        } } };
+    }
+
+    private PcSnapshot Capture(long now)
+    {
         double? cpu = null, disk = null;
         if (GetSystemTimes(out var idle, out var kernel, out var user))
         {
@@ -63,6 +94,9 @@ internal sealed class PcWidgetSampler : IDisposable
         }
         var memory = new MemoryStatus { Size = (uint)Marshal.SizeOf<MemoryStatus>() };
         var hasMemory = GlobalMemoryStatusEx(ref memory);
+        memoryUsableBytes = hasMemory && memory.TotalPhysical > 0 ? memory.TotalPhysical : null;
+        memoryUsedBytes = memoryUsableBytes != null && memory.FreePhysical <= memory.TotalPhysical
+            ? memory.TotalPhysical - memory.FreePhysical : null;
         try
         {
             var drive = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!);
@@ -72,7 +106,7 @@ internal sealed class PcWidgetSampler : IDisposable
         var system = new PcSystem(now, cpu, hasMemory ? Percentage(memory.TotalPhysical, memory.FreePhysical) : null,
             hasMemory ? Percentage(memory.TotalPage, memory.FreePage) : null, disk, cpuName, gpuName,
             resources.Drives(), resources.Network());
-        return last = new(1, now, system, sensors.Sample(), ai.Sample(), PcMiraBoxDevice.Read());
+        return new(1, now, system, sensors.Sample(), ai.Sample(), PcMiraBoxDevice.Read());
     }
 
     public void Dispose()

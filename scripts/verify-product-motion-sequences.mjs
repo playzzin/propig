@@ -71,7 +71,7 @@ try {
     await startPausedTimeline(0);
     await artwork.locator('[data-web-video="pc-web"]').waitFor();
     await sample(11950);
-    await showcase.getByRole('link', { name: '웹·앱 제품 보기', exact: true }).focus();
+    await showcase.getByRole('link', { name: '웹·앱·ERP 제품 보기', exact: true }).focus();
     assert.equal(await stage.getAttribute('data-reduced-motion'), 'true');
     assert.equal(await stage.evaluate(el => getComputedStyle(el.firstElementChild).opacity), '1', 'Focus during exit restores readable content.');
 
@@ -101,7 +101,7 @@ try {
     assert.equal(await stage.getAttribute('data-reduced-motion'), 'true');
     await showcase.getByRole('button', { name: '쇼릴 재생', exact: true }).click();
     assert.equal(await stage.getAttribute('data-reduced-motion'), 'false');
-    assert.match(await showcase.locator('[aria-label^="전체 311초"]').getAttribute('aria-label'), /^전체 311초 중 \d+초$/);
+    assert.match(await showcase.locator('[aria-label^="전체 315초"]').getAttribute('aria-label'), /^전체 315초 중 \d+초$/);
     await page.waitForTimeout(300);
     await showcase.getByRole('button', { name: '쇼릴 일시정지', exact: true }).click();
     const before = await stage.evaluate(el => el.getAnimations({ subtree: true }).map(a => a.currentTime));

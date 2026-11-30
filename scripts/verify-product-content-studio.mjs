@@ -7,9 +7,10 @@ import axe from 'axe-core';
 const base = process.env.BASE_URL || 'http://localhost:3002';
 const output = path.resolve(process.env.OUTPUT_DIR ? path.join(process.env.OUTPUT_DIR, 'content') : '.tmp-product-motion-v4');
 const productPath = '/corp/company/product-introduction';
-const defaultFilm = { id: 'simplypig-intro', title: '그뚠이와 서류 폭주' };
+const defaultFilm = { id: 'geuttun-armor', asset: 'geuttun-armor-gpt', title: '그뚠이의 갑옷 점검', durationSeconds: 24 };
 const duckFilm = { id: 'duck-director', title: '오리 감독의 첫 촬영' };
-const filmAsset = (film, extension) => `/videos/corp/youtube-${film.id}.${extension}`;
+const companyIntroFilm = { id: 'simplypig-intro', title: '그뚠이와 서류 폭주' };
+const filmAsset = (film, extension) => `/videos/corp/youtube-${film.asset ?? film.id}.${extension}`;
 const originalVideoId = 'k56Wglp9hI4';
 const tiktokVideoId = 'eiivhfQJFOA';
 const viewports = [{ width: 1440, height: 1100 }, { width: 390, height: 844 }];
@@ -70,7 +71,7 @@ function externalRequests(page) {
 
 function nativeRequests(page) {
   const requests = [];
-  const sources = new Set([filmAsset(defaultFilm, 'mp4'), filmAsset(duckFilm, 'mp4')]);
+  const sources = new Set([defaultFilm, duckFilm, companyIntroFilm].map(film => filmAsset(film, 'mp4')));
   page.on('request', request => {
     const { pathname } = new URL(request.url());
     if (sources.has(pathname)) requests.push(pathname);
@@ -191,8 +192,9 @@ async function assertNativeAdvances(page, video, film = defaultFilm) {
   }, before.currentTime, { timeout: 8000 });
   const after = await nativeSnapshot(video);
   assert.equal(after.source, filmAsset(film, 'mp4'), 'The decoded media comes from the selected local MP4.');
-  assert.ok(Math.abs(after.duration - 20) < .12 && Math.abs(after.videoWidth / after.videoHeight - 9 / 16) < .005,
-    `The MP4 decodes as a 20-second vertical Short: ${JSON.stringify(after)}`);
+  const durationSeconds = film.durationSeconds ?? 20;
+  assert.ok(Math.abs(after.duration - durationSeconds) < .12 && Math.abs(after.videoWidth / after.videoHeight - 9 / 16) < .005,
+    `The MP4 decodes as a ${durationSeconds}-second vertical Short: ${JSON.stringify(after)}`);
   assert.equal(after.paused, false);
   return after;
 }
@@ -288,7 +290,10 @@ async function verifyNativeChannel(page, showcase, studio, mobile, requests) {
   const selector = filmPicker(studio);
   await media.waitFor();
   assert.equal(await selector.inputValue(), defaultFilm.id);
-  assert.deepEqual(await selector.locator('option').evaluateAll(options => options.map(option => option.value)), [defaultFilm.id, duckFilm.id, 'original']);
+  assert.deepEqual(
+    await selector.locator('option').evaluateAll(options => options.map(option => option.value)),
+    [defaultFilm.id, duckFilm.id, companyIntroFilm.id, 'original'],
+  );
   assert.equal((await selector.locator('option:checked').textContent()).trim(), defaultFilm.title);
   assert.equal(await studio.locator('iframe[data-youtube-player]').count(), 0);
   await ensurePlayback(showcase, true);
@@ -301,10 +306,11 @@ async function verifyNativeChannel(page, showcase, studio, mobile, requests) {
   await assertNativePaused(page, media);
   const captions = studio.getByRole('button', { name: '한국어 자막', exact: true });
   const cues = await readKoreanCues(page);
-  const paperBurst = cues.find(cue => /프린터|종이|서류/.test(cue.text));
-  const automation = cues.find(cue => paperBurst && cue.start >= paperBurst.end - .05 && /자동화|정리/.test(cue.text));
-  const brand = cues.find(cue => automation && cue.start >= automation.end - .05 && /SIMPLYPIG|심플리피그|로고/i.test(cue.text));
-  assert.ok(paperBurst && automation && brand, `The Korean cues describe the paper burst, automation and brand ending in order: ${JSON.stringify(cues)}`);
+  const helmet = cues.find(cue => /헬멧 정상입니다/.test(cue.text));
+  const latch = cues.find(cue => helmet && cue.start >= helmet.end && /왜 안 잠겨/.test(cue.text));
+  const failure = cues.find(cue => latch && cue.start >= latch.end && /버클이 튕기고 연기가/.test(cue.text));
+  const punchline = cues.find(cue => failure && cue.start >= failure.end && /그냥 열고 갈게요/.test(cue.text));
+  assert.ok(helmet && latch && failure && punchline, `The Korean cues follow the helmet check, failed latch, smoke and punchline: ${JSON.stringify(cues)}`);
   for (const [pressed, mode] of [['false', 'hidden'], ['true', 'showing']]) {
     await activate(captions, mobile);
     await page.waitForFunction(mode => document.querySelector('video[data-grok-video] track[srclang="ko"]')?.track.mode === mode, mode);
@@ -329,19 +335,19 @@ async function verifyNativeChannel(page, showcase, studio, mobile, requests) {
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowRight');
   }
-  const sought = await page.waitForFunction(mobile => {
+  const sought = await page.waitForFunction(({ mobile, midpoint }) => {
     const video = document.querySelector('video[data-grok-video]');
     if (!video || !video.paused || video.seeking) return false;
     const time = video.currentTime;
-    return (mobile ? time > 7 && time < 13 : time > .02 && time < .3) && time;
-  }, mobile, { timeout: 6000 });
+    return (mobile ? Math.abs(time - midpoint) < 3 : time > .02 && time < .3) && time;
+  }, { mobile, midpoint: defaultFilm.durationSeconds / 2 }, { timeout: 6000 });
   const seekTime = await sought.jsonValue();
   await sought.dispose();
   await activate(studio.getByRole('button', { name: 'YouTube 영상 재생', exact: true }), mobile);
   const resumed = await assertNativeAdvances(page, media);
   assert.ok(resumed.currentTime > seekTime, 'Playing after seeking continues from the selected position.');
   expectNoExternalRequests(requests);
-  return { channel: 'YouTube', clip: defaultFilm.id, playback: 'native', started, resumed, portrait, captions: { paperBurst, automation, brand }, seek: { input: mobile ? 'touch' : 'keyboard', time: seekTime } };
+  return { channel: 'YouTube', clip: defaultFilm.id, playback: 'native', started, resumed, portrait, captions: { helmet, latch, failure, punchline }, seek: { input: mobile ? 'touch' : 'keyboard', time: seekTime } };
 }
 
 async function verifyDuckFilm(page, showcase, studio, mobile, requests) {
@@ -563,7 +569,7 @@ try {
       await showcase.locator('h2').waitFor();
       assert.equal(await showcase.locator('[id^="product-film-chapter-"]').count(), 4);
       assert.ok(!(await showcase.innerText()).includes('기획 에이전트'));
-      assert.deepEqual(clips, [], 'The initial product scene does not download either YouTube film.');
+      assert.deepEqual(clips, [], 'The initial product scene does not download a YouTube film.');
       await selectChapter(page, showcase, 2);
       const studio = showcase.locator('[data-content-studio]');
       await studio.waitFor();
@@ -715,7 +721,7 @@ try {
       await assertNativePaused(page, resumedNative);
       facts.offscreenPause = 'pass';
 
-      for (const [chapter, labels] of [[0, ['그뚠웹', '그뚠앱', '글로벌 연결']], [1, ['자동 순환', '급여·거래', '계약·발주', '보고·증명']], [3, ['생성형 콘텐츠 판매', '광고형 리셀러']]]) {
+      for (const [chapter, labels] of [[0, ['그뚠웹', '그뚠앱', 'ERP 정산']], [1, ['자동 순환', '급여·거래', '계약·발주', '보고·증명']], [3, ['생성형 콘텐츠 판매', '광고형 리셀러']]]) {
         await selectChapter(page, showcase, chapter);
         const explorer = showcase.locator(`[data-service-explorer="${chapter}"]`);
         assert.equal(await explorer.locator('[data-service-option]').count(), labels.length);
@@ -762,7 +768,7 @@ try {
       assert.equal(await showcase.getAttribute('data-chapter'), '0');
       await ensurePlayback(showcase, true);
       await showcase.locator('h3').scrollIntoViewIfNeeded();
-      const catalogLink = showcase.getByRole('link', { name: '웹·앱 제품 보기', exact: true });
+      const catalogLink = showcase.getByRole('link', { name: '웹·앱·ERP 제품 보기', exact: true });
       await catalogLink.focus();
       assert.equal(await showcase.getAttribute('data-running'), 'false', 'Focusing the catalog CTA pauses the changing scene.');
       await catalogLink.click();
