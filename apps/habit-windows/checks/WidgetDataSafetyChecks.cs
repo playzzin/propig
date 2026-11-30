@@ -154,7 +154,7 @@ internal static class WidgetDataSafetyChecks
             choices.PcDevices[second].ShareItems == null, "Invalid or stale requests cannot change sharing preferences.");
         completed.ChangeSharing(first, "share-on");
         Check(published is { Alias: "Studio / PC", SharedItems: { System: false, Usage: true, Mirabox: false },
-            System: { CpuName: null, GpuName: null, Cpu: null, Ram: null, Drives.Length: 0, Hardware: null, Network: null },
+            System: { CpuName: null, GpuName: null, Cpu: null, Ram: null, MemoryAvailableBytes: null, Drives.Length: 0, Hardware: null, Network: null },
             Sensors: null, Mirabox: null }, "The upload contains the alias and only selected measurement categories.");
         Check(completed.PressKey(null, first, 1, 0, firstId.ToString("N")).Contains("선택한 PC"),
             "A link from an older web copy cannot run a MiraBox key after MiraBox sharing is turned off.");

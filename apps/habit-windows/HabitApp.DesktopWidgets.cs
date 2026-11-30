@@ -170,7 +170,7 @@ internal sealed partial class HabitApp
             window.AddDeviceSettings(surface == DesktopSurface.MiraBox ? "MiraBox 로컬 설정" : "이 PC 연결 설정", () =>
             {
                 if (renderer is DesktopWorkspace workspace) workspace.OpenPcSettings();
-            });
+            }, showCaptionButton: surface != DesktopSurface.System);
         void AttachRenderer()
         {
             renderer?.Dispose();

@@ -43,6 +43,8 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private ProPigWindow? owner;
     private LocalPcSystem? system;
     private readonly LocalSystemMonitor? systemMonitor;
+    private readonly Button? retryMeasurement;
+    private DateTimeOffset? lastSystemReading;
     private readonly PcMiraBoxDevice.Reader? miraReader;
     private readonly DispatcherTimer? miraChangeTimer;
     private readonly DispatcherTimer? miraAnimationTimer;
@@ -103,6 +105,10 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             content.Children.Add(measured);
             systemMonitor = new LocalSystemMonitor();
             content.Children.Add(systemMonitor);
+            SizeChanged += (_, e) => systemMonitor.SetViewport(e.NewSize);
+            retryMeasurement = Button("이 PC 다시 측정", () => { RefreshSystemDetails(); return Task.CompletedTask; });
+            retryMeasurement.Visibility = Visibility.Collapsed;
+            content.Children.Add(retryMeasurement);
         }
         else if (surface == DesktopSurface.Dock)
         {
@@ -259,7 +265,18 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         system ??= new();
         var (pc, sensor) = system.Read();
         systemMonitor!.Update(pc, sensor);
-        measured.Text = $"이 PC 측정 · {DateTimeOffset.FromUnixTimeMilliseconds(pc.UpdatedAt).ToLocalTime():HH:mm:ss}";
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(pc.UpdatedAt).ToLocalTime();
+        if (pc.Cpu.HasValue || pc.Ram.HasValue)
+        {
+            lastSystemReading = now;
+            measured.Text = $"이 PC 측정 · {now:HH:mm:ss}";
+            retryMeasurement!.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            measured.Text = lastSystemReading.HasValue ? $"측정 대기 · 마지막 측정 {lastSystemReading:HH:mm:ss}" : "이 PC 측정 대기";
+            retryMeasurement!.Visibility = Visibility.Visible;
+        }
     }
 
     private void StartMiraWatch()

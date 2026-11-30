@@ -179,7 +179,7 @@ function useNativeWidget(requestId?: string, standaloneMira = false, recoverActi
     result: feedback?.message, resultPress: feedback?.press, action, refresh, windowAction: send };
 }
 
-function useCloudDevices(uid: string | undefined) {
+function useCloudDevices(uid: string | undefined, attempt: number) {
   const [state, setState] = useState<Cloud | null>(null);
   useEffect(() => {
     if (!uid) return;
@@ -195,8 +195,19 @@ function useCloudDevices(uid: string | undefined) {
       setState({uid, devices});
     }, () => { if (active) setState({uid, devices: [], failed: true}); });
     return () => { active = false; unsubscribe(); };
-  }, [uid]);
+  }, [uid, attempt]);
   return uid && state?.uid === uid ? state : null;
+}
+
+function WaitingForSystem({ refresh }: { refresh: () => void }) {
+  const [delayed, setDelayed] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDelayed(true), 30_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return delayed ? <>이 PC에서 측정값을 받지 못했습니다.
+    <button type="button" className={styles.option} onClick={refresh}>다시 측정</button>
+  </> : <>이 PC 측정 중</>;
 }
 
 const shareOptions = [
@@ -261,6 +272,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
   const skinFrame = useSyncExternalStore(subscribeRoute, hasMiraSkinFrame, noNativeSettings);
   const [now, setNow] = useState(0);
+  const [cloudAttempt, setCloudAttempt] = useState(0);
   const standaloneMira = desktop && panel === 'mirabox';
   const {native, waiting, syncWaiting, pendingPress, result, resultPress, action, refresh, windowAction} = useNativeWidget(panel === 'market' ? undefined : requestId,
     standaloneMira, panel === 'mirabox' || panel === 'dock');
@@ -269,7 +281,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     ? native.cloudStatus.startsWith('웹과 연결하지 못했습니다.') ? 'failed' : 'pending' : null);
   const sharingStatus = deletionStatus ? deletionLabels[deletionStatus] : native?.cloudStatus;
   const mira = native?.localMiraBox;
-  const cloud = useCloudDevices(desktop || localPanel ? undefined : currentUser?.uid);
+  const cloud = useCloudDevices(desktop || localPanel ? undefined : currentUser?.uid, cloudAttempt);
   useEffect(() => {
     if (!desktop || !nativeSettings) return;
     const open = (event: Event) => {
@@ -298,9 +310,11 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const onPc = sample?.source === 'windows';
   const sharedItems = desktop ? undefined : sample?.sharedItems;
   const omitted = sharedItems && (panel === 'system' || panel === 'usage' || panel === 'mirabox') && !sharedItems[panel];
-  const fresh = !!sample && now - sample.sampledAt <= 180_000;
-  const stamp = sample && new Date(sample.sampledAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul'});
-  const status = sample ? ((fresh ? '측정 ' : '마지막 수신 ') + stamp + ' · 한국 시각')
+  const measuredAt = panel === 'system' ? sample?.system.updatedAt : sample?.sampledAt;
+  const fresh = measuredAt !== undefined && now - measuredAt <= (compactSystem ? 30_000 : 180_000);
+  const stamp = measuredAt && new Date(measuredAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul'});
+  const staleLabel = panel === 'system' ? '마지막 측정 ' : '마지막 수신 ';
+  const status = sample ? ((fresh ? '측정 ' : staleLabel) + stamp + ' · 한국 시각')
     : desktop ? '이 PC 측정 중' : loading ? '계정 확인 중' : !currentUser ? '로그인하면 공유한 PC가 표시됩니다.'
     : cloud?.failed ? 'PC 목록을 불러오지 못했습니다.' : !cloud ? '공유한 PC 확인 중' : '공유한 PC가 없습니다.';
   const launch = (id: string) => {
@@ -353,7 +367,12 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
     {!localPanel && !localMiraView && (!compactSystem || !fresh) && <div className={styles.status}>
-      <span className={styles.dot} data-live={fresh || undefined}/>{status}
+      <span className={styles.dot} data-live={fresh || undefined}/>
+      {compactSystem && !sample ? <WaitingForSystem key={requestId} refresh={refresh}/> : status}
+      {panel === 'system' && !omitted && ((sample && !fresh) || cloud?.failed) &&
+        <button type="button" className={styles.option} onClick={desktop ? refresh : () => setCloudAttempt(previous => previous + 1)}>
+          {desktop ? '다시 측정' : '다시 확인'}
+        </button>}
       {cloud?.devices.length === 1 && device?.sample.alias && <strong>{device.sample.alias}</strong>}
       {cloud && cloud.devices.length > 1 && <select aria-label="표시할 PC" value={device?.id ?? ''} onChange={e => chooseDevice(e.target.value)}>
         {cloud.devices.map(row => <option key={row.id} value={row.id}>{row.sample.alias || 'PC · ' + row.id.slice(-6).toUpperCase()}</option>)}
@@ -379,7 +398,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       </>}
     </section>}
     {!localPanel && sample?.source === 'legacy' && <p className={styles.help}>이 PC는 이전 버전으로 연결되어 있습니다. 독립형 위젯을 사용하려면 ProPig Windows 앱을 업데이트해 주세요.</p>}
-    {!localPanel && !desktop && !sample && !loading && <p className={styles.help}>Windows 앱의 <strong>위젯 → 시스템 정보 → 연결 설정</strong>에서 이 PC를 웹에 공유할 수 있습니다.</p>}
+    {!localPanel && !desktop && currentUser && cloud && !cloud.failed && !sample &&
+      <p className={styles.help}>그뚠뎃에서 <strong>시스템 정보 → ⋯ → 이 PC 연결 설정</strong>을 열어 이 PC를 웹에 공유할 수 있습니다.</p>}
     {omitted && <p className={styles.help} role="status">이 PC의 웹 공유에서 선택하지 않은 항목입니다.</p>}
     {!omitted && <section className={styles.panel} aria-label={panelLabel}>
       {panel === 'system' && <SystemPanel key={`${systemScope}/${sample?.source ?? ''}`} browserScope={desktop ? undefined : systemScope}

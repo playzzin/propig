@@ -341,14 +341,39 @@ internal static class WidgetSessionChecks
         var ramReading = Visuals<TextBlock>(Local("system")).Single(block => AutomationProperties.GetName(block) == "메모리 사용률");
         await WaitFor(() => ramReading.Text.EndsWith('%'), "RAM must receive a local measurement without an account server.");
         var localSystem = Local("system");
+        var system = Find(WidgetEntry.ById("system")!);
+        var originalSize = new Size(system.Width, system.Height);
+        var small = WidgetPresentation.Sizes(WidgetEntry.ById("system")!).Single(size => size.Label == "작게").Size;
+        system.Width = small.Width;
+        system.Height = small.Height;
+        system.UpdateLayout();
+        var viewport = (ScrollContentPresenter)localSystem.Template.FindName("PART_ScrollContentPresenter", localSystem);
+        var bounds = new Rect(viewport.RenderSize);
+        Rect InViewport(FrameworkElement element) => element.TransformToAncestor(viewport).TransformBounds(new Rect(element.RenderSize));
+        Check(localSystem.VerticalOffset == 0, "Small system widgets must start at the top.");
         foreach (var label in new[] { "CPU", "GPU", "메모리" })
-            Check(Visuals<SystemMeterBar>(localSystem).Count(bar => bar.IsVisible &&
-                AutomationProperties.GetName(bar) == label + " 사용률 막대") == 1, $"{label} must show one live usage bar.");
+        {
+            FrameworkElement Reading(string name) => Visuals<TextBlock>(localSystem).Single(t => AutomationProperties.GetName(t) == name);
+            var primary = InViewport(Reading(label + " 사용률"));
+            var secondary = InViewport(Reading(label == "메모리" ? "메모리 남은 용량" : label + " 온도"));
+            var bar = Visuals<SystemMeterBar>(localSystem).Single(b => b.IsVisible && AutomationProperties.GetName(b) == label + " 사용률 막대");
+            Check(bounds.Contains(primary) && bounds.Contains(secondary) && bounds.Contains(InViewport(bar)) &&
+                primary.Right <= secondary.Left && primary.Top < secondary.Bottom && primary.Bottom > secondary.Top,
+                $"{label}: the small viewport must contain both readings on one line and the full bar.");
+        }
+        var ioToggle = Visuals<ToggleButton>(localSystem).Single(t => Equals(t.Content, "디스크·네트워크 보기"));
+        Check(ioToggle.IsVisible && ioToggle.IsChecked == false, "Compact IO must start folded.");
+        ioToggle.IsChecked = true;
+        system.UpdateLayout();
+        Check(Visuals<TextBlock>(localSystem).Any(t => t.Text == "네트워크" && t.IsVisible), "Compact IO must expand in place.");
+        ioToggle.IsChecked = false;
+        system.Width = originalSize.Width;
+        system.Height = originalSize.Height;
+        system.UpdateLayout();
         Check(!Visuals<Expander>(localSystem).Any(), "Local system readings must open without a connection panel.");
         Check(Text("mirabox", "기기 연결") is "기기 연결됨" or "기기 연결 끊김" or "기기 연결 미확인",
             "MiraBox must report its local connection state without an account server.");
         var clock = Find(WidgetEntry.ById("clock")!);
-        var system = Find(WidgetEntry.ById("system")!);
         var initialTime = Text("clock", " KST");
         var initialSample = Text("system", "이 PC 측정");
         clock.SetWidgetCollapsed(true);
@@ -363,11 +388,13 @@ internal static class WidgetSessionChecks
         var prefs = new PcMiraBoxPreferenceStore(directory, FixtureUid);
         if (account)
         {
-            ProPigWindow.DeviceSettingsCommand.Execute(null, system);
+            Check(system.DeviceSettingsLabel == null, "The system widget must keep connection settings in the menu.");
+            var connectionItem = system.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이 PC 연결 설정"));
+            connectionItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, connectionItem));
             system.UpdateLayout();
             var connectionSettings = Visuals<Expander>(localSystem).Single();
             Check(connectionSettings.IsExpanded && connectionSettings.IsVisible &&
-                Equals(connectionSettings.Header, "이 PC 연결 설정"), "The title bar must still open local connection settings.");
+                Equals(connectionSettings.Header, "이 PC 연결 설정"), "The widget menu must open local connection settings.");
             connectionSettings.IsExpanded = false;
             Check(!connectionSettings.IsVisible, "Closing connection settings must return the body to readings only.");
             var dock = Local("dock");

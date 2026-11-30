@@ -10,6 +10,8 @@ internal sealed record PcSystem(long UpdatedAt, double? Cpu, double? Ram, double
     PcDrive[] Drives, PcNetworkRate? Network)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ulong? MemoryAvailableBytes { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PcHardware? Hardware { get; init; }
 }
 internal sealed record PcSensors(long UpdatedAt, double? CpuTemp, double? GpuTemp, double? Gpu, string? CpuTempSource = null);
@@ -53,7 +55,7 @@ internal sealed record PcSnapshot(int Version, long SampledAt, PcSystem System, 
     {
         Alias = alias,
         SharedItems = items,
-        System = items.System ? System : new(SampledAt, null, null, null, null, null, null, [], null),
+        System = items.System ? System with { Hardware = null } : new(SampledAt, null, null, null, null, null, null, [], null),
         Sensors = items.System ? Sensors : null,
         Usage = items.Usage ? Usage : null,
         Mirabox = items.Mirabox ? Mirabox : null
@@ -128,7 +130,7 @@ internal sealed class PcWidgetSampler : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         var system = new PcSystem(now, cpu, hasMemory ? Percentage(memory.TotalPhysical, memory.FreePhysical) : null,
             hasMemory ? Percentage(memory.TotalPage, memory.FreePage) : null, disk, cpuName, gpuName,
-            resources.Drives(), resources.Network());
+            resources.Drives(), resources.Network()) { MemoryAvailableBytes = memoryUsedBytes.HasValue ? memory.FreePhysical : null };
         return new(1, now, system, sensors.Sample(), ai.Sample(), PcMiraBoxDevice.Read());
     }
 

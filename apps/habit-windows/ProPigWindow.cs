@@ -236,14 +236,14 @@ internal sealed partial class ProPigWindow : Window
 
     internal void AddWidgetAction(string label, Action action) => widgetMenuActions.Add((label, action));
 
-    internal void AddDeviceSettings(string label, Action open)
+    internal void AddDeviceSettings(string label, Action open, bool showCaptionButton = true)
     {
         void ShowSettings()
         {
             SetWidgetCollapsed(false);
             open();
         }
-        SetValue(DeviceSettingsLabelPropertyKey, label);
+        if (showCaptionButton) SetValue(DeviceSettingsLabelPropertyKey, label);
         CommandBindings.Add(new CommandBinding(DeviceSettingsCommand, (_, _) => ShowSettings()));
         AddWidgetAction(label, ShowSettings);
     }

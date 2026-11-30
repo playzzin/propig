@@ -55,6 +55,30 @@
         <Setter Property="BorderThickness" Value="0,0,0,1" />
     </Style>
 
+    <Style x:Key="SystemDisclosure" TargetType="ToggleButton">
+        <Setter Property="Foreground" Value="{StaticResource HabitText}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Frame" CornerRadius="4" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Padding="2,3">
+                        <DockPanel>
+                            <Path x:Name="Arrow" DockPanel.Dock="Right" Width="7" Height="4" Stretch="Fill"
+                                  Margin="5,0,2,0" VerticalAlignment="Center" Stroke="{StaticResource HabitMuted}" StrokeThickness="1.2" Data="M 0,0 L 3.5,3.5 L 7,0"/>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Data" Value="M 0,4 L 3.5,0.5 L 7,4"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="#162F7183"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource HabitMint}"/></Trigger>
+                        <Trigger Property="Focusable" Value="False"><Setter TargetName="Arrow" Property="Visibility" Value="Collapsed"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="HabitButton" TargetType="Button">
         <Setter Property="Background" Value="#1B3436" />
         <Setter Property="Foreground" Value="{StaticResource HabitText}" />
