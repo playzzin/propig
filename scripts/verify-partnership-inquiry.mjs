@@ -12,7 +12,8 @@ const baseUrl = process.env.PARTNERSHIP_URL || process.env.BASE_URL || 'http://1
 const partnershipPath = '/corp/partnership/business';
 const catalogProductIds = {
   'web-app': [
-    'web-product-starter', 'web-operations-dashboard', 'web-customer-portal', 'web-ai-assistant',
+    'web-product-starter', 'web-mobile-app', 'web-iot-sensor', 'web-data-pipeline',
+    'web-operations-dashboard', 'web-customer-portal', 'web-ai-assistant',
     'cy-field-report', 'cy-workforce-database', 'cy-dashboard-starter', 'cy-integrated-suite',
   ],
   automation: [

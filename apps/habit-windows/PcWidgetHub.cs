@@ -12,6 +12,11 @@ internal sealed class PcDeviceLink
     public bool Share { get; set; }
     public bool Removing { get; set; }
     public bool RemovalCompleted { get; set; }
+    public string? Alias { get; set; }
+    public PcShareItems? ShareItems { get; set; }
+    public string[]? HiddenDock { get; set; }
+    public string[]? DockOrder { get; set; }
+    public PcDockCustom[]? CustomDock { get; set; }
     public PcProvider? ManualGemini { get; set; }
     public PcFlow? Flow { get; set; }
 }
@@ -40,13 +45,43 @@ internal sealed class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid
         return link.RemovalCompleted ? "complete" : null;
     }
 
-    internal object Read(string account, bool includeHardware)
+    internal object Read(string account, bool includeHardware, bool includeDock = false)
     {
         var link = devices().GetValueOrDefault(account);
         return new { sample = WithNotes(link, includeHardware), sharing = link?.Share == true,
             removing = link?.Removing == true, deletionStatus = DeletionStatus(account, link),
+            personalization = new { alias = link?.Alias, shareItems = link?.ShareItems ?? PcShareItems.All, dock = includeDock ? Dock(account) : null },
             cloudStatus = link?.Share == true && upload is { } state && state.Account == account && state.Device == link.Id
                 ? state.Status : null };
+    }
+
+    internal PcDockItem[] Dock(string account) => PcDockLayout.Read(activeAccount() == account ? devices().GetValueOrDefault(account) : null)
+        .Where(row => row.Visible).Select(row => row.Item).ToArray();
+
+    internal async Task<string> ExecuteDock(string id, Window? owner, string account, Func<bool> current, bool localOnly)
+    {
+        bool Allowed() => activeAccount() == account && current();
+        if (!Allowed()) return "기존 계정으로 다시 연결해 주세요.";
+        var row = PcDockLayout.Read(devices().GetValueOrDefault(account)).FirstOrDefault(item => item.Item.Id == id && item.Visible);
+        if (row == null) return "저장한 바로가기를 찾을 수 없습니다.";
+        if (localOnly && !row.Item.Offline) return "이 바로가기는 온라인 화면에서 열 수 있습니다.";
+        return row.Custom is { } custom ? PcDockLayout.Launch(custom, Allowed) : await Execute(id, owner, account, Allowed);
+    }
+
+    internal string EditDock(string account, Window? owner, Func<bool> current)
+    {
+        bool Allowed() => activeAccount() == account && current();
+        if (owner == null || !Allowed()) return "이 PC의 바로가기 독에서 다시 시도해 주세요.";
+        var edited = PcDockEditor.Edit(owner, PcDockLayout.Read(devices().GetValueOrDefault(account)));
+        if (edited == null) return "";
+        if (!Allowed()) return "계정 또는 위젯 연결이 변경되어 편집을 취소했습니다.";
+        updateDevice(account, link =>
+        {
+            link.DockOrder = edited.Order;
+            link.HiddenDock = edited.Hidden;
+            link.CustomDock = edited.Custom;
+        });
+        return "바로가기 독을 저장했습니다.";
     }
 
     private PcSnapshot WithNotes(PcDeviceLink? link, bool includeHardware = false)
@@ -63,6 +98,27 @@ internal sealed class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid
     {
         bool SameAccount() => activeAccount() == account && current?.Invoke() != false;
         if (!SameAccount()) return "기존 계정으로 다시 연결해 주세요.";
+        if (action?.Split('/') is ["pc-personalize", var mask, var encodedAlias])
+        {
+            var alias = Uri.UnescapeDataString(encodedAlias).Trim();
+            if (alias.Length > 32 || alias.Any(ch => char.IsControl(ch) ||
+                char.GetUnicodeCategory(ch) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) ||
+                mask.Length != 3 || mask.Any(ch => ch is not ('0' or '1')))
+                return "PC 별칭과 공유 항목을 확인해 주세요.";
+
+            var items = new PcShareItems(mask[0] == '1', mask[1] == '1', mask[2] == '1');
+            var saved = updateDevice(account, link =>
+            {
+                link.Alias = alias.Length == 0 ? null : alias;
+                link.ShareItems = items;
+            });
+            if (saved.Share)
+            {
+                upload = null;
+                _ = RefreshAccount(account, force: true);
+            }
+            return "PC 별칭과 공유 항목을 저장했습니다.";
+        }
         if (action?.Split('/') is ["statusline", var provider, var operation] && provider is "claude" or "antigravity" && operation is "connect" or "remove")
             return PcAiUsage.ConfigureStatusLine(provider, operation == "remove");
         if (action?.Split('/') is ["note", var type, var first, var second])
@@ -127,7 +183,7 @@ internal sealed class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid
     internal string PressKey(Window? owner, string account, long layout, int index, string? device = null, Func<bool>? connected = null)
     {
         bool SameDevice() => connected?.Invoke() != false && activeAccount() == account && (device == null || devices().TryGetValue(account,out var link)
-            && link.Share && link.Id.ToString("N") == device);
+            && link.Share && link.ShareItems?.Mirabox != false && link.Id.ToString("N") == device);
         if (!SameDevice()) return "웹에서 선택한 PC와 계정을 이 Windows 앱에서 열어 주세요.";
         if (PcMiraBoxDevice.Read()?.LayoutId != layout)
             return "키 배치가 변경되었거나 최신 측정값이 없습니다. 현재 페이지를 확인해 주세요.";
@@ -160,18 +216,21 @@ internal sealed class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid
                     (!link.Share && !link.Removing)) return;
                 var device = link.Id;
                 var removing = !link.Share;
+                var items = link.ShareItems ?? PcShareItems.All;
+                var alias = link.Alias;
                 var key = (account, device, removing);
                 var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
                 if (!force && key == lastTransfer && now - lastAttempt < TimeSpan.FromMinutes(1)) return;
                 lastTransfer = key;
                 lastAttempt = now;
                 bool CurrentTransfer() => activeAccount() == account && devices().TryGetValue(account, out var current) &&
-                    current.Id == device && (removing ? !current.Share && current.Removing : current.Share);
+                    current.Id == device && (removing ? !current.Share && current.Removing :
+                        current.Share && (current.ShareItems ?? PcShareItems.All) == items && current.Alias == alias);
                 var deletionKey = (account, device);
                 if (removing) deletions[deletionKey] = "deleting";
                 try
                 {
-                    await writeSnapshot(account, device, removing ? null : WithNotes(link), lifetime);
+                    await writeSnapshot(account, device, removing ? null : WithNotes(link).ForSharing(alias, items), lifetime);
                     if (!CurrentTransfer()) return;
                     if (removing) updateDevice(account, current =>
                     {

@@ -6,20 +6,23 @@ import { chromium } from 'playwright-core';
 import axe from 'axe-core';
 
 const url = new URL('/corp/company/product-introduction', process.env.BASE_URL || 'http://localhost:3002').href;
-const output = path.resolve(process.env.OUTPUT_DIR || 'output/product-global-20261028/browser');
+const output = path.resolve(process.env.OUTPUT_DIR || 'output/project-development/browser');
 const rootSelector = '#product-business-panorama';
 const viewports = [{ width: 1440, height: 1000 }, { width: 390, height: 844 }, { width: 320, height: 740 }]
   .filter(viewport => !process.env.PRODUCT_GLOBAL_WIDTH || viewport.width === Number(process.env.PRODUCT_GLOBAL_WIDTH));
 assert.ok(viewports.length, 'PRODUCT_GLOBAL_WIDTH must be 1440, 390, or 320.');
 
 // Acceptance values are independent of the component's implementation.
-const webScenes = [
-  { id: 'pc-web', mode: 'orders', station: 'web', label: '그뚠웹', variant: 0, asset: 'erp-orders', expected: ['주문 관리', '48,000원', '승인 완료'] },
-  { id: 'mobile-web', mode: 'inventory', station: 'app', label: '그뚠앱', variant: 1, asset: 'erp-inventory', expected: ['재고 스캔', '출고 완료', '24개', '22개'] },
-  { id: 'erp-settlement', mode: 'settlement', station: 'erp', label: 'ERP 정산', variant: 2, asset: 'erp-settlement', expected: ['정산 대시보드', '판매 수수료', '44,000원', '차액', '0원'] },
+const scenes = [
+  { id: 'project-web', label: '웹 개발', asset: 'web', mode: 'orders', expected: ['주문 관리', '48,000원', '승인 완료'] },
+  { id: 'project-app', label: '앱 개발', asset: 'app', mode: 'inventory', expected: ['재고 스캔', '출고 완료', '24개', '22개'] },
+  { id: 'project-iot', label: 'IoT 센서', asset: 'iot' },
+  { id: 'project-erp', label: 'ERP 개발', asset: 'erp', mode: 'settlement', expected: ['정산 대시보드', '판매 수수료', '44,000원', '차액', '0원'] },
+  { id: 'project-data', label: '데이터 개발', asset: 'data' },
+  { id: 'project-error', label: '연쇄 오류', asset: 'error' },
+  { id: 'project-crash', label: '와장창', asset: 'crash' },
+  { id: 'project-analog', label: '아날로그 복귀', asset: 'analog' },
 ];
-const webCutTimes = [0, 3000, 6000, 9000];
-const webDuration = 12_000;
 const candidates = [
   process.env.CHROME_PATH,
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -66,31 +69,26 @@ async function activate(control, viewport, key) {
   else await control.click();
 }
 
-async function selectScene(page, root, scene, viewport) {
-  await activate(root.getByRole('button', { name: scene.label, exact: true }), viewport);
+async function selectScene(page, root, scene, viewport, key) {
+  const index = scenes.indexOf(scene);
+  const cut = root.locator(`[data-project-cut="${index}"]`);
+  await activate(cut, viewport, key);
   await waitAttribute(page, 'data-step-id', scene.id);
+  await waitAttribute(page, 'data-running', false);
   assert.equal(await root.getAttribute('data-chapter'), '0');
-  assert.equal(await root.locator('[data-service-explorer]').getAttribute('data-service-variant'), String(scene.variant));
-  assert.equal(await root.getByRole('button', { name: scene.label, exact: true }).getAttribute('aria-pressed'), 'true');
-  const story = root.locator(`[data-web-story="${scene.id}"][data-web-view="story"]`);
-  await story.waitFor();
-  assert.equal(await root.locator('[data-web-story]').count(), 1, 'Each web selection initially shows its own story.');
-  await root.locator('[data-product-canvas]').scrollIntoViewIfNeeded();
+  assert.equal(await root.locator('[data-service-explorer]').getAttribute('data-service-variant'), String(index));
+  assert.equal(await cut.getAttribute('aria-pressed'), 'true');
+  assert.equal(await root.locator('[data-project-cut][aria-pressed="true"]').count(), 1);
+  if (key) assert.ok(await cut.evaluate(button => button === document.activeElement), 'The selected cut retains keyboard focus.');
 }
 
-async function openWebView(root, scene, view, viewport, key) {
-  const story = root.locator(`[data-web-story="${scene.id}"]`);
-  const toggle = story.locator('button[data-web-view-toggle]');
-  const labels = { story: '제품 화면 보기', screen: '이야기 보기' };
-  const currentView = await story.getAttribute('data-web-view');
-  assert.equal((await toggle.innerText()).trim(), labels[currentView]);
-  if (currentView !== view) await activate(toggle, viewport, key);
-  await root.locator(`[data-web-story="${scene.id}"][data-web-view="${view}"]`).waitFor();
-  assert.equal((await toggle.innerText()).trim(), labels[view]);
-  if (key) assert.equal(await toggle.evaluate(button => button === document.activeElement), true, 'The view switch keeps keyboard focus.');
-  assert.equal(await root.locator('[data-product-motion-artwork="0"]').count(), 1, 'Both views share one artwork surface.');
-  if (view === 'screen') assert.equal(await root.locator('[data-erp-demo]').getAttribute('data-erp-demo'), scene.mode);
-  else assert.equal(await root.locator('[data-erp-demo]').count(), 0, 'Story and product screen do not draw over each other.');
+async function openProjectView(root, view, viewport, key) {
+  const story = root.locator('[data-project-story]');
+  const toggle = story.locator('[data-project-view-toggle]');
+  await activate(toggle, viewport, key);
+  await root.locator(`[data-project-view="${view}"]`).waitFor();
+  if (key) assert.ok(await toggle.evaluate(button => button === document.activeElement), 'The view control retains keyboard focus.');
+  assert.equal(await root.locator('[data-product-motion-artwork="0"]').count(), 1);
 }
 
 async function verifyErpScreen(root, scene) {
@@ -162,7 +160,7 @@ async function workspaceEvidence(root, viewport) {
       caption: rectangle(caption),
       resellerFrame: rectangle(artwork?.querySelector('[data-reseller-viewport]')),
       erpDemo: Boolean(section.querySelector('[data-erp-demo]')),
-      webStoryFrame: rectangle(section.querySelector('[data-web-story] [data-web-viewport]')),
+      projectFrame: rectangle(section.querySelector('[data-project-frame]')),
       transport: rectangle(section.querySelector('[data-product-transport]')),
       clippedCaptionText: caption ? [...caption.querySelectorAll('strong, p')].flatMap(element => {
         const range = document.createRange();
@@ -208,10 +206,10 @@ async function workspaceEvidence(root, viewport) {
   assert.ok(evidence.transport.bottom <= evidence.workspace.y, 'Playback is reachable above the artwork in the first viewport.');
   assert.deepEqual(evidence.clippedCaptionText, [], 'The shortened bottom caption preserves all of its text.');
   if (evidence.caption) assert.ok(evidence.caption.height <= (viewport.width >= 1000 ? 52 : 80), 'The actual bottom title/description caption is compact.');
-  if (evidence.webStoryFrame) {
-    const { width, height } = evidence.webStoryFrame;
+  if (evidence.projectFrame) {
+    const { width, height } = evidence.projectFrame;
     assert.ok(width > evidence.artwork.width * (viewport.width >= 1000 ? .5 : .85) && Math.abs(width / height - 1.5) < .02,
-      'The web story shows the full 3:2 artwork at a readable size.');
+      'The project comic shows the full 3:2 artwork at a readable size.');
   }
   if (viewport.width >= 1000) {
     assert.ok(evidence.navigation.right <= evidence.content.x + 1, 'Desktop navigation sits entirely left of the content.');
@@ -244,7 +242,7 @@ async function workspaceEvidence(root, viewport) {
         assert.ok(width >= .94 * evidence.artwork.width && Math.abs(width / height - 1.5) < .01,
           'The mobile comedy fills the available width with a complete 3:2 frame.');
         assert.ok(evidence.artwork.height - height <= 125, 'The caption and filmstrip leave most of the stage to the picture.');
-      } else if (!evidence.webStoryFrame && !evidence.erpDemo) {
+      } else if (!evidence.projectFrame && !evidence.erpDemo) {
         assert.ok(Math.abs(evidence.artwork.height - (evidence.artworkChapter === '0' ? 220 : 288)) <= 1, 'Mobile illustrations keep their established height.');
       }
       assert.equal(evidence.typography.captionTitle, 12, 'Mobile bottom caption titles are compact at 12px.');
@@ -296,7 +294,7 @@ async function layoutEvidence(root, viewport, maximumHeight = viewport.width >= 
   assert.deepEqual(layout.clippedGraphicLabels, [], 'SVG labels fit inside the visible artboard.');
   assert.equal(await root.locator('[data-product-character]').count(), 0, 'No separate floating character covers the content.');
   assert.ok(await root.locator('img[src*="ddunddun-"]').evaluateAll(images => images.every(image => image.closest('[data-blog-character]'))), 'Blog characters stay inside the article layout.');
-  const screenView = await root.locator('[data-web-view="screen"]').count() === 1;
+  const screenView = await root.locator('[data-project-view="demo"]').count() === 1;
   assert.equal(await root.locator('[data-erp-demo] img.avatar').count(), screenView ? 1 : 0, 'The mascot is inside the ERP preview.');
   assert.equal(await root.locator('[data-automation-director]').count(), await root.getAttribute('data-chapter') === '1' ? 1 : 0, 'The command character appears only beside work automation.');
   assert.equal(await root.getByRole('button', { name: '현재 장면 반복', exact: true }).count(), 0, 'The repeat control has been removed.');
@@ -335,145 +333,59 @@ async function playbackState(root) {
   }));
 }
 
-async function selectWebCut(root, scene, viewport, index, key) {
-  const story = root.locator(`[data-web-story="${scene.id}"][data-web-view="story"]`);
-  const control = story.locator(`[data-web-shot="${index}"]`);
-  await activate(control, viewport, key);
-  const frame = story.locator(`img[data-web-frame="${index}"]`);
-  await frame.waitFor();
-  assert.deepEqual(await story.locator('[data-web-shot]').evaluateAll(buttons => buttons.map(button => [Number(button.dataset.webShot), button.getAttribute('aria-pressed')])),
-    webCutTimes.map((_, cut) => [cut, String(cut === index)]), 'The active thumbnail matches the displayed cut.');
-  if (key) assert.equal(await control.evaluate(button => button === document.activeElement), true, 'Selecting a cut keeps keyboard focus.');
-  assert.equal(await root.getAttribute('data-running'), 'false');
-  const state = await playbackState(root);
-  assert.ok(Math.abs(Number(state.progress) * webDuration - webCutTimes[index]) < 1, 'Selecting a cut sets the shared playhead to its exact start.');
-  return frame;
-}
-
-async function verifyStoryArtwork(root, scene, viewport) {
-  const story = root.locator(`[data-web-story="${scene.id}"]`);
-  const photo = story.locator('[data-web-viewport]');
-  const station = story.locator('[data-product-web-journey] [aria-current="step"]');
-  assert.equal(await station.getAttribute('data-journey-step'), scene.station);
-  const cuts = [];
-  for (const [index] of webCutTimes.entries()) {
-    const key = viewport.width >= 1000 && index % 2 === 0 ? 'Enter' : undefined;
-    const frame = await selectWebCut(root, scene, viewport, index, key);
-    const crop = await frame.evaluate(async element => {
-      await element.decode();
-      const viewport = element.closest('[data-web-viewport]');
-      return {
-        source: new URL(element.currentSrc).pathname, alt: element.alt, native: [element.naturalWidth, element.naturalHeight],
-        width: viewport.clientWidth, height: viewport.clientHeight,
-        rasterWidth: element.offsetWidth, rasterHeight: element.offsetHeight, left: element.offsetLeft, top: element.offsetTop,
-      };
-    });
-    assert.equal(crop.source, `/images/corp/products/web-stories/${scene.asset}.webp`);
-    assert.deepEqual(crop.native, [1536, 1024]);
-    assert.ok(crop.width > 0 && crop.height > 0 && Math.abs(crop.rasterWidth - 2 * crop.width) < 3 && Math.abs(crop.rasterHeight - 2 * crop.height) < 3,
-      `The decoded 2×2 illustration fills the story viewport: ${JSON.stringify(crop)}`);
-    assert.ok(Math.abs(crop.left + index % 2 * crop.width) < 2 && Math.abs(crop.top + Math.floor(index / 2) * crop.height) < 2, `Cut ${index + 1} shows its own cell.`);
-    assert.ok(crop.alt.length > 8 && /[가-힣]/.test(crop.alt), 'Each picture has a Korean text alternative.');
-    const dialogue = (await story.locator('[data-web-dialogue]').innerText()).trim();
-    assert.match(dialogue, /[가-힣]/, 'Every cut has a visible Korean caption.');
-    const fingerprint = createHash('sha256').update(await photo.screenshot()).digest('hex');
-    cuts.push({ index, crop, dialogue, fingerprint });
-  }
-  assert.equal(new Set(cuts.map(cut => cut.fingerprint)).size, 4, 'The browser shows four different pictures.');
-  assert.equal(new Set(cuts.map(cut => cut.dialogue)).size, 4, 'The four pictures have distinct captions.');
-  return cuts;
-}
-
-async function movingVideo(page, scene, after = 0) {
-  const handle = await page.waitForFunction(({ id, after }) => {
-    const element = document.querySelector(`video[data-web-video="${id}"]`);
-    if (!element || element.paused || element.readyState < 2 || !element.videoWidth || element.currentTime <= after || getComputedStyle(element).opacity !== '1') return false;
-    return { source: new URL(element.currentSrc).pathname, seconds: element.currentTime, duration: element.duration, size: [element.videoWidth, element.videoHeight] };
-  }, { id: scene.id, after });
-  try { return await handle.jsonValue(); } finally { await handle.dispose(); }
-}
-
-async function verifyStoryPlayback(page, root, scene, viewport) {
-  await selectWebCut(root, scene, viewport, 0);
-  const story = root.locator(`[data-web-story="${scene.id}"]`);
-  const control = story.locator('[data-web-playback]');
-  await activate(control, viewport);
-  await waitAttribute(page, 'data-running', true);
-  const first = await movingVideo(page, scene);
-  const advanced = await movingVideo(page, scene, first.seconds + .2);
-  assert.equal(first.source, `/videos/corp/${scene.asset}.mp4`);
-  assert.deepEqual(first.size, [768, 512]);
-  assert.ok(Math.abs(first.duration - webDuration / 1000) < .12 && first.seconds < 3, 'The correct full episode starts in its first cut.');
-  await activate(control, viewport);
-  await waitAttribute(page, 'data-running', false);
-  await page.waitForFunction(() => {
-    const video = document.querySelector('video[data-web-video]');
-    return video && video.paused && !video.seeking;
+async function verifyProjectFrame(root, scene) {
+  const frame = root.locator('[data-project-frame]');
+  const image = frame.locator('img');
+  const info = await image.evaluate(async element => {
+    await element.decode();
+    return { image: new URL(element.currentSrc).pathname, size: [element.naturalWidth, element.naturalHeight], alt: element.alt };
   });
-  const video = story.locator('video[data-web-video]');
-  const pausedTime = await video.evaluate(element => element.currentTime);
-  const paused = await playbackState(root);
-  await page.waitForTimeout(350);
-  assert.equal(await video.evaluate(element => element.currentTime), pausedTime, 'Pause freezes the decoded film.');
-  assert.deepEqual(await playbackState(root), paused, 'The story control pauses the shared timeline as well.');
-  await activate(control, viewport);
-  const resumed = await movingVideo(page, scene, pausedTime + .2);
-  await activate(control, viewport);
-  await waitAttribute(page, 'data-running', false);
-  return { first, advanced: advanced.seconds, paused: pausedTime, resumed: resumed.seconds };
+  assert.equal(info.image, `/images/corp/products/project-development/${scene.asset}.webp`);
+  assert.deepEqual(info.size, [768, 512]);
+  assert.match(info.alt, /그뚠이/);
+  const dialogue = await root.locator('[data-project-dialogue]').innerText();
+  assert.match(dialogue, /[가-힣]/);
+  return { ...info, dialogue, fingerprint: createHash('sha256').update(await frame.screenshot()).digest('hex') };
 }
 
 async function verifyPlayback(page, root, viewport) {
-  const scene = webScenes[1];
-  await selectScene(page, root, scene, viewport);
-  const stopped = await playbackState(root);
-  await page.waitForTimeout(350);
-  assert.deepEqual(await playbackState(root), stopped, 'Manual selection while paused remains still.');
+  await selectScene(page, root, scenes[0], viewport);
   await root.getByRole('button', { name: '쇼릴 재생', exact: true }).click();
-  await root.locator('[data-product-canvas]').scrollIntoViewIfNeeded();
+  await root.locator('[data-project-frame]').scrollIntoViewIfNeeded();
   await waitAttribute(page, 'data-running', true);
-  await page.waitForFunction(selector => Number(document.querySelector(selector)?.style.getPropertyValue('--scene-progress')) > 0.03, rootSelector);
-  assert.equal(await root.getAttribute('data-step-id'), 'mobile-web', 'Resume plays the manually selected scene.');
-  const advancing = await movingVideo(page, scene);
-  const secondCut = root.locator('[data-web-frame="1"]');
-  await secondCut.waitFor();
-  const next = await movingVideo(page, scene, Math.max(3, advancing.seconds));
-  assert.ok(next.seconds < 6, 'Shared playback advances the second cut and its video together.');
-  const beforeInspect = await playbackState(root);
-  await openWebView(root, scene, 'screen', viewport, viewport.width >= 1000 ? 'Enter' : undefined);
-  await waitAttribute(page, 'data-running', false);
-  const paused = await playbackState(root);
-  assert.equal(paused.step, beforeInspect.step);
-  assert.equal(paused.cycle, beforeInspect.cycle);
-  assert.ok(Number(paused.progress) >= Number(beforeInspect.progress), 'Inspecting the product screen does not rewind the story.');
+  const image = root.locator('[data-project-frame] img');
+  const before = await image.evaluate(element => getComputedStyle(element).transform);
+  await page.waitForFunction(({ root, before }) => getComputedStyle(document.querySelector(root + ' [data-project-frame] img')).transform !== before,
+    { root: rootSelector, before });
+  await root.getByRole('button', { name: '쇼릴 일시정지', exact: true }).click();
+  const stopped = await playbackState(root);
+  const transform = await image.evaluate(element => getComputedStyle(element).transform);
   await page.waitForTimeout(350);
-  assert.deepEqual(await playbackState(root), paused, 'Product screen viewing freezes the same timeline.');
-  assert.equal(await root.locator('[data-product-motion-artwork]').evaluate(artwork => artwork.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length), 0, 'Product screen inspection stays still.');
-  await verifyErpScreen(root, scene);
-  await openWebView(root, scene, 'story', viewport, viewport.width >= 1000 ? 'Space' : undefined);
-  assert.deepEqual(await playbackState(root), paused, 'Returning to the story preserves the paused cut and playhead.');
-  await secondCut.waitFor();
-  await root.getByRole('button', { name: '다음 장면', exact: true }).click();
-  await waitAttribute(page, 'data-step-id', 'erp-settlement');
-  await root.getByRole('button', { name: '이전 장면', exact: true }).click();
-  await waitAttribute(page, 'data-step-id', 'mobile-web');
-  assert.equal(await root.getAttribute('data-running'), 'false', 'Previous/next navigation preserves pause.');
+  assert.deepEqual(await playbackState(root), stopped);
+  assert.equal(await image.evaluate(element => getComputedStyle(element).transform), transform, 'Pausing freezes the camera.');
+  await selectScene(page, root, scenes[6], viewport);
+  assert.equal(await root.locator('[data-project-frame]').getAttribute('data-effect'), 'impact');
+  assert.match(await root.locator('[data-project-frame] .camera').evaluate(element => getComputedStyle(element).animationName), /[a-z]/i);
+  await root.getByRole('button', { name: '쇼릴 재생', exact: true }).click();
+  await root.locator('[data-project-frame]').scrollIntoViewIfNeeded();
+  await waitAttribute(page, 'data-step-id', 'project-analog');
+  await pauseShowcase(page, root);
 }
 
 async function verifyKeyboard(page, root) {
-  await root.getByRole('button', { name: '그뚠웹', exact: true }).focus();
+  const web = root.getByRole('button', { name: '웹 개발', exact: true });
+  await web.focus();
   await page.keyboard.press('Tab');
-  assert.equal(await root.getByRole('button', { name: '그뚠앱', exact: true }).evaluate(button => button === document.activeElement), true);
+  const app = root.getByRole('button', { name: '앱 개발', exact: true });
+  assert.ok(await app.evaluate(button => button === document.activeElement));
   await page.keyboard.press('Enter');
-  await waitAttribute(page, 'data-step-id', 'mobile-web');
-  const focusStyle = await root.getByRole('button', { name: '그뚠앱', exact: true }).evaluate(button => ({ width: getComputedStyle(button).outlineWidth, style: getComputedStyle(button).outlineStyle }));
-  assert.ok(parseFloat(focusStyle.width) >= 2 && focusStyle.style !== 'none', 'Keyboard focus is visible.');
+  await waitAttribute(page, 'data-step-id', 'project-app');
   await root.locator('#product-film-chapter-0').focus();
   await page.keyboard.press('ArrowRight');
   await waitAttribute(page, 'data-chapter', 1);
-  assert.equal(await root.locator('#product-film-chapter-1').evaluate(button => button === document.activeElement), true);
+  assert.ok(await root.locator('#product-film-chapter-1').evaluate(button => button === document.activeElement));
   await page.keyboard.press('Home');
-  await waitAttribute(page, 'data-step-id', 'pc-web');
+  await waitAttribute(page, 'data-step-id', 'project-web');
 }
 
 async function verifyChapterMenus(page, root, viewport) {
@@ -503,7 +415,7 @@ async function verifyChapterMenus(page, root, viewport) {
     }
   }
   await root.locator('#product-film-chapter-0').click();
-  await waitAttribute(page, 'data-step-id', 'pc-web');
+  await waitAttribute(page, 'data-step-id', 'project-web');
   return layouts;
 }
 
@@ -530,24 +442,15 @@ async function verifyReducedMotion(page, viewport) {
   await waitAttribute(page, 'data-reduced-motion', true);
   await waitAttribute(page, 'data-running', false);
   assert.equal(await root.getByRole('button', { name: '쇼릴 일시정지', exact: true }).count(), 0);
-  for (const scene of webScenes) {
-    await selectScene(page, root, scene, viewport);
-    assert.equal(await root.locator('[data-web-video], [data-web-playback]').count(), 0, 'Reduced motion leaves the hand-selected pictures available without videos.');
-    const frame = await selectWebCut(root, scene, viewport, 2, viewport.width >= 1000 ? 'Space' : undefined);
-    const selectedAlt = await frame.getAttribute('alt');
-    await layoutEvidence(root, viewport);
-    assert.equal(await root.evaluate(section => section.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length), 0, 'Reduced motion disables animation in the story.');
-    await openWebView(root, scene, 'screen', viewport, viewport.width >= 1000 ? 'Enter' : undefined);
-    await verifyErpScreen(root, scene);
-    await layoutEvidence(root, viewport);
-    assert.equal(await root.evaluate(section => section.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length), 0, 'Reduced motion disables every showcase animation.');
-    await openWebView(root, scene, 'story', viewport, viewport.width >= 1000 ? 'Enter' : undefined);
-    assert.equal(await frame.getAttribute('alt'), selectedAlt, 'Reduced motion retains the selected still when returning from the product screen.');
+  for (const scene of scenes) {
+    await selectScene(page, root, scene, viewport, viewport.width >= 1000 ? 'Space' : undefined);
+    assert.equal(await root.locator('[data-project-frame] img').evaluate(image => getComputedStyle(image).transform), 'none');
+    assert.equal(await root.locator('[data-project-frame]').evaluate(frame => frame.getAnimations({ subtree: true }).length), 0);
   }
   const staticState = await playbackState(root);
   await page.waitForTimeout(500);
   assert.deepEqual(await playbackState(root), staticState, 'Reduced motion never auto-advances.');
-  await captureShowcase(page, root, viewport, `global-reduced-${viewport.width}.png`);
+  await captureShowcase(page, root, viewport, `project-reduced-${viewport.width}.png`);
 }
 
 const results = [];
@@ -566,37 +469,46 @@ try {
     const result = { viewport, scenes: [] };
     try {
       const root = await openShowcase(page);
-      assert.equal(await root.locator('[data-web-story="pc-web"]').getAttribute('data-web-view'), 'story', 'A direct visit opens the PC story.');
       await pauseShowcase(page, root);
       await root.locator('#product-film-chapter-0').click();
-      for (const scene of webScenes) {
-        await selectScene(page, root, scene, viewport);
-        const cuts = await verifyStoryArtwork(root, scene, viewport);
-        const storyLayout = await layoutEvidence(root, viewport);
-        const storyViolations = await accessibilityViolations(page);
-        assert.deepEqual(storyViolations, [], `${scene.label} story has no WCAG A/AA violations.`);
-        await captureShowcase(page, root, viewport, `story-${scene.mode}-${viewport.width}.png`);
-        const movie = await verifyStoryPlayback(page, root, scene, viewport);
-        const paused = await playbackState(root);
-        await openWebView(root, scene, 'screen', viewport, mobile ? undefined : 'Enter');
-        assert.deepEqual(await playbackState(root), paused, 'Screen selection retains the shared playhead.');
-        const erp = await verifyErpScreen(root, scene);
+      assert.equal(await root.getByRole('button', { name: '프로젝트 개발', exact: true }).count(), 1);
+      assert.equal(await root.locator('[data-service-option]').count(), 5);
+      assert.equal(await root.locator('[data-project-cut]').count(), 8);
+      for (const scene of scenes) {
+        const key = mobile ? undefined : 'Enter';
+        await selectScene(page, root, scene, viewport, key);
+        const frame = await verifyProjectFrame(root, scene);
         const layout = await layoutEvidence(root, viewport);
-        const violations = await accessibilityViolations(page);
-        assert.deepEqual(violations, [], `${scene.label} has no WCAG A/AA violations.`);
-        await captureShowcase(page, root, viewport, `${scene.mode}-${viewport.width}.png`);
-        result.scenes.push({ scene: scene.id, cuts, storyLayout, storyViolations, movie, erp, layout, violations });
+        assert.deepEqual(await accessibilityViolations(page), [], `No accessibility violations in ${scene.label}.`);
+        await captureShowcase(page, root, viewport, `project-${scene.asset}-${viewport.width}.png`);
+        const resultScene = { id: scene.id, frame, layout };
+        if (scene.mode) {
+          const paused = await playbackState(root);
+          await openProjectView(root, 'demo', viewport, key);
+          resultScene.demo = await verifyErpScreen(root, scene);
+          assert.deepEqual(await accessibilityViolations(page), []);
+          await openProjectView(root, 'comic', viewport, key);
+          assert.deepEqual(await playbackState(root), paused, 'Inspecting the sample keeps the shared playhead.');
+        }
+        result.scenes.push(resultScene);
       }
-      assert.equal(await root.locator('[aria-label^="전체 315초"]').count(), 1, 'The 21-scene journey includes the 24-second YouTube and 15-second TikTok videos.');
+      assert.equal(new Set(result.scenes.map(scene => scene.frame.fingerprint)).size, 8);
+      assert.equal(new Set(result.scenes.map(scene => scene.frame.dialogue)).size, 8);
+      assert.equal(await root.locator('[aria-label^="전체 315초"]').count(), 1);
       await verifyPlayback(page, root, viewport);
       result.chapterMenus = await verifyChapterMenus(page, root, viewport);
       result.contentReading = await verifyContentReading(page, root, viewport);
       await verifyKeyboard(page, root);
       await verifyReducedMotion(page, viewport);
+      await root.getByRole('link', { name: '개발 항목 보기', exact: true }).click();
+      await page.waitForURL(url => url.hash === '#web-app');
+      for (const id of ['web-product-starter', 'web-mobile-app', 'web-iot-sensor', 'cy-integrated-suite', 'web-data-pipeline']) {
+        assert.ok(await page.locator(`[data-product-accordion][data-product-id="${id}"]`).isVisible(), `The catalog lists ${id}.`);
+      }
       assert.deepEqual(errors, [], 'No runtime or hydration errors.');
       results.push({ ...result, playback: 'pass', keyboard: 'pass', reducedMotion: 'pass', errors });
       await writeFile(path.join(output, 'results.json'), JSON.stringify(results, null, 2));
-      console.log(`PASS web, app and ERP showcase ${viewport.width}px: three four-cut stories and native films, product screens, shared playback, keyboard, reduced motion, 44px controls, overflow, axe`);
+      console.log(`PASS eight-cut project development webtoon ${viewport.width}px: distinct drawings, effects, product demos, shared playback, keyboard, reduced motion, 44px controls, overflow, axe`);
     } catch (error) {
       const state = await page.locator(rootSelector).evaluate(section => ({ attributes: Object.fromEntries([...section.attributes].map(attribute => [attribute.name, attribute.value])), height: section.getBoundingClientRect().height })).catch(() => null);
       await writeFile(path.join(output, `failure-${viewport.width}.json`), JSON.stringify({ error: String(error), state, result, errors }, null, 2));

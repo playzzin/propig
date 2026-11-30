@@ -85,7 +85,38 @@ export type LocalMiraBox = {
   status?: { codex: string | null; gitHub: string | null; gitHubFooter: string | null };
   unavailableReason: 'unsupported-device' | null;
 };
-export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null };
+export type PcDockItem = {
+  id: string; label: string; part: 'web-shortcuts' | 'app-shortcuts' | 'tool-shortcuts'; kind: 'web' | 'app' | 'folder' | 'tool';
+};
+
+export function readPcDock(value: unknown): PcDockItem[] | null {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  return rows(value, 50).flatMap(({id, label, part, kind}) => {
+    if (typeof id !== 'string' || !/^(?:[a-z][a-z0-9-]{0,31}|[0-9a-f]{32})$/.test(id) || seen.has(id) ||
+        typeof label !== 'string' || !label.trim() || label.length > 48 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label) ||
+        (part !== 'web-shortcuts' && part !== 'app-shortcuts' && part !== 'tool-shortcuts') ||
+        (kind !== 'web' && kind !== 'app' && kind !== 'folder' && kind !== 'tool')) return [];
+    seen.add(id);
+    return [{id, label, part, kind}];
+  });
+}
+
+export type PcShareItems = { system: boolean; usage: boolean; mirabox: boolean };
+
+export function readPcShareItems(value: unknown): PcShareItems | null {
+  const {system, usage, mirabox} = fields(value);
+  return typeof system === 'boolean' && typeof usage === 'boolean' && typeof mirabox === 'boolean'
+    ? {system, usage, mirabox} : null;
+}
+
+export function readPcAlias(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const alias = value.trim();
+  return alias && alias.length <= 32 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(alias) ? alias : null;
+}
+
+export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null; alias?: string; sharedItems?: PcShareItems };
 
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -284,6 +315,8 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
   if (s.version !== 1 || !sampledAt || !systemAt) return null;
   const standalone = s.source === 'windows';
   const hardware = standalone ? readHardware(sys.hardware) : null;
+  const alias = standalone ? readPcAlias(s.alias) : null;
+  const sharedItems = standalone ? readPcShareItems(s.sharedItems) : null;
   const cpuTemp = num(sensors.cpuTemp, -50, 180);
   const source = sensors.cpuTempSource;
   return { version: 1, source: standalone ? 'windows' : 'legacy', sampledAt, system: { updatedAt: systemAt, cpu: pct(sys.cpu), ram: pct(sys.ram),
@@ -296,5 +329,5 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
       layoutId: count(m.layoutId, Number.MAX_SAFE_INTEGER) || null,
       slots: rows(m.slots, 32).flatMap(r => typeof r.index === 'number' && Number.isInteger(r.index) && r.index >= 0 && r.index < 32
         ? [{ index: r.index, label: typeof r.label === 'string' && slotLabels.has(r.label) ? r.label : '키 ' + (r.index + 1), runnable: r.runnable === true && typeof r.label === 'string' && slotLabels.has(r.label) && r.label !== 'Codex' && r.label !== 'GitHub' }] : []) } : null,
-    usage: standalone ? readUsage(s.usage) : null };
+    usage: standalone ? readUsage(s.usage) : null, ...(alias && {alias}), ...(sharedItems && {sharedItems}) };
 }

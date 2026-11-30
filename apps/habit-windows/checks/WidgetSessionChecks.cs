@@ -370,6 +370,15 @@ internal static class WidgetSessionChecks
                 Equals(connectionSettings.Header, "이 PC 연결 설정"), "The title bar must still open local connection settings.");
             connectionSettings.IsExpanded = false;
             Check(!connectionSettings.IsVisible, "Closing connection settings must return the body to readings only.");
+            var dock = Local("dock");
+            string[] DockLabels() => Visuals<Button>(dock).Where(button => button.IsVisible)
+                .Select(AutomationProperties.GetName).ToArray();
+            const string customName = "격리 웹 바로가기";
+            Check(DockLabels().Contains("파일 탐색기") == (phase == "offline-manage"),
+                "Dock visibility must restore from this account's earlier session.");
+            if (phase == "offline-restore") Check(Array.IndexOf(DockLabels(), customName) is int index && index >= 0 &&
+                index < Array.IndexOf(DockLabels(), "Stream Dock 제어판"),
+                "The custom shortcut and edited order survive an offline restart.");
             Check(prefs.Read().SyncDevice == (phase == "offline-restore"), "MiraBox preferences must persist across offline processes.");
             if (phase == "offline-manage")
             {
@@ -378,6 +387,25 @@ internal static class WidgetSessionChecks
                 mira.UpdateLayout();
                 ClickButton(NamedButton(Local("mirabox"), "기기 동기화 켜기"));
                 await WaitFor(() => prefs.Read().SyncDevice, "A safe MiraBox settings command must run for the current protected account.");
+                var editorClick = app.Dispatcher.InvokeAsync(() => ClickButton(NamedButton(dock, "바로가기 편집")));
+                await WaitFor(() => app.Windows.OfType<ProPigWindow>().Any(window => window.Title == "바로가기 독 편집"),
+                    "The offline dock must open its native editor.");
+                var editor = app.Windows.OfType<ProPigWindow>().Single(window => window.Title == "바로가기 독 편집");
+                var list = Visuals<ListBox>(editor).Single();
+                list.Items.Cast<ListBoxItem>().Select(item => (CheckBox)item.Content).Single(item => Equals(item.Content, "파일 탐색기")).IsChecked = false;
+                var add = app.Dispatcher.InvokeAsync(() => ClickButton(Visuals<Button>(editor).Single(button => Equals(button.Content, "웹 주소 추가"))));
+                await WaitFor(() => app.Windows.OfType<ProPigWindow>().Any(window => window.Title == "바로가기 추가"), "The editor opens its native add form.");
+                var form = app.Windows.OfType<ProPigWindow>().Single(window => window.Title == "바로가기 추가");
+                Visuals<TextBox>(form).Single(input => AutomationProperties.GetName(input) == "웹 주소").Text = "https://example.invalid/private-dock-fixture";
+                Visuals<TextBox>(form).Single(input => AutomationProperties.GetName(input) == "표시 이름").Text = customName;
+                ClickButton(Visuals<Button>(form).Single(button => Equals(button.Content, "추가")));
+                await add.Task;
+                ClickButton(Visuals<Button>(editor).Single(button => Equals(button.Content, "위로")));
+                ClickButton(Visuals<Button>(editor).Single(button => Equals(button.Content, "저장")));
+                await editorClick.Task;
+                await WaitFor(() => DockLabels().Contains(customName) && !DockLabels().Contains("파일 탐색기") &&
+                    Array.IndexOf(DockLabels(), customName) < Array.IndexOf(DockLabels(), "Stream Dock 제어판"),
+                    "Adding, hiding and reordering from the offline editor updates the dock.");
             }
             else
             {
@@ -401,7 +429,8 @@ internal static class WidgetSessionChecks
             var guestDeck = Find(WidgetEntry.ById("mirabox")!);
             Local("mirabox").OpenSettings();
             guestDeck.UpdateLayout();
-            Check(!explorer.IsEnabled && !NamedButton(Local("mirabox"), "Stream Dock 제어판").IsEnabled,
+            Check(!explorer.IsEnabled && !NamedButton(Local("dock"), "바로가기 편집").IsEnabled &&
+                !NamedButton(Local("mirabox"), "Stream Dock 제어판").IsEnabled,
                 "A new guest can open the windows but cannot launch account-gated commands.");
             if (phase == "offline-manage") await CheckOfflineClockRecovery(directory);
         }

@@ -19,9 +19,14 @@ const resellerEntryPath = id => `${productPath}?ad=${id}#reseller-film`;
 // This independent expectation describes the requested public journey, rather
 // than importing the implementation's sequence and testing it against itself.
 const steps = [
-  { id: 'pc-web', label: '그뚠웹', chapter: 0, variant: 0 },
-  { id: 'mobile-web', label: '그뚠앱', chapter: 0, variant: 1 },
-  { id: 'erp-settlement', label: 'ERP 정산', chapter: 0, variant: 2 },
+  { id: 'project-web', label: '웹 개발', chapter: 0, variant: 0, duration: 4_500 },
+  { id: 'project-app', label: '앱 개발', chapter: 0, variant: 1, duration: 4_500 },
+  { id: 'project-iot', label: 'IoT 센서', chapter: 0, variant: 2, duration: 4_500 },
+  { id: 'project-erp', label: 'ERP 개발', chapter: 0, variant: 3, duration: 4_500 },
+  { id: 'project-data', label: '데이터 개발', chapter: 0, variant: 4, duration: 4_500 },
+  { id: 'project-error', label: '연쇄 오류', chapter: 0, variant: 5, duration: 4_500 },
+  { id: 'project-crash', label: '와장창', chapter: 0, variant: 6, duration: 4_500 },
+  { id: 'project-analog', label: '아날로그 복귀', chapter: 0, variant: 7, duration: 4_500 },
   { id: 'payroll-documents', label: '급여·거래', chapter: 1, variant: 1 },
   { id: 'contract-documents', label: '계약·발주', chapter: 1, variant: 2 },
   { id: 'report-documents', label: '보고·증명', chapter: 1, variant: 3 },
@@ -41,6 +46,7 @@ const steps = [
   { id: 'aliexpress', label: '알리익스프레스', chapter: 3, variant: 1, platform: 'aliexpress' },
   { id: 'temu', label: '테무', chapter: 3, variant: 1, platform: 'temu' },
 ];
+const indexFor = id => steps.findIndex(step => step.id === id);
 assert.equal(steps.reduce((sum, step) => sum + (step.duration || 12_000), 0), 315_000);
 const candidates = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium'].filter(Boolean);
 let executablePath;
@@ -91,7 +97,7 @@ async function assertStep(showcase, index) {
   assert.equal(await showcase.getAttribute('data-chapter'), String(expected.chapter));
   assert.equal((await showcase.locator('[data-current-step-label]').innerText()).trim(), expected.label);
   assert.equal((await showcase.locator('[data-next-step-label]').innerText()).trim(), steps[(index + 1) % steps.length].label);
-  const sceneSeconds = String(duration / 1000).padStart(2, '0');
+  const sceneSeconds = String(Math.floor(duration / 1000)).padStart(2, '0');
   assert.equal(await showcase.locator('[data-product-header]').getByText(new RegExp(`^\\d{2}:\\d{2} / 00:${sceneSeconds}$`)).count(), 1, `${expected.id} displays its scene duration.`);
   if (expected.chapter === 2) {
     const studio = showcase.locator('[data-content-studio]');
@@ -263,7 +269,7 @@ async function verifyResellerEntry(browser, viewport, mobile) {
     const original = await page.goto(defaultUrl, { waitUntil: 'domcontentloaded' });
     assert.equal(original?.status(), 200);
     const showcase = page.locator('#product-business-panorama:visible');
-    await attribute(showcase, 'data-step-id', 'pc-web');
+    await attribute(showcase, 'data-step-id', 'project-web');
     assert.equal(await showcase.locator('#reseller-film').count(), 0);
     const entryLink = showcase.getByRole('link', { name: resellerLinkName, exact: true });
     assert.equal(await entryLink.getAttribute('href'), firstAdPath);
@@ -276,7 +282,7 @@ async function verifyResellerEntry(browser, viewport, mobile) {
     assert.equal(await page.evaluate(() => performance.timeOrigin), documentTimeOrigin, 'The link starts the ad in the existing document.');
     await page.goBack();
     await page.waitForURL(defaultUrl);
-    await attribute(showcase, 'data-step-id', 'pc-web');
+    await attribute(showcase, 'data-step-id', 'project-web');
     assert.equal(await showcase.locator('#reseller-film').count(), 0);
     await firstViewport(page, [`#product-business-panorama a[href="${firstAdPath}"]`]);
     if (mobile) await entryLink.tap(); else await entryLink.click();
@@ -324,7 +330,7 @@ async function verifyResellerEntry(browser, viewport, mobile) {
     assert.equal(await showcase.getAttribute('data-running'), 'false');
     assert.equal(await showcase.locator('#reseller-film').evaluate(element => element.getAnimations({ subtree: true }).length), 0);
     assert.deepEqual(errors, []);
-    return { cold, linked, platforms, automaticNext: 'coupang', reducedMotionCut: mobile ? 'touch' : 'keyboard', backRestores: 'pc-web' };
+    return { cold, linked, platforms, automaticNext: 'coupang', reducedMotionCut: mobile ? 'touch' : 'keyboard', backRestores: 'project-web' };
   } catch (error) {
     await page.screenshot({ path: path.join(output, `reseller-entry-failure-${viewport.width}.png`) }).catch(() => {});
     throw error;
@@ -352,14 +358,15 @@ try {
       await attribute(showcase, 'data-running', true);
       // Allow the browser protocol round trip before seeking on the paused clock.
       await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
-      await showcase.locator('[data-service-option="2"]').click();
-      await assertStep(showcase, 2);
+      await showcase.locator('[data-project-cut="7"]').click();
+      await assertStep(showcase, indexFor('project-analog'));
+      await playback(showcase, true);
       await showcase.locator('[data-product-canvas]').scrollIntoViewIfNeeded();
       await page.clock.runFor(64);
-      await tick(page, 8_000);
+      await tick(page, 1_000);
       assert.equal(requestedPoses.size, 0, 'Automation poses stay unfetched until the next scene is near.');
       await tick(page, 1_300);
-      await assertStep(showcase, 2);
+      await assertStep(showcase, indexFor('project-analog'));
       for (let attempt = 0; requestedPoses.size < 3 && attempt < 20; attempt++) await sleep(50);
       assert.equal(requestedPoses.size, 3, 'The next scene starts fetching its poses before it mounts.');
       assert.equal(await showcase.locator('[data-automation-director]').count(), 0);
@@ -377,7 +384,7 @@ try {
         const step = steps[index];
         result.orderedSteps.push(await assertStep(showcase, index));
         assert.equal(await showcase.getAttribute('data-running'), 'true');
-        if (index === 3) {
+        if (step.id === 'payroll-documents') {
           const director = showcase.locator('[data-automation-director]');
           assert.equal(await director.getAttribute('data-command-mode'), 'pc');
           await tick(page, 4000);
@@ -389,11 +396,11 @@ try {
           assert.ok(poses.every(pose => pose.loaded), 'All three command poses load without a blank transition.');
           result.automationCommandModes = ['pc', 'phone', 'voice'];
           await tick(page, 4100);
-        } else if (index === 14) {
+        } else if (step.id === 'blog') {
           await tick(page, 12_000);
-          await assertStep(showcase, 14);
+          await assertStep(showcase, indexFor('blog'));
           await tick(page, 12_100);
-        } else if (index === 15) {
+        } else if (step.id === 'instagram') {
           const panels = [Number(await showcase.locator('[data-comic-panel]').getAttribute('data-comic-panel'))];
           for (let panel = 2; panel <= 12; panel++) {
             await page.clock.runFor(4000);
@@ -410,7 +417,7 @@ try {
         cycle = nextCycle;
       }
       await assertStep(showcase, 0);
-      assert.equal(Number(await showcase.getAttribute('data-tour-cycle')), initialTourCycle + 1, 'The final commerce platform returns to PC web.');
+      assert.equal(Number(await showcase.getAttribute('data-tour-cycle')), initialTourCycle + 1, 'The final commerce platform returns to the first project panel.');
       result.fullOrderedLoop = 'pass';
 
       await tick(page, 60_000);
@@ -419,25 +426,25 @@ try {
       result.delayedFramePreservesEveryScene = 'pass';
 
       await showcase.locator('#product-film-chapter-1').click();
-      await assertStep(showcase, 3);
+      await assertStep(showcase, indexFor('payroll-documents'));
       await showcase.locator('[data-service-option="2"]').click();
-      await assertStep(showcase, 4);
+      await assertStep(showcase, indexFor('contract-documents'));
       assert.equal(await showcase.getAttribute('data-playback-mode'), 'tour', 'Manual selection seeks without trapping the tour.');
       await page.clock.runFor(64);
       await tick(page, 12_100);
-      await assertStep(showcase, 5);
+      await assertStep(showcase, indexFor('report-documents'));
       await showcase.getByRole('button', { name: '다음 장면', exact: true }).click();
-      await assertStep(showcase, 6);
+      await assertStep(showcase, indexFor('tax-invoice'));
       await showcase.getByRole('button', { name: '이전 장면', exact: true }).click();
-      await assertStep(showcase, 5);
+      await assertStep(showcase, indexFor('report-documents'));
       const chapterButtons = showcase.locator('[id^="product-film-chapter-"]');
       await chapterButtons.nth(1).focus();
       await page.keyboard.press('ArrowRight');
-      await assertStep(showcase, 12);
+      await assertStep(showcase, indexFor('youtube'));
       assert.equal(await showcase.getAttribute('data-playback-mode'), 'tour');
       assert.equal(await chapterButtons.nth(2).evaluate(element => document.activeElement === element), true);
       await page.keyboard.press('End');
-      await assertStep(showcase, 16);
+      await assertStep(showcase, indexFor('content-sales'));
       await page.keyboard.press('Home');
       await assertStep(showcase, 0);
       result.manualSelectionAndKeyboard = 'pass';
@@ -473,7 +480,7 @@ try {
       await attribute(showcase, 'data-running', true);
       await page.clock.runFor(64);
       await assertStep(showcase, 0);
-      await tick(page, 12_100);
+      await tick(page, 4_600);
       await assertStep(showcase, 1);
       result.pauseOffscreenResume = 'pass';
 
@@ -504,7 +511,7 @@ try {
       result.resellerEntry = await verifyResellerEntry(browser, viewport, mobile);
       result.errors = errors;
       results.push(result);
-      console.log(`PASS ordered 21-scene journey ${viewport.width}x${viewport.height}`);
+      console.log(`PASS ordered 26-scene journey ${viewport.width}x${viewport.height}`);
     } catch (error) {
       await page.screenshot({ path: path.join(output, `sequence-failure-${viewport.width}.png`) }).catch(() => {});
       throw error;
@@ -512,7 +519,7 @@ try {
   }
 
   // No fake clock here: prove that native RAF and CSS really progress through
-  // Order -> inventory -> settlement -> payroll without user interaction or a timer shim.
+  // All eight project panels continue into payroll without a timer shim.
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, reducedMotion: 'no-preference' });
   const page = await context.newPage();
   const errors = captureErrors(page);
@@ -524,18 +531,18 @@ try {
     await showcase.locator('#product-film-chapter-0').click();
     await showcase.locator('[data-product-canvas]').scrollIntoViewIfNeeded();
     const observed = [{ index: 0, elapsed: 0 }];
-    for (let index = 1; index <= 3; index++) {
+    for (let index = 1; index <= 8; index++) {
       await page.waitForFunction(expected => document.querySelector('#product-business-panorama')?.getAttribute('data-step') === String(expected), index, { timeout: 16_000 });
       const elapsed = Date.now() - started;
       console.log(`Real-time scene ${index}: ${elapsed}ms`);
-      assert.ok(elapsed >= index * 11_500 && elapsed < index * 12_000 + 10_000, `Real-time scenes complete their twelve-second presentation: ${JSON.stringify({ index, elapsed })}`);
+      assert.ok(elapsed >= index * 4_300 && elapsed < index * 4_500 + 8_000, `Real-time scenes complete their 4.5-second presentation: ${JSON.stringify({ index, elapsed })}`);
       await assertStep(showcase, index);
       observed.push({ index, elapsed });
     }
     assert.deepEqual(errors, []);
     await page.screenshot({ path: path.join(output, 'sequence-real-time.png') });
     results.push({ realTimeFirst36Seconds: observed, errors });
-    console.log('PASS real-time web orders → app inventory → ERP settlement → payroll (36 seconds)');
+    console.log('PASS real-time eight project comic scenes → payroll (36 seconds)');
   } finally { await context.close(); }
   await writeFile(path.join(output, process.env.SHOWREEL_REAL_TIME_ONLY === '1' ? 'showreel-real-time-results.json' : 'showreel-sequence-results.json'), JSON.stringify(results, null, 2));
 } finally { await browser.close(); }

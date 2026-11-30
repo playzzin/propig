@@ -62,6 +62,7 @@ internal static class WidgetDataSafetyChecks
         }
         var copies = new HashSet<(string, Guid)> { (first, firstId), (first, otherPc), (second, secondId) };
         var calls = new List<(string, Guid, bool)>();
+        PcSnapshot? published = null;
         var clock = new FixtureClock();
         var active = first;
         var online = false;
@@ -74,6 +75,7 @@ internal static class WidgetDataSafetyChecks
             {
                 await uploadGate.Task.WaitAsync(cancel);
                 copies.Add((account, device));
+                published = sample;
                 return;
             }
             if (deleteGate != null) await deleteGate.Task.WaitAsync(cancel);
@@ -140,5 +142,41 @@ internal static class WidgetDataSafetyChecks
         completed.ChangeSharing(first, "share-delete-retry");
         Check(Status(completed) == "complete" && !copies.Contains((first, firstId)),
             "A successful manual retry confirms removal for the active account.");
+
+        var beforePreferences = calls.Count;
+        var saved = await completed.Execute("pc-personalize/010/Studio%20%2F%20PC", null, first);
+        Check(saved.Contains("저장") && calls.Count == beforePreferences && choices.PcDevices[first] is
+            { Alias: "Studio / PC", ShareItems: { System: false, Usage: true, Mirabox: false } },
+            "Saving a PC alias and selection while sharing is off cannot upload data.");
+        Check((await completed.Execute("pc-personalize/111/wrong", null, second)).Contains("연결") &&
+            (await completed.Execute("pc-personalize/invalid/bad", null, first)).Contains("확인") &&
+            (await completed.Execute("pc-personalize/111/private%0Atext", null, first)).Contains("확인") &&
+            choices.PcDevices[second].ShareItems == null, "Invalid or stale requests cannot change sharing preferences.");
+        completed.ChangeSharing(first, "share-on");
+        Check(published is { Alias: "Studio / PC", SharedItems: { System: false, Usage: true, Mirabox: false },
+            System: { CpuName: null, GpuName: null, Cpu: null, Ram: null, Drives.Length: 0, Hardware: null, Network: null },
+            Sensors: null, Mirabox: null }, "The upload contains the alias and only selected measurement categories.");
+        Check(completed.PressKey(null, first, 1, 0, firstId.ToString("N")).Contains("선택한 PC"),
+            "A link from an older web copy cannot run a MiraBox key after MiraBox sharing is turned off.");
+        choices = file.ReadOrUpdate(() => new());
+        var builtIn = PcDockLayout.Read(new() { HiddenDock = ["chrome"] });
+        Check(builtIn.Any(row => row.Item.Id == "chrome" && !row.Visible) && builtIn[0].Item.Id == "chatgpt",
+            "Old hidden lists retain their visibility and default ordering.");
+        var customDock = new PcDockCustom(Guid.NewGuid().ToString("N"), "Dock fixture", "web", "https://example.invalid/private-dock-target");
+        Update(first, link => { link.HiddenDock = ["chrome"]; link.CustomDock = [customDock]; link.DockOrder = [customDock.Id, "gemini"]; });
+        choices = file.ReadOrUpdate(() => new());
+        Check(completed.Dock(first).Take(2).Select(item => item.Id).SequenceEqual([customDock.Id, "gemini"]) &&
+            !completed.Dock(first).Any(item => item.Id == "chrome") && !completed.Dock(second).Any(item => item.Id == customDock.Id),
+            "Custom order and visibility remain isolated to their account after reload.");
+        Check(!System.Text.Json.JsonSerializer.Serialize(completed.Read(first, includeHardware: false, includeDock: true), PcWidgetSampler.Json)
+                .Contains("private-dock-target") && !PcDockLayout.CanAdd("web", "javascript:alert(1)") &&
+            !PcDockLayout.CanAdd("web", "https://user:secret@example.invalid") && PcDockLayout.CanAdd("folder", directory),
+            "The bridge has display metadata only and custom targets use bounded validated types.");
+        Check((await completed.ExecuteDock(customDock.Id, null, second, () => true, localOnly: false)).Contains("계정") &&
+            (await completed.ExecuteDock(customDock.Id, null, first, () => true, localOnly: true)).Contains("온라인") &&
+            (await completed.ExecuteDock("chrome", null, first, () => true, localOnly: false)).Contains("찾을 수 없"),
+            "Retired, hidden, and offline-only scopes restrict what the renderer can dispatch.");
+        Check(choices.PcDevices[first] is { Alias: "Studio / PC", ShareItems.System: false } &&
+            choices.PcDevices[second] is { Alias: null, ShareItems: null }, "PC preferences persist per account.");
     }
 }

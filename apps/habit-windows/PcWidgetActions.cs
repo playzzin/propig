@@ -19,6 +19,8 @@ internal static class PcWidgetActions
     internal static readonly string[] LocalApps = ["chrome", "codex", "claude", "antigravity", "kakaotalk"];
     internal static readonly string[] LocalTools = ["explorer", "workspace", "downloads", "task-manager",
         "windows-settings", "taskbar", "taskbar-all", "mira-controls"];
+    internal static string DockName(string id) => id switch { "chatgpt" => "ChatGPT", "gemini" => "Gemini", _ => Names[id] };
+
     internal static bool IsLocalDockAction(string? id) => id == "choose-workspace" ||
         LocalApps.Contains(id) || LocalTools.Contains(id);
 

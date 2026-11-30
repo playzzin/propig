@@ -531,6 +531,25 @@ async function checkPanels(sample) {
     for (const token of ['web-shortcuts', 'app-shortcuts', 'tool-shortcuts']) assert(marked(dock, token).length > 0, token);
     assert(dock.findAllByType('button').every(button => button.props.disabled));
     assert(dock.findAllByType('a').some(link => link.props.href === 'https://chatgpt.com/'));
+    let edited;
+    const custom = 'a'.repeat(32);
+    const orderedDock = contract.readPcDock([
+      {id:custom, label:'내 문서', part:'tool-shortcuts', kind:'folder', target:'private path'},
+      {id:'gemini', label:'Gemini', part:'web-shortcuts', kind:'web'},
+      {id:custom, label:'Duplicate', part:'tool-shortcuts', kind:'folder'},
+    ]);
+    assert.deepEqual(orderedDock.map(item => item.id), [custom, 'gemini']);
+    assert(!JSON.stringify(orderedDock).includes('private path'));
+    await act(async () => { edited = create(element(panels.DockPanel, { desktop: true, items: orderedDock,
+      onEdit: () => events.push('dock-edit'), onAction: id => events.push(id) })); });
+    try {
+      const buttons = edited.root.findAllByType('button');
+      assert.deepEqual(buttons.map(renderedText), ['바로가기 편집', '내 문서', 'Gemini']);
+      await act(async () => buttons[1].props.onClick());
+      assert.equal(events.pop(), 'dock-item/' + custom);
+      await act(async () => buttons[0].props.onClick());
+      assert.equal(events.pop(), 'dock-edit');
+    } finally { await act(async () => edited.unmount()); }
     await act(async () => view.update(render(sample, true)));
     for (const name of ['ChatGPT', 'Gemini']) {
       await act(async () => dock.findAllByType('button').find(button => renderedText(button) === name).props.onClick());
@@ -822,10 +841,10 @@ async function checkAccountAndBridge() {
   }).default;
   const bridge = Object.assign(new EventTarget(), { postMessage: message => messages.push(message) });
   window.chrome = { webview: bridge };
-  const device = (hex, model, revision = layoutId) => ({
+  const device = (hex, model, revision = layoutId, extra = {}) => ({
     id: hex.repeat(32),
     get: key => key === 'sample' ? JSON.stringify({
-      ...fixture, system: { ...fixture.system, cpuName: model, hardware }, mirabox: { ...fixture.mirabox, layoutId: revision },
+      ...fixture, system: { ...fixture.system, cpuName: model, hardware }, mirabox: { ...fixture.mirabox, layoutId: revision }, ...extra,
     }) : undefined,
   });
   let view;
@@ -852,6 +871,12 @@ async function checkAccountAndBridge() {
     await act(async () => view.root.findByProps({ 'aria-label': '1번 키, 웹 실행 확인' }).props.onClick());
     assert.equal(window.location.href, 'propig-widgets:press/' + 'b'.repeat(32) + '/' + (layoutId + 8) + '/0');
     assert.equal(messages.length, 0, 'browser actions enter the local app through the device-scoped link');
+    await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8, {
+      alias: '작업실 PC', sharedItems: { system: true, usage: true, mirabox: false },
+    }), device('a', 'A primary')] }));
+    assert.equal(renderedText(chooser.findAllByType('option')[1]), '작업실 PC');
+    assert.match(renderedText(view.root), /웹 공유에서 선택하지 않은 항목/);
+    assert.equal(view.root.findAllByProps({ 'aria-label': '1번 키, 웹 실행 확인' }).length, 0);
     await act(async () => choosePanel('시스템 정보').props.onClick());
     auth.currentUser = { uid: 'account-b' };
     await act(async () => view.update(element(Board)));
@@ -954,7 +979,20 @@ async function checkAccountAndBridge() {
     const connectionButton = text => connection().findAllByType('button').find(button => renderedText(button) === text);
     const retry = () => connectionButton('웹 사본 삭제 다시 시도');
     const sharingReply = (state, result, id = first) => act(async () => response(id, fixture, null, result, state));
-    await sharingReply({ sharing: true }, '');
+    const personalization = { alias: '이전 PC', shareItems: { system: true, usage: true, mirabox: true } };
+    await sharingReply({ sharing: false, personalization }, '');
+    const form = connection().findByType('form');
+    await act(async () => form.findByProps({type: 'text'}).props.onChange({target: {value: '내 작업 / PC'}}));
+    await act(async () => form.findAllByProps({type: 'checkbox'})[2].props.onChange({target: {checked: false}}));
+    assert.equal(connectionButton('이 PC를 내 웹에 공유').props.disabled, true, 'cannot opt in with unsaved sharing choices');
+    await act(async () => form.props.onSubmit({preventDefault() {}}));
+    assert.equal(messages.at(-1).target, 'pc-personalize/110/' + encodeURIComponent('내 작업 / PC'));
+    const saved = { alias: '내 작업 / PC', shareItems: { ...personalization.shareItems, mirabox: false } };
+    await sharingReply({ sharing: false, personalization: saved }, '');
+    assert.equal(connectionButton('이 PC를 내 웹에 공유').props.disabled, false);
+    await act(async () => connectionButton('이 PC를 내 웹에 공유').props.onClick());
+    assert.equal(messages.at(-1).target, 'share-on');
+    await sharingReply({ sharing: true, personalization: saved }, '');
     await act(async () => connectionButton('공유 중지 및 웹 측정값 삭제').props.onClick());
     assert.equal(messages.at(-1).target, 'share-off');
     await sharingReply({ removing: true, deletionStatus: 'pending' }, '');

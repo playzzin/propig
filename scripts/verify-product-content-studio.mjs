@@ -721,7 +721,7 @@ try {
       await assertNativePaused(page, resumedNative);
       facts.offscreenPause = 'pass';
 
-      for (const [chapter, labels] of [[0, ['그뚠웹', '그뚠앱', 'ERP 정산']], [1, ['자동 순환', '급여·거래', '계약·발주', '보고·증명']], [3, ['생성형 콘텐츠 판매', '광고형 리셀러']]]) {
+      for (const [chapter, labels] of [[0, ['웹 개발', '앱 개발', 'IoT 센서', 'ERP 개발', '데이터 개발']], [1, ['자동 순환', '급여·거래', '계약·발주', '보고·증명']], [3, ['생성형 콘텐츠 판매', '광고형 리셀러']]]) {
         await selectChapter(page, showcase, chapter);
         const explorer = showcase.locator(`[data-service-explorer="${chapter}"]`);
         assert.equal(await explorer.locator('[data-service-option]').count(), labels.length);
@@ -753,7 +753,7 @@ try {
       assert.equal(await showcase.locator('[data-service-explorer]').getAttribute('data-service-variant'), '1', 'The tour continues through advertising platforms.');
       facts.serviceTransition = 'pass';
 
-      // Complete 21-step ordering, boundaries, and the real first 36 seconds are
+      // Complete 26-step ordering, boundaries, and the real first 36 seconds are
       // covered by verify-product-showreel-sequence.mjs. External media stays on real time here.
 
       const chapterButtons = showcase.locator('[id^="product-film-chapter-"]');
@@ -768,7 +768,7 @@ try {
       assert.equal(await showcase.getAttribute('data-chapter'), '0');
       await ensurePlayback(showcase, true);
       await showcase.locator('h3').scrollIntoViewIfNeeded();
-      const catalogLink = showcase.getByRole('link', { name: '웹·앱·ERP 제품 보기', exact: true });
+      const catalogLink = showcase.getByRole('link', { name: '개발 항목 보기', exact: true });
       await catalogLink.focus();
       assert.equal(await showcase.getAttribute('data-running'), 'false', 'Focusing the catalog CTA pauses the changing scene.');
       await catalogLink.click();
