@@ -438,7 +438,7 @@ async function checkPanels(sample) {
     assert.match(renderedText(system), /57.5 °C/);
     assert.match(renderedText(system), /Core Temp · 최고 측정 온도/);
     await act(async () => view.update(render({ ...sample, sensors: null })));
-    assert.match(renderedText(system), /CPU 온도 연결 방법/);
+    assert.match(renderedText(system), /CPU 온도를 읽지 못했습니다.*Core Temp를 실행/);
     await act(async () => view.update(render(sample)));
     assert.equal(system.findByProps({ 'aria-label': '메모리 측정값 없음' }).props.role, 'img');
     assert.equal(usage.findByProps({ 'aria-label': '5시간 잔여' }).props.value, 0);
@@ -872,7 +872,8 @@ async function checkAccountAndBridge() {
     await act(async () => response(first, { ...fixture, system: { ...fixture.system, hardware } }, localMira));
     assert.doesNotMatch(renderedText(view.root), /테스트 프로필|두 번째 프로필|테스트 링크/);
     const section = part => view.root.findAllByType('details').find(node => node.props['data-widget-part'] === part);
-    assert.equal(section('cpu').props.open, true);
+    assert.equal(section('cpu').props.open, undefined);
+    assert.match(renderedText(section('cpu').findByType('summary')), /0%.*0 °C/);
     assert.match(renderedText(section('cpu')), /Fixture CPU · 16코어 · 32스레드/);
     assert.equal(section('memory').props.open, undefined);
     assert.match(renderedText(section('memory')), /DDR5.*64 GiB.*16 GiB.*6,000 MT\/s/);
@@ -1339,6 +1340,17 @@ async function checkResponsiveWidgets() {
   const services = {
     '@/contexts/AuthContext': "export const useAuth = () => ({currentUser: document.documentElement.dataset.desktopWidget === 'clock' ? null : window.memoAuth.currentUser})",
     '@/firebase/config': "export const auth = window.memoAuth = {currentUser: {uid: 'widget-fixture'}}, db = {}, ensureFirestorePersistence = async () => {}",
+    'firebase/auth': `
+      import {auth} from '@/firebase/config';
+      export const inMemoryPersistence = {};
+      export async function setPersistence() {}
+      export async function signOut() { auth.currentUser = null; }
+      export async function signInWithCustomToken() {
+        if (window.todoAuthFailure) throw Object.assign(new Error('fixture auth'), {code: window.todoAuthFailure});
+        return {user: auth.currentUser = {uid: window.todoUid}};
+      }`,
+    'next/dynamic': 'export default function dynamic() { return function UnusedMarket() { return null; } }',
+    '../market/MarketDashboard': 'export default function UnusedMarket() { return null; }',
     '@/hooks/useStickyNotes': `
       export function subscribeStickyNotes(_, next) {
         const notes = ['검토 메모', '공유 일정', '내용이 긴 메모', '회의 기록', '보관한 메모'].map((title, index) => ({
@@ -1361,12 +1373,14 @@ async function checkResponsiveWidgets() {
     absWorkingDir: repo, bundle: true, write: false, outfile: 'widget-fixture.js', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'widget-fixtures', setup(build) {
-      build.onResolve({ filter: /^@\// }, ({ path }) => Object.hasOwn(services, path) ? { path, namespace: 'fixture' } : undefined);
+      build.onResolve({ filter: /^(?:@\/|firebase\/auth$|next\/dynamic$|\.\.\/market\/MarketDashboard$)/ }, ({ path }) =>
+        Object.hasOwn(services, path) ? { path, namespace: 'fixture' } : undefined);
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: services[path] }));
     } }],
     stdin: { loader: 'tsx', resolveDir: repo, contents: `
       import {createRoot} from 'react-dom/client';
       import {SystemPanel, MiraBoxPanel, StandaloneMiraBoxPanel} from './src/app/propig/pc-widgets/DevicePanels';
+      import PcWidgetBoard from './src/app/propig/pc-widgets/PcWidgetBoard';
       import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
       import {WeatherPanel} from './src/app/propig/pc-widgets/WeatherPanel';
       import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
@@ -1374,19 +1388,28 @@ async function checkResponsiveWidgets() {
       import DesktopLayout from './src/app/propig/desktop/layout';
       import Memo from './src/app/propig/desktop/_components/DesktopMemoWidget';
       import Todo from './src/app/propig/desktop/_components/DesktopTodoWidget';
+      import TodoPage from './src/app/propig/desktop/todo/page';
       import {todoListService, TODO_ANYTIME_COMPLETION_KEY} from './src/services/todoListService';
-      todoListService.subscribeTasks = (_, next) => {
-        next([{id: 'done', title: '완료한 항목', categoryId: 'work', time: '08:30',
+      const connected = {fromCache: false, hasPendingWrites: false};
+      todoListService.subscribeTasks = (uid, next, fail) => {
+        const feed = (items, metadata = connected) => next(items, metadata);
+        window.todoTasks = feed;
+        window.todoTaskError = fail;
+        if (uid === 'widget-fixture') feed([{id: 'done', title: '완료한 항목', categoryId: 'work', time: '08:30',
           recurrence: {mode: 'unscheduled'}, completedDates: [TODO_ANYTIME_COMPLETION_KEY]}]);
-        return () => {};
+        return () => { if (window.todoTasks === feed) delete window.todoTasks; };
       };
-      todoListService.subscribeCategories = (_, next) => {
-        next([{id: 'work', label: '업무', color: '#338855'}]);
-        return () => {};
+      todoListService.subscribeCategories = (uid, next) => {
+        const feed = (items, metadata = connected) => next(items, metadata);
+        window.todoCategories = feed;
+        if (uid === 'widget-fixture') feed([{id: 'work', label: '업무', color: '#338855'}]);
+        return () => { if (window.todoCategories === feed) delete window.todoCategories; };
       };
+      todoListService.setOccurrenceCompleted = async (...args) => { (window.todoWrites ||= []).push(args); };
       const root = createRoot(document.querySelector('#root'));
       window.showWidget = (id, sample, desktop) => {
-        const content = {system: <SystemPanel system={sample.system} sensors={sample.sensors}/>,
+        const content = {system: <SystemPanel desktop={desktop} system={sample.system} sensors={sample.sensors}/>,
+          'pc-board': <PcWidgetBoard requestId="fixture-caption"/>, 'todo-page': <TodoPage/>,
           mirabox: <MiraBoxPanel mirabox={sample.mirabox} onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
           'mirabox-local': <StandaloneMiraBoxPanel deck={sample.localMira} summary={sample.mirabox} settings={false} waiting={false}
             onSettings={() => {}} onControls={() => {}} onRefresh={() => { window.refreshCount = (window.refreshCount ?? 0) + 1; }}
@@ -1407,7 +1430,7 @@ async function checkResponsiveWidgets() {
   });
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || chromium.executablePath() });
   try {
-    const context = await browser.newContext({ viewport: { width: 250, height: 360 } });
+    const context = await browser.newContext({ viewport: { width: 250, height: 360 }, timezoneId: 'Asia/Seoul' });
     const errors = [];
     const layoutErrors = new Set();
     context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
@@ -1429,7 +1452,7 @@ async function checkResponsiveWidgets() {
       return page;
     }
     const page = await open(), web = await open();
-    const sample = { system: workstationReadings({ drives, network }), sensors: fixture.sensors, mirabox: fixture.mirabox,
+    const sample = { system: workstationReadings({ drives, network, hardware, ram: 25 }), sensors: fixture.sensors, mirabox: fixture.mirabox,
       localMira: contract.readLocalMiraBox({...localMira, updatedAt: Date.now()}) };
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
       await target.evaluate(({ id, sample, desktop }) => {
@@ -1520,24 +1543,74 @@ async function checkResponsiveWidgets() {
     await render(page, 'system');
     await render(web, 'system', false);
     const storage = page.getByRole('region', { name: '저장 공간' });
-    await storage.waitFor();
+    const summary = part => page.locator(`details[data-widget-part="${part}"] > summary`);
+    await summary('cpu').waitFor();
     assert.equal(await page.locator('html').getAttribute('data-widget-chrome'), 'glass');
     assert.equal(await page.locator('main[data-compact]').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
     assert(await page.locator('main[data-compact]').evaluate(element => parseFloat(getComputedStyle(element).paddingInlineStart) <= 10));
     assert.equal(await page.getByRole('heading', { name: '시스템 정보', exact: true }).isVisible(), false);
     assert(await web.getByRole('heading', { name: '시스템 정보', exact: true }).isVisible());
     assert.equal(await web.locator('html').getAttribute('data-widget-chrome'), null);
-    await checkSizes('system', 'div[data-widget-part="cpu"],div[data-widget-part="gpu"]', 1, 2);
-    await checkShortLayout('System CPU card', page.locator('div[data-widget-part="cpu"]'));
-    await hide('disks', 'gpu');
-    assert.equal(await storage.isVisible(), false);
-    assert.equal(await page.getByRole('progressbar', { name: 'GPU 사용률' }).isVisible(), false);
+    await page.setViewportSize({ width: 270, height: 274 });
+    for (const [part, value] of [['cpu', /0%.*0 °C/], ['gpu', /39.5%/], ['memory', /25%/], ['network', /수신 10 Mbps.*송신 0 Mbps/]]) {
+      assert.match(await summary(part).textContent(), value);
+      const box = await summary(part).boundingBox();
+      assert(box && box.y + box.height < 274, part + ' appears in the first compact screen');
+    }
+    assert.equal(await page.locator('details[open]').count(), 0, 'hardware details start folded');
+    await checkSizes('system summaries', 'details[data-widget-part="cpu"],details[data-widget-part="gpu"]', 1, 1);
+    await summary('cpu').focus();
+    await page.keyboard.press('Enter');
     assert(await page.getByRole('progressbar', { name: 'CPU 사용률' }).isVisible());
+    await page.keyboard.press('Space');
+    assert.equal(await page.getByRole('progressbar', { name: 'CPU 사용률' }).isVisible(), false);
+    await hide('disks', 'gpu');
+    assert.equal(await summary('disks').isVisible(), false);
+    assert.equal(await summary('gpu').isVisible(), false);
+    await summary('speed-test').click();
     assert(await page.getByRole('button', { name: '속도 측정' }).isEnabled());
     await page.getByRole('button', { name: '속도 측정' }).click({ trial: true });
     assert(await web.getByRole('region', { name: '저장 공간' }).isVisible());
     await hide();
+    await summary('disks').click();
     assert(await storage.isVisible());
+
+    async function nativePc(panel) {
+      const target = await open();
+      await target.setViewportSize({ width: panel === 'system' ? 288 : 650, height: 480 });
+      await target.evaluate(panel => {
+        history.replaceState(null, '', '?panel=' + panel);
+        window.__geuttunCaptionSettings = true;
+        const bridge = Object.assign(new EventTarget(), { postMessage() {} });
+        window.chrome = { webview: bridge };
+      }, panel);
+      await render(target, 'pc-board');
+      await target.evaluate(({ fixture, syncingMira }) => {
+        window.chrome.webview.dispatchEvent(new MessageEvent('message', { data: {
+          type: 'pc-widget-state', version: 1, requestId: 'fixture-caption',
+          data: { sample: fixture, sharing: false },
+          localMiraBox: { ...syncingMira, updatedAt: Date.now() },
+        } }));
+      }, { fixture, syncingMira });
+      return target;
+    }
+    const systemCaption = await nativePc('system'), miraCaption = await nativePc('mirabox');
+    await systemCaption.getByRole('region', { name: '시스템 정보', exact: true }).first().waitFor();
+    await systemCaption.evaluate(() => window.dispatchEvent(new Event('geuttun-pc-connection-settings')));
+    const connection = systemCaption.getByRole('region', { name: 'PC 연결 설정' });
+    await connection.waitFor();
+    assert(await connection.getByRole('heading', { name: '이 PC 연결' }).evaluate(el => el === document.activeElement));
+    await connection.getByRole('button', { name: '연결 설정 닫기' }).press('Enter');
+    assert.equal(await connection.count(), 0);
+    await miraCaption.getByRole('region', { name: 'MiraBox', exact: true }).first().waitFor();
+    await miraCaption.evaluate(() => window.dispatchEvent(new CustomEvent('geuttun-pc-connection-settings', { detail: 'mirabox-local' })));
+    const miraSettings = miraCaption.locator('summary').filter({ hasText: 'MiraBox 로컬 설정' });
+    await miraSettings.waitFor();
+    assert(await miraSettings.evaluate(el => el.parentElement.open && el === document.activeElement));
+    await miraSettings.press('Space');
+    assert.equal(await miraSettings.evaluate(el => el.parentElement.open), false);
+    assert.equal(await miraCaption.getByRole('region', { name: 'PC 연결 설정' }).count(), 0);
+    await Promise.all([systemCaption.close(), miraCaption.close()]);
 
     await render(page, 'calendar');
     await page.getByRole('cell').first().waitFor();
@@ -1816,6 +1889,7 @@ async function checkResponsiveWidgets() {
     assert.deepEqual(await page.evaluate(() => window.memoReplies.at(-1)),
       { type: 'workspace-memo-flushed', version: 1, requestId: 'fixture-memo' }, 'installed hosts get their original reply shape');
 
+    await page.evaluate(() => { window.memoAuth.currentUser = { uid: 'widget-fixture' }; });
     await render(page, 'todo');
     const task = page.getByRole('checkbox', { name: '완료한 항목' });
     assert.equal(await task.isVisible(), false);
@@ -1832,6 +1906,113 @@ async function checkResponsiveWidgets() {
     await hide();
     assert(await task.isChecked());
     await task.click({ trial: true }); // The restored task remains reachable below the composer in a short window.
+
+    async function openTodo(uid, failure) {
+      const target = await open();
+      await target.clock.setFixedTime(new Date('2026-11-22T14:59:00Z'));
+      await target.evaluate(({ uid, failure }) => {
+        window.memoAuth.currentUser = null;
+        window.todoUid = uid;
+        window.todoAuthFailure = failure === 'auth' ? 'auth/network-request-failed' : undefined;
+        const bridge = Object.assign(new EventTarget(), { postMessage(message) { window.todoReady = message; } });
+        window.chrome = { webview: bridge };
+        window.__geuttunTodoCache = true;
+      }, { uid, failure });
+      await render(target, 'todo-page');
+      await target.waitForFunction(() => window.todoReady?.type === 'workspace-ready' && window.todoReady?.offlineTodo === true);
+      const postSession = (type, matching) => target.evaluate(({ type, matching }) => {
+        window.chrome.webview.dispatchEvent(new MessageEvent('message', { data: {
+          type, version: 1, requestId: matching ? window.todoReady.requestId : 'wrong-window',
+          uid: window.todoUid, customToken: 'fixture.header.signature',
+        } }));
+      }, { type, matching });
+      await postSession('workspace-todo-offline', false);
+      assert.equal(await target.getByText('오프라인', { exact: true }).count(), 0, 'mismatched offline messages never unlock the view');
+      if (failure === 'transport') {
+        await postSession('workspace-todo-offline', true);
+      } else {
+        await postSession('workspace-session', true);
+        if (failure === 'auth') {
+          await target.waitForFunction(() => window.todoReady?.type === 'workspace-todo-network-failed');
+          await postSession('workspace-todo-offline', true);
+        } else {
+          await target.waitForFunction(() => !!window.todoTasks && !!window.todoCategories);
+        }
+      }
+      return target;
+    }
+    const account = 'isolated-a';
+    const todayKey = '2026-11-22';
+    const taskRecord = (id, title, startDate, mode = 'once', fields = {}) => ({
+      id, title, startDate, note: '저장하면 안 되는 본문', time: '', categoryId: 'work', completedDates: [],
+      createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+      recurrence: { mode, weekdays: [], monthDays: [], dates: [], ...fields },
+    });
+    const due = [
+      taskRecord('old', '지난 일정', '2026-11-21'),
+      taskRecord('today', '오늘 일정 확인', todayKey),
+      taskRecord('daily', '매일 반복', '2024-02-28', 'daily'),
+      taskRecord('monthly', '31일 반복', '2024-02-29', 'monthly', { monthDays: [31] }),
+      taskRecord('weekly', '일요일 반복', '2026-01-04', 'weekly', { weekdays: [0] }),
+      taskRecord('dates', '지정 날짜', '2026-11-05', 'dates', { dates: ['2026-11-18', todayKey, todayKey] }),
+      taskRecord('anytime', '상시 항목', '2026-11-21', 'unscheduled'),
+    ];
+    const todo = await openTodo(account);
+    await todo.evaluate(() => {
+      const emptyFromCache = { fromCache: true, hasPendingWrites: false };
+      window.todoTasks([], emptyFromCache);
+      window.todoCategories([], emptyFromCache);
+    });
+    await todo.getByText('서버에서 할 일 목록을 확인하는 중입니다.').waitFor();
+    assert.equal(await todo.getByRole('heading', { name: '오늘 일정' }).count(), 0);
+    const sendTodo = (tasks, metadata) => todo.evaluate(({ tasks, metadata }) => {
+      window.todoTasks(tasks, metadata);
+      window.todoCategories([{ id: 'work', label: '업무', color: '#338855' }], metadata);
+    }, { tasks, metadata });
+    await sendTodo(due);
+    const past = todo.getByRole('region', { name: '지난 미완료' });
+    const oldItem = past.getByRole('checkbox', { name: '지난 일정 · 2026-11-21' });
+    await oldItem.click();
+    assert.deepEqual(await todo.evaluate(() => window.todoWrites), [[account, 'old', '2026-11-21', true]]);
+    assert.equal(await past.getByRole('checkbox', { name: /매일 반복/ }).count(), 1);
+    assert.equal(await past.getByRole('checkbox', { name: '31일 반복 · 2026-10-31' }).count(), 1);
+    assert.equal(await past.getByRole('checkbox', { name: '일요일 반복 · 2026-11-15' }).count(), 1);
+    assert.equal(await past.getByRole('checkbox', { name: '지정 날짜 · 2026-11-18' }).count(), 1);
+    assert.equal(await past.getByRole('checkbox', { name: /상시 항목/ }).count(), 0);
+    const confirmed = due.map(item => item.id === 'old' ? { ...item, completedDates: ['2026-11-21'] } : item);
+    await sendTodo(confirmed);
+    await oldItem.waitFor({ state: 'detached' });
+    await todo.clock.setFixedTime(new Date('2026-11-22T15:01:00Z'));
+    await todo.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await past.getByRole('checkbox', { name: '오늘 일정 확인 · 2026-11-22' }).waitFor();
+    assert.equal(await todo.getByRole('region', { name: '오늘 일정' }).getByText('오늘 일정 확인').count(), 0);
+    await sendTodo([...confirmed, taskRecord('pending', '미확인 변경', '2026-11-23')], { fromCache: false, hasPendingWrites: true });
+    await todo.getByText('미확인 변경', { exact: true }).waitFor();
+    await context.setOffline(true);
+    await todo.getByText('마지막으로 확인한 목록을 표시합니다.').waitFor();
+    assert.equal(await todo.getByText('미확인 변경', { exact: true }).count(), 0);
+    assert(await past.getByRole('checkbox', { name: '오늘 일정 확인 · 2026-11-22' }).isDisabled());
+    await context.setOffline(false);
+    await sendTodo(confirmed);
+    await todo.getByText('동기화됨').waitFor();
+    assert(!await past.getByRole('checkbox', { name: '오늘 일정 확인 · 2026-11-22' }).isDisabled());
+    assert.equal(await todo.evaluate(() => Object.values(localStorage).some(value => value.includes('저장하면 안 되는 본문'))), false);
+    const cold = await openTodo(account, 'transport');
+    await cold.getByText('마지막으로 확인한 목록을 표시합니다.').waitFor();
+    assert(await cold.getByRole('checkbox', { name: '오늘 일정 확인' }).isDisabled());
+    const other = await openTodo('isolated-b', 'auth');
+    await other.getByText('이 계정에서 확인한 목록이 없습니다.', { exact: false }).waitFor();
+    assert.equal(await other.getByText('오늘 일정 확인').count(), 0);
+    await sendTodo([]);
+    await todo.getByRole('region', { name: '오늘 일정' }).getByText('표시할 할 일이 없습니다.').waitFor();
+    const empty = await openTodo(account, 'transport');
+    await empty.getByText('마지막으로 확인한 목록은 비어 있습니다.').waitFor();
+    const webTodo = await open();
+    await render(webTodo, 'todo-page');
+    await webTodo.getByText('Windows 앱에서 열어 주세요').waitFor();
+    assert.equal(await webTodo.getByText('마지막으로 확인한 목록은 비어 있습니다.').count(), 0);
+    console.log('PASS quick Todo transport and auth offline launch, confirmed empty vs unseen cache, account and web isolation, recurring dates, exact completion, midnight and reconnection.');
+
     assert.deepEqual([...layoutErrors], [], 'visible controls and text must fit their resized window and cells');
     assert.deepEqual(errors, []);
     console.log('PASS Chromium widget resizing, MiraBox keyboard navigation, notes search, detached launch, auto-save, close flush, offline recovery, editor focus and web isolation.');

@@ -18,6 +18,7 @@ import {
   type Query,
   type QueryDocumentSnapshot,
   type SetOptions,
+  type SnapshotMetadata,
   type SnapshotOptions,
   type Unsubscribe,
   type WithFieldValue,
@@ -92,6 +93,29 @@ export function getTodoOccurrencesForDate(tasks: readonly TodoTask[], dateKey: s
       if (timeCompare !== 0) return timeCompare;
       return new Date(b.task.createdAt).getTime() - new Date(a.task.createdAt).getTime();
     });
+}
+
+// A monthly task on the 31st can go almost two months between occurrences.
+const RECURRING_LOOKBACK_DAYS = 62;
+
+export function getOverdueTodoOccurrences(tasks: readonly TodoTask[], today: string): TodoOccurrence[] {
+  const day = new Date(`${today}T00:00:00Z`);
+  if (!Number.isFinite(day.getTime())) return [];
+  const recentDates = Array.from({ length: RECURRING_LOOKBACK_DAYS }, () => {
+    day.setUTCDate(day.getUTCDate() - 1);
+    return day.toISOString().slice(0, 10);
+  });
+
+  return tasks.flatMap((task) => {
+    const { mode, dates } = task.recurrence;
+    if (mode === 'unscheduled') return [];
+    const completed = new Set(task.completedDates);
+    const unfinished = (date: string) => date < today && !completed.has(date);
+    const dateKey = mode === 'once' ? (unfinished(task.startDate) ? task.startDate : undefined)
+      : mode === 'dates' ? dates.findLast(unfinished)
+        : recentDates.find(date => unfinished(date) && shouldTodoTaskOccurOn(task, date));
+    return dateKey ? [{ task, dateKey, completed: false }] : [];
+  }).sort((a, b) => b.dateKey.localeCompare(a.dateKey) || a.task.time.localeCompare(b.task.time));
 }
 
 export interface TodoTaskDraft {
@@ -234,15 +258,15 @@ function normalizeRecurrence(value: z.infer<typeof TodoRecurrenceSchema> | undef
   };
 }
 
-function normalizeTaskSnapshot(snapshot: QueryDocumentSnapshot<TodoTaskDocument>): TodoTask | null {
-  const parsed = TodoTaskSchema.safeParse(snapshot.data());
+function normalizeTask(id: string, data: unknown): TodoTask | null {
+  const parsed = TodoTaskSchema.safeParse(data);
   if (!parsed.success) return null;
 
   const title = parsed.data.title.trim();
   if (!title) return null;
 
   return {
-    id: snapshot.id,
+    id,
     title,
     note: parsed.data.note?.trim() ?? '',
     categoryId: parsed.data.categoryId?.trim() ?? '',
@@ -255,20 +279,71 @@ function normalizeTaskSnapshot(snapshot: QueryDocumentSnapshot<TodoTaskDocument>
   };
 }
 
-function normalizeCategorySnapshot(snapshot: QueryDocumentSnapshot<TodoCategoryDocument>): TodoCategoryOption | null {
-  const parsed = TodoCategorySchema.safeParse(snapshot.data());
+function normalizeCategory(id: string, data: unknown): TodoCategoryOption | null {
+  const parsed = TodoCategorySchema.safeParse(data);
   if (!parsed.success) return null;
 
   const label = parsed.data.label.trim();
   if (!label) return null;
 
   return {
-    id: snapshot.id,
+    id,
     label,
     color: parsed.data.color && /^#[0-9a-fA-F]{6}$/.test(parsed.data.color) ? parsed.data.color : '#4ade80',
     createdAt: timestampToIso(parsed.data.createdAt),
     updatedAt: timestampToIso(parsed.data.updatedAt),
   };
+}
+
+type TodoWidgetLists = { tasks: TodoTask; categories: TodoCategoryOption };
+const todoWidgetNormalizers: { [K in keyof TodoWidgetLists]: (id: string, item: unknown) => TodoWidgetLists[K] | null } = {
+  tasks: normalizeTask,
+  categories: normalizeCategory,
+};
+export type VerifiedTodoList<Item> = { items: Item[]; verifiedAt: number };
+const CachedTodoList = z.object({
+  verifiedAt: z.number().int().positive().max(8.64e15),
+  items: z.array(z.object({ id: z.string().min(1) }).passthrough()),
+});
+
+function widgetCacheKey(uid: string, list: keyof TodoWidgetLists) {
+  return `geuttun-todo:v1:${encodeURIComponent(uid)}:${list}`;
+}
+
+export function readTodoWidgetCache<K extends keyof TodoWidgetLists>(
+  storage: Storage, uid: string, list: K,
+): VerifiedTodoList<TodoWidgetLists[K]> | null {
+  try {
+    const value = storage.getItem(widgetCacheKey(uid, list));
+    if (value === null) return null;
+    const cached = CachedTodoList.safeParse(JSON.parse(value));
+    if (!cached.success) return null;
+    const normalize = todoWidgetNormalizers[list];
+    const items = cached.data.items.flatMap(item => {
+      const normalized = normalize(item.id, item);
+      return normalized ? [normalized] : [];
+    });
+    if (items.length !== cached.data.items.length) return null;
+    return { items, verifiedAt: cached.data.verifiedAt };
+  } catch {
+    return null;
+  }
+}
+
+export function writeTodoWidgetCache<K extends keyof TodoWidgetLists>(
+  storage: Storage, uid: string, list: K, value: VerifiedTodoList<TodoWidgetLists[K]>,
+) {
+  try {
+    // The quick widget uses scheduling and completion fields only.
+    const items = value.items.map(item => {
+      if (!('note' in item)) return item;
+      const { note: _note, ...summary } = item;
+      return summary;
+    });
+    storage.setItem(widgetCacheKey(uid, list), JSON.stringify({ verifiedAt: value.verifiedAt, items }));
+  } catch {
+    // A blocked or full local cache does not prevent live use.
+  }
 }
 
 function todoTaskCollection(uid: string) {
@@ -378,24 +453,25 @@ function sanitizeDraft(draft: TodoTaskDraft): Omit<TodoTaskDocument, 'createdAt'
 
 interface TodoSubscriptionOptions {
   waitForServer?: boolean;
+  includeMetadataChanges?: boolean;
 }
 
 function subscribeSortedItems<Document extends DocumentData, Item>(
   items: Query<Document>,
   normalize: (snapshot: QueryDocumentSnapshot<Document>) => Item | null,
-  onData: (items: Item[]) => void,
+  onData: (items: Item[], metadata: SnapshotMetadata) => void,
   onError: (error: Error) => void,
-  { waitForServer = false }: TodoSubscriptionOptions,
+  { waitForServer = false, includeMetadataChanges = waitForServer }: TodoSubscriptionOptions,
 ): Unsubscribe {
   let ready = !waitForServer;
   return onSnapshot(
     items,
-    { includeMetadataChanges: waitForServer },
+    { includeMetadataChanges },
     (snapshot) => {
       // An empty initial cache must not be interpreted as missing account data.
       if (waitForServer && !snapshot.metadata.fromCache) ready = true;
       if (!ready) return;
-      onData(snapshot.docs.map(normalize).filter((item): item is Item => item !== null));
+      onData(snapshot.docs.map(normalize).filter((item): item is Item => item !== null), snapshot.metadata);
     },
     (error) => onError(error instanceof Error ? error : new Error(String(error))),
   );
@@ -404,13 +480,13 @@ function subscribeSortedItems<Document extends DocumentData, Item>(
 class TodoListService {
   subscribeTasks(
     uid: string,
-    onData: (items: TodoTask[]) => void,
+    onData: (items: TodoTask[], metadata: SnapshotMetadata) => void,
     onError: (error: Error) => void,
     options: TodoSubscriptionOptions = {},
   ): Unsubscribe {
     return subscribeSortedItems(
       query(todoTaskCollection(uid), orderBy('createdAt', 'desc')),
-      normalizeTaskSnapshot,
+      (snapshot) => normalizeTask(snapshot.id, snapshot.data()),
       onData,
       onError,
       options,
@@ -419,13 +495,13 @@ class TodoListService {
 
   subscribeCategories(
     uid: string,
-    onData: (categories: TodoCategoryOption[]) => void,
+    onData: (categories: TodoCategoryOption[], metadata: SnapshotMetadata) => void,
     onError: (error: Error) => void,
     options: TodoSubscriptionOptions = {},
   ): Unsubscribe {
     return subscribeSortedItems(
       query(todoCategoryCollection(uid), orderBy('createdAt', 'asc')),
-      normalizeCategorySnapshot,
+      (snapshot) => normalizeCategory(snapshot.id, snapshot.data()),
       onData,
       onError,
       options,

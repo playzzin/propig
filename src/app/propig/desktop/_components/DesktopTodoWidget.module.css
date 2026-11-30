@@ -205,8 +205,11 @@ details[open] > .disclosure svg { transform: rotate(180deg); }
 }
 
 .notice p {
-  margin: 0 0 8px;
+  margin: 0;
 }
+
+.notice time { display: block; margin-top: 3px; font-size: .76rem; }
+.notice button { margin-top: 6px; }
 
 .notice[role='status'] {
   color: var(--muted);

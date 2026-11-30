@@ -105,6 +105,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private bool failed;
     private bool reconnectRequired;
     private bool disposed;
+    private bool pcSettingsPending;
+    private bool offlineTodoSupported;
 
     internal string AccountUid { get; }
     internal WidgetEntry? CurrentMenu => !disposed && connected && !failed && firebase.Uid == AccountUid && openPcPanel != null
@@ -125,6 +127,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     {
         DesktopSurface.Market => ("MarketWebView", PublicWidgetView.AccountProfileName(uid)),
         DesktopSurface.Memo => ("MemoWebView", PublicWidgetView.AccountProfileName(uid)),
+        DesktopSurface.Todo => ("TodoWebView", PublicWidgetView.AccountProfileName(uid)),
         // Doodles, planner defaults and offline calculator records live on this PC.
         DesktopSurface.MemoWorkspace or DesktopSurface.TodoPlanner or DesktopSurface.Calculator =>
             ("MenuWebView", PublicWidgetView.AccountProfileName(uid)),
@@ -256,6 +259,12 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     "if (window === window.top) Object.defineProperty(window, '__geuttunMarketProfile', {value: 'persistent'});");
                 if (lifetime.IsCancellationRequested) return;
             }
+            if (surface == DesktopSurface.Todo)
+            {
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    "if (window === window.top) Object.defineProperty(window, '__geuttunTodoCache', {value: true});");
+                if (lifetime.IsCancellationRequested) return;
+            }
             web.Source = entry;
         }
         catch (WebView2RuntimeNotFoundException)
@@ -271,12 +280,23 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     // The dashboard switches menus in the loaded client. Require the exact entry for new documents and bridge sign-in.
     private bool IsWorkspacePage(string? value) => WidgetWebHost.IsEntry(entry, value);
 
-    internal async Task OpenPcConnectionSettings()
+    internal void OpenPcSettings()
+    {
+        pcSettingsPending = true;
+        _ = ShowPendingPcSettingsAsync();
+    }
+
+    private async Task ShowPendingPcSettingsAsync()
     {
         var core = web.CoreWebView2;
-        if (pcWidgets == null || core == null || !connected || failed || firebase.Uid != AccountUid ||
+        if (!pcSettingsPending || pcWidgets == null || core == null || !connected || failed || firebase.Uid != AccountUid ||
             !IsWorkspacePage(core.Source)) return;
-        try { await core.ExecuteScriptAsync("window.dispatchEvent(new Event('geuttun-pc-connection-settings'))"); }
+        pcSettingsPending = false;
+        const string eventName = "geuttun-pc-connection-settings";
+        var script = surface == DesktopSurface.MiraBox
+            ? $"window.dispatchEvent(new CustomEvent('{eventName}', {{ detail: 'mirabox-local' }}))"
+            : $"window.dispatchEvent(new Event('{eventName}'))";
+        try { await core.ExecuteScriptAsync(script); }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
     }
 
@@ -378,6 +398,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         lastActionId = 0;
         tokenDelivered = false;
         connected = false;
+        offlineTodoSupported = false;
         localMiraBox?.ResetLocalView();
         currentMenuChanged?.Invoke();
         host.ShowLoading();
@@ -403,6 +424,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         int? actionId = null;
         string? attemptId = null;
         string? memoStatus = null;
+        var supportsOfflineTodo = false;
         try
         {
             using var payload = JsonDocument.Parse(json);
@@ -430,6 +452,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 attemptId = rawAttempt.GetString();
                 memoStatus = rawStatus.GetString();
             }
+            supportsOfflineTodo = surface == DesktopSurface.Todo && type == "workspace-ready" &&
+                message.TryGetProperty("offlineTodo", out var offlineTodo) && offlineTodo.ValueKind == JsonValueKind.True;
         }
         catch (JsonException) { return; }
 
@@ -437,6 +461,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (type == "workspace-ready" && requestId == null)
         {
             requestId = id;
+            offlineTodoSupported = supportsOfflineTodo;
             await ConnectRenderer(id!, navigation);
         }
         else if (id == requestId)
@@ -450,6 +475,10 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     timeout.Stop();
                     host.ShowContent();
                     PostPcVisibility();
+                    await ShowPendingPcSettingsAsync();
+                    break;
+                case "workspace-todo-network-failed" when atEntry && tokenDelivered && !connected && offlineTodoSupported:
+                    ShowOfflineTodo(id!, navigation);
                     break;
                 case "workspace-sign-in-failed":
                     Fail("ProPig 계정에 연결하지 못했습니다.");
@@ -610,7 +639,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     {
         try
         {
-            var customToken = await createWorkspaceSession(AccountUid, lifetime.Token);
+            using var todoDeadline = offlineTodoSupported ? CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token) : null;
+            todoDeadline?.CancelAfter(TimeSpan.FromSeconds(18));
+            var customToken = await createWorkspaceSession(AccountUid, todoDeadline?.Token ?? lifetime.Token);
             var core = web.CoreWebView2;
             if (lifetime.IsCancellationRequested || navigation != document || requestId != id
                 || firebase.Uid != AccountUid || core == null || !IsWorkspacePage(core.Source)) return;
@@ -623,9 +654,34 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         {
             if (navigation == document) Fail("그뚠뎃 화면을 열려면 Windows 앱 연결을 다시 승인해 주세요.", renewConnection: true);
         }
+        catch (Exception error) when (offlineTodoSupported &&
+            (error is HttpRequestException { StatusCode: null or >= HttpStatusCode.InternalServerError } ||
+             error is OperationCanceledException && !lifetime.IsCancellationRequested))
+        {
+            ShowOfflineTodo(id, document);
+        }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or InvalidOperationException or IOException or JsonException or COMException)
         {
             if (navigation == document) Fail("ProPig 계정에 연결하지 못했습니다.");
+        }
+    }
+
+    private void ShowOfflineTodo(string id, int document)
+    {
+        if (disposed || failed || !offlineTodoSupported || navigation != document || requestId != id || firebase.Uid != AccountUid ||
+            web.CoreWebView2 is not { } core || !IsWorkspacePage(core.Source)) return;
+        try
+        {
+            core.PostWebMessageAsJson(JsonSerializer.Serialize(new
+            {
+                type = "workspace-todo-offline", version = ProtocolVersion, requestId = id, uid = AccountUid
+            }));
+            timeout.Stop();
+            host.ShowContent();
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException)
+        {
+            Fail("할 일 화면에 연결하지 못했습니다.");
         }
     }
 

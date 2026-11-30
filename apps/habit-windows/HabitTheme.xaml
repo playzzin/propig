@@ -188,6 +188,7 @@
     <Geometry x:Key="ProPigExpandGlyph">M 2,4 L 6,8 L 10,4</Geometry>
     <Geometry x:Key="ProPigCloseGlyph">M 2,2 L 10,10 M 10,2 L 2,10</Geometry>
     <Geometry x:Key="ProPigSettingsGlyph">M 1,3 H 11 M 4,1 V 5 M 1,9 H 11 M 8,7 V 11</Geometry>
+    <Geometry x:Key="ProPigDeviceSettingsGlyph">M 1,2 H 11 V 8 H 1 Z M 6,8 V 11 M 3,11 H 9 M 4,5 H 8</Geometry>
     <Geometry x:Key="ProPigOptionsGlyph">M 2,6 H 2.5 M 5.75,6 H 6.25 M 9.5,6 H 10</Geometry>
     <Geometry x:Key="ProPigPinGlyph">M 3,2 H 9 M 4,2 V 6 L 2,8 H 10 L 8,6 V 2 M 6,8 V 11</Geometry>
     <Geometry x:Key="ProPigLinkGlyph">M 5,2 H 2 V 10 H 10 V 7 M 7,2 H 10 V 5 M 6,6 L 10,2</Geometry>
@@ -242,6 +243,9 @@
                                         <Button x:Name="SettingsButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
                                                 Content="{StaticResource ProPigSettingsGlyph}" Command="{x:Static local:ProPigWindow.WidgetSettingsCommand}"
                                                 ToolTip="위젯 설정" AutomationProperties.Name="위젯 설정" />
+                                        <Button x:Name="DeviceSettingsButton" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigDeviceSettingsGlyph}" Command="{x:Static local:ProPigWindow.DeviceSettingsCommand}"
+                                                ToolTip="{TemplateBinding DeviceSettingsLabel}" AutomationProperties.Name="{TemplateBinding DeviceSettingsLabel}" />
                                         <Button x:Name="MinimizeButton" Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigMinimizeGlyph}"
                                                 Command="{x:Static SystemCommands.MinimizeWindowCommand}" ToolTip="최소화"
                                                 AutomationProperties.Name="최소화" />
@@ -319,6 +323,9 @@
                         </MultiTrigger>
                         <Trigger Property="WidgetActionLabel" Value="{x:Null}">
                             <Setter TargetName="WidgetActionButton" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="DeviceSettingsLabel" Value="{x:Null}">
+                            <Setter TargetName="DeviceSettingsButton" Property="Visibility" Value="Collapsed" />
                         </Trigger>
                         <Trigger Property="HasWidgetBackdrop" Value="True">
                             <Setter TargetName="Frame" Property="Background" Value="{Binding WidgetBackdropBrush, RelativeSource={RelativeSource TemplatedParent}}" />

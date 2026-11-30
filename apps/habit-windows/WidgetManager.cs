@@ -32,7 +32,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     ];
 
     internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
-    internal string Category => UsesMenuPage && Id != "bucket" ? "전체 화면"
+    internal bool IsFullScreenTool => UsesMenuPage && Id != "bucket";
+    internal string Category => IsFullScreenTool ? "전체 화면 도구"
         : Id is "todo" or "bucket" or "memo" or "habit" ? "바탕화면 위젯 · 빠른 기록과 계획" : "바탕화면 위젯 · PC와 생활 정보";
 
     internal static string SearchText(string value) => string.Concat(value.Where(c => !char.IsWhiteSpace(c)));
@@ -96,6 +97,7 @@ internal sealed class WidgetManager : DockPanel
     private readonly CheckBox openOnly = new() { Content = "열린 위젯만", Style = (Style)Application.Current.FindResource("HabitOption") };
     private readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock empty = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(15) };
+    private bool? fullScreenFilter;
     private readonly Func<IEnumerable<WidgetEntry>> available;
     private readonly Func<WidgetEntry, bool> isOpen;
     private readonly Func<WidgetEntry, bool> canOpen;
@@ -119,7 +121,7 @@ internal sealed class WidgetManager : DockPanel
         this.isPinned = isPinned;
         this.pin = pin;
         this.configure = configure;
-        AutomationProperties.SetName(list, "바탕화면 위젯");
+        AutomationProperties.SetName(list, "위젯과 전체 화면 도구");
         list.ItemContainerStyle = (Style)FindResource("WidgetManagerRow");
         list.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), FindResource("HabitScrollBar"));
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
@@ -152,8 +154,20 @@ internal sealed class WidgetManager : DockPanel
         openOnly.Click += (_, _) => Refresh();
         DockPanel.SetDock(openOnly, Dock.Right);
         count.Foreground = empty.Foreground = (Brush)FindResource("HabitMuted");
+        var categories = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        AutomationProperties.SetName(categories, "도구 유형");
+        foreach (var (title, filter) in new (string Title, bool? FullScreen)[]
+        {
+            ("전체", null), ("바탕화면 위젯", false), ("전체 화면 도구", true)
+        })
+        {
+            var choice = new RadioButton { Content = title, IsChecked = filter == null, GroupName = "WidgetCategory",
+                Style = (Style)FindResource("WidgetChoice") };
+            choice.Checked += (_, _) => { fullScreenFilter = filter; Refresh(); };
+            categories.Children.Add(choice);
+        }
         var filters = new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { openOnly, count } };
-        var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4), Children = { label, search, filters } };
+        var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4), Children = { label, search, categories, filters } };
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);
         Children.Add(new Grid { Children = { list, empty } });
@@ -210,11 +224,9 @@ internal sealed class WidgetManager : DockPanel
             var allowed = canOpen(entry);
             var pinned = allowed && isPinned(entry);
             if (active) opened++;
-            var show = (openOnly.IsChecked != true || active) && entry.MatchesSearch(query);
-            if (show)
-            {
-                visible++;
-            }
+            var show = (fullScreenFilter == null || fullScreenFilter == entry.IsFullScreenTool)
+                && (openOnly.IsChecked != true || active) && entry.MatchesSearch(query);
+            if (show) visible++;
             groups[active ? "열린 위젯" : entry.Category].Add(row.Item);
             row.Item.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             row.Status.Text = active ? "열림" : allowed ? "닫힘" : "로그인 필요";
@@ -245,8 +257,10 @@ internal sealed class WidgetManager : DockPanel
             foreach (var item in ordered) list.Items.Add(item);
             list.SelectedItem = selected;
         }
-        count.Text = query.Length == 0 ? $"전체 {entries.Length}개 · 열림 {opened}개" : $"검색 결과 {visible}개 · 전체 {entries.Length}개";
-        empty.Text = query.Length != 0 ? "검색 결과가 없습니다." : openOnly.IsChecked == true ? "열린 위젯이 없습니다." : "사용할 위젯을 불러오는 중입니다.";
+        var filtered = fullScreenFilter != null || openOnly.IsChecked == true || query.Length > 0;
+        count.Text = filtered ? $"표시 {visible}개 · 전체 {entries.Length}개" : $"전체 {entries.Length}개 · 열림 {opened}개";
+        empty.Text = openOnly.IsChecked == true ? "조건에 맞는 열린 위젯이 없습니다."
+            : filtered ? "조건에 맞는 도구가 없습니다." : "사용할 위젯을 불러오는 중입니다.";
         empty.Visibility = visible == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (list.SelectedItem is not ListBoxItem { Visibility: Visibility.Visible, Tag: WidgetEntry })
             list.SelectedItem = rows.Values.FirstOrDefault(row => row.Item.Visibility == Visibility.Visible).Item;

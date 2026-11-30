@@ -114,13 +114,17 @@
   font-size: .75rem;
   font-weight: 500;
 }
-.systemSection:is([data-widget-part='motherboard'], [data-widget-part='memory'], [data-widget-part='cpu']) .systemPreview {
+.systemSection:is([data-widget-part='memory'], [data-widget-part='cpu'], [data-widget-part='gpu'], [data-widget-part='network']) .systemPreview {
   color: var(--pc-ink);
   font-weight: 650;
   white-space: normal;
 }
 .memoryPreview { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: .45rem; }
 .memoryUsage { color: var(--pc-muted); font-weight: 500; }
+.networkPreview { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: .5rem; }
+.networkPreview > span { white-space: nowrap; }
+.sensorHelp, .providerHelp { margin: 0; color: var(--pc-muted); font-size: .76rem; line-height: 1.45; }
+.sensorHelp { padding-inline: .25rem; }
 .systemContent { display: grid; gap: .65rem; padding: .65rem .75rem .78rem; border-top: 1px solid var(--pc-line); }
 .systemContent .sources { border-top: 0; padding-top: 0; }
 .hardwareDetails { display: grid; gap: .28rem; font-size: .8rem; }

@@ -166,9 +166,9 @@ internal sealed partial class HabitApp
 
         IDisposable? renderer = null;
         if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
-            window.AddWidgetAction("PC 연결 설정", () =>
+            window.AddDeviceSettings(surface == DesktopSurface.MiraBox ? "MiraBox 로컬 설정" : "이 PC 연결 설정", () =>
             {
-                if (renderer is DesktopWorkspace workspace) _ = workspace.OpenPcConnectionSettings();
+                if (renderer is DesktopWorkspace workspace) workspace.OpenPcSettings();
             });
         void AttachRenderer()
         {
@@ -350,7 +350,12 @@ internal sealed partial class HabitApp
                     foreach (var part in WidgetPresentation.Parts(entry.Id)) changedParts[(placementId, part.Key)] = true;
                     changedParts[(placementId, WidgetPresentation.Toolbar)] = true;
                     Apply();
-                }, change => SetWindowOptions(target, change), entry == WidgetEntry.Habit ? ChooseHabits : null);
+                }, change => SetWindowOptions(target, change), () =>
+                {
+                    if (!CanConfigure(target)) return;
+                    if (target.Memo == null) OpenManagedWidget(entry, activate: true);
+                    else OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: true, memo: target.Memo);
+                }, entry == WidgetEntry.Habit ? ChooseHabits : null);
             settingsTarget = target;
             settings.Window.Owner = owner
                 ?? (WidgetWindow(target) is { IsVisible: true, WindowState: not WindowState.Minimized } parent ? parent : null)
@@ -375,8 +380,9 @@ internal sealed partial class HabitApp
         var size = WidgetPresentation.DefaultSize(target.Entry);
         if (placement is { Width: double w, Height: double h } && w > 0 && h > 0 && double.IsFinite(w) && double.IsFinite(h))
             size = new Size(w, h);
-        if (WidgetWindow(target) is { IsLoaded: true } open && !open.WidgetBounds.IsEmpty) size = open.WidgetBounds.Size;
-        settings.Refresh(placement, size);
+        var open = WidgetWindow(target);
+        if (open is { IsLoaded: true } && !open.WidgetBounds.IsEmpty) size = open.WidgetBounds.Size;
+        settings.Refresh(placement, size, open != null);
     }
 
     private void ChooseHabits()
@@ -549,6 +555,7 @@ internal sealed partial class HabitApp
         {
             if (memo == null && window.UnloadRequested) changedActive[(entry, uid)] = false;
             FlushPlacement();
+            RefreshSettings(target);
         };
         window.Show();
         RememberBounds();
@@ -556,6 +563,7 @@ internal sealed partial class HabitApp
             changedActive[(entry, uid)] = true;
         if (!restore || !hasSavedBounds) FlushPlacement();
         manager.Refresh();
+        RefreshSettings(target);
     }
 
     private void SchedulePlacementSave(TimeSpan delay)

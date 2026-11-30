@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import {
   Activity, AppWindow, ArrowUpRight, Ban, Blocks, Bot, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Cloud, Cpu,
   Download, ExternalLink, Folder, FolderOpen, GitBranch, Globe, Grid2X2, HardDrive, Keyboard, LayoutGrid,
@@ -95,12 +95,12 @@ function Meter({ label, value, detail }: { label: string; value: number | null |
   );
 }
 
-function SystemSection({ desktop, part, title, preview, initiallyOpen, children }: {
-  desktop: boolean; part: string; title: string; preview?: ReactNode; initiallyOpen?: boolean; children: ReactNode;
+function SystemSection({ desktop, part, title, preview, children }: {
+  desktop: boolean; part: string; title: string; preview?: ReactNode; children: ReactNode;
 }) {
   if (!desktop) return children;
   return (
-    <details className={styles.systemSection} data-widget-part={part} open={initiallyOpen}>
+    <details className={styles.systemSection} data-widget-part={part}>
       <summary className={styles.systemSummary}>
         <span>{title}</span>
         {preview && <span className={styles.systemPreview}>{preview}</span>}
@@ -142,14 +142,14 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false }: 
     hardware?.cpuCores && `${numberFormat.format(hardware.cpuCores)}코어`,
     hardware?.cpuThreads && `${numberFormat.format(hardware.cpuThreads)}스레드`,
   ].filter(Boolean).join(' · ');
-  const cpuHelp = system?.cpuName && sensors?.cpuTemp == null && (
-    <details className={styles.notice} data-widget-part={desktop ? undefined : 'cpu'}>
-      <summary>CPU 온도 연결 방법</summary>
-      <p>Windows가 CPU 온도를 제공하면 자동으로 표시됩니다. 값이 비어 있으면 측정할 PC에서 Core Temp를 실행하세요. 여러 코어 온도가 있으면 가장 높은 값을 표시합니다.</p>
+  const cpuHelp = sensors?.cpuTemp == null && (desktop || system?.cpuName) && (
+    <p className={styles.sensorHelp} data-widget-part="cpu">
+      {system || sensors ? 'CPU 온도를 읽지 못했습니다. 측정할 PC에서 Core Temp를 실행해 주세요. '
+        : '아직 CPU 센서 수신 전입니다. PC 연결을 확인해 주세요. '}
       {onSensorHelp
         ? <button className={styles.textButton} type="button" onClick={onSensorHelp}>Core Temp 공식 사이트</button>
         : <a href="https://www.alcpu.com/CoreTemp/" target="_blank" rel="noreferrer">Core Temp 공식 사이트</a>}
-    </details>
+    </p>
   );
   const installedMemory = hardware?.memoryInstalledBytes ? formatCapacity(hardware.memoryInstalledBytes) : null;
   const memoryTypes = hardware?.memoryTypes.join(' · ') || null;
@@ -159,7 +159,7 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false }: 
     <SystemSection desktop={desktop} part="memory" title="메모리 (RAM)" preview={
       <span className={styles.memoryPreview}>
         {memorySpecs && <span data-widget-part="memory-details">{memorySpecs}</span>}
-        {memoryUsage && <span className={styles.memoryUsage}>{memoryUsage}</span>}
+        <span className={styles.memoryUsage}>{memoryUsage ?? '사용률 —'}</span>
       </span>
     }>
       {hardware && <HardwareDetails part="memory-details" values={[
@@ -176,19 +176,27 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false }: 
       </div>
     </SystemSection>
   );
+  const receive = network && formatTransferRate(network.receiveBytesPerSecond);
+  const send = network && formatTransferRate(network.sendBytesPerSecond);
+  const networkUsage = <SystemSection desktop={desktop} part="network" title="네트워크 사용량"
+    preview={network ? <span className={styles.networkPreview}><span>수신 {receive}</span><span>송신 {send}</span></span> : '측정값 없음'}>
+    <section className={styles.block} aria-label="PC 네트워크 사용량" data-widget-part={desktop ? undefined : 'network'}>
+      {!desktop && <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>}
+      {network ? <>
+        <dl className={styles.networkRates}>
+          <div><dt>수신</dt><dd>{receive}</dd></div>
+          <div><dt>송신</dt><dd>{send}</dd></div>
+        </dl>
+        <p className={styles.model}>로컬 네트워크 통신 포함</p>
+      </> : <p className={styles.model}>측정값 없음</p>}
+    </section>
+  </SystemSection>;
   return (
     <section className={`${styles.panel} ${styles.system}`} aria-label="시스템 정보">
       <div className={styles.headingRow}><PanelHeading icon={Cpu} title="시스템 정보" /></div>
-      {hardware && <SystemSection desktop part="motherboard" title="메인보드" preview={hardware.boardModel ?? hardware.boardManufacturer}>
-        <HardwareDetails values={[
-          ['제조사', hardware.boardManufacturer],
-          ['모델', hardware.boardModel],
-        ]} />
-      </SystemSection>}
-      {desktop && memory}
       {chips.map(({ part, title, name, load, temp }) => (
-        <SystemSection key={part} desktop={desktop} part={part} title={title} initiallyOpen={part === 'cpu'}
-          preview={[temp == null ? (part === 'cpu' ? '온도 미제공' : null) : `온도 ${numberFormat.format(temp)} °C`, formatPercent(load)].filter(Boolean).join(' · ')}>
+        <SystemSection key={part} desktop={desktop} part={part} title={title}
+          preview={`${formatPercent(load) ?? '사용률 —'} · ${temp == null ? '온도 미제공' : `${numberFormat.format(temp)} °C`}`}>
           <div className={desktop ? styles.block : styles.chip} data-widget-part={desktop ? undefined : part}>
             {!desktop && <div className={styles.chipHeading}>
               <h3>{title}</h3>
@@ -198,11 +206,18 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false }: 
               {[name, part === 'cpu' ? cpuTopology : null].filter(Boolean).join(' · ')}
             </p>}
             <Meter label={`${title} 사용률`} value={load} />
-            {desktop && part === 'cpu' && cpuHelp}
           </div>
         </SystemSection>
       ))}
-      {!desktop && memory}
+      {memory}
+      {desktop && networkUsage}
+      {cpuHelp}
+      {hardware && <SystemSection desktop part="motherboard" title="메인보드">
+        <HardwareDetails values={[
+          ['제조사', hardware.boardManufacturer],
+          ['모델', hardware.boardModel],
+        ]} />
+      </SystemSection>}
       {hardware && <SystemSection desktop part="operating-system" title="Windows" preview={hardware.osArchitecture}>
         <HardwareDetails values={[
           ['Windows 빌드', hardware.osBuild?.toString() ?? null],
@@ -228,19 +243,7 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false }: 
           })}
         </section>}
       </SystemSection>
-      <SystemSection desktop={desktop} part="network" title="네트워크 사용량"
-        preview={network ? `수신 ${formatTransferRate(network.receiveBytesPerSecond)}` : null}>
-        <section className={styles.block} aria-label="PC 네트워크 사용량" data-widget-part={desktop ? undefined : 'network'}>
-          {!desktop && <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>}
-          {network ? <>
-            <dl className={styles.networkRates}>
-              <div><dt>수신</dt><dd>{formatTransferRate(network.receiveBytesPerSecond)}</dd></div>
-              <div><dt>송신</dt><dd>{formatTransferRate(network.sendBytesPerSecond)}</dd></div>
-            </dl>
-            <p className={styles.model}>로컬 네트워크 통신 포함</p>
-          </> : <p className={styles.model}>측정값 없음</p>}
-        </section>
-      </SystemSection>
+      {!desktop && networkUsage}
       <SystemSection desktop={desktop} part="speed-test" title="인터넷 속도 측정"><InternetSpeedTest /></SystemSection>
       <SystemSection desktop={desktop} part="sensors" title="센서 출처와 측정 시각">
         <dl className={styles.sources} data-widget-part={desktop ? undefined : 'sensors'}>
@@ -249,7 +252,6 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false }: 
           <div><dt>하드웨어 센서</dt><dd><Stamp value={sensors?.updatedAt} now={now} staleAfter={30_000} /></dd></div>
         </dl>
       </SystemSection>
-      {!desktop && cpuHelp}
     </section>
   );
 }
@@ -265,6 +267,24 @@ const providerStates = new Map([
   ['INSTALL', 'CLI 설치 필요'], ['IDE', 'IDE에서 직접 기록 가능'], ['SETUP', '상태줄 연결 필요'], ['NONE', '한도 미제공'],
   ['ERROR', '조회 실패'], ['MANUAL', '직접 입력'], ['STALE', '최근 사용량 대기'],
 ]);
+
+function missingUsageHelp(id: typeof providers[number]['id'], provider: Provider | undefined) {
+  const cli = id === 'codex' ? 'Codex CLI' : id === 'claude' ? 'Claude Code' : 'Antigravity CLI';
+  switch (provider?.status) {
+    case 'OK':
+    case 'MANUAL': return provider.short === null && provider.weekly === null ? '현재 표시할 잔여 한도가 없습니다. CLI에서 확인해 주세요.' : null;
+    case 'INSTALL': return `측정할 PC에 ${cli}를 설치하고 로그인해 주세요.`;
+    case 'LOGIN': return `${cli}에서 다시 로그인해 주세요.`;
+    case 'SETUP': return `이 PC 연결 설정에서 ${cli} 상태줄을 연결해 주세요.`;
+    case 'IDE': return 'IDE 사용량을 확인하고 사용량 직접 기록에 입력해 주세요.';
+    case 'NONE': return `${cli}가 잔여 한도를 보내지 않았습니다. CLI에서 확인해 주세요.`;
+    case 'BUSY': return '조회가 제한되었습니다. 잠시 뒤 다시 확인해 주세요.';
+    case 'STALE':
+    case 'WAIT': return id === 'codex' ? '최신 한도를 기다리는 중입니다. Codex CLI 로그인을 확인해 주세요.'
+      : `최근 상태줄 기록이 없습니다. 연결한 ${cli}에서 작업을 한 번 실행해 주세요.`;
+    default: return provider ? `${cli} 실행 상태를 확인하고 다시 사용해 주세요.` : '수신한 사용량이 없습니다. 측정할 PC의 연결을 확인해 주세요.';
+  }
+}
 
 function resetText(reset: number | null | undefined, now: number) {
   const at = timestamp(reset);
@@ -329,6 +349,7 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
         {providers.map(({ id, name, note }) => {
           const provider = usage?.providers.find(item => item.id === id);
           const available = provider && (provider.status === 'OK' || provider.status === 'MANUAL');
+          const help = missingUsageHelp(id, provider);
           const pace = available && usage && id === 'codex' ? codexPace(provider, provider.measuredAt ?? usage.updatedAt, now) : null;
           return (
             <div className={styles.provider} key={id} data-provider={id}>
@@ -344,6 +365,7 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
                 </div>
               )}
               {pace && <p className={styles.pace}>{pace}</p>}
+              {help && <p className={styles.providerHelp}>{help}</p>}
               {provider?.measuredAt && <Stamp value={provider.measuredAt} now={now} staleAfter={15 * minute}/>}
             </div>
           );
@@ -404,6 +426,7 @@ type StandaloneMiraProps = {
   syncWaiting?: boolean;
   result?: string;
   settings: boolean;
+  localSettingsRequest?: number;
   onSettings?: () => void;
   onRefresh: () => void;
   onPress: (index: number, layoutId: number) => void;
@@ -484,7 +507,7 @@ function MiraBoxNavigation({navigation, panelId, waiting, syncEnabled, canSelect
   </div>;
 }
 
-export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, result, settings, onSettings, onRefresh, onPress,
+export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, result, settings, localSettingsRequest, onSettings, onRefresh, onPress,
   onBrowse, onFollow, onControls, onSyncChange, onMonitorChange}: StandaloneMiraProps) {
   const panelId = useId();
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
@@ -492,6 +515,13 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
   const stale = !!deck && now - deck.updatedAt > 15_000;
   const layoutId = deck?.layoutId;
   const localSettings = deck?.settings;
+  const settingsDetails = useRef<HTMLDetailsElement>(null);
+  const settingsSummary = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!localSettingsRequest || !settingsDetails.current) return;
+    settingsDetails.current.open = true;
+    settingsSummary.current?.focus();
+  }, [localSettingsRequest]);
   const syncEnabled = localSettings?.syncDevice === true;
   const syncReady = !!deck?.syncRevision && !stale;
   const selectedMonitor = localSettings?.monitorId;
@@ -522,9 +552,9 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
       <div><dt>페이지</dt><dd>{summary.pages}</dd></div>
       <div><dt>등록 키</dt><dd>{summary.keys}</dd></div>
     </dl>}
-    {localSettings && <details className={styles.miraLocalSettings}>
-      <summary>MiraBox 로컬 설정 · 기기 동기화 {syncEnabled ? '켬' : '끔'}</summary>
-      <label><input type="checkbox" checked={syncEnabled} disabled={waiting} onChange={event => onSyncChange?.(event.target.checked)}/>
+    {(localSettings || !!localSettingsRequest) && <details className={styles.miraLocalSettings} ref={settingsDetails}>
+      <summary ref={settingsSummary}>MiraBox 로컬 설정{localSettings && ` · 기기 동기화 ${syncEnabled ? '켬' : '끔'}`}</summary>
+      {localSettings ? <><label><input type="checkbox" checked={syncEnabled} disabled={waiting} onChange={event => onSyncChange?.(event.target.checked)}/>
         기기 동기화</label>
       <label>실행 모니터
         <select value={selectedMonitor ?? ''} disabled={waiting} onChange={event => onMonitorChange?.(event.target.value)}>
@@ -533,7 +563,8 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
           {localSettings.monitors.map(monitor => <option key={monitor.id} value={monitor.id}>{monitor.label}</option>)}
         </select>
       </label>
-      <p>실행 모니터는 지원되는 앱·웹 키에 적용됩니다. 위젯 위치는 위젯 설정에서 관리합니다.</p>
+      <p>실행 모니터는 지원되는 앱·웹 키에 적용됩니다. 위젯 위치는 위젯 설정에서 관리합니다.</p></>
+        : <p>로컬 설정을 아직 읽지 못했습니다. 이 PC에서 Stream Dock을 확인하고 새로고침해 주세요.</p>}
     </details>}
     {syncEnabled && !syncReady && !waiting && <p className={styles.miraLocalNotice}>Stream Dock에서 이 XL을 선택하고 새로고침해 주세요. 위젯에서 둘러보려면 기기 동기화를 꺼 주세요.</p>}
     {missingMonitor && <p className={styles.miraLocalNotice} role="status">선택한 모니터 연결이 끊겨 Windows 기본 위치를 사용합니다.</p>}

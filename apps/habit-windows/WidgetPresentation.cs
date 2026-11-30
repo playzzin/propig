@@ -25,7 +25,17 @@ internal static class WidgetPresentation
     };
 
     internal static (string Label, Size Size)[] Sizes(WidgetEntry entry) =>
-        [("작게", new(288, 324)), ("기본", DefaultSize(entry)), ("넓게", new(900, 680))];
+        [("작게", new(288, 324)), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
+
+    private static Size WideSize(WidgetEntry entry) => entry.Id switch
+    {
+        "clock" => new(420, 440),
+        "calendar" => new(470, 470),
+        "system" => new(520, 510),
+        "mirabox" or "market" => new(900, 680),
+        _ when entry.IsFullScreenTool => new(900, 680),
+        _ => new(510, 570),
+    };
 
     // Only registered parts take effect. Layout files from older or newer versions remain readable.
     internal static WidgetPart[] Parts(string id) => id switch

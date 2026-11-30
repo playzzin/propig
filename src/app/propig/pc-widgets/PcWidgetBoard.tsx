@@ -207,12 +207,14 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const compactSystem = desktop && panel === 'system';
   const [deviceId, chooseDevice] = useState('');
   const [settings, setSettings] = useState(false);
+  const [miraSettingsRequest, setMiraSettingsRequest] = useState(0);
+  const connectionHeading = useRef<HTMLHeadingElement>(null);
   const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
   const [now, setNow] = useState(0);
   const standaloneMira = desktop && panel === 'mirabox';
   const {native, waiting, syncWaiting, result, action, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId,
     standaloneMira, panel === 'mirabox' || panel === 'dock');
-  const localMiraView = standaloneMira && (!native || !!native.localMiraBox);
+  const localMiraView = standaloneMira && (!native || !!native.localMiraBox || miraSettingsRequest > 0);
   const deletionStatus = native?.deletionStatus ?? (native?.removing
     ? native.cloudStatus.startsWith('웹과 연결하지 못했습니다.') ? 'failed' : 'pending' : null);
   const sharingStatus = deletionStatus ? deletionLabels[deletionStatus] : native?.cloudStatus;
@@ -220,10 +222,20 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const cloud = useCloudDevices(desktop || localPanel ? undefined : currentUser?.uid);
   useEffect(() => {
     if (!desktop || !nativeSettings) return;
-    const open = () => setSettings(true);
+    const open = (event: Event) => {
+      if (standaloneMira && event instanceof CustomEvent && event.detail === 'mirabox-local') {
+        setMiraSettingsRequest(value => value + 1);
+        return;
+      }
+      setSettings(true);
+      connectionHeading.current?.focus();
+    };
     window.addEventListener('geuttun-pc-connection-settings', open);
     return () => window.removeEventListener('geuttun-pc-connection-settings', open);
-  }, [desktop, nativeSettings]);
+  }, [desktop, nativeSettings, standaloneMira]);
+  useEffect(() => {
+    if (settings && nativeSettings) connectionHeading.current?.focus();
+  }, [settings, nativeSettings]);
   useEffect(() => {
     let active = true;
     queueMicrotask(() => { if (active) setNow(Date.now()); });
@@ -284,7 +296,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       </select>}
     </div>}
     {desktop && settings && panel !== 'market' && <section className={styles.settings} aria-label="PC 연결 설정">
-      <h2>이 PC 연결</h2>
+      <h2 tabIndex={-1} ref={connectionHeading}>이 PC 연결</h2>
       {nativeSettings && <button type="button" onClick={() => setSettings(false)}>연결 설정 닫기</button>}
       <p>웹 공유를 켜면 약 1분마다 PC 모델, 사용률과 온도, 드라이브별 용량과 남은 공간, 네트워크 수신·송신 속도, AI 사용량, MiraBox 키 종류를 내 계정에 보냅니다.</p>
       {native?.removing ? (
@@ -318,7 +330,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
         {desktop && onPc && <UsageNotes key={requestId} action={action} waiting={waiting} usage={sample?.usage ?? null}/>}</>}
       {panel === 'mirabox' && (localMiraView
         ? <StandaloneMiraBoxPanel deck={mira ?? null} summary={sample?.mirabox ?? null} result={result}
-            waiting={waiting} syncWaiting={syncWaiting} settings={settings} onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
+            waiting={waiting} syncWaiting={syncWaiting} settings={settings} localSettingsRequest={miraSettingsRequest}
+            onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
             onRefresh={refresh} onPress={(index, layoutId) => action(`mira-key/${layoutId}/${index}`)}
             onBrowse={(profileId, pageId) => {
               if (!mira?.settings?.syncDevice) action(`mira-view/${profileId}/${pageId}`);
