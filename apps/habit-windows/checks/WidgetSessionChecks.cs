@@ -604,7 +604,7 @@ internal static class WidgetSessionChecks
             var webKey = NamedButton(local, "2 · example.invalid");
             var missingKey = NamedButton(local, "4 · 앱");
             var hardwareKey = NamedButton(local, "5 · 단축키");
-            Check(!webKey.IsEnabled && AutomationProperties.GetHelpText(webKey) == PcMiraBoxDevice.Reader.OnlineRequired &&
+            Check(webKey.IsEnabled &&
                 !missingKey.IsEnabled && AutomationProperties.GetHelpText(missingKey) == PcMiraBoxDevice.Reader.LocalTargetUnavailable &&
                 !hardwareKey.IsEnabled && AutomationProperties.GetHelpText(hardwareKey).Contains("Stream Dock"),
                 "The fallback keeps individual key reasons available without adding extra lines to the keypad.");
@@ -641,6 +641,10 @@ internal static class WidgetSessionChecks
             await WaitFor(() => plugins.Launches.Count == 1 && !local.IsRunning, "The WPF fallback did not complete the GitHub launcher fixture.");
             Check(approvals.SequenceEqual([(5, "GitHub · 알림")]) && plugins.Launches[0].Environment["MIRABOX_TARGET_DISPLAY"] == "DISPLAY7",
                 "The WPF GitHub key confirms and resolves the persisted monitor.");
+            ClickButton(NamedButton(local, "2 · example.invalid"));
+            await WaitFor(() => launches.Count == 2 && !local.IsRunning, "The bundled widget did not open the registered web key.");
+            Check(launches[1].ArgumentList.SequenceEqual(["--new-window", "https://example.invalid/fixture"]),
+                "The bundled renderer opens the validated pinned web key on the selected monitor.");
 
             var view = Visuals<WebView2>(window).Single();
             async Task Wait(string expression)
@@ -677,7 +681,7 @@ internal static class WidgetSessionChecks
                 post('pc-widget-action', {target: 'mira-key/' + pinnedLayout + '/1', actionId: 1});
                 """);
             await Wait("receive.at(-1)?.actionId === 1 && receive.at(-1).result.includes('7 · 왼쪽')");
-            Check(launches.Count == 2 && launches[1].ArgumentList.SequenceEqual(["--new-window", "https://example.invalid/fixture"]),
+            Check(launches.Count == 3 && launches[2].ArgumentList.SequenceEqual(["--new-window", "https://example.invalid/fixture"]),
                 "The signed-in WebView dispatches the pinned web key from the local profile.");
             var pipeResult = plugins.Respond(codexPipe, "DISPLAY7", "trust");
             await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'mira-key/' + pinnedLayout + '/6', actionId: 2});");
@@ -685,10 +689,10 @@ internal static class WidgetSessionChecks
             await pipeResult;
             Check(approvals.SequenceEqual([(5, "GitHub · 알림"), (6, "Codex · 작성창 포커스")]), "The WebView Codex key preserves the native confirmation gate.");
             await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'mira-follow', actionId: 3});");
-            await Wait("receive.at(-1)?.actionId === 3 && receive.some(item => item.localMiraBox?.following === true)");
+            await Wait("receive.some(item => item.actionId === 3) && receive.some(item => item.localMiraBox?.following === true)");
             await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'mira-key/' + pinnedLayout + '/0', actionId: 4});");
-            await Wait("receive.at(-1)?.actionId === 4");
-            Check(launches.Count == 2 && File.ReadAllText(ini) == device &&
+            await Wait("receive.some(item => item.actionId === 4)");
+            Check(launches.Count == 3 && File.ReadAllText(ini) == device &&
                 new PcMiraBoxPreferenceStore(directory, FixtureUid).Read() is { SyncDevice: false, PinnedScenes.Count: 0 },
                 "Follow active clears the pin and rejects its old key without touching the fixture hardware state.");
             File.WriteAllText(ini, "[StreamDockCurrentDevice]\nDevice=Mini\n");

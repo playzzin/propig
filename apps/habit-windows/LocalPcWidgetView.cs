@@ -55,7 +55,6 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
     private (long Layout, int Index)? keyFeedback;
     private (string? Profile, bool Following) miraSelection;
     private bool disposed;
-    internal bool WebKeysAvailable { get; set; }
 
     internal bool IsRunning { get; private set; }
     internal event Action? ActionFinished;
@@ -284,7 +283,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             selectedMiraTabPage = miraTabPage = selectedPage;
         }
         var shape = JsonSerializer.Serialize(new { deck.Online, deck.LayoutId, deck.HasPage, deck.UnavailableReason, deck.Selected, deck.DeviceActive,
-            deck.Following, deck.Profiles, deck.Slots, deck.Settings, deck.Status, WebKeysAvailable, CanSync = deck.SyncRevision != null });
+            deck.Following, deck.Profiles, deck.Slots, deck.Settings, deck.Status, CanSync = deck.SyncRevision != null });
         if (miraShape == shape) { UpdateMiraAnimation(); return; }
         miraShape = shape;
         RenderMira();
@@ -340,7 +339,6 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
                 "local-target-unavailable" => PcMiraBoxDevice.Reader.LocalTargetUnavailable,
                 PcMiraBoxSpecial.Missing or PcMiraBoxSpecial.Invalid or PcMiraBoxSpecial.Unresponsive => PcMiraBoxSpecial.Explain(key.UnavailableReason),
                 _ when key.Mode == "hardware" => "이 키는 Stream Dock 기기에서 사용할 수 있습니다.",
-                _ when key.Kind == "웹" && !WebKeysAvailable => PcMiraBoxDevice.Reader.OnlineRequired,
                 _ when deck.Online != true => "Stream Dock XL 연결을 확인해 주세요.",
                 _ when !layout.HasValue => PcMiraBoxDevice.Reader.FollowToRun,
                 _ => null

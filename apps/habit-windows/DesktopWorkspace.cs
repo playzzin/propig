@@ -109,7 +109,6 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private bool disposed;
     private bool pcSettingsPending;
     private bool offlineTodoSupported;
-    private bool miraUsesBundledRenderer;
 
     internal string AccountUid { get; }
     internal WidgetEntry? CurrentMenu => !disposed && connected && !failed && firebase.Uid == AccountUid && openPcPanel != null
@@ -419,8 +418,6 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         tokenDelivered = false;
         connected = false;
         offlineTodoSupported = false;
-        miraUsesBundledRenderer = false;
-        if (localPcView != null) localPcView.WebKeysAvailable = false;
         if (localPcView?.IsRunning != true) localMiraBox?.ResetLocalView();
         currentMenuChanged?.Invoke();
         host.ShowLoading();
@@ -488,8 +485,6 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             requestId = id;
             if (surface == DesktopSurface.MiraBox && !supportsMiraPresentation && localPcView != null)
             {
-                miraUsesBundledRenderer = true;
-                localPcView.WebKeysAvailable = true;
                 timeout.Stop();
                 host.KeepLocal("이 PC의 MiraBox 화면");
                 return;
@@ -630,15 +625,14 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (surface == DesktopSurface.MiraBox)
         {
             if (target == "mira-controls") return PcMiraBoxDevice.OpenControls();
-            return await RunMiraAction(target, Current, localOnly: !miraUsesBundledRenderer) ?? "지원하지 않는 로컬 동작입니다.";
+            return await RunMiraAction(target, Current) ?? "지원하지 않는 로컬 동작입니다.";
         }
         return "지원하지 않는 로컬 동작입니다.";
     }
 
-    private async Task<string?> RunMiraAction(string? target, Func<bool> current, bool localOnly = false)
+    private async Task<string?> RunMiraAction(string? target, Func<bool> current)
     {
         if (localMiraBox == null || miraPreferences == null || miraMonitors == null) return null;
-        if (target == "mira-controls" && localOnly) return PcMiraBoxDevice.OpenControls();
         if (target == "mira-follow") return localMiraBox.FollowLocalPage();
         if (target?.Split('/') is ["mira-view", var profile, var page])
             return localMiraBox.BrowseLocalPage(profile, page);
@@ -660,7 +654,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         }
         if (target?.Split('/') is ["mira-key", var version, var slot] && PcWidgetWindows.ValidKey(version, slot, out var layout, out var index))
             return await pcWidgets!.PressLocalMiraKey(localMiraBox, Window.GetWindow(this), layout, index,
-                current, miraMonitors, miraPreferences.Read().MonitorId, localOnly);
+                current, miraMonitors, miraPreferences.Read().MonitorId);
         return null;
     }
 
@@ -762,6 +756,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         timeout.Stop();
         reconnectRequired = renewConnection;
         if (memoWasConnected) ShowMemoRecovery();
+        else if (surface == DesktopSurface.MiraBox && localPcView != null && !renewConnection)
+            host.KeepLocal("이 PC의 MiraBox 화면");
         else host.ShowFailure(message, renewConnection ? "Windows 앱 연결 갱신" : "다시 열기", retryRemote, renewConnection);
     }
 
