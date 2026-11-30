@@ -18,6 +18,8 @@ internal sealed partial class ProPigWindow : Window
     private const double WidgetTitleBarHeight = 36;
     internal const double ResizeBorder = 8, BottomResizeInset = 14;
     public static Thickness ResizeContentInset { get; } = new(ResizeBorder, 0, ResizeBorder, BottomResizeInset);
+    public static Thickness MiraContentInset { get; } = new(ResizeBorder, ResizeBorder, ResizeBorder, BottomResizeInset);
+    public static CornerRadius WidgetCorners { get; } = new(9);
     private const uint MonitorDefaultToNearest = 2;
     internal static readonly Uri IconResource = new("pack://application:,,,/ProPig.Habits;component/Assets/ProPig.ico");
     private static readonly BitmapFrame AppIcon = BitmapFrame.Create(IconResource);
@@ -193,6 +195,9 @@ internal sealed partial class ProPigWindow : Window
             {
                 const int wmSysCommand = 0x0112, scClose = 0xF060, scMove = 0xF010, scSize = 0xF000;
                 const int wmExitSizeMove = 0x0232, wmMoving = 0x0216, wmInitMenuPopup = 0x0117;
+                const int wmSettingChange = 0x001A, wmThemeChanged = 0x031A;
+                if (message is wmSettingChange or wmThemeChanged)
+                    Dispatcher.BeginInvoke(new Action(ApplyWindowOptions));
                 if (message == wmExitSizeMove) movedOrResized();
                 if (message == wmInitMenuPopup && command == menu)
                     CheckMenuItem(menu, lockId, presentation?.Window.LockPosition == true ? 8u : 0);
@@ -226,7 +231,7 @@ internal sealed partial class ProPigWindow : Window
         SetValue(IsDesktopWidgetPropertyKey, true);
         var chrome = WindowChrome.GetWindowChrome(this);
         chrome.CaptionHeight = WidgetTitleBarHeight - ResizeBorder;
-        chrome.CornerRadius = new CornerRadius(16);
+        chrome.CornerRadius = WidgetCorners;
     }
 
     internal void AddWidgetAction(string label, Action action) => widgetMenuActions.Add((label, action));
@@ -314,7 +319,10 @@ internal sealed partial class ProPigWindow : Window
     internal static void PrepareWebWidgetSurface(WebView2 view)
     {
         if (GetWindow(view) is ProPigWindow { IsDesktopWidget: true } window)
-            view.DefaultBackgroundColor = window.WidgetBackdropBrush == null ? System.Drawing.Color.FromArgb(12, 24, 27) : System.Drawing.Color.Transparent;
+        {
+            var color = window.WidgetCanvasColor;
+            view.DefaultBackgroundColor = window.HasWidgetBackdrop ? System.Drawing.Color.Transparent : System.Drawing.Color.FromArgb(color.R, color.G, color.B);
+        }
     }
 
     internal static async Task ApplyWebWidgetSurface(WebView2 view)

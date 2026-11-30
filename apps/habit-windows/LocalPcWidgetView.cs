@@ -178,7 +178,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             skin.Recover.Content = MiraBoxSkin.Caption(retryLabel);
             skin.Recover.Visibility = retry.Visibility;
             AutomationProperties.SetName(skin.Recover, retryLabel);
-            skin.Footer.Width = retryOnline == null ? 744 : 575;
         }
         UpdateCommands();
     }

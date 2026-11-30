@@ -15,14 +15,14 @@
         <GradientStop Color="#0C181B" Offset="1" />
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="WidgetGlassEdge" StartPoint="0,0" EndPoint="0.75,1">
-        <GradientStop Color="#587A74" Offset="0" />
-        <GradientStop Color="#36534F" Offset="0.47" />
-        <GradientStop Color="#28413F" Offset="1" />
+        <GradientStop Color="#526568" Offset="0" />
+        <GradientStop Color="#34464B" Offset="0.47" />
+        <GradientStop Color="#293A40" Offset="1" />
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="WidgetGlassActiveEdge" StartPoint="0,0" EndPoint="0.75,1">
-        <GradientStop Color="#9BBEBF" Offset="0" />
-        <GradientStop Color="#446477" Offset="0.45" />
-        <GradientStop Color="#304759" Offset="1" />
+        <GradientStop Color="#748C92" Offset="0" />
+        <GradientStop Color="#4B626B" Offset="0.45" />
+        <GradientStop Color="#354B55" Offset="1" />
     </LinearGradientBrush>
 
     <Style x:Key="WidgetManagerRow" TargetType="ListBoxItem">
@@ -269,7 +269,7 @@
                                 <Border x:Name="CornerGrip" Width="22" Height="14" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                         Background="Transparent" shell:WindowChrome.ResizeGripDirection="BottomRight"
                                         AutomationProperties.Name="창 크기 조절">
-                                    <Path Data="M 1,10 L 10,1 M 6,10 L 10,6" Stroke="{StaticResource HabitMuted}"
+                                    <Path x:Name="GripMark" Data="M 1,10 L 10,1 M 6,10 L 10,6" Stroke="{StaticResource HabitMuted}"
                                           StrokeThickness="1.25" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                           IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,3,2" />
                                 </Border>
@@ -292,7 +292,8 @@
                         <Trigger Property="IsDesktopWidget" Value="True">
                             <Setter TargetName="Frame" Property="Background" Value="{StaticResource WidgetGlassSurface}" />
                             <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource WidgetGlassEdge}" />
-                            <Setter TargetName="Frame" Property="CornerRadius" Value="16" />
+                            <Setter TargetName="Frame" Property="CornerRadius" Value="{x:Static local:ProPigWindow.WidgetCorners}" />
+                            <Setter TargetName="GripMark" Property="Opacity" Value="0" />
                             <Setter TargetName="TitleBar" Property="Height" Value="35" />
                             <Setter TargetName="TitleBar" Property="Padding" Value="9,0,8,0" />
                             <Setter TargetName="TitleBar" Property="Background" Value="Transparent" />
@@ -306,6 +307,9 @@
                             <Setter TargetName="SurfaceTitle" Property="Foreground" Value="#DEE9F1" />
                             <Setter TargetName="MinimizeButton" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="ResizeButton" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger SourceName="CornerGrip" Property="IsMouseOver" Value="True">
+                            <Setter TargetName="GripMark" Property="Opacity" Value="0.7" />
                         </Trigger>
                         <Trigger Property="Topmost" Value="True">
                             <Setter TargetName="PinButton" Property="BorderBrush" Value="{StaticResource HabitMint}" />
@@ -333,8 +337,8 @@
                                 <Condition Property="IsWidgetCollapsed" Value="False"/>
                             </MultiTrigger.Conditions>
                             <Setter TargetName="TitleBar" Property="Visibility" Value="Collapsed"/>
-                            <Setter TargetName="Frame" Property="Background" Value="#111E30"/>
-                            <Setter TargetName="Frame" Property="BorderThickness" Value="0"/>
+                            <Setter TargetName="Frame" Property="Background" Value="#142131"/>
+                            <Setter TargetName="ClientArea" Property="Margin" Value="{x:Static local:ProPigWindow.MiraContentInset}"/>
                         </MultiTrigger>
                         <Trigger Property="HasWidgetBackdrop" Value="True">
                             <Setter TargetName="Frame" Property="Background" Value="{Binding WidgetBackdropBrush, RelativeSource={RelativeSource TemplatedParent}}" />

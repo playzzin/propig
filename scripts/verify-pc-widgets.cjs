@@ -1422,7 +1422,7 @@ async function checkResponsiveWidgets() {
       export async function signOut() { auth.currentUser = null; }
       export async function signInWithCustomToken() {
         if (window.todoAuthFailure) throw Object.assign(new Error('fixture auth'), {code: window.todoAuthFailure});
-        return {user: auth.currentUser = {uid: window.todoUid}};
+        return {user: auth.currentUser = {uid: window.sessionUid}};
       }`,
     'next/dynamic': 'export default function dynamic() { return function UnusedMarket() { return null; } }',
     '../market/MarketDashboard': 'export default function UnusedMarket() { return null; }',
@@ -1456,6 +1456,7 @@ async function checkResponsiveWidgets() {
       import {createRoot} from 'react-dom/client';
       import {SystemPanel, MiraBoxPanel, StandaloneMiraBoxPanel} from './src/app/propig/pc-widgets/DevicePanels';
       import PcWidgetBoard from './src/app/propig/pc-widgets/PcWidgetBoard';
+      import DesktopPcWidgetsPage from './src/app/propig/desktop/pc-widgets/page';
       import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
       import {WeatherPanel} from './src/app/propig/pc-widgets/WeatherPanel';
       import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
@@ -1484,7 +1485,7 @@ async function checkResponsiveWidgets() {
       const root = createRoot(document.querySelector('#root'));
       window.showWidget = (id, sample, desktop) => {
         const content = {system: <SystemPanel desktop={desktop} system={sample.system} sensors={sample.sensors}/>,
-          'pc-board': <PcWidgetBoard requestId="fixture-caption"/>, 'todo-page': <TodoPage/>,
+          'pc-board': desktop ? <DesktopPcWidgetsPage/> : <PcWidgetBoard/>, 'todo-page': <TodoPage/>,
           mirabox: <MiraBoxPanel mirabox={sample.mirabox} onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
           'mirabox-local': <StandaloneMiraBoxPanel deck={sample.localMira} settings={false} waiting={!!sample.pendingPress}
             pendingPress={sample.pendingPress} resultPress={sample.resultPress} result={sample.pressResult}
@@ -1537,7 +1538,9 @@ async function checkResponsiveWidgets() {
       localMira: contract.readLocalMiraBox({...localMira, updatedAt: Date.now()}) };
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
       await target.evaluate(({ id, sample, desktop }) => {
-        if (desktop) document.documentElement.dataset.desktopWidget = id;
+        if (desktop) {
+          document.documentElement.dataset.desktopWidget = id === 'pc-board' ? new URLSearchParams(location.search).get('panel') : id;
+        }
         window.__geuttunWidgetGlass = desktop;
         window.showWidget(id, sample, desktop);
       }, { id, sample: { ...sample, note }, desktop });
@@ -1671,8 +1674,15 @@ async function checkResponsiveWidgets() {
         window.__geuttunMiraSkinFrame = panel === 'mirabox';
         window.__geuttunPcWidgetVisibility = true;
         window.__geuttunPcWidgetActionIds = true;
+        window.sessionUid = 'widget-fixture';
         window.nativeActions = [];
         const bridge = Object.assign(new EventTarget(), { postMessage(message) {
+          if (message.type === 'workspace-ready') {
+            window.pcReady = message;
+            queueMicrotask(() => bridge.dispatchEvent(new MessageEvent('message', {data: {
+              type: 'workspace-session', version: 1, requestId: message.requestId, uid: window.sessionUid, customToken: 'fixture.header.signature',
+            }})));
+          }
           if (message.type === 'pc-widget-action') {
             window.nativeActions.push(message.target);
             queueMicrotask(() => bridge.dispatchEvent(new MessageEvent('message', {data: {
@@ -1690,6 +1700,12 @@ async function checkResponsiveWidgets() {
         window.chrome = { webview: bridge };
       }, { panel, fixture, deck });
       await render(target, 'pc-board');
+      const ready = await target.waitForFunction(() => window.pcReady);
+      const capabilities = await ready.jsonValue();
+      for (const key of ['miraPresentation', 'miraSkinSurface', 'miraFluidLayout']) {
+        assert.equal(capabilities[key], panel === 'mirabox' ? true : undefined, `${panel} workspace-ready ${key}`);
+      }
+      await ready.dispose();
       return target;
     }
     const systemCaption = await nativePc('system'), miraCaption = await nativePc('mirabox');
@@ -1704,11 +1720,56 @@ async function checkResponsiveWidgets() {
     const deckCells = miraCaption.getByRole('list', {name: '선택한 페이지 키 배치'}).getByRole('listitem');
     const tabs = miraCaption.getByRole('tablist', {name: 'MiraBox 프로필'});
     const monitors = miraCaption.getByRole('group', {name: '실행 모니터', exact: true});
-    const pager = miraCaption.getByRole('group', {name: 'MiraBox 페이지'});
     await deckCells.nth(31).waitFor();
-    for (const [width, height] of [[288, 275], [802, 514], [900, 680]]) {
+    await deckCells.nth(7).locator('picture img').evaluate(image => image.decode());
+    // Include independent width/height changes and the compact viewport at 125% zoom.
+    for (const [width, height] of [[802, 514], [802, 320], [1150, 320], [420, 180], [360, 720], [288, 275], [176, 170], [900, 680]]) {
       await miraCaption.setViewportSize({width, height});
-      const rects = await deckCells.evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().toJSON()));
+      const label = `MiraBox at ${width}×${height}`;
+      const layout = await deckCells.evaluateAll(cells => {
+        const skin = cells[0].closest('section'), board = skin.closest('main');
+        const grid = cells[0].parentElement;
+        const box = element => element.getBoundingClientRect().toJSON();
+        const tablist = skin.querySelector('[role="tablist"]'), pager = skin.querySelector('[aria-label="MiraBox 페이지"]');
+        const monitors = skin.querySelector('[aria-label="실행 모니터"]'), footer = skin.querySelector('footer');
+        const extraEdges = [];
+        for (let element = skin; element; element = element.parentElement) {
+          const style = getComputedStyle(element);
+          if (['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(style['border' + side + 'Width']) > 0)
+            || parseFloat(style.borderRadius) > 0 || style.boxShadow !== 'none') extraEdges.push(element.tagName);
+        }
+        const scrollers = [document.scrollingElement, board, skin].filter(element =>
+          element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1);
+        // Inspect the current view before any Playwright action can scroll an occluded control into view.
+        const targets = [...skin.querySelectorAll('header button, [role="tab"], [aria-label="MiraBox 페이지"] button, [aria-label="실행 모니터"] button, footer summary, footer [role="status"]'),
+          cells.at(-1).querySelector('button')];
+        const unreachable = targets.filter(element => {
+          const rect = box(element);
+          if (!rect.width || !rect.height || rect.left < -1 || rect.right > innerWidth + 1 || rect.top < -1 || rect.bottom > innerHeight + 1) return true;
+          return !element.matches(':disabled, [aria-disabled="true"]') &&
+            !element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        }).map(element => element.getAttribute('aria-label') || element.textContent.trim());
+        const badArt = [...grid.querySelectorAll('picture img, svg, [data-animation]')].filter(art => {
+          const tile = art.closest('li'), rect = box(art), cell = box(tile);
+          const minIcon = parseFloat(getComputedStyle(tile.querySelector('strong')).fontSize) / 2;
+          if (rect.width < minIcon || rect.height < minIcon || rect.left < cell.left - 1 || rect.right > cell.right + 1 ||
+              rect.top < cell.top - 1 || rect.bottom > cell.bottom + 1) return true;
+          if (art.hasAttribute('data-animation')) return Math.abs(rect.width - rect.height) > 1;
+          if (art instanceof HTMLImageElement) return !['contain', 'scale-down'].includes(getComputedStyle(art).objectFit) &&
+            Math.abs(rect.width - rect.height * art.naturalWidth / art.naturalHeight) > 1;
+          const matrix = art.getScreenCTM();
+          return Math.abs(Math.hypot(matrix.a, matrix.b) - Math.hypot(matrix.c, matrix.d)) > .01;
+        }).map(art => art.closest('li').title);
+        return { rects: cells.map(box), skin: box(skin), tabs: box(tablist), pager: box(pager), monitors: box(monitors),
+          footer: box(footer), extraEdges, scrollers: scrollers.map(element => element.tagName), unreachable, badArt };
+      });
+      const {rects, skin, tabs: tabBounds, pager, monitors: monitorBounds, footer} = layout;
+      assert([skin.left, skin.top, width - skin.right, height - skin.bottom].every(inset => Math.abs(inset) <= 1),
+        `${label} skin fills its client area: ${JSON.stringify(skin)}`);
+      assert.deepEqual(layout.extraEdges, [], `${label} leaves the outer edge to the native window`);
+      assert.deepEqual(layout.scrollers, [], `${label} needs no scrolling`);
+      assert.deepEqual(layout.unreachable, [], `${label} controls and footer accept pointer hits inside the window`);
+      assert.deepEqual(layout.badArt, [], `${label} key art stays inside its cell with its original proportions`);
       assert.equal(rects.length, 32);
       for (const [i, cell] of rects.entries()) {
         assert(cell.width > 0 && cell.height > 0);
@@ -1717,15 +1778,16 @@ async function checkResponsiveWidgets() {
         if (i % 8) assert(cell.left > rects[i - 1].right - .5);
         if (i >= 8) assert(cell.top > rects[i - 8].bottom - .5);
       }
-      assert(rects[0].left >= 0 && rects[31].right <= width + 1 && rects[31].bottom <= height + 1,
-        `All 32 XL positions are visible at ${width}×${height}`);
+      const first = rects[0], last = rects[31];
+      assert(first.left >= -1 && last.right <= width + 1 && first.left + (width - last.right) <= first.width,
+        `${label} uses the available width for all eight columns`);
+      assert(tabBounds.y < pager.bottom && pager.y < tabBounds.bottom && first.top >= Math.max(tabBounds.bottom, pager.bottom) - 1,
+        `${label} keeps the profile and page controls together above the first row`);
+      assert(last.bottom <= monitorBounds.top + 1 && monitorBounds.bottom <= footer.top + 1 && footer.bottom <= height + 1 &&
+        height - footer.bottom < footer.height, `${label} keeps the monitor strip and footer below all four rows at the bottom`);
+      assert(monitorBounds.top - last.bottom <= monitorBounds.height && first.top - tabBounds.bottom <= tabBounds.height,
+        `${label} allocates the space between navigation and monitors to the keys`);
     }
-    const [tabBounds, pageBounds, keyBounds, monitorBounds] = await Promise.all([
-      tabs.boundingBox(), pager.boundingBox(), deckCells.nth(31).boundingBox(), monitors.boundingBox(),
-    ]);
-    assert(tabBounds.y < pageBounds.y + pageBounds.height && pageBounds.y < tabBounds.y + tabBounds.height,
-      'Profile tabs and page navigation share a row');
-    assert(monitorBounds.y >= keyBounds.y + keyBounds.height - 1, 'Execution monitor chips are below the last key');
     // Exercise the real desktop board while device sync is on. Strip navigation must stay local.
     await tabs.getByRole('tab').first().hover();
     await miraCaption.mouse.wheel(0, 100);
@@ -1768,7 +1830,7 @@ async function checkResponsiveWidgets() {
     await miraCaption.emulateMedia({reducedMotion: 'no-preference'});
     const setExpanded = expanded => miraCaption.evaluate(expanded => {
       window.chrome.webview.dispatchEvent(new MessageEvent('message', {data: {
-        version: 1, requestId: 'fixture-caption', type: 'pc-widget-visibility', expanded,
+        version: 1, requestId: window.pcReady.requestId, type: 'pc-widget-visibility', expanded,
       }}));
     }, expanded);
     await setExpanded(false);
@@ -1796,6 +1858,24 @@ async function checkResponsiveWidgets() {
     assert.deepEqual(await miraCaption.evaluate(() => window.nativeActions), ['mira-window-settings', 'mira-window-close'],
       'The dedicated title bar controls the native widget window');
     await Promise.all([systemCaption.close(), miraCaption.close()]);
+
+    const publicMira = await open();
+    await publicMira.setViewportSize({width: 1100, height: 275});
+    await publicMira.evaluate(() => {
+      window.memoAuth.currentUser = null;
+      history.replaceState(null, '', '/propig/pc-widgets?panel=mirabox');
+    });
+    await render(publicMira, 'pc-board', false);
+    const publicKeys = publicMira.getByRole('list', {name: '현재 페이지 키 배치'}).getByRole('listitem');
+    await publicKeys.last().waitFor();
+    assert.equal(await publicMira.getByRole('navigation', {name: 'PC 위젯 선택'}).getByRole('button', {name: 'MiraBox'}).getAttribute('aria-current'), 'page');
+    assert(await publicMira.getByRole('main').evaluate(board => board.getBoundingClientRect().width < innerWidth &&
+      parseFloat(getComputedStyle(board).paddingLeft) > 0 && !board.hasAttribute('data-local-mira')),
+      'The ordinary MiraBox dashboard retains its inset web layout');
+    await publicKeys.last().scrollIntoViewIfNeeded();
+    assert(await publicMira.evaluate(() => document.scrollingElement.scrollTop > 0), 'The public page scrolls down to the shared keys');
+    await publicMira.close();
+    console.log('PASS Chromium MiraBox client edges, 32 keys, navigation, monitors, status and artwork across eight window sizes, and public dashboard scrolling.');
 
     await render(page, 'calendar');
     await page.getByRole('cell').first().waitFor();
@@ -1834,7 +1914,7 @@ async function checkResponsiveWidgets() {
     await lastKey.click();
     assert.deepEqual(await page.evaluate(() => window.pressedKey), [31, layoutId], 'resizing keeps keys tied to their original device positions');
 
-    await page.setViewportSize({width: 782, height: 468}); // 800×520 DIPs minus the native frame and resize edges.
+    await page.setViewportSize({width: 782, height: 468}); // Also exercise an existing saved client size.
     sample.localMira.updatedAt = Date.now();
     await render(page, 'mirabox-local');
     const localGrid = page.getByRole('list', {name: '선택한 페이지 키 배치'});
@@ -1843,7 +1923,7 @@ async function checkResponsiveWidgets() {
     assert.equal(await cells.count(), 32);
     const shell = page.locator('main[data-local-mira]');
     const height = await shell.evaluate(el => [el.scrollHeight, el.clientHeight]);
-    assert(height[0] <= height[1] + 1, `all keys and the status fit the default client area (${height.join(' / ')}px)`);
+    assert(height[0] <= height[1] + 1, `all keys and the status fit the restored client area (${height.join(' / ')}px)`);
     const painted = cells.nth(7).locator('img');
     await painted.waitFor();
     assert(await painted.evaluate(el => el.complete && el.naturalWidth > 0), 'profile key art reaches the rendered key');
@@ -2227,7 +2307,7 @@ async function checkResponsiveWidgets() {
       await target.clock.setFixedTime(new Date('2026-11-22T14:59:00Z'));
       await target.evaluate(({ uid, failure }) => {
         window.memoAuth.currentUser = null;
-        window.todoUid = uid;
+        window.sessionUid = uid;
         window.todoAuthFailure = failure === 'auth' ? 'auth/network-request-failed' : undefined;
         const bridge = Object.assign(new EventTarget(), { postMessage(message) { window.todoReady = message; } });
         window.chrome = { webview: bridge };
@@ -2238,7 +2318,7 @@ async function checkResponsiveWidgets() {
       const postSession = (type, matching) => target.evaluate(({ type, matching }) => {
         window.chrome.webview.dispatchEvent(new MessageEvent('message', { data: {
           type, version: 1, requestId: matching ? window.todoReady.requestId : 'wrong-window',
-          uid: window.todoUid, customToken: 'fixture.header.signature',
+          uid: window.sessionUid, customToken: 'fixture.header.signature',
         } }));
       }, { type, matching });
       await postSession('workspace-todo-offline', false);

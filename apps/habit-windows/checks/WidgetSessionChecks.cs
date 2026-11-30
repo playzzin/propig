@@ -468,7 +468,7 @@ internal static class WidgetSessionChecks
             if (data.type === 'workspace-session') window.sessionReady = data.customToken === 'fixture-session';
             else receive.push(data);
         });
-        post('workspace-ready', {offlineTodo: window.__geuttunTodoCache === true, miraPresentation: true, miraSkinSurface: true});
+        post('workspace-ready', {offlineTodo: window.__geuttunTodoCache === true, miraPresentation: true, miraSkinSurface: true, miraFluidLayout: true});
         </script>
         """;
 
@@ -576,10 +576,13 @@ internal static class WidgetSessionChecks
             createWorkspaceSession: (_, _) => Task.FromResult("fixture-session"),
             createMiraReader: preferences => new(directory, _ => throw new InvalidOperationException("Unexpected shell dispatch."),
                 local: true, presence: () => true, preferences: preferences, special: plugins.Special), miraMonitor: monitor);
-        var window = new ProPigWindow(MiraSessionTitle, 800, 520) { Content = workspace, ShowActivated = false, ShowInTaskbar = false };
+        var window = new ProPigWindow(MiraSessionTitle, 800, 520)
+            { Content = workspace, MinWidth = 240, MinHeight = 230, ShowActivated = false, ShowInTaskbar = false };
         try
         {
             window.UseWidgetFrame();
+            window.AddWidgetMenu(WidgetEntry.ForSurface(DesktopSurface.MiraBox), () => { }, () => { }, () => { }, () => { }, () => [], () => { });
+            window.ApplyPresentation(new DesktopWidgetPlacement());
             window.Show();
             var local = Visuals<LocalPcWidgetView>(window).Single();
             await WaitFor(() => local.IsVisible && Visuals<Button>(local).Any(button => button.IsEnabled &&
@@ -625,6 +628,7 @@ internal static class WidgetSessionChecks
             Check(grid.Columns == 8 && grid.Rows == 4 && grid.Children[31] is Border { Child: TextBlock { Text: "·" } } &&
                 AutomationProperties.GetAutomationId((Button)grid.Children[1]) == "mira-key-1",
                 "The fallback preserves the positions of all 32 slots, including empty slots.");
+            await CheckMiraLayout(window, Visuals<MiraBoxSkin>(local).Single());
             Check(ShowsLocation("실행 화면 · 1 · 기본 (자동)") &&
                 !Visuals<Button>(local).Any(button => AutomationProperties.GetName(button) == "7 · 왼쪽"),
                 "The WPF monitor selector shows the automatic target and five options per page.");
@@ -862,6 +866,39 @@ internal static class WidgetSessionChecks
             Console.WriteLine("PASS WebView2 action IDs, responsive reads during a modal loop, duplicate prevention and legacy renderer reply.");
         }
         finally { window.Close(); }
+    }
+
+    private static async Task CheckMiraLayout(ProPigWindow window, MiraBoxSkin skin)
+    {
+        Rect Bounds(FrameworkElement element) => element.TransformToAncestor(skin).TransformBounds(new Rect(element.RenderSize));
+        var sizes = new[] { new Size(900, 680), new Size(900, 320), new Size(360, 620), new Size(240, 230), new Size(800, 520) };
+        foreach (var size in sizes)
+        {
+            window.Width = size.Width;
+            window.Height = size.Height;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            window.UpdateLayout();
+            var extent = skin.RenderSize;
+            var first = Bounds((FrameworkElement)skin.Keys.Children[0]);
+            var last = Bounds((FrameworkElement)skin.Keys.Children[31]);
+            var monitors = Bounds(skin.Monitors);
+            var footer = Bounds(skin.Footer);
+            Check(Math.Abs(window.ActualWidth - extent.Width) < 27 && Math.Abs(window.ActualHeight - extent.Height) < 33,
+                $"The dedicated skin must fill the native client at {size}, actual {extent}.");
+            Check(first.Left is >= 0 and < 12 && extent.Width - last.Right is >= -1 and < 12 &&
+                last.Height > 12 && last.Width > 12 && last.Bottom <= monitors.Top + 1 && monitors.Top - last.Bottom < 14 &&
+                footer.Top >= monitors.Bottom - 1 && extent.Height - footer.Bottom is >= -1 and < 12,
+                $"The XL keys must reach both sides and meet the monitor row and footer at {size}: {first}; {last}; {monitors}; {footer}.");
+            foreach (var button in new[] { skin.Gear, skin.Dismiss, (Button)skin.Keys.Children[1] })
+            {
+                var bounds = Bounds(button);
+                var hit = skin.InputHitTest(new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2)) as DependencyObject;
+                Check(hit != null && (hit == button || button.IsAncestorOf(hit)), $"Unreachable {AutomationProperties.GetName(button)} at {size}.");
+            }
+            var source = (HwndSource)PresentationSource.FromVisual(window)!;
+            Check(source.CompositionTarget.BackgroundColor == Color.FromRgb(20, 33, 49),
+                $"The window corners must use the MiraBox surface at {size}, found {source.CompositionTarget.BackgroundColor}.");
+        }
     }
 
     private static void CheckResizeFrame(Window window, WebView2 view)
