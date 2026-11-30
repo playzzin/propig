@@ -447,7 +447,7 @@ async function checkPanels(sample) {
     const system = view.root.findByType(panels.SystemPanel);
     const marked = (panel, token) => panel.findAll(node => typeof node.type === 'string' && node.props['data-widget-part'] === token);
     for (const [panel, tokens] of [[system, ['cpu', 'gpu', 'memory', 'disks', 'network', 'speed-test', 'sensors']],
-      [calendar, ['weekends', 'adjacent-dates']], [weather, ['date']], [usage, ['credits', 'history']], [mira, ['counts', 'legend']]]) {
+      [calendar, ['weekends', 'adjacent-dates']], [weather, ['date']], [usage, ['credits', 'history']], [mira, ['connection']]]) {
       for (const token of tokens) assert(marked(panel, token).length > 0, `widget settings require content marked ${token}`);
     }
     assert.equal(heading(calendar), '2024년 2월');
@@ -959,7 +959,7 @@ async function checkAccountAndBridge() {
     });
     await act(async () => response(first, fixture, localMira, '오래된 응답'));
     assert.doesNotMatch(renderedText(view.root), /테스트 프로필|오래된 응답/);
-    await act(async () => response(second, fixture, localMira, '준비됨'));
+    await act(async () => response(second, fixture, {...localMira, updatedAt: now - 60_000}, '준비됨'));
     assert.equal(view.root.findAllByType('li').length, 32);
     assert.match(renderedText(view.root), /테스트 프로필/);
     assert.match(renderedText(view.root.findByProps({role: 'status'})), /준비됨/);
@@ -1461,7 +1461,7 @@ async function checkResponsiveWidgets() {
         const content = {system: <SystemPanel desktop={desktop} system={sample.system} sensors={sample.sensors}/>,
           'pc-board': <PcWidgetBoard requestId="fixture-caption"/>, 'todo-page': <TodoPage/>,
           mirabox: <MiraBoxPanel mirabox={sample.mirabox} onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
-          'mirabox-local': <StandaloneMiraBoxPanel deck={sample.localMira} summary={sample.mirabox} settings={false} waiting={!!sample.pendingPress}
+          'mirabox-local': <StandaloneMiraBoxPanel deck={sample.localMira} settings={false} waiting={!!sample.pendingPress}
             pendingPress={sample.pendingPress} resultPress={sample.resultPress} result={sample.pressResult}
             onSettings={() => {}} onControls={() => {}} onRefresh={() => { window.refreshCount = (window.refreshCount ?? 0) + 1; }}
             onBrowse={(profile, page) => { (window.browsedDeckPages ||= []).push([profile, page]); }}
@@ -1696,7 +1696,7 @@ async function checkResponsiveWidgets() {
     await render(page, 'mirabox');
     const lastKey = page.getByRole('button', { name: '32번 키, 폴더 실행 확인' });
     await lastKey.waitFor();
-    await checkSizes('mirabox', 'ol > li', 4, 8);
+    await checkSizes('mirabox', 'ol > li', 8, 8);
     await lastKey.click();
     assert.deepEqual(await page.evaluate(() => window.pressedKey), [31, layoutId], 'resizing keeps keys tied to their original device positions');
 
@@ -1717,6 +1717,12 @@ async function checkResponsiveWidgets() {
     await cells.nth(21).locator('svg').waitFor();
     assert.equal(await cells.nth(21).getAttribute('data-mode'), 'hardware');
     assert.equal(await cells.nth(22).getAttribute('data-mode'), 'empty');
+    assert.equal(await cells.nth(22).textContent(), '');
+    assert.equal(await cells.nth(22).evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
+    await page.setViewportSize({width: 288, height: 275});
+    const tinyGrid = await localGrid.boundingBox(), tinyShell = await shell.boundingBox();
+    assert(tinyGrid && tinyShell && tinyGrid.y + tinyGrid.height <= tinyShell.y + tinyShell.height, `all four rows fit in the small widget: ${JSON.stringify({tinyGrid, tinyShell})}`);
+    await page.setViewportSize({width: 782, height: 468});
     const refresh = page.getByRole('button', {name: '새로고침'});
     await page.keyboard.press('Tab');
     assert(await refresh.evaluate(el => el === document.activeElement), 'refresh is reachable with Tab');
@@ -1754,7 +1760,6 @@ async function checkResponsiveWidgets() {
     assert.deepEqual(await page.evaluate(() => window.browsedDeckPages.at(-1)), [firstProfile, secondPage]);
     const localKey = page.getByRole('button', {name: '8번 키, 테스트 링크 실행'});
     await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
     assert(await localKey.evaluate(el => el === document.activeElement));
     await page.keyboard.press('Space');
     assert.deepEqual(await page.evaluate(() => window.pressedKey), [7, localMira.layoutId]);
@@ -1780,11 +1785,9 @@ async function checkResponsiveWidgets() {
     await render(page, 'mirabox-local');
     for (const [index, hint] of [[21, '기기 전용'], [23, '대상 없음']]) {
       const face = cells.nth(index);
-      await face.getByText(hint, {exact: true}).waitFor();
       assert.equal(await face.getByRole('button').count(), 0);
       assert((await face.getAttribute('title')).includes(hint));
     }
-    await page.getByText(/이 PC에서 찾거나 확인할 수 없는 로컬 대상이 있습니다/).waitFor();
     sample.localMira = contract.readLocalMiraBox({...localMira, updatedAt: Date.now(), slots: [
       {index: 0, kind: 'Codex', title: '작성창 포커스', mode: 'confirm', state: 'confirmation-needed'},
       {index: 1, kind: 'GitHub', title: '리뷰 요청', mode: 'hardware', unavailableReason: 'plugin-unavailable'},
@@ -1792,14 +1795,14 @@ async function checkResponsiveWidgets() {
     ]});
     await render(page, 'mirabox-local');
     await page.getByRole('button', {name: /1번 키, 작성창 포커스, 확인 필요 실행 확인/}).waitFor();
-    await cells.nth(1).getByText('플러그인 없음', {exact: true}).waitFor();
+    assert.match(await cells.nth(1).getAttribute('title'), /플러그인 없음/);
     assert.equal(await cells.nth(1).getByRole('button').count(), 0);
     await page.getByRole('button', {name: /3번 키, 알림, 플러그인 응답 없음, 실행 확인 실패 실행 확인/}).waitFor();
-    await page.getByRole('status').filter({hasText: 'Stream Dock 기기에서 사용할 수 있습니다.'}).waitFor();
     sample.localMira = contract.readLocalMiraBox({ ...localMira, updatedAt: Date.now(), hasPage: false,
       unavailableReason: 'unsupported-device', online: null, profiles: [], selected: null, deviceActive: null });
     await render(page, 'mirabox-local');
     await page.getByRole('status').filter({hasText: 'Stream Dock에서 XL을 선택해야 키를 사용할 수 있습니다.'}).waitFor();
+    await page.getByRole('button', {name: 'Stream Dock 열기'}).waitFor();
     sample.localMira = activeDeck;
     await render(page, 'mirabox-local');
     await secondTab.focus();
@@ -1858,7 +1861,7 @@ async function checkResponsiveWidgets() {
     sample.localMira = contract.readLocalMiraBox({ ...syncingMira, updatedAt: Date.now(),
       settings: { ...syncingMira.settings, syncDevice: false, monitors: [...syncingMira.settings.monitors, ...extraMonitors] } });
     await render(page, 'mirabox-local');
-    await page.getByText('MiraBox 로컬 설정 · 기기 동기화 끔').click();
+    await page.locator('summary').filter({hasText: 'MiraBox 로컬 설정'}).click();
     const syncToggle = page.getByRole('checkbox', {name: '기기 동기화'});
     await syncToggle.click();
     assert.equal(await page.evaluate(() => window.toggledDeckSync), true);

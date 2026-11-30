@@ -606,11 +606,12 @@ internal static class WidgetSessionChecks
             var hardwareKey = NamedButton(local, "5 · 단축키");
             Check(!webKey.IsEnabled && AutomationProperties.GetHelpText(webKey) == PcMiraBoxDevice.Reader.OnlineRequired &&
                 !missingKey.IsEnabled && AutomationProperties.GetHelpText(missingKey) == PcMiraBoxDevice.Reader.LocalTargetUnavailable &&
-                !hardwareKey.IsEnabled && AutomationProperties.GetHelpText(hardwareKey).Contains("Stream Dock") &&
-                ShowsLocation(PcMiraBoxDevice.Reader.OnlineRequired) && ShowsLocation(PcMiraBoxDevice.Reader.LocalTargetUnavailable) &&
-                Visuals<TextBlock>(local).Any(label => label.IsVisible && label.Text.Contains(PcMiraBoxDevice.Reader.OnlineRequired) &&
-                    label.Text.Contains(PcMiraBoxDevice.Reader.LocalTargetUnavailable)),
-                "The fallback shows the web host and readable, accessible online, hardware and missing-target reasons in the keys and footer.");
+                !hardwareKey.IsEnabled && AutomationProperties.GetHelpText(hardwareKey).Contains("Stream Dock"),
+                "The fallback keeps individual key reasons available without adding extra lines to the keypad.");
+            var grid = Visuals<System.Windows.Controls.Primitives.UniformGrid>(local).Single(item => item.Children.Count == 32);
+            Check(grid.Columns == 8 && grid.Rows == 4 && grid.Children[31] is Shapes.Ellipse &&
+                AutomationProperties.GetAutomationId((Button)grid.Children[1]) == "mira-key-1",
+                "The fallback preserves the positions of all 32 slots, including empty slots.");
             Check(ShowsLocation("실행 화면 · 1 · 기본 (자동)") &&
                 !Visuals<Button>(local).Any(button => AutomationProperties.GetName(button) == "7 · 왼쪽"),
                 "The WPF monitor selector shows the automatic target and five options per page.");
@@ -691,7 +692,6 @@ internal static class WidgetSessionChecks
                 new PcMiraBoxPreferenceStore(directory, FixtureUid).Read() is { SyncDevice: false, PinnedScenes.Count: 0 },
                 "Follow active clears the pin and rejects its old key without touching the fixture hardware state.");
             File.WriteAllText(ini, "[StreamDockCurrentDevice]\nDevice=Mini\n");
-            await core.ExecuteScriptAsync("post('pc-widget-read');");
             await Wait("receive.at(-1)?.localMiraBox?.unavailableReason === 'unsupported-device' && receive.at(-1).localMiraBox.slots.length === 0");
             Console.WriteLine("PASS isolated MiraBox WPF and signed-in WebView2 monitor routing, confirmations, plugin states, single-key feedback and retired pin rejection.");
         }

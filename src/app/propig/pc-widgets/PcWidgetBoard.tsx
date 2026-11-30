@@ -331,7 +331,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {panel === 'usage' && <><UsagePanel usage={sample?.usage ?? null}/>
         {desktop && onPc && <UsageNotes key={requestId} action={action} waiting={waiting} usage={sample?.usage ?? null}/>}</>}
       {panel === 'mirabox' && (localMiraView
-        ? <StandaloneMiraBoxPanel deck={mira ?? null} summary={sample?.mirabox ?? null} result={result} resultPress={resultPress} pendingPress={pendingPress}
+        ? <StandaloneMiraBoxPanel deck={mira ?? null} result={result} resultPress={resultPress} pendingPress={pendingPress}
             waiting={waiting} syncWaiting={syncWaiting} settings={settings} localSettingsRequest={miraSettingsRequest}
             onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
             onRefresh={refresh} onPress={(index, layoutId, name) => action(`mira-key/${layoutId}/${index}`, {index, layoutId, name})}

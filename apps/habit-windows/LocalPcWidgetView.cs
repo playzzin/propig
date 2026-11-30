@@ -4,8 +4,10 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
@@ -35,7 +37,11 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
     private Func<Task>? recover;
     private ProPigWindow? owner;
     private LocalPcSystem? system;
-    private PcMiraBoxDevice.Reader? guestMira;
+    private readonly PcMiraBoxDevice.Reader? miraReader;
+    private readonly DispatcherTimer? miraChangeTimer;
+    private FileSystemWatcher? miraWatcher;
+    private UniformGrid? miraGrid;
+    internal event Action? MiraFilesChanged;
     private PcLocalMiraBox? deck;
     private string? miraShape;
     private const int MiraTabsPerPage = 5;
@@ -50,7 +56,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
     internal event Action? ActionFinished;
 
     internal LocalPcWidgetView(DesktopSurface surface, Func<string, Task<string>>? execute = null,
-        Func<bool>? canRun = null, Func<PcLocalMiraBox>? readMira = null)
+        Func<bool>? canRun = null, Func<PcLocalMiraBox>? readMira = null, PcMiraBoxDevice.Reader? miraReader = null)
     {
         this.surface = surface;
         this.execute = execute;
@@ -69,7 +75,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             content.Children.Add(localWarning);
             if (surface == DesktopSurface.Dock) content.Children.Add(result);
         }
-        if (surface is DesktopSurface.System or DesktopSurface.MiraBox) content.Children.Add(measured);
+        if (surface == DesktopSurface.System) content.Children.Add(measured);
         if (surface == DesktopSurface.Clock)
         {
             clock = Label();
@@ -97,10 +103,23 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         }
         else if (surface == DesktopSurface.MiraBox)
         {
-            AddPart("counts", Label());
+            this.miraReader = miraReader ?? PcMiraBoxDevice.CreateLocalReader();
+            miraChangeTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(140) };
+            miraChangeTimer.Tick += (_, _) =>
+            {
+                miraChangeTimer.Stop();
+                if (disposed) return;
+                if (Expanded) Refresh();
+                MiraFilesChanged?.Invoke();
+            };
+            SizeChanged += (_, _) => ResizeMiraGrid();
+            measured.TextWrapping = TextWrapping.NoWrap;
+            measured.TextTrimming = TextTrimming.CharacterEllipsis;
+            AddPart("connection", measured);
             miraRows = new StackPanel();
             content.Children.Add(miraRows);
-            AddPart("legend", Label());
+            result.TextWrapping = TextWrapping.NoWrap;
+            result.TextTrimming = TextTrimming.CharacterEllipsis;
             content.Children.Add(result);
             miraOptions = new StackPanel();
             settings = Settings("MiraBox 로컬 설정", miraOptions);
@@ -111,6 +130,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         {
             owner = Window.GetWindow(this) as ProPigWindow;
             if (owner != null) owner.WidgetCollapseChanged += UpdatePolling;
+            StartMiraWatch();
             UpdatePolling();
         };
         IsVisibleChanged += (_, _) => UpdatePolling();
@@ -146,6 +166,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         content.LayoutTransform = new ScaleTransform(scale, scale);
         foreach (var (key, control) in parts)
             control.Visibility = value.IsVisible(key) ? Visibility.Visible : Visibility.Collapsed;
+        ResizeMiraGrid();
         if (IsVisible) RefreshSystemDetails();
     }
 
@@ -215,12 +236,27 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         measured.Text = "이 PC 측정 · " + Stamp(DateTimeOffset.FromUnixTimeMilliseconds(pc.UpdatedAt));
     }
 
+    private void StartMiraWatch()
+    {
+        if (miraWatcher != null || miraReader == null || disposed) return;
+        miraWatcher = miraReader.WatchFiles(() =>
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (disposed) return;
+                miraChangeTimer!.Stop();
+                miraChangeTimer.Start();
+            }));
+        });
+    }
+
     private void RefreshMira()
     {
-        deck = readMira != null ? readMira() : (guestMira ??= PcMiraBoxDevice.CreateLocalReader()).ReadLocal(includeArt: false);
-        measured.Text = (deck.Online switch { true => "기기 연결됨", false => "기기 연결 끊김", _ => "기기 연결 미확인" }) +
-            " · " + Stamp(DateTimeOffset.FromUnixTimeMilliseconds(deck.UpdatedAt));
-        ((TextBlock)parts["counts"]).Text = $"프로필 {deck.Profiles.Length} · 페이지 {deck.Profiles.Sum(p => p.Pages.Length)} · 현재 키 {deck.Slots.Length}";
+        StartMiraWatch();
+        deck = readMira?.Invoke() ?? miraReader!.ReadLocal();
+        var deviceStatus = deck.Online switch { true => "기기 연결됨", false => "기기 연결 끊김", _ => "기기 연결 미확인" };
+        measured.Text = deviceStatus + " · " + Stamp(DateTimeOffset.FromUnixTimeMilliseconds(deck.UpdatedAt));
+        measured.ToolTip = measured.Text;
         // Timestamps and refreshed one-use switch offers do not move keyboard focus.
         var selection = (deck.Selected?.ProfileId, deck.Following);
         var selectedIndex = Array.FindIndex(deck.Profiles, profile => profile.Id == selection.Item1);
@@ -258,12 +294,23 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         AddMiraPages(deck, canSelect);
         if (!deck.HasPage && deck.Selected != null) miraRows.Children.Add(Label("표시할 Stream Dock XL 페이지가 없습니다."));
         if (!deck.Following) miraRows.Children.Add(Button("기기 활성 페이지로 돌아가기", () => Run("mira-follow"), command: true));
-        var keys = new WrapPanel();
+        var keys = new UniformGrid { Columns = 8, Rows = 4 };
+        miraGrid = keys;
+        ResizeMiraGrid();
+        var slots = deck.Slots.ToDictionary(key => key.Index);
         var layout = deck.LayoutId;
-        var hints = new HashSet<string>();
-        foreach (var key in deck.Slots)
+        for (var index = 0; index < 32; index++)
         {
-            var name = $"{key.Index + 1} · {key.Title ?? key.Kind}";
+            if (!slots.TryGetValue(index, out var key))
+            {
+                var dot = new Ellipse { Width = 3, Height = 3, Opacity = .42,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                dot.SetResourceReference(Shape.FillProperty, "HabitMuted");
+                keys.Children.Add(dot);
+                continue;
+            }
+            var title = key.Title ?? key.Kind;
+            var name = $"{key.Index + 1} · {title}";
             var hint = key.UnavailableReason switch
             {
                 "local-target-unavailable" => PcMiraBoxDevice.Reader.LocalTargetUnavailable,
@@ -274,37 +321,91 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
                 _ when !layout.HasValue => PcMiraBoxDevice.Reader.FollowToRun,
                 _ => null
             };
-            if (hint != null) hints.Add(hint);
             var state = PcMiraBoxSpecial.StateLabel(key.State);
             var runnable = layout.HasValue && deck.Online == true && (hint == null ||
                 key is { Mode: "confirm", UnavailableReason: PcMiraBoxSpecial.Unresponsive });
             var keyButton = Button(state == null ? name : $"{name} · {state}",
                 () => Run($"mira-key/{layout}/{key.Index}", name, (layout!.Value, key.Index), key.Mode == "confirm"));
+            keyButton.Content = MiraKeyFace(key, title);
             keyButton.IsEnabled = runnable;
+            keyButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+            keyButton.Padding = new Thickness(1);
+            keyButton.Margin = new Thickness(1);
+            keyButton.MinHeight = 0;
             AutomationProperties.SetAutomationId(keyButton, $"mira-key-{key.Index}");
             if (runnable) miraKeyButtons.Add(key.Index, keyButton);
-            keyButton.MaxWidth = 180;
-            keyButton.ToolTip = hint ?? name;
-            if (hint == null) keys.Children.Add(keyButton);
-            else
-            {
-                var face = new StackPanel { MaxWidth = 180 };
-                var explanation = Notice();
-                explanation.Text = hint;
-                AutomationProperties.SetHelpText(keyButton, hint);
-                ToolTipService.SetShowOnDisabled(keyButton, true);
-                face.Children.Add(keyButton);
-                face.Children.Add(explanation);
-                keys.Children.Add(face);
-            }
+            keyButton.ToolTip = string.Join(" · ", new[] { name, hint, state }.Where(value => value != null));
+            AutomationProperties.SetHelpText(keyButton, hint ?? state ?? "");
+            ToolTipService.SetShowOnDisabled(keyButton, true);
+            keys.Children.Add(keyButton);
         }
-        ((TextBlock)parts["legend"]).Text = deck.UnavailableReason == "unsupported-device" ? PcMiraBoxDevice.Reader.UnsupportedDevice
-            : string.Join(" ", hints);
         miraRows.Children.Add(keys);
+        if (deck.UnavailableReason == "unsupported-device")
+        {
+            miraRows.Children.Add(Label(PcMiraBoxDevice.Reader.UnsupportedDevice));
+            miraRows.Children.Add(Button("Stream Dock 열기", () =>
+            {
+                result.Text = PcMiraBoxDevice.OpenControls();
+                UpdateCommands();
+                return Task.CompletedTask;
+            }));
+        }
         if (deck.Settings is { } monitors) AddMiraMonitors(monitors, focus);
-        miraRows.Children.Add(Button("Stream Dock 제어판", () => Run("mira-controls"), command: true));
+        miraOptions.Children.Add(Button("Stream Dock 제어판", () => Run("mira-controls"), command: true));
         UpdateCommands();
         if (focus != null) miraKeyButtons.Values.FirstOrDefault(button => AutomationProperties.GetAutomationId(button) == focus)?.Focus();
+    }
+
+    private void ResizeMiraGrid()
+    {
+        if (miraGrid == null) return;
+        var scale = WidgetPresentation.ValidScale(placement?.ScalePercent ?? 100) / 100d;
+        var width = (ActualWidth / scale - 24) / 8;
+        var height = (ActualHeight / scale - 130) / 4;
+        miraGrid.Height = 4 * Math.Clamp(Math.Min(width, height), 25, 72);
+    }
+
+    private static FrameworkElement MiraKeyFace(PcLocalMiraKey key, string title)
+    {
+        var face = new Grid();
+        face.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        face.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        FrameworkElement icon;
+        const string png = "data:image/png;base64,";
+        if (key.Art is { } art && art.StartsWith(png, StringComparison.Ordinal))
+        {
+            using var stream = new MemoryStream(Convert.FromBase64String(art[png.Length..]));
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.StreamSource = stream;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            icon = new Image { Source = bitmap, Stretch = Stretch.Uniform, MaxHeight = 36, MaxWidth = 36 };
+        }
+        else
+        {
+            var glyph = new TextBlock
+            {
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 12,
+                Text = key.Kind switch
+                {
+                    "앱" => "\uE737", "웹" => "\uE774", "폴더" => "\uE8B7", "프로필" => "\uE80A",
+                    "페이지" => "\uE7C3", "Codex" => "\uE756", "GitHub" => "\uE8A1", _ => "\uE765"
+                }
+            };
+            glyph.SetResourceReference(TextBlock.ForegroundProperty, "HabitMint");
+            icon = glyph;
+        }
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        var caption = new TextBlock { Text = title, TextAlignment = TextAlignment.Center, FontSize = 9,
+            TextTrimming = TextTrimming.CharacterEllipsis };
+        Grid.SetRow(caption, 1);
+        face.Children.Add(icon);
+        face.Children.Add(caption);
+        return face;
     }
 
     private void AddMiraMonitors(PcLocalMiraSettings config, string? focus)
@@ -605,6 +706,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
             AutomationProperties.SetHelpText(button, highlighted ? result.Text : button.ToolTip as string ?? "");
         }
         retry.IsEnabled = !IsRunning;
+        result.ToolTip = result.Text;
         if (localWarning != null)
             localWarning.Text = permitted ? "" : "Windows 동작을 사용하려면 기존 계정으로 연결해 주세요.";
     }
@@ -632,6 +734,8 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         if (disposed) return;
         disposed = true;
         timer.Stop();
+        miraChangeTimer?.Stop();
+        miraWatcher?.Dispose();
         if (owner != null) owner.WidgetCollapseChanged -= UpdatePolling;
         system?.Dispose();
     }
