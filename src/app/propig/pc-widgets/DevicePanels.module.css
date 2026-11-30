@@ -284,7 +284,7 @@
 .localMiraIdentity > strong { min-width: 0; overflow-wrap: anywhere; }
 .localMiraIdentity > svg, .localKeyIcon { color: var(--pc-accent); }
 .localMiraActions { gap: .32rem; }
-.localMira :is(.localMiraActions, .localMiraFooter, .miraProfiles, .miraPages, .miraPager) > button {
+.localMira :is(.localMiraActions, .localMiraFooter, .miraProfileBar, .miraProfiles, .miraPages, .miraPager) > button {
   display: inline-flex;
   align-items: center;
   gap: .3rem;
@@ -305,14 +305,15 @@
 .miraLocalSettings label { display: flex; align-items: center; flex-wrap: wrap; gap: .42rem; margin-block: .35rem; }
 .miraLocalSettings select { min-width: 0; max-width: 100%; font: inherit; color: var(--pc-ink); background: var(--pc-surface); }
 .miraLocalSettings p, .miraLocalNotice { margin: 0; color: var(--pc-muted); font-size: .73rem; }
-.miraProfiles {
-  display: flex;
+.miraProfileBar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: .3rem;
-  overflow: auto;
-  padding: 3px;
-  margin-inline: -3px;
 }
-.miraProfiles > button { flex: 0 0 auto; min-width: 0; max-width: min(11rem, calc((100% - .3rem) / 2)); }
+.miraProfileBar[data-paged] { grid-template-columns: auto minmax(0, 1fr) auto; }
+.miraProfileBar > button { justify-content: center; }
+.miraProfiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .3rem; min-width: 0; }
+.miraProfiles > button { min-width: 0; }
 .miraProfiles > button[aria-selected='true'] {
   border-color: var(--pc-accent);
   background: color-mix(in srgb, var(--pc-accent) 16%, var(--pc-tile));
@@ -330,8 +331,8 @@
 .miraPages > button { max-width: 100%; overflow-wrap: anywhere; }
 .miraPager { white-space: nowrap; color: var(--pc-ink); font-size: .75rem; }
 .miraActivePage { flex: 1 1 8rem; min-width: 0; color: var(--pc-muted); font-size: .75rem; }
-.miraPages button[aria-disabled='true'] { color: var(--pc-muted); }
-.miraPager > button:not([aria-disabled='true']):hover, .miraPages > button:not([aria-disabled='true']):hover {
+.miraPages button[aria-disabled='true'], .miraProfileBar > button[aria-disabled='true'] { color: var(--pc-muted); }
+:is(.miraProfileBar, .miraPager, .miraPages) > button:not([aria-disabled='true']):hover {
   border-color: var(--pc-accent);
 }
 .localMiraKeys {

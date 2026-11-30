@@ -140,7 +140,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         Action? recordsChanged = null, Action<WidgetEntry>? openWidget = null, PcWidgetHub? pcWidgets = null,
         Action<string>? openPcPanel = null, Action? currentMenuChanged = null,
         Action<MemoWindowTarget>? openMemo = null, MemoWindowTarget? memo = null,
-        Func<string, CancellationToken, Task<string>>? createWorkspaceSession = null)
+        Func<string, CancellationToken, Task<string>>? createWorkspaceSession = null,
+        Func<PcMiraBoxPreferenceStore, PcMiraBoxDevice.Reader>? createMiraReader = null)
     {
         entry = new Uri(FirebaseHabits.WebOrigin + (memo == null ? EntryPath(surface) : "/propig/desktop/memo" + memo.Query));
         this.firebase = firebase;
@@ -150,8 +151,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         this.pcWidgets = surface != DesktopSurface.Market && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
         if (surface == DesktopSurface.MiraBox && this.pcWidgets != null)
         {
-            localMiraBox = PcMiraBoxDevice.CreateLocalReader();
             miraPreferences = new(firebase.DataDirectory, uid);
+            localMiraBox = (createMiraReader ?? PcMiraBoxDevice.CreateLocalReader)(miraPreferences);
             miraMonitors = new();
         }
         if (surface == DesktopSurface.Memo)

@@ -23,7 +23,7 @@ internal sealed class PcMiraBoxStreamDock(string[] installedPaths) : IPcMiraBoxC
             var matches = root.FindAll(TreeScope.Descendants, new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton),
                 new PropertyCondition(AutomationElement.NameProperty, title)));
-            if (matches.Count != 1 || !matches[0].Current.IsEnabled ||
+            if (matches.Count != 1 || matches[0].Current.ProcessId != (int)pid || !matches[0].Current.IsEnabled ||
                 !matches[0].TryGetCurrentPattern(SelectionItemPattern.Pattern, out var pattern)) return null;
             return Guard(handle, pid, ((SelectionItemPattern)pattern).Select);
         });
@@ -56,7 +56,8 @@ internal sealed class PcMiraBoxStreamDock(string[] installedPaths) : IPcMiraBoxC
                 if (target != null) return null;
                 target = numbered[number];
             }
-            if (target == null || !target.Current.IsEnabled || !target.TryGetCurrentPattern(InvokePattern.Pattern, out var pattern))
+            if (target == null || target.Current.ProcessId != (int)pid || !target.Current.IsEnabled ||
+                !target.TryGetCurrentPattern(InvokePattern.Pattern, out var pattern))
                 return null;
             return Guard(handle, pid, ((InvokePattern)pattern).Invoke);
         });
@@ -70,12 +71,7 @@ internal sealed class PcMiraBoxStreamDock(string[] installedPaths) : IPcMiraBoxC
         {
             using (process)
             {
-                try
-                {
-                    if (process.SessionId == self.SessionId && installedPaths.Contains(process.MainModule?.FileName, StringComparer.OrdinalIgnoreCase))
-                        trusted.Add((uint)process.Id);
-                }
-                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                if (IsVendorProcess(process, self.SessionId)) trusted.Add((uint)process.Id);
             }
         }
         if (trusted.Count == 0) return null;
@@ -88,19 +84,33 @@ internal sealed class PcMiraBoxStreamDock(string[] installedPaths) : IPcMiraBoxC
         }, 0);
         if (windows.Count != 1) return null;
         var (window, owner) = windows[0];
-        return find(AutomationElement.FromHandle(window), window, owner);
+        try { return find(AutomationElement.FromHandle(window), window, owner); }
+        catch (ElementNotAvailableException) { return null; }
     }
 
-    private static Action Guard(nint handle, uint owner, Action invoke) => () =>
+    private Action Guard(nint handle, uint owner, Action invoke) => () =>
     {
-        if (!IsVendorWindow(handle, owner)) throw new InvalidOperationException();
+        using var self = Process.GetCurrentProcess();
+        using var process = Process.GetProcessById((int)owner);
+        if (!IsVendorProcess(process, self.SessionId) || !IsVendorWindow(handle, owner)) throw new InvalidOperationException();
         invoke();
     };
+
+    private bool IsVendorProcess(Process process, int session)
+    {
+        try
+        {
+            return process.SessionId == session &&
+                installedPaths.Contains(process.MainModule?.FileName, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+    }
 
     private static bool IsVendorWindow(nint handle, uint owner)
     {
         GetWindowThreadProcessId(handle, out var process);
-        if (process != owner || !IsWindowVisible(handle)) return false;
+        // Stream Dock may keep its titled top-level window in the tray with its UIA tree still available.
+        if (process != owner) return false;
         var title = new StringBuilder(256);
         GetWindowText(handle, title, title.Capacity);
         return title.ToString().StartsWith("Stream Dock", StringComparison.Ordinal);
@@ -109,6 +119,5 @@ internal sealed class PcMiraBoxStreamDock(string[] installedPaths) : IPcMiraBoxC
     private delegate bool WindowCallback(nint window, nint data);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, nint data);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint window, StringBuilder text, int length);
 }

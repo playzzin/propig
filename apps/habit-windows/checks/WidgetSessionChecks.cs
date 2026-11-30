@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -439,6 +440,7 @@ internal static class WidgetSessionChecks
         <input id="draft"><p data-widget-part="forecast">Forecast</p></section></main>
         """;
     private const string PcVisibilityTitle = "ProPig PC visibility fixture";
+    private const string MiraSessionTitle = "ProPig MiraBox session fixture";
     private const string OfflineTodoTitle = "ProPig offline Todo fixture";
     private const string PcVisibilityHtml = """
         <!doctype html><script>
@@ -464,7 +466,7 @@ internal static class WidgetSessionChecks
         {
             var view = (WebView2)sender;
             var title = Window.GetWindow(view)?.Title;
-            if (title is not (PcVisibilityTitle or OfflineTodoTitle) &&
+            if (title is not (PcVisibilityTitle or MiraSessionTitle or OfflineTodoTitle) &&
                 title != (account ? "그뚠뎃 메모 위젯" : "그뚠뎃 시계·날씨 위젯")) return;
             view.CoreWebView2InitializationCompleted += (_, ready) =>
             {
@@ -477,12 +479,13 @@ internal static class WidgetSessionChecks
                     var match = title switch
                     {
                         PcVisibilityTitle => uri == FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.Dock),
+                        MiraSessionTitle => uri == FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.MiraBox),
                         OfflineTodoTitle => uri == FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.Todo),
                         _ when account => uri.StartsWith(FirebaseHabits.WebOrigin + "/propig/desktop/memo?note=", StringComparison.Ordinal),
                         _ => uri == ClockPage
                     };
                     if (!match) return;
-                    var html = title is PcVisibilityTitle or OfflineTodoTitle ? PcVisibilityHtml : account
+                    var html = title is PcVisibilityTitle or MiraSessionTitle or OfflineTodoTitle ? PcVisibilityHtml : account
                         ? "<!doctype html><html><head><title>Fixture</title></head><body><textarea data-memo-editor></textarea><p data-widget-part='memo-editor-status'>Status</p></body></html>"
                         : ClockHtml;
                     request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK",
@@ -490,6 +493,93 @@ internal static class WidgetSessionChecks
                 };
             };
         }));
+    }
+
+    private static async Task CheckMiraSession(string directory)
+    {
+        directory = Directory.CreateDirectory(Path.Combine(directory, "mira-session-fixture")).FullName;
+        var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
+        File.WriteAllBytes(Path.Combine(directory, "session.bin"), ProtectedData.Protect(fixture, null, DataProtectionScope.CurrentUser));
+        var firebase = new FirebaseHabits(directory);
+        try { await firebase.RestoreAsync(); }
+        catch (HttpRequestException) { }
+        Check(firebase.Uid == FixtureUid, "MiraBox needs an isolated linked account.");
+        var config = Directory.CreateDirectory(Path.Combine(directory, "config"));
+        var ini = Path.Combine(config.FullName, "StreamDockConfig.ini");
+        const string device = "[StreamDockCurrentDevice]\nDevice=XL\nXL\\SerialNumber=FIXTURE\n[XLFIXTUREDeviceConfig]\nsdProfileName=scene-01\n";
+        File.WriteAllText(ini, device);
+        var target = Directory.CreateDirectory(Path.Combine(directory, "launch-fixture")).FullName;
+        for (var number = 18; number >= 1; number--)
+        {
+            var profile = Directory.CreateDirectory(Path.Combine(directory, "profiles", $"scene-{number:D2}.sdProfile"));
+            var actions = new Dictionary<string, object>();
+            if (number == 18)
+            {
+                actions["0,0"] = new { UUID = "com.hotspot.streamdock.system.open", Settings = new { path = target } };
+                actions["1,0"] = new { UUID = "com.hotspot.streamdock.system.website",
+                    Settings = new { path = "https://example.invalid/fixture", openInBrowser = true } };
+            }
+            File.WriteAllText(Path.Combine(profile.FullName, "manifest.json"), JsonSerializer.Serialize(new
+            {
+                DeviceUUID = "XL", DeviceSerialNumber = "FIXTURE", Name = $"Scene {number:D2}", Actions = actions
+            }));
+        }
+        var launches = new List<ProcessStartInfo>();
+        using var hub = new PcWidgetHub(() => firebase.Uid, (_, _, _, _) => throw new InvalidOperationException("Fixture cannot write remotely."),
+            () => [], (_, _) => throw new InvalidOperationException("Fixture cannot edit PC sharing."), _ => { }, CancellationToken.None);
+        using var workspace = new DesktopWorkspace(firebase, FixtureUid, DesktopSurface.MiraBox, () => { }, () => Task.CompletedTask, pcWidgets: hub,
+            createWorkspaceSession: (_, _) => Task.FromResult("fixture-session"),
+            createMiraReader: preferences => new(directory, launches.Add, local: true, presence: () => true, preferences: preferences));
+        var window = new ProPigWindow(MiraSessionTitle, 800, 520) { Content = workspace, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            window.UseWidgetFrame();
+            window.Show();
+            var local = Visuals<LocalPcWidgetView>(window).Single();
+            await WaitFor(() => local.IsVisible && Visuals<Button>(local).Any(button => button.IsEnabled &&
+                AutomationProperties.GetName(button) == "다음 프로필 목록"), "MiraBox fallback scene pager did not open.");
+            for (var step = 0; step < 3; step++) ClickButton(NamedButton(local, "다음 프로필 목록"));
+            ClickButton(NamedButton(local, "Scene 18"));
+            await WaitFor(() => Visuals<Button>(local).Any(button => AutomationProperties.GetName(button) == "Scene 18 · 선택됨"),
+                "The selected scene should be visible in the WPF scene pager.");
+            Check(!NamedButton(local, "2 · 웹").IsEnabled, "The fallback keeps web keys unavailable.");
+            ClickButton(NamedButton(local, "1 · 폴더"));
+            await WaitFor(() => launches.Count == 1, "The WPF fallback did not dispatch the pinned folder.");
+            Check(launches[0].ArgumentList.Single() == target, "The WPF action resolves the locally bound folder.");
+
+            var view = Visuals<WebView2>(window).Single();
+            async Task Wait(string expression)
+            {
+                var deadline = Stopwatch.StartNew();
+                while (deadline.Elapsed < TimeSpan.FromSeconds(15))
+                {
+                    if (view.CoreWebView2 is { } core && await core.ExecuteScriptAsync(expression) == "true") return;
+                    await Task.Delay(45);
+                }
+                throw new InvalidOperationException($"MiraBox WebView fixture did not reach {expression}.");
+            }
+            await Wait("window.sessionReady === true");
+            var core = view.CoreWebView2;
+            await core.ExecuteScriptAsync("post('workspace-connected'); post('pc-widget-read');");
+            await Wait("receive.at(-1)?.localMiraBox?.profileTitle === 'Scene 18'");
+            Check(view.IsVisible && !local.IsVisible, "The signed-in WebView restores the pin from WPF.");
+            await core.ExecuteScriptAsync("""
+                const pinnedLayout = receive.at(-1).localMiraBox.layoutId;
+                post('pc-widget-action', {target: 'mira-key/' + pinnedLayout + '/1', actionId: 1});
+                """);
+            await Wait("receive.at(-1)?.actionId === 1");
+            Check(launches.Count == 2 && launches[1].FileName == "https://example.invalid/fixture",
+                "The signed-in WebView dispatches the pinned web key from the local profile.");
+            await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'mira-follow', actionId: 2});");
+            await Wait("receive.at(-1)?.actionId === 2 && receive.some(item => item.localMiraBox?.following === true)");
+            await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'mira-key/' + pinnedLayout + '/0', actionId: 3});");
+            await Wait("receive.at(-1)?.actionId === 3");
+            Check(launches.Count == 2 && File.ReadAllText(ini) == device &&
+                new PcMiraBoxPreferenceStore(directory, FixtureUid).Read() is { SyncDevice: false, PinnedScenes.Count: 0 },
+                "Follow active clears the pin and rejects its old key without touching the fixture hardware state.");
+            Console.WriteLine("PASS isolated MiraBox WPF paging and offline local key, signed-in WebView launch and retired pin rejection.");
+        }
+        finally { window.Close(); }
     }
 
     private static async Task CheckOfflineTodo(string directory)
@@ -746,6 +836,7 @@ internal static class WidgetSessionChecks
             if (account)
             {
                 await CheckPcVisibility(directory);
+                await CheckMiraSession(directory);
                 await CheckOfflineTodo(directory);
             }
             main.UpdateLayout();
