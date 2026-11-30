@@ -250,6 +250,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   }, []);
   const device = cloud?.devices.find(row => row.id === deviceId) ?? cloud?.devices[0];
   const sample = desktop ? native?.sample : device?.sample;
+  const systemScope = desktop ? requestId : `${currentUser?.uid ?? ''}/${device?.id ?? ''}`;
   const onPc = sample?.source === 'windows';
   const fresh = !!sample && now - sample.sampledAt <= 180_000;
   const stamp = sample && new Date(sample.sampledAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul'});
@@ -328,7 +329,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     {!localPanel && sample?.source === 'legacy' && <p className={styles.help}>이 PC는 이전 버전으로 연결되어 있습니다. 독립형 위젯을 사용하려면 ProPig Windows 앱을 업데이트해 주세요.</p>}
     {!localPanel && !desktop && !sample && !loading && <p className={styles.help}>Windows 앱의 <strong>위젯 → 시스템 정보 → 연결 설정</strong>에서 이 PC를 웹에 공유할 수 있습니다.</p>}
     <section className={styles.panel} aria-label={panelLabel}>
-      {panel === 'system' && <SystemPanel system={sample?.system ?? null} sensors={sample?.sensors ?? null} desktop={desktop}
+      {panel === 'system' && <SystemPanel key={`${systemScope}/${sample?.source ?? ''}`} browserScope={desktop ? undefined : systemScope}
+        system={sample?.system ?? null} sensors={sample?.sensors ?? null} desktop={desktop}
         onSensorHelp={desktop || isWindowsDashboard ? () => launch('core-temp-info') : undefined}/>}
       {panel === 'clock' && <WeatherPanel externalLinks={!desktop}/>}
       {panel === 'calendar' && <CalendarPanel/>}

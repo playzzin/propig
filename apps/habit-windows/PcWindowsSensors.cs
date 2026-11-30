@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace ProPig.Habits;
 
 // WDDM and PDH are part of Windows. Some drivers expose only a subset of these readings.
-internal sealed class PcWindowsSensors(string? displayName) : IDisposable
+internal sealed class PcWindowsSensors(string? displayName, int refreshMilliseconds = 4000) : IDisposable
 {
     private readonly object gate = new();
     private PcSensors? latest;
@@ -84,7 +84,7 @@ internal sealed class PcWindowsSensors(string? displayName) : IDisposable
                 latest = gpuTemp != null || gpu != null || cpuTemp != null
                     ? new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), cpuTemp, gpuTemp, gpu, temperatureSource)
                     : null;
-                nextRead = Environment.TickCount64 + 4000;
+                nextRead = Environment.TickCount64 + refreshMilliseconds;
                 pending = false;
                 if (disposed) CloseQuery();
             }

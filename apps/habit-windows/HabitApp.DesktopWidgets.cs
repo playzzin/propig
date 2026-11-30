@@ -356,7 +356,12 @@ internal sealed partial class HabitApp
             }
             settings = new WidgetSettings(entry, size => ResizeWidget(target, size),
                 percent => { if (CanConfigure(target)) { changedScales[placementId] = percent; Apply(); } },
-                (part, visible) => { if (CanConfigure(target)) { changedParts[(placementId, part)] = visible; Apply(); } },
+                selection =>
+                {
+                    if (!CanConfigure(target)) return;
+                    foreach (var (part, visible) in selection) changedParts[(placementId, part)] = visible;
+                    Apply();
+                },
                 () =>
                 {
                     if (!CanConfigure(target)) return;

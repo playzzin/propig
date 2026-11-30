@@ -7,7 +7,7 @@ namespace ProPig.Habits;
 // The local renderer reads Windows counters without starting the AI or cloud providers.
 internal sealed class LocalPcSystem : IDisposable
 {
-    private readonly PcSystemResources resources = new();
+    private readonly PcSystemResources resources = new(driveScanIntervalMs: 20_000);
     private readonly PcWindowsSensors sensors;
     private Task<PcHardware>? hardware;
     private ulong previousIdle, previousTotal;
@@ -31,7 +31,7 @@ internal sealed class LocalPcSystem : IDisposable
             gpuName = adapter.Description;
             break;
         }
-        sensors = new(displayName);
+        sensors = new(displayName, refreshMilliseconds: 2000);
     }
 
     internal (PcSystem System, PcSensors? Sensors) Read()
