@@ -468,7 +468,7 @@ internal static class WidgetSessionChecks
             if (data.type === 'workspace-session') window.sessionReady = data.customToken === 'fixture-session';
             else receive.push(data);
         });
-        post('workspace-ready', {offlineTodo: window.__geuttunTodoCache === true});
+        post('workspace-ready', {offlineTodo: window.__geuttunTodoCache === true, miraPresentation: true});
         </script>
         """;
 

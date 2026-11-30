@@ -279,7 +279,7 @@ internal static class PcMiraBoxDevice
                     var layout = selected != null && page != null
                         ? ReadBoundPage(device, selected.Id, page, pinned == null, includeArt, withFaces: true) : null;
                     Authorize((allowSpecial || special == null) && online != false && (pinned == null || settings?.SyncDevice == false) ? layout : null);
-                    var faces = SpecialFaces(layout, allowSpecial);
+                    var (faces, status) = SpecialFaces(layout, allowSpecial, pinned == null && online == true, online == true);
                     if (controls != null && online == true && device.Serial != null)
                     {
                         var activeLayout = pinned == null ? layout : Observe(root, currentOnly: true, local: true, presence: presence)?.Layout;
@@ -293,7 +293,8 @@ internal static class PcMiraBoxDevice
                         }
                     }
                     return new(time, online, layout != null, displayed == null ? null : revision, selected?.Record.Title, faces,
-                        catalogue.Select(profile => profile.Record).ToArray(), active, pinnedLocation ?? active, pinned == null) { SyncRevision = syncOffer?.Id };
+                        catalogue.Select(profile => profile.Record).ToArray(), active, pinnedLocation ?? active, pinned == null)
+                        { SyncRevision = syncOffer?.Id, Status = status };
                 }
                 if (device != null)
                 {
@@ -306,7 +307,7 @@ internal static class PcMiraBoxDevice
             return new(time, online, false, null, null, [], [], null, null, pinned == null);
         }
 
-        private PcLocalMiraKey[] SpecialFaces(Layout? layout, bool allowed)
+        private (PcLocalMiraKey[] Keys, PcLocalMiraStatus? Status) SpecialFaces(Layout? layout, bool allowed, bool live, bool connected)
         {
             var faces = layout?.Faces ?? [];
             var bindings = layout?.Keys.Where(key => key.Special != null).ToArray() ?? [];
@@ -314,17 +315,20 @@ internal static class PcMiraBoxDevice
             {
                 specialOffers.Clear();
                 specialFeedback = null;
-                return faces;
+                return (faces, null);
             }
             specialOffers = special.Offers(bindings.Select(key => key.Special!));
-            var states = bindings.Any(key => key.Label == "Codex" && specialOffers[key.Type].Problem == null) ? special.CodexStates() : [];
+            var presentation = special.ReadPresentation(bindings.Where(key => specialOffers[key.Type].Problem == null ||
+                    key.Label == "Codex" && specialOffers[key.Type].Problem == PcMiraBoxSpecial.Unresponsive)
+                .Select(key => key.Special!).Distinct(), live, connected);
             var unique = bindings.GroupBy(key => key.Type).Where(group => group.Count() == 1).Select(group => group.Key).ToHashSet();
-            return faces.Select(face =>
+            return (faces.Select(face =>
             {
                 var key = bindings.FirstOrDefault(key => key.Index == face.Index);
                 if (key?.Special is not { } binding) return face;
                 var problem = specialOffers[key.Type].Problem;
-                var state = problem == null && unique.Contains(key.Type) ? states.GetValueOrDefault(key.Type) : null;
+                var state = problem == null && unique.Contains(key.Type) ? presentation.States.GetValueOrDefault(key.Type) : null;
+                var detail = presentation.Labels.GetValueOrDefault(key.Type);
                 if (specialFeedback is { } feedback && feedback.Layout == revision && feedback.Index == key.Index && feedback.Until > Ticks())
                 {
                     if (feedback.State != PcMiraBoxSpecial.Running || state != PcMiraBoxSpecial.Completed) state = feedback.State ?? state;
@@ -332,8 +336,8 @@ internal static class PcMiraBoxDevice
                     if (feedback.Problem != null && problem == null) problem = feedback.Problem;
                 }
                 return face with { Title = binding.Title, Mode = problem == null || problem == PcMiraBoxSpecial.Unresponsive &&
-                    specialOffers[key.Type].Problem == null ? "confirm" : "hardware", UnavailableReason = problem, State = state };
-            }).ToArray();
+                    specialOffers[key.Type].Problem == null ? "confirm" : "hardware", UnavailableReason = problem, State = state, Detail = detail };
+            }).ToArray(), presentation.Status);
         }
 
         private Layout? ReadBoundPage(Selection device, string profile, string page, bool follow, bool withArt = false, bool withFaces = false)
@@ -873,7 +877,15 @@ internal static class PcMiraBoxDevice
         if (withArt && name is { Length: <= 160 } && Regex.IsMatch(name, @"\A[\p{L}\p{N} _.-]+\.(png|jpe?g|bmp|gif|ico)\z",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             art = ReadArt(page, name) ?? (profile == page ? null : ReadArt(profile, name));
-        return new(key.Index, key.Label, DisplayTitle(Str(state, "Title")) ?? DisplayTitle(key.WebHost), art, key.Mode, key.UnavailableReason);
+        var animation = key.Label == "웹" ? name switch
+        {
+            "neon-web-google-spin.gif" => "google",
+            "neon-web-youtube-play.gif" => "youtube",
+            "propig-xl-motion.gif" => "propig",
+            _ => null
+        } : null;
+        return new(key.Index, key.Label, DisplayTitle(Str(state, "Title")) ?? DisplayTitle(key.WebHost), art, key.Mode, key.UnavailableReason,
+            Animation: animation);
     }
 
     private static string? DisplayTitle(string? value)

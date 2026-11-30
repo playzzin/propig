@@ -411,12 +411,16 @@ const localSlotIcons: Record<string, LucideIcon> = {
   Claude: Bot, Antigravity: Sparkles, Gemini: Sparkles, 동작: Blocks,
 };
 
-function MiraKeyArt({src, icon: Icon}: {src: string | null; icon: LucideIcon}) {
+function MiraKeyArt({src, animation, icon: Icon}: {
+  src: string | null; animation?: LocalMiraBox['slots'][number]['animation']; icon: LucideIcon;
+}) {
   const [failed, setFailed] = useState(false);
   // The bridge supplies a bounded PNG already sized for a key face.
-  return src && !failed
-    ? <img src={src} alt="" draggable={false} onError={() => setFailed(true)} />
-    : <Icon className={styles.localKeyIcon} aria-hidden="true" />;
+  if (!src || failed) return <Icon className={styles.localKeyIcon} aria-hidden="true" />;
+  return <picture>
+    {animation && <source media="(prefers-reduced-motion: no-preference)" srcSet={`/widgets/mirabox/${animation}.gif`} />}
+    <img src={src} alt="" draggable={false} onError={() => setFailed(true)} />
+  </picture>;
 }
 
 export type MiraPress = { index: number; layoutId: number; name: string };
@@ -442,6 +446,23 @@ type StandaloneMiraProps = {
 
 const miraTabsPerPage = 5;
 
+function useMiraWheel(page: number, pages: number, select: (page: number) => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || pages <= 1) return;
+    const move = (event: WheelEvent) => {
+      const next = page + Math.sign(event.deltaY || event.deltaX);
+      if (next === page || next < 0 || next >= pages) return;
+      event.preventDefault();
+      select(next);
+    };
+    element.addEventListener('wheel', move, { passive: false });
+    return () => element.removeEventListener('wheel', move);
+  }, [page, pages, select]);
+  return ref;
+}
+
 function MiraBoxNavigation({navigation, panelId, waiting, syncEnabled, canSelect, onBrowse, onFollow}: {
   navigation: NonNullable<LocalMiraBox['navigation']>;
   panelId: string;
@@ -463,6 +484,7 @@ function MiraBoxNavigation({navigation, panelId, waiting, syncEnabled, canSelect
   const firstTab = shownTabPage * miraTabsPerPage;
   const shownTabs = profiles.slice(firstTab, firstTab + miraTabsPerPage);
   const showTabs = (page: number) => setTabPage({ page, anchor: selected?.profileId, following, selectedPage: selectedTabPage });
+  const tabsWheel = useMiraWheel(shownTabPage, tabPages, showTabs);
   useEffect(() => {
     if (!pendingFocus.current) return;
     document.getElementById(pendingFocus.current)?.focus();
@@ -498,7 +520,7 @@ function MiraBoxNavigation({navigation, panelId, waiting, syncEnabled, canSelect
     }
   };
   return <div className={styles.miraNavigation}>
-    {profiles.length > 0 && <div className={styles.miraProfileBar} data-paged={tabPages > 1 || undefined}>
+    {profiles.length > 0 && <div className={styles.miraProfileBar} ref={tabsWheel} data-paged={tabPages > 1 || undefined}>
       {tabPages > 1 && <button type="button" aria-label="이전 프로필 목록" aria-disabled={shownTabPage === 0}
         onClick={() => { if (shownTabPage > 0) showTabs(shownTabPage - 1); }}><ChevronLeft size={16} aria-hidden="true"/></button>}
       <div className={styles.miraProfiles} role="tablist" aria-label="MiraBox 프로필"
@@ -568,6 +590,7 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
   function changePage(next: number) {
     setNavigation({target: effectiveMonitorId, page: next});
   }
+  const monitorWheel = useMiraWheel(page, pages, changePage);
   function navigate(event: KeyboardEvent, index: number) {
     const targets: Record<string, number> = {
       ArrowLeft: index - 1, ArrowRight: index + 1, ArrowUp: index - 1, ArrowDown: index + 1,
@@ -592,7 +615,7 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
       <button type="button" aria-pressed={!monitorId} aria-disabled={waiting || !onSelect}
         onClick={() => { if (!waiting && monitorId) onSelect?.(''); }}>자동</button>
     </div>
-    {monitors.length > 0 && <div className={styles.miraMonitorButtons}>
+    {monitors.length > 0 && <div className={styles.miraMonitorButtons} ref={monitorWheel}>
       {pages > 1 && <button type="button" aria-label="이전 모니터 목록" aria-disabled={page === 0}
         onClick={() => { if (page > 0) changePage(page - 1); }}><ChevronLeft size={15} aria-hidden="true"/></button>}
       {monitors.slice(first, first + miraTabsPerPage).map((monitor, offset) =>
@@ -659,12 +682,17 @@ export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pend
         <span className={styles.connection} data-widget-part="connection" data-live={deck?.online === true && !stale}>{connection}</span>
       </div>
       <div className={styles.localMiraActions}>
+        {localSettings && onSyncChange && <button type="button" aria-pressed={syncEnabled} disabled={waiting}
+          onClick={() => onSyncChange(!syncEnabled)}>기기 동기화</button>}
+        {deck?.navigation?.following === false && <button type="button" disabled={waiting} onClick={onFollow}>기기 따라가기</button>}
         <button type="button" onClick={onRefresh}><RefreshCw size={15} aria-hidden="true"/>새로고침</button>
         {onSettings && <button type="button" aria-label="PC 연결 설정" aria-expanded={settings} onClick={onSettings}><Settings2 size={15} aria-hidden="true"/></button>}
       </div>
     </div>
     {deck?.navigation && <MiraBoxNavigation navigation={deck.navigation} panelId={panelId} syncEnabled={syncEnabled}
       canSelect={!waiting && (!syncEnabled || syncReady)} waiting={waiting} onBrowse={onBrowse} onFollow={onFollow}/>}
+    {deck?.status?.codex && <p className={styles.miraResult} title={deck.status.codex}>{deck.status.codex}</p>}
+    {deck?.status?.gitHub && <p className={styles.miraResult} title={deck.status.gitHub}>{deck.status.gitHub}</p>}
     <div id={panelId} role={deck?.navigation?.profiles.length ? 'tabpanel' : undefined}
       aria-label={deck?.navigation?.profiles.length ? deck.profileTitle || 'MiraBox 키' : undefined}>
     <ol className={styles.localMiraKeys} aria-label="선택한 페이지 키 배치">
@@ -677,14 +705,19 @@ export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pend
           : mode === 'hardware' ? miraKeyHints['physical-only'] : key && !layoutId ? '실행 대기'
             : key && deck?.online !== true ? '기기 연결 필요' : null;
         const state = key?.state ? miraKeyStates[key.state] : null;
-        const description = [index + 1 + '번 키', title ?? '비어 있음', hint, state].filter(Boolean).join(', ');
+        const detail = state ?? key?.detail;
+        const description = [index + 1 + '번 키', title ?? '비어 있음', key?.detail, hint, state].filter(Boolean).join(', ');
         const runnable = !!layoutId && deck?.online === true && (mode === 'confirm' || mode === 'local');
         const face = key && <>
-          <MiraKeyArt key={key.art} src={key.art} icon={localSlotIcons[kind!] ?? Keyboard} />
-          <strong className={styles.localKeyTitle}>{title}</strong>
+          <MiraKeyArt key={key.art} src={key.art} animation={key.animation} icon={localSlotIcons[kind!] ?? Keyboard} />
+          <span className={styles.localKeyCaption}>
+            <strong className={styles.localKeyTitle}>{title}</strong>
+            {detail && <span className={styles.localKeyDetail}>{detail}</span>}
+          </span>
         </>;
         const feedback = press && press.layoutId === layoutId && press.index === index ? pendingPress ? 'pending' : 'result' : undefined;
-        return <li key={index} data-mode={mode} data-runnable={runnable || undefined} data-feedback={feedback} title={description}>
+        return <li key={index} data-mode={mode} data-runnable={runnable || undefined} data-feedback={feedback}
+          data-plugin={kind === 'Codex' || kind === 'GitHub' || undefined} title={description}>
           {runnable ? <button type="button" className={styles.localKeyFace} aria-disabled={waiting}
             aria-busy={feedback === 'pending' || key?.state === 'running' || undefined}
             aria-label={description + (mode === 'confirm' ? ' 실행 확인' : ' 실행')}
@@ -696,6 +729,7 @@ export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pend
       })}
     </ol>
     </div>
+    {deck?.status?.gitHubFooter && <p className={styles.miraResult} title={deck.status.gitHubFooter}>{deck.status.gitHubFooter}</p>}
     {localSettings && <MiraMonitorSelector config={localSettings} waiting={waiting} onSelect={onMonitorChange}/>}
     <div className={styles.localMiraFooter}>
       {unsupportedDevice && <button type="button" disabled={waiting} onClick={onControls}><PanelsTopLeft size={15} aria-hidden="true"/>Stream Dock 열기</button>}
