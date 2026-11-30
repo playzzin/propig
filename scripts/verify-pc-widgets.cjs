@@ -1663,6 +1663,14 @@ async function checkResponsiveWidgets() {
     await editor.waitFor();
     assert.equal(await page.evaluate(id => window.memoReplies.some(reply => reply.attemptId === id), priorAccount), false);
     assert.doesNotMatch(await editor.inputValue(), /계정 전환/);
+    await page.evaluate(() => {
+      window.memoBridge.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'workspace-memo-flush', version: 1, requestId: 'fixture-memo' },
+      }));
+    });
+    await page.waitForFunction(() => window.memoReplies.some(reply => reply.attemptId === undefined));
+    assert.deepEqual(await page.evaluate(() => window.memoReplies.at(-1)),
+      { type: 'workspace-memo-flushed', version: 1, requestId: 'fixture-memo' }, 'installed hosts get their original reply shape');
 
     await render(page, 'todo');
     const task = page.getByRole('checkbox', { name: '완료한 항목' });

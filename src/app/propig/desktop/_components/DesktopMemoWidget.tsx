@@ -99,14 +99,16 @@ function useMemoCloseBridge(uid: string, requestId: string | undefined,
     let active = true;
     const receive = ({ data }: MessageEvent) => {
       const account = auth.currentUser;
-      if (account?.uid !== uid || data?.version !== 1 || data.requestId !== requestId ||
-          typeof data.attemptId !== 'string' || !/^[a-f0-9-]{36}$/i.test(data.attemptId)) return;
-      const attemptId = data.attemptId;
+      if (account?.uid !== uid || data?.version !== 1 || data.requestId !== requestId) return;
+      // Installed Windows builds may still send the original request while the web app rolls forward.
+      const legacy = data.type === 'workspace-memo-flush' && data.attemptId === undefined;
+      const attemptId = legacy ? 'legacy' : data.attemptId;
+      if (!legacy && (typeof attemptId !== 'string' || !/^[a-f0-9-]{36}$/i.test(attemptId))) return;
       if (data.type === 'workspace-memo-flush-cancel') cancel(attemptId);
       if (data.type === 'workspace-memo-flush') flush(attemptId, status => {
-        if (!active || auth.currentUser !== account) return false;
+        if (!active || auth.currentUser !== account || legacy && status === 'blocked') return false;
         try {
-          bridge.postMessage({ type: 'workspace-memo-flushed', version: 1, requestId, attemptId, status });
+          bridge.postMessage({ type: 'workspace-memo-flushed', version: 1, requestId, ...(!legacy && { attemptId, status }) });
           return true;
         } catch {
           return false;
