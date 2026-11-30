@@ -516,6 +516,10 @@ Check(PcHardware.MemoryType(34, 0) == "DDR5" && PcHardware.MemoryType(35, 26) ==
 var local = sampler.Sample(includeHardware: true);
 Check(local.System.Hardware is { MemoryUsableBytes: > 0, MemoryUsedBytes: >= 0, OsBuild: > 0 },
     "Attach live physical memory and Windows information to the local snapshot.");
+Check(local.System.MemoryAvailableBytes is ulong available && available ==
+    local.System.Hardware!.MemoryUsableBytes - local.System.Hardware.MemoryUsedBytes &&
+    local.ForSharing(null, PcShareItems.All).System is { Hardware: null, MemoryAvailableBytes: not null },
+    "Only available physical bytes from the same Windows reading may accompany shared memory usage.");
 Check(!JsonSerializer.Serialize(sampler.Sample().System, PcWidgetSampler.Json).Contains("\"hardware\"", StringComparison.Ordinal),
     "Sampling for web sharing after a local read must omit the hardware inventory.");
 if (args.Contains("--hardware-live"))

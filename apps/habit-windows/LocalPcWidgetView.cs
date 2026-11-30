@@ -37,12 +37,14 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private readonly TextBlock? clock, date;
     private readonly MiraBoxSkin? skin;
     private readonly StackPanel? miraCommands;
-    private readonly Expander? settings;
+    private Expander? settings;
     private readonly TextBlock? localWarning;
     private Func<Task>? recover;
     private ProPigWindow? owner;
     private LocalPcSystem? system;
     private readonly LocalSystemMonitor? systemMonitor;
+    private readonly Button? retryMeasurement;
+    private DateTimeOffset? lastSystemReading;
     private readonly PcMiraBoxDevice.Reader? miraReader;
     private readonly DispatcherTimer? miraChangeTimer;
     private readonly DispatcherTimer? miraAnimationTimer;
@@ -103,9 +105,10 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             content.Children.Add(measured);
             systemMonitor = new LocalSystemMonitor();
             content.Children.Add(systemMonitor);
-            var controls = new StackPanel { Children = { connection, retry } };
-            settings = Settings("온라인 화면 연결", controls);
-            settings.Header = new TextBlock { Text = "온라인 화면 연결", Foreground = (Brush)FindResource("HabitText") };
+            SizeChanged += (_, e) => systemMonitor.SetViewport(e.NewSize);
+            retryMeasurement = Button("이 PC 다시 측정", () => { RefreshSystemDetails(); return Task.CompletedTask; });
+            retryMeasurement.Visibility = Visibility.Collapsed;
+            content.Children.Add(retryMeasurement);
         }
         else if (surface == DesktopSurface.Dock)
         {
@@ -194,6 +197,14 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
 
     internal void OpenSettings()
     {
+        if (surface == DesktopSurface.System && settings == null)
+        {
+            var controls = new StackPanel { Children = { connection, retry } };
+            var section = Settings("이 PC 연결 설정", controls);
+            section.SetResourceReference(ForegroundProperty, "HabitText");
+            section.Collapsed += (_, _) => section.Visibility = Visibility.Collapsed;
+            settings = section;
+        }
         if (settings == null) return;
         settings.Visibility = Visibility.Visible;
         settings.IsExpanded = true;
@@ -222,7 +233,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             timer.Stop();
             UpdateMiraAnimation();
             system?.Pause();
-            systemMonitor?.Pause();
             return;
         }
         if (timer.IsEnabled) return;
@@ -255,7 +265,18 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         system ??= new();
         var (pc, sensor) = system.Read();
         systemMonitor!.Update(pc, sensor);
-        measured.Text = $"이 PC 측정 · {DateTimeOffset.FromUnixTimeMilliseconds(pc.UpdatedAt).ToLocalTime():HH:mm:ss}";
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(pc.UpdatedAt).ToLocalTime();
+        if (pc.Cpu.HasValue || pc.Ram.HasValue)
+        {
+            lastSystemReading = now;
+            measured.Text = $"이 PC 측정 · {now:HH:mm:ss}";
+            retryMeasurement!.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            measured.Text = lastSystemReading.HasValue ? $"측정 대기 · 마지막 측정 {lastSystemReading:HH:mm:ss}" : "이 PC 측정 대기";
+            retryMeasurement!.Visibility = Visibility.Visible;
+        }
     }
 
     private void StartMiraWatch()

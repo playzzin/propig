@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import type { LocalMiraBox, PcDockItem, PcMiraBox, PcSensors, PcSystem, PcUsage } from './pcSnapshot';
 import { InternetSpeedTest } from './InternetSpeedTest';
-import { SystemUsageHistory, useGraphSize, type GraphSize } from './SystemUsageHistory';
 import styles from './DevicePanels.module.css';
 
 type ActionProps = { onAction?: (id: string) => void };
@@ -80,6 +79,21 @@ function formatTransferRate(bytesPerSecond: number) {
   return `${rateFormat.format(mbps)} Mbps`;
 }
 
+function MeterBar({ label, amount }: { label: string; amount: number | null }) {
+  return amount === null
+    ? <span className={styles.emptyMeter} role="img" aria-label={`${label} 측정값 없음`} />
+    : <progress className={styles.meter} max={100} value={amount} aria-label={label} />;
+}
+
+function InlineUsage({ label, value, children }: { label: string; value: number | null | undefined; children?: ReactNode }) {
+  const amount = percent(value);
+  return <span className={styles.inlineUsage}>
+    <strong>{amount === null ? '—' : `${numberFormat.format(amount)}%`}</strong>
+    <MeterBar label={label} amount={amount} />
+    {children}
+  </span>;
+}
+
 function Meter({ label, value, detail }: { label: string; value: number | null | undefined; detail?: string }) {
   const amount = percent(value);
   return (
@@ -88,29 +102,26 @@ function Meter({ label, value, detail }: { label: string; value: number | null |
         <span>{label}</span>
         <strong>{amount === null ? '—' : `${numberFormat.format(amount)}%`}</strong>
       </div>
-      {amount === null
-        ? <span className={styles.emptyMeter} role="img" aria-label={`${label} 측정값 없음`} />
-        : <progress className={styles.meter} max={100} value={amount} aria-label={label} />}
+      <MeterBar label={label} amount={amount} />
       {detail && <small>{detail}</small>}
     </div>
   );
 }
 
-function SystemSection({ desktop, part, title, preview, trend, load, children }: {
-  desktop: boolean; part: string; title: string; preview?: ReactNode; trend?: ReactNode; load?: number | null; children: ReactNode;
+function SystemSection({ collapsible, part, title, preview, meter, children }: {
+  collapsible: boolean; part: string; title: string; preview?: ReactNode;
+  meter?: { label: string; value: number | null | undefined }; children: ReactNode;
 }) {
-  if (!desktop) return children;
+  if (!collapsible) return children;
   return (
     <details className={styles.systemSection} data-widget-part={part}>
       <summary className={styles.systemSummary}>
-        <span className={styles.systemName}>{title}{trend}</span>
+        <span className={styles.systemName}>{title}</span>
         {preview && <span className={styles.systemPreview}>{preview}</span>}
         <span className={`${styles.srOnly} ${styles.expandDetails}`}>세부 정보 펼치기</span>
         <span className={`${styles.srOnly} ${styles.collapseDetails}`}>세부 정보 접기</span>
         <ChevronDown size={16} aria-hidden="true" />
-        {load !== undefined && <span className={styles.summaryRail} data-empty={load === null || undefined} aria-hidden="true">
-          {load !== null && <i style={{ width: `${load}%` }} />}
-        </span>}
+        {meter && <MeterBar label={meter.label} amount={percent(meter.value)} />}
       </summary>
       <div className={styles.systemContent}>{children}</div>
     </details>
@@ -131,15 +142,76 @@ function formatPercent(value: number | null | undefined) {
   return amount === null ? null : `${numberFormat.format(amount)}%`;
 }
 
+const compactViewport = '(max-width: 340px), (max-height: 350px)';
+function subscribeSystemLayout(update: () => void) {
+  const viewport = window.matchMedia?.(compactViewport);
+  viewport?.addEventListener?.('change', update);
+  const observer = typeof MutationObserver === 'undefined' ? null : new MutationObserver(update);
+  observer?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-widget-hidden'] });
+  return () => {
+    viewport?.removeEventListener?.('change', update);
+    observer?.disconnect();
+  };
+}
+
+function compactIoLabel() {
+  if (!window.matchMedia?.(compactViewport).matches) return '';
+  const hidden = new Set(document.documentElement.dataset.widgetHidden?.split(' '));
+  if (hidden.has('compact-fold-io') || ['cpu', 'gpu', 'memory'].every(key => hidden.has(key))) return '';
+  return [!hidden.has('disks') && '디스크', !hidden.has('network') && '네트워크'].filter(Boolean).join('·');
+}
+
+function DesktopIoSections({ children }: { children: ReactNode }) {
+  const label = useSyncExternalStore(subscribeSystemLayout, compactIoLabel, () => '');
+  if (!label) return children;
+  return <details data-system-io className={styles.ioDetails}>
+    <summary>{label} <span className={styles.expandDetails}>보기</span><span className={styles.collapseDetails}>접기</span>
+      <ChevronDown size={16} aria-hidden="true" /></summary>
+    <div>{children}</div>
+  </details>;
+}
+
+type MeterSize = 'standard' | 'large' | 'hidden';
+const meterSizeEvent = 'geuttun-system-graph-change';
+function subscribeMeterSize(update: () => void) {
+  window.addEventListener('storage', update);
+  window.addEventListener(meterSizeEvent, update);
+  return () => {
+    window.removeEventListener('storage', update);
+    window.removeEventListener(meterSizeEvent, update);
+  };
+}
+const unsubscribeOnly = () => () => {};
+const standardMeterSize = (): MeterSize => 'standard';
+
+function useMeterSize(scope?: string) {
+  const key = scope && 'geuttun-system-graphs:v1:' + scope;
+  const [temporary, setTemporary] = useState<MeterSize | null>(null);
+  const stored = useSyncExternalStore(key ? subscribeMeterSize : unsubscribeOnly, () => {
+    try {
+      const size = key ? window.localStorage.getItem(key) : null;
+      return size === 'large' || size === 'hidden' ? size : 'standard';
+    } catch { return 'standard'; }
+  }, standardMeterSize);
+  function choose(size: MeterSize) {
+    if (key) {
+      try {
+        window.localStorage.setItem(key, size);
+        setTemporary(null);
+        window.dispatchEvent(new Event(meterSizeEvent));
+        return;
+      } catch { /* Keep the user's choice for this session when storage is unavailable. */ }
+    }
+    setTemporary(size);
+  }
+  return { size: temporary ?? stored, choose };
+}
+
 export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, browserScope }: {
   system: PcSystem | null; sensors: PcSensors | null; onSensorHelp?: () => void; desktop?: boolean; browserScope?: string;
 }) {
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
-  const graphs = useGraphSize(desktop ? undefined : browserScope);
-  function graph(label: string, load: number | null | undefined, at: number | undefined) {
-    return <SystemUsageHistory label={label} value={percent(load)} at={at} now={now}
-      gapMs={desktop ? 30_000 : 150_000} size={desktop ? 'standard' : graphs.size} />;
-  }
+  const meters = useMeterSize(desktop ? undefined : browserScope);
   const drives = system?.drives ?? [];
   const primaryDrive = drives.find(drive => drive.letter === 'C:');
   const diskLoad = primaryDrive ? 100 * (1 - primaryDrive.freeBytes / primaryDrive.totalBytes) : system?.disk ?? null;
@@ -154,7 +226,7 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
     hardware?.cpuThreads && `${numberFormat.format(hardware.cpuThreads)}스레드`,
   ].filter(Boolean).join(' · ');
   const cpuHelp = sensors?.cpuTemp == null && (desktop || system?.cpuName) && (
-    <p className={styles.sensorHelp} data-widget-part="cpu">
+    <p className={styles.sensorHelp} data-widget-part="thermal-cards">
       {system || sensors ? 'CPU 온도를 읽지 못했습니다. 측정할 PC에서 Core Temp를 실행해 주세요. '
         : '아직 CPU 센서 수신 전입니다. PC 연결을 확인해 주세요. '}
       {onSensorHelp
@@ -164,33 +236,28 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
   );
   const installedMemory = hardware?.memoryInstalledBytes ? formatCapacity(hardware.memoryInstalledBytes) : null;
   const memoryTypes = hardware?.memoryTypes.join(' · ') || null;
-  const memorySpecs = [installedMemory, memoryTypes].filter(Boolean).join(' · ');
-  const memoryUsage = formatPercent(system?.ram);
-  const memory = (
-    <SystemSection desktop={desktop} part="memory" title="메모리 (RAM)" load={system?.ram ?? null}
-      trend={graph('메모리', system?.ram, system?.updatedAt)} preview={
-      <span className={styles.memoryPreview}>
-        {memorySpecs && <span data-widget-part="memory-details">{memorySpecs}</span>}
-        <span className={styles.memoryUsage}>{memoryUsage ?? '사용률 —'}</span>
-      </span>
-    }>
-      {hardware && <HardwareDetails part="memory-details" values={[
-        ['RAM 종류', memoryTypes ?? '확인 불가'],
-        ['설치 용량', installedMemory],
-        ['사용 중', hardware.memoryUsedBytes !== null ? formatCapacity(hardware.memoryUsedBytes) : null],
-        ['인식 용량', hardware.memoryUsableBytes ? formatCapacity(hardware.memoryUsableBytes) : null],
-        ['동작 속도', hardware.memorySpeeds.map(speed => `${numberFormat.format(speed)} MT/s`).join(' · ') || null],
-        ['장착 모듈', hardware.memoryModules ? `${numberFormat.format(hardware.memoryModules)}개` : null],
-      ]} />}
-      <div className={desktop ? styles.block : styles.chip} data-widget-part={desktop ? undefined : 'memory'}>
-        <Meter label="메모리" value={system?.ram} />
-        {!desktop && graph('메모리', system?.ram, system?.updatedAt)}
-      </div>
-    </SystemSection>
-  );
+  const availableGiB = system?.memoryAvailableBytes == null ? null : system.memoryAvailableBytes / 1024 ** 3;
+  const availableLabel = availableGiB == null ? '남음 —'
+    : availableGiB > 0 && availableGiB < 0.1 ? '< 0.1 GiB 남음' : `${numberFormat.format(availableGiB)} GiB 남음`;
+  const memory = <SystemSection collapsible part="memory" title="메모리" preview={
+    <InlineUsage label="메모리" value={system?.ram}>
+      <span data-memory-available className={styles.secondaryReading}>{availableLabel}</span>
+    </InlineUsage>}>
+    {desktop && <HardwareDetails part="memory-details" values={hardware ? [
+      ['RAM 종류', memoryTypes ?? '확인 불가'],
+      ['설치 용량', installedMemory],
+      ['사용 중', hardware.memoryUsedBytes !== null ? formatCapacity(hardware.memoryUsedBytes) : null],
+      ['인식 용량', hardware.memoryUsableBytes ? formatCapacity(hardware.memoryUsableBytes) : null],
+      ['동작 속도', hardware.memorySpeeds.map(speed => `${numberFormat.format(speed)} MT/s`).join(' · ') || null],
+      ['장착 모듈', hardware.memoryModules ? `${numberFormat.format(hardware.memoryModules)}개` : null],
+    ] : []} />}
+    <div data-widget-part="commit" className={styles.commitUsage}>
+      <span>커밋 메모리</span><InlineUsage label="커밋 메모리" value={system?.swap} />
+    </div>
+  </SystemSection>;
   const receive = network && formatTransferRate(network.receiveBytesPerSecond);
   const send = network && formatTransferRate(network.sendBytesPerSecond);
-  const networkUsage = <SystemSection desktop={desktop} part="network" title="네트워크 사용량"
+  const networkUsage = <SystemSection collapsible={desktop} part="network" title="네트워크 사용량"
     preview={network ? <span className={styles.networkPreview}><span>수신 {receive}</span><span>송신 {send}</span></span> : '측정값 없음'}>
     <section className={styles.block} aria-label="PC 네트워크 사용량" data-widget-part={desktop ? undefined : 'network'}>
       {!desktop && <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>}
@@ -203,79 +270,62 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
       </> : <p className={styles.model}>측정값 없음</p>}
     </section>
   </SystemSection>;
+  const diskUsage = <SystemSection collapsible={desktop} part="disks" title="저장 공간" meter={{ label: '시스템 드라이브 사용률', value: diskLoad }}
+    preview={primaryDrive ? `C: · ${formatPercent(diskLoad)}` : drives.length ? `드라이브 ${drives.length}개` : formatPercent(diskLoad)}>
+    {drives.length === 0 ? (
+      <div data-widget-part={desktop ? undefined : 'disks'}><Meter label="시스템 드라이브" value={system?.disk} /></div>
+    ) : <section className={styles.block} aria-label="저장 공간" data-widget-part={desktop ? undefined : 'disks'}>
+      {!desktop && <div className={styles.blockHeading}><h3><HardDrive size={16} aria-hidden="true" />저장 공간</h3></div>}
+      {drives.map(drive => {
+        const usedBytes = drive.totalBytes - drive.freeBytes;
+        return <div className={styles.drive} key={drive.letter}>
+          <Meter label={`${drive.letter} 드라이브`} value={100 * (usedBytes / drive.totalBytes)} />
+          <dl className={styles.driveCapacity}>
+            <div><dt>사용</dt><dd>{formatCapacity(usedBytes)}</dd></div>
+            <div><dt>전체</dt><dd>{formatCapacity(drive.totalBytes)}</dd></div>
+            <div><dt>남음</dt><dd>{formatCapacity(drive.freeBytes)}</dd></div>
+          </dl>
+        </div>;
+      })}
+    </section>}
+  </SystemSection>;
   return (
-    <section className={`${styles.panel} ${styles.system}`} aria-label="시스템 정보">
+    <section className={`${styles.panel} ${styles.system}`} aria-label="시스템 정보" data-meter-size={meters.size}>
       <div className={styles.headingRow}><PanelHeading icon={Cpu} title="시스템 정보" />
-        {!desktop && <label className={styles.graphSetting}>사용량 그래프
-          <select value={graphs.size} onChange={event => graphs.choose(event.target.value as GraphSize)}>
+        {!desktop && <label className={styles.meterSetting}>사용량 막대
+          <select value={meters.size} onChange={event => meters.choose(event.target.value as MeterSize)}>
             <option value="standard">기본</option><option value="large">크게</option><option value="hidden">숨김</option>
           </select>
         </label>}
       </div>
-      <div className={styles.thermalTiles} data-widget-part="thermal-cards" role="group" aria-label="CPU와 GPU 온도">
-        {chips.map(({ part, title, name, temp }) => <div className={styles.thermalTile} key={part} data-widget-part={part}>
-          <div className={styles.thermalReading}>
-            <span>{title}</span>
-            <strong aria-label={`${title} 온도 ${temp == null ? '미제공' : numberFormat.format(temp) + ' °C'}`}>
-              {temp == null ? '—' : numberFormat.format(temp)}<small> °C</small>
-            </strong>
-          </div>
-          <span className={styles.thermalModel} title={name || undefined} aria-label={name || undefined}>
-            {name?.replace(/^(?:AMD |NVIDIA )/i, '').replace(/^Radeon (?=RX )/i, '').replace(/\s+\d+-Core Processor$/i, '') || '모델 미제공'}
-          </span>
-        </div>)}
-      </div>
       {chips.map(({ part, title, name, load, temp }) => (
-        <SystemSection key={part} desktop={desktop} part={part} title={title} load={load ?? null}
-          trend={graph(title, load, part === 'gpu' ? sensors?.updatedAt ?? system?.updatedAt : system?.updatedAt)}
-          preview={<>{formatPercent(load) ?? '사용률 —'}<span className={styles.srOnly}> · {temp == null ? '온도 미제공' : `${numberFormat.format(temp)} °C`}</span></>}>
-          <div className={desktop ? styles.block : styles.chip} data-widget-part={desktop ? undefined : part}>
-            {desktop && (name || (part === 'cpu' && cpuTopology)) && <p className={styles.model}>
-              {[name, part === 'cpu' ? cpuTopology : null].filter(Boolean).join(' · ')}
-            </p>}
-            <Meter label={`${title} 사용률`} value={load} />
-            {!desktop && graph(title, load, part === 'gpu' ? sensors?.updatedAt ?? system?.updatedAt : system?.updatedAt)}
-          </div>
+        <SystemSection key={part} collapsible part={part} title={title}
+          preview={<InlineUsage label={`${title} 사용률`} value={load}>
+            <span data-widget-part="thermal-cards" className={styles.secondaryReading}
+              aria-label={`${title} 온도 ${temp == null ? '미제공' : numberFormat.format(temp) + ' °C'}`}>
+              {temp == null ? '온도 —' : `${numberFormat.format(temp)} °C`}
+            </span>
+          </InlineUsage>}>
+          <p className={styles.model}>{[name, part === 'cpu' ? cpuTopology : null].filter(Boolean).join(' · ') || '모델 미제공'}</p>
+          {part === 'cpu' && cpuHelp}
         </SystemSection>
       ))}
       {memory}
-      {desktop && networkUsage}
-      <div data-widget-part="commit" className={styles.commitMeter}><Meter label="커밋 메모리" value={system?.swap} /></div>
-      <SystemSection desktop={desktop} part="disks" title="저장 공간" load={diskLoad}
-        preview={primaryDrive ? `C: · ${formatPercent(diskLoad)}` : drives.length ? `드라이브 ${drives.length}개` : formatPercent(diskLoad)}>
-        {drives.length === 0 ? (
-          <div data-widget-part={desktop ? undefined : 'disks'}><Meter label="시스템 드라이브" value={system?.disk} /></div>
-        ) : <section className={styles.block} aria-label="저장 공간" data-widget-part={desktop ? undefined : 'disks'}>
-          {!desktop && <div className={styles.blockHeading}><h3><HardDrive size={16} aria-hidden="true" />저장 공간</h3></div>}
-          {drives.map(drive => {
-            const usedBytes = drive.totalBytes - drive.freeBytes;
-            return <div className={styles.drive} key={drive.letter}>
-              <Meter label={`${drive.letter} 드라이브`} value={100 * (usedBytes / drive.totalBytes)} />
-              <dl className={styles.driveCapacity}>
-                <div><dt>사용</dt><dd>{formatCapacity(usedBytes)}</dd></div>
-                <div><dt>전체</dt><dd>{formatCapacity(drive.totalBytes)}</dd></div>
-                <div><dt>남음</dt><dd>{formatCapacity(drive.freeBytes)}</dd></div>
-              </dl>
-            </div>;
-          })}
-        </section>}
-      </SystemSection>
-      {!desktop && networkUsage}
-      {cpuHelp}
-      {hardware && <SystemSection desktop part="motherboard" title="메인보드">
+      {desktop ? <DesktopIoSections>{diskUsage}{networkUsage}</DesktopIoSections> : <>{diskUsage}{networkUsage}</>}
+      {hardware && <SystemSection collapsible part="motherboard" title="메인보드">
         <HardwareDetails values={[
           ['제조사', hardware.boardManufacturer],
           ['모델', hardware.boardModel],
         ]} />
       </SystemSection>}
-      {hardware && <SystemSection desktop part="operating-system" title="Windows" preview={hardware.osArchitecture}>
+      {hardware && <SystemSection collapsible part="operating-system" title="Windows" preview={hardware.osArchitecture}>
         <HardwareDetails values={[
           ['Windows 빌드', hardware.osBuild?.toString() ?? null],
           ['시스템 아키텍처', hardware.osArchitecture],
         ]} />
       </SystemSection>}
-      <SystemSection desktop={desktop} part="speed-test" title="인터넷 속도 측정"><InternetSpeedTest /></SystemSection>
-      <SystemSection desktop={desktop} part="sensors" title="센서 출처와 측정 시각">
+      <SystemSection collapsible={desktop} part="speed-test" title="인터넷 속도 측정"><InternetSpeedTest /></SystemSection>
+      <SystemSection collapsible={desktop} part="sensors" title="센서 출처와 측정 시각">
         <dl className={styles.sources} data-widget-part={desktop ? undefined : 'sensors'}>
           {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{sensors.cpuTempSource === 'firmware' ? 'Windows CPU 온도 영역' : 'Core Temp · 최고 측정 온도'}</dd></div>}
           <div><dt>Windows 리소스</dt><dd><Stamp value={system?.updatedAt} now={now} staleAfter={2 * minute} /></dd></div>

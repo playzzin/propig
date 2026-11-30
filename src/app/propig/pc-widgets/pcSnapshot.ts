@@ -26,6 +26,7 @@ export type PcSystem = {
   updatedAt: number;
   cpu: number | null;
   ram: number | null;
+  memoryAvailableBytes?: number | null;
   swap: number | null;
   disk: number | null;
   cpuName: string | null;
@@ -317,9 +318,17 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
   const hardware = standalone ? readHardware(sys.hardware) : null;
   const alias = standalone ? readPcAlias(s.alias) : null;
   const sharedItems = standalone ? readPcShareItems(s.sharedItems) : null;
+  let memoryAvailableBytes = null;
+  if (standalone && sharedItems?.system !== false) {
+    memoryAvailableBytes = count(sys.memoryAvailableBytes, Number.MAX_SAFE_INTEGER);
+    if (sys.memoryAvailableBytes === undefined && hardware?.memoryUsableBytes != null && hardware.memoryUsedBytes != null) {
+      memoryAvailableBytes = hardware.memoryUsableBytes - hardware.memoryUsedBytes;
+    }
+  }
   const cpuTemp = num(sensors.cpuTemp, -50, 180);
   const source = sensors.cpuTempSource;
   return { version: 1, source: standalone ? 'windows' : 'legacy', sampledAt, system: { updatedAt: systemAt, cpu: pct(sys.cpu), ram: pct(sys.ram),
+    memoryAvailableBytes,
     disk: pct(sys.disk), swap: pct(sys.swap), cpuName: model(sys.cpuName), gpuName: model(sys.gpuName),
     drives: standalone ? readDrives(sys.drives) : [], network: standalone ? readNetwork(sys.network) : null,
     ...(hardware && { hardware }) },

@@ -54,7 +54,8 @@ internal sealed class LocalPcSystem : IDisposable
         return (new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), cpu,
             hasMemory ? UsedPercent(memory.TotalPhysical, memory.FreePhysical) : null,
             hasMemory ? UsedPercent(memory.TotalPage, memory.FreePage) : null, null, cpuName, gpuName,
-            resources.Drives(), resources.Network()) { Hardware = details }, sensors.Sample());
+            resources.Drives(), resources.Network()) { Hardware = details,
+                MemoryAvailableBytes = details.MemoryUsedBytes.HasValue ? memory.FreePhysical : null }, sensors.Sample());
     }
 
     internal void Pause() => previousTotal = 0;

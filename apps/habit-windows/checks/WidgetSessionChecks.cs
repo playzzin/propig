@@ -360,11 +360,54 @@ internal static class WidgetSessionChecks
             .Single(block => block.Text.Contains(fragment, StringComparison.Ordinal)).Text;
         var ramReading = Visuals<TextBlock>(Local("system")).Single(block => AutomationProperties.GetName(block) == "메모리 사용률");
         await WaitFor(() => ramReading.Text.EndsWith('%'), "RAM must receive a local measurement without an account server.");
-        Check(Visuals<SystemUsageTrace>(Local("system")).Count() == 3, "All local usage graphs must be present.");
+        var localSystem = Local("system");
+        var system = Find(WidgetEntry.ById("system")!);
+        var originalSize = new Size(system.Width, system.Height);
+        var small = WidgetPresentation.Sizes(WidgetEntry.ById("system")!).Single(size => size.Label == "작게").Size;
+        system.Width = small.Width;
+        system.Height = small.Height;
+        system.UpdateLayout();
+        var viewport = (ScrollContentPresenter)localSystem.Template.FindName("PART_ScrollContentPresenter", localSystem);
+        var bounds = new Rect(viewport.RenderSize);
+        Rect InViewport(FrameworkElement element) => element.TransformToAncestor(viewport).TransformBounds(new Rect(element.RenderSize));
+        Rect Reading(string name) => InViewport(Visuals<TextBlock>(localSystem).Single(t => AutomationProperties.GetName(t) == name));
+        Rect CheckMeter(string label)
+        {
+            var value = Reading(label + " 사용률");
+            var meter = InViewport(Visuals<SystemMeterBar>(localSystem).Single(b => b.IsVisible &&
+                AutomationProperties.GetName(b) == label + " 사용률 막대"));
+            Check(bounds.Contains(value) && bounds.Contains(meter) && meter.Width >= 20 && meter.Left >= value.Right - 1 &&
+                meter.Top >= value.Top - 1 && meter.Bottom <= value.Bottom + 1,
+                $"{label}: exactly one meter must fit immediately to the right of its percentage.");
+            return meter;
+        }
+        Check(localSystem.VerticalOffset == 0, "Small system widgets must start at the top.");
+        foreach (var label in new[] { "CPU", "GPU", "메모리" })
+        {
+            var meter = CheckMeter(label);
+            var secondary = Reading(label == "메모리" ? "메모리 남은 용량" : label + " 온도");
+            Check(bounds.Contains(secondary) && meter.Right <= secondary.Left + 1 &&
+                meter.Top < secondary.Bottom && meter.Bottom > secondary.Top,
+                $"{label}: temperature or available RAM must remain visible beside the meter.");
+        }
+        var memoryToggle = Visuals<ToggleButton>(localSystem).Single(t => AutomationProperties.GetName(t) == "메모리 상세");
+        memoryToggle.IsChecked = true;
+        system.UpdateLayout();
+        CheckMeter("커밋 메모리");
+        memoryToggle.IsChecked = false;
+        var ioToggle = Visuals<ToggleButton>(localSystem).Single(t => Equals(t.Content, "디스크·네트워크 보기"));
+        Check(ioToggle.IsVisible && ioToggle.IsChecked == false, "Compact IO must start folded.");
+        ioToggle.IsChecked = true;
+        system.UpdateLayout();
+        Check(Visuals<TextBlock>(localSystem).Any(t => t.Text == "네트워크" && t.IsVisible), "Compact IO must expand in place.");
+        ioToggle.IsChecked = false;
+        system.Width = originalSize.Width;
+        system.Height = originalSize.Height;
+        system.UpdateLayout();
+        Check(!Visuals<Expander>(localSystem).Any(), "Local system readings must open without a connection panel.");
         Check(Text("mirabox", "기기 연결") is "기기 연결됨" or "기기 연결 끊김" or "기기 연결 미확인",
             "MiraBox must report its local connection state without an account server.");
         var clock = Find(WidgetEntry.ById("clock")!);
-        var system = Find(WidgetEntry.ById("system")!);
         var initialTime = Text("clock", " KST");
         var initialSample = Text("system", "이 PC 측정");
         clock.SetWidgetCollapsed(true);
@@ -379,6 +422,15 @@ internal static class WidgetSessionChecks
         var prefs = new PcMiraBoxPreferenceStore(directory, FixtureUid);
         if (account)
         {
+            Check(system.DeviceSettingsLabel == null, "The system widget must keep connection settings in the menu.");
+            var connectionItem = system.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이 PC 연결 설정"));
+            connectionItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, connectionItem));
+            system.UpdateLayout();
+            var connectionSettings = Visuals<Expander>(localSystem).Single();
+            Check(connectionSettings.IsExpanded && connectionSettings.IsVisible &&
+                Equals(connectionSettings.Header, "이 PC 연결 설정"), "The widget menu must open local connection settings.");
+            connectionSettings.IsExpanded = false;
+            Check(!connectionSettings.IsVisible, "Closing connection settings must return the body to readings only.");
             var dock = Local("dock");
             string[] DockLabels() => Visuals<Button>(dock).Where(button => button.IsVisible)
                 .Select(AutomationProperties.GetName).ToArray();
@@ -1120,7 +1172,7 @@ internal static class WidgetSessionChecks
                 RadioButton View(string name) => Visuals<RadioButton>(pcSettings).Single(option => Equals(option.Content, name));
                 Press(View("하드웨어 요약"));
                 Check(DisplayOption(pcSettings, "메인보드").IsChecked == true && ramDetails.IsChecked == true &&
-                    DisplayOption(pcSettings, "CPU·GPU 온도 카드").IsChecked == true,
+                    DisplayOption(pcSettings, "CPU·GPU 온도").IsChecked == true,
                     "The hardware preset must show the board, the installed RAM specs, and CPU temperature.");
                 Press(View("내 설정"));
                 Check(DisplayOption(pcSettings, "메인보드").IsChecked == false && ramDetails.IsChecked == false,

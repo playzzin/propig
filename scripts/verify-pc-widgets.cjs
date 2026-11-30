@@ -42,8 +42,7 @@ const forecast = load('forecast.ts');
 const notes = load('UsageNotes.tsx');
 const speedTest = load('measureInternetSpeed.ts');
 const speedTestView = load('InternetSpeedTest.tsx', { './measureInternetSpeed': speedTest });
-const systemHistory = load('SystemUsageHistory.tsx');
-const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory });
+const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView });
 const sourceTime = Date.parse('2024-02-29T14:59:00Z'); // 23:59 on leap day in Korea
 const layoutId = 1_812_365_004_517;
 const fixtureArt = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRfcAAAAASUVORK5CYII=';
@@ -147,7 +146,16 @@ function checkDecoder() {
   assert.deepEqual(snapshot.system.drives, []);
   assert.equal(snapshot.system.network, null);
   assert.equal(snapshot.system.hardware, undefined);
+  assert.equal(snapshot.system.memoryAvailableBytes ?? null, null, 'an old percentage cannot determine available physical bytes');
+  for (const bytes of [0, 17 * gib]) assert.equal(workstationReadings({ memoryAvailableBytes: bytes }).memoryAvailableBytes, bytes);
+  for (const bytes of ['0', -1, 10.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(workstationReadings({ memoryAvailableBytes: bytes }).memoryAvailableBytes ?? null, null);
+  }
   assert.deepEqual(workstationReadings({ hardware }).hardware, hardware);
+  assert.equal(workstationReadings({ hardware, memoryAvailableBytes: null }).memoryAvailableBytes, null,
+    'when the current measurement is unavailable, do not resurrect an older hardware reading');
+  assert.equal(readPcSnapshot({ ...fixture, sharedItems: { system: false, mirabox: true, usage: true },
+    system: { ...fixture.system, memoryAvailableBytes: 8 * gib, hardware } }).system.memoryAvailableBytes, null);
   const unreliable = workstationReadings({ hardware: { ...hardware, boardModel: 'invalid\u0000model',
     memorySpeeds: [0, 6000, 6000, '5000'], memoryUsedBytes: hardware.memoryUsableBytes + 1 } }).hardware;
   assert.equal(unreliable.boardModel, null);
@@ -337,32 +345,6 @@ function renderedText(node) {
   return (node.children ?? []).map(renderedText).join('');
 }
 
-async function checkSystemHistory() {
-  const { appendReading, SystemUsageHistory } = systemHistory;
-  let points = [];
-  for (let i = 1; i <= 35; i++) points = appendReading(points, i * 4000, i);
-  assert.equal(points.length, 30);
-  assert.equal(points[0].value, 6);
-  assert.strictEqual(appendReading(points, 35 * 4000, 35), points);
-  assert.strictEqual(appendReading(points, 4000, 88), points);
-  const chart = (time, value, size = 'standard') => element(SystemUsageHistory,
-    { label: 'CPU', at: time, now: time, value, gapMs: 30_000, size });
-  let view;
-  await act(async () => { view = create(chart(4000, 0)); });
-  try {
-    await act(async () => view.update(chart(8000, null)));
-    await act(async () => view.update(chart(12000, 35)));
-    await act(async () => view.update(chart(16000, 40)));
-    await act(async () => view.update(chart(80000, 70)));
-    const trace = view.root.findByType('svg').findAllByType('path').at(-1).props.d;
-    assert.equal((trace.match(/M/g) || []).length, 3, 'missing and interrupted measurements start new segments');
-    assert.equal((trace.match(/L/g) || []).length, 1);
-    assert.match(view.root.findByType('svg').props['aria-label'], /최저 0%.*최고 70%/);
-    await act(async () => view.update(chart(80000, 70, 'hidden')));
-    assert.equal(view.root.findAllByType('svg').length, 0);
-  } finally { await act(async () => view.unmount()); }
-}
-
 async function checkInternetSpeedTest() {
   const previousFetch = globalThis.fetch;
   const previousClock = Object.getOwnPropertyDescriptor(performance, 'now');
@@ -498,7 +480,7 @@ async function checkPanels(sample) {
     const usage = view.root.findByType(panels.UsagePanel);
     const system = view.root.findByType(panels.SystemPanel);
     const marked = (panel, token) => panel.findAll(node => typeof node.type === 'string' && node.props['data-widget-part'] === token);
-    for (const [panel, tokens] of [[system, ['cpu', 'gpu', 'memory', 'thermal-cards', 'usage-history', 'commit', 'disks', 'network', 'speed-test', 'sensors']],
+    for (const [panel, tokens] of [[system, ['cpu', 'gpu', 'memory', 'thermal-cards', 'commit', 'disks', 'network', 'speed-test', 'sensors']],
       [calendar, ['weekends', 'adjacent-dates']], [weather, ['date']], [usage, ['credits', 'history']], [mira, ['connection']]]) {
       for (const token of tokens) assert(marked(panel, token).length > 0, `widget settings require content marked ${token}`);
     }
@@ -513,7 +495,11 @@ async function checkPanels(sample) {
     assert.equal(system.findByProps({ 'aria-label': 'CPU 사용률' }).props.value, 0);
     assert.equal(system.findByProps({ 'aria-label': '시스템 드라이브' }).props.value, 100, 'earlier Windows snapshots retain their disk percentage');
     assert.match(renderedText(system.findByProps({ 'aria-label': 'PC 네트워크 사용량' })), /측정값 없음/);
-    await act(async () => view.update(render({ ...sample, system: workstationReadings({ drives, network }) })));
+    await act(async () => view.update(render({ ...sample,
+      system: workstationReadings({ drives, network, cpu: 72.4, ram: 100 }), sensors: { ...sample.sensors, gpu: 0 } })));
+    for (const [label, value] of [['CPU 사용률', 72.4], ['GPU 사용률', 0], ['메모리', 100]]) {
+      assert.equal(system.findByProps({ 'aria-label': label }).props.value, value);
+    }
     assert.equal(system.findByProps({ 'aria-label': 'C: 드라이브' }).props.value, 75);
     assert.equal(system.findByProps({ 'aria-label': 'D: 드라이브' }).props.value, 100);
     const storage = system.findByProps({ 'aria-label': '저장 공간' });
@@ -526,6 +512,7 @@ async function checkPanels(sample) {
     assert.match(renderedText(system), /Core Temp · 최고 측정 온도/);
     await act(async () => view.update(render({ ...sample, sensors: null })));
     assert.match(renderedText(system), /CPU 온도를 읽지 못했습니다.*Core Temp를 실행/);
+    assert.equal(system.findByProps({ 'aria-label': 'GPU 사용률 측정값 없음' }).props.role, 'img');
     await act(async () => view.update(render(sample)));
     assert.equal(system.findByProps({ 'aria-label': '메모리 측정값 없음' }).props.role, 'img');
     assert.equal(usage.findByProps({ 'aria-label': '5시간 잔여' }).props.value, 0);
@@ -900,6 +887,14 @@ async function checkAccountAndBridge() {
     assert.match(renderedText(view.root), /웹 공유에서 선택하지 않은 항목/);
     assert.equal(view.root.findAllByProps({ 'aria-label': '1번 키, 웹 실행 확인' }).length, 0);
     await act(async () => choosePanel('시스템 정보').props.onClick());
+    const sharedSystem = { ...fixture.system, cpuName: '공유한 CPU', memoryAvailableBytes: 9 * gib };
+    await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId, { system: sharedSystem })] }));
+    assert.match(renderedText(view.root), /9 GiB 남음/);
+    await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId, {
+      system: sharedSystem, sharedItems: { system: false, usage: true, mirabox: true },
+    })] }));
+    assert.match(renderedText(view.root), /웹 공유에서 선택하지 않은 항목/);
+    assert.doesNotMatch(renderedText(view.root), /9 GiB|공유한 CPU/, 'unshared memory must not leak through a summary');
     auth.currentUser = { uid: 'account-b' };
     await act(async () => view.update(element(Board)));
     assert(accounts[0].stopped);
@@ -912,6 +907,7 @@ async function checkAccountAndBridge() {
       'a single registered device does not need a PC chooser');
     await act(async () => accounts[1].error(new Error('Fixture permission denied')));
     assert.match(renderedText(view.root), /PC 목록을 불러오지 못했습니다/);
+    assert(view.root.findAllByType('button').some(button => renderedText(button) === '다시 확인'));
     assert.doesNotMatch(renderedText(view.root), /B device/);
     auth.currentUser = null;
     await act(async () => view.update(element(Board)));
@@ -989,10 +985,30 @@ async function checkAccountAndBridge() {
     assert.match(renderedText(section('cpu').findByType('summary')), /0%.*0 °C/);
     assert.match(renderedText(section('cpu')), /Fixture CPU · 16코어 · 32스레드/);
     assert.equal(section('memory').props.open, undefined);
+    const memorySummary = () => section('memory').findByType('summary');
+    const memoryAvailable = () => renderedText(memorySummary().findByProps({ 'data-memory-available': true }));
+    assert.match(memoryAvailable(), /47 GiB 남음/, 'old native samples use usable minus used, excluding hardware-reserved RAM');
+    assert.doesNotMatch(renderedText(memorySummary()), /DDR5|커밋/);
     assert.match(renderedText(section('memory')), /DDR5.*64 GiB.*16 GiB.*6,000 MT\/s/);
+    assert.match(renderedText(section('memory')), /커밋 메모리/);
     assert.equal(section('motherboard').props.open, undefined);
     assert.match(renderedText(section('motherboard')), /Fixture maker/);
     assert.match(renderedText(section('operating-system')), /26100/);
+    await act(async () => response(first, { ...fixture, system: { ...fixture.system, ram: 100, memoryAvailableBytes: 0 } }));
+    assert.equal(memoryAvailable(), '0 GiB 남음', 'zero is a valid measurement');
+    await act(async () => response(first, { ...fixture, system: { ...fixture.system, ram: 100, memoryAvailableBytes: 1 } }));
+    assert.equal(memoryAvailable(), '< 0.1 GiB 남음', 'small positive readings remain distinguishable from zero');
+    await act(async () => response(first, fixture));
+    assert.match(memoryAvailable(), /남음 —/, 'missing data stays distinct from zero after a refresh');
+    const retryMeasurement = () => view.root.findAllByType('button').find(button => renderedText(button) === '다시 측정');
+    assert.equal(retryMeasurement(), undefined, 'a healthy local sample has no reconnect prompt');
+    const staleTime = now - 10 * 60_000;
+    await act(async () => response(first, { ...fixture, sampledAt: staleTime, system: { ...fixture.system, updatedAt: staleTime } }));
+    assert.match(renderedText(view.root), /마지막 측정/);
+    await act(async () => retryMeasurement().props.onClick());
+    assert.deepEqual(messages.at(-1), { version: 1, requestId: first, type: 'pc-widget-read' });
+    await act(async () => response(first, fixture));
+    assert.equal(retryMeasurement(), undefined);
     await act(async () => view.root.findByProps({ 'aria-expanded': false }).props.onClick());
     const share = view.root.findAllByType('button').find(button => renderedText(button) === '이 PC를 내 웹에 공유');
     await act(async () => share.props.onClick());
@@ -1408,7 +1424,6 @@ async function checkMenuWidgets(store) {
 
 async function main() {
   const sample = checkDecoder();
-  await checkSystemHistory();
   const store = load('../../../constants/propigStore.ts');
   assert(store.isAvailablePropigStoreAppId('market'));
   assert(store.PROPIG_WIDGET_IDS.includes('market'));
@@ -1551,7 +1566,8 @@ async function checkResponsiveWidgets() {
       todoListService.setOccurrenceCompleted = async (...args) => { (window.todoWrites ||= []).push(args); };
       const root = createRoot(document.querySelector('#root'));
       window.showWidget = (id, sample, desktop) => {
-        const content = {system: <SystemPanel desktop={desktop} system={sample.system} sensors={sample.sensors}/>,
+        const content = {system: <SystemPanel desktop={desktop} system={sample.system} sensors={sample.sensors}
+          browserScope={desktop ? undefined : sample.browserScope}/>,
           'pc-board': desktop ? <DesktopPcWidgetsPage/> : <PcWidgetBoard/>, 'todo-page': <TodoPage/>,
           mirabox: <MiraBoxPanel mirabox={sample.mirabox} onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
           'mirabox-local': <StandaloneMiraBoxPanel deck={sample.localMira} settings={false} waiting={!!sample.pendingPress}
@@ -1566,7 +1582,8 @@ async function checkResponsiveWidgets() {
           'memo-list': <Memo key="memo-list" openNote={note => { window.openedMemo = note; }}/>,
           'memo-note': <Memo key={'memo-' + sample.note.id} detached={sample.note} flushRequestId="fixture-memo"/>, todo: <Todo/>}[id];
         const pc = ['system', 'calendar', 'clock', 'mirabox', 'mirabox-local'].includes(id);
-        const surface = pc ? <main className={board.board} data-compact={desktop || undefined} data-local-mira={id === 'mirabox-local' || undefined}>{content}</main> : content;
+        const surface = pc ? <main className={board.board} data-compact={desktop || undefined}
+          data-compact-system={desktop && id === 'system' || undefined} data-local-mira={id === 'mirabox-local' || undefined}>{content}</main> : content;
         const viewport = pc && desktop ? <div className={session.workspace}>{surface}</div> : surface;
         root.render(desktop ? <DesktopLayout>{viewport}</DesktopLayout> : viewport);
       };
@@ -1601,7 +1618,8 @@ async function checkResponsiveWidgets() {
       return page;
     }
     const page = await open(), web = await open();
-    const sample = { system: workstationReadings({ drives, network, hardware, ram: 25 }), sensors: fixture.sensors, mirabox: fixture.mirabox,
+    const sample = { browserScope: 'fixture/pc-a', system: workstationReadings({ drives, network, hardware, ram: 25, swap: 33.7, memoryAvailableBytes: 47 * gib }),
+      sensors: { ...fixture.sensors, gpuTemp: 58.5 }, mirabox: fixture.mirabox,
       localMira: contract.readLocalMiraBox({...localMira, updatedAt: Date.now()}) };
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
       await target.evaluate(({ id, sample, desktop }) => {
@@ -1695,7 +1713,7 @@ async function checkResponsiveWidgets() {
     await render(page, 'system');
     await render(web, 'system', false);
     const storage = page.getByRole('region', { name: '저장 공간' });
-    const summary = part => page.locator(`details[data-widget-part="${part}"] > summary`);
+    const summary = (part, panel = page) => panel.locator(`details[data-widget-part="${part}"] > summary`);
     await summary('cpu').waitFor();
     assert.equal(await page.locator('html').getAttribute('data-widget-chrome'), 'glass');
     assert.equal(await page.locator('main[data-compact]').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
@@ -1704,18 +1722,113 @@ async function checkResponsiveWidgets() {
     assert(await web.getByRole('heading', { name: '시스템 정보', exact: true }).isVisible());
     assert.equal(await web.locator('html').getAttribute('data-widget-chrome'), null);
     await page.setViewportSize({ width: 270, height: 274 });
-    for (const [part, value] of [['cpu', /0%.*0 °C/], ['gpu', /39.5%/], ['memory', /25%/], ['network', /수신 10 Mbps.*송신 0 Mbps/]]) {
-      assert.match(await summary(part).textContent(), value);
-      const box = await summary(part).boundingBox();
-      assert(box && box.y + box.height < 274, part + ' appears in the first compact screen');
+    await web.setViewportSize({ width: 390, height: 844 });
+    const client = page.locator('main[data-compact-system]');
+    async function checkInlineMeter(row, label, value, secondary) {
+      const meter = row.locator('progress');
+      assert.equal(await meter.count(), 1, label + ' has one usage bar');
+      assert.equal(await meter.getAttribute('aria-label'), label);
+      assert.equal(await meter.getAttribute('max'), '100');
+      assert.equal(await meter.getAttribute('value'), String(value));
+      const title = await row.getByText(label.replace(/ 사용률$/, ''), { exact: true }).boundingBox();
+      const usage = await row.getByText(value + '%', { exact: true }).boundingBox();
+      const bar = await meter.boundingBox();
+      const detail = secondary && await secondary.boundingBox();
+      assert(title && usage && bar && bar.width >= 12 && bar.height > 0 && (!secondary || detail), label + ' has a visible reading and bar');
+      const pieces = detail ? [title, usage, bar, detail] : [title, usage, bar];
+      assert(Math.max(...pieces.map(box => box.y)) < Math.min(...pieces.map(box => box.y + box.height)),
+        label + ' shows the usage bar on the same line as its readings');
+      assert(title.x + title.width <= usage.x + 1 && usage.x + usage.width <= bar.x + 1 && (!detail || bar.x + bar.width <= detail.x + 1),
+        label + ' places its bar between the percentage and optional secondary reading without overlap');
+      const box = await row.boundingBox();
+      assert(box && pieces.every(rect => rect.x >= box.x - 1 && rect.x + rect.width <= box.x + box.width + 1),
+        label + ' keeps the full width of each reading and meter inside its row');
     }
+    async function checkSystemMeters(panel) {
+      const {width, height} = panel.viewportSize();
+      assert.equal(await panel.locator('[data-widget-part="usage-history"]').count(), 0);
+      for (const [part, label, value, secondary] of [['cpu', 'CPU 사용률', 0, '0 °C'],
+        ['gpu', 'GPU 사용률', 39.5, '58.5 °C'], ['memory', '메모리', 25, '47 GiB 남음']]) {
+        const row = summary(part, panel);
+        assert.equal(await panel.locator(`progress[aria-label="${label}"]`).count(), 1, label + ' has no second bar below its row');
+        const detail = row.locator(part === 'memory' ? '[data-memory-available]' : '[data-widget-part="thermal-cards"]');
+        assert((await detail.textContent()).includes(secondary), label + ': ' + secondary);
+        await checkInlineMeter(row, label, value, detail);
+        const box = await row.boundingBox();
+        assert(box.x >= -1 && box.x + box.width <= width + 1, label + ' fits the viewport width');
+        if (panel === page) assert(box.y >= 0 && box.y + box.height <= height + 1, label + ' fits the initial small viewport');
+      }
+      if (panel === page) assert.equal(await client.evaluate(el => el.scrollTop), 0, 'three primary readings fit without scrolling');
+      const commit = panel.locator('[data-widget-part="commit"]');
+      assert.equal(await commit.isVisible(), false);
+      await summary('memory', panel).click();
+      await commit.scrollIntoViewIfNeeded();
+      await checkInlineMeter(commit, '커밋 메모리', 33.7);
+      assert.equal(await panel.getByRole('progressbar', { name: '커밋 메모리' }).count(), 1);
+      await summary('memory', panel).click();
+    }
+    await checkSystemMeters(page);
+    // Effective CSS viewport of the small Windows widget with WebView2 at 125% zoom.
+    await page.setViewportSize({ width: 216, height: 219 });
+    await client.evaluate(el => { el.scrollTop = 0; });
+    await checkSystemMeters(page);
+    await page.setViewportSize({ width: 270, height: 274 });
+    await checkSystemMeters(web);
+    await web.setViewportSize({ width: 250, height: 360 });
+    await checkSystemMeters(web);
+    await web.setViewportSize({ width: 390, height: 844 });
+    const browserMeter = summary('cpu', web).getByRole('progressbar', { name: 'CPU 사용률' });
+    const meterSetting = web.getByRole('combobox', { name: '사용량 막대' });
+    const webMemory = summary('memory', web);
+    const commitMeter = web.locator('[data-widget-part="commit"] progress');
+    await webMemory.click();
+    const normalHeight = (await browserMeter.boundingBox()).height;
+    const normalCommitHeight = (await commitMeter.boundingBox()).height;
+    await meterSetting.selectOption('large');
+    assert((await browserMeter.boundingBox()).height > normalHeight);
+    assert((await commitMeter.boundingBox()).height > normalCommitHeight);
+    await meterSetting.selectOption('hidden');
+    assert.equal(await browserMeter.isVisible(), false);
+    assert.equal(await commitMeter.isVisible(), false);
+    assert(await summary('cpu', web).getByText('0%', { exact: true }).isVisible(), 'hiding bars preserves the reading');
+    assert(await web.locator('[data-widget-part="commit"]').getByText('33.7%', { exact: true }).isVisible());
+    await webMemory.click();
+    sample.browserScope = 'fixture/pc-b';
+    await render(web, 'system', false);
+    await browserMeter.waitFor();
+    assert.equal(await meterSetting.inputValue(), 'standard', 'another device retains its own preference');
+    sample.browserScope = 'fixture/pc-a';
+    await render(web, 'system', false);
+    await browserMeter.waitFor({state: 'hidden'});
+    assert.equal(await meterSetting.inputValue(), 'hidden');
+    await meterSetting.selectOption('standard');
+    const io = page.locator('details[data-system-io]');
+    const ioToggle = io.locator(':scope > summary');
+    assert.match(await ioToggle.textContent(), /디스크·네트워크 보기/);
+    assert.equal(await summary('network').isVisible(), false);
     assert.equal(await page.locator('details[open]').count(), 0, 'hardware details start folded');
+    await ioToggle.click();
+    assert.match(await summary('network').innerText(), /수신 10 Mbps.*송신 0 Mbps/s);
+    await ioToggle.click();
+    await hide('thermal-cards');
+    assert.equal(await summary('gpu').locator('[data-widget-part="thermal-cards"]').isVisible(), false);
+    assert(await summary('gpu').getByRole('progressbar').isVisible(), 'hiding the temperature keeps the usage reading');
+    await hide('cpu', 'gpu', 'memory');
+    await summary('disks').waitFor();
+    assert(await summary('network').isVisible(), 'the storage/network preset keeps both selected items on the first surface');
+    await hide('compact-fold-io');
+    assert(await summary('cpu').isVisible());
+    await summary('network').waitFor();
+    await hide();
     await checkSizes('system summaries', 'details[data-widget-part="cpu"],details[data-widget-part="gpu"]', 1, 1);
     await summary('cpu').focus();
     await page.keyboard.press('Enter');
-    assert(await page.getByRole('progressbar', { name: 'CPU 사용률' }).isVisible());
+    assert(await page.locator('details[data-widget-part="cpu"]').evaluate(details => details.open));
+    assert.equal(await page.locator('progress[aria-label="CPU 사용률"]').count(), 1);
+    assert(await summary('cpu').getByRole('progressbar', { name: 'CPU 사용률' }).isVisible());
     await page.keyboard.press('Space');
-    assert.equal(await page.getByRole('progressbar', { name: 'CPU 사용률' }).isVisible(), false);
+    assert.equal(await page.locator('details[data-widget-part="cpu"]').evaluate(details => details.open), false);
+    assert(await summary('cpu').getByRole('progressbar', { name: 'CPU 사용률' }).isVisible());
     await hide('disks', 'gpu');
     assert.equal(await summary('disks').isVisible(), false);
     assert.equal(await summary('gpu').isVisible(), false);
@@ -1724,6 +1837,7 @@ async function checkResponsiveWidgets() {
     await page.getByRole('button', { name: '속도 측정' }).click({ trial: true });
     assert(await web.getByRole('region', { name: '저장 공간' }).isVisible());
     await hide();
+    await ioToggle.click();
     await summary('disks').click();
     assert(await storage.isVisible());
 

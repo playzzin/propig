@@ -223,11 +223,9 @@ internal sealed class WidgetSettings
             option.IsChecked = placement.IsVisible(key);
             var lastGroup = dockGroups == 1 && key != WidgetPresentation.Toolbar && option.IsChecked == true;
             var memoryHidden = key == "memory-details" && !placement.IsVisible("memory");
-            var noMetrics = key == "usage-history" && !placement.IsVisible("cpu") && !placement.IsVisible("gpu") && !placement.IsVisible("memory");
-            option.IsEnabled = !lastGroup && !memoryHidden && !noMetrics;
+            option.IsEnabled = !lastGroup && !memoryHidden;
             option.ToolTip = lastGroup ? "바로가기 그룹은 하나 이상 표시해야 합니다."
-                : memoryHidden ? "메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다."
-                : noMetrics ? "CPU, GPU 또는 메모리를 표시하면 그래프를 선택할 수 있습니다." : null;
+                : memoryHidden ? "메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다." : null;
             AutomationProperties.SetHelpText(option, option.ToolTip as string ?? "");
         }
     }

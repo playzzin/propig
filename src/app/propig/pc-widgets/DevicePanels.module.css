@@ -35,7 +35,7 @@
 :global(html[data-widget-chrome='glass']) .headingRow:has(> .title:only-child) { display: none; }
 
 :global(html[data-widget-chrome='glass']) :is(.system, .providerList) { gap: .58rem; }
-:global(html[data-widget-chrome='glass']) :is(.chip, .provider, .flow) { gap: .55rem; padding: .62rem .72rem; }
+:global(html[data-widget-chrome='glass']) :is(.provider, .flow) { gap: .55rem; padding: .62rem .72rem; }
 :global(html[data-widget-chrome='glass']) .systemSummary { min-height: 2.4rem; padding: .42rem .62rem; }
 :global(html[data-widget-chrome='glass']) .systemContent { padding: .5rem .62rem .58rem; }
 .panel :is(button, a) { font: inherit; }
@@ -84,68 +84,20 @@
 .system [data-widget-part='memory'] { --trace-color: #83c7ff; }
 .system [data-widget-part='commit'] { --trace-color: #e0abd6; }
 .system [data-widget-part='disks'] { --trace-color: #8adec0; }
+:global(html[data-propig-design='codeit']:not([data-widget-chrome='glass'])) .system [data-widget-part='cpu'] { --trace-color: #006979; }
+:global(html[data-propig-design='codeit']:not([data-widget-chrome='glass'])) .system [data-widget-part='gpu'] { --trace-color: #6542a6; }
+:global(html[data-propig-design='codeit']:not([data-widget-chrome='glass'])) .system [data-widget-part='memory'] { --trace-color: #216196; }
+:global(html[data-propig-design='codeit']:not([data-widget-chrome='glass'])) .system [data-widget-part='commit'] { --trace-color: #8e4b81; }
 .system .meter, .system .emptyMeter { --provider-accent: var(--trace-color, var(--pc-accent)); height: 4px; }
-.thermalTiles { display: flex; min-width: 0; gap: .5rem; }
-.thermalTile {
-  flex: 1 1 0;
-  min-width: 0;
-  padding: clamp(.42rem, 1.8cqi, .95rem);
-  border: 1px solid color-mix(in srgb, var(--trace-color) 36%, var(--pc-line));
-  border-radius: .65rem;
-  background: linear-gradient(130deg, color-mix(in srgb, var(--trace-color) 15%, var(--pc-surface)), var(--pc-surface));
-}
-.thermalReading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 .25rem; }
-.thermalReading > span { color: var(--trace-color); font-size: .73rem; font-weight: 700; letter-spacing: .045em; }
-.thermalReading strong { font-size: clamp(1rem, 5cqi, 1.85rem); line-height: 1.15; color: var(--pc-ink); }
-.thermalReading small { font-size: .65em; font-weight: 500; color: var(--trace-color); }
-.thermalModel {
-  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--pc-muted); font-size: .74rem; line-height: 1.45; margin-top: .18rem;
-}
-:global(html[data-widget-hidden~='cpu'][data-widget-hidden~='gpu']) .thermalTiles { display: none; }
-.summaryRail { grid-column: 1/-1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--pc-muted) 20%, transparent); }
-.summaryRail i { display: block; height: 100%; border-radius: inherit; background: var(--trace-color, var(--pc-accent)); }
-.summaryRail[data-empty] { background: transparent; border-bottom: 1px dashed var(--pc-muted); }
-.commitMeter { padding: .45rem .65rem; }
+.systemSummary > :is(.meter, .emptyMeter) { grid-column: 1/-1; }
+.system .emptyMeter { background: transparent; border-bottom: 1px dashed var(--pc-muted); }
+
 .systemName { min-width: 0; line-height: 1.2; }
-.systemName:has(.trend) { display: flex; flex-wrap: wrap; align-items: center; gap: .16rem .45rem; }
-.trend {
-  display: flex;
-  align-items: center;
-  gap: .4rem;
-  min-width: 0;
-  height: 2.2rem;
-  color: var(--trace-color, var(--pc-accent));
-}
-.trend svg { display: block; flex: 1 1 0; min-width: 0; height: 100%; overflow: visible; }
-.trendGrid { fill: none; stroke: currentColor; stroke-width: .6; opacity: .24; }
-.trendTrace { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-.trend small { flex: none; color: var(--pc-muted); font-size: .69rem; line-height: 1.2; }
-.trend[data-stale] svg { color: var(--pc-muted); }
-.trend[data-size='large'] { position: relative; height: 4.9rem; padding-bottom: 1.2rem; }
-.trendRange { position: absolute; bottom: 0; left: 0; color: var(--pc-muted); font-size: .71rem; }
-.systemName .trend { width: clamp(2.3rem, 13cqi, 5.6rem); height: .85rem; gap: .15rem; }
-.systemName .trend:has(small) { flex-direction: column; justify-content: center; gap: 0; height: auto; }
-.systemName .trend:has(small) svg { flex: none; width: 100%; height: .58rem; }
-.systemName .trend small { font-size: .61rem; white-space: nowrap; }
-.systemName .trendTrace { stroke-width: 1.4; }
-.system :is(.systemSection, .chip)[data-widget-part]:has(.trend) {
+.system .systemSection:is([data-widget-part='cpu'], [data-widget-part='gpu'], [data-widget-part='memory']) {
   background: linear-gradient(105deg, color-mix(in srgb, var(--trace-color) 6%, var(--pc-surface)), var(--pc-surface) 90%);
   border-color: color-mix(in srgb, var(--trace-color) 18%, var(--pc-line));
 }
-.graphSetting { display: inline-flex; align-items: center; gap: .45rem; color: var(--pc-muted); font-size: .76rem; }
-.graphSetting select {
-  min-height: 2rem;
-  padding-inline: .5rem;
-  border: 1px solid var(--pc-line);
-  border-radius: .45rem;
-  background: var(--pc-tile);
-  color: var(--pc-ink);
-  font: inherit;
-}
-.graphSetting select:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
 .system > * { flex: 1 1 100%; min-width: 0; }
-.system > .chip { flex: 1 1 100%; }
 .systemSection {
   border: 1px solid var(--border-subtle, var(--pc-line));
   border-radius: .8rem;
@@ -166,8 +118,8 @@
 .systemSummary::-webkit-details-marker { display: none; }
 .systemSummary > svg { grid-column: 3; color: var(--pc-accent); }
 .systemSection[open] > .systemSummary > svg { transform: rotate(180deg); }
-.systemSection[open] .expandDetails,
-.systemSection:not([open]) .collapseDetails { display: none; }
+:is(.systemSection, .ioDetails)[open] > summary > .expandDetails,
+:is(.systemSection, .ioDetails):not([open]) > summary > .collapseDetails { display: none; }
 .systemSummary:hover { background: color-mix(in srgb, var(--pc-accent) 9%, transparent); }
 .systemPreview {
   min-width: 0;
@@ -184,8 +136,46 @@
   font-weight: 650;
   white-space: normal;
 }
-.memoryPreview { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: .45rem; }
-.memoryUsage { color: var(--pc-muted); font-weight: 500; }
+.inlineUsage {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: clamp(.2rem, 1.4cqi, .65rem);
+  min-width: 0;
+  line-height: 1.35;
+}
+.inlineUsage strong { font-size: 1rem; white-space: nowrap; }
+.inlineUsage > :is(.meter, .emptyMeter) { flex: 1 1 0; width: 0; min-width: 12px; }
+.commitUsage { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .45rem; align-items: center; white-space: nowrap; }
+.commitUsage > span:first-child { color: var(--pc-muted); font-size: .8rem; }
+.commitUsage strong { font-size: .85rem; }
+.secondaryReading { color: color-mix(in srgb, var(--pc-muted) 85%, var(--pc-ink)); font-weight: 500; white-space: nowrap; }
+.meterSetting { display: flex; align-items: center; gap: .4rem; color: var(--pc-muted); font-size: .78rem; }
+.meterSetting select {
+  padding: .25rem .4rem;
+  border: 1px solid var(--pc-line);
+  border-radius: .4rem;
+  background: var(--pc-tile);
+  color: var(--pc-ink);
+  font: inherit;
+}
+.system[data-meter-size='hidden'] .inlineUsage > :is(.meter, .emptyMeter) { display: none; }
+.system[data-meter-size='large'] .inlineUsage > :is(.meter, .emptyMeter) { height: 8px; }
+.ioDetails > summary {
+  display: flex;
+  align-items: center;
+  gap: .2em;
+  min-height: 2rem;
+  padding-inline: .45rem;
+  list-style: none;
+  color: var(--pc-muted);
+  font-weight: 600;
+  cursor: pointer;
+}
+.ioDetails > summary::-webkit-details-marker { display: none; }
+.ioDetails > summary > svg { margin-inline-start: auto; }
+.ioDetails[open] > summary > svg { transform: rotate(180deg); }
+.ioDetails > div { display: grid; gap: .4rem; }
 .networkPreview { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: .5rem; }
 .networkPreview > span { white-space: nowrap; }
 .sensorHelp, .providerHelp { margin: 0; color: var(--pc-muted); font-size: .76rem; line-height: 1.45; }
@@ -202,7 +192,7 @@
 .hardwareDetails dt { color: var(--pc-muted); }
 .hardwareDetails dd { font-weight: 620; text-align: right; }
 .quotaGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.4rem), 1fr)); gap: .65rem; }
-.chip, .provider, .flow {
+.provider, .flow {
   display: grid;
   align-content: start;
   min-width: 0;
@@ -212,12 +202,7 @@
   border: 1px solid var(--border-subtle, var(--pc-line));
   border-radius: .8rem;
 }
-.chip { grid-template-columns: minmax(0,1fr); }
 .providerHeader h3 { font-size: 1rem; line-height: 1.3; font-weight: 700; letter-spacing: -.025em; }
-.system > .chip > .metric { align-self: center; }
-@container devicePanel (min-width: 32rem) {
-  .system > .chip:has(.trend) { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: center; }
-}
 .model { font-size: .75rem; line-height: 1.4; }
 .providerList, .block, .metric { display: grid; min-width: 0; }
 .providerList, .block { gap: .62rem; }
@@ -792,6 +777,21 @@
 }
 @container devicePanel (max-width: 17rem) {
   .chartValue, .chartDate { overflow-wrap: normal; }
+  .systemSection > .systemSummary { padding-inline: .4rem; column-gap: .25rem; }
+  .systemPreview strong { font-size: .9rem; }
+}
+@container devicePanel (max-width: 14rem) {
+  .systemSection > .systemSummary:has(.inlineUsage) {
+    column-gap: .15rem;
+    padding-inline: .2rem;
+  }
+  .systemSummary:has(.inlineUsage) .systemName { font-size: .8rem; }
+  .systemSummary:has(.inlineUsage) > svg { width: .75rem; }
+  .systemPreview .inlineUsage { gap: .15rem; }
+  .systemPreview strong { font-size: .85rem; }
+}
+@media (max-width: 19rem) {
+  :global(html:not([data-desktop-widget])) .system { padding-inline: .35rem; }
 }
 @media (max-height: 26rem), (max-width: 19rem) {
   :global(html[data-desktop-widget]) .panel { gap: .6rem; }
@@ -799,14 +799,11 @@
   :global(html[data-desktop-widget]) .title { gap: .4rem; }
   :global(html[data-desktop-widget]) .titleIcon { width: 1.65rem; height: 1.65rem; }
   :global(html[data-desktop-widget]) .providerList { gap: .48rem; }
-  :global(html[data-desktop-widget]) .system > .chip { flex-basis: 9rem; }
   :global(html[data-desktop-widget]) .systemSummary { min-height: 2.35rem; padding: .4rem .55rem; }
-  :global(html[data-desktop-widget]) .system .systemSummary:has(.summaryRail) { row-gap: .16rem; padding-block: .3rem; }
+  :global(html[data-desktop-widget]) .systemSummary:has(> .meter, > .emptyMeter) { row-gap: .16rem; padding-block: .3rem; }
   :global(html[data-desktop-widget]) .system { gap: .32rem; }
-  :global(html[data-desktop-widget]) .thermalTile { padding: .3rem .42rem; }
-  :global(html[data-desktop-widget]) .thermalModel { font-size: .65rem; margin-top: .06rem; }
   :global(html[data-desktop-widget]) .systemContent { padding: .45rem .55rem .55rem; }
-  :global(html[data-desktop-widget]) :is(.chip, .provider, .flow) { gap: .4rem; padding: .45rem .55rem; }
+  :global(html[data-desktop-widget]) :is(.provider, .flow) { gap: .4rem; padding: .45rem .55rem; }
   :global(html[data-desktop-widget]) .metric { gap: .24rem; }
   :global(html[data-desktop-widget]) .chart li { grid-template-rows: auto 2.6rem auto; }
   :global(html[data-desktop-widget]) .counts > div { padding: .35rem .3rem; }
@@ -814,12 +811,8 @@
   :global(html[data-desktop-widget]) .shortcut { min-height: 2.1rem; padding: .35rem .5rem; }
 }
 @media (forced-colors: active) {
-  .thermalTile { border-color: CanvasText; }
-  .summaryRail { border: 1px solid CanvasText; }
-  .summaryRail i { background: Highlight; forced-color-adjust: none; }
-  .trend { color: CanvasText; }
-  .trendGrid { stroke: GrayText; }
-  .trendTrace { stroke: Highlight; }
   .dot, .barArea > span { background: Highlight; }
   .meter, .emptyMeter { border: 1px solid CanvasText; }
+  .system .meter::-webkit-progress-value { background: Highlight; forced-color-adjust: none; }
+  .system .meter::-moz-progress-bar { background: Highlight; forced-color-adjust: none; }
 }
