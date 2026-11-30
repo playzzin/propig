@@ -280,7 +280,7 @@
 .localMiraIdentity > strong { min-width: 0; overflow-wrap: anywhere; }
 .localMiraIdentity > svg, .localKeyIcon { color: var(--pc-accent); }
 .localMiraActions { gap: .32rem; }
-.localMira :is(.localMiraActions, .localMiraFooter) > button {
+.localMira :is(.localMiraActions, .localMiraFooter, .miraProfiles, .miraPages, .miraPager) > button {
   display: inline-flex;
   align-items: center;
   gap: .3rem;
@@ -295,6 +295,36 @@
 .localMiraCounts, .localMiraLegend, .localMiraFooter p { color: var(--pc-muted); font-size: .73rem; }
 .localMiraCounts > div { display: flex; gap: .25rem; }
 .localMiraCounts dd { color: var(--pc-ink); }
+.miraNavigation { display: grid; grid-template-columns: minmax(0, 1fr); gap: .32rem; min-width: 0; }
+.miraProfiles {
+  display: flex;
+  gap: .3rem;
+  overflow: auto;
+  padding: 3px;
+  margin-inline: -3px;
+}
+.miraProfiles > button { flex: 0 0 auto; min-width: 0; max-width: min(11rem, calc((100% - .3rem) / 2)); }
+.miraProfiles > button[aria-selected='true'] {
+  border-color: var(--pc-accent);
+  background: color-mix(in srgb, var(--pc-accent) 16%, var(--pc-tile));
+}
+.miraProfiles > button[data-device-active]::before {
+  content: '';
+  flex: 0 0 .4rem;
+  height: .4rem;
+  border-radius: 50%;
+  background: var(--pc-accent);
+}
+.miraProfiles > button > span, .miraActivePage { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.miraPages, .miraPager { display: flex; align-items: center; gap: .3rem; }
+.miraPages { flex-wrap: wrap; }
+.miraPages > button { max-width: 100%; overflow-wrap: anywhere; }
+.miraPager { white-space: nowrap; color: var(--pc-ink); font-size: .75rem; }
+.miraActivePage { flex: 1 1 8rem; min-width: 0; color: var(--pc-muted); font-size: .75rem; }
+.miraPages button[aria-disabled='true'] { color: var(--pc-muted); }
+.miraPager > button:not([aria-disabled='true']):hover, .miraPages > button:not([aria-disabled='true']):hover {
+  border-color: var(--pc-accent);
+}
 .localMiraKeys {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -308,6 +338,9 @@
   border: 1px solid var(--pc-line);
   border-radius: .45rem;
   background: var(--pc-tile);
+}
+.localMira[data-page-navigation] .localMiraKeys > li {
+  height: clamp(42px, min(10cqi, calc((100dvh - 232px) / 4)), 78px);
 }
 .localMiraKeys > li[data-runnable] { border-color: color-mix(in srgb, var(--pc-accent) 66%, var(--pc-line)); }
 .localMiraKeys > li[data-mode='confirm'][data-runnable] { border-color: #a6854f; }

@@ -51,6 +51,15 @@ export type LocalMiraKey = {
   art: string | null;
   mode: 'local' | 'confirm' | 'hardware';
 };
+export type LocalMiraPage = { id: string; number: number };
+export type LocalMiraProfile = { id: string; title: string | null; preferredPageId: string; pages: LocalMiraPage[] };
+type LocalMiraLocation = { profileId: string; pageId: string };
+type LocalMiraNavigation = {
+  profiles: LocalMiraProfile[];
+  deviceActive: LocalMiraLocation | null;
+  selected: LocalMiraLocation | null;
+  following: boolean;
+};
 export type LocalMiraBox = {
   updatedAt: number;
   online: boolean | null;
@@ -58,6 +67,7 @@ export type LocalMiraBox = {
   layoutId: number | null;
   profileTitle: string | null;
   slots: LocalMiraKey[];
+  navigation: LocalMiraNavigation | null;
 };
 export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null };
 
@@ -101,6 +111,43 @@ function hardwareLabel(value: unknown, max: number) {
   return label && label.length <= max && !/\p{Cc}/u.test(label) ? label : null;
 }
 
+function localMiraId(value: unknown) {
+  return typeof value === 'string' && /^[a-f0-9]{32}$/.test(value) ? value : null;
+}
+
+function readMiraNavigation(deck: Fields): LocalMiraNavigation | null {
+  if (typeof deck.following !== 'boolean') return null;
+  const profiles = new Map<string, LocalMiraProfile>();
+  for (const row of rows(deck.profiles, 16)) {
+    const id = localMiraId(row.id);
+    if (!id || profiles.has(id)) continue;
+    const pages = new Map<string, LocalMiraPage>();
+    const numbers = new Set<number>();
+    for (const page of rows(row.pages, 256)) {
+      const id = localMiraId(page.id);
+      const number = count(page.number, 256);
+      if (!id || !number || pages.has(id) || numbers.has(number)) continue;
+      numbers.add(number);
+      pages.set(id, { id, number });
+    }
+    const ordered = [...pages.values()].sort((a, b) => a.number - b.number);
+    if (!ordered.length) continue;
+    const preferred = localMiraId(row.preferredPageId);
+    profiles.set(id, { id, title: hardwareLabel(row.title, 96),
+      preferredPageId: preferred && pages.has(preferred) ? preferred : ordered[0].id, pages: ordered });
+  }
+  const location = (value: unknown): LocalMiraLocation | null => {
+    const row = fields(value);
+    const profileId = localMiraId(row.profileId);
+    const pageId = localMiraId(row.pageId);
+    return profileId && pageId && profiles.get(profileId)?.pages.some(page => page.id === pageId) ? { profileId, pageId } : null;
+  };
+  const deviceActive = location(deck.deviceActive);
+  const selected = location(deck.selected);
+  const following = deck.following;
+  return { profiles: [...profiles.values()], deviceActive, selected, following };
+}
+
 // This decoder is only used on the authenticated native message. The shared snapshot
 // decoder never passes through presentation data.
 export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
@@ -108,8 +155,12 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
   const updatedAt = epoch(deck.updatedAt);
   if (!updatedAt || typeof deck.hasPage !== 'boolean') return null;
   const online = typeof deck.online === 'boolean' ? deck.online : null;
-  const hasPage = deck.hasPage;
-  const layoutId = hasPage && online !== false ? count(deck.layoutId, Number.MAX_SAFE_INTEGER) || null : null;
+  const navigation = readMiraNavigation(deck);
+  if (!navigation && deck.following !== undefined) return null;
+  const hasPage = deck.hasPage && (!navigation || !!navigation.selected);
+  const followsActive = !navigation || (navigation.following && !!navigation.selected &&
+    navigation.selected.profileId === navigation.deviceActive?.profileId && navigation.selected.pageId === navigation.deviceActive.pageId);
+  const layoutId = hasPage && followsActive && online !== false ? count(deck.layoutId, Number.MAX_SAFE_INTEGER) || null : null;
   const slots = new Map<number, LocalMiraKey>();
   if (hasPage) for (const key of rows(deck.slots, 32)) {
     const index = count(key.index, 31);
@@ -122,7 +173,8 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
       : key.mode === 'confirm' && kind === 'GitHub' ? 'confirm' : 'hardware';
     slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art, mode });
   }
-  return { updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null, slots: [...slots.values()] };
+  return { updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null,
+    slots: [...slots.values()], navigation };
 }
 
 function readHardware(value: unknown): PcHardware | null {
