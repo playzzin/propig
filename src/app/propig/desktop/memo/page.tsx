@@ -13,6 +13,7 @@ function MemoSurface() {
 
   return <DesktopSession>{({ openTarget, requestId }) => (
     <DesktopMemoWidget
+      key={requestId}
       detached={selection}
       openNote={launcher || selection ? (note) => openTarget(`memo-note/${note.id}${note.creation ? '/new' : ''}`) : undefined}
       openList={selection ? () => openTarget('memo') : undefined}

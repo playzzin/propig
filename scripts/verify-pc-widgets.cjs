@@ -853,8 +853,8 @@ async function checkAccountAndBridge() {
     }
   } finally { await act(async () => view.unmount()); }
 
-  const response = (id, data, localMiraBox, result) => bridge.dispatchEvent(new MessageEvent('message', {
-    data: { version: 1, requestId: id, type: 'pc-widget-state', data: { sample: data, sharing: false }, localMiraBox, result },
+  const response = (id, data, localMiraBox, result, sharingState) => bridge.dispatchEvent(new MessageEvent('message', {
+    data: { version: 1, requestId: id, type: 'pc-widget-state', data: { sample: data, sharing: false, ...sharingState }, localMiraBox, result },
   }));
   auth.currentUser = { uid: 'account-a' };
   const first = '2f72dd63-74df-4768-ad80-836fb7f73122';
@@ -883,6 +883,31 @@ async function checkAccountAndBridge() {
     const share = view.root.findAllByType('button').find(button => renderedText(button) === '이 PC를 내 웹에 공유');
     await act(async () => share.props.onClick());
     assert.deepEqual(messages.at(-1), { version: 1, requestId: first, type: 'pc-widget-action', target: 'share-on' });
+    const connection = () => view.root.findByProps({ 'aria-label': 'PC 연결 설정' });
+    const connectionButton = text => connection().findAllByType('button').find(button => renderedText(button) === text);
+    const retry = () => connectionButton('웹 사본 삭제 다시 시도');
+    const sharingReply = (state, result, id = first) => act(async () => response(id, fixture, null, result, state));
+    await sharingReply({ sharing: true }, '');
+    await act(async () => connectionButton('공유 중지 및 웹 측정값 삭제').props.onClick());
+    assert.equal(messages.at(-1).target, 'share-off');
+    await sharingReply({ removing: true, deletionStatus: 'pending' }, '');
+    assert.match(renderedText(connection()), /공유를 중지했어요.*삭제를 기다리는 중/);
+    assert.equal(retry().props.disabled, false);
+    assert.equal(connectionButton('이 PC를 내 웹에 공유'), undefined);
+    await sharingReply({ removing: true, deletionStatus: 'deleting' });
+    assert.equal(retry().props.disabled, true);
+    assert.match(renderedText(connection()), /삭제하는 중/);
+    await sharingReply({ removing: true, deletionStatus: 'failed', cloudStatus: 'older upload result' });
+    assert.match(renderedText(connection().findByProps({ role: 'alert' })), /삭제하지 못했어요/);
+    assert.doesNotMatch(renderedText(connection()), /삭제하는 중|older upload result/);
+    await act(async () => retry().props.onClick());
+    assert.equal(messages.at(-1).target, 'share-delete-retry');
+    await sharingReply({ removing: true, deletionStatus: 'deleting' }, '');
+    await sharingReply({ deletionStatus: 'complete' });
+    assert.match(renderedText(connection()), /측정값을 삭제했어요/);
+    assert(connectionButton('이 PC를 내 웹에 공유'));
+    await sharingReply({ removing: true, deletionStatus: 'failed' }, '', second);
+    assert.match(renderedText(connection()), /측정값을 삭제했어요/, 'another document cannot change deletion status');
     await act(async () => view.update(element(Board, { requestId: second })));
     await act(async () => response(first, fixture));
     assert.doesNotMatch(renderedText(view.root), /Fixture CPU/, 'a reply from a retired native session stays hidden');
@@ -1168,8 +1193,8 @@ async function checkForecast() {
 async function checkResponsiveWidgets() {
   const { chromium } = runtime('playwright-core');
   const services = {
-    '@/contexts/AuthContext': "export const useAuth = () => ({currentUser: document.documentElement.dataset.desktopWidget === 'clock' ? null : {uid: 'widget-fixture'}})",
-    '@/firebase/config': "export const auth = {currentUser: {uid: 'widget-fixture'}}, db = {}, ensureFirestorePersistence = async () => {}",
+    '@/contexts/AuthContext': "export const useAuth = () => ({currentUser: document.documentElement.dataset.desktopWidget === 'clock' ? null : window.memoAuth.currentUser})",
+    '@/firebase/config': "export const auth = window.memoAuth = {currentUser: {uid: 'widget-fixture'}}, db = {}, ensureFirestorePersistence = async () => {}",
     '@/hooks/useStickyNotes': `
       export function subscribeStickyNotes(_, next) {
         const notes = ['검토 메모', '공유 일정', '내용이 긴 메모', '회의 기록', '보관한 메모'].map((title, index) => ({
@@ -1182,7 +1207,8 @@ async function checkResponsiveWidgets() {
       }
       export function startStickyNoteText() { return { id: 'new', content: '' }; }
       export async function saveStickyNoteText(_, note) {
-        if (window.memoOffline) throw new Error('오프라인');
+        if (window.memoGate) await window.memoGate;
+        if (window.memoOffline || window.memoCloudFailure) throw new Error('오프라인');
         (window.memoWrites ||= []).push(note);
       }
     `,
@@ -1510,9 +1536,18 @@ async function checkResponsiveWidgets() {
 
     await page.evaluate(() => {
       window.memoBridge = new EventTarget();
-      window.memoBridge.postMessage = message => { window.memoReply = message; };
+      window.memoReplies = [];
+      window.memoBridge.postMessage = message => window.memoReplies.push(message);
       window.chrome ||= {};
       window.chrome.webview = window.memoBridge;
+      const originalSet = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (window.memoBlockStorage && key.startsWith('geuttun-memo-draft:')) throw new DOMException('Fixture', 'QuotaExceededError');
+        if (!window.memoDropStorage || !key.startsWith('geuttun-memo-draft:')) originalSet.call(this, key, value);
+      };
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async value => { window.memoCopied = value; },
+      }});
     });
     await render(page, 'memo-note');
     const editor = page.getByRole('textbox', { name: '메모 내용' });
@@ -1525,15 +1560,40 @@ async function checkResponsiveWidgets() {
     assert.equal(await editor.inputValue(), '크기를 바꾸며 편집');
     await page.waitForFunction(() => window.memoWrites?.some(note => note.content === '크기를 바꾸며 편집' && note.color === 'violet'));
 
+    const sendClose = (attemptId, cancel = false, requestId = 'fixture-memo') => page.evaluate(data => {
+      window.memoBridge.dispatchEvent(new MessageEvent('message', { data }));
+    }, { type: cancel ? 'workspace-memo-flush-cancel' : 'workspace-memo-flush', version: 1, requestId, attemptId });
+    const nextAttempt = () => require('node:crypto').randomUUID();
+    const closeReply = async attempt => {
+      await page.waitForFunction(id => window.memoReplies.some(reply => reply.attemptId === id), attempt);
+      const replies = await page.evaluate(id => window.memoReplies.filter(reply => reply.attemptId === id), attempt);
+      assert.equal(replies.length, 1);
+      assert.deepEqual(Object.keys(replies[0]).sort(), ['attemptId', 'requestId', 'status', 'type', 'version']);
+      return replies[0].status;
+    };
+    const clean = nextAttempt();
+    await sendClose(clean);
+    assert.equal(await closeReply(clean), 'unchanged');
+    await sendClose(clean, true);
+
+    const local = nextAttempt();
+    await page.evaluate(() => { window.memoGate = new Promise(resolve => { window.memoRelease = resolve; }); });
     await editor.fill('닫기 직전의 마지막 입력');
-    await page.evaluate(() => window.memoBridge.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'workspace-memo-flush', requestId: 'fixture-memo', version: 1 },
-    })));
-    await page.waitForFunction(() => window.memoReply?.type === 'workspace-memo-flushed');
-    assert.equal(await page.evaluate(() => window.memoWrites.at(-1).content), '닫기 직전의 마지막 입력');
+    await sendClose(local);
+    await sendClose(local);
+    assert.equal(await closeReply(local), 'draft', 'a confirmed draft closes even when the server is delayed');
+    assert(await editor.getAttribute('readonly') !== null, 'the verified revision remains fixed until close or cancel');
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('geuttun-memo-draft:v1:widget-fixture:note-0')).content),
+      '닫기 직전의 마지막 입력');
+    await sendClose(local, true);
+    await page.evaluate(() => { window.memoRelease(); window.memoGate = undefined; });
+    await page.waitForFunction(() => window.memoWrites.at(-1).content === '닫기 직전의 마지막 입력');
 
     await page.evaluate(() => { window.memoOffline = true; window.memoSnapshot(true); });
     await editor.fill('오프라인에서 쓴 초안');
+    const offline = nextAttempt();
+    await sendClose(offline);
+    assert.equal(await closeReply(offline), 'draft');
     await web.evaluate(() => { window.memoOffline = true; });
     await render(web, 'memo-note');
     assert.equal(await web.getByRole('textbox', { name: '메모 내용' }).inputValue(), '오프라인에서 쓴 초안');
@@ -1543,6 +1603,66 @@ async function checkResponsiveWidgets() {
     await web.waitForFunction(() => window.memoWrites?.at(-1)?.content === '오프라인에서 쓴 초안');
     await page.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('geuttun-memo-draft:')));
     await page.evaluate(() => { window.memoOffline = false; });
+
+    await render(page, 'memo-note');
+    await editor.waitFor();
+    await page.evaluate(() => { window.memoBlockStorage = true; });
+    await editor.fill('계정에서만 복구 가능한 메모');
+    const online = nextAttempt();
+    await sendClose(online);
+    assert.equal(await closeReply(online), 'saved');
+    await sendClose(online, true);
+
+    await page.evaluate(() => { window.memoBlockStorage = false; window.memoDropStorage = true; window.memoCloudFailure = true; });
+    await editor.fill('복사해야 하는 메모');
+    const failed = nextAttempt();
+    await sendClose(failed);
+    assert.equal(await closeReply(failed), 'blocked', 'a silent local write without a matching read cannot authorize close');
+    assert.equal(await editor.inputValue(), '복사해야 하는 메모');
+    await page.getByRole('button', { name: '내용 복사' }).click();
+    assert.equal(await page.evaluate(() => window.memoCopied), '복사해야 하는 메모');
+    await page.evaluate(() => { window.memoDropStorage = false; window.memoCloudFailure = false; });
+    await page.getByRole('button', { name: '다시 저장' }).click();
+    await page.getByText('계정에 저장했어요.').waitFor();
+
+    await editor.dispatchEvent('compositionstart');
+    const composing = nextAttempt();
+    await sendClose(composing);
+    assert.equal(await closeReply(composing), 'blocked');
+    await editor.dispatchEvent('compositionend');
+    await page.evaluate(() => {
+      window.memoBlockStorage = true;
+      window.memoGate = new Promise(resolve => { window.memoRelease = resolve; });
+    });
+    await editor.fill('늦은 응답이 있는 메모');
+    const delayed = nextAttempt();
+    await sendClose(delayed);
+    await sendClose(delayed);
+    await sendClose(nextAttempt(), false, 'other-window');
+    await page.waitForFunction(() => document.querySelector('textarea[data-memo-editor]').readOnly);
+    await sendClose(delayed, true);
+    await editor.fill('취소 뒤 변경한 메모');
+    const updated = nextAttempt();
+    await sendClose(updated);
+    await page.evaluate(() => { window.memoRelease(); window.memoGate = undefined; });
+    assert.equal(await closeReply(updated), 'saved');
+    assert.equal(await page.evaluate(id => window.memoReplies.some(reply => reply.attemptId === id), delayed), false);
+    assert.equal(await page.evaluate(() => window.memoWrites.at(-1).content), '취소 뒤 변경한 메모');
+    await sendClose(updated, true);
+
+    await page.evaluate(() => { window.memoGate = new Promise(resolve => { window.memoRelease = resolve; }); });
+    await editor.fill('계정 전환 전에 작성한 메모');
+    const priorAccount = nextAttempt();
+    await sendClose(priorAccount);
+    await page.evaluate(() => {
+      window.memoAuth.currentUser = { uid: 'other-fixture' };
+      window.memoRelease();
+      window.memoGate = undefined;
+    });
+    await render(page, 'memo-note');
+    await editor.waitFor();
+    assert.equal(await page.evaluate(id => window.memoReplies.some(reply => reply.attemptId === id), priorAccount), false);
+    assert.doesNotMatch(await editor.inputValue(), /계정 전환/);
 
     await render(page, 'todo');
     const task = page.getByRole('checkbox', { name: '완료한 항목' });

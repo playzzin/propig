@@ -11,24 +11,42 @@ internal sealed class PcDeviceLink
     public Guid Id { get; set; } = Guid.NewGuid();
     public bool Share { get; set; }
     public bool Removing { get; set; }
+    public bool RemovalCompleted { get; set; }
     public PcProvider? ManualGemini { get; set; }
     public PcFlow? Flow { get; set; }
 }
 
-internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<string, PcDeviceLink>> devices,
-    Func<string, Action<PcDeviceLink>, PcDeviceLink> updateDevice, Action<string> openPanel, CancellationToken lifetime) : IDisposable
+internal sealed class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid, PcSnapshot?, CancellationToken, Task> writeSnapshot,
+    Func<Dictionary<string, PcDeviceLink>> devices,
+    Func<string, Action<PcDeviceLink>, PcDeviceLink> updateDevice, Action<string> openPanel, CancellationToken lifetime,
+    TimeProvider? clock = null) : IDisposable
 {
+    internal PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<string, PcDeviceLink>> devices,
+        Func<string, Action<PcDeviceLink>, PcDeviceLink> updateDevice, Action<string> openPanel, CancellationToken lifetime)
+        : this(() => firebase.Uid, firebase.WritePcSnapshotAsync, devices, updateDevice, openPanel, lifetime) { }
+
     private readonly Lazy<PcWidgetSampler> sampler = new(() => new PcWidgetSampler());
     private readonly SemaphoreSlim transfer = new(1, 1);
-    private string? lastAccount;
+    private (string Account, Guid Device, bool Removing)? lastTransfer;
     private DateTime lastAttempt;
-    private string? cloudStatus;
+    private readonly Dictionary<(string Account, Guid Device), string> deletions = new();
+    private (string Account, Guid Device, string Status)? upload;
+
+    internal string? DeletionStatus(string account, PcDeviceLink? link)
+    {
+        if (link == null || link.Share) return null;
+        if (link.Removing)
+            return deletions.GetValueOrDefault((account, link.Id), "pending");
+        return link.RemovalCompleted ? "complete" : null;
+    }
 
     internal object Read(string account, bool includeHardware)
     {
         var link = devices().GetValueOrDefault(account);
         return new { sample = WithNotes(link, includeHardware), sharing = link?.Share == true,
-            removing = link?.Removing == true, cloudStatus = account == lastAccount ? cloudStatus : null };
+            removing = link?.Removing == true, deletionStatus = DeletionStatus(account, link),
+            cloudStatus = link?.Share == true && upload is { } state && state.Account == account && state.Device == link.Id
+                ? state.Status : null };
     }
 
     private PcSnapshot WithNotes(PcDeviceLink? link, bool includeHardware = false)
@@ -43,7 +61,7 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
 
     internal async Task<string> Execute(string? action, Window? owner, string account)
     {
-        if (firebase.Uid != account) return "기존 계정으로 다시 연결해 주세요.";
+        if (activeAccount() != account) return "기존 계정으로 다시 연결해 주세요.";
         if (action?.Split('/') is ["statusline", var provider, var operation] && provider is "claude" or "antigravity" && operation is "connect" or "remove")
             return PcAiUsage.ConfigureStatusLine(provider, operation == "remove");
         if (action?.Split('/') is ["note", var type, var first, var second])
@@ -74,27 +92,40 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
                 settings = updateDevice(account, link => link.Flow = clear ? null :
                     new(balance, second == "-" ? null : second, DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
             }
-            if (settings.Share) await Refresh(force: true);
+            if (settings.Share) await RefreshAccount(account, force: true);
             return clear ? "직접 입력한 기록을 지웠습니다." : "직접 입력한 기록을 저장했습니다.";
         }
         return PcWidgetActions.Execute(action, owner, openPanel);
     }
 
-    internal async Task ChangeSharing(string account, bool share)
+    internal string ChangeSharing(string account, string action)
     {
-        if (firebase.Uid != account) return;
-        if (!share && !devices().ContainsKey(account)) return;
-        updateDevice(account, link =>
+        if (activeAccount() != account) return "기존 계정으로 다시 연결해 주세요.";
+        var current = devices().GetValueOrDefault(account);
+        if (action == "share-delete-retry")
+        {
+            if (current?.Removing == true && DeletionStatus(account, current) != "deleting")
+                _ = RefreshAccount(account, force: true);
+            return "";
+        }
+        var share = action == "share-on";
+        if (share && current?.Removing == true) return "웹에서 측정값을 삭제한 뒤 다시 공유할 수 있습니다.";
+        if ((current?.Share == true) == share) return "";
+        var updated = updateDevice(account, link =>
         {
             link.Share = share;
             link.Removing = !share;
+            link.RemovalCompleted = false;
         });
-        await Refresh(force: true);
+        deletions.Remove((account, updated.Id));
+        upload = null;
+        _ = RefreshAccount(account, force: true);
+        return share ? "웹 공유를 켰습니다." : "";
     }
 
     internal string PressKey(Window? owner, string account, long layout, int index, string? device = null)
     {
-        bool SameDevice() => firebase.Uid == account && (device == null || devices().TryGetValue(account,out var link)
+        bool SameDevice() => activeAccount() == account && (device == null || devices().TryGetValue(account,out var link)
             && link.Share && link.Id.ToString("N") == device);
         PcSlot? CurrentSlot()
         {
@@ -121,35 +152,56 @@ internal sealed class PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<strin
             MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
     }
 
-    internal async Task Refresh(bool force = false)
+    internal Task Refresh() => RefreshAccount(activeAccount(), force: false);
+
+    private async Task RefreshAccount(string? account, bool force)
     {
+        if (account == null) return;
         try
         {
             await transfer.WaitAsync(lifetime);
             try
             {
-                var account = firebase.Uid;
-                if (account == null || !devices().TryGetValue(account, out var link) || (!link.Share && !link.Removing)) return;
-                var now = DateTime.UtcNow;
-                if (!force && account == lastAccount && now - lastAttempt < TimeSpan.FromMinutes(1)) return;
-                lastAccount = account;
-                lastAttempt = now;
+                if (activeAccount() != account || !devices().TryGetValue(account, out var link) ||
+                    (!link.Share && !link.Removing)) return;
+                var device = link.Id;
                 var removing = !link.Share;
-                await firebase.WritePcSnapshotAsync(account, link.Id, removing ? null : WithNotes(link), lifetime);
-                if (firebase.Uid != account) return;
-                if (removing) updateDevice(account, current =>
+                var key = (account, device, removing);
+                var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+                if (!force && key == lastTransfer && now - lastAttempt < TimeSpan.FromMinutes(1)) return;
+                lastTransfer = key;
+                lastAttempt = now;
+                bool CurrentTransfer() => activeAccount() == account && devices().TryGetValue(account, out var current) &&
+                    current.Id == device && (removing ? !current.Share && current.Removing : current.Share);
+                var deletionKey = (account, device);
+                if (removing) deletions[deletionKey] = "deleting";
+                try
                 {
-                    if (current.Id == link.Id && !current.Share) current.Removing = false;
-                });
-                cloudStatus = removing ? "웹에서 이 PC의 측정값을 지웠습니다." : "웹에 측정값을 보냈습니다.";
+                    await writeSnapshot(account, device, removing ? null : WithNotes(link), lifetime);
+                    if (!CurrentTransfer()) return;
+                    if (removing) updateDevice(account, current =>
+                    {
+                        if (current.Id != device || current.Share || !current.Removing) return;
+                        current.Removing = false;
+                        current.RemovalCompleted = true;
+                    });
+                    else upload = (account, device, "웹에 측정값을 보냈습니다.");
+                }
+                catch (Exception e) when (!lifetime.IsCancellationRequested &&
+                    e is HttpRequestException or IOException or InvalidOperationException or UnauthorizedAccessException or JsonException or OperationCanceledException)
+                {
+                    if (!CurrentTransfer()) return;
+                    if (removing) deletions[deletionKey] = "failed";
+                    else upload = (account, device, "웹과 연결하지 못했습니다. 앱이 다시 시도합니다.");
+                }
+                finally
+                {
+                    if (removing && deletions.GetValueOrDefault(deletionKey) == "deleting") deletions.Remove(deletionKey);
+                }
             }
             finally { transfer.Release(); }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception e) when (e is HttpRequestException or IOException or InvalidOperationException or UnauthorizedAccessException or JsonException or OperationCanceledException)
-        {
-            cloudStatus = "웹과 연결하지 못했습니다. 앱이 다시 시도합니다.";
-        }
     }
     public void Dispose()
     {
