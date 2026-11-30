@@ -38,6 +38,7 @@ internal sealed class DesktopWidgetPlacement
     public double? Top { get; set; }
     public double? Width { get; set; }
     public double? Height { get; set; }
+    public WidgetMonitorAnchor? MonitorAnchor { get; set; }
 }
 
 internal sealed record WidgetWindowOptions(bool AlwaysOnTop = false, bool HideFromTaskbar = false,
@@ -101,6 +102,12 @@ internal sealed partial class HabitApp
     private string? pendingPanel;
     internal bool SessionRestored { get; private set; }
 
+    [DllImport("user32.dll")]
+    private static extern nint SetThreadDpiAwarenessContext(nint context);
+
+    // Keep WPF and native placement in the same coordinate space for the UI thread's lifetime.
+    internal static void EnablePerMonitorDpi() => SetThreadDpiAwarenessContext(-4); // Per-monitor v2.
+
     [STAThread]
     public static void Main(string[] args)
     {
@@ -113,6 +120,7 @@ internal sealed partial class HabitApp
             if (!startup) activation.Forward(panel);
             return;
         }
+        EnablePerMonitorDpi();
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary
         {

@@ -308,6 +308,16 @@ if (args is ["--desktop-layer-live"])
     DesktopLayerChecks.Run();
     return;
 }
+if (args is ["--desktop-layer-isolated"])
+{
+    DesktopLayerChecks.Run(exerciseExplorer: false);
+    return;
+}
+if (args is ["--widget-placement-live"])
+{
+    WidgetPlacementChecks.RunWindows();
+    return;
+}
 if (args is ["--mira-stage3-display-probe"])
 {
     var probe = new Thread(MiraBoxStage3Checks.RunMonitorProbe);
@@ -352,6 +362,7 @@ if (args is ["--widget-session-live", var phase, var directory, ..] &&
 }
 StartupChecks.Run();
 WidgetSessionChecks.CheckPreferences();
+WidgetPlacementChecks.Run();
 WidgetSessionChecks.CheckMenuWidgets();
 TemperatureChecks.CheckReadings();
 var adapter = Guid.NewGuid();

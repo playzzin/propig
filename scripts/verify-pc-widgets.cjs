@@ -1011,6 +1011,66 @@ async function checkAccountAndBridge() {
     await act(async () => view.unmount());
     window.location.search = '';
   }
+  window.__geuttunPcWidgetVisibility = true;
+  const setInterval = window.setInterval;
+  const clearInterval = window.clearInterval;
+  const polls = new Map();
+  window.setInterval = (callback, delay) => {
+    const id = setInterval(callback, delay);
+    if (delay === 4000) polls.set(id, callback);
+    return id;
+  };
+  window.clearInterval = id => { polls.delete(id); clearInterval(id); };
+  const visibility = (id, expanded) => bridge.dispatchEvent(new MessageEvent('message', {
+    data: { version: 1, requestId: id, type: 'pc-widget-visibility', expanded },
+  }));
+  const tick = () => { for (const poll of polls.values()) poll(); };
+  const reads = id => messages.filter(message => message.requestId === id && message.type === 'pc-widget-read').length;
+  const initialReads = reads(first);
+  const otherReads = reads(second);
+  let other;
+  try {
+    await act(async () => { view = create(element(Board, { requestId: first })); });
+    assert.deepEqual(messages.at(-1), { version: 1, requestId: first, type: 'pc-widget-visibility-ready' });
+    await act(async () => { visibility(first, false); visibility(second, true); tick(); });
+    assert.equal(reads(first), initialReads, 'a renderer connected while folded must not start polling');
+    assert.equal(polls.size, 0);
+    await act(async () => { other = create(element(Board, { requestId: second })); });
+    await act(async () => visibility(second, true));
+    assert.equal(reads(second), otherReads + 1);
+    await act(async () => visibility(first, true));
+    assert.equal(reads(first), initialReads + 1, 'unfolding triggers an immediate read');
+    await act(async () => { visibility(first, true); tick(); });
+    assert.equal(reads(first), initialReads + 2, 'duplicate expanded messages do not add intervals or immediate reads');
+    await act(async () => { visibility(first, false); tick(); });
+    assert.equal(polls.size, 1);
+    assert.equal(reads(first), initialReads + 2);
+    assert.equal(reads(second), otherReads + 3, 'folding one widget leaves the other polling');
+
+    await act(async () => { response(first, fixture); view.root.findByProps({ 'aria-expanded': false }).props.onClick(); });
+    await act(async () => view.root.findAllByType('button').find(button => renderedText(button) === '이 PC를 내 웹에 공유').props.onClick());
+    assert.deepEqual(messages.at(-1), { version: 1, requestId: first, type: 'pc-widget-action', target: 'share-on' });
+
+    await act(async () => { document.visibilityState = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); visibility(first, true); });
+    assert.equal(polls.size, 0);
+    await act(async () => { document.visibilityState = 'visible'; document.dispatchEvent(new Event('visibilitychange')); });
+    assert.equal(reads(first), initialReads + 3);
+    assert.equal(reads(second), otherReads + 4);
+
+    const reloaded = '1048cc23-ffb9-4203-a575-f7a5fc82505f';
+    await act(async () => view.update(element(Board, { requestId: reloaded })));
+    await act(async () => { visibility(first, true); visibility(reloaded, false); tick(); });
+    assert.equal(reads(reloaded), 0, 'a reconnected folded document never inherits old visibility');
+    await act(async () => visibility(reloaded, true));
+    assert.equal(reads(reloaded), 1);
+  } finally {
+    await act(async () => { view.unmount(); other?.unmount(); });
+    window.setInterval = setInterval;
+    window.clearInterval = clearInterval;
+    document.visibilityState = 'visible';
+    delete window.__geuttunPcWidgetVisibility;
+  }
+  console.log('PASS native widget polling pauses per collapsed document, resumes immediately, and keeps actions connected.');
   assert.equal(timers.size, 0, 'board timers stop on unmount');
 }
 

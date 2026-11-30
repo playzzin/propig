@@ -1,7 +1,43 @@
 using System.IO;
 using System.Text.Json;
+using System.Windows;
 
 namespace ProPig.Habits;
+
+internal sealed record WidgetMonitorAnchor(string? Device, double? X, double? Y)
+{
+    internal bool IsValid => !string.IsNullOrEmpty(Device) && X is double x && double.IsFinite(x) && Y is double y && double.IsFinite(y);
+}
+
+internal sealed record WidgetMonitor(nint Handle, string Device, Rect Pixels, Rect WorkPixels, double Scale, bool Primary)
+{
+    internal Rect Work => new(WorkPixels.Left / Scale, WorkPixels.Top / Scale, WorkPixels.Width / Scale, WorkPixels.Height / Scale);
+
+    internal static (WidgetMonitor Monitor, Point Position)? Restore(DesktopWidgetPlacement placement, IReadOnlyList<WidgetMonitor> monitors)
+    {
+        if (placement.MonitorAnchor is { IsValid: true } anchor)
+        {
+            var target = monitors.FirstOrDefault(monitor => monitor.Device == anchor.Device);
+            if (target == null) return null;
+            var work = target.Work;
+            return (target, new Point(work.Left + anchor.X!.Value, work.Top + anchor.Y!.Value));
+        }
+
+        if (placement.Left is not double left || placement.Top is not double top ||
+            !double.IsFinite(left) || !double.IsFinite(top)) return null;
+        // Older files stored absolute WPF DIPs with no originating monitor.
+        // Test each screen in its own scale. A primary match breaks ambiguous ties.
+        var legacy = monitors.OrderByDescending(monitor => monitor.Primary).FirstOrDefault(monitor =>
+            monitor.Pixels.Contains(new Point(left * monitor.Scale, top * monitor.Scale)) &&
+            left * monitor.Scale < monitor.Pixels.Right && top * monitor.Scale < monitor.Pixels.Bottom);
+        return legacy == null ? null : (legacy, new Point(left, top));
+    }
+
+    internal static Rect Fit(Rect work, Rect bounds) => new(
+        Math.Clamp(bounds.Left, work.Left, Math.Max(work.Left, work.Right - bounds.Width)),
+        Math.Clamp(bounds.Top, work.Top, Math.Max(work.Top, work.Bottom - bounds.Height)),
+        bounds.Width, bounds.Height);
+}
 
 internal class WidgetSelection
 {
