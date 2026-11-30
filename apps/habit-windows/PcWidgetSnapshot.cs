@@ -25,7 +25,7 @@ internal sealed record PcLocalMiraPage(string Id, int Number);
 internal sealed record PcLocalMiraProfile(string Id, string? Title, string PreferredPageId, PcLocalMiraPage[] Pages);
 internal sealed record PcLocalMiraLocation(string ProfileId, string PageId);
 internal sealed record PcLocalMiraMonitor(string Id, string Label);
-internal sealed record PcLocalMiraSettings(bool SyncDevice, string? MonitorId, PcLocalMiraMonitor[] Monitors);
+internal sealed record PcLocalMiraSettings(bool SyncDevice, string? MonitorId, PcLocalMiraMonitor[] Monitors, string? EffectiveMonitorId = null);
 internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage, long? LayoutId, string? ProfileTitle, PcLocalMiraKey[] Slots,
     PcLocalMiraProfile[] Profiles, PcLocalMiraLocation? DeviceActive, PcLocalMiraLocation? Selected, bool Following)
 {

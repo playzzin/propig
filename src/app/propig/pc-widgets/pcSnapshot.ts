@@ -63,6 +63,7 @@ type LocalMiraNavigation = {
 type LocalMiraSettings = {
   syncDevice: boolean;
   monitorId: string | null;
+  effectiveMonitorId: string | null;
   monitors: { id: string; label: string }[];
 };
 export type LocalMiraBox = {
@@ -164,7 +165,10 @@ function readMiraSettings(value: unknown): LocalMiraSettings | null {
     const label = hardwareLabel(row.label, 64);
     if (id && label && !monitors.has(id)) monitors.set(id, label);
   }
-  return { syncDevice: settings.syncDevice, monitorId: localMiraId(settings.monitorId),
+  const monitorId = localMiraId(settings.monitorId);
+  const effective = localMiraId(settings.effectiveMonitorId) ?? monitorId;
+  return { syncDevice: settings.syncDevice, monitorId,
+    effectiveMonitorId: effective && monitors.has(effective) ? effective : null,
     monitors: [...monitors].map(([id, label]) => ({ id, label })) };
 }
 

@@ -284,7 +284,7 @@
 .localMiraIdentity > strong { min-width: 0; overflow-wrap: anywhere; }
 .localMiraIdentity > svg, .localKeyIcon { color: var(--pc-accent); }
 .localMiraActions { gap: .32rem; }
-.localMira :is(.localMiraActions, .localMiraFooter, .miraProfileBar, .miraProfiles, .miraPages, .miraPager) > button {
+.localMira :is(.localMiraActions, .localMiraFooter, .miraProfileBar, .miraProfiles, .miraPages, .miraPager, .miraMonitorHeading, .miraMonitorButtons) > button {
   display: inline-flex;
   align-items: center;
   gap: .3rem;
@@ -303,8 +303,16 @@
 .miraLocalSettings { min-width: 0; padding: .3rem .45rem; border: 1px solid var(--pc-line); border-radius: .45rem; font-size: .75rem; }
 .miraLocalSettings summary { cursor: pointer; color: var(--pc-ink); }
 .miraLocalSettings label { display: flex; align-items: center; flex-wrap: wrap; gap: .42rem; margin-block: .35rem; }
-.miraLocalSettings select { min-width: 0; max-width: 100%; font: inherit; color: var(--pc-ink); background: var(--pc-surface); }
 .miraLocalSettings p, .miraLocalNotice { margin: 0; color: var(--pc-muted); font-size: .73rem; }
+.miraMonitors { display: grid; gap: .3rem; min-width: 0; }
+.miraMonitorHeading, .miraMonitorButtons { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; }
+.miraMonitorHeading { justify-content: space-between; color: var(--pc-muted); font-size: .75rem; }
+.miraMonitors button[data-effective], .miraMonitors button[aria-pressed='true'] {
+  border-color: var(--pc-accent);
+  background: color-mix(in srgb, var(--pc-accent) 14%, var(--pc-tile));
+}
+.miraMonitors button[data-effective]:not([aria-pressed='true']) { border-style: dashed; }
+.miraMonitorButtons > button[aria-disabled='true']:not([aria-pressed]) { color: var(--pc-muted); }
 .miraProfileBar {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -378,8 +386,10 @@
   background: transparent;
   color: var(--pc-ink);
 }
-.localMiraKeys button:hover { background: color-mix(in srgb, var(--pc-accent) 16%, transparent); }
-.localMiraKeys button[aria-disabled='true'] { cursor: wait; opacity: .65; }
+.localMiraKeys button:not([aria-disabled='true']):hover { background: color-mix(in srgb, var(--pc-accent) 16%, transparent); }
+.localMiraKeys > li[data-feedback] { border-color: var(--pc-accent); }
+.localMiraKeys > li[data-feedback='pending'] { border-style: dashed; cursor: wait; }
+.localMiraKeys > li[data-feedback='result'] { background: color-mix(in srgb, var(--pc-accent) 16%, var(--pc-tile)); }
 .localMiraKeys button:focus-visible { outline-offset: 1px; z-index: 1; }
 .localKeyFace :is(img, svg) { display: block; width: min(100%, 42px); height: 100%; max-height: 42px; object-fit: contain; }
 .localKeyTitle {

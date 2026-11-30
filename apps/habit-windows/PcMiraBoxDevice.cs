@@ -56,7 +56,7 @@ internal static class PcMiraBoxDevice
         internal string? PinKey => Serial == null ? null :
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{Model}/{Serial}")));
     }
-    private sealed record Command(string Target, string? Argument = null, bool Shell = false)
+    private sealed record Command(string Target, string? Argument = null, bool Shell = false, string? Shortcut = null)
     {
         internal ProcessStartInfo StartInfo()
         {
@@ -469,12 +469,13 @@ internal static class PcMiraBoxDevice
             Run(layout, index, connected, confirm, null).GetAwaiter().GetResult();
 
         internal Task<string> PressLocalOnMonitor(long layout, int index, Func<bool> connected, Func<string, bool> confirm,
-            PcMiraBoxMonitor monitor, string? monitorId, bool localOnly = false) => Run(layout, index, connected, confirm,
-                monitorId == null ? null : (start, kind, validate) => monitor.LaunchOnDisplay(start, kind, monitorId, dispatch, connected, validate),
+            PcMiraBoxMonitor monitor, string? monitorId, bool localOnly = false, nint hostMonitor = 0) => Run(layout, index, connected, confirm,
+                (command, kind, validate) => monitor.LaunchOnDisplay(command.StartInfo(), kind, monitorId, dispatch, connected,
+                    validate, hostMonitor, command.Shortcut),
                 localOnly);
 
         private async Task<string> Run(long layout, int index, Func<bool>? connected, Func<string, bool>? confirm,
-            Func<ProcessStartInfo, string, Func<string?>, Task<string>>? route, bool localOnly = false)
+            Func<Command, string, Func<string?>, Task<string>>? route, bool localOnly = false)
         {
             if (Interlocked.Exchange(ref running, 1) != 0) return "이전 MiraBox 키 요청을 처리 중입니다.";
             try
@@ -500,12 +501,12 @@ internal static class PcMiraBoxDevice
                 Task<string> placement;
                 lock (gate)
                 {
-                    var start = approvedKey.Command!.StartInfo();
-                    if (route != null && approvedKey.Label is "앱" or "웹") placement = route(start, approvedKey.Label, ValidateLaunch);
+                    var command = approvedKey.Command!;
+                    if (route != null && approvedKey.Label is "앱" or "웹" or "폴더") placement = route(command, approvedKey.Label, ValidateLaunch);
                     else
                     {
                         if (ValidateLaunch() is string error) return error;
-                        dispatch(start);
+                        dispatch(command.StartInfo());
                         return approvedKey.Label switch
                         {
                             "웹" => "기본 브라우저에 이 키의 웹 페이지 열기를 요청했습니다.",
@@ -875,8 +876,10 @@ internal static class PcMiraBoxDevice
     private static Command? App(string path)
     {
         string? argument = null;
+        string? shortcut = null;
         if (Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
         {
+            shortcut = path;
             var type = Type.GetTypeFromProgID("WScript.Shell");
             if (type == null) return null;
             dynamic? shell = null, link = null;
@@ -901,7 +904,7 @@ internal static class PcMiraBoxDevice
                 if (shell != null) Marshal.FinalReleaseComObject((object)shell);
             }
         }
-        return AllowedApps.Contains(path) ? new(path, argument) : null;
+        return AllowedApps.Contains(path) ? new(path, argument, Shortcut: shortcut) : null;
     }
 
     private static bool? PhysicalPresence(Selection device)

@@ -27,6 +27,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
     private readonly Button retry;
     private readonly DispatcherTimer timer;
     private readonly List<Button> commands = [];
+    private readonly Dictionary<int, Button> miraKeyButtons = new();
     private readonly TextBlock? clock, date;
     private readonly StackPanel? miraRows, miraOptions;
     private readonly Expander? settings;
@@ -39,6 +40,9 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
     private string? miraShape;
     private const int MiraTabsPerPage = 5;
     private int miraTabPage, selectedMiraTabPage = -1;
+    private int miraMonitorPage;
+    private string? effectiveMonitor;
+    private (long Layout, int Index)? keyFeedback;
     private (string? Profile, bool Following) miraSelection;
     private bool disposed;
 
@@ -239,6 +243,7 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         if (focus == null && Keyboard.FocusedElement is Button button && IsAncestorOf(button))
             focus = AutomationProperties.GetAutomationId(button);
         commands.Clear();
+        miraKeyButtons.Clear();
         miraRows!.Children.Clear();
         miraOptions!.Children.Clear();
         var canSelect = false;
@@ -246,13 +251,6 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         {
             miraOptions.Children.Add(Button(config.SyncDevice ? "기기 동기화 끄기" : "기기 동기화 켜기",
                 () => Run(config.SyncDevice ? "mira-sync-off" : "mira-sync-on"), command: true));
-            miraOptions.Children.Add(Label("실행 모니터 · " + (config.MonitorId == null ? "Windows 기본 위치" :
-                config.Monitors.FirstOrDefault(m => m.Id == config.MonitorId)?.Label ?? "선택한 모니터 연결 끊김")));
-            var displays = new WrapPanel();
-            displays.Children.Add(Button("Windows 기본 위치", () => Run("mira-monitor/default"), command: true));
-            foreach (var display in config.Monitors)
-                displays.Children.Add(Button(display.Label, () => Run("mira-monitor/" + display.Id), command: true));
-            miraOptions.Children.Add(displays);
             canSelect = !config.SyncDevice || deck.SyncRevision != null;
             AddMiraTabs(deck, canSelect, config.SyncDevice, focus);
             if (!canSelect) miraRows.Children.Add(Label("기기 동기화를 사용하려면 Stream Dock에서 연결된 XL을 선택하고 새로고침해 주세요."));
@@ -266,15 +264,100 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         {
             var name = $"{key.Index + 1} · {key.Title ?? key.Kind}";
             var runnable = deck.Online == true && layout.HasValue && key.Mode is "local" or "confirm" && key.Kind is "앱" or "폴더";
-            var keyButton = Button(name, () => Run($"mira-key/{layout}/{key.Index}"), command: runnable);
+            var keyButton = Button(name, () => Run($"mira-key/{layout}/{key.Index}", name, (layout!.Value, key.Index)));
             keyButton.IsEnabled = runnable;
+            AutomationProperties.SetAutomationId(keyButton, $"mira-key-{key.Index}");
+            if (runnable) miraKeyButtons.Add(key.Index, keyButton);
             keyButton.MaxWidth = 180;
             keyButton.ToolTip = name;
             keys.Children.Add(keyButton);
         }
         miraRows.Children.Add(keys);
+        if (deck.Settings is { } monitors) AddMiraMonitors(monitors, focus);
         miraRows.Children.Add(Button("Stream Dock 제어판", () => Run("mira-controls"), command: true));
         UpdateCommands();
+        if (focus != null) miraKeyButtons.Values.FirstOrDefault(button => AutomationProperties.GetAutomationId(button) == focus)?.Focus();
+    }
+
+    private void AddMiraMonitors(PcLocalMiraSettings config, string? focus)
+    {
+        var monitors = config.Monitors;
+        var selected = Array.FindIndex(monitors, screen => screen.Id == config.EffectiveMonitorId);
+        if (effectiveMonitor != config.EffectiveMonitorId)
+        {
+            effectiveMonitor = config.EffectiveMonitorId;
+            miraMonitorPage = Math.Max(0, selected) / MiraTabsPerPage;
+        }
+        var lastPage = Math.Max(0, monitors.Length - 1) / MiraTabsPerPage;
+        miraMonitorPage = Math.Clamp(miraMonitorPage, 0, lastPage);
+        var reason = config.MonitorId == null ? "자동" : config.MonitorId == config.EffectiveMonitorId ? "선택됨" : "선택한 화면 연결 끊김 · 대체 화면";
+        var heading = new WrapPanel();
+        heading.Children.Add(Label("실행 화면 · " + (selected < 0 ? "연결된 화면 확인 불가" : $"{monitors[selected].Label} ({reason})")));
+        var buttons = new Dictionary<string, Button>();
+        Button Add(Panel row, string id, string label, Func<Task> action, bool command = false)
+        {
+            var button = Button(label, action, command);
+            AutomationProperties.SetAutomationId(button, id);
+            row.Children.Add(button);
+            buttons.Add(id, button);
+            return button;
+        }
+        var automatic = Add(heading, "mira-monitor-default", "자동", () => config.MonitorId == null
+            ? Task.CompletedTask : Run("mira-monitor/default"), command: true);
+        AutomationProperties.SetName(automatic, config.MonitorId == null ? "위젯 화면 자동 선택 · 선택됨" : "위젯 화면 자동 선택");
+        if (config.MonitorId == null) automatic.SetResourceReference(BorderBrushProperty, "HabitMint");
+        miraRows!.Children.Add(heading);
+        if (monitors.Length == 0) return;
+        var displays = new WrapPanel();
+        AutomationProperties.SetName(displays, "실행 모니터");
+        void Pager(int step, string id, string label, string glyph)
+        {
+            var target = miraMonitorPage + step;
+            var pager = Add(displays, id, glyph, () => { miraMonitorPage = target; RenderMira(id); return Task.CompletedTask; });
+            pager.IsEnabled = target >= 0 && target <= lastPage;
+            pager.ToolTip = $"{label} · {miraMonitorPage + 1} / {lastPage + 1}";
+            AutomationProperties.SetName(pager, label);
+        }
+        if (lastPage > 0) Pager(-1, "mira-monitor-previous", "이전 모니터 목록", "‹");
+        var first = miraMonitorPage * MiraTabsPerPage;
+        for (var index = first; index < Math.Min(first + MiraTabsPerPage, monitors.Length); index++)
+        {
+            var monitor = monitors[index];
+            var isTarget = selected == index;
+            var isPicked = config.MonitorId == monitor.Id;
+            var button = Add(displays, monitor.Id, monitor.Label, () => isPicked
+                ? Task.CompletedTask : Run("mira-monitor/" + monitor.Id), command: true);
+            if (isTarget) button.SetResourceReference(BorderBrushProperty, "HabitMint");
+            AutomationProperties.SetName(button, monitor.Label + (isPicked ? " · 선택됨" :
+                isTarget ? config.MonitorId == null ? " · 자동 실행 화면" : " · 대체 실행 화면" : ""));
+            var current = index;
+            button.PreviewKeyDown += (_, e) =>
+            {
+                var target = e.Key switch
+                {
+                    Key.Left or Key.Up => current - 1,
+                    Key.Right or Key.Down => current + 1,
+                    Key.Home => 0,
+                    Key.End => monitors.Length - 1,
+                    Key.PageUp => current - MiraTabsPerPage,
+                    Key.PageDown => current + MiraTabsPerPage,
+                    _ => int.MinValue
+                };
+                if (target == int.MinValue) return;
+                e.Handled = true;
+                target = Math.Clamp(target, 0, monitors.Length - 1);
+                if (target / MiraTabsPerPage == miraMonitorPage) buttons[monitors[target].Id].Focus();
+                else
+                {
+                    miraMonitorPage = target / MiraTabsPerPage;
+                    RenderMira(monitors[target].Id);
+                }
+            };
+        }
+        if (lastPage > 0) Pager(1, "mira-monitor-next", "다음 모니터 목록", "›");
+        miraRows.Children.Add(displays);
+        if (focus != null && buttons.TryGetValue(focus, out var nextFocus))
+            (nextFocus.IsEnabled ? nextFocus : buttons[monitors[first].Id]).Focus();
     }
 
     private void AddMiraTabs(PcLocalMiraBox current, bool canSelect, bool sync, string? focus)
@@ -475,24 +558,44 @@ internal sealed class LocalPcWidgetView : ScrollViewer, IDisposable
         if (disposed) return;
         var permitted = canRun?.Invoke() == true;
         foreach (var button in commands) button.IsEnabled = permitted && !IsRunning;
+        foreach (var (index, button) in miraKeyButtons)
+        {
+            button.IsEnabled = permitted;
+            var highlighted = keyFeedback is { } key && key.Layout == deck?.LayoutId && key.Index == index;
+            if (highlighted)
+            {
+                button.SetResourceReference(BorderBrushProperty, "HabitMint");
+                button.SetResourceReference(BackgroundProperty, IsRunning ? "HabitWidgetSurface" : "HabitLine");
+                button.Cursor = IsRunning ? Cursors.Wait : Cursors.Hand;
+            }
+            else
+            {
+                button.ClearValue(BorderBrushProperty);
+                button.ClearValue(BackgroundProperty);
+                button.ClearValue(CursorProperty);
+            }
+            AutomationProperties.SetHelpText(button, highlighted ? result.Text : "");
+        }
         retry.IsEnabled = !IsRunning;
         if (localWarning != null)
             localWarning.Text = permitted ? "" : "Windows 동작을 사용하려면 기존 계정으로 연결해 주세요.";
     }
 
-    private async Task Run(string target)
+    private async Task Run(string target, string? keyName = null, (long Layout, int Index)? key = null)
     {
         if (IsRunning || !Expanded || canRun?.Invoke() != true || execute == null) return;
         IsRunning = true;
-        result.Text = "Windows에 요청하는 중…";
+        keyFeedback = key;
+        string Format(string message) => keyName == null ? message : $"{keyName} · {message}";
+        result.Text = Format(key == null ? "Windows에 요청하는 중…" : "실행을 요청하고 창 위치를 확인하는 중…");
         UpdateCommands();
-        try { result.Text = await execute(target); }
+        try { result.Text = Format(await execute(target)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
-        { result.Text = "Windows 요청의 결과를 확인하지 못했습니다."; }
+        { result.Text = Format("Windows 요청의 결과를 확인하지 못했습니다."); }
         finally
         {
             IsRunning = false;
-            if (!disposed) { Refresh(); ActionFinished?.Invoke(); }
+            if (!disposed) { Refresh(); UpdateCommands(); ActionFinished?.Invoke(); }
         }
     }
 
