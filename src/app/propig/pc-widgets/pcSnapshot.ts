@@ -53,6 +53,8 @@ export type LocalMiraKey = {
   unavailableReason: 'physical-only' | 'local-target-unavailable' | 'plugin-unavailable' | 'plugin-unsupported' | 'plugin-unresponsive' | null;
   state: 'running' | 'completed' | 'failed' | 'confirmation-needed' | null;
   detail?: string;
+  accent?: string;
+  group?: string;
   animation?: 'google' | 'youtube' | 'propig';
 };
 export type LocalMiraPage = { id: string; number: number };
@@ -213,8 +215,10 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
       hardwareLabel(key.detail, 72) : null;
     const animation = kind === '웹' && (key.animation === 'google' || key.animation === 'youtube' || key.animation === 'propig') ?
       key.animation : null;
-    slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art: plugin ? null : art, mode, unavailableReason, state,
-      ...(detail && { detail }), ...(animation && { animation }) });
+    const accent = kind === 'Codex' && typeof key.accent === 'string' && /^#[0-9a-f]{6}$/i.test(key.accent) ? key.accent : null;
+    const group = kind === 'Codex' ? hardwareLabel(key.group, 48) : null;
+    slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art, mode, unavailableReason, state,
+      ...(detail && { detail }), ...(animation && { animation }), ...(accent && { accent }), ...(group && { group }) });
   }
   const status = fields(deck.status);
   const hasCodex = [...slots.values()].some(key => key.kind === 'Codex' && (!key.unavailableReason || key.unavailableReason === 'plugin-unresponsive'));

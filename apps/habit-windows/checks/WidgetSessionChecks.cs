@@ -146,7 +146,7 @@ internal static class WidgetSessionChecks
             "Quick Todo snapshots must use a separate persistent Windows account profile.");
         var wide = new Dictionary<string, Size>
         {
-            ["clock"] = new(420, 440), ["calendar"] = new(470, 470), ["system"] = new(520, 510), ["mirabox"] = new(900, 680),
+            ["clock"] = new(420, 440), ["calendar"] = new(470, 470), ["system"] = new(520, 510), ["mirabox"] = new(1019, 657),
             ["todo-planner"] = new(900, 680)
         };
         foreach (var (id, size) in wide)
@@ -468,7 +468,7 @@ internal static class WidgetSessionChecks
             if (data.type === 'workspace-session') window.sessionReady = data.customToken === 'fixture-session';
             else receive.push(data);
         });
-        post('workspace-ready', {offlineTodo: window.__geuttunTodoCache === true, miraPresentation: true});
+        post('workspace-ready', {offlineTodo: window.__geuttunTodoCache === true, miraPresentation: true, miraSkinSurface: true});
         </script>
         """;
 
@@ -584,20 +584,33 @@ internal static class WidgetSessionChecks
             var local = Visuals<LocalPcWidgetView>(window).Single();
             await WaitFor(() => local.IsVisible && Visuals<Button>(local).Any(button => button.IsEnabled &&
                 AutomationProperties.GetName(button) == "다음 프로필 목록"), "MiraBox fallback scene pager did not open.");
-            bool ShowsLocation(string location) => Visuals<TextBlock>(local).Any(label => label.IsVisible && label.Text == location);
+            bool ShowsLocation(string location) => Visuals<TextBlock>(local).Any(label => label.IsVisible &&
+                (label.Text == location || label.ToolTip is string details && details.Split('\n').Contains(location)));
             bool HasIndicator<T>(string name) where T : Shapes.Shape =>
                 Visuals<T>(NamedButton(local, name)).Any(shape => shape.IsVisible && shape.Fill != null && shape.ActualWidth > 0 && shape.ActualHeight > 0);
             const string activeLabel = "기기 활성 · Scene 01 · 2페이지";
             Check(ShowsLocation("위젯 표시 · Scene 01 · 2 / 2 페이지") && ShowsLocation(activeLabel) &&
                 HasIndicator<Shapes.Rectangle>("Scene 01 · 선택됨 · 기기 활성") && HasIndicator<Shapes.Ellipse>("Scene 01 · 선택됨 · 기기 활성"),
                 "While following the XL, its tab shows the selected underline and the device-active dot together.");
+            ClickButton(NamedButton(local, "이전 페이지"));
+            await WaitFor(() => ShowsLocation("위젯 표시 · Scene 01 · 1 / 2 페이지"), "Local browsing did not select the first page.");
+            ClickButton(NamedButton(local, "Scene 02"));
+            await WaitFor(() => ShowsLocation("위젯 표시 · Scene 02 · 1 / 1 페이지"), "Local browsing did not change profiles.");
+            ClickButton(NamedButton(local, "Scene 01 · 기기 활성"));
+            await WaitFor(() => ShowsLocation("위젯 표시 · Scene 01 · 1 / 2 페이지") && ShowsLocation(activeLabel),
+                "Returning to a profile restores its locally browsed page while the hardware stays on its own page.");
+            ClickButton(NamedButton(local, "기기 활성 페이지로 돌아가기"));
+            await WaitFor(() => ShowsLocation("위젯 표시 · Scene 01 · 2 / 2 페이지"), "Follow must clear the local choice on the device profile.");
             ClickButton(NamedButton(local, "Scene 02"));
             await WaitFor(() => ShowsLocation("위젯 표시 · Scene 02 · 1 / 1 페이지") && ShowsLocation(activeLabel) &&
                 HasIndicator<Shapes.Rectangle>("Scene 02 · 선택됨") && HasIndicator<Shapes.Ellipse>("Scene 01 · 기기 활성"),
                 "The fallback shows the pinned scene and page and the different active scene and page with their indicators.");
             Check(!HasIndicator<Shapes.Ellipse>("Scene 02 · 선택됨") && !HasIndicator<Shapes.Rectangle>("Scene 01 · 기기 활성"),
                 "The underline only marks the pinned profile and the dot only marks the active device profile.");
-            for (var step = 0; step < 3; step++) ClickButton(NamedButton(local, "다음 프로필 목록"));
+            ClickButton(NamedButton(local, "다음 프로필 목록"));
+            Check(NamedButton(local, "Scene 02 · 선택됨").IsVisible && NamedButton(local, "Scene 06").IsVisible,
+                "One step reveals profiles 2–6 without selecting or switching the hardware.");
+            for (var step = 1; step < 13; step++) ClickButton(NamedButton(local, "다음 프로필 목록"));
             ClickButton(NamedButton(local, "Scene 18"));
             await WaitFor(() => ShowsLocation("위젯 표시 · Scene 18 · 1 / 1 페이지") && ShowsLocation(activeLabel) &&
                 HasIndicator<Shapes.Rectangle>("Scene 18 · 선택됨"), "The WPF pager keeps both locations visible when the active tab is off-screen.");
@@ -609,7 +622,7 @@ internal static class WidgetSessionChecks
                 !hardwareKey.IsEnabled && AutomationProperties.GetHelpText(hardwareKey).Contains("Stream Dock"),
                 "The fallback keeps individual key reasons available without adding extra lines to the keypad.");
             var grid = Visuals<System.Windows.Controls.Primitives.UniformGrid>(local).Single(item => item.Children.Count == 32);
-            Check(grid.Columns == 8 && grid.Rows == 4 && grid.Children[31] is Shapes.Ellipse &&
+            Check(grid.Columns == 8 && grid.Rows == 4 && grid.Children[31] is Border { Child: TextBlock { Text: "·" } } &&
                 AutomationProperties.GetAutomationId((Button)grid.Children[1]) == "mira-key-1",
                 "The fallback preserves the positions of all 32 slots, including empty slots.");
             Check(ShowsLocation("실행 화면 · 1 · 기본 (자동)") &&
@@ -625,19 +638,19 @@ internal static class WidgetSessionChecks
             ClickButton(NamedButton(local, "다음 모니터 목록"));
             ClickButton(NamedButton(local, "7 · 왼쪽"));
             await WaitFor(() => ShowsLocation("실행 화면 · 7 · 왼쪽 (선택됨)"), "The WPF monitor selection was not applied.");
-            ClickButton(NamedButton(local, "1 · 폴더"));
+            ClickButton(NamedButton(local, "1 · launch-fixture"));
             await WaitFor(() => launches.Count == 1, "The WPF fallback did not dispatch the pinned folder.");
-            var pressedKey = NamedButton(local, "1 · 폴더");
-            var otherKey = NamedButton(local, "3 · 폴더");
+            var pressedKey = NamedButton(local, "1 · launch-fixture");
+            var otherKey = NamedButton(local, "3 · launch-fixture");
             Check(pressedKey.Cursor == System.Windows.Input.Cursors.Wait && otherKey.IsEnabled &&
                 otherKey.Cursor != System.Windows.Input.Cursors.Wait && launches[0].Arguments == $"/n,\"{target}\"",
                 "The WPF action tracks the exact folder and only the pressed key is pending.");
             ClickButton(otherKey);
             Check(launches.Count == 1, "A second WPF key cannot launch while the first request is pending.");
             placed.SetResult(true);
-            await WaitFor(() => ShowsLocation("1 · 폴더 · 7 · 왼쪽에서 창을 확인했습니다."), "The WPF fallback did not show the key and result.");
-            Check(NamedButton(local, "7 · 작성창 포커스 · 완료").IsEnabled, "The signed-in WPF fallback shows the safe Codex completion state.");
-            ClickButton(NamedButton(local, "6 · 알림"));
+            await WaitFor(() => ShowsLocation("1 · launch-fixture · 7 · 왼쪽에서 창을 확인했습니다."), "The WPF fallback did not show the key and result.");
+            Check(NamedButton(local, "7 · 작성창 · 완료").IsEnabled, "The signed-in WPF fallback shows the safe Codex completion state.");
+            ClickButton(NamedButton(local, "6 · 알림 3"));
             await WaitFor(() => plugins.Launches.Count == 1 && !local.IsRunning, "The WPF fallback did not complete the GitHub launcher fixture.");
             Check(approvals.SequenceEqual([(5, "GitHub · 알림")]) && plugins.Launches[0].Environment["MIRABOX_TARGET_DISPLAY"] == "DISPLAY7",
                 "The WPF GitHub key confirms and resolves the persisted monitor.");

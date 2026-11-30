@@ -83,7 +83,7 @@ internal static class MiraBoxStage3Checks
             Check(Enumerable.Range(0, 6).All(i => keys[i].Mode == "local") && keys[3].Kind == "폴더" && keys[5].Kind == "폴더",
                 "A trusted XL supports existing direct, environment, shortcut, folder and drive targets.");
             Check(Enumerable.Range(8, paths.Length - 8).All(i => keys[i].UnavailableReason == "local-target-unavailable") &&
-                keys[30].Title == "www.example.invalid" && new[] { 28, 29, 31 }.All(i => keys[i].UnavailableReason == "physical-only"),
+                keys[30].Title == "example.invalid" && new[] { 28, 29, 31 }.All(i => keys[i].UnavailableReason == "physical-only"),
                 "Malformed, unsupported, unregistered and remote targets have a reason. Web labels use only the validated host.");
             var shared = new PcMiraBoxDevice.Reader(root, starts.Add, presence: () => true).Read()!;
             Check(shared.Slots.Where(slot => slot.Index is 0 or 1 or 2 or 3 or 6 or 7).All(slot => !slot.Runnable) &&
@@ -250,11 +250,11 @@ internal static class MiraBoxStage3Checks
         var store = new PcMiraBoxPreferenceStore(root, "fixture-user");
         var other = new PcMiraBoxPreferenceStore(root, "another-fixture-user");
         Check(!store.Read().SyncDevice && store.Read().MonitorId == null, "New preferences start in local browse and automatic placement mode.");
-        var (primary, display) = PcMiraBoxMonitor.LabelDisplays([
+        var (display, primary) = PcMiraBoxMonitor.LabelDisplays([
             new(new string('2', 32), "FIXTURE_LEFT", "", 22, Bounds: new Rectangle(-1024, 0, 1024, 768)),
             new(new string('1', 32), "FIXTURE_PRIMARY", "", 11, true, new Rectangle(0, 0, 1920, 1080))
         ]) is [var first, var second] ? (first, second) : throw new InvalidOperationException("Expected two displays.");
-        Check(primary.Label == "1 · 기본" && display.Label == "2 · 왼쪽", "Labels describe physical positions relative to the primary screen.");
+        Check(display.Label == "1 · 왼쪽" && primary.Label == "2 · 기본", "Screen numbers follow desktop coordinates, with directions relative to the primary.");
         store.SetMonitor(display.Id);
         store.SetSync(true);
         var reopened = new PcMiraBoxPreferenceStore(root, "fixture-user");

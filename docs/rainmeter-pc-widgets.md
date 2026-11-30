@@ -61,3 +61,19 @@ REA 증거 식별자 접두어
 화면 검증은 `npm run verify:pc-widgets`, 연결 복원 검증은 `scripts/rainmeter/Test-ProPigMeasures.ps1 -InstallerOnly`로 실행한다. Lua 5.1 실행기를 가진 환경에서는 `-LuaExe <경로>`로 수집과 키 유효성 검사까지 실행한다. 실제 스킨의 사본까지 검사하려면 `-SampleSkinRoot <Neon Glass 폴더>`를 추가한다.
 
 구현에 사용한 공식 계약은 [Rainmeter 명령](https://docs.rainmeter.net/manual/bangs/)과 [Windows 패키지의 프로토콜 활성화](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/desktop-to-uwp-extensions#start-your-application-by-using-a-protocol)에서 확인할 수 있다.
+
+## 5. 독립 MiraBox XL 위젯 인수 기준
+
+비교 기준은 9950X에 설치된 **Neon Glass MiraBox 1.3**이다. `MiraBox.ini`는 좌표와 클릭 영역을, `Palette.inc`는 색을 정한다. `MiraBox.lua`는 표시할 페이지와 실제 장치 페이지를 추적하고 입력을 처리한다. `MiraBox.exe`는 Stream Dock의 프로필·페이지·슬롯과 플러그인 상태를 읽는다. 조사한 도우미의 SHA-256은 `3d77840283e826892025582c3655c023277382bc33e3c7bcb906be02e6208fb8`, REA 관리 어셈블리 증거는 `ev_890f306b9ffd`이다.
+
+| 확인할 동작 | 원본에서 확인한 기준 | Windows 위젯에서 관찰할 결과 |
+| --- | --- | --- |
+| 창 크기와 키 좌표 | 기준 면적 802×514, 격자 시작 (21, 120), 셀 88×70, 간격 8. `renderScene`은 인덱스 0부터 31까지 순회한다. | 창을 줄이거나 다시 넓혀도 XL의 8열·4행이 유지된다. 빈 키는 같은 자리에 배경과 점이 보인다. 8번과 9번 키는 첫 줄 끝과 다음 줄 시작, 32번 키는 오른쪽 아래에 남는다. |
+| 프로필과 페이지 | `MoveTabs`는 최대 다섯 개가 보이는 탭 목록을 한 칸 민다. `SelectTab`과 `MovePage`가 선택을 처리한다. | 탭 목록의 휠과 좌우 목록 화살표로 1–5번에서 2–6번을 볼 수 있다. 선택된 프로필, 실제 장치 프로필과 페이지는 유지된다. 동기화를 끄고 다른 탭으로 갔다가 돌아오면 그 프로필에서 보고 있던 페이지가 열린다. 페이지 화살표는 첫 페이지와 마지막 페이지에서 멈춘다. |
+| 기기 따라가기와 동기화 | `renderTabs`는 보고 있는 프로필을 밑줄로, 기기에서 열린 프로필을 점으로 표시한다. `FollowDevice`는 고정을 풀고 장치 페이지를 표시한다. | 동기화를 끄고 다른 프로필을 눌렀을 때 두 표시가 분리된다. 따라가기를 누르면 다시 같은 페이지가 열린다. 동기화를 켠 상태에서 사용자가 프로필·페이지를 선택하면 장치 응답을 확인한다. |
+| 키 그림과 상태 | 일반 키 아이콘은 40단위, Codex 그림은 32단위다. `renderCodexTile`은 상태 색과 상세 텍스트를 결정한다. GitHub 헤더와 하단 문구는 플러그인의 조회 결과를 사용한다. | 등록된 그림, 이름, 상태, 마우스를 올렸을 때의 설명이 그 키와 일치한다. Codex의 상태가 있으면 상태 색과 문구가 보인다. Google·YouTube·ProPig 키는 동작 줄이기 설정에 따라 애니메이션이나 정지 그림으로 표시된다. |
+| 실행 모니터와 피드백 | 키 아래에 실행 모니터와 하단 한 줄이 있다. `ScrollMonitors`는 보이는 다섯 칸을 한 칸씩 민다. `SelectMonitor`가 실행 위치를 저장한다. | 모니터 줄을 스크롤해도 대상이 바뀌지 않는다. 직접 선택한 모니터가 강조된다. 실행·대기·오류 메시지는 해당 키와 페이지를 구별할 수 있게 표시된다. |
+
+Google·YouTube·ProPig는 `MiraBox.lua`가 선택한 원본 PNG를 각각 48프레임 순서로 묶어 제공한다. Google·YouTube 원본은 256×256, ProPig 원본은 128×128이다. 원본의 `WebIconTimer`는 1초 갱신마다 60ms 간격의 16회 반복을 요청한다.
+
+`npm run verify:pc-widgets`는 스냅샷 해석과 명령 전달을, `node scripts/verify-pc-widgets.cjs --responsive`는 Chromium에서 데스크톱 패널의 키 배치, 휠 입력, 움직이는 아이콘과 창 조작을 검사한다. 테스트의 장치 응답은 격리한 예시 프로필에서 제공한다. 실기 인수 때는 설치본에서 연결된 XL의 활성 페이지·키 번호를 대조하고, 실행 결과는 확인에 사용할 키를 직접 눌러 기록한다. 실제 프로필의 키 이름·그림·실행 대상은 해당 PC에서만 확인한다.

@@ -1,0 +1,112 @@
+<UserControl x:Class="ProPig.Habits.MiraBoxSkin" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="Malgun Gothic" Foreground="#F2F8FF">
+    <UserControl.Resources>
+        <LinearGradientBrush x:Key="PanelGlass" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#FA1D2F43" Offset="0"/>
+            <GradientStop Color="#FC111E30" Offset=".58"/>
+            <GradientStop Color="#FB1B2136" Offset="1"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="GlassRim" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#CD99C1D6" Offset="0"/>
+            <GradientStop Color="#A05E7999" Offset="1"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="TileSurface" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#C8263B51" Offset="0"/>
+            <GradientStop Color="#E51C2B41" Offset="1"/>
+        </LinearGradientBrush>
+        <Style x:Key="Chip" TargetType="Button">
+            <Setter Property="Background" Value="#C82A3E54"/>
+            <Setter Property="BorderBrush" Value="#797092B3"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="#F2F8FF"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Plate" Background="{TemplateBinding Background}" CornerRadius="8"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                              Margin="{TemplateBinding Padding}" RecognizesAccessKey="False"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Plate" Property="Background" Value="#ED29536B"/>
+                                <Setter TargetName="Plate" Property="BorderBrush" Value="#AE6DF6FF"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Plate" Property="BorderBrush" Value="#A2F4FF"/>
+                                <Setter TargetName="Plate" Property="BorderThickness" Value="2"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Plate" Property="Background" Value="#ED255362"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Tile" TargetType="Button" BasedOn="{StaticResource Chip}">
+            <Setter Property="Margin" Value="4"/>
+            <Setter Property="Background" Value="{StaticResource TileSurface}"/>
+            <Setter Property="BorderBrush" Value="#627094B6"/>
+        </Style>
+        <Style x:Key="HeaderButton" TargetType="Button" BasedOn="{StaticResource Chip}">
+            <Setter Property="Width" Value="31"/><Setter Property="Height" Value="31"/>
+            <Setter Property="Canvas.Top" Value="19"/>
+        </Style>
+    </UserControl.Resources>
+    <Viewbox Stretch="Uniform" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+        <Canvas x:Name="DeckCanvas" Width="802" Height="514" Background="Transparent">
+            <Border Canvas.Left="9" Canvas.Top="12" Width="784" Height="494" CornerRadius="21" Background="#6E030A14"/>
+            <Border Canvas.Left="9" Canvas.Top="8" Width="784" Height="498" CornerRadius="20" Background="{StaticResource PanelGlass}"
+                    BorderThickness="1.15" BorderBrush="{StaticResource GlassRim}"/>
+            <Rectangle Canvas.Left="28" Canvas.Top="9" Width="132" Height="1.2">
+                <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                    <GradientStop Color="#977EE1E7" Offset="0"/><GradientStop Color="#007EE1E7" Offset="1"/>
+                </LinearGradientBrush></Rectangle.Fill>
+            </Rectangle>
+            <Path Data="M23,60 H779 M23,108 H779 M23,436 H779 M23,479 H779" Stroke="#3B7D9FBE"/>
+            <Border x:Name="DragGrip" Canvas.Left="18" Canvas.Top="12" Width="505" Height="44" Background="Transparent">
+                <TextBlock Text="미라박스" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="23" FontWeight="Bold"/>
+            </Border>
+            <TextBlock x:Name="StatusText" Canvas.Left="181" Canvas.Top="25" Width="337" Height="23"
+                       IsHitTestVisible="True" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <Button x:Name="Gear" Canvas.Left="530" Style="{StaticResource HeaderButton}" ToolTip="위젯 설정" AutomationProperties.Name="위젯 설정">
+                <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Button>
+            <Button x:Name="Follow" Canvas.Left="568" Style="{StaticResource HeaderButton}">
+                <Path Width="18" Height="18" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.5" Data="M1,1 H18 V14 H1 Z M9.5,14 V18 M5,18 H14" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Button>
+            <Button x:Name="Sync" Canvas.Left="606" Style="{StaticResource HeaderButton}">
+                <Path Width="18" Height="16" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.5" Data="M1,5 H17 L13,1 M17,13 H1 L5,17" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Button>
+            <Button x:Name="Reload" Canvas.Left="647" Style="{StaticResource HeaderButton}" Width="90" ToolTip="Stream Dock 버튼 다시 읽기" AutomationProperties.Name="새로고침">
+                <TextBlock Text="새로고침" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Button>
+            <Button x:Name="Dismiss" Canvas.Left="747" Style="{StaticResource HeaderButton}" Background="#CA332B4C" BorderBrush="#74A586DA"
+                    ToolTip="미라박스 닫기" AutomationProperties.Name="미라박스 닫기">
+                <TextBlock Text="×" FontFamily="Segoe UI" FontSize="21" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Button>
+            <StackPanel x:Name="Profiles" Canvas.Left="23" Canvas.Top="66" Orientation="Horizontal" Height="34" AutomationProperties.Name="MiraBox 프로필"/>
+            <StackPanel x:Name="ProfileArrows" Canvas.Left="557" Canvas.Top="66" Orientation="Horizontal" Height="34"/>
+            <Grid x:Name="Pages" Canvas.Left="632" Canvas.Top="66" Width="147" Height="34"/>
+            <UniformGrid x:Name="Keys" Canvas.Left="17" Canvas.Top="116" Width="768" Height="312" Columns="8" Rows="4" AutomationProperties.Name="선택한 페이지 키 배치"/>
+            <TextBlock x:Name="MonitorTitle" Text="실행 모니터" Canvas.Left="29" Canvas.Top="447" FontSize="13" FontWeight="Bold"/>
+            <StackPanel x:Name="Monitors" Canvas.Left="138" Canvas.Top="443" Height="28" Orientation="Horizontal" AutomationProperties.Name="실행 모니터"/>
+            <StackPanel x:Name="MonitorArrows" Canvas.Left="734" Canvas.Top="443" Height="28" Orientation="Horizontal"/>
+            <TextBlock x:Name="Footer" Canvas.Left="29" Canvas.Top="485" Width="744" Height="18" FontSize="12"
+                       Foreground="#ADC0D4" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+            <Button x:Name="Recover" Canvas.Left="613" Canvas.Top="480" Width="167" Height="25" Visibility="Collapsed" Style="{StaticResource Chip}"/>
+        </Canvas>
+    </Viewbox>
+</UserControl>
