@@ -141,7 +141,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         Action<string>? openPcPanel = null, Action? currentMenuChanged = null,
         Action<MemoWindowTarget>? openMemo = null, MemoWindowTarget? memo = null,
         Func<string, CancellationToken, Task<string>>? createWorkspaceSession = null,
-        Func<PcMiraBoxPreferenceStore, PcMiraBoxDevice.Reader>? createMiraReader = null)
+        Func<PcMiraBoxPreferenceStore, PcMiraBoxDevice.Reader>? createMiraReader = null,
+        PcMiraBoxMonitor? miraMonitor = null)
     {
         entry = new Uri(FirebaseHabits.WebOrigin + (memo == null ? EntryPath(surface) : "/propig/desktop/memo" + memo.Query));
         this.firebase = firebase;
@@ -153,7 +154,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         {
             miraPreferences = new(firebase.DataDirectory, uid);
             localMiraBox = (createMiraReader ?? PcMiraBoxDevice.CreateLocalReader)(miraPreferences);
-            miraMonitors = new();
+            miraMonitors = miraMonitor ?? new();
         }
         if (surface == DesktopSurface.Memo)
         {
@@ -580,7 +581,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         var mira = localMiraBox?.ReadLocal(includeArt);
         if (mira == null || miraPreferences == null || miraMonitors == null || firebase.Uid != AccountUid || reconnectRequired) return mira;
         var preferences = miraPreferences.Read();
-        return mira with { Settings = new(preferences.SyncDevice, preferences.MonitorId, miraMonitors.Options()) };
+        var window = Window.GetWindow(this);
+        return mira with { Settings = miraMonitors.Settings(preferences.SyncDevice, preferences.MonitorId,
+            window == null ? 0 : ProPigWindow.GetMonitor(window)) };
     }
 
     private bool CanUseLocal() => !disposed && !reconnectRequired && host.ShowingLocal &&

@@ -136,7 +136,8 @@ internal sealed class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid
 
     internal Task<string> PressLocalMiraKey(PcMiraBoxDevice.Reader reader, Window? owner, long layout, int index, Func<bool> connected,
         PcMiraBoxMonitor monitor, string? monitorId, bool localOnly = false) =>
-        reader.PressLocalOnMonitor(layout, index, connected, label => ConfirmKey(owner, index, label), monitor, monitorId, localOnly);
+        reader.PressLocalOnMonitor(layout, index, connected, label => ConfirmKey(owner, index, label), monitor, monitorId, localOnly,
+            owner == null ? 0 : ProPigWindow.GetMonitor(owner));
 
     private static bool ConfirmKey(Window? owner, int index, string label)
     {

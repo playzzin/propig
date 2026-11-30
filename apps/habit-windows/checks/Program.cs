@@ -133,7 +133,7 @@ static void CheckLocalDeck(string root)
     }
     Check(reader.ReadLocal(includeArt: false).Slots.All(slot => slot.Art == null), "The native key list needs no image decoding.");
     var offlineCount = requests.Count;
-    var monitor = new PcMiraBoxMonitor();
+    var monitor = new PcMiraBoxMonitor(() => []);
     foreach (var index in new[] { 7, 30 })
         reader.PressLocalOnMonitor(id, index, () => true, _ => throw new InvalidOperationException("Offline web keys cannot request approval."),
             monitor, null, localOnly: true).GetAwaiter().GetResult();
@@ -283,7 +283,7 @@ static void CheckMiraBrowsing(string root)
     reader.PressLocal(manual.LayoutId!.Value, 7, () => true, _ => false);
     Check(launches.Count == 1 && launches[0].FileName == "https://example.test/fixture-only-target/second/c",
         "A browsed key resolves to its displayed local page while the device's active profile is unchanged.");
-    var monitor = new PcMiraBoxMonitor();
+    var monitor = new PcMiraBoxMonitor(() => []);
     foreach (var index in new[] { 7, 8, 9 })
         reader.PressLocalOnMonitor(manual.LayoutId.Value, index, () => true, _ => false, monitor, null, localOnly: true).GetAwaiter().GetResult();
     Check(launches.Count == 2 && launches[1].ArgumentList.Single() == root, "Offline browsing runs only the permitted local folder.");
