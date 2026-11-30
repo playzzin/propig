@@ -325,8 +325,9 @@ internal static class PcMiraBoxDevice
                     var active = ReadActive();
                     if (active != null)
                     {
-                        if (!target.Matches(Target())) return SyncChanged;
-                        if (completed(active)) return allowed() ? null : SyncChanged;
+                        var latest = Target();
+                        if (!target.Matches(latest)) return SyncChanged;
+                        if (completed(active)) return latest?.Current == active.Page && allowed() ? null : SyncChanged;
                         if (!expected.Matches(active)) return SyncChanged;
                     }
                     Thread.Sleep(90);
@@ -350,10 +351,16 @@ internal static class PcMiraBoxDevice
             }
 
             if (target.Layout.Matches(active))
-                return allowed() && target.Layout.Matches(ReadActive()) && target.Matches(Target()) ? SyncConfirmed : SyncChanged;
+            {
+                var latest = Target();
+                return allowed() && target.Layout.Matches(ReadActive()) && target.Matches(latest) && latest?.Current == target.Page
+                    ? SyncConfirmed : SyncChanged;
+            }
             var invoke = ui.FindPage(Array.IndexOf(target.Pages, target.Page) + 1, target.Pages.Length);
             if (invoke == null) return SyncUnavailable;
-            if (!active.Matches(ReadActive()) || !target.Matches(Target()) || !allowed()) return SyncChanged;
+            var latestTarget = Target();
+            if (!active.Matches(ReadActive()) || !target.Matches(latestTarget) || latestTarget?.Current != active.Page || !allowed())
+                return SyncChanged;
             invoke();
             return WaitFor(active, target.Layout.Matches, waitForProfile: false) ?? SyncConfirmed;
         }
