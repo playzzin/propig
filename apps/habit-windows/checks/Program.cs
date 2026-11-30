@@ -107,7 +107,7 @@ static void CheckLocalDeck(string root)
         "Use column,row and read the active state, with art on the page and in the profile root.");
     Check(Convert.FromBase64String(slots[7].Art!).AsSpan().StartsWith(new byte[] { 137, 80, 78, 71 }) &&
         slots[21] is { Mode: "hardware", Title: "물리 단축키", Art: null } &&
-        slots[30] is { Mode: "confirm", Art: null } && slots[17] is { Mode: "hardware", Art: not null },
+        slots[30] is { Mode: "hardware", Art: null, Title: null } && slots[17] is { Mode: "hardware", Art: not null },
         "Only decoded profile-owned art is sent. Unsupported destinations stay on the hardware.");
     var native = JsonSerializer.Serialize(local, PcWidgetSampler.Json);
     var shared = JsonSerializer.Serialize(new PcMiraBoxDevice.Reader(root, requests.Add, presence: () => online).Read(), PcWidgetSampler.Json);
@@ -142,31 +142,8 @@ static void CheckLocalDeck(string root)
     Check(requests.Count == offlineCount + 1 && requests.Last().ArgumentList.Single() == root,
         "A local folder action can run with the current layout and account.");
     var count = requests.Count;
-    Run(30);
-    Check(requests.Count == count && approvals == 1, "GitHub retains its confirmation.");
     Run(30, approve: true);
-    Check(requests.Count == ++count && approvals == 2, "Confirmed GitHub retains its existing action.");
-    reader.PressLocal(id, 30, () => true, _ =>
-    {
-        var read = Task.Run(reader.ReadLocal);
-        Check(read.Wait(TimeSpan.FromSeconds(2)) && read.Result.LayoutId == id, "Read the deck while confirmation is open on another thread.");
-        reader.PressLocal(id, 30, () => true, _ => throw new InvalidOperationException("A second prompt must not open."));
-        ticks += 16_000; // No more polls after the initial observation while the prompt is open.
-        return true;
-    });
-    Check(requests.Count == ++count, "Approval past 15 seconds launches once after fresh read-back.");
-    id = reader.ReadLocal().LayoutId!.Value;
-    var connected = true;
-    reader.PressLocal(id, 30, () => connected, _ => { connected = false; return true; });
-    reader.PressLocal(id, 30, () => true, _ => { online = null; return true; });
-    online = true;
-    reader.PressLocal(id, 30, () => true, _ => { WriteDevice("DIFFERENT"); return true; });
-    WriteDevice("FIXTURE");
-    id = reader.ReadLocal().LayoutId!.Value;
-    reader.PressLocal(id, 30, () => true, _ => { WritePage("https://example.test/changed"); return true; });
-    WritePage("https://example.test/?value=private-fixture");
-    id = reader.ReadLocal().LayoutId!.Value;
-    Check(requests.Count == count, "A changed device, layout or session, or unconfirmed presence, blocks approval.");
+    Check(requests.Count == count && approvals == 0, "A local reader without plugin authorization leaves GitHub on the device.");
 
     var sharedReader = new PcMiraBoxDevice.Reader(root, requests.Add, presence: () => online, clock: () => ticks);
     var sharedLayout = sharedReader.Read()!.LayoutId!.Value;
@@ -180,14 +157,6 @@ static void CheckLocalDeck(string root)
     });
     Check(requests.Count == count, "The web confirmation cannot authorize an edited binding even if the resolved destination is unchanged.");
     WritePage("https://example.test/?value=private-fixture");
-    id = reader.ReadLocal().LayoutId!.Value;
-    reader.PressLocal(id, 30, () => true, _ =>
-    {
-        WriteProfile("demo");
-        return true;
-    });
-    Check(requests.Count == count, "Changes made while a confirmation is open block the action.");
-    WriteProfile("page");
     id = reader.ReadLocal().LayoutId!.Value;
     WritePage("https://example.test/?value=private-fixture", "Binding changed");
     Run(7);
@@ -218,8 +187,9 @@ static void CheckMiraBrowsing(string root)
     var profiles = Directory.CreateDirectory(Path.Combine(root, "profiles"));
     var settings = Path.Combine(root, "widget-settings");
     var store = new PcMiraBoxPreferenceStore(settings, "first-account");
+    var plugins = new MiraBoxSpecialChecks.Fixture(Path.Combine(root, "integration"));
     PcMiraBoxDevice.Reader Open(string account = "first-account") => new(root, launches.Add, local: true, presence: () => true,
-        preferences: new PcMiraBoxPreferenceStore(settings, account));
+        preferences: new PcMiraBoxPreferenceStore(settings, account), special: plugins.Special);
     var reader = Open();
     var sharedReader = new PcMiraBoxDevice.Reader(root, launches.Add, presence: () => true);
     void Activate(string id, string device = serial) => File.WriteAllText(Path.Combine(config.FullName, "StreamDockConfig.ini"),
@@ -287,15 +257,17 @@ static void CheckMiraBrowsing(string root)
     foreach (var index in new[] { 7, 8, 9 })
         reader.PressLocalOnMonitor(manual.LayoutId.Value, index, () => true, _ => false, monitor, null, localOnly: true).GetAwaiter().GetResult();
     Check(launches.Count == 2 && launches[1].ArgumentList.Single() == root, "Offline browsing runs only the permitted local folder.");
+    string PressGitHub(long layout, Func<bool> connected, Func<string, bool> confirm) =>
+        reader.PressLocalOnMonitor(layout, 9, connected, confirm, monitor, null).GetAwaiter().GetResult();
     var linked = true;
-    reader.PressLocal(manual.LayoutId.Value, 9, () => linked, _ => { linked = false; return true; });
-    reader.PressLocal(manual.LayoutId.Value, 9, () => true, _ =>
+    PressGitHub(manual.LayoutId.Value, () => linked, _ => { linked = false; return true; });
+    PressGitHub(manual.LayoutId.Value, () => true, _ =>
     {
         SavePage("second", "c", "7,0", "Edited binding");
         return true;
     });
     var edited = reader.ReadLocal();
-    reader.PressLocal(edited.LayoutId!.Value, 9, () => true, _ =>
+    PressGitHub(edited.LayoutId!.Value, () => true, _ =>
     {
         var otherView = Open();
         var otherDeck = otherView.ReadLocal();
@@ -304,7 +276,7 @@ static void CheckMiraBrowsing(string root)
             "A second reader restores and updates the pin.");
         return true;
     });
-    Check(launches.Count == 2, "Changing the account, binding or selected scene during confirmation aborts launch.");
+    Check(launches.Count == 2 && plugins.Launches.Count == 0, "Changing the account, binding or selected scene during confirmation aborts launch.");
     reader.BrowseLocalPage(second.Id, second.Pages[0].Id);
     var beforeSync = reader.ReadLocal();
     store.SetSync(true);
@@ -319,7 +291,7 @@ static void CheckMiraBrowsing(string root)
     var beforeDevice = reader.ReadLocal().LayoutId!.Value;
     SaveProfile("other-device", "Other device", "a", ["a"], "different");
     SavePage("other-device", "a", "7,0", "Other device key");
-    reader.PressLocal(beforeDevice, 9, () => true, _ => { Activate("other-device", "different"); return true; });
+    PressGitHub(beforeDevice, () => true, _ => { Activate("other-device", "different"); return true; });
     Check(launches.Count == 2 && Open().ReadLocal() is { Following: true, ProfileTitle: "Other device" },
         "A different selected device cannot run or restore the original device's pin.");
     Activate("second");
@@ -475,6 +447,11 @@ if (args is ["--widget-session-live", var phase, var directory, ..] &&
     WidgetSessionChecks.RunWindowsPhase(phase, directory, account: args.Length == 4);
     return;
 }
+if (args is ["--mirabox-special-live"])
+{
+    await MiraBoxSpecialChecks.CheckInstalled();
+    return;
+}
 StartupChecks.Run();
 WidgetSessionChecks.CheckPreferences();
 WidgetPlacementChecks.Run();
@@ -517,6 +494,7 @@ try
     CheckLocalDeck(Directory.CreateDirectory(Path.Combine(fixture.FullName, "local")).FullName);
     CheckMiraBrowsing(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-browsing")).FullName);
     await MiraBoxStage3Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-stage3")).FullName);
+    await MiraBoxSpecialChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-special")).FullName);
     await CheckProviders(fixture.FullName);
     await WidgetDataSafetyChecks.Run(fixture.FullName);
 }

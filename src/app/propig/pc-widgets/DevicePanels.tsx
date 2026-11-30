@@ -613,8 +613,12 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
 const miraKeyHints = {
   'physical-only': ['기기 전용', 'Stream Dock 기기에서 사용할 수 있는 키가 있습니다.'],
   'local-target-unavailable': ['대상 없음', '이 PC에서 찾거나 확인할 수 없는 로컬 대상이 있습니다.'],
-  'plugin-unavailable': ['플러그인 없음', '이 PC에서 필요한 플러그인을 찾을 수 없는 키가 있습니다.'],
+  'plugin-unavailable': ['플러그인 없음', '이 PC에서 필요한 플러그인을 찾을 수 없는 키가 있습니다. Stream Dock 기기에서 사용할 수 있습니다.'],
+  'plugin-unsupported': ['플러그인 확인 필요', '플러그인 버전이나 실행 연결을 확인하지 못했습니다. Stream Dock 기기에서 사용할 수 있습니다.'],
+  'plugin-unresponsive': ['플러그인 응답 없음', '플러그인 응답을 확인하지 못했습니다. 열린 앱에서 결과를 확인하거나 Stream Dock 기기에서 사용할 수 있습니다.'],
 } as const;
+
+const miraKeyStates = {running: '실행 중', completed: '완료', failed: '실행 확인 실패', 'confirmation-needed': '확인 필요'} as const;
 
 export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, result, pendingPress, resultPress, settings, localSettingsRequest, onSettings, onRefresh, onPress,
   onBrowse, onFollow, onControls, onSyncChange, onMonitorChange}: StandaloneMiraProps) {
@@ -640,7 +644,8 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
   const press = pendingPress ?? resultPress;
   const keyHints = new Set(deck?.slots.flatMap(key => key.unavailableReason ? [miraKeyHints[key.unavailableReason][1]] : []));
   const unsupportedDevice = deck?.unavailableReason === 'unsupported-device';
-  const message = result || (waiting ? (pendingPress ? '실행을 요청하고 창 위치를 확인하는 중…'
+  const pendingKey = pendingPress && slots.get(pendingPress.index);
+  const message = result || (waiting ? (pendingPress ? (pendingKey?.mode === 'confirm' ? '플러그인 키 요청을 처리하는 중…' : '실행을 요청하고 창 위치를 확인하는 중…')
     : syncWaiting ? 'Stream Dock XL 전환을 요청하고 기기에서 결과를 확인하는 중…' : 'Windows에 요청하는 중…')
     : (!deck ? '이 PC의 MiraBox를 확인하는 중입니다.'
       : unsupportedDevice ? 'Stream Dock에서 XL을 선택해야 키를 사용할 수 있습니다.'
@@ -687,22 +692,24 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
         const mode = key?.mode ?? 'empty';
         const hint = key?.unavailableReason ? miraKeyHints[key.unavailableReason][0]
           : mode === 'hardware' ? miraKeyHints['physical-only'][0] : key && !layoutId ? '실행 대기' : key && stale ? '새로고침 필요'
-            : mode === 'local' && deck?.online !== true ? '기기 연결 필요' : null;
-        const description = `${index + 1}번 키, ${title ?? '비어 있음'}${hint ? ', ' + hint : ''}`;
-        const runnable = !!layoutId && !stale && (mode === 'confirm' || (mode === 'local' && deck?.online === true));
+            : key && deck?.online !== true ? '기기 연결 필요' : null;
+        const state = key?.state ? miraKeyStates[key.state] : null;
+        const description = [index + 1 + '번 키', title ?? '비어 있음', hint, state].filter(Boolean).join(', ');
+        const runnable = !!layoutId && !stale && deck?.online === true && (mode === 'confirm' || mode === 'local');
+        const detail = hint || state;
         const face = key && <>
           <MiraKeyArt key={key.art} src={key.art} icon={localSlotIcons[kind!] ?? Keyboard} />
           <strong className={styles.localKeyTitle}>{title}</strong>
+          {detail && <span className={styles.localKeyHint}>{detail}</span>}
         </>;
         const feedback = press && press.layoutId === layoutId && press.index === index ? pendingPress ? 'pending' : 'result' : undefined;
         return <li key={index} data-mode={mode} data-runnable={runnable || undefined} data-feedback={feedback} title={description}>
-          {runnable ? <button type="button" className={styles.localKeyFace} aria-disabled={waiting}
-            aria-busy={feedback === 'pending' || undefined}
+          {runnable ? <button type="button" className={styles.localKeyFace} data-hint={!!detail || undefined} aria-disabled={waiting}
+            aria-busy={feedback === 'pending' || key?.state === 'running' || undefined}
             aria-label={description + (mode === 'confirm' ? ' 실행 확인' : ' 실행')}
             onClick={() => { if (!waiting) onPress(index, layoutId, title ?? `${index + 1}번 키`); }}>{face}</button>
-            : <span className={styles.localKeyFace} data-hint={!!hint || undefined}><span className={styles.srOnly}>{description}</span>
+            : <span className={styles.localKeyFace} data-hint={!!detail || undefined}><span className={styles.srOnly}>{description}</span>
                 <span className={styles.readOnlyFace} aria-hidden="true">{face}</span>
-                {hint && <span className={styles.localKeyHint} aria-hidden="true">{hint}</span>}
               </span>}
         </li>;
       })}
@@ -715,6 +722,7 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
       </div>
       <button type="button" disabled={waiting} onClick={onControls}><PanelsTopLeft size={15} aria-hidden="true"/>Stream Dock 제어판</button>
       <p role="status">{status}</p>
+      {keyHints.size > 0 && (result || waiting) && <p>{[...keyHints].join(' ')}</p>}
     </div>
   </section>;
 }

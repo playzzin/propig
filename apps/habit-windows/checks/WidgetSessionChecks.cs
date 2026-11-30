@@ -517,6 +517,9 @@ internal static class WidgetSessionChecks
         try { await firebase.RestoreAsync(); }
         catch (HttpRequestException) { }
         Check(firebase.Uid == FixtureUid, "MiraBox needs an isolated linked account.");
+        var plugins = new MiraBoxSpecialChecks.Fixture(Path.Combine(directory, "special-keys"));
+        using var codexPipe = plugins.Bridge();
+        plugins.PublishCodex("submitted", "completed");
         var config = Directory.CreateDirectory(Path.Combine(directory, "config"));
         var ini = Path.Combine(config.FullName, "StreamDockConfig.ini");
         const string device = "[StreamDockCurrentDevice]\nDevice=XL\nXL\\SerialNumber=FIXTURE\n[XLFIXTUREDeviceConfig]\nsdProfileName=scene-01\n";
@@ -534,6 +537,8 @@ internal static class WidgetSessionChecks
                 actions["2,0"] = actions["0,0"];
                 actions["3,0"] = new { UUID = "com.hotspot.streamdock.system.open", Settings = new { path = Path.Combine(target, "gone.exe") } };
                 actions["4,0"] = new { UUID = "com.hotspot.streamdock.system.hotkey" };
+                actions["5,0"] = MiraBoxSpecialChecks.Fixture.Key(MiraBoxSpecialChecks.Notifications);
+                actions["6,0"] = MiraBoxSpecialChecks.Fixture.Key(MiraBoxSpecialChecks.Compose);
             }
             var manifest = Path.Combine(profile.FullName, "manifest.json");
             if (number == 1)
@@ -554,7 +559,7 @@ internal static class WidgetSessionChecks
         }
         var launches = new List<ProcessStartInfo>();
         var displays = Enumerable.Range(1, 7).Select(index =>
-            new PcMiraBoxMonitor.Display(index.ToString("x32"), $"FIXTURE{index}", $"{index} · {(index == 1 ? "기본" : "왼쪽")}",
+            new PcMiraBoxMonitor.Display(index.ToString("x32"), $"DISPLAY{index}", $"{index} · {(index == 1 ? "기본" : "왼쪽")}",
                 index, Primary: index == 1)).ToArray();
         var placed = new TaskCompletionSource<bool>();
         var monitor = new PcMiraBoxMonitor(() => displays, _ => @"C:\fixture\msedge.exe", (request, screen, _) =>
@@ -563,12 +568,14 @@ internal static class WidgetSessionChecks
             Check(screen == displays[6], "Both renderers route to the persisted monitor.");
             return launches.Count == 1 ? placed.Task : Task.FromResult(true);
         });
+        var approvals = new List<(int Index, string Label)>();
         using var hub = new PcWidgetHub(() => firebase.Uid, (_, _, _, _) => throw new InvalidOperationException("Fixture cannot write remotely."),
-            () => [], (_, _) => throw new InvalidOperationException("Fixture cannot edit PC sharing."), _ => { }, CancellationToken.None);
+            () => [], (_, _) => throw new InvalidOperationException("Fixture cannot edit PC sharing."), _ => { }, CancellationToken.None,
+            confirmMiraKey: (_, index, label) => { approvals.Add((index, label)); return true; });
         using var workspace = new DesktopWorkspace(firebase, FixtureUid, DesktopSurface.MiraBox, () => { }, () => Task.CompletedTask, pcWidgets: hub,
             createWorkspaceSession: (_, _) => Task.FromResult("fixture-session"),
             createMiraReader: preferences => new(directory, _ => throw new InvalidOperationException("Unexpected shell dispatch."),
-                local: true, presence: () => true, preferences: preferences), miraMonitor: monitor);
+                local: true, presence: () => true, preferences: preferences, special: plugins.Special), miraMonitor: monitor);
         var window = new ProPigWindow(MiraSessionTitle, 800, 520) { Content = workspace, ShowActivated = false, ShowInTaskbar = false };
         try
         {
@@ -628,6 +635,11 @@ internal static class WidgetSessionChecks
             Check(launches.Count == 1, "A second WPF key cannot launch while the first request is pending.");
             placed.SetResult(true);
             await WaitFor(() => ShowsLocation("1 · 폴더 · 7 · 왼쪽에서 창을 확인했습니다."), "The WPF fallback did not show the key and result.");
+            Check(NamedButton(local, "7 · 작성창 포커스 · 완료").IsEnabled, "The signed-in WPF fallback shows the safe Codex completion state.");
+            ClickButton(NamedButton(local, "6 · 알림"));
+            await WaitFor(() => plugins.Launches.Count == 1 && !local.IsRunning, "The WPF fallback did not complete the GitHub launcher fixture.");
+            Check(approvals.SequenceEqual([(5, "GitHub · 알림")]) && plugins.Launches[0].Environment["MIRABOX_TARGET_DISPLAY"] == "DISPLAY7",
+                "The WPF GitHub key confirms and resolves the persisted monitor.");
 
             var view = Visuals<WebView2>(window).Single();
             async Task Wait(string expression)
@@ -653,7 +665,9 @@ internal static class WidgetSessionChecks
                         deck.slots.some(key => key.index === 1 && key.title === 'example.invalid' && key.mode === 'local') &&
                         deck.slots.some(key => key.index === 3 && key.unavailableReason === 'local-target-unavailable') &&
                         deck.slots.some(key => key.index === 4 && key.unavailableReason === 'physical-only') &&
-                        !JSON.stringify(deck).includes('gone.exe') && !receive.at(-1).data.sample.mirabox?.settings;
+                        deck.slots.some(key => key.index === 6 && key.mode === 'confirm' && key.state === 'completed') &&
+                        !JSON.stringify(deck).includes('private-fixture-value') && !JSON.stringify(deck).includes('gone.exe') &&
+                        !receive.at(-1).data.sample.mirabox?.settings;
                 })()
                 """);
             Check(view.IsVisible && !local.IsVisible, "The signed-in WebView restores the pin from WPF.");
@@ -664,17 +678,22 @@ internal static class WidgetSessionChecks
             await Wait("receive.at(-1)?.actionId === 1 && receive.at(-1).result.includes('7 · 왼쪽')");
             Check(launches.Count == 2 && launches[1].ArgumentList.SequenceEqual(["--new-window", "https://example.invalid/fixture"]),
                 "The signed-in WebView dispatches the pinned web key from the local profile.");
-            await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'mira-follow', actionId: 2});");
-            await Wait("receive.at(-1)?.actionId === 2 && receive.some(item => item.localMiraBox?.following === true)");
-            await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'mira-key/' + pinnedLayout + '/0', actionId: 3});");
-            await Wait("receive.at(-1)?.actionId === 3");
+            var pipeResult = plugins.Respond(codexPipe, "DISPLAY7", "trust");
+            await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'mira-key/' + pinnedLayout + '/6', actionId: 2});");
+            await Wait("receive.at(-1)?.actionId === 2 && receive.at(-1).result.includes('신뢰') && receive.at(-2).localMiraBox.slots.some(key => key.index === 6 && key.state === 'confirmation-needed')");
+            await pipeResult;
+            Check(approvals.SequenceEqual([(5, "GitHub · 알림"), (6, "Codex · 작성창 포커스")]), "The WebView Codex key preserves the native confirmation gate.");
+            await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'mira-follow', actionId: 3});");
+            await Wait("receive.at(-1)?.actionId === 3 && receive.some(item => item.localMiraBox?.following === true)");
+            await core.ExecuteScriptAsync("post('pc-widget-action', {target: 'mira-key/' + pinnedLayout + '/0', actionId: 4});");
+            await Wait("receive.at(-1)?.actionId === 4");
             Check(launches.Count == 2 && File.ReadAllText(ini) == device &&
                 new PcMiraBoxPreferenceStore(directory, FixtureUid).Read() is { SyncDevice: false, PinnedScenes.Count: 0 },
                 "Follow active clears the pin and rejects its old key without touching the fixture hardware state.");
             File.WriteAllText(ini, "[StreamDockCurrentDevice]\nDevice=Mini\n");
             await core.ExecuteScriptAsync("post('pc-widget-read');");
             await Wait("receive.at(-1)?.localMiraBox?.unavailableReason === 'unsupported-device' && receive.at(-1).localMiraBox.slots.length === 0");
-            Console.WriteLine("PASS isolated MiraBox WPF monitor paging, selection, single-key feedback and duplicate guard, and signed-in WebView route result and retired pin rejection.");
+            Console.WriteLine("PASS isolated MiraBox WPF and signed-in WebView2 monitor routing, confirmations, plugin states, single-key feedback and retired pin rejection.");
         }
         finally { window.Close(); }
     }
