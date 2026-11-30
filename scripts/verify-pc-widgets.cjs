@@ -1748,9 +1748,16 @@ async function checkResponsiveWidgets() {
       assert(fitted.width > 12 && fitted.height >= 15 && fitted.top >= 0 && fitted.bottom <= height && fitted.dot,
         'the entire fixed keypad and subdued empties fit ' + width + '×' + height + ': ' + JSON.stringify(fitted));
     };
+    const beforeCompact = sample.localMira;
+    sample.localMira = { ...beforeCompact, settings: contract.readLocalMiraBox(syncingMira).settings };
+    await render(page, 'mirabox-local');
     await checkFixedGrid(800, 480, false);
     await checkFixedGrid(288, 284, true);
     await checkFixedGrid(192, 189, true); // 288×284 at 150% content zoom.
+    assert(await page.getByText(/^표시 1\/2/).isVisible() && await page.getByText(/^기기 1 ·/).isVisible(),
+      'compact page numbers stay visible ahead of long scene names');
+    sample.localMira = beforeCompact;
+    await render(page, 'mirabox-local');
     await page.setViewportSize({width: 800, height: 480});
     const refresh = page.getByRole('button', {name: '새로고침'});
     await page.keyboard.press('Tab');
@@ -1887,8 +1894,8 @@ async function checkResponsiveWidgets() {
       following: false, selected: lateSceneLocation, profileTitle: lateScene.title });
     await render(page, 'mirabox-local');
     await profileTabs.getByRole('tab', { name: '장면 18', selected: true }).waitFor();
-    await page.getByText('위젯 표시 · 장면 18 · 1 / 1 페이지', { exact: true }).waitFor();
-    await page.getByText('기기 활성 · 테스트 프로필 · 1페이지', { exact: true }).waitFor();
+    await page.getByTitle('위젯 표시 · 장면 18 · 1 / 1 페이지', { exact: true }).waitFor();
+    await page.getByTitle('기기 활성 · 테스트 프로필 · 1페이지', { exact: true }).waitFor();
     await checkSizes('MiraBox paged scene tabs', 'ol > li', 8, 8);
     sample.localMira = contract.readLocalMiraBox(manyScenes);
     await render(page, 'mirabox-local');

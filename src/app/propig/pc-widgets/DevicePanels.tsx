@@ -477,11 +477,14 @@ function MiraBoxNavigation({navigation, panelId, waiting, syncEnabled, canSelect
   const activeLabel = activeProfile && activePage
     ? `기기 활성 · ${activeProfile.title || `프로필 ${activeIndex + 1}`} · ${activePage.number}페이지`
     : '기기 활성 · 페이지 확인 불가';
+  const compactActive = activeProfile && activePage ? `기기 ${activePage.number} · ${activeProfile.title || '프로필'}` : '기기 —';
   const selectedPageIndex = selectedProfile?.pages.findIndex(page => page.id === selected?.pageId) ?? -1;
   const selectedPage = selectedProfile?.pages[selectedPageIndex];
   const displayedLabel = selectedProfile && selectedPage
     ? `위젯 표시 · ${selectedProfile.title || `프로필 ${selectedIndex + 1}`} · ${selectedPage.number} / ${selectedProfile.pages.length} 페이지`
     : '위젯 표시 · 페이지 확인 불가';
+  const compactDisplayed = selectedProfile && selectedPage
+    ? `표시 ${selectedPage.number}/${selectedProfile.pages.length} · ${selectedProfile.title || '프로필'}` : '표시 —';
   const previous = selectedProfile?.pages[selectedPageIndex - 1];
   const next = selectedPageIndex >= 0 ? selectedProfile?.pages[selectedPageIndex + 1] : undefined;
   const followLabel = following ? '기기 따라가는 중' : '기기 활성 페이지로 돌아가기';
@@ -536,13 +539,19 @@ function MiraBoxNavigation({navigation, panelId, waiting, syncEnabled, canSelect
           onClick={() => { if (canSelect && previous) onBrowse(selectedProfile.id, previous.id); }}>
           <ChevronLeft size={16} aria-hidden="true"/>
         </button>
-        <span aria-live="polite" aria-atomic="true" title={displayedLabel}>{displayedLabel}</span>
+        <span aria-live="polite" aria-atomic="true" title={displayedLabel} aria-label={displayedLabel}>
+          <span className={styles.miraWideLabel}>{displayedLabel}</span>
+          <span className={styles.miraCompactLabel} aria-hidden="true">{compactDisplayed}</span>
+        </span>
         <button type="button" aria-label="다음 페이지" aria-disabled={!canSelect || !next}
           onClick={() => { if (canSelect && next) onBrowse(selectedProfile.id, next.id); }}>
           <ChevronRight size={16} aria-hidden="true"/>
         </button>
-      </div> : <span className={styles.miraPageLabel} aria-live="polite" aria-atomic="true">{displayedLabel}</span>}
-      <span className={styles.miraPageLabel} aria-live="polite" aria-atomic="true" title={activeLabel}>{activeLabel}</span>
+      </div> : <span className={styles.miraPageLabel} aria-live="polite" aria-atomic="true" title={displayedLabel}>{displayedLabel}</span>}
+      <span className={styles.miraPageLabel} aria-live="polite" aria-atomic="true" title={activeLabel} aria-label={activeLabel}>
+        <span className={styles.miraWideLabel}>{activeLabel}</span>
+        <span className={styles.miraCompactLabel} aria-hidden="true">{compactActive}</span>
+      </span>
       <button type="button" aria-disabled={waiting || following} aria-label={followLabel} title={followLabel}
         onClick={() => { if (!waiting && !following) onFollow(); }}>
         <Monitor size={15} aria-hidden="true"/><span className={styles.miraControlLabel}>{followLabel}</span>
@@ -606,7 +615,8 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
           aria-disabled={waiting || !onSelect} data-effective={monitor.id === effectiveMonitorId || undefined}
           ref={button => { if (button) buttons.current.set(monitor.id, button); else buttons.current.delete(monitor.id); }}
           onKeyDown={event => navigate(event, first + offset)}
-          onClick={() => { if (!waiting && monitor.id !== monitorId) onSelect?.(monitor.id); }}>{monitor.label}</button>)}
+          title={monitor.label} aria-label={monitor.label}
+          onClick={() => { if (!waiting && monitor.id !== monitorId) onSelect?.(monitor.id); }}><span>{monitor.label}</span></button>)}
       {pages > 1 && <button type="button" aria-label="다음 모니터 목록" aria-disabled={page + 1 === pages}
         onClick={() => { if (page + 1 < pages) changePage(page + 1); }}><ChevronRight size={15} aria-hidden="true"/></button>}
     </div>}
@@ -706,8 +716,11 @@ export function StandaloneMiraBoxPanel({deck, summary, waiting, syncWaiting, res
     <div className={styles.localMiraHeading}>
       <div className={styles.localMiraIdentity}>
         <Keyboard size={16} aria-hidden="true" />
-        <strong>Stream Dock XL</strong>
-        <span className={styles.connection} data-live={!configUnavailable && deck?.online === true}>{connection}</span>
+        <strong title="Stream Dock XL">
+          <span className={styles.miraWideLabel}>Stream Dock XL</span>
+          <span className={styles.miraCompactLabel}>MiraBox XL</span>
+        </strong>
+        <span className={styles.connection} title={connection} data-live={!configUnavailable && deck?.online === true}>{connection}</span>
       </div>
       <div className={styles.localMiraActions}>
         <button type="button" aria-label="새로고침" title="새로고침" onClick={onRefresh}><RefreshCw size={15} aria-hidden="true"/></button>
