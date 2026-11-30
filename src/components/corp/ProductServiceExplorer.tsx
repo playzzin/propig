@@ -2,25 +2,27 @@
 
 import { useId, useState, type ReactNode } from 'react';
 import Image from 'next/image';
-import { Bot, CreditCard, FileText, Landmark, Megaphone, MessageCircle, Monitor, ReceiptText, Repeat2, ShoppingBag, Smartphone, type LucideIcon } from 'lucide-react';
+import { Bot, CreditCard, Database, FileText, Landmark, Megaphone, MessageCircle, Monitor, Radio, ReceiptText, Repeat2, ShoppingBag, Smartphone, type LucideIcon } from 'lucide-react';
 import styled, { css } from 'styled-components';
 import ProductMotionArtwork from './ProductMotionArtwork';
 import ProductShowcaseWorkspace from './ProductShowcaseWorkspace';
 import ProductAutomationDirector from './ProductAutomationDirector';
 import { ProductResellerFilm } from './ProductResellerFilm';
 import { RESELLER_EPISODES } from './productResellerEpisodes';
-import ProductWebStory from './ProductWebStory';
+import ProductDevelopmentStory from './ProductDevelopmentStory';
+import { PROJECT_SCENES } from './productDevelopmentScenes';
 import { CommandStage } from './productShowreelCommandStyles';
-import { WEB_STORIES } from './productWebStories';
 
 type ServiceOption = { label: string; title: string; description: string; icon: LucideIcon };
 
+const PROJECT_ICONS = [Monitor, Smartphone, Radio, ReceiptText, Database] as const;
+const PROJECT_OPTIONS = PROJECT_ICONS.map((icon, index) => {
+  const { label, caption: title, description } = PROJECT_SCENES[index];
+  return { icon, label, title, description };
+});
+
 const OPTIONS: Record<number, ServiceOption[]> = {
-  0: [
-    { label: '그뚠웹', title: '웹에서 주문 확인과 승인', description: '주문 목록에서 수량과 금액을 확인하고 출고를 요청합니다.', icon: Monitor },
-    { label: '그뚠앱', title: '앱에서 재고 확인과 출고', description: '바코드를 스캔하고 출고에 따라 바뀐 재고를 확인합니다.', icon: Smartphone },
-    { label: 'ERP 정산', title: 'ERP에서 주문·출고·정산 연결', description: '같은 주문 번호로 출고 내역과 입금액을 대조합니다.', icon: ReceiptText },
-  ],
+  0: PROJECT_OPTIONS,
   1: [
     { label: '자동 순환', title: '자료 접수 → 서류 작성 → 업무 실행', description: '18종 서류를 작성하고 검토한 뒤, 발행·이체·안내·결제·브라우저 작업으로 연결하는 시연입니다.', icon: Repeat2 },
     { label: '급여·거래', title: '사업과 거래에 필요한 기본 서류', description: '사업계획서·월급명세서·노임명세서·견적서·거래명세서·세금계산서', icon: FileText },
@@ -77,6 +79,11 @@ const Options = styled.div`
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
       button { padding-inline: 3px; }
+      svg { display: none; }
+    }
+    &[data-project-options] {
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+      button { padding-inline: 2px; font-size: 11px; white-space: normal; }
       svg { display: none; }
     }
     &[data-automation-submenu='integrations'] {
@@ -237,7 +244,8 @@ const NavigationControls = styled.div<{ $docked: boolean }>`
       [data-commerce-option='coupang'] img { width: min(92px, 100%); height: 24px; }
     }
     @container (max-width: 760px) {
-      &[data-service-controls='0'] ${Options} { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      &[data-service-controls='0'] ${Options} { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+      &[data-service-controls='0'] ${Option} { padding-inline: 2px; svg { display: none; } }
       &[data-service-controls='3'] ${Options} { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       ${Option} { justify-content: center; padding: 7px 5px; text-align: center; font-size: 11px; }
     }
@@ -252,7 +260,7 @@ type ProductServiceExplorerProps = {
   sceneElapsedMs: number;
   onSelectShot: (milliseconds: number) => void;
   onToggleFilmPlayback?: () => void;
-  onInspectWebScreen: () => void;
+  onInspectProjectDemo: () => void;
   onInteract: () => void;
   selection?: { variant: number; platform?: number };
   onSelectionChange?: (selection: { variant: number; platform?: number }) => void;
@@ -260,21 +268,23 @@ type ProductServiceExplorerProps = {
   renderNavigation?: (controls: ReactNode) => ReactNode;
 };
 
-export default function ProductServiceExplorer({ chapter, playing, reducedMotion, cycle, sceneElapsedMs, onSelectShot, onToggleFilmPlayback, onInspectWebScreen, onInteract, selection, onSelectionChange, introduction, renderNavigation }: ProductServiceExplorerProps) {
+export default function ProductServiceExplorer({ chapter, playing, reducedMotion, cycle, sceneElapsedMs, onSelectShot, onToggleFilmPlayback, onInspectProjectDemo, onInteract, selection, onSelectionChange, introduction, renderNavigation }: ProductServiceExplorerProps) {
   const [selections, setSelections] = useState<Record<number, number>>({});
   const [selectedPlatform, setCommercePlatform] = useState(0);
   const [selectedAutomationCategory, setAutomationCategory] = useState<AutomationCategory>('documents');
   const [automationSelections, setAutomationSelections] = useState<Record<AutomationCategory, number>>({ documents: 0, integrations: 4, agents: 8 });
   const descriptionId = useId();
-  const maximumVariant = chapter === 1 ? 9 : (OPTIONS[chapter] ?? OPTIONS[0]).length - 1;
+  const maximumVariant = chapter === 0 ? PROJECT_SCENES.length - 1 : chapter === 1 ? 9 : (OPTIONS[chapter] ?? OPTIONS[0]).length - 1;
   const selectedVariant = selection && Number.isFinite(selection.variant) ? Math.max(0, Math.min(maximumVariant, Math.floor(selection.variant))) : undefined;
   const automationCategory = selectedVariant === undefined ? selectedAutomationCategory : selectedVariant >= 8 ? 'agents' : selectedVariant >= 4 ? 'integrations' : 'documents';
   const automation = AUTOMATION_CATEGORIES.find(({ id }) => id === automationCategory) ?? AUTOMATION_CATEGORIES[0];
   const options = chapter === 1 ? automation.options : OPTIONS[chapter] ?? OPTIONS[0];
   const offset = chapter === 1 ? automation.offset : 0;
-  const variant = selectedVariant ?? (chapter === 1 ? automationSelections[automationCategory] : Math.min(selections[chapter] ?? 0, options.length - 1));
+  const variant = selectedVariant ?? (chapter === 1 ? automationSelections[automationCategory] : Math.min(selections[chapter] ?? 0, maximumVariant));
   const commercePlatform = selection?.platform !== undefined && Number.isFinite(selection.platform) ? Math.max(0, Math.min(RESELLER_EPISODES.length - 1, Math.floor(selection.platform))) : selectedPlatform;
-  const active = options[variant - offset];
+  const active = chapter === 0
+    ? { title: PROJECT_SCENES[variant].caption, description: PROJECT_SCENES[variant].description }
+    : options[variant - offset];
   const advertising = chapter === 3 && variant === 1;
   const platform = RESELLER_EPISODES[commercePlatform];
 
@@ -304,7 +314,9 @@ export default function ProductServiceExplorer({ chapter, playing, reducedMotion
           {id === 'agents' ? <>브라우저·<wbr />에이전트</> : label}
         </button>)}
       </Categories>}
-      <Options data-option-count={options.length} data-automation-submenu={chapter === 1 ? automationCategory : undefined} role="group" aria-label={chapter === 1 ? `${automation.label} 종류 선택` : chapter === 3 ? '크리에디터 판매 방식 선택' : '웹 서비스 화면 선택'}>
+      <Options data-option-count={options.length} data-project-options={chapter === 0 ? '' : undefined}
+        data-automation-submenu={chapter === 1 ? automationCategory : undefined} role="group"
+        aria-label={chapter === 1 ? `${automation.label} 종류 선택` : chapter === 3 ? '크리에디터 판매 방식 선택' : '프로젝트 개발 분야 선택'}>
         {options.map(({ label, icon: Icon }, index) => (
           <Option
             key={label}
@@ -340,9 +352,8 @@ export default function ProductServiceExplorer({ chapter, playing, reducedMotion
     <div data-product-canvas data-product-interactive>
       {introduction}
       {chapter === 0 ? (
-        <ProductWebStory key={cycle} story={WEB_STORIES[variant]} variant={variant} elapsedMs={sceneElapsedMs}
-          playing={playing} reducedMotion={reducedMotion} onSelectShot={onSelectShot}
-          onTogglePlayback={onToggleFilmPlayback} onInspect={onInspectWebScreen} />
+        <ProductDevelopmentStory variant={variant} cycle={cycle} playing={playing}
+          reducedMotion={reducedMotion} onSelect={selectVariant} onInspect={onInspectProjectDemo} />
       ) : chapter === 1 ? <CommandStage data-automation-stage>
         <ProductAutomationDirector elapsedMs={sceneElapsedMs} variant={variant} cycle={cycle} playing={playing} reducedMotion={reducedMotion} />
         <ProductMotionArtwork key={`${chapter}-${variant}-${cycle}`} chapter={chapter} variant={variant} playing={playing} reducedMotion={reducedMotion} />

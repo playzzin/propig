@@ -71,7 +71,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   const chapter = CHAPTERS.findIndex(item => item.id === frame.step.chapterId);
   const current = CHAPTERS[chapter];
   const episode = frame.step.platform === undefined ? undefined : RESELLER_EPISODES[frame.step.platform];
-  const webJourney = current.id === 'web-app';
+  const projectDevelopment = current.id === 'web-app';
   const title = episode ? [episode.label, `${episode.item} 편`] : current.title;
   const categoryHref = `#${current.id}`;
   const nextStep = SHOWREEL_STEPS[(frame.index + 1) % SHOWREEL_STEPS.length];
@@ -233,11 +233,11 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   };
 
   const togglePlayback = () => {
-    if (!playing && staticScene) moveTo(frame.step, true, webJourney ? timelineRef.current.elapsedMs : 0);
+    if (!playing && staticScene) moveTo(frame.step, true, projectDevelopment ? timelineRef.current.elapsedMs : 0);
     else setPlaying(value => !value);
   };
   const pauseForContent = () => setPlaying(false);
-  const inspectWebScreen = () => {
+  const inspectProjectDemo = () => {
     setPlaying(false);
     setStaticScene(true);
   };
@@ -269,7 +269,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     document.getElementById(`product-film-chapter-${index}`)?.focus();
   };
 
-  const introduction = <Story data-product-story data-web-story-intro={webJourney || undefined}>
+  const introduction = <Story data-product-story data-project-intro={projectDevelopment || undefined}>
     <div>
       <h3>{title[0]} <em>{title[1]}</em></h3>
       <p>{episode?.teaser ?? current.description}</p>
@@ -381,10 +381,10 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
                 selection={{ variant: frame.step.variant ?? 0, platform: frame.step.platform }}
                 onSelectShot={selectFilmShot}
                 onToggleFilmPlayback={reducedMotion ? undefined : togglePlayback}
-                onInspectWebScreen={inspectWebScreen}
+                onInspectProjectDemo={inspectProjectDemo}
                 onSelectionChange={selection => {
                   if (current.id === 'partner' && selection.variant === 1) selectAd(selection.platform ?? 0);
-                  else seek({ chapterId: current.id, ...selection });
+                  else seek({ chapterId: current.id, ...selection }, projectDevelopment ? false : playing);
                 }}
                 onInteract={pauseForContent}
               />
@@ -522,7 +522,7 @@ const Story = styled.div`
   p { margin: 10px 0 0; font-size: 15px; line-height: 1.7; color: #bdc9da; word-break: keep-all; }
   @container (max-width: 620px) { flex-wrap: wrap; gap: 0; padding-bottom: 8px; h3 { font-size: 22px; margin-top: 0; } p { margin-top: 8px; font-size: 13px; } }
   @container (max-width: 620px) {
-    &[data-web-story-intro] {
+    &[data-project-intro] {
       display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 6px;
       > div { display: contents; }
       > a { grid-column: 2; grid-row: 1; }
