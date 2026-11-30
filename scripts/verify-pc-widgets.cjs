@@ -42,7 +42,8 @@ const forecast = load('forecast.ts');
 const notes = load('UsageNotes.tsx');
 const speedTest = load('measureInternetSpeed.ts');
 const speedTestView = load('InternetSpeedTest.tsx', { './measureInternetSpeed': speedTest });
-const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView });
+const systemHistory = load('SystemUsageHistory.tsx');
+const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory });
 const sourceTime = Date.parse('2024-02-29T14:59:00Z'); // 23:59 on leap day in Korea
 const layoutId = 1_812_365_004_517;
 const gib = 1024 ** 3;
@@ -197,6 +198,32 @@ function renderedText(node) {
   return (node.children ?? []).map(renderedText).join('');
 }
 
+async function checkSystemHistory() {
+  const { appendReading, SystemUsageHistory } = systemHistory;
+  let points = [];
+  for (let i = 1; i <= 35; i++) points = appendReading(points, i * 4000, i);
+  assert.equal(points.length, 30);
+  assert.equal(points[0].value, 6);
+  assert.strictEqual(appendReading(points, 35 * 4000, 35), points);
+  assert.strictEqual(appendReading(points, 4000, 88), points);
+  const chart = (time, value, size = 'standard') => element(SystemUsageHistory,
+    { label: 'CPU', at: time, now: time, value, gapMs: 30_000, size });
+  let view;
+  await act(async () => { view = create(chart(4000, 0)); });
+  try {
+    await act(async () => view.update(chart(8000, null)));
+    await act(async () => view.update(chart(12000, 35)));
+    await act(async () => view.update(chart(16000, 40)));
+    await act(async () => view.update(chart(80000, 70)));
+    const trace = view.root.findByType('svg').findAllByType('path').at(-1).props.d;
+    assert.equal((trace.match(/M/g) || []).length, 3, 'missing and interrupted measurements start new segments');
+    assert.equal((trace.match(/L/g) || []).length, 1);
+    assert.match(view.root.findByType('svg').props['aria-label'], /최저 0%.*최고 70%/);
+    await act(async () => view.update(chart(80000, 70, 'hidden')));
+    assert.equal(view.root.findAllByType('svg').length, 0);
+  } finally { await act(async () => view.unmount()); }
+}
+
 async function checkInternetSpeedTest() {
   const previousFetch = globalThis.fetch;
   const previousClock = Object.getOwnPropertyDescriptor(performance, 'now');
@@ -332,7 +359,7 @@ async function checkPanels(sample) {
     const usage = view.root.findByType(panels.UsagePanel);
     const system = view.root.findByType(panels.SystemPanel);
     const marked = (panel, token) => panel.findAll(node => typeof node.type === 'string' && node.props['data-widget-part'] === token);
-    for (const [panel, tokens] of [[system, ['cpu', 'gpu', 'memory', 'disks', 'network', 'speed-test', 'sensors']],
+    for (const [panel, tokens] of [[system, ['cpu', 'gpu', 'memory', 'thermal-cards', 'usage-history', 'commit', 'disks', 'network', 'speed-test', 'sensors']],
       [calendar, ['weekends', 'adjacent-dates']], [weather, ['date']], [usage, ['credits', 'history']], [mira, ['counts', 'legend']]]) {
       for (const token of tokens) assert(marked(panel, token).length > 0, `widget settings require content marked ${token}`);
     }
@@ -714,7 +741,8 @@ async function checkAccountAndBridge() {
     assert.doesNotMatch(renderedText(view.root), /old account value|A primary|A secondary/);
     await act(async () => accounts[1].next({ docs: [device('b', 'B device'), device('z', 'Invalid document')] }));
     assert.match(renderedText(view.root), /B device/);
-    assert.equal(view.root.findAllByType('select').length, 0);
+    assert.equal(view.root.findAllByProps({ 'aria-label': '표시할 PC' }).length, 0,
+      'a single registered device does not need a PC chooser');
     await act(async () => accounts[1].error(new Error('Fixture permission denied')));
     assert.match(renderedText(view.root), /PC 목록을 불러오지 못했습니다/);
     assert.doesNotMatch(renderedText(view.root), /B device/);
@@ -924,6 +952,7 @@ async function checkMenuWidgets(store) {
 
 async function main() {
   const sample = checkDecoder();
+  await checkSystemHistory();
   const store = load('../../../constants/propigStore.ts');
   assert(store.isAvailablePropigStoreAppId('market'));
   assert(store.PROPIG_WIDGET_IDS.includes('market'));
@@ -1095,11 +1124,13 @@ async function checkResponsiveWidgets() {
         });
         assert.deepEqual(overflow, [], `${id} controls and content fit ${width}×${height}`);
         if (id === 'system' && width !== 420) {
-          const cpu = await page.locator('[data-widget-part="cpu"]').boundingBox();
-          const gpu = await page.locator('[data-widget-part="gpu"]').boundingBox();
+          const cards = page.getByRole('group', { name: 'CPU와 GPU 온도' });
+          const cpu = await cards.locator('[data-widget-part="cpu"]').boundingBox();
+          const gpu = await cards.locator('[data-widget-part="gpu"]').boundingBox();
           assert(cpu && gpu);
-          if (width === 250) assert(gpu.y >= cpu.y + cpu.height - 1, 'narrow window stacks CPU and GPU');
-          else assert(Math.abs(cpu.y - gpu.y) <= 1 && gpu.x > cpu.x, 'wide window places CPU and GPU side by side');
+          assert(Math.abs(cpu.y - gpu.y) <= 1 && gpu.x >= cpu.x + cpu.width - 1 && gpu.x + gpu.width <= width + 1,
+            'both thermal cards stay together and fit the widget');
+          assert.equal(await page.locator('[data-widget-part="usage-history"]:visible').count(), 3);
         }
       }
     }
