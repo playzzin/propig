@@ -123,22 +123,14 @@ internal sealed class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid
         return share ? "웹 공유를 켰습니다." : "";
     }
 
-    internal string PressKey(Window? owner, string account, long layout, int index, string? device = null)
+    internal string PressKey(Window? owner, string account, long layout, int index, string? device = null, Func<bool>? connected = null)
     {
-        bool SameDevice() => activeAccount() == account && (device == null || devices().TryGetValue(account,out var link)
+        bool SameDevice() => connected?.Invoke() != false && activeAccount() == account && (device == null || devices().TryGetValue(account,out var link)
             && link.Share && link.Id.ToString("N") == device);
-        PcSlot? CurrentSlot()
-        {
-            var mira = PcMiraBoxDevice.Read();
-            if (mira?.LayoutId != layout || DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - mira.UpdatedAt > 15000) return null;
-            return mira.Slots.FirstOrDefault(s => s.Index == index && s.Runnable);
-        }
         if (!SameDevice()) return "웹에서 선택한 PC와 계정을 이 Windows 앱에서 열어 주세요.";
-        if (CurrentSlot() is not PcSlot slot) return "키 배치가 변경되었거나 최신 측정값이 없습니다. 현재 페이지를 확인해 주세요.";
-        if (!ConfirmKey(owner, index, slot.Label))
-            return "키 실행을 취소했습니다.";
-        if (!SameDevice() || CurrentSlot() == null) return "키 배치 또는 계정이 변경되어 요청을 취소했습니다.";
-        return PcMiraBoxDevice.Press(layout,index);
+        if (PcMiraBoxDevice.Read()?.LayoutId != layout)
+            return "키 배치가 변경되었거나 최신 측정값이 없습니다. 현재 페이지를 확인해 주세요.";
+        return PcMiraBoxDevice.PressConfirmed(layout, index, SameDevice, label => ConfirmKey(owner, index, label));
     }
 
     internal Task<string> PressLocalMiraKey(PcMiraBoxDevice.Reader reader, Window? owner, long layout, int index, Func<bool> connected,

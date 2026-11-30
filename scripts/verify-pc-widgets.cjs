@@ -1011,6 +1011,90 @@ async function checkAccountAndBridge() {
     await act(async () => view.unmount());
     window.location.search = '';
   }
+  const replyTo = (action, result) => bridge.dispatchEvent(new MessageEvent('message', {
+    data: { version: 1, type: 'pc-widget-action-result', requestId: action.requestId, actionId: action.actionId, result },
+  }));
+  const actionDeadline = new Map();
+  const setTimeout = window.setTimeout;
+  const clearTimeout = window.clearTimeout;
+  window.setTimeout = (callback, delay) => {
+    const id = setTimeout(callback, delay);
+    if (delay === 30_000) actionDeadline.set(id, callback);
+    return id;
+  };
+  window.clearTimeout = id => { actionDeadline.delete(id); clearTimeout(id); };
+  const expireAction = () => {
+    assert.equal(actionDeadline.size, 1);
+    const [[id, expire]] = actionDeadline;
+    window.clearTimeout(id);
+    expire();
+  };
+  const statusText = () => renderedText(view.root.findByProps({role: 'status'}));
+  try {
+    for (const panel of ['mirabox', 'dock']) {
+      window.location.search = `?panel=${panel}`;
+      window.__geuttunPcWidgetActionIds = true;
+      const mira = panel === 'mirabox';
+      const state = {...localMira, updatedAt: Date.now()};
+      const button = () => mira
+        ? view.root.findByProps({'aria-label': '8번 키, 테스트 링크 실행'})
+        : view.root.findAllByType('button').find(button => renderedText(button) === 'Chrome');
+      const disabled = () => mira ? button().props['aria-disabled'] : button().props.disabled;
+      await act(async () => { view = create(element(Board, { requestId: first })); });
+      try {
+        await act(async () => response(first, fixture, state));
+        const click = button().props.onClick;
+        const before = messages.length;
+        await act(async () => { click(); click(); });
+        assert.equal(messages.length, before + 1, `${panel}: two immediate clicks emit one request`);
+        const previous = messages.at(-1);
+        assert.equal(previous.actionId, 1);
+        assert.equal(disabled(), true);
+        await act(async () => response(first, fixture, state, 'Uncorrelated reply'));
+        assert.equal(disabled(), true);
+        await act(async () => expireAction());
+        assert.match(statusText(), /Windows 응답을 받지 못했습니다.*실행된 창/);
+        assert.equal(disabled(), false);
+        assert.equal(messages.length, before + 1, `${panel}: timeout does not relaunch`);
+        await act(async () => button().props.onClick());
+        const current = messages.at(-1);
+        assert.equal(current.actionId, 2);
+        await act(async () => { replyTo(previous, 'Late first result'); replyTo({...current, requestId: second}, 'Another document'); });
+        assert.equal(disabled(), true);
+        assert.doesNotMatch(statusText(), /Late|Another/);
+        await act(async () => replyTo(current, 'Matching result'));
+        assert.equal(disabled(), false);
+        assert.match(statusText(), /Matching result/);
+        assert.equal(actionDeadline.size, 0);
+        await act(async () => replyTo(previous, 'Another late result'));
+        assert.match(statusText(), /Matching result/);
+      } finally { await act(async () => view.unmount()); }
+    }
+
+    delete window.__geuttunPcWidgetActionIds;
+    window.location.search = '?panel=dock';
+    await act(async () => { view = create(element(Board, { requestId: first })); });
+    try {
+      const chrome = () => view.root.findAllByType('button').find(button => renderedText(button) === 'Chrome');
+      await act(async () => response(first, fixture));
+      await act(async () => chrome().props.onClick());
+      assert.equal(messages.at(-1).actionId, undefined, 'legacy host keeps the version-one action shape');
+      await act(async () => expireAction());
+      assert.match(statusText(), /다시 열어 주세요/);
+      assert.equal(chrome().props.disabled, true, 'an untagged late reply cannot be attributed to a subsequent request');
+      await act(async () => response(first, fixture, null, 'Original result'));
+      assert.match(statusText(), /Original result/);
+      assert.equal(chrome().props.disabled, false);
+      await act(async () => chrome().props.onClick());
+      assert.equal(actionDeadline.size, 1);
+    } finally { await act(async () => view.unmount()); }
+    assert.equal(actionDeadline.size, 0);
+  } finally {
+    delete window.__geuttunPcWidgetActionIds;
+    window.location.search = '';
+    window.setTimeout = setTimeout;
+    window.clearTimeout = clearTimeout;
+  }
   window.__geuttunPcWidgetVisibility = true;
   const setInterval = window.setInterval;
   const clearInterval = window.clearInterval;

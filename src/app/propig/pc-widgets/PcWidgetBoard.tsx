@@ -45,13 +45,18 @@ const hasNativeSettings = () => (window as Window & { __geuttunCaptionSettings?:
 const noNativeSettings = () => false;
 const bridge = () => (window as Window & {chrome?: {webview?: Bridge}}).chrome?.webview;
 const hasNativeVisibility = () => (window as Window & { __geuttunPcWidgetVisibility?: boolean }).__geuttunPcWidgetVisibility === true;
+const hasNativeActionIds = () => (window as Window & { __geuttunPcWidgetActionIds?: boolean }).__geuttunPcWidgetActionIds === true;
+const actionTimeout = 30_000;
+const missingActionResult = 'Windows 응답을 받지 못했습니다. 확인 창이나 실행된 창에서 동작 결과를 확인해 주세요.';
 
-function useNativeWidget(requestId?: string, standaloneMira = false) {
+function useNativeWidget(requestId?: string, standaloneMira = false, recoverActions = false) {
   const [state, setState] = useState<Native | null>(null);
   const [pendingAction, setPending] = useState<{ requestId: string; target: string } | null>(null);
+  const [actionResult, setActionResult] = useState<{ requestId: string; message: string } | null>(null);
   const pending = pendingAction?.requestId === requestId ? pendingAction?.target ?? null : null;
   const waiting = pending !== null;
-  const localPending = useRef<string | null>(null);
+  const nextActionId = useRef(0);
+  const inFlight = useRef<{ requestId: string; actionId?: number; timer: number } | null>(null);
   const send = useCallback((target?: string) => {
     if (!requestId) return;
     bridge()?.postMessage({ version: 1, requestId, type: target ? 'pc-widget-action' : 'pc-widget-read', ...(target && {target}) });
@@ -78,7 +83,20 @@ function useNativeWidget(requestId?: string, standaloneMira = false) {
         syncPolling();
         return;
       }
+      const finish = (result: string, actionId?: number) => {
+        const active = inFlight.current;
+        if (active?.requestId !== requestId || active.actionId !== actionId) return;
+        window.clearTimeout(active.timer);
+        inFlight.current = null;
+        setPending(null);
+        setActionResult({requestId, message: result});
+      };
+      if (data.type === 'pc-widget-action-result') {
+        if (recoverActions && typeof data.actionId === 'number' && typeof data.result === 'string') finish(data.result, data.actionId);
+        return;
+      }
       if (data.type !== 'pc-widget-state') return;
+      if (recoverActions && typeof data.result === 'string') finish(data.result);
       const sample = readPcSnapshot(data.data?.sample);
       if (!sample) return;
       const deletion = data.data.deletionStatus;
@@ -87,11 +105,8 @@ function useNativeWidget(requestId?: string, standaloneMira = false) {
         deletionStatus,
         localMiraBox: standaloneMira ? readLocalMiraBox(data.localMiraBox) : null,
         cloudStatus: typeof data.data.cloudStatus === 'string' ? data.data.cloudStatus : '',
-        result: typeof data.result === 'string' ? data.result : previous?.requestId === requestId ? previous.result : '' }));
-      if (typeof data.result === 'string') {
-        localPending.current = null;
-        setPending(null);
-      }
+        result: !recoverActions && typeof data.result === 'string' ? data.result : previous?.requestId === requestId ? previous.result : '' }));
+      if (!recoverActions && typeof data.result === 'string') setPending(null);
     };
     host.addEventListener('message', receive);
     document.addEventListener('visibilitychange', syncPolling);
@@ -100,21 +115,57 @@ function useNativeWidget(requestId?: string, standaloneMira = false) {
     return () => {
       host.removeEventListener('message', receive);
       window.clearInterval(interval);
+      const active = inFlight.current;
+      if (active && active.requestId === requestId) {
+        window.clearTimeout(active.timer);
+        inFlight.current = null;
+      }
       document.removeEventListener('visibilitychange', syncPolling);
     };
-  }, [requestId, send, standaloneMira]);
-  const action = (id: string) => { if (requestId) { setPending({requestId, target: id}); send(id); } };
-  const localMiraAction = (target: string) => {
-    if (!standaloneMira || !requestId || waiting || localPending.current === requestId) return;
-    localPending.current = requestId;
-    action(target);
+  }, [requestId, send, standaloneMira, recoverActions]);
+  const action = (target: string) => {
+    if (!requestId) return;
+    if (!recoverActions) {
+      setPending({requestId, target});
+      send(target);
+      return;
+    }
+    if (inFlight.current?.requestId === requestId) return;
+    const host = bridge();
+    if (!host) {
+      setActionResult({requestId, message: 'Windows 위젯에 연결할 수 없습니다. 위젯을 다시 열어 주세요.'});
+      return;
+    }
+    const actionId = hasNativeActionIds() ? ++nextActionId.current : undefined;
+    const active = {requestId, actionId, timer: window.setTimeout(() => {
+      if (inFlight.current !== active) return;
+      setActionResult({requestId, message: actionId === undefined
+        ? `${missingActionResult} 계속하려면 위젯을 다시 열어 주세요.` : missingActionResult});
+      // Untagged old hosts can only complete the outstanding action in this document.
+      if (actionId !== undefined) {
+        inFlight.current = null;
+        setPending(null);
+      }
+    }, actionTimeout)};
+    inFlight.current = active;
+    setPending({requestId, target});
+    setActionResult(null);
+    try {
+      host.postMessage({version: 1, requestId, type: 'pc-widget-action', target, ...(actionId !== undefined && {actionId})});
+    } catch {
+      window.clearTimeout(active.timer);
+      inFlight.current = null;
+      setPending(null);
+      setActionResult({requestId, message: missingActionResult});
+    }
   };
   const refresh = () => {
+    if (inFlight.current?.requestId !== requestId) setActionResult(null);
     setState(previous => previous?.requestId === requestId && previous ? { ...previous, result: '' } : previous);
     send();
   };
   return { native: state?.requestId === requestId ? state : null, waiting, syncWaiting: pending?.startsWith('mira-sync/'),
-    action, localMiraAction, refresh };
+    result: actionResult?.requestId === requestId ? actionResult?.message : undefined, action, refresh };
 }
 
 function useCloudDevices(uid: string | undefined) {
@@ -159,7 +210,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
   const [now, setNow] = useState(0);
   const standaloneMira = desktop && panel === 'mirabox';
-  const {native, waiting, syncWaiting, action, localMiraAction, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId, standaloneMira);
+  const {native, waiting, syncWaiting, result, action, refresh} = useNativeWidget(panel === 'market' ? undefined : requestId,
+    standaloneMira, panel === 'mirabox' || panel === 'dock');
   const localMiraView = standaloneMira && (!native || !!native.localMiraBox);
   const deletionStatus = native?.deletionStatus ?? (native?.removing
     ? native.cloudStatus.startsWith('웹과 연결하지 못했습니다.') ? 'failed' : 'pending' : null);
@@ -265,19 +317,20 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {panel === 'usage' && <><UsagePanel usage={sample?.usage ?? null}/>
         {desktop && onPc && <UsageNotes key={requestId} action={action} waiting={waiting} usage={sample?.usage ?? null}/>}</>}
       {panel === 'mirabox' && (localMiraView
-        ? <StandaloneMiraBoxPanel deck={mira ?? null} summary={sample?.mirabox ?? null} result={native?.result}
+        ? <StandaloneMiraBoxPanel deck={mira ?? null} summary={sample?.mirabox ?? null} result={result}
             waiting={waiting} syncWaiting={syncWaiting} settings={settings} onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
-            onRefresh={refresh} onPress={(index, layoutId) => localMiraAction(`mira-key/${layoutId}/${index}`)}
+            onRefresh={refresh} onPress={(index, layoutId) => action(`mira-key/${layoutId}/${index}`)}
             onBrowse={(profileId, pageId) => {
-              if (!mira?.settings?.syncDevice) localMiraAction(`mira-view/${profileId}/${pageId}`);
-              else if (mira.syncRevision) localMiraAction(`mira-sync/${mira.syncRevision}/${profileId}/${pageId}`);
+              if (!mira?.settings?.syncDevice) action(`mira-view/${profileId}/${pageId}`);
+              else if (mira.syncRevision) action(`mira-sync/${mira.syncRevision}/${profileId}/${pageId}`);
             }}
-            onSyncChange={enabled => localMiraAction(enabled ? 'mira-sync-on' : 'mira-sync-off')}
-            onMonitorChange={id => localMiraAction(`mira-monitor/${id || 'default'}`)}
-            onFollow={() => localMiraAction('mira-follow')}
-            onControls={() => localMiraAction('mira-controls')}/>
-        : <MiraBoxPanel mirabox={sample?.mirabox ?? null} onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}/>)}
-      {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop}/>}
+            onSyncChange={enabled => action(enabled ? 'mira-sync-on' : 'mira-sync-off')}
+            onMonitorChange={id => action(`mira-monitor/${id || 'default'}`)}
+            onFollow={() => action('mira-follow')}
+            onControls={() => action('mira-controls')}/>
+        : <MiraBoxPanel mirabox={sample?.mirabox ?? null} onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}
+            waiting={waiting} result={result}/>)}
+      {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop} waiting={waiting} result={result}/>}
       {panel === 'market' && <MarketDashboard compact={desktop}/>}
     </section>
     {!localMiraView && native?.result && <p className={styles.help} role="status">{native.result}</p>}
