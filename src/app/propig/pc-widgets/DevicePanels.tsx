@@ -466,7 +466,7 @@ type StandaloneMiraProps = {
   onPress: (index: number, layoutId: number, name: string) => void;
   onBrowse: (profileId: string, pageId: string) => void;
   onFollow: () => void;
-  onControls: () => void;
+  onControls?: () => void;
   onClose?: () => void;
   onWindowSettings?: () => void;
   onSyncChange?: (enabled: boolean) => void;
@@ -727,6 +727,7 @@ function miraIdleStatus(deck: LocalMiraBox | null) {
   if (!deck) return '이 PC의 MiraBox를 확인하는 중입니다.';
   if (deck.unavailableReason === 'unsupported-device') return 'Stream Dock에서 XL을 선택해야 키를 사용할 수 있습니다.';
   if (deck.settings?.syncDevice && !deck.syncRevision) return 'Stream Dock에서 XL을 확인해 주세요. 위젯에서 둘러보려면 기기 동기화를 꺼 주세요.';
+  if (deck.online === false) return 'Stream Dock에서 기기 연결을 확인해 주세요.';
   if (!deck.hasPage) return '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.';
   const pinned = deck.navigation?.following === false;
   if (pinned && deck.settings?.syncDevice) return '기기 활성 페이지로 돌아가거나 기기 동기화를 끄면 키를 실행할 수 있습니다.';
@@ -773,18 +774,20 @@ export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pend
     setReveal(value => value + 1);
     if (!following) onFollow();
   }
+  const disconnected = deck?.online === false;
   const connection = !deck ? '키 배치 확인 중'
-    : deck.online === false ? '기기 오프라인' : stale ? '마지막 확인 배치'
-      : deck.online === true ? '기기 연결됨' : '기기 연결 미확인';
+    : disconnected ? '기기 연결 끊김' : deck.online !== true ? '기기 연결 미확인'
+      : stale ? '마지막 확인 배치' : '기기 연결됨';
   const feedback = useMiraResult(result, resultPress, navigation?.selected?.pageId);
   const press = pendingPress ?? (feedback ? resultPress : undefined);
   const unsupportedDevice = deck?.unavailableReason === 'unsupported-device';
+  const directControls = disconnected || unsupportedDevice;
   const pendingKey = pendingPress && slots.get(pendingPress.index);
   const message = feedback || (waiting ? (pendingPress ? (pendingKey?.mode === 'confirm' ? '플러그인 키 요청을 처리하는 중…' : '실행을 요청하고 창 위치를 확인하는 중…')
     : syncWaiting ? 'Stream Dock XL 전환을 요청하고 기기에서 결과를 확인하는 중…' : 'Windows에 요청하는 중…')
     : miraIdleStatus(deck));
   const status = press ? `${press.name} · ${message}` : message;
-  const headerStatus = deck?.status?.gitHub || deck?.status?.codex || (!navigation && deck?.profileTitle) || '';
+  const headerStatus = disconnected ? '' : deck?.status?.gitHub || deck?.status?.codex || (!navigation && deck?.profileTitle) || '';
   const headerTone = deck?.status?.gitHub ? 'github' : headerStatus === 'Codex 상태 연결됨' ? 'live'
     : headerStatus === 'Codex 연결 끊김' ? 'offline' : undefined;
   return <section className={`${styles.panel} ${styles.miraSkin}`} aria-label="MiraBox" data-page-navigation={!!navigation || undefined}>
@@ -823,7 +826,9 @@ export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pend
       </div>
       {localSettings && <MiraMonitorSelector config={localSettings} waiting={waiting} onSelect={onMonitorChange}/>}
       <footer className={styles.localMiraFooter}>
-        {unsupportedDevice && <button type="button" disabled={waiting} onClick={onControls}><PanelsTopLeft size={15} aria-hidden="true"/>Stream Dock 열기</button>}
+        {directControls && onControls && <button type="button" disabled={waiting} onClick={onControls}>
+          <PanelsTopLeft size={15} aria-hidden="true"/>{disconnected ? 'Stream Dock 제어판 열기' : 'Stream Dock 열기'}
+        </button>}
         <p className={styles.miraResult} role="status" title={status}>{status}</p>
         {(localSettings || !!localSettingsRequest) && <details className={styles.miraLocalSettings} ref={settingsDetails}>
           <summary ref={settingsSummary} title="MiraBox 로컬 설정"><Settings2 aria-hidden="true"/><span className={styles.srOnly}>MiraBox 로컬 설정</span></summary>
@@ -831,7 +836,7 @@ export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pend
             {localSettings ? <label><input type="checkbox" checked={syncEnabled} disabled={waiting} onChange={event => onSyncChange?.(event.target.checked)}/>
               기기 동기화</label>
               : <p>이 PC에서 Stream Dock을 확인하고 새로고침해 주세요.</p>}
-            {!unsupportedDevice && <button type="button" disabled={waiting} onClick={onControls}>Stream Dock 열기</button>}
+            {!directControls && onControls && <button type="button" disabled={waiting} onClick={onControls}>Stream Dock 열기</button>}
           </div>
         </details>}
       </footer>
@@ -849,11 +854,19 @@ export function MiraBoxPanel({ mirabox, onAction, onPress, waiting, result }: Mi
   const old = measuredAt !== null && now - measuredAt > 2 * minute;
   const connection = mirabox?.online == null || !measuredAt || !now ? '기기 연결 미확인'
     : mirabox.online ? (old ? '마지막 측정 시 연결됨' : '기기 연결됨') : '측정 시 기기 오프라인';
+  const disconnected = mirabox?.online === false && !!measuredAt && !!now;
+  const controls = <button type="button" className={styles.primaryButton} disabled={!onAction || waiting}
+    onClick={() => onAction?.('mira-controls')}>
+    <PanelsTopLeft size={16} aria-hidden="true" />{disconnected ? 'Stream Dock 제어판 열기' : 'PC에서 MiraBox 컨트롤 열기'}
+  </button>;
   return (
     <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox">
       <div className={styles.headingRow}>
         <PanelHeading icon={Keyboard} title="MiraBox" />
-        <span className={styles.connection} data-widget-part="connection" data-live={mirabox?.online === true && !!measuredAt && !!now && !old}>{connection}</span>
+        <div className={styles.controls}>
+          <span className={styles.connection} data-widget-part="connection" data-live={mirabox?.online === true && !!measuredAt && !!now && !old}>{connection}</span>
+          {disconnected && controls}
+        </div>
       </div>
       <ol className={styles.localMiraKeys} aria-label="현재 페이지 키 배치">
         {Array.from({ length: 32 }, (_, index) => {
@@ -872,9 +885,7 @@ export function MiraBoxPanel({ mirabox, onAction, onPress, waiting, result }: Mi
         })}
       </ol>
       <div className={styles.controls}>
-        <button type="button" className={styles.primaryButton} disabled={!onAction || waiting} onClick={() => onAction?.('mira-controls')}>
-          <PanelsTopLeft size={16} aria-hidden="true" /> PC에서 MiraBox 컨트롤 열기
-        </button>
+        {!disconnected && controls}
         <Stamp value={mirabox?.updatedAt} now={now} staleAfter={2 * minute} />
       </div>
       {(waiting || result) && <p className={styles.miraResult} role="status" title={result}>{result || 'Windows에 요청하는 중…'}</p>}

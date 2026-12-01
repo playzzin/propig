@@ -31,6 +31,7 @@ type Bridge = {
 type CloseResult = 'unchanged' | 'saved' | 'draft' | 'blocked';
 type MemoSaveStatus = 'ok' | 'local' | 'attention';
 const legacyStorage = { ok: 'ok', local: 'local-only', attention: 'needs-check' } as const;
+const memoSaveWarnings = { local: '이 PC에만 저장됨', attention: '저장 확인 필요' } as const;
 
 const colors: Record<StickyNoteColor, string> = {
   slate: '회색', sun: '노랑', lime: '연두', sky: '하늘색', rose: '분홍', violet: '보라',
@@ -246,6 +247,14 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
       <RefreshCw size={15} aria-hidden="true" /> 다시 불러오기
     </button>
   </div>;
+  const cachedNotice = snapshot.status === 'cached' ? <div className={styles.message}>
+    <p role="status">{snapshot.notes.length
+      ? '마지막으로 확인한 메모 목록을 표시하고 있어요.'
+      : '계정의 메모 목록을 확인하지 못했어요.'}</p>
+    <button className={styles.secondary} type="button" onClick={reload}>
+      <RefreshCw size={15} aria-hidden="true" /> 다시 연결
+    </button>
+  </div> : null;
   const choose = useCallback((next: Selection) => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (openNote && isDesktopMemoId(next.id)) openNote(next);
@@ -338,7 +347,7 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
                 <ArrowLeft size={16} aria-hidden="true" /> 메모 목록
               </button>
             </header>
-            {snapshot.status === 'error' ? loadFailure : <p className={styles.message} role="status">
+            {snapshot.status === 'error' ? loadFailure : cachedNotice ?? <p className={styles.message} role="status">
               {ready ? '편집할 수 있는 메모가 없어요.' : '메모에 연결하는 중입니다.'}
             </p>}
           </>}
@@ -380,7 +389,8 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
         </button> : null}
       </header>
       {actionFailure ? <p className={styles.message} role="alert">{actionFailure}</p> : null}
-      {snapshot.status === 'error' ? loadFailure : !ready ? <p className={styles.message} role="status">계정에서 메모를 불러오는 중입니다.</p> : null}
+      {snapshot.status === 'error' ? loadFailure : cachedNotice}
+      {snapshot.status === 'loading' && <p className={styles.message} role="status">계정에서 메모를 불러오는 중입니다.</p>}
       {ready && !notes.length ? (
         <p className={styles.message} role="status">
           {keywords.length ? '검색 결과가 없어요.' : showArchive ? '보관한 메모가 없어요.' : '아직 메모가 없어요.'}
@@ -410,7 +420,7 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
                       메모장 전체에서 편집
                     </span>
                   ) : <span className={styles.preview} data-widget-part="memo-body">{body.trim() || '내용 없음'}</span>}
-                  {draft ? <span className={styles.pending}>동기화 대기</span> : null}
+                  {draft ? <span className={styles.pending}>{memoSaveWarnings.local}</span> : null}
                 </span>
                 {showArchive ? <span className={styles.restore}><ArchiveRestore size={15} aria-hidden="true" /> 복원</span> :
                   !checklist && openNote ? <ExternalLink size={14} aria-hidden="true" /> : null}
@@ -488,6 +498,7 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   const firstLine = draft.content.split(/[\r\n\u0085\u2028\u2029]/, 1)[0].replace(/\p{Cc}+/gu, ' ').trim();
   const status: MemoSaveStatus = needsConfirmation || !durable ? 'attention'
     : changed && (!connected || localOnly || note?.isArchived) ? 'local' : 'ok';
+  if (changed && status !== 'ok' && !localOnly) setLocalOnly(true);
   const hostRequest = inline ? undefined : flushRequestId;
   useMemoWindowState(uid, hostRequest, selection.id, firstLine, composing, status, changed, !!note || draft.previousContent !== undefined);
 
@@ -699,6 +710,8 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
     changed ? '이 PC에 임시 저장했어요. 계정에 저장하려면 연결을 확인한 뒤 다시 저장해 주세요.' :
     draft.previousContent === undefined ? '아직 작성한 내용이 없어요.' : '계정에 저장했어요.'
   ));
+  const warning = status === 'ok' ? null : memoSaveWarnings[status];
+  const errorDetail = failure || (!durable && changed ? '이 기기에 임시 저장할 수 없어요.' : '');
 
   return (
     <section className={styles.composer} data-color={color} aria-label="메모 편집">
@@ -737,14 +750,16 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
         onCompositionStart={() => { composingNow.current = true; setComposing(true); }}
         onCompositionEnd={() => { composingNow.current = false; setComposing(false); }}
         onKeyDown={handleEditorKeys} onChange={event => { setFailure(''); edit({ content: event.target.value }); }} />
-      <footer className={styles.statusBar}>
+      {(!warning || closing) && <footer className={styles.statusBar}>
         <span role={failure ? 'alert' : 'status'}
           data-widget-part={inline || failure || !durable || closing ? undefined : 'memo-editor-status'}>
-          {closing ? '닫기 전에 저장을 확인하는 중…' : failure || (!durable && changed ? '이 기기에 임시 저장할 수 없어요.' :
+          {closing ? '닫기 전에 저장을 확인하는 중…' : errorDetail || (
             saving ? '저장 중…' : changed ? '자동 저장 대기' : draft.previousContent === undefined ? '입력하면 자동 저장' : '계정에 저장됨')}
         </span>
-      </footer>
-      {(recoveryDetail || changed && (failure || !durable)) && <div className={styles.statusBar} role="region" aria-label="메모 저장 복구">
+      </footer>}
+      {(warning || recoveryDetail || changed && failure) && <div className={styles.statusBar} role="region" aria-label="메모 저장 복구">
+        {warning && <strong role="status">{warning}</strong>}
+        {warning && errorDetail && <span role="alert">{errorDetail}</span>}
         {recoveryDetail && <span role="status">{recoveryDetail}</span>}
         <button ref={retryButton} className={styles.secondary} type="button" disabled={closing || saving}
           onClick={() => void retrySave()}><RefreshCw size={14} aria-hidden="true" /> 다시 저장</button>

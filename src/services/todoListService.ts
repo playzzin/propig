@@ -306,14 +306,32 @@ const CachedTodoList = z.object({
   items: z.array(z.object({ id: z.string().min(1) }).passthrough()),
 });
 
-function widgetCacheKey(uid: string, list: keyof TodoWidgetLists) {
+function widgetCacheKey(uid: string, list: keyof TodoWidgetLists | 'access') {
   return `geuttun-todo:v1:${encodeURIComponent(uid)}:${list}`;
+}
+
+export function todoWidgetCacheRevoked(storage: Storage, uid: string): boolean {
+  try { return storage.getItem(widgetCacheKey(uid, 'access')) === 'denied'; }
+  catch { return false; }
+}
+
+export function setTodoWidgetCacheRevoked(storage: Storage, uid: string, revoked: boolean) {
+  try {
+    if (revoked) {
+      storage.removeItem(widgetCacheKey(uid, 'tasks'));
+      storage.removeItem(widgetCacheKey(uid, 'categories'));
+      storage.setItem(widgetCacheKey(uid, 'access'), 'denied');
+    } else {
+      storage.removeItem(widgetCacheKey(uid, 'access'));
+    }
+  } catch { /* The live session still enforces access when storage is unavailable. */ }
 }
 
 export function readTodoWidgetCache<K extends keyof TodoWidgetLists>(
   storage: Storage, uid: string, list: K,
 ): VerifiedTodoList<TodoWidgetLists[K]> | null {
   try {
+    if (todoWidgetCacheRevoked(storage, uid)) return null;
     const value = storage.getItem(widgetCacheKey(uid, list));
     if (value === null) return null;
     const cached = CachedTodoList.safeParse(JSON.parse(value));
@@ -425,16 +443,11 @@ function buildRecurrence(draft: TodoTaskDraft): TodoRecurrence {
 
 function sanitizeDraft(draft: TodoTaskDraft): Omit<TodoTaskDocument, 'createdAt' | 'updatedAt' | 'completedDates'> {
   const title = draft.title.trim();
-  const categoryId = draft.categoryId.trim();
   const isUnscheduled = draft.recurrenceMode === 'unscheduled';
   const startDate = isUnscheduled ? '' : draft.startDate.trim();
 
   if (!title) {
     throw new Error('할일 제목을 입력해 주세요.');
-  }
-
-  if (!categoryId) {
-    throw new Error('분류를 먼저 추가하거나 선택해 주세요.');
   }
 
   if (!isUnscheduled && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
@@ -444,7 +457,7 @@ function sanitizeDraft(draft: TodoTaskDraft): Omit<TodoTaskDocument, 'createdAt'
   return {
     title,
     note: draft.note.trim(),
-    categoryId,
+    categoryId: draft.categoryId.trim(),
     startDate,
     time: draft.time.trim(),
     recurrence: buildRecurrence({ ...draft, startDate }),

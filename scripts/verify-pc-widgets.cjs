@@ -894,6 +894,16 @@ async function checkAccountAndBridge() {
     assert.equal(window.location.href, 'propig-widgets:press/' + 'b'.repeat(32) + '/' + (layoutId + 8) + '/0');
     assert.equal(messages.length, 0, 'browser actions enter the local app through the device-scoped link');
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8, {
+      mirabox: { ...fixture.mirabox, online: false, updatedAt: now },
+    }), device('a', 'A primary')] }));
+    const offlineDevice = view.root.findByType(panels.MiraBoxPanel);
+    assert.match(renderedText(offlineDevice), /측정 시 기기 오프라인/);
+    const panelAction = offlineDevice.findByProps({ 'data-widget-part': 'connection' }).parent.findAllByType('button')
+      .find(button => renderedText(button) === 'Stream Dock 제어판 열기');
+    assert(panelAction && !panelAction.props.disabled);
+    await act(async () => panelAction.props.onClick());
+    assert.equal(window.location.href, 'propig-widgets:dock/mira-controls');
+    await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8, {
       alias: '작업실 PC', sharedItems: { system: true, usage: true, mirabox: false },
     }), device('a', 'A primary')] }));
     assert.equal(renderedText(chooser.findAllByType('option')[1]), '작업실 PC');
@@ -1500,7 +1510,7 @@ async function checkResponsiveWidgets() {
           id: 'note-' + index, content: title + '\\n' + (index ? '본문 ' + index : '확인할 본문'),
           isPinned: !index, isArchived: index === 4, tags: [], updatedAt: 10 - index, color: 'sun',
         }));
-        window.memoSnapshot = cached => next(notes, cached);
+        window.memoSnapshot = (cached, items = notes) => next(items, cached);
         window.memoSnapshot(Boolean(window.memoOffline));
         return () => { window.memoSnapshot = undefined; };
       }
@@ -1551,6 +1561,10 @@ async function checkResponsiveWidgets() {
         return () => { if (window.todoCategories === feed) delete window.todoCategories; };
       };
       todoListService.setOccurrenceCompleted = async (...args) => { (window.todoWrites ||= []).push(args); };
+      todoListService.create = (uid, draft) => new Promise((resolve, reject) => {
+        (window.todoCreates ||= []).push({ uid, draft });
+        window.finishTodoCreate = success => success ? resolve() : reject(new Error('fixture write failure'));
+      });
       const root = createRoot(document.querySelector('#root'));
       window.showWidget = (id, sample, desktop) => {
         const content = {system: <SystemPanel desktop={desktop} system={sample.system} sensors={sample.sensors}/>,
@@ -1763,7 +1777,7 @@ async function checkResponsiveWidgets() {
           }})));
           if (message.type === 'pc-widget-read') queueMicrotask(() => bridge.dispatchEvent(new MessageEvent('message', { data: {
             type: 'pc-widget-state', version: 1, requestId: message.requestId, data: { sample: fixture, sharing: false },
-            localMiraBox: { ...deck, updatedAt: Date.now() },
+            localMiraBox: { ...deck, ...window.fixtureMiraState, updatedAt: Date.now() },
           } })));
         } });
         window.chrome = { webview: bridge };
@@ -1922,9 +1936,21 @@ async function checkResponsiveWidgets() {
     await miraSettings.press('Space');
     assert.equal(await miraSettings.evaluate(el => el.parentElement.open), false);
     assert.equal(await miraCaption.getByRole('region', { name: 'PC 연결 설정' }).count(), 0);
+    await miraCaption.setViewportSize({ width: 288, height: 275 });
+    await miraCaption.evaluate(() => { window.fixtureMiraState = { online: false, settings: null }; });
+    await miraCaption.getByRole('button', { name: '새로고침', exact: true }).click();
+    const directControls = miraCaption.getByRole('button', { name: 'Stream Dock 제어판 열기', exact: true });
+    await directControls.waitFor();
+    assert(await miraCaption.getByText('기기 연결 끊김', { exact: true }).isVisible());
+    assert(await directControls.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return !button.closest('details') && rect.bottom <= innerHeight && rect.top >= 0;
+    }), 'The disconnected XL exposes the control panel without opening local settings or scrolling');
+    await directControls.press('Enter');
+    await miraCaption.waitForFunction(() => window.nativeActions.includes('mira-controls'));
     await miraCaption.getByRole('button', {name: '위젯 설정', exact: true}).click();
     await miraCaption.getByRole('button', {name: '미라박스 닫기'}).click();
-    assert.deepEqual(await miraCaption.evaluate(() => window.nativeActions), ['mira-window-settings', 'mira-window-close'],
+    assert.deepEqual(await miraCaption.evaluate(() => window.nativeActions), ['mira-controls', 'mira-window-settings', 'mira-window-close'],
       'The dedicated title bar controls the native widget window');
     await Promise.all([systemCaption.close(), miraCaption.close()]);
 
@@ -1937,6 +1963,8 @@ async function checkResponsiveWidgets() {
     await render(publicMira, 'pc-board', false);
     const publicKeys = publicMira.getByRole('list', {name: '현재 페이지 키 배치'}).getByRole('listitem');
     await publicKeys.last().waitFor();
+    assert.equal(await publicKeys.getByRole('button').count(), 0, 'anonymous visitors cannot press device keys');
+    assert(await publicMira.getByRole('button', { name: 'PC에서 MiraBox 컨트롤 열기' }).isDisabled());
     assert.equal(await publicMira.getByRole('navigation', {name: 'PC 위젯 선택'}).getByRole('button', {name: 'MiraBox'}).getAttribute('aria-current'), 'page');
     assert(await publicMira.getByRole('main').evaluate(board => board.getBoundingClientRect().width < innerWidth &&
       parseFloat(getComputedStyle(board).paddingLeft) > 0 && !board.hasAttribute('data-local-mira')),
@@ -1945,6 +1973,46 @@ async function checkResponsiveWidgets() {
     assert(await publicMira.evaluate(() => document.scrollingElement.scrollTop > 0), 'The public page scrolls down to the shared keys');
     await publicMira.close();
     console.log('PASS Chromium MiraBox client edges, 32 keys, navigation, monitors, status and artwork across eight window sizes, and public dashboard scrolling.');
+
+    const weather = await open();
+    await weather.clock.setFixedTime(forecastDate);
+    let serveForecast = false;
+    await weather.route('https://api.brightsky.dev/weather?*', route => serveForecast ? route.fallback()
+      : route.fulfill({ status: 503, body: '', headers: { 'Access-Control-Allow-Origin': '*' } }));
+    await weather.evaluate(() => {
+      window.memoAuth.currentUser = null;
+      history.replaceState(null, '', '/propig/desktop/pc-widgets?public=clock');
+    });
+    await render(weather, 'pc-board');
+    const update = weather.getByRole('status').filter({ hasText: /예보|마지막 갱신/ });
+    const stamp = update.locator('time');
+    const retryWeather = weather.getByRole('button', { name: '예보 다시 시도' });
+    const refreshSavedForecast = weather.getByRole('button', { name: '날씨 새로고침' });
+    await update.getByText(/저장된 예보가 없습니다/).waitFor();
+    assert.equal(await stamp.count(), 0, 'an unsuccessful first request has no last-success time');
+    serveForecast = true;
+    await retryWeather.press('Enter');
+    await stamp.waitFor();
+    assert.equal(await stamp.getAttribute('datetime'), forecastDate.toISOString());
+    const lastSuccess = new Date(+forecastDate + 120_000);
+    await weather.clock.setFixedTime(lastSuccess);
+    serveForecast = false;
+    await refreshSavedForecast.click();
+    await update.getByText('갱신 실패 · 저장된 예보').waitFor();
+    assert.equal(await stamp.getAttribute('datetime'), forecastDate.toISOString(), 'a failed refresh keeps the previous update time');
+    assert(await weather.locator('[data-widget-part="forecast"]').first().isVisible());
+    serveForecast = true;
+    await retryWeather.press('Enter');
+    await update.locator(`time[datetime="${lastSuccess.toISOString()}"]`).waitFor();
+    await context.setOffline(true);
+    await update.getByText('오프라인 · 저장된 예보').waitFor();
+    assert.equal(await stamp.getAttribute('datetime'), lastSuccess.toISOString());
+    await retryWeather.press('Enter');
+    assert(await weather.locator('[data-widget-part="forecast"]').first().isVisible());
+    await context.setOffline(false);
+    await refreshSavedForecast.waitFor();
+    await weather.close();
+    console.log('PASS forecast recovery from initial request failure, saved forecast on refresh failure, keyboard retry and last successful update.');
 
     await render(page, 'calendar');
     await page.getByRole('cell').first().waitFor();
@@ -2217,6 +2285,21 @@ async function checkResponsiveWidgets() {
     await page.getByRole('button', { name: '전체 메모' }).click();
 
     await page.evaluate(() => {
+      window.memoOffline = true;
+      window.memoSnapshot(true);
+      window.cachedMemoFeed = window.memoSnapshot;
+    });
+    const reloadMemos = page.getByRole('button', { name: '다시 연결', exact: true });
+    await reloadMemos.waitFor();
+    assert(await page.getByRole('button', { name: '검토 메모 열기' }).isVisible());
+    await page.evaluate(() => window.memoSnapshot(true, []));
+    await page.getByText('계정의 메모 목록을 확인하지 못했어요.', { exact: true }).waitFor();
+    await page.evaluate(() => { window.memoOffline = false; });
+    await reloadMemos.press('Enter');
+    await page.waitForFunction(() => window.memoSnapshot && window.memoSnapshot !== window.cachedMemoFeed);
+    await reloadMemos.waitFor({ state: 'hidden' });
+
+    await page.evaluate(() => {
       window.memoBridge = new EventTarget();
       window.memoReplies = [];
       window.memoBridge.postMessage = message => window.memoReplies.push(message);
@@ -2251,6 +2334,7 @@ async function checkResponsiveWidgets() {
     }, { type: 'workspace-memo-show-recovery', version: 1, requestId: 'fixture-memo', ...fields });
     const copyMemo = page.getByRole('button', { name: '내용 복사' });
     const retryMemo = page.getByRole('button', { name: '다시 저장' });
+    const recoveryPanel = page.getByRole('region', { name: '메모 저장 복구' });
 
     await render(page, 'memo-note', true, { id: 'fresh-note', creation: true });
     await editor.waitFor();
@@ -2262,6 +2346,10 @@ async function checkResponsiveWidgets() {
     await page.evaluate(() => { window.memoOffline = true; window.memoSnapshot(true); });
     await editor.fill(newText);
     await managerState('fresh-note', 'local', false, shortTitle);
+    await hide('memo-editor-status');
+    assert(await recoveryPanel.getByText('이 PC에만 저장됨', { exact: true }).isVisible());
+    assert(await retryMemo.isVisible() && await copyMemo.isVisible(), 'a local-only note offers recovery with ordinary status hidden');
+    await hide();
     await render(page, 'memo-list');
     await page.getByRole('searchbox', { name: '메모 검색' }).waitFor();
     await render(page, 'memo-note', true, { id: 'fresh-note', creation: true });
@@ -2270,6 +2358,9 @@ async function checkResponsiveWidgets() {
     await page.evaluate(() => { window.memoOffline = false; window.memoSnapshot(false); });
     await page.waitForFunction(() => window.memoWrites.some(note => note.id === 'fresh-note'));
     await managerState('fresh-note', 'ok', true, shortTitle);
+    await hide('memo-editor-status');
+    assert(!await page.locator('footer').getByText('계정에 저장됨', { exact: true }).isVisible());
+    await hide();
     assert.equal(await page.evaluate(body => window.memoReplies.some(message => JSON.stringify(message).includes(body)), privateBody), false);
 
     await page.evaluate(() => { window.memoReplies.length = 0; });
@@ -2397,6 +2488,10 @@ async function checkResponsiveWidgets() {
     await page.evaluate(() => { window.memoBlockStorage = false; window.memoDropStorage = true; window.memoCloudFailure = true; });
     await editor.fill('복사해야 하는 메모');
     await managerState('note-0', 'attention', true, '복사해야 하는 메모');
+    await hide('memo-editor-status');
+    assert(await recoveryPanel.getByText('저장 확인 필요', { exact: true }).isVisible());
+    assert(await retryMemo.isVisible() && await copyMemo.isVisible(), 'an unverified disk write still exposes retry and copy');
+    await hide();
     const failed = nextAttempt();
     await sendClose(failed);
     assert.equal(await closeReply(failed), 'blocked', 'a silent local write without a matching read cannot authorize close');
@@ -2479,9 +2574,9 @@ async function checkResponsiveWidgets() {
     assert(await task.isChecked());
     await task.click({ trial: true }); // The restored task remains reachable below the composer in a short window.
 
-    async function openTodo(uid, failure) {
+    async function openTodo(uid, failure, time = new Date('2026-11-22T14:59:00Z')) {
       const target = await open();
-      await target.clock.setFixedTime(new Date('2026-11-22T14:59:00Z'));
+      await target.clock.setFixedTime(time);
       await target.evaluate(({ uid, failure }) => {
         window.memoAuth.currentUser = null;
         window.sessionUid = uid;
@@ -2520,6 +2615,76 @@ async function checkResponsiveWidgets() {
       createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
       recurrence: { mode, weekdays: [], monthDays: [], dates: [], ...fields },
     });
+    const firstTodo = await openTodo('first-todo-account');
+    const firstTitle = firstTodo.getByRole('textbox', { name: '할 일 제목' });
+    const addTask = firstTodo.getByRole('button', { name: '추가', exact: true });
+    await firstTodo.evaluate(() => {
+      const cached = { fromCache: true, hasPendingWrites: false };
+      window.todoTasks([], cached);
+      window.todoCategories([], cached);
+    });
+    await firstTodo.getByText('서버에서 할 일 목록을 확인하는 중입니다.').waitFor();
+    assert(!await firstTitle.isVisible(), 'a cached empty feed alone cannot enable a new task');
+    await firstTodo.evaluate(item => window.todoTasks([item], { fromCache: true, hasPendingWrites: false }),
+      taskRecord('previous', '이 기기의 기록', todayKey));
+    await firstTodo.getByText(/이 기기에 저장된 목록/).waitFor();
+    assert(await firstTodo.getByRole('checkbox', { name: '이 기기의 기록' }).isDisabled());
+    assert(!await firstTitle.isVisible());
+    await firstTodo.evaluate(() => { window.todoTasks([]); window.todoCategories([]); });
+    await firstTitle.waitFor();
+    const options = firstTodo.locator('summary').filter({ hasText: '시간·분류' });
+    assert(!await options.evaluate(summary => summary.parentElement.open));
+    await firstTitle.focus();
+    const ime = await context.newCDPSession(firstTodo);
+    await ime.send('Input.imeSetComposition', { text: '회의 준비', selectionStart: 5, selectionEnd: 5 });
+    await firstTitle.press('Enter');
+    assert.equal(await firstTodo.evaluate(() => window.todoCreates?.length ?? 0), 0, 'Hangul composition Enter does not submit');
+    await ime.send('Input.insertText', { text: '회의 준비' });
+    await ime.detach();
+    await firstTodo.keyboard.down('Enter');
+    await firstTodo.waitForFunction(() => window.todoCreates?.length === 1);
+    const initialCreate = await firstTodo.evaluate(() => window.todoCreates[0]);
+    assert.deepEqual([initialCreate.uid, initialCreate.draft.title, initialCreate.draft.categoryId, initialCreate.draft.time,
+      initialCreate.draft.startDate, initialCreate.draft.recurrenceMode], ['first-todo-account', '회의 준비', '', '', todayKey, 'once']);
+    assert(await firstTitle.evaluate(input => input === document.activeElement));
+    await firstTitle.fill('다음 할 일');
+    await firstTodo.keyboard.down('Enter');
+    assert.equal(await firstTodo.evaluate(() => window.todoCreates.length), 1, 'a pending write cannot be submitted twice');
+    await firstTodo.evaluate(() => window.finishTodoCreate(true));
+    await firstTodo.waitForFunction(() => !document.querySelector('form[aria-label="오늘 할 일 추가"] button[type="submit"]').disabled);
+    assert.equal(await firstTitle.inputValue(), '다음 할 일', 'finishing the previous save preserves the next draft');
+    await firstTodo.keyboard.down('Enter');
+    await firstTodo.keyboard.up('Enter');
+    assert.equal(await firstTodo.evaluate(() => window.todoCreates.length), 1, 'holding Enter through acknowledgement does not submit the next title');
+    await firstTodo.evaluate(() => window.todoCategories([{ id: 'work', label: '업무', color: '#338855' }]));
+    await options.click();
+    const category = firstTodo.getByRole('combobox', { name: /^분류/ });
+    assert.equal(await category.inputValue(), '');
+    await category.selectOption({ label: '업무' });
+    await firstTodo.getByLabel('시간', { exact: true }).fill('10:30');
+    await firstTitle.press('Enter');
+    await firstTodo.waitForFunction(() => window.todoCreates.length === 2);
+    const secondDraft = await firstTodo.evaluate(() => window.todoCreates[1].draft);
+    assert.deepEqual([secondDraft.title, secondDraft.categoryId, secondDraft.time], ['다음 할 일', 'work', '10:30']);
+    await firstTodo.evaluate(() => window.finishTodoCreate(false));
+    await firstTodo.getByRole('alert').filter({ hasText: /추가하지 못|저장하지 못/ }).waitFor();
+    assert.equal(await firstTitle.inputValue(), '다음 할 일');
+    await firstTitle.fill('별개 새 초안');
+    await firstTodo.getByRole('button', { name: /다시 시도/ }).click();
+    await firstTodo.waitForFunction(() => window.todoCreates.length === 3);
+    assert.deepEqual(await firstTodo.evaluate(() => window.todoCreates[2].draft), secondDraft);
+    await firstTodo.evaluate(() => window.finishTodoCreate(true));
+    await firstTodo.waitForFunction(() => !document.querySelector('form[aria-label="오늘 할 일 추가"] button[type="submit"]').disabled);
+    assert.equal(await firstTitle.inputValue(), '별개 새 초안');
+    await addTask.click();
+    await firstTodo.waitForFunction(() => window.todoCreates.length === 4);
+    assert.equal(await firstTodo.evaluate(() => window.todoCreates[3].draft.title), '별개 새 초안');
+    await firstTodo.evaluate(() => window.finishTodoCreate(true));
+    await firstTodo.waitForFunction(() => document.querySelector('input[aria-label="할 일 제목"]').value === '');
+    assert(await addTask.isDisabled());
+    assert.equal(await category.inputValue(), '');
+    assert(await firstTitle.evaluate(input => input === document.activeElement));
+    await firstTodo.close();
     const due = [
       taskRecord('old', '지난 일정', '2026-11-21'),
       taskRecord('today', '오늘 일정 확인', todayKey),
@@ -2554,12 +2719,14 @@ async function checkResponsiveWidgets() {
     const confirmed = due.map(item => item.id === 'old' ? { ...item, completedDates: ['2026-11-21'] } : item);
     await sendTodo(confirmed);
     await oldItem.waitFor({ state: 'detached' });
-    await todo.clock.setFixedTime(new Date('2026-11-22T15:01:00Z'));
+    const afterMidnight = new Date('2026-11-22T15:01:00Z');
+    await todo.clock.setFixedTime(afterMidnight);
     await todo.evaluate(() => window.dispatchEvent(new Event('focus')));
     await past.getByRole('checkbox', { name: '오늘 일정 확인 · 2026-11-22' }).waitFor();
     assert.equal(await todo.getByRole('region', { name: '오늘 일정' }).getByText('오늘 일정 확인').count(), 0);
     await sendTodo([...confirmed, taskRecord('pending', '미확인 변경', '2026-11-23')], { fromCache: false, hasPendingWrites: true });
     await todo.getByText('미확인 변경', { exact: true }).waitFor();
+    assert(!await todo.getByText('동기화됨', { exact: true }).isVisible(), 'unacknowledged writes have not synchronized');
     await context.setOffline(true);
     await todo.getByText('마지막으로 확인한 목록을 표시합니다.').waitFor();
     assert.equal(await todo.getByText('미확인 변경', { exact: true }).count(), 0);
@@ -2568,6 +2735,38 @@ async function checkResponsiveWidgets() {
     await sendTodo(confirmed);
     await todo.getByText('동기화됨').waitFor();
     assert(!await past.getByRole('checkbox', { name: '오늘 일정 확인 · 2026-11-22' }).isDisabled());
+    for (const code of ['unavailable', 'permission-denied']) {
+      await todo.evaluate(errorCode => {
+        window.previousTodoFeed = window.todoTasks;
+        window.todoTaskError(Object.assign(new Error(errorCode), { code: errorCode }));
+      }, code);
+      const notice = todo.getByRole('alert');
+      await notice.waitFor();
+      assert(!await todo.getByRole('textbox', { name: '할 일 제목' }).isVisible());
+      if (code === 'unavailable') {
+        assert(await notice.getByText('마지막으로 확인한 목록을 표시합니다.').isVisible());
+        assert(await past.getByRole('checkbox', { name: '오늘 일정 확인 · 2026-11-22' }).isDisabled());
+      } else {
+        assert.match(await notice.innerText(), /접근|권한/);
+        assert.equal(await todo.getByRole('checkbox').count(), 0, 'permission loss hides even previously confirmed tasks');
+        const revokedCold = await openTodo(account, 'transport', afterMidnight);
+        await revokedCold.getByRole('alert').filter({ hasText: /접근|권한/ }).waitFor();
+        assert.equal(await revokedCold.getByRole('checkbox').count(), 0, 'an offline restart cannot reopen the revoked account cache');
+        await revokedCold.close();
+      }
+      await todo.getByRole('button', { name: '다시 연결' }).click();
+      await todo.waitForFunction(() => window.todoTasks && window.todoTasks !== window.previousTodoFeed);
+      if (code === 'permission-denied') {
+        await todo.evaluate(items => {
+          window.todoTasks(items);
+          window.todoCategories([], { fromCache: true, hasPendingWrites: false });
+        }, confirmed);
+        assert.equal(await todo.getByRole('checkbox').count(), 0, 'both feeds require server confirmation after access loss');
+      }
+      await sendTodo(confirmed);
+      await todo.getByText('동기화됨').waitFor();
+      assert(await past.getByRole('checkbox', { name: '오늘 일정 확인 · 2026-11-22' }).isEnabled());
+    }
     assert.equal(await todo.evaluate(() => Object.values(localStorage).some(value => value.includes('저장하면 안 되는 본문'))), false);
     const cold = await openTodo(account, 'transport');
     await cold.getByText('마지막으로 확인한 목록을 표시합니다.').waitFor();

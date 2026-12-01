@@ -62,7 +62,8 @@ export default function WidgetGuide({ desktop = false }: { desktop?: boolean }) 
           </li>
           <li>
             <h3>Windows · 그뚠뎃</h3>
-            <p>그뚠뎃에서 계정을 연결한 뒤 원하는 메뉴로 이동해 ‘바탕화면 위젯으로 열기’를 누르세요. ‘위젯’ 메뉴에서도 각 창을 열고 닫을 수 있습니다. 창 가장자리를 끌어 크기를 조절하세요. 위젯 제목 표시줄의 설정에서 크기와 표시 항목을 바꿀 수 있습니다.</p>
+            <p>그뚠뎃을 열면 ‘내 위젯’에서 시계·날씨와 달력을 바로 써 볼 수 있습니다. 로그인하면 빠른 메모와 빠른 할 일도 쓸 수 있어요. 다른 도구는 ‘위젯 추가’에서 고르세요.</p>
+            <p>열린 위젯은 ‘창 찾기’로 앞으로 가져오고 ‘닫기’로 내릴 수 있습니다. 창 가장자리를 끌어 크기를 조절하고, 제목 표시줄의 설정에서 표시 항목을 고르세요.</p>
             <a className={styles.pcLink} href="https://apps.microsoft.com/detail/restricted/9P80XDSKT26X" target={desktop ? '_blank' : undefined} rel={desktop ? 'noopener noreferrer' : undefined}>
               Windows 테스터용 설치 <ArrowRight size={16} aria-hidden="true" />
             </a>

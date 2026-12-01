@@ -18,3 +18,32 @@
 .note { margin: 0 0 0.4rem; font-size: 0.73rem; line-height: 1.5; }
 :global(html[data-widget-chrome='glass']) .caption { display: none; }
 :global(html[data-widget-chrome='glass']) .controls { margin-inline-start: auto; }
+
+.forecastUpdate {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  margin-block: .3rem;
+}
+.forecastUpdate .status { display: grid; gap: .12rem; min-width: 0; margin: 0; color: var(--text-muted, #b4c2be); }
+.forecastRetry {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: .28rem;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  padding-inline: .33rem;
+  border: 1px solid var(--border-medium, #465955);
+  border-radius: .4rem;
+  color: inherit;
+  background: var(--bg-card, #161b22);
+  font: inherit;
+  font-size: .73rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.forecastRetry[aria-disabled='true'] { opacity: .55; cursor: default; }
+.forecastRetry:hover:not([aria-disabled='true']) { background: var(--bg-elevated, #243835); }
+.forecastRetry:focus-visible { outline: 2px solid var(--primary-light, #96e7c9); outline-offset: 2px; }

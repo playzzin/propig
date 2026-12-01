@@ -11,7 +11,8 @@ internal sealed class WidgetTray : IDisposable
     private readonly Forms.NotifyIcon notification;
 
     internal WidgetTray(Action dashboard, Action manage, Func<IEnumerable<WidgetEntry>> available,
-        Func<WidgetEntry, bool> isOpen, Action<WidgetEntry> findOrOpen, Func<bool> canCollapse, Action collapse, Action exit)
+        Func<WidgetEntry, bool> isOpen, Action<WidgetEntry> findOrOpen, Func<(string Label, bool Enabled)> groupFoldAction,
+        Action toggleGroupFold, Action exit)
     {
         using var stream = Application.GetResourceStream(ProPigWindow.IconResource).Stream;
         using var source = new Icon(stream);
@@ -20,17 +21,17 @@ internal sealed class WidgetTray : IDisposable
         menu.Items.Add("대시보드", null, (_, _) => dashboard());
         var widgets = new Forms.ToolStripMenuItem("위젯");
         menu.Items.Add(widgets);
-        var collapseAll = menu.Items.Add("열린 위젯 모두 접기", null, (_, _) => collapse());
+        var collapseAll = menu.Items.Add("열린 위젯 모두 접기", null, (_, _) => toggleGroupFold());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("그뚠뎃 종료", null, (_, _) => exit());
         menu.Opening += (_, _) =>
         {
-            collapseAll.Enabled = canCollapse();
+            (collapseAll.Text, collapseAll.Enabled) = groupFoldAction();
             while (widgets.DropDownItems.Count > 0) widgets.DropDownItems[0].Dispose();
             foreach (var entry in available())
             {
                 var open = isOpen(entry);
-                var option = new Forms.ToolStripMenuItem(entry.Label + (open ? " · 창 찾기" : " · 열기")) { Checked = open };
+                var option = new Forms.ToolStripMenuItem(entry.OpenActionLabel(open)) { Checked = open };
                 option.Click += (_, _) => findOrOpen(entry);
                 widgets.DropDownItems.Add(option);
             }
