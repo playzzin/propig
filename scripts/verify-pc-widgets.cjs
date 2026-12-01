@@ -43,7 +43,13 @@ const notes = load('UsageNotes.tsx');
 const speedTest = load('measureInternetSpeed.ts');
 const speedTestView = load('InternetSpeedTest.tsx', { './measureInternetSpeed': speedTest });
 const systemHistory = load('SystemUsageHistory.tsx');
-const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory, './pcSnapshot': contract });
+const controls = { './DevicePanelControls': load('DevicePanelControls.tsx') };
+const panels = load('DevicePanels.tsx', {
+  './SystemPanel': load('SystemPanel.tsx', { ...controls, './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory }),
+  './UsagePanel': load('UsagePanel.tsx', controls),
+  './MiraBoxPanel': load('MiraBoxPanel.tsx', { ...controls, './pcSnapshot': contract }),
+  './DockPanel': load('DockPanel.tsx', controls),
+});
 const sourceTime = Date.parse('2024-02-29T14:59:00Z'); // 23:59 on leap day in Korea
 const layoutId = 1_812_365_004_517;
 const fixtureArt = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRfcAAAAASUVORK5CYII=';
@@ -941,7 +947,7 @@ async function checkAccountAndBridge() {
       .find(button => renderedText(button) === 'Stream Dock 제어판 열기');
     assert(panelAction && !panelAction.props.disabled);
     await act(async () => panelAction.props.onClick());
-    assert.equal(window.location.href, 'propig-widgets:dock/mira-controls');
+    assert.equal(window.location.href, 'propig-widgets:dock/' + 'b'.repeat(32) + '/mira-controls');
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8, {
       alias: '작업실 PC', sharedItems: { system: true, usage: true, mirabox: false }, miraboxN4: sharedN4,
     }), device('a', 'A primary')] }));

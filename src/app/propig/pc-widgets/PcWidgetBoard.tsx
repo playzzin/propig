@@ -307,7 +307,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     : cloud?.failed ? 'PC 목록을 불러오지 못했습니다.' : !cloud ? '공유한 PC 확인 중' : '공유한 PC가 없습니다.';
   const launch = (id: string) => {
     if (desktop) action(id);
-    else window.location.href = 'propig-widgets:dock/' + id;
+    else window.location.href = 'propig-widgets:dock/' + (device ? device.id + '/' : '') + id;
   };
   const pressKey = (index: number, layoutId: number) => {
     if (desktop) action('key/' + layoutId + '/' + index);

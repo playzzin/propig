@@ -79,6 +79,12 @@
   white-space: nowrap;
 }
 
+.widget[data-local-todo] .sync {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .composer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
