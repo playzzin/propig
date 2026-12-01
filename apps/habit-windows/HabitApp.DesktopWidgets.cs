@@ -16,7 +16,7 @@ internal sealed partial class HabitApp
     private readonly WidgetLayoutStore layoutStore;
     private DesktopLayout savedLayout = new();
     private readonly Dictionary<string, (Rect Bounds, WidgetMonitorAnchor? Monitor)> changedBounds = new();
-    private readonly Dictionary<(WidgetEntry Entry, string? Uid), bool> changedActive = new();
+    private readonly Dictionary<(string Key, string? Uid), bool> changedActive = new();
     private readonly Dictionary<string, Size> changedSizes = new();
     private readonly Dictionary<string, int> changedScales = new();
     private readonly Dictionary<(string Id, string Part), bool> changedParts = new();
@@ -29,10 +29,11 @@ internal sealed partial class HabitApp
     private bool exiting;
     private bool suspendingWidgets;
     private readonly Dictionary<WidgetEntry, WidgetSettingsTarget> managedNotes = new();
-    private int noteNumber;
+    private sealed record ClosedMemo(string Account, MemoWindowTarget Memo);
+    private ClosedMemo? lastClosedMemo;
 
     private sealed record WidgetSettingsTarget(WidgetEntry Entry, string? Account = null, MemoWindowTarget? Memo = null,
-        ProPigWindow? DetachedWindow = null)
+        ProPigWindow? DetachedWindow = null, Func<DesktopWorkspace?>? MemoEditor = null)
     {
         internal string PlacementId => Memo != null && Account != null ? Memo.PlacementId(Account) : Entry.Id;
     }
@@ -153,8 +154,17 @@ internal sealed partial class HabitApp
         var placement = savedLayout.Placement(notePlacement ?? entry.Id);
         const int minWidth = 240, minHeight = 230;
         var initialSize = WidgetPresentation.DefaultSize(entry);
-        var caption = memo == null ? surfaceName : $"개별 메모 {++noteNumber}";
-        var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, caption);
+        var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
+        var memoLabel = memo == null ? null : $"메모 {++nextMemoNumber}";
+        void NameMemo(string title)
+        {
+            var label = title.Length == 0 ? memoLabel : $"{memoLabel} · {title}";
+            if (window.SurfaceName == label) return;
+            window.SurfaceName = label;
+            window.Title = $"{label} · 그뚠뎃 메모 위젯";
+            manager.Refresh();
+        }
+        if (memo != null) NameMemo("");
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         window.ShowActivated = activate;
@@ -175,6 +185,29 @@ internal sealed partial class HabitApp
             {
                 if (renderer is DesktopWorkspace workspace) workspace.OpenPcSettings();
             });
+        var closingMemo = false;
+        bool IsCurrentMemoWindow() => memo != null && !exiting && !suspendingWidgets && firebase.Uid == uid &&
+            memoWindows.GetValueOrDefault(memo.Id) == window;
+        bool IsCurrentMemo(DesktopWorkspace view) => renderer == view && IsCurrentMemoWindow();
+        void FinishMemoClose(DesktopWorkspace view)
+        {
+            if (!IsCurrentMemo(view)) return;
+            window.Closing -= CloseMemo;
+            window.RequestClose();
+        }
+        async void CloseMemo(object? sender, CancelEventArgs args)
+        {
+            if (exiting || suspendingWidgets) return;
+            args.Cancel = true;
+            if (closingMemo || renderer is not DesktopWorkspace view || !IsCurrentMemo(view)) return;
+            closingMemo = true;
+            try
+            {
+                await Task.Yield();
+                if (IsCurrentMemo(view) && await view.FlushMemoAsync()) FinishMemoClose(view);
+            }
+            finally { closingMemo = false; }
+        }
         void AttachRenderer()
         {
             renderer?.Dispose();
@@ -198,6 +231,12 @@ internal sealed partial class HabitApp
                 var view = new DesktopWorkspace(firebase, uid!, surface, AttachRenderer, ReconnectWorkspace,
                     recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, pcWidgets: pcWidgets,
                     openMemo: OpenMemoWindow, memo: memo, createWorkspaceSession: createWidgetSession);
+                if (memo != null)
+                {
+                    view.CloseMemoWithoutSaving += () => FinishMemoClose(view);
+                    view.MemoTitleChanged += title => { if (IsCurrentMemo(view)) NameMemo(title); };
+                    view.MemoStorageChanged += () => { if (IsCurrentMemo(view)) manager.Refresh(); };
+                }
                 renderer = view;
                 body.Content = view;
                 window.ApplyNativePresentation = view.ApplyNativePresentation;
@@ -205,28 +244,7 @@ internal sealed partial class HabitApp
             window.ApplyNativePresentation?.Invoke(savedLayout.Placement(notePlacement ?? entry.Id));
         }
 
-        if (memo != null)
-        {
-            var closing = false;
-            async void CloseMemo(object? sender, CancelEventArgs args)
-            {
-                if (exiting || suspendingWidgets) return;
-                args.Cancel = true;
-                if (closing || firebase.Uid != uid || renderer is not DesktopWorkspace view) return;
-                closing = true;
-                bool CurrentMemo() => !exiting && firebase.Uid == uid && renderer == view &&
-                    memoWindows.GetValueOrDefault(memo.Id) == window;
-                try
-                {
-                    await Task.Yield();
-                    if (!CurrentMemo() || !await view.FlushMemoAsync() || !CurrentMemo()) return;
-                    window.Closing -= CloseMemo;
-                    window.Close();
-                }
-                finally { closing = false; }
-            }
-            window.Closing += CloseMemo;
-        }
+        if (memo != null) window.Closing += CloseMemo;
         window.Closed += (_, _) =>
         {
             body.Content = null;
@@ -239,10 +257,26 @@ internal sealed partial class HabitApp
         if (memo == null) desktopWidgets.Add(surface, window);
         else memoWindows.Add(memo.Id, window);
         AttachRenderer();
-        ShowWidget(window, entry, restore, memo);
+        ShowWidget(window, entry, restore, memo, memo == null ? null : () => renderer as DesktopWorkspace);
     }
 
     internal void OpenMemoWindow(MemoWindowTarget memo) => OpenDesktopWidget(DesktopSurface.Memo, "메모", memo: memo);
+
+    private void OfferReopen(string uid, MemoWindowTarget memo, string label)
+    {
+        var closed = lastClosedMemo = new(uid, memo);
+        manager.ShowClosedMemo(label, () =>
+        {
+            if (ReferenceEquals(lastClosedMemo, closed) && firebase.Uid == uid && !exiting && !suspendingWidgets)
+                OpenMemoWindow(memo);
+        }, () => { if (ReferenceEquals(lastClosedMemo, closed)) ForgetClosedMemo(); });
+    }
+
+    private void ForgetClosedMemo()
+    {
+        lastClosedMemo = null;
+        manager.HideClosedMemo();
+    }
 
     private void CloseDesktopWidgets()
     {
@@ -261,24 +295,33 @@ internal sealed partial class HabitApp
         WidgetEntry.All.Where(entry => SessionRestored && entry.CanOpen(firebase.Uid));
 
     private Window? WidgetWindow(WidgetEntry entry) =>
-        managedNotes.TryGetValue(entry, out var note) ? note.DetachedWindow :
+        entry.IsMemoInstance ? managedNotes.GetValueOrDefault(entry)?.DetachedWindow :
         entry.Surface is DesktopSurface surface ? desktopWidgets.GetValueOrDefault(surface) : widget;
 
     private WidgetSettingsTarget ManagerTarget(WidgetEntry entry) =>
         managedNotes.GetValueOrDefault(entry) ?? new WidgetSettingsTarget(entry);
 
+    private DesktopWorkspace? ManagedMemoEditor(WidgetEntry entry) =>
+        managedNotes.TryGetValue(entry, out var target) && CanConfigure(target) ? target.MemoEditor?.Invoke() : null;
+
+    private void OpenManagedMemoRecovery(WidgetEntry entry)
+    {
+        if (ManagedMemoEditor(entry) is not { MemoStorageWarning: not null } editor) return;
+        FindOrOpen(entry);
+        editor.OpenMemoRecovery();
+    }
+
     private void FindOrOpen(WidgetEntry entry)
     {
-        if (managedNotes.TryGetValue(entry, out var note) && note.Memo != null && CanConfigure(note))
-            OpenMemoWindow(note.Memo);
-        else ActivatePanel(entry.Id);
+        if (!entry.IsMemoInstance) ActivatePanel(entry.Id);
+        else if (managedNotes.TryGetValue(entry, out var note) && CanConfigure(note)) note.DetachedWindow?.RevealWidget();
     }
 
     private ProPigWindow? WidgetWindow(WidgetSettingsTarget target) =>
         (target.Memo == null ? WidgetWindow(target.Entry) : memoWindows.GetValueOrDefault(target.Memo.Id)) as ProPigWindow;
 
     private bool CanConfigure(WidgetSettingsTarget target) =>
-        !exiting && target.Entry.CanOpen(firebase.Uid) &&
+        !exiting && !target.Entry.IsMemoInstance && target.Entry.CanOpen(firebase.Uid) &&
         (target.Memo == null || target.Account == firebase.Uid && WidgetWindow(target) == target.DetachedWindow);
 
     private bool IsWidgetOpen(WidgetEntry entry) => WidgetWindow(entry) != null;
@@ -319,12 +362,16 @@ internal sealed partial class HabitApp
     {
         foreach (var entry in WidgetEntry.ToRestore(savedLayout, firebase.Uid).ToArray())
             OpenManagedWidget(entry, restore: true);
+        if (firebase.Uid is { } uid)
+            foreach (var memo in MemoWindowTarget.ToRestore(savedLayout, uid).ToArray())
+                OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: false, restore: true, memo: memo);
         manager.Refresh();
         if (pendingPanel is string id) ActivatePanel(id);
     }
 
     private void SuspendAccountWidgets()
     {
+        ForgetClosedMemo();
         FinishLayoutEdit(false);
         settings?.Window.Close();
         widget?.Close();
@@ -557,12 +604,13 @@ internal sealed partial class HabitApp
         }
     }
 
-    private void ShowWidget(ProPigWindow window, WidgetEntry entry, bool restore, MemoWindowTarget? memo = null)
+    private void ShowWidget(ProPigWindow window, WidgetEntry entry, bool restore, MemoWindowTarget? memo = null,
+        Func<DesktopWorkspace?>? memoEditor = null)
     {
         window.UseWidgetFrame();
         var uid = firebase.Uid;
         widgetLayer.Track(window);
-        var target = memo == null ? new WidgetSettingsTarget(entry) : new(WidgetEntry.DetachedMemo, uid, memo, window);
+        var target = memo == null ? new WidgetSettingsTarget(entry) : new(WidgetEntry.DetachedMemo, uid, memo, window, memoEditor);
         var placementId = target.PlacementId;
         var noteRow = memo == null ? null : entry with { Id = placementId, Label = window.SurfaceName! };
         if (noteRow != null) managedNotes.Add(noteRow, target);
@@ -573,6 +621,18 @@ internal sealed partial class HabitApp
             track.Observed = new(new Rect(x, y, initial.Width.Value, initial.Height.Value), initial.MonitorAnchor);
         var stored = track.Observed;
         trackedPlacements.Add(window, track);
+        void RememberOpen(bool open)
+        {
+            if (memo == null)
+            {
+                if (entry.CanOpen(uid)) changedActive[(entry.Id, uid)] = open;
+                return;
+            }
+            if (uid == null) return;
+            // A new draft and the same note opened later from the list share one window.
+            changedActive[((memo with { Creation = !memo.Creation }).RestoreKey, uid)] = false;
+            changedActive[(memo.RestoreKey, uid)] = open;
+        }
         void PlacementChanged(object? sender, EventArgs e)
         {
             if (!window.IsLoaded || window.WindowState != WindowState.Normal || exiting || !RememberBounds(window)) return;
@@ -596,7 +656,12 @@ internal sealed partial class HabitApp
             trackedPlacements.Remove(window);
             if (noteRow != null) { managedNotes.Remove(noteRow); manager.Refresh(); }
             RefreshLayoutControls();
-            if (memo == null && window.UnloadRequested) changedActive[(entry, uid)] = false;
+            if (window.UnloadRequested && !exiting && !suspendingWidgets)
+            {
+                RememberOpen(false);
+                if (memo != null && uid != null && firebase.Uid == uid)
+                    OfferReopen(uid, memo, window.SurfaceName ?? "메모");
+            }
             FlushPlacement();
             RefreshSettings(target);
         };
@@ -604,8 +669,9 @@ internal sealed partial class HabitApp
         RememberBounds(window);
         if (editingLayout) EnrollInEdit(window, track);
         RefreshLayoutControls();
-        if (memo == null && !restore)
-            changedActive[(entry, uid)] = true;
+        if (!restore) RememberOpen(true);
+        if (memo != null && lastClosedMemo is { } closed && closed.Account == uid && closed.Memo.Id == memo.Id)
+            ForgetClosedMemo();
         if (!restore || track.Observed != stored) FlushPlacement();
         manager.Refresh();
         RefreshSettings(target);
@@ -635,7 +701,7 @@ internal sealed partial class HabitApp
                 placement.Height = bounds.Height;
                 placement.MonitorAnchor = monitor;
             }
-            foreach (var ((entry, uid), open) in changedActive) entry.SetOpen(layout, uid, open);
+            foreach (var ((key, uid), open) in changedActive) layout.SetOpen(key, uid, open);
             foreach (var (id, size) in changedSizes)
             {
                 layout.Placement(id).Width = size.Width;
