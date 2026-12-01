@@ -23,7 +23,13 @@ internal sealed record DeviceWidgetCopy(string Id, string Kind, string? Monitor,
     internal static double Round(double value) => Math.Round(value, 1, MidpointRounding.AwayFromZero);
 }
 
-internal sealed record DeviceUpload(string Account, string DeviceId, DeviceReport Report, IReadOnlyList<DeviceWidgetCopy>? Widgets);
+/// <summary>
+/// One report. Widgets always holds the current local copies. WidgetsChanged asks the uploader to sync them;
+/// the uploader also syncs them whenever the device document is missing (first report, or removed on the web),
+/// so a device entry never reappears without its widgets.
+/// </summary>
+internal sealed record DeviceUpload(string Account, string DeviceId, DeviceReport Report, IReadOnlyList<DeviceWidgetCopy> Widgets,
+    bool WidgetsChanged);
 
 internal sealed class DeviceRegistry
 {
@@ -109,7 +115,7 @@ internal sealed class DeviceRegistry
             DeviceUpload job;
             try
             {
-                job = new DeviceUpload(current, deviceId(current), report(current), includeWidgets ? widgets(current) : null);
+                job = new DeviceUpload(current, deviceId(current), report(current), widgets(current), includeWidgets);
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
             {
@@ -204,9 +210,13 @@ internal static class DeviceCommit
 {
     internal sealed record RemoteWidget(string Fingerprint, long Version);
 
+    /// <summary>Widget copies are synced when the device asked for it or when the device document is missing.</summary>
+    internal static bool SyncsWidgets(DeviceUpload job, bool deviceExists) => job.WidgetsChanged || !deviceExists;
+
     internal static JsonObject Build(string databasePath, DeviceUpload job, bool deviceExists,
         IReadOnlyDictionary<string, RemoteWidget>? remoteWidgets)
     {
+        var syncWidgets = SyncsWidgets(job, deviceExists);
         var devicePath = $"{databasePath}/documents/users/{job.Account}/devices/{job.DeviceId}";
         var fields = new JsonObject
         {
@@ -217,7 +227,7 @@ internal static class DeviceCommit
             ["osVersion"] = String(job.Report.OsVersion),
             ["capabilities"] = Array(job.Report.Capabilities),
         };
-        if (job.Widgets != null) fields["widgetCount"] = Integer(job.Widgets.Count);
+        if (syncWidgets) fields["widgetCount"] = Integer(job.Widgets.Count);
         var deviceWrite = new JsonObject { ["update"] = new JsonObject { ["name"] = devicePath, ["fields"] = fields } };
         var transforms = new JsonArray { ServerTime("lastSeenAt") };
         if (deviceExists)
@@ -234,7 +244,7 @@ internal static class DeviceCommit
         deviceWrite["updateTransforms"] = transforms;
         var writes = new JsonArray { deviceWrite };
 
-        if (job.Widgets != null)
+        if (syncWidgets)
         {
             var remote = remoteWidgets ?? new Dictionary<string, RemoteWidget>();
             foreach (var widget in job.Widgets)

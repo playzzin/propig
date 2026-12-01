@@ -474,6 +474,11 @@ if (args is ["--widget-session-live", var phase, var directory, ..] &&
     WidgetSessionChecks.RunWindowsPhase(phase, directory, account: args.Length == 4);
     return;
 }
+if (args is ["--device-registry-emulator", var emulatorHost, var emulatorProject])
+{
+    await DeviceRegistryChecks.RunEmulator(emulatorHost, emulatorProject);
+    return;
+}
 if (args is ["--device-registry-payload", var devicePayload])
 {
     DeviceRegistryChecks.WritePayload(devicePayload);

@@ -82,6 +82,7 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 - 실행 중에는 30초 점검 주기에서 60초마다 `lastSeenAt`을 갱신한다.
 - 위젯 배치·설정이 `widget-state.json`에 저장되면 3초 동안 변화를 모아 한 번 올린다. 로그인 직후와 계정 전환 후 첫 보고도 위젯 사본을 함께 올린다.
 - 업로드는 Firestore REST `:commit` 한 번이다. 바뀐 위젯만 `version`을 올려 다시 쓰고, 지금 열려 있지 않은 원격 위젯 문서는 지운다(전체 동기화). 오프라인이면 다음 점검 때 다시 보낸다.
+- 보고할 때마다 기기 문서가 있는지 먼저 읽는다. 없으면(첫 등록, 또는 앱이 켜진 채 웹에서 목록에서 뺀 경우) 배치가 바뀌지 않았어도 현재 위젯 전체를 같은 commit에 넣는다. 기기 문서와 위젯 사본은 항상 함께 생긴다.
 - 기존 Firebase 세션(DPAPI 보관 갱신 토큰)과 REST 접근 방식을 그대로 쓴다. 인증 방식은 바꾸지 않았다.
 - 코드: `DeviceRegistry.cs`, `FirebaseHabits.Devices.cs`, `HabitApp.DeviceRegistry.cs`.
 
@@ -93,7 +94,7 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 
 ### 그뚠웹
 
-- `/propig/manage`(개요), `/propig/manage/devices`(목록), `/propig/manage/devices/detail?id=…`(상세). 정적 내보내기라 기기 ID는 쿼리로 전달한다.
+- `/propig/manage`(개요), `/propig/manage/devices`(목록), `/propig/manage/devices/detail?id=…`(상세), `/propig/manage/themes`(1단계-A 테마 미리보기). 정적 내보내기라 기기 ID는 쿼리로 전달한다. 관리 레이아웃은 머리글과 탭만 그리고, 각 페이지가 자기 `<main>`과 `<h1>`을 갖는다.
 - 대시보드의 ‘위젯 배치’ 줄과 계정 메뉴의 ‘내 기기’ 버튼으로 들어간다. 운영 메뉴 데이터(Firestore)는 바꾸지 않았다.
 - 상세에서 위젯 사본을 읽기 전용으로 보고, 웹 표시 이름을 바꾸거나 목록에서 뺄 수 있다. 목록에서 빼기는 위젯 사본과 변경 요청을 기기 문서와 함께 한 batch로 지운다. 기기가 다시 연결되면 지금 위젯만 가지고 다시 나타난다.
 - 서버에서 확인되지 않은 빈 캐시 결과는 ‘기기 없음’으로 보여 주지 않는다. 10초 동안 서버 응답이 없으면 연결 오류 화면을 보여 준다.
@@ -109,7 +110,7 @@ FIRESTORE_EMULATOR_HOST=127.0.0.1:8191 GEUTTUN_DEVICE_WINDOWS_PAYLOAD=<임시 �
 dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release
 ```
 
-에뮬레이터 검사는 본인 허용, 다른 계정 거부, 금지 필드 거부, 위젯 버전 증가, 변경 요청 상태 전환, Android 등록, 그뚠뎃 REST commit 재현, 목록에서 빼기 후 하위 문서 0개, 위젯을 줄여 다시 등록했을 때 지금 위젯만 남는지를 확인한다.
+에뮬레이터 검사는 본인 허용, 다른 계정 거부, 금지 필드 거부, 위젯 버전 증가, 변경 요청 상태 전환, Android 등록, 그뚠뎃 REST commit 재현, 목록에서 빼기 후 하위 문서 0개, 위젯을 줄여 다시 등록했을 때 지금 위젯만 남는지, 앱이 켜진 채 목록에서 뺀 뒤 하트비트가 기기와 위젯을 함께 복원하는지를 확인한다.
 
 ## 배포
 

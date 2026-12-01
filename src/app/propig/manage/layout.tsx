@@ -11,18 +11,19 @@ export const metadata: Metadata = {
 
 export default function ManageLayout({ children }: { children: ReactNode }) {
   return (
-    <main id="content-area" className={styles.page} aria-labelledby="manage-title" tabIndex={-1}>
+    // Each page renders its own <main> and <h1>; the theme preview (manage/themes) already does.
+    <div className={styles.page}>
       <div className={styles.content}>
         <header className={styles.header}>
           <div>
             <p className={styles.eyebrow}>그뚠웹</p>
-            <h1 id="manage-title" className={styles.title}>관리</h1>
+            <p className={styles.title}>관리</p>
           </div>
           <Link className={styles.backLink} href="/propig" prefetch={false}>대시보드로</Link>
         </header>
         <ManageNav />
         {children}
       </div>
-    </main>
+    </div>
   );
 }

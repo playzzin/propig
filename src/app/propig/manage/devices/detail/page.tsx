@@ -11,8 +11,11 @@ export const metadata: Metadata = {
 // The static export has no per-device routes. The device ID travels in ?id=.
 export default function ManageDeviceDetailPage() {
   return (
-    <Suspense fallback={<LoadingList count={2} />}>
-      <DeviceDetail />
-    </Suspense>
+    <main id="content-area" tabIndex={-1} aria-labelledby="device-detail-title">
+      <h1 id="device-detail-title" className="sr-only">기기 상세</h1>
+      <Suspense fallback={<LoadingList count={2} />}>
+        <DeviceDetail />
+      </Suspense>
+    </main>
   );
 }

@@ -16,20 +16,31 @@ internal sealed partial class FirebaseHabits
     /// </summary>
     internal async Task WriteDeviceAsync(DeviceUpload job, CancellationToken cancel)
     {
+        if (Uid != job.Account) throw new InvalidOperationException("Account changed.");
+        var revision = sessionRevision;
+        var bearer = await TokenAsync(cancel);
+        if (Uid != job.Account || revision != sessionRevision) throw new InvalidOperationException("Account changed.");
+        await WriteDeviceAsync(Http, "https://firestore.googleapis.com", DatabasePath, bearer, job,
+            () => Uid == job.Account && revision == sessionRevision, cancel);
+    }
+
+    /// <summary>The REST exchange itself. The checks run it against the Firestore emulator.</summary>
+    internal static async Task WriteDeviceAsync(HttpClient http, string origin, string databasePath, string bearer, DeviceUpload job,
+        Func<bool> current, CancellationToken cancel)
+    {
         for (var attempt = 0; ; attempt++)
         {
-            if (Uid != job.Account) throw new InvalidOperationException("Account changed.");
-            var revision = sessionRevision;
-            var bearer = await TokenAsync(cancel);
-            if (Uid != job.Account || revision != sessionRevision) throw new InvalidOperationException("Account changed.");
-            var device = $"https://firestore.googleapis.com/v1/{DatabasePath}/documents/users/{Uri.EscapeDataString(job.Account)}/devices/{job.DeviceId}";
-            var exists = await DeviceDocumentExists(device, bearer, cancel);
-            var remote = job.Widgets == null ? null : await RemoteWidgets(device + "/widgets?pageSize=100", bearer, cancel);
-            var body = DeviceCommit.Build(DatabasePath, job, exists, remote);
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"https://firestore.googleapis.com/v1/{DatabasePath}/documents:commit");
+            if (!current()) throw new InvalidOperationException("Account changed.");
+            var device = $"{origin}/v1/{databasePath}/documents/users/{Uri.EscapeDataString(job.Account)}/devices/{job.DeviceId}";
+            var exists = await DeviceDocumentExists(http, device, bearer, cancel);
+            // A missing device document (first report or removed on the web) always brings the current widgets along.
+            var remote = DeviceCommit.SyncsWidgets(job, exists) ? await RemoteWidgets(http, device + "/widgets?pageSize=100", bearer, cancel) : null;
+            var body = DeviceCommit.Build(databasePath, job, exists, remote);
+            if (!current()) throw new InvalidOperationException("Account changed.");
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{origin}/v1/{databasePath}/documents:commit");
             request.Headers.Authorization = new("Bearer", bearer);
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
-            using var response = await Http.SendAsync(request, cancel);
+            using var response = await http.SendAsync(request, cancel);
             // The web may remove the entry between the read and the commit. Read again once.
             if (attempt == 0 && !response.IsSuccessStatusCode)
             {
@@ -42,17 +53,17 @@ internal sealed partial class FirebaseHabits
         }
     }
 
-    private static async Task<bool> DeviceDocumentExists(string url, string bearer, CancellationToken cancel)
+    private static async Task<bool> DeviceDocumentExists(HttpClient http, string url, string bearer, CancellationToken cancel)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url + "?mask.fieldPaths=kind");
         request.Headers.Authorization = new("Bearer", bearer);
-        using var response = await Http.SendAsync(request, cancel);
+        using var response = await http.SendAsync(request, cancel);
         if (response.StatusCode == HttpStatusCode.NotFound) return false;
         response.EnsureSuccessStatusCode();
         return true;
     }
 
-    private static async Task<Dictionary<string, DeviceCommit.RemoteWidget>> RemoteWidgets(string url, string bearer, CancellationToken cancel)
+    private static async Task<Dictionary<string, DeviceCommit.RemoteWidget>> RemoteWidgets(HttpClient http, string url, string bearer, CancellationToken cancel)
     {
         var result = new Dictionary<string, DeviceCommit.RemoteWidget>(StringComparer.Ordinal);
         string? page = null;
@@ -60,7 +71,7 @@ internal sealed partial class FirebaseHabits
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, page == null ? url : url + "&pageToken=" + Uri.EscapeDataString(page));
             request.Headers.Authorization = new("Bearer", bearer);
-            using var response = await Http.SendAsync(request, cancel);
+            using var response = await http.SendAsync(request, cancel);
             if (response.StatusCode == HttpStatusCode.NotFound) return result;
             response.EnsureSuccessStatusCode();
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));

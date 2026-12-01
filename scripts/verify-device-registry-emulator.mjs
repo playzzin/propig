@@ -1,8 +1,10 @@
 // Firestore rules and client contract for users/{uid}/devices/** (그뚠 stage 1).
 // Run against an isolated emulator only:
 //   FIRESTORE_EMULATOR_HOST=127.0.0.1:8191 node scripts/verify-device-registry-emulator.mjs
-// Optional: GEUTTUN_DEVICE_WINDOWS_PAYLOAD=<file> also replays the 그뚠뎃 REST commit written by
+// Optional: GEUTTUN_DEVICE_WINDOWS_PAYLOAD=<file> also replays the 그뚠뎃 REST commits written by
 //   dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --device-registry-payload <file>
+// The live 그뚠뎃 uploader against the same emulator:
+//   dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --device-registry-emulator 127.0.0.1:8191 demo-propig-devices
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -235,7 +237,14 @@ try {
     assert.deepEqual(current.docs.map((entry) => entry.id).sort(), payload.reregisterWidgets.slice().sort(), 'only the current widgets reappear');
     assert.ok(current.docs.every((entry) => entry.data().version === 1), 're-registered copies start at version 1');
     assert.equal((await getDoc(windowsRef)).data().widgetCount, payload.reregisterWidgets.length);
-    console.log(`PASS Windows REST commits (${payload.commits.length}) create, update and prune widget copies; removal leaves 0 children and re-registration shows only current widgets`);
+    // Removed again while the app keeps running: a plain heartbeat (no layout change) restores device and widgets.
+    await allowed(devices.removeDevice(owner, uid, payload.deviceId), 'owner removes the Windows device again');
+    const heartbeat = await send(uid, payload.heartbeatAfterRemoval);
+    assert.equal(heartbeat.status, 200, 'heartbeat after removal: ' + await heartbeat.text());
+    assert.equal((await getDoc(windowsRef)).exists(), true, 'the heartbeat recreates the device');
+    assert.deepEqual((await getDocs(collection(windowsRef, 'widgets'))).docs.map((entry) => entry.id).sort(),
+      payload.reregisterWidgets.slice().sort(), 'the heartbeat restores every current widget copy');
+    console.log(`PASS Windows REST commits (${payload.commits.length}) create, update and prune widget copies; removal leaves 0 children, re-registration shows only current widgets, a heartbeat after removal restores them`);
   }
 
   // --- Removal from the web --------------------------------------------------

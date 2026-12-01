@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutGrid, MonitorSmartphone } from 'lucide-react';
+import { LayoutGrid, MonitorSmartphone, Palette } from 'lucide-react';
 import styles from './ManageShell.module.css';
 
-// Later stages add theme, layout and backup sections here.
+// Later stages add layout, diagnostics and backup sections here.
 const sections = [
   { href: '/propig/manage', label: '개요', icon: LayoutGrid, exact: true },
   { href: '/propig/manage/devices', label: '내 기기', icon: MonitorSmartphone, exact: false },
+  { href: '/propig/manage/themes', label: '테마', icon: Palette, exact: false },
 ];
 
 export default function ManageNav() {

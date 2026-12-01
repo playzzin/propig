@@ -7,5 +7,10 @@ export const metadata: Metadata = {
 };
 
 export default function ManageDevicesPage() {
-  return <DeviceList />;
+  return (
+    <main id="content-area" tabIndex={-1} aria-labelledby="devices-title">
+      <h1 id="devices-title" className="sr-only">내 기기</h1>
+      <DeviceList />
+    </main>
+  );
 }

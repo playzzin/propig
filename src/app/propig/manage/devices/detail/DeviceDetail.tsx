@@ -74,7 +74,7 @@ function WidgetTable({ widgets, kind }: { widgets: DeviceWidgetRecord[]; kind: D
       <ul className={styles.mobileList} style={{ listStyle: 'none', padding: 0, margin: 0 }}>
         {rows.map(({ widget, name, layer }) => (
           <li key={widget.id} className={styles.card}>
-            <h3 className={styles.name}>{name}</h3>
+            <h4 className={styles.name}>{name}</h4>
             <p className={styles.meta}>
               <span>{widgetPosition(widget)}</span><span>{widgetSize(widget)}</span><span>{layer}</span>
               {widget.locked ? <span>잠금</span> : null}<span>불투명도 {widget.opacity}%</span><span>배율 {widget.scale}%</span>
