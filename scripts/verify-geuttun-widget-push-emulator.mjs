@@ -131,30 +131,35 @@ try {
   const todo = { title: '병원 예약 할 일 제목' };
   failNext = new Map([[dead, 'messaging/registration-token-not-registered'], [flaky, 'messaging/internal-error']]);
 
-  // First change after a quiet window sends at once.
-  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'todo', uid, undefined, todo, t0), 'sent');
+  const fixed = (n) => () => n;
+  const queueDoc = (u) => db.doc(`geuttunWidgetPushQueue/${u}`);
+
+  // First change after a quiet window sends at once. The flaky device fails transiently,
+  // so the scopes are re-queued for one retry after the window.
+  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'todo', uid, undefined, todo, fixed(t0)), 'retry');
   assert.equal(sent.length, 4, 'one message per target');
   assert.deepEqual(new Set(sent.map(m => m.data.scopes)), new Set(['todo,summary']));
   assert.equal((await targetDoc(ids.dead).get()).exists, false, 'unregistered token removed');
   assert.equal((await targetDoc(ids.flaky).get()).exists, true, 'transient failure keeps the token');
   assert.equal((await targetDoc(ids.live).get()).exists, true);
+  let state = (await queueDoc(uid).get()).data();
+  assert.deepEqual([state.pendingScopes, state.dueAt, state.attempts], [['todo', 'summary'], t0 + 30_000, 1], 'device-level transient error re-queues');
 
-  // A burst inside the window is merged, not sent.
+  // A burst inside the window is merged with the retry, not sent.
   sent.length = 0;
   failNext = new Map();
-  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'memo', uid, undefined, memo, t0 + 1_000), 'queued');
-  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'habit', uid, {}, { streak: 3 }, t0 + 2_000), 'queued');
-  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'todo', uid, todo, undefined, t0 + 3_000), 'queued');
-  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'memo', uid, { isPinned: false }, { isPinned: false }, t0 + 4_000), 'ignored');
-  await Promise.all(Array.from({ length: 8 }, (_, i) => push.handleWidgetSourceWrite(db, sender, 'weather', uid, {}, { region: '서울' }, t0 + 5_000 + i)));
+  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'memo', uid, undefined, memo, fixed(t0 + 1_000)), 'queued');
+  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'habit', uid, {}, { streak: 3 }, fixed(t0 + 2_000)), 'queued');
+  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'todo', uid, todo, undefined, fixed(t0 + 3_000)), 'queued');
+  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'memo', uid, { isPinned: false }, { isPinned: false }, fixed(t0 + 4_000)), 'ignored');
+  await Promise.all(Array.from({ length: 8 }, (_, i) => push.handleWidgetSourceWrite(db, sender, 'weather', uid, {}, { region: '서울' }, fixed(t0 + 5_000 + i))));
   assert.equal(sent.length, 0, 'nothing sent inside the window');
-  const queued = (await db.doc(`geuttunWidgetPushQueue/${uid}`).get()).data();
+  const queued = (await queueDoc(uid).get()).data();
   assert.equal(queued.dueAt, t0 + push.WIDGET_PUSH_WINDOW_MS);
   assert.deepEqual(queued.pendingScopes, ['todo', 'habit', 'memo', 'summary', 'weather']);
 
   // Not due yet: the sweep leaves it alone.
-  const deliver = (now) => (u, scopes) => push.deliverWidgetRefresh(db, sender, u, scopes, now);
-  assert.equal((await push.flushDueWidgetRefreshes(db, t0 + 29_000, deliver(t0 + 29_000))).claimed, 0);
+  assert.equal((await push.flushDueWidgetRefreshes(db, fixed(t0 + 29_000), sender)).claimed, 0);
   assert.equal(sent.length, 0);
 
   // Rotated token: the app rewrites the target between read and failure; it must survive.
@@ -169,10 +174,11 @@ try {
   };
   // Concurrent sweeps claim the entry once.
   const sweeps = await Promise.all([
-    push.flushDueWidgetRefreshes(db, t0 + 31_000, (u, s) => push.deliverWidgetRefresh(db, rotatingSender, u, s, t0 + 31_000)),
-    push.flushDueWidgetRefreshes(db, t0 + 31_000, (u, s) => push.deliverWidgetRefresh(db, rotatingSender, u, s, t0 + 31_000)),
+    push.flushDueWidgetRefreshes(db, fixed(t0 + 31_000), rotatingSender),
+    push.flushDueWidgetRefreshes(db, fixed(t0 + 31_000), rotatingSender),
   ]);
   assert.equal(sweeps.reduce((sum, r) => sum + r.claimed, 0), 1, 'one sweep claims the burst');
+  assert.equal(sweeps.reduce((sum, r) => sum + r.sent, 0), 1);
   assert.equal(sent.length, 3, 'one merged push per remaining target');
   for (const message of sent) {
     assert.deepEqual(Object.keys(message.data).sort(), ['at', 'kind', 'scopes']);
@@ -185,17 +191,18 @@ try {
   assert.equal((await targetDoc(ids.rotated).get()).exists, true, 'rewritten target is not deleted');
   const serialized = JSON.stringify(sent);
   for (const secret of ['비밀', '병원', '서울', 'content', 'title', uid]) assert.equal(serialized.includes(secret), false, 'no user content: ' + secret);
-  const after = (await db.doc(`geuttunWidgetPushQueue/${uid}`).get()).data();
+  const after = (await queueDoc(uid).get()).data();
   assert.equal(after.lastSentAt, t0 + 31_000);
   assert.deepEqual(after.pendingScopes, []);
+  assert.equal(after.attempts, 0);
   assert.equal('dueAt' in after, false);
 
   // A change after the window sends at once again; a user with no targets is a no-op.
   sent.length = 0;
-  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'market', uid, undefined, { instrument: {} }, t0 + 70_000), 'sent');
+  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'market', uid, undefined, { instrument: {} }, fixed(t0 + 70_000)), 'sent');
   assert.deepEqual(sent.map(m => m.data.scopes), ['market', 'market', 'market']);
   sent.length = 0;
-  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'todo', 'push-none-' + randomUUID(), undefined, todo, t0), 'sent');
+  assert.equal(await push.handleWidgetSourceWrite(db, sender, 'todo', 'push-none-' + randomUUID(), undefined, todo, fixed(t0)), 'sent');
   assert.equal(sent.length, 0);
 
   // Non-android or malformed targets are skipped; more than the cap are not all messaged.
@@ -208,6 +215,102 @@ try {
   assert.equal(capped.sent, push.WIDGET_PUSH_MAX_TARGETS, 'newest targets up to the cap, ios skipped');
   assert.equal(sent.some(m => m.data.scopes !== 'todo'), false);
   console.log('PASS triggers: leading-edge send, 30s burst merged into one push, concurrent sweep claims once, scopes merged, unregistered token removed, rotated/transient tokens kept, data-only message without user content, target cap');
+
+  // --- Retries and sweep timing -------------------------------------------
+  const okSent = [];
+  const ok = { async sendEach(messages) { okSent.push(...messages); return { responses: messages.map(() => ({ success: true })) }; } };
+  let throws = 0;
+  const broken = { async sendEach() { throws++; throw Object.assign(new Error('unavailable'), { code: 'messaging/server-unavailable' }); } };
+  const withTarget = async (prefix) => {
+    const u = prefix + '-' + randomUUID();
+    await db.doc(`users/${u}/pushTargets/${hexId()}`).set({ platform: 'android', token: token(prefix), appVersion: '1.5.0', updatedAt: at(1) });
+    return u;
+  };
+  const T = 2_000_000_000_000;
+
+  // Immediate send throws: the change is re-queued and the next sweep delivers it.
+  const immediate = await withTarget('push-immediate');
+  assert.equal(await push.handleWidgetSourceWrite(db, broken, 'todo', immediate, undefined, todo, fixed(T)), 'retry');
+  state = (await queueDoc(immediate).get()).data();
+  assert.deepEqual([state.pendingScopes, state.dueAt, state.attempts], [['todo', 'summary'], T + 30_000, 1]);
+  let sweep = await push.flushDueWidgetRefreshes(db, fixed(T + 30_000), ok);
+  assert.deepEqual([sweep.claimed, sweep.sent], [1, 1], 'next sweep processes the failed immediate send');
+  assert.deepEqual(okSent.map(m => m.data.scopes), ['todo,summary']);
+
+  // Scheduled send throws: the merged scopes go back to the queue with backoff.
+  okSent.length = 0;
+  const scheduled = await withTarget('push-scheduled');
+  await push.handleWidgetSourceWrite(db, ok, 'memo', scheduled, undefined, { isPinned: true }, fixed(T));
+  await push.handleWidgetSourceWrite(db, ok, 'weather', scheduled, {}, {}, fixed(T + 5_000));
+  okSent.length = 0;
+  sweep = await push.flushDueWidgetRefreshes(db, fixed(T + 30_000), broken);
+  assert.deepEqual([sweep.claimed, sweep.retried], [1, 1]);
+  state = (await queueDoc(scheduled).get()).data();
+  assert.deepEqual([state.pendingScopes, state.dueAt, state.attempts], [['weather'], T + 60_000, 1], 'first retry waits 30s');
+  // A change during the backoff joins the retry and keeps its due time.
+  assert.equal(await push.handleWidgetSourceWrite(db, ok, 'market', scheduled, undefined, {}, fixed(T + 40_000)), 'queued');
+  sweep = await push.flushDueWidgetRefreshes(db, fixed(T + 59_000), ok);
+  assert.equal(sweep.claimed, 0, 'backoff is respected');
+  sweep = await push.flushDueWidgetRefreshes(db, fixed(T + 60_000), ok);
+  assert.deepEqual([sweep.claimed, sweep.sent], [1, 1], 'next sweep processes the failed scheduled send');
+  assert.deepEqual(okSent.map(m => m.data.scopes), ['weather,market']);
+  assert.equal((await queueDoc(scheduled).get()).data().attempts, 0);
+
+  // Retry cap: an always-failing send is tried 1 + 3 times (30s, 60s, 120s), then dropped.
+  throws = 0;
+  const capUser = await withTarget('push-cap');
+  assert.equal(await push.handleWidgetSourceWrite(db, broken, 'habit', capUser, {}, {}, fixed(T)), 'retry');
+  const dueTimes = [];
+  for (const clock of [T + 30_000, T + 90_000, T + 210_000]) {
+    dueTimes.push((await queueDoc(capUser).get()).data().dueAt);
+    sweep = await push.flushDueWidgetRefreshes(db, fixed(clock), broken);
+    assert.equal(sweep.claimed, 1);
+  }
+  assert.deepEqual(dueTimes, [T + 30_000, T + 90_000, T + 210_000], 'exponential backoff');
+  assert.equal(sweep.dropped, 1, 'dropped after the last retry');
+  assert.equal(throws, 4);
+  state = (await queueDoc(capUser).get()).data();
+  assert.equal('dueAt' in state, false);
+  assert.equal((await push.flushDueWidgetRefreshes(db, fixed(T + 10_000_000), broken)).claimed, 0, 'no further retries');
+  assert.equal(throws, 4);
+
+  // Device-level transient errors use the same cap.
+  const flakyOnly = { async sendEach(messages) { return { responses: messages.map(() => ({ success: false, error: { code: 'messaging/internal-error' } })) }; } };
+  const flakyUser = await withTarget('push-flaky');
+  assert.equal(await push.handleWidgetSourceWrite(db, flakyOnly, 'todo', flakyUser, undefined, {}, fixed(T)), 'retry');
+  const outcomes = [];
+  for (const clock of [T + 30_000, T + 90_000, T + 210_000]) {
+    const r = await push.flushDueWidgetRefreshes(db, fixed(clock), flakyOnly);
+    outcomes.push(r.retried ? 'retry' : r.dropped ? 'dropped' : 'none');
+  }
+  assert.deepEqual(outcomes, ['retry', 'retry', 'dropped']);
+  assert.equal((await db.collection(`users/${flakyUser}/pushTargets`).get()).size, 1, 'transient errors never delete the token');
+
+  // Slow sweep: the first user's send takes 45s. The second user is stamped when it is
+  // actually sent, so a change 1ms later waits a full window instead of sending at once.
+  const T2 = 2_100_000_000_000;
+  let now = T2;
+  const clock = () => now;
+  const slowUser = await withTarget('push-slow');
+  const nextUser = await withTarget('push-next');
+  const slowToken = (await db.collection(`users/${slowUser}/pushTargets`).get()).docs[0].get('token');
+  await queueDoc(slowUser).set({ lastSentAt: T2 - 60_000, pendingScopes: ['todo'], dueAt: T2 - 2, attempts: 0 });
+  await queueDoc(nextUser).set({ lastSentAt: T2 - 60_000, pendingScopes: ['habit'], dueAt: T2 - 1, attempts: 0 });
+  okSent.length = 0;
+  const slow = { async sendEach(messages) {
+    if (messages.some(m => m.token === slowToken)) now += 45_000;
+    return ok.sendEach(messages);
+  } };
+  sweep = await push.flushDueWidgetRefreshes(db, clock, slow);
+  assert.deepEqual([sweep.claimed, sweep.sent], [2, 2]);
+  assert.equal((await queueDoc(nextUser).get()).data().lastSentAt, T2 + 45_000, 'stamped at its real send time');
+  assert.equal(okSent.find(m => m.data.scopes === 'habit').data.at, String(T2 + 45_000));
+  now = T2 + 45_001;
+  okSent.length = 0;
+  assert.equal(await push.handleWidgetSourceWrite(db, ok, 'todo', nextUser, undefined, {}, clock), 'queued', '30s spacing kept');
+  assert.equal(okSent.length, 0);
+  assert.equal((await queueDoc(nextUser).get()).data().dueAt, T2 + 75_000);
+  console.log('PASS retries: immediate throw, scheduled throw, device-level transient error re-queued and processed by the next sweep; 30s/60s/120s backoff then dropped; 45s slow sweep keeps 30s spacing per user');
 } finally {
   await Promise.all(clients.map(app => deleteApp(app)));
   await admin.deleteApp(adminApp);

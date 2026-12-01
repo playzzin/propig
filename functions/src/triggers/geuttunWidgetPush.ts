@@ -4,7 +4,7 @@ import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { db, FIRESTORE_DATABASE_ID } from '../firestore';
 import {
-  WIDGET_SOURCE_DOCUMENTS, deliverWidgetRefresh, flushDueWidgetRefreshes, handleWidgetSourceWrite,
+  WIDGET_SOURCE_DOCUMENTS, flushDueWidgetRefreshes, handleWidgetSourceWrite,
   type WidgetPushSender, type WidgetSource,
 } from '../geuttunWidgetPush';
 
@@ -19,7 +19,7 @@ function watch(source: WidgetSource) {
   }, async event => {
     const uid = event.params.uid;
     try {
-      await handleWidgetSourceWrite(db, sender, source, uid, event.data?.before.data(), event.data?.after.data(), Date.now());
+      await handleWidgetSourceWrite(db, sender, source, uid, event.data?.before.data(), event.data?.after.data(), Date.now);
     } catch (error) {
       logger.error('Widget refresh push failed.', { source, code: (error as { code?: unknown }).code ?? null });
     }
@@ -36,8 +36,7 @@ export const flushGeuttunWidgetPush = onSchedule({
   schedule: 'every 1 minutes', timeZone: 'Asia/Seoul', region,
   timeoutSeconds: 120, memory: '256MiB', maxInstances: 1, retryCount: 0,
 }, async () => {
-  const now = Date.now();
-  const result = await flushDueWidgetRefreshes(db, now, (uid, scopes) => deliverWidgetRefresh(db, sender, uid, scopes, now));
+  const result = await flushDueWidgetRefreshes(db, Date.now, sender);
   if (result.claimed) logger.info('Widget refresh sweep complete.', result);
-  if (result.failed) logger.error('Some widget refresh pushes failed.', { failed: result.failed });
+  if (result.dropped) logger.error('Widget refresh pushes dropped after retries.', { dropped: result.dropped });
 });
