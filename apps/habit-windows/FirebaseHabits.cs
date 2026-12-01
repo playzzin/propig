@@ -15,7 +15,7 @@ namespace ProPig.Habits;
 internal sealed record Habit(string Id, string Name, string Category, uint Color, int Position, bool Checked);
 internal sealed record Session(string Uid, string RefreshToken);
 
-internal sealed class FirebaseHabits(string dataDirectory)
+internal sealed partial class FirebaseHabits(string dataDirectory)
 {
     private const string Project = "propig-63524";
     internal const string WebOrigin = "https://propig-63524.web.app";
@@ -59,7 +59,7 @@ internal sealed class FirebaseHabits(string dataDirectory)
         Store(result, fromRefresh: false);
     }
 
-    internal async Task<bool> RestoreAsync()
+    internal async Task<bool> RestoreAsync(Action? localSessionAvailable = null)
     {
         if (!File.Exists(sessionPath)) return false;
         try
@@ -75,6 +75,7 @@ internal sealed class FirebaseHabits(string dataDirectory)
             return false;
         }
         if (session is null) return false;
+        localSessionAvailable?.Invoke();
         try
         {
             await TokenAsync();
@@ -113,18 +114,21 @@ internal sealed class FirebaseHabits(string dataDirectory)
         return customToken;
     }
 
-    internal async Task<IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>>> LoadAsync(IEnumerable<DateOnly> dates)
+    internal async Task<IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>>> LoadAsync(IEnumerable<DateOnly> dates) =>
+        (await LoadSnapshot(dates)).Rows;
+
+    internal async Task<(IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>> Rows, string? Revision)> LoadSnapshot(IEnumerable<DateOnly> dates)
     {
         var token = await TokenAsync();
         using var request = new HttpRequestMessage(HttpMethod.Get, WorkspaceUrl());
         request.Headers.Authorization = new("Bearer", token);
         using var response = await Http.SendAsync(request);
         if (response.StatusCode == HttpStatusCode.NotFound)
-            return dates.Distinct().ToDictionary(day => day, _ => (IReadOnlyList<Habit>)Array.Empty<Habit>());
+            return (dates.Distinct().ToDictionary(day => day, _ => (IReadOnlyList<Habit>)Array.Empty<Habit>()), null);
         response.EnsureSuccessStatusCode();
         using var data = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var fields = data.RootElement.GetProperty("fields");
-        return dates.Distinct().ToDictionary(day => day, day => ReadHabits(fields, DateKey(day)));
+        return (dates.Distinct().ToDictionary(day => day, day => ReadHabits(fields, DateKey(day))), data.RootElement.GetProperty("updateTime").GetString());
     }
 
     internal static IReadOnlyList<Habit> ReadHabits(JsonElement fields, string date)
@@ -169,14 +173,15 @@ internal sealed class FirebaseHabits(string dataDirectory)
         return habits;
     }
 
-    internal async Task SaveCheckAsync(string expectedUid, DateOnly day, Habit item, bool value)
+    internal async Task SaveCheckAsync(string expectedUid, DateOnly day, Habit item, bool value, string? revision = null)
     {
         if (expectedUid != Uid || day > Today) throw new InvalidOperationException("Account or day changed.");
         var token = await TokenAsync();
         if (expectedUid != Uid || day > Today) throw new InvalidOperationException("Account or day changed.");
         var date = DateKey(day);
         var path = $"records.{Field(date)}.{Field(item.Id)}";
-        var query = $"?currentDocument.exists=true&updateMask.fieldPaths={Uri.EscapeDataString(path + ".checked")}"
+        var precondition = revision == null ? "currentDocument.exists=true" : "currentDocument.updateTime=" + Uri.EscapeDataString(revision);
+        var query = $"?{precondition}&updateMask.fieldPaths={Uri.EscapeDataString(path + ".checked")}"
             + $"&updateMask.fieldPaths={Uri.EscapeDataString(path + ".updatedAt")}";
         using var request = new HttpRequestMessage(HttpMethod.Patch, WorkspaceUrl() + query);
         request.Headers.Authorization = new("Bearer", token);

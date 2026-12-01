@@ -359,6 +359,12 @@ static async Task CheckProviders(string root)
 {
     var settings = Path.Combine(root, "settings.json");
     var data = Path.Combine(root, "usage");
+    using var auth = JsonDocument.Parse("""[{"loggedIn":true},{"loggedIn":false},{"loggedIn":null},{}]""");
+    Check(auth.RootElement.EnumerateArray().Select(PcClaudeAccount.ParseLogin).SequenceEqual(
+        new[] { "connected", "signed-out", "unavailable", "unavailable" }), "A CLI login is independent of quota availability.");
+    var oldLink = JsonSerializer.Deserialize<PcDeviceLink>("""{"flow":{"balance":42},"share":true}""", PcWidgetSampler.Json);
+    Check(oldLink?.Share == true && !JsonSerializer.Serialize(oldLink, PcWidgetSampler.Json).Contains("flow", StringComparison.OrdinalIgnoreCase),
+        "Older device settings still load and omit the retired Flow record.");
     var original = Encoding.UTF8.GetBytes("{\r\n  // 사용자의 기존 설정\r\n  \"language\": \"한국어\",\r\n}\r\n");
     var asset = Path.Combine(AppContext.BaseDirectory, PcAiStatusLine.ScriptName);
     File.WriteAllBytes(settings, original);
@@ -374,7 +380,8 @@ static async Task CheckProviders(string root)
     var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     File.WriteAllText(Path.Combine(data, "claude.json"), JsonSerializer.Serialize(new {status="OK", measuredAt=now, @short=0, weekly=93}));
     File.WriteAllText(Path.Combine(data, "antigravity.json"), JsonSerializer.Serialize(new {status="OK", measuredAt=now-86_400_000, weekly=64}));
-    using var isolated = new PcAiUsage(data, Path.Combine(root, "no-codex-installed.exe"));
+    using var isolated = new PcAiUsage(data, Path.Combine(root, "no-codex-installed.exe"),
+        new PcClaudeUsage(root), _ => Task.FromResult("connected"));
     var sample = isolated.Sample();
     for (var i = 0; i < 25 && sample.Providers.Any(p => p.Status == "WAIT"); i++)
     {
@@ -386,6 +393,22 @@ static async Task CheckProviders(string root)
     Check(sample.Providers.Any(p => p.Id == "antigravity" && p.Status == "STALE" && p.Weekly == null), "Expired observations cannot appear current.");
 }
 
+if (args is ["--ai-usage-live"])
+{
+    using var usage = new PcAiUsage();
+    var timer = Stopwatch.StartNew();
+    var sample = usage.Sample();
+    while (timer.Elapsed < TimeSpan.FromSeconds(22) && (sample.Providers.Any(x => x.Id == "codex" && x.Status == "WAIT") ||
+        sample.Providers.Any(x => x.Id == "claude" && x.AuthStatus == "checking") || sample.ClaudeDaily == null))
+    {
+        await Task.Delay(300);
+        sample = usage.Sample();
+    }
+    foreach (var provider in sample.Providers.Where(x => x.Id is "codex" or "claude"))
+        Console.WriteLine($"{provider.Id} login={provider.AuthStatus ?? "n/a"} quota={provider.Status} remaining5h={provider.Short?.ToString() ?? "n/a"} remaining7d={provider.Weekly?.ToString() ?? "n/a"}");
+    Console.WriteLine($"Claude local observed days={sample.ClaudeDaily?.Length ?? 0} observed tokens={(sample.ClaudeDaily?.Sum(x => x.Tokens))?.ToString() ?? "n/a"}");
+    return;
+}
 if (args is ["--desktop-layer-live"])
 {
     DesktopLayerChecks.Run();
@@ -444,6 +467,7 @@ if (args is ["--mirabox-readonly"])
     }
     return;
 }
+if (await WidgetOfflinePageChecks.TryRunAsync(args)) return;
 if (args is ["--widget-session-live", var phase, var directory, ..] &&
     (args.Length == 3 || args is [_, _, _, "--account"]))
 {
@@ -457,6 +481,7 @@ if (args is ["--mirabox-special-live"])
 }
 StartupChecks.Run();
 WidgetSessionChecks.CheckPreferences();
+await WidgetLocalFirstChecks.Run();
 WidgetPlacementChecks.Run();
 WidgetSessionChecks.CheckMenuWidgets();
 Check(PcWidgetActions.IsLocalDockAction("explorer") && !PcWidgetActions.IsLocalDockAction("https://example.invalid/") &&
@@ -499,6 +524,8 @@ try
     CheckMiraBrowsing(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-browsing")).FullName);
     await MiraBoxStage3Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-stage3")).FullName);
     await MiraBoxSpecialChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-special")).FullName);
+    ClaudeUsageChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "claude-history")).FullName);
+    await ClaudeStatusRelayChecks.Run();
     await CheckProviders(fixture.FullName);
     await WidgetDataSafetyChecks.Run(fixture.FullName);
 }

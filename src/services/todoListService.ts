@@ -9,7 +9,9 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
+  Timestamp,
   updateDoc,
   writeBatch,
   type DocumentData,
@@ -128,6 +130,17 @@ export interface TodoTaskDraft {
   weekdays: number[];
   monthDays: number[];
   dates: string[];
+}
+
+export type DesktopTodoChange =
+  | { type: 'task'; task: TodoTask }
+  | { type: 'category'; category: TodoCategoryOption }
+  | { type: 'completion'; task: TodoTask; dateKey: string; completed: boolean };
+
+export type DesktopTodoResult = 'applied' | 'already-applied' | 'conflict';
+
+export function makeDesktopTodoTask(id: string, draft: TodoTaskDraft, createdAt: string): TodoTask {
+  return { id, ...sanitizeDraft(draft), completedDates: [], createdAt, updatedAt: createdAt };
 }
 
 interface TodoTaskDocument {
@@ -550,6 +563,50 @@ class TodoListService {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     } as WithFieldValue<TodoTaskDocument>);
+  }
+
+  // The cursor and the change commit together. Reopening after a lost reply cannot
+  // recreate a deleted task or reapply a completion another device already changed.
+  async replayDesktopChange(uid: string, clientId: string, sequence: number, change: DesktopTodoChange,
+    stillCurrent: () => boolean): Promise<DesktopTodoResult> {
+    const cursor = doc(db, 'users', uid, 'todoWidgetSync', clientId);
+    return runTransaction(db, async transaction => {
+      if (!stillCurrent()) throw new Error('할 일 계정 연결이 변경되었습니다.');
+      const last = (await transaction.get(cursor)).data();
+      if (typeof last?.sequence === 'number' && last.sequence >= sequence) {
+        return last.sequence === sequence && last.result === 'conflict' ? 'conflict' : 'already-applied';
+      }
+
+      let result: DesktopTodoResult = 'applied';
+      if (change.type === 'category') {
+        const { id, label, color, createdAt } = change.category;
+        const target = todoCategoryDoc(uid, id);
+        const saved = await transaction.get(target);
+        if (saved.exists()) result = 'conflict';
+        else transaction.set(target, { label, color, createdAt: Timestamp.fromDate(new Date(createdAt)), updatedAt: serverTimestamp() });
+      } else {
+        const { id, title, note, categoryId, time, startDate, recurrence, createdAt } = change.task;
+        const target = todoTaskDoc(uid, id);
+        const saved = await transaction.get(target);
+        if (change.type === 'task') {
+          if (saved.exists()) result = 'conflict';
+          else transaction.set(target, { title, note, categoryId, time, startDate, recurrence, completedDates: uniqueSortedCompletionKeys(change.task.completedDates),
+            createdAt: Timestamp.fromDate(new Date(createdAt)), updatedAt: serverTimestamp() });
+        } else {
+          const current = saved.exists() ? normalizeTask(id, saved.data()) : null;
+          const valid = current && (change.dateKey === TODO_ANYTIME_COMPLETION_KEY
+            ? current.recurrence.mode === 'unscheduled' : shouldTodoTaskOccurOn(current, change.dateKey));
+          if (!valid) result = 'conflict';
+          else if (current.completedDates.includes(change.dateKey) !== change.completed) {
+            transaction.update(target, { completedDates: change.completed ? arrayUnion(change.dateKey) : arrayRemove(change.dateKey),
+              updatedAt: serverTimestamp() });
+          }
+        }
+      }
+      if (!stillCurrent()) throw new Error('할 일 계정 연결이 변경되었습니다.');
+      transaction.set(cursor, { sequence, result, updatedAt: serverTimestamp() });
+      return result;
+    });
   }
 
   async update(uid: string, taskId: string, draft: TodoTaskDraft): Promise<void> {

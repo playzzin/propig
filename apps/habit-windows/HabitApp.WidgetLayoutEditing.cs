@@ -88,6 +88,34 @@ internal sealed partial class HabitApp
         RefreshLayoutControls();
     }
 
+    private void ApplyWidgetPreset(bool monitoring)
+    {
+        if (editingLayout || !SessionRestored || exiting) return;
+        var ids = monitoring ? new[] { "system", "clock", "dock" } : new[] { "memo", "todo", "clock" };
+        var entries = ids.Select(id => WidgetEntry.ById(id)!).Where(entry => entry.CanOpen(firebase.Uid)).ToArray();
+        foreach (var entry in entries) OpenManagedWidget(entry, restore: false, activate: true);
+        var monitor = ProPigWindow.WidgetMonitors().FirstOrDefault(screen => screen.Handle == ProPigWindow.GetMonitor(main));
+        if (monitor == null) return;
+        var work = monitor.Work;
+        var occupied = WidgetWindows().OfType<ProPigWindow>().Where(window => window.IsVisible &&
+            (window.IsLayoutLocked || !entries.Any(entry => WidgetWindow(entry) == window)) &&
+            ProPigWindow.GetMonitor(window) == monitor.Handle).Select(window => window.WidgetBounds).ToList();
+        BeginLayoutEdit();
+        try
+        {
+            foreach (var entry in entries)
+            {
+                if (WidgetWindow(entry) is not ProPigWindow window || window.IsLayoutLocked) continue;
+                var size = WidgetPresentation.FitSize(entry, WidgetPresentation.DefaultSize(entry), work.Size);
+                var bounds = WidgetMonitor.Fit(work, new Rect(InitialWidgetPosition(work, size, occupied), size));
+                window.RestoreWidgetGeometry(bounds, new(monitor.Device, bounds.Left - work.Left, bounds.Top - work.Top), work, false);
+                occupied.Add(bounds);
+            }
+            FinishLayoutEdit(true);
+        }
+        finally { if (editingLayout) FinishLayoutEdit(false); }
+    }
+
     private void RefreshLayoutControls()
     {
         manager.ShowLayoutActions(editingLayout, trackedPlacements.Count != 0);

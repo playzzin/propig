@@ -28,6 +28,7 @@ internal static class PcWidgetWindows
         var target = args[0][scheme.Length..];
         if (WidgetEntry.ById(target) != null || SettingsEntry(target) != null) return target;
         var parts = target.Split('/');
+        if (parts is ["dock", var deviceId, var named] && Guid.TryParseExact(deviceId, "N", out _) && PcWidgetActions.Names.ContainsKey(named)) return target;
         if (parts is ["dock", var action] && PcWidgetActions.Names.ContainsKey(action)) return target;
         return parts is [var press, var device, var version, var slot] && press is "press" or "press-n4" && Guid.TryParseExact(device,"N",out _)
             && ValidKey(version,slot,out _,out var index) && (press == "press" || index < PcMiraBoxModel.N4Keys) ? target : null;

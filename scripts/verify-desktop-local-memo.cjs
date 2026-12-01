@@ -1,0 +1,276 @@
+// Real Chromium storage, Web Locks, editing and close messages. Only the account transport is a fixture.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+
+const root = path.resolve(__dirname, '..');
+const runtime = createRequire(path.join(process.env.PROPIG_TEST_RUNTIME || root, 'package.json'));
+const { chromium } = runtime('playwright-core');
+const origin = 'https://local-memo-fixture.invalid/';
+const requestId = 'fixture-request';
+const attemptId = '12345678-1234-1234-1234-123456789abc';
+
+const stubs = {
+  '@/contexts/AuthContext': 'export const useAuth = () => ({currentUser: window.account.currentUser});',
+  '@/firebase/config': `
+    export const auth = window.account = {currentUser: null};
+    export const db = {};
+    export const ensureFirestorePersistence = async () => {};
+  `,
+  '@/hooks/useStickyNotes': `
+    export const startStickyNoteText = () => ({
+      id: crypto.randomUUID(), content: '', layout: {x:120, y:120, w:280, h:240, zIndex:1}
+    });
+    export function subscribeStickyNotes(uid, next) {
+      window.subscriptions.push(uid);
+      next(window.remoteNotes || [], false);
+      return () => {};
+    }
+    export async function saveStickyNoteText() { throw new Error('Unexpected legacy write'); }
+  `,
+  'firebase/firestore': `
+    export const doc = (_db, ...parts) => parts.join('/');
+    export const serverTimestamp = () => Date.now();
+    export async function runTransaction(_db, run) {
+      const result = await run({
+        get: async key => ({ exists: () => window.cloud.has(key), data: () => window.cloud.get(key) }),
+        set(key, value) { window.cloud.set(key, value); window.writes.push([key, value]); },
+        update(key, patch) { window.cloud.set(key, {...window.cloud.get(key), ...patch}); window.writes.push([key, patch]); },
+      });
+      if (window.waitForAck) await window.waitForAck;
+      return result;
+    }
+  `,
+};
+
+async function bundle() {
+  const build = await runtime('esbuild').build({
+    absWorkingDir: root, bundle: true, write: false, jsx: 'automatic', outfile: 'local-memo.js',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    plugins: [{ name: 'isolated-account', setup(builder) {
+      builder.onResolve({ filter: /.*/ }, args =>
+        Object.hasOwn(stubs, args.path) ? { path: args.path, namespace: 'fixture' } : undefined);
+      builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: stubs[args.path] }));
+    } }],
+    stdin: { resolveDir: root, loader: 'tsx', contents: `
+      import {createRoot} from 'react-dom/client';
+      import {LocalDesktopMemoWidget} from './src/app/propig/desktop/_components/DesktopMemoWidget';
+      import * as journal from './src/app/propig/desktop/_components/desktopMemoJournal';
+      window.journal = journal;
+      window.cloud = new Map();
+      window.writes = [];
+      window.messages = [];
+      window.subscriptions = [];
+      window.bridge = Object.assign(new EventTarget(), {postMessage: message => window.messages.push(message)});
+      window.chrome.webview = window.bridge;
+      const root = createRoot(document.getElementById('root'));
+      window.mount = ({uid, authenticated, selection, requestId}) => {
+        window.account.currentUser = authenticated ? {uid} : null;
+        root.render(<LocalDesktopMemoWidget uid={uid} authenticated={authenticated}
+          detached={selection} flushRequestId={selection ? requestId : undefined} />);
+      };
+    ` },
+  });
+  return {
+    js: build.outputFiles.find(file => file.path.endsWith('.js')).text,
+    css: build.outputFiles.find(file => file.path.endsWith('.css')).text,
+  };
+}
+
+async function profile(directory, offline) {
+  const context = await chromium.launchPersistentContext(directory, {
+    executablePath: process.env.CHROME_PATH || chromium.executablePath(), headless: true, offline,
+  });
+  await context.route('**/*', route => route.request().url() === origin
+    ? route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><html lang="ko"><meta charset="utf-8"><div id="root"></div></html>' })
+    : route.abort());
+  return context;
+}
+
+async function open(context, assets, errors) {
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(String(error)));
+  await page.goto(origin);
+  await page.addScriptTag({ content: assets.js });
+  await page.addStyleTag({ content: assets.css });
+  return page;
+}
+
+const mount = (page, uid, authenticated, selection) =>
+  page.evaluate(options => window.mount(options), { uid, authenticated, selection, requestId });
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const editor = page => page.getByRole('textbox', { name: '메모 내용' });
+const readRows = (page, uid) => page.evaluate(owner => window.journal.readLocalMemos(owner), uid);
+const waitForText = (page, uid, text) => page.waitForFunction(({ uid, text }) =>
+  window.journal.readLocalMemos(uid).some(row => row.note.content === text), { uid, text });
+const host = (page, type, extra = {}) => page.evaluate(data =>
+  window.bridge.dispatchEvent(new MessageEvent('message', { data })), { type, version: 1, requestId, ...extra });
+const checkpoint = (page, durable) => page.waitForFunction(value =>
+  window.messages.filter(message => message.type === 'workspace-memo-checkpoint').at(-1)?.durable === value, durable);
+const reply = (page, attempt, status) => page.waitForFunction(({ attempt, status }) =>
+  window.messages.some(message => message.type === 'workspace-memo-flushed' && message.attemptId === attempt && message.status === status), { attempt, status });
+
+async function denyJournalWrites(page) {
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith('geuttun-local-memo:')) throw new DOMException('Full', 'QuotaExceededError');
+      return original.call(this, key, value);
+    };
+    window.restoreStorage = () => { Storage.prototype.setItem = original; };
+  });
+}
+
+async function guestFlow(page) {
+  await mount(page, null, false);
+  await button(page, '새 메모').click();
+  await editor(page).fill('게스트 자료');
+  await waitForText(page, '', '게스트 자료');
+  await button(page, '목록').click();
+  await button(page, '게스트 자료 고정').click();
+  await page.waitForFunction(() => window.journal.readLocalMemos('')[0].note.isPinned);
+  await button(page, '게스트 자료 열기').click();
+  await button(page, '메모 보관').click();
+  await denyJournalWrites(page);
+  await button(page, '보관').click();
+  await page.getByText('이 PC에 저장하지 못했어요.', { exact: false }).waitFor();
+  assert.equal(!!(await readRows(page, ''))[0].note.isArchived, false);
+  await page.evaluate(() => window.restoreStorage());
+  await button(page, '다시 저장').click();
+  await button(page, '메모 목록').click();
+  await button(page, '보관함').click();
+  await button(page, '게스트 자료 복원').click();
+  await page.waitForFunction(() => !window.journal.readLocalMemos('')[0].note.isArchived);
+  assert.deepEqual(await page.evaluate(() => [window.writes.length, window.subscriptions.length]), [0, 0]);
+  return (await readRows(page, ''))[0].note.id;
+}
+
+async function offlineClose(page, id) {
+  await mount(page, null, false, { id, creation: false });
+  await editor(page).waitFor();
+  assert.equal(await editor(page).inputValue(), '게스트 자료');
+  await checkpoint(page, true);
+  await editor(page).evaluate(input => input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
+  await checkpoint(page, false);
+  await host(page, 'workspace-memo-flush', { attemptId });
+  await reply(page, attemptId, 'blocked');
+  await editor(page).evaluate(input => input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
+  await editor(page).fill('확인된 초안');
+  await waitForText(page, '', '확인된 초안');
+  await checkpoint(page, true);
+
+  await denyJournalWrites(page);
+  await editor(page).fill('복구한 마지막 본문');
+  await page.getByText('이 PC에 저장하지 못했어요.', { exact: false }).waitFor();
+  await checkpoint(page, false);
+  const failed = '22345678-1234-1234-1234-123456789abc';
+  await host(page, 'workspace-memo-flush', { attemptId: failed });
+  await reply(page, failed, 'blocked');
+  assert.equal((await readRows(page, ''))[0].note.content, '확인된 초안');
+  await page.evaluate(() => window.restoreStorage());
+  await button(page, '다시 저장').click();
+  await waitForText(page, '', '복구한 마지막 본문');
+  await checkpoint(page, true);
+  const final = '32345678-1234-1234-1234-123456789abc';
+  await host(page, 'workspace-memo-flush', { attemptId: final });
+  await reply(page, final, 'draft');
+  const proofs = await page.evaluate(() => window.messages.filter(message => message.type === 'workspace-memo-checkpoint'));
+  assert(proofs.every(message => message.noteId === id && message.requestId === requestId));
+  assert.deepEqual(Object.keys(proofs.at(-1)).sort(), ['durable', 'noteId', 'requestId', 'revision', 'type', 'version']);
+  assert(proofs.every((message, i) => i === 0 || message.revision >= proofs[i - 1].revision));
+}
+
+async function accountFlow(page, context) {
+  await mount(page, 'account-A', false);
+  await button(page, '새 메모').waitFor();
+  assert.equal(await button(page, '복구한 마지막 본문 열기').count(), 0);
+  await button(page, '새 메모').click();
+  const input = await editor(page).elementHandle();
+  await editor(page).fill('오프라인 계정');
+  await waitForText(page, 'account-A', '오프라인 계정');
+  const id = (await readRows(page, 'account-A'))[0].note.id;
+  assert.equal(await page.evaluate(() => window.writes.length), 0);
+  await context.setOffline(false);
+  await mount(page, 'account-A', true);
+  await page.waitForFunction(() => window.journal.readLocalMemos('account-A').some(row => row.base && !row.pending));
+  assert.equal(await input.evaluate(node => node === document.querySelector('textarea')), true, 'same editor survives account authentication');
+  assert.deepEqual(await page.evaluate(() => window.writes.map(([key, value]) => [key, value.content])), [
+    ['users/account-A/stickyNotes/' + id, '오프라인 계정'],
+  ]);
+  await mount(page, 'account-B', false);
+  await button(page, '새 메모').waitFor();
+  assert.equal(await button(page, '오프라인 계정 열기').count(), 0);
+  assert.equal((await readRows(page, ''))[0].note.content, '복구한 마지막 본문');
+}
+
+async function concurrentEdits(page, peer) {
+  const old = await page.evaluate(async () => {
+    window.account.currentUser = { uid: 'race' };
+    const note = { ...window.journal.newLocalMemo('shared'), content: '원본' };
+    await window.journal.cacheRemoteMemos('race', [note], () => true);
+    window.cloud.set('users/race/stickyNotes/shared', { ...note, untouched: 42 });
+    await window.journal.changeLocalMemo('race', note, { content: '첫 수정' });
+    window.waitForAck = new Promise(resolve => { window.releaseAck = resolve; });
+    window.syncing = window.journal.syncLocalMemos('race', () => true);
+    return note;
+  });
+  await page.waitForFunction(() => window.writes.some(([, patch]) => patch.content === '첫 수정'));
+  await peer.evaluate(async () => {
+    const note = window.journal.readLocalMemos('race')[0].note;
+    await window.journal.changeLocalMemo('race', note, { content: '다음 수정' });
+  });
+  await page.evaluate(async () => {
+    window.releaseAck();
+    await window.syncing;
+    window.waitForAck = null;
+  });
+  const [queued] = await readRows(page, 'race');
+  assert.deepEqual([queued.note.content, queued.base.content, queued.pending], ['다음 수정', '첫 수정', true]);
+  await page.evaluate(() => window.journal.syncLocalMemos('race', () => true));
+  assert.equal(await page.evaluate(() => window.cloud.get('users/race/stickyNotes/shared').untouched), 42);
+  await peer.evaluate(async previous => {
+    await window.journal.changeLocalMemo('race', previous, { content: '다른 창의 초안' }, { recoveryId: 'local-recovery' });
+  }, old);
+  const copy = (await readRows(page, 'race')).find(row => row.note.id === 'local-recovery');
+  assert.deepEqual([copy.recovery, copy.note.content, copy.pending], [true, '다른 창의 초안', false]);
+  const final = await page.evaluate(async () => {
+    const j = window.journal;
+    const { note } = j.readLocalMemos('race').find(row => row.note.id === 'shared');
+    await j.changeLocalMemo('race', note, { content: '이 PC의 변경' });
+    const key = 'users/race/stickyNotes/shared';
+    window.cloud.set(key, { ...window.cloud.get(key), content: '원격 기기의 변경' });
+    await j.syncLocalMemos('race', () => true);
+    const conflict = j.readLocalMemos('race').find(row => row.note.id === 'shared');
+    const id = await j.saveMemoConflictCopy('race', 'shared');
+    await j.syncLocalMemos('race', () => true);
+    return [conflict.conflict, conflict.note.content, window.cloud.get(key).content, window.cloud.get('users/race/stickyNotes/' + id).content];
+  });
+  assert.deepEqual(final, [true, '이 PC의 변경', '원격 기기의 변경', '이 PC의 변경']);
+}
+
+async function main() {
+  const assets = await bundle();
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'propig-local-memo-'));
+  const errors = [];
+  let context;
+  try {
+    context = await profile(directory, true);
+    const guest = await guestFlow(await open(context, assets, errors));
+    await context.close();
+    context = await profile(directory, true);
+    await offlineClose(await open(context, assets, errors), guest);
+    await accountFlow(await open(context, assets, errors), context);
+    await concurrentEdits(await open(context, assets, errors), await open(context, assets, errors));
+    assert.deepEqual(errors, []);
+    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits and protected conflict copies.');
+  } finally {
+    if (context) await context.close();
+    if (path.dirname(directory) === path.resolve(os.tmpdir()) && path.basename(directory).startsWith('propig-local-memo-')) {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

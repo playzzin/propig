@@ -10,6 +10,11 @@ on:
       - 'scripts/check-*-dashboard-widget.sh'
       - 'scripts/mobile-widget-checks/**'
       - 'apps/habit-windows/**'
+      - 'src/app/propig/desktop/**'
+      - 'src/components/desktop/**'
+      - 'src/firebase/**'
+      - 'src/hooks/useStickyNotes.ts'
+      - 'src/services/todoListService.ts'
       - '.github/workflows/habit-store-build.yml'
   push:
     branches: ['codex/**', develop]
@@ -21,6 +26,11 @@ on:
       - 'scripts/check-*-dashboard-widget.sh'
       - 'scripts/mobile-widget-checks/**'
       - 'apps/habit-windows/**'
+      - 'src/app/propig/desktop/**'
+      - 'src/components/desktop/**'
+      - 'src/firebase/**'
+      - 'src/hooks/useStickyNotes.ts'
+      - 'src/services/todoListService.ts'
       - '.github/workflows/habit-store-build.yml'
   workflow_dispatch:
     inputs:
@@ -33,7 +43,43 @@ permissions:
   contents: read
 
 jobs:
+  desktop-web:
+    name: Bundle offline widget pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      DISABLE_SENTRY: "true"
+      NEXT_PUBLIC_DISABLE_SENTRY: "true"
+      NEXT_PUBLIC_FIREBASE_API_KEY: ${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY || 'ci-placeholder' }}
+      NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || 'ci-placeholder.firebaseapp.com' }}
+      NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'propig-63524' }}
+      NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ secrets.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || 'propig-63524.firebasestorage.app' }}
+      NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '000000000000' }}
+      NEXT_PUBLIC_FIREBASE_APP_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID || '1:000000000000:web:0000000000000000000000' }}
+      NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID || '' }}
+      NEXT_PUBLIC_FIREBASE_DATABASE_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_DATABASE_ID || 'pppp' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Stage first-launch desktop assets
+        shell: pwsh
+        run: ./apps/habit-windows/stage-widget-pages.ps1 -Export .next-static-export -Destination "$env:RUNNER_TEMP/widget-pages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-pages
+          path: ${{ runner.temp }}/widget-pages
+          if-no-files-found: error
+          retention-days: 3
+
   windows:
+    needs: desktop-web
     name: Build Windows MSIX
     runs-on: windows-latest
     timeout-minutes: 20
@@ -53,6 +99,9 @@ jobs:
           }
           dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $presetProfile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "propig-layout-presets")
+          dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-session-live presets $presetProfile.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $memoProfile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "propig-memo-close")
           dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-session-live memo-close $memoProfile.FullName --account
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -60,6 +109,15 @@ jobs:
           foreach ($phase in 'memo-prepare', 'memo-restore') {
             dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-session-live $phase $restartProfile.FullName --account
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          foreach ($testAccount in 'guest','account') {
+            $offline = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "propig-offline-$testAccount")
+            $options = @()
+            if ($testAccount -eq 'account') { $options += '--account' }
+            foreach ($phase in 'offline-manage','offline-restore') {
+              dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-session-live $phase $offline.FullName @options
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
           }
           foreach ($sessionKind in 'guest', 'account') {
             $profileDir = Join-Path $env:RUNNER_TEMP "propig-widget-session-$sessionKind"
@@ -71,6 +129,17 @@ jobs:
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
           }
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-pages
+          path: ${{ runner.temp }}/widget-pages
+      - name: Verify packaged editors in two cold offline Windows processes
+        shell: pwsh
+        run: |
+          $checks = Get-ChildItem apps/habit-windows/checks/bin/Release -Filter ProPig.WidgetChecks.dll -Recurse | Select-Object -First 1
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/widget-pages" -Destination (Join-Path $checks.DirectoryName 'WidgetWeb') -Recurse
+          dotnet $checks.FullName --widget-offline-pages
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package Windows desktop app and widget
         shell: pwsh
         env:
@@ -85,7 +154,7 @@ jobs:
             $settings.PackageName = $env:HABIT_WINDOWS_PACKAGE_NAME
             $settings.Publisher = $env:HABIT_WINDOWS_PUBLISHER
           }
-          ./apps/habit-windows/package.ps1 @settings
+          ./apps/habit-windows/package.ps1 @settings -WidgetPages "$env:RUNNER_TEMP/widget-pages"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:

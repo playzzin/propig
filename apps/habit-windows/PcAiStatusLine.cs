@@ -7,7 +7,7 @@ namespace ProPig.Habits;
 internal static class PcAiStatusLine
 {
     internal const string ScriptName = "Submit-ProPigAiStatus.ps1";
-    private static readonly object EditGate = new();
+    private sealed record Relay(string Original, string File, string[] Arguments);
     private static readonly JsonDocumentOptions DocumentOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = 64 };
     private static readonly JsonReaderOptions ReaderOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = 64 };
 
@@ -27,11 +27,78 @@ internal static class PcAiStatusLine
     {
         if (provider is not ("claude" or "antigravity")) throw new ArgumentOutOfRangeException(nameof(provider));
         // Fixed inputs work under both cmd and Git Bash, including Windows profiles with spaces or shell metacharacters.
-        var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe").Replace('\\', '/');
-        if (shell.Contains(' ')) shell = $"\"{shell}\"";
-        return shell + " -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Command " +
+        return Shell() +
             "\"&([IO.Path]::Combine([Environment]::GetFolderPath('UserProfile'),'.propig','pc-widgets','" + ScriptName +
             "')) -Provider " + provider + "\"";
+    }
+
+    private static string Shell()
+    {
+        var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe").Replace('\\', '/');
+        if (shell.Contains(' ')) shell = $"\"{shell}\"";
+        return shell + " -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Command ";
+    }
+
+    private static string RelayPrefix(string directory)
+    {
+        var installed = Path.GetFullPath(Path.Combine(directory, ScriptName));
+        var literal = Convert.ToBase64String(Encoding.UTF8.GetBytes(installed));
+        return Shell() + "\"&([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + literal + "'))) -Provider claude -Relay ";
+    }
+
+    private static bool TryRelay(string rawToken, out Relay? relay)
+    {
+        relay = null;
+        var command = JsonSerializer.Deserialize<string>(rawToken);
+        if (command is not { Length: > 0 and <= 1024 }) return false;
+        var tokens = new List<string>();
+        for (int i = 0; i < command.Length;)
+        {
+            if (command[i] == ' ') { i++; continue; }
+            int start = i;
+            bool quoted = command[i] == '"';
+            int end = command.IndexOf(quoted ? '"' : ' ', quoted ? i + 1 : i);
+            if (quoted && end < 0) return false;
+            i = end < 0 ? command.Length : quoted ? end + 1 : end;
+            if (i < command.Length && command[i] != ' ') return false;
+            var token = command[start..i];
+            var value = quoted ? token[1..^1] : token;
+            if (tokens.Count > 12 || value.Any(c => !char.IsLetterOrDigit(c) && !"-_.,+=:/\\@".Contains(c)
+                && !(quoted && c == ' '))) return false;
+            // Git Bash can convert path-looking argument values before invoking a Windows .cmd.
+            if (tokens.Count > 0 && value.IndexOfAny(['/', '\\', ':']) >= 0) return false;
+            // A backslash is consumed by Bash outside quotes, and also before another backslash or closing quote.
+            if (value.Contains('\\') && (!quoted || value.Contains(@"\\", StringComparison.Ordinal) || value.EndsWith('\\'))) return false;
+            tokens.Add(token);
+        }
+        if (tokens.Count == 0) return false;
+        var file = tokens[0].Trim('"');
+        // MSYS and cmd.exe disagree on launching batch files whose path contains spaces, even when quoted.
+        if (file.Length < 4 || file.Contains(' ') || !char.IsAsciiLetter(file[0]) || file[1] != ':' || file[2] is not ('/' or '\\') || file.IndexOf(':', 2) >= 0
+            || !Path.GetExtension(file).Equals(".cmd", StringComparison.OrdinalIgnoreCase)) return false;
+        relay = new(rawToken, Path.GetFullPath(file), tokens.Skip(1).ToArray());
+        return true;
+    }
+
+    private static string Encoded(Relay relay) => Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(relay));
+
+    private static Relay? InstalledRelay(string current, string prefix)
+    {
+        if (!current.StartsWith(prefix, StringComparison.Ordinal) || !current.EndsWith('"') || current.Length > 32767) return null;
+        try
+        {
+            var encoded = current[prefix.Length..^1];
+            var relay = JsonSerializer.Deserialize<Relay>(Convert.FromBase64String(encoded));
+            return relay?.Original is { Length: > 0 and <= 6146 } raw && TryRelay(raw, out var validated) &&
+                Encoded(validated!) == encoded ? validated : null;
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or FormatException) { return null; }
+    }
+
+    private static JsonElement? SingleField(JsonElement obj, string name)
+    {
+        var fields = obj.EnumerateObject().Where(p => p.NameEquals(name)).Take(2).ToArray();
+        return fields.Length == 1 ? fields[0].Value : null;
     }
 
     internal static string Configure(string provider, bool remove, string settings, string dataDirectory, string bundledScript)
@@ -40,72 +107,126 @@ internal static class PcAiStatusLine
         var display = provider == "claude" ? "Claude Code" : "Antigravity CLI";
         var command = Command(provider);
         var manual = $"\n설정 파일: {settings}\n상태줄 명령: {command}";
-        lock (EditGate)
+        using var edit = new Mutex(false, @"Local\ProPig.StatusLine.Install");
+        var held = false;
+        try
         {
+            try { held = edit.WaitOne(TimeSpan.FromSeconds(3)); }
+            catch (AbandonedMutexException) { held = true; }
+            if (!held) return "다른 설정 변경을 마친 뒤 다시 연결해 주세요.";
+            if (!remove)
+            {
+                if (!IsRegularPath(dataDirectory) || !File.Exists(bundledScript)) return "ProPig 상태줄 도구를 준비할 수 없습니다.";
+                Directory.CreateDirectory(dataDirectory);
+                var scriptPath = Path.Combine(dataDirectory, ScriptName);
+                if (!IsRegularPath(scriptPath)) return "ProPig 상태줄 도구 경로를 확인해 주세요.";
+                var script = File.ReadAllBytes(bundledScript);
+                using var installed = OpenExisting(scriptPath);
+                var previous = Contents(installed);
+                if (previous == null || !script.AsSpan().SequenceEqual(previous))
+                {
+                    if (previous != null && !Encoding.UTF8.GetString(previous).StartsWith("# ProPig status-line receiver", StringComparison.Ordinal))
+                        return "도구 경로에 다른 파일이 있습니다. 기존 파일을 유지했습니다.\n" + scriptPath;
+                    Commit(scriptPath, previous, script);
+                }
+            }
+            if (!IsRegularPath(settings)) return "이 CLI 설정은 연결된 파일입니다. 설정을 직접 관리해 주세요." + manual;
+            using var handle = OpenExisting(settings);
+            var original = Contents(handle);
+            if (original == null && remove) return $"{display}에 등록된 ProPig 상태줄이 없습니다.";
+            var source = original ?? "{}"u8.ToArray();
+            var bom = source.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
+            using var parsed = JsonDocument.Parse(source.AsMemory(bom), DocumentOptions);
+            if (parsed.RootElement.ValueKind != JsonValueKind.Object)
+                return "CLI 설정이 객체 형식인지 확인해 주세요." + manual;
+            var members = parsed.RootElement.EnumerateObject().Where(p => p.NameEquals("statusLine")).ToArray();
+            var entry = provider == "antigravity"
+                ? JsonSerializer.SerializeToUtf8Bytes(new { type = "command", command, stack_with_default = true })
+                : JsonSerializer.SerializeToUtf8Bytes(new { type = "command", command });
+            byte[]? updated = null;
+            if (members.Length > 0)
+            {
+                using var own = JsonDocument.Parse(entry);
+                bool dedicated = members.Length == 1 && JsonElement.DeepEquals(members[0].Value, own.RootElement);
+                if (!dedicated && provider == "claude" && members is [{ Value.ValueKind: JsonValueKind.Object } member] &&
+                    SingleField(member.Value, "type") is { ValueKind: JsonValueKind.String } type && type.GetString() == "command" &&
+                    SingleField(member.Value, "command") is { ValueKind: JsonValueKind.String } field)
+                {
+                    var prefix = RelayPrefix(dataDirectory);
+                    var installed = InstalledRelay(field.GetString()!, prefix);
+                    if (installed != null)
+                    {
+                        if (remove) updated = ReplaceCommand(source, bom, Encoding.UTF8.GetBytes(installed.Original));
+                        else dedicated = true;
+                    }
+                    else if (!remove && TryRelay(field.GetRawText(), out var relay) &&
+                        IsRegularPath(relay!.File) && File.Exists(relay.File))
+                    {
+                        var forward = prefix + Encoded(relay) + "\"";
+                        if (forward.Length < 7800) updated = ReplaceCommand(source, bom, JsonSerializer.SerializeToUtf8Bytes(forward));
+                    }
+                }
+                if (!dedicated && updated == null)
+                    return $"기존 {display} 상태줄을 유지했습니다. 사용 중인 스크립트에서 아래 명령에도 같은 표준 입력을 전달할 수 있습니다." + manual;
+                if (dedicated && !remove)
+                {
+                    MarkWaiting(provider, dataDirectory);
+                    return $"{display} 상태줄이 이미 연결되어 있습니다. 다음 CLI 상태줄 갱신 때 사용량을 받습니다.";
+                }
+            }
+            else if (remove) return $"{display}에 등록된 ProPig 상태줄이 없습니다.";
+
+            updated ??= Edit(source, bom, entry, remove);
+            using var check = JsonDocument.Parse(updated.AsMemory(bom), DocumentOptions);
+            if (original == null) Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
+            using var publisher = new Mutex(false, @"Local\ProPig.QuotaStatus." + provider);
+            var receiptHeld = false;
             try
             {
-                if (!remove)
-                {
-                    if (!IsRegularPath(dataDirectory) || !File.Exists(bundledScript)) return "ProPig 상태줄 도구를 준비할 수 없습니다.";
-                    Directory.CreateDirectory(dataDirectory);
-                    var scriptPath = Path.Combine(dataDirectory, ScriptName);
-                    if (!IsRegularPath(scriptPath)) return "ProPig 상태줄 도구 경로를 확인해 주세요.";
-                    var script = File.ReadAllBytes(bundledScript);
-                    using var installed = OpenExisting(scriptPath);
-                    var previous = Contents(installed);
-                    if (previous == null || !script.AsSpan().SequenceEqual(previous))
-                    {
-                        if (previous != null && !Encoding.UTF8.GetString(previous).StartsWith("# ProPig status-line receiver", StringComparison.Ordinal))
-                            return "도구 경로에 다른 파일이 있습니다. 기존 파일을 유지했습니다.\n" + scriptPath;
-                        Commit(scriptPath, previous, script);
-                    }
-                }
-                if (!IsRegularPath(settings)) return "이 CLI 설정은 연결된 파일입니다. 설정을 직접 관리해 주세요." + manual;
-                using var handle = OpenExisting(settings);
-                var original = Contents(handle);
-                if (original == null && remove) return $"{display}에 등록된 ProPig 상태줄이 없습니다.";
-                var source = original ?? "{}"u8.ToArray();
-                var bom = source.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
-                using var parsed = JsonDocument.Parse(source.AsMemory(bom), DocumentOptions);
-                if (parsed.RootElement.ValueKind != JsonValueKind.Object)
-                    return "CLI 설정이 객체 형식인지 확인해 주세요." + manual;
-                var members = parsed.RootElement.EnumerateObject().Where(p => p.NameEquals("statusLine")).ToArray();
-                var entry = provider == "antigravity"
-                    ? JsonSerializer.SerializeToUtf8Bytes(new { type = "command", command, stack_with_default = true })
-                    : JsonSerializer.SerializeToUtf8Bytes(new { type = "command", command });
-                if (members.Length > 0)
-                {
-                    using var own = JsonDocument.Parse(entry);
-                    if (members.Length != 1 || !JsonElement.DeepEquals(members[0].Value, own.RootElement))
-                        return $"기존 {display} 상태줄을 유지했습니다. 사용 중인 스크립트에서 아래 명령에도 같은 표준 입력을 전달할 수 있습니다." + manual;
-                    if (!remove)
-                    {
-                        MarkWaiting(provider, dataDirectory);
-                        return $"{display} 상태줄이 이미 연결되어 있습니다. 다음 CLI 상태줄 갱신 때 사용량을 받습니다.";
-                    }
-                }
-                else if (remove) return $"{display}에 등록된 ProPig 상태줄이 없습니다.";
-
-                var updated = Edit(source, bom, entry, remove);
-                using var check = JsonDocument.Parse(updated.AsMemory(bom), DocumentOptions);
-                if (original == null) Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
+                try { receiptHeld = publisher.WaitOne(TimeSpan.FromSeconds(2)); }
+                catch (AbandonedMutexException) { receiptHeld = true; }
+                if (!receiptHeld) return "사용량 수신을 마친 뒤 다시 시도해 주세요.";
                 Commit(settings, original, updated);
                 if (remove)
                 {
-                    // Only the receiver's sanitized copy belongs to this integration.
+                    // An in-flight relay must not recreate the receipt after disconnection.
                     var receipt = Path.Combine(dataDirectory, provider + ".json");
                     if (IsRegularPath(receipt) && File.Exists(receipt)) File.Delete(receipt);
                     return $"{display}의 ProPig 상태줄 연결을 해제했습니다.";
                 }
                 MarkWaiting(provider, dataDirectory);
-                return $"{display} 상태줄을 연결했습니다. CLI를 다시 열면 다음 상태줄 갱신 때 사용량을 받습니다.";
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or
+            finally { if (receiptHeld) publisher.ReleaseMutex(); }
+            return $"{display} 상태줄을 연결했습니다. CLI를 다시 열면 다음 상태줄 갱신 때 사용량을 받습니다.";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or
                                       ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return "CLI 설정을 적용하지 못했습니다. 파일 형식과 쓰기 권한을 확인해 주세요." + manual;
+        }
+        finally { if (held) edit.ReleaseMutex(); }
+    }
+
+    // Replace just the command's JSON string. Padding, unknown fields, comments and encoding are owned by the CLI.
+    private static byte[] ReplaceCommand(byte[] source, int bom, byte[] value)
+    {
+        var reader = new Utf8JsonReader(source.AsSpan(bom), ReaderOptions);
+        while (reader.Read())
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName || reader.CurrentDepth != 1 || !reader.ValueTextEquals("statusLine"u8)) continue;
+            reader.Read();
+            while (reader.Read() && reader.CurrentDepth > 1)
             {
-                return "CLI 설정을 적용하지 못했습니다. 파일 형식과 쓰기 권한을 확인해 주세요." + manual;
+                if (reader.TokenType != JsonTokenType.PropertyName || reader.CurrentDepth != 2 || !reader.ValueTextEquals("command"u8)) continue;
+                reader.Read();
+                using var output = new MemoryStream();
+                output.Write(source.AsSpan(0, bom + (int)reader.TokenStartIndex));
+                output.Write(value);
+                output.Write(source.AsSpan(bom + (int)reader.BytesConsumed));
+                return output.ToArray();
             }
         }
+        throw new JsonException();
     }
 
     private static bool IsRegularPath(string path)

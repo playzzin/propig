@@ -9,6 +9,7 @@ import type { User } from 'firebase/auth';
 import styles from './DesktopSession.module.css';
 
 type WorkspaceMessageType =
+  | 'workspace-local-retry'
   | 'workspace-ready'
   | 'workspace-connected'
   | 'workspace-sign-in-failed'
@@ -20,7 +21,7 @@ export type DesktopTarget = 'memo' | 'todo' | 'habit' | 'bucket' | 'calculator' 
 
 type WebViewBridge = {
   postMessage: (message: {
-    type: WorkspaceMessageType; version: 1; requestId: string; target?: DesktopTarget; offlineTodo?: true;
+    type: WorkspaceMessageType; version: 1; requestId: string; target?: DesktopTarget; offlineTodo?: true; localWorkspace?: true;
   }) => void;
   addEventListener: (type: 'message', listener: (event: MessageEvent<unknown>) => void) => void;
   removeEventListener: (type: 'message', listener: (event: MessageEvent<unknown>) => void) => void;
@@ -91,12 +92,22 @@ interface DesktopSessionActions {
   requestId: string;
 }
 
-export function DesktopSession({ children, fullPage = false, offlineTodo }: {
+type LocalActions = {
+  uid: string | null;
+  authenticated: boolean;
+  requestId: string;
+  openTarget: (target: DesktopTarget) => void;
+};
+
+export function DesktopSession({ children, fullPage = false, offlineTodo, localWorkspace }: {
   fullPage?: boolean;
   children: (actions: DesktopSessionActions) => ReactNode;
   offlineTodo?: (uid: string) => ReactNode;
+  localWorkspace?: (actions: LocalActions) => ReactNode;
 }) {
   const { currentUser, loading } = useAuth();
+  const [localOwner, setLocalOwner] = useState<{ uid: string | null; requestId: string; openTarget: LocalActions['openTarget'] } | null>(null);
+  const supportsLocal = !!localWorkspace;
   const supportsOfflineTodo = !!offlineTodo;
   const [connection, setConnection] = useState<Connection>({ status: 'pending' });
   const connectedRequest = useRef<string | null>(null);
@@ -117,15 +128,17 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
 
     let requestId: string | undefined;
     let receivedSession = false;
+    let local: { uid: string | null } | undefined;
     let signedInUser: User | undefined;
 
     const notify = (type: WorkspaceMessageType, target?: DesktopTarget) => {
       if (!active || !requestId) return false;
       try {
         bridge.postMessage({ type, version: 1, requestId, ...(target && { target }),
+          ...(supportsLocal && type === 'workspace-ready' && { localWorkspace: true }),
           ...(nativeTodo && type === 'workspace-ready' && { offlineTodo: true }),
           ...(miraPresentation && type === 'workspace-ready' && { miraPresentation: true, miraSkinSurface: true, miraFluidLayout: true,
-            ...(miraPanel === 'mirabox-n4' && { miraN4Layout: true, miraN4Swipe: true }) }) });
+            ...(miraPanel === 'mirabox-n4' && { miraN4Layout: true }) }) });
         return true;
       } catch {
         return false;
@@ -134,6 +147,7 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
 
     const fail = () => {
       if (!active) return;
+      setLocalOwner(null);
       setConnection({ status: 'failed' });
       notify('workspace-sign-in-failed');
     };
@@ -151,6 +165,11 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
         }
         setConnection({ status: 'approved', uid: session.uid, requestId: sessionRequestId, notify });
       } catch (error) {
+        if (local && error instanceof Error && 'code' in error && error.code === 'auth/network-request-failed') {
+          receivedSession = false;
+          notify('workspace-local-retry');
+          return;
+        }
         if (nativeTodo && error instanceof Error && 'code' in error && error.code === 'auth/network-request-failed'
           && notify('workspace-todo-network-failed')) return;
         fail();
@@ -160,6 +179,12 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
     const handleMessage = (event: MessageEvent<unknown>) => {
       if (!active || !requestId) return;
       const message = event.data && typeof event.data === 'object' ? event.data as Record<string, unknown> : null;
+      if (supportsLocal && !local && !receivedSession && message?.type === 'workspace-local' && message.version === 1 &&
+        message.requestId === requestId && (message.uid === null || typeof message.uid === 'string' && message.uid.length > 0 && message.uid.length <= 128)) {
+        local = { uid: message.uid };
+        setLocalOwner({ uid: local.uid, requestId, openTarget: target => { notify('workspace-open', target); } });
+        return;
+      }
       if (nativeTodo && message?.type === 'workspace-todo-offline' && message.version === 1
         && message.requestId === requestId && typeof message.uid === 'string' && message.uid.length >= 1 && message.uid.length <= 128
         && !signedInUser) {
@@ -169,7 +194,7 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
       }
       if (receivedSession) return;
       const session = readSession(event.data, requestId);
-      if (!session) return;
+      if (!session || (local && session.uid !== local.uid)) return;
       receivedSession = true;
       void connect(session, requestId);
     };
@@ -192,7 +217,7 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
         void signOut(auth).catch(() => undefined);
       }
     };
-  }, [supportsOfflineTodo]);
+  }, [supportsOfflineTodo, supportsLocal]);
 
   const canShowWorkspace = connection.status === 'approved' && !loading && currentUser?.uid === connection.uid;
   useEffect(() => {
@@ -219,6 +244,11 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
     }
   }, [connection]);
 
+  if (localOwner && localWorkspace && (!currentUser || currentUser.uid === localOwner.uid)) {
+    return <div className={styles.workspace}>{localWorkspace({
+      ...localOwner, authenticated: canShowWorkspace && connection.uid === localOwner.uid,
+    })}</div>;
+  }
   if (connection.status === 'browser') {
     return <WorkspaceStatus title="Windows 앱에서 열어 주세요" detail="이 화면은 ProPig Windows 앱에서 연결할 수 있습니다." />;
   }

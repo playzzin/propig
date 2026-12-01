@@ -21,19 +21,16 @@ internal sealed class DesktopWidgetLayer : IDisposable
     private readonly HashSet<nint> clearedMinimizeBoxes = new();
     private readonly List<nint> desktopWindows = new();
     private readonly NotifyWindowEvent foregroundChanged;
-    private readonly DispatcherTimer refresh = new(DispatcherPriority.Background)
-    {
-        // Also rediscovers the shell after Explorer restarts and recovers
-        // changes in shell ordering that occurred without a foreground event.
-        Interval = TimeSpan.FromSeconds(2)
-    };
+    private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+    private static readonly uint TaskbarCreated = RegisterWindowMessage("TaskbarCreated");
+    private readonly DispatcherTimer delayed = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
     private DispatcherOperation? pending;
     private nint foregroundHook;
 
     internal DesktopWidgetLayer()
     {
         foregroundChanged = (_, _, _, _, _, _, _) => QueueArrange();
-        refresh.Tick += (_, _) => Arrange();
+        delayed.Tick += (_, _) => { delayed.Stop(); Arrange(); };
     }
 
     internal void Track(Window window)
@@ -44,7 +41,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
         {
             // Out-of-context notification, delivered on this dispatcher thread.
             foregroundHook = SetWinEventHook(ForegroundChanged, ForegroundChanged, 0, foregroundChanged, 0, 0, SkipOwnProcess);
-            refresh.Start();
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplayChanged;
         }
         window.SourceInitialized += Attach;
         window.Loaded += Loaded;
@@ -59,8 +56,18 @@ internal sealed class DesktopWidgetLayer : IDisposable
         var window = (Window)sender!;
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == 0 || !handles.TryAdd(window, hwnd)) return;
+        HwndSource.FromHwnd(hwnd)?.AddHook(ShellMessage);
+        ConfigureMinimizeBox(hwnd, desktop: true);
         Arrange();
     }
+
+    private nint ShellMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        if (message == TaskbarCreated || message is 0x007e or 0x001a) QueueArrange();
+        return 0;
+    }
+
+    private void DisplayChanged(object? sender, EventArgs args) => dispatcher.BeginInvoke(new Action(QueueArrange));
 
     private void Loaded(object sender, RoutedEventArgs args) => Arrange();
 
@@ -77,7 +84,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
     private void QueueArrange()
     {
         if (windows.Count != 0 && pending?.Status != DispatcherOperationStatus.Pending)
-            pending = refresh.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Arrange));
+            pending = dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Arrange));
     }
 
     private void Closed(object? sender, EventArgs args)
@@ -94,11 +101,15 @@ internal sealed class DesktopWidgetLayer : IDisposable
             // Closed may arrive after native destruction; only touch a still
             // connected WPF source (also used when disposing live windows).
             if (HwndSource.FromHwnd(hwnd) is { IsDisposed: false })
+            {
+                HwndSource.FromHwnd(hwnd)?.RemoveHook(ShellMessage);
                 ConfigureMinimizeBox(hwnd, desktop: false);
+            }
             clearedMinimizeBoxes.Remove(hwnd);
         }
         if (windows.Count != 0) return;
-        refresh.Stop();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplayChanged;
+        delayed.Stop();
         pending?.Abort();
         if (foregroundHook != 0) UnhookWinEvent(foregroundHook);
         foregroundHook = 0;
@@ -133,11 +144,18 @@ internal sealed class DesktopWidgetLayer : IDisposable
         foreach (var window in windows)
         {
             if (!handles.TryGetValue(window, out var hwnd)) continue;
-            ConfigureMinimizeBox(hwnd, desktop: iconHost != 0);
-            if (iconHost != 0 && hwnd != selected && !window.Topmost && window.IsVisible && window.WindowState != WindowState.Minimized)
-                desktopWindows.Add(hwnd);
+            if (!window.IsVisible || window.WindowState == WindowState.Minimized) continue;
+            if (window.Topmost)
+            {
+                // Explorer can move a pinned HWND into its ordinary band during a foreground switch.
+                if ((GetWindowLong(hwnd, ExtendedStyle) & TopmostStyle) == 0)
+                    SetWindowPos(hwnd, -1, 0, 0, 0, 0, PlaceFlags);
+                continue;
+            }
+            if (iconHost != 0 && hwnd != selected) desktopWindows.Add(hwnd);
         }
-        if (desktopWindows.Count == 0 || IsInputInProgress()) return;
+        if (desktopWindows.Count == 0) return;
+        if (IsInputInProgress()) { delayed.Start(); return; }
 
         var above = GetWindow(iconHost, Previous);
         var next = above;
@@ -201,6 +219,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
         internal nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
         internal int CaretLeft, CaretTop, CaretRight, CaretBottom;
     }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
     [DllImport("user32.dll")] private static extern nint SetWinEventHook(uint min, uint max, nint module, NotifyWindowEvent callback, uint process, uint thread, uint flags);

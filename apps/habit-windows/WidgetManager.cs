@@ -55,7 +55,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal static WidgetEntry? ById(string? id) => All.FirstOrDefault(entry => entry.Id == id);
     internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) ||
-        Surface is DesktopSurface.Calendar or DesktopSurface.Market;
+        this == Habit || Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
 
     internal static WidgetEntry? ForMenu(string path, string? pcPanel = null)
     {
@@ -93,12 +93,12 @@ internal sealed class WidgetManager : DockPanel
     private readonly ListBox list = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
     private readonly TextBox search = new();
     private readonly RadioButton home = new() { Content = "내 위젯", GroupName = "WidgetView", IsChecked = true };
-    private readonly RadioButton catalog = new() { Content = "위젯 추가", GroupName = "WidgetView" };
-    private readonly WrapPanel categories = new() { Margin = new Thickness(0, 6, 0, 0) };
+    private readonly RadioButton catalog = new() { Content = "바탕화면 위젯", GroupName = "WidgetView" };
+    private readonly RadioButton webTools = new() { Content = "웹 도구", GroupName = "WidgetView" };
     private readonly CheckBox openOnly = new() { Content = "열린 위젯만", Style = (Style)Application.Current.FindResource("HabitOption") };
     private readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock empty = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(15) };
-    private bool? fullScreenFilter;
+    private readonly Button presets = new() { Content = "위젯 조합 ▾" };
     private readonly Func<IEnumerable<WidgetEntry>> available;
     private readonly Func<WidgetEntry, bool> isOpen;
     private readonly Func<WidgetEntry, bool> canOpen;
@@ -116,7 +116,7 @@ internal sealed class WidgetManager : DockPanel
     private readonly Func<WidgetEntry, string> displayName;
     private readonly Func<WidgetEntry, string?> storageWarning;
     private readonly Action<WidgetEntry> openRecovery;
-    private readonly Dictionary<WidgetEntry, (ListBoxItem Item, TextBlock Name, TextBlock Status, Button Action, Button Expand, Button Close, Button Pin, Button Settings, Button Recovery)> rows = new();
+    private readonly Dictionary<WidgetEntry, (ListBoxItem Item, TextBlock Name, TextBlock Status, Button Action, Button Expand, MenuItem Close, MenuItem Pin, MenuItem Settings, Button Recovery)> rows = new();
     private readonly Dictionary<string, ListBoxItem> headings = new();
     private readonly Button editLayout = new() { Content = "배치 편집" };
     private readonly Button finishLayout = new() { Content = "배치 완료" };
@@ -133,7 +133,7 @@ internal sealed class WidgetManager : DockPanel
         Func<WidgetEntry, bool> isPinned, Action<WidgetEntry> pin, Action<WidgetEntry> configure,
         Func<WidgetEntry, bool> isCollapsed, Action<WidgetEntry> expand, Action beginEdit, Action<bool> finishEdit, Func<WidgetEntry, string> displayName,
         Func<WidgetEntry, string?> storageWarning, Action<WidgetEntry> openRecovery,
-        Func<(string Label, bool Enabled)> groupFoldAction, Action toggleGroupFold)
+        Func<(string Label, bool Enabled)> groupFoldAction, Action toggleGroupFold, Action<bool> applyPreset)
     {
         this.available = available;
         this.isOpen = isOpen;
@@ -189,25 +189,24 @@ internal sealed class WidgetManager : DockPanel
         DockPanel.SetDock(openOnly, Dock.Right);
         count.Foreground = empty.Foreground = (Brush)FindResource("HabitMuted");
         var views = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
-        foreach (var view in new[] { home, catalog })
+        foreach (var view in new[] { home, catalog, webTools })
         {
             view.Style = (Style)FindResource("WidgetChoice");
             view.Checked += (_, _) => Refresh();
             views.Children.Add(view);
         }
-        AutomationProperties.SetName(categories, "도구 유형");
-        foreach (var (title, filter) in new (string Title, bool? FullScreen)[]
+        var presetMenu = new ContextMenu();
+        foreach (var (title, monitoring) in new[] { ("코딩 모드 · 메모, 할 일, 시계", false), ("모니터링 모드 · 시스템, 시계, 독", true) })
         {
-            ("전체", null), ("바탕화면 위젯", false), ("전체 화면 도구", true)
-        })
-        {
-            var choice = new RadioButton { Content = title, IsChecked = filter == null, GroupName = "WidgetCategory",
-                Style = (Style)FindResource("WidgetChoice") };
-            choice.Checked += (_, _) => { fullScreenFilter = filter; Refresh(); };
-            categories.Children.Add(choice);
+            var item = new MenuItem { Header = title };
+            item.Click += (_, _) => applyPreset(monitoring);
+            presetMenu.Items.Add(item);
         }
+        presets.ContextMenu = presetMenu;
+        presets.ToolTip = "선택한 조합을 이 화면에 배치합니다. 잠긴 위젯은 기존 자리에 둡니다.";
+        presets.Click += (_, _) => { presetMenu.PlacementTarget = presets; presetMenu.IsOpen = true; };
         var filters = new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { openOnly, count } };
-        var actions = new WrapPanel { Children = { groupFold, editLayout, finishLayout, cancelLayout } };
+        var actions = new WrapPanel { Children = { presets, groupFold, editLayout, finishLayout, cancelLayout } };
         foreach (Button button in actions.Children)
         {
             button.Style = (Style)FindResource(button == finishLayout ? "HabitPrimaryButton" : "HabitButton");
@@ -222,7 +221,7 @@ internal sealed class WidgetManager : DockPanel
         layoutHint.Margin = new Thickness(0, 0, 0, 5);
         ShowLayoutActions(false, false);
         var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4),
-            Children = { views, label, search, categories, filters, closeNotice, actions, layoutHint } };
+            Children = { views, label, search, filters, closeNotice, actions, layoutHint } };
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);
         Children.Add(new Grid { Children = { list, empty } });
@@ -239,6 +238,7 @@ internal sealed class WidgetManager : DockPanel
 
     internal void ShowLayoutActions(bool editing, bool haveWindows)
     {
+        presets.IsEnabled = !editing;
         editLayout.IsEnabled = haveWindows;
         editLayout.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
         finishLayout.Visibility = cancelLayout.Visibility = layoutHint.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
@@ -287,19 +287,30 @@ internal sealed class WidgetManager : DockPanel
         }
         var action = new Button { MinWidth = 50, Style = (Style)FindResource("HabitButton") };
         action.Click += (_, _) => activate(entry);
-        var closeButton = new Button { Content = "닫기", Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
-        AutomationProperties.SetName(closeButton, entry.Label + " 닫기");
-        closeButton.Click += (_, _) => close(entry);
+        var menu = new ContextMenu();
+        MenuItem MoreAction(string title, Action<WidgetEntry> invoke)
+        {
+            var item = new MenuItem { Header = title };
+            item.Click += (_, _) =>
+            {
+                // A closed editor can be reopened before a floating context menu loses focus.
+                if (rows.TryGetValue(entry, out var current) && current.Action == action) invoke(entry);
+            };
+            menu.Items.Add(item);
+            return item;
+        }
+        var settings = MoreAction("설정", configure);
+        var pinButton = MoreAction("항상 위", pin);
+        var closeButton = MoreAction("닫기", close);
+        var more = new Button { Content = "⋯", Margin = new Thickness(4, 0, 0, 0), Style = action.Style, ToolTip = "위젯 동작 더 보기" };
+        AutomationProperties.SetName(more, entry.Label + " 더 보기");
+        more.ContextMenu = menu;
+        more.Click += (_, _) => { menu.PlacementTarget = more; menu.IsOpen = true; };
         var expandButton = new Button { Content = "펼치기", Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
         AutomationProperties.SetName(expandButton, entry.Label + " 펼치기");
         expandButton.Click += (_, _) => expand(entry);
-        var pinButton = new Button { Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
-        pinButton.Click += (_, _) => pin(entry);
-        var settings = new Button { Content = "설정", Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
-        AutomationProperties.SetName(settings, entry.Label + " 설정");
-        settings.Click += (_, _) => configure(entry);
         var buttons = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(6, 0, 0, 0), Children = { action, expandButton, closeButton, pinButton, settings } };
+            Margin = new Thickness(6, 0, 0, 0), Children = { action, expandButton, more } };
         var line = new Grid();
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 86 });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
@@ -328,11 +339,12 @@ internal sealed class WidgetManager : DockPanel
             foreach (var entry in entries) AddRow(entry);
         }
         var query = WidgetEntry.SearchText(search.Text);
-        var browse = catalog.IsChecked == true;
+        var browse = home.IsChecked != true;
+        var fullScreenFilter = webTools.IsChecked == true;
         var listing = browse || query.Length > 0;
-        categories.Visibility = openOnly.Visibility = browse ? Visibility.Visible : Visibility.Collapsed;
+        openOnly.Visibility = browse ? Visibility.Visible : Visibility.Collapsed;
         var opened = entries.Count(isOpen);
-        var signedIn = canOpen(WidgetEntry.Habit);
+        var signedIn = canOpen(WidgetEntry.ForSurface(DesktopSurface.Store));
         (groupFold.Content, groupFold.IsEnabled) = groupFoldAction();
         groupFold.Visibility = opened > 0 ? Visibility.Visible : Visibility.Collapsed;
         var tools = 0;
@@ -355,7 +367,7 @@ internal sealed class WidgetManager : DockPanel
                 AutomationProperties.SetName(row.Recovery, $"{label} · {warning} · 복구 열기");
             }
             var starter = signedIn ? entry.Id is "memo" or "todo" : entry.Id is "clock" or "calendar";
-            var show = (!browse || fullScreenFilter == null || fullScreenFilter == entry.IsFullScreenTool)
+            var show = (!browse || fullScreenFilter == entry.IsFullScreenTool)
                 && (!browse || openOnly.IsChecked != true || active) && (listing || active || opened == 0 && starter)
                 && (entry.MatchesSearch(query) || entry.IsMemoInstance &&
                     (WidgetEntry.SearchText(label).Contains(query, StringComparison.OrdinalIgnoreCase) ||
@@ -369,7 +381,7 @@ internal sealed class WidgetManager : DockPanel
             row.Action.Content = active ? "창 찾기" : allowed ? "열기" : "로그인 후 열기";
             row.Close.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
             row.Expand.Visibility = folded ? Visibility.Visible : Visibility.Collapsed;
-            row.Pin.Content = pinned ? "항상 위 켜짐" : "항상 위";
+            row.Pin.Header = pinned ? "항상 위 켜짐" : "항상 위";
             row.Pin.Foreground = (Brush)FindResource(pinned ? "HabitMint" : "HabitMuted");
             row.Pin.IsEnabled = allowed;
             AutomationProperties.SetName(row.Pin, label + (pinned ? " 항상 위 켜짐 · 끄기" : " 항상 위 켜기"));
@@ -400,7 +412,7 @@ internal sealed class WidgetManager : DockPanel
         }
         var onlyOpen = browse && openOnly.IsChecked == true;
         count.Text = query.Length > 0 ? $"검색 결과 {visible}개" : onlyOpen ? $"열린 창 {visible}개" :
-            browse && fullScreenFilter != null ? $"표시 {visible}개" : $"사용 가능한 도구 {tools}개 · 열린 창 {opened}개";
+            browse ? $"표시 {visible}개" : $"사용 가능한 도구 {tools}개 · 열린 창 {opened}개";
         empty.Text = onlyOpen ? "조건에 맞는 열린 위젯이 없습니다."
             : entries.Length == 0 ? "사용할 위젯을 불러오는 중입니다." : "조건에 맞는 도구가 없습니다.";
         empty.Visibility = visible == 0 ? Visibility.Visible : Visibility.Collapsed;

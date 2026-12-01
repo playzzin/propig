@@ -43,12 +43,14 @@ export type PcSystem = {
 };
 export type PcSensors = { updatedAt: number; cpuTemp: number | null; gpuTemp: number | null; gpu: number | null; cpuTempSource?: 'firmware' | 'core-temp' };
 type ProviderId = 'codex' | 'claude' | 'antigravity';
+type ClaudeAuthStatus = 'connected' | 'signed-out' | 'unavailable' | 'checking';
+export type PcDay = { date: string; tokens: number | null };
 export type PcUsage = {
   updatedAt: number;
-  providers: { id: ProviderId; status: string; short: number | null; weekly: number | null; shortReset: number | null; weeklyReset: number | null; measuredAt: number | null }[];
-  daily: { date: string; tokens: number | null }[];
+  providers: { id: ProviderId; status: string; short: number | null; weekly: number | null; shortReset: number | null; weeklyReset: number | null; measuredAt: number | null; authStatus?: ClaudeAuthStatus }[];
+  daily: PcDay[];
+  claudeDaily?: PcDay[];
   resets: { granted: string; expires: string | null }[];
-  flow: { balance: number | null; reset: string | null; recorded: string | null } | null;
 };
 export type PcMiraBox = { updatedAt: number; profiles: number; pages: number; keys: number; slots: { index: number; label: string; runnable: boolean }[]; online: boolean | null; layoutId?: number | null };
 export type LocalMiraKey = {
@@ -79,10 +81,6 @@ type LocalMiraSettings = {
   effectiveMonitorId: string | null;
   monitors: { id: string; label: string }[];
 };
-type LocalMiraSwipe = {
-  mode: 'scene' | 'page' | 'disabled' | 'control-bar' | 'unknown';
-  revision: string | null;
-};
 export type LocalMiraBox = {
   model: MiraModel;
   updatedAt: number;
@@ -94,7 +92,6 @@ export type LocalMiraBox = {
   navigation: LocalMiraNavigation | null;
   settings: LocalMiraSettings | null;
   syncRevision: string | null;
-  swipe?: LocalMiraSwipe;
   status?: { codex: string | null; gitHub: string | null; gitHubFooter: string | null };
   unavailableReason: 'unsupported-device' | null;
 };
@@ -224,14 +221,6 @@ function readMiraSettings(value: unknown): LocalMiraSettings | null {
     monitors: [...monitors].map(([id, label]) => ({ id, label })) };
 }
 
-function readMiraSwipe(value: unknown): LocalMiraSwipe {
-  const {mode, revision} = fields(value);
-  if (mode === 'scene' || mode === 'page' || mode === 'disabled' || mode === 'control-bar' || mode === 'unknown') {
-    return {mode, revision: localMiraId(revision)};
-  }
-  return {mode: 'unknown', revision: null};
-}
-
 // This decoder is only used on the authenticated native message. The shared snapshot
 // decoder never passes through presentation data.
 export function readLocalMiraBox(input: unknown, expectedModel?: MiraModel): LocalMiraBox | null {
@@ -287,7 +276,6 @@ export function readLocalMiraBox(input: unknown, expectedModel?: MiraModel): Loc
     slots: [...slots.values()], navigation, settings,
     ...((codex || gitHub || gitHubFooter) && { status: { codex, gitHub, gitHubFooter } }),
     syncRevision: online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null,
-    ...(model === 'n4' && deck.swipe != null && { swipe: readMiraSwipe(deck.swipe) }),
     unavailableReason: !hasPage && deck.unavailableReason === 'unsupported-device' ? deck.unavailableReason : null };
 }
 
@@ -319,16 +307,36 @@ function readHardware(value: unknown): PcHardware | null {
   };
 }
 
+function readClaudeDays(value: unknown): PcDay[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const byDate = new Map<string, PcDay>();
+  for (const row of rows(value, 31)) {
+    if (!day(row.date)) continue;
+    const time = Date.parse(row.date + 'T00:00:00Z');
+    if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== row.date) continue;
+    const tokens = count(row.tokens, Number.MAX_SAFE_INTEGER);
+    if (byDate.get(row.date)?.tokens != null) continue;
+    byDate.set(row.date, { date: row.date, tokens });
+  }
+  if (value.length && !byDate.size) return undefined;
+  return [...byDate.values()].sort((first, second) => first.date.localeCompare(second.date)).slice(-7);
+}
+
+function isClaudeAuthStatus(value: unknown): value is ClaudeAuthStatus {
+  return value === 'connected' || value === 'signed-out' || value === 'unavailable' || value === 'checking';
+}
+
 function readUsage(value: unknown): PcUsage | null {
   const u = fields(value), updatedAt = epoch(u.updatedAt);
   if (!updatedAt) return null;
-  const flow = fields(u.flow);
+  const claudeDaily = readClaudeDays(u.claudeDaily);
   return { updatedAt, providers: rows(u.providers, 3).flatMap(p => isProvider(p.id) ? [{
     id: p.id, status: typeof p.status === 'string' && /^(OK|WAIT|LOGIN|INSTALL|IDE|NONE|BUSY|ERROR|MANUAL|STALE|SETUP)$/.test(p.status) ? p.status : 'ERROR',
     short: pct(p.short), weekly: pct(p.weekly), shortReset: epoch(p.shortReset), weeklyReset: epoch(p.weeklyReset), measuredAt: epoch(p.measuredAt),
+    ...(p.id === 'claude' && isClaudeAuthStatus(p.authStatus) ? { authStatus: p.authStatus } : {}),
   }] : []), daily: rows(u.daily, 7).flatMap(d => day(d.date) ? [{date: d.date, tokens: num(d.tokens, 0, Number.MAX_SAFE_INTEGER)}] : []),
   resets: rows(u.resets, 16).flatMap(r => { const granted = dateLabel(r.granted); return granted ? [{ granted, expires: dateLabel(r.expires) }] : []; }),
-  flow: u.flow && typeof u.flow === 'object' ? { balance: num(flow.balance, 0, 1e12), reset: dateLabel(flow.reset), recorded: dateLabel(flow.recorded) } : null };
+  ...(claudeDaily === undefined ? {} : { claudeDaily }) };
 }
 
 function readSharedMiraBox(value: unknown, model: MiraModel): PcMiraBox | null {

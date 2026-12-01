@@ -320,3 +320,4 @@
   .composer { gap: 5px; }
   .notes { gap: 5px; }
 }
+.localStatus { margin: 0; padding: 4px var(--gutter, 10px); color: var(--muted, #a8bcb7); font-size: .74rem; }

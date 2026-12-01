@@ -80,10 +80,11 @@ internal sealed class PcMiraBoxStreamDock(string[] installedPaths) : IPcMiraBoxC
             catch (ElementNotAvailableException) { return null; }
         }
         var action = Query();
-        if (action != null || IsWindowVisible(window.Handle) && !IsIconic(window.Handle)) return action;
+        if (action != null) return action;
 
-        // The vendor may only populate its accessibility tree after its window is restored.
-        Guard(window.Handle, window.Owner, () => Restore(window.Handle))();
+        // Qt also rebuilds the pager in an already-visible window after a page change.
+        if (!IsWindowVisible(window.Handle) || IsIconic(window.Handle))
+            Guard(window.Handle, window.Owner, () => Restore(window.Handle))();
         for (var attempt = 0; attempt < 5; attempt++)
         {
             Thread.Sleep(80);

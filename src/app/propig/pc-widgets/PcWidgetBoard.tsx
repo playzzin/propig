@@ -174,9 +174,7 @@ function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recover
     send();
   };
   const feedback = actionResult?.requestId === requestId ? actionResult : null;
-  const native = state?.requestId === requestId ? state : null;
-  const syncWaiting = pending?.startsWith('mira-sync/') || (pending?.startsWith('mira-swipe/') && native?.localMiraBox?.settings?.syncDevice === true);
-  return { native, waiting, syncWaiting,
+  return { native: state?.requestId === requestId ? state : null, waiting, syncWaiting: pending?.startsWith('mira-sync/'),
     pendingPress: pendingAction?.requestId === requestId ? pendingAction?.press : undefined,
     result: feedback?.message, resultPress: feedback?.press, action, refresh, windowAction: send };
 }
@@ -309,7 +307,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     : cloud?.failed ? 'PC 목록을 불러오지 못했습니다.' : !cloud ? '공유한 PC 확인 중' : '공유한 PC가 없습니다.';
   const launch = (id: string) => {
     if (desktop) action(id);
-    else window.location.href = 'propig-widgets:dock/' + id;
+    else window.location.href = 'propig-widgets:dock/' + (device ? device.id + '/' : '') + id;
   };
   const pressKey = (index: number, layoutId: number) => {
     if (desktop) action('key/' + layoutId + '/' + index);
@@ -374,7 +372,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {sharingStatus && <p role={deletionStatus === 'failed' ? 'alert' : 'status'}>{sharingStatus}</p>}
       {onPc && <>
         <h3>AI 사용량 연결</h3>
-        <p>Codex는 로그인된 CLI에서 한도를 읽습니다. Claude Code와 Antigravity CLI는 연결 후 각 CLI를 사용할 때 상태줄에서 사용량을 받습니다.</p>
+        <p>Codex는 로그인된 CLI에서 한도를 읽습니다. Claude Code는 로그인 상태와 이 PC의 일별 토큰을 자동으로 확인합니다. Claude의 5시간·7일 한도와 Antigravity CLI 한도는 상태줄을 연결하면 갱신됩니다.</p>
         {([['claude','Claude Code'], ['antigravity','Antigravity CLI']] as const).map(([id,name]) =>
           <div className={styles.actions} key={id}><button type="button" disabled={waiting} onClick={() => action('statusline/'+id+'/connect')}>{name} 연결</button>
             <button type="button" disabled={waiting} aria-label={name+' 연결 해제'} onClick={() => action('statusline/'+id+'/remove')}>연결 해제</button></div>)}
@@ -401,10 +399,6 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
             onClose={skinFrame ? () => windowAction('mira-window-close') : undefined}
             onWindowSettings={skinFrame ? () => windowAction('mira-window-settings') : undefined}
             onRefresh={refresh} onPress={(index, layoutId, name) => action(`mira-key/${layoutId}/${index}`, {index, layoutId, name})}
-            onSwipe={standaloneMira === 'n4' && onPc ? (revision, direction) => {
-              if (document.visibilityState !== 'hidden' && !document.documentElement.hasAttribute('data-mira-collapsed'))
-                action(`mira-swipe/${revision}/${direction}`);
-            } : undefined}
             onBrowse={(profileId, pageId) => {
               if (!mira?.settings?.syncDevice) action(`mira-view/${profileId}/${pageId}`);
               else if (mira.syncRevision) action(`mira-sync/${mira.syncRevision}/${profileId}/${pageId}`);

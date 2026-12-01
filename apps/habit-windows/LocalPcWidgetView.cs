@@ -30,18 +30,15 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private readonly StackPanel content = new() { Margin = new Thickness(12, 9, 12, 10) };
     private readonly Dictionary<string, FrameworkElement> parts = new();
     private readonly TextBlock connection = Notice(), result = Notice(), measured = Notice();
-    private readonly Button retry;
     private readonly DispatcherTimer timer;
     private readonly List<Button> commands = [];
     private readonly Dictionary<int, Button> miraKeyButtons = new();
     private readonly TextBlock? clock, date;
-    private readonly UniformGrid? forecastDays;
-    private DateOnly? forecastStart;
+    private readonly NativeWeatherPanel? weatherPanel;
     private readonly MiraBoxSkin? skin;
     private readonly StackPanel? miraCommands;
     private readonly Expander? settings;
     private readonly TextBlock? localWarning;
-    private Func<Task>? recover;
     private ProPigWindow? owner;
     private LocalPcSystem? system;
     private readonly LocalSystemMonitor? systemMonitor;
@@ -53,7 +50,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private readonly List<(Image Image, BitmapSource[] Frames)> miraAnimations = [];
     private int miraFrame;
     private FileSystemWatcher? miraWatcher;
-    internal event Action? MiraFilesChanged;
     private PcLocalMiraBox? deck;
     private string? miraShape;
     private const int MiraTabsPerPage = 5;
@@ -64,10 +60,10 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private bool disposed;
 
     internal bool IsRunning { get; private set; }
-    internal event Action? ActionFinished;
 
     internal LocalPcWidgetView(DesktopSurface surface, Func<string, Task<string>>? execute = null,
-        Func<bool>? canRun = null, Func<PcLocalMiraBox>? readMira = null, PcMiraBoxDevice.Reader? miraReader = null, Func<PcDockItem[]>? readDock = null)
+        Func<bool>? canRun = null, Func<PcLocalMiraBox>? readMira = null, PcMiraBoxDevice.Reader? miraReader = null, Func<PcDockItem[]>? readDock = null,
+        string? dataDirectory = null, string? account = null, FirebaseHabits? weatherAccount = null)
     {
         this.surface = surface;
         this.execute = execute;
@@ -77,13 +73,10 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         Content = content;
         AutomationProperties.SetName(this, "이 PC의 위젯 화면");
-        retry = Button("온라인 화면 다시 확인", async () => { if (!IsRunning && recover is { } next) await next(); });
         if (surface == DesktopSurface.Dock)
         {
             content.Children.Add(connection);
-            content.Children.Add(retry);
         }
-        retry.Visibility = Visibility.Collapsed;
         if (surface == DesktopSurface.Dock || PcMiraBoxModel.IsDeck(surface))
         {
             localWarning = Notice();
@@ -95,23 +88,19 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             clock = Label();
-            clock.FontSize = 35;
+            clock.FontSize = 28;
             clock.FontWeight = FontWeights.SemiBold;
-            content.Children.Add(clock);
-            date = AddPart("date", Label());
-            var weather = Label("현재 날씨를 확인할 수 없습니다.");
-            weather.VerticalAlignment = VerticalAlignment.Center;
-            weather.Margin = new Thickness(5, 0, 0, 0);
-            var unavailableWeather = new DockPanel();
-            unavailableWeather.Children.Add(UnavailableWeatherImage(28));
-            unavailableWeather.Children.Add(weather);
-            AddPart("weather", unavailableWeather);
-            forecastDays = new UniformGrid { Rows = 1, Columns = 7, Margin = new Thickness(0, 2, 0, 6) };
-            AutomationProperties.SetName(forecastDays, "7일 예보");
-            AddPart("forecast", new StackPanel { Children = { Label("7일 예보"), forecastDays } });
+            clock.Margin = new Thickness(0);
+            date = Label();
+            date.VerticalAlignment = VerticalAlignment.Center;
+            date.Margin = new Thickness(10, 0, 0, 0);
+            parts.Add("date", date);
+            var clockHeader = new WrapPanel { Margin = new Thickness(0, 0, 0, 3), Children = { clock, date } };
+            content.Children.Add(clockHeader);
+            weatherPanel = new NativeWeatherPanel(dataDirectory ?? FirebaseHabits.AppDirectory, account, weatherAccount, canRun);
+            content.Children.Add(weatherPanel);
             content.Children.Add(connection);
-            content.Children.Add(retry);
-            settings = Settings("이 PC 연결 설정", Label("웹 공유 상태와 변경은 온라인 화면에서 확인할 수 있습니다."));
+            settings = Settings("이 PC 연결 설정", Label("공유할 항목을 이 PC에서 선택할 수 있습니다."));
         }
         else if (surface == DesktopSurface.System)
         {
@@ -120,9 +109,9 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             content.Children.Add(measured);
             systemMonitor = new LocalSystemMonitor();
             content.Children.Add(systemMonitor);
-            var controls = new StackPanel { Children = { connection, retry } };
-            settings = Settings("온라인 화면 연결", controls);
-            settings.Header = new TextBlock { Text = "온라인 화면 연결", Foreground = (Brush)FindResource("HabitText") };
+            var controls = new StackPanel { Children = { connection } };
+            settings = Settings("이 PC 연결 설정", controls);
+            settings.Header = new TextBlock { Text = "이 PC 연결 설정", Foreground = (Brush)FindResource("HabitText") };
         }
         else if (surface == DesktopSurface.Dock)
         {
@@ -153,7 +142,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
                 miraChangeTimer.Stop();
                 if (disposed) return;
                 if (Expanded) Refresh();
-                MiraFilesChanged?.Invoke();
             };
             skin = new MiraBoxSkin();
             skin.UseFamily(PcMiraBoxModel.ForSurface(surface));
@@ -164,7 +152,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             var controls = new StackPanel { Margin = new Thickness(6) };
-            foreach (var item in new UIElement[] { connection, localWarning!, measured, retry }) controls.Children.Add(item);
+            foreach (var item in new UIElement[] { connection, localWarning!, measured }) controls.Children.Add(item);
             var automatic = Button("실행 모니터 자동 선택", () => Run("mira-monitor/default"));
             var streamDock = Button("Stream Dock 제어판", () => Run("mira-controls"));
             miraCommands = new StackPanel { Children = { automatic, streamDock } };
@@ -190,26 +178,18 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             UpdatePolling();
         };
         IsVisibleChanged += (_, _) => UpdatePolling();
-        SetConnectionStatus("온라인 화면을 확인하는 중입니다.");
+        connection.Text = account == null ? "이 PC에서 사용 중 · 게스트" : "이 PC에서 사용 중";
     }
 
-    internal void SetConnectionStatus(string message, Func<Task>? retryOnline = null, bool checkedOnline = false,
-        string retryLabel = "온라인 화면 다시 확인")
+    internal void AddConnectionSettings(FrameworkElement controls)
     {
-        if (disposed) return;
-        var time = checkedOnline ? "\n온라인 화면 확인 · " + Stamp(DateTimeOffset.UtcNow) : "";
-        connection.Text = message + time;
-        recover = retryOnline;
-        ((TextBlock)retry.Content).Text = retryLabel;
-        AutomationProperties.SetName(retry, retryLabel);
-        retry.Visibility = retryOnline == null ? Visibility.Collapsed : Visibility.Visible;
-        if (skin != null)
-        {
-            skin.Recover.Content = MiraBoxSkin.Caption(retryLabel);
-            skin.Recover.Visibility = retry.Visibility;
-            AutomationProperties.SetName(skin.Recover, retryLabel);
-        }
-        UpdateCommands();
+        if (settings == null) return;
+        var previous = settings.Content as UIElement;
+        settings.Content = null;
+        var panel = new StackPanel();
+        if (previous != null) panel.Children.Add(previous);
+        panel.Children.Add(controls);
+        settings.Content = panel;
     }
 
     internal void OpenSettings()
@@ -230,6 +210,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         foreach (var (key, control) in parts)
             control.Visibility = value.IsVisible(key) ? Visibility.Visible : Visibility.Collapsed;
         if (skin != null) { skin.ScaleContent(WidgetPresentation.ValidScale(value.ScalePercent)); UpdateMiraHeader(); }
+        weatherPanel?.ApplyPresentation(value);
         systemMonitor?.ApplyPresentation(value);
         if (dockArea != null) RefreshDock();
     }
@@ -241,6 +222,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         {
             timer.Stop();
             UpdateMiraAnimation();
+            weatherPanel?.Pause();
             system?.Pause();
             systemMonitor?.Pause();
             return;
@@ -259,7 +241,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
                 var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9));
                 clock!.Text = now.ToString("HH:mm:ss", Korean) + " KST";
                 date!.Text = now.ToString("M월 d일 dddd", Korean);
-                RefreshForecastDates(DateOnly.FromDateTime(now.DateTime));
+                weatherPanel!.Refresh(now);
                 break;
             case DesktopSurface.System: RefreshSystemDetails(); break;
             case DesktopSurface.Dock: RefreshDock(); break;
@@ -270,40 +252,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     }
 
     private static string Stamp(DateTimeOffset time) => time.ToLocalTime().ToString("M월 d일 HH:mm:ss", Korean);
-
-    private static readonly Lazy<ImageBrush> UnavailableWeather = new(() =>
-    {
-        var source = new Uri("pack://application:,,,/ProPig.Habits;component/Assets/Weather/not-available.png");
-        var brush = new ImageBrush(BitmapFrame.Create(source)) { Stretch = Stretch.Uniform };
-        brush.Freeze();
-        return brush;
-    });
-
-    private static Border UnavailableWeatherImage(double size) => new()
-        { Background = UnavailableWeather.Value, Width = size, Height = size, IsHitTestVisible = false };
-
-    private void RefreshForecastDates(DateOnly today)
-    {
-        if (forecastDays == null || forecastStart == today) return;
-        forecastStart = today;
-        forecastDays.Children.Clear();
-        for (var offset = 0; offset < forecastDays.Columns; offset++)
-        {
-            var day = today.AddDays(offset);
-            var weekday = offset == 0 ? "오늘" : day.ToString("ddd", Korean);
-            var name = new TextBlock { Text = weekday, TextAlignment = TextAlignment.Center, FontWeight = FontWeights.SemiBold };
-            var dateLabel = new TextBlock { Text = day.ToString("M/d", Korean), TextAlignment = TextAlignment.Center, FontSize = 10 };
-            var unavailable = new TextBlock { Text = "—", TextAlignment = TextAlignment.Center };
-            name.SetResourceReference(TextBlock.ForegroundProperty, offset == 0 ? "HabitMint" : "HabitText");
-            dateLabel.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
-            unavailable.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
-            var cell = new Border { Child = new StackPanel { Children = { name, dateLabel, UnavailableWeatherImage(21), unavailable } },
-                BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 4, 0, 2) };
-            cell.SetResourceReference(Border.BorderBrushProperty, offset == 0 ? "HabitMint" : "HabitLine");
-            AutomationProperties.SetName(cell, day.ToString("M월 d일 dddd", Korean) + " · 예보 없음");
-            forecastDays.Children.Add(cell);
-        }
-    }
 
     private void RefreshSystemDetails()
     {
@@ -374,25 +322,11 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         dockArea!.Children.Clear();
         foreach (var item in next)
         {
-            var button = Button(item.Label, () => Run("dock-item/" + item.Id), command: item.Offline);
-            button.IsEnabled = item.Offline && canRun?.Invoke() == true && !IsRunning;
-            if (item.Offline) dockCommands.Add(button);
-            else
-            {
-                const string hint = "온라인 화면에서 열 수 있습니다.";
-                button.ToolTip = hint;
-                ToolTipService.SetShowOnDisabled(button, true);
-                AutomationProperties.SetHelpText(button, hint);
-            }
+            var button = Button(item.Label, () => Run("dock-item/" + item.Id), command: true);
+            button.IsEnabled = canRun?.Invoke() == true && !IsRunning;
+            dockCommands.Add(button);
             dockArea.Children.Add(button);
         }
-    }
-
-    private T AddPart<T>(string name, T item) where T : FrameworkElement
-    {
-        parts.Add(name, item);
-        content.Children.Add(item);
-        return item;
     }
 
     private Expander Settings(string heading, FrameworkElement contents)
@@ -447,7 +381,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             AutomationProperties.SetHelpText(button, highlighted ? result.Text : button.ToolTip as string ?? "");
         }
         if (skin != null) UpdateMiraHeader();
-        retry.IsEnabled = !IsRunning;
         result.ToolTip = result.Text;
         if (localWarning != null)
             localWarning.Text = permitted ? "" : "Windows 동작을 사용하려면 기존 계정으로 연결해 주세요.";
@@ -477,7 +410,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
                     miraFeedbackTimer.Start();
                 }
                 UpdateCommands();
-                ActionFinished?.Invoke();
             }
         }
     }
@@ -492,6 +424,8 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         miraChangeTimer?.Stop();
         miraWatcher?.Dispose();
         if (owner != null) owner.WidgetCollapseChanged -= UpdatePolling;
+        weatherPanel?.Dispose();
+        systemMonitor?.Pause();
         system?.Dispose();
     }
 }

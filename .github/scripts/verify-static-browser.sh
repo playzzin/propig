@@ -9,6 +9,8 @@ export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
 export CHROME_PATH="$PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"
 test -x "$CHROME_PATH"
 node scripts/verify-pc-widgets.cjs --responsive
+node scripts/verify-desktop-local-memo.cjs
+node scripts/verify-desktop-local-todo.cjs
 
 log_file="${RUNNER_TEMP:-/tmp}/propig-browser.log"
 node scripts/serve-static-export.mjs > "$log_file" 2>&1 &
