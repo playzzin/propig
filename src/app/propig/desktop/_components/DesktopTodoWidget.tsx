@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type CompositionEvent, type FormEvent, type KeyboardEvent } from 'react';
 import type { SnapshotMetadata } from 'firebase/firestore';
 import { Check, ChevronDown, CircleAlert, ListTodo, Plus } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -10,8 +10,10 @@ import {
   getOverdueTodoOccurrences,
   getTodoOccurrencesForDate,
   readTodoWidgetCache,
+  setTodoWidgetCacheRevoked,
   TODO_ANYTIME_COMPLETION_KEY,
   todoListService,
+  todoWidgetCacheRevoked,
   writeTodoWidgetCache,
   type TodoCategoryOption,
   type TodoOccurrence,
@@ -58,8 +60,28 @@ function nativeCacheStorage() {
 
 interface TodoFeed<Item> {
   live: Item[] | null;
+  cached: Item[] | null;
   confirmed: VerifiedTodoList<Item> | null;
+  pendingWrites: boolean;
 }
+const emptyFeed = { live: null, cached: null, confirmed: null, pendingWrites: false };
+
+function nextFeed<Item>(previous: TodoFeed<Item>, items: Item[], metadata: SnapshotMetadata, confirmed: VerifiedTodoList<Item> | null): TodoFeed<Item> {
+  return {
+    live: metadata.fromCache ? null : items,
+    cached: metadata.fromCache && !metadata.hasPendingWrites ? items : null,
+    confirmed: confirmed ?? previous.confirmed,
+    pendingWrites: metadata.hasPendingWrites,
+  };
+}
+
+interface TodoWrite {
+  key: string;
+  perform: () => Promise<void>;
+  error: string;
+  onSaved?: () => void;
+}
+const emptyDraft = { title: '', time: '', categoryId: '' };
 
 interface TodoGroupProps {
   title: string;
@@ -80,7 +102,7 @@ function TodoGroup({ title, part, items, categories, disabled, pending, onToggle
       {rows.map((item) => {
         const { task, completed } = item;
         const category = categories.find(({ id }) => id === task.categoryId);
-        const details = [task.time, category?.label].filter(Boolean).join(' · ');
+        const details = [task.time, task.categoryId ? category?.label : '미분류'].filter(Boolean).join(' · ');
 
         return (
           <li key={`${task.id}:${item.dateKey}`}>
@@ -129,18 +151,21 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
   const online = useSyncExternalStore(subscribeOnline, isOnline, serverOnline);
   const [storage] = useState(nativeCacheStorage);
   const [taskFeed, setTasks] = useState<TodoFeed<TodoTask>>(() => ({
-    live: null, confirmed: storage && readTodoWidgetCache(storage, uid, 'tasks'),
+    ...emptyFeed, confirmed: storage && readTodoWidgetCache(storage, uid, 'tasks'),
   }));
   const [categoryFeed, setCategories] = useState<TodoFeed<TodoCategoryOption>>(() => ({
-    live: null, confirmed: storage && readTodoWidgetCache(storage, uid, 'categories'),
+    ...emptyFeed, confirmed: storage && readTodoWidgetCache(storage, uid, 'categories'),
   }));
   const [retry, setRetry] = useState(0);
-  const [connectionError, setConnectionError] = useState<'connection' | 'access' | null>(null);
-  const [title, setTitle] = useState('');
-  const [time, setTime] = useState('');
-  const [categoryId, setCategoryId] = useState('');
+  const [connectionError, setConnectionError] = useState<'connection' | 'access' | null>(
+    () => storage && todoWidgetCacheRevoked(storage, uid) ? 'access' : null,
+  );
+  const [draft, setDraft] = useState(emptyDraft);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const composingInput = useRef<HTMLInputElement | null>(null);
+  const taskFormId = useId();
   const [categoryName, setCategoryName] = useState('');
-  const [writeError, setWriteError] = useState<string | null>(null);
+  const [failedWrite, setFailedWrite] = useState<TodoWrite | null>(null);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
   const mounted = useRef(false);
@@ -169,17 +194,31 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
   useEffect(() => {
     if (offlineLaunch) return;
     let active = true;
+    const serverReads = new Set<'tasks' | 'categories'>();
     const isCurrent = () => active && auth.currentUser?.uid === uid;
     const onError = (error: unknown) => {
       if (!isCurrent()) return;
       const code = error instanceof Error && 'code' in error ? error.code : null;
-      if (code === 'permission-denied' || code === 'unauthenticated') setConnectionError('access');
-      else setConnectionError(previous => previous ?? 'connection');
+      if (code === 'permission-denied' || code === 'unauthenticated') {
+        active = false;
+        if (storage) setTodoWidgetCacheRevoked(storage, uid, true);
+        setConnectionError('access');
+        setTasks(emptyFeed);
+        setCategories(emptyFeed);
+      } else setConnectionError(previous => previous ?? 'connection');
     };
     const unsubscribes: (() => void)[] = [];
 
-    function verified<T>(items: T[], metadata: SnapshotMetadata): VerifiedTodoList<T> | null {
-      return metadata.fromCache || metadata.hasPendingWrites ? null : { items, verifiedAt: Date.now() };
+    function verified<T>(list: 'tasks' | 'categories', items: T[], metadata: SnapshotMetadata): VerifiedTodoList<T> | null {
+      if (metadata.fromCache || metadata.hasPendingWrites) return null;
+      if (!serverReads.has(list)) {
+        serverReads.add(list);
+        if (serverReads.size === 2) {
+          if (storage && todoWidgetCacheRevoked(storage, uid)) setTodoWidgetCacheRevoked(storage, uid, false);
+          setConnectionError(previous => previous === 'access' ? null : previous);
+        }
+      }
+      return { items, verifiedAt: Date.now() };
     }
 
     async function subscribe() {
@@ -190,20 +229,21 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
           uid,
           (items, metadata) => {
             if (!isCurrent()) return;
-            const confirmed = verified(items, metadata);
+            const confirmed = verified('tasks', items, metadata);
             if (storage && confirmed) writeTodoWidgetCache(storage, uid, 'tasks', confirmed);
-            setTasks(previous => ({ live: metadata.fromCache ? null : items, confirmed: confirmed ?? previous.confirmed }));
+            setTasks(previous => nextFeed(previous, items, metadata, confirmed));
           },
           onError,
           { includeMetadataChanges: true },
         ));
+        if (!isCurrent()) return;
         unsubscribes.push(todoListService.subscribeCategories(
           uid,
           (items, metadata) => {
             if (!isCurrent()) return;
-            const confirmed = verified(items, metadata);
+            const confirmed = verified('categories', items, metadata);
             if (storage && confirmed) writeTodoWidgetCache(storage, uid, 'categories', confirmed);
-            setCategories(previous => ({ live: metadata.fromCache ? null : items, confirmed: confirmed ?? previous.confirmed }));
+            setCategories(previous => nextFeed(previous, items, metadata, confirmed));
           },
           onError,
           { includeMetadataChanges: true },
@@ -225,7 +265,7 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
       window.location.reload();
       return;
     }
-    setConnectionError(null);
+    setConnectionError(previous => previous === 'access' ? previous : null);
     setTasks(previous => ({ ...previous, live: null }));
     setCategories(previous => ({ ...previous, live: null }));
     setRetry(attempt => attempt + 1);
@@ -235,9 +275,9 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
   const denied = connectionError === 'access';
   const ready = !offline && !connectionError && taskFeed.live !== null && categoryFeed.live !== null;
   const confirmed = denied ? null : taskFeed.confirmed;
-  const tasks = ready ? taskFeed.live : confirmed?.items ?? null;
-  const categories = ready ? categoryFeed.live : categoryFeed.confirmed?.items ?? null;
-  const selectedCategory = categories?.find(({ id }) => id === categoryId) ?? categories?.[0];
+  const tasks = denied ? null : ready ? taskFeed.live : confirmed?.items ?? (taskFeed.cached?.length ? taskFeed.cached : null);
+  const categories = denied ? null : ready ? categoryFeed.live : categoryFeed.confirmed?.items ?? categoryFeed.cached;
+  const selectedCategory = categories?.find(({ id }) => id === draft.categoryId);
   const todayItems = getTodoOccurrencesForDate(tasks ?? [], today);
   const overdue = getOverdueTodoOccurrences(tasks ?? [], today);
   const anytimeItems: TodoOccurrence[] = (tasks ?? [])
@@ -249,71 +289,83 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
     }))
     .sort((a, b) => Number(a.completed) - Number(b.completed));
 
-  async function write(
-    key: string,
-    perform: () => Promise<void>,
-    error: string,
-    onSaved?: () => void,
-  ) {
+  async function write(attempt: TodoWrite) {
+    const { key, perform, onSaved } = attempt;
     const signedIn = () => mounted.current && auth.currentUser?.uid === uid;
-    if (!ready || !signedIn() || inFlight.current.has(key)) return;
+    if (!ready || !isOnline() || !signedIn() || inFlight.current.has(key)) return;
     inFlight.current.add(key);
     setPending(new Set(inFlight.current));
-    setWriteError(null);
+    setFailedWrite(previous => previous?.key === key ? null : previous);
 
     try {
       await perform();
       if (signedIn()) onSaved?.();
     } catch {
-      if (signedIn()) setWriteError(error);
+      if (signedIn()) setFailedWrite(attempt);
     } finally {
       inFlight.current.delete(key);
       if (signedIn()) setPending(new Set(inFlight.current));
     }
   }
 
+  function updateDraft(field: keyof typeof emptyDraft, value: string) {
+    setDraft(current => ({ ...current, [field]: value }));
+  }
+
+  const inputHandlers = {
+    onCompositionStart(event: CompositionEvent<HTMLInputElement>) { composingInput.current = event.currentTarget; },
+    onCompositionEnd() { composingInput.current = null; },
+    onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+      const composing = composingInput.current === event.currentTarget || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229;
+      if (event.key === 'Enter' && (composing || event.repeat)) event.preventDefault();
+    },
+  };
+
   function createTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!title.trim() || !selectedCategory) return;
-    const category = selectedCategory.id;
-    void write(
-      CREATE_TASK,
-      () => todoListService.create(uid, {
-        title,
+    if (!draft.title.trim() || composingInput.current?.form === event.currentTarget || inFlight.current.has(CREATE_TASK)) return;
+    const startDate = getLocalDateKey();
+    titleInput.current?.focus({ preventScroll: true });
+    titleInput.current?.select();
+    void write({
+      key: CREATE_TASK,
+      perform: () => todoListService.create(uid, {
+        title: draft.title.trim(),
         note: '',
-        startDate: getLocalDateKey(),
-        time,
-        categoryId: category,
+        startDate,
+        time: draft.time,
+        categoryId: selectedCategory?.id ?? '',
         recurrenceMode: 'once',
         weekdays: [],
         monthDays: [],
         dates: [],
       }),
-      '할 일을 추가하지 못했습니다. 입력한 내용을 확인하고 다시 시도해 주세요.',
-      () => { setTitle(''); setTime(''); },
-    );
+      error: `‘${draft.title.trim()}’ 할 일을 추가하지 못했습니다.`,
+      onSaved: () => setDraft(current => current === draft ? emptyDraft : current),
+    });
   }
 
   function createCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!categoryName.trim() || categories?.length !== 0) return;
-    void write(
-      CREATE_CATEGORY,
-      async () => { await todoListService.createCategory(uid, categoryName, DEFAULT_TODO_CATEGORIES[0].color); },
-      '분류를 추가하지 못했습니다. 입력한 내용을 확인하고 다시 시도해 주세요.',
-      () => setCategoryName(''),
-    );
+    if (!categoryName.trim() || composingInput.current?.form === event.currentTarget || categories?.length !== 0) return;
+    void write({
+      key: CREATE_CATEGORY,
+      perform: async () => { await todoListService.createCategory(uid, categoryName, DEFAULT_TODO_CATEGORIES[0].color); },
+      error: '분류를 추가하지 못했습니다.',
+      onSaved: () => setCategoryName(current => current === categoryName ? '' : current),
+    });
   }
 
   function toggle(item: TodoOccurrence) {
-    void write(
-      taskWriteKey(item.task.id),
-      () => todoListService.setOccurrenceCompleted(uid, item.task.id, item.dateKey, !item.completed),
-      '완료 상태를 저장하지 못했습니다. 다시 시도해 주세요.',
-    );
+    void write({
+      key: taskWriteKey(item.task.id),
+      perform: () => todoListService.setOccurrenceCompleted(uid, item.task.id, item.dateKey, !item.completed),
+      error: '완료 상태를 저장하지 못했습니다.',
+    });
   }
 
   const addingTask = pending.has(CREATE_TASK);
+  const saving = pending.size > 0 || taskFeed.pendingWrites || categoryFeed.pendingWrites;
 
   return (
     <main className={`${shared.surface} ${styles.widget}`}>
@@ -324,8 +376,8 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
           <time dateTime={today} data-widget-part="todo-date">{todayDisplay.format(new Date(`${today}T00:00:00`))}</time>
         </div>
         <span className={styles.sync} role="status" aria-live="polite">
-          {offline ? '오프라인' : ready ? (pending.size ? '저장 중' : <><Check size={13} aria-hidden="true" /> 동기화됨</>)
-            : denied ? '접근 확인 필요' : connectionError ? '연결 끊김' : '동기화 대기'}
+          {denied ? '접근 확인 필요' : offline ? '오프라인' : ready ? (saving ? '저장 중' : <><Check size={13} aria-hidden="true" /> 동기화됨</>)
+            : connectionError ? '연결 끊김' : taskFeed.cached !== null ? '서버 확인 대기' : '동기화 대기'}
         </span>
       </header>
 
@@ -335,48 +387,57 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
             : confirmed ? <>
               <p>{confirmed.items.length ? '마지막으로 확인한 목록을 표시합니다.' : '마지막으로 확인한 목록은 비어 있습니다.'}</p>
               <time dateTime={new Date(confirmed.verifiedAt).toISOString()}>마지막 확인 {verifiedDisplay.format(confirmed.verifiedAt)}</time>
-            </> : offline || connectionError ? <p>이 계정에서 확인한 목록이 없습니다. 연결 후 다시 확인해 주세요.</p>
+            </> : tasks?.length ? <p>이 기기에 저장된 목록입니다. 서버에 연결하면 수정할 수 있습니다.</p>
+              : connectionError ? <p>할 일 목록을 불러오지 못했습니다. 다시 연결해 주세요.</p>
+              : offline ? <p>이 계정에서 확인한 목록이 없습니다. 연결 후 다시 확인해 주세요.</p>
               : <p>서버에서 할 일 목록을 확인하는 중입니다.</p>}
-          {(offline || connectionError || confirmed) && <button type="button" onClick={reconnect}>다시 연결</button>}
+          <button type="button" onClick={reconnect}>다시 연결</button>
         </div>
-      ) : categories?.length ? (
-        <form className={styles.composer} aria-label="오늘 할 일 추가" onSubmit={createTask}>
-          <div className={styles.addRow}>
-            <input type="text" aria-label="할 일 제목" placeholder="오늘 할 일 추가" value={title} readOnly={addingTask} onChange={(event) => setTitle(event.target.value)} required />
-            <button type="submit" disabled={addingTask || !title.trim()}><Plus size={15} aria-hidden="true" /> 추가</button>
-          </div>
+      ) : (
+        <div className={styles.composer}>
+          <form id={taskFormId} className={styles.addRow} aria-label="오늘 할 일 추가" onSubmit={createTask}>
+            <input ref={titleInput} type="text" aria-label="할 일 제목" placeholder="오늘 할 일 추가" value={draft.title}
+              {...inputHandlers} onChange={event => updateDraft('title', event.target.value)} required />
+            <button type="submit" disabled={addingTask || !draft.title.trim()}><Plus size={15} aria-hidden="true" /> 추가</button>
+          </form>
           <details className={styles.options}>
             <summary className={styles.disclosure}>
               <ChevronDown size={15} aria-hidden="true" /> 시간·분류
-              <span>{[time, selectedCategory?.label].filter(Boolean).join(' · ')}</span>
+              <span>{[draft.time, selectedCategory?.label ?? '미분류'].filter(Boolean).join(' · ')}</span>
             </summary>
             <div className={styles.fields}>
               <label>
                 <span>분류</span>
-                <select value={selectedCategory?.id ?? ''} disabled={addingTask} onChange={(event) => setCategoryId(event.target.value)}>
-                  {categories.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}
+                <select form={taskFormId} value={selectedCategory?.id ?? ''}
+                  onChange={event => updateDraft('categoryId', event.target.value)}>
+                  <option value="">미분류</option>
+                  {categories?.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}
                 </select>
               </label>
               <label>
                 <span>시간</span>
-                <input type="time" value={time} disabled={addingTask} onChange={(event) => setTime(event.target.value)} />
+                <input type="time" form={taskFormId} value={draft.time}
+                  onChange={event => updateDraft('time', event.target.value)} />
               </label>
             </div>
+            {categories?.length === 0 && <form className={styles.addRow} aria-label="할 일 분류 추가" onSubmit={createCategory}>
+              <input type="text" aria-label="분류 이름" placeholder="새 분류 이름" value={categoryName} disabled={pending.has(CREATE_CATEGORY)}
+                {...inputHandlers} onChange={event => setCategoryName(event.target.value)} required />
+              <button type="submit" disabled={pending.has(CREATE_CATEGORY) || !categoryName.trim()}>분류 추가</button>
+            </form>}
           </details>
-        </form>
-      ) : (
-        <form className={styles.composer} aria-label="할 일 분류 추가" onSubmit={createCategory}>
-          <p>할 일을 추가하려면 먼저 분류를 만드세요.</p>
-          <div className={styles.addRow}>
-            <input type="text" aria-label="분류 이름" placeholder="분류 이름" value={categoryName} disabled={pending.has(CREATE_CATEGORY)} onChange={(event) => setCategoryName(event.target.value)} required />
-            <button type="submit" disabled={pending.has(CREATE_CATEGORY) || !categoryName.trim()}>분류 추가</button>
-          </div>
-        </form>
+        </div>
       )}
 
-      {writeError ? <p className={styles.error} role="alert">{writeError}</p> : null}
+      {ready && failedWrite && <div className={styles.error} role="alert">
+        <span>{failedWrite.error}</span>
+        <button type="button" onClick={() => {
+          if (failedWrite.key === CREATE_TASK) titleInput.current?.focus({ preventScroll: true });
+          void write(failedWrite);
+        }}>다시 시도</button>
+      </div>}
 
-      {tasks ? (
+      {tasks && (ready || tasks.length > 0) ? (
         <div className={`${shared.scrollArea} ${styles.list}`}>
           <TodoGroup title="오늘 일정" items={todayItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} />
           <TodoGroup title="상시 할 일" part="todo-anytime" items={anytimeItems} categories={categories ?? []} disabled={!ready} pending={pending} onToggle={toggle} />

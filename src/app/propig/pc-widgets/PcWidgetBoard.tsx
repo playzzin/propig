@@ -406,7 +406,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
             onSyncChange={enabled => action(enabled ? 'mira-sync-on' : 'mira-sync-off')}
             onMonitorChange={id => action(`mira-monitor/${id || 'default'}`)}
             onFollow={() => action('mira-follow')}
-            onControls={() => action('mira-controls')}/>
+            onControls={onPc ? () => action('mira-controls') : undefined}/>
         : <MiraBoxPanel model={miraModel} mirabox={(miraModel === 'n4' ? sample?.miraboxN4 : sample?.mirabox) ?? null}
             onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}
             waiting={waiting} result={result}/>)}

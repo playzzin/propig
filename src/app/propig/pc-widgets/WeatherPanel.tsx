@@ -130,11 +130,30 @@ const stamp = new Intl.DateTimeFormat('ko-KR', {
 
 function forecastStatus(status: Status, saved: boolean) {
   switch (status) {
-    case 'loading': return '예보를 불러오는 중입니다.';
-    case 'offline': return saved ? '오프라인 · 저장된 예보' : '오프라인입니다. 연결 후 예보를 확인해 주세요.';
-    case 'error': return saved ? '갱신 실패 · 저장된 예보' : '예보를 불러오지 못했습니다. 새로고침으로 다시 시도해 주세요.';
+    case 'loading': return saved ? '예보를 갱신하는 중입니다.' : '예보를 불러오는 중입니다.';
+    case 'offline': return saved ? '오프라인 · 저장된 예보' : '오프라인입니다. 저장된 예보가 없습니다.';
+    case 'error': return saved ? '갱신 실패 · 저장된 예보' : '예보를 불러오지 못했습니다. 저장된 예보가 없습니다.';
     case 'ready': return '';
   }
+}
+
+function ForecastUpdate({ forecast, status, refresh }: { forecast: WeatherForecast | null; status: Status; refresh: () => void }) {
+  const message = forecastStatus(status, !!forecast);
+  const retry = status === 'offline' || status === 'error';
+  const action = retry ? '예보 다시 시도' : '날씨 새로고침';
+  return (
+    <div className={`${styles.forecastUpdate} ${styles.weatherInfo}`}>
+      <p className={styles.status} role="status">
+        {message && <span>{message}</span>}
+        {forecast && <span>마지막 갱신 <time dateTime={new Date(forecast.fetchedAt).toISOString()}>{stamp.format(forecast.fetchedAt)}</time> KST</span>}
+      </p>
+      <button type="button" className={styles.forecastRetry} aria-disabled={status === 'loading'}
+        aria-label={action} title={action} onClick={status === 'loading' ? undefined : refresh}>
+        <RefreshCw size={15} aria-hidden="true" />
+        {retry && '다시 시도'}
+      </button>
+    </div>
+  );
 }
 
 function WeatherCard({ city, externalLinks, choose, syncMessage }: {
@@ -143,7 +162,6 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
   const { forecast, now, status, refresh } = useCityWeather(city);
   const view = forecast && describeForecast(forecast, now);
   const current = view?.current;
-  const message = forecastStatus(status, !!forecast);
   return (
     <section className={clock.panel} aria-label="시계와 날씨">
       <header className={clock.header}>
@@ -153,9 +171,6 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
             onChange={event => choose(event.target.value)}>
             {forecastCities.map(item => <option key={item.station} value={item.station}>{item.name}</option>)}
           </select>
-          <button type="button" className={clock.button} disabled={status === 'loading'} onClick={refresh} aria-label="날씨 새로고침">
-            <RefreshCw size={16} aria-hidden="true" />
-          </button>
         </div>
       </header>
       {syncMessage && <p className={styles.status} role="status">{syncMessage}</p>}
@@ -172,10 +187,7 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
           </div>
         )}
       </div>
-      <p className={`${styles.status} ${styles.weatherInfo}`} role="status">
-        {message}
-        {forecast && <>{message && ' · '}예보 확인 <time dateTime={new Date(forecast.fetchedAt).toISOString()}>{stamp.format(forecast.fetchedAt)}</time> KST</>}
-      </p>
+      <ForecastUpdate forecast={forecast} status={status} refresh={refresh} />
       {view && (
         <>
           <table className={clock.forecast} data-widget-part="forecast">

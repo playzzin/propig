@@ -12,6 +12,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal static readonly WidgetEntry Habit = new("habit", "오늘 습관", null);
     internal static readonly WidgetEntry DetachedMemo = new("memo-note", "개별 메모", DesktopSurface.Memo);
     internal bool IsMemoInstance => Id.StartsWith("memo/", StringComparison.Ordinal);
+    internal string OpenActionLabel(bool open) => Label + (open ? " · 창 찾기" : " · 열기");
     internal static readonly WidgetEntry[] All = [
         new("todo", "빠른 할 일", DesktopSurface.Todo),
         new("bucket", "버킷리스트", DesktopSurface.Bucket, "/bucket-list"),
@@ -91,6 +92,9 @@ internal sealed class WidgetManager : DockPanel
 {
     private readonly ListBox list = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
     private readonly TextBox search = new();
+    private readonly RadioButton home = new() { Content = "내 위젯", GroupName = "WidgetView", IsChecked = true };
+    private readonly RadioButton catalog = new() { Content = "위젯 추가", GroupName = "WidgetView" };
+    private readonly WrapPanel categories = new() { Margin = new Thickness(0, 6, 0, 0) };
     private readonly CheckBox openOnly = new() { Content = "열린 위젯만", Style = (Style)Application.Current.FindResource("HabitOption") };
     private readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock empty = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(15) };
@@ -106,6 +110,9 @@ internal sealed class WidgetManager : DockPanel
     private readonly Func<WidgetEntry, bool> isCollapsed;
     private readonly Action<WidgetEntry> expand;
     private const string OpenMemoGroup = "열린 개별 메모";
+    private const string StarterGroup = "추천 위젯";
+    private readonly Button groupFold = new();
+    private readonly Func<(string Label, bool Enabled)> groupFoldAction;
     private readonly Func<WidgetEntry, string> displayName;
     private readonly Func<WidgetEntry, string?> storageWarning;
     private readonly Action<WidgetEntry> openRecovery;
@@ -125,7 +132,8 @@ internal sealed class WidgetManager : DockPanel
         Func<WidgetEntry, bool> canOpen, Action<WidgetEntry> activate, Action<WidgetEntry> close,
         Func<WidgetEntry, bool> isPinned, Action<WidgetEntry> pin, Action<WidgetEntry> configure,
         Func<WidgetEntry, bool> isCollapsed, Action<WidgetEntry> expand, Action beginEdit, Action<bool> finishEdit, Func<WidgetEntry, string> displayName,
-        Func<WidgetEntry, string?> storageWarning, Action<WidgetEntry> openRecovery)
+        Func<WidgetEntry, string?> storageWarning, Action<WidgetEntry> openRecovery,
+        Func<(string Label, bool Enabled)> groupFoldAction, Action toggleGroupFold)
     {
         this.available = available;
         this.isOpen = isOpen;
@@ -140,6 +148,7 @@ internal sealed class WidgetManager : DockPanel
         this.displayName = displayName;
         this.storageWarning = storageWarning;
         this.openRecovery = openRecovery;
+        this.groupFoldAction = groupFoldAction;
         closeNotice.IsVisibleChanged += (_, _) => noticeTimer.IsEnabled = closeNotice.IsVisible;
         noticeTimer.Tick += (_, _) =>
         {
@@ -179,7 +188,13 @@ internal sealed class WidgetManager : DockPanel
         openOnly.Click += (_, _) => Refresh();
         DockPanel.SetDock(openOnly, Dock.Right);
         count.Foreground = empty.Foreground = (Brush)FindResource("HabitMuted");
-        var categories = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var views = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
+        foreach (var view in new[] { home, catalog })
+        {
+            view.Style = (Style)FindResource("WidgetChoice");
+            view.Checked += (_, _) => Refresh();
+            views.Children.Add(view);
+        }
         AutomationProperties.SetName(categories, "도구 유형");
         foreach (var (title, filter) in new (string Title, bool? FullScreen)[]
         {
@@ -192,13 +207,14 @@ internal sealed class WidgetManager : DockPanel
             categories.Children.Add(choice);
         }
         var filters = new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { openOnly, count } };
-        var actions = new WrapPanel { Children = { editLayout, finishLayout, cancelLayout } };
+        var actions = new WrapPanel { Children = { groupFold, editLayout, finishLayout, cancelLayout } };
         foreach (Button button in actions.Children)
         {
             button.Style = (Style)FindResource(button == finishLayout ? "HabitPrimaryButton" : "HabitButton");
             button.Margin = new Thickness(0, 0, 6, 3);
         }
         editLayout.Click += (_, _) => beginEdit();
+        groupFold.Click += (_, _) => toggleGroupFold();
         finishLayout.Click += (_, _) => finishEdit(true);
         cancelLayout.Click += (_, _) => finishEdit(false);
         AutomationProperties.SetName(cancelLayout, "배치 편집 취소");
@@ -206,10 +222,18 @@ internal sealed class WidgetManager : DockPanel
         layoutHint.Margin = new Thickness(0, 0, 0, 5);
         ShowLayoutActions(false, false);
         var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4),
-            Children = { actions, layoutHint, label, search, categories, filters, closeNotice } };
+            Children = { views, label, search, categories, filters, closeNotice, actions, layoutHint } };
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);
         Children.Add(new Grid { Children = { list, empty } });
+        Refresh();
+    }
+
+    internal void ShowHome()
+    {
+        home.IsChecked = true;
+        openOnly.IsChecked = false;
+        search.Clear();
         Refresh();
     }
 
@@ -294,7 +318,7 @@ internal sealed class WidgetManager : DockPanel
             rows.Clear();
             headings.Clear();
             list.Items.Clear();
-            foreach (var category in new[] { OpenMemoGroup, "열린 위젯" }.Concat(entries.Select(entry => entry.Category).Distinct()))
+            foreach (var category in new[] { OpenMemoGroup, "열린 위젯", StarterGroup }.Concat(entries.Select(entry => entry.Category).Distinct()))
             {
                 var heading = new ListBoxItem { Focusable = false, IsEnabled = false, IsHitTestVisible = false,
                     Content = new TextBlock { Text = category, Foreground = count.Foreground, FontSize = 13,
@@ -304,7 +328,13 @@ internal sealed class WidgetManager : DockPanel
             foreach (var entry in entries) AddRow(entry);
         }
         var query = WidgetEntry.SearchText(search.Text);
-        var opened = 0;
+        var browse = catalog.IsChecked == true;
+        var listing = browse || query.Length > 0;
+        categories.Visibility = openOnly.Visibility = browse ? Visibility.Visible : Visibility.Collapsed;
+        var opened = entries.Count(isOpen);
+        var signedIn = canOpen(WidgetEntry.Habit);
+        (groupFold.Content, groupFold.IsEnabled) = groupFoldAction();
+        groupFold.Visibility = opened > 0 ? Visibility.Visible : Visibility.Collapsed;
         var tools = 0;
         var visible = 0;
         var groups = headings.Keys.ToDictionary(category => category, _ => new List<ListBoxItem>());
@@ -316,7 +346,6 @@ internal sealed class WidgetManager : DockPanel
             var pinned = allowed && isPinned(entry);
             var label = displayName(entry);
             row.Name.Text = label;
-            if (active) opened++;
             if (allowed && !entry.IsMemoInstance) tools++;
             var warning = entry.IsMemoInstance ? storageWarning(entry) : null;
             if (entry.IsMemoInstance)
@@ -325,12 +354,15 @@ internal sealed class WidgetManager : DockPanel
                 row.Recovery.Visibility = warning == null ? Visibility.Collapsed : Visibility.Visible;
                 AutomationProperties.SetName(row.Recovery, $"{label} · {warning} · 복구 열기");
             }
-            var show = (fullScreenFilter == null || fullScreenFilter == entry.IsFullScreenTool)
-                && (openOnly.IsChecked != true || active) && (entry.MatchesSearch(query) || entry.IsMemoInstance &&
+            var starter = signedIn ? entry.Id is "memo" or "todo" : entry.Id is "clock" or "calendar";
+            var show = (!browse || fullScreenFilter == null || fullScreenFilter == entry.IsFullScreenTool)
+                && (!browse || openOnly.IsChecked != true || active) && (listing || active || opened == 0 && starter)
+                && (entry.MatchesSearch(query) || entry.IsMemoInstance &&
                     (WidgetEntry.SearchText(label).Contains(query, StringComparison.OrdinalIgnoreCase) ||
                      DetachedMemoSearch(query)));
             if (show) visible++;
-            groups[entry.IsMemoInstance ? OpenMemoGroup : active ? "열린 위젯" : entry.Category].Add(row.Item);
+            groups[entry.IsMemoInstance ? OpenMemoGroup : active ? "열린 위젯" :
+                !listing && opened == 0 && starter ? StarterGroup : entry.Category].Add(row.Item);
             row.Item.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             row.Status.Text = folded ? "접힘" : active ? "열림" : allowed ? "닫힘" : "로그인 필요";
             row.Status.Foreground = (Brush)FindResource(active ? "HabitMint" : "HabitMuted");
@@ -366,14 +398,14 @@ internal sealed class WidgetManager : DockPanel
             foreach (var item in ordered) list.Items.Add(item);
             list.SelectedItem = selected;
         }
-        var filtered = fullScreenFilter != null || openOnly.IsChecked == true || query.Length > 0;
-        count.Text = query.Length > 0 ? $"검색 결과 {visible}개" : openOnly.IsChecked == true ? $"열린 창 {visible}개" :
-            fullScreenFilter != null ? $"표시 {visible}개" : $"사용 가능한 도구 {tools}개 · 열린 창 {opened}개";
-        empty.Text = openOnly.IsChecked == true ? "조건에 맞는 열린 위젯이 없습니다."
-            : filtered ? "조건에 맞는 도구가 없습니다." : "사용할 위젯을 불러오는 중입니다.";
+        var onlyOpen = browse && openOnly.IsChecked == true;
+        count.Text = query.Length > 0 ? $"검색 결과 {visible}개" : onlyOpen ? $"열린 창 {visible}개" :
+            browse && fullScreenFilter != null ? $"표시 {visible}개" : $"사용 가능한 도구 {tools}개 · 열린 창 {opened}개";
+        empty.Text = onlyOpen ? "조건에 맞는 열린 위젯이 없습니다."
+            : entries.Length == 0 ? "사용할 위젯을 불러오는 중입니다." : "조건에 맞는 도구가 없습니다.";
         empty.Visibility = visible == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (list.SelectedItem is not ListBoxItem { Visibility: Visibility.Visible, Tag: WidgetEntry })
-            list.SelectedItem = rows.Values.FirstOrDefault(row => row.Item.Visibility == Visibility.Visible).Item;
+            list.SelectedItem = ordered.FirstOrDefault(item => item.Tag is WidgetEntry && item.Visibility == Visibility.Visible);
     }
 
     private static bool DetachedMemoSearch(string query) =>
