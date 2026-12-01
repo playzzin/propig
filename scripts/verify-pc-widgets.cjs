@@ -2049,6 +2049,13 @@ async function checkResponsiveWidgets() {
     for (const [width, height] of [...presetClients, [560, 244], [306, 341], [240, 300], [245, 273], [192, 240]]) {
       await page.setViewportSize({ width, height });
       await checkWeekViewport(week, true);
+      if (presetClients.some(([presetWidth]) => width === presetWidth)) {
+        const overflow = await week.evaluate(list => {
+          const board = list.closest('main[data-compact]');
+          return board.scrollHeight - board.clientHeight;
+        });
+        assert(overflow <= 1, 'The collapsed forecast details must fit without a vertical scrollbar in the ' + width + 'px preset');
+      }
     }
     await page.setViewportSize({ width: 560, height: 244 });
     const clockDate = page.locator('[data-widget-part="date"]');
