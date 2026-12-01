@@ -1874,10 +1874,11 @@ async function checkResponsiveWidgets() {
       await render(target, 'pc-board');
       const ready = await target.waitForFunction(() => window.pcReady);
       const capabilities = await ready.jsonValue();
+      const isMiraBox = panel === 'mirabox' || panel === 'mirabox-n4';
       for (const key of ['miraPresentation', 'miraSkinSurface', 'miraFluidLayout']) {
-        assert.equal(capabilities[key], panel === 'system' ? undefined : true, `${panel} workspace-ready ${key}`);
+        assert.equal(capabilities[key], isMiraBox ? true : undefined, `${panel} workspace-ready ${key}`);
       }
-      if (panel === 'mirabox-n4') assert.equal(capabilities.miraN4Layout, true);
+      assert.equal(capabilities.miraN4Layout, panel === 'mirabox-n4' ? true : undefined, `${panel} workspace-ready miraN4Layout`);
       await ready.dispose();
       return target;
     }
