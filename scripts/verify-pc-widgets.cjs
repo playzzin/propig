@@ -2188,7 +2188,8 @@ async function checkResponsiveWidgets() {
     sample.localMira = contract.readLocalMiraBox({ ...syncingMira, updatedAt: Date.now(), online: false,
       settings: { ...syncingMira.settings, monitorId, monitors: [primaryDisplay] } });
     await render(page, 'mirabox-local');
-    await monitorChoice.getByText('실행 화면 · 1 · 기본 (선택한 화면 연결 끊김 · 대체 화면)').waitFor();
+    await monitorChoice.getByText('선택한 실행 모니터가 연결되어 있지 않습니다. 화면을 다시 선택해 주세요.', { exact: true }).waitFor();
+    assert.equal(await primaryButton.getAttribute('data-effective'), null);
     assert.equal(await auto.getAttribute('aria-pressed'), 'false');
     assert.equal(await nextPage.getAttribute('aria-disabled'), 'true');
     await checkSizes('MiraBox local device settings', 'ol > li', 8, 8);
