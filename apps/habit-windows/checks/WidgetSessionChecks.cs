@@ -2068,6 +2068,8 @@ internal static partial class WidgetSessionChecks
                 await WaitFor(RetainedConnected, "The reopened memo must reconnect before testing account teardown.");
                 controller.ActivatePanel("habit");
                 ((ProPigWindow)Find("그뚠뎃 오늘 습관 위젯")!).RequestClose();
+                await WaitFor(() => Visuals<Button>(manager).Any(button => button.IsVisible &&
+                    AutomationProperties.GetName(button) == "오늘 습관 다시 열기"), "The replacement notice must be rendered.");
                 undo = NamedButton(manager, "오늘 습관 다시 열기");
                 Check(undo.IsVisible, "A new explicit close must replace the expired action.");
                 await WaitFor(() => Visuals<Button>(main).Any(button => button.IsVisible && button.IsEnabled && Equals(button.Content, "로그아웃")),
