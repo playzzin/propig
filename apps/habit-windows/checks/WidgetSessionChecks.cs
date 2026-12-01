@@ -17,6 +17,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ProPig.Habits;
 using Microsoft.Web.WebView2.Core;
@@ -333,7 +334,7 @@ internal static partial class WidgetSessionChecks
                         if (memoRestart) await CheckMemoRestart(app, controller, phase, directory);
                         else if (phase == "mira-n4-live")
                         {
-                            await CheckInstalledMiraWindows(app, controller);
+                            await CheckInstalledMiraWindows(app, controller, directory);
                             app.Shutdown();
                         }
                         else if (phase == "memo-close")
@@ -381,7 +382,7 @@ internal static partial class WidgetSessionChecks
         Visuals<Button>(root).Single(button => AutomationProperties.GetName(button) == name);
 
     // Opt-in read-only acceptance with both physical devices, using an isolated guest layout.
-    private static async Task CheckInstalledMiraWindows(Application app, HabitApp controller)
+    private static async Task CheckInstalledMiraWindows(Application app, HabitApp controller, string directory)
     {
         foreach (var id in new[] { "mirabox", "mirabox-n4" })
         {
@@ -415,6 +416,14 @@ internal static partial class WidgetSessionChecks
                 var knob = Bounds((FrameworkElement)skin.Knobs.Children[3]);
                 Check(top.Top < lower.Top && lower.Bottom <= knob.Top + 1 && knob.Bottom <= Bounds(skin.Monitors).Top + 1 &&
                     knob.Width > 20 && knob.Height > 10 && knob.Right <= skin.ActualWidth + 1, "Small N4 clip or row ordering regression.");
+                var dpi = VisualTreeHelper.GetDpi(window);
+                var image = new RenderTargetBitmap((int)Math.Ceiling(window.ActualWidth * dpi.DpiScaleX),
+                    (int)Math.Ceiling(window.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+                image.Render(window);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(image));
+                using var file = File.Create(Path.Combine(directory, "n4-small.png"));
+                encoder.Save(file);
             }
             Console.WriteLine($"PASS {id} USB online, WPF {small.Width}x{small.Height}, profiles={deck.Profiles.Length}, page keys=[{string.Join(",", populated.Select(k => k.Index + 1).Order())}], titles={populated.Count(k => k.Title != null)}, art={populated.Count(k => k.Art != null)}, knobs={skin.Knobs.Children.Count}.");
         }

@@ -10,18 +10,19 @@ internal static class MiraBoxN4Checks
         if (!condition) throw new InvalidOperationException(message);
     }
 
-    private sealed class NoSwitch : IPcMiraBoxControls
+    private sealed class Controls : IPcMiraBoxControls
     {
-        public Action? FindProfile(string title) => throw new InvalidOperationException("Unexpected vendor profile switch.");
+        internal Func<string, Action?>? Profile { get; set; }
+        public Action? FindProfile(string title) => Profile?.Invoke(title) ?? throw new InvalidOperationException("Unexpected vendor profile switch.");
         public Action? FindPage(int number, int count) => throw new InvalidOperationException("Unexpected vendor page switch.");
     }
 
     internal static async Task Run(string root)
     {
         var ini = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "config")).FullName, "StreamDockConfig.ini");
-        void Select(string active, string extraRegistration = "") => File.WriteAllText(ini,
+        void Select(string active, string extraRegistration = "", string n4Profile = "narrow") => File.WriteAllText(ini,
             $"[StreamDockCurrentDevice]\nDevice={active}\nXL\\SerialNumber=X\nN4ProE\\SerialNumber=N\n{extraRegistration}\n" +
-            "[XLXDeviceConfig]\nsdProfileName=wide\n[N4ProENDeviceConfig]\nsdProfileName=narrow\n");
+            $"[XLXDeviceConfig]\nsdProfileName=wide\n[N4ProENDeviceConfig]\nsdProfileName={n4Profile}\n");
         void Profile(string id, string model, string serial, Dictionary<string, object> actions)
         {
             var dir = Directory.CreateDirectory(Path.Combine(root, "profiles", id + ".sdProfile"));
@@ -39,9 +40,10 @@ internal static class MiraBoxN4Checks
         Profile("foreign", "N4ProE", "another-unit", actions);
         var requests = new List<ProcessStartInfo>();
         var online = true;
+        var controls = new Controls();
         var settings = new PcMiraBoxPreferenceStore(root, "account", MiraBoxFamily.N4);
         var n4 = new PcMiraBoxDevice.Reader(root, requests.Add, local: true, presence: () => online,
-            controls: new NoSwitch(), preferences: settings, family: MiraBoxFamily.N4);
+            controls: controls, preferences: settings, family: MiraBoxFamily.N4);
         var xl = new PcMiraBoxDevice.Reader(root, requests.Add, local: true, presence: () => true);
         var narrow = n4.ReadLocal(false);
         var wide = xl.ReadLocal(false);
@@ -68,6 +70,12 @@ internal static class MiraBoxN4Checks
         var page = active.Selected!;
         Check(active.SyncRevision != null && await n4.SyncLocalPage(active.SyncRevision, page.ProfileId, page.PageId, () => true)
             == PcMiraBoxDevice.Reader.SyncConfirmed, "The selected N4 must support same-device sync read-back.");
+        controls.Profile = title => title == "other" ? () => Select("N4ProE", n4Profile: "other") : null;
+        active = n4.ReadLocal(false);
+        Check(await n4.SyncLocalPage(active.SyncRevision!, other.Id, other.PreferredPageId, () => true) == PcMiraBoxDevice.Reader.SyncConfirmed &&
+            n4.ReadLocal(false).ProfileTitle == "other" && xl.ReadLocal(false).ProfileTitle == "wide",
+            "Switch and read back an N4 profile without moving the XL page.");
+        Select("N4ProE");
         active = n4.ReadLocal(false);
         Select("XL");
         Check(await n4.SyncLocalPage(active.SyncRevision!, page.ProfileId, page.PageId, () => true) == PcMiraBoxDevice.Reader.SyncChanged,
