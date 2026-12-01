@@ -18,7 +18,7 @@ internal static class DesktopLayerChecks
     {
         if (!exerciseExplorer && !OnFixtureDesktop())
         {
-            RunOnFixtureDesktop();
+            RunOnFixtureDesktop("--desktop-layer-isolated");
             return;
         }
 
@@ -40,14 +40,14 @@ internal static class DesktopLayerChecks
         if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private static bool OnFixtureDesktop()
+    internal static bool OnFixtureDesktop()
     {
         var name = new StringBuilder(128);
         return GetUserObjectInformation(GetThreadDesktop(GetCurrentThreadId()), 2, name, name.Capacity * sizeof(char), out _) &&
             name.ToString().StartsWith(FixtureDesktopPrefix, StringComparison.Ordinal);
     }
 
-    private static void RunOnFixtureDesktop()
+    internal static void RunOnFixtureDesktop(string arguments)
     {
         // Start the child on the unswitched desktop before COM creates any STA HWNDs.
         var name = FixtureDesktopPrefix + Guid.NewGuid().ToString("N");
@@ -59,7 +59,7 @@ internal static class DesktopLayerChecks
             var assembly = System.IO.Path.GetExtension(Environment.GetCommandLineArgs()[0]) == ".dll" &&
                 string.Equals(System.IO.Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
                 ? $" \"{typeof(DesktopLayerChecks).Assembly.Location}\"" : "";
-            var command = new StringBuilder($"\"{executable}\"{assembly} --desktop-layer-isolated");
+            var command = new StringBuilder($"\"{executable}\"{assembly} {arguments}");
             var startup = new StartupInfo
             {
                 Size = Marshal.SizeOf<StartupInfo>(), Desktop = name, Flags = 0x100, // STARTF_USESTDHANDLES

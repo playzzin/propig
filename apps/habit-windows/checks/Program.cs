@@ -3,6 +3,17 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (args is ["--widget-theme-isolated", var themePhase, var themeProfile])
+{
+    WidgetThemeChecks.RunIsolated(themePhase, themeProfile);
+    return;
+}
+if (args is ["--widget-themes"] or ["--widget-themes", _])
+{
+    WidgetThemeChecks.Run(args.Length == 2 ? args[1] : null);
+    return;
+}
+
 static void Check(bool condition, string description)
 {
     if (!condition) throw new InvalidOperationException(description);
@@ -490,6 +501,7 @@ if (args is ["--mirabox-special-live"])
     return;
 }
 StartupChecks.Run();
+if (args.Length == 0) WidgetThemeChecks.Run();
 WidgetSessionChecks.CheckPreferences();
 await WidgetLocalFirstChecks.Run();
 WidgetPlacementChecks.Run();

@@ -17,7 +17,6 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
 {
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
     private static readonly Dictionary<string, ImageSource> Artwork = new(StringComparer.Ordinal);
-    private static readonly Brush HighBrush = FrozenColor(247, 213, 155), LowBrush = FrozenColor(167, 211, 240);
     private readonly NativeWeatherForecast source;
     private readonly string? account;
     private readonly FirebaseHabits? weatherAccount;
@@ -57,6 +56,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
             MinWidth = 78, MinHeight = 26, VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 3)
         };
+        cities.SetResourceReference(StyleProperty, "WidgetWeatherCities");
         AutomationProperties.SetName(cities, "예보 지역");
         cities.SelectionChanged += SelectCity;
 
@@ -347,9 +347,8 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         var symbol = NativeWeatherForecast.Symbol(day.Icon);
         var icon = new Image { Source = FindArtwork(symbol.Artwork), Width = 21, Height = 21, Stretch = Stretch.Uniform };
         AutomationProperties.SetName(icon, symbol.Label);
-        TextBlock high = CenterLabel(Value(day.High, "°"), 11), low = CenterLabel(Value(day.Low, "°"), 11);
-        high.Foreground = HighBrush;
-        low.Foreground = LowBrush;
+        var high = CenterLabel(Value(day.High, "°"), 11, "GeuttunBrushWarning");
+        var low = CenterLabel(Value(day.Low, "°"), 11, "GeuttunBrushInfo");
         var rain = CenterLabel(Value(day.Rain, "%"), 10, "HabitMuted");
         AutomationProperties.SetName(high, "최고 기온 " + Description(day.High, "°"));
         AutomationProperties.SetName(low, "최저 기온 " + Description(day.Low, "°"));
@@ -401,13 +400,6 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         label.TextAlignment = TextAlignment.Center;
         label.TextWrapping = TextWrapping.NoWrap;
         return label;
-    }
-
-    private static Brush FrozenColor(byte red, byte green, byte blue)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
-        brush.Freeze();
-        return brush;
     }
 
     private static ImageSource? FindArtwork(string artwork)

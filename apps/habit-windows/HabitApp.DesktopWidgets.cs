@@ -52,6 +52,7 @@ internal sealed partial class HabitApp
             return;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+        ApplyWidgetTheme();
         try { savedLayout = layoutStore.ReadOrUpdate(); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
@@ -392,7 +393,7 @@ internal sealed partial class HabitApp
     private Menu CreateWidgetsMenu()
     {
         var menu = new Menu { Background = Brushes.Transparent };
-        var widgets = new MenuItem { Header = "위젯", Foreground = Brushes.White };
+        var widgets = new MenuItem { Header = "위젯", Foreground = Foreground };
         menu.Items.Add(widgets);
         void AddAction(string name, Action action)
         {

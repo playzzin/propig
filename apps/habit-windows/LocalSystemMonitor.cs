@@ -9,11 +9,11 @@ internal sealed class LocalSystemMonitor : StackPanel
 {
     private readonly Dictionary<string, FrameworkElement> parts = new();
     private readonly Metric cpu, gpu, memory;
-    private readonly SensorTile cpuTile = new("CPU", "#87E8F9", "#23424C");
-    private readonly SensorTile gpuTile = new("GPU", "#CDA7FC", "#38304D");
+    private readonly SensorTile cpuTile = new("CPU", "HabitChartCpu");
+    private readonly SensorTile gpuTile = new("GPU", "HabitChartGpu");
     private readonly Grid temperatures = new();
     private readonly TextBlock commitPercent = Caption();
-    private readonly SystemMeterBar commitBar = new(Brushes.LightSteelBlue);
+    private readonly SystemMeterBar commitBar = new((Brush)Application.Current.FindResource("HabitChartMemory"));
     private readonly StackPanel drives = new();
     private readonly Dictionary<string, (StackPanel Row, TextBlock Value, SystemMeterBar Bar)> driveRows = new();
     private readonly TextBlock noDrives = Caption("드라이브 측정 대기");
@@ -33,9 +33,9 @@ internal sealed class LocalSystemMonitor : StackPanel
         temperatures.Children.Add(gpuTile);
         Add("thermal-cards", temperatures);
         Add("usage-history", Caption("최근 30회 사용률  ·  0–100%"));
-        cpu = AddMetric("cpu", "CPU", "#87E8F9");
-        gpu = AddMetric("gpu", "GPU", "#CDA7FC");
-        memory = AddMetric("memory", "메모리", "#7EE4B1");
+        cpu = AddMetric("cpu", "CPU", "HabitChartCpu");
+        gpu = AddMetric("gpu", "GPU", "HabitChartGpu");
+        memory = AddMetric("memory", "메모리", "HabitChartMemory");
         var commit = new StackPanel { Children = { commitPercent, commitBar } };
         Add("commit", Section("커밋 메모리", commit));
         network = Detail("network", "네트워크");
@@ -215,16 +215,15 @@ internal sealed class LocalSystemMonitor : StackPanel
         private readonly TextBlock model = Caption();
         private string? fullModel;
 
-        internal SensorTile(string name, string accent, string tint)
+        internal SensorTile(string name, string accent)
         {
-            var color = (Color)ColorConverter.ConvertFromString(accent);
-            temperature.Foreground = new SolidColorBrush(color);
+            temperature.SetResourceReference(TextBlock.ForegroundProperty, accent);
             var heading = Caption(name + " 온도");
             heading.FontWeight = FontWeights.SemiBold;
             model.TextTrimming = TextTrimming.CharacterEllipsis;
             model.TextWrapping = TextWrapping.NoWrap;
-            Background = new LinearGradientBrush((Color)ColorConverter.ConvertFromString(tint), Color.FromRgb(18, 32, 40), 70);
-            BorderBrush = new SolidColorBrush(Color.FromArgb(85, color.R, color.G, color.B));
+            SetResourceReference(BackgroundProperty, "HabitWidgetSurface");
+            SetResourceReference(BorderBrushProperty, "HabitLine");
             BorderThickness = new Thickness(1);
             CornerRadius = new CornerRadius(7);
             Padding = new Thickness(7, 4, 7, 5);
@@ -258,10 +257,9 @@ internal sealed class LocalSystemMonitor : StackPanel
             VerticalAlignment = VerticalAlignment.Center };
         private readonly SystemMeterBar bar;
 
-        internal Metric(string name, string htmlColor)
+        internal Metric(string name, string accent)
         {
-            var color = new SolidColorBrush((Color)ColorConverter.ConvertFromString(htmlColor));
-            color.Freeze();
+            var color = (Brush)Application.Current.FindResource(accent);
             Trace = new SystemUsageTrace(name, color) { Margin = new Thickness(10, 0, 0, 0) };
             var title = Caption(name);
             title.Foreground = color;
@@ -319,15 +317,13 @@ internal sealed class SystemUsageTrace : FrameworkElement
     private const int Capacity = 30;
     private readonly List<(long Time, double? Value)> history = new(Capacity);
     private readonly Pen line;
-    private readonly Pen guide = new(new SolidColorBrush(Color.FromArgb(70, 136, 169, 167)), 1);
+    private readonly Pen guide = new((Brush)Application.Current.FindResource("HabitLine"), 1);
 
     internal SystemUsageTrace(string metric, Brush color)
     {
         Height = 23;
         VerticalAlignment = VerticalAlignment.Center;
         line = new Pen(color, 1.6) { LineJoin = PenLineJoin.Round };
-        line.Freeze();
-        guide.Freeze();
         ToolTip = $"{metric} 사용률 · 최근 {Capacity}회 · 0–100%";
         AutomationProperties.SetName(this, ToolTip.ToString());
     }

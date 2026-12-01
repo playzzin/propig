@@ -474,7 +474,6 @@ internal sealed partial class HabitApp
 
     private static Border HabitCard(Habit habit, CheckBox check)
     {
-        var color = Color.FromRgb((byte)(habit.Color >> 16), (byte)(habit.Color >> 8), (byte)habit.Color);
         var accent = HabitAccent(habit);
         var banner = new DockPanel { Margin = new Thickness(8, 2, 8, 3) };
         var position = new TextBlock { Text = $"항목 #{habit.Position}", FontSize = 10, Margin = new Thickness(8, 0, 0, 0) };
@@ -505,10 +504,10 @@ internal sealed partial class HabitApp
 
         var band = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb((byte)(8 + color.R / 4), (byte)(16 + color.G / 4), (byte)(20 + color.B / 4))),
             BorderBrush = accent, BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(7, 7, 0, 0),
             Child = banner
         };
+        band.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceRaised");
         return new Border
         {
             Background = Panel, BorderBrush = FrameLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
