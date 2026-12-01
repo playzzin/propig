@@ -172,6 +172,28 @@ internal sealed partial class HabitApp
             {
                 if (renderer is DesktopWorkspace workspace) workspace.OpenPcSettings();
             });
+        var closingMemo = false;
+        bool IsCurrentMemo(DesktopWorkspace view) => memo != null && !exiting && firebase.Uid == uid &&
+            renderer == view && memoWindows.GetValueOrDefault(memo.Id) == window;
+        void FinishMemoClose(DesktopWorkspace view)
+        {
+            if (!IsCurrentMemo(view)) return;
+            window.Closing -= CloseMemo;
+            window.RequestClose();
+        }
+        async void CloseMemo(object? sender, CancelEventArgs args)
+        {
+            if (exiting || suspendingWidgets) return;
+            args.Cancel = true;
+            if (closingMemo || renderer is not DesktopWorkspace view || !IsCurrentMemo(view)) return;
+            closingMemo = true;
+            try
+            {
+                await Task.Yield();
+                if (IsCurrentMemo(view) && await view.FlushMemoAsync()) FinishMemoClose(view);
+            }
+            finally { closingMemo = false; }
+        }
         void AttachRenderer()
         {
             renderer?.Dispose();
@@ -194,7 +216,8 @@ internal sealed partial class HabitApp
             {
                 var view = new DesktopWorkspace(firebase, uid!, surface, AttachRenderer, ReconnectWorkspace,
                     recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, pcWidgets: pcWidgets,
-                    openMemo: OpenMemoWindow, memo: memo);
+                    openMemo: OpenMemoWindow, memo: memo, createWorkspaceSession: createWidgetSession);
+                if (memo != null) view.CloseMemoWithoutSaving += () => FinishMemoClose(view);
                 renderer = view;
                 body.Content = view;
                 window.ApplyNativePresentation = view.ApplyNativePresentation;
@@ -202,28 +225,7 @@ internal sealed partial class HabitApp
             window.ApplyNativePresentation?.Invoke(savedLayout.Placement(notePlacement ?? entry.Id));
         }
 
-        if (memo != null)
-        {
-            var closing = false;
-            async void CloseMemo(object? sender, CancelEventArgs args)
-            {
-                if (exiting || suspendingWidgets) return;
-                args.Cancel = true;
-                if (closing || firebase.Uid != uid || renderer is not DesktopWorkspace view) return;
-                closing = true;
-                bool CurrentMemo() => !exiting && firebase.Uid == uid && renderer == view &&
-                    memoWindows.GetValueOrDefault(memo.Id) == window;
-                try
-                {
-                    await Task.Yield();
-                    if (!CurrentMemo() || !await view.FlushMemoAsync() || !CurrentMemo()) return;
-                    window.Closing -= CloseMemo;
-                    window.Close();
-                }
-                finally { closing = false; }
-            }
-            window.Closing += CloseMemo;
-        }
+        if (memo != null) window.Closing += CloseMemo;
         window.Closed += (_, _) =>
         {
             body.Content = null;

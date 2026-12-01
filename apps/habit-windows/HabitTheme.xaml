@@ -405,7 +405,7 @@
                         </Trigger>
                         <Trigger Property="IsWidgetCollapsed" Value="True">
                             <Setter TargetName="WidgetContent" Property="Visibility" Value="Collapsed" />
-                            <Setter TargetName="ResizeButton" Property="Visibility" Value="Hidden" />
+                            <Setter TargetName="ResizeButton" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="TitleBar" Property="CornerRadius" Value="9" />
                             <Setter TargetName="CollapseButton" Property="Content" Value="{StaticResource ProPigExpandGlyph}" />
                             <Setter TargetName="CollapseButton" Property="ToolTip" Value="창 펼치기" />

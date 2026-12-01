@@ -59,6 +59,7 @@ internal sealed partial class HabitApp
     private static readonly Brush FrameLine = new SolidColorBrush(Color.FromRgb(45, 73, 75));
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
     private readonly FirebaseHabits firebase;
+    private readonly Func<string, CancellationToken, Task<string>> createWidgetSession;
     private readonly CancellationTokenSource lifetime = new();
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer workspaceRefresh = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -142,9 +143,10 @@ internal sealed partial class HabitApp
         app.Exit += (_, _) => Stop();
     }
 
-    internal HabitApp(string dataDirectory)
+    internal HabitApp(string dataDirectory, Func<string, CancellationToken, Task<string>>? createWidgetSession = null)
     {
         firebase = new FirebaseHabits(dataDirectory);
+        this.createWidgetSession = createWidgetSession ?? firebase.CreateWorkspaceSessionAsync;
         preferences = new(Path.Combine(dataDirectory, "widget.json"));
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, UpdateDevice, ActivatePanel, lifetime.Token);

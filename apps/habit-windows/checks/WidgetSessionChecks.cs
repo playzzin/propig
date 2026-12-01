@@ -241,7 +241,7 @@ internal static class WidgetSessionChecks
         var proxy = "http://" + offline.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
-        if (account && phase is "manage" or "offline-manage")
+        if (account && phase is "manage" or "offline-manage" or "memo-close")
         {
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
@@ -288,7 +288,8 @@ internal static class WidgetSessionChecks
                     app.Run();
                     return;
                 }
-                var controller = new HabitApp(directory);
+                var controller = new HabitApp(directory, account && phase is "manage" or "memo-close"
+                    ? (_, _) => Task.FromResult("fixture-session") : null);
                 controller.Attach(app, startup: phase is not ("manage" or "offline-manage"));
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
@@ -299,7 +300,13 @@ internal static class WidgetSessionChecks
                             while (!controller.SessionRestored) await Task.Delay(20);
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
-                        if (phase is "offline-manage" or "offline-restore")
+                        if (phase == "memo-close")
+                        {
+                            ServeWidgetFixture(account);
+                            await CheckCaptionClose(app, controller, directory);
+                            app.Shutdown();
+                        }
+                        else if (phase is "offline-manage" or "offline-restore")
                             await CheckOfflineFirstLaunch(app, controller, phase, directory, account);
                         else await Exercise(app, controller, phase, directory, account);
                     }
@@ -527,6 +534,25 @@ internal static class WidgetSessionChecks
         </script>
         """;
 
+    private const string MemoHtml = """
+        <!doctype html><html><body><textarea data-memo-editor></textarea><p data-widget-part="memo-editor-status">Status</p>
+        <script>
+        const requestId = crypto.randomUUID();
+        const note = new URLSearchParams(location.search).get('note');
+        const post = (type, fields) => chrome.webview.postMessage({type, version: 1, requestId, ...fields});
+        window.flushStatus = 'unchanged';
+        chrome.webview.addEventListener('message', ({data}) => {
+            if (data.requestId !== requestId) return;
+            if (data.type === 'workspace-session' && data.customToken === 'fixture-session') {
+                post(note === 'signin-failure' ? 'workspace-sign-in-failed' : 'workspace-connected');
+            } else if (data.type === 'workspace-memo-flush' && window.flushStatus) {
+                post('workspace-memo-flushed', {attemptId: data.attemptId, status: window.flushStatus});
+            }
+        });
+        post('workspace-ready');
+        </script></body></html>
+        """;
+
     // Attach before the first navigation. Hosted runners can show an offline error page or keep retrying a blocked proxy.
     private static void ServeWidgetFixture(bool account)
     {
@@ -554,13 +580,102 @@ internal static class WidgetSessionChecks
                     };
                     if (!match) return;
                     var html = title is PcVisibilityTitle or MiraSessionTitle or OfflineTodoTitle ? PcVisibilityHtml : account
-                        ? "<!doctype html><html><head><title>Fixture</title></head><body><textarea data-memo-editor></textarea><p data-widget-part='memo-editor-status'>Status</p></body></html>"
+                        ? MemoHtml
                         : ClockHtml;
                     request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK",
                         "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
                 };
             };
         }));
+    }
+
+    private static async Task CheckCaptionClose(Application app, HabitApp controller, string directory)
+    {
+        void CheckHit(Button button)
+        {
+            Check(button.IsVisible && button.IsEnabled, "The widget action must be reachable.");
+            var window = Window.GetWindow(button);
+            window.UpdateLayout();
+            var center = button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), window);
+            var hit = window.InputHitTest(center) as DependencyObject;
+            Check(hit == button || hit != null && button.IsAncestorOf(hit),
+                $"Button {AutomationProperties.GetName(button)} at {center} is obscured by {hit?.GetType().Name} in {window.ActualWidth} × {window.ActualHeight}.");
+        }
+        void Invoke(Button button)
+        {
+            CheckHit(button);
+            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+        }
+        void CloseCaption(ProPigWindow window) => Invoke(NamedButton(window, "닫기"));
+        ProPigWindow OpenNote(string id)
+        {
+            var existing = app.Windows.OfType<ProPigWindow>().ToHashSet();
+            controller.OpenMemoWindow(new(id, false));
+            return app.Windows.OfType<ProPigWindow>().Single(window => !existing.Contains(window));
+        }
+        Button? Action(ProPigWindow window, string label) =>
+            Visuals<Button>(window).SingleOrDefault(button => button.IsVisible && Equals(button.Content, label));
+
+        var peer = OpenNote("peer");
+        var failed = OpenNote("signin-failure");
+        await WaitFor(() => Visuals<TextBlock>(failed).Any(block => block.IsVisible && block.Text.Contains("계정에 연결하지 못했습니다")),
+            "The note must receive a session and report the fixture's sign-in failure.");
+        Check(!Visuals<WebView2>(failed).Single().IsVisible, "The unauthenticated editor must not accept input.");
+        CloseCaption(failed);
+        await WaitFor(() => !failed.IsVisible, "Caption close must dismiss a note that never became editable.", 6);
+        var note = OpenNote("save-recovery");
+        var editor = Visuals<WebView2>(note).Single();
+        await WaitFor(() => editor.IsVisible && editor.CoreWebView2 != null, "The authenticated editor should be visible.");
+        await editor.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value = 'unsaved'; window.flushStatus = null");
+        note.Width = note.MinWidth;
+        note.Height = note.MinHeight;
+        note.SetWidgetCollapsed(true);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        CloseCaption(note);
+        await WaitFor(() => Action(note, "저장 확인 없이 닫기…") != null, "A folded note with no flush reply must reveal recovery.");
+        Check(!note.IsWidgetCollapsed && peer.IsVisible, "Only the blocked editor should unfold.");
+        Invoke(Action(note, "저장 확인 없이 닫기…")!);
+        await WaitFor(() => Action(note, "취소") != null, "Discard must ask for confirmation.");
+        Invoke(Action(note, "취소")!);
+        await WaitFor(() => Action(note, "저장 후 닫기 다시 시도") != null, "Cancel must keep the editor open.");
+        Check(await editor.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value") == "\"unsaved\"",
+            "Cancelling must preserve the pending edit.");
+        await editor.CoreWebView2.ExecuteScriptAsync("window.flushStatus = 'draft'");
+        Invoke(Action(note, "저장 후 닫기 다시 시도")!);
+        await WaitFor(() => !note.IsVisible, "Retry may close once the editor confirms its local draft.");
+
+        note = OpenNote("lost-editor");
+        editor = Visuals<WebView2>(note).Single();
+        await WaitFor(() => editor.IsVisible && editor.CoreWebView2 != null, "The second editor should be ready.");
+        await editor.CoreWebView2.ExecuteScriptAsync("post('workspace-sign-in-failed')");
+        CloseCaption(note);
+        await WaitFor(() => Action(note, "저장 확인 없이 닫기…") != null, "Losing the active editor must keep the note open.");
+        Invoke(Action(note, "저장 확인 없이 닫기…")!);
+        await WaitFor(() => Action(note, "이 메모 창 닫기") != null, "There must be an explicit final close choice.");
+        Invoke(Action(note, "이 메모 창 닫기")!);
+        await WaitFor(() => !note.IsVisible, "Confirming must close the selected disconnected note.");
+        Check(peer.IsVisible, "A sibling note must stay open through recovery.");
+        CloseCaption(peer);
+        await WaitFor(() => !peer.IsVisible, "An unchanged connected note must close through its caption.");
+        Console.WriteLine("PASS memo caption close before sign-in, folded flush timeout, cancel with text intact, draft retry, confirmed close and sibling isolation.");
+
+        var layout = new WidgetLayoutStore(directory, null);
+        foreach (var id in new[] { "memo", "todo", "habit", "system", "clock" })
+        {
+            var entry = WidgetEntry.ById(id)!;
+            controller.ActivatePanel(id);
+            var window = app.Windows.OfType<ProPigWindow>().Single(candidate => candidate.Title == $"그뚠뎃 {entry.Label} 위젯");
+            Check(WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "The open widget must be marked for restore: " + id);
+            window.Width = window.MinWidth;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            CheckHit(NamedButton(window, "닫기"));
+            window.SetWidgetCollapsed(true);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            CloseCaption(window);
+            await WaitFor(() => !window.IsVisible, "Caption close must dismiss " + id);
+            Check(!WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "A user-closed widget must not be restored: " + id);
+        }
+        Console.WriteLine("PASS caption close and removal from restart layout for memo list, to-do, habit, system and clock.");
     }
 
     private static async Task CheckMiraSession(string directory)
@@ -1067,6 +1182,7 @@ internal static class WidgetSessionChecks
             ServeWidgetFixture(account);
             if (account)
             {
+                await CheckCaptionClose(app, controller, directory);
                 await CheckPcVisibility(directory);
                 await CheckOfflineTodo(directory);
             }
