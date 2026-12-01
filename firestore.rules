@@ -166,6 +166,87 @@ service cloud.firestore {
         collectionId == 'emoticonProjects';
     }
 
+    function validDeviceId(deviceId) {
+      return deviceId.matches('^[a-f0-9]{32}$');
+    }
+
+    function validDeviceWidgetId(widgetId) {
+      return widgetId.matches('^[a-z0-9][a-z0-9-]{0,63}$');
+    }
+
+    // Short display text that cannot carry a URL or a Windows/UNC file path.
+    function validDeviceText(value, max) {
+      return value is string && value.size() > 0 && value.size() <= max &&
+        !value.matches('(?s).*([A-Za-z][A-Za-z0-9+.-]*://|[A-Za-z]:[\\\\/]|\\\\\\\\).*');
+    }
+
+    function validDeviceTokens(values, max) {
+      return values is list && values.size() <= max &&
+        values.join(',').matches('^[a-z0-9][a-z0-9._-]{0,63}(,[a-z0-9][a-z0-9._-]{0,63})*$|^$');
+    }
+
+    function validDevice(data) {
+      return data.keys().hasOnly([
+          'schemaVersion', 'kind', 'reportedName', 'displayName', 'appVersion', 'osVersion',
+          'lastSeenAt', 'capabilities', 'widgetCount', 'createdAt'
+        ]) &&
+        data.keys().hasAll(['schemaVersion', 'kind', 'reportedName', 'appVersion', 'osVersion',
+          'lastSeenAt', 'capabilities', 'createdAt']) &&
+        data.schemaVersion == 1 &&
+        data.kind in ['windows', 'android'] &&
+        validDeviceText(data.reportedName, 64) &&
+        (!('displayName' in data) || validDeviceText(data.displayName, 40)) &&
+        data.appVersion is string && data.appVersion.matches('^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$') &&
+        validDeviceText(data.osVersion, 64) &&
+        data.lastSeenAt is timestamp && data.createdAt is timestamp &&
+        validDeviceTokens(data.capabilities, 16) &&
+        (!('widgetCount' in data) || (data.widgetCount is int && data.widgetCount >= 0 && data.widgetCount <= 64));
+    }
+
+    function validDeviceLayout(data) {
+      return (!('monitor' in data) || data.monitor == null ||
+          (data.monitor is string && data.monitor.matches('^[A-Za-z0-9_.-]{1,64}$'))) &&
+        (!('x' in data) || (data.x is number && data.x >= -100000 && data.x <= 100000)) &&
+        (!('y' in data) || (data.y is number && data.y >= -100000 && data.y <= 100000)) &&
+        (!('width' in data) || (data.width is number && data.width > 0 && data.width <= 20000)) &&
+        (!('height' in data) || (data.height is number && data.height > 0 && data.height <= 20000)) &&
+        (!('layer' in data) || data.layer in ['desktop', 'topmost']) &&
+        (!('locked' in data) || data.locked is bool) &&
+        (!('opacity' in data) || (data.opacity is int && data.opacity >= 10 && data.opacity <= 100)) &&
+        (!('scale' in data) || (data.scale is int && data.scale >= 25 && data.scale <= 400)) &&
+        (!('items' in data) || validDeviceTokens(data.items, 32)) &&
+        // Theme overrides arrive in stage 2 (accent colour and font only).
+        (!('themeOverride' in data) || (data.themeOverride is map && data.themeOverride.size() == 0));
+    }
+
+    function validDeviceWidget(data) {
+      return data.keys().hasOnly([
+          'schemaVersion', 'kind', 'monitor', 'x', 'y', 'width', 'height', 'layer', 'locked',
+          'opacity', 'scale', 'items', 'themeOverride', 'version', 'updatedAt'
+        ]) &&
+        data.keys().hasAll(['schemaVersion', 'kind', 'x', 'y', 'width', 'height', 'layer', 'locked',
+          'opacity', 'scale', 'items', 'version', 'updatedAt']) &&
+        data.schemaVersion == 1 &&
+        data.kind is string && data.kind.matches('^[a-z0-9][a-z0-9-]{0,47}$') &&
+        validDeviceLayout(data) &&
+        data.version is int && data.version >= 1 &&
+        data.updatedAt == request.time;
+    }
+
+    function validDeviceChangeRequest(data) {
+      return data.keys().hasOnly([
+          'schemaVersion', 'widgetId', 'baseVersion', 'changes', 'status', 'requestedAt', 'resolvedAt', 'reason'
+        ]) &&
+        data.keys().hasAll(['schemaVersion', 'widgetId', 'baseVersion', 'changes', 'status', 'requestedAt']) &&
+        data.schemaVersion == 1 &&
+        data.widgetId is string && validDeviceWidgetId(data.widgetId) &&
+        data.baseVersion is int && data.baseVersion >= 0 &&
+        data.changes is map && data.changes.size() > 0 &&
+        data.changes.keys().hasOnly(['monitor', 'x', 'y', 'width', 'height', 'layer', 'locked',
+          'opacity', 'scale', 'items', 'themeOverride']) &&
+        validDeviceLayout(data.changes);
+    }
+
     function isRetiredServerProgramCollection(collection) {
       return collection == 'openrouter_daily_costs' ||
         collection == 'emoticonStudioRateLimits' ||
@@ -302,10 +383,56 @@ service cloud.firestore {
         allow get: if isOwner(userId);
       }
 
+      // Connected 그뚠뎃/그뚠앱 devices. Only the account owner writes: the device
+      // its report and widget copies, the web a display name or a removal.
+      // Operations admins may read and delete for support and account cleanup,
+      // never create or update. Allow-listed keys keep tokens, file paths, key
+      // URLs, serial numbers and memo text out of these documents.
+      // See docs/geuttun-3device-widget-plan.md.
+      match /devices/{deviceId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && validDeviceId(deviceId) &&
+          validDevice(request.resource.data) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.lastSeenAt == request.time;
+        allow update: if isOwner(userId) && validDevice(request.resource.data) &&
+          request.resource.data.kind == resource.data.kind &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          (request.resource.data.lastSeenAt == request.time ||
+            request.resource.data.lastSeenAt == resource.data.lastSeenAt);
+        allow delete: if isOwner(userId) || isAdmin();
+
+        match /widgets/{widgetId} {
+          allow read: if isOwner(userId) || isAdmin();
+          allow create: if isOwner(userId) && validDeviceWidgetId(widgetId) &&
+            validDeviceWidget(request.resource.data) && request.resource.data.version == 1;
+          allow update: if isOwner(userId) && validDeviceWidget(request.resource.data) &&
+            request.resource.data.version == resource.data.version + 1;
+          allow delete: if isOwner(userId) || isAdmin();
+        }
+
+        // Stage 4 (web control tower) writes these. The schema is fixed now so
+        // devices and the web agree on it before any UI exists.
+        match /changeRequests/{requestId} {
+          allow read: if isOwner(userId) || isAdmin();
+          allow create: if isOwner(userId) && requestId.matches('^[A-Za-z0-9_-]{1,64}$') &&
+            validDeviceChangeRequest(request.resource.data) &&
+            request.resource.data.status == 'pending' &&
+            request.resource.data.requestedAt == request.time &&
+            !('resolvedAt' in request.resource.data) && !('reason' in request.resource.data);
+          allow update: if isOwner(userId) && resource.data.status == 'pending' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolvedAt', 'reason']) &&
+            request.resource.data.status in ['applied', 'rejected'] &&
+            request.resource.data.resolvedAt == request.time &&
+            (!('reason' in request.resource.data) || validDeviceText(request.resource.data.reason, 200));
+          allow delete: if isOwner(userId) || isAdmin();
+        }
+      }
+
       match /{collectionId}/{document=**} {
         allow read, write: if (isOwner(userId) || isAdmin()) &&
           !isRetiredUserProgramCollection(collectionId) &&
-          collectionId != 'marketAccount' &&
+          collectionId != 'marketAccount' && collectionId != 'devices' &&
           collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications';
       }
     }

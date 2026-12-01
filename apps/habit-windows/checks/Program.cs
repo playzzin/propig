@@ -474,6 +474,16 @@ if (args is ["--widget-session-live", var phase, var directory, ..] &&
     WidgetSessionChecks.RunWindowsPhase(phase, directory, account: args.Length == 4);
     return;
 }
+if (args is ["--device-registry-emulator", var emulatorHost, var emulatorProject])
+{
+    await DeviceRegistryChecks.RunEmulator(emulatorHost, emulatorProject);
+    return;
+}
+if (args is ["--device-registry-payload", var devicePayload])
+{
+    DeviceRegistryChecks.WritePayload(devicePayload);
+    return;
+}
 if (args is ["--mirabox-special-live"])
 {
     await MiraBoxSpecialChecks.CheckInstalled();
@@ -483,6 +493,7 @@ StartupChecks.Run();
 WidgetSessionChecks.CheckPreferences();
 await WidgetLocalFirstChecks.Run();
 WidgetPlacementChecks.Run();
+await DeviceRegistryChecks.Run();
 WidgetSessionChecks.CheckMenuWidgets();
 Check(PcWidgetActions.IsLocalDockAction("explorer") && !PcWidgetActions.IsLocalDockAction("https://example.invalid/") &&
     !PcWidgetActions.IsLocalDockAction("share-on") && !PcWidgetActions.IsLocalDockAction("drive"),

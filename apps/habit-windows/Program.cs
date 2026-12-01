@@ -185,6 +185,7 @@ internal sealed partial class HabitApp
         refresh.Tick += async (_, _) =>
         {
             _ = pcWidgets.Refresh();
+            DeviceHeartbeat();
             if (busy || (firebase.Uid == null && date == FirebaseHabits.Today)) return;
             await Run(Read, "기록을 새로 불러오지 못했습니다.", paintBefore: false);
         };
@@ -229,6 +230,7 @@ internal sealed partial class HabitApp
         var lastStatus = status;
         var keepStatus = loaded && date == FirebaseHabits.Today && uid != null && book.Pending.Count == 0;
         PaintLocalHabits(uid, book, RecordDates(FirebaseHabits.Today).Distinct().ToArray());
+        DeviceHeartbeat();
         if (keepStatus) status = lastStatus;
         if (uid != null && (habitSync == null || habitSync.IsCompleted || syncingHabitsFor != uid))
         {

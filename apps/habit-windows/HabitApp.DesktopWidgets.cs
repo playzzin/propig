@@ -637,6 +637,7 @@ internal sealed partial class HabitApp
             changedParts.Clear();
             changedWindowOptions.Clear();
             changeSystemView = null;
+            NotifyDeviceLayoutChanged();
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
