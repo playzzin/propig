@@ -99,7 +99,13 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             clock.FontWeight = FontWeights.SemiBold;
             content.Children.Add(clock);
             date = AddPart("date", Label());
-            AddPart("weather", Label("현재 날씨를 확인할 수 없습니다."));
+            var weather = Label("현재 날씨를 확인할 수 없습니다.");
+            weather.VerticalAlignment = VerticalAlignment.Center;
+            weather.Margin = new Thickness(5, 0, 0, 0);
+            var unavailableWeather = new DockPanel();
+            unavailableWeather.Children.Add(UnavailableWeatherImage(28));
+            unavailableWeather.Children.Add(weather);
+            AddPart("weather", unavailableWeather);
             forecastDays = new UniformGrid { Rows = 1, Columns = 7, Margin = new Thickness(0, 2, 0, 6) };
             AutomationProperties.SetName(forecastDays, "7일 예보");
             AddPart("forecast", new StackPanel { Children = { Label("7일 예보"), forecastDays } });
@@ -263,6 +269,17 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
 
     private static string Stamp(DateTimeOffset time) => time.ToLocalTime().ToString("M월 d일 HH:mm:ss", Korean);
 
+    private static readonly Lazy<ImageBrush> UnavailableWeather = new(() =>
+    {
+        var source = new Uri("pack://application:,,,/ProPig.Habits;component/Assets/Weather/not-available.png");
+        var brush = new ImageBrush(BitmapFrame.Create(source)) { Stretch = Stretch.Uniform };
+        brush.Freeze();
+        return brush;
+    });
+
+    private static Border UnavailableWeatherImage(double size) => new()
+        { Background = UnavailableWeather.Value, Width = size, Height = size, IsHitTestVisible = false };
+
     private void RefreshForecastDates(DateOnly today)
     {
         if (forecastDays == null || forecastStart == today) return;
@@ -278,7 +295,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             name.SetResourceReference(TextBlock.ForegroundProperty, offset == 0 ? "HabitMint" : "HabitText");
             dateLabel.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             unavailable.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
-            var cell = new Border { Child = new StackPanel { Children = { name, dateLabel, unavailable } },
+            var cell = new Border { Child = new StackPanel { Children = { name, dateLabel, UnavailableWeatherImage(21), unavailable } },
                 BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 4, 0, 2) };
             cell.SetResourceReference(Border.BorderBrushProperty, offset == 0 ? "HabitMint" : "HabitLine");
             AutomationProperties.SetName(cell, day.ToString("M월 d일 dddd", Korean) + " · 예보 없음");

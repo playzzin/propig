@@ -1594,20 +1594,36 @@ async function checkResponsiveWidgets() {
       const asset = `widgets/mirabox/${name}-frames.png`;
       await context.route(fixtureOrigin + asset, route => route.fulfill({contentType: 'image/png', path: path.join(repo, 'public', asset)}));
     }
+    const weatherArt = new Map([
+      ['clear-day', ['clear-day', '맑음']], ['clear-night', ['clear-night', '맑음']],
+      ['partly-cloudy-day', ['partly-cloudy-day', '구름 조금']], ['partly-cloudy-night', ['partly-cloudy-night', '구름 조금']],
+      ['cloudy', ['overcast', '흐림']], ['fog', ['fog', '안개']], ['wind', ['wind', '바람']],
+      ['rain', ['rain', '비']], ['sleet', ['sleet', '진눈깨비']], ['snow', ['snow', '눈']], ['hail', ['hail', '우박']],
+      ['thunderstorm', ['thunderstorms-rain', '뇌우']], [null, ['not-available', '예보 없음']],
+    ]);
+    for (const [file] of weatherArt.values()) {
+      const asset = `widgets/weather/${file}.png`;
+      await context.route(fixtureOrigin + asset, route => route.fulfill({ contentType: 'image/png', path: path.join(repo, 'public', asset) }));
+    }
     const forecastDate = new Date('2026-11-21T23:41:00Z'); // Sunday, November 22 in Seoul.
     const seoulWeek = [
-      { icon: 'clear-day', sky: '맑음', high: 14, low: 5, rain: 0 },
-      { icon: 'partly-cloudy-day', sky: '구름 조금', high: 12, low: 4, rain: 10 },
-      { icon: 'cloudy', sky: '흐림', high: 11, low: 3, rain: 35 },
-      { icon: 'rain', sky: '비', high: 9, low: 2, rain: 80 },
-      { icon: 'wind', sky: '바람', high: 8, low: -1, rain: null },
-      { icon: 'snow', sky: '눈', high: 4, low: -3, rain: 65 },
-      { icon: 'clear-day', sky: '맑음', high: 10, low: 1, rain: 5 },
+      { icon: 'clear-day', high: 14, low: 5, rain: 0 },
+      { icon: 'partly-cloudy-day', high: 12, low: 4, rain: 10 },
+      { icon: 'cloudy', high: 11, low: 3, rain: 35 },
+      { icon: 'rain', high: 9, low: 2, rain: 80 },
+      { icon: 'wind', high: 8, low: -1, rain: null },
+      { icon: 'snow', high: 4, low: -3, rain: 65 },
+      { icon: 'clear-day', high: 10, low: 1, rain: 5 },
     ];
-    const busanWeek = [...seoulWeek];
-    busanWeek[0] = { icon: 'rain', sky: '비', high: 18, low: 9, rain: 95 };
-    const missingDay = { icon: null, sky: '예보 없음', high: null, low: null, rain: null };
-    busanWeek[6] = missingDay;
+    const missingDay = { icon: null, high: null, low: null, rain: null };
+    const busanWeek = [
+      { icon: 'fog', high: 18, low: 9, rain: 95 },
+      { ...seoulWeek[1], icon: 'clear-night' }, { ...seoulWeek[2], icon: 'partly-cloudy-night' },
+      { ...seoulWeek[3], icon: 'sleet' }, { ...seoulWeek[4], icon: 'hail' },
+      { ...seoulWeek[5], icon: 'thunderstorm' }, missingDay,
+    ];
+    const busanCurrentIcon = 'rain'; // At 08:41 the current icon differs from the noon icon in the first card.
+    assert.deepEqual(new Set([...seoulWeek, ...busanWeek].map(day => day.icon)), new Set(weatherArt.keys()));
     const stations = new Map([['47108', seoulWeek], ['47153', busanWeek]]);
     await context.route('https://api.brightsky.dev/weather?*', route => {
       const station = new URL(route.request().url()).searchParams.get('wmo_station_id');
@@ -1617,7 +1633,7 @@ async function checkResponsiveWidgets() {
       response.weather.forEach((hour, index) => {
         const date = days[Math.floor(index / 24)];
         hour.temperature = index % 24 < 7 ? date.low : date.high;
-        hour.icon = date.icon;
+        hour.icon = station === '47153' && index === 8 ? busanCurrentIcon : date.icon;
         hour.precipitation_probability_6h = date.rain;
       });
       return route.fulfill({ json: response, headers: { 'Access-Control-Allow-Origin': '*' } });
@@ -1974,12 +1990,26 @@ async function checkResponsiveWidgets() {
     await hide();
     assert.equal(await page.getByRole('columnheader').count(), 7);
 
-    async function checkWeek(target, days, archived = false) {
+    async function checkWeatherImage(container, condition) {
+      const [file, label] = weatherArt.get(condition);
+      const image = container.getByRole('img', { name: label, exact: true });
+      assert(await image.isVisible(), label + ' is visible');
+      const actual = await image.evaluate(async element => {
+        if (!(element instanceof HTMLImageElement)) return null;
+        await element.decode();
+        return [element.currentSrc, element.alt, element.naturalWidth, element.naturalHeight];
+      });
+      const size = file === 'wind' ? 256 : 192;
+      assert.deepEqual(actual, [fixtureOrigin + 'widgets/weather/' + file + '.png', label, size, size], label + ' local artwork');
+    }
+
+    async function checkWeek(target, days, { archived = false, currentIcon = archived ? days.at(-1).icon : days[0].icon } = {}) {
       const list = target.getByRole('list', { name: archived ? '저장된 7일 예보' : '7일 예보', exact: true });
       const items = list.getByRole('listitem');
       const high = days[0].high === null ? '—' : days[0].high + '°';
       await items.first().locator('[data-reading="high"]').filter({ hasText: new RegExp('^' + high + '$') }).waitFor();
       assert.equal(await items.count(), 7);
+      await checkWeatherImage(target.locator('[data-widget-part="weather"]'), currentIcon);
       const readings = [['high', '최고 기온', '°'], ['low', '최저 기온', '°'], ['rain', '최대 강수확률', '%']];
       for (const [index, day] of days.entries()) {
         const item = items.nth(index), date = item.locator('time');
@@ -1990,7 +2020,7 @@ async function checkResponsiveWidgets() {
         const weekday = !archived && !index ? '오늘' : '일월화수목금토'[index];
         assert.equal(await date.locator('b').innerText(), weekday);
         assert((await date.innerText()).includes(String(22 + index)), iso + ' shows its day of month');
-        assert(await item.getByRole('img', { name: day.sky, exact: true }).locator('svg').isVisible());
+        await checkWeatherImage(item, day.icon);
         const snapshot = await item.ariaSnapshot();
         for (const [kind, label, unit] of readings) {
           const value = day[kind] === null ? '—' : day[kind] + unit;
@@ -2013,10 +2043,14 @@ async function checkResponsiveWidgets() {
             || box.right > innerWidth + 1 || (firstScreen && (top < -1 || box.bottom > innerHeight + 1)))
             issues.push(`${date} occupies (${Math.round(box.left)},${Math.round(box.top)})–(${Math.round(box.right)},${Math.round(box.bottom)})`);
           right = box.right;
-          for (const content of tile.querySelectorAll('time b, time span, [role="img"] svg, [data-reading]')) {
-            if (!content.checkVisibility()) continue;
+          for (const content of tile.querySelectorAll('time b, time span, img, [data-reading]')) {
+            if (!content.checkVisibility({ visibilityProperty: true })) {
+              if (content instanceof HTMLImageElement) issues.push(date + ' hidden ' + content.alt);
+              continue;
+            }
             const edge = content.getBoundingClientRect();
-            if (edge.width < 1 || edge.left < box.left - 1 || edge.right > box.right + 1) issues.push(date + ' ' + content.textContent);
+            if (edge.width < 1 || edge.height < 1 || edge.left < box.left - 1 || edge.right > box.right + 1
+              || edge.top < box.top - 1 || edge.bottom > box.bottom + 1) issues.push(date + ' ' + (content.alt || content.textContent));
           }
         }
         for (const element of [week, week.closest('main'), document.scrollingElement]) {
@@ -2024,6 +2058,10 @@ async function checkResponsiveWidgets() {
         }
         if (firstScreen) {
           const panel = week.closest('[aria-label="시계와 날씨"]');
+          const artwork = panel.querySelector('[data-widget-part="weather"] img');
+          const current = artwork.getBoundingClientRect();
+          if (!artwork.checkVisibility({ visibilityProperty: true }) || !current.width || !current.height || current.top < -1 || current.left < -1
+            || current.right > innerWidth + 1 || current.bottom > innerHeight + 1) issues.push('current weather image');
           for (const control of panel.querySelectorAll('select, button, summary')) {
             const rect = control.getBoundingClientRect();
             const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -2092,7 +2130,7 @@ async function checkResponsiveWidgets() {
     await publicClock.clock.setFixedTime(new Date('2026-12-01T00:41:00Z'));
     await render(publicClock, 'pc-board', false);
     await publicClock.getByRole('status').filter({ hasText: '오프라인 · 저장된 예보' }).waitFor();
-    const archived = await checkWeek(publicClock, seoulWeek, true);
+    const archived = await checkWeek(publicClock, seoulWeek, { archived: true });
     await checkWeekViewport(archived, false);
     assert.equal(await publicClock.getByRole('button', { name: '시계·날씨', exact: true }).getAttribute('aria-current'), 'page');
     await publicClock.getByText('예보 정보', { exact: true }).click();
@@ -2111,12 +2149,12 @@ async function checkResponsiveWidgets() {
     const signedCity = signedClock.getByRole('combobox', { name: '예보 지역' });
     const [changedCity] = await Promise.all([weatherRequest(signedClock), signedCity.selectOption({ label: '부산' })]);
     assert.equal(new URL(changedCity.url()).searchParams.get('wmo_station_id'), '47153');
-    await checkWeek(signedClock, busanWeek);
+    await checkWeek(signedClock, busanWeek, { currentIcon: busanCurrentIcon });
     assert.deepEqual(await signedClock.evaluate(() => window.weatherWrites), [['users/widget-fixture/pcWidgetSettings/weather', { station: '47153' }]]);
     assert.equal(await page.getByRole('combobox', { name: '예보 지역' }).inputValue(), '47108', 'guest city stays independent');
     await signedClock.close();
     await page.evaluate(() => { window.memoAuth.currentUser = { uid: 'widget-fixture' }; });
-    console.log('PASS Chromium seven-day weather strip, zoomed layouts, guest, signed-in and public views, date and forecast settings, city change, refresh and archived offline cache.');
+    console.log('PASS Chromium seven-day forecast, 13 local weather images, zoomed layouts, guest, signed-in and public views, date and forecast settings, city change, refresh and archived offline cache.');
 
     await render(page, 'mirabox');
     const lastKey = page.getByRole('button', { name: '32번 키, 폴더 실행 확인' });

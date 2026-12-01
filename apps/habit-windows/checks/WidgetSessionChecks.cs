@@ -415,6 +415,10 @@ internal static partial class WidgetSessionChecks
                 .Select(offset => today.AddDays(offset).ToString("M월 d일 dddd", korean) + " · 예보 없음")) &&
             cells.All(cell => Visuals<TextBlock>(cell).Any(label => label.Text == "—")),
             "A disconnected clock must still show one ordered KST week and identify unavailable forecasts.");
+        var weatherImages = Visuals<Border>(Local("clock")).Select(border => border.Background).OfType<ImageBrush>()
+            .Select(brush => brush.ImageSource).ToArray();
+        Check(weatherImages.Length == 8 && weatherImages[0] is System.Windows.Media.Imaging.BitmapSource { PixelWidth: 192, PixelHeight: 192 } &&
+            weatherImages.All(source => source == weatherImages[0]), "The disconnected clock must share the packaged Rainmeter artwork across current weather and seven days.");
         var initialSample = Text("system", "이 PC 측정");
         clock.SetWidgetCollapsed(true);
         system.SetWidgetCollapsed(true);

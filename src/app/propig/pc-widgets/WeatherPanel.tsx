@@ -2,10 +2,7 @@
 
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
-import {
-  Cloud, CloudFog, CloudHail, CloudLightning, CloudMoon, CloudOff, CloudRain, CloudSnow, CloudSun,
-  Droplet, MapPin, Moon, RefreshCw, Sun, Wind, type LucideIcon,
-} from 'lucide-react';
+import { Droplet, MapPin, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
 import { ClockFace } from './ClockCalendar';
@@ -109,16 +106,17 @@ function useCityWeather(city: ForecastCity | null) {
   return { ...reading, refresh };
 }
 
-const symbols: Record<WeatherIcon, [string, LucideIcon]> = {
-  'clear-day': ['맑음', Sun], 'clear-night': ['맑음', Moon],
-  'partly-cloudy-day': ['구름 조금', CloudSun], 'partly-cloudy-night': ['구름 조금', CloudMoon],
-  cloudy: ['흐림', Cloud], fog: ['안개', CloudFog], wind: ['바람', Wind], rain: ['비', CloudRain],
-  sleet: ['진눈깨비', CloudSnow], snow: ['눈', CloudSnow], hail: ['우박', CloudHail], thunderstorm: ['뇌우', CloudLightning],
+const symbols: Record<WeatherIcon | 'unknown', [label: string, artwork: string]> = {
+  'clear-day': ['맑음', 'clear-day'], 'clear-night': ['맑음', 'clear-night'],
+  'partly-cloudy-day': ['구름 조금', 'partly-cloudy-day'], 'partly-cloudy-night': ['구름 조금', 'partly-cloudy-night'],
+  cloudy: ['흐림', 'overcast'], fog: ['안개', 'fog'], wind: ['바람', 'wind'], rain: ['비', 'rain'],
+  sleet: ['진눈깨비', 'sleet'], snow: ['눈', 'snow'], hail: ['우박', 'hail'],
+  thunderstorm: ['뇌우', 'thunderstorms-rain'], unknown: ['예보 없음', 'not-available'],
 };
 function Sky({ code }: { code?: WeatherIcon | null }) {
-  const [label, Icon] = code ? symbols[code] : ['예보 없음', CloudOff] as const;
-  return <span className={styles.sky} data-sky={code ?? 'unknown'} role="img" aria-label={label} title={label}>
-    <Icon aria-hidden="true" />
+  const [label, artwork] = symbols[code ?? 'unknown'];
+  return <span className={styles.sky} role="presentation" title={label}>
+    <img src={`/widgets/weather/${artwork}.png`} alt={label} width={32} height={32} />
   </span>;
 }
 const degrees = (value: number | null) => value === null ? '—' : Math.round(value) + '°';
@@ -184,7 +182,7 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
               <strong className={styles.temperature} aria-label={'예보 기온 ' + (current?.temperature == null ? '자료 없음' : degrees(current.temperature))}>
                 {degrees(current?.temperature ?? null)}
               </strong>
-              <span>{current?.icon ? symbols[current.icon][0] : '예보 없음'}</span>
+              <span aria-hidden="true">{symbols[current?.icon ?? 'unknown'][0]}</span>
             </div>
           </div>
           {current && currentLabel !== '현재 시각 예보' &&
