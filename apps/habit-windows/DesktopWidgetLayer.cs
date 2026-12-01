@@ -28,6 +28,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
     private readonly Func<nint> foregroundWindow;
     private readonly Func<nint> iconHostWindow;
     private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+    private readonly uint widgetThread = GetCurrentThreadId();
     private static readonly uint TaskbarCreated = RegisterWindowMessage("TaskbarCreated");
     private readonly DispatcherTimer delayed = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
     private DispatcherOperation? pending;
@@ -172,7 +173,8 @@ internal sealed class DesktopWidgetLayer : IDisposable
         var (fullScreen, monitor) = InspectForeground(external ? foreground : 0, foregroundThread, process, shellProcess);
         fullScreenMonitor = monitor;
         var desktopBelowFullScreen = fullScreen == 0 || iconHost != 0 && IsAbove(fullScreen, iconHost);
-        var belowFullScreen = fullScreen != 0 && IsTopmost(fullScreen) ? -2 : fullScreen; // HWND_NOTOPMOST or behind an ordinary HWND.
+        var fullScreenIsTopmost = fullScreen != 0 && IsTopmost(fullScreen);
+        var belowFullScreen = fullScreenIsTopmost ? -2 : fullScreen; // HWND_NOTOPMOST or behind an ordinary HWND.
 
         desktopWindows.Clear();
         foreach (var window in windows)
@@ -182,19 +184,17 @@ internal sealed class DesktopWidgetLayer : IDisposable
             var covered = fullScreenMonitor != 0 && MonitorFromWindow(hwnd, 0) == fullScreenMonitor;
             if (covered)
             {
-                // Move the native HWND only. WPF Topmost still records the user's preference.
-                if (IsTopmost(hwnd) && !Place(hwnd, belowFullScreen)) return;
+                // Yield before ordinary desktop placement. WPF Topmost still records the preference.
+                if ((IsTopmost(hwnd) || !fullScreenIsTopmost && IsAbove(hwnd, fullScreen)) &&
+                    !Place(hwnd, belowFullScreen, yieldingToFullScreen: true)) return;
                 // Explorer can be absent or temporarily above the full-screen app.
-                if (!desktopBelowFullScreen)
-                {
-                    if (IsAbove(hwnd, fullScreen) && !Place(hwnd, fullScreen)) return;
-                    continue;
-                }
+                if (!desktopBelowFullScreen) continue;
             }
             else if (window.Topmost)
             {
                 // Explorer can move a pinned HWND into its ordinary band during a foreground switch.
-                if (!IsTopmost(hwnd) && !Place(hwnd, -1)) return; // HWND_TOPMOST
+                // A deferred restoration must not block suppression on a different monitor.
+                if (!IsTopmost(hwnd)) Place(hwnd, -1); // HWND_TOPMOST
                 continue;
             }
             if (iconHost != 0 && hwnd != selected) desktopWindows.Add(hwnd);
@@ -224,11 +224,31 @@ internal sealed class DesktopWidgetLayer : IDisposable
             above = hwnd;
         }
 
-        bool Place(nint hwnd, nint above)
+        bool Place(nint hwnd, nint above, bool yieldingToFullScreen = false)
         {
             if (foregroundWindow() != foreground) { QueueArrange(); return false; }
-            if (IsInputInProgress(foregroundThread)) { delayed.Start(); return false; }
+            if (InputBlocksPlacement(foregroundThread, process, selected, yieldingToFullScreen)) { delayed.Start(); return false; }
             return SetWindowPos(hwnd, above, 0, 0, 0, 0, PlaceFlags);
+        }
+    }
+
+    private bool InputBlocksPlacement(uint thread, uint process, nint selected, bool yieldingToFullScreen)
+    {
+        var hasGuiInput = TryReadGuiThreadInfo(thread, out var foreground) && HasGuiInput(foreground);
+        // A game can keep capture indefinitely. A no-activate move behind it can
+        // yield without interrupting its capture, menus or a widget's own drag.
+        var externalCapture = yieldingToFullScreen && hasGuiInput && foreground.Capture != 0 &&
+            (foreground.Flags & GuiInteraction) == 0 && OwnsExternalCapture(foreground.Capture);
+        if (!externalCapture && (hasGuiInput || IsMouseButtonDown())) return true;
+        return thread != widgetThread && TryReadGuiThreadInfo(widgetThread, out var widget) &&
+            ((widget.Flags & GuiInteraction) != 0 || widget.Capture != 0 && (!externalCapture || widget.Capture != foreground.Capture));
+
+        bool OwnsExternalCapture(nint capture)
+        {
+            var owner = GetAncestor(capture, RootOwner);
+            if (owner == selected) return true;
+            if (handles.ContainsValue(owner)) return false;
+            return GetWindowThreadProcessId(capture, out var captureProcess) != 0 && captureProcess == process;
         }
     }
 
@@ -287,13 +307,22 @@ internal sealed class DesktopWidgetLayer : IDisposable
         return false;
     }
 
-    internal static bool IsInputInProgress(uint thread = 0)
+    internal static bool IsInputInProgress(uint thread = 0) =>
+        IsMouseButtonDown() || TryReadGuiThreadInfo(thread, out var info) && HasGuiInput(info);
+
+    private static bool HasGuiInput(GuiThreadInfo info) => info.Capture != 0 || (info.Flags & GuiInteraction) != 0;
+
+    private static bool IsMouseButtonDown()
     {
         const int left = 1, right = 2, middle = 4, x1 = 5, x2 = 6;
-        if (GetAsyncKeyState(left) < 0 || GetAsyncKeyState(right) < 0 || GetAsyncKeyState(middle) < 0 ||
-            GetAsyncKeyState(x1) < 0 || GetAsyncKeyState(x2) < 0) return true;
-        var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
-        return GetGUIThreadInfo(thread, ref info) && (info.Capture != 0 || (info.Flags & GuiInteraction) != 0);
+        return GetAsyncKeyState(left) < 0 || GetAsyncKeyState(right) < 0 || GetAsyncKeyState(middle) < 0 ||
+            GetAsyncKeyState(x1) < 0 || GetAsyncKeyState(x2) < 0;
+    }
+
+    private static bool TryReadGuiThreadInfo(uint thread, out GuiThreadInfo info)
+    {
+        info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
+        return GetGUIThreadInfo(thread, ref info);
     }
 
     internal static nint FindIconHost()
@@ -354,6 +383,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out NativeRect rect);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out NativeRect value, int size);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint command);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern uint GetWindowLong(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern uint SetWindowLong(nint hwnd, int index, uint value);

@@ -287,14 +287,13 @@ internal static class DesktopLayerChecks
                 Assert(DesktopWidgetLayer.IsInputInProgress(thread) && GetCapture() == cover.Handle,
                     "The fixture must hold native input capture before entering full screen");
                 Position(cover.Handle, primary.Pixels, 0);
-                Pump(350);
-                Assert(NativeTopmost(pinned) && GetFocus() == cover.Handle && GetCapture() == cover.Handle,
-                    "Entering full screen during capture must defer placement and preserve input focus");
+                Wait(() => !NativeTopmost(pinned) && !NativeTopmost(hidden) && !NativeTopmost(minimized),
+                    "External capture must allow full-screen suppression to finish");
+                Assert(GetFocus() == cover.Handle && GetCapture() == cover.Handle,
+                    "Suppressing widgets must preserve the full-screen app's input focus and capture");
             }
             finally { ReleaseCapture(); }
 
-            Wait(() => !NativeTopmost(pinned) && !NativeTopmost(hidden) && !NativeTopmost(minimized),
-                "Releasing capture must let the location event's placement catch up");
             Assert(IsAbove(cover.Handle, Handle(pinned)) && IsAbove(cover.Handle, Handle(regular)) &&
                 pinned.Topmost && pinned.IsVisible && GetFocus() == cover.Handle,
                 "Same-monitor widgets must be behind full screen without changing pin preference, visibility or focus");
@@ -302,7 +301,24 @@ internal static class DesktopLayerChecks
             regular.Topmost = true;
             Wait(() => !NativeTopmost(regular), "A new pin preference must also yield during full screen");
             regular.Topmost = false;
-            Console.WriteLine("PASS framed maximize, near-full-screen, borderless full screen and capture deferral without focus changes.");
+
+            Position(cover.Handle, NearFullScreen(primary), 0);
+            Wait(() => NativeTopmost(pinned), "The pin must be restored before staging widget capture");
+            var widgetHandle = Handle(regular);
+            SetFocus(widgetHandle);
+            SetCapture(widgetHandle);
+            try
+            {
+                Assert(GetCapture() == widgetHandle, "The widget fixture must hold native capture");
+                var widgetFocus = GetFocus();
+                Position(cover.Handle, primary.Pixels, 0);
+                Pump(350);
+                Assert(NativeTopmost(pinned) && GetFocus() == widgetFocus && GetCapture() == widgetHandle,
+                    "A widget's own capture must defer suppression and preserve focus");
+            }
+            finally { ReleaseCapture(); }
+            Wait(() => !NativeTopmost(pinned), "Releasing widget capture must let suppression catch up");
+            Console.WriteLine("PASS framed maximize, borderless full screen, external capture and widget capture without focus changes.");
 
             using (var dialog = new HwndSource(new HwndSourceParameters("Owned settings fixture")
                 { WindowStyle = visiblePopup, ParentWindow = cover.Handle }))
@@ -339,7 +355,16 @@ internal static class DesktopLayerChecks
 
             if (other != null)
             {
-                Position(cover.Handle, other.Pixels, 0);
+                SetFocus(cover.Handle);
+                SetCapture(cover.Handle);
+                try
+                {
+                    Position(cover.Handle, other.Pixels, 0);
+                    Wait(() => !NativeTopmost(neighbor!), "Deferred pin restoration must not block suppression on the new monitor");
+                    Assert(!NativeTopmost(pinned) && GetFocus() == cover.Handle && GetCapture() == cover.Handle,
+                        "The old pin's restoration must remain deferred without disturbing the external capture");
+                }
+                finally { ReleaseCapture(); }
                 Wait(() => NativeTopmost(pinned) && !NativeTopmost(neighbor!), "Moving full screen must restore and suppress the respective monitor pins");
                 Assert(IsAbove(cover.Handle, Handle(neighbor!)), "The pin on the new monitor must be behind the cover");
                 MoveWidget(pinned, other);
