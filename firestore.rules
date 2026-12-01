@@ -383,10 +383,12 @@ service cloud.firestore {
         allow get: if isOwner(userId);
       }
 
-      // Connected 그뚠뎃/그뚠앱 devices. The device owns its report and widget
-      // copies; the web may only rename (displayName) or remove the entry.
-      // Allow-listed keys keep tokens, file paths, key URLs, serial numbers and
-      // memo text out of these documents. See docs/geuttun-3device-widget-plan.md.
+      // Connected 그뚠뎃/그뚠앱 devices. Only the account owner writes: the device
+      // its report and widget copies, the web a display name or a removal.
+      // Operations admins may read and delete for support and account cleanup,
+      // never create or update. Allow-listed keys keep tokens, file paths, key
+      // URLs, serial numbers and memo text out of these documents.
+      // See docs/geuttun-3device-widget-plan.md.
       match /devices/{deviceId} {
         allow read: if isOwner(userId) || isAdmin();
         allow create: if isOwner(userId) && validDeviceId(deviceId) &&

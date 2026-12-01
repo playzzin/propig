@@ -39,11 +39,11 @@ async function loadModule(path, modules) {
   return exports;
 }
 
-function createClient(accountUid) {
+function createClient(accountUid, claims = claimsFor(accountUid)) {
   const app = initializeApp({ projectId, apiKey: 'demo-key', appId: 'demo-app' }, randomUUID());
   const db = firestore.getFirestore(app, databaseId);
   apps.push({ app, db });
-  firestore.connectFirestoreEmulator(db, '127.0.0.1', 8191, { mockUserToken: claimsFor(accountUid) });
+  firestore.connectFirestoreEmulator(db, '127.0.0.1', 8191, { mockUserToken: claims });
   return db;
 }
 
@@ -254,11 +254,37 @@ try {
   assert.equal((await getDocs(requests)).size, 0, 'change requests are removed');
   await allowed(setDoc(deviceRef, device()), 'device reappears when it reconnects');
 
+  // --- Operations admin: read and delete for support and account cleanup, never create or update ---
+  const admin = createClient('device-admin-' + randomUUID(), { sub: 'device-admin', admin: true, role: 'admin' });
+  const adminDevice = hexId();
+  const adminDeviceRef = doc(owner, 'users', uid, 'devices', adminDevice);
+  await allowed(setDoc(adminDeviceRef, device()), 'owner creates a device for the admin checks');
+  await allowed(setDoc(doc(adminDeviceRef, 'widgets', 'clock'), widget()), 'owner creates a widget for the admin checks');
+  const pendingRequest = await addDoc(collection(adminDeviceRef, 'changeRequests'), request);
+  const asAdmin = (...path) => doc(admin, 'users', uid, 'devices', adminDevice, ...path);
+  await allowed(getDoc(asAdmin()), 'admin reads a device');
+  await allowed(getDocs(collection(admin, 'users', uid, 'devices')), 'admin lists devices');
+  await allowed(getDocs(collection(asAdmin(), 'widgets')), 'admin lists widget copies');
+  await allowed(getDocs(collection(asAdmin(), 'changeRequests')), 'admin lists change requests');
+  await denied(setDoc(doc(admin, 'users', uid, 'devices', hexId()), device()), 'admin cannot create a device');
+  await denied(updateDoc(asAdmin(), { displayName: '관리자 변경' }), 'admin cannot rename a device');
+  await denied(updateDoc(asAdmin(), { lastSeenAt: serverTimestamp() }), 'admin cannot refresh a device');
+  await denied(setDoc(asAdmin('widgets', 'system'), widget({ kind: 'system' })), 'admin cannot create a widget copy');
+  await denied(setDoc(asAdmin('widgets', 'clock'), widget({ x: 99, version: 2 })), 'admin cannot update a widget copy');
+  await denied(addDoc(collection(asAdmin(), 'changeRequests'), request), 'admin cannot create a change request');
+  await denied(updateDoc(asAdmin('changeRequests', pendingRequest.id), { status: 'applied', resolvedAt: serverTimestamp() }), 'admin cannot resolve a change request');
+  await denied(getDocs(collection(other, 'users', uid, 'devices', adminDevice, 'changeRequests')), 'another account lists change requests');
+  await denied(deleteDoc(doc(other, 'users', uid, 'devices', adminDevice, 'changeRequests', pendingRequest.id)), 'another account deletes a change request');
+  await allowed(devices.removeDevice(admin, uid, adminDevice), 'admin removes a device with its children');
+  assert.equal((await getDoc(adminDeviceRef)).exists(), false);
+  assert.equal((await getDocs(collection(adminDeviceRef, 'widgets'))).size, 0);
+  assert.equal((await getDocs(collection(adminDeviceRef, 'changeRequests'))).size, 0);
+
   // Existing user collections keep their behaviour.
   await allowed(setDoc(doc(owner, 'users', uid, 'habitTracker', 'workspace'), { records: {} }), 'other user collections still work');
   await denied(setDoc(doc(other, 'users', uid, 'habitTracker', 'workspace'), { records: {} }), 'other user collections stay private');
 
-  console.log('PASS Firestore emulator: device registry owner access, cross-account denial, forbidden fields, widget versions, change requests, Android registration and removal');
+  console.log('PASS Firestore emulator: device registry owner access, admin read/delete only, cross-account denial, forbidden fields, widget versions, change requests, Android registration and removal');
 } finally {
   await Promise.all(apps.map(async ({ app, db }) => {
     await firestore.terminate(db);
