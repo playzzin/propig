@@ -27,7 +27,7 @@ internal static class MiraBoxStage3Checks
         await CheckSync(root);
         await CheckMonitors(root);
         await CheckNativeTargets(Directory.CreateDirectory(Path.Combine(root, "native-targets")).FullName);
-        Console.WriteLine("PASS MiraBox opt-in switching and same-XL read-back, stale/changed/vendor/timeout recovery, local preference isolation and monitor placement fallbacks.");
+        Console.WriteLine("PASS MiraBox opt-in switching and same-XL read-back, stale/changed/vendor/timeout recovery, local preference isolation and explicit monitor placement.");
     }
 
     private const string SettingsApp = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
@@ -289,22 +289,27 @@ internal static class MiraBoxStage3Checks
             "Unverified window placement reports status without launching twice.");
         confirmed = true;
         inventory = [primary];
-        Check((await Press(display.Id)).Contains(primary.Label) && placed.Count == 4 && reopened.Read().MonitorId == display.Id,
-            "A disconnected saved display routes to the fallback while preserving its stable ID.");
+        Check(await Press(display.Id) == PcMiraBoxMonitor.Disconnected && placed.Count == 3 && sent.Count == 0 &&
+            reopened.Read().MonitorId == display.Id && monitor.Settings(false, display.Id, primary.Handle).EffectiveMonitorId == null,
+            "A disconnected explicit display blocks the launch and preserves the selection for reconnection.");
         inventory = [];
-        Check((await Press(display.Id)).Contains("위치를 확인하지 못했습니다") && sent.Count == 1,
-            "No trackable screens leaves Windows placement and a single dispatch.");
-        inventory = [display];
+        Check(await Press(display.Id) == PcMiraBoxMonitor.Disconnected && sent.Count == 0,
+            "An explicit display is required even when Windows enumerates no trackable screens.");
+        Check((await Press(null)).Contains("위치를 확인하지 못했습니다") && sent.Count == 1,
+            "Automatic placement still uses a single normal launch if no trackable display exists.");
+        inventory = [display, primary];
         var unsupported = new PcMiraBoxMonitor(() => inventory, _ => null);
-        Check((await reader.PressLocalOnMonitor(revision, 0, () => true, _ => false, unsupported, display.Id)).Contains("이 브라우저에서는") &&
-            sent.Count == 2, "An unsupported browser falls back to the existing shell handler exactly once.");
+        Check((await reader.PressLocalOnMonitor(revision, 0, () => true, _ => false, unsupported, display.Id)).Contains("지정한 모니터") &&
+            sent.Count == 1, "An unsupported browser cannot silently ignore an explicit display.");
+        Check((await reader.PressLocalOnMonitor(revision, 0, () => true, _ => false, unsupported, null)).Contains("기본 브라우저") &&
+            sent.Count == 2, "Automatic placement allows one shell launch for an unsupported browser.");
 
         var disconnected = new PcMiraBoxMonitor(() => inventory, _ => executable, (_, _, _) =>
         {
             inventory = [];
             return Task.FromResult(false);
         });
-        Check((await reader.PressLocalOnMonitor(revision, 0, () => true, _ => false, disconnected, display.Id)).Contains("열린 창의 위치") &&
+        Check((await reader.PressLocalOnMonitor(revision, 0, () => true, _ => false, disconnected, display.Id)).Contains("실행 중 선택한 모니터 연결이 끊겼습니다") &&
             sent.Count == 2, "A display removed after launch reports uncertain placement without relaunching.");
         inventory = [display];
         var edited = new PcMiraBoxMonitor(() => inventory, _ =>
@@ -322,6 +327,12 @@ internal static class MiraBoxStage3Checks
             PcMiraBoxMonitor.MatchesIdentity(image, group, otherImage, group, () => null, false) &&
             !PcMiraBoxMonitor.MatchesIdentity(image, group, image, group, () => "Different.Group", true),
             "Full executable paths and explicit window/process groups distinguish lookalikes and unrelated shortcut windows.");
+        var page = new Uri("http://127.0.0.1:3002/propig");
+        Check(PcMiraBoxMonitor.MatchesBrowserAddress(page, "127.0.0.1:3002/propig", allowElision: true) &&
+            !PcMiraBoxMonitor.MatchesBrowserAddress(page, "127.0.0.1:3002/admin", allowElision: true) &&
+            !PcMiraBoxMonitor.MatchesBrowserAddress(page, "127.0.0.1:3000/propig", allowElision: true) &&
+            !PcMiraBoxMonitor.MatchesBrowserAddress(page, "https://127.0.0.1:3002/propig"),
+            "An unfocused browser window can match its exact requested address without matching a different app or route.");
     }
 
     private static string ProbeTitle(string id, int number) => $"ProPig MiraBox display fixture {id}/{number}";
@@ -515,10 +526,10 @@ internal static class MiraBoxStage3Checks
             bool disconnected = false;
             var changing = new PcMiraBoxMonitor(() => PcMiraBoxMonitor.ReadDisplays()
                 .Where(screen => !disconnected || screen.Id != target.Id).ToArray());
-            var fallback = await changing.LaunchOnDisplay(Probe(tokens[6], "single"), "앱", target.Id, UnexpectedStart, () => true,
+            var refused = await changing.LaunchOnDisplay(Probe(tokens[6], "single"), "앱", target.Id, UnexpectedStart, () => true,
                 () => { disconnected = true; return null; }, hostMonitor: primary.Handle);
-            Check(fallback == $"{primary.Label}에서 창을 확인했습니다." && ScreenOf(Window(tokens[6])) == primary.DeviceName,
-                "A simulated disconnect after dispatch routes to the actual fallback screen. " + fallback);
+            Check(refused == PcMiraBoxMonitor.Disconnected && Window(tokens[6]) == 0,
+                "A simulated disconnect immediately before dispatch does not open a window elsewhere. " + refused);
             var firstResult = await OpenFolder(firstFolder, primary.Id);
             Check(firstResult == $"{primary.Label}에서 창을 확인했습니다." && ScreenOf(FolderWindow(firstFolder)) == primary.DeviceName,
                 "The first isolated Explorer folder opens on the primary screen. " + firstResult);

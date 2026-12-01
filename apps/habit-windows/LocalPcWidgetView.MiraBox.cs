@@ -76,6 +76,7 @@ internal sealed partial class LocalPcWidgetView
         var normal = deck.Status?.GitHubFooter ?? (deck.UnavailableReason == "unsupported-device" ? PcMiraBoxDevice.Reader.UnsupportedDevice :
             !deck.HasPage ? "Stream Dock에서 MiraBox XL 장면을 선택해 주세요." :
             deck.Slots.Length == 0 ? "이 페이지에 설정된 버튼이 없습니다." : string.Join(" · ", footer));
+        if (config is { MonitorId: not null, EffectiveMonitorId: null }) normal = PcMiraBoxMonitor.Disconnected;
         if (canRun?.Invoke() != true) normal = "Windows 동작을 사용하려면 기존 계정으로 연결해 주세요.";
         skin.Footer.Text = (IsRunning || miraFeedbackTimer?.IsEnabled == true) && result.Text.Length > 0 ? result.Text : normal;
         skin.Footer.ToolTip = skin.Footer.Text;
@@ -249,13 +250,13 @@ internal sealed partial class LocalPcWidgetView
             monitorOffset = RevealOffset(monitorOffset, selected, monitors.Length);
         }
         monitorOffset = Math.Min(monitorOffset, MaxOffset(monitors.Length));
-        skin!.MonitorTitle.ToolTip = selected < 0 ? "연결된 화면 확인 불가" :
-            $"실행 화면 · {monitors[selected].Label} ({(config?.MonitorId == null ? "자동" : config.MonitorId == effectiveMonitor ? "선택됨" : "대체 화면")})";
+        skin!.MonitorTitle.ToolTip = selected < 0
+            ? config?.MonitorId == null ? "연결된 화면을 확인할 수 없습니다." : PcMiraBoxMonitor.Disconnected
+            : $"실행 화면 · {monitors[selected].Label} ({(config?.MonitorId == null ? "자동" : "선택됨")})";
         for (int i = monitorOffset; i < Math.Min(monitors.Length, monitorOffset + MiraTabsPerPage); i++)
         {
             var display = monitors[i];
-            var name = display.Label + (i == selected ? config?.MonitorId == null ? " · 자동 실행 화면" :
-                display.Id == config.MonitorId ? " · 선택됨" : " · 대체 실행 화면" : "");
+            var name = display.Label + (i == selected ? config?.MonitorId == null ? " · 자동 실행 화면" : " · 선택됨" : "");
             var button = skin.Chip(display.Label, name, () => Run("mira-monitor/" + display.Id), id: display.Id);
             button.Margin = new Thickness(0, 0, 3, 0);
             MiraBoxSkin.MarkSelected(button, i == selected);
