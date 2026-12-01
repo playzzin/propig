@@ -29,6 +29,7 @@ type Bridge = {
   postMessage: (value: unknown) => void;
 };
 type CloseResult = 'unchanged' | 'saved' | 'draft' | 'blocked';
+type MemoStorageStatus = 'ok' | 'local-only' | 'needs-check';
 
 const colors: Record<StickyNoteColor, string> = {
   slate: '회색', sun: '노랑', lime: '연두', sky: '하늘색', rose: '분홍', violet: '보라',
@@ -90,9 +91,11 @@ function keepDraft(uid: string, draft: Draft, mayHaveLocalDraft: { current: bool
 }
 
 function useMemoCloseBridge(uid: string, requestId: string | undefined,
-  onFlush: (attemptId: string, reply: (status: CloseResult) => boolean) => void, onCancel: (attemptId: string) => void) {
+  onFlush: (attemptId: string, reply: (status: CloseResult) => boolean) => void, onCancel: (attemptId: string) => void,
+  onShowRecovery?: () => void) {
   const flush = useEffectEvent(onFlush);
   const cancel = useEffectEvent(onCancel);
+  const showRecovery = useEffectEvent(() => onShowRecovery?.());
   useEffect(() => {
     const bridge = (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webview;
     if (!bridge || !requestId) return;
@@ -100,6 +103,10 @@ function useMemoCloseBridge(uid: string, requestId: string | undefined,
     const receive = ({ data }: MessageEvent) => {
       const account = auth.currentUser;
       if (account?.uid !== uid || data?.version !== 1 || data.requestId !== requestId) return;
+      if (data.type === 'workspace-memo-show-recovery') {
+        showRecovery();
+        return;
+      }
       // Installed Windows builds may still send the original request while the web app rolls forward.
       const legacy = data.type === 'workspace-memo-flush' && data.attemptId === undefined;
       const attemptId = legacy ? 'legacy' : data.attemptId;
@@ -408,6 +415,11 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   const [durable, setDurable] = useState(true);
   const [closing, setClosing] = useState(false);
   const [recovery, setRecovery] = useState('');
+  const [recoveryRequest, setRecoveryRequest] = useState(0);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const unconfirmedDraft = useRef(Boolean(recovered && hasChanges(recovered)));
+  const reportedStorage = useRef<{ requestId: string; status: MemoStorageStatus } | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const draftRef = useRef(draft);
   const mayHaveLocalDraft = useRef(!!recovered);
@@ -418,6 +430,42 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   const connected = connection === 'ready';
   const changed = hasChanges(draft);
   const color = StickyNoteColorSchema.catch('sun').parse(draft.color);
+  const windowTitle = Array.from(splitMemo(draft.content).title.trim().replace(/\s+/gu, ' ')).slice(0, 32).join('');
+
+  useEffect(() => {
+    const bridge = (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webview;
+    if (!flushRequestId || !bridge || composing) return;
+    const timer = window.setTimeout(() => {
+      if (auth.currentUser?.uid !== uid) return;
+      try {
+        bridge.postMessage({ type: 'workspace-memo-title', version: 1, requestId: flushRequestId, title: windowTitle });
+      } catch { /* The native window can close while an edit settles. */ }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [flushRequestId, uid, composing, windowTitle]);
+
+  useEffect(() => {
+    const bridge = (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webview;
+    if (!bridge || !flushRequestId || auth.currentUser?.uid !== uid) return;
+    if (!changed) unconfirmedDraft.current = false;
+    else if (!durable || failure || !connected) unconfirmedDraft.current = true;
+    // Keep a known problem visible during a retry until the current revision is acknowledged.
+    const status: MemoStorageStatus = !durable ? 'needs-check' : unconfirmedDraft.current ? 'local-only' : 'ok';
+    if (reportedStorage.current?.requestId === flushRequestId && reportedStorage.current.status === status) return;
+    // DesktopSession announces the connected document in its parent effect on mount.
+    const timer = window.setTimeout(() => {
+      if (auth.currentUser?.uid !== uid) return;
+      try {
+        bridge.postMessage({ type: 'workspace-memo-storage', version: 1, requestId: flushRequestId, status });
+        reportedStorage.current = { requestId: flushRequestId, status };
+      } catch { /* The document can be replaced during a reconnect. */ }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [flushRequestId, uid, changed, connected, durable, failure]);
+
+  useEffect(() => {
+    if (recoveryRequest) (retryButton.current?.disabled ? copyButton : retryButton).current?.focus();
+  }, [recoveryRequest]);
 
   useEffect(() => {
     mounted.current = true;
@@ -427,7 +475,7 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
 
   function persist(value: Draft) {
     const kept = keepDraft(uid, value, mayHaveLocalDraft);
-    setDurable(kept);
+    setDurable(kept || !hasChanges(value) && !mayHaveLocalDraft.current);
     return kept;
   }
 
@@ -544,6 +592,10 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
     if (closeAttempt.current !== attemptId) return;
     unlock(attemptId);
     setRecovery('메모 저장을 확인하지 못했어요. 다시 저장하거나 내용을 복사해 주세요.');
+  }, () => {
+    if (closeAttempt.current) return;
+    setRecovery('');
+    setRecoveryRequest(current => current + 1);
   });
 
   function returnToList() {
@@ -553,17 +605,19 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
 
   async function retrySave() {
     const account = auth.currentUser;
+    if (account?.uid !== uid || composingNow.current || closeAttempt.current) return;
     setRecovery('');
-    if (hasChanges(draftRef.current) && await save() && !hasChanges(draftRef.current)) {
-      if (!mounted.current || auth.currentUser !== account) return;
-      setRecovery('계정에 저장했어요.');
-      return;
-    }
+    const writing = draftRef.current;
+    // Retry local durability before waiting for the account so the current text remains recoverable.
+    if (hasChanges(writing) || mayHaveLocalDraft.current) persist(writing);
+    await save();
     if (!mounted.current || auth.currentUser !== account) return;
-    const status = await preserve();
-    if (!mounted.current || auth.currentUser !== account) return;
-    setRecovery(status === 'blocked' ? '메모를 저장하지 못했어요.'
-      : status === 'draft' ? '이 기기에 임시 저장했어요.' : '메모를 저장했어요.');
+    const current = draftRef.current;
+    const dirty = hasChanges(current);
+    const kept = !(dirty || mayHaveLocalDraft.current) || persist(current);
+    setRecovery(!kept ? '이 PC의 임시 저장을 확인하지 못했어요. 내용을 복사해 주세요.'
+      : dirty ? '이 기기에 임시 저장했어요.'
+      : current.previousContent === undefined ? '아직 작성한 내용이 없어요.' : '계정에 저장했어요.');
   }
 
   async function copyMemo() {
@@ -595,6 +649,12 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
     <p role="status">메모를 보관했어요.</p>
     <button className={styles.secondary} type="button" onClick={onList}>메모 목록</button>
   </div>;
+
+  const recoveryDetail = recovery || (recoveryRequest > 0 && (
+    !durable ? '이 PC의 임시 저장을 확인하지 못했어요. 다시 저장하거나 내용을 복사해 주세요.' :
+    changed ? '이 PC에 임시 저장했어요. 계정에 저장하려면 연결을 확인한 뒤 다시 저장해 주세요.' :
+    draft.previousContent === undefined ? '아직 작성한 내용이 없어요.' : '계정에 저장했어요.'
+  ));
 
   return (
     <section className={styles.composer} data-color={color} aria-label="메모 편집">
@@ -640,11 +700,11 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
             saving ? '저장 중…' : changed ? '자동 저장 대기' : draft.previousContent === undefined ? '입력하면 자동 저장' : '계정에 저장됨')}
         </span>
       </footer>
-      {(recovery || changed && (failure || !durable)) && <div className={styles.statusBar}>
-        {recovery && <span role="status">{recovery}</span>}
-        <button className={styles.secondary} type="button" disabled={closing || saving}
+      {(recoveryDetail || changed && (failure || !durable)) && <div className={styles.statusBar}>
+        {recoveryDetail && <span role="status">{recoveryDetail}</span>}
+        <button ref={retryButton} className={styles.secondary} type="button" disabled={closing || saving}
           onClick={() => void retrySave()}><RefreshCw size={14} aria-hidden="true" /> 다시 저장</button>
-        <button className={styles.secondary} type="button" onClick={() => void copyMemo()}>내용 복사</button>
+        <button ref={copyButton} className={styles.secondary} type="button" onClick={() => void copyMemo()}>내용 복사</button>
       </div>}
     </section>
   );

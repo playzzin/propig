@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
@@ -10,6 +11,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
 {
     internal static readonly WidgetEntry Habit = new("habit", "오늘 습관", null);
     internal static readonly WidgetEntry DetachedMemo = new("memo-note", "개별 메모", DesktopSurface.Memo);
+    internal bool IsMemoInstance => Id.StartsWith("memo/", StringComparison.Ordinal);
     internal static readonly WidgetEntry[] All = [
         new("todo", "빠른 할 일", DesktopSurface.Todo),
         new("bucket", "버킷리스트", DesktopSurface.Bucket, "/bucket-list"),
@@ -79,15 +81,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
 
     internal void SetOpen(WidgetSelection choices, string? uid, bool open)
     {
-        if (!CanOpen(uid)) return;
-        var saved = choices.GuestWidgets;
-        if (uid != null && (!choices.OpenWidgets.TryGetValue(uid, out saved) || saved == null))
-        {
-            if (!open) return;
-            choices.OpenWidgets[uid] = saved = new();
-        }
-        if (open) saved.Add(Id);
-        else saved.Remove(Id);
+        if (CanOpen(uid)) choices.SetOpen(Id, uid, open);
     }
 }
 
@@ -109,17 +103,27 @@ internal sealed class WidgetManager : DockPanel
     private readonly Action<WidgetEntry> configure;
     private readonly Func<WidgetEntry, bool> isCollapsed;
     private readonly Action<WidgetEntry> expand;
-    private readonly Dictionary<WidgetEntry, (ListBoxItem Item, TextBlock Status, Button Action, Button Expand, Button Close, Button Pin, Button Settings)> rows = new();
+    private const string OpenMemoGroup = "열린 개별 메모";
+    private readonly Func<WidgetEntry, string> displayName;
+    private readonly Func<WidgetEntry, string?> storageWarning;
+    private readonly Action<WidgetEntry> openRecovery;
+    private readonly Dictionary<WidgetEntry, (ListBoxItem Item, TextBlock Name, TextBlock Status, Button Action, Button Expand, Button Close, Button Pin, Button Settings, Button Recovery)> rows = new();
     private readonly Dictionary<string, ListBoxItem> headings = new();
     private readonly Button editLayout = new() { Content = "배치 편집" };
     private readonly Button finishLayout = new() { Content = "배치 완료" };
     private readonly Button cancelLayout = new() { Content = "취소" };
     private readonly TextBlock layoutHint = new() { Text = "제목줄을 끌어 이동하고 모서리로 크기를 조절하세요.", TextWrapping = TextWrapping.Wrap };
+    private readonly ContentControl closedMemoNotice = new() { Visibility = Visibility.Collapsed,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 4, 0, 4) };
+    private readonly DispatcherTimer noticeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private int noticeSecondsLeft;
+    private Action? dismissNotice;
 
     internal WidgetManager(Func<IEnumerable<WidgetEntry>> available, Func<WidgetEntry, bool> isOpen,
         Func<WidgetEntry, bool> canOpen, Action<WidgetEntry> activate, Action<WidgetEntry> close,
         Func<WidgetEntry, bool> isPinned, Action<WidgetEntry> pin, Action<WidgetEntry> configure,
-        Func<WidgetEntry, bool> isCollapsed, Action<WidgetEntry> expand, Action beginEdit, Action<bool> finishEdit)
+        Func<WidgetEntry, bool> isCollapsed, Action<WidgetEntry> expand, Action beginEdit, Action<bool> finishEdit, Func<WidgetEntry, string> displayName,
+        Func<WidgetEntry, string?> storageWarning, Action<WidgetEntry> openRecovery)
     {
         this.available = available;
         this.isOpen = isOpen;
@@ -131,6 +135,15 @@ internal sealed class WidgetManager : DockPanel
         this.configure = configure;
         this.isCollapsed = isCollapsed;
         this.expand = expand;
+        this.displayName = displayName;
+        this.storageWarning = storageWarning;
+        this.openRecovery = openRecovery;
+        closedMemoNotice.IsVisibleChanged += (_, _) => noticeTimer.IsEnabled = closedMemoNotice.IsVisible;
+        noticeTimer.Tick += (_, _) =>
+        {
+            if (Window.GetWindow(this)?.IsActive == true && !closedMemoNotice.IsMouseOver &&
+                !closedMemoNotice.IsKeyboardFocusWithin && --noticeSecondsLeft <= 0) dismissNotice?.Invoke();
+        };
         AutomationProperties.SetName(list, "위젯과 전체 화면 도구");
         list.ItemContainerStyle = (Style)FindResource("WidgetManagerRow");
         list.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), FindResource("HabitScrollBar"));
@@ -191,7 +204,7 @@ internal sealed class WidgetManager : DockPanel
         layoutHint.Margin = new Thickness(0, 0, 0, 5);
         ShowLayoutActions(false, false);
         var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4),
-            Children = { actions, layoutHint, label, search, categories, filters } };
+            Children = { actions, layoutHint, label, search, categories, filters, closedMemoNotice } };
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);
         Children.Add(new Grid { Children = { list, empty } });
@@ -205,12 +218,46 @@ internal sealed class WidgetManager : DockPanel
         finishLayout.Visibility = cancelLayout.Visibility = layoutHint.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    internal void ShowClosedMemo(string label, Action reopen, Action dismiss)
+    {
+        dismissNotice = dismiss;
+        noticeSecondsLeft = 15;
+        var message = new TextBlock { Text = $"‘{label}’ 창을 닫았어요", TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = label, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("HabitText") };
+        AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
+        var undo = new Button { Content = "다시 열기", Style = (Style)FindResource("HabitButton") };
+        AutomationProperties.SetName(undo, label + " 다시 열기");
+        undo.Click += (_, _) => reopen();
+        var hide = new Button { Content = "×", ToolTip = "알림 닫기", Margin = new Thickness(4, 0, 0, 0), Style = undo.Style };
+        AutomationProperties.SetName(hide, "알림 닫기");
+        hide.Click += (_, _) => dismiss();
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0), Children = { undo, hide } };
+        SetDock(buttons, Dock.Right);
+        closedMemoNotice.Content = new DockPanel { Children = { buttons, message } };
+        closedMemoNotice.Visibility = Visibility.Visible;
+    }
+
+    internal void HideClosedMemo()
+    {
+        noticeTimer.Stop();
+        dismissNotice = null;
+        closedMemoNotice.Visibility = Visibility.Collapsed;
+        closedMemoNotice.Content = null;
+    }
+
     private void AddRow(WidgetEntry entry)
     {
         var name = new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("HabitText"),
             FontSize = 14, FontWeight = FontWeights.SemiBold };
         var status = new TextBlock { FontSize = 11, Margin = new Thickness(0, 2, 0, 0) };
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, status } };
+        var recovery = new Button { Style = (Style)FindResource("HabitButton"), HorizontalAlignment = HorizontalAlignment.Left,
+            Visibility = Visibility.Collapsed, ToolTip = "이 메모의 저장 문제 확인" };
+        if (entry.IsMemoInstance)
+        {
+            recovery.Click += (_, _) => openRecovery(entry);
+            text.Children.Add(recovery);
+        }
         var action = new Button { MinWidth = 50, Style = (Style)FindResource("HabitButton") };
         action.Click += (_, _) => activate(entry);
         var closeButton = new Button { Content = "닫기", Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
@@ -233,7 +280,7 @@ internal sealed class WidgetManager : DockPanel
         line.Children.Add(text);
         line.Children.Add(buttons);
         var row = new ListBoxItem { Tag = entry, Content = line };
-        rows.Add(entry, (row, status, action, expandButton, closeButton, pinButton, settings));
+        rows.Add(entry, (row, name, status, action, expandButton, closeButton, pinButton, settings, recovery));
     }
 
     internal void Refresh()
@@ -244,7 +291,7 @@ internal sealed class WidgetManager : DockPanel
             rows.Clear();
             headings.Clear();
             list.Items.Clear();
-            foreach (var category in new[] { "열린 위젯" }.Concat(entries.Select(entry => entry.Category).Distinct()))
+            foreach (var category in new[] { OpenMemoGroup, "열린 위젯" }.Concat(entries.Select(entry => entry.Category).Distinct()))
             {
                 var heading = new ListBoxItem { Focusable = false, IsEnabled = false, IsHitTestVisible = false,
                     Content = new TextBlock { Text = category, Foreground = count.Foreground, FontSize = 13,
@@ -255,6 +302,7 @@ internal sealed class WidgetManager : DockPanel
         }
         var query = WidgetEntry.SearchText(search.Text);
         var opened = 0;
+        var tools = 0;
         var visible = 0;
         var groups = headings.Keys.ToDictionary(category => category, _ => new List<ListBoxItem>());
         foreach (var (entry, row) in rows)
@@ -263,11 +311,23 @@ internal sealed class WidgetManager : DockPanel
             var folded = active && isCollapsed(entry);
             var allowed = canOpen(entry);
             var pinned = allowed && isPinned(entry);
+            var label = displayName(entry);
+            row.Name.Text = label;
             if (active) opened++;
+            if (allowed && !entry.IsMemoInstance) tools++;
+            if (entry.IsMemoInstance)
+            {
+                var warning = storageWarning(entry);
+                row.Recovery.Content = warning;
+                row.Recovery.Visibility = warning == null ? Visibility.Collapsed : Visibility.Visible;
+                AutomationProperties.SetName(row.Recovery, $"{label} · {warning} · 복구 열기");
+            }
             var show = (fullScreenFilter == null || fullScreenFilter == entry.IsFullScreenTool)
-                && (openOnly.IsChecked != true || active) && entry.MatchesSearch(query);
+                && (openOnly.IsChecked != true || active) && (entry.MatchesSearch(query) || entry.IsMemoInstance &&
+                    (WidgetEntry.SearchText(label).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                     DetachedMemoSearch(query)));
             if (show) visible++;
-            groups[active ? "열린 위젯" : entry.Category].Add(row.Item);
+            groups[entry.IsMemoInstance ? OpenMemoGroup : active ? "열린 위젯" : entry.Category].Add(row.Item);
             row.Item.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             row.Status.Text = folded ? "접힘" : active ? "열림" : allowed ? "닫힘" : "로그인 필요";
             row.Status.Foreground = (Brush)FindResource(active ? "HabitMint" : "HabitMuted");
@@ -277,16 +337,21 @@ internal sealed class WidgetManager : DockPanel
             row.Pin.Content = pinned ? "항상 위 켜짐" : "항상 위";
             row.Pin.Foreground = (Brush)FindResource(pinned ? "HabitMint" : "HabitMuted");
             row.Pin.IsEnabled = allowed;
-            AutomationProperties.SetName(row.Pin, entry.Label + (pinned ? " 항상 위 켜짐 · 끄기" : " 항상 위 켜기"));
+            AutomationProperties.SetName(row.Pin, label + (pinned ? " 항상 위 켜짐 · 끄기" : " 항상 위 켜기"));
             row.Settings.IsEnabled = allowed;
-            AutomationProperties.SetName(row.Item, entry.Label + " · " + row.Status.Text);
-            AutomationProperties.SetName(row.Action, entry.Label + " " + row.Action.Content);
+            AutomationProperties.SetName(row.Item, label + " · " + row.Status.Text);
+            AutomationProperties.SetName(row.Action, label + " " + row.Action.Content);
+            AutomationProperties.SetName(row.Close, label + " 닫기");
+            AutomationProperties.SetName(row.Settings, label + " 설정");
+            AutomationProperties.SetName(row.Expand, label + " 펼치기");
         }
         var ordered = new List<ListBoxItem>();
         foreach (var (category, group) in groups)
         {
             if (group.Count == 0) continue;
             var heading = headings[category];
+            if (category == OpenMemoGroup)
+                ((TextBlock)heading.Content).Text = $"{category} {group.Count(item => item.Visibility == Visibility.Visible)}개";
             heading.Visibility = group.Any(item => item.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
             ordered.Add(heading);
             ordered.AddRange(group);
@@ -299,11 +364,15 @@ internal sealed class WidgetManager : DockPanel
             list.SelectedItem = selected;
         }
         var filtered = fullScreenFilter != null || openOnly.IsChecked == true || query.Length > 0;
-        count.Text = filtered ? $"표시 {visible}개 · 전체 {entries.Length}개" : $"전체 {entries.Length}개 · 열림 {opened}개";
+        count.Text = query.Length > 0 ? $"검색 결과 {visible}개" : openOnly.IsChecked == true ? $"열린 창 {visible}개" :
+            fullScreenFilter != null ? $"표시 {visible}개" : $"사용 가능한 도구 {tools}개 · 열린 창 {opened}개";
         empty.Text = openOnly.IsChecked == true ? "조건에 맞는 열린 위젯이 없습니다."
             : filtered ? "조건에 맞는 도구가 없습니다." : "사용할 위젯을 불러오는 중입니다.";
         empty.Visibility = visible == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (list.SelectedItem is not ListBoxItem { Visibility: Visibility.Visible, Tag: WidgetEntry })
             list.SelectedItem = rows.Values.FirstOrDefault(row => row.Item.Visibility == Visibility.Visible).Item;
     }
+
+    private static bool DetachedMemoSearch(string query) =>
+        WidgetEntry.DetachedMemo.MatchesSearch(query) || WidgetEntry.ForSurface(DesktopSurface.Memo).MatchesSearch(query);
 }

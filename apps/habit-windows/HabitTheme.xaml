@@ -300,8 +300,9 @@
                                                 Command="{x:Static SystemCommands.MaximizeWindowCommand}" ToolTip="최대화"
                                                 AutomationProperties.Name="최대화" />
                                         <Button x:Name="CloseButton" Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigCloseGlyph}"
-                                                Command="{x:Static SystemCommands.CloseWindowCommand}" ToolTip="닫기"
-                                                AutomationProperties.Name="닫기" />
+                                                Command="{x:Static SystemCommands.CloseWindowCommand}"
+                                                ToolTip="{Binding CloseButtonLabel, RelativeSource={RelativeSource TemplatedParent}}"
+                                                AutomationProperties.Name="{Binding CloseButtonLabel, RelativeSource={RelativeSource TemplatedParent}}" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -412,7 +413,7 @@
                         </Trigger>
                         <Trigger Property="IsWidgetCollapsed" Value="True">
                             <Setter TargetName="WidgetContent" Property="Visibility" Value="Collapsed" />
-                            <Setter TargetName="ResizeButton" Property="Visibility" Value="Hidden" />
+                            <Setter TargetName="ResizeButton" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="TitleBar" Property="CornerRadius" Value="9" />
                             <Setter TargetName="CollapseButton" Property="Content" Value="{StaticResource ProPigExpandGlyph}" />
                             <Setter TargetName="CollapseButton" Property="ToolTip" Value="창 펼치기" />
