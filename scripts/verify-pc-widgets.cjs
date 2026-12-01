@@ -1125,7 +1125,8 @@ async function checkAccountAndBridge() {
     assert.equal(messages.at(-1).target, `mira-monitor/${monitorId}`);
     await act(async () => response(second, fixture, {...switched, settings: {...enabled.settings, monitorId, monitors: [primaryDisplay]}}, ''));
     assert.equal(monitorButton('자동').props['aria-pressed'], false);
-    assert.match(renderedText(view.root), /1 · 기본 \(선택한 화면 연결 끊김 · 대체 화면\)/);
+    assert.equal(monitorButton(primaryDisplay.label).props['data-effective'], undefined);
+    assert.match(renderedText(view.root), /선택한 실행 모니터가 연결되어 있지 않습니다/);
     await act(async () => monitorButton('자동').props.onClick());
     assert.equal(messages.at(-1).target, 'mira-monitor/default');
     await act(async () => response(second, fixture, {...enabled, online: false}, ''));
