@@ -39,6 +39,13 @@ internal static partial class WidgetSessionChecks
         }
         if (phase == "memo-prepare")
         {
+            controller.ActivatePanel("main");
+            var manager = Visuals<WidgetManager>(app.MainWindow).Single(view => view.IsVisible);
+            string Counter() => Visuals<TextBlock>(manager).Single(block => block.Text.StartsWith("사용 가능한 도구 ")).Text;
+            var before = Counter();
+            var toolCount = WidgetEntry.All.Count(entry => entry.CanOpen(FixtureUid));
+            var initialWindows = app.Windows.OfType<ProPigWindow>().Count(window => window != app.MainWindow && window.IsVisible);
+            Check(before == $"사용 가능한 도구 {toolCount}개 · 열린 창 {initialWindows}개", "The manager must distinguish tool types from open windows.");
             controller.OpenMemoWindow(closed);
             controller.OpenMemoWindow(kept);
             await WaitFor(() => Find(closed) != null && Find(kept) != null, "Both distinct note URLs must be connected.");
@@ -52,6 +59,18 @@ internal static partial class WidgetSessionChecks
             var keptBounds = Bounds(second);
             Check(!firstBounds.SequenceEqual(keptBounds), "The two notes should have distinct screen rectangles.");
             var editor = Visuals<WebView2>(first).Single().CoreWebView2;
+            controller.ActivatePanel("main");
+            Check(Counter() == $"사용 가능한 도구 {toolCount}개 · 열린 창 {initialWindows + 2}개", "Two note instances must add two windows without changing the tool count.");
+            await editor.ExecuteScriptAsync("post('workspace-memo-storage', {status:'local-only'})");
+            await WaitFor(() => Visuals<Button>(manager).Count(b => b.IsVisible && Equals(b.Content, "이 PC에만 저장됨")) == 1,
+                "Only the affected note should offer recovery.");
+            Invoke(NamedButton(manager, first.SurfaceName + " · 이 PC에만 저장됨 · 복구 열기"));
+            await WaitFor(() => first.IsActive, "The manager should activate the affected note.");
+            Check(await editor.ExecuteScriptAsync("window.recoveryOpened === true") == "true" && second.IsVisible,
+                "Recovery must reach the same editor and leave both notes open.");
+            await editor.ExecuteScriptAsync("post('workspace-memo-storage', {status:'ok'})");
+            await WaitFor(() => !Visuals<Button>(manager).Any(b => b.IsVisible && Equals(b.Content, "이 PC에만 저장됨")),
+                "Acknowledged notes should no longer show a storage warning.");
             await editor.ExecuteScriptAsync("document.querySelector('textarea').value = '장보기 목록'; window.blockSave = true");
             Invoke(NamedButton(first, "닫기"));
             await WaitFor(() => Visuals<Button>(first).Any(button => button.IsVisible && Equals(button.Content, "저장 후 닫기 다시 시도")),

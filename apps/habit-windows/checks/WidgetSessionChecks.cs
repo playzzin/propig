@@ -562,6 +562,8 @@ internal static partial class WidgetSessionChecks
             if (data.type === 'workspace-session' && data.customToken === 'fixture-session') {
                 window.sessionReady = true;
                 post(note === 'signin-failure' ? 'workspace-sign-in-failed' : 'workspace-connected');
+            } else if (data.type === 'workspace-memo-show-recovery') {
+                window.recoveryOpened = true;
             } else if (data.type === 'workspace-memo-flush' && window.flushStatus) {
                 if (!window.blockSave) localStorage.setItem(key, editor.value);
                 post('workspace-memo-flushed', {attemptId: data.attemptId, status: window.blockSave ? 'blocked' : window.flushStatus});

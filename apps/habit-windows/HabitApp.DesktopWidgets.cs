@@ -33,7 +33,7 @@ internal sealed partial class HabitApp
     private ClosedMemo? lastClosedMemo;
 
     private sealed record WidgetSettingsTarget(WidgetEntry Entry, string? Account = null, MemoWindowTarget? Memo = null,
-        ProPigWindow? DetachedWindow = null)
+        ProPigWindow? DetachedWindow = null, Func<DesktopWorkspace?>? MemoEditor = null)
     {
         internal string PlacementId => Memo != null && Account != null ? Memo.PlacementId(Account) : Entry.Id;
     }
@@ -235,6 +235,7 @@ internal sealed partial class HabitApp
                 {
                     view.CloseMemoWithoutSaving += () => FinishMemoClose(view);
                     view.MemoTitleChanged += title => { if (IsCurrentMemo(view)) NameMemo(title); };
+                    view.MemoStorageChanged += () => { if (IsCurrentMemo(view)) manager.Refresh(); };
                 }
                 renderer = view;
                 body.Content = view;
@@ -256,7 +257,7 @@ internal sealed partial class HabitApp
         if (memo == null) desktopWidgets.Add(surface, window);
         else memoWindows.Add(memo.Id, window);
         AttachRenderer();
-        ShowWidget(window, entry, restore, memo);
+        ShowWidget(window, entry, restore, memo, memo == null ? null : () => renderer as DesktopWorkspace);
     }
 
     internal void OpenMemoWindow(MemoWindowTarget memo) => OpenDesktopWidget(DesktopSurface.Memo, "메모", memo: memo);
@@ -299,6 +300,16 @@ internal sealed partial class HabitApp
 
     private WidgetSettingsTarget ManagerTarget(WidgetEntry entry) =>
         managedNotes.GetValueOrDefault(entry) ?? new WidgetSettingsTarget(entry);
+
+    private DesktopWorkspace? ManagedMemoEditor(WidgetEntry entry) =>
+        managedNotes.TryGetValue(entry, out var target) && CanConfigure(target) ? target.MemoEditor?.Invoke() : null;
+
+    private void OpenManagedMemoRecovery(WidgetEntry entry)
+    {
+        if (ManagedMemoEditor(entry) is not { MemoStorageWarning: not null } editor) return;
+        FindOrOpen(entry);
+        editor.OpenMemoRecovery();
+    }
 
     private void FindOrOpen(WidgetEntry entry)
     {
@@ -593,12 +604,13 @@ internal sealed partial class HabitApp
         }
     }
 
-    private void ShowWidget(ProPigWindow window, WidgetEntry entry, bool restore, MemoWindowTarget? memo = null)
+    private void ShowWidget(ProPigWindow window, WidgetEntry entry, bool restore, MemoWindowTarget? memo = null,
+        Func<DesktopWorkspace?>? memoEditor = null)
     {
         window.UseWidgetFrame();
         var uid = firebase.Uid;
         widgetLayer.Track(window);
-        var target = memo == null ? new WidgetSettingsTarget(entry) : new(WidgetEntry.DetachedMemo, uid, memo, window);
+        var target = memo == null ? new WidgetSettingsTarget(entry) : new(WidgetEntry.DetachedMemo, uid, memo, window, memoEditor);
         var placementId = target.PlacementId;
         var noteRow = memo == null ? null : entry with { Id = placementId, Label = window.SurfaceName! };
         if (noteRow != null) managedNotes.Add(noteRow, target);

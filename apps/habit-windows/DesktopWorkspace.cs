@@ -116,6 +116,30 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     internal string AccountUid { get; }
     internal event Action? CloseMemoWithoutSaving;
     internal event Action<string>? MemoTitleChanged;
+    internal event Action? MemoStorageChanged;
+    internal string? MemoStorageWarning { get; private set; }
+
+    private void SetMemoStorageWarning(string? warning)
+    {
+        if (MemoStorageWarning == warning) return;
+        MemoStorageWarning = warning;
+        MemoStorageChanged?.Invoke();
+    }
+
+    internal void OpenMemoRecovery()
+    {
+        if (memo == null || disposed || firebase.Uid != AccountUid || MemoStorageWarning == null) return;
+        if (requestId is { } id && IsConnectedDocument(id, navigation) && web.CoreWebView2 is { } core)
+        {
+            try
+            {
+                core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "workspace-memo-show-recovery", version = ProtocolVersion, requestId = id }));
+                return;
+            }
+            catch (Exception error) when (error is InvalidOperationException or COMException) { }
+        }
+        ShowMemoRecovery();
+    }
     internal WidgetEntry? CurrentMenu => !disposed && connected && !failed && firebase.Uid == AccountUid && openPcPanel != null
         ? WidgetEntry.FromDashboardUrl(web.CoreWebView2?.Source) : null;
 
@@ -392,6 +416,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (disposed || memoRecovery == null || memoRecoveryMessage == null || firebase.Uid != AccountUid) return;
         if (closing && Window.GetWindow(this) is ProPigWindow window)
             window.RevealWidget();
+        SetMemoStorageWarning("저장 확인 필요");
         memoRecoveryMessage.Text = "메모 저장을 확인하지 못했어요. 다시 저장하거나 내용을 복사해 주세요.";
         memoRecovery.Visibility = Visibility.Visible;
     }
@@ -495,6 +520,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             type = rawType.GetString();
             id = rawId.GetString();
             if (!Guid.TryParseExact(id, "D", out _)) return;
+            if (type == "workspace-memo-storage" && message.TryGetProperty("status", out var storage) &&
+                storage.ValueKind == JsonValueKind.String) memoStatus = storage.GetString();
             if (type == "workspace-memo-title" && message.TryGetProperty("title", out var rawTitle) &&
                 rawTitle.ValueKind == JsonValueKind.String && rawTitle.GetString() is { Length: <= 64 } title &&
                 !title.Any(char.IsControl)) memoTitle = title.Trim();
@@ -562,6 +589,10 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     break;
                 case "workspace-memo-title" when atEntry && connected && memo != null && memoTitle != null:
                     MemoTitleChanged?.Invoke(memoTitle);
+                    break;
+                case "workspace-memo-storage" when atEntry && connected && memo != null && memoStatus is "ok" or "local-only" or "needs-check":
+                    SetMemoStorageWarning(memoStatus switch { "local-only" => "이 PC에만 저장됨", "needs-check" => "저장 확인 필요", _ => null });
+                    if (memoStatus == "ok" && memoRecovery != null) memoRecovery.Visibility = Visibility.Collapsed;
                     break;
                 case "workspace-open" when connected && openMemo != null && target != null && MemoWindowTarget.Parse(target) is { } note:
                     openMemo(note);
