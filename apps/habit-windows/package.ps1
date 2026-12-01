@@ -1,6 +1,7 @@
 param(
     [string]$PackageName = 'ProPig.Habits.Development',
     [string]$Publisher = 'CN=ProPig Development',
+    [string]$WidgetPages,
     [string]$Version = '1.4.4.0',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'out')
 )
@@ -13,6 +14,16 @@ New-Item -ItemType Directory -Path $staging -Force | Out-Null
 
 dotnet publish $project --configuration Release --runtime win-x64 --self-contained true --output $staging
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+$offline = Join-Path $staging 'WidgetWeb'
+if ($WidgetPages) {
+    foreach ($asset in 'propig/desktop/memo.html','propig/desktop/todo.html','_next/static') {
+        if (!(Test-Path -LiteralPath (Join-Path $WidgetPages $asset))) { throw "Missing offline widget asset: $asset" }
+    }
+    Copy-Item -LiteralPath $WidgetPages -Destination $offline -Recurse
+} else {
+    & (Join-Path $PSScriptRoot 'stage-widget-pages.ps1') -Export (Join-Path $PSScriptRoot '../../.next-static-export') -Destination $offline
+}
 
 $manifest = [xml]@'
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"

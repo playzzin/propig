@@ -28,7 +28,6 @@ internal sealed partial class LocalPcWidgetView
         view.Sync.Click += async (_, _) => await Run(deck?.Settings?.SyncDevice == true ? "mira-sync-off" : "mira-sync-on");
         view.Reload.Click += (_, _) => Refresh();
         view.DevicePanel.Click += async (_, _) => await Run("mira-controls");
-        view.Recover.Click += async (_, _) => { if (!IsRunning && recover != null) await recover(); };
         view.Dismiss.Click += (_, _) => owner?.RequestClose();
         view.Gear.Click += (_, _) =>
         {

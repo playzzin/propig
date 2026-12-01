@@ -444,6 +444,7 @@ if (args is ["--mirabox-readonly"])
     }
     return;
 }
+if (await WidgetOfflinePageChecks.TryRunAsync(args)) return;
 if (args is ["--widget-session-live", var phase, var directory, ..] &&
     (args.Length == 3 || args is [_, _, _, "--account"]))
 {
@@ -457,6 +458,7 @@ if (args is ["--mirabox-special-live"])
 }
 StartupChecks.Run();
 WidgetSessionChecks.CheckPreferences();
+await WidgetLocalFirstChecks.Run();
 WidgetPlacementChecks.Run();
 WidgetSessionChecks.CheckMenuWidgets();
 Check(PcWidgetActions.IsLocalDockAction("explorer") && !PcWidgetActions.IsLocalDockAction("https://example.invalid/") &&

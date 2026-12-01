@@ -94,14 +94,15 @@ internal sealed class PcWidgetSampler : IDisposable
         sensors = new PcWindowsSensors(displayName);
     }
 
-    internal PcSnapshot Sample(bool includeHardware = false)
+    internal PcSnapshot Sample(bool includeHardware = false, bool includeUsage = true)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (last == null || now < last.SampledAt || now - last.SampledAt >= 1500) last = Capture(now);
-        if (!includeHardware) return last;
+        var sample = last with { Usage = includeUsage ? ai.Sample() : null };
+        if (!includeHardware) return sample;
         hardwareScan ??= Task.Run(PcHardware.Read);
         var hardware = hardwareScan.IsCompletedSuccessfully ? hardwareScan.Result : new PcHardware();
-        return last with { System = last.System with { Hardware = hardware with
+        return sample with { System = last.System with { Hardware = hardware with
         {
             MemoryUsableBytes = memoryUsableBytes,
             MemoryUsedBytes = memoryUsedBytes,
@@ -133,7 +134,7 @@ internal sealed class PcWidgetSampler : IDisposable
         var system = new PcSystem(now, cpu, hasMemory ? Percentage(memory.TotalPhysical, memory.FreePhysical) : null,
             hasMemory ? Percentage(memory.TotalPage, memory.FreePage) : null, disk, cpuName, gpuName,
             resources.Drives(), resources.Network());
-        return new(1, now, system, sensors.Sample(), ai.Sample(), PcMiraBoxDevice.Read()) { MiraboxN4 = PcMiraBoxDevice.Read(MiraBoxFamily.N4) };
+        return new(1, now, system, sensors.Sample(), null, PcMiraBoxDevice.Read()) { MiraboxN4 = PcMiraBoxDevice.Read(MiraBoxFamily.N4) };
     }
 
     public void Dispose()

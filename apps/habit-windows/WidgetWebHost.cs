@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -13,14 +14,18 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
     private readonly Button retry = new() { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left,
         Margin = new Thickness(0, 8, 0, 0) };
     private readonly StackPanel notice;
-    private readonly Grid renderers = new();
-    private LocalPcWidgetView? local;
-    private bool remoteReady;
     private bool disposed;
+    private WidgetBrowserEnvironment? browser;
+    private ProPigWindow? owner;
+    private void OnWindowStateChanged(object? sender, EventArgs args) => UpdateMemoryTarget();
+    private void UpdateMemoryTarget()
+    {
+        if (disposed || View.CoreWebView2 is not { } core) return;
+        var background = !IsVisible || owner is { IsWidgetCollapsed: true } or { WindowState: WindowState.Minimized };
+        try { core.MemoryUsageTargetLevel = background ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal; }
+        catch (Exception e) when (e is COMException or NotImplementedException or InvalidOperationException) { }
+    }
     internal WebView2 View { get; } = new();
-    internal bool ShowingLocal => local?.Visibility == Visibility.Visible;
-    internal event Action? ContentShown;
-
     internal WidgetWebHost(string loading, Thickness padding, Func<Task> recover)
     {
         status.Text = loading;
@@ -30,29 +35,18 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
         notice = new StackPanel { Margin = padding, Children = { status, retry } };
         SetDock(notice, Dock.Top);
         Children.Add(notice);
-        renderers.Children.Add(View);
-        Children.Add(renderers);
+        Children.Add(View);
     }
-
-    internal void UseLocalRenderer(LocalPcWidgetView fallback)
-    {
-        local = fallback;
-        fallback.ActionFinished += ShowReadyContent;
-        renderers.Children.Add(fallback);
-        ShowLoading();
-    }
-
-    internal void ApplyPresentation(DesktopWidgetPlacement value) => local?.ApplyPresentation(value);
-    internal void OpenLocalSettings() => local?.OpenSettings();
 
     internal async Task<CoreWebView2?> InitializeAsync(string dataDirectory, string folder, string? profile,
         bool webMessages, CancellationToken cancel = default)
     {
-        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(dataDirectory, folder));
+        browser = WidgetBrowserEnvironment.Acquire(dataDirectory, folder, profile, out var browserProfile);
+        var environment = await browser.Environment;
         if (disposed || cancel.IsCancellationRequested) return null;
         var options = environment.CreateCoreWebView2ControllerOptions();
         options.IsInPrivateModeEnabled = profile == null;
-        if (profile != null) options.ProfileName = profile;
+        if (browserProfile != null) options.ProfileName = browserProfile;
         ProPigWindow.PrepareWebWidgetSurface(View);
         await View.EnsureCoreWebView2Async(environment, options);
         if (disposed || cancel.IsCancellationRequested) return null;
@@ -68,6 +62,14 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
         core.Settings.IsPasswordAutosaveEnabled = false;
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
         ProPigWindow.ConfigureWebWidgetMenu(View, core);
+        owner = Window.GetWindow(this) as ProPigWindow;
+        if (owner != null)
+        {
+            owner.WidgetCollapseChanged += UpdateMemoryTarget;
+            owner.StateChanged += OnWindowStateChanged;
+        }
+        IsVisibleChanged += (_, _) => UpdateMemoryTarget();
+        UpdateMemoryTarget();
         return core;
     }
 
@@ -79,50 +81,19 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
 
     internal void ShowLoading()
     {
-        remoteReady = false;
-        if (local == null) { notice.Visibility = Visibility.Visible; return; }
-        notice.Visibility = View.Visibility = Visibility.Collapsed;
-        local.SetConnectionStatus("온라인 화면을 확인하는 중입니다.");
-        local.Visibility = Visibility.Visible;
+        notice.Visibility = Visibility.Visible;
     }
 
     internal void ShowContent()
     {
-        remoteReady = true;
-        ShowReadyContent();
-    }
-
-    internal void KeepLocal(string message)
-    {
-        if (disposed || local == null) return;
-        remoteReady = false;
-        notice.Visibility = View.Visibility = Visibility.Collapsed;
-        local.SetConnectionStatus(message);
-        local.Visibility = Visibility.Visible;
-        ContentShown?.Invoke();
-    }
-
-    private void ShowReadyContent()
-    {
-        if (!remoteReady || disposed || local?.IsRunning == true) return;
         notice.Visibility = Visibility.Collapsed;
-        if (local != null) local.Visibility = Visibility.Collapsed;
         View.Visibility = Visibility.Visible;
-        ContentShown?.Invoke();
     }
 
-    internal void ShowFailure(string message, string action, Func<Task>? recoverLocal = null, bool renewConnection = false)
+    internal void ShowFailure(string message, string action)
     {
         if (disposed) return;
-        remoteReady = false;
         View.Visibility = Visibility.Collapsed;
-        if (local != null)
-        {
-            local.SetConnectionStatus(message + " 이 PC의 화면을 표시합니다.", recoverLocal, checkedOnline: true,
-                retryLabel: renewConnection ? action : "온라인 화면 다시 확인");
-            local.Visibility = Visibility.Visible;
-            return;
-        }
         status.Text = "⚠ " + message;
         AutomationProperties.SetName(status, message);
         retry.Content = action;
@@ -133,11 +104,12 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
     {
         if (disposed) return;
         disposed = true;
-        if (local != null)
+        if (owner != null)
         {
-            local.ActionFinished -= ShowReadyContent;
-            local.Dispose();
+            owner.WidgetCollapseChanged -= UpdateMemoryTarget;
+            owner.StateChanged -= OnWindowStateChanged;
         }
         View.Dispose();
+        browser?.Dispose();
     }
 }

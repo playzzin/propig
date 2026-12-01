@@ -30,6 +30,20 @@ internal sealed class PcAiUsage : IDisposable
         codexOverride = codexExecutable;
     }
 
+    internal static string Diagnose()
+    {
+        using var reader = new PcAiUsage();
+        static string Describe(string status) => status switch
+        {
+            "OK" => "연결됨", "WAIT" => "다음 CLI 사용 후 갱신", "STALE" => "마지막 값이 오래됨 · CLI에서 새 세션 열기",
+            "SETUP" => "AI 사용량 위젯에서 상태줄 연결", "IDE" => "IDE만 확인됨 · CLI 상태줄 필요",
+            "INSTALL" => "CLI 설치 경로를 찾지 못함", "NONE" => "제공된 사용량 없음", _ => "상태 파일 형식과 읽기 권한 확인"
+        };
+        return string.Join("\n", File.Exists(FindCodex()) ? "Codex CLI 확인 · 사용량 패널에서 백그라운드 조회" : "Codex CLI 경로를 찾지 못함",
+            "Claude · " + Describe(Fresh(reader.ReadStatusLine("claude"), UtcNow()).Status),
+            "Antigravity · " + Describe(Fresh(reader.ReadStatusLine("antigravity"), UtcNow()).Status));
+    }
+
     internal static string ConfigureStatusLine(string provider, bool remove = false) =>
         PcAiStatusLine.Configure(provider, remove);
 

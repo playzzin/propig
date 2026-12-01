@@ -612,7 +612,11 @@ function LocalMemoEditor({ uid, selection, rows, requestId, onList, onCopySaved,
       if (!accountMatches()) throw new Error('계정 연결을 확인해 주세요.');
       if (!recoveryId.current) recoveryId.current = crypto.randomUUID();
       const previous = { ...(baseBeforeFailure.current ?? before), id: actualId.current };
-      const changes = baseBeforeFailure.current ? { content: next.content, color: next.color, ...patch } : patch;
+      const changes = baseBeforeFailure.current ? {
+        ...(next.content !== previous.content && { content: next.content }),
+        ...(next.color !== previous.color && { color: next.color }),
+        ...(next.isArchived !== previous.isArchived && { isArchived: next.isArchived }),
+      } : patch;
       const saved = await changeLocalMemo(uid, previous, changes, {
         creating: !existed.current && selection.creation, recoveryId: recoveryId.current,
       });
@@ -671,7 +675,7 @@ function LocalMemoEditor({ uid, selection, rows, requestId, onList, onCopySaved,
 
   async function retry() {
     if (ime.current || closeAttempt.current) return;
-    if (baseBeforeFailure.current) await persist({ content: buffer.current.content, color: buffer.current.color });
+    if (baseBeforeFailure.current) await persist({});
     if (!baseBeforeFailure.current) {
       retryCloud(actualId.current);
       setMessage(uid ? '이 PC의 저장 상태를 확인했어요. 계정 연결 시 동기화합니다.' : '이 PC의 저장 상태를 확인했어요.');

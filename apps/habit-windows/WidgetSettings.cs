@@ -130,6 +130,7 @@ internal sealed class WidgetSettings
                 Backdrop = percent == 100 ? options.Backdrop : WidgetBackdrop.Solid
             }));
             AutomationProperties.SetName(option, $"창 불투명도 {percent}%");
+            if (percent < 100) option.ToolTip = "선택하면 단색 배경으로 적용됩니다.";
             opacities.Add(percent, option);
             opacityOptions.Children.Add(option);
         }
@@ -219,7 +220,14 @@ internal sealed class WidgetSettings
         background.IsChecked = true;
         appearanceSummary.Text = $"{background.Content} · 불투명도 {opacity}%";
         foreach (var (appearance, option) in backdrops)
+        {
             option.IsEnabled = appearance == WidgetBackdrop.Solid || materialsSupported;
+            if (appearance == WidgetBackdrop.Solid) continue;
+            var help = materialsSupported ? "선택하면 불투명도를 100%로 맞춥니다." : "Windows 11 22H2 이상에서 사용할 수 있습니다.";
+            option.ToolTip = help;
+            ToolTipService.SetShowOnDisabled(option, true);
+            AutomationProperties.SetHelpText(option, help);
+        }
         var dockGroups = Entry.Id == "dock" ? WidgetPresentation.Parts("dock").Count(part => placement.IsVisible(part.Key)) : 0;
         if (Entry.Id == "system")
         {

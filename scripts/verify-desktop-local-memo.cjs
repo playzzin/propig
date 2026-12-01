@@ -112,6 +112,17 @@ const checkpoint = (page, durable) => page.waitForFunction(value =>
 const reply = (page, attempt, status) => page.waitForFunction(({ attempt, status }) =>
   window.messages.some(message => message.type === 'workspace-memo-flushed' && message.attemptId === attempt && message.status === status), { attempt, status });
 
+async function denyJournalWrites(page) {
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith('geuttun-local-memo:')) throw new DOMException('Full', 'QuotaExceededError');
+      return original.call(this, key, value);
+    };
+    window.restoreStorage = () => { Storage.prototype.setItem = original; };
+  });
+}
+
 async function guestFlow(page) {
   await mount(page, null, false);
   await button(page, '새 메모').click();
@@ -122,7 +133,12 @@ async function guestFlow(page) {
   await page.waitForFunction(() => window.journal.readLocalMemos('')[0].note.isPinned);
   await button(page, '게스트 자료 열기').click();
   await button(page, '메모 보관').click();
+  await denyJournalWrites(page);
   await button(page, '보관').click();
+  await page.getByText('이 PC에 저장하지 못했어요.', { exact: false }).waitFor();
+  assert.equal(!!(await readRows(page, ''))[0].note.isArchived, false);
+  await page.evaluate(() => window.restoreStorage());
+  await button(page, '다시 저장').click();
   await button(page, '메모 목록').click();
   await button(page, '보관함').click();
   await button(page, '게스트 자료 복원').click();
@@ -145,14 +161,7 @@ async function offlineClose(page, id) {
   await waitForText(page, '', '확인된 초안');
   await checkpoint(page, true);
 
-  await page.evaluate(() => {
-    const original = Storage.prototype.setItem;
-    Storage.prototype.setItem = function(key, value) {
-      if (key.startsWith('geuttun-local-memo:')) throw new DOMException('Full', 'QuotaExceededError');
-      return original.call(this, key, value);
-    };
-    window.restoreStorage = () => { Storage.prototype.setItem = original; };
-  });
+  await denyJournalWrites(page);
   await editor(page).fill('복구한 마지막 본문');
   await page.getByText('이 PC에 저장하지 못했어요.', { exact: false }).waitFor();
   await checkpoint(page, false);

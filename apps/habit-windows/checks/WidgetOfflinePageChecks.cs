@@ -1,0 +1,329 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Runtime.ExceptionServices;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using ProPig.Habits;
+
+// Stage the package's WidgetWeb next to ProPig.WidgetChecks.dll, then run ProPig.WidgetChecks --widget-offline-pages.
+internal static class WidgetOfflinePageChecks
+{
+    private const string Command = "--widget-offline-pages";
+    private const string Child = "--widget-offline-pages-child";
+    private const string Prefix = "propig-guest-page-check-";
+    private const string Marker = ".widget-check-owner";
+    private sealed record Evidence(string NoteId, int HostId, int BrowserId, long BrowserStarted);
+
+    internal static async Task<bool> TryRunAsync(string[] args)
+    {
+        if (args is [Child, var phase, var key])
+        {
+            if (phase is not ("write" or "reopen") || !Guid.TryParseExact(key, "N", out var id))
+                throw new ArgumentException("Expected an internally generated guest page phase and profile ID.");
+            var profile = Fixture(id);
+            if (!Directory.Exists(profile) || File.GetAttributes(profile).HasFlag(FileAttributes.ReparsePoint) ||
+                File.ReadAllText(Path.Combine(profile, Marker)) != key || File.Exists(Path.Combine(profile, "session.bin")))
+                throw new InvalidOperationException("Refusing a profile outside this guest test.");
+            CheckPackage();
+            try { RunWindowPhase(phase, profile, id); }
+            catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+            return true;
+        }
+        if (args is not [Command]) return false;
+        CheckPackage();
+        var owner = Guid.NewGuid();
+        var root = Fixture(owner);
+        if (Directory.Exists(root)) throw new IOException("The requested test directory is in use.");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, Marker), owner.ToString("N"));
+        try
+        {
+            await RunChild("write", owner);
+            var first = ReadEvidence(root, "write");
+            await WaitForBrowserExit(first);
+            await RunChild("reopen", owner);
+            var second = ReadEvidence(root, "reopen");
+            if (first.HostId == second.HostId || first.BrowserId == second.BrowserId && first.BrowserStarted == second.BrowserStarted)
+                throw new InvalidOperationException("Expected a fresh application and WebView2 browser.");
+            await WaitForBrowserExit(second);
+            await DeleteFixture(root, owner);
+            Console.WriteLine("PASS packaged Next memo and Todo: two cold guest processes offline, native close, durable data and distinct profiles.");
+        }
+        catch
+        {
+            Console.Error.WriteLine("Failed synthetic guest fixture retained at " + root);
+            throw;
+        }
+        return true;
+    }
+
+    private static string Fixture(Guid id) => Path.GetFullPath(Path.Combine(Path.GetTempPath(), Prefix + id.ToString("N")));
+    private static Evidence ReadEvidence(string root, string phase) => JsonSerializer.Deserialize<Evidence>(
+        File.ReadAllText(Path.Combine(root, phase + ".json"))) ?? throw new InvalidDataException("Missing process evidence.");
+
+    private static async Task DeleteFixture(string root, Guid id)
+    {
+        if (!string.Equals(Path.GetFullPath(root), Fixture(id), StringComparison.OrdinalIgnoreCase) ||
+            File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint) ||
+            File.ReadAllText(Path.Combine(root, Marker)) != id.ToString("N")) throw new IOException("Unexpected fixture owner.");
+        for (int i = 0; ; i++)
+        {
+            try { Directory.Delete(root, recursive: true); return; }
+            catch (IOException) when (i < 20) { await Task.Delay(150); }
+        }
+    }
+
+    private static void CheckPackage()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "WidgetWeb");
+        foreach (var name in new[] { "memo", "todo" })
+        {
+            var basename = Path.Combine(root, "propig", "desktop", name);
+            if (!File.Exists(basename + ".html") && !File.Exists(Path.Combine(basename, "index.html")))
+                throw new FileNotFoundException("Stage the exported package's memo and todo pages into WidgetWeb next to the checks executable.", basename);
+        }
+        var assets = Path.Combine(root, "_next", "static");
+        if (!Directory.Exists(assets) || !Directory.EnumerateFiles(assets, "*.js", SearchOption.AllDirectories).Any())
+            throw new InvalidDataException("The package must contain its compiled Next client scripts.");
+    }
+
+    private static async Task RunChild(string phase, Guid id)
+    {
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Could not resolve the checks executable.");
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(WidgetOfflinePageChecks).Assembly.Location);
+        start.ArgumentList.Add(Child);
+        start.ArgumentList.Add(phase);
+        start.ArgumentList.Add(id.ToString("N"));
+        using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not start the checks child.");
+        var stdout = child.StandardOutput.ReadToEndAsync();
+        var stderr = child.StandardError.ReadToEndAsync();
+        try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3)); }
+        catch (TimeoutException) { if (!child.HasExited) child.Kill(entireProcessTree: true); throw; }
+        Console.Write(await stdout);
+        Console.Error.Write(await stderr);
+        if (child.ExitCode != 0) throw new InvalidOperationException($"Guest page {phase} process exited with code {child.ExitCode}.");
+    }
+
+    private static async Task WaitForBrowserExit(Evidence saved)
+    {
+        Process browser;
+        try { browser = Process.GetProcessById(saved.BrowserId); }
+        catch (ArgumentException) { return; }
+        using (browser)
+        {
+            // PIDs can be reused after a clean browser exit.
+            try { if (browser.StartTime.ToUniversalTime().Ticks != saved.BrowserStarted) return; }
+            catch (InvalidOperationException) { return; }
+            await browser.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        }
+    }
+
+    private static void RunWindowPhase(string phase, string profile, Guid id)
+    {
+        if (DesktopShortcut.CurrentApplicationId() != null)
+            throw new InvalidOperationException("Launch the unpackaged checks executable so no desktop shortcut or package profile is involved.");
+        using var guard = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
+        guard.Bind(new IPEndPoint(IPAddress.Loopback, 0)); // Bound and never listening.
+        string proxy = "http://" + guard.LocalEndPoint;
+        HttpClient.DefaultProxy = new WebProxy(proxy);
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(profile, "WidgetBrowser"));
+        Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            $"--disable-background-networking --disable-quic --proxy-bypass-list=<-loopback> --proxy-server={proxy}");
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                HabitApp.EnablePerMonitorDpi();
+                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                app.Resources.MergedDictionaries.Add(new ResourceDictionary
+                    { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
+                var controller = new HabitApp(profile);
+                controller.Attach(app, startup: true);
+                app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
+                {
+                    try { await Exercise(app, controller, phase, profile, id); }
+                    catch (Exception error) { failure = error; }
+                    finally { app.Shutdown(); }
+                }, DispatcherPriority.ApplicationIdle);
+                app.Run();
+            }
+            catch (Exception error) { failure = error; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static IEnumerable<T> Children<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) yield return match;
+            foreach (var item in Children<T>(child)) yield return item;
+        }
+    }
+
+    private static async Task Until(Func<Task<bool>> condition, string reason)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (!await condition())
+        {
+            if (elapsed.Elapsed > TimeSpan.FromSeconds(30)) throw new TimeoutException(reason);
+            await Task.Delay(65);
+        }
+    }
+
+    private static async Task<CoreWebView2> Ready(ProPigWindow window, string profile, string kind, string selector)
+    {
+        CoreWebView2? browser = null;
+        await Until(async () =>
+        {
+            window.UpdateLayout();
+            var view = Children<WebView2>(window).SingleOrDefault();
+            if (view?.CoreWebView2 is not { } core) return false;
+            browser = core;
+            return view.IsVisible && await core.ExecuteScriptAsync(selector) == "true";
+        }, $"The packaged {kind} UI did not become usable in its guest window.");
+        var folder = Path.Combine(profile, "WidgetBrowser");
+        var expectedName = kind + "WebView-guest";
+        var core = browser!;
+        if (!Path.GetFullPath(core.Environment.UserDataFolder).Equals(folder, StringComparison.OrdinalIgnoreCase) ||
+            !Path.GetFullPath(core.Profile.ProfilePath).StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            core.Profile.ProfileName != expectedName || core.Profile.IsInPrivateModeEnabled)
+            throw new InvalidOperationException("The renderer must use only the fixture's persistent " + expectedName + " profile.");
+        var address = new Uri(core.Source);
+        if (address.GetLeftPart(UriPartial.Authority) != FirebaseHabits.WebOrigin ||
+            address.AbsolutePath != "/propig/desktop/" + kind.ToLowerInvariant())
+            throw new InvalidOperationException("Unexpected widget document: " + address.AbsolutePath);
+        var scriptUrls = JsonSerializer.Deserialize<string[]>(await core.ExecuteScriptAsync(
+            "Array.from(document.scripts, s => s.src).filter(src => src && new URL(src).origin === location.origin && new URL(src).pathname.startsWith('/_next/static/')).map(src => new URL(src).pathname)"));
+        if (scriptUrls is not { Length: > 0 } || scriptUrls.Any(url =>
+            !File.Exists(Path.Combine(AppContext.BaseDirectory, "WidgetWeb", url.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)))))
+            throw new InvalidDataException("The live editor must load scripts present in the packaged Next export.");
+        return core;
+    }
+
+    private static async Task<ProPigWindow> WindowFor(Application app, Func<ProPigWindow, bool> choose)
+    {
+        ProPigWindow? window = null;
+        await Until(() => Task.FromResult((window = app.Windows.OfType<ProPigWindow>().SingleOrDefault(w => w.IsVisible && choose(w))) != null),
+            "The requested guest widget window did not open.");
+        return window!;
+    }
+
+    private static async Task CaptionClose(ProPigWindow window)
+    {
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        window.Closed += (_, _) => closed.TrySetResult();
+        window.UpdateLayout();
+        var button = Children<Button>(window).Single(b => b.IsVisible && AutomationProperties.GetName(b) == "닫기");
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(12));
+    }
+
+    private static async Task InsertText(CoreWebView2 core, string selector, string text)
+    {
+        var target = JsonSerializer.Serialize(selector);
+        if (await core.ExecuteScriptAsync($"(() => {{ const el = document.querySelector({target}); el?.focus(); return !!el && document.activeElement === el; }})()") != "true")
+            throw new InvalidOperationException("Could not focus the real editor input.");
+        await core.CallDevToolsProtocolMethodAsync("Input.insertText", JsonSerializer.Serialize(new { text }));
+    }
+
+    private static async Task Exercise(Application app, HabitApp controller, string phase, string profile, Guid id)
+    {
+        await Until(() => Task.FromResult(controller.SessionRestored), "Guest workspace did not start.");
+        var first = phase == "write";
+        var label = "게스트 메모 " + id.ToString("N")[..8];
+        var body = label + "\n인터넷 없이 저장한 두 번째 줄";
+        var task = "게스트 할 일 " + id.ToString("N")[..8];
+        string title = JsonSerializer.Serialize(task);
+        string taskInput = "Array.from(document.querySelectorAll('input[type=checkbox]')).find(el => el.ariaLabel === " + title + " || el.ariaLabel?.startsWith(" + title + " + ' · '))";
+        const string textArea = "textarea[data-memo-editor]";
+        const string memoGuest = "document.body.innerText.includes('이 PC의 게스트 메모')";
+        const string todoGuest = "document.body.innerText.includes('게스트 · 이 PC에 저장') && !!document.querySelector('form[aria-label=\"오늘 할 일 추가\"] input:not(:disabled)')";
+        controller.ActivatePanel("memo");
+        var list = await WindowFor(app, w => w.SurfaceName == "빠른 메모");
+        var listCore = await Ready(list, profile, "Memo", memoGuest);
+        var open = first ? "Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === '새 메모')" :
+            "Array.from(document.querySelectorAll('button')).find(b => b.ariaLabel === " + JsonSerializer.Serialize(label + " 열기") + ")";
+        await Until(async () => await listCore.ExecuteScriptAsync($"!!({open}) && !({open}).disabled") == "true",
+            first ? "The new-memo action is unavailable." : "The cold guest launcher lost the saved memo.");
+        await listCore.ExecuteScriptAsync($"({open}).click()");
+        var note = await WindowFor(app, w => w.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal));
+        var editor = await Ready(note, profile, "Memo", "!!document.querySelector('textarea[data-memo-editor]:not([readonly])')");
+        var query = new Uri(editor.Source).Query.TrimStart('?').Split('&');
+        var noteId = query.Single(p => p.StartsWith("note=", StringComparison.Ordinal))[5..];
+        if (!MemoWindowTarget.IsValidId(noteId) || !first && ReadEvidence(profile, "write").NoteId != noteId)
+            throw new InvalidOperationException("The cold launcher did not open the same detached memo.");
+        if (editor.Profile.ProfilePath != listCore.Profile.ProfilePath)
+            throw new InvalidOperationException("The memo launcher and detached editor must share their disposable guest profile.");
+
+        bool acknowledged = false;
+        bool durable = false;
+        int lastInvalidated = -1;
+        var editorSource = editor.Source;
+        editor.WebMessageReceived += (sender, message) =>
+        {
+            using var json = JsonDocument.Parse(message.WebMessageAsJson);
+            var response = json.RootElement;
+            if (message.Source != editorSource || !response.TryGetProperty("type", out var type)) return;
+            if (type.GetString() == "workspace-memo-checkpoint" && response.GetProperty("noteId").GetString() == noteId)
+            {
+                var revision = response.GetProperty("revision").GetInt32();
+                if (!response.GetProperty("durable").GetBoolean()) { lastInvalidated = revision; durable = false; }
+                else if (revision == lastInvalidated) durable = true;
+            }
+            if (type.GetString() == "workspace-memo-flushed" && response.TryGetProperty("attemptId", out var attempt) &&
+                Guid.TryParse(attempt.GetString(), out _) && response.TryGetProperty("status", out var status) &&
+                status.GetString() is "saved" or "draft") acknowledged = true;
+        };
+        if (first) await InsertText(editor, textArea, body);
+        await Until(async () => (!first || durable) && await editor.ExecuteScriptAsync(
+            $"document.querySelector('textarea[data-memo-editor]')?.value === {JsonSerializer.Serialize(body)} && document.body.innerText.includes('이 PC에 저장됨')") == "true",
+            "The real detached editor failed to save, checkpoint, or restore the full multi-line text.");
+        await CaptionClose(note);
+        if (!acknowledged || new WidgetLayoutStore(profile, null).ReadOrUpdate().MemosToRestore(null).Any())
+            throw new InvalidOperationException("Native close must receive the real editor acknowledgement and unregister the guest note.");
+
+        controller.ActivatePanel("todo");
+        var todo = await WindowFor(app, w => w.SurfaceName == "빠른 할 일");
+        var todoCore = await Ready(todo, profile, "Todo", todoGuest);
+        if (todoCore.Profile.ProfilePath == listCore.Profile.ProfilePath)
+            throw new InvalidOperationException("Memo and Todo must have different guest profile directories.");
+        if (first)
+        {
+            await InsertText(todoCore, "input[aria-label='할 일 제목']", task);
+            await todoCore.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+                """{"type":"keyDown","key":"Enter","code":"Enter","text":"\r","unmodifiedText":"\r","windowsVirtualKeyCode":13,"nativeVirtualKeyCode":13}""");
+            await todoCore.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent",
+                """{"type":"keyUp","key":"Enter","code":"Enter","windowsVirtualKeyCode":13,"nativeVirtualKeyCode":13}""");
+        }
+        await Until(async () => await todoCore.ExecuteScriptAsync("!!(" + taskInput + ") && !(" + taskInput + ").checked && !(" + taskInput + ").disabled") == "true",
+            "The guest task was not committed or was absent after a cold restart.");
+        using var browser = Process.GetProcessById(checked((int)todoCore.BrowserProcessId));
+        var saved = new Evidence(noteId, Environment.ProcessId, browser.Id, browser.StartTime.ToUniversalTime().Ticks);
+        File.WriteAllText(Path.Combine(profile, phase + ".json"), JsonSerializer.Serialize(saved));
+        await CaptionClose(todo);
+        await CaptionClose(list);
+        if (File.Exists(Path.Combine(profile, "session.bin"))) throw new InvalidOperationException("Guest phase created an account session.");
+        Console.WriteLine($"PASS guest {phase}, native PID {saved.HostId}, WebView2 PID {saved.BrowserId}: memo and task available offline and closed.");
+    }
+}
