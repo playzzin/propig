@@ -1902,6 +1902,8 @@ internal static class WidgetSessionChecks
                 controller.ActivatePanel("habit");
                 ((ProPigWindow)Find("그뚠뎃 오늘 습관 위젯")!).RequestClose();
                 Check(undo.IsVisible, "A new explicit close must replace the expired action.");
+                await WaitFor(() => Visuals<Button>(main).Any(button => button.IsVisible && button.IsEnabled && Equals(button.Content, "로그아웃")),
+                    "The account must finish refreshing before the user can sign out.");
                 ClickButton(Visuals<Button>(manager).Single(button => Equals(button.Content, "배치 편집")));
                 system.Width += 65;
                 ClickButton(Visuals<Button>(main).Single(button => button.IsVisible && Equals(button.Content, "로그아웃")));
