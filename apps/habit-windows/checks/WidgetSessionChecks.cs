@@ -844,10 +844,11 @@ internal static partial class WidgetSessionChecks
         using var hub = new PcWidgetHub(() => firebase.Uid, (_, _, _, _) => throw new InvalidOperationException("Fixture cannot write remotely."),
             () => [], (_, _) => throw new InvalidOperationException("Fixture cannot edit PC sharing."), _ => { }, CancellationToken.None,
             confirmMiraKey: (_, index, label) => { approvals.Add((index, label)); return true; });
+        bool? deviceOnline = true;
         using var workspace = new DesktopWorkspace(firebase, FixtureUid, DesktopSurface.MiraBox, () => { }, () => Task.CompletedTask, pcWidgets: hub,
             createWorkspaceSession: (_, _) => Task.FromResult("fixture-session"),
             createMiraReader: preferences => new(directory, _ => throw new InvalidOperationException("Unexpected shell dispatch."),
-                local: true, presence: () => true, preferences: preferences, special: plugins.Special), miraMonitor: monitor);
+                local: true, presence: () => deviceOnline, preferences: preferences, special: plugins.Special), miraMonitor: monitor);
         var window = new ProPigWindow(MiraSessionTitle, 800, 520)
             { Content = workspace, MinWidth = 240, MinHeight = 230, ShowActivated = false, ShowInTaskbar = false };
         try
@@ -873,6 +874,18 @@ internal static partial class WidgetSessionChecks
                 throw new InvalidOperationException($"MiraBox WebView fixture did not reach {expression}.");
             }
             await Wait("window.sessionReady === true");
+            var deviceSkin = Visuals<MiraBoxSkin>(local).Single();
+            deviceOnline = false;
+            local.Refresh();
+            Check(deviceSkin.DevicePanel.IsVisible && deviceSkin.DevicePanel.IsEnabled && deviceSkin.Footer.Text.Contains("기기 연결 끊김"),
+                "A confirmed disconnect should show the Stream Dock control panel beside the native status.");
+            deviceOnline = null;
+            local.Refresh();
+            Check(!deviceSkin.DevicePanel.IsVisible && !deviceSkin.Footer.Text.Contains("기기 연결 끊김"),
+                "Unknown device presence must not be presented as a disconnect.");
+            deviceOnline = true;
+            local.Refresh();
+            window.UpdateLayout();
             bool ShowsLocation(string location) => Visuals<TextBlock>(local).Any(label => label.IsVisible &&
                 (label.Text == location || label.ToolTip is string details && details.Split('\n').Contains(location)));
             async Task WaitForDeck(Func<bool> predicate, string message)
@@ -1482,19 +1495,28 @@ internal static partial class WidgetSessionChecks
             MenuItem Item(string label)
             {
                 var menu = Visuals<Menu>(main).Single(m => m.IsVisible);
-                return ((MenuItem)menu.Items[0]).Items.OfType<MenuItem>().Single(i => Equals(i.Header, label));
+                var widgets = (MenuItem)menu.Items[0];
+                widgets.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent, widgets));
+                return widgets.Items.OfType<MenuItem>().Single(i => Equals(i.Header, label) || i.Tag is WidgetEntry entry && entry.Label == label);
             }
             Click(Item("위젯 관리…"));
             main.UpdateLayout();
             Check(manager.IsVisible && Find("그뚠뎃 위젯 관리") == null, "All widget management shortcuts must reuse the main window.");
-            var listed = list.Items.Cast<ListBoxItem>().Select(i => i.Tag).OfType<WidgetEntry>().ToArray();
-            Check(listed.Length == WidgetEntry.All.Length && listed.ToHashSet().SetEquals(WidgetEntry.All),
-                "Widget management must list the grouped catalog for every session.");
             var search = Visuals<TextBox>(manager).Single();
             var filters = Visuals<RadioButton>(manager).Where(button => button.GroupName == "WidgetCategory").ToArray();
             WidgetEntry[] VisibleEntries() => list.Items.Cast<ListBoxItem>().Where(item => item.Visibility == Visibility.Visible)
                 .Select(item => item.Tag).OfType<WidgetEntry>().ToArray();
             void Filter(string name) => filters.Single(button => Equals(button.Content, name)).IsChecked = true;
+            var addWidgets = Visuals<RadioButton>(manager).Single(button => Equals(button.Content, "위젯 추가"));
+            Check(VisibleEntries().Select(entry => entry.Id).ToHashSet().SetEquals(account ? ["memo", "todo"] : ["clock", "calendar"]),
+                "An empty desktop suggests two widgets appropriate for the current account.");
+            search.Text = "메인보드";
+            Check(VisibleEntries().Select(entry => entry.Id).SequenceEqual(["system"]), "Home searches the full catalog.");
+            search.Clear();
+            addWidgets.IsChecked = true;
+            var listed = VisibleEntries();
+            Check(listed.Length == WidgetEntry.All.Length && listed.ToHashSet().SetEquals(WidgetEntry.All),
+                "Add widgets opens the complete grouped catalog.");
             Filter("전체 화면 도구");
             Check(VisibleEntries().Length > 0 && VisibleEntries().All(entry => entry.IsFullScreenTool),
                 "The full-screen filter hides desktop widgets.");
@@ -1617,13 +1639,17 @@ internal static partial class WidgetSessionChecks
                 var secondSize = secondNote.WidgetBounds.Size;
                 firstNote.SetWidgetCollapsed(true);
                 Click(Item("열린 위젯 모두 접기"));
-                Click(Item("열린 위젯 모두 접기"));
                 Check(firstNote.IsWidgetCollapsed && secondNote.IsWidgetCollapsed && firstNote.WidgetBounds.Size == firstSize &&
                     secondNote.WidgetBounds.Size == secondSize && main.IsVisible, "Fold all must include detached notes and preserve already folded sizes.");
+                var restoreGroup = Visuals<Button>(manager).Single(b => Equals(b.Content, "이전 상태로 복원"));
+                Press(restoreGroup);
+                Check(firstNote.IsWidgetCollapsed && !secondNote.IsWidgetCollapsed && secondNote.WidgetBounds.Size == secondSize,
+                    "Restore must unfold only group-folded windows and preserve their sizes.");
+                Click(Item("열린 위젯 모두 접기"));
                 firstNote.SetWidgetCollapsed(false);
                 Check(!firstNote.IsWidgetCollapsed && secondNote.IsWidgetCollapsed,
                     "Unfolding one note must leave the other folded.");
-                secondNote.SetWidgetCollapsed(false);
+                Click(Item("이전 상태로 복원"));
                 ProPigWindow.WidgetSettingsCommand.Execute(null, firstNote);
                 var noteSettings = Find("개별 메모 · 위젯 설정")
                     ?? throw new InvalidOperationException("Detached memo settings did not open.");
@@ -1732,6 +1758,8 @@ internal static partial class WidgetSessionChecks
                         Check(viewport.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled, "A tall habit widget should keep its header and footer in place.");
                     }
                     Click(Item(entry.Label));
+                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == window, "The main menu must find the same open window for " + entry.Id);
+                    ((ProPigWindow)window!).RequestClose();
                     Check(Find($"그뚠뎃 {entry.Label} 위젯") == null, "Unloading left a window open for " + entry.Id);
                 }
                 controller.ActivatePanel("calculator");
@@ -1742,6 +1770,9 @@ internal static partial class WidgetSessionChecks
                 calculator.Top = SystemParameters.WorkArea.Top + 91;
                 calculator.Width = 480;
                 calculator.Height = 460;
+                controller.ActivatePanel("main");
+                Check(VisibleEntries().Select(entry => entry.Id).SequenceEqual(["calculator"]), "Returning to My Widgets shows only open windows.");
+                addWidgets.IsChecked = true;
             }
             search.Text = "시계";
             var row = list.Items.Cast<ListBoxItem>().Single(i => i.Tag is WidgetEntry { Id: "clock" });
@@ -1903,7 +1934,17 @@ internal static partial class WidgetSessionChecks
                 System.Windows.Forms.Screen.AllScreens.Any(display => display.WorkingArea.Contains(pixels[0], pixels[1])),
                 "Opening an off-screen widget must immediately store its recovered position.");
             Click(Item("달력"));
-            Check(Find("그뚠뎃 달력 위젯") == null && Clock() != null, "Toggling a second widget must not affect the first.");
+            Check(Find("그뚠뎃 달력 위젯") == calendar && Equals(Item("달력").Header, "달력 · 창 찾기") && Clock() != null,
+                "Repeated menu activation finds the same calendar and leaves the clock available.");
+            Click(Item("열린 위젯 모두 접기"));
+            ((ProPigWindow)calendar).RequestClose();
+            Click(Item("달력"));
+            var newCalendar = (ProPigWindow)Find("그뚠뎃 달력 위젯")!;
+            newCalendar.SetWidgetCollapsed(true);
+            Click(Item("이전 상태로 복원"));
+            Check(!clockWindow.IsWidgetCollapsed && newCalendar != calendar && newCalendar.IsWidgetCollapsed,
+                "Restoring a group must ignore a newly opened instance with the same widget ID.");
+            newCalendar.RequestClose();
             Click(Item(secondLabel));
             var second = SecondWindow()!;
             await CheckLayoutEditing(manager, controller, clockWindow, (ProPigWindow)second, secondId, directory);

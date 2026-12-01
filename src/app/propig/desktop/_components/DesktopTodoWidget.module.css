@@ -99,6 +99,7 @@
 }
 
 .options[open] .fields { margin-block-start: 6px; }
+.options .addRow { margin-block-start: 8px; }
 
 .disclosure {
   display: flex;
@@ -162,7 +163,8 @@ details[open] > .disclosure svg { transform: rotate(180deg); }
 }
 
 .composer button,
-.notice button {
+.notice button,
+.error button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -180,6 +182,7 @@ details[open] > .disclosure svg { transform: rotate(180deg); }
 
 .composer button:enabled,
 .notice button,
+.error button,
 .task:has(input:enabled) {
   cursor: pointer;
 }
@@ -192,6 +195,7 @@ details[open] > .disclosure svg { transform: rotate(180deg); }
 .composer :focus-visible,
 .disclosure:focus-visible,
 .notice button:focus-visible,
+.error button:focus-visible,
 .task:has(input:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -210,6 +214,7 @@ details[open] > .disclosure svg { transform: rotate(180deg); }
 
 .notice time { display: block; margin-top: 3px; font-size: .76rem; }
 .notice button { margin-top: 6px; }
+.error { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
 
 .notice[role='status'] {
   color: var(--muted);

@@ -30,6 +30,7 @@ internal sealed partial class HabitApp
     private bool exiting;
     private bool suspendingWidgets;
     private readonly Dictionary<WidgetEntry, WidgetSettingsTarget> managedNotes = new();
+    private readonly HashSet<ProPigWindow> foldedTogether = [];
 
     private sealed record WidgetSettingsTarget(WidgetEntry Entry, string? Account = null, MemoWindowTarget? Memo = null,
         ProPigWindow? DetachedWindow = null, Func<DesktopWorkspace?>? MemoEditor = null)
@@ -51,7 +52,7 @@ internal sealed partial class HabitApp
         }
         savePlacement.Tick += (_, _) => FlushPlacement();
         tray = new WidgetTray(ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys), IsWidgetOpen, FindOrOpen,
-            CanCollapseWidgets, CollapseWidgets, ExitApp);
+            GroupFoldAction, ToggleGroupFold, ExitApp);
         if (!startup) ShowMain();
         var createShortcut = CreateDesktopShortcut(showResult: false, preserveMissing: choices.DesktopShortcutCreated);
         await Run(async () =>
@@ -348,12 +349,6 @@ internal sealed partial class HabitApp
         else OpenHabitWidget(activate, restore);
     }
 
-    private void ToggleManagedWidget(WidgetEntry entry)
-    {
-        if (IsWidgetOpen(entry)) CloseManagedWidget(entry);
-        else OpenManagedWidget(entry, activate: true);
-    }
-
     private void CloseManagedWidget(WidgetEntry entry)
     {
         if (WidgetWindow(entry) is ProPigWindow open) open.RequestClose();
@@ -371,6 +366,8 @@ internal sealed partial class HabitApp
 
     private void SuspendAccountWidgets()
     {
+        foldedTogether.Clear();
+        manager.ShowHome();
         ForgetClosedWidget();
         FinishLayoutEdit(false);
         settings?.Window.Close();
@@ -378,7 +375,11 @@ internal sealed partial class HabitApp
         CloseDesktopWidgets();
     }
 
-    private void ShowManager() => NavigateMain(dashboard: false);
+    private void ShowManager()
+    {
+        manager.ShowHome();
+        NavigateMain(dashboard: false);
+    }
 
     private void ShowDashboard() => NavigateMain(dashboard: true);
 
@@ -512,19 +513,17 @@ internal sealed partial class HabitApp
             widgets.Items.Add(item);
         }
         AddAction("위젯 관리…", ShowManager);
-        var collapse = new MenuItem { Header = "열린 위젯 모두 접기", Foreground = SystemColors.MenuTextBrush };
-        collapse.Click += (_, _) => CollapseWidgets();
+        var collapse = new MenuItem { Foreground = SystemColors.MenuTextBrush };
+        collapse.Click += (_, _) => ToggleGroupFold();
         widgets.Items.Add(collapse);
         widgets.Items.Add(new Separator());
-        var toggles = new List<(WidgetEntry Entry, MenuItem Item)>();
+        var entries = new List<(WidgetEntry Entry, MenuItem Item)>();
         foreach (var entry in AvailableWidgets())
         {
-            var item = new MenuItem { Header = entry.Label, IsCheckable = true, IsChecked = IsWidgetOpen(entry),
-                Foreground = SystemColors.MenuTextBrush };
-            AutomationProperties.SetHelpText(item, "선택하면 이 위젯을 열거나 닫습니다.");
-            item.Click += (_, _) => { ToggleManagedWidget(entry); item.IsChecked = IsWidgetOpen(entry); };
+            var item = new MenuItem { Tag = entry, Foreground = SystemColors.MenuTextBrush };
+            item.Click += (_, _) => FindOrOpen(entry);
             widgets.Items.Add(item);
-            toggles.Add((entry, item));
+            entries.Add((entry, item));
         }
         widgets.Items.Add(new Separator());
         if (firebase.Uid != null && !configureWidget)
@@ -534,10 +533,15 @@ internal sealed partial class HabitApp
         if (applicationId != null) AddAction("바탕화면 바로가기 만들기", () => _ = CreateDesktopShortcut(showResult: true));
         widgets.Items.Add(new Separator());
         AddAction("그뚠뎃 종료", ExitApp);
+        void RefreshActions()
+        {
+            (collapse.Header, collapse.IsEnabled) = GroupFoldAction();
+            foreach (var (entry, item) in entries) item.Header = entry.OpenActionLabel(IsWidgetOpen(entry));
+        }
+        RefreshActions();
         widgets.SubmenuOpened += async (_, _) =>
         {
-            collapse.IsEnabled = CanCollapseWidgets();
-            foreach (var (entry, item) in toggles) item.IsChecked = IsWidgetOpen(entry);
+            RefreshActions();
             await WidgetStartup.RefreshAsync(startup, applicationId != null);
         };
         return menu;
@@ -546,11 +550,30 @@ internal sealed partial class HabitApp
     private IEnumerable<Window> WidgetWindows() =>
         desktopWidgets.Values.Concat(memoWindows.Values).Concat(widget is { } habit ? [habit] : []);
 
-    private bool CanCollapseWidgets() => WidgetWindows().OfType<ProPigWindow>().Any(window => !window.IsWidgetCollapsed);
+    private (string Label, bool Enabled) GroupFoldAction() => foldedTogether.Count > 0
+        ? ("이전 상태로 복원", true)
+        : ("열린 위젯 모두 접기", trackedPlacements.Keys.Any(CanFoldTogether));
 
-    private void CollapseWidgets()
+    private static bool CanFoldTogether(ProPigWindow window) =>
+        window.IsVisible && !window.IsWidgetCollapsed && window.WindowState != WindowState.Minimized;
+
+    private void ToggleGroupFold()
     {
-        foreach (var window in WidgetWindows().OfType<ProPigWindow>().ToArray()) window.SetWidgetCollapsed(true);
+        if (foldedTogether.Count > 0)
+        {
+            foreach (var window in foldedTogether.ToArray())
+            {
+                var minimized = window.WindowState == WindowState.Minimized;
+                window.SetWidgetCollapsed(false);
+                if (minimized) window.WindowState = WindowState.Minimized;
+            }
+            return;
+        }
+        foreach (var window in trackedPlacements.Keys.Where(CanFoldTogether).ToArray())
+        {
+            foldedTogether.Add(window);
+            window.SetWidgetCollapsed(true);
+        }
     }
 
     internal static Point InitialWidgetPosition(Rect work, Size size, IReadOnlyList<Rect> occupied)
@@ -643,13 +666,20 @@ internal sealed partial class HabitApp
         window.LocationChanged += PlacementChanged;
         window.DpiChanged += (_, e) => PlacementChanged(window, e);
         window.SizeChanged += (_, e) => { PlacementChanged(window, e); RefreshSettings(target); };
+        window.StateChanged += (_, _) => manager.Refresh();
         window.Loaded += PlacementChanged;
-        window.WidgetCollapseChanged += manager.Refresh;
+        window.WidgetCollapseChanged += () =>
+        {
+            if (!window.IsWidgetCollapsed) foldedTogether.Remove(window);
+            manager.Refresh();
+        };
         window.Closing += (_, _) => RememberBounds(window);
         window.Closed += (_, _) =>
         {
             trackedPlacements.Remove(window);
-            if (noteRow != null) { managedNotes.Remove(noteRow); manager.Refresh(); }
+            foldedTogether.Remove(window);
+            if (noteRow != null) managedNotes.Remove(noteRow);
+            manager.Refresh();
             RefreshLayoutControls();
             if (window.UnloadRequested && !exiting && !suspendingWidgets)
             {

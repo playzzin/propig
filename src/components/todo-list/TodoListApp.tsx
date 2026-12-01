@@ -63,6 +63,9 @@ const DATE_BAND_COLORS = ['#e11d48', '#059669', '#0284c7', '#7c3aed', '#ca8a04',
 const MONTH_DAYS = Array.from({ length: 31 }, (_, index) => index + 1);
 const DAY_HOURS = Array.from({ length: 17 }, (_, index) => index + 6);
 const DEFAULT_CATEGORY_COLOR = DEFAULT_TODO_CATEGORIES[0]?.color ?? '#4ade80';
+const uncategorized: TodoCategoryOption = {
+  id: '', label: '미분류', color: DEFAULT_CATEGORY_COLOR, createdAt: '', updatedAt: '',
+};
 const TODO_DEFAULT_VIEW_STORAGE_KEY = 'todo-list:default-view';
 
 function isPlannerViewValue(value: string | null): value is PlannerView {
@@ -234,13 +237,13 @@ function createDraft(dateKey = getTodayKey(), categoryId = ''): TodoTaskDraft {
   };
 }
 
-function taskToDraft(task: TodoTask): TodoTaskDraft {
+function taskToDraft(task: TodoTask, categories: TodoCategoryOption[]): TodoTaskDraft {
   const startKey = task.startDate || getTodayKey();
   const start = parseDateKey(startKey);
   return {
     title: task.title,
     note: task.note,
-    categoryId: task.categoryId,
+    categoryId: getCategoryMeta(categories, task.categoryId).id,
     startDate: startKey,
     time: task.time,
     recurrenceMode: task.recurrence.mode,
@@ -251,15 +254,7 @@ function taskToDraft(task: TodoTask): TodoTaskDraft {
 }
 
 function getCategoryMeta(categories: TodoCategoryOption[], categoryId: string): TodoCategoryOption {
-  return (
-    categories.find((category) => category.id === categoryId) ?? {
-      id: '',
-      label: '분류 없음',
-      color: DEFAULT_CATEGORY_COLOR,
-      createdAt: '',
-      updatedAt: '',
-    }
-  );
+  return categories.find((category) => category.id === categoryId) ?? uncategorized;
 }
 
 function getOccurrencesForRange(tasks: TodoTask[], dateKeys: string[]): Occurrence[] {
@@ -379,11 +374,11 @@ function TodoListSession() {
             if (didCancel) return;
             setCategories(nextCategories);
             setDraft((prev) =>
-              nextCategories.some((category) => category.id === prev.categoryId)
+              !prev.categoryId || nextCategories.some((category) => category.id === prev.categoryId)
                 ? prev
-                : { ...prev, categoryId: nextCategories[0]?.id ?? '' },
+                : { ...prev, categoryId: '' },
             );
-            setCategoryFilter((prev) => (prev === 'all' || nextCategories.some((category) => category.id === prev) ? prev : 'all'));
+            setCategoryFilter((prev) => (!prev || prev === 'all' || nextCategories.some((category) => category.id === prev) ? prev : 'all'));
             setError(null);
             setIsLoading(false);
           },
@@ -418,8 +413,8 @@ function TodoListSession() {
 
   const filteredTasks = useMemo(() => {
     if (categoryFilter === 'all') return tasks;
-    return tasks.filter((task) => task.categoryId === categoryFilter);
-  }, [categoryFilter, tasks]);
+    return tasks.filter(task => getCategoryMeta(categories, task.categoryId).id === categoryFilter);
+  }, [categoryFilter, categories, tasks]);
 
   const rangeAllOccurrences = useMemo(
     () => getOccurrencesForRange(filteredTasks, rangeDateKeys),
@@ -431,13 +426,15 @@ function TodoListSession() {
   const categoryTaskCounts = useMemo(
     () =>
       tasks.reduce<Record<string, number>>((acc, task) => {
-        acc[task.categoryId] = (acc[task.categoryId] ?? 0) + 1;
+        const id = getCategoryMeta(categories, task.categoryId).id;
+        acc[id] = (acc[id] ?? 0) + 1;
         return acc;
       }, {}),
-    [tasks],
+    [categories, tasks],
   );
+  const categoryChoices = [uncategorized, ...categories];
   const activeCategoryMeta = categoryFilter === 'all' ? null : getCategoryMeta(categories, categoryFilter);
-  const categoryPrefix = activeCategoryMeta ? `${activeCategoryMeta.label} 분류 · ` : '';
+  const categoryPrefix = activeCategoryMeta ? `${activeCategoryMeta.label} · ` : '';
   const selectedOccurrences = useMemo(
     () => filterOccurrences(getOccurrencesForDate(filteredTasks, selectedDate), statusFilter),
     [filteredTasks, selectedDate, statusFilter],
@@ -515,7 +512,7 @@ function TodoListSession() {
     const nextCategoryId =
       categoryFilter !== 'all' && categories.some((category) => category.id === categoryFilter)
         ? categoryFilter
-        : categories[0]?.id ?? '';
+        : '';
     setDraft(createDraft(dateKey, nextCategoryId));
     setEditingId(null);
     setPendingDate(dateKey);
@@ -582,7 +579,7 @@ function TodoListSession() {
 
   const startEdit = (task: TodoTask) => {
     setEditingId(task.id);
-    setDraft(taskToDraft(task));
+    setDraft(taskToDraft(task, categories));
     setPendingDate(task.startDate || getTodayKey());
     setIsComposerOpen(true);
   };
@@ -642,7 +639,7 @@ function TodoListSession() {
       await todoListService.removeCategory(currentUser.uid, category.id);
       if (categoryFilter === category.id) setCategoryFilter('all');
       if (draft.categoryId === category.id) {
-        setDraft((prev) => ({ ...prev, categoryId: categories.find((item) => item.id !== category.id)?.id ?? '' }));
+        setDraft((prev) => ({ ...prev, categoryId: '' }));
       }
       toast.success('분류를 삭제했습니다.');
     } catch {
@@ -1018,7 +1015,7 @@ function TodoListSession() {
             </CategoryCreateRow>
             <CategoryList>
               {categories.length === 0 ? (
-                <CategoryEmpty>분류를 추가하면 할일을 등록할 수 있습니다.</CategoryEmpty>
+                <CategoryEmpty>아직 만든 분류가 없습니다. 할 일은 미분류로 등록할 수 있습니다.</CategoryEmpty>
               ) : null}
               {categories.map((category) => {
                 const isEditing = editingCategoryId === category.id;
@@ -1166,29 +1163,24 @@ function TodoListSession() {
 
           <FieldBlock>
             <BlockLabel>분류</BlockLabel>
-            {categories.length === 0 ? (
-              <CategoryEmpty>분류를 먼저 추가하세요.</CategoryEmpty>
-            ) : (
-              <CategoryChoiceGrid aria-label="할일 분류 선택">
-                {categories.map((category) => {
-                  const isSelected = draft.categoryId === category.id;
-
-                  return (
-                    <CategoryChoiceButton
-                      key={category.id}
-                      type="button"
-                      $active={isSelected}
-                      $color={category.color}
-                      aria-pressed={isSelected}
-                      onClick={() => setDraft((prev) => ({ ...prev, categoryId: category.id }))}
-                    >
-                      <CategoryDot $color={category.color} />
-                      <span>{category.label}</span>
-                    </CategoryChoiceButton>
-                  );
-                })}
-              </CategoryChoiceGrid>
-            )}
+            <CategoryChoiceGrid aria-label="할일 분류 선택">
+              {categoryChoices.map((category) => {
+                const isSelected = draft.categoryId === category.id;
+                return (
+                  <CategoryChoiceButton
+                    key={category.id}
+                    type="button"
+                    $active={isSelected}
+                    $color={category.color}
+                    aria-pressed={isSelected}
+                    onClick={() => setDraft((prev) => ({ ...prev, categoryId: category.id }))}
+                  >
+                    <CategoryDot $color={category.color} />
+                    <span>{category.label}</span>
+                  </CategoryChoiceButton>
+                );
+              })}
+            </CategoryChoiceGrid>
           </FieldBlock>
 
           <FieldBlock>
@@ -1288,7 +1280,7 @@ function TodoListSession() {
           ) : null}
 
           <SubmitRow>
-            <PrimaryButton type="submit" disabled={isSaving || !draft.title.trim() || !draft.categoryId}>
+            <PrimaryButton type="submit" disabled={isSaving || !draft.title.trim()}>
               {isSaving ? <Loader2 className="spin" size={17} /> : editingId ? <Save size={17} /> : <Plus size={17} />}
               {editingId ? '저장' : '추가'}
             </PrimaryButton>
@@ -1404,7 +1396,7 @@ function TodoListSession() {
                 <span className="label">전체</span>
                 <strong>{tasks.length}</strong>
               </CategoryFilterButton>
-              {categories.map((category) => (
+              {categoryChoices.map((category) => (
                 <CategoryFilterButton
                   key={category.id}
                   type="button"
