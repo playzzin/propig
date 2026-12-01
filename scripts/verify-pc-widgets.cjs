@@ -17,7 +17,7 @@ const icons = new Proxy({}, {
   get: (cache, name) => cache[name] ??= function Icon(props) { return React.createElement('svg', { ...props, 'data-icon': name }); },
 });
 
-function load(name, replacements = {}) {
+function load(name, replacements = {}, globals = {}) {
   const filename = path.join(widgets, name);
   const source = fs.readFileSync(filename, 'utf8');
   const { outputText } = ts.transpileModule(source, {
@@ -32,7 +32,7 @@ function load(name, replacements = {}) {
     if (id === 'lucide-react') return icons;
     throw new Error(`Unexpected widget dependency: ${id}`);
   }
-  vm.compileFunction(outputText, ['exports', 'require'], { filename })(exports, importFixture);
+  vm.compileFunction(outputText, ['exports', 'require', ...Object.keys(globals)], { filename })(exports, importFixture, ...Object.values(globals));
   return exports;
 }
 
@@ -43,9 +43,24 @@ const notes = load('UsageNotes.tsx');
 const speedTest = load('measureInternetSpeed.ts');
 const speedTestView = load('InternetSpeedTest.tsx', { './measureInternetSpeed': speedTest });
 const systemHistory = load('SystemUsageHistory.tsx');
-const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory });
+const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory, './pcSnapshot': contract });
 const sourceTime = Date.parse('2024-02-29T14:59:00Z'); // 23:59 on leap day in Korea
 const layoutId = 1_812_365_004_517;
+const localXl = {
+  updatedAt: sourceTime, online: true, hasPage: true, layoutId: layoutId + 1,
+  profileTitle: 'XL 장면', slots: [{ index: 31, kind: '웹', title: 'XL 링크', mode: 'local' }],
+};
+const localN4 = {
+  model: 'n4', updatedAt: sourceTime, online: true, hasPage: true, layoutId: layoutId + 2,
+  profileTitle: 'N4 장면', slots: [
+    ...[0, 1, 2, 3, 9].map(index => ({ index, kind: index % 2 ? '웹' : '앱', title: 'N4 항목 ' + (index + 1), mode: 'local' })),
+    { index: 13, kind: '노브', title: 'N4 볼륨', mode: 'local' },
+  ],
+};
+const sharedN4 = {
+  updatedAt: sourceTime, profiles: 1, pages: 1, keys: 2, online: true, layoutId: layoutId + 3,
+  slots: [{ index: 9, label: '웹', runnable: true }, { index: 13, label: '노브', runnable: true }],
+};
 const gib = 1024 ** 3;
 const drives = [
   { letter: 'C:', totalBytes: 128 * gib, freeBytes: 32 * gib },
@@ -90,7 +105,7 @@ function workstationReadings(fields) {
 
 function checkDecoder() {
   const { readPcSnapshot, isPcPanel, pcPanels } = contract;
-  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'calendar', 'usage', 'mirabox', 'dock', 'market']);
+  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'calendar', 'usage', 'mirabox', 'mirabox-n4', 'dock', 'market']);
   assert(pcPanels.every(({ id }) => isPcPanel(id)));
   assert.equal(isPcPanel('unknown'), false);
   for (const invalid of [null, {}, [], '{', ' '.repeat(32769), { ...fixture, version: 2 }, { ...fixture, system: {} }]) {
@@ -149,6 +164,21 @@ function checkDecoder() {
   assert(!('weather' in snapshot));
   assert.equal(snapshot.mirabox.online, null);
   assert.equal(snapshot.mirabox.layoutId, layoutId);
+  assert.equal(snapshot.miraboxN4, null, 'older snapshots have no N4 deck');
+  const both = readPcSnapshot({ ...fixture, localMiraBox: localN4, miraboxN4: {
+    ...sharedN4, profileTitle: privateText, slots: [...sharedN4.slots, { index: 14, label: '앱', runnable: true }],
+  } });
+  assert.deepEqual(both.mirabox, snapshot.mirabox);
+  assert.equal(both.miraboxN4.layoutId, sharedN4.layoutId);
+  assert.deepEqual(both.miraboxN4.slots, [sharedN4.slots[0], { ...sharedN4.slots[1], runnable: false }]);
+  assert(!JSON.stringify(both).includes(privateText));
+  assert.equal(both.localMiraBox, undefined);
+  assert.equal(contract.readLocalMiraBox(localXl, 'n4'), null, 'earlier native payloads are XL only');
+  assert.equal(contract.readLocalMiraBox(localN4, 'xl'), null);
+  const n4 = contract.readLocalMiraBox({ ...localN4, slots: [...localN4.slots, { index: 14, kind: '웹', mode: 'local' }] }, 'n4');
+  assert.deepEqual(n4.slots.map(slot => slot.index), [0, 1, 2, 3, 9, 13]);
+  assert.equal(n4.slots.at(-1).mode, 'hardware');
+  assert.equal(n4.slots.at(-1).title, 'N4 볼륨');
   for (const invalidLayout of [undefined, 0, -1, '2', 3.5, Number.MAX_SAFE_INTEGER + 1]) {
     assert.equal(readPcSnapshot({ ...fixture, mirabox: { ...fixture.mirabox, layoutId: invalidLayout } }).mirabox.layoutId, null);
   }
@@ -182,7 +212,11 @@ const timers = new Map();
 let timerId = 0;
 const schedule = callback => { timers.set(++timerId, callback); return timerId; };
 const cancel = id => timers.delete(id);
-const document = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' });
+const htmlAttributes = new Set();
+const document = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible', documentElement: {
+  toggleAttribute(name, enabled) { if (enabled) htmlAttributes.add(name); else htmlAttributes.delete(name); },
+  removeAttribute(name) { htmlAttributes.delete(name); },
+} });
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.document = document;
 globalThis.window = Object.assign(new EventTarget(), {
@@ -360,7 +394,7 @@ async function checkPanels(sample) {
     const system = view.root.findByType(panels.SystemPanel);
     const marked = (panel, token) => panel.findAll(node => typeof node.type === 'string' && node.props['data-widget-part'] === token);
     for (const [panel, tokens] of [[system, ['cpu', 'gpu', 'memory', 'thermal-cards', 'usage-history', 'commit', 'disks', 'network', 'speed-test', 'sensors']],
-      [calendar, ['weekends', 'adjacent-dates']], [weather, ['date']], [usage, ['credits', 'history']], [mira, ['counts', 'legend']]]) {
+      [calendar, ['weekends', 'adjacent-dates']], [weather, ['date']], [usage, ['credits', 'history']], [mira, ['connection']]]) {
       for (const token of tokens) assert(marked(panel, token).length > 0, `widget settings require content marked ${token}`);
     }
     assert.equal(heading(calendar), '2024년 2월');
@@ -695,20 +729,21 @@ async function checkAccountAndBridge() {
       return () => { stream.stopped = true; };
     },
   };
-  const Board = load('PcWidgetBoard.tsx', {
+  const boardModules = {
     'next/dynamic': () => market,
     '@/lib/desktopWorkspaceRoute': host,
     'firebase/firestore': firestore, '@/firebase/config': { db: {} },
     '@/contexts/AuthContext': { useAuth: () => auth },
     './pcSnapshot': contract, './ClockCalendar': clock, './DevicePanels': panels, './UsageNotes': notes,
     './WeatherPanel': { WeatherPanel: () => element('h2', null, '독립 예보') },
-  }).default;
+  };
+  const Board = load('PcWidgetBoard.tsx', boardModules).default;
   const bridge = Object.assign(new EventTarget(), { postMessage: message => messages.push(message) });
   window.chrome = { webview: bridge };
-  const device = (hex, model, revision = layoutId) => ({
+  const device = (hex, model, revision = layoutId, extra = {}) => ({
     id: hex.repeat(32),
     get: key => key === 'sample' ? JSON.stringify({
-      ...fixture, system: { ...fixture.system, cpuName: model, hardware }, mirabox: { ...fixture.mirabox, layoutId: revision },
+      ...fixture, system: { ...fixture.system, cpuName: model, hardware }, mirabox: { ...fixture.mirabox, layoutId: revision }, ...extra,
     }) : undefined,
   });
   let view;
@@ -728,10 +763,26 @@ async function checkAccountAndBridge() {
     await act(async () => chooser.props.onChange({ target: { value: 'b'.repeat(32) } }));
     assert.match(renderedText(view.root), /A secondary/);
     const choosePanel = label => view.root.findByType('nav').findAllByType('button').find(button => renderedText(button) === label);
-    await act(async () => choosePanel('MiraBox').props.onClick());
+    await act(async () => choosePanel('MiraBox XL').props.onClick());
     await act(async () => view.root.findByProps({ 'aria-label': '1번 키, 웹 실행 확인' }).props.onClick());
     assert.equal(window.location.href, 'propig-widgets:press/' + 'b'.repeat(32) + '/' + (layoutId + 8) + '/0');
     assert.equal(messages.length, 0, 'browser actions enter the local app through the device-scoped link');
+    await act(async () => choosePanel('MiraBox N4').props.onClick());
+    const publicKeys = () => view.root.findByProps({ 'aria-label': '현재 페이지 키 배치' });
+    const publicKnobs = () => view.root.findByProps({ 'aria-label': '터치바·노브' });
+    assert.equal(publicKeys().findAllByType('button').length, 0, 'an XL reading cannot authorize N4 launches');
+    await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8, { miraboxN4: sharedN4 })] }));
+    assert.equal(publicKeys().findAllByType('li').length, 10);
+    assert.equal(publicKnobs().findAllByType('li').length, 4);
+    assert.equal(publicKnobs().findAllByType('button').length, 0);
+    await act(async () => publicKeys().findByProps({ 'aria-label': '10번 키, 웹 실행 확인' }).props.onClick());
+    assert.equal(window.location.href, 'propig-widgets:press-n4/' + 'b'.repeat(32) + '/' + sharedN4.layoutId + '/9');
+    await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8, {
+      sharedItems: { system: true, usage: true, mirabox: false }, miraboxN4: sharedN4,
+    })] }));
+    assert.equal(view.root.findAllByProps({ 'aria-label': '10번 키, 웹 실행 확인' }).length, 0);
+    await act(async () => choosePanel('MiraBox XL').props.onClick());
+    assert.equal(view.root.findAllByProps({ 'aria-label': '1번 키, 웹 실행 확인' }).length, 0);
     await act(async () => choosePanel('시스템 정보').props.onClick());
     auth.currentUser = { uid: 'account-b' };
     await act(async () => view.update(element(Board)));
@@ -750,6 +801,11 @@ async function checkAccountAndBridge() {
     await act(async () => view.update(element(Board)));
     assert.match(renderedText(view.root), /로그인하면/);
     assert(accounts[1].stopped);
+    for (const label of ['MiraBox N4', 'MiraBox XL']) {
+      await act(async () => choosePanel(label).props.onClick());
+      assert.equal(publicKeys().findAllByType('button').length, 0, 'a signed-out visitor cannot run device keys');
+      assert(view.root.findAllByType('button').find(button => renderedText(button) === 'PC에서 MiraBox 컨트롤 열기').props.disabled);
+    }
     await act(async () => choosePanel('시계·날씨').props.onClick());
     assert.match(renderedText(view.root), /독립 예보/);
     assert.doesNotMatch(renderedText(view.root), /로그인하면|PC가 없습니다/);
@@ -797,8 +853,8 @@ async function checkAccountAndBridge() {
     }
   } finally { await act(async () => view.unmount()); }
 
-  const response = (id, data) => bridge.dispatchEvent(new MessageEvent('message', {
-    data: { version: 1, requestId: id, type: 'pc-widget-state', data: { sample: data, sharing: false } },
+  const response = (id, sample, localMiraBox, result) => bridge.dispatchEvent(new MessageEvent('message', {
+    data: { version: 1, requestId: id, type: 'pc-widget-state', data: { sample, sharing: false }, localMiraBox, result },
   }));
   auth.currentUser = { uid: 'account-a' };
   const first = '2f72dd63-74df-4768-ad80-836fb7f73122';
@@ -840,6 +896,44 @@ async function checkAccountAndBridge() {
   } finally {
     await act(async () => view.unmount());
     window.location.search = '';
+  }
+  let xl, n4;
+  const keyGrid = widget => widget.root.findByProps({ 'aria-label': '선택한 페이지 키 배치' });
+  function windowFor(model) {
+    const hostWindow = Object.assign(new EventTarget(), window, { location: { ...window.location, search: '?panel=' + model } });
+    return load('PcWidgetBoard.tsx', boardModules, { window: hostWindow }).default;
+  }
+  try {
+    const XlBoard = windowFor('mirabox'), N4Board = windowFor('mirabox-n4');
+    await act(async () => {
+      xl = create(element(XlBoard, { requestId: first }));
+      n4 = create(element(N4Board, { requestId: second }));
+    });
+    await act(async () => { response(second, fixture, localXl); response(first, fixture, localN4); });
+    assert.equal(keyGrid(n4).findAllByType('button').length, 0, 'N4 rejects an XL response addressed to its session');
+    assert.doesNotMatch(renderedText(n4.root), /XL 장면|N4 장면/);
+    await act(async () => { response(first, fixture, localXl); response(second, fixture, localN4); });
+    assert.match(renderedText(xl.root), /XL 장면/);
+    assert.doesNotMatch(renderedText(xl.root), /N4 장면/);
+    assert.match(renderedText(n4.root), /N4 장면/);
+    assert.doesNotMatch(renderedText(n4.root), /XL 장면/);
+    assert.equal(keyGrid(xl).findAllByType('li').length, 32);
+    assert.equal(keyGrid(n4).findAllByType('li').length, 10);
+    const knobs = n4.root.findByProps({ 'aria-label': '터치바·노브' });
+    assert.equal(knobs.findAllByType('li').length, 4);
+    assert.equal(knobs.findAllByType('button').length, 0);
+    assert.equal(keyGrid(n4).findAllByType('button').length, 5);
+    for (const { index, title } of localN4.slots.slice(0, 5)) {
+      await act(async () => keyGrid(n4).findByProps({ 'aria-label': (index + 1) + '번 키, ' + title + ' 실행' }).props.onClick());
+      assert.deepEqual(messages.at(-1), { version: 1, requestId: second, type: 'pc-widget-action', target: 'mira-key/' + localN4.layoutId + '/' + index });
+      await act(async () => response(second, fixture, localN4, '열었습니다'));
+    }
+    await act(async () => keyGrid(xl).findByProps({ 'aria-label': '32번 키, XL 링크 실행' }).props.onClick());
+    assert.deepEqual(messages.at(-1), { version: 1, requestId: first, type: 'pc-widget-action', target: 'mira-key/' + localXl.layoutId + '/31' });
+    await act(async () => response(second, fixture, { ...localN4, layoutId: null }, ''));
+    assert.equal(keyGrid(n4).findAllByType('button').length, 0, 'N4 keys need a current revision');
+  } finally {
+    await act(async () => { n4?.unmount(); xl?.unmount(); });
   }
   assert.equal(timers.size, 0, 'board timers stop on unmount');
 }
@@ -942,6 +1036,22 @@ async function checkMenuWidgets(store) {
         screen.onOpenRoute('/bucket-list');
         assert.equal(messages.at(-1).target, '/bucket-list');
       }
+    }
+    for (const [path, panel, surface] of [
+      ['/propig/desktop/pc-widgets', 'mirabox', 'xl'],
+      ['/propig/desktop/pc-widgets/', 'mirabox-n4', 'n4'],
+      ['/propig/desktop/pc-widgets', 'system', null],
+      ['/propig/pc-widgets', 'mirabox-n4', null],
+    ]) {
+      window.location = new URL(path + '?panel=' + panel, 'https://widget.example');
+      const before = messages.length;
+      await act(async () => view.update(element(session.DesktopSession, { key: window.location.href }, () => null)));
+      const ready = messages.slice(before).find(message => message.type === 'workspace-ready');
+      assert(ready, 'the native session advertises its renderer on startup');
+      assert.equal(ready.miraPresentation, surface ? true : undefined);
+      assert.equal(ready.miraSkinSurface, surface ? true : undefined);
+      assert.equal(ready.miraFluidLayout, surface ? true : undefined);
+      assert.equal(ready.miraN4Layout, surface === 'n4' ? true : undefined);
     }
   } finally {
     if (view) await act(async () => view.unmount());
@@ -1048,7 +1158,7 @@ async function checkResponsiveWidgets() {
     } }],
     stdin: { loader: 'tsx', resolveDir: repo, contents: `
       import {createRoot} from 'react-dom/client';
-      import {SystemPanel} from './src/app/propig/pc-widgets/DevicePanels';
+      import {StandaloneMiraBoxPanel, SystemPanel} from './src/app/propig/pc-widgets/DevicePanels';
       import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
       import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
       import DesktopLayout from './src/app/propig/desktop/layout';
@@ -1066,6 +1176,14 @@ async function checkResponsiveWidgets() {
       };
       const root = createRoot(document.querySelector('#root'));
       window.showWidget = (id, sample, desktop) => {
+        if (id === 'mirabox' || id === 'mirabox-n4') {
+          const deck = id === 'mirabox-n4' ? sample.n4 : sample.xl;
+          root.render(<DesktopLayout><main className={board.board} data-local-mira>
+            <StandaloneMiraBoxPanel deck={deck} model={deck.model} waiting={false} onRefresh={() => {}}
+              onPress={(index, revision) => { window.lastMiraPress = [index, revision]; }}/>
+          </main></DesktopLayout>);
+          return;
+        }
         const content = {system: <SystemPanel system={sample.system} sensors={sample.sensors}/>,
           calendar: <CalendarPanel/>, memo: <Memo/>,
           'memo-list': <Memo key="memo-list" openNote={note => { window.openedMemo = note; }}/>,
@@ -1093,7 +1211,8 @@ async function checkResponsiveWidgets() {
       return page;
     }
     const page = await open(), web = await open();
-    const sample = { system: workstationReadings({ drives, network }), sensors: fixture.sensors };
+    const sample = { system: workstationReadings({ drives, network }), sensors: fixture.sensors,
+      n4: contract.readLocalMiraBox(localN4, 'n4'), xl: contract.readLocalMiraBox(localXl, 'xl') };
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
       await target.evaluate(({ id, sample, desktop }) => {
         if (desktop) document.documentElement.dataset.desktopWidget = id;
@@ -1101,6 +1220,31 @@ async function checkResponsiveWidgets() {
         window.showWidget(id, sample, desktop);
       }, { id, sample: {...sample, note}, desktop });
     }
+    const xlWindow = await open(), n4Window = await open();
+    await render(xlWindow, 'mirabox');
+    await render(n4Window, 'mirabox-n4');
+    const keypad = target => target.getByRole('list', { name: '선택한 페이지 키 배치' });
+    const knobs = n4Window.getByRole('list', { name: '터치바·노브' });
+    await n4Window.getByText('N4 장면', { exact: true }).waitFor();
+    await xlWindow.getByText('XL 장면', { exact: true }).waitFor();
+    assert.equal(await keypad(xlWindow).getByRole('listitem').count(), 32);
+    assert.equal(await keypad(n4Window).getByRole('listitem').count(), 10);
+    assert.equal(await knobs.getByRole('listitem').count(), 4);
+    assert.equal(await knobs.getByRole('button').count(), 0);
+    for (const [width, height] of [[240, 180], [420, 360]]) {
+      await n4Window.setViewportSize({ width, height });
+      const columns = grid => grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+      assert.equal(await columns(keypad(n4Window)), 5);
+      assert.equal(await columns(knobs), 4);
+      assert(await n4Window.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth + 1));
+    }
+    const n4Button = keypad(n4Window).getByRole('button', { name: '10번 키, N4 항목 10 실행' });
+    await n4Button.click();
+    assert.deepEqual(await n4Window.evaluate(() => window.lastMiraPress), [9, localN4.layoutId]);
+    assert.equal(await xlWindow.evaluate(() => window.lastMiraPress), undefined);
+    await n4Window.close();
+    await xlWindow.close();
+    console.log('PASS Chromium separate N4 and XL profiles, N4 two-row keypad and four hardware controls.');
     // Reproduce the native host's per-document presentation contract while keeping React mounted.
     async function hide(...parts) {
       await page.evaluate(tokens => {
