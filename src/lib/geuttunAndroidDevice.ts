@@ -1,12 +1,15 @@
 // Registers the 그뚠앱 (Capacitor Android) install as an account device while the web dashboard runs natively.
-// Home-screen widget copies arrive with the Glance rewrite (stage 3); widgetCount stays 0 until then.
+// Android 1.2.0+ owns the device ID, the APK version and the home screen widget copies (widgetCount); the
+// dashboard then only refreshes lastSeenAt with the native values. Older APKs keep the WebView fallback.
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
-import { getDashboardPlatform } from '@/app/propig/_lib/mobileDashboardWidget';
+import { getDashboardPlatform, readNativeAndroidDevice } from '@/app/propig/_lib/mobileDashboardWidget';
 
 // The web shows a device as connected for two minutes after its last report.
 const HEARTBEAT_MS = 60 * 1000;
 const STORAGE_PREFIX = 'geuttun.device.android.';
 const ANDROID_CAPABILITIES = ['dashboard', 'home-widgets'];
+// Same list as DeviceRegistry.kt so the two writers do not flip the value.
+const NATIVE_CAPABILITIES = ['dashboard', 'home-widgets', 'push'];
 
 export interface AndroidDeviceReport {
   reportedName: string;
@@ -24,7 +27,7 @@ export function readAndroidReport(userAgent: string): AndroidDeviceReport {
   return {
     reportedName: clean(model, 64) ?? 'Android 기기',
     osVersion: version ? `Android ${version}`.slice(0, 64) : 'Android',
-    // The installed APK version needs a native bridge (stage 3). The web build identifies the dashboard code.
+    // Replaced by the installed APK version when the native bridge answers (Android 1.2.0+).
     appVersion: 'web',
   };
 }
@@ -46,7 +49,8 @@ export function androidDeviceId(uid: string, storage: Pick<Storage, 'getItem' | 
 }
 
 /** Creates or refreshes the device entry. Exported for the emulator check. */
-export async function reportAndroidDevice(db: Firestore, uid: string, deviceId: string, report: AndroidDeviceReport): Promise<void> {
+export async function reportAndroidDevice(db: Firestore, uid: string, deviceId: string, report: AndroidDeviceReport,
+  nativeWidgets = false): Promise<void> {
   const ref = doc(db, 'users', uid, 'devices', deviceId);
   const fields = {
     schemaVersion: 1,
@@ -54,8 +58,9 @@ export async function reportAndroidDevice(db: Firestore, uid: string, deviceId: 
     reportedName: report.reportedName,
     appVersion: report.appVersion,
     osVersion: report.osVersion,
-    capabilities: ANDROID_CAPABILITIES,
-    widgetCount: 0,
+    capabilities: nativeWidgets ? NATIVE_CAPABILITIES : ANDROID_CAPABILITIES,
+    // The native app reports widgetCount with the widget copies; an older APK has none.
+    ...(nativeWidgets ? {} : { widgetCount: 0 }),
     lastSeenAt: serverTimestamp(),
   };
   const existing = await getDoc(ref);
@@ -86,7 +91,19 @@ export function syncAndroidDevice(uid: string | null): void {
     if (activeUid !== uid || document.visibilityState === 'hidden') return;
     try {
       const { db } = await import('@/firebase/config');
-      await reportAndroidDevice(db, uid, androidDeviceId(uid), readAndroidReport(navigator.userAgent));
+      const webId = androidDeviceId(uid);
+      const native = await readNativeAndroidDevice(uid, webId);
+      if (activeUid !== uid) return;
+      const report = readAndroidReport(navigator.userAgent);
+      if (native) {
+        await reportAndroidDevice(db, uid, native.deviceId, {
+          reportedName: native.reportedName || report.reportedName,
+          osVersion: native.osVersion || report.osVersion,
+          appVersion: native.appVersion,
+        }, true);
+      } else {
+        await reportAndroidDevice(db, uid, webId, report);
+      }
     } catch {
       // Offline or signed out mid-request. The next heartbeat or app start retries.
     }

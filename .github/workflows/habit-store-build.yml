@@ -15,6 +15,8 @@ on:
       - 'src/firebase/**'
       - 'src/hooks/useStickyNotes.ts'
       - 'src/services/todoListService.ts'
+      - 'src/lib/geuttunAndroidDevice.ts'
+      - 'src/app/propig/_lib/mobileDashboardWidget.ts'
       - '.github/workflows/habit-store-build.yml'
   push:
     branches: ['codex/**', develop]
@@ -31,6 +33,8 @@ on:
       - 'src/firebase/**'
       - 'src/hooks/useStickyNotes.ts'
       - 'src/services/todoListService.ts'
+      - 'src/lib/geuttunAndroidDevice.ts'
+      - 'src/app/propig/_lib/mobileDashboardWidget.ts'
       - '.github/workflows/habit-store-build.yml'
   workflow_dispatch:
     inputs:
@@ -199,7 +203,7 @@ jobs:
               }
           }
           GRADLE
-          bash android/gradlew -p android --no-daemon -I "$RUNNER_TEMP/mobile-central.gradle" :app:bundleRelease :app:assembleDebug :app:assembleDebugAndroidTest
+          bash android/gradlew -p android --no-daemon -I "$RUNNER_TEMP/mobile-central.gradle" :app:bundleRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - name: Bind and exercise home screen widgets
@@ -209,6 +213,15 @@ jobs:
           arch: x86_64
           profile: pixel_4
           script: bash scripts/check-android-dashboard-widget.sh android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+      - name: Upload widget screenshots and unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geuttun-android-widget-checks
+          path: |
+            android/app/build/outputs/widget-shots
+            android/app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: propig-android-packages

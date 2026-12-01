@@ -1,0 +1,124 @@
+package com.propig.app.widget.ui
+
+import android.content.Context
+import android.os.Build
+import android.util.TypedValue
+import android.view.View
+import android.widget.RemoteViews
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.GlanceModifier
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.AndroidRemoteViews
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Column
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
+import com.propig.app.R
+import com.propig.app.widget.Weather
+import com.propig.app.widget.WidgetGraph
+import com.propig.app.widget.WidgetKind
+import com.propig.app.widget.WidgetLogic
+import com.propig.app.widget.WidgetRepository
+import com.propig.app.widget.WidgetState
+import com.propig.app.widget.WidgetStore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+class ClockWidget : GeuttunWidget(WidgetKind.CLOCK) {
+    @Composable
+    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize) {
+        val config = WidgetStore(context).config(appWidgetId)
+        ClockContent(context, WidgetPalettes.of(context, config), size, WidgetRepository.weatherState(context), WidgetGraph.clock())
+    }
+}
+
+class ClockWidgetReceiver : GeuttunWidgetReceiver() {
+    override val glanceAppWidget = ClockWidget()
+}
+
+@Composable
+fun ClockContent(context: Context, palette: WidgetPalette, size: WidgetSize, state: WidgetState<Weather>, now: Long) {
+    val open = WidgetActions.openApp(context)
+    val ready = state as? WidgetState.Ready<Weather>
+    val weather = ready?.data?.takeIf { it.hours.isNotEmpty() }
+    val hour = WidgetLogic.currentHour(weather, now)
+    val temp = hour?.temperature?.let { "${it.roundToInt()}°" }
+    val weatherText = when {
+        weather != null -> listOfNotNull(weather.city, WidgetLogic.weatherLabel(hour?.icon), temp).joinToString(" ")
+        state is WidgetState.SignedOut -> "로그인하면 날씨를 보여 드려요"
+        state is WidgetState.Failed -> "날씨를 불러오지 못했어요"
+        else -> "날씨 불러오는 중"
+    }
+    WidgetFrame(palette, "시계와 날씨 위젯. $weatherText") {
+        val timeSize = when (size) {
+            WidgetSize.SMALL -> 24f
+            WidgetSize.SQUARE -> 30f
+            else -> 40f
+        }
+        Row(modifier = GlanceModifier.fillMaxWidth().defaultWeight().clickable(open), verticalAlignment = Alignment.CenterVertically) {
+            AndroidRemoteViews(clockViews(context, palette, timeSize, showDate = size != WidgetSize.SMALL), modifier = GlanceModifier.defaultWeight())
+            if (size == WidgetSize.SMALL || size.hasActions) {
+                Column(horizontalAlignment = Alignment.End, modifier = GlanceModifier.padding(end = 4.dp)
+                    .semantics { contentDescription = weatherText }) {
+                    Text((WidgetLogic.weatherSymbol(hour?.icon) + " " + (temp ?: "—")).trim(), maxLines = 1,
+                        style = TextStyle(color = palette.text, fontSize = if (size == WidgetSize.SMALL) 16.sp else 24.sp, fontWeight = FontWeight.Bold))
+                    if (size.hasActions && weather != null) {
+                        val range = WidgetLogic.dayRange(weather, now)
+                        Text(listOfNotNull(weather.city, range?.let { "${it.first}° / ${it.second}°" }).joinToString(" · "), maxLines = 1,
+                            style = TextStyle(color = palette.textSecondary, fontSize = 12.sp))
+                        hour?.rain?.let { Text("강수 $it%", maxLines = 1, style = TextStyle(color = palette.textSecondary, fontSize = 12.sp)) }
+                    }
+                }
+            }
+        }
+        if (size == WidgetSize.SQUARE) {
+            Text(weatherText, maxLines = 1, modifier = GlanceModifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                style = TextStyle(color = palette.textSecondary, fontSize = 12.sp))
+        }
+        if (size.hasActions && weather == null) {
+            Text(weatherText, maxLines = 1, modifier = GlanceModifier.padding(4.dp), style = TextStyle(color = palette.textSecondary, fontSize = 12.sp))
+        }
+        if (size == WidgetSize.LARGE && weather != null) {
+            Spacer(GlanceModifier.height(8.dp))
+            val format = SimpleDateFormat("H시", Locale.KOREAN)
+            val next = weather.hours.filter { it.time > now }.filterIndexed { index, _ -> index % 3 == 0 }.take(6)
+            Row(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+                next.forEach { item ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = GlanceModifier.defaultWeight()
+                        .semantics { contentDescription = "${format.format(Date(item.time))} ${WidgetLogic.weatherLabel(item.icon)} ${item.temperature?.roundToInt() ?: "—"}도" }) {
+                        Text(format.format(Date(item.time)), style = TextStyle(color = palette.textSecondary, fontSize = 11.sp))
+                        Text(WidgetLogic.weatherSymbol(item.icon), style = TextStyle(color = palette.text, fontSize = 16.sp))
+                        Text(item.temperature?.let { "${it.roundToInt()}°" } ?: "—", style = TextStyle(color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium))
+                    }
+                }
+            }
+        }
+        if (ready != null && size != WidgetSize.SMALL) StatusLine(palette, ready.offline, ready.updatedAt, ready.notice)
+    }
+}
+
+/** The time itself is a RemoteViews TextClock so it ticks without waking the app. */
+private fun clockViews(context: Context, palette: WidgetPalette, timeSp: Float, showDate: Boolean): RemoteViews {
+    val views = RemoteViews(context.packageName, R.layout.widget_clock_time)
+    views.setTextViewTextSize(R.id.widget_clock_time, TypedValue.COMPLEX_UNIT_SP, timeSp)
+    views.setViewVisibility(R.id.widget_clock_date, if (showDate) View.VISIBLE else View.GONE)
+    val (day, night) = palette.textPair
+    for (id in intArrayOf(R.id.widget_clock_time, R.id.widget_clock_date)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) views.setColorInt(id, "setTextColor", day, night)
+        else views.setTextColor(id, if (WidgetPalettes.isNight(context)) night else day)
+    }
+    return views
+}

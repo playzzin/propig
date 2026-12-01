@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Embedded in the Glance clock widget: TextClock ticks without waking the app. Colours are set in code. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:gravity="center_vertical" android:orientation="vertical" android:paddingStart="4dp">
+    <TextClock android:id="@+id/widget_clock_time"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:format12Hour="a h:mm" android:format24Hour="HH:mm" android:includeFontPadding="false"
+        android:maxLines="1" android:textSize="40sp" android:textStyle="bold" />
+    <TextClock android:id="@+id/widget_clock_date"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:format12Hour="M월 d일 EEEE" android:format24Hour="M월 d일 EEEE" android:maxLines="1" android:textSize="12sp" />
+</LinearLayout>

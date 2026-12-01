@@ -15,4 +15,11 @@ ext {
     androidxEspressoCoreVersion = '3.7.0'
     cordovaAndroidVersion = '14.0.1'
     rgcfaIncludeGoogle = true
+    glanceVersion = '1.1.1'
+    composeRuntimeVersion = '1.7.8'
+    workVersion = '2.10.0'
+    lifecycleVersion = '2.8.7'
+    coroutinesVersion = '1.10.2'
+    robolectricVersion = '4.14.1'
+    androidxTestCoreVersion = '1.6.1'
 }

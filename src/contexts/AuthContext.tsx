@@ -15,7 +15,7 @@ import {
   UserCredential,
 } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase/config';
-import { getDashboardPlatform, syncMobileWidgetAccount } from '@/app/propig/_lib/mobileDashboardWidget';
+import { getDashboardPlatform, prepareMobileWidgetSignOut, syncMobileWidgetAccount } from '@/app/propig/_lib/mobileDashboardWidget';
 import { syncAndroidDevice } from '@/lib/geuttunAndroidDevice';
 
 type FirebaseEnv = {
@@ -229,6 +229,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const logout = useCallback(async (): Promise<void> => {
     assertConfigured();
+    // Android: remove this install's widget push target while the session can still delete it.
+    await prepareMobileWidgetSignOut(auth.currentUser?.uid ?? null);
     await signOutNativeAuth();
     await signOut(auth);
     setCurrentUser(null);

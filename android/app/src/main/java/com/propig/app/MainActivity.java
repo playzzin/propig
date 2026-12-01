@@ -6,8 +6,8 @@ import com.getcapacitor.BridgeActivity;
 import com.google.firebase.auth.FirebaseAuth;
 
 public class MainActivity extends BridgeActivity {
-    static final String OPEN_DASHBOARD = "com.propig.app.OPEN_DASHBOARD";
-    private final FirebaseAuth.AuthStateListener habitAccountChanged = ignored -> HabitWidget.refresh(this, null);
+    public static final String OPEN_DASHBOARD = "com.propig.app.OPEN_DASHBOARD";
+    private final FirebaseAuth.AuthStateListener habitAccountChanged = ignored -> com.propig.app.widget.GeuttunWidgets.nativeAuthChanged(this);
 
     @Override public void onStart() {
         super.onStart();

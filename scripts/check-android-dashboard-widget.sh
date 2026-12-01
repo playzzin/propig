@@ -25,9 +25,33 @@ package=com.propig.app
 user_id=$("${device[@]}" shell am get-current-user | tr -d '\r')
 "${device[@]}" shell appwidget grantbind --package "$package" --user "$user_id"
 trap '"${device[@]}" shell appwidget revokebind --package "$package" --user "$user_id"' EXIT
-result=$("${device[@]}" shell am instrument -w \
-  -e class "$package.DashboardWidgetHostTest" \
-  "$package.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r')
-echo "$result"
-# am instrument can return zero even when the test failed or never ran.
-grep -Fxq 'OK (1 test)' <<< "$result"
+
+run_test() {
+  local method=$1 theme=$2 expected=$3 result
+  result=$("${device[@]}" shell am instrument -w -e theme "$theme" \
+    -e class "$package.GeuttunWidgetHostTest#$method" \
+    "$package.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r')
+  echo "$result"
+  # am instrument can return zero even when the test failed or never ran.
+  grep -Fxq "$expected" <<< "$result"
+}
+
+# Five Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
+run_test keepsLegacyProvidersAndHandlesTaps light 'OK (1 test)'
+
+# Every widget at 2x1, 2x2, 4x2 and 4x4 in light and dark mode. Screenshots go to $shots.
+shots=${ANDROID_WIDGET_SHOTS:-android/app/build/outputs/widget-shots}
+# Saved in the debuggable test build's private files; read back with run-as (Android 11 hides Android/data).
+mkdir -p "$shots"
+"${device[@]}" shell run-as "$package" rm -rf files/widget-shots
+trap '"${device[@]}" shell cmd uimode night no >/dev/null 2>&1; "${device[@]}" shell appwidget revokebind --package "$package" --user "$user_id"' EXIT
+for theme in light dark; do
+  if [[ $theme == dark ]]; then "${device[@]}" shell cmd uimode night yes; else "${device[@]}" shell cmd uimode night no; fi
+  "${device[@]}" shell am force-stop "$package"
+  sleep 2
+  run_test capturesEveryWidgetAtEverySize "$theme" 'OK (1 test)'
+done
+"${device[@]}" exec-out run-as "$package" tar -cf - -C files widget-shots | tar -xf - -C "$shots" --strip-components=1
+count=$(find "$shots" -name '*.png' | wc -l)
+echo "Captured $count widget screenshots in $shots"
+[[ $count -ge 40 ]]

@@ -1,0 +1,48 @@
+package com.propig.app.widget
+
+import android.content.Context
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.propig.app.BuildConfig
+
+/** Result of a read. [fromCache] means Firestore answered from its device cache (offline). */
+data class Fetched<T>(val value: T, val fromCache: Boolean)
+
+/** Everything the widgets read or write. [FirestoreWidgetSource] in the app, a fake in tests. */
+interface WidgetDataSource {
+    suspend fun todos(uid: String): Fetched<List<TodoTask>>
+    suspend fun habits(uid: String, date: String): Fetched<HabitDay>
+    suspend fun memos(uid: String): Fetched<List<MemoNote>>
+    suspend fun weather(uid: String, now: Long): Fetched<Weather>
+
+    suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean)
+    suspend fun createTodo(uid: String, taskId: String, title: String, date: String)
+    suspend fun setHabitChecked(uid: String, date: String, habitId: String, checked: Boolean)
+    suspend fun appendMemoLine(uid: String, memoId: String, line: String)
+}
+
+/** Thrown for writes that can never succeed (deleted item, rule rejection, memo too long). They are dropped. */
+class PermanentWidgetError(message: String) : Exception(message)
+
+/** Service locator. Tests replace [account] and [source]. */
+object WidgetGraph {
+    /**
+     * The account the widgets act for: Firebase's native session, and only when it matches the account the
+     * dashboard confirmed. This is the existing 1.1 rule (`Habits.uid()`); no new sign-in is added.
+     */
+    @Volatile var account: (Context) -> String? = { context ->
+        val user = runCatching { FirebaseApp.initializeApp(context.applicationContext); FirebaseAuth.getInstance().currentUser }.getOrNull()
+        val owner = WidgetStore(context).owner()
+        when {
+            user == null -> null
+            BuildConfig.DASHBOARD_HOST && user.uid != owner -> null
+            else -> user.uid
+        }
+    }
+
+    @Volatile var source: (Context) -> WidgetDataSource = { context -> FirestoreWidgetSource(context.applicationContext) }
+
+    @Volatile var clock: () -> Long = { System.currentTimeMillis() }
+
+    fun uid(context: Context): String? = account(context)
+}
