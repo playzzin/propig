@@ -39,6 +39,7 @@ import {
   GripVertical,
   Loader2,
   LogIn,
+  MonitorSmartphone,
   MonitorUp,
   Minus,
   NotebookPen,
@@ -2389,6 +2390,12 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
           {!windowsDashboard && (
             <>
               <ShowWidgetButton as={Link} href="/propig/about" prefetch={false}>기기별 위젯 안내</ShowWidgetButton>
+              {currentUser && (
+                <ShowWidgetButton as={Link} href="/propig/manage/devices" prefetch={false}>
+                  <MonitorSmartphone size={15} aria-hidden="true" />
+                  내 기기
+                </ShowWidgetButton>
+              )}
               {platform === 'android' && (
                 <ShowWidgetButton type="button" onClick={async () => {
                   if (!await requestMobileWidgetPin()) toast.info('홈 화면을 길게 누르고 위젯에서 그뚠앱의 오늘 요약을 선택하세요.');

@@ -16,6 +16,7 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase/config';
 import { getDashboardPlatform, syncMobileWidgetAccount } from '@/app/propig/_lib/mobileDashboardWidget';
+import { syncAndroidDevice } from '@/lib/geuttunAndroidDevice';
 
 type FirebaseEnv = {
   apiKey?: string;
@@ -151,6 +152,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         unsubscribe = onAuthStateChanged(auth, (user) => {
           if (didCancel) return;
           void syncMobileWidgetAccount(user?.uid ?? null);
+          syncAndroidDevice(user?.uid ?? null);
           window.clearTimeout(bootstrapTimeout);
           setCurrentUser(user);
           setError(null);
