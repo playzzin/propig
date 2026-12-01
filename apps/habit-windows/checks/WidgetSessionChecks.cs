@@ -548,7 +548,14 @@ internal static class WidgetSessionChecks
         }
         bridge.addEventListener('message', ({data}) => {
           if (data.requestId !== requestId) return;
-          if (data.type === 'workspace-session') { window.sessionReady = true; post('workspace-connected'); }
+          if (data.type === 'workspace-session') {
+            window.sessionReady = true;
+            post('workspace-connected');
+            if (noteId === 'retain-on-signout') {
+              window.closeStatus = 'draft';
+              report('local', '로컬 메모', false);
+            }
+          }
           if (data.type === 'workspace-memo-show-recovery' && data.noteId === noteId) report('local', '복구 화면 확인', true);
           if (data.type === 'workspace-memo-flush') {
             if (!window.blockSave) localStorage.setItem(key, editor.value);
@@ -1425,7 +1432,7 @@ internal static class WidgetSessionChecks
                             observed = await core.ExecuteScriptAsync("""
                                 (() => {
                                     const part = document.querySelector('[data-widget-part=memo-editor-status]');
-                                    if (!part) return 'waiting for the fixture document';
+                                    if (!part || !window.sessionReady) return 'waiting for the connected fixture document';
                                     if (document.documentElement.dataset.desktopWidget !== 'memo-note') return 'waiting for widget styles';
                                     return getComputedStyle(part).display === 'none' ? 'hidden' : 'visible';
                                 })()
@@ -1879,21 +1886,19 @@ internal static class WidgetSessionChecks
                 var manager = Visuals<WidgetManager>(main).Single();
                 var before = system.WidgetBounds;
                 var retained = new MemoWindowTarget("retain-on-signout", true);
+                var memoList = Visuals<ListBox>(manager).Single();
+                bool RetainedConnected() => memoList.Items.OfType<ListBoxItem>().Any(row => row.Tag is WidgetEntry entry &&
+                    entry.Id == retained.PlacementId(FixtureUid) && AutomationProperties.GetName(row).Contains("로컬 메모 · 열림 · 이 PC에만 저장됨"));
                 controller.OpenMemoWindow(retained);
                 var oldNote = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == "그뚠뎃 메모 위젯");
-                var view = Visuals<WebView2>(oldNote).Single();
-                await WaitFor(() => view.CoreWebView2 != null && view.IsVisible, "The isolated memo editor must load.");
-                await view.CoreWebView2.ExecuteScriptAsync("window.closeStatus = 'draft'; report('local', '로컬 메모', false)");
-                await WaitFor(() => Visuals<TextBlock>(manager).Any(label => label.Text == "로컬 메모"), "The local-only note must have a visible title.");
+                await WaitFor(RetainedConnected, "The connected fixture must publish its local-only note to the manager.");
                 await CloseNote(oldNote);
                 var undo = NamedButton(manager, "방금 닫은 창 다시 열기");
                 Check(undo.IsVisible && Visuals<TextBlock>(manager).Any(label => label.Text == "‘로컬 메모’ 창을 닫았어요. 이 PC에만 저장됨"),
                     "The recent-close action keeps the local-only warning.");
                 await WaitFor(() => !undo.IsVisible, "The recent-close action must expire.", seconds: 18);
                 controller.OpenMemoWindow(retained);
-                var leaving = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == "그뚠뎃 메모 위젯");
-                await WaitFor(() => Visuals<WebView2>(leaving).Any(web => web.CoreWebView2?.Source.EndsWith(retained.Query) == true && web.IsVisible),
-                    "The second memo must be restored before testing account teardown.");
+                await WaitFor(RetainedConnected, "The reopened memo must reconnect before testing account teardown.");
                 controller.ActivatePanel("habit");
                 ((ProPigWindow)Find("그뚠뎃 오늘 습관 위젯")!).RequestClose();
                 Check(undo.IsVisible, "A new explicit close must replace the expired action.");
