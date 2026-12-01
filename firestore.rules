@@ -185,6 +185,18 @@ service cloud.firestore {
         values.join(',').matches('^[a-z0-9][a-z0-9._-]{0,63}(,[a-z0-9][a-z0-9._-]{0,63})*$|^$');
     }
 
+    // 그뚠앱 FCM registration (stage 3-B). The token is a secret of the device, so
+    // only the owner may read it; see docs/geuttun-widget-push.md.
+    function validPushTarget(data) {
+      return data.keys().hasOnly(['platform', 'token', 'appVersion', 'updatedAt']) &&
+        data.keys().hasAll(['platform', 'token', 'appVersion', 'updatedAt']) &&
+        data.platform == 'android' &&
+        data.token is string && data.token.size() >= 32 && data.token.size() <= 4096 &&
+        data.token.matches('^[A-Za-z0-9_:-]+$') &&
+        data.appVersion is string && data.appVersion.matches('^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$') &&
+        data.updatedAt == request.time;
+    }
+
     function validDevice(data) {
       return data.keys().hasOnly([
           'schemaVersion', 'kind', 'reportedName', 'displayName', 'appVersion', 'osVersion',
@@ -429,10 +441,19 @@ service cloud.firestore {
         }
       }
 
+      // FCM tokens of the account's Android devices. Owner only: operations admins
+      // can neither read nor delete them. Functions send widget refreshes with the
+      // Admin SDK and remove tokens FCM reports as unregistered.
+      match /pushTargets/{deviceId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && validDeviceId(deviceId) &&
+          validPushTarget(request.resource.data);
+      }
+
       match /{collectionId}/{document=**} {
         allow read, write: if (isOwner(userId) || isAdmin()) &&
           !isRetiredUserProgramCollection(collectionId) &&
-          collectionId != 'marketAccount' && collectionId != 'devices' &&
+          collectionId != 'marketAccount' && collectionId != 'devices' && collectionId != 'pushTargets' &&
           collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications';
       }
     }
@@ -488,12 +509,19 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Per-user widget refresh coalescing state, written only by Functions.
+    match /geuttunWidgetPushQueue/{document=**} {
+      allow read, write: if false;
+    }
+
     match /{collection}/{document=**} {
       allow read: if isAdmin() && collection != 'onboardingInvitations' && collection != 'memoReminderJobs' &&
+        collection != 'geuttunWidgetPushQueue' &&
         collection != 'users' && collection != 'marketAccountCredentials';
       allow write: if isAdmin() &&
         collection != 'onboardingInvitations' &&
         collection != 'memoReminderJobs' &&
+        collection != 'geuttunWidgetPushQueue' &&
         collection != 'marketAccountCredentials' &&
         collection != 'aiBudgetPolicies' &&
         collection != 'aiDailyBudgets' &&
