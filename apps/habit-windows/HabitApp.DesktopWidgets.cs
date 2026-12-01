@@ -17,7 +17,7 @@ internal sealed partial class HabitApp
     private DesktopLayout savedLayout = new();
     private readonly Dictionary<string, (Rect Bounds, WidgetMonitorAnchor? Monitor)> changedBounds = new();
     private readonly Dictionary<(WidgetEntry Entry, string? Uid), bool> changedActive = new();
-    private readonly Dictionary<(string Uid, string Id), MemoWindowChange> changedMemos = new();
+    private readonly Dictionary<(string? Uid, string Id), MemoWindowChange> changedMemos = new();
     private readonly Dictionary<string, Size> changedSizes = new();
     private readonly Dictionary<string, int> changedScales = new();
     private readonly Dictionary<(string Id, string Part), bool> changedParts = new();
@@ -35,18 +35,25 @@ internal sealed partial class HabitApp
     private sealed record WidgetSettingsTarget(WidgetEntry Entry, string? Account = null, MemoWindowTarget? Memo = null,
         ProPigWindow? DetachedWindow = null, Func<DesktopWorkspace?>? MemoEditor = null)
     {
-        internal string PlacementId => Memo != null && Account != null ? Memo.PlacementId(Account) : Entry.Id;
+        internal string PlacementId => Memo?.PlacementId(Account) ?? Entry.Id;
     }
 
     private async Task StartAsync(bool startup)
     {
         try
         {
-            choices = preferences.ReadOrUpdate(() => new());
+            choices = layoutStore.Preferences();
+        }
+        catch (InvalidDataException error)
+        {
+            MessageBox.Show(error.Message + " 더 최신 버전의 그뚠뎃에서 열어 주세요.", "그뚠뎃 · 위젯 설정",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            Application.Current.Shutdown();
+            return;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         try { savedLayout = layoutStore.ReadOrUpdate(); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             System.Diagnostics.Trace.TraceWarning("Could not read desktop widget layout: {0}", error.Message);
         }
@@ -57,11 +64,25 @@ internal sealed partial class HabitApp
         var createShortcut = CreateDesktopShortcut(showResult: false, preserveMissing: choices.DesktopShortcutCreated);
         await Run(async () =>
         {
-            try { await firebase.RestoreAsync(); }
+            string? restoring = null;
+            try
+            {
+                await firebase.RestoreAsync(() =>
+                {
+                    if (exiting) return;
+                    restoring = firebase.Uid;
+                    foreach (var entry in WidgetEntry.ToRestore(savedLayout, restoring).Where(entry => LocalPcWidgetView.Supports(entry.Surface)))
+                        OpenDesktopWidget(entry.Surface!.Value, entry.Label, activate: false, restore: true);
+                });
+            }
             finally
             {
                 SessionRestored = true;
-                if (!exiting) RestoreWidgets();
+                if (!exiting)
+                {
+                    if (restoring != null && restoring != firebase.Uid) SuspendAccountWidgets();
+                    RestoreWidgets();
+                }
             }
             if (!exiting) await Read();
         }, "연결을 확인하지 못했습니다.");
@@ -104,15 +125,20 @@ internal sealed partial class HabitApp
             MessageBox.Show(owner,message,"그뚠뎃 · MiraBox");
             return;
         }
-        if (id.Split('/') is ["dock", var target] && PcWidgetActions.Names.TryGetValue(target,out var label))
+        var parts = id.Split('/');
+        if (parts.Length is 2 or 3 && parts[0] == "dock" && PcWidgetActions.Names.TryGetValue(parts[^1], out var label))
         {
             if (externalDockAction) return;
             externalDockAction = true;
             try
             {
-                ShowMain();
-                if (MessageBox.Show(main,$"이 PC에서 ‘{label}’ 동작을 열까요?","그뚠뎃 · 바로가기", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes &&
-                    !exiting && firebase.Uid == uid)
+                var target = parts[^1];
+                var deviceId = parts.Length == 3 ? parts[1] : null;
+                if (deviceId != null && !pcWidgets.MatchesSharedDevice(uid, deviceId)) return;
+                var trusted = pcWidgets.IsTrustedView(uid, deviceId, target);
+                if (!trusted) ShowMain();
+                if ((trusted || MessageBox.Show(main,$"이 PC에서 ‘{label}’ 동작을 열까요?","그뚠뎃 · 바로가기", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) &&
+                    !exiting && firebase.Uid == uid && (deviceId == null || pcWidgets.MatchesSharedDevice(uid, deviceId)))
                 {
                     var result = await pcWidgets.Execute(target, main, uid);
                     if (result != "Windows에 요청했습니다.") MessageBox.Show(main,result,"그뚠뎃 · 바로가기");
@@ -131,155 +157,6 @@ internal sealed partial class HabitApp
             MessageBox.Show("기본 브라우저를 열지 못했습니다.", "그뚠뎃", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
-
-    private void OpenDesktopWidget(DesktopSurface surface, string surfaceName, bool activate = true, bool restore = false,
-        MemoWindowTarget? memo = null)
-    {
-        var market = surface == DesktopSurface.Market;
-        if (market && !SessionRestored) { pendingPanel = "market"; return; }
-        var uid = firebase.Uid;
-        var guestClock = uid == null && surface is DesktopSurface.Clock or DesktopSurface.Calendar;
-        var guestLocal = uid == null && LocalPcWidgetView.Supports(surface) && !guestClock;
-        if (lifetime.IsCancellationRequested || (!market && !guestClock && !guestLocal && uid == null)) return;
-        var existing = memo == null ? desktopWidgets.GetValueOrDefault(surface) : memoWindows.GetValueOrDefault(memo.Id);
-        if (existing != null)
-        {
-            if (!activate) return;
-            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
-            existing.Activate();
-            return;
-        }
-
-        var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
-        var notePlacement = memo != null && uid != null ? memo.PlacementId(uid) : null;
-        var placement = savedLayout.Placement(notePlacement ?? entry.Id);
-        const int minWidth = 240, minHeight = 230;
-        var initialSize = WidgetPresentation.DefaultSize(entry);
-        var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
-        var memoLabel = memo == null ? null : $"메모 {++nextMemoNumber}";
-        void NameMemo(string title)
-        {
-            var label = title.Length == 0 ? memoLabel : $"{memoLabel} · {title}";
-            if (window.SurfaceName == label) return;
-            window.SurfaceName = label;
-            window.Title = $"{label} · 그뚠뎃 메모 위젯";
-        }
-        if (memo != null) NameMemo("");
-        window.MinWidth = minWidth;
-        window.MinHeight = minHeight;
-        window.ShowActivated = activate;
-        RestoreWidgetPosition(window, entry, placement, memo != null);
-
-        if (market) window.AddWidgetAction("웹에서 보기", () => OpenWebApp("/propig/market"));
-        else if (memo == null) window.AddWidgetAction("앱 열기", ShowDashboard);
-        var body = new ContentControl
-        {
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch
-        };
-        window.Content = body;
-
-        IDisposable? renderer = null;
-        if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
-            window.AddDeviceSettings(PcMiraBoxModel.IsDeck(surface) ? "MiraBox 로컬 설정" : "이 PC 연결 설정", () =>
-            {
-                if (renderer is DesktopWorkspace workspace) workspace.OpenPcSettings();
-            });
-        var closingMemo = false;
-        var hasAccountCopy = memo is { Creation: false };
-        bool IsCurrentMemoWindow() => memo != null && !exiting && !suspendingWidgets && firebase.Uid == uid &&
-            memoWindows.GetValueOrDefault(memo.Id) == window;
-        bool IsCurrentMemo(DesktopWorkspace view) => renderer == view && IsCurrentMemoWindow();
-        void FinishMemoClose(DesktopWorkspace view)
-        {
-            if (!IsCurrentMemo(view)) return;
-            window.Closing -= CloseMemo;
-            window.RequestClose();
-        }
-        async void CloseMemo(object? sender, CancelEventArgs args)
-        {
-            if (exiting || suspendingWidgets) return;
-            args.Cancel = true;
-            if (closingMemo || renderer is not DesktopWorkspace view || !IsCurrentMemo(view)) return;
-            closingMemo = true;
-            try
-            {
-                await Task.Yield();
-                if (IsCurrentMemo(view) && await view.FlushMemoAsync()) FinishMemoClose(view);
-            }
-            finally { closingMemo = false; }
-        }
-        void AttachRenderer()
-        {
-            renderer?.Dispose();
-            if (guestLocal)
-            {
-                var view = new LocalPcWidgetView(surface);
-                view.SetConnectionStatus("이 PC의 화면입니다. 온라인 화면을 열려면 계정에 연결해 주세요.");
-                renderer = view;
-                body.Content = view;
-                window.ApplyNativePresentation = view.ApplyPresentation;
-            }
-            else if ((market && uid == null) || guestClock)
-            {
-                var view = new PublicWidgetView(surface, surfaceName, firebase.DataDirectory, AttachRenderer, uid);
-                renderer = view;
-                body.Content = view;
-                window.ApplyNativePresentation = view.ApplyNativePresentation;
-            }
-            else
-            {
-                var view = new DesktopWorkspace(firebase, uid!, surface, AttachRenderer, ReconnectWorkspace,
-                    recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, pcWidgets: pcWidgets,
-                    openMemo: OpenMemoWindow, memo: memo, createWorkspaceSession: createWidgetSession);
-                if (memo != null)
-                {
-                    view.CloseMemoWithoutSaving += () => FinishMemoClose(view);
-                    view.MemoStateChanged += () =>
-                    {
-                        if (!IsCurrentMemo(view)) return;
-                        NameMemo(view.MemoState.Title);
-                        if (!hasAccountCopy && view.MemoState.HasAccountCopy)
-                        {
-                            hasAccountCopy = true;
-                            var key = (uid!, memo.Id);
-                            changedMemos[key] = changedMemos.GetValueOrDefault(key, MemoWindowChange.ConfirmAccountCopy) == MemoWindowChange.OpenNew
-                                ? MemoWindowChange.OpenExisting : MemoWindowChange.ConfirmAccountCopy;
-                            FlushPlacement();
-                        }
-                        manager.Refresh();
-                    };
-                }
-                renderer = view;
-                body.Content = view;
-                window.ApplyNativePresentation = view.ApplyNativePresentation;
-            }
-            window.ApplyNativePresentation?.Invoke(savedLayout.Placement(notePlacement ?? entry.Id));
-        }
-
-        if (memo != null) window.Closing += CloseMemo;
-        window.Closed += (_, _) =>
-        {
-            if (memo != null && window.UnloadRequested && uid != null && IsCurrentMemoWindow())
-            {
-                var reopen = hasAccountCopy ? memo with { Creation = false } : memo;
-                var warning = (renderer as DesktopWorkspace)?.MemoState.Warning;
-                OfferReopen(uid, notePlacement!, window.SurfaceName!, () => OpenMemoWindow(reopen), warning);
-            }
-            body.Content = null;
-            renderer?.Dispose();
-            if (memo == null) desktopWidgets.Remove(surface);
-            else memoWindows.Remove(memo.Id);
-            manager.Refresh();
-        };
-
-        if (memo == null) desktopWidgets.Add(surface, window);
-        else memoWindows.Add(memo.Id, window);
-        AttachRenderer();
-        ShowWidget(window, entry, restore, memo, memo == null ? null : () => renderer as DesktopWorkspace);
-    }
-
-    internal void OpenMemoWindow(MemoWindowTarget memo) => OpenDesktopWidget(DesktopSurface.Memo, "메모", memo: memo);
 
     private void CloseDesktopWidgets()
     {
@@ -357,8 +234,18 @@ internal sealed partial class HabitApp
 
     private void RestoreWidgets()
     {
+        var uid = firebase.Uid;
+        var days = RecordDates(FirebaseHabits.Today).Distinct().ToArray();
+        try { PaintLocalHabits(uid, new HabitLedger(firebase.DataDirectory, uid).Read(), days); }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            PaintLocalHabits(uid, new(), days);
+            status = "이 PC의 습관 기록을 확인할 수 없습니다.";
+        }
         foreach (var entry in WidgetEntry.ToRestore(savedLayout, firebase.Uid).ToArray())
             OpenManagedWidget(entry, restore: true);
+        foreach (var open in desktopWidgets.Values)
+            if (open.Content is ContentControl { Content: LocalPcWidgetView native }) native.UpdateCommands();
         foreach (var memo in savedLayout.MemosToRestore(firebase.Uid).ToArray())
             OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: false, restore: true, memo: memo);
         manager.Refresh();
@@ -648,7 +535,7 @@ internal sealed partial class HabitApp
         void RememberOpen(bool open)
         {
             if (memo == null) changedActive[(entry, uid)] = open;
-            else if (uid != null)
+            else
                 changedMemos[(uid, memo.Id)] = !open ? MemoWindowChange.Close :
                     memo.Creation ? MemoWindowChange.OpenNew : MemoWindowChange.OpenExisting;
         }
@@ -751,7 +638,7 @@ internal sealed partial class HabitApp
             changedWindowOptions.Clear();
             changeSystemView = null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             Apply(savedLayout);
             System.Diagnostics.Trace.TraceWarning("Could not save desktop widget layout: {0}", error.Message);

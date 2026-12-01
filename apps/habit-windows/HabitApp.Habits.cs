@@ -33,7 +33,7 @@ internal sealed partial class HabitApp
     private async Task ChangeWidgetView()
     {
         widgetLayout?.Motion.Dismiss();
-        if (firebase.Uid != null && RecordDates(FirebaseHabits.Today).Any(day => !records.ContainsKey(day)))
+        if (RecordDates(FirebaseHabits.Today).Any(day => !records.ContainsKey(day)))
             await Run(Read, "선택한 날짜의 기록을 불러오지 못했습니다.");
         else Paint();
     }
@@ -76,7 +76,7 @@ internal sealed partial class HabitApp
         _ = ChangeWidgetView();
     }
 
-    private HashSet<string> Chosen(string uid) => choices.Habits.TryGetValue(uid, out var saved)
+    private HashSet<string> Chosen(string? uid) => uid != null && choices.Habits.TryGetValue(uid, out var saved)
         ? saved.Where(id => Habits.Any(habit => habit.Id == id)).ToHashSet(StringComparer.Ordinal)
         : Habits.Take(5).Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
 
@@ -88,7 +88,7 @@ internal sealed partial class HabitApp
         var stack = new StackPanel { Margin = compact ? new Thickness(14, 8, 0, 1) : new Thickness(22, 22, 6, 22) };
         scroller.Content = stack;
         var uid = firebase.Uid;
-        var selected = uid == null ? new HashSet<string>(StringComparer.Ordinal) : Chosen(uid);
+        var selected = Chosen(uid);
         var day = compact ? SelectedWidgetDate : date;
         var rows = compact ? SelectedRows(day, selected) : Habits;
         var available = loaded && records.ContainsKey(day);
@@ -128,13 +128,19 @@ internal sealed partial class HabitApp
             if (shortcutNotice != null) stack.Children.Add(ShortcutNotice());
         }
 
-        if (uid == null)
+        if (uid == null && compact && Habits.Count < 5)
         {
-            scroller.ScrollToTop();
-            return;
+            var input = new TextBox { MaxLength = 80, MinWidth = 110, Margin = new Thickness(0, 4, 4, 4) };
+            AutomationProperties.SetName(input, "이 PC에 추가할 습관 이름");
+            var add = Button("습관 추가", async () =>
+            {
+                if (firebase.Uid != null || string.IsNullOrWhiteSpace(input.Text)) return;
+                await Run(async () => { new HabitLedger(firebase.DataDirectory, null).AddGuest(input.Text); await Read(); }, "습관을 저장하지 못했습니다.");
+            });
+            stack.Children.Add(new WrapPanel { Children = { input, add } });
         }
 
-        if (available && rows.Count == 0) stack.Children.Add(Text(compact
+        if (available && rows.Count == 0 && uid != null) stack.Children.Add(Text(compact
             ? "앱에서 위젯에 표시할 체크형 습관을 선택하세요."
             : "웹에서 체크형 습관을 추가하면 여기에 표시됩니다.", 13, Muted));
         if (!compact && available && rows.Count > 0) stack.Children.Add(Text("위젯에는 다섯 개까지 표시할 수 있습니다.", 12, Muted));
@@ -153,7 +159,7 @@ internal sealed partial class HabitApp
         {
             var check = RecordCheck(uid, day, row, compact ? "HabitWidgetCheck" : "HabitRecord", compact);
             stack.Children.Add(compact ? WidgetHabitRow(row, check) : HabitCard(row, check));
-            if (compact) continue;
+            if (compact || uid == null) continue;
 
             var pick = Option("위젯에 표시", selected.Contains(row.Id));
             pick.Margin = new Thickness(8, -2, 0, 8);
@@ -164,7 +170,7 @@ internal sealed partial class HabitApp
                 if (pick.IsChecked == true && selected.Count >= 5) { pick.IsChecked = false; return; }
                 if (pick.IsChecked == true) selected.Add(row.Id);
                 else selected.Remove(row.Id);
-                SaveChoices(state => state.Habits[uid] = selected.ToArray());
+                if (!TrySaveHabitChoices(state => state.Habits[uid] = selected.ToArray())) return;
                 if (widget != null) PaintWindow(compact: true);
             };
             stack.Children.Add(pick);
@@ -175,7 +181,7 @@ internal sealed partial class HabitApp
     private IReadOnlyList<Habit> SelectedRows(DateOnly day, HashSet<string> selected) =>
         HabitsOn(day).Where(habit => selected.Contains(habit.Id)).Take(5).ToArray();
 
-    private CheckBox RecordCheck(string uid, DateOnly day, Habit habit, string style, bool fromWidget)
+    private CheckBox RecordCheck(string? uid, DateOnly day, Habit habit, string style, bool fromWidget)
     {
         var check = new CheckBox
         {
@@ -199,7 +205,7 @@ internal sealed partial class HabitApp
         return check;
     }
 
-    private async Task SaveRecord(string uid, DateOnly day, Habit habit, bool desired, bool fromWidget)
+    private async Task SaveRecord(string? uid, DateOnly day, Habit habit, bool desired, bool fromWidget)
     {
         var currentWidget = fromWidget ? widgetLayout : null;
         var selected = Chosen(uid);
@@ -213,23 +219,17 @@ internal sealed partial class HabitApp
         }
         if (!desired) widgetLayout?.Motion.Dismiss();
 
-        var previous = records;
-        records = new Dictionary<DateOnly, IReadOnlyList<Habit>>(previous)
-        {
-            [day] = HabitsOn(day).Select(row => row.Id == habit.Id ? row with { Checked = desired } : row).ToArray()
-        };
         var saved = false;
-        await Run(async () =>
+        await Run(() =>
         {
-            try { await firebase.SaveCheckAsync(uid, day, habit, desired); }
-            catch { records = previous; throw; }
+            if (uid != firebase.Uid) return Task.CompletedTask;
+            var ledger = new HabitLedger(firebase.DataDirectory, uid);
+            var book = ledger.Set(day, habit, desired);
+            PaintLocalHabits(uid, book, RecordDates(FirebaseHabits.Today).Distinct().ToArray());
             saved = true;
-            try { await Read(); }
-            catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
-            {
-                status = "저장됨 · 새로고침 필요";
-            }
-        }, "습관을 저장하지 못했습니다. 다시 체크해 주세요.");
+            return Task.CompletedTask;
+        }, "이 PC에 습관 기록을 저장하지 못했습니다.");
+        if (saved && uid != null) NotifyHabitWrite();
 
         var currentRows = SelectedRows(day, selected);
         if (saved && mayCelebrate && ReferenceEquals(currentWidget, widgetLayout) &&
@@ -248,7 +248,7 @@ internal sealed partial class HabitApp
             if (weekMode == choices.WeeklyHabits) return;
             if (weekMode && (SelectedWidgetDate > WeekEnd || SelectedWidgetDate < WeekEnd.AddDays(-6)))
                 widgetWeekEnd = widgetDate;
-            SaveChoices(state => state.WeeklyHabits = weekMode);
+            if (!TrySaveHabitChoices(state => state.WeeklyHabits = weekMode)) return;
             await ChangeWidgetView();
         }
         var modes = new UniformGrid { Columns = 2, Margin = new Thickness(0, 10, 0, 5) };
@@ -288,7 +288,7 @@ internal sealed partial class HabitApp
         return new StackPanel { Children = { modes, dates } };
     }
 
-    private Grid WeeklyRecords(string uid, IReadOnlyList<Habit> rows)
+    private Grid WeeklyRecords(string? uid, IReadOnlyList<Habit> rows)
     {
         var calendar = new Grid { Margin = new Thickness(0, 0, 4, 8) };
         calendar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.2, GridUnitType.Star) });

@@ -9,6 +9,7 @@ import {
   DEFAULT_TODO_CATEGORIES,
   getOverdueTodoOccurrences,
   getTodoOccurrencesForDate,
+  makeDesktopTodoTask,
   readTodoWidgetCache,
   setTodoWidgetCacheRevoked,
   TODO_ANYTIME_COMPLETION_KEY,
@@ -20,6 +21,7 @@ import {
   type TodoTask,
   type VerifiedTodoList,
 } from '@/services/todoListService';
+import { restoreTodoConflict, storeDesktopTodo, useDesktopTodoJournal } from './desktopTodoJournal';
 import styles from './DesktopTodoWidget.module.css';
 import shared from './DesktopWidget.module.css';
 
@@ -102,7 +104,7 @@ function TodoGroup({ title, part, items, categories, disabled, pending, onToggle
       {rows.map((item) => {
         const { task, completed } = item;
         const category = categories.find(({ id }) => id === task.categoryId);
-        const details = [task.time, task.categoryId ? category?.label : '미분류'].filter(Boolean).join(' · ');
+        const details = [task.time, category?.label ?? '미분류'].filter(Boolean).join(' · ');
 
         return (
           <li key={`${task.id}:${item.dateKey}`}>
@@ -146,10 +148,14 @@ function TodoGroup({ title, part, items, categories, disabled, pending, onToggle
   );
 }
 
-function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlineLaunch?: boolean }) {
+function TodoWidgetSession({ uid, offlineLaunch = false, local = false, guest = false, authenticated = true }: {
+  uid: string; offlineLaunch?: boolean; local?: boolean; guest?: boolean; authenticated?: boolean;
+}) {
   const [today, setToday] = useState(getLocalDateKey);
   const online = useSyncExternalStore(subscribeOnline, isOnline, serverOnline);
-  const [storage] = useState(nativeCacheStorage);
+  const owner = guest ? null : uid;
+  const journal = useDesktopTodoJournal(owner, local, authenticated, online);
+  const [storage] = useState(() => local ? null : nativeCacheStorage());
   const [taskFeed, setTasks] = useState<TodoFeed<TodoTask>>(() => ({
     ...emptyFeed, confirmed: storage && readTodoWidgetCache(storage, uid, 'tasks'),
   }));
@@ -192,7 +198,7 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
   }, [offlineLaunch]);
 
   useEffect(() => {
-    if (offlineLaunch) return;
+    if (offlineLaunch || local) return;
     let active = true;
     const serverReads = new Set<'tasks' | 'categories'>();
     const isCurrent = () => active && auth.currentUser?.uid === uid;
@@ -258,9 +264,10 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
       active = false;
       unsubscribes.forEach((unsubscribe) => unsubscribe());
     };
-  }, [offlineLaunch, retry, storage, uid]);
+  }, [offlineLaunch, local, retry, storage, uid]);
 
   function reconnect() {
+    if (local) { journal.retry(); return; }
     if (offlineLaunch) {
       window.location.reload();
       return;
@@ -272,11 +279,12 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
   }
 
   const offline = offlineLaunch || !online;
-  const denied = connectionError === 'access';
-  const ready = !offline && !connectionError && taskFeed.live !== null && categoryFeed.live !== null;
+  const denied = local ? journal.revoked : connectionError === 'access';
+  const ready = local ? !!journal.state && !denied && !journal.diskError :
+    !offline && !connectionError && taskFeed.live !== null && categoryFeed.live !== null;
   const confirmed = denied ? null : taskFeed.confirmed;
-  const tasks = denied ? null : ready ? taskFeed.live : confirmed?.items ?? (taskFeed.cached?.length ? taskFeed.cached : null);
-  const categories = denied ? null : ready ? categoryFeed.live : categoryFeed.confirmed?.items ?? categoryFeed.cached;
+  const tasks = local ? journal.lists?.tasks : denied ? null : ready ? taskFeed.live : confirmed?.items ?? (taskFeed.cached?.length ? taskFeed.cached : null);
+  const categories = local ? journal.lists?.categories : denied ? null : ready ? categoryFeed.live : categoryFeed.confirmed?.items ?? categoryFeed.cached;
   const selectedCategory = categories?.find(({ id }) => id === draft.categoryId);
   const todayItems = getTodoOccurrencesForDate(tasks ?? [], today);
   const overdue = getOverdueTodoOccurrences(tasks ?? [], today);
@@ -291,8 +299,8 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
 
   async function write(attempt: TodoWrite) {
     const { key, perform, onSaved } = attempt;
-    const signedIn = () => mounted.current && auth.currentUser?.uid === uid;
-    if (!ready || !isOnline() || !signedIn() || inFlight.current.has(key)) return;
+    const signedIn = () => mounted.current && (local && (guest || !authenticated) || auth.currentUser?.uid === uid);
+    if (!ready || !local && !isOnline() || !signedIn() || inFlight.current.has(key)) return;
     inFlight.current.add(key);
     setPending(new Set(inFlight.current));
     setFailedWrite(previous => previous?.key === key ? null : previous);
@@ -325,21 +333,19 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
     event.preventDefault();
     if (!draft.title.trim() || composingInput.current?.form === event.currentTarget || inFlight.current.has(CREATE_TASK)) return;
     const startDate = getLocalDateKey();
+    const taskDraft = {
+      title: draft.title.trim(), note: '', startDate, time: draft.time, categoryId: selectedCategory?.id ?? '',
+      recurrenceMode: 'once' as const, weekdays: [], monthDays: [], dates: [],
+    };
+    const task = local ? makeDesktopTodoTask(crypto.randomUUID(), taskDraft, new Date().toISOString()) : null;
     titleInput.current?.focus({ preventScroll: true });
     titleInput.current?.select();
     void write({
       key: CREATE_TASK,
-      perform: () => todoListService.create(uid, {
-        title: draft.title.trim(),
-        note: '',
-        startDate,
-        time: draft.time,
-        categoryId: selectedCategory?.id ?? '',
-        recurrenceMode: 'once',
-        weekdays: [],
-        monthDays: [],
-        dates: [],
-      }),
+      perform: async () => {
+        if (task) await storeDesktopTodo(owner, { type: 'task', task });
+        else await todoListService.create(uid, taskDraft);
+      },
       error: `‘${draft.title.trim()}’ 할 일을 추가하지 못했습니다.`,
       onSaved: () => setDraft(current => current === draft ? emptyDraft : current),
     });
@@ -348,9 +354,15 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
   function createCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!categoryName.trim() || composingInput.current?.form === event.currentTarget || categories?.length !== 0) return;
+    const stamp = new Date().toISOString();
+    const category = local ? { id: crypto.randomUUID(), label: categoryName.trim(), color: DEFAULT_TODO_CATEGORIES[0].color,
+      createdAt: stamp, updatedAt: stamp } : null;
     void write({
       key: CREATE_CATEGORY,
-      perform: async () => { await todoListService.createCategory(uid, categoryName, DEFAULT_TODO_CATEGORIES[0].color); },
+      perform: async () => {
+        if (category) await storeDesktopTodo(owner, { type: 'category', category });
+        else await todoListService.createCategory(uid, categoryName, DEFAULT_TODO_CATEGORIES[0].color);
+      },
       error: '분류를 추가하지 못했습니다.',
       onSaved: () => setCategoryName(current => current === categoryName ? '' : current),
     });
@@ -359,16 +371,24 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
   function toggle(item: TodoOccurrence) {
     void write({
       key: taskWriteKey(item.task.id),
-      perform: () => todoListService.setOccurrenceCompleted(uid, item.task.id, item.dateKey, !item.completed),
+      perform: async () => {
+        if (local) await storeDesktopTodo(owner, { type: 'completion', task: item.task, dateKey: item.dateKey, completed: !item.completed });
+        else await todoListService.setOccurrenceCompleted(uid, item.task.id, item.dateKey, !item.completed);
+      },
       error: '완료 상태를 저장하지 못했습니다.',
     });
   }
 
   const addingTask = pending.has(CREATE_TASK);
   const saving = pending.size > 0 || taskFeed.pendingWrites || categoryFeed.pendingWrites;
+  const queued = journal.state?.pending.length ?? 0;
+  const localStatus = journal.diskError ? '이 PC 저장 확인 필요' : denied ? '접근 확인 필요' :
+    !journal.state ? '이 PC 목록 확인 중' : guest ? '게스트 · 이 PC에 저장' : saving ? '이 PC에 저장 중' :
+    journal.state.conflicts.length ? '계정 변경 확인 필요' : queued ? `이 PC에 저장 · 동기화 대기 ${queued}건` :
+    authenticated && online && journal.connection === 'ready' ? '동기화됨' : '이 PC에 저장';
 
   return (
-    <main className={`${shared.surface} ${styles.widget}`}>
+    <main className={`${shared.surface} ${styles.widget}`} data-local-todo={local || undefined}>
       <header className={styles.header}>
         <span className={styles.icon}><ListTodo size={19} aria-hidden="true" /></span>
         <div>
@@ -376,7 +396,7 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
           <time dateTime={today} data-widget-part="todo-date">{todayDisplay.format(new Date(`${today}T00:00:00`))}</time>
         </div>
         <span className={styles.sync} role="status" aria-live="polite">
-          {denied ? '접근 확인 필요' : offline ? '오프라인' : ready ? (saving ? '저장 중' : <><Check size={13} aria-hidden="true" /> 동기화됨</>)
+          {local ? localStatus : denied ? '접근 확인 필요' : offline ? '오프라인' : ready ? (saving ? '저장 중' : <><Check size={13} aria-hidden="true" /> 동기화됨</>)
             : connectionError ? '연결 끊김' : taskFeed.cached !== null ? '서버 확인 대기' : '동기화 대기'}
         </span>
       </header>
@@ -384,6 +404,7 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
       {!ready ? (
         <div className={styles.notice} role={connectionError ? 'alert' : 'status'}>
           {denied ? <p><CircleAlert size={14} aria-hidden="true" /> 할 일에 접근할 수 없습니다. 계정 연결을 확인해 주세요.</p>
+            : local ? <p>{journal.diskError ? '이 PC의 할 일 저장소를 열지 못했습니다.' : '이 PC에 저장한 할 일을 불러오는 중입니다.'}</p>
             : confirmed ? <>
               <p>{confirmed.items.length ? '마지막으로 확인한 목록을 표시합니다.' : '마지막으로 확인한 목록은 비어 있습니다.'}</p>
               <time dateTime={new Date(confirmed.verifiedAt).toISOString()}>마지막 확인 {verifiedDisplay.format(confirmed.verifiedAt)}</time>
@@ -429,6 +450,22 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
         </div>
       )}
 
+      {local && ready && !guest && (journal.connection === 'error' || (!authenticated || !online) && queued > 0) &&
+        <div className={styles.notice} role="status">
+          <p>{online && authenticated ? '계정과 동기화하지 못했습니다.' : '계정에 다시 연결하면 이 PC의 변경을 동기화합니다.'}</p>
+          {online && authenticated && <button type="button" onClick={reconnect}>동기화 다시 시도</button>}
+        </div>}
+      {local && ready && owner !== null && journal.state?.conflicts.map(({ sequence, change, dependentTasks }) => (
+        <div key={sequence} className={styles.error} role="alert">
+          <span>‘{change.type === 'category' ? change.category.label : change.task.title}’의 계정 항목이 바뀌어 이 PC의 변경을 보관했습니다.</span>
+          {!!dependentTasks?.length && <span>연결된 할 일 {dependentTasks.length}개는 선택한 분류에 저장합니다.</span>}
+          {[true, false].map(copy => <button key={String(copy)} type="button" disabled={pending.has('conflict:' + sequence)}
+            onClick={() => void write({ key: 'conflict:' + sequence, error: '이 PC에 복구 결과를 저장하지 못했습니다.',
+              perform: async () => { await restoreTodoConflict(owner, sequence, copy); } })}>
+            {copy ? '새 항목으로 복구' : '계정 상태 사용'}
+          </button>)}
+        </div>
+      ))}
       {ready && failedWrite && <div className={styles.error} role="alert">
         <span>{failedWrite.error}</span>
         <button type="button" onClick={() => {
@@ -451,6 +488,10 @@ function TodoWidgetSession({ uid, offlineLaunch = false }: { uid: string; offlin
 
 export function OfflineDesktopTodoWidget({ uid }: { uid: string }) {
   return <TodoWidgetSession uid={uid} offlineLaunch />;
+}
+
+export function LocalDesktopTodoWidget({ uid, authenticated }: { uid: string | null; authenticated: boolean }) {
+  return <TodoWidgetSession key={uid === null ? 'guest' : 'account:' + uid} uid={uid ?? ''} local guest={uid === null} authenticated={authenticated} />;
 }
 
 export default function DesktopTodoWidget() {

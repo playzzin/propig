@@ -67,8 +67,7 @@ internal sealed class DesktopLayout : WidgetSelection
 
     internal IEnumerable<MemoWindowTarget> MemosToRestore(string? uid)
     {
-        if (uid == null) yield break;
-        var legacy = (OpenWidgets?.GetValueOrDefault(uid) ?? []).OfType<string>()
+        var legacy = (uid == null ? [] : OpenWidgets?.GetValueOrDefault(uid) ?? []).OfType<string>()
             .Select(MemoWindowTarget.Parse).OfType<MemoWindowTarget>();
         var current = (OpenMemos?.GetValueOrDefault(PublicWidgetView.AccountProfileName(uid)) ?? [])
             .Where(pair => MemoWindowTarget.IsValidId(pair.Key)).Select(pair => new MemoWindowTarget(pair.Key, pair.Value));
@@ -76,14 +75,14 @@ internal sealed class DesktopLayout : WidgetSelection
             yield return new(group.Key, group.All(note => note.Creation));
     }
 
-    internal void ChangeMemo(string uid, string id, MemoWindowChange change)
+    internal void ChangeMemo(string? uid, string id, MemoWindowChange change)
     {
         if (!MemoWindowTarget.IsValidId(id)) return;
         var profile = PublicWidgetView.AccountProfileName(uid);
         OpenMemos ??= new();
         var notes = OpenMemos.GetValueOrDefault(profile);
         // Move older open-widget keys with this note under the same atomic layout update.
-        var legacy = OpenWidgets?.GetValueOrDefault(uid);
+        var legacy = uid == null ? null : OpenWidgets?.GetValueOrDefault(uid);
         var wasExisting = legacy?.Remove(new MemoWindowTarget(id, false).RestoreKey) == true;
         var wasNew = legacy?.Remove(new MemoWindowTarget(id, true).RestoreKey) == true;
         if (change == MemoWindowChange.Close)
@@ -120,23 +119,68 @@ internal sealed class DesktopLayout : WidgetSelection
     }
 }
 
+internal sealed class DesktopWidgetState
+{
+    public int Version { get; set; } = 1;
+    public Choices Preferences { get; set; } = new();
+    public Dictionary<string, DesktopLayout> Layouts { get; set; } = new();
+}
+
 internal sealed class WidgetLayoutStore
 {
-    private readonly WidgetSettingsFile<DesktopLayout> file;
-    private readonly WidgetSettingsFile<Choices> legacy;
+    private readonly WidgetSettingsFile<DesktopWidgetState> state;
+    private readonly WidgetSettingsFile<DesktopLayout> previousLayout;
+    private readonly WidgetSettingsFile<Choices> previousChoices;
+    private readonly string identity;
 
     internal WidgetLayoutStore(string dataDirectory, string? applicationId)
     {
-        file = new(Path.Combine(dataDirectory, "WidgetLayouts", (applicationId ?? "unpackaged") + ".json"));
-        legacy = new(Path.Combine(dataDirectory, "widget.json"));
+        identity = applicationId ?? "unpackaged";
+        state = new(Path.Combine(dataDirectory, "widget-state.json"));
+        previousChoices = new(Path.Combine(dataDirectory, "widget.json"));
+        previousLayout = new(Path.Combine(dataDirectory, "WidgetLayouts", identity + ".json"));
     }
 
-    // Merge just the requested change into the latest layout, including across Windows sessions.
-    internal DesktopLayout ReadOrUpdate(Action<DesktopLayout>? change = null) => file.ReadOrUpdate(ImportLegacy, change, persistNew: true);
+    private DesktopWidgetState Import() => new() { Preferences = previousChoices.ReadOrUpdate(() => new(), replaceInvalid: true) };
 
-    private DesktopLayout ImportLegacy()
+    private static void CheckVersion(DesktopWidgetState document)
     {
-        try { return DesktopLayout.FromLegacy(legacy.ReadOrUpdate(() => new())); }
-        catch (JsonException) { return new(); }
+        if (document.Version != 1 || document.Preferences == null || document.Layouts == null)
+            throw new InvalidDataException("지원하지 않는 위젯 설정 형식입니다.");
+        var settings = document.Preferences;
+        settings.Habits ??= new();
+        settings.PcDevices ??= new();
+        settings.DesktopWidgets ??= new();
+        settings.OpenWidgets ??= new();
+        settings.GuestWidgets ??= new();
+    }
+
+    internal Choices Preferences(Action<Choices>? change = null)
+    {
+        var document = state.ReadOrUpdate(Import, change == null ? null : value =>
+        {
+            CheckVersion(value);
+            change(value.Preferences);
+        }, persistNew: true);
+        CheckVersion(document);
+        return document.Preferences;
+    }
+
+    internal DesktopLayout ReadOrUpdate(Action<DesktopLayout>? change = null)
+    {
+        if (change == null)
+        {
+            var existing = state.ReadOrUpdate(Import);
+            CheckVersion(existing);
+            if (existing.Layouts.TryGetValue(identity, out var stored)) return stored;
+        }
+        var document = state.ReadOrUpdate(Import, value =>
+        {
+            CheckVersion(value);
+            if (!value.Layouts.TryGetValue(identity, out var layout))
+                value.Layouts[identity] = layout = previousLayout.ReadOrUpdate(() => DesktopLayout.FromLegacy(value.Preferences), replaceInvalid: true);
+            change?.Invoke(layout);
+        });
+        return document.Layouts[identity];
     }
 }

@@ -43,7 +43,13 @@ const notes = load('UsageNotes.tsx');
 const speedTest = load('measureInternetSpeed.ts');
 const speedTestView = load('InternetSpeedTest.tsx', { './measureInternetSpeed': speedTest });
 const systemHistory = load('SystemUsageHistory.tsx');
-const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory, './pcSnapshot': contract });
+const controls = { './DevicePanelControls': load('DevicePanelControls.tsx') };
+const panels = load('DevicePanels.tsx', {
+  './SystemPanel': load('SystemPanel.tsx', { ...controls, './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory }),
+  './UsagePanel': load('UsagePanel.tsx', controls),
+  './MiraBoxPanel': load('MiraBoxPanel.tsx', { ...controls, './pcSnapshot': contract }),
+  './DockPanel': load('DockPanel.tsx', controls),
+});
 const sourceTime = Date.parse('2024-02-29T14:59:00Z'); // 23:59 on leap day in Korea
 const layoutId = 1_812_365_004_517;
 const fixtureArt = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRfcAAAAASUVORK5CYII=';
@@ -187,6 +193,30 @@ function checkDecoder() {
   }
   assert.equal(snapshot.usage.daily[0].tokens, 0);
   assert.equal(snapshot.usage.daily[1].tokens, null);
+  assert.equal(Object.hasOwn(snapshot.usage, 'flow'), false);
+  assert.equal(Object.hasOwn(snapshot.usage, 'claudeDaily'), false);
+  const usageWith = fields => readPcSnapshot({ ...fixture, usage: { ...fixture.usage, ...fields } }).usage;
+  for (const value of [null, {}, '[]', [{ date: '2024-02-30', tokens: 100 }]]) {
+    assert.equal(Object.hasOwn(usageWith({ claudeDaily: value }), 'claudeDaily'), false);
+  }
+  assert.deepEqual(usageWith({ claudeDaily: [] }).claudeDaily, []);
+  const claudeDaily = usageWith({ claudeDaily: [
+    ...daily.slice().reverse(), { date: '2024-02-28', tokens: 421 },
+    { date: '2024-03-01', tokens: 7 }, { date: '2024-03-02', tokens: 44 },
+    { date: '2024-04-31', tokens: 55 }, { date: '2024-03-05', tokens: -1 },
+    { date: '2024-03-06', tokens: 1.5 }, { date: '2024-03-07', tokens: Number.MAX_SAFE_INTEGER + 1 },
+  ] }).claudeDaily;
+  assert.deepEqual(claudeDaily.map(row => row.date), ['2024-03-01', '2024-03-02', '2024-03-03', '2024-03-04', '2024-03-05', '2024-03-06', '2024-03-07']);
+  assert.deepEqual(claudeDaily.map(row => row.tokens), [7, 2, 3, 4, 5, 6, null]);
+  const provider = usageWith({ providers: [
+    { id: 'codex', status: 'WAIT', authStatus: 'connected' },
+    { id: 'claude', status: 'WAIT', authStatus: 'signed-out' },
+    { id: 'antigravity', status: 'WAIT', authStatus: 'private-input' },
+  ] }).providers;
+  assert.equal(Object.hasOwn(provider[0], 'authStatus'), false);
+  assert.equal(provider[1].authStatus, 'signed-out');
+  assert.equal(Object.hasOwn(provider[2], 'authStatus'), false);
+  assert.equal(Object.hasOwn(usageWith({ providers: [{ id: 'claude', status: 'WAIT', authStatus: 'private-input' }] }).providers[0], 'authStatus'), false);
   const previousStore = readPcSnapshot({ ...fixture, source: undefined });
   assert.equal(previousStore.source, 'legacy');
   assert.equal(previousStore.system.cpu, 0);
@@ -500,6 +530,84 @@ async function checkDashboardBrands() {
   } finally {
     window.location = location; window.navigator = navigator;
     delete window.chrome; delete window.Capacitor; delete window.matchMedia;
+  }
+}
+
+const claudeUsage = {
+  ...fixture.usage,
+  providers: [
+    fixture.usage.providers[0],
+    { id: 'claude', status: 'OK', authStatus: 'connected', short: 0, weekly: 48, measuredAt: sourceTime,
+      shortReset: sourceTime + 60 * 60_000, weeklyReset: sourceTime + 3 * 86_400_000 },
+    fixture.usage.providers[2],
+  ],
+  claudeDaily: daily.map((item, index) => ({ ...item, tokens: index === 1 ? null : index * 1024 })),
+};
+
+async function checkClaudeUsage() {
+  let view;
+  const events = [];
+  const normalized = (usage) => contract.readPcSnapshot({ ...fixture, usage }).usage;
+  function render(usage) {
+    const sample = normalized(usage);
+    return element(React.Fragment, null, element(panels.UsagePanel, { usage: sample }),
+      element(notes.UsageNotes, { usage: sample, waiting: false, action: target => events.push(target) }));
+  }
+  function quota() { return view.root.findByProps({ 'data-provider': 'claude' }); }
+  function history() { return view.root.findByProps({ 'data-token-history': 'claude' }); }
+  await act(async () => { view = create(render(claudeUsage)); });
+  try {
+    assert.equal(quota().findByProps({ 'aria-label': '5시간 잔여' }).props.value, 0);
+    assert.equal(quota().findByProps({ 'aria-label': '7일 잔여' }).props.value, 48);
+    assert.equal(quota().findAllByType('small').filter(item => renderedText(item).includes('리셋')).length, 2);
+    assert.match(renderedText(quota()), /측정 시점 기준 하루 약 16%p 사용 가능/);
+    assert.match(renderedText(quota()), /CLI 로그인 확인됨/);
+    assert.match(renderedText(quota()), /Claude Code 상태줄에서 수집/);
+    assert.equal(quota().findByType('time').props.dateTime, new Date(sourceTime).toISOString());
+    assert.equal(history().findByProps({ 'aria-label': '날짜별 Claude 토큰 사용량' }).findAllByType('li').length, 7);
+    assert.match(renderedText(history()), /측정 PC의 Claude Code 세션 기록 · PC 현지 날짜 기준/);
+    assert.match(renderedText(history().findAllByType('li')[0]), /, 0 토큰/);
+    assert.match(renderedText(history().findAllByType('li')[1]), /집계 없음/);
+    assert.equal(view.root.findByProps({ 'aria-label': '날짜별 Codex 토큰 사용량' }).findAllByType('li').length, 7);
+    assert.doesNotMatch(renderedText(view.root), /Flow 크레딧/);
+    assert.equal(view.root.findAllByType('form').length, 1);
+    await act(async () => view.root.findAllByType('button').find(button => renderedText(button) === '기록 비우기').props.onClick());
+    assert.deepEqual(events, ['note/antigravity/-/-']);
+
+    async function update(provider, daily) {
+      await act(async () => view.update(render({ ...claudeUsage,
+        providers: [claudeUsage.providers[0], { id: 'claude', ...provider }, claudeUsage.providers[2]],
+        claudeDaily: daily,
+      })));
+    }
+    await update({ status: 'WAIT', authStatus: 'connected' }, null);
+    assert.match(renderedText(quota()), /수집 대기.*CLI 로그인 확인됨/);
+    assert.match(renderedText(quota()), /다음 응답/);
+    assert.equal(quota().findAllByType('progress').length, 0);
+    assert.match(renderedText(history()), /일별 토큰을 확인하지 못했습니다/);
+    await update({ status: 'SETUP', authStatus: 'connected' }, []);
+    assert.match(renderedText(quota()), /상태줄 연결 필요/);
+    assert.match(renderedText(quota()), /기존 상태줄/);
+    assert.match(renderedText(history()), /일별 집계 기록이 없습니다/);
+    await update({ status: 'STALE', authStatus: 'signed-out', measuredAt: sourceTime - 20 * 60_000 }, claudeUsage.claudeDaily);
+    assert.match(renderedText(quota()), /CLI 로그아웃 상태/);
+    assert.match(renderedText(quota()), /이전 측정/);
+    assert.equal(quota().findAllByType('progress').length, 0);
+    assert.equal(history().findAllByType('li').length, 7);
+    for (const [authStatus, label] of [['checking', /로그인 확인 중/], ['unavailable', /로그인 상태 미확인/]]) {
+      await update({ status: 'WAIT', authStatus });
+      assert.match(renderedText(quota()), label);
+    }
+    await update({ ...claudeUsage.providers[1], measuredAt: sourceTime - 20 * 60_000 });
+    assert.equal(quota().findAllByType('progress').length, 0, 'an old cloud measurement is not presented as current quota');
+    await update({ ...claudeUsage.providers[1], shortReset: sourceTime - 1 }, undefined);
+    assert.equal(quota().findAllByType('progress').length, 1, 'an elapsed 5h window does not invalidate a still-active 7d window');
+    assert(quota().findByProps({ 'aria-label': '5시간 잔여 측정값 없음' }));
+    await update({ ...claudeUsage.providers[1], authStatus: undefined, measuredAt: null });
+    assert.match(renderedText(quota()), /측정 시각 미제공/);
+    assert.doesNotMatch(renderedText(quota()), /하루 약|로그인 확인됨/);
+  } finally {
+    await act(async () => view.unmount());
   }
 }
 
@@ -941,7 +1049,7 @@ async function checkAccountAndBridge() {
       .find(button => renderedText(button) === 'Stream Dock 제어판 열기');
     assert(panelAction && !panelAction.props.disabled);
     await act(async () => panelAction.props.onClick());
-    assert.equal(window.location.href, 'propig-widgets:dock/mira-controls');
+    assert.equal(window.location.href, 'propig-widgets:dock/' + 'b'.repeat(32) + '/mira-controls');
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8, {
       alias: '작업실 PC', sharedItems: { system: true, usage: true, mirabox: false }, miraboxN4: sharedN4,
     }), device('a', 'A primary')] }));
@@ -1498,7 +1606,9 @@ async function main() {
     await checkMenuWidgets(store);
     console.log('PASS desktop menu widgets: 13 screen selections, account handshake, calculator interaction and app navigation.');
     await checkAccountAndBridge();
+    await checkClaudeUsage();
     await checkPanels(sample);
+    console.log('PASS Claude Code account quotas, resets, pace, local daily token provenance, authentication states and legacy snapshots.');
     console.log('PASS system widget disk capacity, network counters and on-demand Internet speed test.');
   } finally {
     Date.now = originalNow;
@@ -1600,7 +1710,7 @@ async function checkResponsiveWidgets() {
     } }],
     stdin: { loader: 'tsx', resolveDir: repo, contents: `
       import {createRoot} from 'react-dom/client';
-      import {SystemPanel, MiraBoxPanel, StandaloneMiraBoxPanel} from './src/app/propig/pc-widgets/DevicePanels';
+      import {SystemPanel, UsagePanel, MiraBoxPanel, StandaloneMiraBoxPanel} from './src/app/propig/pc-widgets/DevicePanels';
       import PcWidgetBoard from './src/app/propig/pc-widgets/PcWidgetBoard';
       import DesktopPcWidgetsPage from './src/app/propig/desktop/pc-widgets/page';
       import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
@@ -1634,7 +1744,7 @@ async function checkResponsiveWidgets() {
       const root = createRoot(document.querySelector('#root'));
       window.showWidget = (id, sample, desktop) => {
         const content = {system: <SystemPanel desktop={desktop} system={sample.system} sensors={sample.sensors}/>,
-          'pc-board': desktop ? <DesktopPcWidgetsPage/> : <PcWidgetBoard/>, 'todo-page': <TodoPage/>,
+          usage: <UsagePanel usage={sample.usage}/>, 'pc-board': desktop ? <DesktopPcWidgetsPage/> : <PcWidgetBoard/>, 'todo-page': <TodoPage/>,
           mirabox: <MiraBoxPanel mirabox={sample.mirabox} onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
           'mirabox-local': <StandaloneMiraBoxPanel deck={sample.localMira} settings={false} waiting={!!sample.pendingPress}
             pendingPress={sample.pendingPress} resultPress={sample.resultPress} result={sample.pressResult}
@@ -1647,7 +1757,7 @@ async function checkResponsiveWidgets() {
           calendar: <CalendarPanel/>, memo: <Memo/>,
           'memo-list': <Memo key="memo-list" openNote={note => { window.openedMemo = note; }}/>,
           'memo-note': <Memo key={'memo-' + sample.note.id} detached={sample.note} flushRequestId="fixture-memo"/>, todo: <Todo/>}[id];
-        const pc = ['system', 'calendar', 'mirabox', 'mirabox-local'].includes(id);
+        const pc = ['system', 'usage', 'calendar', 'mirabox', 'mirabox-local'].includes(id);
         const surface = pc ? <main className={board.board} data-compact={desktop || undefined} data-local-mira={id === 'mirabox-local' || undefined}>{content}</main> : content;
         const viewport = pc && desktop ? <div className={session.workspace}>{surface}</div> : surface;
         root.render(desktop ? <DesktopLayout>{viewport}</DesktopLayout> : viewport);
@@ -1723,6 +1833,7 @@ async function checkResponsiveWidgets() {
     }
     const page = await open(), web = await open();
     const sample = { system: workstationReadings({ drives, network, hardware, ram: 25 }), sensors: fixture.sensors, mirabox: fixture.mirabox,
+      usage: contract.readPcSnapshot({ ...fixture, usage: claudeUsage }).usage,
       localMira: contract.readLocalMiraBox({...localMira, updatedAt: Date.now()}) };
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
       await target.evaluate(({ id, sample, desktop }) => {
@@ -1734,6 +1845,30 @@ async function checkResponsiveWidgets() {
         window.showWidget(id, sample, desktop);
       }, { id, sample: { ...sample, note }, desktop });
     }
+    const usagePage = await open();
+    try {
+      await usagePage.clock.setFixedTime(new Date(sourceTime));
+      await render(usagePage, 'usage');
+      const claude = usagePage.locator('[data-provider=claude]');
+      const tokens = usagePage.getByRole('list', { name: '날짜별 Claude 토큰 사용량' });
+      for (const width of [250, 380, 850]) {
+        await usagePage.setViewportSize({ width, height: 460 });
+        await claude.getByRole('progressbar', { name: '7일 잔여' }).waitFor();
+        assert.equal(await claude.getByRole('progressbar', { name: '5시간 잔여' }).getAttribute('value'), '0');
+        assert.equal(await claude.getByRole('progressbar', { name: '7일 잔여' }).getAttribute('value'), '48');
+        assert.equal(await tokens.getByRole('listitem').count(), 7);
+        assert(await usagePage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Claude usage should fit the window width');
+      }
+      await usagePage.evaluate(() => {
+        const custom = document.head.appendChild(document.createElement('style'));
+        custom.textContent = '[data-widget-part="history"] { display: none !important; }';
+      });
+      assert(!await tokens.isVisible() && !await usagePage.getByRole('list', { name: '날짜별 Codex 토큰 사용량' }).isVisible());
+      assert.equal(await usagePage.getByText('Flow 크레딧').count(), 0);
+    } finally {
+      await usagePage.close();
+    }
+    console.log('PASS Chromium Claude usage at three widths and history presentation settings.');
     // Reproduce the native host's per-document presentation contract while keeping React mounted.
     async function hide(...parts) {
       await page.evaluate(tokens => {

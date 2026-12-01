@@ -18,6 +18,9 @@ internal sealed class LocalSystemMonitor : StackPanel
     private readonly Dictionary<string, (StackPanel Row, TextBlock Value, SystemMeterBar Bar)> driveRows = new();
     private readonly TextBlock noDrives = Caption("드라이브 측정 대기");
     private readonly TextBlock network, motherboard, windows, sensors;
+    private readonly NativeInternetSpeed speed = new();
+    private PcSensors? lastSensors;
+    private PcHardware? lastHardware;
     private readonly TextBlock empty = Caption("표시할 항목을 위젯 설정에서 선택해 주세요.");
 
     internal LocalSystemMonitor()
@@ -40,8 +43,22 @@ internal sealed class LocalSystemMonitor : StackPanel
         Add("disks", Section("저장 공간", drives));
         motherboard = Detail("motherboard", "메인보드");
         windows = Detail("operating-system", "Windows");
-        sensors = Detail("sensors", "센서");
-        Detail("speed-test", "인터넷 속도 측정").Text = "온라인 화면에서 측정할 수 있습니다.";
+        sensors = Caption();
+        var diagnostic = new Button { Content = "센서·AI 연결 진단", Style = (Style)FindResource("HabitButton"), HorizontalAlignment = HorizontalAlignment.Left };
+        var report = Caption();
+        diagnostic.Click += async (_, _) =>
+        {
+            diagnostic.IsEnabled = false;
+            report.Text = "이 PC의 센서와 설치 상태를 확인하고 있습니다.";
+            var sensor = lastSensors;
+            var hw = lastHardware;
+            try { report.Text = await Task.Run(() => Diagnose(sensor, hw)); }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Security.SecurityException)
+            { report.Text = "진단 정보를 읽을 수 없습니다. Windows 계정의 읽기 권한을 확인해 주세요."; }
+            finally { diagnostic.IsEnabled = true; }
+        };
+        Add("sensors", Section("센서", new StackPanel { Children = { sensors, diagnostic, report } }));
+        Add("speed-test", Section("인터넷 속도 측정", speed));
         Children.Add(empty);
         ApplyPresentation(new DesktopWidgetPlacement());
     }
@@ -109,6 +126,8 @@ internal sealed class LocalSystemMonitor : StackPanel
     internal void Update(PcSystem pc, PcSensors? sensor)
     {
         var hw = pc.Hardware!;
+        lastSensors = sensor;
+        lastHardware = hw;
         cpuTile.Update(pc.CpuName, sensor?.CpuTemp);
         gpuTile.Update(pc.GpuName, sensor?.GpuTemp);
         static string WithTemp(string? name, double? temperature) => temperature is double t
@@ -165,7 +184,29 @@ internal sealed class LocalSystemMonitor : StackPanel
 
     internal void Pause()
     {
+        speed.Cancel();
         cpu.Trace.Clear(); gpu.Trace.Clear(); memory.Trace.Clear();
+    }
+
+    private static string Diagnose(PcSensors? sensors, PcHardware? hardware)
+    {
+        var running = System.Diagnostics.Process.GetProcessesByName("Core Temp");
+        bool coreRunning;
+        try { coreRunning = running.Length > 0; }
+        finally { foreach (var process in running) process.Dispose(); }
+        var installed = new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
+            .Any(folder => System.IO.File.Exists(System.IO.Path.Combine(Environment.GetFolderPath(folder), "Core Temp", "Core Temp.exe")));
+        var cpu = sensors?.CpuTempSource switch
+        {
+            "firmware" => "Windows CPU 온도 영역에서 측정 중",
+            "core-temp" => "Core Temp 공유 메모리에서 측정 중",
+            _ => "Windows CPU 온도 영역 미확인 · 메인보드의 UEFI에서 온도를 확인할 수 있습니다."
+        };
+        var source = coreRunning ? "Core Temp 실행 중" + (PcCoreTemperature.Read() == null ? " · 공유 메모리 접근과 프로그램 권한을 확인하세요." : " · 공유 메모리 정상")
+            : installed ? "Core Temp 설치됨 · 온도 수집을 원하면 앱을 실행하세요." : "Core Temp 실행 및 기본 설치 경로를 찾지 못했습니다.";
+        var board = hardware?.BoardModel != null && hardware.MemoryModules.HasValue ? "메인보드·RAM 읽기 정상" :
+            "메인보드·RAM 일부 정보 미확인 · Windows Management Instrumentation 서비스와 제조사 SMBIOS 정보를 확인하세요.";
+        return string.Join("\n", cpu, source, board, PcAiUsage.Diagnose());
     }
 
     private sealed class SensorTile : Border

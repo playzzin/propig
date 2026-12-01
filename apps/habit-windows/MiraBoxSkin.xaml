@@ -138,7 +138,6 @@
             <TextBlock x:Name="Footer" VerticalAlignment="Center" FontSize="11.5" Foreground="#ADC0D4" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
             <Button x:Name="DevicePanel" Grid.Column="1" Visibility="Collapsed" Padding="6,0" Margin="4,0,0,0" Style="{StaticResource Chip}"
                     Content="제어판 열기" ToolTip="Stream Dock 제어판 열기" AutomationProperties.Name="Stream Dock 제어판 열기"/>
-            <Button x:Name="Recover" Grid.Column="2" Visibility="Collapsed" Padding="6,0" Margin="4,0,0,0" Style="{StaticResource Chip}"/>
         </Grid>
     </Grid>
 </UserControl>

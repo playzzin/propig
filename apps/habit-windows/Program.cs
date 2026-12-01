@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -75,7 +76,6 @@ internal sealed partial class HabitApp
         HorizontalContentAlignment = HorizontalAlignment.Stretch,
         VerticalContentAlignment = VerticalAlignment.Stretch
     };
-    private readonly WidgetSettingsFile<Choices> preferences;
     private readonly string? applicationId = DesktopShortcut.CurrentApplicationId();
     private readonly Dictionary<DesktopSurface, Window> desktopWidgets = new();
     private readonly Dictionary<string, Window> memoWindows = new(StringComparer.Ordinal);
@@ -148,7 +148,6 @@ internal sealed partial class HabitApp
     {
         firebase = new FirebaseHabits(dataDirectory);
         this.createWidgetSession = createWidgetSession ?? firebase.CreateWorkspaceSessionAsync;
-        preferences = new(Path.Combine(dataDirectory, "widget.json"));
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, UpdateDevice, ActivatePanel, lifetime.Token);
         manager = new WidgetManager(() => SessionRestored ? WidgetEntry.All.Concat(managedNotes.Keys) : [], IsWidgetOpen,
@@ -159,7 +158,7 @@ internal sealed partial class HabitApp
             entry => WidgetWindow(entry) is ProPigWindow { IsWidgetCollapsed: true },
             entry => { if (WidgetWindow(entry) is ProPigWindow window) { window.SetWidgetCollapsed(false); FindOrOpen(entry); } },
             BeginLayoutEdit, FinishLayoutEdit, entry => managedNotes.GetValueOrDefault(entry)?.DetachedWindow?.SurfaceName ?? entry.Label,
-            entry => ManagedMemoEditor(entry)?.MemoState.Warning, OpenManagedMemoRecovery, GroupFoldAction, ToggleGroupFold);
+            entry => ManagedMemoEditor(entry)?.MemoState.Warning, OpenManagedMemoRecovery, GroupFoldAction, ToggleGroupFold, ApplyWidgetPreset);
         manager.IsVisibleChanged += (_, _) => { if (!manager.IsVisible) FinishLayoutEdit(false); };
         main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);
@@ -186,7 +185,7 @@ internal sealed partial class HabitApp
         refresh.Tick += async (_, _) =>
         {
             _ = pcWidgets.Refresh();
-            if (firebase.Uid == null || busy) return;
+            if (busy || (firebase.Uid == null && date == FirebaseHabits.Today)) return;
             await Run(Read, "기록을 새로 불러오지 못했습니다.", paintBefore: false);
         };
         workspaceRefresh.Tick += async (_, _) =>
@@ -221,22 +220,78 @@ internal sealed partial class HabitApp
         }
     }
 
-    private async Task Read()
-    {
-        if (firebase.Uid == null)
-        {
-            records = new Dictionary<DateOnly, IReadOnlyList<Habit>>();
-            loaded = false;
-            status = "기존 ProPig 계정으로 로그인";
-            return;
-        }
+    private Task? habitSync;
 
-        var today = FirebaseHabits.Today;
-        if (date != today) loaded = false;
-        records = await firebase.LoadAsync(RecordDates(today).Distinct().ToArray());
-        date = today;
+    private Task Read()
+    {
+        var uid = firebase.Uid;
+        var book = new HabitLedger(firebase.DataDirectory, uid).Read();
+        var lastStatus = status;
+        var keepStatus = loaded && date == FirebaseHabits.Today && uid != null && book.Pending.Count == 0;
+        PaintLocalHabits(uid, book, RecordDates(FirebaseHabits.Today).Distinct().ToArray());
+        if (keepStatus) status = lastStatus;
+        if (uid != null && (habitSync == null || habitSync.IsCompleted || syncingHabitsFor != uid))
+        {
+            syncingHabitsFor = uid;
+            habitSync = SyncHabits(uid);
+        }
+        return Task.CompletedTask;
+    }
+
+    private string? syncingHabitsFor;
+    private async Task SyncHabits(string uid)
+    {
+        var ledger = new HabitLedger(firebase.DataDirectory, uid);
+        var previous = (records, status, date, loaded);
+        HabitLedger.Book? book = null;
+        var days = RecordDates(FirebaseHabits.Today).Distinct().ToArray();
+        try
+        {
+            book = ledger.Read();
+            var requested = days.Concat(book.Pending.Select(edit => edit.Day)).Distinct().ToArray();
+            var snapshot = await firebase.LoadSnapshot(requested);
+            var confirmed = new List<HabitLedger.Edit>();
+            foreach (var edit in book.Pending)
+            {
+                if (firebase.Uid != uid || lifetime.IsCancellationRequested) return;
+                var row = snapshot.Rows.GetValueOrDefault(edit.Day)?.FirstOrDefault(item => item.Id == edit.Id);
+                if (row == null) continue; // Keep a pending record for a removed habit. Never recreate the remote habit.
+                if (row.Checked != edit.Value)
+                {
+                    if (snapshot.Revision == null) continue;
+                    await firebase.SaveCheckAsync(uid, edit.Day, row, edit.Value, snapshot.Revision);
+                    snapshot = await firebase.LoadSnapshot(requested);
+                }
+                if (snapshot.Rows.GetValueOrDefault(edit.Day)?.Any(item => item.Id == edit.Id && item.Checked == edit.Value) == true)
+                    confirmed.Add(edit);
+            }
+            if (firebase.Uid != uid || exiting) return;
+            book = ledger.Merge(snapshot.Rows, confirmed);
+            PaintLocalHabits(uid, book, days);
+            status = book.Pending.Count == 0 ? "동기화됨" : "원본 습관 확인 필요 · 이 PC에 기록 보관 중";
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
+        {
+            if (firebase.Uid == uid) status = book?.Pending.Count == 0 ? "이 PC의 마지막 기록" : "이 PC에 저장됨 · 동기화 대기";
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            if (firebase.Uid == uid) status = "저장 확인 필요 · 다음 동기화 때 다시 시도합니다.";
+        }
+        finally
+        {
+            if (!exiting && firebase.Uid == uid && (previous.status != status || previous.date != date ||
+                previous.loaded != loaded || RecordsChanged(previous.records))) Paint();
+        }
+    }
+
+    private void PaintLocalHabits(string? owner, HabitLedger.Book book, DateOnly[] days)
+    {
+        if (firebase.Uid != owner) return;
+        date = FirebaseHabits.Today;
+        records = HabitLedger.Rows(book, days);
         loaded = true;
-        status = "동기화됨";
+        status = owner == null ? "이 PC에 저장 · 게스트" : "이 PC에 저장됨 · 동기화 대기";
     }
 
     private void ShowMain()
@@ -265,7 +320,18 @@ internal sealed partial class HabitApp
         desktopWorkspace?.Dispose();
     }
 
-    private void SaveChoices(Action<Choices> change) => choices = preferences.ReadOrUpdate(() => new(), change, replaceInvalid: true);
+    private void SaveChoices(Action<Choices> change) => choices = layoutStore.Preferences(change);
+
+    private bool TrySaveHabitChoices(Action<Choices> change)
+    {
+        try { SaveChoices(change); return true; }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            status = "위젯 설정을 저장하지 못했습니다. 파일 권한과 앱 버전을 확인해 주세요.";
+            Paint();
+            return false;
+        }
+    }
 
     private PcDeviceLink UpdateDevice(string account, Action<PcDeviceLink> change)
     {
@@ -275,6 +341,7 @@ internal sealed partial class HabitApp
                 state.PcDevices[account] = device = new();
             change(device);
         });
+        pcWidgets.NotifyConnectionChanged(account);
         return choices.PcDevices[account];
     }
 
@@ -289,7 +356,7 @@ internal sealed partial class HabitApp
             if (!choices.DesktopShortcutCreated)
             {
                 try { SaveChoices(state => state.DesktopShortcutCreated = true); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException) { }
             }
             if (showResult) shortcutNotice = created
                 ? "바탕화면에 ‘그뚠뎃’ 바로가기를 만들었습니다."
