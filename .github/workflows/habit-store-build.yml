@@ -53,6 +53,9 @@ jobs:
           }
           dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $memoProfile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "propig-memo-close")
+          dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-session-live memo-close $memoProfile.FullName --account
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           foreach ($sessionKind in 'guest', 'account') {
             $profileDir = Join-Path $env:RUNNER_TEMP "propig-widget-session-$sessionKind"
             New-Item -ItemType Directory -Force -Path $profileDir | Out-Null

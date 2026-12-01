@@ -1182,7 +1182,6 @@ internal static class WidgetSessionChecks
             ServeWidgetFixture(account);
             if (account)
             {
-                await CheckCaptionClose(app, controller, directory);
                 await CheckPcVisibility(directory);
                 await CheckOfflineTodo(directory);
             }
