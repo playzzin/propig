@@ -606,10 +606,11 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
   onSelect?: (id: string) => void;
 }) {
   const {monitors, monitorId, effectiveMonitorId} = config;
-  const selectedIndex = monitors.findIndex(monitor => monitor.id === effectiveMonitorId);
+  const selectedId = monitorId ?? effectiveMonitorId;
+  const selectedIndex = monitors.findIndex(monitor => monitor.id === selectedId);
   const selected = monitors[selectedIndex];
   const [stripElement, setStripElement] = useState<HTMLDivElement | null>(null);
-  const strip = useMiraStrip(stripElement, monitors.length, selectedIndex, `${effectiveMonitorId}/${selectedIndex}`);
+  const strip = useMiraStrip(stripElement, monitors.length, selectedIndex, `${selectedId}/${selectedIndex}`);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const nextFocus = useRef<string>(null);
   useEffect(() => {
@@ -633,9 +634,9 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
       strip.scroll(offset);
     }
   }
-  const disconnected = monitorId && !monitors.some(monitor => monitor.id === monitorId);
-  const reason = disconnected ? '선택한 화면 연결 끊김 · 대체 화면' : !monitorId ? '자동' : '선택됨';
-  const label = selected ? `실행 화면 · ${selected.label} (${reason})` : '실행 화면 · 연결된 화면 확인 불가';
+  const disconnected = monitorId !== null && selectedIndex < 0;
+  const label = disconnected ? '선택한 실행 모니터가 연결되어 있지 않습니다. 화면을 다시 선택해 주세요.'
+    : selected ? `실행 화면 · ${selected.label} (${monitorId ? '선택됨' : '자동'})` : '실행 화면 · 연결된 화면 확인 불가';
   return <div className={styles.miraMonitors} role="group" aria-label="실행 모니터" ref={setStripElement}>
     <div className={styles.miraMonitorHeading} title={label}>
       <strong>실행 모니터</strong>
@@ -646,8 +647,8 @@ function MiraMonitorSelector({config, waiting, onSelect}: {
     {monitors.length > 0 && <div className={styles.miraMonitorButtons}>
       {monitors.slice(strip.offset, strip.offset + miraStripSize).map((monitor, offset) =>
         <button type="button" key={monitor.id} aria-pressed={monitor.id === monitorId}
-          aria-disabled={waiting || !onSelect} data-effective={monitor.id === effectiveMonitorId || undefined}
-          title={monitor.label + (monitor.id === effectiveMonitorId ? ' · 현재 실행 위치' : ' · 이 화면에서 실행')}
+          aria-disabled={waiting || !onSelect} data-effective={monitor.id === selectedId || undefined}
+          title={monitor.label + (monitor.id === selectedId ? ' · 현재 실행 위치' : ' · 이 화면에서 실행')}
           ref={button => { if (button) buttons.current.set(monitor.id, button); else buttons.current.delete(monitor.id); }}
           onKeyDown={event => navigate(event, strip.offset + offset)}
           onClick={() => { if (!waiting && monitor.id !== monitorId) onSelect?.(monitor.id); }}>{monitor.label}</button>)}

@@ -608,19 +608,21 @@ internal static class PcMiraBoxDevice
 
                 string? ValidateLaunch()
                 {
-                    var error = Revalidate(layout, index, connected, needsConfirmation, out var current);
-                    return error ?? (current != approvedKey ? Changed : null);
+                    lock (gate)
+                    {
+                        var error = Revalidate(layout, index, connected, needsConfirmation, out var current);
+                        return error ?? (current != approvedKey ? Changed : null);
+                    }
                 }
 
                 if (approvedKey.Special is { } binding)
                 {
-                    string? ValidateSpecial() { lock (gate) return ValidateLaunch(); }
                     lock (gate)
                     {
                         if (ValidateLaunch() is string error) return error;
                         specialFeedback = (layout, index, long.MaxValue, PcMiraBoxSpecial.Running, null);
                     }
-                    var response = await special!.Press(binding, offered!, target!, ValidateSpecial);
+                    var response = await special!.Press(binding, offered!, target!, ValidateLaunch);
                     lock (gate)
                     {
                         if (revision == layout && specialFeedback is { } feedback && feedback.Index == index && connected?.Invoke() == true)

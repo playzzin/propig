@@ -135,8 +135,9 @@ internal static class MiraBoxSpecialChecks
         var layout = deck.LayoutId!.Value;
         var displays = new PcMiraBoxMonitor.Display[] { new("primary", @"\\.\DISPLAY1", "Primary", Primary: true), new("secondary", @"\\.\DISPLAY9", "Secondary", 9) };
         var monitor = new PcMiraBoxMonitor(() => displays);
-        Task<string> Press(int index, Func<string, bool>? approval = null, Func<bool>? connected = null, bool offline = false) =>
-            reader.PressLocalOnMonitor(layout, index, connected ?? (() => true), approval ?? (_ => true), monitor, "missing", offline, 9);
+        Task<string> Press(int index, Func<string, bool>? approval = null, Func<bool>? connected = null, bool offline = false,
+            string? displayId = null) =>
+            reader.PressLocalOnMonitor(layout, index, connected ?? (() => true), approval ?? (_ => true), monitor, displayId, offline, 9);
         Check(Slot(0) is { Title: "작성창", Group: "채팅 및 탐색", Accent: "#6AE9F5", Mode: "confirm" } && Slot(1) is { Title: "알림 3", Mode: "confirm" } &&
             Slot(2) is { Mode: "hardware", Title: null } && Slot(3) is { Mode: "confirm" } &&
             !JsonSerializer.Serialize(deck).Contains(Private), "Local catalog labels replace private profile and plugin data.");
@@ -176,11 +177,13 @@ internal static class MiraBoxSpecialChecks
         Check((await git).Contains("열린 화면") && !launched.UseShellExecute && launched.ArgumentList.SequenceEqual(["press", "notifications"]) &&
             launched.Environment["MIRABOX_TARGET_DISPLAY"] == "DISPLAY9" && Slot(1).State == null,
             "GitHub sends a guarded launcher request with monitor metadata and uses only the helper's observable outcome.");
+        Check(await Press(1, displayId: "missing") == PcMiraBoxMonitor.Disconnected && fixture.Launches.Count == 1,
+            "A disconnected explicit selection does not give GitHub the widget-host monitor.");
 
         var reply = fixture.Respond(firstPipe, "DISPLAY1", "trust");
         var trust = await Press(0, _ => { displays = [displays[0]]; return true; });
         await reply;
-        Check(trust.Contains("신뢰") && Slot(0).State == PcMiraBoxSpecial.Confirmation, "The Codex trust gate and a newly resolved fallback monitor are preserved.");
+        Check(trust.Contains("신뢰") && Slot(0).State == PcMiraBoxSpecial.Confirmation, "The Codex trust gate and automatic re-resolution after disconnect are preserved.");
         reader.ResetLocalView();
         using var receiptPipe = fixture.Bridge();
         fixture.PublishCodex("submitted", null);

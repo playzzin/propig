@@ -21,7 +21,6 @@ internal sealed class PcMiraBoxSpecial(string dock, string localData, string roa
     internal const string Running = "running", Completed = "completed", Failed = "failed", Confirmation = "confirmation-needed";
     internal const string Changed = "플러그인 연결이 변경되었습니다. 새로고침한 뒤 키를 다시 확인해 주세요.";
     private const string Unconfirmed = "플러그인의 실행 결과를 확인하지 못했습니다. 열린 앱에서 결과를 확인해 주세요.";
-    private const string DisplayVariable = "MIRABOX_TARGET_DISPLAY";
 
     internal sealed record Binding(string Uuid, string Kind, string Action, string Title);
     internal sealed record TileDesign(string Caption, string Group, string Accent, string Art);
@@ -183,7 +182,7 @@ internal sealed class PcMiraBoxSpecial(string dock, string localData, string roa
                     return new(Explain(Invalid), Failed, Invalid);
                 if (validate() is { } error) return new(error, Failed);
                 if (Inspect(key, files).Offer != offered) return new(Changed, Failed);
-                if (Target(display()) is not { } target) return new("사용할 실행 모니터를 확인하지 못했습니다.", Failed);
+                if (Target(display()) is not { } target) return new(PcMiraBoxMonitor.Disconnected, Failed);
                 var request = JsonSerializer.SerializeToUtf8Bytes(new { token = bridge.Token, action = key.Action, display = target });
                 await pipe.WriteAsync(request, timeout.Token);
                 await pipe.WriteAsync("\n"u8.ToArray(), timeout.Token);
@@ -203,12 +202,12 @@ internal sealed class PcMiraBoxSpecial(string dock, string localData, string roa
             if (githubProcess is { HasExited: false }) return new("이전 GitHub 요청을 처리하는 중입니다. 열린 앱을 확인해 주세요.", Running);
             if (validate() is { } invalid) return new(invalid, Failed);
             if (Inspect(key, files).Offer != offered) return new(Changed, Failed);
-            if (Target(display()) is not { } screen) return new("사용할 실행 모니터를 확인하지 못했습니다.", Failed);
+            if (Target(display()) is not { } screen) return new(PcMiraBoxMonitor.Disconnected, Failed);
             var folder = Plugin(key.Kind);
             var start = GitHubStart(folder);
             start.ArgumentList.Add("press");
             start.ArgumentList.Add(key.Action);
-            start.Environment[DisplayVariable] = screen;
+            start.Environment[PcMiraBoxMonitor.DisplayVariable] = screen;
             var response = (launch ?? LaunchGitHub)(start, timeout.Token);
             files.Dispose(); // Native dialogs may stay open after the widget stops waiting.
             return await response == 0

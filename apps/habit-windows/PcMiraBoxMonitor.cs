@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Windows.Automation;
 
 namespace ProPig.Habits;
 
@@ -15,6 +16,11 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
 {
     internal sealed record Display(string Id, string DeviceName, string Label, nint Handle = 0,
         bool Primary = false, Rectangle Bounds = default, Rectangle Work = default);
+    internal const string Disconnected = "선택한 실행 모니터가 연결되어 있지 않습니다. 화면을 다시 선택해 주세요.";
+    internal const string DisplayVariable = "MIRABOX_TARGET_DISPLAY";
+    private const string PreparationProduct = "MiraBox Dev Server Launcher (Prepare Web v1)";
+    private static readonly string DriveLauncher = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Programs", "Rainmeter", "Skins", "Neon Glass", "@Resources", "Dock", "OpenGoogleDrive.exe");
 
     private Display[] Displays() => inventory?.Invoke() ?? ReadDisplays();
     internal PcLocalMiraMonitor[] Options() => Displays().Select(screen => new PcLocalMiraMonitor(screen.Id, screen.Label)).ToArray();
@@ -33,10 +39,9 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
             Resolve(displays, id, displays.FirstOrDefault(screen => host != 0 && screen.Handle == host)?.Id)?.Id);
     }
 
-    private static Display? Resolve(Display[] displays, string? id, string? hostId) =>
-        displays.FirstOrDefault(screen => screen.Id == id) ??
-        displays.FirstOrDefault(screen => screen.Id == hostId) ??
-        displays.FirstOrDefault(screen => screen.Primary);
+    private static Display? Resolve(Display[] displays, string? id, string? hostId) => id != null
+        ? displays.FirstOrDefault(screen => screen.Id == id)
+        : displays.FirstOrDefault(screen => screen.Id == hostId) ?? displays.FirstOrDefault(screen => screen.Primary);
 
     internal async Task<string> LaunchOnDisplay(ProcessStartInfo launch, string kind, string? id,
         Action<ProcessStartInfo> startNormally, Func<bool> stillConnected, Func<string?>? validateLaunch = null,
@@ -55,28 +60,55 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
         }
 
         if (!stillConnected()) return cancelled;
+        var displays = Displays();
+        var hostId = displays.FirstOrDefault(screen => hostMonitor != 0 && screen.Handle == hostMonitor)?.Id;
+        var target = Resolve(displays, id, hostId);
+        if (target == null) return id != null ? Disconnected : OpenNormally(unknown);
+
+        if (kind == "앱" && PreparedWebUrl(launch) is { } localUrl)
+        {
+            if (Validate() is string error) return error;
+            if (!await PrepareLocalServer(launch)) return "개발 서버가 준비되지 않아 브라우저를 열지 못했습니다.";
+            if (Validate() is string changed) return changed;
+            launch = new ProcessStartInfo(localUrl) { UseShellExecute = true };
+            kind = "웹";
+        }
+        else if (kind == "앱" && Same(launch.FileName, DriveLauncher))
+        {
+            if (MountedGoogleDrive() is { } root)
+            {
+                launch = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"));
+                launch.ArgumentList.Add(root);
+                kind = "폴더";
+            }
+            else if (id != null) return "Google Drive가 Windows에 연결되면 선택한 모니터에서 열 수 있습니다.";
+        }
+
         var request = launch;
         string? folder = null;
+        Uri? browserPage = null;
         if (kind == "웹")
         {
-            var url = new Uri(launch.FileName);
-            var executable = (browser ?? DefaultBrowser)(url.Scheme);
+            browserPage = new Uri(launch.FileName);
+            var executable = (browser ?? DefaultBrowser)(browserPage.Scheme);
             var flag = Path.GetFileName(executable)?.ToLowerInvariant() switch
             {
                 "chrome.exe" or "msedge.exe" or "brave.exe" or "vivaldi.exe" or "opera.exe" => "--new-window",
                 "firefox.exe" => "-new-window",
                 _ => null
             };
-            if (flag == null) return OpenNormally("기본 브라우저에 열기를 요청했습니다. 이 브라우저에서는 창 위치를 확인할 수 없습니다.");
+            if (flag == null) return id != null
+                ? "현재 기본 브라우저는 지정한 모니터에서 새 창을 확인할 수 없습니다."
+                : OpenNormally("기본 브라우저에 열기를 요청했습니다. 이 브라우저에서는 창 위치를 확인할 수 없습니다.");
             request = new ProcessStartInfo(executable!);
             request.ArgumentList.Add(flag);
-            request.ArgumentList.Add(url.AbsoluteUri);
+            request.ArgumentList.Add(browserPage.AbsoluteUri);
         }
         else if (kind == "폴더")
         {
-            if (launch.ArgumentList is not [var path]) return OpenNormally(unknown);
+            if (launch.ArgumentList is not [var path]) return id != null ? unknown : OpenNormally(unknown);
             folder = FolderPath(path);
-            if (folder == null) return OpenNormally(unknown);
+            if (folder == null) return id != null ? unknown : OpenNormally(unknown);
             // Explorer's /n, switch requests a separate window. Verify its actual folder through ShellWindows.
             request = new ProcessStartInfo(launch.FileName, $"/n,\"{path}\"");
         }
@@ -84,14 +116,13 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
         if (shortcut != null) appId ??= ShortcutAppId(shortcut);
         var before = place == null ? DesktopWindows() : new Dictionary<nint, AppWindow>();
         var beforeActivation = ReadActivation();
-        var displays = Displays();
-        var hostId = displays.FirstOrDefault(screen => hostMonitor != 0 && screen.Handle == hostMonitor)?.Id;
-        var target = Resolve(displays, id, hostId);
-        if (target == null) return OpenNormally(unknown);
         if (Validate() is string invalid) return invalid;
+        target = Resolve(Displays(), id, hostId);
+        if (target == null) return id != null ? Disconnected : OpenNormally(unknown);
         if (place != null)
         {
             var placed = await place(request, target, stillConnected);
+            if (id != null && !HasDisplay(id)) return InterruptedPlacement;
             return placed && stillConnected() && HasDisplay(target.Id) ? Observed(target) : unknown;
         }
 
@@ -111,7 +142,7 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
             try
             {
                 // Packaged windows use their exact app ID, including frames hosted by a different process.
-                observation.TrySetResult(FindAndPlace(packaged ? "" : request.FileName, appId, folder, kind == "웹", process,
+                observation.TrySetResult(FindAndPlace(packaged ? "" : request.FileName, appId, folder, browserPage, process,
                     launchTime, before, beforeActivation, id, hostId, Current, packaged));
             }
             catch (Exception error) when (error is COMException or InvalidOperationException or Win32Exception)
@@ -123,12 +154,62 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
         {
             var result = await observation.Task.WaitAsync(TimeSpan.FromSeconds(8));
             if (!stillConnected()) return unknown;
+            if (id != null && !HasDisplay(id)) return InterruptedPlacement;
             if (result.Screen is { } screen)
                 return result.ReachedTarget ? Observed(screen) : $"실행을 요청했습니다. 창은 {screen.Label}에서 확인했습니다.";
             return result.Ambiguous ? "실행을 요청했습니다. 여러 후보 창 중 열린 창의 위치를 확인하지 못했습니다." : unknown;
         }
-        catch (TimeoutException) { return unknown; }
+        catch (TimeoutException) { return id != null && !HasDisplay(id) ? InterruptedPlacement : unknown; }
         finally { timeout.Cancel(); }
+    }
+
+    private const string InterruptedPlacement = "실행 중 선택한 모니터 연결이 끊겼습니다. 열린 창 위치를 확인해 주세요.";
+
+    private static string? PreparedWebUrl(ProcessStartInfo launch)
+    {
+        if (launch.ArgumentList.Count > 0 || launch.Arguments.Length > 0) return null;
+        var url = Path.GetFileName(launch.FileName).ToLowerInvariant() switch
+        {
+            "cy-dev.exe" => "http://localhost:3000/",
+            "propig-dev.exe" => "http://127.0.0.1:3002/propig",
+            "propig-live-data.exe" => "http://localhost:3002/propig",
+            _ => null
+        };
+        return url != null && FileVersionInfo.GetVersionInfo(launch.FileName).ProductName == PreparationProduct ? url : null;
+    }
+
+    private static async Task<bool> PrepareLocalServer(ProcessStartInfo launch)
+    {
+        var request = new ProcessStartInfo(launch.FileName)
+        {
+            WorkingDirectory = launch.WorkingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        request.ArgumentList.Add("--prepare-web");
+        using var process = Process.Start(request);
+        if (process == null) return false;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(7));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+            return process.ExitCode == 0;
+        }
+        catch (OperationCanceledException) { return false; }
+    }
+
+    private static string? MountedGoogleDrive()
+    {
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            if (drive.DriveType is not (DriveType.Fixed or DriveType.Network)) continue;
+            try
+            {
+                if (drive.IsReady && Same(drive.VolumeLabel, "Google Drive")) return drive.RootDirectory.FullName;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        return null;
     }
 
     private static string Observed(Display screen) => $"{screen.Label}에서 창을 확인했습니다.";
@@ -137,9 +218,9 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
     private static readonly Guid AppUserModelPropertySet = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
     private sealed record AppWindow(nint Handle, uint ProcessId, uint ThreadId, string Class, bool Visible, bool Minimized, string Title);
     private sealed record AppProcess(uint Id, DateTime Started, string? Image, string? AppId);
-    private sealed record Candidate(AppWindow Window, AppProcess Process, bool ObserveActivation);
+    private sealed record Candidate(AppWindow Window, AppProcess Process, bool ObserveActivation, bool ObservePage);
 
-    private Placement FindAndPlace(string executable, string? appId, string? folder, bool newWindowOnly, AppProcess? launched,
+    private Placement FindAndPlace(string executable, string? appId, string? folder, Uri? browserPage, AppProcess? launched,
         DateTime launchTime, Dictionary<nint, AppWindow> before, (nint Window, uint? InputTick) beforeActivation,
         string? id, string? hostId, Func<bool> current, bool packaged)
     {
@@ -152,6 +233,7 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
             var handlesSeen = new HashSet<nint>();
             while (elapsed.ElapsedMilliseconds < 5600 && current())
             {
+                if (id != null && !HasDisplay(id)) return new(null);
                 var windows = DesktopWindows();
                 var (foreground, input) = ReadActivation();
                 var newInput = beforeActivation.InputTick == null || input != beforeActivation.InputTick;
@@ -166,7 +248,7 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
                     var newlyShown = packaged && !fresh && !old!.Visible;
                     // A pre-existing Explorer frame can contain unrelated tabs. Only move an
                     // independently created frame with a single exact folder observation.
-                    if (!fresh && !newlyShown && (folder != null || newWindowOnly || newInput || foreground != window.Handle ||
+                    if (!fresh && !newlyShown && (folder != null || browserPage != null || newInput || foreground != window.Handle ||
                         foreground == beforeActivation.Window || old!.ProcessId != window.ProcessId || old.ThreadId != window.ThreadId)) continue;
                     if (!processes.TryGetValue(window.ProcessId, out var owner))
                         processes[window.ProcessId] = owner = ReadProcess(window.ProcessId);
@@ -180,14 +262,22 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
                     // evidence. Existing windows additionally need a visible change or a direct
                     // process association returned by the launch itself.
                     var observeActivation = !fresh && !newlyShown || folder == null && !direct && owner.Started < launchTime;
+                    var observePage = false;
                     if (fresh || newlyShown)
                     {
                         if (++freshMatches > 1) return new(null, Ambiguous: true);
-                        if (observeActivation && (newInput || window.Handle != foreground)) continue;
+                        if (observeActivation && (newInput || window.Handle != foreground))
+                        {
+                            // A browser may create the requested window in a running process
+                            // without taking focus. Its committed address identifies the new window.
+                            if (!fresh || browserPage == null || !ShowsBrowserPage(window.Handle, browserPage)) continue;
+                            observeActivation = false;
+                            observePage = true;
+                        }
                     }
                     else if (!direct && old!.Visible && !(old.Minimized && !window.Minimized) &&
                         (window.Title.Length == 0 || window.Title == old.Title)) continue;
-                    matches.Add(new(window, owner, observeActivation));
+                    matches.Add(new(window, owner, observeActivation, observePage));
                 }
 
                 foreach (var match in matches) handlesSeen.Add(match.Window.Handle);
@@ -216,8 +306,9 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
                             return ExplorerFolders().TryGetValue(next.Window.Handle, out var location) && Same(location, folder) && current();
                         }
                         if (next.ObserveActivation && ReadActivation() != (next.Window.Handle, beforeActivation.InputTick)) return new(null);
+                        if (next.ObservePage && !ShowsBrowserPage(next.Window.Handle, browserPage!)) return new(null);
                         var moved = target != null && Place(next.Window.Handle, target, OwnsWindow);
-                        if (!moved && target != null && !HasDisplay(target.Id) && Resolve(Displays(), id, hostId) is { } fallback)
+                        if (!moved && id == null && target != null && !HasDisplay(target.Id) && Resolve(Displays(), null, hostId) is { } fallback)
                         {
                             target = fallback;
                             moved = Place(next.Window.Handle, fallback, OwnsWindow);
@@ -234,6 +325,38 @@ internal sealed class PcMiraBoxMonitor(Func<PcMiraBoxMonitor.Display[]>? invento
             return new(null);
         }
         finally { if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi); }
+    }
+
+    private static bool ShowsBrowserPage(nint handle, Uri requested)
+    {
+        try
+        {
+            var root = AutomationElement.FromHandle(handle);
+            var document = root.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+            if (document?.TryGetCurrentPattern(ValuePattern.Pattern, out var page) == true &&
+                MatchesBrowserAddress(requested, ((ValuePattern)page).Current.Value)) return true;
+            var address = root.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.ClassNameProperty, "OmniboxViewViews"));
+            return address != null && !address.Current.HasKeyboardFocus &&
+                address.TryGetCurrentPattern(ValuePattern.Pattern, out var value) &&
+                MatchesBrowserAddress(requested, ((ValuePattern)value).Current.Value, allowElision: true);
+        }
+        catch (Exception error) when (error is ElementNotAvailableException or InvalidOperationException or COMException or
+            UnauthorizedAccessException or Win32Exception) { return false; }
+    }
+
+    internal static bool MatchesBrowserAddress(Uri requested, string? address, bool allowElision = false)
+    {
+        if (string.IsNullOrWhiteSpace(address)) return false;
+        if (allowElision && !address.Contains("://", StringComparison.Ordinal))
+            address = requested.Scheme + "://" + address;
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var actual) || actual.Scheme != requested.Scheme ||
+            actual.Port != requested.Port || actual.UserInfo.Length != 0) return false;
+        var host = Same(actual.IdnHost, requested.IdnHost) ||
+            allowElision && Same("www." + actual.IdnHost, requested.IdnHost);
+        return host && actual.PathAndQuery == requested.PathAndQuery &&
+            actual.Fragment == requested.Fragment;
     }
 
     internal static bool MatchesIdentity(string executable, string? appId, string? image, string? processAppId,
