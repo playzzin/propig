@@ -18,7 +18,8 @@ type WorkspaceMessageType =
 export type DesktopTarget = 'memo' | 'todo' | 'habit' | 'bucket' | 'calculator' | 'pc-widgets' | 'market' | `/${string}` | `memo-note/${string}`;
 
 type WebViewBridge = {
-  postMessage: (message: { type: WorkspaceMessageType; version: 1; requestId: string; target?: DesktopTarget }) => void;
+  postMessage: (message: { type: WorkspaceMessageType; version: 1; requestId: string; target?: DesktopTarget;
+    miraPresentation?: boolean; miraSkinSurface?: boolean; miraFluidLayout?: boolean; miraN4Layout?: boolean }) => void;
   addEventListener: (type: 'message', listener: (event: MessageEvent<unknown>) => void) => void;
   removeEventListener: (type: 'message', listener: (event: MessageEvent<unknown>) => void) => void;
 };
@@ -95,6 +96,9 @@ export function DesktopSession({ children, fullPage = false }: { fullPage?: bool
 
   useEffect(() => {
     const bridge = getBridge();
+    const miraPanel = new URLSearchParams(window.location.search).get('panel');
+    const miraPresentation = window.location.pathname.replace(/\/$/, '') === '/propig/desktop/pc-widgets' &&
+      (miraPanel === 'mirabox' || miraPanel === 'mirabox-n4');
     let active = true;
     if (!bridge) {
       queueMicrotask(() => {
@@ -110,7 +114,9 @@ export function DesktopSession({ children, fullPage = false }: { fullPage?: bool
     const notify = (type: WorkspaceMessageType, target?: DesktopTarget) => {
       if (!active || !requestId) return false;
       try {
-        bridge.postMessage({ type, version: 1, requestId, ...(target && { target }) });
+        bridge.postMessage({ type, version: 1, requestId, ...(target && { target }),
+          ...(miraPresentation && type === 'workspace-ready' && { miraPresentation: true, miraSkinSurface: true, miraFluidLayout: true,
+            ...(miraPanel === 'mirabox-n4' && { miraN4Layout: true }) }) });
         return true;
       } catch {
         return false;

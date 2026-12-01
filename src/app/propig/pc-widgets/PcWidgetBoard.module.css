@@ -59,3 +59,15 @@
   .board[data-compact] .settings { padding: .5rem; margin-block: .45rem; }
 }
 @media (max-width: 420px) { .tabs button { padding: 8px 7px; } }
+
+.board[data-local-mira], :global(html[data-widget-chrome='glass']) .board[data-local-mira] {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: #142131;
+}
+.board[data-local-mira] > .panel {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}

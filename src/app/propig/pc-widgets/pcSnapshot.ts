@@ -1,7 +1,14 @@
+export const miraDecks = {
+  xl: { label: 'MiraBox XL', keys: 32, knobs: 0 },
+  n4: { label: 'MiraBox N4', keys: 10, knobs: 4 },
+} as const;
+export type MiraModel = keyof typeof miraDecks;
+
 export const pcPanels = [
   { id: 'system', label: '시스템 정보' }, { id: 'clock', label: '시계·날씨' },
   { id: 'calendar', label: '달력' }, { id: 'usage', label: 'AI 사용량' },
-  { id: 'mirabox', label: 'MiraBox' }, { id: 'dock', label: '바로가기 독' },
+  { id: 'mirabox', label: miraDecks.xl.label }, { id: 'mirabox-n4', label: miraDecks.n4.label },
+  { id: 'dock', label: '바로가기 독' },
   { id: 'market', label: '국내 증시' },
 ] as const;
 export type PcPanel = typeof pcPanels[number]['id'];
@@ -44,7 +51,57 @@ export type PcUsage = {
   flow: { balance: number | null; reset: string | null; recorded: string | null } | null;
 };
 export type PcMiraBox = { updatedAt: number; profiles: number; pages: number; keys: number; slots: { index: number; label: string; runnable: boolean }[]; online: boolean | null; layoutId?: number | null };
-export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null };
+export type LocalMiraKey = {
+  index: number;
+  kind: string;
+  title: string | null;
+  art: string | null;
+  mode: 'local' | 'confirm' | 'hardware';
+  unavailableReason: 'physical-only' | 'local-target-unavailable' | 'plugin-unavailable' | 'plugin-unsupported' | 'plugin-unresponsive' | null;
+  state: 'running' | 'completed' | 'failed' | 'confirmation-needed' | null;
+  detail?: string;
+  accent?: string;
+  group?: string;
+  animation?: 'google' | 'youtube' | 'propig';
+};
+export type LocalMiraPage = { id: string; number: number };
+export type LocalMiraProfile = { id: string; title: string | null; preferredPageId: string; pages: LocalMiraPage[] };
+type LocalMiraLocation = { profileId: string; pageId: string };
+type LocalMiraNavigation = {
+  profiles: LocalMiraProfile[];
+  deviceActive: LocalMiraLocation | null;
+  selected: LocalMiraLocation | null;
+  following: boolean;
+};
+type LocalMiraSettings = {
+  syncDevice: boolean;
+  monitorId: string | null;
+  effectiveMonitorId: string | null;
+  monitors: { id: string; label: string }[];
+};
+export type LocalMiraBox = {
+  model: MiraModel;
+  updatedAt: number;
+  online: boolean | null;
+  hasPage: boolean;
+  layoutId: number | null;
+  profileTitle: string | null;
+  slots: LocalMiraKey[];
+  navigation: LocalMiraNavigation | null;
+  settings: LocalMiraSettings | null;
+  syncRevision: string | null;
+  status?: { codex: string | null; gitHub: string | null; gitHubFooter: string | null };
+  unavailableReason: 'unsupported-device' | null;
+};
+export type PcShareItems = { system: boolean; usage: boolean; mirabox: boolean };
+
+export function readPcShareItems(value: unknown): PcShareItems | null {
+  const {system, usage, mirabox} = fields(value);
+  return typeof system === 'boolean' && typeof usage === 'boolean' && typeof mirabox === 'boolean'
+    ? {system, usage, mirabox} : null;
+}
+
+export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null; miraboxN4: PcMiraBox | null; sharedItems?: PcShareItems };
 
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -84,6 +141,117 @@ function hardwareLabel(value: unknown, max: number) {
   if (typeof value !== 'string') return null;
   const label = value.trim();
   return label && label.length <= max && !/\p{Cc}/u.test(label) ? label : null;
+}
+
+function localMiraId(value: unknown) {
+  return typeof value === 'string' && /^[a-f0-9]{32}$/.test(value) ? value : null;
+}
+
+function readMiraNavigation(deck: Fields): LocalMiraNavigation | null {
+  if (typeof deck.following !== 'boolean') return null;
+  const profiles = new Map<string, LocalMiraProfile>();
+  for (const row of rows(deck.profiles, 128)) {
+    const id = localMiraId(row.id);
+    if (!id || profiles.has(id)) continue;
+    const pages = new Map<string, LocalMiraPage>();
+    const numbers = new Set<number>();
+    for (const page of rows(row.pages, 256)) {
+      const id = localMiraId(page.id);
+      const number = count(page.number, 256);
+      if (!id || !number || pages.has(id) || numbers.has(number)) continue;
+      numbers.add(number);
+      pages.set(id, { id, number });
+    }
+    const ordered = [...pages.values()].sort((a, b) => a.number - b.number);
+    if (!ordered.length) continue;
+    const preferred = localMiraId(row.preferredPageId);
+    profiles.set(id, { id, title: hardwareLabel(row.title, 96),
+      preferredPageId: preferred && pages.has(preferred) ? preferred : ordered[0].id, pages: ordered });
+  }
+  const location = (value: unknown): LocalMiraLocation | null => {
+    const row = fields(value);
+    const profileId = localMiraId(row.profileId);
+    const pageId = localMiraId(row.pageId);
+    return profileId && pageId && profiles.get(profileId)?.pages.some(page => page.id === pageId) ? { profileId, pageId } : null;
+  };
+  const deviceActive = location(deck.deviceActive);
+  const selected = location(deck.selected);
+  const following = deck.following;
+  return { profiles: [...profiles.values()], deviceActive, selected, following };
+}
+
+function readMiraSettings(value: unknown): LocalMiraSettings | null {
+  const settings = fields(value);
+  if (typeof settings.syncDevice !== 'boolean') return null;
+  const monitors = new Map<string, string>();
+  for (const row of rows(settings.monitors, 32)) {
+    const id = localMiraId(row.id);
+    const label = hardwareLabel(row.label, 64);
+    if (id && label && !monitors.has(id)) monitors.set(id, label);
+  }
+  const monitorId = localMiraId(settings.monitorId);
+  const effective = localMiraId(settings.effectiveMonitorId) ?? monitorId;
+  return { syncDevice: settings.syncDevice, monitorId,
+    effectiveMonitorId: effective && monitors.has(effective) ? effective : null,
+    monitors: [...monitors].map(([id, label]) => ({ id, label })) };
+}
+
+// This decoder is only used on the authenticated native message. The shared snapshot
+// decoder never passes through presentation data.
+export function readLocalMiraBox(input: unknown, expectedModel?: MiraModel): LocalMiraBox | null {
+  const deck = fields(input);
+  const model = deck.model === undefined ? 'xl' : deck.model;
+  if ((model !== 'xl' && model !== 'n4') || (expectedModel && model !== expectedModel)) return null;
+  const {keys, knobs} = miraDecks[model];
+  const updatedAt = epoch(deck.updatedAt);
+  if (!updatedAt || typeof deck.hasPage !== 'boolean') return null;
+  const online = typeof deck.online === 'boolean' ? deck.online : null;
+  const navigation = readMiraNavigation(deck);
+  const settings = readMiraSettings(deck.settings);
+  if (!navigation && deck.following !== undefined) return null;
+  const hasPage = deck.hasPage && (!navigation || !!navigation.selected);
+  const followsActive = !navigation || (navigation.following && !!navigation.selected &&
+    navigation.selected.profileId === navigation.deviceActive?.profileId && navigation.selected.pageId === navigation.deviceActive.pageId);
+  const canRunPage = followsActive || (navigation?.following === false && settings?.syncDevice === false);
+  const layoutId = hasPage && canRunPage && online !== false ? count(deck.layoutId, Number.MAX_SAFE_INTEGER) || null : null;
+  const slots = new Map<number, LocalMiraKey>();
+  if (hasPage) for (const key of rows(deck.slots, keys + knobs)) {
+    const index = count(key.index, keys + knobs - 1);
+    if (index === null || slots.has(index)) continue;
+    const kind = index >= keys && key.kind === '노브' ? '노브'
+      : typeof key.kind === 'string' && slotLabels.has(key.kind) ? key.kind : '동작';
+    const art = typeof key.art === 'string' && key.art.length <= 19116 &&
+      key.art.startsWith('iVBORw0KGgo') && key.art.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(key.art)
+      ? 'data:image/png;base64,' + key.art : null;
+    const knob = index >= keys;
+    const plugin = !knob && (kind === 'GitHub' || kind === 'Codex');
+    const problem = key.unavailableReason;
+    const pluginProblem = plugin && (problem === 'plugin-unavailable' || problem === 'plugin-unsupported' || problem === 'plugin-unresponsive') ? problem : null;
+    const mode = !knob && key.mode === 'local' && ['앱', '웹', '폴더'].includes(kind) ? 'local'
+      : key.mode === 'confirm' && plugin && (pluginProblem === null || pluginProblem === 'plugin-unresponsive') ? 'confirm' : 'hardware';
+    const unavailableReason = pluginProblem ?? (mode !== 'hardware' ? null :
+      !knob && problem === 'local-target-unavailable' && (kind === '앱' || kind === '폴더') ? problem : 'physical-only');
+    const state = plugin && (key.state === 'running' || key.state === 'completed' || key.state === 'failed' || key.state === 'confirmation-needed') ? key.state : null;
+    const detail = plugin && (!pluginProblem || (kind === 'Codex' && pluginProblem === 'plugin-unresponsive')) ?
+      hardwareLabel(key.detail, 72) : null;
+    const animation = kind === '웹' && (key.animation === 'google' || key.animation === 'youtube' || key.animation === 'propig') ?
+      key.animation : null;
+    const accent = kind === 'Codex' && typeof key.accent === 'string' && /^#[0-9a-f]{6}$/i.test(key.accent) ? key.accent : null;
+    const group = kind === 'Codex' ? hardwareLabel(key.group, 48) : null;
+    slots.set(index, { index, kind, title: hardwareLabel(key.title, 96), art, mode, unavailableReason, state,
+      ...(detail && { detail }), ...(animation && { animation }), ...(accent && { accent }), ...(group && { group }) });
+  }
+  const status = fields(deck.status);
+  const hasCodex = [...slots.values()].some(key => key.kind === 'Codex' && (!key.unavailableReason || key.unavailableReason === 'plugin-unresponsive'));
+  const hasGitHub = [...slots.values()].some(key => key.kind === 'GitHub' && !key.unavailableReason);
+  const codex = hasCodex ? hardwareLabel(status.codex, 64) : null;
+  const gitHub = hasGitHub ? hardwareLabel(status.gitHub, 180) : null;
+  const gitHubFooter = hasGitHub ? hardwareLabel(status.gitHubFooter, 128) : null;
+  return { model, updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null,
+    slots: [...slots.values()], navigation, settings,
+    ...((codex || gitHub || gitHubFooter) && { status: { codex, gitHub, gitHubFooter } }),
+    syncRevision: online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null,
+    unavailableReason: !hasPage && deck.unavailableReason === 'unsupported-device' ? deck.unavailableReason : null };
 }
 
 function readHardware(value: unknown): PcHardware | null {
@@ -126,17 +294,38 @@ function readUsage(value: unknown): PcUsage | null {
   flow: u.flow && typeof u.flow === 'object' ? { balance: num(flow.balance, 0, 1e12), reset: dateLabel(flow.reset), recorded: dateLabel(flow.recorded) } : null };
 }
 
+function readSharedMiraBox(value: unknown, model: MiraModel): PcMiraBox | null {
+  const m = fields(value);
+  const updatedAt = epoch(m.updatedAt);
+  const profiles = count(m.profiles, 4096), pages = count(m.pages, 4096), keys = count(m.keys, 65536);
+  if (!updatedAt || profiles === null || pages === null || keys === null) return null;
+  const spec = miraDecks[model];
+  const capacity = spec.keys + spec.knobs;
+  const slots = new Map<number, PcMiraBox['slots'][number]>();
+  for (const slot of rows(m.slots, capacity)) {
+    const index = count(slot.index, capacity - 1);
+    if (index === null || slots.has(index)) continue;
+    const kind = index >= spec.keys && slot.label === '노브' ? '노브'
+      : typeof slot.label === 'string' && slotLabels.has(slot.label) ? slot.label : null;
+    slots.set(index, { index, label: kind ?? '키 ' + (index + 1),
+      runnable: index < spec.keys && slot.runnable === true && kind !== null && kind !== 'Codex' && kind !== 'GitHub' });
+  }
+  return { updatedAt, online: typeof m.online === 'boolean' ? m.online : null, profiles, pages, keys,
+    layoutId: count(m.layoutId, Number.MAX_SAFE_INTEGER) || null, slots: [...slots.values()] };
+}
+
 export function readPcSnapshot(input: unknown): PcSnapshot | null {
   if (typeof input === 'string') {
     if (input.length > 32768) return null;
     try { input = JSON.parse(input); } catch { return null; }
   }
-  const s = fields(input), sys = fields(s.system), sensors = fields(s.sensors), m = fields(s.mirabox);
-  const sampledAt = epoch(s.sampledAt), systemAt = epoch(sys.updatedAt), sensorAt = epoch(sensors.updatedAt), miraAt = epoch(m.updatedAt);
-  const profiles = count(m.profiles, 4096), pages = count(m.pages, 4096), keys = count(m.keys, 65536);
+  const s = fields(input), sys = fields(s.system), sensors = fields(s.sensors);
+  const sampledAt = epoch(s.sampledAt), systemAt = epoch(sys.updatedAt), sensorAt = epoch(sensors.updatedAt);
   if (s.version !== 1 || !sampledAt || !systemAt) return null;
   const standalone = s.source === 'windows';
   const hardware = standalone ? readHardware(sys.hardware) : null;
+  const sharedItems = standalone ? readPcShareItems(s.sharedItems) : null;
+  const readMira = standalone && sharedItems?.mirabox !== false;
   const cpuTemp = num(sensors.cpuTemp, -50, 180);
   const source = sensors.cpuTempSource;
   return { version: 1, source: standalone ? 'windows' : 'legacy', sampledAt, system: { updatedAt: systemAt, cpu: pct(sys.cpu), ram: pct(sys.ram),
@@ -145,9 +334,7 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
     ...(hardware && { hardware }) },
     sensors: standalone && sensorAt ? { updatedAt: sensorAt, cpuTemp, gpuTemp: num(sensors.gpuTemp, -50, 180), gpu: pct(sensors.gpu),
       ...(cpuTemp !== null && (source === 'firmware' || source === 'core-temp') ? { cpuTempSource: source } : {}) } : null,
-    mirabox: standalone && miraAt && profiles !== null && pages !== null && keys !== null ? { updatedAt: miraAt, online: typeof m.online === 'boolean' ? m.online : null, profiles, pages, keys,
-      layoutId: count(m.layoutId, Number.MAX_SAFE_INTEGER) || null,
-      slots: rows(m.slots, 32).flatMap(r => typeof r.index === 'number' && Number.isInteger(r.index) && r.index >= 0 && r.index < 32
-        ? [{ index: r.index, label: typeof r.label === 'string' && slotLabels.has(r.label) ? r.label : '키 ' + (r.index + 1), runnable: r.runnable === true && typeof r.label === 'string' && slotLabels.has(r.label) }] : []) } : null,
-    usage: standalone ? readUsage(s.usage) : null };
+    mirabox: readMira ? readSharedMiraBox(s.mirabox, 'xl') : null,
+    miraboxN4: readMira ? readSharedMiraBox(s.miraboxN4, 'n4') : null,
+    usage: standalone ? readUsage(s.usage) : null, ...(sharedItems && {sharedItems}) };
 }
