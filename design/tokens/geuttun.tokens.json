@@ -1,0 +1,348 @@
+{
+  "version": 1,
+  "description": "그뚠 디자인 토큰 원본. 생성물은 `npm run build:tokens`로 만들고 직접 고치지 않는다.",
+  "defaultTheme": "neon-glass",
+  "base": {
+    "font": {
+      "family": {
+        "sans": {
+          "web": ["Pretendard Variable", "Pretendard", "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans KR", "system-ui", "sans-serif"],
+          "windows": ["맑은 고딕", "Malgun Gothic", "Segoe UI"],
+          "android": ["sans-serif"]
+        },
+        "mono": {
+          "web": ["ui-monospace", "SFMono-Regular", "Consolas", "D2Coding", "monospace"],
+          "windows": ["Consolas", "D2Coding", "맑은 고딕"],
+          "android": ["monospace"]
+        }
+      },
+      "size": { "2xs": 10, "xs": 11, "sm": 12, "md": 13, "lg": 15, "xl": 18, "2xl": 22, "display": 32 },
+      "weight": { "regular": 400, "medium": 500, "semibold": 600, "bold": 700 },
+      "lineHeight": { "tight": 1.2, "normal": 1.45, "relaxed": 1.65 }
+    },
+    "space": { "0": 0, "1": 2, "2": 4, "3": 6, "4": 8, "5": 10, "6": 12, "7": 14, "8": 16, "9": 20, "10": 24, "11": 32 },
+    "radius": { "xs": 3, "sm": 4, "md": 6, "lg": 8, "xl": 10, "2xl": 16, "3xl": 20, "pill": 999 },
+    "motion": {
+      "duration": { "instant": 0, "fast": 160, "normal": 240, "slow": 360, "enter": 420 },
+      "easing": {
+        "standard": [0.2, 0.8, 0.2, 1],
+        "enter": [0, 0, 0.2, 1],
+        "exit": [0.4, 0, 1, 1]
+      },
+      "reduced": {
+        "duration": { "instant": 0, "fast": 0, "normal": 0, "slow": 0, "enter": 0 }
+      }
+    },
+    "widget": {
+      "header": { "height": 36, "paddingX": 9, "paddingRight": 8, "gap": 7, "iconSize": 25 },
+      "body": { "paddingX": 12, "paddingY": 10, "gap": 8 },
+      "footer": { "height": 32, "paddingX": 12, "paddingY": 6 },
+      "radius": 9,
+      "minWidth": 290,
+      "minHeight": 120
+    }
+  },
+  "accents": {
+    "mint": { "label": "민트", "accent": "#79F0B2", "onAccent": "#092219" },
+    "sky": { "label": "하늘", "accent": "#7CC4FF", "onAccent": "#041526" },
+    "violet": { "label": "보라", "accent": "#C49BFF", "onAccent": "#1B0B33" },
+    "amber": { "label": "호박", "accent": "#F7C76D", "onAccent": "#2A1A00" },
+    "rose": { "label": "장미", "accent": "#FF9AB0", "onAccent": "#33060F" },
+    "forest": { "label": "숲", "accent": "#0F7A55", "onAccent": "#FFFFFF" },
+    "ocean": { "label": "바다", "accent": "#1F5FB8", "onAccent": "#FFFFFF" },
+    "plum": { "label": "자두", "accent": "#7A3FA8", "onAccent": "#FFFFFF" }
+  },
+  "accentMix": {
+    "description": "강조색을 덮어쓸 때 강조색에서 파생하는 값. weight는 강조색 비율, with는 섞을 테마 색이다.",
+    "accentSoft": { "weight": 0.2, "with": "surface" },
+    "accentBorder": { "weight": 0.55, "with": "surface" },
+    "chrome.rowSelected": { "weight": 0.16, "with": "surfaceRaised" },
+    "chrome.choiceSelected": { "weight": 0.2, "with": "surface" },
+    "chrome.weekdayActive": { "weight": 0.16, "with": "surface" },
+    "chrome.recordDone": { "weight": 0.12, "with": "surface" },
+    "chrome.recordDoneBorder": { "weight": 0.35, "with": "surface" },
+    "chrome.titleBarEditing": { "weight": 0.16, "with": "surface" }
+  },
+  "chromeDefaults": {
+    "description": "위젯 창 장식 기본값. 테마가 chrome에서 값을 주지 않으면 이 참조를 쓴다.",
+    "frameBorder": "{border}",
+    "frameBorderActive": "{borderStrong}",
+    "frameBackground": "{background}",
+    "titleBar": "{surface}",
+    "titleBarActive": "{surfaceRaised}",
+    "titleBarEditing": "{accentSoft}",
+    "titleBarDivider": "{borderSubtle}",
+    "titleSeparator": "{border}",
+    "widgetTitle": "{text}",
+    "widgetMark": "{textMuted}",
+    "captionGlyph": "{textSecondary}",
+    "captionHover": "{surfaceHover}",
+    "captionPressed": "{surfacePressed}",
+    "closeHover": "{dangerSoft}",
+    "closeGlyph": "{danger}",
+    "brandTile": "{surfaceRaised}",
+    "brandTileBorder": "{border}",
+    "deviceFrame": "{surface}",
+    "controlFill": "{surfaceRaised}",
+    "rowHover": "{surfaceRaised}",
+    "rowSelected": "{accentSoft}",
+    "choiceSelected": "{accentSoft}",
+    "weekdayActive": "{accentSoft}",
+    "recordDone": "{accentSoft}",
+    "recordDoneBorder": "{accentBorder}",
+    "checkFill": "{surfaceSunken}",
+    "toolbarBorder": "{borderSubtle}",
+    "listFocus": "{borderStrong}",
+    "scrollTrack": "{surfaceSunken}",
+    "scrollThumb": "{textMuted}",
+    "scrollThumbHover": "{textSecondary}",
+    "progressTrack": "{surfacePressed}",
+    "focusRing": "{text}"
+  },
+  "themes": {
+    "neon-glass": {
+      "label": "네온 글래스",
+      "description": "그뚠뎃 위젯의 어두운 유리. Rainmeter Neon Glass처럼 짙은 청록 유리 위에 민트 강조색을 쓴다.",
+      "colorScheme": "dark",
+      "color": {
+        "background": "#0C181B",
+        "surface": "#112326",
+        "surfaceRaised": "#1B3436",
+        "surfaceSunken": "#192E32",
+        "surfaceHover": "#254145",
+        "surfacePressed": "#375659",
+        "border": "#375659",
+        "borderSubtle": "#2D494B",
+        "borderStrong": "#63877D",
+        "text": "#F2F7F4",
+        "textSecondary": "#ACC4BC",
+        "textMuted": "#8AA59E",
+        "accent": "#79F0B2",
+        "onAccent": "#092219",
+        "accentSoft": "#224B40",
+        "accentBorder": "#356552",
+        "success": "#79F0B2",
+        "warning": "#F7C76D",
+        "danger": "#FF8F8F",
+        "dangerSoft": "#632E3A",
+        "info": "#7CC4FF",
+        "chart": ["#79F0B2", "#7CC4FF", "#F7C76D", "#C49BFF", "#FF8F8F", "#5EE0D9"]
+      },
+      "glass": {
+        "blur": 18,
+        "opacity": 0.86,
+        "surface": ["#223D40", "#152A2D", "#0C181B"],
+        "surfaceStops": [0, 0.35, 1],
+        "edge": ["#526568", "#34464B", "#293A40"],
+        "edgeStops": [0, 0.47, 1],
+        "edgeActive": ["#748C92", "#4B626B", "#354B55"],
+        "edgeActiveStops": [0, 0.45, 1]
+      },
+      "shadow": {
+        "sm": [{ "y": 2, "blur": 6, "color": "#00000059" }],
+        "md": [{ "y": 8, "blur": 24, "color": "#00000073" }],
+        "lg": [{ "y": 16, "blur": 40, "color": "#0000008C" }],
+        "glow": [{ "y": 0, "blur": 14, "color": "#79F0B259" }]
+      },
+      "chrome": {
+        "frameBorder": "#31494C",
+        "frameBorderActive": "#63877D",
+        "titleBar": "#15282B",
+        "titleBarActive": "#1A3033",
+        "titleBarEditing": "#24443D",
+        "titleBarDivider": "#2E494B",
+        "titleSeparator": "#42605F",
+        "widgetTitle": "#DEE9F1",
+        "widgetMark": "#7899AA",
+        "captionGlyph": "#BFD3E1",
+        "captionHover": "#254145",
+        "captionPressed": "#375659",
+        "closeHover": "#632E3A",
+        "closeGlyph": "#FFE1E7",
+        "brandTile": "#23393A",
+        "brandTileBorder": "#365052",
+        "deviceFrame": "#142131",
+        "controlFill": "#1B3436",
+        "rowHover": "#1B3436",
+        "rowSelected": "#24403F",
+        "choiceSelected": "#224B40",
+        "weekdayActive": "#21403B",
+        "recordDone": "#19382E",
+        "recordDoneBorder": "#356552",
+        "checkFill": "#192E32",
+        "toolbarBorder": "#2D494B",
+        "listFocus": "#60847D",
+        "scrollTrack": "#1C3337",
+        "scrollThumb": "#678A89",
+        "scrollThumbHover": "#91BAAD",
+        "progressTrack": "#385457",
+        "focusRing": "#FFFFFF"
+      }
+    },
+    "calm": {
+      "label": "차분",
+      "description": "그뚠웹 /propig 대시보드의 청회색 톤.",
+      "colorScheme": "dark",
+      "color": {
+        "background": "#0C121B",
+        "surface": "#131D29",
+        "surfaceRaised": "#182433",
+        "surfaceSunken": "#1B2938",
+        "surfaceHover": "#253649",
+        "surfacePressed": "#2B3B4A",
+        "border": "#2B3B4A",
+        "borderSubtle": "#FFFFFF14",
+        "borderStrong": "#536B7C",
+        "text": "#EDF4F8",
+        "textSecondary": "#AFBDCA",
+        "textMuted": "#95A7B8",
+        "accent": "#42D392",
+        "onAccent": "#06110D",
+        "accentSoft": "#42D39224",
+        "accentBorder": "#42D3926B",
+        "success": "#42D392",
+        "warning": "#F7C76D",
+        "danger": "#FF8F8F",
+        "dangerSoft": "#FF68681F",
+        "info": "#8FB8FF",
+        "chart": ["#42D392", "#60A5FA", "#F7C76D", "#2DD4BF", "#C4A1FF", "#FF8F8F"]
+      },
+      "glass": {
+        "blur": 0,
+        "opacity": 1,
+        "surface": ["#182433", "#131D29", "#131D29"],
+        "surfaceStops": [0, 0.6, 1],
+        "edge": ["#2B3B4A", "#2B3B4A", "#2B3B4A"],
+        "edgeStops": [0, 0.5, 1],
+        "edgeActive": ["#536B7C", "#435A6B", "#3A4F5F"],
+        "edgeActiveStops": [0, 0.5, 1]
+      },
+      "shadow": {
+        "sm": [{ "y": 4, "blur": 12, "color": "#0000001F" }],
+        "md": [{ "y": 8, "blur": 28, "color": "#00000024" }],
+        "lg": [{ "y": 12, "blur": 40, "color": "#0000001F" }],
+        "glow": [{ "y": 10, "blur": 26, "color": "#2DD4BF33" }]
+      },
+      "chrome": {}
+    },
+    "paper": {
+      "label": "종이",
+      "description": "밝은 낮 화면. 흰 종이 위의 짙은 글자와 숲색 강조.",
+      "colorScheme": "light",
+      "color": {
+        "background": "#F4F5F1",
+        "surface": "#FFFFFF",
+        "surfaceRaised": "#FFFFFF",
+        "surfaceSunken": "#ECEFE9",
+        "surfaceHover": "#E6EAE3",
+        "surfacePressed": "#DAE0D7",
+        "border": "#D3D9D0",
+        "borderSubtle": "#E3E7E0",
+        "borderStrong": "#7A877E",
+        "text": "#1B2520",
+        "textSecondary": "#47554E",
+        "textMuted": "#5C6A63",
+        "accent": "#0F7A55",
+        "onAccent": "#FFFFFF",
+        "accentSoft": "#DDF1E8",
+        "accentBorder": "#8CC7AE",
+        "success": "#157A4C",
+        "warning": "#8A5300",
+        "danger": "#B4282E",
+        "dangerSoft": "#FBE3E4",
+        "info": "#1F5FB8",
+        "chart": ["#0F7A55", "#1F5FB8", "#B26800", "#7A4FC9", "#B4282E", "#0E7F86"]
+      },
+      "glass": {
+        "blur": 12,
+        "opacity": 0.9,
+        "surface": ["#FFFFFF", "#FBFBF8", "#F4F5F1"],
+        "surfaceStops": [0, 0.35, 1],
+        "edge": ["#E3E7E0", "#D3D9D0", "#C9D0C6"],
+        "edgeStops": [0, 0.5, 1],
+        "edgeActive": ["#A9B5AC", "#8E9B92", "#7D8B82"],
+        "edgeActiveStops": [0, 0.5, 1]
+      },
+      "shadow": {
+        "sm": [{ "y": 1, "blur": 2, "color": "#1B25201A" }],
+        "md": [{ "y": 6, "blur": 18, "color": "#1B25201F" }],
+        "lg": [{ "y": 14, "blur": 36, "color": "#1B252026" }],
+        "glow": [{ "y": 0, "blur": 0, "color": "#00000000" }]
+      },
+      "chrome": {
+        "titleBar": "#F8F9F6",
+        "titleBarActive": "#FFFFFF",
+        "captionGlyph": "#47554E",
+        "closeHover": "#B4282E",
+        "closeGlyph": "#FFFFFF",
+        "focusRing": "#0F7A55"
+      }
+    },
+    "minimal": {
+      "label": "미니멀",
+      "description": "글자 위주. 장식과 그림자를 걷어낸 무채색.",
+      "colorScheme": "dark",
+      "color": {
+        "background": "#111111",
+        "surface": "#151515",
+        "surfaceRaised": "#1B1B1B",
+        "surfaceSunken": "#0D0D0D",
+        "surfaceHover": "#232323",
+        "surfacePressed": "#2C2C2C",
+        "border": "#2A2A2A",
+        "borderSubtle": "#202020",
+        "borderStrong": "#6E6E6E",
+        "text": "#F0F0F0",
+        "textSecondary": "#B5B5B5",
+        "textMuted": "#8E8E8E",
+        "accent": "#F0F0F0",
+        "onAccent": "#111111",
+        "accentSoft": "#262626",
+        "accentBorder": "#6A6A6A",
+        "success": "#86D4A2",
+        "warning": "#E3BF6E",
+        "danger": "#F08C8C",
+        "dangerSoft": "#3A1E1E",
+        "info": "#9EC2F0",
+        "chart": ["#F0F0F0", "#9EC2F0", "#E3BF6E", "#86D4A2", "#C9A8F0", "#F08C8C"]
+      },
+      "glass": {
+        "blur": 0,
+        "opacity": 1,
+        "surface": ["#151515", "#151515", "#151515"],
+        "surfaceStops": [0, 0.5, 1],
+        "edge": ["#2A2A2A", "#2A2A2A", "#2A2A2A"],
+        "edgeStops": [0, 0.5, 1],
+        "edgeActive": ["#555555", "#555555", "#555555"],
+        "edgeActiveStops": [0, 0.5, 1]
+      },
+      "shadow": {
+        "sm": [{ "y": 0, "blur": 0, "color": "#00000000" }],
+        "md": [{ "y": 0, "blur": 0, "color": "#00000000" }],
+        "lg": [{ "y": 0, "blur": 0, "color": "#00000000" }],
+        "glow": [{ "y": 0, "blur": 0, "color": "#00000000" }]
+      },
+      "chrome": {
+        "titleBar": "#111111",
+        "titleBarActive": "#151515",
+        "focusRing": "#FFFFFF"
+      }
+    }
+  },
+  "contrast": {
+    "description": "WCAG 2.x AA. text는 4.5:1, ui는 3:1. 반투명 색은 배경 위에 합성해서 잰다.",
+    "text": [
+      ["text", "background"], ["text", "surface"], ["text", "surfaceRaised"], ["text", "surfaceHover"],
+      ["textSecondary", "background"], ["textSecondary", "surface"], ["textSecondary", "surfaceRaised"],
+      ["textMuted", "background"], ["textMuted", "surface"],
+      ["onAccent", "accent"], ["accent", "surface"], ["accent", "accentSoft"],
+      ["success", "surface"], ["warning", "surface"], ["danger", "surface"], ["info", "surface"],
+      ["chrome.widgetTitle", "chrome.titleBar"], ["chrome.widgetTitle", "chrome.titleBarActive"],
+      ["chrome.captionGlyph", "chrome.titleBar"], ["chrome.closeGlyph", "chrome.closeHover"]
+    ],
+    "ui": [
+      ["borderStrong", "surface"], ["chrome.focusRing", "surface"], ["chrome.scrollThumb", "chrome.scrollTrack"]
+    ],
+    "accentText": [["onAccent", "accent"], ["accent", "surface"]]
+  }
+}

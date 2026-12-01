@@ -2,27 +2,31 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:local="clr-namespace:ProPig.Habits"
                     xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework">
-    <SolidColorBrush x:Key="HabitMint" Color="#79F0B2" />
-    <SolidColorBrush x:Key="HabitInk" Color="#092219" />
-    <SolidColorBrush x:Key="HabitText" Color="#F2F7F4" />
-    <SolidColorBrush x:Key="HabitMuted" Color="#ACC4BC" />
-    <SolidColorBrush x:Key="HabitLine" Color="#375659" />
-    <SolidColorBrush x:Key="HabitWidgetSurface" Color="#112326" />
+    <!-- 색은 design/tokens/geuttun.tokens.json에서 생성한 테마 사전에서 가져온다. 기본 테마는 neon-glass다. -->
+    <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="Themes/Geuttun.NeonGlass.xaml" />
+    </ResourceDictionary.MergedDictionaries>
+    <SolidColorBrush x:Key="HabitMint" Color="{StaticResource GeuttunColorAccent}" />
+    <SolidColorBrush x:Key="HabitInk" Color="{StaticResource GeuttunColorOnAccent}" />
+    <SolidColorBrush x:Key="HabitText" Color="{StaticResource GeuttunColorText}" />
+    <SolidColorBrush x:Key="HabitMuted" Color="{StaticResource GeuttunColorTextSecondary}" />
+    <SolidColorBrush x:Key="HabitLine" Color="{StaticResource GeuttunColorBorder}" />
+    <SolidColorBrush x:Key="HabitWidgetSurface" Color="{StaticResource GeuttunColorSurface}" />
     <!-- The fixed-height reflection ends at the WebView's background color. -->
     <LinearGradientBrush x:Key="WidgetGlassSurface" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,35">
-        <GradientStop Color="#223D40" Offset="0" />
-        <GradientStop Color="#152A2D" Offset="0.35" />
-        <GradientStop Color="#0C181B" Offset="1" />
+        <GradientStop Color="{StaticResource GeuttunGlassSurface0}" Offset="0" />
+        <GradientStop Color="{StaticResource GeuttunGlassSurface1}" Offset="0.35" />
+        <GradientStop Color="{StaticResource GeuttunGlassSurface2}" Offset="1" />
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="WidgetGlassEdge" StartPoint="0,0" EndPoint="0.75,1">
-        <GradientStop Color="#526568" Offset="0" />
-        <GradientStop Color="#34464B" Offset="0.47" />
-        <GradientStop Color="#293A40" Offset="1" />
+        <GradientStop Color="{StaticResource GeuttunGlassEdge0}" Offset="0" />
+        <GradientStop Color="{StaticResource GeuttunGlassEdge1}" Offset="0.47" />
+        <GradientStop Color="{StaticResource GeuttunGlassEdge2}" Offset="1" />
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="WidgetGlassActiveEdge" StartPoint="0,0" EndPoint="0.75,1">
-        <GradientStop Color="#748C92" Offset="0" />
-        <GradientStop Color="#4B626B" Offset="0.45" />
-        <GradientStop Color="#354B55" Offset="1" />
+        <GradientStop Color="{StaticResource GeuttunGlassEdgeActive0}" Offset="0" />
+        <GradientStop Color="{StaticResource GeuttunGlassEdgeActive1}" Offset="0.45" />
+        <GradientStop Color="{StaticResource GeuttunGlassEdgeActive2}" Offset="1" />
     </LinearGradientBrush>
 
     <Style x:Key="WidgetManagerRow" TargetType="ListBoxItem">
@@ -37,10 +41,10 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Row" Property="Background" Value="#1B3436" />
+                            <Setter TargetName="Row" Property="Background" Value="{StaticResource GeuttunBrushChromeRowHover}" />
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="Row" Property="Background" Value="#24403F" />
+                            <Setter TargetName="Row" Property="Background" Value="{StaticResource GeuttunBrushChromeRowSelected}" />
                             <Setter TargetName="Row" Property="BorderBrush" Value="{StaticResource HabitMint}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -51,12 +55,12 @@
 
     <Style x:Key="ProPigToolbar" TargetType="Border">
         <Setter Property="Background" Value="{StaticResource HabitWidgetSurface}" />
-        <Setter Property="BorderBrush" Value="#2D494B" />
+        <Setter Property="BorderBrush" Value="{StaticResource GeuttunBrushChromeToolbarBorder}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
     </Style>
 
     <Style x:Key="HabitButton" TargetType="Button">
-        <Setter Property="Background" Value="#1B3436" />
+        <Setter Property="Background" Value="{StaticResource GeuttunBrushChromeControlFill}" />
         <Setter Property="Foreground" Value="{StaticResource HabitText}" />
         <Setter Property="BorderBrush" Value="{StaticResource HabitLine}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -79,7 +83,7 @@
                             <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Frame" Property="BorderBrush" Value="White" />
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource GeuttunBrushChromeFocusRing}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Frame" Property="Opacity" Value="0.78" />
@@ -107,13 +111,13 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="ChoiceFrame" Padding="10,7" CornerRadius="7" Background="#1B3436"
+                    <Border x:Name="ChoiceFrame" Padding="10,7" CornerRadius="7" Background="{StaticResource GeuttunBrushChromeControlFill}"
                             BorderBrush="{StaticResource HabitLine}" BorderThickness="1">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="ChoiceFrame" Property="Background" Value="#224B40" />
+                            <Setter TargetName="ChoiceFrame" Property="Background" Value="{StaticResource GeuttunBrushChromeChoiceSelected}" />
                             <Setter TargetName="ChoiceFrame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
                             <Setter Property="Foreground" Value="{StaticResource HabitMint}" />
                         </Trigger>
@@ -121,7 +125,7 @@
                             <Setter TargetName="ChoiceFrame" Property="BorderBrush" Value="{StaticResource HabitMuted}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="ChoiceFrame" Property="BorderBrush" Value="White" />
+                            <Setter TargetName="ChoiceFrame" Property="BorderBrush" Value="{StaticResource GeuttunBrushChromeFocusRing}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="ChoiceFrame" Property="Opacity" Value="0.5" />
@@ -160,7 +164,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="TabFrame" Property="Background" Value="#224B40" />
+                            <Setter TargetName="TabFrame" Property="Background" Value="{StaticResource GeuttunBrushChromeChoiceSelected}" />
                             <Setter Property="Foreground" Value="{StaticResource HabitMint}" />
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -197,22 +201,22 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="ButtonFrame" Property="Background" Value="#254145" />
+                            <Setter TargetName="ButtonFrame" Property="Background" Value="{StaticResource GeuttunBrushChromeCaptionHover}" />
                             <Setter TargetName="Glyph" Property="Stroke" Value="{StaticResource HabitText}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="ButtonFrame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="ButtonFrame" Property="Background" Value="#375659" />
+                            <Setter TargetName="ButtonFrame" Property="Background" Value="{StaticResource GeuttunBrushChromeCaptionPressed}" />
                         </Trigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
                                 <Condition Property="Command" Value="{x:Static SystemCommands.CloseWindowCommand}" />
                                 <Condition Property="IsMouseOver" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="ButtonFrame" Property="Background" Value="#632E3A" />
-                            <Setter TargetName="Glyph" Property="Stroke" Value="#FFE1E7" />
+                            <Setter TargetName="ButtonFrame" Property="Background" Value="{StaticResource GeuttunBrushChromeCloseHover}" />
+                            <Setter TargetName="Glyph" Property="Stroke" Value="{StaticResource GeuttunBrushChromeCloseGlyph}" />
                         </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -222,7 +226,7 @@
             <DataTrigger Binding="{Binding IsDesktopWidget, RelativeSource={RelativeSource AncestorType={x:Type local:ProPigWindow}}}" Value="True">
                 <Setter Property="Width" Value="27" />
                 <Setter Property="Height" Value="25" />
-                <Setter Property="Foreground" Value="#BFD3E1" />
+                <Setter Property="Foreground" Value="{StaticResource GeuttunBrushChromeCaptionGlyph}" />
             </DataTrigger>
         </Style.Triggers>
     </Style>
@@ -241,19 +245,19 @@
     <Style x:Key="ProPigWindowStyle" TargetType="{x:Type local:ProPigWindow}">
         <Setter Property="WindowStyle" Value="None" />
         <Setter Property="ResizeMode" Value="CanResize" />
-        <Setter Property="Background" Value="#0C181B" />
+        <Setter Property="Background" Value="{StaticResource GeuttunBrushBackground}" />
         <Setter Property="Foreground" Value="{StaticResource HabitText}" />
         <Setter Property="FontFamily" Value="맑은 고딕" />
         <Setter Property="UseLayoutRounding" Value="True" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type local:ProPigWindow}">
-                    <Border x:Name="Frame" BorderBrush="#31494C" BorderThickness="1" Padding="{TemplateBinding Padding}"
+                    <Border x:Name="Frame" BorderBrush="{StaticResource GeuttunBrushChromeFrameBorder}" BorderThickness="1" Padding="{TemplateBinding Padding}"
                             Background="{TemplateBinding Background}" CornerRadius="10">
                         <DockPanel>
                             <Border x:Name="TitleBar" DockPanel.Dock="Top" Height="43"
-                                    Padding="9,0,5,0" Background="#15282B"
-                                    BorderBrush="#2E494B" BorderThickness="0,0,0,1" CornerRadius="9,9,0,0">
+                                    Padding="9,0,5,0" Background="{StaticResource GeuttunBrushChromeTitleBar}"
+                                    BorderBrush="{StaticResource GeuttunBrushChromeTitleBarDivider}" BorderThickness="0,0,0,1" CornerRadius="9,9,0,0">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -262,17 +266,17 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <Border x:Name="BrandIcon" Width="25" Height="25" CornerRadius="6" Margin="0,0,8,0"
-                                                Background="#23393A" BorderBrush="#365052" BorderThickness="1">
+                                                Background="{StaticResource GeuttunBrushChromeBrandTile}" BorderBrush="{StaticResource GeuttunBrushChromeBrandTileBorder}" BorderThickness="1">
                                             <Image Source="Assets/ProPig.png" Width="18" Height="18"
                                                    RenderOptions.BitmapScalingMode="HighQuality" />
                                         </Border>
                                         <Border x:Name="WidgetMark" Width="6" Height="6" CornerRadius="3" Margin="3,0,8,0"
-                                                Background="#7899AA" Visibility="Collapsed" />
+                                                Background="{StaticResource GeuttunBrushChromeWidgetMark}" Visibility="Collapsed" />
                                         <TextBlock x:Name="BrandLabel" Text="그뚠뎃" FontFamily="Segoe UI" FontSize="14" FontWeight="SemiBold"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
                                     <DockPanel x:Name="SurfaceLabel" Grid.Column="1" Margin="7,0,4,0" VerticalAlignment="Center">
-                                        <Border x:Name="TitleDivider" DockPanel.Dock="Left" Width="1" Height="13" Background="#42605F" Margin="0,0,7,0" />
+                                        <Border x:Name="TitleDivider" DockPanel.Dock="Left" Width="1" Height="13" Background="{StaticResource GeuttunBrushChromeTitleSeparator}" Margin="0,0,7,0" />
                                         <TextBlock x:Name="SurfaceTitle" Text="{TemplateBinding SurfaceName}"
                                                    FontSize="12" Foreground="{StaticResource HabitMuted}" TextTrimming="CharacterEllipsis" />
                                     </DockPanel>
@@ -333,8 +337,8 @@
                             <Setter TargetName="SurfaceLabel" Property="Margin" Value="0,0,6,0" />
                         </Trigger>
                         <Trigger Property="IsActive" Value="True">
-                            <Setter TargetName="Frame" Property="BorderBrush" Value="#63877D" />
-                            <Setter TargetName="TitleBar" Property="Background" Value="#1A3033" />
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource GeuttunBrushChromeFrameBorderActive}" />
+                            <Setter TargetName="TitleBar" Property="Background" Value="{StaticResource GeuttunBrushChromeTitleBarActive}" />
                         </Trigger>
                         <Trigger Property="IsDesktopWidget" Value="True">
                             <Setter TargetName="Frame" Property="Background" Value="{StaticResource WidgetGlassSurface}" />
@@ -351,7 +355,7 @@
                             <Setter TargetName="WidgetMark" Property="Visibility" Value="Visible" />
                             <Setter TargetName="SurfaceLabel" Property="Margin" Value="0,0,4,0" />
                             <Setter TargetName="SurfaceTitle" Property="FontWeight" Value="SemiBold" />
-                            <Setter TargetName="SurfaceTitle" Property="Foreground" Value="#DEE9F1" />
+                            <Setter TargetName="SurfaceTitle" Property="Foreground" Value="{StaticResource GeuttunBrushChromeWidgetTitle}" />
                             <Setter TargetName="MinimizeButton" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="ResizeButton" Property="Visibility" Value="Collapsed" />
                         </Trigger>
@@ -376,11 +380,11 @@
                             <Setter TargetName="WidgetActionButton" Property="Visibility" Value="Collapsed" />
                         </Trigger>
                         <Trigger Property="HasMiraSkinFrame" Value="True">
-                            <Setter TargetName="Frame" Property="Background" Value="#142131"/>
+                            <Setter TargetName="Frame" Property="Background" Value="{StaticResource GeuttunBrushChromeDeviceFrame}"/>
                         </Trigger>
                         <Trigger Property="IsEditingLayout" Value="True">
                             <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
-                            <Setter TargetName="TitleBar" Property="Background" Value="#24443D" />
+                            <Setter TargetName="TitleBar" Property="Background" Value="{StaticResource GeuttunBrushChromeTitleBarEditing}" />
                             <Setter TargetName="WidgetMark" Property="Width" Value="12" />
                             <Setter TargetName="WidgetMark" Property="Background" Value="{StaticResource HabitMint}" />
                             <Setter TargetName="SurfaceTitle" Property="ToolTip" Value="제목줄을 끌어 이동" />
@@ -455,7 +459,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ScrollBar">
                     <Grid Background="Transparent">
-                        <Border Background="#1C3337" Margin="2,0" CornerRadius="4" />
+                        <Border Background="{StaticResource GeuttunBrushChromeScrollTrack}" Margin="2,0" CornerRadius="4" />
                         <Track x:Name="PART_Track" IsDirectionReversed="True">
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}" Style="{StaticResource HabitScrollPage}" />
@@ -465,12 +469,12 @@
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
                                             <Grid Background="Transparent">
-                                                <Border x:Name="Grip" Margin="3,0" CornerRadius="4" Background="#678A89" />
+                                                <Border x:Name="Grip" Margin="3,0" CornerRadius="4" Background="{StaticResource GeuttunBrushChromeScrollThumb}" />
                                             </Grid>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
                                                     <Setter TargetName="Grip" Property="Margin" Value="1,0" />
-                                                    <Setter TargetName="Grip" Property="Background" Value="#91BAAD" />
+                                                    <Setter TargetName="Grip" Property="Background" Value="{StaticResource GeuttunBrushChromeScrollThumbHover}" />
                                                 </Trigger>
                                                 <Trigger Property="IsDragging" Value="True">
                                                     <Setter TargetName="Grip" Property="Margin" Value="1,0" />
@@ -514,7 +518,7 @@
                                    ViewportSize="{TemplateBinding ViewportHeight}" Value="{TemplateBinding VerticalOffset}"
                                    Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"
                                    Style="{StaticResource HabitScrollBar}" />
-                        <Border x:Name="ListFocus" Grid.ColumnSpan="2" BorderBrush="#60847D" BorderThickness="1"
+                        <Border x:Name="ListFocus" Grid.ColumnSpan="2" BorderBrush="{StaticResource GeuttunBrushChromeListFocus}" BorderThickness="1"
                                 Visibility="Collapsed" IsHitTestVisible="False" />
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -580,7 +584,7 @@
 
     <Style x:Key="HabitRecord" TargetType="CheckBox" BasedOn="{StaticResource HabitOption}">
         <Setter Property="Content" Value="박스 체크" />
-        <Setter Property="Background" Value="#1B3436" />
+        <Setter Property="Background" Value="{StaticResource GeuttunBrushChromeControlFill}" />
         <Setter Property="BorderBrush" Value="{StaticResource HabitLine}" />
         <Setter Property="Foreground" Value="{StaticResource HabitText}" />
         <Setter Property="FontSize" Value="12" />
@@ -590,8 +594,8 @@
         <Style.Triggers>
             <Trigger Property="IsChecked" Value="True">
                 <Setter Property="Content" Value="완료됨" />
-                <Setter Property="Background" Value="#19382E" />
-                <Setter Property="BorderBrush" Value="#356552" />
+                <Setter Property="Background" Value="{StaticResource GeuttunBrushChromeRecordDone}" />
+                <Setter Property="BorderBrush" Value="{StaticResource GeuttunBrushChromeRecordDoneBorder}" />
             </Trigger>
         </Style.Triggers>
     </Style>
@@ -607,7 +611,7 @@
     </Style>
 
     <Style x:Key="HabitWeekDayActive" TargetType="Button" BasedOn="{StaticResource HabitWeekDay}">
-        <Setter Property="Background" Value="#21403B" />
+        <Setter Property="Background" Value="{StaticResource GeuttunBrushChromeWeekdayActive}" />
         <Setter Property="Foreground" Value="{StaticResource HabitMint}" />
     </Style>
 
@@ -621,7 +625,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
                     <Border x:Name="CheckFrame" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
-                            Background="#192E32" CornerRadius="6">
+                            Background="{StaticResource GeuttunBrushChromeCheckFill}" CornerRadius="6">
                         <Path x:Name="Tick" Data="M 1,5 L 4,8 L 10,1" Stroke="{StaticResource HabitInk}"
                               StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                               HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden" />
@@ -636,7 +640,7 @@
                             <Setter TargetName="CheckFrame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="CheckFrame" Property="BorderBrush" Value="White" />
+                            <Setter TargetName="CheckFrame" Property="BorderBrush" Value="{StaticResource GeuttunBrushChromeFocusRing}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="CheckFrame" Property="Opacity" Value="0.72" />
@@ -663,7 +667,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ProgressBar">
                     <Grid ClipToBounds="True">
-                        <Border x:Name="PART_Track" Background="#385457" CornerRadius="3" />
+                        <Border x:Name="PART_Track" Background="{StaticResource GeuttunBrushChromeProgressTrack}" CornerRadius="3" />
                         <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}"
                                 HorizontalAlignment="Left" CornerRadius="3" />
                     </Grid>

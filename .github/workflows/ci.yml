@@ -85,6 +85,9 @@ jobs:
           npm ci
           npm ci --prefix functions
 
+      - name: Design tokens (generated files and WCAG AA contrast)
+        run: npm run verify:tokens
+
       - name: Lint
         run: npm run lint
 
