@@ -304,6 +304,32 @@ internal static class DesktopLayerChecks
             regular.Topmost = false;
             Console.WriteLine("PASS framed maximize, near-full-screen, borderless full screen and capture deferral without focus changes.");
 
+            using (var dialog = new HwndSource(new HwndSourceParameters("Owned settings fixture")
+                { WindowStyle = visiblePopup, ParentWindow = cover.Handle }))
+            using (var independent = new HwndSource(new HwndSourceParameters("Independent window fixture") { WindowStyle = visiblePopup }))
+            {
+                var dialogMonitor = (other ?? primary).Pixels;
+                var bounds = new Rect(dialogMonitor.X + 240, dialogMonitor.Y + 80, 320, 200);
+                Position(dialog.Handle, bounds, 0, keepOrder);
+                Position(independent.Handle, bounds, 0, keepOrder);
+                Assert(GetWindow(dialog.Handle, 4) == cover.Handle, "The dialog fixture must be owned by the full-screen HWND");
+
+                Select(dialog.Handle);
+                Assert(!NativeTopmost(pinned) && IsAbove(cover.Handle, Handle(pinned)),
+                    "A small owned foreground dialog must keep widgets behind its full-screen owner");
+                Assert(neighbor == null || NativeTopmost(neighbor), "The monitor hosting the small dialog must keep its pin");
+                Select(independent.Handle);
+                Wait(() => NativeTopmost(pinned), "An independent foreground window must restore the pin");
+                Select(dialog.Handle);
+                Wait(() => !NativeTopmost(pinned), "Returning to the owned dialog must suppress the pin again");
+                Position(cover.Handle, NearFullScreen(primary), 0, keepOrder);
+                Wait(() => NativeTopmost(pinned), "An owner leaving full screen must restore the pin with the dialog still in front");
+                Position(cover.Handle, primary.Pixels, 0, keepOrder);
+                Wait(() => !NativeTopmost(pinned), "An owner entering full screen must suppress the pin with the dialog still in front");
+                Select(cover.Handle);
+            }
+            Console.WriteLine("PASS owned-dialog transitions, owner geometry changes, and independent foreground restoration.");
+
             hidden.Hide();
             minimized.WindowState = WindowState.Minimized;
             var closedHandle = Handle(closed);

@@ -11,8 +11,8 @@ internal sealed class DesktopWidgetLayer : IDisposable
 {
     private const int Style = -16, ExtendedStyle = -20;
     private const uint MinimizeBox = 0x20000, Caption = 0x00c00000, TopmostStyle = 0x8;
-    private const uint Next = 2, Previous = 3, RootOwner = 3, ForegroundChanged = 3;
-    private const uint ObjectStateChanged = 0x800a, ObjectLocationChanged = 0x800b;
+    private const uint Next = 2, Previous = 3, Owner = 4, RootOwner = 3, ForegroundChanged = 3;
+    private const uint ObjectShown = 0x8002, ObjectHidden = 0x8003, ObjectStateChanged = 0x800a, ObjectLocationChanged = 0x800b;
     private const int WindowPositionChanged = 0x0047, ExtendedFrameBounds = 9, Cloaked = 14;
     private const uint GuiInteraction = 0x02 | 0x04 | 0x08 | 0x10; // Move/resize, menu, system menu, popup menu.
     // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING
@@ -22,6 +22,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
     private readonly Dictionary<Window, nint> handles = new();
     private readonly HashSet<nint> clearedMinimizeBoxes = new();
     private readonly List<nint> desktopWindows = new();
+    private readonly HashSet<nint> watchedWindows = new();
     private readonly NotifyWindowEvent foregroundChanged;
     private readonly NotifyWindowEvent foregroundWindowChanged;
     private readonly Func<nint> foregroundWindow;
@@ -31,17 +32,18 @@ internal sealed class DesktopWidgetLayer : IDisposable
     private readonly DispatcherTimer delayed = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
     private DispatcherOperation? pending;
     private nint foregroundHook;
-    private nint foregroundWindowHook, watchedWindow, fullScreenMonitor;
-    private uint watchedThread;
+    private nint foregroundWindowHook, fullScreenMonitor;
+    private uint watchedThread, watchedProcess;
 
     internal DesktopWidgetLayer(Func<nint>? foregroundWindow = null, Func<nint>? iconHostWindow = null)
     {
         this.foregroundWindow = foregroundWindow ?? GetForegroundWindow;
         this.iconHostWindow = iconHostWindow ?? FindIconHost;
         foregroundChanged = (_, _, _, _, _, _, _) => QueueArrange();
-        foregroundWindowChanged = (_, _, hwnd, objectId, child, _, _) =>
+        foregroundWindowChanged = (_, eventId, hwnd, objectId, child, _, _) =>
         {
-            if (hwnd == watchedWindow && objectId == 0 && child == 0) QueueArrange();
+            if (eventId is ObjectShown or ObjectHidden or ObjectStateChanged or ObjectLocationChanged &&
+                objectId == 0 && child == 0 && watchedWindows.Contains(hwnd)) QueueArrange();
         };
         delayed.Tick += (_, _) => { delayed.Stop(); Arrange(); };
     }
@@ -133,7 +135,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
         pending?.Abort();
         if (foregroundHook != 0) UnhookWinEvent(foregroundHook);
         foregroundHook = 0;
-        WatchForeground(0, 0);
+        InspectForeground(0, 0, 0, 0);
         fullScreenMonitor = 0;
     }
 
@@ -165,12 +167,12 @@ internal sealed class DesktopWidgetLayer : IDisposable
         var foregroundThread = GetWindowThreadProcessId(foreground, out var process);
         var shell = GetShellWindow();
         GetWindowThreadProcessId(shell, out var shellProcess);
-        var external = foregroundThread != 0 && foreground != iconHost && foreground != GetDesktopWindow() &&
-            foreground != shell && (shell == 0 || process != shellProcess) && !handles.ContainsValue(selected);
-        WatchForeground(external ? foreground : 0, external ? foregroundThread : 0);
-        fullScreenMonitor = external ? FindFullScreenMonitor(foreground) : 0;
-        var desktopBelowFullScreen = fullScreenMonitor == 0 || iconHost != 0 && IsAbove(foreground, iconHost);
-        var belowFullScreen = fullScreenMonitor != 0 && IsTopmost(foreground) ? -2 : foreground; // HWND_NOTOPMOST or behind an ordinary HWND.
+        var external = foregroundThread != 0 && selected != iconHost && selected != GetDesktopWindow() &&
+            selected != shell && (shell == 0 || process != shellProcess) && !handles.ContainsValue(selected);
+        var (fullScreen, monitor) = InspectForeground(external ? foreground : 0, foregroundThread, process, shellProcess);
+        fullScreenMonitor = monitor;
+        var desktopBelowFullScreen = fullScreen == 0 || iconHost != 0 && IsAbove(fullScreen, iconHost);
+        var belowFullScreen = fullScreen != 0 && IsTopmost(fullScreen) ? -2 : fullScreen; // HWND_NOTOPMOST or behind an ordinary HWND.
 
         desktopWindows.Clear();
         foreach (var window in windows)
@@ -185,7 +187,7 @@ internal sealed class DesktopWidgetLayer : IDisposable
                 // Explorer can be absent or temporarily above the full-screen app.
                 if (!desktopBelowFullScreen)
                 {
-                    if (IsAbove(hwnd, foreground) && !Place(hwnd, foreground)) return;
+                    if (IsAbove(hwnd, fullScreen) && !Place(hwnd, fullScreen)) return;
                     continue;
                 }
             }
@@ -230,15 +232,35 @@ internal sealed class DesktopWidgetLayer : IDisposable
         }
     }
 
-    private void WatchForeground(nint hwnd, uint thread)
+    private (nint Window, nint Monitor) InspectForeground(nint foreground, uint thread, uint process, uint shellProcess)
     {
-        watchedWindow = hwnd;
-        if (thread == watchedThread) return;
+        watchedWindows.Clear();
+        var scopeThread = thread;
+        var scopeProcess = process;
+        nint fullScreen = 0, monitor = 0;
+        // A small owned dialog can take focus while its owner still covers the monitor.
+        for (var hwnd = foreground; hwnd != 0; hwnd = GetWindow(hwnd, Owner))
+        {
+            if (hwnd != foreground)
+            {
+                var ownerThread = GetWindowThreadProcessId(hwnd, out var ownerProcess);
+                if (ownerThread == 0 || shellProcess != 0 && ownerProcess == shellProcess) break;
+                if (ownerThread != thread) scopeThread = 0;
+                if (ownerProcess != process) scopeProcess = 0;
+            }
+            watchedWindows.Add(hwnd);
+            if (fullScreen == 0 && (monitor = FindFullScreenMonitor(hwnd)) != 0) fullScreen = hwnd;
+        }
+
+        if (watchedWindows.Count != 0 && foregroundWindowHook != 0 && scopeThread == watchedThread && scopeProcess == watchedProcess)
+            return (fullScreen, monitor);
         if (foregroundWindowHook != 0) UnhookWinEvent(foregroundWindowHook);
-        watchedThread = thread;
-        // Full-screen toggles and monitor moves need no foreground switch.
-        foregroundWindowHook = thread == 0 ? 0 : SetWinEventHook(ObjectStateChanged, ObjectLocationChanged,
-            0, foregroundWindowChanged, 0, thread, 0);
+        watchedThread = scopeThread;
+        watchedProcess = scopeProcess;
+        // Watch one thread unless the current owner chain spans threads or processes.
+        foregroundWindowHook = watchedWindows.Count == 0 ? 0 : SetWinEventHook(ObjectShown, ObjectLocationChanged,
+            0, foregroundWindowChanged, scopeProcess, scopeThread, 0);
+        return (fullScreen, monitor);
     }
 
     private static nint FindFullScreenMonitor(nint hwnd)
