@@ -43,6 +43,18 @@ internal class WidgetSelection
 {
     public HashSet<string> GuestWidgets { get; set; } = new();
     public Dictionary<string, HashSet<string>> OpenWidgets { get; set; } = new();
+
+    internal void SetOpen(string key, string? uid, bool open)
+    {
+        var saved = GuestWidgets;
+        if (uid != null && (!OpenWidgets.TryGetValue(uid, out saved) || saved == null))
+        {
+            if (!open) return;
+            OpenWidgets[uid] = saved = new();
+        }
+        if (open) saved.Add(key);
+        else saved.Remove(key);
+    }
 }
 
 internal enum MemoWindowChange { OpenNew, OpenExisting, ConfirmAccountCopy, Close }
@@ -55,10 +67,13 @@ internal sealed class DesktopLayout : WidgetSelection
 
     internal IEnumerable<MemoWindowTarget> MemosToRestore(string? uid)
     {
-        if (uid == null || OpenMemos?.GetValueOrDefault(PublicWidgetView.AccountProfileName(uid)) is not { } notes)
-            yield break;
-        foreach (var (id, creation) in notes)
-            if (MemoWindowTarget.IsValidId(id)) yield return new(id, creation);
+        if (uid == null) yield break;
+        var legacy = (OpenWidgets?.GetValueOrDefault(uid) ?? []).OfType<string>()
+            .Select(MemoWindowTarget.Parse).OfType<MemoWindowTarget>();
+        var current = (OpenMemos?.GetValueOrDefault(PublicWidgetView.AccountProfileName(uid)) ?? [])
+            .Where(pair => MemoWindowTarget.IsValidId(pair.Key)).Select(pair => new MemoWindowTarget(pair.Key, pair.Value));
+        foreach (var group in current.Concat(legacy).GroupBy(note => note.Id))
+            yield return new(group.Key, group.All(note => note.Creation));
     }
 
     internal void ChangeMemo(string uid, string id, MemoWindowChange change)
@@ -67,18 +82,19 @@ internal sealed class DesktopLayout : WidgetSelection
         var profile = PublicWidgetView.AccountProfileName(uid);
         OpenMemos ??= new();
         var notes = OpenMemos.GetValueOrDefault(profile);
+        // Move older open-widget keys with this note under the same atomic layout update.
+        var legacy = OpenWidgets?.GetValueOrDefault(uid);
+        var wasExisting = legacy?.Remove(new MemoWindowTarget(id, false).RestoreKey) == true;
+        var wasNew = legacy?.Remove(new MemoWindowTarget(id, true).RestoreKey) == true;
         if (change == MemoWindowChange.Close)
         {
             if (notes?.Remove(id) == true && notes.Count == 0) OpenMemos.Remove(profile);
             return;
         }
-        if (change == MemoWindowChange.ConfirmAccountCopy)
-        {
-            if (notes?.ContainsKey(id) == true) notes[id] = false;
-            return;
-        }
+        if (change == MemoWindowChange.ConfirmAccountCopy && notes?.ContainsKey(id) != true && !wasExisting && !wasNew)
+            return; // A different session already closed this window.
         if (notes == null) OpenMemos[profile] = notes = new();
-        notes[id] = change == MemoWindowChange.OpenNew && notes.GetValueOrDefault(id, true);
+        notes[id] = change == MemoWindowChange.OpenNew && !wasExisting && notes.GetValueOrDefault(id, true);
     }
 
     internal DesktopWidgetPlacement Placement(string id)

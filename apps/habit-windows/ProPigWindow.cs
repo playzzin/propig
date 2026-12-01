@@ -28,7 +28,12 @@ internal sealed partial class ProPigWindow : Window
         nameof(SurfaceName), typeof(string), typeof(ProPigWindow), new PropertyMetadata(null));
 
     public static readonly DependencyProperty SurfaceNameProperty = SurfaceNamePropertyKey.DependencyProperty;
-    public string? SurfaceName => (string?)GetValue(SurfaceNameProperty);
+    public string? SurfaceName
+    {
+        get => (string?)GetValue(SurfaceNameProperty);
+        internal set => SetValue(SurfaceNamePropertyKey, value);
+    }
+    public string CloseButtonLabel { get; }
     public static readonly RoutedCommand WidgetSettingsCommand = new();
     public static readonly RoutedCommand ToggleWidgetCollapseCommand = new();
     public static readonly RoutedCommand WidgetActionCommand = new();
@@ -66,10 +71,11 @@ internal sealed partial class ProPigWindow : Window
     internal bool UnloadRequested { get; private set; }
     internal event Action? WidgetCollapseChanged;
 
-    public ProPigWindow(string title, double width, double height, string? surfaceName = null)
+    public ProPigWindow(string title, double width, double height, string? surfaceName = null, string closeButtonLabel = "닫기")
     {
         Title = title;
-        SetValue(SurfaceNamePropertyKey, surfaceName);
+        SurfaceName = surfaceName;
+        CloseButtonLabel = closeButtonLabel;
         Width = width;
         Height = height;
         MinWidth = 290;
@@ -180,6 +186,13 @@ internal sealed partial class ProPigWindow : Window
         var size = new Size(Math.Clamp(Width, MinWidth, Math.Max(MinWidth, work.Width)),
             Math.Clamp(Height, MinHeight, Math.Max(MinHeight, work.Height)));
         SetWidgetSize(size, work);
+    }
+
+    internal void RevealWidget()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        SetWidgetCollapsed(false);
+        Activate();
     }
 
     internal void SetWidgetCollapsed(bool collapsed)

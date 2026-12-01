@@ -23,7 +23,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using Shapes = System.Windows.Shapes;
 
-internal static class WidgetSessionChecks
+internal static partial class WidgetSessionChecks
 {
     private const string FixtureUid = "layout-test-account";
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
@@ -92,6 +92,21 @@ internal static class WidgetSessionChecks
         Check(WidgetEntry.ToRestore(choices, null).SequenceEqual([clock]), "A guest may only restore available public widgets.");
         Check(WidgetEntry.ToRestore(choices, "first").SequenceEqual([memo]) && !WidgetEntry.ToRestore(choices, "second").Any(),
             "Remember each account independently without duplicate windows.");
+        var legacyLayout = DesktopLayout.FromLegacy(choices);
+        var oldNote = new MemoWindowTarget("old-note", false);
+        legacyLayout.Placement(oldNote.PlacementId("first")).Left = 90;
+        Check(!legacyLayout.MemosToRestore("first").Any(), "Past placements alone must never reopen a closed note.");
+        legacyLayout.SetOpen(oldNote.RestoreKey, "first", true);
+        legacyLayout.SetOpen("memo-note/invalid/path", "first", true);
+        Check(legacyLayout.MemosToRestore("first").SequenceEqual([oldNote]) &&
+            !legacyLayout.MemosToRestore("second").Any() && WidgetEntry.ToRestore(legacyLayout, "first").SequenceEqual([memo]),
+            "Only valid note keys for the current account may restore as detached windows.");
+        legacyLayout.SetOpen((oldNote with { Creation = true }).RestoreKey, "first", true);
+        legacyLayout.OpenMemos[PublicWidgetView.AccountProfileName("first")] = new() { [oldNote.Id] = true };
+        Check(legacyLayout.MemosToRestore("first").SequenceEqual([oldNote]), "Mixed layout versions restore an ID once using its confirmed route.");
+        legacyLayout.ChangeMemo("first", oldNote.Id, MemoWindowChange.Close);
+        legacyLayout.ChangeMemo("first", oldNote.Id, MemoWindowChange.ConfirmAccountCopy);
+        Check(!legacyLayout.MemosToRestore("first").Any(), "Closing a mixed-format note must retire every former restore key.");
         memo.SetOpen(choices, "first", false);
         Check(!WidgetEntry.ToRestore(choices, "first").Any() && choices.DesktopWidgets[DesktopSurface.Memo].Left == 32 &&
             choices.Width == 348 && WidgetEntry.ToRestore(choices, null).SequenceEqual([clock]), "Closing one widget must keep other sessions and placements.");
@@ -254,7 +269,7 @@ internal static class WidgetSessionChecks
         var proxy = "http://" + offline.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
-        if (account && phase is "manage" or "offline-manage")
+        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare")
         {
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
@@ -301,7 +316,8 @@ internal static class WidgetSessionChecks
                     app.Run();
                     return;
                 }
-                var memoFixture = account && phase is "manage" or "teardown" or "restore" or "empty";
+                var memoRestart = phase is "memo-prepare" or "memo-restore";
+                var memoFixture = account && (memoRestart || phase is "manage" or "memo-close" or "teardown" or "restore" or "empty");
                 if (memoFixture || phase == "manage") ServeWidgetFixture(account);
                 var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null);
                 controller.Attach(app, startup: phase is not ("manage" or "offline-manage"));
@@ -314,7 +330,13 @@ internal static class WidgetSessionChecks
                             while (!controller.SessionRestored) await Task.Delay(20);
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
-                        if (phase is "offline-manage" or "offline-restore")
+                        if (memoRestart) await CheckMemoRestart(app, controller, phase, directory);
+                        else if (phase == "memo-close")
+                        {
+                            await CheckCaptionClose(app, controller, directory);
+                            app.Shutdown();
+                        }
+                        else if (phase is "offline-manage" or "offline-restore")
                             await CheckOfflineFirstLaunch(app, controller, phase, directory, account);
                         else await Exercise(app, controller, phase, directory, account);
                     }
@@ -536,35 +558,6 @@ internal static class WidgetSessionChecks
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(8));
     }
 
-    private const string MemoHtml = """
-        <!doctype html><html><head><title>Fixture</title></head><body><textarea data-memo-editor></textarea>
-        <p data-widget-part="memo-editor-status">Status</p><script>
-        const requestId = crypto.randomUUID(), bridge = chrome.webview, editor = document.querySelector('textarea');
-        const params = new URLSearchParams(location.search), noteId = params.get('note'), key = 'saved:' + noteId;
-        editor.value = localStorage.getItem(key) || '';
-        function post(type, fields) { bridge.postMessage({type, version: 1, requestId, ...fields}); }
-        function report(status, title, hasAccountCopy, fields = {}) {
-          post('workspace-memo-state', {noteId, title, status, hasAccountCopy, ...fields});
-        }
-        bridge.addEventListener('message', ({data}) => {
-          if (data.requestId !== requestId) return;
-          if (data.type === 'workspace-session') {
-            window.sessionReady = true;
-            post('workspace-connected');
-            if (noteId === 'retain-on-signout') {
-              window.closeStatus = 'draft';
-              report('local', '로컬 메모', false);
-            }
-          }
-          if (data.type === 'workspace-memo-show-recovery' && data.noteId === noteId) report('local', '복구 화면 확인', true);
-          if (data.type === 'workspace-memo-flush') {
-            if (!window.blockSave) localStorage.setItem(key, editor.value);
-            post('workspace-memo-flushed', {attemptId: data.attemptId, status: window.blockSave ? 'blocked' : window.closeStatus || 'saved'});
-          }
-        });
-        post('workspace-ready');
-        </script></body></html>
-        """;
     private const string PcVisibilityHtml = """
         <!doctype html><script>
         const requestId = crypto.randomUUID();
@@ -582,6 +575,40 @@ internal static class WidgetSessionChecks
         </script>
         """;
 
+    private const string MemoHtml = """
+        <!doctype html><html><head><title>Fixture</title></head><body><textarea data-memo-editor></textarea>
+        <p data-widget-part="memo-editor-status">Status</p><script>
+        const requestId = crypto.randomUUID(), bridge = chrome.webview, editor = document.querySelector('textarea');
+        const noteId = new URLSearchParams(location.search).get('note'), key = 'saved:' + noteId;
+        editor.value = localStorage.getItem(key) || '';
+        window.flushStatus = 'saved';
+        let modern = false;
+        function post(type, fields) { bridge.postMessage({type, version: 1, requestId, ...fields}); }
+        function report(status, title, hasAccountCopy, fields = {}) {
+            modern = true;
+            post('workspace-memo-state', {noteId, title, status, hasAccountCopy, ...fields});
+        }
+        bridge.addEventListener('message', ({data}) => {
+            if (data.requestId !== requestId) return;
+            if (data.type === 'workspace-session' && data.customToken === 'fixture-session') {
+                window.sessionReady = true;
+                post(noteId === 'signin-failure' ? 'workspace-sign-in-failed' : 'workspace-connected');
+                if (noteId === 'retain-on-signout') {
+                    window.flushStatus = 'draft';
+                    report('local', '로컬 메모', false);
+                }
+            } else if (data.type === 'workspace-memo-show-recovery' && (data.noteId === undefined || data.noteId === noteId)) {
+                window.recoveryOpened = true;
+                if (modern) report('local', '복구 화면 확인', noteId !== 'retain-on-signout');
+            } else if (data.type === 'workspace-memo-flush' && window.flushStatus) {
+                if (!window.blockSave) localStorage.setItem(key, editor.value);
+                post('workspace-memo-flushed', {attemptId: data.attemptId, status: window.blockSave ? 'blocked' : window.flushStatus});
+            }
+        });
+        post('workspace-ready');
+        </script></body></html>
+        """;
+
     // Attach before the first navigation. Hosted runners can show an offline error page or keep retrying a blocked proxy.
     private static void ServeWidgetFixture(bool account)
     {
@@ -590,7 +617,7 @@ internal static class WidgetSessionChecks
             var view = (WebView2)sender;
             var title = Window.GetWindow(view)?.Title;
             if (title is not (PcVisibilityTitle or MiraSessionTitle or OfflineTodoTitle) &&
-                title != (account ? "그뚠뎃 메모 위젯" : "그뚠뎃 시계·날씨 위젯")) return;
+                !(account ? title?.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal) == true : title == "그뚠뎃 시계·날씨 위젯")) return;
             view.CoreWebView2InitializationCompleted += (_, ready) =>
             {
                 if (!ready.IsSuccess) { Console.Error.WriteLine($"WebView2 initialization failed: {ready.InitializationException}"); return; }
@@ -608,12 +635,149 @@ internal static class WidgetSessionChecks
                         _ => uri == ClockPage
                     };
                     if (!match) return;
-                    var html = title is PcVisibilityTitle or MiraSessionTitle or OfflineTodoTitle ? PcVisibilityHtml : account ? MemoHtml : ClockHtml;
+                    var html = title is PcVisibilityTitle or MiraSessionTitle or OfflineTodoTitle ? PcVisibilityHtml : account
+                        ? MemoHtml
+                        : ClockHtml;
                     request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK",
                         "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
                 };
             };
         }));
+    }
+
+    private static async Task CheckCaptionClose(Application app, HabitApp controller, string directory)
+    {
+        void CheckHit(Button button)
+        {
+            Check(button.IsVisible && button.IsEnabled, "The widget action must be reachable.");
+            var window = Window.GetWindow(button);
+            window.UpdateLayout();
+            var center = button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), window);
+            var hit = window.InputHitTest(center) as DependencyObject;
+            Check(hit == button || hit != null && button.IsAncestorOf(hit),
+                $"Button {AutomationProperties.GetName(button)} at {center} is obscured by {hit?.GetType().Name} in {window.ActualWidth} × {window.ActualHeight}.");
+        }
+        void Invoke(Button button)
+        {
+            CheckHit(button);
+            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+        }
+        void CloseCaption(ProPigWindow window) => Invoke(NamedButton(window, "닫기"));
+        ProPigWindow OpenNote(string id)
+        {
+            var existing = app.Windows.OfType<ProPigWindow>().ToHashSet();
+            controller.OpenMemoWindow(new(id, false));
+            return app.Windows.OfType<ProPigWindow>().Single(window => !existing.Contains(window));
+        }
+        Button? Action(ProPigWindow window, string label) =>
+            Visuals<Button>(window).SingleOrDefault(button => button.IsVisible && Equals(button.Content, label));
+
+        var peer = OpenNote("peer");
+        var failed = OpenNote("signin-failure");
+        controller.ActivatePanel("main");
+        var main = app.MainWindow;
+        main.UpdateLayout();
+        var manager = Visuals<WidgetManager>(main).Single(view => view.IsVisible);
+        var search = Visuals<TextBox>(manager).Single();
+        var openOnly = Visuals<CheckBox>(manager).Single(box => Equals(box.Content, "열린 위젯만"));
+        openOnly.IsChecked = true;
+        manager.Refresh();
+        bool MemoCount(int value) => Visuals<TextBlock>(manager).Any(block => block.IsVisible && block.Text == $"열린 개별 메모 {value}개");
+        await WaitFor(() => MemoCount(2), "Both detached windows must be listed even when the memo launcher is closed.");
+        var hide = NamedButton(main, "트레이로 숨기기");
+        Check(Equals(hide.ToolTip, "트레이로 숨기기") && Equals(NamedButton(peer, "닫기").ToolTip, "닫기"), "Only the main caption should advertise hiding to tray.");
+        Invoke(hide);
+        await WaitFor(() => !main.IsVisible && peer.IsVisible && failed.IsVisible, "The main caption should hide only the catalog.");
+        controller.ActivatePanel("main");
+        main.UpdateLayout();
+        await WaitFor(() => Visuals<TextBlock>(failed).Any(block => block.IsVisible && block.Text.Contains("계정에 연결하지 못했습니다")),
+            "The note must receive a session and report the fixture's sign-in failure.");
+        Check(!Visuals<WebView2>(failed).Single().IsVisible, "The unauthenticated editor must not accept input.");
+        CloseCaption(failed);
+        await WaitFor(() => !failed.IsVisible, "Caption close must dismiss a note that never became editable.", 6);
+        var note = OpenNote("save-recovery");
+        var editor = Visuals<WebView2>(note).Single();
+        await WaitFor(() => editor.IsVisible && editor.CoreWebView2 != null, "The authenticated editor should be visible.");
+        await editor.CoreWebView2.ExecuteScriptAsync("post('workspace-memo-title', {title: '회의 준비'})");
+        await WaitFor(() => note.SurfaceName!.Contains("회의 준비"), "An authenticated title must reach the window caption.");
+        await editor.CoreWebView2.ExecuteScriptAsync("post('workspace-memo-title', {requestId:crypto.randomUUID(), title:'다른 창'})");
+        controller.ActivatePanel("main");
+        search.Text = "회의준비";
+        await WaitFor(() => MemoCount(1), "Title search should isolate the matching note.");
+        var find = NamedButton(manager, note.SurfaceName + " 창 찾기");
+        note.SetWidgetCollapsed(true);
+        note.WindowState = WindowState.Minimized;
+        Invoke(find);
+        await WaitFor(() => note.WindowState == WindowState.Normal && !note.IsWidgetCollapsed && note.IsActive,
+            "Find should restore and activate the selected editor.");
+        Check(!peer.IsWidgetCollapsed && peer.IsVisible && note.SurfaceName!.Contains("회의 준비"), "Find must reuse this window and retain its verified title.");
+        search.Clear();
+        await editor.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value = 'unsaved'; window.flushStatus = null");
+        note.Width = note.MinWidth;
+        note.Height = note.MinHeight;
+        note.SetWidgetCollapsed(true);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        CloseCaption(note);
+        await WaitFor(() => Action(note, "저장 확인 없이 닫기…") != null, "A folded note with no flush reply must reveal recovery.");
+        Check(!note.IsWidgetCollapsed && peer.IsVisible, "Only the blocked editor should unfold.");
+        Invoke(Action(note, "저장 확인 없이 닫기…")!);
+        await WaitFor(() => Action(note, "취소") != null, "Discard must ask for confirmation.");
+        Invoke(Action(note, "취소")!);
+        await WaitFor(() => Action(note, "저장 후 닫기 다시 시도") != null, "Cancel must keep the editor open.");
+        Check(await editor.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value") == "\"unsaved\"",
+            "Cancelling must preserve the pending edit.");
+        await editor.CoreWebView2.ExecuteScriptAsync("window.flushStatus = 'draft'");
+        Invoke(Action(note, "저장 후 닫기 다시 시도")!);
+        await WaitFor(() => !note.IsVisible, "Retry may close once the editor confirms its local draft.");
+
+        note = OpenNote("lost-editor");
+        editor = Visuals<WebView2>(note).Single();
+        await WaitFor(() => editor.IsVisible && editor.CoreWebView2 != null, "The second editor should be ready.");
+        await editor.CoreWebView2.ExecuteScriptAsync("post('workspace-memo-title', {title:'장보기'})");
+        await Visuals<WebView2>(peer).Single().CoreWebView2.ExecuteScriptAsync("post('workspace-memo-title', {title:'장보기'})");
+        await WaitFor(() => note.SurfaceName!.Contains("장보기") && peer.SurfaceName!.Contains("장보기"), "Both live titles should update.");
+        Check(note.SurfaceName != peer.SurfaceName && MemoCount(2), "Notes with the same first line should keep distinct labels.");
+        await editor.CoreWebView2.ExecuteScriptAsync("post('workspace-sign-in-failed')");
+        controller.ActivatePanel("main");
+        note.WindowState = WindowState.Minimized;
+        var previousClose = NamedButton(manager, note.SurfaceName + " 닫기");
+        Invoke(previousClose);
+        await WaitFor(() => note.WindowState == WindowState.Normal && MemoCount(2) && Action(note, "저장 확인 없이 닫기…") != null,
+            "A blocked manager close must expose recovery and retain the row.");
+        Invoke(Action(note, "저장 확인 없이 닫기…")!);
+        await WaitFor(() => Action(note, "이 메모 창 닫기") != null, "There must be an explicit final close choice.");
+        Invoke(Action(note, "이 메모 창 닫기")!);
+        await WaitFor(() => !note.IsVisible, "Confirming must close the selected disconnected note.");
+        Check(peer.IsVisible && MemoCount(1), "Only the closed note's manager row should disappear.");
+        var replacement = OpenNote("lost-editor");
+        ClickButton(previousClose);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(replacement.IsVisible && peer.IsVisible, "A stale manager action must never close a reopened window.");
+        CloseCaption(replacement);
+        await WaitFor(() => !replacement.IsVisible, "The replacement should close from its own caption.");
+        CloseCaption(peer);
+        await WaitFor(() => !peer.IsVisible, "An unchanged connected note must close through its caption.");
+        Check(!MemoCount(1) && !MemoCount(0), "The empty memo group should disappear.");
+        Console.WriteLine("PASS detached memo manager counts, title search, restore, safe individual close and main hide-to-tray.");
+        Console.WriteLine("PASS memo caption close before sign-in, folded flush timeout, cancel with text intact, draft retry, confirmed close and sibling isolation.");
+
+        var layout = new WidgetLayoutStore(directory, null);
+        foreach (var id in new[] { "memo", "todo", "habit", "system", "clock" })
+        {
+            var entry = WidgetEntry.ById(id)!;
+            controller.ActivatePanel(id);
+            var window = app.Windows.OfType<ProPigWindow>().Single(candidate => candidate.Title == $"그뚠뎃 {entry.Label} 위젯");
+            Check(WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "The open widget must be marked for restore: " + id);
+            window.Width = window.MinWidth;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            CheckHit(NamedButton(window, "닫기"));
+            window.SetWidgetCollapsed(true);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            CloseCaption(window);
+            await WaitFor(() => !window.IsVisible, "Caption close must dismiss " + id);
+            Check(!WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "A user-closed widget must not be restored: " + id);
+        }
+        Console.WriteLine("PASS caption close and removal from restart layout for memo list, to-do, habit, system and clock.");
     }
 
     private static async Task CheckMiraSession(string directory)
@@ -1410,7 +1574,7 @@ internal static class WidgetSessionChecks
                 var firstTarget = MemoWindowTarget.Parse("memo-note/first")!;
                 var secondTarget = MemoWindowTarget.Parse("memo-note/second/new")!;
                 IEnumerable<ProPigWindow> Notes() => app.Windows.OfType<ProPigWindow>()
-                    .Where(window => window.IsVisible && window.Title == "그뚠뎃 메모 위젯");
+                    .Where(window => window.IsVisible && window.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal));
                 controller.OpenMemoWindow(firstTarget);
                 var firstNote = Notes().Single();
                 controller.OpenMemoWindow(firstTarget);
@@ -1522,13 +1686,13 @@ internal static class WidgetSessionChecks
                 firstNote.SetWidgetCollapsed(true);
                 list.ScrollIntoView(noteRow);
                 list.UpdateLayout();
-                ClickButton(NamedButton(noteRow, "회의 준비 · 이 PC에만 저장됨 · 복구 열기"));
+                ClickButton(NamedButton(noteRow, firstNote.SurfaceName + " · 이 PC에만 저장됨 · 복구 열기"));
                 Check(!firstNote.IsWidgetCollapsed && Notes().Count() == 2, "Recovery must expand the original window.");
                 await WaitFor(() => AutomationProperties.GetName(noteRow).Contains("복구 화면 확인"), "Manager recovery must reach the same memo editor.");
                 await noteWeb.CoreWebView2.ExecuteScriptAsync("report('ok', '회의 준비', true)");
                 await WaitFor(() => !Visuals<Button>(noteRow).Any(button => button.IsVisible && Equals(button.Content, "이 PC에만 저장됨")), "A healthy note must have no visible warning.");
                 await noteWeb.CoreWebView2.ExecuteScriptAsync("window.blockSave = true");
-                ClickButton(NamedButton(noteRow, "회의 준비 닫기"));
+                ClickButton(NamedButton(noteRow, firstNote.SurfaceName + " 닫기"));
                 await WaitFor(() => Visuals<TextBlock>(firstNote).Any(label => label.IsVisible && label.Text.StartsWith("메모 저장을 확인하지 못했어요")),
                     "Closing a note via the manager must wait for save and keep a blocked editor open.");
                 Check(AutomationProperties.GetName(noteRow).Contains("저장 확인 필요") && store.ReadOrUpdate().MemosToRestore(FixtureUid).Count() == 2,
@@ -1537,9 +1701,9 @@ internal static class WidgetSessionChecks
                 await CloseNote(firstNote);
                 Check(Notes().Single() == secondNote, "Closing a note must leave other notes open.");
                 Check(store.ReadOrUpdate().MemosToRestore(FixtureUid).SequenceEqual([secondTarget]) &&
-                    Visuals<TextBlock>(manager).Any(label => label.IsVisible && label.Text == "‘회의 준비’ 창을 닫았어요."),
+                    Visuals<TextBlock>(manager).Any(label => label.IsVisible && label.Text == $"‘{firstNote.SurfaceName}’ 창을 닫았어요."),
                     "Only a confirmed close removes the selection and offers the named note in the manager.");
-                ClickButton(NamedButton(manager, "방금 닫은 창 다시 열기"));
+                ClickButton(NamedButton(manager, firstNote.SurfaceName + " 다시 열기"));
                 var reopenedNote = Notes().Single(window => window != secondNote);
                 Check(Math.Abs(reopenedNote.Left - SystemParameters.WorkArea.Left - 75) < 2 &&
                     Math.Abs(reopenedNote.Top - SystemParameters.WorkArea.Top - 60) < 2 &&
@@ -1772,8 +1936,9 @@ internal static class WidgetSessionChecks
                 var bounds = new List<int[]>();
                 foreach (var target in RestartNotes)
                 {
+                    var previous = app.Windows.OfType<ProPigWindow>().ToHashSet();
                     controller.OpenMemoWindow(target);
-                    var note = app.Windows.OfType<ProPigWindow>().Last(w => w.Title == "그뚠뎃 메모 위젯");
+                    var note = app.Windows.OfType<ProPigWindow>().Single(w => !previous.Contains(w) && w.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal));
                     note.Left = SystemParameters.WorkArea.Left + 100 + 70 * bounds.Count;
                     note.Top = SystemParameters.WorkArea.Top + 100 + 50 * bounds.Count;
                     note.Width = 340 + 24 * bounds.Count;
@@ -1818,7 +1983,7 @@ internal static class WidgetSessionChecks
             {
                 Check(layout.MemosToRestore(FixtureUid).ToHashSet().SetEquals(RestartNotes), "Restart must restore precisely the two notes left open.");
                 var expected = JsonSerializer.Deserialize<int[][]>(File.ReadAllText(Path.Combine(directory, "test-memo-rectangles.json")))!;
-                var notes = app.Windows.OfType<ProPigWindow>().Where(note => note.Title == "그뚠뎃 메모 위젯").ToArray();
+                var notes = app.Windows.OfType<ProPigWindow>().Where(note => note.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal)).ToArray();
                 foreach (var (target, index) in RestartNotes.Select((target, index) => (target, index)))
                 {
                     var uri = FirebaseHabits.WebOrigin + "/propig/desktop/memo" + target.Query;
@@ -1890,17 +2055,20 @@ internal static class WidgetSessionChecks
                 bool RetainedConnected() => memoList.Items.OfType<ListBoxItem>().Any(row => row.Tag is WidgetEntry entry &&
                     entry.Id == retained.PlacementId(FixtureUid) && AutomationProperties.GetName(row).Contains("로컬 메모 · 열림 · 이 PC에만 저장됨"));
                 controller.OpenMemoWindow(retained);
-                var oldNote = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == "그뚠뎃 메모 위젯");
+                var oldNote = app.Windows.OfType<ProPigWindow>().Single(w => w.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal));
                 await WaitFor(RetainedConnected, "The connected fixture must publish its local-only note to the manager.");
                 await CloseNote(oldNote);
-                var undo = NamedButton(manager, "방금 닫은 창 다시 열기");
-                Check(undo.IsVisible && Visuals<TextBlock>(manager).Any(label => label.Text == "‘로컬 메모’ 창을 닫았어요. 이 PC에만 저장됨"),
+                main.Activate();
+                main.UpdateLayout();
+                var undo = NamedButton(manager, oldNote.SurfaceName + " 다시 열기");
+                Check(undo.IsVisible && Visuals<TextBlock>(manager).Any(label => label.Text == $"‘{oldNote.SurfaceName}’ 창을 닫았어요. 이 PC에만 저장됨"),
                     "The recent-close action keeps the local-only warning.");
                 await WaitFor(() => !undo.IsVisible, "The recent-close action must expire.", seconds: 18);
                 controller.OpenMemoWindow(retained);
                 await WaitFor(RetainedConnected, "The reopened memo must reconnect before testing account teardown.");
                 controller.ActivatePanel("habit");
                 ((ProPigWindow)Find("그뚠뎃 오늘 습관 위젯")!).RequestClose();
+                undo = NamedButton(manager, "오늘 습관 다시 열기");
                 Check(undo.IsVisible, "A new explicit close must replace the expired action.");
                 await WaitFor(() => Visuals<Button>(main).Any(button => button.IsVisible && button.IsEnabled && Equals(button.Content, "로그아웃")),
                     "The account must finish refreshing before the user can sign out.");
@@ -1909,7 +2077,7 @@ internal static class WidgetSessionChecks
                 ClickButton(Visuals<Button>(main).Single(button => button.IsVisible && Equals(button.Content, "로그아웃")));
                 await WaitFor(() => !system.IsLoaded && !system.IsEditingLayout, "Sign-out must retire this account's draft before closing its widgets.");
                 var signedOut = new WidgetLayoutStore(directory, null).ReadOrUpdate();
-                Check(!undo.IsVisible && !app.Windows.OfType<ProPigWindow>().Any(w => w.Title == "그뚠뎃 메모 위젯") &&
+                Check(!undo.IsVisible && !app.Windows.OfType<ProPigWindow>().Any(w => w.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal)) &&
                     signedOut.MemosToRestore(FixtureUid).SequenceEqual([retained]) && !signedOut.MemosToRestore(null).Any(),
                     "Signing out clears the undo action and hides open notes while preserving the owner's next session.");
                 Check(Math.Abs(new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement("system").Width!.Value - before.Width) < 1,

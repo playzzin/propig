@@ -63,7 +63,7 @@ internal sealed partial class HabitApp
     private readonly CancellationTokenSource lifetime = new();
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer workspaceRefresh = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780);
+    private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780, closeButtonLabel: "트레이로 숨기기");
     private readonly ScrollViewer mainList = NewScrollViewer();
     private readonly DockPanel catalogPanel = new();
     private readonly ContentControl catalogToolbar = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -79,6 +79,7 @@ internal sealed partial class HabitApp
     private readonly string? applicationId = DesktopShortcut.CurrentApplicationId();
     private readonly Dictionary<DesktopSurface, Window> desktopWidgets = new();
     private readonly Dictionary<string, Window> memoWindows = new(StringComparer.Ordinal);
+    private int nextMemoNumber;
     private Window? widget;
     private WidgetLayout? widgetLayout;
     private DesktopWorkspace? desktopWorkspace;
@@ -157,7 +158,8 @@ internal sealed partial class HabitApp
             entry => ShowWidgetSettings(ManagerTarget(entry), main),
             entry => WidgetWindow(entry) is ProPigWindow { IsWidgetCollapsed: true },
             entry => { if (WidgetWindow(entry) is ProPigWindow window) { window.SetWidgetCollapsed(false); FindOrOpen(entry); } },
-            BeginLayoutEdit, FinishLayoutEdit, entry => ManagedMemoView(entry)?.MemoState, OpenManagerMemoRecovery);
+            BeginLayoutEdit, FinishLayoutEdit, entry => managedNotes.GetValueOrDefault(entry)?.DetachedWindow?.SurfaceName ?? entry.Label,
+            entry => ManagedMemoEditor(entry)?.MemoState.Warning, OpenManagedMemoRecovery);
         manager.IsVisibleChanged += (_, _) => { if (!manager.IsVisible) FinishLayoutEdit(false); };
         main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);

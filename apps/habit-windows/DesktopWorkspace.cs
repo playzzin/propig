@@ -25,6 +25,7 @@ internal enum DesktopSurface
 
 internal sealed record MemoWindowTarget(string Id, bool Creation)
 {
+    internal string RestoreKey => "memo-note/" + Id + (Creation ? "/new" : "");
     internal string Query => "?note=" + Id + (Creation ? "&new=1" : "");
     internal string PlacementId(string uid) => $"memo/{PublicWidgetView.AccountProfileName(uid)}/{Id}";
     internal static bool IsValidId(string? id) => id is { Length: >= 1 and <= 128 }
@@ -124,6 +125,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private readonly TextBlock? memoRecoveryMessage;
     private bool memoWasConnected;
     private bool memoReportedState;
+    private bool memoReportedLegacyStorage;
     internal MemoEditorState MemoState { get; private set; } = new("", MemoSaveStatus.Normal, false);
     internal event Action? MemoStateChanged;
     private readonly Action? currentMenuChanged;
@@ -134,7 +136,6 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private string? requestId;
     private int navigation;
     private bool tokenDelivered;
-    private bool memoMayHaveEditor;
     private bool connected;
     private bool failed;
     private bool reconnectRequired;
@@ -143,6 +144,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private bool offlineTodoSupported;
 
     internal string AccountUid { get; }
+    internal event Action? CloseMemoWithoutSaving;
     internal WidgetEntry? CurrentMenu => !disposed && connected && !failed && firebase.Uid == AccountUid && openPcPanel != null
         ? WidgetEntry.FromDashboardUrl(web.CoreWebView2?.Source) : null;
 
@@ -226,21 +228,41 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         }
         if (memo != null)
         {
+            web.Visibility = Visibility.Hidden;
             memoRecoveryMessage = new TextBlock { TextWrapping = TextWrapping.Wrap };
             System.Windows.Automation.AutomationProperties.SetLiveSetting(memoRecoveryMessage,
                 System.Windows.Automation.AutomationLiveSetting.Polite);
             var buttons = new WrapPanel();
-            void AddButton(string label, Action action)
+            var choices = new StackPanel { Children = { memoRecoveryMessage, buttons } };
+            var confirmation = new StackPanel { Visibility = Visibility.Collapsed };
+            confirmation.Children.Add(new TextBlock { Text = "아직 저장되지 않은 변경 내용은 잃을 수 있어요. 이 메모 창을 닫을까요?", TextWrapping = TextWrapping.Wrap });
+            var confirmButtons = new WrapPanel();
+            confirmation.Children.Add(confirmButtons);
+            Button AddButton(Panel parent, string label, Action action)
             {
                 var button = new Button { Content = label, Margin = new Thickness(0, 4, 4, 0),
                     Style = (Style)Application.Current.FindResource("HabitButton") };
                 button.Click += (_, _) => action();
-                buttons.Children.Add(button);
+                parent.Children.Add(button);
+                return button;
             }
-            AddButton("저장 후 닫기 다시 시도", () => Window.GetWindow(this)?.Close());
-            AddButton("메모 내용 복사", async () => await CopyMemoAsync());
+            var retryClose = AddButton(buttons, "저장 후 닫기 다시 시도", () => (Window.GetWindow(this) as ProPigWindow)?.RequestClose());
+            AddButton(buttons, "메모 내용 복사", async () => await CopyMemoAsync());
+            var cancel = AddButton(confirmButtons, "취소", () =>
+            {
+                confirmation.Visibility = Visibility.Collapsed;
+                choices.Visibility = Visibility.Visible;
+                retryClose.Focus();
+            });
+            AddButton(confirmButtons, "이 메모 창 닫기", () => CloseMemoWithoutSaving?.Invoke());
+            AddButton(buttons, "저장 확인 없이 닫기…", () =>
+            {
+                choices.Visibility = Visibility.Collapsed;
+                confirmation.Visibility = Visibility.Visible;
+                cancel.Focus();
+            });
             memoRecovery = new StackPanel { Margin = new Thickness(10, 6, 10, 4),
-                Visibility = Visibility.Collapsed, Children = { memoRecoveryMessage, buttons } };
+                Visibility = Visibility.Collapsed, Children = { choices, confirmation } };
             SetDock(memoRecovery, Dock.Top);
             Children.Add(memoRecovery);
         }
@@ -358,14 +380,13 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     internal async Task<bool> FlushMemoAsync()
     {
-        if (!memoMayHaveEditor) return true;
+        if (!memoWasConnected) return true;
         if (memoFlush != null) return false;
-        var core = web.CoreWebView2;
         var id = requestId;
         var document = navigation;
-        if (memo == null || id == null || core == null || !IsConnectedDocument(id, document))
+        if (id == null || !IsConnectedDocument(id, document) || web.CoreWebView2 is not { } core)
         {
-            ShowMemoRecovery();
+            ShowMemoRecovery(closing: true);
             return false;
         }
         var attempt = new MemoCloseAttempt();
@@ -390,14 +411,16 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     try { Post("workspace-memo-flush-cancel"); }
                     catch (Exception error) when (error is InvalidOperationException or COMException) { }
                 }
-                ShowMemoRecovery();
+                ShowMemoRecovery(closing: true);
             }
         }
     }
 
-    private void ShowMemoRecovery()
+    private void ShowMemoRecovery(bool closing = false)
     {
         if (disposed || memoRecovery == null || memoRecoveryMessage == null || firebase.Uid != AccountUid) return;
+        if (closing && Window.GetWindow(this) is ProPigWindow window)
+            window.RevealWidget();
         SetMemoState(MemoState with { Status = MemoSaveStatus.Attention });
         memoRecoveryMessage.Text = "메모 저장을 확인하지 못했어요. 다시 저장하거나 내용을 복사해 주세요.";
         memoRecovery.Visibility = Visibility.Visible;
@@ -413,8 +436,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     internal void OpenMemoRecovery()
     {
-        if (disposed || memo == null || firebase.Uid != AccountUid) return;
-        if (memoReportedState && requestId is { } id && IsConnectedDocument(id, navigation) && web.CoreWebView2 is { } core)
+        if (disposed || memo == null || firebase.Uid != AccountUid || MemoState.Warning == null) return;
+        if ((memoReportedState || memoReportedLegacyStorage) && requestId is { } id && IsConnectedDocument(id, navigation) && web.CoreWebView2 is { } core)
         {
             try
             {
@@ -431,7 +454,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     {
         if (memoRecoveryMessage == null || disposed || firebase.Uid != AccountUid) return;
         const string copyFailure = "내용을 복사하지 못했어요. 편집기에서 내용을 선택하고 Ctrl+C를 눌러 주세요.";
-        if (requestId is not { } id || web.CoreWebView2 is not { } core || !IsConnectedDocument(id, navigation))
+        if (requestId is not { } id || !IsConnectedDocument(id, navigation) || web.CoreWebView2 is not { } core)
         {
             memoRecoveryMessage.Text = copyFailure;
             return;
@@ -474,7 +497,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             return;
         }
         memoFlush?.Cancel();
-        memoReportedState = false;
+        memoReportedState = memoReportedLegacyStorage = false;
+        if (memo != null) web.Visibility = Visibility.Hidden;
         navigation++;
         requestId = null;
         lastActionId = 0;
@@ -511,6 +535,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         string? attemptId = null;
         string? memoStatus = null;
         MemoEditorState? editorState = null;
+        string? memoTitle = null;
         var supportsOfflineTodo = false;
         var supportsMiraPresentation = false;
         try
@@ -529,6 +554,11 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             if (!Guid.TryParseExact(id, "D", out _)) return;
             if (type == "workspace-memo-state" && atEntry && connected && memo != null && id == requestId)
                 editorState = MemoEditorState.Read(message, memo.Id);
+            if (type == "workspace-memo-storage" && message.TryGetProperty("status", out var storage) &&
+                storage.ValueKind == JsonValueKind.String) memoStatus = storage.GetString();
+            if (type == "workspace-memo-title" && message.TryGetProperty("title", out var rawTitle) &&
+                rawTitle.ValueKind == JsonValueKind.String && rawTitle.GetString() is { Length: <= 64 } title &&
+                !title.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')) memoTitle = title.Trim();
             if (type is "workspace-open" or "pc-widget-action" && message.TryGetProperty("target", out var rawTarget)
                 && rawTarget.ValueKind == JsonValueKind.String) target = rawTarget.GetString();
             if (type == "pc-widget-action" && message.TryGetProperty("actionId", out var rawActionId))
@@ -601,6 +631,15 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     if (editorState.Status == MemoSaveStatus.Normal && memoRecovery != null)
                         memoRecovery.Visibility = Visibility.Collapsed;
                     SetMemoState(editorState);
+                    break;
+                case "workspace-memo-title" when atEntry && connected && !memoReportedState && memo != null && memoTitle != null:
+                    SetMemoState(MemoState with { Title = memoTitle });
+                    break;
+                case "workspace-memo-storage" when atEntry && connected && !memoReportedState && memo != null && memoStatus is "ok" or "local-only" or "needs-check":
+                    memoReportedLegacyStorage = true;
+                    var legacyStatus = memoStatus switch { "local-only" => MemoSaveStatus.Local, "needs-check" => MemoSaveStatus.Attention, _ => MemoSaveStatus.Normal };
+                    SetMemoState(MemoState with { Status = legacyStatus });
+                    if (memoStatus == "ok" && memoRecovery != null) memoRecovery.Visibility = Visibility.Collapsed;
                     break;
                 case "workspace-open" when connected && openMemo != null && target != null && MemoWindowTarget.Parse(target) is { } note:
                     openMemo(note);
@@ -683,9 +722,13 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         catch (Exception e) when (e is COMException or InvalidOperationException) { }
     }
 
-    private bool IsConnectedDocument(string id, int document) =>
-        connected && !disposed && !failed && !lifetime.IsCancellationRequested && id == requestId && document == navigation &&
-        firebase.Uid == AccountUid && IsWorkspacePage(web.CoreWebView2?.Source);
+    private bool IsConnectedDocument(string id, int document)
+    {
+        if (!connected || disposed || failed || lifetime.IsCancellationRequested || id != requestId ||
+            document != navigation || firebase.Uid != AccountUid) return false;
+        try { return IsWorkspacePage(web.CoreWebView2?.Source); }
+        catch (Exception error) when (error is InvalidOperationException or COMException) { return false; }
+    }
 
     private PcLocalMiraBox? ReadLocalMira(bool includeArt)
     {
@@ -814,7 +857,6 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             var payload = JsonSerializer.Serialize(new { type = "workspace-session", version = ProtocolVersion, requestId = id, uid = AccountUid, customToken });
             core.PostWebMessageAsJson(payload);
             tokenDelivered = true;
-            if (memo != null) memoMayHaveEditor = true;
         }
         catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
         {
