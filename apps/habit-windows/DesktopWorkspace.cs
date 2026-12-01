@@ -25,6 +25,10 @@ internal enum DesktopSurface
 
 internal sealed record MemoWindowTarget(string Id, bool Creation)
 {
+    internal string RestoreKey => "memo-note/" + Id + (Creation ? "/new" : "");
+    internal static IEnumerable<MemoWindowTarget> ToRestore(WidgetSelection layout, string uid) =>
+        (layout.OpenWidgets.GetValueOrDefault(uid) ?? []).OfType<string>().Select(Parse)
+            .OfType<MemoWindowTarget>().DistinctBy(note => note.Id);
     internal string Query => "?note=" + Id + (Creation ? "&new=1" : "");
     internal string PlacementId(string uid) => $"memo/{PublicWidgetView.AccountProfileName(uid)}/{Id}";
 

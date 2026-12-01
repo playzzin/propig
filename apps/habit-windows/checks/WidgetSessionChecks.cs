@@ -23,7 +23,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using Shapes = System.Windows.Shapes;
 
-internal static class WidgetSessionChecks
+internal static partial class WidgetSessionChecks
 {
     private const string FixtureUid = "layout-test-account";
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
@@ -79,6 +79,15 @@ internal static class WidgetSessionChecks
         Check(WidgetEntry.ToRestore(choices, null).SequenceEqual([clock]), "A guest may only restore available public widgets.");
         Check(WidgetEntry.ToRestore(choices, "first").SequenceEqual([memo]) && !WidgetEntry.ToRestore(choices, "second").Any(),
             "Remember each account independently without duplicate windows.");
+        var legacyLayout = DesktopLayout.FromLegacy(choices);
+        var oldNote = new MemoWindowTarget("old-note", false);
+        legacyLayout.Placement(oldNote.PlacementId("first")).Left = 90;
+        Check(!MemoWindowTarget.ToRestore(legacyLayout, "first").Any(), "Past placements alone must never reopen a closed note.");
+        legacyLayout.SetOpen(oldNote.RestoreKey, "first", true);
+        legacyLayout.SetOpen("memo-note/invalid/path", "first", true);
+        Check(MemoWindowTarget.ToRestore(legacyLayout, "first").SequenceEqual([oldNote]) &&
+            !MemoWindowTarget.ToRestore(legacyLayout, "second").Any() && WidgetEntry.ToRestore(legacyLayout, "first").SequenceEqual([memo]),
+            "Only valid note keys for the current account may restore as detached windows.");
         memo.SetOpen(choices, "first", false);
         Check(!WidgetEntry.ToRestore(choices, "first").Any() && choices.DesktopWidgets[DesktopSurface.Memo].Left == 32 &&
             choices.Width == 348 && WidgetEntry.ToRestore(choices, null).SequenceEqual([clock]), "Closing one widget must keep other sessions and placements.");
@@ -241,7 +250,7 @@ internal static class WidgetSessionChecks
         var proxy = "http://" + offline.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
-        if (account && phase is "manage" or "offline-manage" or "memo-close")
+        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare")
         {
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
@@ -288,7 +297,9 @@ internal static class WidgetSessionChecks
                     app.Run();
                     return;
                 }
-                var controller = new HabitApp(directory, account && phase is "manage" or "memo-close"
+                var memoRestart = phase is "memo-prepare" or "memo-restore";
+                if (memoRestart) ServeWidgetFixture(account);
+                var controller = new HabitApp(directory, account && (phase is "manage" or "memo-close" || memoRestart)
                     ? (_, _) => Task.FromResult("fixture-session") : null);
                 controller.Attach(app, startup: phase is not ("manage" or "offline-manage"));
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
@@ -300,7 +311,8 @@ internal static class WidgetSessionChecks
                             while (!controller.SessionRestored) await Task.Delay(20);
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
-                        if (phase == "memo-close")
+                        if (memoRestart) await CheckMemoRestart(app, controller, phase, directory);
+                        else if (phase == "memo-close")
                         {
                             ServeWidgetFixture(account);
                             await CheckCaptionClose(app, controller, directory);

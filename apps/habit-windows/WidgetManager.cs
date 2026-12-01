@@ -80,15 +80,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
 
     internal void SetOpen(WidgetSelection choices, string? uid, bool open)
     {
-        if (!CanOpen(uid)) return;
-        var saved = choices.GuestWidgets;
-        if (uid != null && (!choices.OpenWidgets.TryGetValue(uid, out saved) || saved == null))
-        {
-            if (!open) return;
-            choices.OpenWidgets[uid] = saved = new();
-        }
-        if (open) saved.Add(Id);
-        else saved.Remove(Id);
+        if (CanOpen(uid)) choices.SetOpen(Id, uid, open);
     }
 }
 
@@ -118,6 +110,8 @@ internal sealed class WidgetManager : DockPanel
     private readonly Button finishLayout = new() { Content = "배치 완료" };
     private readonly Button cancelLayout = new() { Content = "취소" };
     private readonly TextBlock layoutHint = new() { Text = "제목줄을 끌어 이동하고 모서리로 크기를 조절하세요.", TextWrapping = TextWrapping.Wrap };
+    private readonly ContentControl closedMemoNotice = new() { Visibility = Visibility.Collapsed,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 4, 0, 4) };
 
     internal WidgetManager(Func<IEnumerable<WidgetEntry>> available, Func<WidgetEntry, bool> isOpen,
         Func<WidgetEntry, bool> canOpen, Action<WidgetEntry> activate, Action<WidgetEntry> close,
@@ -195,7 +189,7 @@ internal sealed class WidgetManager : DockPanel
         layoutHint.Margin = new Thickness(0, 0, 0, 5);
         ShowLayoutActions(false, false);
         var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4),
-            Children = { actions, layoutHint, label, search, categories, filters } };
+            Children = { actions, layoutHint, label, search, categories, filters, closedMemoNotice } };
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);
         Children.Add(new Grid { Children = { list, empty } });
@@ -207,6 +201,29 @@ internal sealed class WidgetManager : DockPanel
         editLayout.IsEnabled = haveWindows;
         editLayout.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
         finishLayout.Visibility = cancelLayout.Visibility = layoutHint.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal void ShowClosedMemo(string label, Action reopen, Action dismiss)
+    {
+        var message = new TextBlock { Text = $"방금 닫은 메모 · {label}", TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = label, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("HabitText") };
+        AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
+        var undo = new Button { Content = "다시 열기", Style = (Style)FindResource("HabitButton") };
+        AutomationProperties.SetName(undo, label + " 다시 열기");
+        undo.Click += (_, _) => reopen();
+        var hide = new Button { Content = "×", ToolTip = "알림 닫기", Margin = new Thickness(4, 0, 0, 0), Style = undo.Style };
+        AutomationProperties.SetName(hide, "알림 닫기");
+        hide.Click += (_, _) => dismiss();
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0), Children = { undo, hide } };
+        SetDock(buttons, Dock.Right);
+        closedMemoNotice.Content = new DockPanel { Children = { buttons, message } };
+        closedMemoNotice.Visibility = Visibility.Visible;
+    }
+
+    internal void HideClosedMemo()
+    {
+        closedMemoNotice.Visibility = Visibility.Collapsed;
+        closedMemoNotice.Content = null;
     }
 
     private void AddRow(WidgetEntry entry)

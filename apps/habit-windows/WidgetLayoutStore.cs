@@ -43,6 +43,18 @@ internal class WidgetSelection
 {
     public HashSet<string> GuestWidgets { get; set; } = new();
     public Dictionary<string, HashSet<string>> OpenWidgets { get; set; } = new();
+
+    internal void SetOpen(string key, string? uid, bool open)
+    {
+        var saved = GuestWidgets;
+        if (uid != null && (!OpenWidgets.TryGetValue(uid, out saved) || saved == null))
+        {
+            if (!open) return;
+            OpenWidgets[uid] = saved = new();
+        }
+        if (open) saved.Add(key);
+        else saved.Remove(key);
+    }
 }
 
 internal sealed class DesktopLayout : WidgetSelection
