@@ -1188,7 +1188,7 @@ async function checkResponsiveWidgets() {
 
     await page.evaluate(() => {
       window.memoBridge = new EventTarget();
-      window.memoBridge.postMessage = message => { window.memoReply = message; };
+      window.memoBridge.postMessage = message => { if (message.type === 'workspace-memo-flushed') window.memoReply = message; };
       window.chrome ||= {};
       window.chrome.webview = window.memoBridge;
     });
@@ -1209,6 +1209,11 @@ async function checkResponsiveWidgets() {
     })));
     await page.waitForFunction(() => window.memoReply?.type === 'workspace-memo-flushed');
     assert.equal(await page.evaluate(() => window.memoWrites.at(-1).content), '닫기 직전의 마지막 입력');
+    assert(await editor.evaluate(input => input.readOnly), 'The acknowledged editor must not accept another edit before the native window closes.');
+    await render(page, 'memo-list');
+    await page.getByRole('searchbox', { name: '메모 검색' }).waitFor();
+    await render(page, 'memo-note');
+    await editor.waitFor();
 
     await page.evaluate(() => { window.memoOffline = true; window.memoSnapshot(true); });
     await editor.fill('오프라인에서 쓴 초안');
