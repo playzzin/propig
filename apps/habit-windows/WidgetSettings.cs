@@ -6,6 +6,8 @@ using System.Windows.Media;
 
 namespace ProPig.Habits;
 
+internal enum WidgetSettingsTab { Display, Behavior }
+
 internal sealed class WidgetSettings
 {
     internal WidgetEntry Entry { get; }
@@ -14,6 +16,8 @@ internal sealed class WidgetSettings
     private readonly TextBlock appearanceSummary = new();
     private readonly TextBlock? memoryHelp;
     private readonly Button showWidget;
+    private readonly TabControl tabs = new();
+    private readonly TextBlock saveHint;
     private readonly Dictionary<Size, RadioButton> sizes = new();
     private readonly Dictionary<int, RadioButton> scales = new();
     private readonly Dictionary<string, CheckBox> parts = new();
@@ -38,9 +42,10 @@ internal sealed class WidgetSettings
         showWidget.Click += (_, _) => show();
         DockPanel.SetDock(showWidget, Dock.Right);
         var heading = new DockPanel { Children = { showWidget, title } };
-        var header = new StackPanel { Margin = new Thickness(18, 12, 18, 8), Children = { heading, Hint("변경 즉시 적용 · 자동 저장") } };
+        saveHint = Hint("변경 즉시 적용 · 자동 저장");
+        var header = new StackPanel { Margin = new Thickness(18, 12, 18, 8), Children = { heading, saveHint } };
         DockPanel.SetDock(header, Dock.Top);
-        var tabs = new TabControl { Style = (Style)Window.FindResource("WidgetSettingsTabs") };
+        tabs.Style = (Style)Window.FindResource("WidgetSettingsTabs");
         var display = AddTab("표시 항목");
         var behavior = AddTab("창 동작");
         var appearance = AddTab("모양");
@@ -76,7 +81,7 @@ internal sealed class WidgetSettings
         }
 
         alwaysOnTop = Check("항상 위", value => setWindow(options => options with { AlwaysOnTop = value }));
-        lockPosition = Check("위치 잠금", value => setWindow(options => options with { LockPosition = value }));
+        lockPosition = Check("이동·크기 잠금", value => setWindow(options => options with { LockPosition = value }));
         hideTaskbar = Check("작업 표시줄에서 숨기기", value => setWindow(options => options with { HideFromTaskbar = value }));
         behavior.Children.Add(alwaysOnTop);
         behavior.Children.Add(lockPosition);
@@ -185,14 +190,19 @@ internal sealed class WidgetSettings
         }
     }
 
-    internal void Refresh(DesktopWidgetPlacement placement, Size currentSize, bool isOpen)
+    internal void SelectTab(WidgetSettingsTab tab) => tabs.SelectedIndex = (int)tab;
+
+    internal void Refresh(DesktopWidgetPlacement placement, Size currentSize, bool isOpen, bool editingLayout = false)
     {
+        saveHint.Text = editingLayout ? isOpen ? "위치와 창 크기는 배치 완료를 누르면 저장됩니다."
+            : "창 크기를 배치하려면 먼저 위젯을 여세요." : "변경 즉시 적용 · 자동 저장";
         showWidget.Content = isOpen ? "창 찾기" : "위젯 열기";
         bool matchesPreset = false;
         foreach (var (size, option) in sizes)
         {
             bool selected = Math.Abs(currentSize.Width - size.Width) < 1 && Math.Abs(currentSize.Height - size.Height) < 1;
             option.IsChecked = selected;
+            option.IsEnabled = !placement.Window.LockPosition && (!editingLayout || isOpen);
             matchesPreset |= selected;
         }
         dimensions.Text = $"{(matchesPreset ? "현재 크기" : "사용자 지정")}   {currentSize.Width:0} × {currentSize.Height:0}";

@@ -288,7 +288,7 @@ internal static class WidgetSessionChecks
                     app.Run();
                     return;
                 }
-                var controller = new HabitApp(directory);
+                var controller = new HabitApp(directory, phase == "manage" && account ? (_, _) => Task.FromResult("fixture-session") : null);
                 controller.Attach(app, startup: phase is not ("manage" or "offline-manage"));
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
@@ -392,7 +392,8 @@ internal static class WidgetSessionChecks
             if (phase == "offline-manage")
             {
                 var mira = Find(WidgetEntry.ById("mirabox")!);
-                ProPigWindow.DeviceSettingsCommand.Execute(null, mira);
+                var deviceSettings = mira.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "MiraBox 로컬 설정"));
+                deviceSettings.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, deviceSettings));
                 mira.UpdateLayout();
                 ClickButton(NamedButton(Local("mirabox"), "기기 동기화 켜기"));
                 await WaitFor(() => prefs.Read().SyncDevice, "A safe MiraBox settings command must run for the current protected account.");
@@ -510,6 +511,24 @@ internal static class WidgetSessionChecks
     private const string PcVisibilityTitle = "ProPig PC visibility fixture";
     private const string MiraSessionTitle = "ProPig MiraBox session fixture";
     private const string OfflineTodoTitle = "ProPig offline Todo fixture";
+    private const string MemoHtml = """
+        <!doctype html><html><head><title>Fixture</title></head><body><textarea data-memo-editor></textarea>
+        <p data-widget-part="memo-editor-status">Status</p><script>
+        const requestId = crypto.randomUUID(), bridge = chrome.webview, editor = document.querySelector('textarea');
+        const key = 'saved:' + location.search;
+        editor.value = localStorage.getItem(key) || '';
+        function post(type, fields) { bridge.postMessage({type, version: 1, requestId, ...fields}); }
+        bridge.addEventListener('message', ({data}) => {
+          if (data.requestId !== requestId) return;
+          if (data.type === 'workspace-session') { window.sessionReady = true; post('workspace-connected'); }
+          if (data.type === 'workspace-memo-flush') {
+            if (!window.blockSave) localStorage.setItem(key, editor.value);
+            post('workspace-memo-flushed', {attemptId: data.attemptId, status: window.blockSave ? 'blocked' : 'saved'});
+          }
+        });
+        post('workspace-ready');
+        </script></body></html>
+        """;
     private const string PcVisibilityHtml = """
         <!doctype html><script>
         const requestId = crypto.randomUUID();
@@ -553,9 +572,7 @@ internal static class WidgetSessionChecks
                         _ => uri == ClockPage
                     };
                     if (!match) return;
-                    var html = title is PcVisibilityTitle or MiraSessionTitle or OfflineTodoTitle ? PcVisibilityHtml : account
-                        ? "<!doctype html><html><head><title>Fixture</title></head><body><textarea data-memo-editor></textarea><p data-widget-part='memo-editor-status'>Status</p></body></html>"
-                        : ClockHtml;
+                    var html = title is PcVisibilityTitle or MiraSessionTitle or OfflineTodoTitle ? PcVisibilityHtml : account ? MemoHtml : ClockHtml;
                     request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK",
                         "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
                 };
@@ -636,12 +653,26 @@ internal static class WidgetSessionChecks
         try
         {
             window.UseWidgetFrame();
-            window.AddWidgetMenu(WidgetEntry.ForSurface(DesktopSurface.MiraBox), () => { }, () => { }, () => { }, () => { }, () => [], () => { });
+            window.AddWidgetMenu(WidgetEntry.ForSurface(DesktopSurface.MiraBox), () => { }, _ => { }, () => { }, () => { }, _ => { }, () => [], () => { });
             window.ApplyPresentation(new DesktopWidgetPlacement());
             window.Show();
             var local = Visuals<LocalPcWidgetView>(window).Single();
             await WaitFor(() => local.IsVisible && Visuals<Button>(local).Any(button => button.IsEnabled &&
                 AutomationProperties.GetName(button) == "다음 프로필 목록"), "MiraBox fallback scene pager did not open.");
+            // First navigation retires old renderer state. Start paging after the fixture document
+            // has loaded but before it acknowledges the session and replaces the native deck.
+            var view = Visuals<WebView2>(window).Single();
+            async Task Wait(string expression)
+            {
+                var deadline = Stopwatch.StartNew();
+                while (deadline.Elapsed < TimeSpan.FromSeconds(15))
+                {
+                    if (view.CoreWebView2 is { } core && await core.ExecuteScriptAsync(expression) == "true") return;
+                    await Task.Delay(45);
+                }
+                throw new InvalidOperationException($"MiraBox WebView fixture did not reach {expression}.");
+            }
+            await Wait("window.sessionReady === true");
             bool ShowsLocation(string location) => Visuals<TextBlock>(local).Any(label => label.IsVisible &&
                 (label.Text == location || label.ToolTip is string details && details.Split('\n').Contains(location)));
             bool HasIndicator<T>(string name) where T : Shapes.Shape =>
@@ -669,9 +700,14 @@ internal static class WidgetSessionChecks
             Check(NamedButton(local, "Scene 02 · 선택됨").IsVisible && NamedButton(local, "Scene 06").IsVisible,
                 "One step reveals profiles 2–6 without selecting or switching the hardware.");
             for (var step = 1; step < 13; step++) ClickButton(NamedButton(local, "다음 프로필 목록"));
+            await WaitFor(() => !local.IsRunning && NamedButton(local, "Scene 18").IsEnabled, "Scene 18 must be ready for input.");
             ClickButton(NamedButton(local, "Scene 18"));
-            await WaitFor(() => ShowsLocation("위젯 표시 · Scene 18 · 1 / 1 페이지") && ShowsLocation(activeLabel) &&
-                HasIndicator<Shapes.Rectangle>("Scene 18 · 선택됨"), "The WPF pager keeps both locations visible when the active tab is off-screen.");
+            await WaitFor(() =>
+            {
+                window.UpdateLayout();
+                return ShowsLocation("위젯 표시 · Scene 18 · 1 / 1 페이지") && ShowsLocation(activeLabel) &&
+                    HasIndicator<Shapes.Rectangle>("Scene 18 · 선택됨");
+            }, "The WPF pager keeps both locations visible when the active tab is off-screen.");
             var webKey = NamedButton(local, "2 · example.invalid");
             var missingKey = NamedButton(local, "4 · 앱");
             var hardwareKey = NamedButton(local, "5 · 단축키");
@@ -718,18 +754,6 @@ internal static class WidgetSessionChecks
             Check(launches[1].ArgumentList.SequenceEqual(["--new-window", "https://example.invalid/fixture"]),
                 "The bundled renderer opens the validated pinned web key on the selected monitor.");
 
-            var view = Visuals<WebView2>(window).Single();
-            async Task Wait(string expression)
-            {
-                var deadline = Stopwatch.StartNew();
-                while (deadline.Elapsed < TimeSpan.FromSeconds(15))
-                {
-                    if (view.CoreWebView2 is { } core && await core.ExecuteScriptAsync(expression) == "true") return;
-                    await Task.Delay(45);
-                }
-                throw new InvalidOperationException($"MiraBox WebView fixture did not reach {expression}.");
-            }
-            await Wait("window.sessionReady === true");
             var core = view.CoreWebView2;
             await core.ExecuteScriptAsync("post('workspace-connected'); post('pc-widget-read');");
             await Wait("""
@@ -938,13 +962,13 @@ internal static class WidgetSessionChecks
             var last = Bounds((FrameworkElement)skin.Keys.Children[31]);
             var monitors = Bounds(skin.Monitors);
             var footer = Bounds(skin.Footer);
-            Check(Math.Abs(window.ActualWidth - extent.Width) < 27 && Math.Abs(window.ActualHeight - extent.Height) < 33,
+            Check(Math.Abs(window.ActualWidth - extent.Width) < 27 && Math.Abs(window.ActualHeight - extent.Height) < 56,
                 $"The dedicated skin must fill the native client at {size}, actual {extent}.");
             Check(first.Left is >= 0 and < 12 && extent.Width - last.Right is >= -1 and < 12 &&
                 last.Height > 12 && last.Width > 12 && last.Bottom <= monitors.Top + 1 && monitors.Top - last.Bottom < 14 &&
                 footer.Top >= monitors.Bottom - 1 && extent.Height - footer.Bottom is >= -1 and < 12,
                 $"The XL keys must reach both sides and meet the monitor row and footer at {size}: {first}; {last}; {monitors}; {footer}.");
-            foreach (var button in new[] { skin.Gear, skin.Dismiss, (Button)skin.Keys.Children[1] })
+            foreach (var button in new[] { skin.Follow, skin.Reload, (Button)skin.Keys.Children[1] })
             {
                 var bounds = Bounds(button);
                 var hit = skin.InputHitTest(new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2)) as DependencyObject;
@@ -979,6 +1003,72 @@ internal static class WidgetSessionChecks
             var actual = SendMessage(hwnd, 0x0084, 0, position); // WM_NCHITTEST
             Check(actual == hit, $"Resize point ({x}, {y}) returned {actual} instead of {hit}.");
         }
+    }
+
+    private static async Task CheckLayoutEditing(WidgetManager manager, HabitApp controller, ProPigWindow clock,
+        ProPigWindow other, string otherId, string directory)
+    {
+        var store = new WidgetLayoutStore(directory, null);
+        Button Button(string label) => Visuals<Button>(manager).Single(button => Equals(button.Content, label));
+        static Rect Saved(DesktopLayout layout, string id)
+        {
+            var p = layout.Placement(id);
+            return new Rect(p.Left!.Value, p.Top!.Value, p.Width!.Value, p.Height!.Value);
+        }
+        static bool Same(Rect a, Rect b) => (a.TopLeft - b.TopLeft).Length < 2 &&
+            Math.Abs(a.Width - b.Width) < 1 && Math.Abs(a.Height - b.Height) < 1;
+        var edit = Button("배치 편집");
+        var done = Button("배치 완료");
+        var cancel = Button("취소");
+        other.Left = other.MonitorWorkArea().Left + 36;
+        other.Top = other.MonitorWorkArea().Top + 40;
+        var start = clock.WidgetBounds;
+        var otherStart = other.WidgetBounds;
+        ClickButton(edit);
+        Check(clock.IsEditingLayout && other.IsEditingLayout && done.IsVisible, "Edit must reach every live window.");
+        clock.SetWidgetCollapsed(true);
+        var preset = clock.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "창 크기"))
+            .Items.OfType<MenuItem>().Single(item => Equals(item.Header, "넓게"));
+        preset.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, preset));
+        other.Width += 33;
+        clock.Left += clock.Left > clock.MonitorWorkArea().Left + 100 ? -24 : 24;
+        SendMessage(new WindowInteropHelper(clock).Handle, 0x0232, 0, 0); // Native drag exit.
+        ProPigWindow.ToggleWidgetPinCommand.Execute(null, other);
+        await Task.Delay(650);
+        var during = store.ReadOrUpdate();
+        Check(Same(Saved(during, "clock"), start) && Same(Saved(during, otherId), otherStart) && other.Topmost,
+            "Preset, native drag exit, timer and explicit option save must not write draft bounds.");
+        ClickButton(cancel);
+        Check(clock.IsWidgetCollapsed && !clock.IsEditingLayout && other.Topmost &&
+            Same(clock.WidgetBounds, start) && Same(other.WidgetBounds, otherStart),
+            "Cancel restores only geometry, including the folded window's expanded dimensions.");
+        ProPigWindow.ToggleWidgetPinCommand.Execute(null, other);
+        ClickButton(edit);
+        preset.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, preset));
+        other.Width += 57;
+        var changed = clock.WidgetBounds;
+        var otherChanged = other.WidgetBounds;
+        store.ReadOrUpdate(layout => layout.Placement("guide").ScalePercent = 115);
+        ClickButton(done);
+        var committed = store.ReadOrUpdate();
+        Check(Same(Saved(committed, "clock"), changed) && Same(Saved(committed, otherId), otherChanged) &&
+            committed.Placement("clock").MonitorAnchor?.IsValid == true && committed.Placement("guide").ScalePercent == 115,
+            "Done merges just the changed anchored rectangles, including expanded height.");
+        clock.SetWidgetCollapsed(false);
+        ClickButton(edit);
+        controller.ActivatePanel("calendar");
+        var calendar = Application.Current.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == "달력");
+        Check(calendar.IsEditingLayout, "A newly opened widget joins an active layout edit.");
+        calendar.Width += 27;
+        calendar.RequestClose();
+        other.Width += 45;
+        Application.Current.MainWindow.Close();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(!other.IsEditingLayout && Same(other.WidgetBounds, otherChanged) && !calendar.IsLoaded &&
+            !Application.Current.Windows.OfType<ProPigWindow>().Any(w => w.SurfaceName == "달력"),
+            $"Manager close must cancel the draft: editing={other.IsEditingLayout}, geometry={other.WidgetBounds}, expected={otherChanged}, calendar loaded={calendar.IsLoaded}.");
+        controller.ActivatePanel("main");
+        Console.WriteLine("PASS WPF draft isolation across timer/native/setting saves, folded multi-window commit, cancel and manager close.");
     }
 
     private static async Task CheckGuestDocument(Window window, Action restoreForecast)
@@ -1132,8 +1222,7 @@ internal static class WidgetSessionChecks
                 controller.ActivatePanel("mirabox");
                 var deck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
                 var work = deck.MonitorWorkArea();
-                var expected = new Size(Math.Min(802 + 2 * ProPigWindow.ResizeBorder, work.Width),
-                    Math.Min(514 + ProPigWindow.BottomResizeInset, work.Height));
+                var expected = WidgetPresentation.FitSize(WidgetEntry.ById("mirabox")!, new Size(818, 528), work.Size);
                 Check(deck.WidgetBounds.Size == expected && work.Contains(deck.WidgetBounds),
                     "MiraBox fits the 802×514 skin inside the resize edges and the monitor work area.");
                 var dpi = VisualTreeHelper.GetDpi(deck);
@@ -1143,14 +1232,10 @@ internal static class WidgetSessionChecks
                     "The landscape dimensions map to the monitor's physical pixel scale.");
                 deck.UpdateLayout();
                 var frame = (FrameworkElement)deck.Template.FindName("TitleBar", deck);
-                Check(deck.HasMiraSkinFrame && !frame.IsVisible && deck.ContextMenu.Items.OfType<MenuItem>().Any(item =>
-                    Equals(item.Header, "MiraBox 로컬 설정")), "The expanded skin supplies its own header and exposes local settings in the menu.");
+                Check(deck.HasMiraSkinFrame && frame.IsVisible && deck.ContextMenu.Items.OfType<MenuItem>().Any(item =>
+                    Equals(item.Header, "MiraBox 로컬 설정")), "The dedicated deck shares the widget caption and retains device settings.");
                 deck.SetWidgetCollapsed(true);
                 deck.UpdateLayout();
-                var deckDeviceSettings = (Button)deck.Template.FindName("DeviceSettingsButton", deck);
-                Check(deckDeviceSettings is { IsVisible: true, IsEnabled: true, Focusable: true } &&
-                    AutomationProperties.GetName(deckDeviceSettings) == "MiraBox 로컬 설정",
-                    "MiraBox exposes its local settings in the collapsed caption.");
                 var deckPin = (Button)deck.Template.FindName("PinButton", deck);
                 var native = new WindowInteropHelper(deck).Handle;
                 bool IsPinned() => (GetWindowLong(native, -20) & 8) != 0;
@@ -1317,6 +1402,9 @@ internal static class WidgetSessionChecks
                 await WaitForMemoPresentation(firstNote, configured: false);
                 await WaitForMemoPresentation(secondNote, configured: false);
                 var firstSize = firstNote.WidgetBounds.Size;
+                var noteWeb = Visuals<WebView2>(firstNote).Single();
+                await WaitFor(() => firstNote.IsVisible && noteWeb.IsVisible, "The connected note editor must be visible.");
+                await noteWeb.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value = 'fixture draft'");
                 var secondSize = secondNote.WidgetBounds.Size;
                 firstNote.SetWidgetCollapsed(true);
                 Click(Item("열린 위젯 모두 접기"));
@@ -1338,7 +1426,7 @@ internal static class WidgetSessionChecks
                 Press(Visuals<RadioButton>(noteSettings).Single(option => AutomationProperties.GetName(option) == "창 불투명도 85%"));
                 SettingsTab(noteSettings, "창 동작");
                 Display(noteSettings, "항상 위", true);
-                Display(noteSettings, "위치 잠금", true);
+                Display(noteSettings, "이동·크기 잠금", true);
                 Display(noteSettings, "위젯 도구 모음", false);
                 SettingsTab(noteSettings, "표시 항목");
                 Display(noteSettings, "저장 상태", false);
@@ -1359,11 +1447,10 @@ internal static class WidgetSessionChecks
                     noteLayout.Placement(firstTarget.PlacementId("other")).ScalePercent == 100 &&
                     noteLayout.Placement(secondTarget.PlacementId(FixtureUid)).ScalePercent == 100,
                     "Memo options persist under the existing account and note key only.");
-                var noteWeb = Visuals<WebView2>(firstNote).Single();
                 Check((GetWindowLong(noteHandle, -20) & 0x20) == 0 &&
                     await noteWeb.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').focus(); document.activeElement.matches('textarea')") == "true",
                     "Position locking must retain interactive WebView2 content.");
-                var lockItem = firstNote.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "위치 잠금"));
+                var lockItem = firstNote.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이동·크기 잠금"));
                 Click(lockItem);
                 Check(!new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement(firstTarget.PlacementId(FixtureUid)).Window.LockPosition,
                     "The locked widget's own menu must still unlock it.");
@@ -1379,6 +1466,15 @@ internal static class WidgetSessionChecks
                     note.RequestClose();
                     await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 }
+                await noteWeb.CoreWebView2.ExecuteScriptAsync("window.blockSave = true");
+                list.UpdateLayout();
+                var noteRow = list.Items.Cast<ListBoxItem>().Single(item => item.Tag is WidgetEntry note && note.Id == firstTarget.PlacementId(FixtureUid));
+                list.ScrollIntoView(noteRow);
+                list.UpdateLayout();
+                ClickButton(NamedButton(noteRow, firstNote.SurfaceName + " 닫기"));
+                await WaitFor(() => Visuals<TextBlock>(firstNote).Any(label => label.IsVisible && label.Text.StartsWith("메모 저장을 확인하지 못했어요")),
+                    "Closing a note via the manager must wait for save and keep a blocked editor open.");
+                await noteWeb.CoreWebView2.ExecuteScriptAsync("window.blockSave = false");
                 await CloseNote(firstNote);
                 Check(Notes().Single() == secondNote, "Closing a note must leave other notes open.");
                 controller.OpenMemoWindow(firstTarget);
@@ -1388,6 +1484,8 @@ internal static class WidgetSessionChecks
                     Math.Abs(reopenedNote.Width - 338) < 2 && Math.Abs(reopenedNote.Height - 272) < 2 && reopenedNote.Topmost,
                     "Each note must retain its size and placement when reopened.");
                 await WaitForMemoPresentation(reopenedNote, configured: true);
+                Check(await Visuals<WebView2>(reopenedNote).Single().CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value") ==
+                    "\"fixture draft\"", "Reopen must recover the exact editor value flushed before close.");
                 await CloseNote(reopenedNote);
                 await CloseNote(secondNote);
 
@@ -1483,6 +1581,39 @@ internal static class WidgetSessionChecks
                 caption.ActualWidth >= 26 && caption.TranslatePoint(new Point(), clockWindow).X + caption.ActualWidth < clockWindow.ActualWidth,
                 "The compact caption needs an accessible, clickable settings button even at minimum width.");
             var pin = (Button)clockWindow.Template.FindName("PinButton", clockWindow);
+            var menu = clockWindow.ContextMenu.Items.OfType<MenuItem>().ToArray();
+            MenuItem Command(string label) => menu.Single(item => Equals(item.Header, label));
+            var sizeMenu = Command("창 크기");
+            var wide = sizeMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "넓게"));
+            Click(wide);
+            var wideSize = clockWindow.WidgetBounds.Size;
+            Check(wideSize == WidgetPresentation.Sizes(WidgetEntry.ById("clock")!)[2].Size,
+                "The window menu uses the same per-widget presets as settings.");
+            Click(Command("이동·크기 잠금"));
+            Click(wide);
+            Click(sizeMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "작게")));
+            Click(Command("창 동작 설정"));
+            var behaviorEditor = Find("시계·날씨 · 위젯 설정")!;
+            behaviorEditor.UpdateLayout();
+            Check(Visuals<TabControl>(behaviorEditor).Single().SelectedItem is TabItem { Header: "창 동작" } &&
+                !Visuals<RadioButton>(behaviorEditor).Single(option => Equals(option.Content, "작게")).IsEnabled &&
+                clockWindow.WidgetBounds.Size == wideSize, "Locked presets must be blocked in the settings and in the widget.");
+            ProPigWindow.WidgetSettingsCommand.Execute(null, clockWindow);
+            Check(Visuals<TabControl>(behaviorEditor).Single().SelectedItem is TabItem { Header: "표시 항목" },
+                "The gear selects display in the existing settings window.");
+            behaviorEditor.Close();
+            var unlock = (Button)clockWindow.Template.FindName("UnlockButton", clockWindow);
+            Check(unlock.IsVisible && unlock.IsEnabled && clockWindow.IsLayoutLocked,
+                "The caption exposes unlock even with the toolbar hidden.");
+            int Hit(double x, double y)
+            {
+                var p = clockWindow.PointToScreen(new Point(x, y));
+                return (int)SendMessage(new WindowInteropHelper(clockWindow).Handle, 0x0084, 0, ((int)p.Y << 16) | ((int)p.X & 0xffff));
+            }
+            Check(Hit(4, 100) == 1, "The locked edge must no longer advertise a native resize target.");
+            ProPigWindow.ToggleLayoutLockCommand.Execute(null, clockWindow);
+            clockWindow.UpdateLayout();
+            Check(!clockWindow.IsLayoutLocked && Hit(4, 100) == 10 && Hit(38, 20) == 2, "Unlock restores the native edge and draggable title.");
             Check(pin.IsVisible && AutomationProperties.GetName(pin) == "항상 위 켜기", "The compact caption must expose its pin.");
             var pinAction = (IInvokeProvider)new ButtonAutomationPeer(pin).GetPattern(PatternInterface.Invoke);
             pinAction.Invoke();
@@ -1508,6 +1639,8 @@ internal static class WidgetSessionChecks
             Display(settings, "작업 표시줄에서 숨기기", true);
             Check(!clockWindow.ShowInTaskbar && GetLayeredWindowAttributes(clockHandle, out _, out opacity, out _) && opacity == 217,
                 "Hiding a widget from the taskbar must preserve its opacity.");
+            controller.ActivatePanel("clock");
+            Check(Clock() == clockWindow && !clockWindow.ShowInTaskbar, "Find must retain the same taskbar-hidden window.");
             Display(settings, "작업 표시줄에서 숨기기", false);
             SettingsTab(settings, "모양");
             Press(OpacityOption(100));
@@ -1524,6 +1657,12 @@ internal static class WidgetSessionChecks
             Check(clockWindow is { IsWidgetCollapsed: true, ActualHeight: < 60 } && !content.IsVisible &&
                 AutomationProperties.GetName(fold) == "창 펼치기" && clockWindow.WidgetBounds.Size == expanded.Size,
                 "Folding must keep the header and the saved expanded dimensions while hiding the client area.");
+            ClickButton(action);
+            Check(Clock() == clockWindow && clockWindow.IsWidgetCollapsed && AutomationProperties.GetName(row).EndsWith("접힘"),
+                "Finding a folded window preserves its state and exposes its separate expand action.");
+            ClickButton(NamedButton(row, "시계·날씨 펼치기"));
+            Check(!clockWindow.IsWidgetCollapsed, "The manager expands the same window.");
+            clockWindow.SetWidgetCollapsed(true);
             toggleCollapse.Invoke();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(!clockWindow.IsWidgetCollapsed && content.IsVisible &&
@@ -1541,6 +1680,7 @@ internal static class WidgetSessionChecks
             Check(Find("그뚠뎃 달력 위젯") == null && Clock() != null, "Toggling a second widget must not affect the first.");
             Click(Item(secondLabel));
             var second = SecondWindow()!;
+            await CheckLayoutEditing(manager, controller, clockWindow, (ProPigWindow)second, secondId, directory);
             second.Left = SystemParameters.WorkArea.Left + 117;
             second.Top = SystemParameters.WorkArea.Top + 83;
             second.Width = 410;
@@ -1643,6 +1783,21 @@ internal static class WidgetSessionChecks
         else if (phase == "empty")
         {
             Check(!app.Windows.Cast<Window>().Any(w => w.IsVisible), "With no loaded widgets, startup should remain in the tray.");
+            if (account)
+            {
+                controller.ActivatePanel("main");
+                controller.ActivatePanel("system");
+                var system = (ProPigWindow)Find("그뚠뎃 시스템 정보 위젯")!;
+                main.UpdateLayout();
+                var manager = Visuals<WidgetManager>(main).Single();
+                var before = system.WidgetBounds;
+                ClickButton(Visuals<Button>(manager).Single(button => Equals(button.Content, "배치 편집")));
+                system.Width += 65;
+                ClickButton(Visuals<Button>(main).Single(button => button.IsVisible && Equals(button.Content, "로그아웃")));
+                await WaitFor(() => !system.IsLoaded && !system.IsEditingLayout, "Sign-out must retire this account's draft before closing its widgets.");
+                Check(Math.Abs(new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement("system").Width!.Value - before.Width) < 1,
+                    "An unconfirmed account rectangle must never reach the next session.");
+            }
             app.Shutdown();
         }
         else throw new ArgumentOutOfRangeException(nameof(phase));

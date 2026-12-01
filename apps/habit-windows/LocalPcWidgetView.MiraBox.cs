@@ -35,15 +35,6 @@ internal sealed partial class LocalPcWidgetView
                 ProPigWindow.WidgetSettingsCommand.Execute(null, owner);
             else OpenSettings();
         };
-        void Move(object sender, MouseButtonEventArgs e)
-        {
-            if (owner == null || e.ChangedButton != MouseButton.Left || placement?.Window.LockPosition == true) return;
-            if (e.ClickCount == 2) owner.SetWidgetCollapsed(true);
-            else if (e.LeftButton == MouseButtonState.Pressed) owner.DragMove();
-            e.Handled = true;
-        }
-        view.DragGrip.MouseLeftButtonDown += Move;
-        view.StatusText.MouseLeftButtonDown += Move;
         view.Profiles.PreviewMouseWheel += (_, e) => Wheel(e, true);
         view.ProfileArrows.PreviewMouseWheel += (_, e) => Wheel(e, true);
         view.Monitors.PreviewMouseWheel += (_, e) => Wheel(e, false);

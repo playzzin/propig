@@ -107,12 +107,19 @@ internal sealed class WidgetManager : DockPanel
     private readonly Func<WidgetEntry, bool> isPinned;
     private readonly Action<WidgetEntry> pin;
     private readonly Action<WidgetEntry> configure;
-    private readonly Dictionary<WidgetEntry, (ListBoxItem Item, TextBlock Status, Button Action, Button Close, Button Pin, Button Settings)> rows = new();
+    private readonly Func<WidgetEntry, bool> isCollapsed;
+    private readonly Action<WidgetEntry> expand;
+    private readonly Dictionary<WidgetEntry, (ListBoxItem Item, TextBlock Status, Button Action, Button Expand, Button Close, Button Pin, Button Settings)> rows = new();
     private readonly Dictionary<string, ListBoxItem> headings = new();
+    private readonly Button editLayout = new() { Content = "배치 편집" };
+    private readonly Button finishLayout = new() { Content = "배치 완료" };
+    private readonly Button cancelLayout = new() { Content = "취소" };
+    private readonly TextBlock layoutHint = new() { Text = "제목줄을 끌어 이동하고 모서리로 크기를 조절하세요.", TextWrapping = TextWrapping.Wrap };
 
     internal WidgetManager(Func<IEnumerable<WidgetEntry>> available, Func<WidgetEntry, bool> isOpen,
         Func<WidgetEntry, bool> canOpen, Action<WidgetEntry> activate, Action<WidgetEntry> close,
-        Func<WidgetEntry, bool> isPinned, Action<WidgetEntry> pin, Action<WidgetEntry> configure)
+        Func<WidgetEntry, bool> isPinned, Action<WidgetEntry> pin, Action<WidgetEntry> configure,
+        Func<WidgetEntry, bool> isCollapsed, Action<WidgetEntry> expand, Action beginEdit, Action<bool> finishEdit)
     {
         this.available = available;
         this.isOpen = isOpen;
@@ -122,6 +129,8 @@ internal sealed class WidgetManager : DockPanel
         this.isPinned = isPinned;
         this.pin = pin;
         this.configure = configure;
+        this.isCollapsed = isCollapsed;
+        this.expand = expand;
         AutomationProperties.SetName(list, "위젯과 전체 화면 도구");
         list.ItemContainerStyle = (Style)FindResource("WidgetManagerRow");
         list.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), FindResource("HabitScrollBar"));
@@ -168,11 +177,32 @@ internal sealed class WidgetManager : DockPanel
             categories.Children.Add(choice);
         }
         var filters = new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { openOnly, count } };
-        var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4), Children = { label, search, categories, filters } };
+        var actions = new WrapPanel { Children = { editLayout, finishLayout, cancelLayout } };
+        foreach (Button button in actions.Children)
+        {
+            button.Style = (Style)FindResource(button == finishLayout ? "HabitPrimaryButton" : "HabitButton");
+            button.Margin = new Thickness(0, 0, 6, 3);
+        }
+        editLayout.Click += (_, _) => beginEdit();
+        finishLayout.Click += (_, _) => finishEdit(true);
+        cancelLayout.Click += (_, _) => finishEdit(false);
+        AutomationProperties.SetName(cancelLayout, "배치 편집 취소");
+        layoutHint.Foreground = count.Foreground;
+        layoutHint.Margin = new Thickness(0, 0, 0, 5);
+        ShowLayoutActions(false, false);
+        var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4),
+            Children = { actions, layoutHint, label, search, categories, filters } };
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);
         Children.Add(new Grid { Children = { list, empty } });
         Refresh();
+    }
+
+    internal void ShowLayoutActions(bool editing, bool haveWindows)
+    {
+        editLayout.IsEnabled = haveWindows;
+        editLayout.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        finishLayout.Visibility = cancelLayout.Visibility = layoutHint.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void AddRow(WidgetEntry entry)
@@ -186,16 +216,24 @@ internal sealed class WidgetManager : DockPanel
         var closeButton = new Button { Content = "닫기", Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
         AutomationProperties.SetName(closeButton, entry.Label + " 닫기");
         closeButton.Click += (_, _) => close(entry);
+        var expandButton = new Button { Content = "펼치기", Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
+        AutomationProperties.SetName(expandButton, entry.Label + " 펼치기");
+        expandButton.Click += (_, _) => expand(entry);
         var pinButton = new Button { Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
         pinButton.Click += (_, _) => pin(entry);
         var settings = new Button { Content = "설정", Margin = new Thickness(6, 0, 0, 0), Style = action.Style };
         AutomationProperties.SetName(settings, entry.Label + " 설정");
         settings.Click += (_, _) => configure(entry);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 0, 0), Children = { action, closeButton, pinButton, settings } };
-        DockPanel.SetDock(buttons, Dock.Right);
-        var row = new ListBoxItem { Tag = entry, Content = new DockPanel { Children = { buttons, text } } };
-        rows.Add(entry, (row, status, action, closeButton, pinButton, settings));
+        var buttons = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(6, 0, 0, 0), Children = { action, expandButton, closeButton, pinButton, settings } };
+        var line = new Grid();
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 86 });
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+        Grid.SetColumn(buttons, 1);
+        line.Children.Add(text);
+        line.Children.Add(buttons);
+        var row = new ListBoxItem { Tag = entry, Content = line };
+        rows.Add(entry, (row, status, action, expandButton, closeButton, pinButton, settings));
     }
 
     internal void Refresh()
@@ -222,6 +260,7 @@ internal sealed class WidgetManager : DockPanel
         foreach (var (entry, row) in rows)
         {
             var active = isOpen(entry);
+            var folded = active && isCollapsed(entry);
             var allowed = canOpen(entry);
             var pinned = allowed && isPinned(entry);
             if (active) opened++;
@@ -230,10 +269,11 @@ internal sealed class WidgetManager : DockPanel
             if (show) visible++;
             groups[active ? "열린 위젯" : entry.Category].Add(row.Item);
             row.Item.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            row.Status.Text = active ? "열림" : allowed ? "닫힘" : "로그인 필요";
+            row.Status.Text = folded ? "접힘" : active ? "열림" : allowed ? "닫힘" : "로그인 필요";
             row.Status.Foreground = (Brush)FindResource(active ? "HabitMint" : "HabitMuted");
             row.Action.Content = active ? "창 찾기" : allowed ? "열기" : "로그인 후 열기";
             row.Close.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            row.Expand.Visibility = folded ? Visibility.Visible : Visibility.Collapsed;
             row.Pin.Content = pinned ? "항상 위 켜짐" : "항상 위";
             row.Pin.Foreground = (Brush)FindResource(pinned ? "HabitMint" : "HabitMuted");
             row.Pin.IsEnabled = allowed;

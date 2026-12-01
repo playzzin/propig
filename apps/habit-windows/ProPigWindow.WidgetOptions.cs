@@ -79,48 +79,21 @@ internal sealed partial class ProPigWindow
     public static readonly DependencyProperty HasWidgetBackdropProperty = HasWidgetBackdropPropertyKey.DependencyProperty;
     public bool HasWidgetBackdrop => (bool)GetValue(HasWidgetBackdropProperty);
 
-    private static bool SnapMovingWidget(nint pointer, IEnumerable<Window> peers)
+    private static bool SnapMovingWidget(nint pointer, IEnumerable<Window> peers, WidgetSnapGuides guides)
     {
         if (pointer == 0) return false;
-        var bounds = Marshal.PtrToStructure<NativeRect>(pointer);
-        var rectangle = System.Drawing.Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
-        var work = System.Windows.Forms.Screen.FromRectangle(rectangle).WorkingArea;
-        var horizontal = 0;
-        var vertical = 0;
-        var horizontalDistance = 13;
-        var verticalDistance = 13;
-        static void Candidate(int offset, ref int closest, ref int distance)
-        {
-            var current = Math.Abs(offset);
-            if (current >= distance) return;
-            closest = offset;
-            distance = current;
-        }
-
-        Candidate(work.Left - bounds.Left, ref horizontal, ref horizontalDistance);
-        Candidate(work.Right - bounds.Right, ref horizontal, ref horizontalDistance);
-        Candidate(work.Top - bounds.Top, ref vertical, ref verticalDistance);
-        Candidate(work.Bottom - bounds.Bottom, ref vertical, ref verticalDistance);
-        foreach (var peer in peers)
-        {
-            if (!GetWindowRect(new WindowInteropHelper(peer).Handle, out var other)) continue;
-            if (bounds.Top <= other.Bottom + 12 && bounds.Bottom >= other.Top - 12)
-            {
-                Candidate(other.Left - bounds.Right, ref horizontal, ref horizontalDistance);
-                Candidate(other.Right - bounds.Left, ref horizontal, ref horizontalDistance);
-            }
-            if (bounds.Left <= other.Right + 12 && bounds.Right >= other.Left - 12)
-            {
-                Candidate(other.Top - bounds.Bottom, ref vertical, ref verticalDistance);
-                Candidate(other.Bottom - bounds.Top, ref vertical, ref verticalDistance);
-            }
-        }
-        if (horizontal == 0 && vertical == 0) return false;
-        bounds.Left += horizontal;
-        bounds.Right += horizontal;
-        bounds.Top += vertical;
-        bounds.Bottom += vertical;
-        Marshal.StructureToPtr(bounds, pointer, false);
+        var native = Marshal.PtrToStructure<NativeRect>(pointer);
+        var work = System.Windows.Forms.Screen.FromRectangle(
+            System.Drawing.Rectangle.FromLTRB(native.Left, native.Top, native.Right, native.Bottom)).WorkingArea;
+        var snap = WidgetSnap.Calculate(native.Rectangle, new Rect(work.X, work.Y, work.Width, work.Height),
+            peers.Select(WidgetScreenBounds));
+        guides.Show(snap);
+        if (snap.Bounds == native.Rectangle) return false;
+        native.Left = (int)snap.Bounds.Left;
+        native.Top = (int)snap.Bounds.Top;
+        native.Right = (int)snap.Bounds.Right;
+        native.Bottom = (int)snap.Bounds.Bottom;
+        Marshal.StructureToPtr(native, pointer, false);
         return true;
     }
 

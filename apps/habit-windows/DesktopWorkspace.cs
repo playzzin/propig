@@ -229,7 +229,6 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             if (core == null || lifetime.IsCancellationRequested) return;
             if (surface == DesktopSurface.MiraBox)
             {
-                core.Settings.IsNonClientRegionSupportEnabled = true;
                 await core.AddScriptToExecuteOnDocumentCreatedAsync("Object.defineProperty(window, '__geuttunMiraSkinFrame', {value:true});");
             }
             core.NewWindowRequested += (_, e) =>
