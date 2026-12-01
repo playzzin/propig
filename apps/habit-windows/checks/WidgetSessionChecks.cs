@@ -675,6 +675,16 @@ internal static class WidgetSessionChecks
             await Wait("window.sessionReady === true");
             bool ShowsLocation(string location) => Visuals<TextBlock>(local).Any(label => label.IsVisible &&
                 (label.Text == location || label.ToolTip is string details && details.Split('\n').Contains(location)));
+            async Task WaitForDeck(Func<bool> predicate, string message)
+            {
+                try { await WaitFor(predicate, message); }
+                catch (InvalidOperationException error)
+                {
+                    var skin = Visuals<MiraBoxSkin>(window).Single();
+                    var page = Visuals<TextBlock>(skin.Pages).Select(text => text.ToolTip as string).FirstOrDefault(s => s != null);
+                    throw new InvalidOperationException($"{message} Local={local.IsVisible}, running={local.IsRunning}, page={page}, footer={skin.Footer.Text}.", error);
+                }
+            }
             bool HasIndicator<T>(string name) where T : Shapes.Shape =>
                 Visuals<T>(NamedButton(local, name)).Any(shape => shape.IsVisible && shape.Fill != null && shape.ActualWidth > 0 && shape.ActualHeight > 0);
             const string activeLabel = "기기 활성 · Scene 01 · 2페이지";
@@ -682,7 +692,7 @@ internal static class WidgetSessionChecks
                 HasIndicator<Shapes.Rectangle>("Scene 01 · 선택됨 · 기기 활성") && HasIndicator<Shapes.Ellipse>("Scene 01 · 선택됨 · 기기 활성"),
                 "While following the XL, its tab shows the selected underline and the device-active dot together.");
             ClickButton(NamedButton(local, "이전 페이지"));
-            await WaitFor(() => ShowsLocation("위젯 표시 · Scene 01 · 1 / 2 페이지"), "Local browsing did not select the first page.");
+            await WaitForDeck(() => ShowsLocation("위젯 표시 · Scene 01 · 1 / 2 페이지"), "Local browsing did not select the first page.");
             ClickButton(NamedButton(local, "Scene 02"));
             await WaitFor(() => ShowsLocation("위젯 표시 · Scene 02 · 1 / 1 페이지"), "Local browsing did not change profiles.");
             ClickButton(NamedButton(local, "Scene 01 · 기기 활성"));
@@ -702,7 +712,7 @@ internal static class WidgetSessionChecks
             for (var step = 1; step < 13; step++) ClickButton(NamedButton(local, "다음 프로필 목록"));
             await WaitFor(() => !local.IsRunning && NamedButton(local, "Scene 18").IsEnabled, "Scene 18 must be ready for input.");
             ClickButton(NamedButton(local, "Scene 18"));
-            await WaitFor(() =>
+            await WaitForDeck(() =>
             {
                 window.UpdateLayout();
                 return ShowsLocation("위젯 표시 · Scene 18 · 1 / 1 페이지") && ShowsLocation(activeLabel) &&

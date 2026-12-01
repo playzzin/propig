@@ -232,7 +232,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         if (surface != DesktopSurface.Dock) timer.Start();
     }
 
-    private void Refresh()
+    internal void Refresh()
     {
         if (!Expanded) return;
         switch (surface)
