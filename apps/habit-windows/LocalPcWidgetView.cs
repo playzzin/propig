@@ -88,10 +88,15 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             clock = Label();
-            clock.FontSize = 35;
+            clock.FontSize = 28;
             clock.FontWeight = FontWeights.SemiBold;
-            content.Children.Add(clock);
-            date = AddPart("date", Label());
+            clock.Margin = new Thickness(0);
+            date = Label();
+            date.VerticalAlignment = VerticalAlignment.Center;
+            date.Margin = new Thickness(10, 0, 0, 0);
+            parts.Add("date", date);
+            var clockHeader = new WrapPanel { Margin = new Thickness(0, 0, 0, 3), Children = { clock, date } };
+            content.Children.Add(clockHeader);
             weatherPanel = new NativeWeatherPanel(dataDirectory ?? FirebaseHabits.AppDirectory, account, weatherAccount, canRun);
             content.Children.Add(weatherPanel);
             content.Children.Add(connection);
@@ -322,13 +327,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             dockCommands.Add(button);
             dockArea.Children.Add(button);
         }
-    }
-
-    private T AddPart<T>(string name, T item) where T : FrameworkElement
-    {
-        parts.Add(name, item);
-        content.Children.Add(item);
-        return item;
     }
 
     private Expander Settings(string heading, FrameworkElement contents)

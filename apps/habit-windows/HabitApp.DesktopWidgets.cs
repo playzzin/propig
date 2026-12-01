@@ -44,9 +44,16 @@ internal sealed partial class HabitApp
         {
             choices = layoutStore.Preferences();
         }
+        catch (InvalidDataException error)
+        {
+            MessageBox.Show(error.Message + " 더 최신 버전의 그뚠뎃에서 열어 주세요.", "그뚠뎃 · 위젯 설정",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            Application.Current.Shutdown();
+            return;
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         try { savedLayout = layoutStore.ReadOrUpdate(); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             System.Diagnostics.Trace.TraceWarning("Could not read desktop widget layout: {0}", error.Message);
         }
@@ -230,7 +237,7 @@ internal sealed partial class HabitApp
         var uid = firebase.Uid;
         var days = RecordDates(FirebaseHabits.Today).Distinct().ToArray();
         try { PaintLocalHabits(uid, new HabitLedger(firebase.DataDirectory, uid).Read(), days); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             PaintLocalHabits(uid, new(), days);
             status = "이 PC의 습관 기록을 확인할 수 없습니다.";
@@ -631,7 +638,7 @@ internal sealed partial class HabitApp
             changedWindowOptions.Clear();
             changeSystemView = null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             Apply(savedLayout);
             System.Diagnostics.Trace.TraceWarning("Could not save desktop widget layout: {0}", error.Message);

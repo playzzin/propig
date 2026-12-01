@@ -322,6 +322,17 @@ internal sealed partial class HabitApp
 
     private void SaveChoices(Action<Choices> change) => choices = layoutStore.Preferences(change);
 
+    private bool TrySaveHabitChoices(Action<Choices> change)
+    {
+        try { SaveChoices(change); return true; }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            status = "위젯 설정을 저장하지 못했습니다. 파일 권한과 앱 버전을 확인해 주세요.";
+            Paint();
+            return false;
+        }
+    }
+
     private PcDeviceLink UpdateDevice(string account, Action<PcDeviceLink> change)
     {
         SaveChoices(state =>
@@ -345,7 +356,7 @@ internal sealed partial class HabitApp
             if (!choices.DesktopShortcutCreated)
             {
                 try { SaveChoices(state => state.DesktopShortcutCreated = true); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException) { }
             }
             if (showResult) shortcutNotice = created
                 ? "바탕화면에 ‘그뚠뎃’ 바로가기를 만들었습니다."

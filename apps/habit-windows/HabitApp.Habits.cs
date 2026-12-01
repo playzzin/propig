@@ -170,7 +170,7 @@ internal sealed partial class HabitApp
                 if (pick.IsChecked == true && selected.Count >= 5) { pick.IsChecked = false; return; }
                 if (pick.IsChecked == true) selected.Add(row.Id);
                 else selected.Remove(row.Id);
-                SaveChoices(state => state.Habits[uid] = selected.ToArray());
+                if (!TrySaveHabitChoices(state => state.Habits[uid] = selected.ToArray())) return;
                 if (widget != null) PaintWindow(compact: true);
             };
             stack.Children.Add(pick);
@@ -248,7 +248,7 @@ internal sealed partial class HabitApp
             if (weekMode == choices.WeeklyHabits) return;
             if (weekMode && (SelectedWidgetDate > WeekEnd || SelectedWidgetDate < WeekEnd.AddDays(-6)))
                 widgetWeekEnd = widgetDate;
-            SaveChoices(state => state.WeeklyHabits = weekMode);
+            if (!TrySaveHabitChoices(state => state.WeeklyHabits = weekMode)) return;
             await ChangeWidgetView();
         }
         var modes = new UniformGrid { Columns = 2, Margin = new Thickness(0, 10, 0, 5) };

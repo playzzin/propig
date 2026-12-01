@@ -470,6 +470,13 @@ internal static partial class WidgetSessionChecks
             window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.Label} 위젯");
         controller.ActivatePanel("clock");
         var clock = WindowFor("clock");
+        clock.SetWidgetSize(WidgetPresentation.Sizes(WidgetEntry.ById("clock")!).First().Size, clock.MonitorWorkArea());
+        clock.UpdateLayout();
+        var local = Visuals<LocalPcWidgetView>(clock).Single();
+        var week = Visuals<UniformGrid>(local).Single(grid => grid.Columns == 7);
+        var strip = week.TransformToAncestor(local).TransformBounds(new Rect(week.RenderSize));
+        Check(week.Children.Count == 7 && strip.Top >= 0 && strip.Bottom <= local.ActualHeight + 1,
+            $"The small native clock must show all seven forecast cards without scrolling ({strip}, viewport {local.ActualHeight}).");
         ProPigWindow.ToggleLayoutLockCommand.Execute(null, clock);
         Check(clock.IsLayoutLocked, "The clock must be locked before applying a group preset.");
         var locked = clock.WidgetBounds;

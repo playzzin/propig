@@ -81,8 +81,11 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
             Margin = new Thickness(0, 2, 0, 0),
             Content = Label("정오에 가장 가까운 예보와 시간별 최고·최저 기온, 최대 강수확률입니다.\n독일 기상청(DWD) · Bright Sky · CC BY 4.0 (creativecommons.org/licenses/by/4.0/)", 11, "HabitMuted")
         };
-        Children.Add(cities);
-        Children.Add(current);
+        var conditions = new DockPanel();
+        DockPanel.SetDock(cities, Dock.Right);
+        conditions.Children.Add(cities);
+        conditions.Children.Add(current);
+        Children.Add(conditions);
         Children.Add(forecastSection);
         Children.Add(update);
         Children.Add(info);

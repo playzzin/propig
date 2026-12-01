@@ -130,7 +130,7 @@ internal sealed partial class PcWidgetHub
         {
             if (!current()) { Update(uid); return; }
             try { status.Text = save(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { status.Text = "설정을 저장하지 못했습니다."; }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException) { status.Text = "설정을 저장하지 못했습니다."; }
             Update(uid);
         }
     }
