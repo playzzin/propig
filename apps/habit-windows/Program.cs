@@ -157,7 +157,7 @@ internal sealed partial class HabitApp
             entry => ShowWidgetSettings(ManagerTarget(entry), main),
             entry => WidgetWindow(entry) is ProPigWindow { IsWidgetCollapsed: true },
             entry => { if (WidgetWindow(entry) is ProPigWindow window) { window.SetWidgetCollapsed(false); FindOrOpen(entry); } },
-            BeginLayoutEdit, FinishLayoutEdit);
+            BeginLayoutEdit, FinishLayoutEdit, entry => ManagedMemoView(entry)?.MemoState, OpenManagerMemoRecovery);
         manager.IsVisibleChanged += (_, _) => { if (!manager.IsVisible) FinishLayoutEdit(false); };
         main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);

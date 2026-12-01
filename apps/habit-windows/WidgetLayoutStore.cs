@@ -45,9 +45,41 @@ internal class WidgetSelection
     public Dictionary<string, HashSet<string>> OpenWidgets { get; set; } = new();
 }
 
+internal enum MemoWindowChange { OpenNew, OpenExisting, ConfirmAccountCopy, Close }
+
 internal sealed class DesktopLayout : WidgetSelection
 {
     public Dictionary<string, DesktopWidgetPlacement> Placements { get; set; } = new();
+    // Account profile -> note ID -> whether this editor still needs the new-note route.
+    public Dictionary<string, Dictionary<string, bool>> OpenMemos { get; set; } = new();
+
+    internal IEnumerable<MemoWindowTarget> MemosToRestore(string? uid)
+    {
+        if (uid == null || OpenMemos?.GetValueOrDefault(PublicWidgetView.AccountProfileName(uid)) is not { } notes)
+            yield break;
+        foreach (var (id, creation) in notes)
+            if (MemoWindowTarget.IsValidId(id)) yield return new(id, creation);
+    }
+
+    internal void ChangeMemo(string uid, string id, MemoWindowChange change)
+    {
+        if (!MemoWindowTarget.IsValidId(id)) return;
+        var profile = PublicWidgetView.AccountProfileName(uid);
+        OpenMemos ??= new();
+        var notes = OpenMemos.GetValueOrDefault(profile);
+        if (change == MemoWindowChange.Close)
+        {
+            if (notes?.Remove(id) == true && notes.Count == 0) OpenMemos.Remove(profile);
+            return;
+        }
+        if (change == MemoWindowChange.ConfirmAccountCopy)
+        {
+            if (notes?.ContainsKey(id) == true) notes[id] = false;
+            return;
+        }
+        if (notes == null) OpenMemos[profile] = notes = new();
+        notes[id] = change == MemoWindowChange.OpenNew && notes.GetValueOrDefault(id, true);
+    }
 
     internal DesktopWidgetPlacement Placement(string id)
     {

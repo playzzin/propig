@@ -1505,6 +1505,7 @@ async function checkResponsiveWidgets() {
       }
       export function startStickyNoteText() { return { id: 'new', content: '' }; }
       export async function saveStickyNoteText(_, note) {
+        window.memoSaveAttempts = (window.memoSaveAttempts ?? 0) + 1;
         if (window.memoGate) await window.memoGate;
         if (window.memoOffline || window.memoCloudFailure) throw new Error('오프라인');
         (window.memoWrites ||= []).push(note);
@@ -2216,11 +2217,16 @@ async function checkResponsiveWidgets() {
     await page.evaluate(() => {
       window.memoBridge = new EventTarget();
       window.memoReplies = [];
-      window.memoBridge.postMessage = message => window.memoReplies.push(message);
+      window.memoStates = [];
+      window.memoBridge.postMessage = message => {
+        if (message.type === 'workspace-memo-flushed') window.memoReplies.push(message);
+        if (message.type === 'workspace-memo-state') window.memoStates.push(message);
+      };
       window.chrome ||= {};
       window.chrome.webview = window.memoBridge;
       const originalSet = Storage.prototype.setItem;
       Storage.prototype.setItem = function(key, value) {
+        if (key.startsWith('geuttun-memo-draft:')) window.memoDraftWrites = (window.memoDraftWrites ?? 0) + 1;
         if (window.memoBlockStorage && key.startsWith('geuttun-memo-draft:')) throw new DOMException('Fixture', 'QuotaExceededError');
         if (!window.memoDropStorage || !key.startsWith('geuttun-memo-draft:')) originalSet.call(this, key, value);
       };
@@ -2228,9 +2234,42 @@ async function checkResponsiveWidgets() {
         writeText: async value => { window.memoCopied = value; },
       }});
     });
-    await render(page, 'memo-note');
     const editor = page.getByRole('textbox', { name: '메모 내용' });
+    const managerState = (noteId, status, hasAccountCopy, title) => page.waitForFunction(expected => {
+      const state = window.memoStates.at(-1);
+      return state?.version === 1 && state.requestId === 'fixture-memo' && state.noteId === expected.noteId &&
+        state.status === expected.status && state.hasAccountCopy === expected.hasAccountCopy &&
+        (expected.title === undefined || state.title === expected.title);
+    }, { noteId, status, hasAccountCopy, title });
+    const requestRecovery = (fields = {}) => page.evaluate(data => {
+      window.memoBridge.dispatchEvent(new MessageEvent('message', { data }));
+    }, { type: 'workspace-memo-show-recovery', version: 1, requestId: 'fixture-memo', noteId: 'note-0', ...fields });
+    const copyMemo = page.getByRole('button', { name: '내용 복사' });
+    const retryMemo = page.getByRole('button', { name: '다시 저장' });
+
+    await render(page, 'memo-note', true, { id: 'fresh-note', creation: true });
     await editor.waitFor();
+    await managerState('fresh-note', 'ok', false);
+    const longTitle = '회의 준비'.repeat(24);
+    const privateBody = '관리자에 보낼 수 없는 본문';
+    const newText = `  ${longTitle.replace(' ', '\t')}\n${privateBody}`;
+    const shortTitle = longTitle.slice(0, 80);
+    await page.evaluate(() => { window.memoOffline = true; window.memoSnapshot(true); });
+    await editor.fill(newText);
+    await managerState('fresh-note', 'local', false, shortTitle);
+    await render(page, 'memo-list');
+    await page.getByRole('searchbox', { name: '메모 검색' }).waitFor();
+    await render(page, 'memo-note', true, { id: 'fresh-note', creation: true });
+    await editor.waitFor();
+    assert.equal(await editor.inputValue(), newText);
+    await page.evaluate(() => { window.memoOffline = false; window.memoSnapshot(false); });
+    await page.waitForFunction(() => window.memoWrites.some(note => note.id === 'fresh-note'));
+    await managerState('fresh-note', 'ok', true, shortTitle);
+    assert.equal(await page.evaluate(body => window.memoStates.some(state => JSON.stringify(state).includes(body)), privateBody), false);
+
+    await render(page, 'memo-note');
+    await editor.waitFor();
+    await managerState('note-0', 'ok', true, '검토 메모');
     await page.getByRole('button', { name: '색상' }).click();
     await page.getByRole('button', { name: '보라' }).click();
     await editor.fill('크기를 바꾸며 편집');
@@ -2268,8 +2307,29 @@ async function checkResponsiveWidgets() {
     await page.evaluate(() => { window.memoRelease(); window.memoGate = undefined; });
     await page.waitForFunction(() => window.memoWrites.at(-1).content === '닫기 직전의 마지막 입력');
 
+    await render(page, 'memo-list');
+    await page.getByRole('button', { name: '검토 메모 열기' }).waitFor();
+    await render(page, 'memo-note');
+    await editor.waitFor();
     await page.evaluate(() => { window.memoOffline = true; window.memoSnapshot(true); });
     await editor.fill('오프라인에서 쓴 초안');
+    await managerState('note-0', 'local', true, '오프라인에서 쓴 초안');
+    const savesBeforeRecovery = await page.evaluate(() => [window.memoSaveAttempts, window.memoDraftWrites]);
+    for (const invalid of [{ noteId: 'fresh-note' }, { requestId: 'another-document' }, { version: 2 }]) {
+      await requestRecovery(invalid);
+      assert.equal(await copyMemo.isVisible(), false);
+    }
+    await page.evaluate(() => { window.memoAuth.currentUser = { uid: 'other-fixture' }; });
+    await requestRecovery();
+    assert.equal(await copyMemo.isVisible(), false, 'the previous account cannot open recovery after a switch');
+    await page.evaluate(() => { window.memoAuth.currentUser = { uid: 'widget-fixture' }; });
+    await requestRecovery();
+    await retryMemo.waitFor();
+    await copyMemo.waitFor();
+    assert(await page.getByRole('region', { name: '메모 저장 복구' }).evaluate(region => region.contains(document.activeElement)));
+    assert.deepEqual(await page.evaluate(() => [window.memoSaveAttempts, window.memoDraftWrites]), savesBeforeRecovery,
+      'opening recovery exposes actions without saving or copying the draft');
+    assert.equal(await page.evaluate(() => window.memoCopied), undefined);
     const offline = nextAttempt();
     await sendClose(offline);
     assert.equal(await closeReply(offline), 'draft');
@@ -2294,6 +2354,7 @@ async function checkResponsiveWidgets() {
 
     await page.evaluate(() => { window.memoBlockStorage = false; window.memoDropStorage = true; window.memoCloudFailure = true; });
     await editor.fill('복사해야 하는 메모');
+    await managerState('note-0', 'attention', true, '복사해야 하는 메모');
     const failed = nextAttempt();
     await sendClose(failed);
     assert.equal(await closeReply(failed), 'blocked', 'a silent local write without a matching read cannot authorize close');
@@ -2303,6 +2364,7 @@ async function checkResponsiveWidgets() {
     await page.evaluate(() => { window.memoDropStorage = false; window.memoCloudFailure = false; });
     await page.getByRole('button', { name: '다시 저장' }).click();
     await page.getByText('계정에 저장했어요.').waitFor();
+    await managerState('note-0', 'ok', true, '복사해야 하는 메모');
 
     await editor.dispatchEvent('compositionstart');
     const composing = nextAttempt();
@@ -2334,12 +2396,16 @@ async function checkResponsiveWidgets() {
     const priorAccount = nextAttempt();
     await sendClose(priorAccount);
     await page.evaluate(() => {
+      window.memoAccountSwitch = window.memoStates.length;
       window.memoAuth.currentUser = { uid: 'other-fixture' };
       window.memoRelease();
       window.memoGate = undefined;
     });
     await render(page, 'memo-note');
     await editor.waitFor();
+    await managerState('note-0', 'ok', true, '검토 메모');
+    assert.equal(await page.evaluate(() => window.memoStates.slice(window.memoAccountSwitch)
+      .some(state => state.title === '계정 전환 전에 작성한 메모')), false);
     assert.equal(await page.evaluate(id => window.memoReplies.some(reply => reply.attemptId === id), priorAccount), false);
     assert.doesNotMatch(await editor.inputValue(), /계정 전환/);
     await page.evaluate(() => {
@@ -2350,6 +2416,7 @@ async function checkResponsiveWidgets() {
     await page.waitForFunction(() => window.memoReplies.some(reply => reply.attemptId === undefined));
     assert.deepEqual(await page.evaluate(() => window.memoReplies.at(-1)),
       { type: 'workspace-memo-flushed', version: 1, requestId: 'fixture-memo' }, 'installed hosts get their original reply shape');
+    console.log('PASS detached memo manager titles, confirmed account copies, local drafts, recovery focus and account isolation.');
 
     await page.evaluate(() => { window.memoAuth.currentUser = { uid: 'widget-fixture' }; });
     await render(page, 'todo');
