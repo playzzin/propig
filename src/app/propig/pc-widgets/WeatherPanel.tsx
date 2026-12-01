@@ -128,11 +128,30 @@ const stamp = new Intl.DateTimeFormat('ko-KR', {
 
 function forecastStatus(status: Status, saved: boolean) {
   switch (status) {
-    case 'loading': return '예보를 불러오는 중입니다.';
-    case 'offline': return saved ? '오프라인 · 저장된 예보' : '오프라인입니다. 연결 후 예보를 확인해 주세요.';
-    case 'error': return saved ? '갱신 실패 · 저장된 예보' : '예보를 불러오지 못했습니다. 새로고침으로 다시 시도해 주세요.';
+    case 'loading': return saved ? '예보를 갱신하는 중입니다.' : '예보를 불러오는 중입니다.';
+    case 'offline': return saved ? '오프라인 · 저장된 예보' : '오프라인입니다. 저장된 예보가 없습니다.';
+    case 'error': return saved ? '갱신 실패 · 저장된 예보' : '예보를 불러오지 못했습니다. 저장된 예보가 없습니다.';
     case 'ready': return '';
   }
+}
+
+function ForecastUpdate({ forecast, status, refresh }: { forecast: WeatherForecast | null; status: Status; refresh: () => void }) {
+  const message = forecastStatus(status, !!forecast);
+  const retry = status === 'offline' || status === 'error';
+  const action = retry ? '예보 다시 시도' : '날씨 새로고침';
+  return (
+    <div className={`${styles.forecastUpdate} ${styles.weatherInfo}`}>
+      <p className={styles.status} role="status">
+        {message && <span>{message}</span>}
+        {forecast && <span>마지막 갱신 <time dateTime={new Date(forecast.fetchedAt).toISOString()}>{stamp.format(forecast.fetchedAt)}</time> KST</span>}
+      </p>
+      <button type="button" className={styles.refresh} aria-disabled={status === 'loading'}
+        aria-label={action} title={action} onClick={status === 'loading' ? undefined : refresh}>
+        <RefreshCw size={15} aria-hidden="true" />
+        {retry && '다시 시도'}
+      </button>
+    </div>
+  );
 }
 
 const readingNames = { high: '최고 기온', low: '최저 기온', rain: '최대 강수확률' };
@@ -153,7 +172,6 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
   const { forecast, now, status, refresh } = useCityWeather(city);
   const view = now === null ? null : describeForecast(forecast, now);
   const current = view?.current;
-  const message = forecastStatus(status, !!forecast);
   const today = now === null ? null : startOfKoreanDay(now);
   const weekLabel = view?.archived ? '저장된 7일 예보' : '7일 예보';
   const currentLabel = !current || now === null ? '현재 날씨' : current.time > now ? '다음 예보'
@@ -172,9 +190,6 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
                 {forecastCities.map(item => <option key={item.station} value={item.station}>{item.name}</option>)}
               </select>
             </label>
-            <button type="button" className={styles.refresh} disabled={status === 'loading'} onClick={refresh} aria-label="날씨 새로고침" title="날씨 새로고침">
-              <RefreshCw aria-hidden="true" />
-            </button>
           </div>
           <div className={styles.current} data-widget-part="weather" role="group" aria-label={currentLabel}>
             <Sky code={current?.icon} />
@@ -214,11 +229,10 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
       </section>
       {syncMessage && <p className={styles.status} role="status">{syncMessage}</p>}
       <footer className={styles.weatherInfo}>
-        {message && <p className={styles.status} role="status">{message}</p>}
+        <ForecastUpdate forecast={forecast} status={status} refresh={refresh} />
         <details className={styles.info}>
           <summary>예보 정보</summary>
           {current && <p data-widget-part="weather">{currentLabel} <time dateTime={new Date(current.time).toISOString()}>{stamp.format(current.time)}</time> KST</p>}
-          {forecast && <p>예보 확인 <time dateTime={new Date(forecast.fetchedAt).toISOString()}>{stamp.format(forecast.fetchedAt)}</time> KST</p>}
           <p data-widget-part="forecast">낮 예보는 정오에 가장 가까운 시각 기준입니다. 최고·최저는 제공된 시간별 기온으로 계산했습니다. 강수확률은 1·6시간 예보 중 가장 높은 값입니다.</p>
           <p>{externalLinks ? <>
             <a href="https://www.dwd.de/EN/service/legal_notice/legal_notice.html" target="_blank" rel="noreferrer">독일 기상청(DWD)</a>

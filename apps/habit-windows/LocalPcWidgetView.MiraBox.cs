@@ -27,6 +27,7 @@ internal sealed partial class LocalPcWidgetView
         view.Follow.Click += async (_, _) => await Run("mira-follow");
         view.Sync.Click += async (_, _) => await Run(deck?.Settings?.SyncDevice == true ? "mira-sync-off" : "mira-sync-on");
         view.Reload.Click += (_, _) => Refresh();
+        view.DevicePanel.Click += async (_, _) => await Run("mira-controls");
         view.Recover.Click += async (_, _) => { if (!IsRunning && recover != null) await recover(); };
         view.Dismiss.Click += (_, _) => owner?.RequestClose();
         view.Gear.Click += (_, _) =>
@@ -78,6 +79,10 @@ internal sealed partial class LocalPcWidgetView
             deck.Slots.Length == 0 ? "이 페이지에 설정된 버튼이 없습니다." : string.Join(" · ", footer));
         if (config is { MonitorId: not null, EffectiveMonitorId: null }) normal = PcMiraBoxMonitor.Disconnected;
         if (canRun?.Invoke() != true) normal = "Windows 동작을 사용하려면 기존 계정으로 연결해 주세요.";
+        var disconnected = deck.Online == false && placement?.IsVisible("connection") != false;
+        if (disconnected) normal = "기기 연결 끊김 · USB 연결을 확인하세요.";
+        skin.DevicePanel.Visibility = disconnected && canRun?.Invoke() == true ? Visibility.Visible : Visibility.Collapsed;
+        skin.DevicePanel.IsEnabled = !IsRunning;
         skin.Footer.Text = (IsRunning || miraFeedbackTimer?.IsEnabled == true) && result.Text.Length > 0 ? result.Text : normal;
         skin.Footer.ToolTip = skin.Footer.Text;
     }
