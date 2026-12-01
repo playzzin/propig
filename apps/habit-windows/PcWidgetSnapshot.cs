@@ -13,11 +13,10 @@ internal sealed record PcSystem(long UpdatedAt, double? Cpu, double? Ram, double
     public PcHardware? Hardware { get; init; }
 }
 internal sealed record PcSensors(long UpdatedAt, double? CpuTemp, double? GpuTemp, double? Gpu, string? CpuTempSource = null);
-internal sealed record PcProvider(string Id, string Status, double? Short, double? Weekly, long? ShortReset, long? WeeklyReset, long? MeasuredAt = null);
+internal sealed record PcProvider(string Id, string Status, double? Short, double? Weekly, long? ShortReset, long? WeeklyReset, long? MeasuredAt = null, string? AuthStatus = null);
 internal sealed record PcDay(string Date, long? Tokens);
 internal sealed record PcReset(string Granted, string? Expires);
-internal sealed record PcFlow(double? Balance, string? Reset, string? Recorded);
-internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] Daily, PcReset[] Resets, PcFlow? Flow);
+internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] Daily, PcReset[] Resets, PcDay[]? ClaudeDaily = null);
 internal sealed record PcSlot(int Index, string Label, bool Runnable = false);
 internal sealed record PcMiraBox(long UpdatedAt, int Profiles, int Pages, int Keys, PcSlot[] Slots, bool? Online, long? LayoutId);
 internal sealed record PcLocalMiraKey(int Index, string Kind, string? Title, string? Art, string Mode, string? UnavailableReason = null,

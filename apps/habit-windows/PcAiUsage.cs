@@ -17,17 +17,24 @@ internal sealed class PcAiUsage : IDisposable
     private readonly string directory;
     private readonly string? codexOverride;
     private readonly long createdAt = UtcNow();
-    private Task? codexTask, fileTask;
-    private long nextCodex, nextFiles;
+    private Task? codexTask, fileTask, claudeTask;
+    private readonly PcClaudeUsage claudeHistory;
+    private readonly Func<CancellationToken, Task<string>> readClaudeAccount;
+    private string claudeLogin = "checking";
+    private PcDay[]? claudeDays;
+    private long nextCodex, nextFiles, nextClaude;
     private bool disposed;
     private PcProvider codex = State("codex", "WAIT"), claude = State("claude", "WAIT"), antigravity = State("antigravity", "WAIT");
     private PcDay[] daily = [];
     private PcReset[] resets = [];
 
-    internal PcAiUsage(string? dataDirectory = null, string? codexExecutable = null)
+    internal PcAiUsage(string? dataDirectory = null, string? codexExecutable = null, PcClaudeUsage? history = null,
+        Func<CancellationToken, Task<string>>? checkClaudeLogin = null)
     {
         directory = dataDirectory ?? DataDirectory;
         codexOverride = codexExecutable;
+        claudeHistory = history ?? new();
+        readClaudeAccount = checkClaudeLogin ?? PcClaudeAccount.Read;
     }
 
     internal static string Diagnose()
@@ -39,8 +46,12 @@ internal sealed class PcAiUsage : IDisposable
             "SETUP" => "AI 사용량 위젯에서 상태줄 연결", "IDE" => "IDE만 확인됨 · CLI 상태줄 필요",
             "INSTALL" => "CLI 설치 경로를 찾지 못함", "NONE" => "제공된 사용량 없음", _ => "상태 파일 형식과 읽기 권한 확인"
         };
+        var login = PcClaudeAccount.Read(CancellationToken.None).GetAwaiter().GetResult() switch
+        {
+            "connected" => "로그인됨", "signed-out" => "로그인 필요", _ => "로그인 상태 확인 불가"
+        };
         return string.Join("\n", File.Exists(FindCodex()) ? "Codex CLI 확인 · 사용량 패널에서 백그라운드 조회" : "Codex CLI 경로를 찾지 못함",
-            "Claude · " + Describe(Fresh(reader.ReadStatusLine("claude"), UtcNow()).Status),
+            "Claude Code · " + login + " · 한도 " + Describe(Fresh(reader.ReadStatusLine("claude"), UtcNow()).Status),
             "Antigravity · " + Describe(Fresh(reader.ReadStatusLine("antigravity"), UtcNow()).Status));
     }
 
@@ -62,10 +73,16 @@ internal sealed class PcAiUsage : IDisposable
                 nextFiles = ticks + 5_000;
                 fileTask = Task.Run(RefreshStatusLines);
             }
+            if (!disposed && ticks >= nextClaude && claudeTask?.IsCompleted != false)
+            {
+                nextClaude = ticks + 5 * 60_000;
+                claudeTask = Task.Run(RefreshClaude);
+            }
             var now = UtcNow();
-            PcProvider[] providers = [Fresh(codex, now), Fresh(claude, now), Fresh(antigravity, now)];
+            var claudeProvider = claudeLogin == "signed-out" ? State("claude", "LOGIN") : Fresh(claude, now);
+            PcProvider[] providers = [Fresh(codex, now), claudeProvider with { AuthStatus = claudeLogin }, Fresh(antigravity, now)];
             var observed = providers.Max(p => p.MeasuredAt) ?? createdAt;
-            return new(observed, providers, daily, resets, null);
+            return new(observed, providers, daily, resets, claudeLogin == "signed-out" ? null : claudeDays);
         }
     }
 
@@ -76,8 +93,24 @@ internal sealed class PcAiUsage : IDisposable
             if (disposed) return;
             disposed = true;
             lifetime.Cancel();
-            var tasks = Task.WhenAll(codexTask ?? Task.CompletedTask, fileTask ?? Task.CompletedTask);
+            var tasks = Task.WhenAll(codexTask ?? Task.CompletedTask, fileTask ?? Task.CompletedTask, claudeTask ?? Task.CompletedTask);
             _ = tasks.ContinueWith(_ => lifetime.Dispose(), TaskScheduler.Default);
+        }
+    }
+
+    private async Task RefreshClaude()
+    {
+        var auth = await readClaudeAccount(lifetime.Token).ConfigureAwait(false);
+        lock (gate) claudeLogin = auth;
+        if (lifetime.IsCancellationRequested || auth == "signed-out") return;
+        try
+        {
+            var history = claudeHistory.Read(DateTimeOffset.Now, lifetime.Token);
+            lock (gate) claudeDays = history;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or OperationCanceledException)
+        {
+            lock (gate) claudeDays = null;
         }
     }
 
@@ -333,7 +366,7 @@ internal sealed class PcAiUsage : IDisposable
         return File.Exists(native) ? native : Path.Combine(package, vendor);
     }
 
-    private static string? FindInPath(string name)
+    internal static string? FindInPath(string name)
     {
         foreach (var raw in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {

@@ -297,7 +297,7 @@ assert(run('timeout') == weather)
     Assert-Equal 3 $usage.daily.Count 'valid unique dates'
     Assert-Equal '0,42,' ($usage.daily.tokens -join ',') 'zero, observed, and unknown tokens'
     Assert-Equal 2 $usage.resets.Count 'bounded reset history'
-    Assert-Equal 1234567 $usage.flow.balance 'manual grouped Flow balance'
+    Assert-Equal $false ($usage.PSObject.Properties.Name -contains 'flow') 'old Flow input is excluded from usage snapshots'
     $sensors = [IO.File]::ReadAllText((Join-Path $feedDir 'sensors.json')) | ConvertFrom-Json
     Assert-Equal 63.4 $sensors.cpuTemp 'CPU temperature'
     Assert-Equal $null $sensors.gpuTemp 'missing GPU temperature'

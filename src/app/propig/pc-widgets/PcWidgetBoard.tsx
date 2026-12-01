@@ -372,7 +372,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {sharingStatus && <p role={deletionStatus === 'failed' ? 'alert' : 'status'}>{sharingStatus}</p>}
       {onPc && <>
         <h3>AI 사용량 연결</h3>
-        <p>Codex는 로그인된 CLI에서 한도를 읽습니다. Claude Code와 Antigravity CLI는 연결 후 각 CLI를 사용할 때 상태줄에서 사용량을 받습니다.</p>
+        <p>Codex는 로그인된 CLI에서 한도를 읽습니다. Claude Code는 로그인 상태와 이 PC의 일별 토큰을 자동으로 확인합니다. Claude의 5시간·7일 한도와 Antigravity CLI 한도는 상태줄을 연결하면 갱신됩니다.</p>
         {([['claude','Claude Code'], ['antigravity','Antigravity CLI']] as const).map(([id,name]) =>
           <div className={styles.actions} key={id}><button type="button" disabled={waiting} onClick={() => action('statusline/'+id+'/connect')}>{name} 연결</button>
             <button type="button" disabled={waiting} aria-label={name+' 연결 해제'} onClick={() => action('statusline/'+id+'/remove')}>연결 해제</button></div>)}

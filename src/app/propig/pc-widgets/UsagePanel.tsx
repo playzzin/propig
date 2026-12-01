@@ -1,5 +1,5 @@
 import { ChartNoAxesCombined } from 'lucide-react';
-import type { PcUsage } from './pcSnapshot';
+import type { PcDay, PcUsage } from './pcSnapshot';
 import { Meter, PanelHeading, Stamp, dateFormat, minute, numberFormat, percent, timestamp, usePanelClock } from './DevicePanelControls';
 import styles from './DevicePanels.module.css';
 
@@ -7,10 +7,11 @@ type Provider = PcUsage['providers'][number];
 
 const compactNumber = new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 1 });
 const day = 24 * 60 * minute;
+const usageFreshness = 15 * minute;
 
 const providers = [
   { id: 'codex', name: 'Codex', note: '계정 한도' },
-  { id: 'claude', name: 'Claude', note: 'Claude Code 한도' },
+  { id: 'claude', name: 'Claude', note: 'Claude Code 계정 한도' },
   { id: 'antigravity', name: 'Antigravity', note: 'Gemini 모델 그룹' },
 ] as const;
 
@@ -20,8 +21,38 @@ const providerStates = new Map([
   ['ERROR', '조회 실패'], ['MANUAL', '직접 입력'], ['STALE', '최근 사용량 대기'],
 ]);
 
+const claudeStates = new Map([['WAIT', '수집 대기'], ['STALE', '갱신 대기']]);
+const claudeAuthLabel = {
+  connected: 'CLI 로그인 확인됨',
+  'signed-out': 'CLI 로그아웃 상태',
+  unavailable: 'CLI 로그인 상태 미확인',
+  checking: 'CLI 로그인 확인 중',
+} as const;
+
+function currentClaudeQuota(provider: Provider | undefined, now: number): Provider | undefined {
+  if (!provider || !now || (provider.status !== 'OK' && provider.status !== 'NONE')) return provider;
+  const measured = timestamp(provider.measuredAt);
+  if (measured !== null && (now - measured > usageFreshness || measured > now + minute)) {
+    return { ...provider, status: 'STALE', measuredAt: measured > now + minute ? null : provider.measuredAt };
+  }
+  if (provider.status === 'NONE') return provider;
+  const short = (timestamp(provider.shortReset) ?? Infinity) <= now ? null : provider.short;
+  const weekly = (timestamp(provider.weeklyReset) ?? Infinity) <= now ? null : provider.weekly;
+  if (short === provider.short && weekly === provider.weekly) return provider;
+  return { ...provider, short, weekly, status: short === null && weekly === null ? 'STALE' : 'OK' };
+}
+
 function missingUsageHelp(id: typeof providers[number]['id'], provider: Provider | undefined) {
   const cli = id === 'codex' ? 'Codex CLI' : id === 'claude' ? 'Claude Code' : 'Antigravity CLI';
+  if (id === 'claude') {
+    if (provider?.authStatus === 'signed-out' && provider.status !== 'OK') {
+      return '측정할 PC의 Claude Code에 로그인한 뒤 작업을 실행해 주세요.';
+    }
+    if (provider?.status === 'WAIT') return 'Claude Code의 다음 응답이 끝나면 상태줄에서 계정 한도를 받습니다.';
+    if (provider?.status === 'SETUP') return '이 PC 연결 설정에서 Claude Code 상태줄을 연결해 주세요. 기존 상태줄을 사용 중이면 연결 버튼에서 함께 사용하는 방법을 확인할 수 있습니다.';
+    if (provider?.status === 'STALE') return '새 한도를 받으려면 연결한 Claude Code에서 작업을 실행해 주세요.';
+    if (provider?.status === 'NONE') return 'Claude Code 상태줄에서 제공한 계정 한도가 없습니다.';
+  }
   switch (provider?.status) {
     case 'OK':
     case 'MANUAL': return provider.short === null && provider.weekly === null ? '현재 표시할 잔여 한도가 없습니다. CLI에서 확인해 주세요.' : null;
@@ -50,7 +81,7 @@ function resetText(reset: number | null | undefined, now: number) {
   return `${when} 리셋 · ${until} 후`;
 }
 
-function codexPace(provider: Provider, sampledAt: number, now: number) {
+function weeklyPace(provider: Provider, sampledAt: number | null, now: number) {
   const reset = timestamp(provider.weeklyReset);
   const sample = timestamp(sampledAt);
   const amount = percent(provider.weekly);
@@ -60,19 +91,21 @@ function codexPace(provider: Provider, sampledAt: number, now: number) {
   return window < day ? `리셋까지 사용 가능 ${pace}%p` : `측정 시점 기준 하루 약 ${pace}%p 사용 가능`;
 }
 
-function TokenHistory({ daily }: { daily: PcUsage['daily'] }) {
-  const days = daily.slice(-7);
+function TokenHistory({ daily, provider }: { daily: PcDay[] | undefined; provider: 'Codex' | 'Claude' }) {
+  const days = daily?.slice(-7) ?? [];
+  const isClaude = provider === 'Claude';
   const values = days.flatMap(({ tokens }) => tokens === null ? [] : [tokens]);
   const peak = Math.max(1, ...values);
   const average = values.length ? values.reduce((total, value) => total + value, 0) / values.length : null;
   return (
-    <div className={styles.block} data-widget-part="history">
+    <div className={styles.block} data-widget-part="history" data-token-history={isClaude ? 'claude' : undefined}>
       <div className={styles.blockHeading}>
-        <h3>Codex 최근 7일 토큰</h3>
+        <h3>{provider} 최근 7일 토큰</h3>
         {average !== null && <span>집계일 평균 {compactNumber.format(average)}</span>}
       </div>
-      {days.length === 0 ? <p className={styles.notice}>일별 집계 기록이 없습니다.</p> : (
-        <ol className={styles.chart} aria-label="날짜별 Codex 토큰 사용량">
+      {isClaude && daily !== undefined && <p className={styles.usageSource}>측정 PC의 Claude Code 세션 기록 · PC 현지 날짜 기준</p>}
+      {days.length === 0 ? <p className={styles.notice}>{daily === undefined ? 'Claude Code 일별 토큰을 확인하지 못했습니다.' : '일별 집계 기록이 없습니다.'}</p> : (
+        <ol className={styles.chart} aria-label={'날짜별 ' + provider + ' 토큰 사용량'}>
           {days.map(({ date, tokens }) => (
             <li key={date} title={`${date} · ${tokens === null ? '집계 없음' : `${numberFormat.format(tokens)} 토큰`}`}>
               <span className={styles.srOnly}>{date}, {tokens === null ? '집계 없음' : `${numberFormat.format(tokens)} 토큰`}</span>
@@ -99,31 +132,40 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
       </div>
       <div className={styles.providerList}>
         {providers.map(({ id, name, note }) => {
-          const provider = usage?.providers.find(item => item.id === id);
-          const available = provider && (provider.status === 'OK' || provider.status === 'MANUAL');
+          const reported = usage?.providers.find(item => item.id === id);
+          const provider = id === 'claude' ? currentClaudeQuota(reported, now) : reported;
+          const available = provider && (provider.status === 'OK' || (provider.status === 'MANUAL' && id !== 'claude'));
           const help = missingUsageHelp(id, provider);
-          const pace = available && usage && id === 'codex' ? codexPace(provider, provider.measuredAt ?? usage.updatedAt, now) : null;
+          const status = (provider && id === 'claude' ? claudeStates.get(provider.status) : undefined) ?? (
+            provider ? providerStates.get(provider.status) ?? '상태 미확인' : '수집 전'
+          );
+          const pace = available && usage && id !== 'antigravity'
+            ? weeklyPace(provider, id === 'claude' ? provider.measuredAt : provider.measuredAt ?? usage.updatedAt, now)
+            : null;
           return (
             <div className={styles.provider} key={id} data-provider={id}>
               <div className={styles.providerHeader}>
                 <h3>{name}<small>{note}</small></h3>
-                <span className={styles.providerState}>{provider ? (providerStates.get(provider.status) ?? '상태 미확인') : '수집 전'}</span>
+                <span className={styles.providerState}>{status}</span>
               </div>
               {available && (
                 <div className={styles.quotaGrid}>
                   {(id !== 'codex' || provider.short !== null) &&
                     <Meter label="5시간 잔여" value={provider.short} detail={resetText(provider.shortReset, now)} />}
-                  <Meter label="주간 잔여" value={provider.weekly} detail={resetText(provider.weeklyReset, now)} />
+                  <Meter label={id === 'claude' ? '7일 잔여' : '주간 잔여'} value={provider.weekly} detail={resetText(provider.weeklyReset, now)} />
                 </div>
               )}
+              {id === 'claude' && provider?.authStatus && <p className={styles.usageSource}>{claudeAuthLabel[provider.authStatus]}</p>}
+              {id === 'claude' && available && <p className={styles.usageSource}>Claude Code 상태줄에서 수집{provider.measuredAt === null && ' · 측정 시각 미제공'}</p>}
               {pace && <p className={styles.pace}>{pace}</p>}
               {help && <p className={styles.providerHelp}>{help}</p>}
-              {provider?.measuredAt && <Stamp value={provider.measuredAt} now={now} staleAfter={15 * minute}/>}
+              {provider?.measuredAt && <Stamp value={provider.measuredAt} now={now} staleAfter={usageFreshness}/>}
             </div>
           );
         })}
       </div>
-      <TokenHistory daily={usage?.daily ?? []} />
+      <TokenHistory daily={usage?.daily ?? []} provider="Codex" />
+      <TokenHistory daily={usage?.claudeDaily} provider="Claude" />
       <details className={styles.credits} data-widget-part="credits">
         <summary>Codex 초기화권 <span>{usage?.resets.length ? `지급 내역 ${usage.resets.length}건` : '내역 없음'}</span></summary>
         {usage?.resets.length ? (
@@ -132,12 +174,6 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
           ))}</ul>
         ) : <p className={styles.notice}>수집된 초기화권 내역이 없습니다.</p>}
       </details>
-      <div className={styles.flow} data-widget-part="credits">
-        <div className={styles.blockHeading}><h3>Flow 크레딧</h3><span>수동 기록</span></div>
-        <strong>{usage?.flow?.balance != null ? `${numberFormat.format(usage.flow.balance)} 크레딧` : '잔액 기록 없음'}</strong>
-        {usage?.flow?.recorded && <span>기록 {usage.flow.recorded}</span>}
-        {usage?.flow?.reset && <span>리셋 {usage.flow.reset}</span>}
-      </div>
     </section>
   );
 }

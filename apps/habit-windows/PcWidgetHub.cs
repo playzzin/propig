@@ -19,7 +19,6 @@ internal sealed class PcDeviceLink
     public string[]? DockOrder { get; set; }
     public PcDockCustom[]? CustomDock { get; set; }
     public PcProvider? ManualGemini { get; set; }
-    public PcFlow? Flow { get; set; }
 }
 
 internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<string, Guid, PcSnapshot?, CancellationToken, Task> writeSnapshot,
@@ -92,7 +91,7 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
         var rows = usage.Providers;
         if (link.ManualGemini is { } note && !rows.Any(p => p.Id == "antigravity" && p.Status == "OK"))
             rows = [.. rows.Where(p => p.Id != "antigravity"), note];
-        return sample with { Usage = usage with { Providers = rows, Flow = link.Flow ?? usage.Flow } };
+        return sample with { Usage = usage with { Providers = rows } };
     }
 
     internal async Task<string> Execute(string? action, Window? owner, string account, Func<bool>? current = null)
@@ -113,9 +112,8 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
         }
         if (action?.Split('/') is ["statusline", var provider, var operation] && provider is "claude" or "antigravity" && operation is "connect" or "remove")
             return PcAiUsage.ConfigureStatusLine(provider, operation == "remove");
-        if (action?.Split('/') is ["note", var type, var first, var second])
+        if (action?.Split('/') is ["note", "antigravity", var first, var second])
         {
-            if (type is not ("antigravity" or "flow")) return "기록 종류를 확인해 주세요.";
             var clear = first == "-" && second == "-";
             static bool Amount(string raw, double limit, out double? result)
             {
@@ -126,21 +124,10 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
                 result = value;
                 return true;
             }
-            PcDeviceLink settings;
-            if (type == "antigravity")
-            {
-                if (!Amount(first, 100, out var shortValue) || !Amount(second, 100, out var weekly)) return "잔여량은 0~100 사이로 입력해 주세요.";
-                settings = updateDevice(account, link => link.ManualGemini = clear ? null :
-                    new("antigravity", "MANUAL", shortValue, weekly, null, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
-            }
-            else
-            {
-                if (!Amount(first, 1e12, out var balance) || (!clear && balance == null) ||
-                    (second != "-" && !DateOnly.TryParseExact(second, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
-                    return "크레딧 잔액과 리셋 날짜를 확인해 주세요.";
-                settings = updateDevice(account, link => link.Flow = clear ? null :
-                    new(balance, second == "-" ? null : second, DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
-            }
+            if (!Amount(first, 100, out var shortValue) || !Amount(second, 100, out var weekly))
+                return "잔여량은 0~100 사이로 입력해 주세요.";
+            var settings = updateDevice(account, link => link.ManualGemini = clear ? null :
+                new("antigravity", "MANUAL", shortValue, weekly, null, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
             if (settings.Share) await RefreshAccount(account, force: true);
             return clear ? "직접 입력한 기록을 지웠습니다." : "직접 입력한 기록을 저장했습니다.";
         }

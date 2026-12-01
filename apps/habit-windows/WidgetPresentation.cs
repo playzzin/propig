@@ -74,7 +74,7 @@ internal static class WidgetPresentation
             new("network", "네트워크 사용량"), new("speed-test", "인터넷 속도 측정"), new("sensors", "센서 출처와 측정 시각")],
         "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보")],
         "calendar" => [new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
-        "usage" => [new("history", "7일 토큰 사용량"), new("credits", "초기화권과 크레딧")],
+        "usage" => [new("history", "7일 토큰 사용량"), new("credits", "Codex 초기화권")],
         "mirabox" or "mirabox-n4" => [new("connection", "기기 연결 상태")],
         "dock" => [new("web-shortcuts", "웹 서비스"), new("app-shortcuts", "Windows 앱"), new("tool-shortcuts", "폴더와 도구")],
         "market" => [new("indices", "코스피·코스닥 지수"), new("search", "종목 검색"), new("chart", "가격 차트")],

@@ -34,14 +34,6 @@ local function dateTime(s)
     if date(day) and tonumber(h) < 24 and tonumber(m) < 60 then return s end
 end
 
-local function flowTime(s)
-    if not s then return nil end
-    local m, d, h, minute = s:match('^(%d%d)/(%d%d) (%d%d):(%d%d)$')
-    if m and date('2000-' .. m .. '-' .. d) and tonumber(h) < 24 and tonumber(minute) < 60 then
-        return s
-    end
-end
-
 -- Inputs here are date/time strings that passed the fixed formats above, or local constants.
 local function quoted(s)
     return s and ('"' .. s .. '"') or 'null'
@@ -104,20 +96,6 @@ local function usage(raw)
     if #providers == 0 then return nil end
     local body = '"providers":[' .. table.concat(providers, ',') .. '],"daily":[' .. table.concat(daily, ',') .. ']'
     if hasResets then body = body .. ',"resets":[' .. table.concat(resets, ',') .. ']' end
-    local balance = SKIN:GetVariable('FlowCreditBalance', '') or ''
-    if #balance > 20 then balance = '' end
-    -- The skin also uses grouped numbers such as 1,234.
-    if balance:find(',', 1, true) then
-        local groups = balance:match('^%d%d?%d?(,.*)$')
-        if not groups or groups:gsub(',%d%d%d', '') ~= '' then balance = '' end
-    end
-    local amount = number(balance:gsub(',', ''), 0, 999999999, true)
-    local reset = flowTime(SKIN:GetVariable('FlowCreditReset', ''))
-    local recorded = flowTime(SKIN:GetVariable('FlowCreditRecorded', ''))
-    if amount or reset or recorded then
-        body = body .. ',"flow":{"balance":' .. num(amount) .. ',"reset":' .. quoted(reset)
-            .. ',"recorded":' .. quoted(recorded) .. '}'
-    end
     return body
 end
 
