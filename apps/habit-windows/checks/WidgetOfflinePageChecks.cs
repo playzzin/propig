@@ -8,7 +8,8 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -235,7 +236,7 @@ internal static class WidgetOfflinePageChecks
         window.Closed += (_, _) => closed.TrySetResult();
         window.UpdateLayout();
         var button = Children<Button>(window).Single(b => b.IsVisible && AutomationProperties.GetName(b) == "닫기");
-        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(12));
     }
 
@@ -306,6 +307,14 @@ internal static class WidgetOfflinePageChecks
         controller.ActivatePanel("todo");
         var todo = await WindowFor(app, w => w.SurfaceName == "빠른 할 일");
         var todoCore = await Ready(todo, profile, "Todo", todoGuest);
+        if (listCore.BrowserProcessId != todoCore.BrowserProcessId)
+            throw new InvalidOperationException("Memo and Todo must share the WebView2 browser process in a fresh install.");
+        list.SetWidgetCollapsed(true);
+        await Until(() => Task.FromResult(listCore.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Low),
+            "Folding the memo launcher must lower its memory target.");
+        list.SetWidgetCollapsed(false);
+        await Until(() => Task.FromResult(listCore.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal),
+            "Expanding the memo launcher restores its active memory target.");
         if (todoCore.Profile.ProfilePath == listCore.Profile.ProfilePath)
             throw new InvalidOperationException("Memo and Todo must have different guest profile directories.");
         if (first)
