@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 그뚠 디자인 토큰에서 생성됨. 직접 고치지 말고 design/tokens/geuttun.tokens.json을 고친 뒤 npm run build:tokens를 실행한다. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <FontFamily x:Key="GeuttunFontSans">맑은 고딕, Malgun Gothic, Segoe UI</FontFamily>
+    <FontFamily x:Key="GeuttunFontMono">Consolas, D2Coding, 맑은 고딕</FontFamily>
+    <sys:Double x:Key="GeuttunFontSize2xs">10</sys:Double>
+    <sys:Double x:Key="GeuttunFontSizeXs">11</sys:Double>
+    <sys:Double x:Key="GeuttunFontSizeSm">12</sys:Double>
+    <sys:Double x:Key="GeuttunFontSizeMd">13</sys:Double>
+    <sys:Double x:Key="GeuttunFontSizeLg">15</sys:Double>
+    <sys:Double x:Key="GeuttunFontSizeXl">18</sys:Double>
+    <sys:Double x:Key="GeuttunFontSize2xl">22</sys:Double>
+    <sys:Double x:Key="GeuttunFontSizeDisplay">32</sys:Double>
+    <FontWeight x:Key="GeuttunFontWeightRegular">Normal</FontWeight>
+    <FontWeight x:Key="GeuttunFontWeightMedium">Medium</FontWeight>
+    <FontWeight x:Key="GeuttunFontWeightSemibold">SemiBold</FontWeight>
+    <FontWeight x:Key="GeuttunFontWeightBold">Bold</FontWeight>
+    <sys:Double x:Key="GeuttunLineHeightTight">1.2</sys:Double>
+    <sys:Double x:Key="GeuttunLineHeightNormal">1.45</sys:Double>
+    <sys:Double x:Key="GeuttunLineHeightRelaxed">1.65</sys:Double>
+    <sys:Double x:Key="GeuttunSpace0">0</sys:Double>
+    <sys:Double x:Key="GeuttunSpace1">2</sys:Double>
+    <sys:Double x:Key="GeuttunSpace2">4</sys:Double>
+    <sys:Double x:Key="GeuttunSpace3">6</sys:Double>
+    <sys:Double x:Key="GeuttunSpace4">8</sys:Double>
+    <sys:Double x:Key="GeuttunSpace5">10</sys:Double>
+    <sys:Double x:Key="GeuttunSpace6">12</sys:Double>
+    <sys:Double x:Key="GeuttunSpace7">14</sys:Double>
+    <sys:Double x:Key="GeuttunSpace8">16</sys:Double>
+    <sys:Double x:Key="GeuttunSpace9">20</sys:Double>
+    <sys:Double x:Key="GeuttunSpace10">24</sys:Double>
+    <sys:Double x:Key="GeuttunSpace11">32</sys:Double>
+    <CornerRadius x:Key="GeuttunRadiusXs">3</CornerRadius>
+    <CornerRadius x:Key="GeuttunRadiusSm">4</CornerRadius>
+    <CornerRadius x:Key="GeuttunRadiusMd">6</CornerRadius>
+    <CornerRadius x:Key="GeuttunRadiusLg">8</CornerRadius>
+    <CornerRadius x:Key="GeuttunRadiusXl">10</CornerRadius>
+    <CornerRadius x:Key="GeuttunRadius2xl">16</CornerRadius>
+    <CornerRadius x:Key="GeuttunRadius3xl">20</CornerRadius>
+    <CornerRadius x:Key="GeuttunRadiusPill">999</CornerRadius>
+    <Duration x:Key="GeuttunDurationInstant">0:0:0</Duration>
+    <Duration x:Key="GeuttunDurationFast">0:0:0.16</Duration>
+    <Duration x:Key="GeuttunDurationNormal">0:0:0.24</Duration>
+    <Duration x:Key="GeuttunDurationSlow">0:0:0.36</Duration>
+    <Duration x:Key="GeuttunDurationEnter">0:0:0.42</Duration>
+    <Duration x:Key="GeuttunReducedDurationInstant">0:0:0</Duration>
+    <Duration x:Key="GeuttunReducedDurationFast">0:0:0</Duration>
+    <Duration x:Key="GeuttunReducedDurationNormal">0:0:0</Duration>
+    <Duration x:Key="GeuttunReducedDurationSlow">0:0:0</Duration>
+    <Duration x:Key="GeuttunReducedDurationEnter">0:0:0</Duration>
+    <KeySpline x:Key="GeuttunEaseStandard" ControlPoint1="0.2,0.8" ControlPoint2="0.2,1" />
+    <KeySpline x:Key="GeuttunEaseEnter" ControlPoint1="0,0" ControlPoint2="0.2,1" />
+    <KeySpline x:Key="GeuttunEaseExit" ControlPoint1="0.4,0" ControlPoint2="1,1" />
+    <sys:Double x:Key="GeuttunWidgetHeaderHeight">36</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetHeaderPaddingX">9</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetHeaderPaddingRight">8</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetHeaderGap">7</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetHeaderIconSize">25</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetBodyPaddingX">12</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetBodyPaddingY">10</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetBodyGap">8</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetFooterHeight">32</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetFooterPaddingX">12</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetFooterPaddingY">6</sys:Double>
+    <CornerRadius x:Key="GeuttunWidgetRadius">9</CornerRadius>
+    <sys:Double x:Key="GeuttunWidgetMinWidth">290</sys:Double>
+    <sys:Double x:Key="GeuttunWidgetMinHeight">120</sys:Double>
+</ResourceDictionary>

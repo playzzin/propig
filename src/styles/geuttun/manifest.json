@@ -1,0 +1,101 @@
+{
+  "$comment": "그뚠 디자인 토큰에서 생성됨. 직접 고치지 말고 design/tokens/geuttun.tokens.json을 고친 뒤 npm run build:tokens를 실행한다.",
+  "defaultTheme": "neon-glass",
+  "themes": [
+    {
+      "id": "neon-glass",
+      "label": "네온 글래스",
+      "description": "그뚠뎃 위젯의 어두운 유리. Rainmeter Neon Glass처럼 짙은 청록 유리 위에 민트 강조색을 쓴다.",
+      "colorScheme": "dark",
+      "accent": "#79F0B2",
+      "accents": [
+        "mint",
+        "sky",
+        "violet",
+        "amber",
+        "rose"
+      ]
+    },
+    {
+      "id": "calm",
+      "label": "차분",
+      "description": "그뚠웹 /propig 대시보드의 청회색 톤.",
+      "colorScheme": "dark",
+      "accent": "#42D392",
+      "accents": [
+        "mint",
+        "sky",
+        "violet",
+        "amber",
+        "rose"
+      ]
+    },
+    {
+      "id": "paper",
+      "label": "종이",
+      "description": "밝은 낮 화면. 흰 종이 위의 짙은 글자와 숲색 강조.",
+      "colorScheme": "light",
+      "accent": "#0F7A55",
+      "accents": [
+        "ocean",
+        "plum"
+      ]
+    },
+    {
+      "id": "minimal",
+      "label": "미니멀",
+      "description": "글자 위주. 장식과 그림자를 걷어낸 무채색.",
+      "colorScheme": "dark",
+      "accent": "#F0F0F0",
+      "accents": [
+        "mint",
+        "sky",
+        "violet",
+        "amber",
+        "rose"
+      ]
+    }
+  ],
+  "accents": {
+    "mint": {
+      "label": "민트",
+      "accent": "#79F0B2",
+      "onAccent": "#092219"
+    },
+    "sky": {
+      "label": "하늘",
+      "accent": "#7CC4FF",
+      "onAccent": "#041526"
+    },
+    "violet": {
+      "label": "보라",
+      "accent": "#C49BFF",
+      "onAccent": "#1B0B33"
+    },
+    "amber": {
+      "label": "호박",
+      "accent": "#F7C76D",
+      "onAccent": "#2A1A00"
+    },
+    "rose": {
+      "label": "장미",
+      "accent": "#FF9AB0",
+      "onAccent": "#33060F"
+    },
+    "forest": {
+      "label": "숲",
+      "accent": "#0F7A55",
+      "onAccent": "#FFFFFF"
+    },
+    "ocean": {
+      "label": "바다",
+      "accent": "#1F5FB8",
+      "onAccent": "#FFFFFF"
+    },
+    "plum": {
+      "label": "자두",
+      "accent": "#7A3FA8",
+      "onAccent": "#FFFFFF"
+    }
+  }
+}
