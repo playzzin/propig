@@ -1475,10 +1475,11 @@ internal static partial class WidgetSessionChecks
             pcSettings!.Close();
             if (account)
             {
-                controller.ActivatePanel("mirabox");
-                var deck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
+                var xl = WidgetEntry.ById("mirabox")!;
+                controller.ActivatePanel(xl.Id);
+                var deck = (ProPigWindow)Find($"그뚠뎃 {xl.Label} 위젯")!;
                 var work = deck.MonitorWorkArea();
-                var expected = WidgetPresentation.FitSize(WidgetEntry.ById("mirabox")!, new Size(818, 528), work.Size);
+                var expected = WidgetPresentation.FitSize(xl, new Size(818, 528), work.Size);
                 Check(deck.WidgetBounds.Size == expected && work.Contains(deck.WidgetBounds),
                     "MiraBox fits the 802×514 skin inside the resize edges and the monitor work area.");
                 var dpi = VisualTreeHelper.GetDpi(deck);
@@ -1510,7 +1511,7 @@ internal static partial class WidgetSessionChecks
                 deck.SetWidgetCollapsed(false);
                 deck.SetWidgetSize(new Size(452, 344), work);
                 controller.ActivatePanel("settings/mirabox");
-                var deckSettings = Find("MiraBox · 위젯 설정")!;
+                var deckSettings = Find($"{xl.Label} · 위젯 설정")!;
                 SettingsTab(deckSettings, "창 동작");
                 var defaults = Visuals<RadioButton>(deckSettings).Single(button => button.GroupName == "WidgetSize" && Equals(button.Content, "기본"));
                 Press(defaults);
@@ -1520,7 +1521,7 @@ internal static partial class WidgetSessionChecks
                 var savedDeck = deck.WidgetBounds;
                 deck.RequestClose();
                 controller.ActivatePanel("mirabox");
-                var reopenedDeck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
+                var reopenedDeck = (ProPigWindow)Find($"그뚠뎃 {xl.Label} 위젯")!;
                 Check(reopenedDeck.WidgetBounds == savedDeck && !reopenedDeck.Topmost,
                     "MiraBox reopens at its saved custom bounds with pinning still off.");
                 reopenedDeck.RequestClose();
