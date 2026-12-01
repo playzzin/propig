@@ -578,7 +578,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 message.TryGetProperty("offlineTodo", out var offlineTodo) && offlineTodo.ValueKind == JsonValueKind.True;
             supportsMiraPresentation = type == "workspace-ready" &&
                 message.TryGetProperty("miraFluidLayout", out var miraFluidLayout) && miraFluidLayout.ValueKind == JsonValueKind.True &&
-                (surface != DesktopSurface.MiraBoxN4 || message.TryGetProperty("miraN4Layout", out var n4Layout) && n4Layout.ValueKind == JsonValueKind.True);
+                (surface != DesktopSurface.MiraBoxN4 ||
+                    message.TryGetProperty("miraN4Layout", out var n4Layout) && n4Layout.ValueKind == JsonValueKind.True &&
+                    message.TryGetProperty("miraN4Swipe", out var n4Swipe) && n4Swipe.ValueKind == JsonValueKind.True);
         }
         catch (JsonException) { return; }
 
@@ -791,6 +793,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         }
         if (target?.Split('/') is ["mira-sync", var offer, var syncProfile, var syncPage])
             return await localMiraBox.SyncLocalPage(offer, syncProfile, syncPage, () => current() && miraPreferences.Read().SyncDevice);
+        if (surface == DesktopSurface.MiraBoxN4 && target?.Split('/') is ["mira-swipe", var revision, var direction])
+            return await localMiraBox.SwipeLocal(revision, direction, current);
         if (target?.Split('/') is ["mira-monitor", var monitor])
         {
             if (monitor != "default" && !miraMonitors.HasDisplay(monitor)) return "선택한 모니터를 찾지 못했습니다. 목록에서 다시 선택해 주세요.";

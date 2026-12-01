@@ -125,7 +125,7 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
         bridge.postMessage({ type, version: 1, requestId, ...(target && { target }),
           ...(nativeTodo && type === 'workspace-ready' && { offlineTodo: true }),
           ...(miraPresentation && type === 'workspace-ready' && { miraPresentation: true, miraSkinSurface: true, miraFluidLayout: true,
-            ...(miraPanel === 'mirabox-n4' && { miraN4Layout: true }) }) });
+            ...(miraPanel === 'mirabox-n4' && { miraN4Layout: true, miraN4Swipe: true }) }) });
         return true;
       } catch {
         return false;

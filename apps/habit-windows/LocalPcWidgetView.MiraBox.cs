@@ -41,6 +41,45 @@ internal sealed partial class LocalPcWidgetView
         view.Monitors.PreviewMouseWheel += (_, e) => Wheel(e, false);
         view.MonitorArrows.PreviewMouseWheel += (_, e) => Wheel(e, false);
         view.MonitorTitle.PreviewMouseWheel += (_, e) => Wheel(e, false);
+        if (surface == DesktopSurface.MiraBoxN4) WireN4TouchStrip(view.TouchStrip);
+    }
+
+    private void WireN4TouchStrip(Grid strip)
+    {
+        (Point Start, string Token)? drag = null;
+        strip.MouseLeftButtonDown += (_, e) =>
+        {
+            if (IsRunning || canRun?.Invoke() != true || deck?.Swipe?.Revision is not { } token) return;
+            if (!strip.CaptureMouse()) return;
+            strip.Focus();
+            drag = (e.GetPosition(this), token);
+            e.Handled = true;
+        };
+        strip.LostMouseCapture += (_, _) => drag = null;
+        strip.MouseMove += (_, e) =>
+        {
+            if (drag is not { } start) return;
+            var delta = e.GetPosition(this) - start.Start;
+            if (e.LeftButton != MouseButtonState.Pressed || Math.Abs(delta.Y) >= 12 && Math.Abs(delta.Y) > Math.Abs(delta.X))
+                strip.ReleaseMouseCapture();
+        };
+        strip.MouseLeftButtonUp += async (_, e) =>
+        {
+            if (drag is not { } start) return;
+            var delta = e.GetPosition(this) - start.Start;
+            strip.ReleaseMouseCapture();
+            e.Handled = true;
+            if (start.Token == deck?.Swipe?.Revision && Math.Abs(delta.X) >= 32 && Math.Abs(delta.X) >= 1.5 * Math.Abs(delta.Y))
+                await Run($"mira-swipe/{start.Token}/{(delta.X < 0 ? "next" : "previous")}");
+        };
+        strip.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Escape && strip.IsMouseCaptured) { strip.ReleaseMouseCapture(); e.Handled = true; return; }
+            if (e.Key is not (Key.Left or Key.Right) || Keyboard.Modifiers != ModifierKeys.None ||
+                drag != null || deck?.Swipe?.Revision is not { } token) return;
+            e.Handled = true;
+            if (!e.IsRepeat) await Run($"mira-swipe/{token}/{(e.Key == Key.Right ? "next" : "previous")}");
+        };
     }
 
     private void UpdateMiraHeader()
@@ -48,6 +87,22 @@ internal sealed partial class LocalPcWidgetView
         if (skin == null || deck == null) return;
         var config = deck.Settings;
         var permitted = canRun?.Invoke() == true && !IsRunning && config != null;
+        if (surface == DesktopSurface.MiraBoxN4)
+        {
+            var available = permitted && deck.Swipe?.Revision != null;
+            skin.TouchStrip.Focusable = available;
+            skin.TouchStrip.Cursor = available ? Cursors.SizeWE : null;
+            skin.SwipeLabel.Text = deck.Swipe?.Mode switch
+            {
+                "scene" => "↔ 장면 전환", "page" => "↔ 페이지 전환",
+                "disabled" => "슬라이딩 꺼짐", "control-bar" => "컨트롤 바 모드", _ => "터치바"
+            };
+            var help = available ? "왼쪽으로 밀면 다음, 오른쪽으로 밀면 이전으로 이동합니다. " +
+                (config!.SyncDevice ? "Stream Dock과 함께 전환합니다." : "위젯에서만 전환합니다.")
+                : "Stream Dock에서 다이얼 모드와 슬라이딩 설정을 확인하세요.";
+            skin.SwipeLabel.ToolTip = help;
+            AutomationProperties.SetHelpText(skin.TouchStrip, help);
+        }
         skin.Follow.IsEnabled = permitted;
         skin.Sync.IsEnabled = permitted;
         skin.Reload.IsEnabled = !IsRunning;

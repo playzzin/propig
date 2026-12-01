@@ -13,7 +13,7 @@ using System.Windows.Automation;
 
 namespace ProPig.Habits;
 
-internal static class PcMiraBoxDevice
+internal static partial class PcMiraBoxDevice
 {
     private static string Folder(Environment.SpecialFolder id) => Environment.GetFolderPath(id);
     private static readonly string VendorHome = Path.Combine(Folder(Environment.SpecialFolder.ApplicationData), "HotSpot", "StreamDock");
@@ -77,7 +77,7 @@ internal static class PcMiraBoxDevice
         }
     }
 
-    internal sealed class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
+    internal sealed partial class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
         Func<bool?>? presence = null, Func<long>? clock = null, IPcMiraBoxControls? controls = null,
         PcMiraBoxPreferenceStore? preferences = null, Func<string, uint>? activatePackage = null, PcMiraBoxSpecial? special = null,
         MiraBoxFamily family = MiraBoxFamily.XL)
@@ -238,6 +238,7 @@ internal static class PcMiraBoxDevice
                 catalogueDevice = null;
                 catalogue = [];
                 syncOffer = null;
+                swipeOffer = null;
             }
         }
 
@@ -246,6 +247,7 @@ internal static class PcMiraBoxDevice
             lock (gate)
             {
                 syncOffer = null;
+                swipeOffer = null;
                 Authorize(null);
             }
         }
@@ -261,7 +263,8 @@ internal static class PcMiraBoxDevice
             catalogue = [];
             try
             {
-                var device = local ? ReadSelection(root, true, family) : null;
+                var config = "";
+                var device = local ? ReadSelection(root, true, family, out config) : null;
                 if (device != null && PcMiraBoxModel.Identify(device.Model)?.Family == family)
                 {
                     online = presence == null ? PhysicalPresence(device) : presence();
@@ -303,15 +306,18 @@ internal static class PcMiraBoxDevice
                     }
                     return new(time, online, layout != null, displayed == null ? null : revision, selected?.Record.Title, faces,
                         catalogue.Select(profile => profile.Record).ToArray(), active, pinnedLocation ?? active, pinned == null)
-                        { SyncRevision = syncOffer?.Id, Status = status };
+                        { SyncRevision = syncOffer?.Id, Status = status,
+                            Swipe = PrepareSwipe(device, config, settings, selected, page, active, online == true && layout != null && allowSpecial) };
                 }
                 if (device != null)
                 {
+                    swipeOffer = null;
                     Authorize(null);
                     return new(time, null, false, null, null, [], [], null, null, true) { UnavailableReason = "unsupported-device" };
                 }
             }
             catch (Exception e) when (Unavailable(e)) { }
+            swipeOffer = null;
             Authorize(null);
             return new(time, online, false, null, null, [], [], null, null, pinned == null);
         }
@@ -714,11 +720,15 @@ internal static class PcMiraBoxDevice
         }
     }
 
-    private static Selection? ReadSelection(string root, bool local, MiraBoxFamily? family = null)
+    private static Selection? ReadSelection(string root, bool local, MiraBoxFamily? family = null) =>
+        ReadSelection(root, local, family, out _);
+
+    private static Selection? ReadSelection(string root, bool local, MiraBoxFamily? family, out string config)
     {
+        config = "";
         var configDirectory = Path.Combine(root, "config");
         if (local && (!PlainDirectory(root) || !PlainDirectory(configDirectory))) return null;
-        var config = Encoding.UTF8.GetString(ReadBytes(Path.Combine(configDirectory, "StreamDockConfig.ini"), 131072)).TrimStart('\uFEFF');
+        config = Encoding.UTF8.GetString(ReadBytes(Path.Combine(configDirectory, "StreamDockConfig.ini"), 131072)).TrimStart('\uFEFF');
         const string devices = "StreamDockCurrentDevice", serialKey = @"\SerialNumber";
         var model = Setting(config, devices, "Device");
         if (model == null || !Regex.IsMatch(model, @"\A[A-Za-z0-9 _\[\]-]{1,64}\z")) return null;
