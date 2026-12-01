@@ -60,7 +60,7 @@ internal sealed partial class HabitApp
         window.AddWidgetAction("새로고침", () => _ = Run(Read, "기록을 불러오지 못했습니다."));
         widgetLayout = CreateWidgetLayout(window);
         window.Content = widgetLayout.Root;
-        RestoreWidgetPosition(window, placement);
+        RestoreWidgetPosition(window, WidgetEntry.Habit, placement);
         window.Closed += (_, _) =>
         {
             widgetLayout?.Motion.Dismiss();

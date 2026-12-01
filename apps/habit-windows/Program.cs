@@ -151,10 +151,15 @@ internal sealed partial class HabitApp
         preferences = new(Path.Combine(dataDirectory, "widget.json"));
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, UpdateDevice, ActivatePanel, lifetime.Token);
-        manager = new WidgetManager(() => SessionRestored ? WidgetEntry.All : [], IsWidgetOpen,
-            entry => entry.CanOpen(firebase.Uid), entry => ActivatePanel(entry.Id), CloseManagedWidget,
-            entry => savedLayout.Placements.GetValueOrDefault(entry.Id)?.Window.AlwaysOnTop == true, ToggleWidgetPin,
-            entry => ShowWidgetSettings(entry, main));
+        manager = new WidgetManager(() => SessionRestored ? WidgetEntry.All.Concat(managedNotes.Keys) : [], IsWidgetOpen,
+            entry => entry.CanOpen(firebase.Uid), FindOrOpen, CloseManagedWidget,
+            entry => savedLayout.Placements.GetValueOrDefault(entry.Id)?.Window.AlwaysOnTop == true,
+            entry => SetWindowOptions(ManagerTarget(entry), options => options with { AlwaysOnTop = !options.AlwaysOnTop }),
+            entry => ShowWidgetSettings(ManagerTarget(entry), main),
+            entry => WidgetWindow(entry) is ProPigWindow { IsWidgetCollapsed: true },
+            entry => { if (WidgetWindow(entry) is ProPigWindow window) { window.SetWidgetCollapsed(false); FindOrOpen(entry); } },
+            BeginLayoutEdit, FinishLayoutEdit, entry => managedNotes.GetValueOrDefault(entry)?.DetachedWindow?.SurfaceName ?? entry.Label);
+        manager.IsVisibleChanged += (_, _) => { if (!manager.IsVisible) FinishLayoutEdit(false); };
         main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);
         main.Height = RestoreDimension(null, main.Height, main.MinHeight, SystemParameters.WorkArea.Height);
@@ -174,6 +179,7 @@ internal sealed partial class HabitApp
         {
             if (exiting) return;
             eventArgs.Cancel = true;
+            FinishLayoutEdit(false);
             main.Hide();
         };
         refresh.Tick += async (_, _) =>

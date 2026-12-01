@@ -165,6 +165,8 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         Loaded += (_, _) =>
         {
             owner = Window.GetWindow(this) as ProPigWindow;
+            if (skin != null && owner?.HasMiraSkinFrame == true)
+                skin.DeckTitle.Visibility = skin.Gear.Visibility = skin.Dismiss.Visibility = Visibility.Collapsed;
             if (owner != null) owner.WidgetCollapseChanged += UpdatePolling;
             StartMiraWatch();
             UpdatePolling();
@@ -230,7 +232,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         if (surface != DesktopSurface.Dock) timer.Start();
     }
 
-    private void Refresh()
+    internal void Refresh()
     {
         if (!Expanded) return;
         switch (surface)
