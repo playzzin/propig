@@ -418,6 +418,19 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   const connected = connection === 'ready';
   const changed = hasChanges(draft);
   const color = StickyNoteColorSchema.catch('sun').parse(draft.color);
+  const windowTitle = Array.from(splitMemo(draft.content).title.trim().replace(/\s+/gu, ' ')).slice(0, 32).join('');
+
+  useEffect(() => {
+    const bridge = (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webview;
+    if (!flushRequestId || !bridge || composing) return;
+    const timer = window.setTimeout(() => {
+      if (auth.currentUser?.uid !== uid) return;
+      try {
+        bridge.postMessage({ type: 'workspace-memo-title', version: 1, requestId: flushRequestId, title: windowTitle });
+      } catch { /* The native window can close while an edit settles. */ }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [flushRequestId, uid, composing, windowTitle]);
 
   useEffect(() => {
     mounted.current = true;

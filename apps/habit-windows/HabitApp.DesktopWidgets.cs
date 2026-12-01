@@ -152,6 +152,16 @@ internal sealed partial class HabitApp
         const int minWidth = 240, minHeight = 230;
         var initialSize = WidgetPresentation.DefaultSize(entry);
         var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
+        var memoLabel = memo == null ? null : $"메모 {++nextMemoNumber}";
+        void NameMemo(string title)
+        {
+            var label = title.Length == 0 ? memoLabel : $"{memoLabel} · {title}";
+            if (window.SurfaceName == label) return;
+            window.SurfaceName = label;
+            window.Title = $"{label} · 그뚠뎃 메모 위젯";
+            manager.Refresh();
+        }
+        if (memo != null) NameMemo("");
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         window.ShowActivated = activate;
@@ -173,8 +183,9 @@ internal sealed partial class HabitApp
                 if (renderer is DesktopWorkspace workspace) workspace.OpenPcSettings();
             });
         var closingMemo = false;
-        bool IsCurrentMemo(DesktopWorkspace view) => memo != null && !exiting && firebase.Uid == uid &&
-            renderer == view && memoWindows.GetValueOrDefault(memo.Id) == window;
+        bool IsCurrentMemoWindow() => memo != null && !exiting && !suspendingWidgets && firebase.Uid == uid &&
+            memoWindows.GetValueOrDefault(memo.Id) == window;
+        bool IsCurrentMemo(DesktopWorkspace view) => renderer == view && IsCurrentMemoWindow();
         void FinishMemoClose(DesktopWorkspace view)
         {
             if (!IsCurrentMemo(view)) return;
@@ -217,7 +228,11 @@ internal sealed partial class HabitApp
                 var view = new DesktopWorkspace(firebase, uid!, surface, AttachRenderer, ReconnectWorkspace,
                     recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, pcWidgets: pcWidgets,
                     openMemo: OpenMemoWindow, memo: memo, createWorkspaceSession: createWidgetSession);
-                if (memo != null) view.CloseMemoWithoutSaving += () => FinishMemoClose(view);
+                if (memo != null)
+                {
+                    view.CloseMemoWithoutSaving += () => FinishMemoClose(view);
+                    view.MemoTitleChanged += title => { if (IsCurrentMemo(view)) NameMemo(title); };
+                }
                 renderer = view;
                 body.Content = view;
                 window.ApplyNativePresentation = view.ApplyNativePresentation;
@@ -236,7 +251,11 @@ internal sealed partial class HabitApp
         };
 
         if (memo == null) desktopWidgets.Add(surface, window);
-        else memoWindows.Add(memo.Id, window);
+        else
+        {
+            memoWindows.Add(memo.Id, window);
+            manager.TrackMemo(window, IsCurrentMemoWindow);
+        }
         AttachRenderer();
         ShowWidget(window, entry, restore, memo);
     }

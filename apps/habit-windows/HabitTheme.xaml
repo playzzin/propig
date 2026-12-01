@@ -300,8 +300,9 @@
                                                 Command="{x:Static SystemCommands.MaximizeWindowCommand}" ToolTip="최대화"
                                                 AutomationProperties.Name="최대화" />
                                         <Button Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigCloseGlyph}"
-                                                Command="{x:Static SystemCommands.CloseWindowCommand}" ToolTip="닫기"
-                                                AutomationProperties.Name="닫기" />
+                                                Command="{x:Static SystemCommands.CloseWindowCommand}"
+                                                ToolTip="{Binding CloseButtonLabel, RelativeSource={RelativeSource TemplatedParent}}"
+                                                AutomationProperties.Name="{Binding CloseButtonLabel, RelativeSource={RelativeSource TemplatedParent}}" />
                                     </StackPanel>
                                 </Grid>
                             </Border>

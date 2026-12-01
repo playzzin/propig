@@ -111,6 +111,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
 
     internal string AccountUid { get; }
     internal event Action? CloseMemoWithoutSaving;
+    internal event Action<string>? MemoTitleChanged;
     internal WidgetEntry? CurrentMenu => !disposed && connected && !failed && firebase.Uid == AccountUid && openPcPanel != null
         ? WidgetEntry.FromDashboardUrl(web.CoreWebView2?.Source) : null;
 
@@ -386,8 +387,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
     private void ShowMemoRecovery(bool closing = false)
     {
         if (disposed || memoRecovery == null || memoRecoveryMessage == null || firebase.Uid != AccountUid) return;
-        if (closing && Window.GetWindow(this) is ProPigWindow window && window.IsWidgetCollapsed)
-            window.SetWidgetCollapsed(false);
+        if (closing && Window.GetWindow(this) is ProPigWindow window)
+            window.RevealWidget();
         memoRecoveryMessage.Text = "메모 저장을 확인하지 못했어요. 다시 저장하거나 내용을 복사해 주세요.";
         memoRecovery.Visibility = Visibility.Visible;
     }
@@ -471,6 +472,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         int? actionId = null;
         string? attemptId = null;
         string? memoStatus = null;
+        string? memoTitle = null;
         var supportsOfflineTodo = false;
         var supportsMiraPresentation = false;
         try
@@ -486,6 +488,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             type = rawType.GetString();
             id = rawId.GetString();
             if (!Guid.TryParseExact(id, "D", out _)) return;
+            if (type == "workspace-memo-title" && message.TryGetProperty("title", out var rawTitle) &&
+                rawTitle.ValueKind == JsonValueKind.String && rawTitle.GetString() is { Length: <= 64 } title &&
+                !title.Any(char.IsControl)) memoTitle = title.Trim();
             if (type is "workspace-open" or "pc-widget-action" && message.TryGetProperty("target", out var rawTarget)
                 && rawTarget.ValueKind == JsonValueKind.String) target = rawTarget.GetString();
             if (type == "pc-widget-action" && message.TryGetProperty("actionId", out var rawActionId))
@@ -547,6 +552,9 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     break;
                 case "workspace-memo-flushed" when atEntry && connected:
                     memoFlush?.Reply(attemptId, memoStatus);
+                    break;
+                case "workspace-memo-title" when atEntry && connected && memo != null && memoTitle != null:
+                    MemoTitleChanged?.Invoke(memoTitle);
                     break;
                 case "workspace-open" when connected && openMemo != null && target != null && MemoWindowTarget.Parse(target) is { } note:
                     openMemo(note);

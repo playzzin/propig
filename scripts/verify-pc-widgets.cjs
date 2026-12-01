@@ -2231,6 +2231,10 @@ async function checkResponsiveWidgets() {
     await render(page, 'memo-note');
     const editor = page.getByRole('textbox', { name: '메모 내용' });
     await editor.waitFor();
+    await editor.fill('회의 준비\n관리자에 표시하지 않을 본문');
+    await page.waitForFunction(() => window.memoReplies.some(message => message.type === 'workspace-memo-title' && message.title === '회의 준비'));
+    assert.deepEqual(await page.evaluate(() => window.memoReplies.findLast(message => message.type === 'workspace-memo-title')),
+      { type: 'workspace-memo-title', version: 1, requestId: 'fixture-memo', title: '회의 준비' });
     await page.getByRole('button', { name: '색상' }).click();
     await page.getByRole('button', { name: '보라' }).click();
     await editor.fill('크기를 바꾸며 편집');
@@ -2347,8 +2351,8 @@ async function checkResponsiveWidgets() {
         data: { type: 'workspace-memo-flush', version: 1, requestId: 'fixture-memo' },
       }));
     });
-    await page.waitForFunction(() => window.memoReplies.some(reply => reply.attemptId === undefined));
-    assert.deepEqual(await page.evaluate(() => window.memoReplies.at(-1)),
+    await page.waitForFunction(() => window.memoReplies.some(reply => reply.type === 'workspace-memo-flushed' && reply.attemptId === undefined));
+    assert.deepEqual(await page.evaluate(() => window.memoReplies.findLast(reply => reply.type === 'workspace-memo-flushed')),
       { type: 'workspace-memo-flushed', version: 1, requestId: 'fixture-memo' }, 'installed hosts get their original reply shape');
 
     await page.evaluate(() => { window.memoAuth.currentUser = { uid: 'widget-fixture' }; });

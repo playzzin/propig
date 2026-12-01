@@ -63,7 +63,7 @@ internal sealed partial class HabitApp
     private readonly CancellationTokenSource lifetime = new();
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer workspaceRefresh = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780);
+    private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780, closeButtonLabel: "트레이로 숨기기");
     private readonly ScrollViewer mainList = NewScrollViewer();
     private readonly DockPanel catalogPanel = new();
     private readonly ContentControl catalogToolbar = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -79,6 +79,7 @@ internal sealed partial class HabitApp
     private readonly string? applicationId = DesktopShortcut.CurrentApplicationId();
     private readonly Dictionary<DesktopSurface, Window> desktopWidgets = new();
     private readonly Dictionary<string, Window> memoWindows = new(StringComparer.Ordinal);
+    private int nextMemoNumber;
     private Window? widget;
     private WidgetLayout? widgetLayout;
     private DesktopWorkspace? desktopWorkspace;

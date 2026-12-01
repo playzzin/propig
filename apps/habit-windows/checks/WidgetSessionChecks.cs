@@ -561,7 +561,7 @@ internal static class WidgetSessionChecks
             var view = (WebView2)sender;
             var title = Window.GetWindow(view)?.Title;
             if (title is not (PcVisibilityTitle or MiraSessionTitle or OfflineTodoTitle) &&
-                title != (account ? "그뚠뎃 메모 위젯" : "그뚠뎃 시계·날씨 위젯")) return;
+                !(account ? title?.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal) == true : title == "그뚠뎃 시계·날씨 위젯")) return;
             view.CoreWebView2InitializationCompleted += (_, ready) =>
             {
                 if (!ready.IsSuccess) { Console.Error.WriteLine($"WebView2 initialization failed: {ready.InitializationException}"); return; }
@@ -618,6 +618,22 @@ internal static class WidgetSessionChecks
 
         var peer = OpenNote("peer");
         var failed = OpenNote("signin-failure");
+        controller.ActivatePanel("main");
+        var main = app.MainWindow;
+        main.UpdateLayout();
+        var manager = Visuals<WidgetManager>(main).Single(view => view.IsVisible);
+        var search = Visuals<TextBox>(manager).Single();
+        var openOnly = Visuals<CheckBox>(manager).Single(box => Equals(box.Content, "열린 위젯만"));
+        openOnly.IsChecked = true;
+        manager.Refresh();
+        bool MemoCount(int value) => Visuals<TextBlock>(manager).Any(block => block.IsVisible && block.Text == $"열린 개별 메모 {value}개");
+        await WaitFor(() => MemoCount(2), "Both detached windows must be listed even when the memo launcher is closed.");
+        var hide = NamedButton(main, "트레이로 숨기기");
+        Check(Equals(hide.ToolTip, "트레이로 숨기기") && Equals(NamedButton(peer, "닫기").ToolTip, "닫기"), "Only the main caption should advertise hiding to tray.");
+        Invoke(hide);
+        await WaitFor(() => !main.IsVisible && peer.IsVisible && failed.IsVisible, "The main caption should hide only the catalog.");
+        controller.ActivatePanel("main");
+        main.UpdateLayout();
         await WaitFor(() => Visuals<TextBlock>(failed).Any(block => block.IsVisible && block.Text.Contains("계정에 연결하지 못했습니다")),
             "The note must receive a session and report the fixture's sign-in failure.");
         Check(!Visuals<WebView2>(failed).Single().IsVisible, "The unauthenticated editor must not accept input.");
@@ -626,6 +642,20 @@ internal static class WidgetSessionChecks
         var note = OpenNote("save-recovery");
         var editor = Visuals<WebView2>(note).Single();
         await WaitFor(() => editor.IsVisible && editor.CoreWebView2 != null, "The authenticated editor should be visible.");
+        await editor.CoreWebView2.ExecuteScriptAsync("post('workspace-memo-title', {title: '회의 준비'})");
+        await WaitFor(() => note.SurfaceName!.Contains("회의 준비"), "An authenticated title must reach the window caption.");
+        await editor.CoreWebView2.ExecuteScriptAsync("post('workspace-memo-title', {requestId:crypto.randomUUID(), title:'다른 창'})");
+        controller.ActivatePanel("main");
+        search.Text = "회의준비";
+        await WaitFor(() => MemoCount(1), "Title search should isolate the matching note.");
+        var find = NamedButton(manager, note.SurfaceName + " 창 찾기");
+        note.SetWidgetCollapsed(true);
+        note.WindowState = WindowState.Minimized;
+        Invoke(find);
+        await WaitFor(() => note.WindowState == WindowState.Normal && !note.IsWidgetCollapsed && note.IsActive,
+            "Find should restore and activate the selected editor.");
+        Check(!peer.IsWidgetCollapsed && peer.IsVisible && note.SurfaceName!.Contains("회의 준비"), "Find must reuse this window and retain its verified title.");
+        search.Clear();
         await editor.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value = 'unsaved'; window.flushStatus = null");
         note.Width = note.MinWidth;
         note.Height = note.MinHeight;
@@ -647,16 +677,32 @@ internal static class WidgetSessionChecks
         note = OpenNote("lost-editor");
         editor = Visuals<WebView2>(note).Single();
         await WaitFor(() => editor.IsVisible && editor.CoreWebView2 != null, "The second editor should be ready.");
+        await editor.CoreWebView2.ExecuteScriptAsync("post('workspace-memo-title', {title:'장보기'})");
+        await Visuals<WebView2>(peer).Single().CoreWebView2.ExecuteScriptAsync("post('workspace-memo-title', {title:'장보기'})");
+        await WaitFor(() => note.SurfaceName!.Contains("장보기") && peer.SurfaceName!.Contains("장보기"), "Both live titles should update.");
+        Check(note.SurfaceName != peer.SurfaceName && MemoCount(2), "Notes with the same first line should keep distinct labels.");
         await editor.CoreWebView2.ExecuteScriptAsync("post('workspace-sign-in-failed')");
-        CloseCaption(note);
-        await WaitFor(() => Action(note, "저장 확인 없이 닫기…") != null, "Losing the active editor must keep the note open.");
+        controller.ActivatePanel("main");
+        note.WindowState = WindowState.Minimized;
+        var previousClose = NamedButton(manager, note.SurfaceName + " 닫기");
+        Invoke(previousClose);
+        await WaitFor(() => note.WindowState == WindowState.Normal && MemoCount(2) && Action(note, "저장 확인 없이 닫기…") != null,
+            "A blocked manager close must expose recovery and retain the row.");
         Invoke(Action(note, "저장 확인 없이 닫기…")!);
         await WaitFor(() => Action(note, "이 메모 창 닫기") != null, "There must be an explicit final close choice.");
         Invoke(Action(note, "이 메모 창 닫기")!);
         await WaitFor(() => !note.IsVisible, "Confirming must close the selected disconnected note.");
-        Check(peer.IsVisible, "A sibling note must stay open through recovery.");
+        Check(peer.IsVisible && MemoCount(1), "Only the closed note's manager row should disappear.");
+        var replacement = OpenNote("lost-editor");
+        ClickButton(previousClose);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(replacement.IsVisible && peer.IsVisible, "A stale manager action must never close a reopened window.");
+        CloseCaption(replacement);
+        await WaitFor(() => !replacement.IsVisible, "The replacement should close from its own caption.");
         CloseCaption(peer);
         await WaitFor(() => !peer.IsVisible, "An unchanged connected note must close through its caption.");
+        Check(!MemoCount(1) && !MemoCount(0), "The empty memo group should disappear.");
+        Console.WriteLine("PASS detached memo manager counts, title search, restore, safe individual close and main hide-to-tray.");
         Console.WriteLine("PASS memo caption close before sign-in, folded flush timeout, cancel with text intact, draft retry, confirmed close and sibling isolation.");
 
         var layout = new WidgetLayoutStore(directory, null);
@@ -1395,7 +1441,7 @@ internal static class WidgetSessionChecks
                 var firstTarget = MemoWindowTarget.Parse("memo-note/first")!;
                 var secondTarget = MemoWindowTarget.Parse("memo-note/second/new")!;
                 IEnumerable<ProPigWindow> Notes() => app.Windows.OfType<ProPigWindow>()
-                    .Where(window => window.IsVisible && window.Title == "그뚠뎃 메모 위젯");
+                    .Where(window => window.IsVisible && window.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal));
                 controller.OpenMemoWindow(firstTarget);
                 var firstNote = Notes().Single();
                 controller.OpenMemoWindow(firstTarget);
