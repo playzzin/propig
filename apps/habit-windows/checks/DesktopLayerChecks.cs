@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -11,14 +12,26 @@ using ProPig.Habits;
 
 internal static class DesktopLayerChecks
 {
-    // Explicit interactive test only. Exercise Explorer's real Show Desktop
-    // toggle, hit-test the actual HWNDs, and restore the desktop in finally.
+    private const string FixtureDesktopPrefix = "ProPig.WidgetChecks.";
+
     internal static void Run(bool exerciseExplorer = true)
     {
+        if (!exerciseExplorer && !OnFixtureDesktop())
+        {
+            RunOnFixtureDesktop();
+            return;
+        }
+
         Exception? failure = null;
         var ui = new Thread(() =>
         {
-            try { CheckOnDesktop(exerciseExplorer); }
+            try
+            {
+                HabitApp.EnablePerMonitorDpi();
+                if (exerciseExplorer) CheckOnDesktop();
+                else if (OnFixtureDesktop()) CheckFullScreen();
+                else throw new InvalidOperationException("The STA fixture thread is outside its isolated desktop.");
+            }
             catch (Exception error) { failure = error; }
         });
         ui.SetApartmentState(ApartmentState.STA);
@@ -27,7 +40,51 @@ internal static class DesktopLayerChecks
         if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private static void CheckOnDesktop(bool exerciseExplorer)
+    private static bool OnFixtureDesktop()
+    {
+        var name = new StringBuilder(128);
+        return GetUserObjectInformation(GetThreadDesktop(GetCurrentThreadId()), 2, name, name.Capacity * sizeof(char), out _) &&
+            name.ToString().StartsWith(FixtureDesktopPrefix, StringComparison.Ordinal);
+    }
+
+    private static void RunOnFixtureDesktop()
+    {
+        // Start the child on the unswitched desktop before COM creates any STA HWNDs.
+        var name = FixtureDesktopPrefix + Guid.NewGuid().ToString("N");
+        var desktop = CreateDesktop(name, null, 0, 0, 0xcf, 0);
+        if (desktop == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try
+        {
+            var executable = Environment.ProcessPath ?? throw new InvalidOperationException("The fixture executable path is unavailable.");
+            var assembly = System.IO.Path.GetExtension(Environment.GetCommandLineArgs()[0]) == ".dll" &&
+                string.Equals(System.IO.Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
+                ? $" \"{typeof(DesktopLayerChecks).Assembly.Location}\"" : "";
+            var command = new StringBuilder($"\"{executable}\"{assembly} --desktop-layer-isolated");
+            var startup = new StartupInfo
+            {
+                Size = Marshal.SizeOf<StartupInfo>(), Desktop = name, Flags = 0x100, // STARTF_USESTDHANDLES
+                Input = GetStdHandle(-10), Output = GetStdHandle(-11), Error = GetStdHandle(-12)
+            };
+            if (!CreateProcess(executable, command, 0, 0, true, 0x08000000, 0, null, ref startup, out var child)) // CREATE_NO_WINDOW
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            CloseHandle(child.Thread);
+            try
+            {
+                if (WaitForSingleObject(child.Process, 45000) != 0)
+                {
+                    TerminateProcess(child.Process, 1);
+                    throw new InvalidOperationException("The isolated desktop fixture did not finish within 45 seconds.");
+                }
+                if (!GetExitCodeProcess(child.Process, out var exitCode) || exitCode != 0)
+                    throw new InvalidOperationException($"The isolated desktop fixture exited with code {exitCode}.");
+            }
+            finally { CloseHandle(child.Process); }
+        }
+        finally { CloseDesktop(desktop); }
+    }
+
+    // Explicit live check only: exercises the real Explorer Show Desktop toggle.
+    private static void CheckOnDesktop()
     {
         var desktop = DesktopWidgetLayer.FindIconHost();
         if (desktop == 0) throw new InvalidOperationException("Explorer's desktop icon host is unavailable.");
@@ -49,12 +106,12 @@ internal static class DesktopLayerChecks
         var second = Make("second widget", 180, 180);
         var cover = Make("ordinary window", 0, 360);
         cover.ShowActivated = true;
-        var shellType = exerciseExplorer ? Type.GetTypeFromProgID("Shell.Application", throwOnError: true) : null;
-        var shell = shellType == null ? null : Activator.CreateInstance(shellType);
+        var shellType = Type.GetTypeFromProgID("Shell.Application", throwOnError: true)!;
+        var shell = Activator.CreateInstance(shellType);
         bool toggled = false;
         void ToggleDesktop()
         {
-            shellType!.InvokeMember("ToggleDesktop", BindingFlags.InvokeMethod, null, shell, null);
+            shellType.InvokeMember("ToggleDesktop", BindingFlags.InvokeMethod, null, shell, null);
             toggled = !toggled;
         }
         try
@@ -87,7 +144,7 @@ internal static class DesktopLayerChecks
             Wait(Covered, "Bring the test's ordinary window to the foreground so it can cover both widgets", 15);
             // Foreground activation by a background test runner can be denied.
             // Only click if the point is verifiably inside this test's own window.
-            if (exerciseExplorer && GetForegroundWindow() != coverHandle) Click(firstPoint, () => RootAt(firstPoint) == coverHandle);
+            if (GetForegroundWindow() != coverHandle) Click(firstPoint, () => RootAt(firstPoint) == coverHandle);
             Wait(() => GetForegroundWindow() == coverHandle, "Could not focus the test cover");
             Console.WriteLine("PASS ordinary foreground app covers both widgets.");
 
@@ -97,17 +154,12 @@ internal static class DesktopLayerChecks
             Pump(2200); // A later background arrange must leave the active widget in place.
             if (first.Topmost || RootAt(firstPoint) != firstHandle)
                 throw new InvalidOperationException("The active widget must stay in the ordinary foreground band.");
-            if (exerciseExplorer) Click(secondPoint, () => RootAt(secondPoint) == coverHandle);
-            else cover.Activate();
+            Click(secondPoint, () => RootAt(secondPoint) == coverHandle);
             Wait(() => Covered() && GetForegroundWindow() == coverHandle && IsImmediatelyAboveDesktop(firstHandle, secondHandle, desktop),
                 "Switching to another app must return the idle widget to the desktop");
             Console.WriteLine("PASS selecting a widget raises it until another window takes focus.");
 
-            if (!exerciseExplorer)
-            {
-                CheckCaptureAndHitTesting();
-                return;
-            }
+            CheckCaptureAndHitTesting();
             ToggleDesktop();
             Wait(BothVisible, "Show Desktop must reveal both interactive widget HWNDs");
             var candidates = new[] { new Point(-32, 75), new Point(395, 75), new Point(50, -50), new Point(200, 200) };
@@ -189,6 +241,240 @@ internal static class DesktopLayerChecks
         }
     }
 
+    private static void CheckFullScreen()
+    {
+        const int style = -16, extendedStyle = -20, topmostStyle = 8;
+        const int visiblePopup = 0x10000000 | unchecked((int)0x80000000);
+        const int visibleMaximizedFrame = 0x10000000 | 0x01000000 | 0x00cf0000;
+        const uint noActivate = 0x10, keepOrder = 0x4, frameChanged = 0x20;
+        var monitors = ProPigWindow.WidgetMonitors();
+        Assert(monitors.Count > 0, "No native monitors are available to the fixture");
+        var primary = monitors.First(monitor => monitor.Primary);
+        var other = monitors.FirstOrDefault(monitor => monitor != primary);
+        using var desktop = new HwndSource(new HwndSourceParameters("Desktop anchor") { WindowStyle = visiblePopup });
+        using var cover = new HwndSource(new HwndSourceParameters("Foreground fixture") { WindowStyle = visiblePopup });
+        Position(desktop.Handle, primary.Pixels, 1);
+        nint foreground = cover.Handle, iconHost = desktop.Handle;
+        using var layer = new DesktopWidgetLayer(() => foreground, () => iconHost);
+
+        var fixtures = new List<Window>();
+        try
+        {
+            var pinned = Widget(primary, topmost: true);
+            var regular = Widget(primary, topmost: false);
+            var hidden = Widget(primary, topmost: true);
+            var minimized = Widget(primary, topmost: true);
+            var closed = Widget(primary, topmost: true);
+            var neighbor = other == null ? null : Widget(other, topmost: true);
+            var thread = GetCurrentThreadId();
+
+            // Fill the monitor even with a real maximize style, as a framed window
+            // can do when the taskbar auto-hides.
+            SetWindowLong(cover.Handle, style, visibleMaximizedFrame);
+            Position(cover.Handle, primary.Pixels, 0, frameChanged);
+            Select(cover.Handle);
+            Assert(IsZoomed(cover.Handle) && NativeTopmost(pinned), "A normal maximized HWND must leave the pin in place");
+            Assert(IsAbove(cover.Handle, Handle(regular)), "An ordinary widget must retain desktop stacking");
+
+            SetWindowLong(cover.Handle, style, visiblePopup);
+            Position(cover.Handle, NearFullScreen(primary), 0, frameChanged);
+            Pump(100);
+            Assert(NativeTopmost(pinned), "A near-full-screen HWND must leave the pin in place");
+            SetFocus(cover.Handle);
+            SetCapture(cover.Handle);
+            try
+            {
+                Assert(DesktopWidgetLayer.IsInputInProgress(thread) && GetCapture() == cover.Handle,
+                    "The fixture must hold native input capture before entering full screen");
+                Position(cover.Handle, primary.Pixels, 0);
+                Wait(() => !NativeTopmost(pinned) && !NativeTopmost(hidden) && !NativeTopmost(minimized),
+                    "External capture must allow full-screen suppression to finish");
+                Assert(GetFocus() == cover.Handle && GetCapture() == cover.Handle,
+                    "Suppressing widgets must preserve the full-screen app's input focus and capture");
+            }
+            finally { ReleaseCapture(); }
+
+            Assert(IsAbove(cover.Handle, Handle(pinned)) && IsAbove(cover.Handle, Handle(regular)) &&
+                pinned.Topmost && pinned.IsVisible && GetFocus() == cover.Handle,
+                "Same-monitor widgets must be behind full screen without changing pin preference, visibility or focus");
+            Assert(neighbor == null || NativeTopmost(neighbor), "A pin on another monitor must stay above ordinary windows");
+            regular.Topmost = true;
+            Wait(() => !NativeTopmost(regular), "A new pin preference must also yield during full screen");
+            regular.Topmost = false;
+
+            Position(cover.Handle, NearFullScreen(primary), 0);
+            Wait(() => NativeTopmost(pinned), "The pin must be restored before staging widget capture");
+            var widgetHandle = Handle(regular);
+            SetFocus(widgetHandle);
+            SetCapture(widgetHandle);
+            try
+            {
+                Assert(GetCapture() == widgetHandle, "The widget fixture must hold native capture");
+                var widgetFocus = GetFocus();
+                Position(cover.Handle, primary.Pixels, 0);
+                Pump(350);
+                Assert(NativeTopmost(pinned) && GetFocus() == widgetFocus && GetCapture() == widgetHandle,
+                    "A widget's own capture must defer suppression and preserve focus");
+            }
+            finally { ReleaseCapture(); }
+            Wait(() => !NativeTopmost(pinned), "Releasing widget capture must let suppression catch up");
+            Console.WriteLine("PASS framed maximize, borderless full screen, external capture and widget capture without focus changes.");
+
+            using (var dialog = new HwndSource(new HwndSourceParameters("Owned settings fixture")
+                { WindowStyle = visiblePopup, ParentWindow = cover.Handle }))
+            using (var independent = new HwndSource(new HwndSourceParameters("Independent window fixture") { WindowStyle = visiblePopup }))
+            {
+                var dialogMonitor = (other ?? primary).Pixels;
+                var bounds = new Rect(dialogMonitor.X + 240, dialogMonitor.Y + 80, 320, 200);
+                Position(dialog.Handle, bounds, 0, keepOrder);
+                Position(independent.Handle, bounds, 0, keepOrder);
+                Assert(GetWindow(dialog.Handle, 4) == cover.Handle, "The dialog fixture must be owned by the full-screen HWND");
+
+                Select(dialog.Handle);
+                Assert(!NativeTopmost(pinned) && IsAbove(cover.Handle, Handle(pinned)),
+                    "A small owned foreground dialog must keep widgets behind its full-screen owner");
+                Assert(neighbor == null || NativeTopmost(neighbor), "The monitor hosting the small dialog must keep its pin");
+                Select(independent.Handle);
+                Wait(() => NativeTopmost(pinned), "An independent foreground window must restore the pin");
+                Select(dialog.Handle);
+                Wait(() => !NativeTopmost(pinned), "Returning to the owned dialog must suppress the pin again");
+                Position(cover.Handle, NearFullScreen(primary), 0, keepOrder);
+                Wait(() => NativeTopmost(pinned), "An owner leaving full screen must restore the pin with the dialog still in front");
+                Position(cover.Handle, primary.Pixels, 0, keepOrder);
+                Wait(() => !NativeTopmost(pinned), "An owner entering full screen must suppress the pin with the dialog still in front");
+                Select(cover.Handle);
+            }
+            Console.WriteLine("PASS owned-dialog transitions, owner geometry changes, and independent foreground restoration.");
+
+            hidden.Hide();
+            minimized.WindowState = WindowState.Minimized;
+            var closedHandle = Handle(closed);
+            closed.Close();
+            fixtures.Remove(closed);
+            Wait(() => IsIconic(Handle(minimized)) && !IsWindow(closedHandle), "Fixture must minimize and close on the isolated desktop");
+
+            if (other != null)
+            {
+                SetFocus(cover.Handle);
+                SetCapture(cover.Handle);
+                try
+                {
+                    Position(cover.Handle, other.Pixels, 0);
+                    Wait(() => !NativeTopmost(neighbor!), "Deferred pin restoration must not block suppression on the new monitor");
+                    Assert(!NativeTopmost(pinned) && GetFocus() == cover.Handle && GetCapture() == cover.Handle,
+                        "The old pin's restoration must remain deferred without disturbing the external capture");
+                }
+                finally { ReleaseCapture(); }
+                Wait(() => NativeTopmost(pinned) && !NativeTopmost(neighbor!), "Moving full screen must restore and suppress the respective monitor pins");
+                Assert(IsAbove(cover.Handle, Handle(neighbor!)), "The pin on the new monitor must be behind the cover");
+                MoveWidget(pinned, other);
+                Wait(() => !NativeTopmost(pinned), "Moving a widget onto the full-screen monitor must suppress its pin");
+                MoveWidget(pinned, primary);
+                Wait(() => NativeTopmost(pinned), "Moving a widget off the full-screen monitor must restore its pin");
+                Console.WriteLine($"PASS live monitor-local movement across {primary.Pixels} ({primary.Scale:P0}) and {other.Pixels} ({other.Scale:P0}).");
+            }
+            else Console.WriteLine("SKIP native cross-monitor movement (only one monitor is available).");
+
+            var target = other ?? primary;
+            var suppressed = neighbor ?? pinned;
+            SetFocus(cover.Handle);
+            SetCapture(cover.Handle);
+            try
+            {
+                Position(cover.Handle, NearFullScreen(target), 0);
+                Pump(350);
+                Assert(!NativeTopmost(suppressed) && GetFocus() == cover.Handle && GetCapture() == cover.Handle,
+                    "Leaving full screen during capture must defer pin restoration and preserve input focus");
+            }
+            finally { ReleaseCapture(); }
+            Wait(() => NativeTopmost(pinned) && (neighbor == null || NativeTopmost(neighbor)), "Leaving full screen on the same HWND must restore pins");
+            Assert(GetFocus() == cover.Handle && !NativeTopmost(regular), "Pin restoration must leave focus and respect a changed preference");
+            Assert(!hidden.IsVisible && IsIconic(Handle(minimized)) && !IsWindow(closedHandle),
+                "Leaving full screen must preserve hidden, minimized and closed widgets");
+            hidden.Show();
+            minimized.WindowState = WindowState.Normal;
+            Wait(() => NativeTopmost(hidden) && NativeTopmost(minimized), "Reopened and restored windows must use their pin preference");
+
+            MoveWidget(regular, primary, coverMonitor: true);
+            Select(Handle(regular));
+            Assert(NativeTopmost(pinned), "A tracked widget covering the monitor must not suppress other widgets");
+            Select(desktop.Handle);
+            Assert(NativeTopmost(pinned), "The full-monitor desktop host must not suppress widgets");
+
+            iconHost = 0;
+            Position(cover.Handle, primary.Pixels, -1);
+            Select(cover.Handle);
+            Wait(() => !NativeTopmost(pinned) && IsAbove(cover.Handle, Handle(pinned)),
+                "A topmost full-screen cover must work while Explorer's icon host is missing");
+            Position(cover.Handle, primary.Pixels, -2);
+            Wait(() => IsAbove(cover.Handle, Handle(pinned)), "An ordinary full-screen cover must still be above a suppressed pin");
+            Select(0);
+            Wait(() => NativeTopmost(pinned), "Losing foreground full screen must restore the pin even while Explorer is unavailable");
+            Console.WriteLine("PASS hidden, minimized and closed widgets, desktop and self exclusions, and full-screen placement without a shell host.");
+        }
+        finally
+        {
+            foreach (var window in fixtures) window.Close();
+        }
+
+        Window Widget(WidgetMonitor monitor, bool topmost)
+        {
+            var window = new Window { Width = 160, Height = 100, ShowActivated = false, ShowInTaskbar = false, Topmost = topmost };
+            fixtures.Add(window);
+            layer.Track(window);
+            window.Show();
+            MoveWidget(window, monitor);
+            return window;
+        }
+
+        void Select(nint hwnd)
+        {
+            foreground = hwnd;
+            NotifyWinEvent(3, hwnd != 0 ? hwnd : cover.Handle, 0, 0);
+            Pump(100);
+        }
+
+        static nint Handle(Window window) => new WindowInteropHelper(window).Handle;
+        static bool NativeTopmost(Window window) => (GetWindowLong(Handle(window), extendedStyle) & topmostStyle) != 0;
+
+        static Rect NearFullScreen(WidgetMonitor monitor) => new(monitor.Pixels.X, monitor.Pixels.Y, monitor.Pixels.Width - 1, monitor.Pixels.Height);
+
+        static void MoveWidget(Window window, WidgetMonitor monitor, bool coverMonitor = false)
+        {
+            var bounds = monitor.Pixels;
+            if (!coverMonitor) bounds = new Rect(bounds.X + 40, bounds.Y + 40, 160, 100);
+            else
+            {
+                window.WindowStyle = WindowStyle.None;
+                window.ResizeMode = ResizeMode.NoResize;
+            }
+            Position(Handle(window), bounds, 0, keepOrder);
+        }
+
+        static void Position(nint hwnd, Rect bounds, nint after, uint extraFlags = 0) => Assert(
+            SetWindowPos(hwnd, after, (int)bounds.X, (int)bounds.Y, (int)bounds.Width, (int)bounds.Height, noActivate | extraFlags),
+            "Could not position the test HWND");
+
+        static bool IsAbove(nint upper, nint lower)
+        {
+            for (var hwnd = GetWindow(upper, 2); hwnd != 0; hwnd = GetWindow(hwnd, 2))
+                if (hwnd == lower) return true;
+            return false;
+        }
+
+        static void Wait(Func<bool> condition, string expectation)
+        {
+            var timeout = Stopwatch.StartNew();
+            while (!condition() && timeout.Elapsed < TimeSpan.FromSeconds(3)) Pump(50);
+            Assert(condition(), expectation);
+        }
+
+        static void Assert(bool condition, string expectation)
+        {
+            if (!condition) throw new InvalidOperationException(expectation);
+        }
+    }
+
     private static bool IsBlankDesktop(Point point, nint desktop)
     {
         if (RootAt(point) != desktop) return false;
@@ -244,6 +530,17 @@ internal static class DesktopLayerChecks
     }
     [StructLayout(LayoutKind.Sequential)]
     private struct MouseInput { internal uint Type; internal MouseEvent Mouse; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StartupInfo
+    {
+        internal int Size;
+        internal string? Reserved, Desktop, Title;
+        internal uint X, Y, Width, Height, Columns, Rows, Fill, Flags;
+        internal ushort Show, ReservedSize;
+        internal nint ReservedBytes, Input, Output, Error;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInfo { internal nint Process, Thread; internal uint ProcessId, ThreadId; }
 
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
@@ -255,9 +552,26 @@ internal static class DesktopLayerChecks
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(nint hwnd);
+    [DllImport("user32.dll")] private static extern void NotifyWinEvent(uint eventId, nint hwnd, int objectId, int child);
+    [DllImport("user32.dll")] private static extern nint SetFocus(nint hwnd);
+    [DllImport("user32.dll")] private static extern nint GetFocus();
+    [DllImport("user32.dll")] private static extern nint GetCapture();
     [DllImport("user32.dll")] private static extern nint SetCapture(nint hwnd);
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint hwnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern int SetWindowLong(nint hwnd, int index, int value);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern nint CreateDesktop(string name, string? device, nint mode, uint flags, uint access, nint attributes);
+    [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint thread);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetUserObjectInformation(nint handle, int index, StringBuilder value, int size, out int needed);
+    [DllImport("user32.dll")] private static extern bool CloseDesktop(nint desktop);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")] private static extern nint GetStdHandle(int handle);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool CreateProcess(string executable, StringBuilder command,
+        nint processAttributes, nint threadAttributes, bool inheritHandles, uint flags, nint environment, string? directory, ref StartupInfo startup, out ProcessInfo process);
+    [DllImport("kernel32.dll")] private static extern uint WaitForSingleObject(nint handle, uint milliseconds);
+    [DllImport("kernel32.dll")] private static extern bool GetExitCodeProcess(nint process, out uint exitCode);
+    [DllImport("kernel32.dll")] private static extern bool TerminateProcess(nint process, uint exitCode);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(nint handle);
 }
