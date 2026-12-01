@@ -378,7 +378,11 @@ static async Task CheckProviders(string root)
     Setup(false);
     Check(File.ReadAllText(settings) == custom, "Keep custom user status lines intact.");
     var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-    File.WriteAllText(Path.Combine(data, "claude.json"), JsonSerializer.Serialize(new {status="OK", measuredAt=now, @short=0, weekly=93}));
+    var previous = now - 30 * 60_000;
+    var shortReset = now - 60_000;
+    var weeklyReset = now + 86_400_000;
+    var receipt = Path.Combine(data, "claude.json");
+    File.WriteAllText(receipt, JsonSerializer.Serialize(new {status="OK", measuredAt=previous, @short=0, weekly=93, shortReset, weeklyReset}));
     File.WriteAllText(Path.Combine(data, "antigravity.json"), JsonSerializer.Serialize(new {status="OK", measuredAt=now-86_400_000, weekly=64}));
     using var isolated = new PcAiUsage(data, Path.Combine(root, "no-codex-installed.exe"),
         new PcClaudeUsage(root), _ => Task.FromResult("connected"));
@@ -389,8 +393,24 @@ static async Task CheckProviders(string root)
         sample = isolated.Sample();
     }
     Check(sample.Providers.Any(p => p.Id == "codex" && p.Status == "INSTALL"), "Missing Codex has a distinct status.");
-    Check(sample.Providers.Any(p => p.Id == "claude" && p.Status == "OK" && p.Short == 0 && p.Weekly == 93 && p.MeasuredAt == now), "Keep real zero readings and their source timestamp.");
+    var claude = sample.Providers.Single(p => p.Id == "claude");
+    Check(claude is { Status: "STALE", Short: 0, Weekly: 93 } && claude.MeasuredAt == previous &&
+        claude.ShortReset == shortReset && claude.WeeklyReset == weeklyReset, "Cold-start with the exact last Claude receipt, including a past reset.");
     Check(sample.Providers.Any(p => p.Id == "antigravity" && p.Status == "STALE" && p.Weekly == null), "Expired observations cannot appear current.");
+    var nextShort = now + 3_600_000;
+    var nextWeekly = weeklyReset + 3_600_000;
+    File.WriteAllText(receipt + ".tmp", JsonSerializer.Serialize(new {
+        status = "OK", measuredAt = now, @short = 84, weekly = 0, shortReset = nextShort, weeklyReset = nextWeekly
+    }));
+    File.Move(receipt + ".tmp", receipt, overwrite: true);
+    var timer = Stopwatch.StartNew();
+    while (claude.MeasuredAt != now && timer.Elapsed < TimeSpan.FromSeconds(12))
+    {
+        await Task.Delay(100);
+        claude = isolated.Sample().Providers.Single(p => p.Id == "claude");
+    }
+    Check(claude is { Status: "OK", Short: 84, Weekly: 0 } && claude.MeasuredAt == now &&
+        claude.ShortReset == nextShort && claude.WeeklyReset == nextWeekly, "Polling replaces all Claude fields together in the running sampler.");
 }
 
 if (args is ["--ai-usage-live"])

@@ -324,7 +324,15 @@ internal sealed class PcAiUsage : IDisposable
     private static PcProvider Fresh(PcProvider value, long now)
     {
         if (value.Status is not ("OK" or "NONE") || value.MeasuredAt is not long observed) return value;
-        if (now - observed > FreshForMs || observed > now + 60_000) return State(value.Id, "STALE", observed);
+        if (observed > now + 60_000) return State(value.Id, "STALE", observed);
+        var stale = now - observed > FreshForMs;
+        if (value is { Id: "claude", Status: "OK" })
+        {
+            // Keep the reported windows and their original timestamp together while waiting for the next receipt.
+            var reset = (value.Short.HasValue && value.ShortReset <= now) || (value.Weekly.HasValue && value.WeeklyReset <= now);
+            return stale || reset ? value with { Status = "STALE" } : value;
+        }
+        if (stale) return State(value.Id, "STALE", observed);
         if (value.Status == "NONE") return value;
         var sh = value.ShortReset <= now ? null : value.Short;
         var wk = value.WeeklyReset <= now ? null : value.Weekly;

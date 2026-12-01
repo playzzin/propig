@@ -5,6 +5,9 @@ import styles from './DevicePanels.module.css';
 export const dateFormat = new Intl.DateTimeFormat('ko-KR', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
+const measurementFormat = new Intl.DateTimeFormat('ko-KR', {
+  year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
 export const numberFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 });
 export const minute = 60_000;
 
@@ -26,14 +29,17 @@ export function timestamp(value: number | null | undefined) {
   return ms <= 8.64e15 ? ms : null;
 }
 
-export function Stamp({ value, now, staleAfter }: { value?: number; now: number; staleAfter: number }) {
+export function Stamp({ value, now, staleAfter, lastMeasurement = false }: {
+  value?: number; now: number; staleAfter: number; lastMeasurement?: boolean;
+}) {
   const at = timestamp(value);
   if (!at) return <span className={styles.stamp}>측정값 없음</span>;
   const stale = now - at > staleAfter;
   return (
     <span className={styles.stamp} data-stale={stale}>
       <span className={styles.dot} aria-hidden="true" />
-      {stale ? '이전 측정' : '측정'} <time dateTime={new Date(at).toISOString()}>{dateFormat.format(at)}</time>
+      {lastMeasurement ? '마지막 측정' : stale ? '이전 측정' : '측정'}{' '}
+      <time dateTime={new Date(at).toISOString()}>{(lastMeasurement ? measurementFormat : dateFormat).format(at)}</time>
     </span>
   );
 }

@@ -546,6 +546,7 @@ const claudeUsage = {
 
 async function checkClaudeUsage() {
   let view;
+  const start = now;
   const events = [];
   const normalized = (usage) => contract.readPcSnapshot({ ...fixture, usage }).usage;
   function render(usage) {
@@ -563,6 +564,7 @@ async function checkClaudeUsage() {
     assert.match(renderedText(quota()), /측정 시점 기준 하루 약 16%p 사용 가능/);
     assert.match(renderedText(quota()), /CLI 로그인 확인됨/);
     assert.match(renderedText(quota()), /Claude Code 상태줄에서 수집/);
+    assert.match(renderedText(quota()), /마지막 측정/);
     assert.equal(quota().findByType('time').props.dateTime, new Date(sourceTime).toISOString());
     assert.equal(history().findByProps({ 'aria-label': '날짜별 Claude 토큰 사용량' }).findAllByType('li').length, 7);
     assert.match(renderedText(history()), /측정 PC의 Claude Code 세션 기록 · PC 현지 날짜 기준/);
@@ -589,25 +591,56 @@ async function checkClaudeUsage() {
     assert.match(renderedText(quota()), /상태줄 연결 필요/);
     assert.match(renderedText(quota()), /기존 상태줄/);
     assert.match(renderedText(history()), /일별 집계 기록이 없습니다/);
-    await update({ status: 'STALE', authStatus: 'signed-out', measuredAt: sourceTime - 20 * 60_000 }, claudeUsage.claudeDaily);
+    await update({ ...claudeUsage.providers[1], status: 'STALE', authStatus: 'signed-out' }, claudeUsage.claudeDaily);
     assert.match(renderedText(quota()), /CLI 로그아웃 상태/);
-    assert.match(renderedText(quota()), /이전 측정/);
+    assert.equal(quota().findAllByType('time').length, 0);
     assert.equal(quota().findAllByType('progress').length, 0);
     assert.equal(history().findAllByType('li').length, 7);
     for (const [authStatus, label] of [['checking', /로그인 확인 중/], ['unavailable', /로그인 상태 미확인/]]) {
       await update({ status: 'WAIT', authStatus });
       assert.match(renderedText(quota()), label);
     }
-    await update({ ...claudeUsage.providers[1], measuredAt: sourceTime - 20 * 60_000 });
-    assert.equal(quota().findAllByType('progress').length, 0, 'an old cloud measurement is not presented as current quota');
+    // The mounted card ages even when a remote PC has sent no new snapshot.
+    await update(claudeUsage.providers[1]);
+    const resets = () => quota().findAllByType('small').map(renderedText)
+      .filter(text => text.includes('리셋')).map(text => text.split(' 리셋')[0]);
+    const originalResets = resets();
+    async function advance(time) {
+      now = time;
+      await act(async () => { for (const tick of [...timers.values()]) tick(); });
+    }
+    await advance(sourceTime + 15 * 60_000);
+    assert.match(renderedText(quota()), /조회 완료/);
+    await advance(now + 10_000);
+    assert.match(renderedText(quota()), /갱신 대기.*마지막 측정/);
+    assert.deepEqual(quota().findAllByType('progress').map(meter => meter.props.value), [0, 48]);
+    assert.deepEqual(resets(), originalResets);
+    assert.equal(quota().findByType('time').props.dateTime, new Date(sourceTime).toISOString());
+    assert.doesNotMatch(renderedText(quota()), /하루 약|조회 완료/);
+    await update({ ...claudeUsage.providers[1], status: 'STALE' });
+    assert.deepEqual(resets(), originalResets, 'persisted native stale windows render after a cold start');
+    await update({ ...claudeUsage.providers[1], measuredAt: now, short: 82, weekly: 0,
+      shortReset: now + 4 * 3_600_000, weeklyReset: now + 4 * 86_400_000 });
+    assert.match(renderedText(quota()), /조회 완료.*마지막 측정/);
+    assert.deepEqual(quota().findAllByType('progress').map(meter => meter.props.value), [82, 0]);
+    assert.equal(quota().findByType('time').props.dateTime, new Date(now).toISOString());
+    assert(resets().every((value, index) => value !== originalResets[index]));
+    await advance(start);
     await update({ ...claudeUsage.providers[1], shortReset: sourceTime - 1 }, undefined);
-    assert.equal(quota().findAllByType('progress').length, 1, 'an elapsed 5h window does not invalidate a still-active 7d window');
-    assert(quota().findByProps({ 'aria-label': '5시간 잔여 측정값 없음' }));
+    assert.equal(quota().findAllByType('progress').length, 2);
+    assert.match(renderedText(quota()), /갱신 대기.*리셋 시각 지남/);
+    await update({ ...claudeUsage.providers[1], status: 'STALE', short: null, shortReset: null });
+    assert.deepEqual(quota().findAllByType('progress').map(meter => meter.props.value), [48]);
+    await update({ status: 'STALE', measuredAt: sourceTime });
+    assert.equal(quota().findAllByType('progress').length, 0, 'an older host without saved percentages cannot supply historical values');
+    await update({ ...claudeUsage.providers[1], status: 'STALE', measuredAt: sourceTime + 120_000 });
+    assert.equal(quota().findAllByType('progress').length, 0, 'future observations cannot become last-known readings');
     await update({ ...claudeUsage.providers[1], authStatus: undefined, measuredAt: null });
     assert.match(renderedText(quota()), /측정 시각 미제공/);
     assert.doesNotMatch(renderedText(quota()), /하루 약|로그인 확인됨/);
   } finally {
     await act(async () => view.unmount());
+    now = start;
   }
 }
 
@@ -1983,6 +2016,7 @@ async function checkResponsiveWidgets() {
         window.__geuttunPcWidgetActionIds = true;
         window.sessionUid = 'widget-fixture';
         window.nativeActions = [];
+        window.fixturePcSample = fixture;
         const bridge = Object.assign(new EventTarget(), { postMessage(message) {
           if (message.type === 'workspace-ready') {
             window.pcReady = message;
@@ -2000,7 +2034,7 @@ async function checkResponsiveWidgets() {
             version: 1, requestId: message.requestId, type: 'pc-widget-visibility', expanded: true,
           }})));
           if (message.type === 'pc-widget-read') queueMicrotask(() => bridge.dispatchEvent(new MessageEvent('message', { data: {
-            type: 'pc-widget-state', version: 1, requestId: message.requestId, data: { sample: fixture, sharing: false },
+            type: 'pc-widget-state', version: 1, requestId: message.requestId, data: { sample: window.fixturePcSample, sharing: false },
             localMiraBox: { ...deck, ...window.fixtureMiraState, updatedAt: Date.now() },
           } })));
         } });
@@ -2017,6 +2051,41 @@ async function checkResponsiveWidgets() {
       await ready.dispose();
       return target;
     }
+    const nextTime = sourceTime + 16 * 60_000;
+    const usageCaption = await nativePc('usage', new Date(nextTime));
+    try {
+      await usageCaption.setViewportSize({ width: 250, height: 430 });
+      const card = usageCaption.locator('[data-provider="claude"]');
+      const observed = claudeUsage.providers[1];
+      async function report(row) {
+        await usageCaption.evaluate(usage => { window.fixturePcSample.usage = usage; }, {
+          ...claudeUsage, providers: [claudeUsage.providers[0], row, claudeUsage.providers[2]],
+        });
+      }
+      await report({ ...observed, status: 'STALE' });
+      await card.getByText('갱신 대기', { exact: true }).waitFor();
+      assert.equal(await card.getByRole('progressbar', { name: '5시간 잔여' }).getAttribute('value'), '0');
+      assert.equal(await card.getByRole('progressbar', { name: '7일 잔여' }).getAttribute('value'), '48');
+      assert.equal(await card.locator('time').getAttribute('datetime'), new Date(sourceTime).toISOString());
+      const staleResets = await card.locator('small').filter({ hasText: '리셋' }).allTextContents();
+      assert.equal(staleResets.length, 2);
+      assert(await usageCaption.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      const mounted = await card.elementHandle();
+      await report({ ...observed, status: 'OK', measuredAt: nextTime, short: 82, weekly: 0,
+        shortReset: nextTime + 3_600_000, weeklyReset: nextTime + 4 * 86_400_000 });
+      await card.getByText('조회 완료', { exact: true }).waitFor();
+      assert(await mounted.evaluate(node => node.isConnected), 'normal bridge polling updates the existing Claude card');
+      assert.equal(await card.getByRole('progressbar', { name: '5시간 잔여' }).getAttribute('value'), '82');
+      assert.equal(await card.getByRole('progressbar', { name: '7일 잔여' }).getAttribute('value'), '0');
+      assert.equal(await card.locator('time').getAttribute('datetime'), new Date(nextTime).toISOString());
+      const freshResets = await card.locator('small').filter({ hasText: '리셋' }).allTextContents();
+      assert.equal(freshResets.length, 2);
+      assert(freshResets.every((text, i) => text !== staleResets[i]));
+      await mounted.dispose();
+    } finally {
+      await usageCaption.close();
+    }
+    console.log('PASS Chromium stale Claude quota and automatic replacement through the desktop polling bridge.');
     const systemCaption = await nativePc('system'), miraCaption = await nativePc('mirabox');
     await systemCaption.getByRole('region', { name: '시스템 정보', exact: true }).first().waitFor();
     await systemCaption.evaluate(() => window.dispatchEvent(new Event('geuttun-pc-connection-settings')));
