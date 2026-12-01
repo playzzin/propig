@@ -194,12 +194,15 @@ internal static partial class WidgetSessionChecks
             "Quick Todo snapshots must use a separate persistent Windows account profile.");
         var wide = new Dictionary<string, Size>
         {
-            ["clock"] = new(420, 440), ["calendar"] = new(470, 470), ["system"] = new(520, 510), ["mirabox"] = new(1019, 657),
+            ["clock"] = new(712, 304), ["calendar"] = new(470, 470), ["system"] = new(520, 510), ["mirabox"] = new(1019, 657),
             ["todo-planner"] = new(900, 680)
         };
         foreach (var (id, size) in wide)
             Check(WidgetPresentation.Sizes(WidgetEntry.ById(id)!).Single(choice => choice.Label == "넓게").Size == size,
                 "The wide preset must fit the surface: " + id);
+        var clockSizes = WidgetPresentation.Sizes(WidgetEntry.ForSurface(DesktopSurface.Clock)).Select(preset => preset.Size).ToArray();
+        Check(clockSizes.All(size => size.Width > size.Height) && clockSizes[0].Width < clockSizes[1].Width &&
+            clockSizes[1].Width < clockSizes[2].Width, "Every clock preset must make room for a horizontal week.");
         Check(DesktopWorkspace.EntryPath(DesktopSurface.Memo) == "/propig/desktop/memo?launcher=1" &&
             quickMemoStorage.Profile != null && quickMemoStorage != memoStorage &&
             quickMemoStorage != DesktopWorkspace.StorageFor(DesktopSurface.Memo, "other"),
@@ -403,6 +406,15 @@ internal static partial class WidgetSessionChecks
         var clock = Find(WidgetEntry.ById("clock")!);
         var system = Find(WidgetEntry.ById("system")!);
         var initialTime = Text("clock", " KST");
+        var forecastRow = Visuals<UniformGrid>(Local("clock")).Single(grid => AutomationProperties.GetName(grid) == "7일 예보");
+        var cells = forecastRow.Children.Cast<Border>().ToArray();
+        var today = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9)).Date;
+        var korean = System.Globalization.CultureInfo.GetCultureInfo("ko-KR");
+        Check(forecastRow.Rows == 1 && forecastRow.Columns == 7 && cells.Length == 7 &&
+            cells.Select(AutomationProperties.GetName).SequenceEqual(Enumerable.Range(0, 7)
+                .Select(offset => today.AddDays(offset).ToString("M월 d일 dddd", korean) + " · 예보 없음")) &&
+            cells.All(cell => Visuals<TextBlock>(cell).Any(label => label.Text == "—")),
+            "A disconnected clock must still show one ordered KST week and identify unavailable forecasts.");
         var initialSample = Text("system", "이 PC 측정");
         clock.SetWidgetCollapsed(true);
         system.SetWidgetCollapsed(true);
@@ -1780,7 +1792,7 @@ internal static partial class WidgetSessionChecks
             var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                 { RoutedEvent = Control.MouseDoubleClickEvent, Source = row };
             list.RaiseEvent(click);
-            Check(Clock() is { Width: 288, Height: 324 } && Equals(action.Content, "창 찾기"),
+            Check(Clock() is { Width: 400, Height: 282 } && Equals(action.Content, "창 찾기"),
                 "Double-click must use the saved compact size and update the row action.");
             var openedClock = Clock();
             list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)

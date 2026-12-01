@@ -1481,7 +1481,7 @@ async function checkForecast() {
 async function checkResponsiveWidgets() {
   const { chromium } = runtime('playwright-core');
   const services = {
-    '@/contexts/AuthContext': "export const useAuth = () => ({currentUser: document.documentElement.dataset.desktopWidget === 'clock' ? null : window.memoAuth.currentUser})",
+    '@/contexts/AuthContext': "export const useAuth = () => ({currentUser: window.memoAuth.currentUser})",
     '@/firebase/config': "export const auth = window.memoAuth = {currentUser: {uid: 'widget-fixture'}}, db = {}, ensureFirestorePersistence = async () => {}",
     'firebase/auth': `
       import {auth} from '@/firebase/config';
@@ -1494,6 +1494,11 @@ async function checkResponsiveWidgets() {
       }`,
     'next/dynamic': 'export default function dynamic() { return function UnusedMarket() { return null; } }',
     '../market/MarketDashboard': 'export default function UnusedMarket() { return null; }',
+    'weather-preferences': `
+      export const doc = (_, ...segments) => segments.join('/');
+      export function onSnapshot(_, next) { next({get: () => undefined}); return () => {}; }
+      export async function setDoc(ref, data) { (window.weatherWrites ||= []).push([ref, data]); }
+    `,
     '@/hooks/useStickyNotes': `
       export function subscribeStickyNotes(_, next) {
         const notes = ['검토 메모', '공유 일정', '내용이 긴 메모', '회의 기록', '보관한 메모'].map((title, index) => ({
@@ -1517,6 +1522,8 @@ async function checkResponsiveWidgets() {
     absWorkingDir: repo, bundle: true, write: false, outfile: 'widget-fixture.js', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'widget-fixtures', setup(build) {
+      build.onResolve({ filter: /^firebase\/firestore$/ }, ({ importer }) =>
+        importer.endsWith('WeatherPanel.tsx') ? { path: 'weather-preferences', namespace: 'fixture' } : undefined);
       build.onResolve({ filter: /^(?:@\/|firebase\/auth$|next\/dynamic$|\.\.\/market\/MarketDashboard$)/ }, ({ path }) =>
         Object.hasOwn(services, path) ? { path, namespace: 'fixture' } : undefined);
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: services[path] }));
@@ -1527,7 +1534,6 @@ async function checkResponsiveWidgets() {
       import PcWidgetBoard from './src/app/propig/pc-widgets/PcWidgetBoard';
       import DesktopPcWidgetsPage from './src/app/propig/desktop/pc-widgets/page';
       import {CalendarPanel} from './src/app/propig/pc-widgets/ClockCalendar';
-      import {WeatherPanel} from './src/app/propig/pc-widgets/WeatherPanel';
       import board from './src/app/propig/pc-widgets/PcWidgetBoard.module.css';
       import session from './src/components/desktop/DesktopSession.module.css';
       import DesktopLayout from './src/app/propig/desktop/layout';
@@ -1564,10 +1570,10 @@ async function checkResponsiveWidgets() {
             onSyncChange={enabled => { window.toggledDeckSync = enabled; }}
             onMonitorChange={id => { window.chosenDeckMonitor = id; }}
             onPress={(index, revision) => { window.pressedKey = [index, revision]; }}/>,
-          calendar: <CalendarPanel/>, clock: <WeatherPanel externalLinks={false}/>, memo: <Memo/>,
+          calendar: <CalendarPanel/>, memo: <Memo/>,
           'memo-list': <Memo key="memo-list" openNote={note => { window.openedMemo = note; }}/>,
           'memo-note': <Memo key={'memo-' + sample.note.id} detached={sample.note} flushRequestId="fixture-memo"/>, todo: <Todo/>}[id];
-        const pc = ['system', 'calendar', 'clock', 'mirabox', 'mirabox-local'].includes(id);
+        const pc = ['system', 'calendar', 'mirabox', 'mirabox-local'].includes(id);
         const surface = pc ? <main className={board.board} data-compact={desktop || undefined} data-local-mira={id === 'mirabox-local' || undefined}>{content}</main> : content;
         const viewport = pc && desktop ? <div className={session.workspace}>{surface}</div> : surface;
         root.render(desktop ? <DesktopLayout>{viewport}</DesktopLayout> : viewport);
@@ -1588,16 +1594,39 @@ async function checkResponsiveWidgets() {
       const asset = `widgets/mirabox/${name}-frames.png`;
       await context.route(fixtureOrigin + asset, route => route.fulfill({contentType: 'image/png', path: path.join(repo, 'public', asset)}));
     }
-    const forecastDate = new Date('2026-11-22T00:00:00Z');
-    const forecastWeek = forecastPayload(forecast.forecastCities[0].station, forecast.startOfKoreanDay(+forecastDate));
-    await context.route('https://api.brightsky.dev/weather?*', route => route.fulfill({
-      json: forecastWeek, headers: { 'Access-Control-Allow-Origin': '*' },
-    }));
+    const forecastDate = new Date('2026-11-21T23:41:00Z'); // Sunday, November 22 in Seoul.
+    const seoulWeek = [
+      { icon: 'clear-day', sky: '맑음', high: 14, low: 5, rain: 0 },
+      { icon: 'partly-cloudy-day', sky: '구름 조금', high: 12, low: 4, rain: 10 },
+      { icon: 'cloudy', sky: '흐림', high: 11, low: 3, rain: 35 },
+      { icon: 'rain', sky: '비', high: 9, low: 2, rain: 80 },
+      { icon: 'wind', sky: '바람', high: 8, low: -1, rain: null },
+      { icon: 'snow', sky: '눈', high: 4, low: -3, rain: 65 },
+      { icon: 'clear-day', sky: '맑음', high: 10, low: 1, rain: 5 },
+    ];
+    const busanWeek = [...seoulWeek];
+    busanWeek[0] = { icon: 'rain', sky: '비', high: 18, low: 9, rain: 95 };
+    const missingDay = { icon: null, sky: '예보 없음', high: null, low: null, rain: null };
+    busanWeek[6] = missingDay;
+    const stations = new Map([['47108', seoulWeek], ['47153', busanWeek]]);
+    await context.route('https://api.brightsky.dev/weather?*', route => {
+      const station = new URL(route.request().url()).searchParams.get('wmo_station_id');
+      const days = stations.get(station);
+      if (!days) return route.abort();
+      const response = forecastPayload(station, forecast.startOfKoreanDay(+forecastDate));
+      response.weather.forEach((hour, index) => {
+        const date = days[Math.floor(index / 24)];
+        hour.temperature = index % 24 < 7 ? date.low : date.high;
+        hour.icon = date.icon;
+        hour.precipitation_probability_6h = date.rain;
+      });
+      return route.fulfill({ json: response, headers: { 'Access-Control-Allow-Origin': '*' } });
+    });
     async function open() {
       const page = await context.newPage();
       await page.goto(fixtureOrigin);
-      // The hosted app shell also supplies base table-cell padding.
-      await page.setContent('<!doctype html><html lang="ko"><meta charset="utf-8"><style>*,::before,::after{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}th{padding:14px 24px;text-align:left}td{padding:16px 24px}</style><div id="root"></div></html>');
+      // Match the hosted shell's font stack and base table-cell padding.
+      await page.setContent('<!doctype html><html lang="ko"><meta charset="utf-8"><style>*,::before,::after{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}body{font-family:"Pretendard Variable",Pretendard,-apple-system,sans-serif}th{padding:14px 24px;text-align:left}td{padding:16px 24px}</style><div id="root"></div></html>');
       await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
       await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
       return page;
@@ -1608,7 +1637,8 @@ async function checkResponsiveWidgets() {
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
       await target.evaluate(({ id, sample, desktop }) => {
         if (desktop) {
-          document.documentElement.dataset.desktopWidget = id === 'pc-board' ? new URLSearchParams(location.search).get('panel') : id;
+          const query = new URLSearchParams(location.search);
+          document.documentElement.dataset.desktopWidget = id === 'pc-board' ? query.get('panel') ?? query.get('public') : id;
         }
         window.__geuttunWidgetGlass = desktop;
         window.showWidget(id, sample, desktop);
@@ -1651,16 +1681,6 @@ async function checkResponsiveWidgets() {
               }
             }
           }
-          for (const cell of document.querySelectorAll('[data-widget-part="forecast"] th[scope="row"]')) {
-            const edges = cell.getBoundingClientRect();
-            for (const date of cell.querySelectorAll('time, span')) {
-              const text = document.createRange();
-              text.selectNodeContents(date);
-              if ([...text.getClientRects()].some(box => box.left < edges.left - 1 || box.right > edges.right + 1)) {
-                outside.push(date.textContent);
-              }
-            }
-          }
           const title = document.querySelector('input[aria-label="할 일 제목"]');
           if (title) {
             const style = getComputedStyle(title), canvas = document.createElement('canvas').getContext('2d');
@@ -1684,14 +1704,6 @@ async function checkResponsiveWidgets() {
       assert.deepEqual(counts, [...counts].sort((a, b) => a - b), `${id} layout fits the available width`);
       assert(await instance.evaluate(node => node.isConnected), `${id} keeps the same mounted surface`);
       await instance.dispose();
-    }
-
-    async function checkShortLayout(name, area) {
-      await page.setViewportSize({ width: 420, height: 680 });
-      const tall = await area.boundingBox();
-      await page.setViewportSize({ width: 420, height: 360 });
-      const short = await area.boundingBox();
-      assert(tall && short && short.height < tall.height - 6, `${name} uses less vertical space in a short widget`);
     }
 
     await render(page, 'system');
@@ -1729,8 +1741,9 @@ async function checkResponsiveWidgets() {
     await summary('disks').click();
     assert(await storage.isVisible());
 
-    async function nativePc(panel) {
+    async function nativePc(panel, now) {
       const target = await open();
+      if (now) await target.clock.setFixedTime(now);
       await target.setViewportSize({ width: panel === 'system' ? 288 : 650, height: 480 });
       const deck = { ...syncingMira, profiles: [...localMira.profiles, ...manyMiraProfiles],
         slots: [...localMira.slots, ...animations.map((animation, i) => ({
@@ -1961,20 +1974,142 @@ async function checkResponsiveWidgets() {
     await hide();
     assert.equal(await page.getByRole('columnheader').count(), 7);
 
+    async function checkWeek(target, days, archived = false) {
+      const list = target.getByRole('list', { name: archived ? '저장된 7일 예보' : '7일 예보', exact: true });
+      const items = list.getByRole('listitem');
+      const high = days[0].high === null ? '—' : days[0].high + '°';
+      await items.first().locator('[data-reading="high"]').filter({ hasText: new RegExp('^' + high + '$') }).waitFor();
+      assert.equal(await items.count(), 7);
+      const readings = [['high', '최고 기온', '°'], ['low', '최저 기온', '°'], ['rain', '최대 강수확률', '%']];
+      for (const [index, day] of days.entries()) {
+        const item = items.nth(index), date = item.locator('time');
+        const iso = '2026-11-' + (22 + index);
+        assert.equal(await date.getAttribute('datetime'), iso);
+        assert.equal(await date.getAttribute('aria-current'), !archived && !index ? 'date' : null);
+        assert.match(await date.getAttribute('aria-label'), new RegExp('11월 ' + (22 + index) + '일'));
+        const weekday = !archived && !index ? '오늘' : '일월화수목금토'[index];
+        assert.equal(await date.locator('b').innerText(), weekday);
+        assert((await date.innerText()).includes(String(22 + index)), iso + ' shows its day of month');
+        assert(await item.getByRole('img', { name: day.sky, exact: true }).locator('svg').isVisible());
+        const snapshot = await item.ariaSnapshot();
+        for (const [kind, label, unit] of readings) {
+          const value = day[kind] === null ? '—' : day[kind] + unit;
+          assert.equal(await item.locator(`[data-reading="${kind}"]`).innerText(), value, iso + ' ' + label);
+          assert(snapshot.includes(label + ' ' + (day[kind] === null ? '자료 없음' : value)), iso + ' accessible ' + label);
+        }
+      }
+      return list;
+    }
+
+    async function checkWeekViewport(list, inFirstScreen) {
+      const issues = await list.evaluate(async (week, firstScreen) => {
+        await document.fonts.ready;
+        await new Promise(requestAnimationFrame);
+        const issues = [], tiles = [...week.children], top = tiles[0].getBoundingClientRect().top;
+        let right = 0;
+        for (const tile of tiles) {
+          const box = tile.getBoundingClientRect(), date = tile.querySelector('time').dateTime;
+          if (box.width <= 0 || box.height <= 0 || Math.abs(box.top - top) > 1 || box.left < right - 1
+            || box.right > innerWidth + 1 || (firstScreen && (top < -1 || box.bottom > innerHeight + 1)))
+            issues.push(`${date} occupies (${Math.round(box.left)},${Math.round(box.top)})–(${Math.round(box.right)},${Math.round(box.bottom)})`);
+          right = box.right;
+          for (const content of tile.querySelectorAll('time b, time span, [role="img"] svg, [data-reading]')) {
+            if (!content.checkVisibility()) continue;
+            const edge = content.getBoundingClientRect();
+            if (edge.width < 1 || edge.left < box.left - 1 || edge.right > box.right + 1) issues.push(date + ' ' + content.textContent);
+          }
+        }
+        for (const element of [week, week.closest('main'), document.scrollingElement]) {
+          if (element.scrollWidth > element.clientWidth + 1) issues.push(element.tagName + ' requires horizontal scrolling');
+        }
+        if (firstScreen) {
+          const panel = week.closest('[aria-label="시계와 날씨"]');
+          for (const control of panel.querySelectorAll('select, button, summary')) {
+            const rect = control.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            if (rect.bottom > innerHeight + 1 || !control.contains(hit)) issues.push(control.getAttribute('aria-label') || control.textContent);
+          }
+        }
+        return issues;
+      }, inFirstScreen);
+      assert.deepEqual(issues, [], 'Seven distinct forecast columns and their readings fit at ' + list.page().viewportSize().width + 'px');
+    }
+
     await page.clock.setFixedTime(forecastDate);
-    await render(page, 'clock');
-    await page.getByRole('table', { name: '7일 예보' }).waitFor();
-    assert.equal(await page.getByRole('rowheader').count(), 7);
-    await checkSizes('clock forecast', 'thead th', 4, 4);
-    await checkShortLayout('Weekly weather', page.getByRole('table', { name: '7일 예보' }));
-    const lastForecast = page.getByRole('rowheader').last();
-    const scroller = page.locator('main[data-compact]');
-    await scroller.hover();
-    await page.mouse.wheel(0, 580);
-    await page.waitForFunction(() => document.querySelector('main[data-compact]').scrollTop > 0);
-    const row = await lastForecast.boundingBox(), viewport = await scroller.boundingBox();
-    assert(row && viewport && row.y >= viewport.y && row.y + row.height <= viewport.y + viewport.height,
-      'Wheel scrolling in a signed-in short widget reveals the last forecast inside the viewport');
+    await page.evaluate(() => {
+      window.memoAuth.currentUser = null;
+      history.replaceState(null, '', '/propig/desktop/pc-widgets?public=clock');
+    });
+    await render(page, 'pc-board');
+    const week = await checkWeek(page, seoulWeek);
+    await checkSizes('clock forecast', '[data-widget-part="forecast"] ol > li', 7, 7);
+    // The WPF small, default and wide presets leave these inner WebView areas after the frame.
+    const presetClients = [[378, 234], [540, 244], [690, 256]];
+    // Also cover saved widths and their 125% WebView zoom equivalents.
+    for (const [width, height] of [...presetClients, [560, 244], [306, 341], [240, 300], [245, 273], [192, 240]]) {
+      await page.setViewportSize({ width, height });
+      await checkWeekViewport(week, true);
+    }
+    await page.setViewportSize({ width: 560, height: 244 });
+    const clockDate = page.locator('[data-widget-part="date"]');
+    await hide('date');
+    assert(!await clockDate.isVisible() && await week.isVisible());
+    await hide('forecast');
+    assert(await clockDate.isVisible() && !await week.isVisible());
+    await hide('weather');
+    assert(!await page.locator('[data-widget-part="weather"]').first().isVisible() && await week.isVisible());
+    await hide();
+    assert(await clockDate.isVisible() && await week.isVisible());
+
+    const refreshWeather = page.getByRole('button', { name: '날씨 새로고침' });
+    const weatherRequest = target => target.waitForRequest(request => new URL(request.url()).origin === 'https://api.brightsky.dev');
+    const [manual] = await Promise.all([weatherRequest(page), refreshWeather.press('Enter')]);
+    assert.equal(new URL(manual.url()).searchParams.get('wmo_station_id'), '47108');
+    await page.waitForFunction(() => !document.querySelector('button[aria-label="날씨 새로고침"]').disabled);
+    const publicClock = await open();
+    await publicClock.setViewportSize({ width: 1000, height: 650 });
+    await publicClock.evaluate(() => {
+      window.memoAuth.currentUser = null;
+      history.replaceState(null, '', '/propig/pc-widgets?panel=clock');
+    });
+    await context.setOffline(true);
+    await page.getByRole('status').filter({ hasText: '오프라인 · 저장된 예보' }).waitFor();
+    await checkWeek(page, seoulWeek);
+    const guestCity = page.getByRole('combobox', { name: '예보 지역' });
+    await guestCity.selectOption({ label: '대구' });
+    await page.getByRole('status').filter({ hasText: '오프라인입니다. 연결 후 예보를 확인해 주세요.' }).waitFor();
+    await checkWeek(page, Array(7).fill(missingDay));
+    await guestCity.selectOption({ label: '서울' });
+    await page.getByRole('status').filter({ hasText: '오프라인 · 저장된 예보' }).waitFor();
+    await checkWeek(page, seoulWeek);
+    await publicClock.clock.setFixedTime(new Date('2026-12-01T00:41:00Z'));
+    await render(publicClock, 'pc-board', false);
+    await publicClock.getByRole('status').filter({ hasText: '오프라인 · 저장된 예보' }).waitFor();
+    const archived = await checkWeek(publicClock, seoulWeek, true);
+    await checkWeekViewport(archived, false);
+    assert.equal(await publicClock.getByRole('button', { name: '시계·날씨', exact: true }).getAttribute('aria-current'), 'page');
+    await publicClock.getByText('예보 정보', { exact: true }).click();
+    assert(await publicClock.getByRole('link', { name: 'Bright Sky' }).isVisible());
+    await publicClock.close();
+    await page.clock.setFixedTime(forecastDate);
+    await context.setOffline(false);
+    await page.getByRole('status').filter({ hasText: '오프라인' }).waitFor({ state: 'hidden' });
+
+    const signedClock = await nativePc('clock', forecastDate);
+    const signedWeek = await checkWeek(signedClock, seoulWeek);
+    for (const [width, height] of presetClients) {
+      await signedClock.setViewportSize({ width, height });
+      await checkWeekViewport(signedWeek, true);
+    }
+    const signedCity = signedClock.getByRole('combobox', { name: '예보 지역' });
+    const [changedCity] = await Promise.all([weatherRequest(signedClock), signedCity.selectOption({ label: '부산' })]);
+    assert.equal(new URL(changedCity.url()).searchParams.get('wmo_station_id'), '47153');
+    await checkWeek(signedClock, busanWeek);
+    assert.deepEqual(await signedClock.evaluate(() => window.weatherWrites), [['users/widget-fixture/pcWidgetSettings/weather', { station: '47153' }]]);
+    assert.equal(await page.getByRole('combobox', { name: '예보 지역' }).inputValue(), '47108', 'guest city stays independent');
+    await signedClock.close();
+    await page.evaluate(() => { window.memoAuth.currentUser = { uid: 'widget-fixture' }; });
+    console.log('PASS Chromium seven-day weather strip, zoomed layouts, guest, signed-in and public views, date and forecast settings, city change, refresh and archived offline cache.');
 
     await render(page, 'mirabox');
     const lastKey = page.getByRole('button', { name: '32번 키, 폴더 실행 확인' });

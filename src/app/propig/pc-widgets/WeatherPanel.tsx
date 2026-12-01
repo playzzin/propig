@@ -3,8 +3,8 @@
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import {
-  Cloud, CloudFog, CloudHail, CloudLightning, CloudMoon, CloudRain, CloudSnow, CloudSun,
-  Moon, RefreshCw, Sun, Wind, type LucideIcon,
+  Cloud, CloudFog, CloudHail, CloudLightning, CloudMoon, CloudOff, CloudRain, CloudSnow, CloudSun,
+  Droplet, MapPin, Moon, RefreshCw, Sun, Wind, type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
@@ -13,7 +13,6 @@ import {
   describeForecast, forecastCacheKey, forecastCities, forecastHour, forecastIsFresh, koreanDate,
   loadForecast, readCachedForecast, startOfKoreanDay, type ForecastCity, type WeatherForecast, type WeatherIcon,
 } from './forecast';
-import clock from './ClockCalendar.module.css';
 import styles from './WeatherPanel.module.css';
 
 const preference = 'propig.pc-widgets.weather.station.v1';
@@ -48,8 +47,8 @@ function subscribeCity(changed: () => void) {
 }
 
 type Status = 'loading' | 'ready' | 'offline' | 'error';
-type Reading = { forecast: WeatherForecast | null; now: number; status: Status };
-const initialReading: Reading = { forecast: null, now: 0, status: 'loading' };
+type Reading = { forecast: WeatherForecast | null; now: number | null; status: Status };
+const initialReading: Reading = { forecast: null, now: null, status: 'loading' };
 
 function useCityWeather(city: ForecastCity | null) {
   const [reading, setReading] = useState(initialReading);
@@ -116,13 +115,14 @@ const symbols: Record<WeatherIcon, [string, LucideIcon]> = {
   cloudy: ['흐림', Cloud], fog: ['안개', CloudFog], wind: ['바람', Wind], rain: ['비', CloudRain],
   sleet: ['진눈깨비', CloudSnow], snow: ['눈', CloudSnow], hail: ['우박', CloudHail], thunderstorm: ['뇌우', CloudLightning],
 };
-function Sky({ code }: { code: WeatherIcon | null }) {
-  if (!code) return <span className={clock.muted} aria-label="예보 없음">—</span>;
-  const [label, Icon] = symbols[code];
-  return <span className={clock.condition}><Icon size={16} aria-hidden="true" />{label}</span>;
+function Sky({ code }: { code?: WeatherIcon | null }) {
+  const [label, Icon] = code ? symbols[code] : ['예보 없음', CloudOff] as const;
+  return <span className={styles.sky} data-sky={code ?? 'unknown'} role="img" aria-label={label} title={label}>
+    <Icon aria-hidden="true" />
+  </span>;
 }
 const degrees = (value: number | null) => value === null ? '—' : Math.round(value) + '°';
-const dateLabel = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric' });
+const dateLabel = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
 const dayLabel = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', weekday: 'short' });
 const stamp = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -137,78 +137,98 @@ function forecastStatus(status: Status, saved: boolean) {
   }
 }
 
+const readingNames = { high: '최고 기온', low: '최저 기온', rain: '최대 강수확률' };
+
+function ForecastValue({ kind, value }: { kind: keyof typeof readingNames; value: number | null }) {
+  const reading = value === null ? '—' : Math.round(value) + (kind === 'rain' ? '%' : '°');
+  const description = readingNames[kind] + ' ' + (value === null ? '자료 없음' : reading);
+  return <span className={styles[kind]} title={description}>
+    <span className={styles.srOnly}>{description}</span>
+    {kind === 'rain' && <Droplet aria-hidden="true" />}
+    <span data-reading={kind} aria-hidden="true">{reading}</span>
+  </span>;
+}
+
 function WeatherCard({ city, externalLinks, choose, syncMessage }: {
   city: ForecastCity | null; externalLinks: boolean; choose: (station: string) => void; syncMessage: string;
 }) {
   const { forecast, now, status, refresh } = useCityWeather(city);
-  const view = forecast && describeForecast(forecast, now);
+  const view = now === null ? null : describeForecast(forecast, now);
   const current = view?.current;
   const message = forecastStatus(status, !!forecast);
+  const today = now === null ? null : startOfKoreanDay(now);
+  const weekLabel = view?.archived ? '저장된 7일 예보' : '7일 예보';
+  const currentLabel = !current || now === null ? '현재 날씨' : current.time > now ? '다음 예보'
+    : now - current.time >= forecastHour ? '마지막 예보' : '현재 시각 예보';
   return (
-    <section className={clock.panel} aria-label="시계와 날씨">
-      <header className={clock.header}>
-        <h2 className={styles.caption}>시계<span className={styles.weatherInfo}> · 날씨</span></h2>
-        <div className={styles.controls}>
-          <select className={styles.city} aria-label="예보 지역" value={(city ?? forecastCities[0]).station}
-            onChange={event => choose(event.target.value)}>
-            {forecastCities.map(item => <option key={item.station} value={item.station}>{item.name}</option>)}
-          </select>
-          <button type="button" className={clock.button} disabled={status === 'loading'} onClick={refresh} aria-label="날씨 새로고침">
-            <RefreshCw size={16} aria-hidden="true" />
-          </button>
-        </div>
-      </header>
-      {syncMessage && <p className={styles.status} role="status">{syncMessage}</p>}
-      <div className={clock.now}>
+    <section className={styles.panel} aria-label="시계와 날씨">
+      <h2 className={styles.caption}>시계<span className={styles.weatherInfo}> · 날씨</span></h2>
+      <div className={styles.overview}>
         <ClockFace />
-        {current && (
-          <div className={clock.currentWeather} data-widget-part="weather">
-            <span className={clock.label}>
-              {current.time > now ? '다음 예보' : now - current.time >= forecastHour ? '마지막 예보' : '현재 시각 예보'}
-            </span>
-            <strong className={clock.temperature}>{degrees(current.temperature)}</strong>
-            <Sky code={current.icon} />
-            <time className={styles.timeNote} dateTime={new Date(current.time).toISOString()}>{stamp.format(current.time)}</time>
+        <div className={styles.weatherHead}>
+          <div className={styles.controls}>
+            <label className={styles.cityPicker}>
+              <MapPin aria-hidden="true" />
+              <select className={styles.city} aria-label="예보 지역" value={(city ?? forecastCities[0]).station}
+                onChange={event => choose(event.target.value)}>
+                {forecastCities.map(item => <option key={item.station} value={item.station}>{item.name}</option>)}
+              </select>
+            </label>
+            <button type="button" className={styles.refresh} disabled={status === 'loading'} onClick={refresh} aria-label="날씨 새로고침" title="날씨 새로고침">
+              <RefreshCw aria-hidden="true" />
+            </button>
           </div>
-        )}
+          <div className={styles.current} data-widget-part="weather" role="group" aria-label={currentLabel}>
+            <Sky code={current?.icon} />
+            <div className={styles.conditions}>
+              <strong className={styles.temperature} aria-label={'예보 기온 ' + (current?.temperature == null ? '자료 없음' : degrees(current.temperature))}>
+                {degrees(current?.temperature ?? null)}
+              </strong>
+              <span>{current?.icon ? symbols[current.icon][0] : '예보 없음'}</span>
+            </div>
+          </div>
+          {current && currentLabel !== '현재 시각 예보' &&
+            <small className={styles.stale} data-widget-part="weather">{currentLabel}</small>}
+        </div>
       </div>
-      <p className={`${styles.status} ${styles.weatherInfo}`} role="status">
-        {message}
-        {forecast && <>{message && ' · '}예보 확인 <time dateTime={new Date(forecast.fetchedAt).toISOString()}>{stamp.format(forecast.fetchedAt)}</time> KST</>}
-      </p>
-      {view && (
-        <>
-          <table className={clock.forecast} data-widget-part="forecast">
-            <caption>{view.archived ? '저장된 7일 예보' : '7일 예보'}</caption>
-            <thead><tr>
-              <th scope="col">날짜</th><th scope="col">낮 예보</th><th scope="col">최고 / 최저</th>
-              <th scope="col" aria-label="최대 강수확률">
-                <span className={clock.fullRainLabel}>최대 강수확률</span>
-                <abbr className={clock.shortRainLabel} title="최대 강수확률">강수</abbr>
-              </th>
-            </tr></thead>
-            <tbody>{view.days.map(entry => (
-              <tr key={entry.date}>
-                <th scope="row">
-                  <time dateTime={koreanDate(entry.date)}>{entry.date === startOfKoreanDay(now) ? '오늘' : dayLabel.format(entry.date)}</time>
-                  <span className={clock.smallDate}>{dateLabel.format(entry.date)}</span>
-                </th>
-                <td><Sky code={entry.icon} /></td>
-                <td>{degrees(entry.high)} <span className={clock.muted}>/ {degrees(entry.low)}</span></td>
-                <td>{entry.rain === null ? '—' : Math.round(entry.rain) + '%'}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-          <p className={styles.note} data-widget-part="forecast">낮 예보는 정오에 가장 가까운 시각 기준입니다. 최고·최저는 제공된 시간별 기온으로 계산했습니다. 강수확률은 1·6시간 예보 중 가장 높은 값입니다.</p>
-        </>
-      )}
-      <p className={`${clock.source} ${styles.weatherInfo}`}>
-        {externalLinks ? <>
-          <a href="https://www.dwd.de/EN/service/legal_notice/legal_notice.html" target="_blank" rel="noreferrer">독일 기상청(DWD)</a>
-          {' · '}<a href="https://brightsky.dev/" target="_blank" rel="noreferrer">Bright Sky</a>
-          {' · '}<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
-        </> : '독일 기상청(DWD) · Bright Sky · CC BY 4.0 (creativecommons.org/licenses/by/4.0/)'}
-      </p>
+      <section className={styles.forecast} data-widget-part="forecast" aria-label="주간 날씨">
+        <div className={styles.weekHeading}>
+          <h3>{weekLabel}</h3><span>최고 / 최저 · °C</span>
+        </div>
+        <ol className={styles.week} aria-label={weekLabel} aria-busy={!view}>
+          {view?.days.map(entry => {
+            const iso = koreanDate(entry.date);
+            const isToday = entry.date === today;
+            return <li key={iso} className={styles.day} data-today={isToday || undefined}>
+              <time dateTime={iso} aria-current={isToday ? 'date' : undefined} aria-label={dateLabel.format(entry.date)}>
+                <b>{isToday ? '오늘' : dayLabel.format(entry.date)}</b>
+                <span className={styles.dayDate}><span className={styles.month}>{Number(iso.slice(5, 7))}/</span>{Number(iso.slice(8))}</span>
+              </time>
+              <Sky code={entry.icon} />
+              <div className={styles.extremes}>
+                <ForecastValue kind="high" value={entry.high} /><span className={styles.slash} aria-hidden="true">/</span>
+                <ForecastValue kind="low" value={entry.low} />
+              </div>
+              <ForecastValue kind="rain" value={entry.rain} />
+            </li>;
+          })}
+        </ol>
+      </section>
+      {syncMessage && <p className={styles.status} role="status">{syncMessage}</p>}
+      <footer className={styles.weatherInfo}>
+        {message && <p className={styles.status} role="status">{message}</p>}
+        <details className={styles.info}>
+          <summary>예보 정보</summary>
+          {current && <p data-widget-part="weather">{currentLabel} <time dateTime={new Date(current.time).toISOString()}>{stamp.format(current.time)}</time> KST</p>}
+          {forecast && <p>예보 확인 <time dateTime={new Date(forecast.fetchedAt).toISOString()}>{stamp.format(forecast.fetchedAt)}</time> KST</p>}
+          <p data-widget-part="forecast">낮 예보는 정오에 가장 가까운 시각 기준입니다. 최고·최저는 제공된 시간별 기온으로 계산했습니다. 강수확률은 1·6시간 예보 중 가장 높은 값입니다.</p>
+          <p>{externalLinks ? <>
+            <a href="https://www.dwd.de/EN/service/legal_notice/legal_notice.html" target="_blank" rel="noreferrer">독일 기상청(DWD)</a>
+            {' · '}<a href="https://brightsky.dev/" target="_blank" rel="noreferrer">Bright Sky</a>
+            {' · '}<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
+          </> : '독일 기상청(DWD) · Bright Sky · CC BY 4.0 (creativecommons.org/licenses/by/4.0/)'}</p>
+        </details>
+      </footer>
     </section>
   );
 }

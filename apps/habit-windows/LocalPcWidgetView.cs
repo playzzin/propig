@@ -35,6 +35,8 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private readonly List<Button> commands = [];
     private readonly Dictionary<int, Button> miraKeyButtons = new();
     private readonly TextBlock? clock, date;
+    private readonly UniformGrid? forecastDays;
+    private DateOnly? forecastStart;
     private readonly MiraBoxSkin? skin;
     private readonly StackPanel? miraCommands;
     private readonly Expander? settings;
@@ -75,9 +77,12 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         Content = content;
         AutomationProperties.SetName(this, "이 PC의 위젯 화면");
-        if (surface is not (DesktopSurface.System or DesktopSurface.MiraBox)) content.Children.Add(connection);
         retry = Button("온라인 화면 다시 확인", async () => { if (!IsRunning && recover is { } next) await next(); });
-        if (surface is not (DesktopSurface.System or DesktopSurface.MiraBox)) content.Children.Add(retry);
+        if (surface == DesktopSurface.Dock)
+        {
+            content.Children.Add(connection);
+            content.Children.Add(retry);
+        }
         retry.Visibility = Visibility.Collapsed;
         if (surface is DesktopSurface.Dock or DesktopSurface.MiraBox)
         {
@@ -87,13 +92,19 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         }
         if (surface == DesktopSurface.Clock)
         {
+            HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             clock = Label();
             clock.FontSize = 35;
             clock.FontWeight = FontWeights.SemiBold;
             content.Children.Add(clock);
             date = AddPart("date", Label());
             AddPart("weather", Label("현재 날씨를 확인할 수 없습니다."));
-            AddPart("forecast", Label("예보 확인 시각 없음"));
+            forecastDays = new UniformGrid { Rows = 1, Columns = 7, Margin = new Thickness(0, 2, 0, 6) };
+            AutomationProperties.SetName(forecastDays, "7일 예보");
+            AddPart("forecast", new StackPanel { Children = { Label("7일 예보"), forecastDays } });
+            content.Children.Add(connection);
+            content.Children.Add(retry);
             settings = Settings("이 PC 연결 설정", Label("웹 공유 상태와 변경은 온라인 화면에서 확인할 수 있습니다."));
         }
         else if (surface == DesktopSurface.System)
@@ -241,6 +252,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
                 var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9));
                 clock!.Text = now.ToString("HH:mm:ss", Korean) + " KST";
                 date!.Text = now.ToString("M월 d일 dddd", Korean);
+                RefreshForecastDates(DateOnly.FromDateTime(now.DateTime));
                 break;
             case DesktopSurface.System: RefreshSystemDetails(); break;
             case DesktopSurface.Dock: RefreshDock(); break;
@@ -250,6 +262,29 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     }
 
     private static string Stamp(DateTimeOffset time) => time.ToLocalTime().ToString("M월 d일 HH:mm:ss", Korean);
+
+    private void RefreshForecastDates(DateOnly today)
+    {
+        if (forecastDays == null || forecastStart == today) return;
+        forecastStart = today;
+        forecastDays.Children.Clear();
+        for (var offset = 0; offset < forecastDays.Columns; offset++)
+        {
+            var day = today.AddDays(offset);
+            var weekday = offset == 0 ? "오늘" : day.ToString("ddd", Korean);
+            var name = new TextBlock { Text = weekday, TextAlignment = TextAlignment.Center, FontWeight = FontWeights.SemiBold };
+            var dateLabel = new TextBlock { Text = day.ToString("M/d", Korean), TextAlignment = TextAlignment.Center, FontSize = 10 };
+            var unavailable = new TextBlock { Text = "—", TextAlignment = TextAlignment.Center };
+            name.SetResourceReference(TextBlock.ForegroundProperty, offset == 0 ? "HabitMint" : "HabitText");
+            dateLabel.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            unavailable.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            var cell = new Border { Child = new StackPanel { Children = { name, dateLabel, unavailable } },
+                BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 4, 0, 2) };
+            cell.SetResourceReference(Border.BorderBrushProperty, offset == 0 ? "HabitMint" : "HabitLine");
+            AutomationProperties.SetName(cell, day.ToString("M월 d일 dddd", Korean) + " · 예보 없음");
+            forecastDays.Children.Add(cell);
+        }
+    }
 
     private void RefreshSystemDetails()
     {

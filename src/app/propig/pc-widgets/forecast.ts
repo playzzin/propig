@@ -68,11 +68,11 @@ export function parseForecast(payload: unknown, city: ForecastCity, fetchedAt: n
   return { station: city.station, fetchedAt, hours };
 }
 
-export function describeForecast(forecast: WeatherForecast, now: number) {
-  const hours = forecast.hours;
+export function describeForecast(forecast: WeatherForecast | null, now: number) {
+  const hours = forecast?.hours ?? [];
   const current = hours.findLast(hour => hour.time <= now) ?? hours[0];
   const today = startOfKoreanDay(now);
-  const archived = hours[hours.length - 1].time < today;
+  const archived = hours.length > 0 && hours[hours.length - 1].time < today;
   const start = archived ? startOfKoreanDay(hours[0].time) : today;
   const days = Array.from({ length: 7 }, (_, index) => {
     const date = start + index * day;

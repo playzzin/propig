@@ -18,7 +18,8 @@ internal static class WidgetPresentation
         "habit" => new(320, 478),
         "memo" or "memo-note" => new(338, 418),
         "todo" => new(330, 430),
-        "clock" or "calendar" => new(306, 392),
+        "clock" => new(560, 292),
+        "calendar" => new(306, 392),
         "system" => new(344, 462),
         "mirabox" => new(818, 528),
         "market" => new(560, 560),
@@ -26,8 +27,16 @@ internal static class WidgetPresentation
         _ => new(332, 430)
     };
 
-    internal static (string Label, Size Size)[] Sizes(WidgetEntry entry) =>
-        [("작게", entry.Id == "mirabox" ? new(578, 374) : new(288, 324)), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
+    internal static (string Label, Size Size)[] Sizes(WidgetEntry entry)
+    {
+        Size small = entry.Id switch
+        {
+            "clock" => new(400, 282),
+            "mirabox" => new(578, 374),
+            _ => new(288, 324)
+        };
+        return [("작게", small), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
+    }
 
     internal static Size FitSize(WidgetEntry entry, Size requested, Size work)
     {
@@ -39,7 +48,7 @@ internal static class WidgetPresentation
 
     private static Size WideSize(WidgetEntry entry) => entry.Id switch
     {
-        "clock" => new(420, 440),
+        "clock" => new(712, 304),
         "calendar" => new(470, 470),
         "system" => new(520, 510),
         "mirabox" => new(1019, 657),
