@@ -57,9 +57,45 @@ internal class WidgetSelection
     }
 }
 
+internal enum MemoWindowChange { OpenNew, OpenExisting, ConfirmAccountCopy, Close }
+
 internal sealed class DesktopLayout : WidgetSelection
 {
     public Dictionary<string, DesktopWidgetPlacement> Placements { get; set; } = new();
+    // Account profile -> note ID -> whether this editor still needs the new-note route.
+    public Dictionary<string, Dictionary<string, bool>> OpenMemos { get; set; } = new();
+
+    internal IEnumerable<MemoWindowTarget> MemosToRestore(string? uid)
+    {
+        if (uid == null) yield break;
+        var legacy = (OpenWidgets?.GetValueOrDefault(uid) ?? []).OfType<string>()
+            .Select(MemoWindowTarget.Parse).OfType<MemoWindowTarget>();
+        var current = (OpenMemos?.GetValueOrDefault(PublicWidgetView.AccountProfileName(uid)) ?? [])
+            .Where(pair => MemoWindowTarget.IsValidId(pair.Key)).Select(pair => new MemoWindowTarget(pair.Key, pair.Value));
+        foreach (var group in current.Concat(legacy).GroupBy(note => note.Id))
+            yield return new(group.Key, group.All(note => note.Creation));
+    }
+
+    internal void ChangeMemo(string uid, string id, MemoWindowChange change)
+    {
+        if (!MemoWindowTarget.IsValidId(id)) return;
+        var profile = PublicWidgetView.AccountProfileName(uid);
+        OpenMemos ??= new();
+        var notes = OpenMemos.GetValueOrDefault(profile);
+        // Move older open-widget keys with this note under the same atomic layout update.
+        var legacy = OpenWidgets?.GetValueOrDefault(uid);
+        var wasExisting = legacy?.Remove(new MemoWindowTarget(id, false).RestoreKey) == true;
+        var wasNew = legacy?.Remove(new MemoWindowTarget(id, true).RestoreKey) == true;
+        if (change == MemoWindowChange.Close)
+        {
+            if (notes?.Remove(id) == true && notes.Count == 0) OpenMemos.Remove(profile);
+            return;
+        }
+        if (change == MemoWindowChange.ConfirmAccountCopy && notes?.ContainsKey(id) != true && !wasExisting && !wasNew)
+            return; // A different session already closed this window.
+        if (notes == null) OpenMemos[profile] = notes = new();
+        notes[id] = change == MemoWindowChange.OpenNew && !wasExisting && notes.GetValueOrDefault(id, true);
+    }
 
     internal DesktopWidgetPlacement Placement(string id)
     {

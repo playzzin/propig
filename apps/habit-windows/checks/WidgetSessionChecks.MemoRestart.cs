@@ -75,7 +75,7 @@ internal static partial class WidgetSessionChecks
             Invoke(NamedButton(first, "닫기"));
             await WaitFor(() => Visuals<Button>(first).Any(button => button.IsVisible && Equals(button.Content, "저장 후 닫기 다시 시도")),
                 "A pending save must keep the first note open.");
-            Check(MemoWindowTarget.ToRestore(store.ReadOrUpdate(), FixtureUid).ToHashSet().SetEquals([closed, kept]),
+            Check(store.ReadOrUpdate().MemosToRestore(FixtureUid).ToHashSet().SetEquals([closed, kept]),
                 "A blocked close must keep both notes in the restart set.");
             await editor.ExecuteScriptAsync("window.blockSave = false");
             var firstLabel = first.SurfaceName;
@@ -93,7 +93,7 @@ internal static partial class WidgetSessionChecks
             Check(JsonSerializer.Deserialize<string>(text) == "장보기 목록", "Undo should show the saved memo text.");
             Invoke(NamedButton(reopened, "닫기"));
             await WaitFor(() => !reopened.IsVisible, "The reopened note should close from its own caption.");
-            Check(MemoWindowTarget.ToRestore(store.ReadOrUpdate(), FixtureUid).SequenceEqual([kept]),
+            Check(store.ReadOrUpdate().MemosToRestore(FixtureUid).SequenceEqual([kept]),
                 "Only the second note should be registered before exit.");
             File.WriteAllText(evidence, JsonSerializer.Serialize(keptBounds));
             Console.WriteLine($"PASS process {Environment.ProcessId}: undo {closed.Id} at [{string.Join(", ", firstBounds)}]; closed it again; leaving {kept.Id} at [{string.Join(", ", keptBounds)}].");
@@ -106,8 +106,8 @@ internal static partial class WidgetSessionChecks
             Check(Notes().Length == 1 && actual.SequenceEqual(expected),
                 $"Expected only {kept.Id} at [{string.Join(", ", expected)}], observed {Notes().Length} notes, bounds [{string.Join(", ", actual)}].");
             var layout = store.ReadOrUpdate();
-            Check(!MemoWindowTarget.ToRestore(layout, "other-account").Any() &&
-                MemoWindowTarget.ToRestore(layout, FixtureUid).SequenceEqual([kept]),
+            Check(!layout.MemosToRestore("other-account").Any() &&
+                layout.MemosToRestore(FixtureUid).SequenceEqual([kept]),
                 "Restart state must be isolated by account.");
             Console.WriteLine($"PASS new process {Environment.ProcessId}: only {kept.Id} restored at [{string.Join(", ", actual)}].");
         }

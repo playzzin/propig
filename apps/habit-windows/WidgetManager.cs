@@ -113,7 +113,7 @@ internal sealed class WidgetManager : DockPanel
     private readonly Button finishLayout = new() { Content = "배치 완료" };
     private readonly Button cancelLayout = new() { Content = "취소" };
     private readonly TextBlock layoutHint = new() { Text = "제목줄을 끌어 이동하고 모서리로 크기를 조절하세요.", TextWrapping = TextWrapping.Wrap };
-    private readonly ContentControl closedMemoNotice = new() { Visibility = Visibility.Collapsed,
+    private readonly ContentControl closeNotice = new() { Visibility = Visibility.Collapsed,
         HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 4, 0, 4) };
     private readonly DispatcherTimer noticeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private int noticeSecondsLeft;
@@ -138,11 +138,11 @@ internal sealed class WidgetManager : DockPanel
         this.displayName = displayName;
         this.storageWarning = storageWarning;
         this.openRecovery = openRecovery;
-        closedMemoNotice.IsVisibleChanged += (_, _) => noticeTimer.IsEnabled = closedMemoNotice.IsVisible;
+        closeNotice.IsVisibleChanged += (_, _) => noticeTimer.IsEnabled = closeNotice.IsVisible;
         noticeTimer.Tick += (_, _) =>
         {
-            if (Window.GetWindow(this)?.IsActive == true && !closedMemoNotice.IsMouseOver &&
-                !closedMemoNotice.IsKeyboardFocusWithin && --noticeSecondsLeft <= 0) dismissNotice?.Invoke();
+            if (Window.GetWindow(this)?.IsActive == true && !closeNotice.IsMouseOver &&
+                !closeNotice.IsKeyboardFocusWithin && --noticeSecondsLeft <= 0) dismissNotice?.Invoke();
         };
         AutomationProperties.SetName(list, "위젯과 전체 화면 도구");
         list.ItemContainerStyle = (Style)FindResource("WidgetManagerRow");
@@ -204,7 +204,7 @@ internal sealed class WidgetManager : DockPanel
         layoutHint.Margin = new Thickness(0, 0, 0, 5);
         ShowLayoutActions(false, false);
         var header = new StackPanel { Margin = new Thickness(16, 12, 16, 4),
-            Children = { actions, layoutHint, label, search, categories, filters, closedMemoNotice } };
+            Children = { actions, layoutHint, label, search, categories, filters, closeNotice } };
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);
         Children.Add(new Grid { Children = { list, empty } });
@@ -218,11 +218,12 @@ internal sealed class WidgetManager : DockPanel
         finishLayout.Visibility = cancelLayout.Visibility = layoutHint.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    internal void ShowClosedMemo(string label, Action reopen, Action dismiss)
+    internal void ShowCloseNotice(string label, Action reopen, Action dismiss, string? warning)
     {
         dismissNotice = dismiss;
-        noticeSecondsLeft = 15;
-        var message = new TextBlock { Text = $"‘{label}’ 창을 닫았어요", TextTrimming = TextTrimming.CharacterEllipsis,
+        noticeSecondsLeft = 12;
+        var title = $"‘{label}’ 창을 닫았어요.";
+        var message = new TextBlock { Text = warning == null ? title : $"{title} {warning}", TextTrimming = TextTrimming.CharacterEllipsis,
             ToolTip = label, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("HabitText") };
         AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
         var undo = new Button { Content = "다시 열기", Style = (Style)FindResource("HabitButton") };
@@ -233,16 +234,16 @@ internal sealed class WidgetManager : DockPanel
         hide.Click += (_, _) => dismiss();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0), Children = { undo, hide } };
         SetDock(buttons, Dock.Right);
-        closedMemoNotice.Content = new DockPanel { Children = { buttons, message } };
-        closedMemoNotice.Visibility = Visibility.Visible;
+        closeNotice.Content = new DockPanel { Children = { buttons, message } };
+        closeNotice.Visibility = Visibility.Visible;
     }
 
-    internal void HideClosedMemo()
+    internal void ClearCloseNotice()
     {
         noticeTimer.Stop();
         dismissNotice = null;
-        closedMemoNotice.Visibility = Visibility.Collapsed;
-        closedMemoNotice.Content = null;
+        closeNotice.Visibility = Visibility.Collapsed;
+        closeNotice.Content = null;
     }
 
     private void AddRow(WidgetEntry entry)
@@ -315,9 +316,9 @@ internal sealed class WidgetManager : DockPanel
             row.Name.Text = label;
             if (active) opened++;
             if (allowed && !entry.IsMemoInstance) tools++;
+            var warning = entry.IsMemoInstance ? storageWarning(entry) : null;
             if (entry.IsMemoInstance)
             {
-                var warning = storageWarning(entry);
                 row.Recovery.Content = warning;
                 row.Recovery.Visibility = warning == null ? Visibility.Collapsed : Visibility.Visible;
                 AutomationProperties.SetName(row.Recovery, $"{label} · {warning} · 복구 열기");
@@ -339,7 +340,7 @@ internal sealed class WidgetManager : DockPanel
             row.Pin.IsEnabled = allowed;
             AutomationProperties.SetName(row.Pin, label + (pinned ? " 항상 위 켜짐 · 끄기" : " 항상 위 켜기"));
             row.Settings.IsEnabled = allowed;
-            AutomationProperties.SetName(row.Item, label + " · " + row.Status.Text);
+            AutomationProperties.SetName(row.Item, label + " · " + row.Status.Text + (warning == null ? "" : " · " + warning));
             AutomationProperties.SetName(row.Action, label + " " + row.Action.Content);
             AutomationProperties.SetName(row.Close, label + " 닫기");
             AutomationProperties.SetName(row.Settings, label + " 설정");
