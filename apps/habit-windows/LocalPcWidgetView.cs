@@ -16,7 +16,7 @@ namespace ProPig.Habits;
 internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
 {
     internal static bool Supports(DesktopSurface? surface) =>
-        surface is DesktopSurface.Clock or DesktopSurface.System or DesktopSurface.Dock or DesktopSurface.MiraBox;
+        surface is DesktopSurface.Clock or DesktopSurface.System or DesktopSurface.Dock || PcMiraBoxModel.IsDeck(surface);
 
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
     private readonly DesktopSurface surface;
@@ -84,10 +84,10 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             content.Children.Add(retry);
         }
         retry.Visibility = Visibility.Collapsed;
-        if (surface is DesktopSurface.Dock or DesktopSurface.MiraBox)
+        if (surface == DesktopSurface.Dock || PcMiraBoxModel.IsDeck(surface))
         {
             localWarning = Notice();
-            if (surface != DesktopSurface.MiraBox) content.Children.Add(localWarning);
+            if (surface == DesktopSurface.Dock) content.Children.Add(localWarning);
             if (surface == DesktopSurface.Dock) content.Children.Add(result);
         }
         if (surface == DesktopSurface.Clock)
@@ -131,9 +131,9 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             content.Children.Add(dockArea);
             settings = Settings("이 PC 연결 설정", Button("작업 폴더 선택", () => Run("choose-workspace"), command: true));
         }
-        else if (surface == DesktopSurface.MiraBox)
+        else if (PcMiraBoxModel.IsDeck(surface))
         {
-            this.miraReader = miraReader ?? PcMiraBoxDevice.CreateLocalReader();
+            this.miraReader = miraReader ?? PcMiraBoxDevice.CreateLocalReader(family: PcMiraBoxModel.ForSurface(surface));
             miraFeedbackTimer = new DispatcherTimer(DispatcherPriority.Background);
             miraFeedbackTimer.Tick += (_, _) => { ClearMiraFeedback(); UpdateCommands(); };
             miraAnimationTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(60) };
@@ -156,6 +156,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
                 MiraFilesChanged?.Invoke();
             };
             skin = new MiraBoxSkin();
+            skin.UseFamily(PcMiraBoxModel.ForSurface(surface));
             var panel = new Grid { Children = { skin } };
             Content = panel;
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -177,7 +178,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             WireMiraSkin();
         }
         timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(surface switch
-            { DesktopSurface.Clock or DesktopSurface.System => 1, DesktopSurface.MiraBox => 5, _ => 4 }) };
+            { DesktopSurface.Clock or DesktopSurface.System => 1, DesktopSurface.MiraBox or DesktopSurface.MiraBoxN4 => 5, _ => 4 }) };
         timer.Tick += (_, _) => Refresh();
         Loaded += (_, _) =>
         {
@@ -262,7 +263,8 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
                 break;
             case DesktopSurface.System: RefreshSystemDetails(); break;
             case DesktopSurface.Dock: RefreshDock(); break;
-            case DesktopSurface.MiraBox: RefreshMira(); break;
+            case DesktopSurface.MiraBox:
+            case DesktopSurface.MiraBoxN4: RefreshMira(); break;
         }
         UpdateCommands();
     }

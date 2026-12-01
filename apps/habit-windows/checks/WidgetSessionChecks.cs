@@ -17,6 +17,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ProPig.Habits;
 using Microsoft.Web.WebView2.Core;
@@ -160,7 +161,7 @@ internal static partial class WidgetSessionChecks
         Check(WidgetEntry.ToRestore(signedIn, FixtureUid).SequenceEqual(all) && !WidgetEntry.ToRestore(signedIn, "other").Any(),
             "New menu windows must restore only for the same account.");
         Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
-            .SetEquals(["clock", "calendar", "market", "system", "dock", "mirabox"]),
+            .SetEquals(["clock", "calendar", "market", "system", "dock", "mirabox", "mirabox-n4"]),
             "Private menu windows must stay out of guest restore.");
         foreach (var panel in PcWidgetWindows.Panels)
         {
@@ -195,7 +196,7 @@ internal static partial class WidgetSessionChecks
         var wide = new Dictionary<string, Size>
         {
             ["clock"] = new(712, 304), ["calendar"] = new(470, 470), ["system"] = new(520, 510), ["mirabox"] = new(1019, 657),
-            ["todo-planner"] = new(900, 680)
+            ["mirabox-n4"] = new(800, 515), ["todo-planner"] = new(900, 680)
         };
         foreach (var (id, size) in wide)
             Check(WidgetPresentation.Sizes(WidgetEntry.ById(id)!).Single(choice => choice.Label == "넓게").Size == size,
@@ -334,6 +335,11 @@ internal static partial class WidgetSessionChecks
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
                         if (memoRestart) await CheckMemoRestart(app, controller, phase, directory);
+                        else if (phase == "mira-n4-live")
+                        {
+                            await CheckInstalledMiraWindows(app, controller, directory);
+                            app.Shutdown();
+                        }
                         else if (phase == "memo-close")
                         {
                             await CheckCaptionClose(app, controller, directory);
@@ -377,6 +383,56 @@ internal static partial class WidgetSessionChecks
 
     private static Button NamedButton(DependencyObject root, string name) =>
         Visuals<Button>(root).Single(button => AutomationProperties.GetName(button) == name);
+
+    // Opt-in read-only acceptance with both physical devices, using an isolated guest layout.
+    private static async Task CheckInstalledMiraWindows(Application app, HabitApp controller, string directory)
+    {
+        foreach (var id in new[] { "mirabox", "mirabox-n4" })
+        {
+            var entry = WidgetEntry.ById(id)!;
+            var family = PcMiraBoxModel.ForSurface(entry.Surface!.Value);
+            var deck = PcMiraBoxDevice.CreateLocalReader(family: family).ReadLocal();
+            Check(deck is { HasPage: true, Online: true } && deck.Slots.Length > 0, "Expected a registered USB device and readable page for " + id);
+            controller.ActivatePanel(id);
+            var window = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == $"그뚠뎃 {entry.Label} 위젯");
+            var small = WidgetPresentation.Sizes(entry).Single(p => p.Label == "작게").Size;
+            window.Width = small.Width;
+            window.Height = small.Height;
+            await WaitFor(() => Visuals<MiraBoxSkin>(window).Any(skin => skin.IsVisible && skin.Keys.Children.Count > 0),
+                "Expected the installed profile in the local renderer for " + id);
+            window.UpdateLayout();
+            var skin = Visuals<MiraBoxSkin>(window).Single();
+            Check(skin.Keys.Children.Count == (family == MiraBoxFamily.N4 ? 10 : 32) &&
+                skin.Knobs.Children.Count == (family == MiraBoxFamily.N4 ? 4 : 0), "Unexpected device geometry for " + id);
+            var populated = deck.Slots.Where(slot => slot.Index < skin.Keys.Children.Count).ToArray();
+            foreach (var slot in populated)
+            {
+                var button = (Button)skin.Keys.Children[slot.Index];
+                Check(AutomationProperties.GetName(button).Contains(slot.Title ?? slot.Kind, StringComparison.Ordinal) &&
+                    (slot.Art == null || Visuals<Image>(button).Any(image => image.Source != null)), "Missing original key face for " + id);
+            }
+            if (family == MiraBoxFamily.N4)
+            {
+                Rect Bounds(FrameworkElement element) => element.TransformToAncestor(skin).TransformBounds(new Rect(element.RenderSize));
+                var top = Bounds((FrameworkElement)skin.Keys.Children[0]);
+                var lower = Bounds((FrameworkElement)skin.Keys.Children[9]);
+                var knob = Bounds((FrameworkElement)skin.Knobs.Children[3]);
+                Check(top.Top < lower.Top && lower.Bottom <= knob.Top + 1 && knob.Bottom <= Bounds(skin.Monitors).Top + 1 &&
+                    knob.Width > 20 && knob.Height > 10 && knob.Right <= skin.ActualWidth + 1, "Small N4 clip or row ordering regression.");
+                var dpi = VisualTreeHelper.GetDpi(window);
+                var image = new RenderTargetBitmap((int)Math.Ceiling(window.ActualWidth * dpi.DpiScaleX),
+                    (int)Math.Ceiling(window.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+                image.Render(window);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(image));
+                using var file = File.Create(Path.Combine(directory, "n4-small.png"));
+                encoder.Save(file);
+            }
+            Console.WriteLine($"PASS {id} USB online, WPF {small.Width}x{small.Height}, profiles={deck.Profiles.Length}, page keys=[{string.Join(",", populated.Select(k => k.Index + 1).Order())}], titles={populated.Count(k => k.Title != null)}, art={populated.Count(k => k.Art != null)}, knobs={skin.Knobs.Children.Count}.");
+        }
+        Check(app.Windows.OfType<ProPigWindow>().Count(window => window.HasMiraSkinFrame && window.IsVisible) == 2,
+            "XL and N4 must remain open simultaneously.");
+    }
 
     private static void ClickButton(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
 
@@ -1457,10 +1513,11 @@ internal static partial class WidgetSessionChecks
             pcSettings!.Close();
             if (account)
             {
-                controller.ActivatePanel("mirabox");
-                var deck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
+                var xl = WidgetEntry.ById("mirabox")!;
+                controller.ActivatePanel(xl.Id);
+                var deck = (ProPigWindow)Find($"그뚠뎃 {xl.Label} 위젯")!;
                 var work = deck.MonitorWorkArea();
-                var expected = WidgetPresentation.FitSize(WidgetEntry.ById("mirabox")!, new Size(818, 528), work.Size);
+                var expected = WidgetPresentation.FitSize(xl, new Size(818, 528), work.Size);
                 Check(deck.WidgetBounds.Size == expected && work.Contains(deck.WidgetBounds),
                     "MiraBox fits the 802×514 skin inside the resize edges and the monitor work area.");
                 var dpi = VisualTreeHelper.GetDpi(deck);
@@ -1492,7 +1549,7 @@ internal static partial class WidgetSessionChecks
                 deck.SetWidgetCollapsed(false);
                 deck.SetWidgetSize(new Size(452, 344), work);
                 controller.ActivatePanel("settings/mirabox");
-                var deckSettings = Find("MiraBox · 위젯 설정")!;
+                var deckSettings = Find($"{xl.Label} · 위젯 설정")!;
                 SettingsTab(deckSettings, "창 동작");
                 var defaults = Visuals<RadioButton>(deckSettings).Single(button => button.GroupName == "WidgetSize" && Equals(button.Content, "기본"));
                 Press(defaults);
@@ -1502,7 +1559,7 @@ internal static partial class WidgetSessionChecks
                 var savedDeck = deck.WidgetBounds;
                 deck.RequestClose();
                 controller.ActivatePanel("mirabox");
-                var reopenedDeck = (ProPigWindow)Find("그뚠뎃 MiraBox 위젯")!;
+                var reopenedDeck = (ProPigWindow)Find($"그뚠뎃 {xl.Label} 위젯")!;
                 Check(reopenedDeck.WidgetBounds == savedDeck && !reopenedDeck.Topmost,
                     "MiraBox reopens at its saved custom bounds with pinning still off.");
                 reopenedDeck.RequestClose();

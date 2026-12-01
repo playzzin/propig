@@ -17,10 +17,20 @@ internal partial class MiraBoxSkin : UserControl
         SizeChanged += (_, e) => FitChrome(e.NewSize);
     }
 
+    internal void UseFamily(MiraBoxFamily family)
+    {
+        DeckTitle.Text = family == MiraBoxFamily.N4 ? "MiraBox N4" : "MiraBox XL";
+        if (family != MiraBoxFamily.N4) return;
+        Keys.Columns = 5;
+        Keys.Rows = 2;
+        Knobs.Visibility = Visibility.Visible;
+        KnobRow.Height = new GridLength(.34, GridUnitType.Star);
+    }
+
     private void FitChrome(Size viewport)
     {
         if (viewport.Width <= 0 || viewport.Height <= 0) return;
-        // Scale the controls and their hit targets together. The four key rows divide the remaining height.
+        // Scale the controls and their hit targets together. Each model divides the remaining height among its rows.
         var scale = Math.Round(Math.Clamp(Math.Min(viewport.Width / 620, viewport.Height / 390), .76, 1.16), 2);
         if (DeckLayout.LayoutTransform.Value.M11 != scale)
         {
@@ -42,7 +52,7 @@ internal partial class MiraBoxSkin : UserControl
         MonitorTitle.Text = narrow ? "모니터" : "실행 모니터";
         var rows = DeckLayout.RowDefinitions;
         var controlsHeight = rows[0].Height.Value + rows[1].Height.Value + rows[3].Height.Value + rows[4].Height.Value;
-        SetValue(HasKeyDetailRoomProperty, (viewport.Height / scale - controlsHeight) / 4 >= 55);
+        SetValue(HasKeyDetailRoomProperty, (viewport.Height / scale - controlsHeight) / (Keys.Rows * (1 + KnobRow.Height.Value)) >= 55);
     }
 
     internal void ScaleContent(int percent)

@@ -20,16 +20,18 @@ internal static class PcMiraBoxDevice
     private static readonly string Windows = Folder(Environment.SpecialFolder.Windows);
     private static readonly string[] ProgramRoots = [Folder(Environment.SpecialFolder.ProgramFilesX86), Folder(Environment.SpecialFolder.ProgramFiles)];
     private static readonly string[] VendorApps = ProgramRoots.Select(p => Path.Combine(p, "StreamDock", "StreamDock.exe")).ToArray();
-    private static readonly Reader Installed = new(VendorHome, Start);
+    private static readonly Reader InstalledXL = new(VendorHome, Start);
+    private static readonly Reader InstalledN4 = new(VendorHome, Start, family: MiraBoxFamily.N4);
     private static readonly SemaphoreSlim SyncOperation = new(1, 1);
 
-    internal static PcMiraBox? Read() => Installed.Read();
-    internal static string PressConfirmed(long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
-        Installed.PressConfirmed(layout, index, connected, confirm);
-    internal static Reader CreateLocalReader(PcMiraBoxPreferenceStore? preferences = null) =>
+    private static Reader Shared(MiraBoxFamily family) => family == MiraBoxFamily.N4 ? InstalledN4 : InstalledXL;
+    internal static PcMiraBox? Read(MiraBoxFamily family = MiraBoxFamily.XL) => Shared(family).Read();
+    internal static string PressConfirmed(MiraBoxFamily family, long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
+        Shared(family).PressConfirmed(layout, index, connected, confirm);
+    internal static Reader CreateLocalReader(PcMiraBoxPreferenceStore? preferences = null, MiraBoxFamily family = MiraBoxFamily.XL) =>
         new(VendorHome, Start, local: true, controls: new PcMiraBoxStreamDock(VendorApps), preferences: preferences,
             activatePackage: PcMiraBoxTarget.ActivatePackage, special: preferences == null ? null : new(VendorHome,
-                Folder(Environment.SpecialFolder.LocalApplicationData), Folder(Environment.SpecialFolder.ApplicationData)));
+                Folder(Environment.SpecialFolder.LocalApplicationData), Folder(Environment.SpecialFolder.ApplicationData)), family: family);
     internal static string OpenControls()
     {
         try { return new PcMiraBoxStreamDock(VendorApps).Open(); }
@@ -77,7 +79,8 @@ internal static class PcMiraBoxDevice
 
     internal sealed class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
         Func<bool?>? presence = null, Func<long>? clock = null, IPcMiraBoxControls? controls = null,
-        PcMiraBoxPreferenceStore? preferences = null, Func<string, uint>? activatePackage = null, PcMiraBoxSpecial? special = null)
+        PcMiraBoxPreferenceStore? preferences = null, Func<string, uint>? activatePackage = null, PcMiraBoxSpecial? special = null,
+        MiraBoxFamily family = MiraBoxFamily.XL)
     {
         private readonly object gate = new();
         private readonly byte[] viewSalt = local ? RandomNumberGenerator.GetBytes(16) : [];
@@ -101,12 +104,12 @@ internal static class PcMiraBoxDevice
         internal const string LocalTargetUnavailable = "이 키의 로컬 대상을 찾거나 확인할 수 없습니다.";
         internal const string LocalTargetChanged = "이 키의 로컬 대상이 변경되었거나 사라졌습니다. 새로고침해 주세요.";
         internal const string OnlineRequired = "이 키는 온라인 화면에서 실행할 수 있습니다.";
-        internal const string UnsupportedDevice = "Stream Dock에서 XL을 선택해야 키를 사용할 수 있습니다.";
+        internal const string UnsupportedDevice = "Stream Dock에서 이 위젯에 해당하는 기기와 프로필을 확인해 주세요.";
         internal const string FollowToRun = "기기 활성 페이지로 돌아간 뒤 키를 실행해 주세요.";
-        internal const string SyncConfirmed = "같은 Stream Dock XL에서 요청한 프로필과 페이지를 확인했습니다.";
+        internal const string SyncConfirmed = "이 Stream Dock에서 요청한 프로필과 페이지를 확인했습니다.";
         internal const string SyncChanged = "기기 또는 페이지가 변경되었거나 측정값이 오래되었습니다. 새로고침한 뒤 다시 선택해 주세요.";
-        internal const string SyncUnavailable = "Stream Dock에서 프로필 전환을 사용할 수 없습니다. 트레이에서 제어판을 열고 이 XL과 프로필을 확인해 주세요.";
-        internal const string SyncPageUnavailable = "Stream Dock에서 페이지 전환 버튼을 사용할 수 없습니다. 트레이에서 제어판을 열고 XL 미리보기 아래에 페이지 버튼이 보이는지 확인해 주세요.";
+        internal const string SyncUnavailable = "Stream Dock에서 프로필 전환을 사용할 수 없습니다. 트레이에서 제어판을 열고 이 기기와 프로필을 확인해 주세요.";
+        internal const string SyncPageUnavailable = "Stream Dock에서 페이지 전환 버튼을 사용할 수 없습니다. 트레이에서 제어판을 열고 이 기기 미리보기 아래에 페이지 버튼이 보이는지 확인해 주세요.";
         internal const string SyncTimedOut = "제한 시간 안에 전환 결과를 확인하지 못했습니다. Stream Dock에서 활성 페이지를 확인하고 새로고침해 주세요.";
         private const int SyncDeadlineMs = 8500, ReadBackMs = 2800;
         internal bool IsBrowsing { get { lock (gate) return pinned != null; } }
@@ -129,7 +132,7 @@ internal static class PcMiraBoxDevice
         {
             lock (gate)
             {
-                var sample = Observe(root, currentOnly: local, local: local, presence: presence);
+                var sample = Observe(root, family, currentOnly: local, local: local, presence: presence);
                 Authorize(!local && sample?.Online != false ? sample?.Layout : null);
                 return sample == null ? null : new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sample.Profiles, sample.Pages,
                     sample.Keys, sample.Layout?.Keys.Select(k => new PcSlot(k.Index, k.Label, k.Command != null && sample.Online != false)).ToArray() ?? [],
@@ -177,7 +180,7 @@ internal static class PcMiraBoxDevice
         {
             lock (gate)
             {
-                return ReadLocalView(includeArt, allowSpecial);
+                return ReadLocalView(includeArt, allowSpecial) with { Model = family == MiraBoxFamily.N4 ? "n4" : "xl" };
             }
         }
 
@@ -189,7 +192,7 @@ internal static class PcMiraBoxDevice
                 var index = profile == null ? -1 : Array.FindIndex(profile.Record.Pages, page => page.Id == pageId);
                 if (profile == null || index < 0)
                     return "이 페이지를 찾을 수 없습니다. 새로고침해 주세요.";
-                var device = ReadSelection(root, local: true);
+                var device = ReadSelection(root, true, family);
                 if (device == null || !device.SameDevice(catalogueDevice) || preferences?.Read().SyncDevice == true)
                     return SyncChanged;
                 if (profile.PageIds[index] == profile.Current) pageChoices.Remove(profile.Record.Id);
@@ -207,7 +210,7 @@ internal static class PcMiraBoxDevice
         {
             lock (gate)
             {
-                if (catalogueDevice == null || !catalogueDevice.SameDevice(ReadSelection(root, local: true))) return SyncChanged;
+                if (catalogueDevice == null || !catalogueDevice.SameDevice(ReadSelection(root, true, family))) return SyncChanged;
                 if (catalogue.FirstOrDefault(profile => profile.Id == catalogueDevice.Profile) is { } active)
                     pageChoices.Remove(active.Record.Id);
                 ClearPin(catalogueDevice);
@@ -258,8 +261,8 @@ internal static class PcMiraBoxDevice
             catalogue = [];
             try
             {
-                var device = local ? ReadSelection(root, local: true) : null;
-                if (device is { Model: "XL" })
+                var device = local ? ReadSelection(root, true, family) : null;
+                if (device != null && PcMiraBoxModel.Identify(device.Model)?.Family == family)
                 {
                     online = presence == null ? PhysicalPresence(device) : presence();
                     var directory = Path.Combine(root, "profiles");
@@ -286,9 +289,9 @@ internal static class PcMiraBoxDevice
                         ? ReadBoundPage(device, selected.Id, page, pinned == null, includeArt, withFaces: true) : null;
                     Authorize((allowSpecial || special == null) && online != false && (pinned == null || settings?.SyncDevice == false) ? layout : null);
                     var (faces, status) = SpecialFaces(layout, allowSpecial, active != null && (pinnedLocation ?? active) == active && online == true, online == true, includeArt);
-                    if (controls != null && online == true && device.Serial != null)
+                    if (controls != null && online == true && device.Serial != null && device.SameDevice(ReadSelection(root, true)))
                     {
-                        var activeLayout = pinned == null ? layout : Observe(root, currentOnly: true, local: true, presence: presence)?.Layout;
+                        var activeLayout = pinned == null ? layout : Observe(root, family, currentOnly: true, local: true, presence: presence)?.Layout;
                         if (activeLayout != null && activeLayout.Device == device)
                         {
                             var unchanged = previousOffer != null && Ticks() - previousOffer.At < 8_000 && activeLayout.Matches(previousOffer.Active)
@@ -451,7 +454,7 @@ internal static class PcMiraBoxDevice
             {
                 lock (gate)
                 {
-                    if (allowed() && offer.Active.Device.SameDevice(ReadSelection(root, local: true)))
+                    if (allowed() && offer.Active.Device.SameDevice(ReadSelection(root, true)))
                     {
                         pageChoices.Remove(profile.Record.Id);
                         ClearPin(offer.Active.Device);
@@ -467,13 +470,13 @@ internal static class PcMiraBoxDevice
             bool SameDevice(Selection? current) => current != null && current.Model == device.Model && current.Serial == device.Serial;
             Layout? ReadActive()
             {
-                var sample = Observe(root, currentOnly: true, local: true, presence: presence);
+                var sample = Observe(root, family, currentOnly: true, local: true, presence: presence);
                 return sample?.Online == true && sample.Layout is { } layout && SameDevice(layout.Device) &&
                     layout.Device == CurrentSelection() ? layout : null;
             }
             Selection? CurrentSelection()
             {
-                try { return ReadSelection(root, local: true); }
+                try { return ReadSelection(root, true); }
                 catch (Exception e) when (Unavailable(e)) { return null; }
             }
 
@@ -558,7 +561,7 @@ internal static class PcMiraBoxDevice
             if (manifest == null) return null;
             var profile = manifest.RootElement;
             var name = Str(profile, "Name");
-            if (Str(profile, "DeviceSerialNumber") != device.Serial || Str(profile, "DeviceUUID") != "XL" ||
+            if (Str(profile, "DeviceSerialNumber") != device.Serial || Str(profile, "DeviceUUID") != device.Model ||
                 name is not { Length: > 0 and <= 256 } || name.Any(char.IsControl)) return null;
             var pages = PageIds(profile, profileId);
             var rawPages = Field(Field(profile, "Pages"), "Pages");
@@ -660,14 +663,15 @@ internal static class PcMiraBoxDevice
             key = null;
             const string disconnected = "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
             if ((local || connected != null) && connected?.Invoke() != true) return disconnected;
-            if (layout <= 0 || layout != revision || index is < 0 or >= 32 || !local && !confirmed && Ticks() - observedAt > 15_000) return Changed;
+            var capacity = family == MiraBoxFamily.N4 ? PcMiraBoxModel.N4Keys + PcMiraBoxModel.N4Knobs : 32;
+            if (layout <= 0 || layout != revision || index < 0 || index >= capacity || !local && !confirmed && Ticks() - observedAt > 15_000) return Changed;
             Selection? selected = null;
             if (local)
             {
-                try { selected = ReadSelection(root, local: true); }
+                try { selected = ReadSelection(root, true, family); }
                 catch (Exception e) when (Unavailable(e)) { }
                 if (selected == null) return Changed;
-                if (selected.Model != "XL") return UnsupportedDevice;
+                if (PcMiraBoxModel.Identify(selected.Model)?.Family != family) return UnsupportedDevice;
             }
             Layout? current;
             bool? online;
@@ -682,14 +686,14 @@ internal static class PcMiraBoxDevice
                 }
                 online = presence == null ? PhysicalPresence(device) : presence();
                 current = ReadBoundPage(device, pin.Profile, pin.Page, follow: false);
-                if (!device.SameDevice(ReadSelection(root, local: true))) current = null;
+                if (!device.SameDevice(ReadSelection(root, true, family))) current = null;
             }
             else
             {
-                var fresh = Observe(root, currentOnly: true, local: local, presence: presence, activeOnly: true);
+                var fresh = Observe(root, family, currentOnly: true, local: local, presence: presence, activeOnly: true);
                 online = fresh?.Online;
                 current = fresh?.Layout;
-                if (current != null && current.Device != ReadSelection(root, local)) current = null;
+                if (current != null && current.Device != ReadSelection(root, local, family)) current = null;
             }
             key = current?.Keys.FirstOrDefault(k => k.Index == index);
             if (online == false || current == null || !current.Matches(displayed))
@@ -710,16 +714,30 @@ internal static class PcMiraBoxDevice
         }
     }
 
-    private static Selection? ReadSelection(string root, bool local)
+    private static Selection? ReadSelection(string root, bool local, MiraBoxFamily? family = null)
     {
         var configDirectory = Path.Combine(root, "config");
         if (local && (!PlainDirectory(root) || !PlainDirectory(configDirectory))) return null;
         var config = Encoding.UTF8.GetString(ReadBytes(Path.Combine(configDirectory, "StreamDockConfig.ini"), 131072)).TrimStart('\uFEFF');
-        var model = Setting(config, "StreamDockCurrentDevice", "Device");
+        const string devices = "StreamDockCurrentDevice", serialKey = @"\SerialNumber";
+        var model = Setting(config, devices, "Device");
         if (model == null || !Regex.IsMatch(model, @"\A[A-Za-z0-9 _\[\]-]{1,64}\z")) return null;
-        if (local && model != "XL") return new(model, null, "");
+        var useRegistered = family != null && PcMiraBoxModel.Identify(model)?.Family != family;
+        if (useRegistered)
+        {
+            // Each device keeps its own selected profile even while the vendor UI shows another dock.
+            var registered = Section(config, devices)
+                .Where(item => item.Key.EndsWith(serialKey, StringComparison.OrdinalIgnoreCase))
+                .Select(item => item.Key[..^serialKey.Length])
+                .Where(name => PcMiraBoxModel.Identify(name)?.Family == family)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+            if (registered.Length != 1)
+                return local && registered.Length == 0 && PcMiraBoxModel.Identify(model) == null ? new(model, null, "") : null;
+            model = registered[0];
+        }
         if (local && !PlainDirectory(Path.Combine(root, "profiles"))) return null;
-        var serial = Setting(config, "StreamDockCurrentDevice", model + @"\SerialNumber");
+        var serial = Setting(config, devices, model + serialKey);
+        if (serial == null && (useRegistered || PcMiraBoxModel.Identify(model)?.Family == MiraBoxFamily.N4)) return null;
         if (serial != null && !Regex.IsMatch(serial, @"\A[A-Za-z0-9_-]{1,80}\z")) return null;
         var section = model.Replace("[", "").Replace("]", "").Replace(" ", "") + serial + "DeviceConfig";
         var selected = ProfileId(Setting(config, section, "sdProfileName"));
@@ -729,8 +747,8 @@ internal static class PcMiraBoxDevice
     private static bool OwnedProfile(JsonElement profile, Selection device, string id)
     {
         var owner = Str(profile, "DeviceSerialNumber");
-        return Str(profile, "DeviceUUID") == device.Model &&
-            (string.IsNullOrEmpty(owner) ? id == device.Profile : owner == device.Serial);
+        return Str(profile, "DeviceUUID") == device.Model && (string.IsNullOrEmpty(owner)
+            ? device.Model == "XL" && id == device.Profile : owner == device.Serial);
     }
 
     private static string[] PageIds(JsonElement profile, string id)
@@ -769,15 +787,18 @@ internal static class PcMiraBoxDevice
     private static Layout? BuildLayout(Selection device, string page, string dir, string pageDir, JsonElement actions, bool local,
         bool ownedLocal, bool withArt, bool withFaces = false)
     {
+        if (PcMiraBoxModel.Identify(device.Model) is not { } model) return null;
         var keys = new List<Key>();
         var faces = new List<PcLocalMiraKey>();
         var seen = new HashSet<int>();
         foreach (var action in actions.EnumerateObject())
         {
             if (!Coordinate(action.Name, out var x, out var y) || action.Value.ValueKind != JsonValueKind.Object) continue;
-            // The XL profile uses column,row. Its panel has 8 columns and 4 rows.
-            if (x >= 8 || y >= 4 || !seen.Add(y * 8 + x)) return null;
-            var key = Binding(y * 8 + x, action.Value, local, ownedLocal);
+            var index = PcMiraBoxModel.Slot(model.Family, x, y);
+            if (index < 0 || !seen.Add(index)) return null;
+            var key = model.Family == MiraBoxFamily.N4 && index >= PcMiraBoxModel.N4Keys
+                ? new Key(index, "노브", Str(action.Value, "ActionID") ?? "", Str(action.Value, "UUID") ?? "", null) { UnavailableReason = "physical-only" }
+                : Binding(index, action.Value, local, ownedLocal);
             key = key with { BindingHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(action.Value.GetRawText()))) };
             keys.Add(key);
             if (withFaces) faces.Add(Face(key, action.Value, dir, pageDir, withArt));
@@ -785,19 +806,19 @@ internal static class PcMiraBoxDevice
         return new(device, page, keys.OrderBy(k => k.Index).ToArray()) { Faces = faces.ToArray() };
     }
 
-    private static Observation? Observe(string root, bool currentOnly = false, bool local = false, Func<bool?>? presence = null,
+    private static Observation? Observe(string root, MiraBoxFamily family, bool currentOnly = false, bool local = false, Func<bool?>? presence = null,
         bool activeOnly = false)
     {
         try
         {
-            if (ReadSelection(root, local) is not { } device) return null;
+            if (ReadSelection(root, local, family) is not { } device || PcMiraBoxModel.Identify(device.Model)?.Family != family) return null;
             var directory = Path.Combine(root, "profiles");
             var online = presence == null ? PhysicalPresence(device) : presence();
             if (activeOnly)
             {
                 var dir = Path.Combine(directory, device.Profile);
                 using var manifest = Manifest(dir);
-                if (device.Model != "XL" || manifest == null || !OwnedProfile(manifest.RootElement, device, device.Profile) ||
+                if (manifest == null || !OwnedProfile(manifest.RootElement, device, device.Profile) ||
                     CurrentPage(manifest.RootElement, device.Profile) is not { } page || !PageIds(manifest.RootElement, device.Profile).Contains(page))
                     return null;
                 return new(0, 0, 0, online, ReadLayout(device, page, dir, manifest.RootElement, local));
@@ -828,8 +849,8 @@ internal static class PcMiraBoxDevice
                     if (actions.ValueKind != JsonValueKind.Object) continue;
                     pageCount++;
                     keyCount += actions.EnumerateObject().Count(action =>
-                        Coordinate(action.Name, out _, out _) && action.Value.ValueKind == JsonValueKind.Object);
-                    if (id == device.Profile && page == selectedPage && device.Model == "XL")
+                        Coordinate(action.Name, out var x, out var y) && PcMiraBoxModel.Slot(family, x, y) >= 0 && action.Value.ValueKind == JsonValueKind.Object);
+                    if (id == device.Profile && page == selectedPage)
                         current = BuildLayout(device, page, dir, pageDirectory, actions, local,
                             local && device.Serial != null && Str(profile, "DeviceSerialNumber") == device.Serial, withArt: false);
                 }
@@ -839,21 +860,23 @@ internal static class PcMiraBoxDevice
         catch (Exception e) when (Unavailable(e)) { return null; }
     }
 
-    private static string? Setting(string ini, string section, string key)
+    private static IEnumerable<KeyValuePair<string, string>> Section(string ini, string section)
     {
         using var reader = new StringReader(ini);
         bool selected = false;
-        string? result = null;
         while (reader.ReadLine()?.Trim() is string line)
         {
             if (line.StartsWith('[') && line.EndsWith(']')) selected = line[1..^1].Equals(section, StringComparison.OrdinalIgnoreCase);
-            else if (selected && line.IndexOf('=') is var split && split > 0 && line[..split].Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
-            {
-                if (result != null) return null;
-                result = line[(split + 1)..].Trim().Trim('"');
-            }
+            else if (selected && line.IndexOf('=') is var split && split > 0)
+                yield return new(line[..split].Trim(), line[(split + 1)..].Trim().Trim('"'));
         }
-        return string.IsNullOrEmpty(result) ? null : result;
+    }
+
+    private static string? Setting(string ini, string section, string key)
+    {
+        var values = Section(ini, section).Where(item => item.Key.Equals(key, StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.Value).Take(2).ToArray();
+        return values is [{ Length: > 0 } value] ? value : null;
     }
 
     private static string? ProfileId(string? value)
@@ -1085,9 +1108,9 @@ internal static class PcMiraBoxDevice
 
     private static bool? PhysicalPresence(Selection device)
     {
-        if (device.Model != "XL" || device.Serial == null) return null;
+        if (device.Serial == null || PcMiraBoxModel.Identify(device.Model) is not { } model) return null;
         // Query the physical USB parent by the selected device's own serial, including a separate disconnected-device lookup.
-        var instance = @"USB\VID_5548&PID_1028\" + device.Serial;
+        var instance = $@"USB\{model.UsbId}\{device.Serial}";
         var result = CM_Locate_DevNodeW(out _, instance, 0);
         if (result == 0) return true;
         const uint noSuchDevice = 13, includeDisconnected = 1;

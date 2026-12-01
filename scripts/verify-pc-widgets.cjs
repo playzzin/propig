@@ -43,7 +43,7 @@ const notes = load('UsageNotes.tsx');
 const speedTest = load('measureInternetSpeed.ts');
 const speedTestView = load('InternetSpeedTest.tsx', { './measureInternetSpeed': speedTest });
 const systemHistory = load('SystemUsageHistory.tsx');
-const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory });
+const panels = load('DevicePanels.tsx', { './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory, './pcSnapshot': contract });
 const sourceTime = Date.parse('2024-02-29T14:59:00Z'); // 23:59 on leap day in Korea
 const layoutId = 1_812_365_004_517;
 const fixtureArt = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRfcAAAAASUVORK5CYII=';
@@ -84,6 +84,18 @@ const extraMonitors = Array.from({length: 5}, (_, index) =>
   ({id: (600 + index).toString(16).padStart(32, '0'), label: `${3 + index} · 아래`}));
 const syncingMira = { ...localMira, syncRevision, settings: { syncDevice: true, monitorId: null,
   effectiveMonitorId: primaryDisplay.id, monitors: [primaryDisplay, executionDisplay] } };
+const localN4 = {
+  ...syncingMira, model: 'n4', layoutId: layoutId + 41,
+  profileTitle: 'N4 작업', profiles: [{ ...localMira.profiles[0], title: 'N4 작업' }],
+  slots: [
+    { index: 9, kind: '웹', title: 'N4 링크', art: fixtureArt, mode: 'local' },
+    { index: 13, kind: '앱', title: '노브 음량', art: fixtureArt, mode: 'local' },
+  ],
+};
+const sharedN4 = {
+  updatedAt: sourceTime, profiles: 1, pages: 2, keys: 2, online: true, layoutId: layoutId + 42,
+  slots: [{ index: 9, label: '웹', runnable: true }, { index: 13, label: '앱', runnable: true }],
+};
 const gib = 1024 ** 3;
 const drives = [
   { letter: 'C:', totalBytes: 128 * gib, freeBytes: 32 * gib },
@@ -128,7 +140,7 @@ function workstationReadings(fields) {
 
 function checkDecoder() {
   const { readPcSnapshot, isPcPanel, pcPanels } = contract;
-  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'calendar', 'usage', 'mirabox', 'dock', 'market']);
+  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'calendar', 'usage', 'mirabox', 'mirabox-n4', 'dock', 'market']);
   assert(pcPanels.every(({ id }) => isPcPanel(id)));
   assert.equal(isPcPanel('unknown'), false);
   for (const invalid of [null, {}, [], '{', ' '.repeat(32769), { ...fixture, version: 2 }, { ...fixture, system: {} }]) {
@@ -187,6 +199,22 @@ function checkDecoder() {
   assert(!('weather' in snapshot));
   assert.equal(snapshot.mirabox.online, null);
   assert.equal(snapshot.mirabox.layoutId, layoutId);
+  assert.equal(snapshot.miraboxN4, null, 'previous samples have no N4 reading');
+  const n4Sample = readPcSnapshot({ ...fixture, miraboxN4: {
+    ...sharedN4, profileTitle: privateText, slots: [...sharedN4.slots, { index: 14, label: '앱', runnable: true }],
+  } });
+  assert.deepEqual(n4Sample.miraboxN4.slots, [sharedN4.slots[0], { ...sharedN4.slots[1], runnable: false }]);
+  assert.equal(n4Sample.miraboxN4.profileTitle, undefined);
+  assert.equal(n4Sample.miraboxN4.layoutId, sharedN4.layoutId);
+  assert.deepEqual(n4Sample.mirabox, snapshot.mirabox, 'N4 never replaces the XL reading');
+  assert.equal(readPcSnapshot({ ...fixture, miraboxN4: { ...sharedN4, layoutId: -1 } }).miraboxN4.layoutId, null);
+  const n4 = contract.readLocalMiraBox({ ...localN4, slots: [...localN4.slots,
+    { ...localN4.slots[0], index: 14 }, { ...localN4.slots[0], index: 31 }] }, 'n4');
+  assert.deepEqual(n4.slots.map(key => [key.index, key.mode]), [[9, 'local'], [13, 'hardware']]);
+  assert.equal(n4.slots[1].title, '노브 음량');
+  assert.equal(n4.slots[1].art, 'data:image/png;base64,' + fixtureArt);
+  assert.equal(contract.readLocalMiraBox(localMira, 'n4'), null, 'a legacy XL reply cannot authorize an N4 key');
+  assert.equal(contract.readLocalMiraBox(localN4, 'xl'), null);
   const withPrivateMira = contract.readPcSnapshot({
     ...fixture, localMiraBox: localMira, mirabox: {...fixture.mirabox, profileTitle: localMira.profileTitle,
       profileRecords: localMira.profiles, deviceActive: localMira.deviceActive, selected: localMira.selected, following: true,
@@ -889,12 +917,23 @@ async function checkAccountAndBridge() {
     await act(async () => chooser.props.onChange({ target: { value: 'b'.repeat(32) } }));
     assert.match(renderedText(view.root), /A secondary/);
     const choosePanel = label => view.root.findByType('nav').findAllByType('button').find(button => renderedText(button) === label);
-    await act(async () => choosePanel('MiraBox').props.onClick());
+    await act(async () => choosePanel('MiraBox XL').props.onClick());
     await act(async () => view.root.findByProps({ 'aria-label': '1번 키, 웹 실행 확인' }).props.onClick());
     assert.equal(window.location.href, 'propig-widgets:press/' + 'b'.repeat(32) + '/' + (layoutId + 8) + '/0');
     assert.equal(messages.length, 0, 'browser actions enter the local app through the device-scoped link');
+    await act(async () => choosePanel('MiraBox N4').props.onClick());
+    const n4Keys = () => view.root.findByProps({ 'aria-label': '현재 페이지 키 배치' });
+    assert.equal(n4Keys().findAllByType('button').length, 0, 'the N4 panel cannot launch XL keys from an older PC');
+    await act(async () => accounts[0].next({ docs: [device('a', 'A primary'),
+      device('b', 'A secondary', layoutId + 8, { miraboxN4: sharedN4 })] }));
+    assert.equal(n4Keys().findAllByType('li').length, 10);
+    const n4Knobs = view.root.findByProps({ 'aria-label': '터치바·노브' });
+    assert.equal(n4Knobs.findAllByType('li').length, 4);
+    assert.equal(n4Knobs.findAllByType('button').length, 0);
+    await act(async () => n4Keys().findByProps({ 'aria-label': '10번 키, 웹 실행 확인' }).props.onClick());
+    assert.equal(window.location.href, 'propig-widgets:press-n4/' + 'b'.repeat(32) + '/' + sharedN4.layoutId + '/9');
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8, {
-      mirabox: { ...fixture.mirabox, online: false, updatedAt: now },
+      miraboxN4: { ...sharedN4, online: false, updatedAt: now },
     }), device('a', 'A primary')] }));
     const offlineDevice = view.root.findByType(panels.MiraBoxPanel);
     assert.match(renderedText(offlineDevice), /측정 시 기기 오프라인/);
@@ -904,9 +943,12 @@ async function checkAccountAndBridge() {
     await act(async () => panelAction.props.onClick());
     assert.equal(window.location.href, 'propig-widgets:dock/mira-controls');
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8, {
-      alias: '작업실 PC', sharedItems: { system: true, usage: true, mirabox: false },
+      alias: '작업실 PC', sharedItems: { system: true, usage: true, mirabox: false }, miraboxN4: sharedN4,
     }), device('a', 'A primary')] }));
     assert.equal(renderedText(chooser.findAllByType('option')[1]), '작업실 PC');
+    assert.match(renderedText(view.root), /웹 공유에서 선택하지 않은 항목/);
+    assert.equal(view.root.findAllByProps({ 'aria-label': '10번 키, 웹 실행 확인' }).length, 0);
+    await act(async () => choosePanel('MiraBox XL').props.onClick());
     assert.match(renderedText(view.root), /웹 공유에서 선택하지 않은 항목/);
     assert.equal(view.root.findAllByProps({ 'aria-label': '1번 키, 웹 실행 확인' }).length, 0);
     await act(async () => choosePanel('시스템 정보').props.onClick());
@@ -1147,6 +1189,24 @@ async function checkAccountAndBridge() {
     await act(async () => response(second, fixture, disabled, ''));
     await act(async () => view.root.findByProps({ 'aria-label': '다음 페이지' }).props.onClick());
     assert.equal(messages.at(-1).target, `mira-view/${firstProfile}/${secondPage}`);
+  } finally {
+    await act(async () => view.unmount());
+    window.location.search = '';
+  }
+  window.location.search = '?panel=mirabox-n4';
+  await act(async () => { view = create(element(Board, { requestId: second })); });
+  try {
+    const keyActions = () => view.root.findAllByType('li').flatMap(cell => cell.findAllByType('button'));
+    await act(async () => { response(second, fixture, localMira); response(first, fixture, localN4); });
+    assert.equal(keyActions().length, 0, 'neither an XL layout nor an N4 reply intended for a different window enables a key');
+    assert.doesNotMatch(renderedText(view.root), /테스트 프로필|테스트 링크|N4 작업|N4 링크/);
+    await act(async () => response(second, fixture, localN4));
+    assert.match(renderedText(view.root), /N4 작업/);
+    assert.equal(keyActions().length, 1);
+    await act(async () => keyActions()[0].props.onClick());
+    assert.equal(messages.at(-1).target, 'mira-key/' + localN4.layoutId + '/9');
+    await act(async () => response(second, fixture, { ...localN4, layoutId: null }, ''));
+    assert.equal(keyActions().length, 0, 'an N4 page without a valid revision stays read-only');
   } finally {
     await act(async () => view.unmount());
     window.location.search = '';
@@ -1775,7 +1835,7 @@ async function checkResponsiveWidgets() {
       const target = await open();
       if (now) await target.clock.setFixedTime(now);
       await target.setViewportSize({ width: panel === 'system' ? 288 : 650, height: 480 });
-      const deck = { ...syncingMira, profiles: [...localMira.profiles, ...manyMiraProfiles],
+      const deck = panel === 'mirabox-n4' ? localN4 : { ...syncingMira, profiles: [...localMira.profiles, ...manyMiraProfiles],
         slots: [...localMira.slots, ...animations.map((animation, i) => ({
           index: i, kind: '웹', title: animation, mode: 'local', animation, art: fixtureArt,
         }))],
@@ -1783,7 +1843,7 @@ async function checkResponsiveWidgets() {
       await target.evaluate(({ panel, fixture, deck }) => {
         history.replaceState(null, '', '/propig/desktop/pc-widgets?panel=' + panel);
         window.__geuttunCaptionSettings = true;
-        window.__geuttunMiraSkinFrame = panel === 'mirabox';
+        window.__geuttunMiraSkinFrame = panel === 'mirabox' || panel === 'mirabox-n4';
         window.__geuttunPcWidgetVisibility = true;
         window.__geuttunPcWidgetActionIds = true;
         window.sessionUid = 'widget-fixture';
@@ -1815,8 +1875,9 @@ async function checkResponsiveWidgets() {
       const ready = await target.waitForFunction(() => window.pcReady);
       const capabilities = await ready.jsonValue();
       for (const key of ['miraPresentation', 'miraSkinSurface', 'miraFluidLayout']) {
-        assert.equal(capabilities[key], panel === 'mirabox' ? true : undefined, `${panel} workspace-ready ${key}`);
+        assert.equal(capabilities[key], panel === 'system' ? undefined : true, `${panel} workspace-ready ${key}`);
       }
+      if (panel === 'mirabox-n4') assert.equal(capabilities.miraN4Layout, true);
       await ready.dispose();
       return target;
     }
@@ -1833,6 +1894,38 @@ async function checkResponsiveWidgets() {
     const tabs = miraCaption.getByRole('tablist', {name: 'MiraBox 프로필'});
     const monitors = miraCaption.getByRole('group', {name: '실행 모니터', exact: true});
     await deckCells.nth(31).waitFor();
+    const n4Caption = await nativePc('mirabox-n4');
+    const n4Keys = n4Caption.getByRole('list', {name: '선택한 페이지 키 배치'}).getByRole('listitem');
+    const n4Knobs = n4Caption.getByRole('list', {name: '터치바·노브'}).getByRole('listitem');
+    await n4Caption.getByRole('tab', {name: 'N4 작업'}).waitFor();
+    assert.equal(await n4Keys.count(), 10);
+    assert.equal(await n4Knobs.count(), 4);
+    assert.match(await n4Knobs.last().textContent(), /노브 음량/);
+    assert.equal(await n4Knobs.getByRole('button').count(), 0);
+    for (const [width, height] of [[288, 275], [650, 480]]) {
+      await n4Caption.setViewportSize({width, height});
+      const boxes = cells => cells.evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()));
+      const keys = await boxes(n4Keys), knobs = await boxes(n4Knobs);
+      for (const rect of [...keys, ...knobs]) {
+        assert(rect.width > 0 && rect.height > 0 && rect.left >= -1 && rect.right <= width + 1
+          && rect.top >= -1 && rect.bottom <= height + 1, `N4 cell fits its ${width}×${height} window`);
+      }
+      for (let i = 0; i < keys.length; i++) {
+        assert(Math.abs(keys[i].x - keys[i % 5].x) < 1 && Math.abs(keys[i].y - keys[i - i % 5].y) < 1);
+        if (i % 5) assert(keys[i].left >= keys[i - 1].right - 1);
+        if (i >= 5) assert(keys[i].top >= keys[i - 5].bottom - 1);
+      }
+      assert(knobs[0].top >= keys[9].bottom - 1, 'the N4 knob strip sits below the second LCD row');
+      assert(knobs.every((knob, i) => Math.abs(knob.y - knobs[0].y) < 1 && (i === 0 || knob.left >= knobs[i - 1].right - 1)));
+    }
+    await n4Keys.last().getByRole('button').press('Enter');
+    await n4Caption.getByRole('button', {name: executionDisplay.label, exact: true}).click();
+    await n4Caption.getByRole('button', {name: '다음 페이지', exact: true}).click();
+    assert.deepEqual(await n4Caption.evaluate(() => window.nativeActions), [
+      `mira-key/${localN4.layoutId}/9`, 'mira-monitor/' + monitorId, `mira-sync/${syncRevision}/${firstProfile}/${secondPage}`,
+    ]);
+    assert.deepEqual(await miraCaption.evaluate(() => window.nativeActions), [], 'N4 interactions stay in its own window');
+    await n4Caption.close();
     await deckCells.nth(7).locator('picture img').evaluate(image => image.decode());
     // Include independent width/height changes and the compact viewport at 125% zoom.
     for (const [width, height] of [[802, 514], [802, 320], [1150, 320], [420, 180], [360, 720], [288, 275], [176, 170], [900, 680]]) {
@@ -1992,16 +2085,23 @@ async function checkResponsiveWidgets() {
     await render(publicMira, 'pc-board', false);
     const publicKeys = publicMira.getByRole('list', {name: '현재 페이지 키 배치'}).getByRole('listitem');
     await publicKeys.last().waitFor();
+    const navigation = publicMira.getByRole('navigation', {name: 'PC 위젯 선택'});
+    assert.equal(await navigation.getByRole('button', {name: 'MiraBox XL', exact: true}).getAttribute('aria-current'), 'page');
     assert.equal(await publicKeys.getByRole('button').count(), 0, 'anonymous visitors cannot press device keys');
     assert(await publicMira.getByRole('button', { name: 'PC에서 MiraBox 컨트롤 열기' }).isDisabled());
-    assert.equal(await publicMira.getByRole('navigation', {name: 'PC 위젯 선택'}).getByRole('button', {name: 'MiraBox'}).getAttribute('aria-current'), 'page');
     assert(await publicMira.getByRole('main').evaluate(board => board.getBoundingClientRect().width < innerWidth &&
       parseFloat(getComputedStyle(board).paddingLeft) > 0 && !board.hasAttribute('data-local-mira')),
       'The ordinary MiraBox dashboard retains its inset web layout');
     await publicKeys.last().scrollIntoViewIfNeeded();
     assert(await publicMira.evaluate(() => document.scrollingElement.scrollTop > 0), 'The public page scrolls down to the shared keys');
+    await publicMira.setViewportSize({width: 390, height: 640});
+    await navigation.getByRole('button', {name: 'MiraBox N4', exact: true}).click();
+    assert.equal(await publicKeys.count(), 10);
+    assert.equal(await publicMira.getByRole('list', {name: '터치바·노브'}).getByRole('listitem').count(), 4);
+    assert.equal(await publicKeys.getByRole('button').count(), 0, 'guest N4 has no actionable readings');
+    assert(await publicMira.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth + 1));
     await publicMira.close();
-    console.log('PASS Chromium MiraBox client edges, 32 keys, navigation, monitors, status and artwork across eight window sizes, and public dashboard scrolling.');
+    console.log('PASS Chromium MiraBox XL and N4 windows, N4 LCD and knob geometry, model-scoped controls and public dashboards.');
 
     const weather = await open();
     await weather.clock.setFixedTime(forecastDate);
@@ -2340,7 +2440,7 @@ async function checkResponsiveWidgets() {
     assert.match(await cells.nth(3).getAttribute('title'), /테스트 저장소 · PR #12/);
     assert.equal(await cells.nth(4).getByText('실패 2').evaluate(label => getComputedStyle(label).color), 'rgb(255, 143, 161)');
     assert.equal(await cells.nth(5).getByText('리뷰 1').evaluate(label => getComputedStyle(label).color), 'rgb(255, 217, 138)');
-    const heading = page.getByRole('heading', {name: '미라박스', exact: true});
+    const heading = page.getByRole('heading', {name: 'MiraBox XL', exact: true});
     const [headBox, statusBox] = await Promise.all([heading.boundingBox(), page.getByText(gitHubHeader, {exact: true}).boundingBox()]);
     assert(headBox && statusBox && headBox.y < statusBox.y + statusBox.height && statusBox.y < headBox.y + headBox.height,
       'The plugin summary shares the title row');
