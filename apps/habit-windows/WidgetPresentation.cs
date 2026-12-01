@@ -12,9 +12,6 @@ internal static class WidgetPresentation
     internal const string FullSystemView = "전체 정보";
     internal static readonly int[] Scales = [85, 100, 115, 125];
     internal static int ValidScale(int value) => Scales.Contains(value) ? value : 100;
-    // Keep the 802 × 514 deck inside the native resize edges at each preset.
-    private static Size MiraBoxSize(double scale) => new(Math.Ceiling(802 * scale) + 2 * ProPigWindow.ResizeBorder,
-        Math.Ceiling(514 * scale) + ProPigWindow.BottomResizeInset);
 
     internal static Size DefaultSize(WidgetEntry entry) => entry.Id switch
     {
@@ -23,21 +20,29 @@ internal static class WidgetPresentation
         "todo" => new(330, 430),
         "clock" or "calendar" => new(306, 392),
         "system" => new(344, 462),
-        "mirabox" => MiraBoxSize(1),
+        "mirabox" => new(818, 528),
         "market" => new(560, 560),
         _ when entry.UsesMenuPage => new(690, 565),
         _ => new(332, 430)
     };
 
     internal static (string Label, Size Size)[] Sizes(WidgetEntry entry) =>
-        [("작게", entry.Id == "mirabox" ? MiraBoxSize(.70) : new(288, 324)), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
+        [("작게", entry.Id == "mirabox" ? new(578, 374) : new(288, 324)), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
+
+    internal static Size FitSize(WidgetEntry entry, Size requested, Size work)
+    {
+        if (entry.Surface != DesktopSurface.MiraBox)
+            return new(Math.Min(requested.Width, work.Width), Math.Min(requested.Height, work.Height));
+        var scale = Math.Min(1, Math.Min(work.Width / requested.Width, work.Height / requested.Height));
+        return new(requested.Width * scale, requested.Height * scale);
+    }
 
     private static Size WideSize(WidgetEntry entry) => entry.Id switch
     {
         "clock" => new(420, 440),
         "calendar" => new(470, 470),
         "system" => new(520, 510),
-        "mirabox" => MiraBoxSize(1.25),
+        "mirabox" => new(1019, 657),
         "market" => new(900, 680),
         _ when entry.IsFullScreenTool => new(900, 680),
         _ => new(510, 570),
@@ -130,6 +135,9 @@ internal static class WidgetPresentation
     {
         var hidden = Parts(entry.Id).Where(part => !placement.IsVisible(part.Key)).Select(part => part.Key).ToArray();
         var rules = string.Join("\n", hidden.Select(key => $"[data-widget-part=\"{key}\"]{{display:none!important}}"));
+        // Previously published MiraBox renderers supply their own window controls. Keep the device actions in the skin.
+        if (entry.Surface == DesktopSurface.MiraBox)
+            rules += """section[aria-label="MiraBox"] header :is(h2,button[aria-label="위젯 설정"],button[aria-label="미라박스 닫기"]){display:none!important}""";
         return $$"""
             (() => {
                 const root = document.documentElement;

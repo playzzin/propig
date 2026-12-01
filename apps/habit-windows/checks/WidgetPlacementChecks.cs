@@ -1,6 +1,8 @@
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using ProPig.Habits;
 
@@ -47,6 +49,19 @@ internal static class WidgetPlacementChecks
             "Fit the whole restored widget to the target work area, including an occupied taskbar edge.");
         Check(WidgetMonitor.Fit(primary.Work, new Rect(20, 12, 300, 250)).Top == 48,
             "A legacy origin under the taskbar must clamp to the work area.");
+        var negative = left.WorkPixels;
+        var near = new Rect(negative.Left + 8, negative.Top + 4, 300, 240);
+        var snapped = WidgetSnap.Calculate(near, negative, []);
+        Check(snapped.Bounds.TopLeft == negative.TopLeft && snapped.GuideX == negative.Left && snapped.GuideY == negative.Top &&
+            WidgetSnap.Calculate(snapped.Bounds, negative, []) == snapped, "Both guides must stay on the snapped pixel, including zero offset.");
+        var proposed = new Rect(200, 210, 300, 200);
+        var peer = WidgetSnap.Calculate(proposed, primary.WorkPixels, [new(508, 260, 200, 180), new(503, 280, 200, 180)]);
+        Check(peer.Bounds.Right == 503 && peer.GuideX == 503 && peer.GuideY == null, "Only the closest eligible neighbour gets a guide.");
+        Check(WidgetSnap.Calculate(proposed, primary.WorkPixels, [new(502, 590, 200, 80)]) == new WidgetSnap(proposed, null, null),
+            "A distant cross axis must not produce a guide.");
+        var deckSize = WidgetPresentation.DefaultSize(WidgetEntry.ById("mirabox")!);
+        Check(WidgetPresentation.FitSize(WidgetEntry.ById("mirabox")!, deckSize, new Size(2048, deckSize.Height / 2)) ==
+            new Size(deckSize.Width / 2, deckSize.Height / 2), "A height-limited MiraBox preset preserves the deck aspect ratio.");
         Console.WriteLine("PASS same-DPI and mixed-DPI placement, negative monitors, disconnect, legacy and partial layout data.");
     }
 
@@ -93,6 +108,7 @@ internal static class WidgetPlacementChecks
         try
         {
             window.UseWidgetFrame();
+            window.AddWidgetMenu(WidgetEntry.ById("clock")!, () => { }, _ => { }, () => { }, () => { }, _ => { }, () => [], () => { });
             window.PlaceOnWidgetMonitor(monitor, bounds);
             window.Show();
             var pixels = ProPigWindow.WidgetScreenBounds(window);
@@ -101,8 +117,44 @@ internal static class WidgetPlacementChecks
                 $"The HWND rendered at {dpi.DpiScaleX:P0} instead of its target monitor's {monitor.Scale:P0}.");
             Check(monitor.WorkPixels.Contains(pixels) && Math.Abs(pixels.Left - bounds.Left * monitor.Scale) <= 1 &&
                 Math.Abs(pixels.Top - bounds.Top * monitor.Scale) <= 1, "The actual HWND must open inside the target working area.");
-            return window.CaptureMonitorAnchor(window.WidgetBounds) ?? throw new InvalidOperationException("No monitor anchor saved.");
+            CheckNativeSnap(window, monitor);
+            var anchor = window.CaptureMonitorAnchor(window.WidgetBounds) ?? throw new InvalidOperationException("No monitor anchor saved.");
+            var missing = new WidgetMonitorAnchor("disconnected-fixture", 10, 10);
+            Check(window.RestoreWidgetGeometry(new Rect(-100000, -100000, 320, 320), missing, Rect.Empty, false) &&
+                window.MonitorWorkArea().Contains(window.WidgetBounds), "A disconnected edit anchor must roll back inside the current work area.");
+            return anchor;
         }
         finally { window.Close(); }
     }
+
+    private static void CheckNativeSnap(ProPigWindow window, WidgetMonitor monitor)
+    {
+        var existing = PresentationSource.CurrentSources.OfType<HwndSource>().ToHashSet();
+        var hwnd = new WindowInteropHelper(window).Handle;
+        var foreground = GetForegroundWindow();
+        var work = monitor.WorkPixels;
+        int[] moving = [(int)work.Left + 6, (int)work.Top + 7, (int)work.Left + 306, (int)work.Top + 207];
+        var data = Marshal.AllocHGlobal(16);
+        try
+        {
+            Marshal.Copy(moving, 0, data, 4);
+            SendMessage(hwnd, 0x0216, 0, data);
+            Marshal.Copy(data, moving, 0, 4);
+            var guides = PresentationSource.CurrentSources.OfType<HwndSource>().Where(source => !existing.Contains(source)).ToArray();
+            Check(moving[0] == work.Left && moving[1] == work.Top && guides.Length == 2 &&
+                guides.All(line => IsWindowVisible(line.Handle) && (GetWindowLong(line.Handle, -20) & 0x080000a0) == 0x080000a0) &&
+                GetForegroundWindow() == foreground, "The two visible snap guides must be input-transparent, nonactivating tool windows.");
+            SendMessage(hwnd, 0x001F, 0, 0);
+            Check(guides.All(line => !IsWindowVisible(line.Handle)), "Cancelling the drag must hide both guides.");
+            SendMessage(hwnd, 0x0216, 0, data);
+            SendMessage(hwnd, 0x0232, 0, 0);
+            Check(guides.All(line => !IsWindowVisible(line.Handle)), "Releasing an already aligned drag must also clear the guides.");
+        }
+        finally { Marshal.FreeHGlobal(data); }
+    }
+
+    [DllImport("user32.dll")] private static extern nint SendMessage(nint hwnd, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint hwnd, int index);
 }

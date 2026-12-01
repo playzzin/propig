@@ -11,7 +11,7 @@ internal sealed class WidgetTray : IDisposable
     private readonly Forms.NotifyIcon notification;
 
     internal WidgetTray(Action dashboard, Action manage, Func<IEnumerable<WidgetEntry>> available,
-        Func<WidgetEntry, bool> isOpen, Action<WidgetEntry> toggle, Func<bool> canCollapse, Action collapse, Action exit)
+        Func<WidgetEntry, bool> isOpen, Action<WidgetEntry> findOrOpen, Func<bool> canCollapse, Action collapse, Action exit)
     {
         using var stream = Application.GetResourceStream(ProPigWindow.IconResource).Stream;
         using var source = new Icon(stream);
@@ -29,8 +29,9 @@ internal sealed class WidgetTray : IDisposable
             while (widgets.DropDownItems.Count > 0) widgets.DropDownItems[0].Dispose();
             foreach (var entry in available())
             {
-                var option = new Forms.ToolStripMenuItem(entry.Label) { Checked = isOpen(entry) };
-                option.Click += (_, _) => toggle(entry);
+                var open = isOpen(entry);
+                var option = new Forms.ToolStripMenuItem(entry.Label + (open ? " · 창 찾기" : " · 열기")) { Checked = open };
+                option.Click += (_, _) => findOrOpen(entry);
                 widgets.DropDownItems.Add(option);
             }
             widgets.Enabled = widgets.DropDownItems.Count != 0;

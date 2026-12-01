@@ -28,6 +28,8 @@ internal sealed partial class HabitApp
     private WidgetTray? tray;
     private bool exiting;
     private bool suspendingWidgets;
+    private readonly Dictionary<WidgetEntry, WidgetSettingsTarget> managedNotes = new();
+    private int noteNumber;
 
     private sealed record WidgetSettingsTarget(WidgetEntry Entry, string? Account = null, MemoWindowTarget? Memo = null,
         ProPigWindow? DetachedWindow = null)
@@ -48,7 +50,7 @@ internal sealed partial class HabitApp
             System.Diagnostics.Trace.TraceWarning("Could not read desktop widget layout: {0}", error.Message);
         }
         savePlacement.Tick += (_, _) => FlushPlacement();
-        tray = new WidgetTray(ShowDashboard, ShowManager, AvailableWidgets, IsWidgetOpen, ToggleManagedWidget,
+        tray = new WidgetTray(ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys), IsWidgetOpen, FindOrOpen,
             CanCollapseWidgets, CollapseWidgets, ExitApp);
         if (!startup) ShowMain();
         var createShortcut = CreateDesktopShortcut(showResult: false, preserveMissing: choices.DesktopShortcutCreated);
@@ -146,16 +148,17 @@ internal sealed partial class HabitApp
             return;
         }
 
-        var entry = WidgetEntry.ForSurface(surface);
+        var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
         var notePlacement = memo != null && uid != null ? memo.PlacementId(uid) : null;
         var placement = savedLayout.Placement(notePlacement ?? entry.Id);
         const int minWidth = 240, minHeight = 230;
         var initialSize = WidgetPresentation.DefaultSize(entry);
-        var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, surfaceName);
+        var caption = memo == null ? surfaceName : $"개별 메모 {++noteNumber}";
+        var window = new ProPigWindow($"그뚠뎃 {surfaceName} 위젯", initialSize.Width, initialSize.Height, caption);
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         window.ShowActivated = activate;
-        RestoreWidgetPosition(window, placement, memo != null);
+        RestoreWidgetPosition(window, entry, placement, memo != null);
 
         if (market) window.AddWidgetAction("웹에서 보기", () => OpenWebApp("/propig/market"));
         else if (memo == null) window.AddWidgetAction("앱 열기", ShowDashboard);
@@ -194,7 +197,7 @@ internal sealed partial class HabitApp
             {
                 var view = new DesktopWorkspace(firebase, uid!, surface, AttachRenderer, ReconnectWorkspace,
                     recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, pcWidgets: pcWidgets,
-                    openMemo: OpenMemoWindow, memo: memo);
+                    openMemo: OpenMemoWindow, memo: memo, createWorkspaceSession: createWidgetSession);
                 renderer = view;
                 body.Content = view;
                 window.ApplyNativePresentation = view.ApplyNativePresentation;
@@ -258,7 +261,18 @@ internal sealed partial class HabitApp
         WidgetEntry.All.Where(entry => SessionRestored && entry.CanOpen(firebase.Uid));
 
     private Window? WidgetWindow(WidgetEntry entry) =>
+        managedNotes.TryGetValue(entry, out var note) ? note.DetachedWindow :
         entry.Surface is DesktopSurface surface ? desktopWidgets.GetValueOrDefault(surface) : widget;
+
+    private WidgetSettingsTarget ManagerTarget(WidgetEntry entry) =>
+        managedNotes.GetValueOrDefault(entry) ?? new WidgetSettingsTarget(entry);
+
+    private void FindOrOpen(WidgetEntry entry)
+    {
+        if (managedNotes.TryGetValue(entry, out var note) && note.Memo != null && CanConfigure(note))
+            OpenMemoWindow(note.Memo);
+        else ActivatePanel(entry.Id);
+    }
 
     private ProPigWindow? WidgetWindow(WidgetSettingsTarget target) =>
         (target.Memo == null ? WidgetWindow(target.Entry) : memoWindows.GetValueOrDefault(target.Memo.Id)) as ProPigWindow;
@@ -268,12 +282,6 @@ internal sealed partial class HabitApp
         (target.Memo == null || target.Account == firebase.Uid && WidgetWindow(target) == target.DetachedWindow);
 
     private bool IsWidgetOpen(WidgetEntry entry) => WidgetWindow(entry) != null;
-
-    private void ToggleWidgetPin(WidgetEntry entry) =>
-        SetWindowOptions(entry, options => options with { AlwaysOnTop = !options.AlwaysOnTop });
-
-    private void SetWindowOptions(WidgetEntry entry, Func<WidgetWindowOptions, WidgetWindowOptions> change)
-        => SetWindowOptions(new WidgetSettingsTarget(entry), change);
 
     private void SetWindowOptions(WidgetSettingsTarget target, Func<WidgetWindowOptions, WidgetWindowOptions> change)
     {
@@ -317,6 +325,7 @@ internal sealed partial class HabitApp
 
     private void SuspendAccountWidgets()
     {
+        FinishLayoutEdit(false);
         settings?.Window.Close();
         widget?.Close();
         CloseDesktopWidgets();
@@ -340,7 +349,7 @@ internal sealed partial class HabitApp
     private void ShowWidgetSettings(WidgetEntry entry, Window? owner)
         => ShowWidgetSettings(new WidgetSettingsTarget(entry), owner);
 
-    private void ShowWidgetSettings(WidgetSettingsTarget target, Window? owner)
+    private void ShowWidgetSettings(WidgetSettingsTarget target, Window? owner, WidgetSettingsTab tab = WidgetSettingsTab.Display)
     {
         if (!CanConfigure(target)) return;
         var entry = target.Entry;
@@ -397,6 +406,7 @@ internal sealed partial class HabitApp
             settings.Window.Show();
         }
         if (settings == null) return;
+        settings.SelectTab(tab);
         if (settings.Window.WindowState == WindowState.Minimized) settings.Window.WindowState = WindowState.Normal;
         settings.Window.Activate();
     }
@@ -413,7 +423,7 @@ internal sealed partial class HabitApp
             size = new Size(w, h);
         var open = WidgetWindow(target);
         if (open is { IsLoaded: true } && !open.WidgetBounds.IsEmpty) size = open.WidgetBounds.Size;
-        settings.Refresh(placement, size, open != null);
+        settings.Refresh(placement, size, open != null, editingLayout);
     }
 
     private void ChooseHabits()
@@ -426,11 +436,19 @@ internal sealed partial class HabitApp
     private void ResizeWidget(WidgetSettingsTarget target, Size requested)
     {
         if (!CanConfigure(target)) return;
+        var placement = savedLayout.Placement(target.PlacementId);
+        if (placement.Window.LockPosition) return;
         var window = WidgetWindow(target);
-        var work = window?.MonitorWorkArea() ?? SystemParameters.WorkArea;
-        var size = new Size(Math.Min(requested.Width, work.Width), Math.Min(requested.Height, work.Height));
-        window?.SetWidgetSize(size, work);
-        changedSizes[target.PlacementId] = size;
+        if (editingLayout && window == null) return;
+        var work = window?.MonitorWorkArea() ?? WidgetMonitor.Restore(placement, ProPigWindow.WidgetMonitors())?.Monitor.Work
+            ?? SystemParameters.WorkArea;
+        var size = WidgetPresentation.FitSize(target.Entry, requested, work.Size);
+        if (window != null)
+        {
+            window.SetWidgetSize(size, work);
+            RememberBounds(window);
+        }
+        else changedSizes[target.PlacementId] = size;
         FlushPlacement();
         RefreshSettings(target);
     }
@@ -503,7 +521,7 @@ internal sealed partial class HabitApp
             Math.Min(bottom, top + Math.Min(occupied.Count, 8) * 24));
     }
 
-    private void RestoreWidgetPosition(ProPigWindow window, DesktopWidgetPlacement placement, bool detachedMemo = false)
+    private void RestoreWidgetPosition(ProPigWindow window, WidgetEntry entry, DesktopWidgetPlacement placement, bool detachedMemo = false)
     {
         var monitors = ProPigWindow.WidgetMonitors();
         var saved = WidgetMonitor.Restore(placement, monitors);
@@ -512,8 +530,9 @@ internal sealed partial class HabitApp
         var monitor = saved?.Monitor ?? monitors.FirstOrDefault(screen => screen.Handle == preferredMonitor)
             ?? monitors.FirstOrDefault(screen => screen.Primary) ?? monitors.FirstOrDefault();
         var work = monitor?.Work ?? SystemParameters.WorkArea;
-        var size = new Size(RestoreDimension(placement.Width, window.Width, window.MinWidth, work.Width),
-            RestoreDimension(placement.Height, window.Height, window.MinHeight, work.Height));
+        var requested = new Size(RestoreDimension(placement.Width, window.Width, window.MinWidth, double.PositiveInfinity),
+            RestoreDimension(placement.Height, window.Height, window.MinHeight, double.PositiveInfinity));
+        var size = WidgetPresentation.FitSize(entry, requested, work.Size);
         Point position;
         if (saved is { } restored) position = restored.Position;
         else if (detachedMemo)
@@ -545,54 +564,49 @@ internal sealed partial class HabitApp
         widgetLayer.Track(window);
         var target = memo == null ? new WidgetSettingsTarget(entry) : new(WidgetEntry.DetachedMemo, uid, memo, window);
         var placementId = target.PlacementId;
+        var noteRow = memo == null ? null : entry with { Id = placementId, Label = window.SurfaceName! };
+        if (noteRow != null) managedNotes.Add(noteRow, target);
         var initial = savedLayout.Placement(placementId);
-        (Rect Bounds, WidgetMonitorAnchor? Monitor)? observed = null;
-        var hasSavedBounds = false;
-        bool RememberBounds()
-        {
-            var bounds = window.WidgetBounds;
-            if (bounds.IsEmpty || !double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) ||
-                bounds.Width <= 0 || bounds.Height <= 0) return false;
-            var monitor = window.CaptureMonitorAnchor(bounds);
-            var current = (bounds, monitor);
-            if (observed == current) return false;
-            if (!observed.HasValue)
-                hasSavedBounds = initial.Left == bounds.Left && initial.Top == bounds.Top && initial.Width == bounds.Width &&
-                    initial.Height == bounds.Height && initial.MonitorAnchor == monitor;
-            var changed = observed.HasValue || !hasSavedBounds;
-            observed = current;
-            if (!changed) return false;
-            changedBounds[placementId] = current;
-            changedSizes.Remove(placementId);
-            return true;
-        }
+        var track = new TrackedPlacement(placementId);
+        if (initial.Left is double x && initial.Top is double y && initial.Width is > 0 && initial.Height is > 0 &&
+            double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(initial.Width.Value) && double.IsFinite(initial.Height.Value))
+            track.Observed = new(new Rect(x, y, initial.Width.Value, initial.Height.Value), initial.MonitorAnchor);
+        var stored = track.Observed;
+        trackedPlacements.Add(window, track);
         void PlacementChanged(object? sender, EventArgs e)
         {
-            if (!window.IsLoaded || window.WindowState != WindowState.Normal || exiting || !RememberBounds()) return;
+            if (!window.IsLoaded || window.WindowState != WindowState.Normal || exiting || !RememberBounds(window)) return;
             SchedulePlacementSave(TimeSpan.FromMilliseconds(450));
         }
-        window.AddWidgetMenu(target.Entry, ShowManager, () => ShowWidgetSettings(target, window),
+        window.AddWidgetMenu(target.Entry, ShowManager, tab => ShowWidgetSettings(target, window, tab),
             () => SetWindowOptions(target, options => options with { AlwaysOnTop = !options.AlwaysOnTop }),
             () => SetWindowOptions(target, options => options with { LockPosition = !options.LockPosition }),
+            size => ResizeWidget(target, size),
             () => WidgetWindows().Where(peer => peer != window && peer.IsVisible && peer.WindowState == WindowState.Normal),
-            () => { RememberBounds(); FlushPlacement(); });
+            () => { RememberBounds(window); FlushPlacement(); });
         window.ApplyPresentation(initial);
         window.LocationChanged += PlacementChanged;
         window.DpiChanged += (_, e) => PlacementChanged(window, e);
         window.SizeChanged += (_, e) => { PlacementChanged(window, e); RefreshSettings(target); };
         window.Loaded += PlacementChanged;
-        window.Closing += (_, _) => RememberBounds();
+        window.WidgetCollapseChanged += manager.Refresh;
+        window.Closing += (_, _) => RememberBounds(window);
         window.Closed += (_, _) =>
         {
+            trackedPlacements.Remove(window);
+            if (noteRow != null) { managedNotes.Remove(noteRow); manager.Refresh(); }
+            RefreshLayoutControls();
             if (memo == null && window.UnloadRequested) changedActive[(entry, uid)] = false;
             FlushPlacement();
             RefreshSettings(target);
         };
         window.Show();
-        RememberBounds();
+        RememberBounds(window);
+        if (editingLayout) EnrollInEdit(window, track);
+        RefreshLayoutControls();
         if (memo == null && !restore)
             changedActive[(entry, uid)] = true;
-        if (!restore || !hasSavedBounds) FlushPlacement();
+        if (!restore || track.Observed != stored) FlushPlacement();
         manager.Refresh();
         RefreshSettings(target);
     }
@@ -653,6 +667,7 @@ internal sealed partial class HabitApp
 
     private void PrepareToExit()
     {
+        FinishLayoutEdit(false);
         exiting = true;
         FlushPlacement();
     }

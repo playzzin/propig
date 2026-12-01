@@ -229,7 +229,6 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             if (core == null || lifetime.IsCancellationRequested) return;
             if (surface == DesktopSurface.MiraBox)
             {
-                core.Settings.IsNonClientRegionSupportEnabled = true;
                 await core.AddScriptToExecuteOnDocumentCreatedAsync("Object.defineProperty(window, '__geuttunMiraSkinFrame', {value:true});");
             }
             core.NewWindowRequested += (_, e) =>
@@ -424,9 +423,13 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         tokenDelivered = false;
         connected = false;
         offlineTodoSupported = false;
+        var refreshVisibleDeck = localMiraBox != null && localPcView is { IsRunning: false, IsVisible: true };
         if (localPcView?.IsRunning != true) localMiraBox?.ResetLocalView();
         currentMenuChanged?.Invoke();
         host.ShowLoading();
+        // Invalidate commands from the previous document, then repopulate the catalogue
+        // behind the native keys that remain on screen during navigation.
+        if (refreshVisibleDeck) localPcView!.Refresh();
         timeout.Stop();
         timeout.Start();
     }
