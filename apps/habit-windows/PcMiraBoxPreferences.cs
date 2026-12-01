@@ -12,10 +12,10 @@ internal sealed class PcMiraBoxPreferences
 
 internal sealed record PcMiraBoxPin(string Profile, string Page, Guid Revision);
 
-internal sealed class PcMiraBoxPreferenceStore(string directory, string account)
+internal sealed class PcMiraBoxPreferenceStore(string directory, string account, MiraBoxFamily family = MiraBoxFamily.XL)
 {
     private readonly WidgetSettingsFile<PcMiraBoxPreferences> file = new(Path.Combine(directory,
-        $"mirabox-{PublicWidgetView.AccountProfileName(account)}.json"));
+        $"{(family == MiraBoxFamily.N4 ? "mirabox-n4" : "mirabox")}-{PublicWidgetView.AccountProfileName(account)}.json"));
 
     internal PcMiraBoxPreferences Read()
     {

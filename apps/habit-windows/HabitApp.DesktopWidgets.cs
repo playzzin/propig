@@ -94,12 +94,13 @@ internal sealed partial class HabitApp
             return;
         }
         pendingPanel = null;
-        if (id.Split('/') is ["press", var device, var revision, var slot] && PcWidgetWindows.ValidKey(revision,slot,out var layout,out var key))
+        if (id.Split('/') is [var press, var device, var revision, var slot] && press is "press" or "press-n4" && PcWidgetWindows.ValidKey(revision,slot,out var layout,out var key))
         {
             ShowMain();
-            OpenDesktopWidget(DesktopSurface.MiraBox, "MiraBox");
-            var owner = desktopWidgets.GetValueOrDefault(DesktopSurface.MiraBox) ?? main;
-            var message = pcWidgets.PressKey(owner, uid, layout, key, device, () => !exiting && owner.IsLoaded);
+            var surface = press == "press-n4" ? DesktopSurface.MiraBoxN4 : DesktopSurface.MiraBox;
+            OpenDesktopWidget(surface, WidgetEntry.ForSurface(surface).Label);
+            var owner = desktopWidgets.GetValueOrDefault(surface) ?? main;
+            var message = pcWidgets.PressKey(owner, uid, layout, key, device, () => !exiting && owner.IsLoaded, PcMiraBoxModel.ForSurface(surface));
             MessageBox.Show(owner,message,"그뚠뎃 · MiraBox");
             return;
         }
@@ -180,7 +181,7 @@ internal sealed partial class HabitApp
 
         IDisposable? renderer = null;
         if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
-            window.AddDeviceSettings(surface == DesktopSurface.MiraBox ? "MiraBox 로컬 설정" : "이 PC 연결 설정", () =>
+            window.AddDeviceSettings(PcMiraBoxModel.IsDeck(surface) ? "MiraBox 로컬 설정" : "이 PC 연결 설정", () =>
             {
                 if (renderer is DesktopWorkspace workspace) workspace.OpenPcSettings();
             });
@@ -344,7 +345,7 @@ internal sealed partial class HabitApp
     {
         if (exiting || !SessionRestored || !entry.CanOpen(firebase.Uid)) return;
         // The sign-in flow reopens public windows; guest-only local selections belong to the guest layout.
-        if (!restore && !activate && entry.Surface is DesktopSurface.System or DesktopSurface.Dock or DesktopSurface.MiraBox) return;
+        if (!restore && !activate && entry.Surface is DesktopSurface.System or DesktopSurface.Dock or DesktopSurface.MiraBox or DesktopSurface.MiraBoxN4) return;
         if (entry.Surface is DesktopSurface surface) OpenDesktopWidget(surface, entry.Label, activate, restore);
         else OpenHabitWidget(activate, restore);
     }

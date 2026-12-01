@@ -494,6 +494,7 @@ var fixture = Directory.CreateTempSubdirectory("propig-widget-check-");
 try
 {
     CheckLayout(fixture.FullName);
+    await MiraBoxN4Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "n4")).FullName);
     CheckLocalDeck(Directory.CreateDirectory(Path.Combine(fixture.FullName, "local")).FullName);
     CheckMiraBrowsing(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-browsing")).FullName);
     await MiraBoxStage3Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-stage3")).FullName);

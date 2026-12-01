@@ -45,6 +45,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         SearchText(Label).Contains(query, StringComparison.OrdinalIgnoreCase) || (Id switch
         {
             "system" => new[] { "메인보드", "마더보드", "Motherboard", "메모리", "RAM", "램", "CPU", "GPU", "온도" },
+            "mirabox" => ["미라박스XL", "미라박스엑스엘"],
+            "mirabox-n4" => ["미라박스N4", "미라박스엔포"],
             "memo" => ["메모장"],
             "todo" => ["할일일정표"],
             _ => []

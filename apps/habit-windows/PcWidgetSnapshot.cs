@@ -31,6 +31,7 @@ internal sealed record PcLocalMiraSettings(bool SyncDevice, string? MonitorId, P
 internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage, long? LayoutId, string? ProfileTitle, PcLocalMiraKey[] Slots,
     PcLocalMiraProfile[] Profiles, PcLocalMiraLocation? DeviceActive, PcLocalMiraLocation? Selected, bool Following)
 {
+    public string Model { get; init; } = "xl";
     public string? UnavailableReason { get; init; }
     public string? SyncRevision { get; init; }
     public PcLocalMiraSettings? Settings { get; init; }
@@ -45,6 +46,8 @@ internal sealed record PcSnapshot(int Version, long SampledAt, PcSystem System, 
 {
     public string Source => "windows";
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PcMiraBox? MiraboxN4 { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Alias { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PcShareItems? SharedItems { get; init; }
@@ -56,7 +59,8 @@ internal sealed record PcSnapshot(int Version, long SampledAt, PcSystem System, 
         System = items.System ? System : new(SampledAt, null, null, null, null, null, null, [], null),
         Sensors = items.System ? Sensors : null,
         Usage = items.Usage ? Usage : null,
-        Mirabox = items.Mirabox ? Mirabox : null
+        Mirabox = items.Mirabox ? Mirabox : null,
+        MiraboxN4 = items.Mirabox ? MiraboxN4 : null
     };
 }
 
@@ -129,7 +133,7 @@ internal sealed class PcWidgetSampler : IDisposable
         var system = new PcSystem(now, cpu, hasMemory ? Percentage(memory.TotalPhysical, memory.FreePhysical) : null,
             hasMemory ? Percentage(memory.TotalPage, memory.FreePage) : null, disk, cpuName, gpuName,
             resources.Drives(), resources.Network());
-        return new(1, now, system, sensors.Sample(), ai.Sample(), PcMiraBoxDevice.Read());
+        return new(1, now, system, sensors.Sample(), ai.Sample(), PcMiraBoxDevice.Read()) { MiraboxN4 = PcMiraBoxDevice.Read(MiraBoxFamily.N4) };
     }
 
     public void Dispose()
