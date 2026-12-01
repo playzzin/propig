@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from 'react';
 import { Archive, ArchiveRestore, ArrowLeft, ExternalLink, Pin, Plus, RefreshCw, Search } from 'lucide-react';
+import { doc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { useAuth } from '@/contexts/AuthContext';
+import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
 import { saveStickyNoteText, startStickyNoteText, subscribeStickyNotes } from '@/hooks/useStickyNotes';
 import { StickyNoteColorSchema, type StickyNote, type StickyNoteColor } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH, splitMemo } from '@/utils/smartMemo';
 import { applyPinnedAndSort } from '@/utils/stickyNoteUtils';
 import styles from './DesktopMemoWidget.module.css';
+import shared from './DesktopWidget.module.css';
 
 type Snapshot = { notes: StickyNote[]; status: 'loading' | 'cached' | 'ready' | 'error' };
 type Draft = ReturnType<typeof startStickyNoteText>;
@@ -25,12 +28,15 @@ type Bridge = {
   removeEventListener: Window['removeEventListener'];
   postMessage: (value: unknown) => void;
 };
+type CloseResult = 'unchanged' | 'saved' | 'draft' | 'blocked';
+type MemoStorageStatus = 'ok' | 'local-only' | 'needs-check';
 
 const colors: Record<StickyNoteColor, string> = {
   slate: '회색', sun: '노랑', lime: '연두', sky: '하늘색', rose: '분홍', violet: '보라',
 };
 const autosaveDelay = 500;
 const localDraftChanged = 'geuttun-memo-draft-change';
+const widgetClass = `${shared.surface} ${styles.widget}`;
 
 export function isDesktopMemoId(id: string | null | undefined): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
@@ -64,16 +70,64 @@ function hasChanges(draft: Draft) {
     : draft.content !== draft.previousContent || draft.color !== draft.previousColor;
 }
 
-function keepDraft(uid: string, draft: Draft) {
+function keepDraft(uid: string, draft: Draft, mayHaveLocalDraft: { current: boolean }) {
   try {
     const key = draftPrefix(uid) + draft.id;
-    if (hasChanges(draft)) localStorage.setItem(key, JSON.stringify(draft));
-    else localStorage.removeItem(key);
+    if (hasChanges(draft)) {
+      const serialized = JSON.stringify(draft);
+      localStorage.setItem(key, serialized);
+      mayHaveLocalDraft.current = true;
+      if (localStorage.getItem(key) !== serialized) return false;
+    } else {
+      localStorage.removeItem(key);
+      if (localStorage.getItem(key) !== null) return false;
+      mayHaveLocalDraft.current = false;
+    }
     window.dispatchEvent(new Event(localDraftChanged));
     return true;
   } catch {
     return false;
   }
+}
+
+function useMemoCloseBridge(uid: string, requestId: string | undefined,
+  onFlush: (attemptId: string, reply: (status: CloseResult) => boolean) => void, onCancel: (attemptId: string) => void,
+  onShowRecovery?: () => void) {
+  const flush = useEffectEvent(onFlush);
+  const cancel = useEffectEvent(onCancel);
+  const showRecovery = useEffectEvent(() => onShowRecovery?.());
+  useEffect(() => {
+    const bridge = (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webview;
+    if (!bridge || !requestId) return;
+    let active = true;
+    const receive = ({ data }: MessageEvent) => {
+      const account = auth.currentUser;
+      if (account?.uid !== uid || data?.version !== 1 || data.requestId !== requestId) return;
+      if (data.type === 'workspace-memo-show-recovery') {
+        showRecovery();
+        return;
+      }
+      // Installed Windows builds may still send the original request while the web app rolls forward.
+      const legacy = data.type === 'workspace-memo-flush' && data.attemptId === undefined;
+      const attemptId = legacy ? 'legacy' : data.attemptId;
+      if (!legacy && (typeof attemptId !== 'string' || !/^[a-f0-9-]{36}$/i.test(attemptId))) return;
+      if (data.type === 'workspace-memo-flush-cancel') cancel(attemptId);
+      if (data.type === 'workspace-memo-flush') flush(attemptId, status => {
+        if (!active || auth.currentUser !== account || legacy && status === 'blocked') return false;
+        try {
+          bridge.postMessage({ type: 'workspace-memo-flushed', version: 1, requestId, ...(!legacy && { attemptId, status }) });
+          return true;
+        } catch {
+          return false;
+        }
+      });
+    };
+    bridge.addEventListener('message', receive);
+    return () => {
+      active = false;
+      bridge.removeEventListener('message', receive);
+    };
+  }, [requestId, uid]);
 }
 
 export default function DesktopMemoWidget(props: Props) {
@@ -91,7 +145,9 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
   const [search, setSearch] = useState('');
   const [showArchive, setShowArchive] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
-  const [restoreFailure, setRestoreFailure] = useState('');
+  const [actionFailure, setActionFailure] = useState('');
+  const [pendingPins, setPendingPins] = useState<ReadonlySet<string>>(new Set());
+  const pinWrites = useRef(new Set<string>());
   const searchInput = useRef<HTMLInputElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -156,13 +212,43 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
 
   async function restore(note: NotePreview) {
     setRestoring(note.id);
-    setRestoreFailure('');
+    setActionFailure('');
     try {
       await saveStickyNoteText(uid, { id: note.id, content: note.content, previousContent: note.content, archive: false });
     } catch {
-      setRestoreFailure('메모를 복원하지 못했어요. 연결을 확인하고 다시 시도해 주세요.');
+      setActionFailure('메모를 복원하지 못했어요. 연결을 확인하고 다시 시도해 주세요.');
     } finally {
       setRestoring(null);
+    }
+  }
+
+  async function changePin(id: string, isPinned: boolean) {
+    const account = auth.currentUser;
+    if (!ready || account?.uid !== uid || !isDesktopMemoId(id) || pinWrites.current.has(id)) return;
+    const assertAccount = () => {
+      if (auth.currentUser !== account) throw new Error('로그인 계정이 변경되었습니다.');
+    };
+    pinWrites.current.add(id);
+    setPendingPins(new Set(pinWrites.current));
+    setActionFailure('');
+    try {
+      await ensureFirestorePersistence();
+      assertAccount();
+      const ref = doc(db, 'users', uid, 'stickyNotes', id);
+      await runTransaction(db, async (transaction) => {
+        assertAccount();
+        const note = await transaction.get(ref);
+        assertAccount();
+        if (!note.exists() || note.data().isArchived === true) throw new Error('고정할 메모를 찾을 수 없습니다.');
+        if ((note.data().isPinned === true) !== isPinned) {
+          transaction.update(ref, { isPinned, updatedAt: serverTimestamp() });
+        }
+      });
+    } catch {
+      if (auth.currentUser === account) setActionFailure('고정 상태를 저장하지 못했어요. 다시 시도해 주세요.');
+    } finally {
+      pinWrites.current.delete(id);
+      if (auth.currentUser === account) setPendingPins(new Set(pinWrites.current));
     }
   }
 
@@ -185,27 +271,24 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
 
   const selectedNote = chosen ? snapshot.notes.find(note => note.id === chosen.id) : undefined;
   const savedDraft = chosen ? drafts.get(chosen.id) : undefined;
-  const canEdit = chosen && (savedDraft || selectedNote?.memoType !== 'checklist' && (selectedNote || chosen.creation && ready));
-
   if (chosen) {
     return (
-      <main className={styles.widget} aria-label="메모 위젯">
-        {canEdit ? (
-          <MemoEditor
-            key={chosen.id} uid={uid} selection={chosen} note={selectedNote} recovered={savedDraft}
-            createDraft={() => startStickyNoteText(snapshot.notes)} connection={snapshot.status}
-            onList={detached ? openList : closeEditor} inline={!detached} flushRequestId={flushRequestId}
-          />
-        ) : <>
-          <header className={styles.heading}>
-            <button className={styles.secondary} type="button" onClick={detached ? openList : closeEditor}>
-              <ArrowLeft size={16} aria-hidden="true" /> 메모 목록
-            </button>
-          </header>
-          {snapshot.status === 'error' ? loadFailure : <p className={styles.message} role="status">
-            {ready ? '편집할 수 있는 메모가 없어요.' : '메모에 연결하는 중입니다.'}
-          </p>}
-        </>}
+      <main className={widgetClass} aria-label="메모 위젯">
+        <MemoSelection
+          key={chosen.id} uid={uid} selection={chosen} note={selectedNote} recovered={savedDraft}
+          createDraft={() => startStickyNoteText(snapshot.notes)} connection={snapshot.status}
+          onList={detached ? openList : closeEditor} inline={!detached} flushRequestId={flushRequestId}
+          fallback={<>
+            <header className={styles.heading}>
+              <button className={styles.secondary} type="button" onClick={detached ? openList : closeEditor}>
+                <ArrowLeft size={16} aria-hidden="true" /> 메모 목록
+              </button>
+            </header>
+            {snapshot.status === 'error' ? loadFailure : <p className={styles.message} role="status">
+              {ready ? '편집할 수 있는 메모가 없어요.' : '메모에 연결하는 중입니다.'}
+            </p>}
+          </>}
+        />
       </main>
     );
   }
@@ -219,12 +302,12 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
   const notes = [...unlistedDrafts, ...visible].filter(note => {
     const content = drafts.get(note.id)?.content ?? note.content;
     const checklist = note.checklistItems?.map(item => item.text).join(' ');
-    const terms = [content, checklist].join(' ').toLocaleLowerCase('ko');
+    const terms = [content, checklist, ...(note.tags ?? [])].join(' ').toLocaleLowerCase('ko');
     return keywords.every(word => terms.includes(word));
   });
 
   return (
-    <main className={styles.widget} aria-label="메모 위젯">
+    <main className={widgetClass} aria-label="메모 위젯">
       <header className={styles.heading}>
         <h1 data-memo-heading={showArchive ? 'archive' : 'list'}>{showArchive ? '보관함' : '메모'}</h1>
         <button className={styles.primary} type="button" ref={newButton} disabled={!ready}
@@ -237,12 +320,12 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
             placeholder="메모 검색" value={search} onChange={event => setSearch(event.target.value)} />
         </label>
         {hasArchived || showArchive ? <button className={styles.secondary} type="button" aria-pressed={showArchive}
-          onClick={() => { setSearch(''); setRestoreFailure(''); setShowArchive(value => !value); }}>
+          onClick={() => { setSearch(''); setActionFailure(''); setShowArchive(value => !value); }}>
           {showArchive ? <ArrowLeft size={15} aria-hidden="true" /> : <Archive size={15} aria-hidden="true" />}
           {showArchive ? '전체 메모' : '보관함'}
         </button> : null}
       </header>
-      {restoreFailure ? <p className={styles.message} role="alert">{restoreFailure}</p> : null}
+      {actionFailure ? <p className={styles.message} role="alert">{actionFailure}</p> : null}
       {snapshot.status === 'error' ? loadFailure : !ready ? <p className={styles.message} role="status">계정에서 메모를 불러오는 중입니다.</p> : null}
       {ready && !notes.length ? (
         <p className={styles.message} role="status">
@@ -255,6 +338,7 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
           const { title, body } = splitMemo(draft?.content ?? note.content);
           const label = title.trim() || '제목 없는 메모';
           const checklist = note.memoType === 'checklist';
+          const showPin = !showArchive && note.isPinned !== undefined && isDesktopMemoId(note.id);
           const items = note.checklistItems ?? [];
           return (
             <li key={note.id} className={styles.note} data-color={draft?.color ?? note.color}>
@@ -265,10 +349,7 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
                   else choose({ id: note.id, creation: !!draft && draft.previousContent === undefined });
                 }}>
                 <span className={styles.noteDetails}>
-                  <strong className={styles.noteTitle}>
-                    {note.isPinned ? <Pin size={13} aria-label="고정됨" data-widget-part="memo-pin" /> : null}
-                    <span>{label}</span>
-                  </strong>
+                  <strong className={styles.noteTitle}><span>{label}</span></strong>
                   {checklist ? (
                     <span className={styles.preview}>
                       <span data-widget-part="memo-checklist">{items.filter(item => item.isChecked).length}/{items.length} 완료 · </span>
@@ -280,6 +361,11 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
                 {showArchive ? <span className={styles.restore}><ArchiveRestore size={15} aria-hidden="true" /> 복원</span> :
                   !checklist && openNote ? <ExternalLink size={14} aria-hidden="true" /> : null}
               </button>
+              {showPin && <button type="button" className={styles.pin} data-widget-part="memo-pin"
+                aria-label={`${label} 고정`} aria-pressed={note.isPinned === true} title={note.isPinned ? '고정 해제' : '상단 고정'}
+                disabled={!ready || pendingPins.has(note.id)} onClick={() => void changePin(note.id, !note.isPinned)}>
+                <Pin size={15} aria-hidden="true" />
+              </button>}
             </li>
           );
         })}
@@ -288,7 +374,7 @@ function MemoWidgetAccount({ uid, detached, openNote, openList, openFullMemo, fl
   );
 }
 
-function MemoEditor({ uid, selection, note, recovered, createDraft, connection, onList, inline, flushRequestId }: {
+type EditorProps = {
   uid: string;
   selection: Selection;
   note?: StickyNote;
@@ -298,7 +384,24 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   onList?: () => void;
   inline: boolean;
   flushRequestId?: string;
-}) {
+};
+
+function MemoSelection({ fallback, ...props }: EditorProps & { fallback: React.ReactNode }) {
+  const { selection, note, recovered, connection } = props;
+  const available = !!(recovered || note?.memoType !== 'checklist' && (note || selection.creation && connection === 'ready'));
+  const [opened, setOpened] = useState(available);
+  const [emptyClose, setEmptyClose] = useState<string | null>(null);
+  const hasEditor = opened || available && !emptyClose;
+  useMemoCloseBridge(props.uid, hasEditor ? undefined : props.flushRequestId, (attemptId, reply) => {
+    if (emptyClose === attemptId) return;
+    if (reply('unchanged')) setEmptyClose(attemptId);
+  }, attemptId => setEmptyClose(current => current === attemptId ? null : current));
+  // Keep the active editor mounted if the note disappears or the connection goes offline.
+  if (!opened && hasEditor) setOpened(true);
+  return hasEditor ? <MemoEditor {...props} /> : fallback;
+}
+
+function MemoEditor({ uid, selection, note, recovered, createDraft, connection, onList, inline, flushRequestId }: EditorProps) {
   const [draft, setDraft] = useState<Draft>(() => recovered ?? (note ? {
     id: note.id, content: note.content, previousContent: note.content, color: note.color, previousColor: note.color,
   } : { ...createDraft(), id: selection.id, color: 'sun' }));
@@ -310,20 +413,78 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   const [archived, setArchived] = useState(false);
   const [showColors, setShowColors] = useState(false);
   const [durable, setDurable] = useState(true);
+  const [closing, setClosing] = useState(false);
+  const [recovery, setRecovery] = useState('');
+  const [recoveryRequest, setRecoveryRequest] = useState(0);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const unconfirmedDraft = useRef(Boolean(recovered && hasChanges(recovered)));
+  const reportedStorage = useRef<{ requestId: string; status: MemoStorageStatus } | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const draftRef = useRef(draft);
+  const mayHaveLocalDraft = useRef(!!recovered);
   const pendingSave = useRef<Promise<boolean> | null>(null);
+  const closeAttempt = useRef<string | null>(null);
+  const composingNow = useRef(false);
+  const mounted = useRef(false);
   const connected = connection === 'ready';
   const changed = hasChanges(draft);
   const color = StickyNoteColorSchema.catch('sun').parse(draft.color);
+  const windowTitle = Array.from(splitMemo(draft.content).title.trim().replace(/\s+/gu, ' ')).slice(0, 32).join('');
 
-  useEffect(() => { editor.current?.focus(); }, []);
+  useEffect(() => {
+    const bridge = (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webview;
+    if (!flushRequestId || !bridge || composing) return;
+    const timer = window.setTimeout(() => {
+      if (auth.currentUser?.uid !== uid) return;
+      try {
+        bridge.postMessage({ type: 'workspace-memo-title', version: 1, requestId: flushRequestId, title: windowTitle });
+      } catch { /* The native window can close while an edit settles. */ }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [flushRequestId, uid, composing, windowTitle]);
+
+  useEffect(() => {
+    const bridge = (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webview;
+    if (!bridge || !flushRequestId || auth.currentUser?.uid !== uid) return;
+    if (!changed) unconfirmedDraft.current = false;
+    else if (!durable || failure || !connected) unconfirmedDraft.current = true;
+    // Keep a known problem visible during a retry until the current revision is acknowledged.
+    const status: MemoStorageStatus = !durable ? 'needs-check' : unconfirmedDraft.current ? 'local-only' : 'ok';
+    if (reportedStorage.current?.requestId === flushRequestId && reportedStorage.current.status === status) return;
+    // DesktopSession announces the connected document in its parent effect on mount.
+    const timer = window.setTimeout(() => {
+      if (auth.currentUser?.uid !== uid) return;
+      try {
+        bridge.postMessage({ type: 'workspace-memo-storage', version: 1, requestId: flushRequestId, status });
+        reportedStorage.current = { requestId: flushRequestId, status };
+      } catch { /* The document can be replaced during a reconnect. */ }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [flushRequestId, uid, changed, connected, durable, failure]);
+
+  useEffect(() => {
+    if (recoveryRequest) (retryButton.current?.disabled ? copyButton : retryButton).current?.focus();
+  }, [recoveryRequest]);
+
+  useEffect(() => {
+    mounted.current = true;
+    editor.current?.focus();
+    return () => { mounted.current = false; };
+  }, []);
+
+  function persist(value: Draft) {
+    const kept = keepDraft(uid, value, mayHaveLocalDraft);
+    setDurable(kept || !hasChanges(value) && !mayHaveLocalDraft.current);
+    return kept;
+  }
 
   function edit(patch: Partial<Draft>) {
+    if (closeAttempt.current) return;
     const next = { ...draftRef.current, ...patch };
     draftRef.current = next;
     setDraft(next);
-    setDurable(keepDraft(uid, next));
+    persist(next);
   }
 
   useEffect(() => {
@@ -343,19 +504,22 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
     if (pendingSave.current) return pendingSave.current;
     const writing = draftRef.current;
     if (!archive && !hasChanges(writing)) return Promise.resolve(true);
-    if (!connected || composing || note?.isArchived) return Promise.resolve(false);
+    const account = auth.currentUser;
+    if (!connected || composingNow.current || note?.isArchived || account?.uid !== uid) return Promise.resolve(false);
     setSaving(true);
     setArchiving(Boolean(archive));
     setFailure('');
     const request = saveStickyNoteText(uid, { ...writing, archive })
       .then(() => {
+        if (!mounted.current || auth.currentUser !== account) return false;
         const committed = { ...draftRef.current, previousContent: writing.content, previousColor: writing.color };
         draftRef.current = committed;
         setDraft(committed);
-        setDurable(keepDraft(uid, committed));
+        persist(committed);
         if (archive) setArchived(true);
         return true;
       }, error => {
+        if (!mounted.current || auth.currentUser !== account) return false;
         setFailure(error instanceof Error && error.name !== 'FirebaseError'
           ? error.message
           : '계정에 저장하지 못했어요. 연결을 확인하고 다시 시도해 주세요.');
@@ -373,33 +537,100 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
     return () => clearTimeout(timer);
   }, [changed, composing, connected, draft, failure, saving]);
 
-  async function flush() {
-    while (hasChanges(draftRef.current)) {
-      if (!await save()) return false;
+  async function preserve(attemptId?: string): Promise<CloseResult> {
+    if (composingNow.current) return 'blocked';
+    const account = auth.currentUser;
+    const current = () => mounted.current && account?.uid === uid && auth.currentUser === account &&
+      (attemptId === undefined || closeAttempt.current === attemptId);
+    if (!hasChanges(draftRef.current) && pendingSave.current) {
+      // An older write may commit just after the editor was reverted.
+      await pendingSave.current;
     }
-    return true;
+    if (!current()) return 'blocked';
+    if (!hasChanges(draftRef.current)) return !mayHaveLocalDraft.current || persist(draftRef.current) ? 'unchanged' : 'blocked';
+    while (current()) {
+      if (persist(draftRef.current)) {
+        void save();
+        return 'draft';
+      }
+      if (!await save() || !current()) return 'blocked';
+      if (!hasChanges(draftRef.current)) return 'saved';
+    }
+    return 'blocked';
   }
 
-  const flushForHost = useEffectEvent((bridge: Bridge, requestId: string) => {
-    void flush().then(ok => {
-      if (ok || durable) bridge.postMessage({ type: 'workspace-memo-flushed', version: 1, requestId });
-    });
-  });
-  useEffect(() => {
-    const bridge = (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webview;
-    if (!bridge || !flushRequestId) return;
-    const requestId = flushRequestId;
-    function handleFlush(event: MessageEvent) {
-      if (event.data?.type !== 'workspace-memo-flush' || event.data?.version !== 1 || event.data?.requestId !== requestId) return;
-      if (bridge) flushForHost(bridge, requestId);
+  function unlock(attemptId: string) {
+    if (closeAttempt.current !== attemptId) return;
+    closeAttempt.current = null;
+    setClosing(false);
+  }
+
+  useMemoCloseBridge(uid, flushRequestId, (attemptId, reply) => {
+    if (closeAttempt.current) {
+      if (closeAttempt.current !== attemptId) reply('blocked');
+      return;
     }
-    bridge.addEventListener('message', handleFlush);
-    return () => bridge.removeEventListener('message', handleFlush);
-  }, [flushRequestId]);
+    if (composingNow.current) {
+      setRecovery('입력을 마친 뒤 다시 닫아 주세요.');
+      reply('blocked');
+      return;
+    }
+    closeAttempt.current = attemptId;
+    setClosing(true);
+    void preserve(attemptId).then(status => {
+      if (!mounted.current || closeAttempt.current !== attemptId) return;
+      const delivered = reply(status);
+      if (status === 'blocked') {
+        unlock(attemptId);
+        setRecovery('메모를 저장하지 못했어요. 다시 저장하거나 내용을 복사해 주세요.');
+      } else if (!delivered) {
+        unlock(attemptId);
+        setRecovery('저장 결과를 창에 알리지 못했어요. 다시 닫아 주세요.');
+      }
+    });
+  }, attemptId => {
+    if (closeAttempt.current !== attemptId) return;
+    unlock(attemptId);
+    setRecovery('메모 저장을 확인하지 못했어요. 다시 저장하거나 내용을 복사해 주세요.');
+  }, () => {
+    if (closeAttempt.current) return;
+    setRecovery('');
+    setRecoveryRequest(current => current + 1);
+  });
 
   function returnToList() {
     if (!inline) onList?.();
-    else void flush().then(ok => { if (ok || durable) onList?.(); });
+    else void preserve().then(status => { if (status !== 'blocked') onList?.(); });
+  }
+
+  async function retrySave() {
+    const account = auth.currentUser;
+    if (account?.uid !== uid || composingNow.current || closeAttempt.current) return;
+    setRecovery('');
+    const writing = draftRef.current;
+    // Retry local durability before waiting for the account so the current text remains recoverable.
+    if (hasChanges(writing) || mayHaveLocalDraft.current) persist(writing);
+    await save();
+    if (!mounted.current || auth.currentUser !== account) return;
+    const current = draftRef.current;
+    const dirty = hasChanges(current);
+    const kept = !(dirty || mayHaveLocalDraft.current) || persist(current);
+    setRecovery(!kept ? '이 PC의 임시 저장을 확인하지 못했어요. 내용을 복사해 주세요.'
+      : dirty ? '이 기기에 임시 저장했어요.'
+      : current.previousContent === undefined ? '아직 작성한 내용이 없어요.' : '계정에 저장했어요.');
+  }
+
+  async function copyMemo() {
+    const account = auth.currentUser;
+    try {
+      await navigator.clipboard.writeText(draftRef.current.content);
+      if (mounted.current && auth.currentUser === account) setRecovery('메모 내용을 복사했어요.');
+    } catch {
+      if (!mounted.current || auth.currentUser !== account) return;
+      editor.current?.focus();
+      editor.current?.select();
+      setRecovery('선택한 내용을 복사하려면 Ctrl+C를 눌러 주세요.');
+    }
   }
 
   function handleEditorKeys(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -419,48 +650,62 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
     <button className={styles.secondary} type="button" onClick={onList}>메모 목록</button>
   </div>;
 
+  const recoveryDetail = recovery || (recoveryRequest > 0 && (
+    !durable ? '이 PC의 임시 저장을 확인하지 못했어요. 다시 저장하거나 내용을 복사해 주세요.' :
+    changed ? '이 PC에 임시 저장했어요. 계정에 저장하려면 연결을 확인한 뒤 다시 저장해 주세요.' :
+    draft.previousContent === undefined ? '아직 작성한 내용이 없어요.' : '계정에 저장했어요.'
+  ));
+
   return (
     <section className={styles.composer} data-color={color} aria-label="메모 편집">
       <header className={styles.editorHeader}>
         {onList ? <button className={styles.secondary} type="button" onClick={returnToList}>
           <ArrowLeft size={15} aria-hidden="true" /> 목록
         </button> : null}
-        <button className={styles.secondary} type="button" aria-expanded={showColors}
-          onClick={() => setShowColors(value => !value)}>
+        <button className={styles.secondary} type="button" aria-expanded={showColors} disabled={closing}
+          data-widget-part={inline ? undefined : 'memo-editor-color'} onClick={() => setShowColors(value => !value)}>
           <span className={styles.currentColor} aria-hidden="true" /> 색상
         </button>
         {draft.previousContent !== undefined && !note?.isArchived ? (
-          <button className={styles.icon} type="button" aria-label="메모 보관" disabled={changed || saving || !connected}
+          <button className={styles.icon} type="button" aria-label="메모 보관" disabled={closing || changed || saving || !connected}
             onClick={() => setConfirmArchive(true)}><Archive size={16} aria-hidden="true" /></button>
         ) : null}
       </header>
-      {showColors ? <div className={styles.palette} role="group" aria-label="메모 색상">
+      {showColors ? <div className={styles.palette} role="group" aria-label="메모 색상"
+        data-widget-part={inline ? undefined : 'memo-editor-color'}>
         {(Object.entries(colors) as [StickyNoteColor, string][]).map(([id, label]) => (
           <button className={styles.swatch} key={id} type="button" data-color={id} aria-label={label}
-            aria-pressed={color === id} onClick={() => { setFailure(''); edit({ color: id }); editor.current?.focus(); }} />
+            aria-pressed={color === id} disabled={closing}
+            onClick={() => { setFailure(''); edit({ color: id }); editor.current?.focus(); }} />
         ))}
       </div> : null}
       {confirmArchive ? <div className={styles.message}>
         <p>이 메모를 보관함으로 옮길까요?</p>
         <div className={styles.actions}>
           <button className={styles.secondary} type="button" onClick={() => setConfirmArchive(false)}>취소</button>
-          <button className={styles.primary} type="button" disabled={changed || saving || !connected}
+          <button className={styles.primary} type="button" disabled={closing || changed || saving || !connected}
             onClick={() => { setConfirmArchive(false); void save(true); }}>보관</button>
         </div>
       </div> : null}
-      <textarea ref={editor} aria-label="메모 내용" value={draft.content} readOnly={confirmArchive || archiving}
+      <textarea ref={editor} data-memo-editor="" aria-label="메모 내용" value={draft.content} readOnly={closing || confirmArchive || archiving}
         maxLength={Math.max(MAX_MEMO_LENGTH, draft.previousContent?.length ?? 0)}
         placeholder="첫 줄에 제목을 쓰고 아래에 내용을 적으세요."
-        onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
+        onCompositionStart={() => { composingNow.current = true; setComposing(true); }}
+        onCompositionEnd={() => { composingNow.current = false; setComposing(false); }}
         onKeyDown={handleEditorKeys} onChange={event => { setFailure(''); edit({ content: event.target.value }); }} />
       <footer className={styles.statusBar}>
-        <span role={failure ? 'alert' : 'status'}>
-          {failure || (!durable && changed ? '이 기기에 임시 저장할 수 없어요.' :
+        <span role={failure ? 'alert' : 'status'}
+          data-widget-part={inline || failure || !durable || closing ? undefined : 'memo-editor-status'}>
+          {closing ? '닫기 전에 저장을 확인하는 중…' : failure || (!durable && changed ? '이 기기에 임시 저장할 수 없어요.' :
             saving ? '저장 중…' : changed ? '자동 저장 대기' : draft.previousContent === undefined ? '입력하면 자동 저장' : '계정에 저장됨')}
         </span>
-        {failure && connected && changed ? <button className={styles.secondary} type="button"
-          onClick={() => void save()}><RefreshCw size={14} aria-hidden="true" /> 다시 저장</button> : null}
       </footer>
+      {(recoveryDetail || changed && (failure || !durable)) && <div className={styles.statusBar}>
+        {recoveryDetail && <span role="status">{recoveryDetail}</span>}
+        <button ref={retryButton} className={styles.secondary} type="button" disabled={closing || saving}
+          onClick={() => void retrySave()}><RefreshCw size={14} aria-hidden="true" /> 다시 저장</button>
+        <button ref={copyButton} className={styles.secondary} type="button" onClick={() => void copyMemo()}>내용 복사</button>
+      </div>}
     </section>
   );
 }
