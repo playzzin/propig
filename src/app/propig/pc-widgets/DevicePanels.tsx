@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import {
   Activity, AppWindow, ArrowRightLeft, ArrowUpRight, Ban, Blocks, Bot, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Cloud, Cpu,
   Download, ExternalLink, Folder, FolderOpen, GitBranch, Globe, Grid2X2, HardDrive, Keyboard, LayoutGrid,
@@ -452,6 +452,7 @@ function MiraKeyArt({src, animation, icon: Icon}: {
 }
 
 export type MiraPress = { index: number; layoutId: number; name: string };
+type MiraSwipeDirection = 'next' | 'previous';
 
 type StandaloneMiraProps = {
   deck: LocalMiraBox | null;
@@ -467,6 +468,7 @@ type StandaloneMiraProps = {
   onSettings?: () => void;
   onRefresh: () => void;
   onPress: (index: number, layoutId: number, name: string) => void;
+  onSwipe?: (revision: string, direction: MiraSwipeDirection) => void;
   onBrowse: (profileId: string, pageId: string) => void;
   onFollow: () => void;
   onControls?: () => void;
@@ -719,30 +721,101 @@ function MiraKeyCell({slot, index, layoutId, online, waiting, pendingPress, resu
   </li>;
 }
 
-function MiraKeyLayout({model, label, renderKey, knobAt}: {
+const miraSnapshotMaxAge = 15_000;
+const miraSwipeHint = '밀기 ← 다음, → 이전 · 방향키 ← 이전, → 다음';
+
+type MiraSwipeProps = {
+  mode: 'scene' | 'page';
+  revision: string;
+  expiresAt: number;
+  blocked: boolean;
+  syncEnabled: boolean;
+  onSwipe: NonNullable<StandaloneMiraProps['onSwipe']>;
+};
+
+function MiraSwipeStrip({children, mode, revision, expiresAt, blocked, syncEnabled, onSwipe}: MiraSwipeProps & { children: ReactNode }) {
+  const gesture = useRef<{id: number; x: number; y: number; context: string; expiresAt: number; vertical: boolean} | null>(null);
+  const hintId = useId();
+  const context = `${mode}/${revision}/${syncEnabled}`;
+  const subscribeToExpiry = useCallback((update: () => void) => {
+    const remaining = expiresAt - Date.now();
+    if (remaining <= 0) return () => {};
+    const timer = window.setTimeout(update, remaining);
+    return () => window.clearTimeout(timer);
+  }, [expiresAt]);
+  const isExpired = () => Date.now() >= expiresAt;
+  const disabled = useSyncExternalStore(subscribeToExpiry, isExpired, () => true) || blocked;
+  useEffect(() => { gesture.current = null; }, [context, disabled]);
+
+  function start(event: PointerEvent<HTMLDivElement>) {
+    if (disabled || isExpired() || !event.isPrimary || event.button !== 0 || gesture.current) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture.current = {id: event.pointerId, x: event.clientX, y: event.clientY, context, expiresAt, vertical: false};
+  }
+  function move(event: PointerEvent<HTMLDivElement>) {
+    const active = gesture.current;
+    if (active?.id !== event.pointerId) return;
+    const dy = Math.abs(event.clientY - active.y);
+    if (dy >= 12 && dy > Math.abs(event.clientX - active.x)) active.vertical = true;
+  }
+  function cancel(event: PointerEvent<HTMLDivElement>) {
+    if (gesture.current?.id === event.pointerId) gesture.current = null;
+  }
+  function end(event: PointerEvent<HTMLDivElement>) {
+    const active = gesture.current;
+    if (active?.id !== event.pointerId) return;
+    gesture.current = null;
+    if (disabled || isExpired() || Date.now() >= active.expiresAt || active.context !== context || active.vertical ||
+        !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    const dx = event.clientX - active.x;
+    const dy = event.clientY - active.y;
+    if (Math.abs(dx) >= 32 && Math.abs(dx) >= 1.5 * Math.abs(dy)) onSwipe(revision, dx < 0 ? 'next' : 'previous');
+  }
+  function moveByKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (disabled || isExpired() || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    if (event.repeat || gesture.current) return;
+    onSwipe(revision, event.key === 'ArrowRight' ? 'next' : 'previous');
+  }
+  const label = mode === 'scene' ? '장면' : '페이지';
+  return <div className={styles.n4Swipe} role="group" aria-label={`터치바 ${label} 전환`} aria-describedby={hintId}
+    aria-disabled={disabled || undefined} aria-keyshortcuts="ArrowLeft ArrowRight" tabIndex={0} title={miraSwipeHint}
+    onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={cancel} onLostPointerCapture={cancel}
+    onKeyDown={moveByKey} onDragStart={event => event.preventDefault()}>
+    <span className={styles.n4SwipeCaption} aria-hidden="true">↔ {label} 전환</span>
+    {children}
+    <span id={hintId} className={styles.srOnly}>{miraSwipeHint}</span>
+  </div>;
+}
+
+function MiraKeyLayout({model, label, renderKey, knobAt, swipe}: {
   model: MiraModel;
   label: string;
   renderKey: (index: number) => ReactNode;
   knobAt: (index: number) => { title: string; art?: string | null } | undefined;
+  swipe?: MiraSwipeProps;
 }) {
   const spec = miraDecks[model];
   const keypad = <ol className={styles.localMiraKeys} aria-label={label}>
     {Array.from({length: spec.keys}, (_, index) => renderKey(index))}
   </ol>;
   if (!spec.knobs) return keypad;
+  const knobs = <ol className={styles.n4Strip} aria-label="터치바·노브">
+    {Array.from({length: spec.knobs}, (_, index) => {
+      const name = `노브 ${index + 1}`;
+      const slot = knobAt(spec.keys + index);
+      const description = slot ? `${name} · ${slot.title} · 기기에서 조작` : `${name} · 비어 있음`;
+      return <li key={index} data-mode={slot ? 'hardware' : 'empty'} title={swipe ? `${description} · ${miraSwipeHint}` : description}
+        aria-label={description}>
+        <span className={styles.n4Dial} aria-hidden="true">{slot?.art && <img src={slot.art} alt=""/>}</span>
+        <span className={styles.n4DialLabel}>{slot?.title || name}</span>
+      </li>;
+    })}
+  </ol>;
   return <div className={styles.n4Controls}>
     {keypad}
-    <ol className={styles.n4Strip} aria-label="터치바·노브">
-      {Array.from({length: spec.knobs}, (_, index) => {
-        const name = `노브 ${index + 1}`;
-        const slot = knobAt(spec.keys + index);
-        const description = slot ? `${name} · ${slot.title} · 기기에서 조작` : `${name} · 비어 있음`;
-        return <li key={index} data-mode={slot ? 'hardware' : 'empty'} title={description} aria-label={description}>
-          <span className={styles.n4Dial} aria-hidden="true">{slot?.art && <img src={slot.art} alt=""/>}</span>
-          <span className={styles.n4DialLabel}>{slot?.title || name}</span>
-        </li>;
-      })}
-    </ol>
+    {swipe ? <MiraSwipeStrip {...swipe}>{knobs}</MiraSwipeStrip> : knobs}
   </div>;
 }
 
@@ -782,12 +855,12 @@ function useMiraResult(message: string | undefined, press: MiraPress | undefined
   return feedback.expired ? '' : message;
 }
 
-export function StandaloneMiraBoxPanel({deck, model = deck?.model ?? 'xl', missingLocalDeck, waiting, syncWaiting, result, pendingPress, resultPress, settings, localSettingsRequest, onSettings, onWindowSettings, onClose, onRefresh, onPress,
+export function StandaloneMiraBoxPanel({deck, model = deck?.model ?? 'xl', missingLocalDeck, waiting, syncWaiting, result, pendingPress, resultPress, settings, localSettingsRequest, onSettings, onWindowSettings, onClose, onRefresh, onPress, onSwipe,
   onBrowse, onFollow, onControls, onSyncChange, onMonitorChange}: StandaloneMiraProps) {
   const panelId = useId();
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
   const slots = new Map(deck?.slots.map(key => [key.index, key]));
-  const stale = !!deck && now - deck.updatedAt > 15_000;
+  const stale = !!deck && now - deck.updatedAt > miraSnapshotMaxAge;
   const layoutId = deck?.layoutId;
   const localSettings = deck?.settings;
   const settingsDetails = useRef<HTMLDetailsElement>(null);
@@ -799,6 +872,10 @@ export function StandaloneMiraBoxPanel({deck, model = deck?.model ?? 'xl', missi
   }, [localSettingsRequest]);
   const syncEnabled = localSettings?.syncDevice === true;
   const syncReady = !!deck?.syncRevision;
+  const swipe = deck?.swipe;
+  const swipeControls = deck?.model === 'n4' && model === 'n4' && onSwipe && swipe?.revision &&
+    (swipe.mode === 'scene' || swipe.mode === 'page') ? {mode: swipe.mode, revision: swipe.revision, onSwipe,
+      expiresAt: deck.updatedAt + miraSnapshotMaxAge, blocked: waiting || deck.online !== true, syncEnabled} : undefined;
   const [reveal, setReveal] = useState(0);
   const navigation = deck?.navigation;
   const following = navigation?.following === true && !!navigation.selected &&
@@ -851,7 +928,7 @@ export function StandaloneMiraBoxPanel({deck, model = deck?.model ?? 'xl', missi
         canSelect={!waiting && (!syncEnabled || syncReady)} onBrowse={onBrowse} onFollow={follow}/>}
       <div id={panelId} className={styles.miraKeyArea} role={deck?.navigation?.profiles.length ? 'tabpanel' : undefined}
         aria-label={deck?.navigation?.profiles.length ? deck.profileTitle || 'MiraBox 키' : undefined}>
-        <MiraKeyLayout model={model} label="선택한 페이지 키 배치" knobAt={index => {
+        <MiraKeyLayout model={model} label="선택한 페이지 키 배치" swipe={swipeControls} knobAt={index => {
           const slot = slots.get(index);
           return slot && { title: slot.title || slot.kind, art: slot.art };
         }} renderKey={index => <MiraKeyCell key={index} index={index} slot={slots.get(index)}

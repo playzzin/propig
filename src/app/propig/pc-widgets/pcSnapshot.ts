@@ -79,6 +79,10 @@ type LocalMiraSettings = {
   effectiveMonitorId: string | null;
   monitors: { id: string; label: string }[];
 };
+type LocalMiraSwipe = {
+  mode: 'scene' | 'page' | 'disabled' | 'control-bar' | 'unknown';
+  revision: string | null;
+};
 export type LocalMiraBox = {
   model: MiraModel;
   updatedAt: number;
@@ -90,6 +94,7 @@ export type LocalMiraBox = {
   navigation: LocalMiraNavigation | null;
   settings: LocalMiraSettings | null;
   syncRevision: string | null;
+  swipe?: LocalMiraSwipe;
   status?: { codex: string | null; gitHub: string | null; gitHubFooter: string | null };
   unavailableReason: 'unsupported-device' | null;
 };
@@ -219,6 +224,14 @@ function readMiraSettings(value: unknown): LocalMiraSettings | null {
     monitors: [...monitors].map(([id, label]) => ({ id, label })) };
 }
 
+function readMiraSwipe(value: unknown): LocalMiraSwipe {
+  const {mode, revision} = fields(value);
+  if (mode === 'scene' || mode === 'page' || mode === 'disabled' || mode === 'control-bar' || mode === 'unknown') {
+    return {mode, revision: localMiraId(revision)};
+  }
+  return {mode: 'unknown', revision: null};
+}
+
 // This decoder is only used on the authenticated native message. The shared snapshot
 // decoder never passes through presentation data.
 export function readLocalMiraBox(input: unknown, expectedModel?: MiraModel): LocalMiraBox | null {
@@ -274,6 +287,7 @@ export function readLocalMiraBox(input: unknown, expectedModel?: MiraModel): Loc
     slots: [...slots.values()], navigation, settings,
     ...((codex || gitHub || gitHubFooter) && { status: { codex, gitHub, gitHubFooter } }),
     syncRevision: online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null,
+    ...(model === 'n4' && deck.swipe != null && { swipe: readMiraSwipe(deck.swipe) }),
     unavailableReason: !hasPage && deck.unavailableReason === 'unsupported-device' ? deck.unavailableReason : null };
 }
 

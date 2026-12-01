@@ -649,6 +649,17 @@
   margin: 0;
   list-style: none;
 }
+.n4Swipe { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; position: relative; }
+.n4SwipeCaption { color: var(--pc-muted); font-size: clamp(9px, 1.8cqi, 11px); line-height: 1.1; text-align: center; }
+.n4Swipe:not([aria-disabled='true']) {
+  cursor: grab;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.n4Swipe:not([aria-disabled='true']):active { cursor: grabbing; }
+.n4Swipe:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 1px; border-radius: .5rem; }
 .n4Strip > li {
   display: flex;
   align-items: center;

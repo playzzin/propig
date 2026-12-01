@@ -174,7 +174,9 @@ function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recover
     send();
   };
   const feedback = actionResult?.requestId === requestId ? actionResult : null;
-  return { native: state?.requestId === requestId ? state : null, waiting, syncWaiting: pending?.startsWith('mira-sync/'),
+  const native = state?.requestId === requestId ? state : null;
+  const syncWaiting = pending?.startsWith('mira-sync/') || (pending?.startsWith('mira-swipe/') && native?.localMiraBox?.settings?.syncDevice === true);
+  return { native, waiting, syncWaiting,
     pendingPress: pendingAction?.requestId === requestId ? pendingAction?.press : undefined,
     result: feedback?.message, resultPress: feedback?.press, action, refresh, windowAction: send };
 }
@@ -399,6 +401,10 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
             onClose={skinFrame ? () => windowAction('mira-window-close') : undefined}
             onWindowSettings={skinFrame ? () => windowAction('mira-window-settings') : undefined}
             onRefresh={refresh} onPress={(index, layoutId, name) => action(`mira-key/${layoutId}/${index}`, {index, layoutId, name})}
+            onSwipe={standaloneMira === 'n4' && onPc ? (revision, direction) => {
+              if (document.visibilityState !== 'hidden' && !document.documentElement.hasAttribute('data-mira-collapsed'))
+                action(`mira-swipe/${revision}/${direction}`);
+            } : undefined}
             onBrowse={(profileId, pageId) => {
               if (!mira?.settings?.syncDevice) action(`mira-view/${profileId}/${pageId}`);
               else if (mira.syncRevision) action(`mira-sync/${mira.syncRevision}/${profileId}/${pageId}`);
