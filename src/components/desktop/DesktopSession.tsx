@@ -104,8 +104,9 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
   useEffect(() => {
     const bridge = getBridge();
     const nativeTodo = supportsOfflineTodo && (window as Window & { __geuttunTodoCache?: boolean }).__geuttunTodoCache === true;
+    const miraPanel = new URLSearchParams(window.location.search).get('panel');
     const miraPresentation = window.location.pathname.replace(/\/$/, '') === '/propig/desktop/pc-widgets' &&
-      new URLSearchParams(window.location.search).get('panel') === 'mirabox';
+      (miraPanel === 'mirabox' || miraPanel === 'mirabox-n4');
     let active = true;
     if (!bridge) {
       queueMicrotask(() => {
@@ -123,7 +124,8 @@ export function DesktopSession({ children, fullPage = false, offlineTodo }: {
       try {
         bridge.postMessage({ type, version: 1, requestId, ...(target && { target }),
           ...(nativeTodo && type === 'workspace-ready' && { offlineTodo: true }),
-          ...(miraPresentation && type === 'workspace-ready' && { miraPresentation: true, miraSkinSurface: true, miraFluidLayout: true }) });
+          ...(miraPresentation && type === 'workspace-ready' && { miraPresentation: true, miraSkinSurface: true, miraFluidLayout: true,
+            ...(miraPanel === 'mirabox-n4' && { miraN4Layout: true }) }) });
         return true;
       } catch {
         return false;

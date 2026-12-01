@@ -12,7 +12,8 @@ internal static class PcWidgetWindows
     internal static readonly (DesktopSurface Surface, string Id, string Label)[] Panels = [
         (DesktopSurface.System,"system","시스템 정보"), (DesktopSurface.Clock,"clock","시계·날씨"),
         (DesktopSurface.Calendar,"calendar","달력"), (DesktopSurface.Usage,"usage","AI 사용량"),
-        (DesktopSurface.MiraBox,"mirabox","MiraBox"), (DesktopSurface.Dock,"dock","바로가기 독"),
+        (DesktopSurface.MiraBox,"mirabox","MiraBox XL"), (DesktopSurface.MiraBoxN4,"mirabox-n4","MiraBox N4"),
+        (DesktopSurface.Dock,"dock","바로가기 독"),
         (DesktopSurface.Market,"market","국내 증시")
     ];
     internal static string? PanelId(DesktopSurface surface) => Panels.FirstOrDefault(p => p.Surface == surface).Id;
@@ -28,8 +29,8 @@ internal static class PcWidgetWindows
         if (WidgetEntry.ById(target) != null || SettingsEntry(target) != null) return target;
         var parts = target.Split('/');
         if (parts is ["dock", var action] && PcWidgetActions.Names.ContainsKey(action)) return target;
-        return parts is ["press", var device, var version, var slot] && Guid.TryParseExact(device,"N",out _)
-            && ValidKey(version,slot,out _,out _) ? target : null;
+        return parts is [var press, var device, var version, var slot] && press is "press" or "press-n4" && Guid.TryParseExact(device,"N",out _)
+            && ValidKey(version,slot,out _,out var index) && (press == "press" || index < PcMiraBoxModel.N4Keys) ? target : null;
     }
 
     internal static bool ValidKey(string version, string slot, out long layout, out int index)

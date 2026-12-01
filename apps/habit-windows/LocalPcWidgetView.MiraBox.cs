@@ -72,9 +72,11 @@ internal sealed partial class LocalPcWidgetView
         var footer = new List<string>(3);
         if (active > 0) footer.Add($"{active}개 실행 가능");
         if (deck.Slots.Length > active) footer.Add($"{deck.Slots.Length - active}개는 Stream Dock에서 실행");
-        if (deck.Slots.Length < 32) footer.Add($"빈 슬롯 {32 - deck.Slots.Length}개");
+        var capacity = skin.Keys.Rows * skin.Keys.Columns + (deck.Model == "n4" ? PcMiraBoxModel.N4Knobs : 0);
+        if (deck.Slots.Length < capacity) footer.Add($"빈 슬롯 {capacity - deck.Slots.Length}개");
         var normal = deck.Status?.GitHubFooter ?? (deck.UnavailableReason == "unsupported-device" ? PcMiraBoxDevice.Reader.UnsupportedDevice :
-            !deck.HasPage ? "Stream Dock에서 MiraBox XL 장면을 선택해 주세요." :
+            !deck.HasPage ? $"Stream Dock에서 {skin.DeckTitle.Text} 프로필을 확인해 주세요." :
+            config?.SyncDevice == true && deck.SyncRevision == null ? $"기기 동기화를 사용하려면 Stream Dock에서 {skin.DeckTitle.Text} 기기를 선택해 주세요." :
             deck.Slots.Length == 0 ? "이 페이지에 설정된 버튼이 없습니다." : string.Join(" · ", footer));
         if (config is { MonitorId: not null, EffectiveMonitorId: null }) normal = PcMiraBoxMonitor.Disconnected;
         if (canRun?.Invoke() != true) normal = "Windows 동작을 사용하려면 기존 계정으로 연결해 주세요.";
@@ -122,7 +124,7 @@ internal sealed partial class LocalPcWidgetView
         miraControls.Clear();
         miraKeyButtons.Clear();
         miraAnimations.Clear();
-        foreach (var row in new Panel[] { skin.Profiles, skin.ProfileArrows, skin.Pages, skin.Keys, skin.Monitors, skin.MonitorArrows })
+        foreach (var row in new Panel[] { skin.Profiles, skin.ProfileArrows, skin.Pages, skin.Keys, skin.Knobs, skin.Monitors, skin.MonitorArrows })
             row.Children.Clear();
         var canSelect = deck.Settings is { } config && (!config.SyncDevice || deck.SyncRevision != null);
         RenderProfiles(canSelect);
@@ -272,7 +274,7 @@ internal sealed partial class LocalPcWidgetView
     {
         var current = deck!;
         var keys = current.Slots.ToDictionary(slot => slot.Index);
-        for (int index = 0; index < 32; index++)
+        for (int index = 0; index < skin!.Keys.Columns * skin.Keys.Rows; index++)
         {
             if (!keys.TryGetValue(index, out var key))
             {
@@ -292,7 +294,7 @@ internal sealed partial class LocalPcWidgetView
                 "local-target-unavailable" => PcMiraBoxDevice.Reader.LocalTargetUnavailable,
                 PcMiraBoxSpecial.Missing or PcMiraBoxSpecial.Invalid or PcMiraBoxSpecial.Unresponsive => PcMiraBoxSpecial.Explain(key.UnavailableReason),
                 _ when key.Mode == "hardware" => "이 키는 Stream Dock 기기에서 사용할 수 있습니다.",
-                _ when current.Online != true => "Stream Dock XL 연결을 확인해 주세요.",
+                _ when current.Online != true => $"{skin.DeckTitle.Text} 연결을 확인해 주세요.",
                 _ when current.LayoutId == null => PcMiraBoxDevice.Reader.FollowToRun,
                 _ when key.Kind == "GitHub" && title.StartsWith("PR", StringComparison.Ordinal) => current.Status?.GitHub,
                 _ => null
@@ -311,6 +313,33 @@ internal sealed partial class LocalPcWidgetView
             }
             miraControls[AutomationProperties.GetAutomationId(button)] = button;
             skin.Keys.Children.Add(button);
+        }
+        if (current.Model != "n4") return;
+        for (var i = 0; i < PcMiraBoxModel.N4Knobs; i++)
+        {
+            var slot = PcMiraBoxModel.N4Keys + i;
+            var key = keys.GetValueOrDefault(slot);
+            var label = $"노브 {i + 1}";
+            var title = key?.Title ?? (key == null ? "비어 있음" : key.Kind);
+            var help = $"{label} · {title}" + (key == null ? "" : " · 기기에서 조작");
+            var picture = ReadKeyPng(key?.Art);
+            var dial = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11),
+                BorderBrush = key == null ? MiraBoxSkin.Muted : MiraBoxSkin.Cyan, BorderThickness = new Thickness(1),
+                Child = picture == null ? new Border { Width = 2, Height = 6, Margin = new Thickness(0, 2, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Top, Background = MiraBoxSkin.Muted } : new Image { Source = picture, Margin = new Thickness(3) } };
+            var body = new DockPanel { Margin = new Thickness(4, 1, 4, 1), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(dial, Dock.Left);
+            body.Children.Add(dial);
+            var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0) };
+            labels.Children.Add(MiraBoxSkin.Caption(label, 11));
+            if (key != null && title != key.Kind) labels.Children.Add(MiraBoxSkin.Caption(title, 10));
+            body.Children.Add(labels);
+            var plate = new Border { Margin = new Thickness(2.5), CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1), BorderBrush = MiraBoxSkin.Paint(112, 148, 182, 98), Background = (Brush)skin.Resources["TileSurface"],
+                Child = body, ToolTip = help, ClipToBounds = true };
+            AutomationProperties.SetName(plate, help);
+            AutomationProperties.SetAutomationId(plate, $"mira-knob-{i}");
+            skin.Knobs.Children.Add(plate);
         }
     }
 

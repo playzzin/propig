@@ -7,7 +7,7 @@ import {
   MessageCircle, Monitor, PanelBottom, PanelsTopLeft, RefreshCw, Settings, Settings2, Sparkles, Square, SquareTerminal, X,
   type LucideIcon,
 } from 'lucide-react';
-import type { LocalMiraBox, PcDockItem, PcMiraBox, PcSensors, PcSystem, PcUsage } from './pcSnapshot';
+import { miraDecks, type LocalMiraBox, type MiraModel, type PcDockItem, type PcMiraBox, type PcSensors, type PcSystem, type PcUsage } from './pcSnapshot';
 import { InternetSpeedTest } from './InternetSpeedTest';
 import { SystemUsageHistory, useGraphSize, type GraphSize } from './SystemUsageHistory';
 import styles from './DevicePanels.module.css';
@@ -423,7 +423,7 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
 const slotLabels = new Map([
   ['App', '앱'], ['앱', '앱'], ['Website', '웹'], ['웹', '웹'],
   ['Codex', 'Codex'], ['GitHub', 'GitHub'], ['Unavailable', '비활성'], ['비활성', '비활성'],
-  ...['폴더', '프로필', '페이지', '동작', '단축키', 'Claude', 'Antigravity', 'Gemini'].map(label => [label, label] as const),
+  ...['폴더', '프로필', '페이지', '동작', '단축키', '노브', 'Claude', 'Antigravity', 'Gemini'].map(label => [label, label] as const),
 ]);
 const slotIcons: Record<string, LucideIcon> = {
   '앱': AppWindow, '웹': Globe, Codex: SquareTerminal, GitHub: GitBranch, '비활성': Ban, '등록 키': Keyboard,
@@ -432,6 +432,7 @@ const slotIcons: Record<string, LucideIcon> = {
 };
 
 type MiraBoxProps = ActionProps & {
+  model?: MiraModel;
   mirabox: PcMiraBox | null;
   onPress?: (index: number, layoutId: number) => void;
   waiting?: boolean;
@@ -454,6 +455,8 @@ export type MiraPress = { index: number; layoutId: number; name: string };
 
 type StandaloneMiraProps = {
   deck: LocalMiraBox | null;
+  model?: MiraModel;
+  missingLocalDeck?: boolean;
   waiting: boolean;
   syncWaiting?: boolean;
   result?: string;
@@ -716,22 +719,52 @@ function MiraKeyCell({slot, index, layoutId, online, waiting, pendingPress, resu
   </li>;
 }
 
-function miraKeySummary(slots: LocalMiraBox['slots']) {
-  if (!slots.length) return '이 페이지에 설정된 버튼이 없습니다.';
-  const deviceOnly = slots.filter(key => key.mode === 'hardware').length;
-  return [slots.length > deviceOnly && `${slots.length - deviceOnly}개 실행 가능`,
-    deviceOnly > 0 && `${deviceOnly}개는 Stream Dock에서 실행`, slots.length < 32 && `빈 슬롯 ${32 - slots.length}개`].filter(Boolean).join(' · ');
+function MiraKeyLayout({model, label, renderKey, knobAt}: {
+  model: MiraModel;
+  label: string;
+  renderKey: (index: number) => ReactNode;
+  knobAt: (index: number) => { title: string; art?: string | null } | undefined;
+}) {
+  const spec = miraDecks[model];
+  const keypad = <ol className={styles.localMiraKeys} aria-label={label}>
+    {Array.from({length: spec.keys}, (_, index) => renderKey(index))}
+  </ol>;
+  if (!spec.knobs) return keypad;
+  return <div className={styles.n4Controls}>
+    {keypad}
+    <ol className={styles.n4Strip} aria-label="터치바·노브">
+      {Array.from({length: spec.knobs}, (_, index) => {
+        const name = `노브 ${index + 1}`;
+        const slot = knobAt(spec.keys + index);
+        const description = slot ? `${name} · ${slot.title} · 기기에서 조작` : `${name} · 비어 있음`;
+        return <li key={index} data-mode={slot ? 'hardware' : 'empty'} title={description} aria-label={description}>
+          <span className={styles.n4Dial} aria-hidden="true">{slot?.art && <img src={slot.art} alt=""/>}</span>
+          <span className={styles.n4DialLabel}>{slot?.title || name}</span>
+        </li>;
+      })}
+    </ol>
+  </div>;
 }
 
-function miraIdleStatus(deck: LocalMiraBox | null) {
-  if (!deck) return '이 PC의 MiraBox를 확인하는 중입니다.';
-  if (deck.unavailableReason === 'unsupported-device') return 'Stream Dock에서 XL을 선택해야 키를 사용할 수 있습니다.';
-  if (deck.settings?.syncDevice && !deck.syncRevision) return 'Stream Dock에서 XL을 확인해 주세요. 위젯에서 둘러보려면 기기 동기화를 꺼 주세요.';
-  if (!deck.hasPage) return '표시할 XL 페이지가 없습니다. Stream Dock에서 확인해 주세요.';
+function miraKeySummary(slots: LocalMiraBox['slots'], model: MiraModel) {
+  if (!slots.length) return '이 페이지에 설정된 버튼이 없습니다.';
+  const spec = miraDecks[model];
+  const deviceOnly = slots.filter(key => key.mode === 'hardware').length;
+  const keypadCount = slots.filter(key => key.index < spec.keys).length;
+  return [slots.length > deviceOnly && `${slots.length - deviceOnly}개 실행 가능`,
+    deviceOnly > 0 && `${deviceOnly}개는 Stream Dock에서 실행`, keypadCount < spec.keys && `빈 슬롯 ${spec.keys - keypadCount}개`].filter(Boolean).join(' · ');
+}
+
+function miraIdleStatus(deck: LocalMiraBox | null, model: MiraModel, missing?: boolean) {
+  const family = model === 'n4' ? 'N4' : 'XL';
+  if (!deck) return missing ? `그뚠뎃을 업데이트한 뒤 MiraBox ${family} 위젯을 다시 열어 주세요.` : `이 PC의 MiraBox ${family}를 확인하는 중입니다.`;
+  if (deck.unavailableReason === 'unsupported-device') return `Stream Dock에서 ${model === 'n4' ? 'N4를' : 'XL을'} 선택해야 키를 사용할 수 있습니다.`;
+  if (deck.settings?.syncDevice && !deck.syncRevision) return `Stream Dock에서 ${family} 기기를 선택해 주세요. 위젯에서 둘러보려면 기기 동기화를 꺼 주세요.`;
+  if (!deck.hasPage) return `표시할 ${family} 페이지가 없습니다. Stream Dock에서 확인해 주세요.`;
   const pinned = deck.navigation?.following === false;
   if (pinned && deck.settings?.syncDevice) return '기기 활성 페이지로 돌아가거나 기기 동기화를 끄면 키를 실행할 수 있습니다.';
-  if (deck.online !== true) return 'Stream Dock XL 연결을 확인해 주세요.';
-  const summary = deck.status?.gitHubFooter || miraKeySummary(deck.slots);
+  if (deck.online !== true) return `Stream Dock ${family} 연결을 확인해 주세요.`;
+  const summary = deck.status?.gitHubFooter || miraKeySummary(deck.slots, model);
   return pinned ? `고정한 페이지 · ${summary}` : summary;
 }
 
@@ -748,7 +781,7 @@ function useMiraResult(message: string | undefined, press: MiraPress | undefined
   return feedback.expired ? '' : message;
 }
 
-export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pendingPress, resultPress, settings, localSettingsRequest, onSettings, onWindowSettings, onClose, onRefresh, onPress,
+export function StandaloneMiraBoxPanel({deck, model = deck?.model ?? 'xl', missingLocalDeck, waiting, syncWaiting, result, pendingPress, resultPress, settings, localSettingsRequest, onSettings, onWindowSettings, onClose, onRefresh, onPress,
   onBrowse, onFollow, onControls, onSyncChange, onMonitorChange}: StandaloneMiraProps) {
   const panelId = useId();
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
@@ -781,17 +814,17 @@ export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pend
   const unsupportedDevice = deck?.unavailableReason === 'unsupported-device';
   const pendingKey = pendingPress && slots.get(pendingPress.index);
   const message = feedback || (waiting ? (pendingPress ? (pendingKey?.mode === 'confirm' ? '플러그인 키 요청을 처리하는 중…' : '실행을 요청하고 창 위치를 확인하는 중…')
-    : syncWaiting ? 'Stream Dock XL 전환을 요청하고 기기에서 결과를 확인하는 중…' : 'Windows에 요청하는 중…')
-    : miraIdleStatus(deck));
+    : syncWaiting ? `${miraDecks[model].label} 전환을 요청하고 기기에서 결과를 확인하는 중…` : 'Windows에 요청하는 중…')
+    : miraIdleStatus(deck, model, missingLocalDeck));
   const status = press ? `${press.name} · ${message}` : message;
   const headerStatus = deck?.status?.gitHub || deck?.status?.codex || (!navigation && deck?.profileTitle) || '';
   const headerTone = deck?.status?.gitHub ? 'github' : headerStatus === 'Codex 상태 연결됨' ? 'live'
     : headerStatus === 'Codex 연결 끊김' ? 'offline' : undefined;
-  return <section className={`${styles.panel} ${styles.miraSkin}`} aria-label="MiraBox" data-page-navigation={!!navigation || undefined}>
+  return <section className={`${styles.panel} ${styles.miraSkin}`} aria-label="MiraBox" data-mira-model={model} data-page-navigation={!!navigation || undefined}>
     <div className={styles.miraFrame}>
       <header className={styles.localMiraHeading}>
         <div className={styles.deckDrag}>
-          <h2>미라박스</h2>
+          <h2>{miraDecks[model].label}</h2>
           {headerStatus && <span className={styles.miraHeaderStatus} data-source={headerTone}
             title={headerStatus}>{headerStatus}</span>}
           <span className={headerStatus ? styles.srOnly : styles.miraConnection} data-widget-part="connection"
@@ -815,11 +848,12 @@ export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pend
         canSelect={!waiting && (!syncEnabled || syncReady)} onBrowse={onBrowse} onFollow={follow}/>}
       <div id={panelId} className={styles.miraKeyArea} role={deck?.navigation?.profiles.length ? 'tabpanel' : undefined}
         aria-label={deck?.navigation?.profiles.length ? deck.profileTitle || 'MiraBox 키' : undefined}>
-        <ol className={styles.localMiraKeys} aria-label="선택한 페이지 키 배치">
-          {Array.from({length: 32}, (_, index) => <MiraKeyCell key={index} index={index} slot={slots.get(index)}
+        <MiraKeyLayout model={model} label="선택한 페이지 키 배치" knobAt={index => {
+          const slot = slots.get(index);
+          return slot && { title: slot.title || slot.kind, art: slot.art };
+        }} renderKey={index => <MiraKeyCell key={index} index={index} slot={slots.get(index)}
             layoutId={layoutId} online={deck?.online === true} waiting={waiting} pendingPress={pendingPress}
-            resultPress={feedback ? resultPress : undefined} gitHubSummary={deck?.status?.gitHub} onPress={onPress}/>)}
-        </ol>
+            resultPress={feedback ? resultPress : undefined} gitHubSummary={deck?.status?.gitHub} onPress={onPress}/>}/>
       </div>
       {localSettings && <MiraMonitorSelector config={localSettings} waiting={waiting} onSelect={onMonitorChange}/>}
       <footer className={styles.localMiraFooter}>
@@ -839,7 +873,7 @@ export function StandaloneMiraBoxPanel({deck, waiting, syncWaiting, result, pend
   </section>;
 }
 
-export function MiraBoxPanel({ mirabox, onAction, onPress, waiting, result }: MiraBoxProps) {
+export function MiraBoxPanel({ model = 'xl', mirabox, onAction, onPress, waiting, result }: MiraBoxProps) {
   const now = useSyncExternalStore(subscribeClock, getTime, getServerTime);
   const slots = new Map(mirabox?.slots.map(({ index, label }) => [index, slotLabels.get(label) ?? '등록 키']));
   const revision = mirabox?.layoutId;
@@ -850,27 +884,26 @@ export function MiraBoxPanel({ mirabox, onAction, onPress, waiting, result }: Mi
   const connection = mirabox?.online == null || !measuredAt || !now ? '기기 연결 미확인'
     : mirabox.online ? (old ? '마지막 측정 시 연결됨' : '기기 연결됨') : '측정 시 기기 오프라인';
   return (
-    <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox">
+    <section className={`${styles.panel} ${styles.localMira}`} aria-label="MiraBox" data-mira-model={model}>
       <div className={styles.headingRow}>
-        <PanelHeading icon={Keyboard} title="MiraBox" />
+        <PanelHeading icon={Keyboard} title={miraDecks[model].label} />
         <span className={styles.connection} data-widget-part="connection" data-live={mirabox?.online === true && !!measuredAt && !!now && !old}>{connection}</span>
       </div>
-      <ol className={styles.localMiraKeys} aria-label="현재 페이지 키 배치">
-        {Array.from({ length: 32 }, (_, index) => {
-          const label = slots.get(index);
-          const Icon = label ? slotIcons[label] ?? Keyboard : Keyboard;
-          const description = (index + 1) + '번 키, ' + (label ?? '비어 있음');
-          const press = onPress && layoutId !== null && runnable.has(index) ? () => onPress(index, layoutId) : null;
-          const face = <><Icon className={styles.localKeyIcon} aria-hidden="true" /><strong className={styles.localKeyTitle}>{label}</strong></>;
-          return (
-            <li key={index} data-mode={label ? 'shared' : 'empty'} title={description}>
-              {press ? <button type="button" className={styles.localKeyFace} disabled={waiting} onClick={press} aria-label={description + ' 실행 확인'}>{face}</button>
-                : label ? <span className={styles.localKeyFace}><span className={styles.srOnly}>{description}</span><span className={styles.readOnlyFace} aria-hidden="true">{face}</span></span>
-                  : <span className={styles.emptyKey} aria-hidden="true" />}
-            </li>
-          );
-        })}
-      </ol>
+      <MiraKeyLayout model={model} label="현재 페이지 키 배치" knobAt={index => {
+        const title = slots.get(index);
+        return title ? {title} : undefined;
+      }} renderKey={index => {
+        const label = slots.get(index);
+        const Icon = label ? slotIcons[label] ?? Keyboard : Keyboard;
+        const description = (index + 1) + '번 키, ' + (label ?? '비어 있음');
+        const press = onPress && layoutId !== null && runnable.has(index) ? () => onPress(index, layoutId) : null;
+        const face = <><Icon className={styles.localKeyIcon} aria-hidden="true" /><strong className={styles.localKeyTitle}>{label}</strong></>;
+        return <li key={index} data-mode={label ? 'shared' : 'empty'} title={description}>
+          {press ? <button type="button" className={styles.localKeyFace} disabled={waiting} onClick={press} aria-label={description + ' 실행 확인'}>{face}</button>
+            : label ? <span className={styles.localKeyFace}><span className={styles.srOnly}>{description}</span><span className={styles.readOnlyFace} aria-hidden="true">{face}</span></span>
+              : <span className={styles.emptyKey} aria-hidden="true" />}
+        </li>;
+      }}/>
       <div className={styles.controls}>
         <button type="button" className={styles.primaryButton} disabled={!onAction || waiting} onClick={() => onAction?.('mira-controls')}>
           <PanelsTopLeft size={16} aria-hidden="true" /> PC에서 MiraBox 컨트롤 열기

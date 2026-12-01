@@ -17,7 +17,7 @@ internal sealed partial class ProPigWindow
         Action toggleLock, Action<Size> resize, Func<IEnumerable<Window>> peers, Action movedOrResized)
     {
         widgetEntry = entry;
-        if (entry.Surface == DesktopSurface.MiraBox)
+        if (PcMiraBoxModel.IsDeck(entry.Surface))
         {
             SetValue(HasMiraSkinFramePropertyKey, true);
             Loaded += (_, _) => FitToMonitorWorkArea();

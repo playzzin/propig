@@ -20,7 +20,7 @@ internal enum DesktopSurface
     Todo, System, Clock, Calendar, Usage, MiraBox, Dock,
     Market,
     Dashboard, Store, MemoWorkspace, StickyNotes, TodoPlanner, HabitDaily, HabitStats, HabitManage,
-    HabitManual, Bucket, Calculator, Bookmarks, Guide
+    HabitManual, Bucket, Calculator, Bookmarks, Guide, MiraBoxN4
 }
 
 internal sealed record MemoWindowTarget(string Id, bool Creation)
@@ -184,10 +184,11 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         this.surface = surface;
         storage = StorageFor(surface, uid);
         this.pcWidgets = surface != DesktopSurface.Market && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
-        if (surface == DesktopSurface.MiraBox && this.pcWidgets != null)
+        if (PcMiraBoxModel.IsDeck(surface) && this.pcWidgets != null)
         {
-            miraPreferences = new(firebase.DataDirectory, uid);
-            localMiraBox = (createMiraReader ?? PcMiraBoxDevice.CreateLocalReader)(miraPreferences);
+            var family = PcMiraBoxModel.ForSurface(surface);
+            miraPreferences = new(firebase.DataDirectory, uid, family);
+            localMiraBox = createMiraReader?.Invoke(miraPreferences) ?? PcMiraBoxDevice.CreateLocalReader(miraPreferences, family);
             miraMonitors = miraMonitor ?? new();
         }
         if (surface == DesktopSurface.Memo)
@@ -281,7 +282,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             var core = await host.InitializeAsync(firebase.DataDirectory, storage.Folder, storage.Profile,
                 webMessages: true, lifetime.Token);
             if (core == null || lifetime.IsCancellationRequested) return;
-            if (surface == DesktopSurface.MiraBox)
+            if (PcMiraBoxModel.IsDeck(surface))
             {
                 await core.AddScriptToExecuteOnDocumentCreatedAsync("Object.defineProperty(window, '__geuttunMiraSkinFrame', {value:true});");
             }
@@ -371,7 +372,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             !IsWorkspacePage(core.Source)) return;
         pcSettingsPending = false;
         const string eventName = "geuttun-pc-connection-settings";
-        var script = surface == DesktopSurface.MiraBox
+        var script = PcMiraBoxModel.IsDeck(surface)
             ? $"window.dispatchEvent(new CustomEvent('{eventName}', {{ detail: 'mirabox-local' }}))"
             : $"window.dispatchEvent(new Event('{eventName}'))";
         try { await core.ExecuteScriptAsync(script); }
@@ -576,7 +577,8 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             supportsOfflineTodo = surface == DesktopSurface.Todo && type == "workspace-ready" &&
                 message.TryGetProperty("offlineTodo", out var offlineTodo) && offlineTodo.ValueKind == JsonValueKind.True;
             supportsMiraPresentation = type == "workspace-ready" &&
-                message.TryGetProperty("miraFluidLayout", out var miraFluidLayout) && miraFluidLayout.ValueKind == JsonValueKind.True;
+                message.TryGetProperty("miraFluidLayout", out var miraFluidLayout) && miraFluidLayout.ValueKind == JsonValueKind.True &&
+                (surface != DesktopSurface.MiraBoxN4 || message.TryGetProperty("miraN4Layout", out var n4Layout) && n4Layout.ValueKind == JsonValueKind.True);
         }
         catch (JsonException) { return; }
 
@@ -584,7 +586,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         if (type == "workspace-ready" && requestId == null)
         {
             requestId = id;
-            if (surface == DesktopSurface.MiraBox && !supportsMiraPresentation && localPcView != null)
+            if (PcMiraBoxModel.IsDeck(surface) && !supportsMiraPresentation && localPcView != null)
             {
                 timeout.Stop();
                 host.KeepLocal("이 PC의 MiraBox 화면");
@@ -656,7 +658,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                     PostPcVisibility();
                     break;
                 case "pc-widget-action" when connected && !host.ShowingLocal && pcWidgets != null:
-                    if (surface == DesktopSurface.MiraBox && target is "mira-window-close" or "mira-window-settings"
+                    if (PcMiraBoxModel.IsDeck(surface) && target is "mira-window-close" or "mira-window-settings"
                         && pcWidgetWindow is { HasMiraSkinFrame: true } skinWindow)
                     {
                         var document = navigation;
@@ -765,7 +767,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
             if (PcWidgetActions.IsLocalDockAction(target))
                 return await pcWidgets!.Execute(target, Window.GetWindow(this), AccountUid, Current);
         }
-        if (surface == DesktopSurface.MiraBox)
+        if (PcMiraBoxModel.IsDeck(surface))
         {
             if (target == "mira-controls") return PcMiraBoxDevice.OpenControls();
             return await RunMiraAction(target, Current) ?? "지원하지 않는 로컬 동작입니다.";
@@ -815,7 +817,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         try
         {
             // These widgets can open an owned dialog. Leave the WebView2 callback before entering a modal loop.
-            if (surface is DesktopSurface.MiraBox or DesktopSurface.Dock)
+            if (PcMiraBoxModel.IsDeck(surface) || surface == DesktopSurface.Dock)
             {
                 await Dispatcher.Yield(DispatcherPriority.Normal);
                 if (!Connected()) return;
@@ -829,7 +831,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
                 Reply(localResult);
             else if (target?.Split('/') is ["key", var version, var slot] && PcWidgetWindows.ValidKey(version,slot,out var layout,out var index))
                 Reply(localMiraBox?.IsBrowsing == true ? PcMiraBoxDevice.Reader.FollowToRun
-                    : pcWidgets!.PressKey(Window.GetWindow(this), AccountUid, layout, index, connected: Connected));
+                    : pcWidgets!.PressKey(Window.GetWindow(this), AccountUid, layout, index, connected: Connected, family: PcMiraBoxModel.ForSurface(surface)));
             else if (target == "dock-edit" && surface == DesktopSurface.Dock)
                 Reply(pcWidgets!.EditDock(AccountUid, Window.GetWindow(this), Connected));
             else if (surface == DesktopSurface.Dock && target?.Split('/') is ["dock-item", var dockId])
@@ -903,7 +905,7 @@ internal sealed class DesktopWorkspace : DockPanel, IDisposable
         reconnectRequired = renewConnection;
         if (memo != null && !memoWasConnected) SetMemoState(MemoState with { Status = MemoSaveStatus.Attention });
         if (memoWasConnected) ShowMemoRecovery();
-        else if (surface == DesktopSurface.MiraBox && localPcView != null && !renewConnection)
+        else if (PcMiraBoxModel.IsDeck(surface) && localPcView != null && !renewConnection)
             host.KeepLocal("이 PC의 MiraBox 화면");
         else host.ShowFailure(message, renewConnection ? "Windows 앱 연결 갱신" : "다시 열기", retryRemote, renewConnection);
     }

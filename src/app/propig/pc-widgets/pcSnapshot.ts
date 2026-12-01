@@ -1,7 +1,14 @@
+export const miraDecks = {
+  xl: { label: 'MiraBox XL', keys: 32, knobs: 0 },
+  n4: { label: 'MiraBox N4', keys: 10, knobs: 4 },
+} as const;
+export type MiraModel = keyof typeof miraDecks;
+
 export const pcPanels = [
   { id: 'system', label: '시스템 정보' }, { id: 'clock', label: '시계·날씨' },
   { id: 'calendar', label: '달력' }, { id: 'usage', label: 'AI 사용량' },
-  { id: 'mirabox', label: 'MiraBox' }, { id: 'dock', label: '바로가기 독' },
+  { id: 'mirabox', label: miraDecks.xl.label }, { id: 'mirabox-n4', label: miraDecks.n4.label },
+  { id: 'dock', label: '바로가기 독' },
   { id: 'market', label: '국내 증시' },
 ] as const;
 export type PcPanel = typeof pcPanels[number]['id'];
@@ -73,6 +80,7 @@ type LocalMiraSettings = {
   monitors: { id: string; label: string }[];
 };
 export type LocalMiraBox = {
+  model: MiraModel;
   updatedAt: number;
   online: boolean | null;
   hasPage: boolean;
@@ -116,7 +124,7 @@ export function readPcAlias(value: unknown): string | null {
   return alias && alias.length <= 32 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(alias) ? alias : null;
 }
 
-export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null; alias?: string; sharedItems?: PcShareItems };
+export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null; miraboxN4: PcMiraBox | null; alias?: string; sharedItems?: PcShareItems };
 
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -213,8 +221,11 @@ function readMiraSettings(value: unknown): LocalMiraSettings | null {
 
 // This decoder is only used on the authenticated native message. The shared snapshot
 // decoder never passes through presentation data.
-export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
+export function readLocalMiraBox(input: unknown, expectedModel?: MiraModel): LocalMiraBox | null {
   const deck = fields(input);
+  const model = deck.model === undefined ? 'xl' : deck.model;
+  if ((model !== 'xl' && model !== 'n4') || (expectedModel && model !== expectedModel)) return null;
+  const {keys, knobs} = miraDecks[model];
   const updatedAt = epoch(deck.updatedAt);
   if (!updatedAt || typeof deck.hasPage !== 'boolean') return null;
   const online = typeof deck.online === 'boolean' ? deck.online : null;
@@ -227,20 +238,22 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
   const canRunPage = followsActive || (navigation?.following === false && settings?.syncDevice === false);
   const layoutId = hasPage && canRunPage && online !== false ? count(deck.layoutId, Number.MAX_SAFE_INTEGER) || null : null;
   const slots = new Map<number, LocalMiraKey>();
-  if (hasPage) for (const key of rows(deck.slots, 32)) {
-    const index = count(key.index, 31);
+  if (hasPage) for (const key of rows(deck.slots, keys + knobs)) {
+    const index = count(key.index, keys + knobs - 1);
     if (index === null || slots.has(index)) continue;
-    const kind = typeof key.kind === 'string' && slotLabels.has(key.kind) ? key.kind : '동작';
+    const kind = index >= keys && key.kind === '노브' ? '노브'
+      : typeof key.kind === 'string' && slotLabels.has(key.kind) ? key.kind : '동작';
     const art = typeof key.art === 'string' && key.art.length <= 19116 &&
       key.art.startsWith('iVBORw0KGgo') && key.art.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(key.art)
       ? 'data:image/png;base64,' + key.art : null;
-    const plugin = kind === 'GitHub' || kind === 'Codex';
+    const knob = index >= keys;
+    const plugin = !knob && (kind === 'GitHub' || kind === 'Codex');
     const problem = key.unavailableReason;
     const pluginProblem = plugin && (problem === 'plugin-unavailable' || problem === 'plugin-unsupported' || problem === 'plugin-unresponsive') ? problem : null;
-    const mode = key.mode === 'local' && ['앱', '웹', '폴더'].includes(kind) ? 'local'
+    const mode = !knob && key.mode === 'local' && ['앱', '웹', '폴더'].includes(kind) ? 'local'
       : key.mode === 'confirm' && plugin && (pluginProblem === null || pluginProblem === 'plugin-unresponsive') ? 'confirm' : 'hardware';
     const unavailableReason = pluginProblem ?? (mode !== 'hardware' ? null :
-      problem === 'local-target-unavailable' && (kind === '앱' || kind === '폴더') ? problem : 'physical-only');
+      !knob && problem === 'local-target-unavailable' && (kind === '앱' || kind === '폴더') ? problem : 'physical-only');
     const state = plugin && (key.state === 'running' || key.state === 'completed' || key.state === 'failed' || key.state === 'confirmation-needed') ? key.state : null;
     const detail = plugin && (!pluginProblem || (kind === 'Codex' && pluginProblem === 'plugin-unresponsive')) ?
       hardwareLabel(key.detail, 72) : null;
@@ -257,7 +270,7 @@ export function readLocalMiraBox(input: unknown): LocalMiraBox | null {
   const codex = hasCodex ? hardwareLabel(status.codex, 64) : null;
   const gitHub = hasGitHub ? hardwareLabel(status.gitHub, 180) : null;
   const gitHubFooter = hasGitHub ? hardwareLabel(status.gitHubFooter, 128) : null;
-  return { updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null,
+  return { model, updatedAt, online, hasPage, layoutId, profileTitle: hasPage ? hardwareLabel(deck.profileTitle, 96) : null,
     slots: [...slots.values()], navigation, settings,
     ...((codex || gitHub || gitHubFooter) && { status: { codex, gitHub, gitHubFooter } }),
     syncRevision: online === true && navigation?.deviceActive && settings ? localMiraId(deck.syncRevision) : null,
@@ -304,19 +317,39 @@ function readUsage(value: unknown): PcUsage | null {
   flow: u.flow && typeof u.flow === 'object' ? { balance: num(flow.balance, 0, 1e12), reset: dateLabel(flow.reset), recorded: dateLabel(flow.recorded) } : null };
 }
 
+function readSharedMiraBox(value: unknown, model: MiraModel): PcMiraBox | null {
+  const m = fields(value);
+  const updatedAt = epoch(m.updatedAt);
+  const profiles = count(m.profiles, 4096), pages = count(m.pages, 4096), keys = count(m.keys, 65536);
+  if (!updatedAt || profiles === null || pages === null || keys === null) return null;
+  const spec = miraDecks[model];
+  const capacity = spec.keys + spec.knobs;
+  const slots = new Map<number, PcMiraBox['slots'][number]>();
+  for (const slot of rows(m.slots, capacity)) {
+    const index = count(slot.index, capacity - 1);
+    if (index === null || slots.has(index)) continue;
+    const kind = index >= spec.keys && slot.label === '노브' ? '노브'
+      : typeof slot.label === 'string' && slotLabels.has(slot.label) ? slot.label : null;
+    slots.set(index, { index, label: kind ?? '키 ' + (index + 1),
+      runnable: index < spec.keys && slot.runnable === true && kind !== null && kind !== 'Codex' && kind !== 'GitHub' });
+  }
+  return { updatedAt, online: typeof m.online === 'boolean' ? m.online : null, profiles, pages, keys,
+    layoutId: count(m.layoutId, Number.MAX_SAFE_INTEGER) || null, slots: [...slots.values()] };
+}
+
 export function readPcSnapshot(input: unknown): PcSnapshot | null {
   if (typeof input === 'string') {
     if (input.length > 32768) return null;
     try { input = JSON.parse(input); } catch { return null; }
   }
-  const s = fields(input), sys = fields(s.system), sensors = fields(s.sensors), m = fields(s.mirabox);
-  const sampledAt = epoch(s.sampledAt), systemAt = epoch(sys.updatedAt), sensorAt = epoch(sensors.updatedAt), miraAt = epoch(m.updatedAt);
-  const profiles = count(m.profiles, 4096), pages = count(m.pages, 4096), keys = count(m.keys, 65536);
+  const s = fields(input), sys = fields(s.system), sensors = fields(s.sensors);
+  const sampledAt = epoch(s.sampledAt), systemAt = epoch(sys.updatedAt), sensorAt = epoch(sensors.updatedAt);
   if (s.version !== 1 || !sampledAt || !systemAt) return null;
   const standalone = s.source === 'windows';
   const hardware = standalone ? readHardware(sys.hardware) : null;
   const alias = standalone ? readPcAlias(s.alias) : null;
   const sharedItems = standalone ? readPcShareItems(s.sharedItems) : null;
+  const readMira = standalone && sharedItems?.mirabox !== false;
   const cpuTemp = num(sensors.cpuTemp, -50, 180);
   const source = sensors.cpuTempSource;
   return { version: 1, source: standalone ? 'windows' : 'legacy', sampledAt, system: { updatedAt: systemAt, cpu: pct(sys.cpu), ram: pct(sys.ram),
@@ -325,9 +358,7 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
     ...(hardware && { hardware }) },
     sensors: standalone && sensorAt ? { updatedAt: sensorAt, cpuTemp, gpuTemp: num(sensors.gpuTemp, -50, 180), gpu: pct(sensors.gpu),
       ...(cpuTemp !== null && (source === 'firmware' || source === 'core-temp') ? { cpuTempSource: source } : {}) } : null,
-    mirabox: standalone && miraAt && profiles !== null && pages !== null && keys !== null ? { updatedAt: miraAt, online: typeof m.online === 'boolean' ? m.online : null, profiles, pages, keys,
-      layoutId: count(m.layoutId, Number.MAX_SAFE_INTEGER) || null,
-      slots: rows(m.slots, 32).flatMap(r => typeof r.index === 'number' && Number.isInteger(r.index) && r.index >= 0 && r.index < 32
-        ? [{ index: r.index, label: typeof r.label === 'string' && slotLabels.has(r.label) ? r.label : '키 ' + (r.index + 1), runnable: r.runnable === true && typeof r.label === 'string' && slotLabels.has(r.label) && r.label !== 'Codex' && r.label !== 'GitHub' }] : []) } : null,
+    mirabox: readMira ? readSharedMiraBox(s.mirabox, 'xl') : null,
+    miraboxN4: readMira ? readSharedMiraBox(s.miraboxN4, 'n4') : null,
     usage: standalone ? readUsage(s.usage) : null, ...(alias && {alias}), ...(sharedItems && {sharedItems}) };
 }
