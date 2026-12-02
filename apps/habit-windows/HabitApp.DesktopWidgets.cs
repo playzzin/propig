@@ -12,6 +12,7 @@ namespace ProPig.Habits;
 
 internal sealed partial class HabitApp
 {
+    private readonly TaskCompletionSource initialWidgetSession = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly DesktopWidgetLayer widgetLayer = new();
     private readonly WidgetLayoutStore layoutStore;
     private DesktopLayout savedLayout = new();
@@ -86,6 +87,7 @@ internal sealed partial class HabitApp
             finally
             {
                 SessionRestored = true;
+                initialWidgetSession.TrySetResult();
                 if (!exiting)
                 {
                     if (restoring != null && restoring != firebase.Uid) SuspendAccountWidgets();

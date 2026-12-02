@@ -323,12 +323,12 @@ internal static partial class WidgetSessionChecks
         Check(await firebase.RestoreAsync(), "The synthetic bucket token must load into the shared Firebase session.");
         const string database = "projects/demo-propig-bucket/databases/pppp";
         var transport = new BucketListenFixture($"{database}/documents/users/{uid}");
-        (ProPigWindow Window, NativeBucket View) Open()
+        (ProPigWindow Window, NativeBucket View) Open(Task? sessionReady = null)
         {
             var check = firebase.MemoSessionGuard(uid);
             var cloud = new BucketFirestore("http://127.0.0.1:1", database, uid,
                 (rejected, cancel) => firebase.WidgetTokenAsync(rejected, check, cancel), check, transport.Listen);
-            var view = new NativeBucket(cache, cloud, check, () => { }, () => Task.CompletedTask);
+            var view = new NativeBucket(cache, cloud, check, () => { }, () => Task.CompletedTask, sessionReady);
             var window = new ProPigWindow("Synthetic bucket authorization", 280, 290) { Content = view, ShowActivated = false };
             window.Closed += (_, _) => view.Dispose();
             window.Show();
@@ -337,7 +337,12 @@ internal static partial class WidgetSessionChecks
         cache.Write(initial, () => { });
         transport.Errors.Enqueue(16);
         transport.Errors.Enqueue(16);
-        var retry = Open();
+        var readiness = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retry = Open(readiness.Task);
+        await WaitFor(() => retry.View.IsReady && BucketText(retry.View, "보존되는 버킷 목표"), "Cached data must render while the initial session check is pending.");
+        Check(transport.Rejections == 0 && transport.Accepted == 0 && refresh.Calls == 1,
+            "An early restored window may not look up a token before app session restoration is ready.");
+        readiness.SetResult();
         await WaitFor(() => transport.Rejections == 2 && BucketText(retry.View, "저장된 목록"), "Both Listen expiry responses must reach the backoff path.");
         Check(refresh.Calls == 2 && cache.Read()?.Items.Single().Id == "saved-auth" && BucketText(retry.View, "보존되는 버킷 목표"),
             "The second expiry after forced refresh must preserve both the visible and saved list.");
@@ -386,7 +391,7 @@ internal static partial class WidgetSessionChecks
         Check(transport.Accepted == beforeReplacement && cache.Read()?.Items.Single().Id == "saved-auth" &&
             !BucketText(retired.View, "보존되는 버킷 목표"), "A late refresh may neither reconnect the old view nor replace its disk cache.");
         retired.Window.Close();
-        Console.WriteLine("PASS synthetic Listen double expiry, backoff, temporary refresh failure, confirmed permission/disablement and retired same-UID refresh.");
+        Console.WriteLine("PASS early cached display, deferred Listen, double expiry, transient refresh, confirmed denial and retired same-UID refresh.");
     }
 
     private sealed class BucketListenFixture(string parent)

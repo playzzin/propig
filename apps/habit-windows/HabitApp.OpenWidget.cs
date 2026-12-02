@@ -200,7 +200,7 @@ internal sealed partial class HabitApp
             {
                 var checkSession = firebase.MemoSessionGuard(uid);
                 var native = new NativeBucket(new(firebase.DataDirectory, uid), openBucketFirestore(uid, checkSession), checkSession,
-                    () => OpenBucketEditor(window, uid, checkSession), ReconnectWorkspace);
+                    () => OpenBucketEditor(window, uid, checkSession), ReconnectWorkspace, initialWidgetSession.Task);
                 renderer = native;
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;

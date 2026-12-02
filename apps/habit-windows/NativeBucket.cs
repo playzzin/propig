@@ -18,6 +18,7 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
     private readonly BucketCache cache;
     private readonly BucketFirestore cloud;
     private readonly Action checkSession;
+    private readonly Task? sessionReady;
     private readonly CancellationTokenSource lifetime = new();
     private readonly StackPanel panel = new() { Margin = new Thickness(10, 8, 10, 10) };
     private readonly StackPanel rows = new();
@@ -30,11 +31,13 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
 
     internal bool IsReady { get; private set; }
 
-    internal NativeBucket(BucketCache cache, BucketFirestore cloud, Action checkSession, Action openEditor, Func<Task> reconnectAccount)
+    internal NativeBucket(BucketCache cache, BucketFirestore cloud, Action checkSession, Action openEditor, Func<Task> reconnectAccount,
+        Task? sessionReady = null)
     {
         this.cache = cache;
         this.cloud = cloud;
         this.checkSession = checkSession;
+        this.sessionReady = sessionReady;
         SetResourceReference(StyleProperty, "HabitScrollViewer");
         SetResourceReference(FontFamilyProperty, "GeuttunFontSans");
         AutomationProperties.SetName(this, "버킷리스트");
@@ -86,6 +89,7 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
         var delay = 1;
         try
         {
+            if (sessionReady != null) await sessionReady.WaitAsync(cancel);
             while (Current())
             {
                 try
