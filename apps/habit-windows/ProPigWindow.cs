@@ -44,7 +44,8 @@ internal sealed partial class ProPigWindow : Window
     public static readonly DependencyProperty IsDesktopWidgetProperty = IsDesktopWidgetPropertyKey.DependencyProperty;
     public bool IsDesktopWidget => (bool)GetValue(IsDesktopWidgetProperty);
     public static readonly DependencyProperty IsEditingLayoutProperty =
-        DependencyProperty.Register(nameof(IsEditingLayout), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
+        DependencyProperty.Register(nameof(IsEditingLayout), typeof(bool), typeof(ProPigWindow),
+            new PropertyMetadata(false, (element, _) => ((ProPigWindow)element).ResetHoverEffect()));
     public bool IsEditingLayout { get => (bool)GetValue(IsEditingLayoutProperty); internal set => SetValue(IsEditingLayoutProperty, value); }
     private static readonly DependencyPropertyKey HasMiraSkinFramePropertyKey = DependencyProperty.RegisterReadOnly(
         nameof(HasMiraSkinFrame), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
@@ -190,6 +191,7 @@ internal sealed partial class ProPigWindow : Window
 
     internal void RevealWidget()
     {
+        if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         SetWidgetCollapsed(false);
         Activate();

@@ -55,7 +55,9 @@ internal sealed class DesktopWidgetPlacement
 }
 
 internal sealed record WidgetWindowOptions(bool AlwaysOnTop = false, bool HideFromTaskbar = false,
-    bool LockPosition = false, int OpacityPercent = 100, WidgetBackdrop Backdrop = WidgetBackdrop.Solid);
+    bool LockPosition = false, int OpacityPercent = 100, WidgetBackdrop Backdrop = WidgetBackdrop.Solid,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ClickThrough = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DimOnHover = false);
 
 internal enum WidgetBackdrop { Solid, Mica, Acrylic }
 
@@ -329,7 +331,9 @@ internal sealed partial class HabitApp
         refresh.Stop();
         workspaceRefresh.Stop();
         lifetime.Cancel();
+        widgetVisibilityHotkey?.Dispose();
         tray?.Dispose();
+        widgetHover.Dispose();
         widgetLayer.Dispose();
         pcWidgets.Dispose();
         desktopWorkspace?.Dispose();

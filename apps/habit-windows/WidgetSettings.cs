@@ -24,7 +24,7 @@ internal sealed class WidgetSettings
     private readonly Dictionary<string, RadioButton> systemViews = new();
     private readonly Dictionary<int, RadioButton> opacities = new();
     private readonly Dictionary<WidgetBackdrop, RadioButton> backdrops = new();
-    private readonly CheckBox alwaysOnTop, hideTaskbar, lockPosition;
+    private readonly CheckBox alwaysOnTop, hideTaskbar, lockPosition, clickThrough, dimOnHover;
 
     internal WidgetSettings(WidgetEntry entry, Action<Size> resize, Action<int> scale,
         Action<string, bool> setPart, Action<string>? selectSystemView, Action resetDisplay,
@@ -83,9 +83,14 @@ internal sealed class WidgetSettings
         alwaysOnTop = Check("항상 위", value => setWindow(options => options with { AlwaysOnTop = value }));
         lockPosition = Check("이동·크기 잠금", value => setWindow(options => options with { LockPosition = value }));
         hideTaskbar = Check("작업 표시줄에서 숨기기", value => setWindow(options => options with { HideFromTaskbar = value }));
+        clickThrough = Check("클릭 통과", value => setWindow(options => options with { ClickThrough = value }));
+        dimOnHover = Check("마우스를 올리면 흐리게 표시", value => setWindow(options => options with { DimOnHover = value }));
         behavior.Children.Add(alwaysOnTop);
         behavior.Children.Add(lockPosition);
         behavior.Children.Add(hideTaskbar);
+        behavior.Children.Add(clickThrough);
+        behavior.Children.Add(dimOnHover);
+        behavior.Children.Add(Hint("클릭을 뒤쪽 창으로 보냅니다. 트레이의 ‘위젯 편집…’에서 위젯을 다시 조작할 수 있습니다."));
         AddPart(behavior, new(WidgetPresentation.Toolbar, "위젯 도구 모음"));
 
         behavior.Children.Add(Section("창 크기"));
@@ -150,7 +155,7 @@ internal sealed class WidgetSettings
             backdropOptions.Children.Add(option);
         }
         effects.Children.Add(backdropOptions);
-        effects.Children.Add(Hint("Mica·Acrylic은 불투명도 100%에서 적용됩니다. 85%나 70%를 선택하면 기본 배경으로 바뀝니다."));
+        effects.Children.Add(Hint("Mica·Acrylic은 불투명도 100%에서 적용됩니다. 클릭 통과 또는 마우스 올림으로 흐려지는 동안은 기본 배경을 사용합니다."));
         appearance.Children.Add(new Border { BorderBrush = (Brush)Window.FindResource("HabitLine"),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = effects });
 
@@ -212,6 +217,8 @@ internal sealed class WidgetSettings
         alwaysOnTop.IsChecked = options.AlwaysOnTop;
         hideTaskbar.IsChecked = options.HideFromTaskbar;
         lockPosition.IsChecked = options.LockPosition;
+        clickThrough.IsChecked = options.ClickThrough;
+        dimOnHover.IsChecked = options.DimOnHover;
         var opacity = opacities.ContainsKey(options.OpacityPercent) ? options.OpacityPercent : 100;
         opacities[opacity].IsChecked = true;
         var materialsSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);

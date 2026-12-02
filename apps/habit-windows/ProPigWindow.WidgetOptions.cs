@@ -7,12 +7,13 @@ namespace ProPig.Habits;
 
 internal sealed partial class ProPigWindow
 {
-    private const int ExtendedStyle = -20, LayeredStyle = 0x80000;
+    private const int ExtendedStyle = -20, LayeredStyle = 0x80000, TransparentStyle = 0x20;
+    private const int PointerStyleMask = LayeredStyle | TransparentStyle;
     private const int ImmersiveDarkMode = 20, DwmBorderColor = 34, SystemBackdropType = 38;
-    private const uint StyleChanging = 0x007C;
+    private const uint StyleChanging = 0x007C, NonClientDestroy = 0x0082;
     private const nuint LayeredStyleSubclass = 0x5070;
-    private static readonly SubclassProcedure AllowLayeredStyle = (window, message, style, data, _, _) =>
-        message == StyleChanging && style == ExtendedStyle ? 0 : DefSubclassProc(window, message, style, data);
+    private SubclassProcedure? widgetStyleSubclass;
+    private int widgetPointerStyle;
     public static readonly DependencyProperty ChromeAppearanceProperty = DependencyProperty.Register(nameof(ChromeAppearance),
         typeof(WidgetChromeAppearance), typeof(ProPigWindow), new PropertyMetadata(
             new WidgetChromeAppearance(Color.FromRgb(12, 24, 27), Color.FromRgb(20, 33, 49), true), (element, _) =>
@@ -30,29 +31,46 @@ internal sealed partial class ProPigWindow
     private bool HighContrast => ChromeAppearance.HighContrast || SystemParameters.HighContrast;
     private Color WidgetCanvasColor => HasMiraSkinFrame ? ChromeAppearance.DeviceCanvas :
         SystemParameters.HighContrast && !ChromeAppearance.HighContrast ? SystemColors.WindowColor : ChromeAppearance.Canvas;
-    private (int Opacity, WidgetBackdrop Backdrop, bool HighContrast, WidgetChromeAppearance Appearance)? appliedEffect;
+    private (int Opacity, WidgetBackdrop Backdrop, bool ClickThrough, bool HighContrast, WidgetChromeAppearance Appearance)? appliedEffect;
+    private bool hoverDimmed;
+    internal bool TracksHover => presentation?.Window.DimOnHover == true && IsVisible &&
+        WindowState != WindowState.Minimized && !IsEditingLayout && !HighContrast;
+    internal bool PassesPointerInput => presentation?.Window.ClickThrough == true && !IsEditingLayout;
+    internal event Action<ProPigWindow>? HoverTrackingChanged;
+
+    internal void SetHoverDim(bool value)
+    {
+        if (hoverDimmed == value) return;
+        hoverDimmed = value;
+        ApplyWindowOptions();
+    }
+
+    private void ResetHoverEffect()
+    {
+        hoverDimmed = false;
+        ApplyWindowOptions();
+    }
 
     private void ApplyWindowOptions()
     {
         if (presentation?.Window is not { } options) return;
         Topmost = options.AlwaysOnTop;
         if (ShowInTaskbar == options.HideFromTaskbar) ShowInTaskbar = !options.HideFromTaskbar;
+        if (!TracksHover) hoverDimmed = false;
+        HoverTrackingChanged?.Invoke(this);
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == 0) return;
         var highContrast = HighContrast;
-        var opacity = !highContrast && options.OpacityPercent is 70 or 85 ? options.OpacityPercent : 100;
+        var baseOpacity = !highContrast && options.OpacityPercent is 70 or 85 ? options.OpacityPercent : 100;
+        var opacity = hoverDimmed ? baseOpacity * 65 / 100 : baseOpacity;
+        var clickThrough = PassesPointerInput;
+        var layered = clickThrough || opacity < 100;
         var style = GetWindowLong(hwnd, ExtendedStyle);
-        var isLayered = (style & LayeredStyle) != 0;
-        var effect = (opacity, options.Backdrop, highContrast, ChromeAppearance);
-        if (appliedEffect == effect && isLayered == (opacity < 100)) return;
-        if (opacity == 100 && isLayered)
-            SetLayeredStyle(hwnd, style & ~LayeredStyle);
-        else if (opacity < 100)
-        {
-            if (!isLayered) SetLayeredStyle(hwnd, style | LayeredStyle);
-            SetLayeredWindowAttributes(hwnd, 0, (byte)Math.Round(255 * opacity / 100d), 2);
-        }
-        appliedEffect = effect;
+        var desiredStyle = (layered ? LayeredStyle : 0) | (clickThrough ? TransparentStyle : 0);
+        var effect = (opacity, options.Backdrop, clickThrough, highContrast, ChromeAppearance);
+        if (appliedEffect == effect && (style & PointerStyleMask) == desiredStyle) return;
+        SetWidgetPointerStyle(hwnd, style, desiredStyle);
+        appliedEffect = !layered || SetLayeredWindowAttributes(hwnd, 0, (byte)Math.Round(255 * opacity / 100d), 2) ? effect : null;
 
         // The widget template draws the rim. Let Windows own the accessible outline in high contrast.
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
@@ -61,7 +79,7 @@ internal sealed partial class ProPigWindow
             DwmSetWindowAttribute(hwnd, DwmBorderColor, ref border, sizeof(int));
         }
 
-        var material = !highContrast && opacity == 100 && options.Backdrop is WidgetBackdrop.Mica or WidgetBackdrop.Acrylic;
+        var material = !highContrast && !layered && options.Backdrop is WidgetBackdrop.Mica or WidgetBackdrop.Acrylic;
         var backdrop = material ? options.Backdrop == WidgetBackdrop.Mica ? 2 : 3 : 1;
         var visible = false;
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
@@ -74,18 +92,50 @@ internal sealed partial class ProPigWindow
         }
         var tint = WidgetCanvasColor;
         tint.A = HasMiraSkinFrame || ChromeAppearance.IsDark ? (byte)112 : (byte)219;
+        var backdropChanged = HasWidgetBackdrop != visible;
         SetValue(WidgetBackdropBrushPropertyKey, visible ? new SolidColorBrush(tint) : null);
         SetValue(HasWidgetBackdropPropertyKey, visible);
         if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target)
             target.BackgroundColor = visible ? Colors.Transparent : WidgetCanvasColor;
+        if (backdropChanged && widgetWeb is { } web) ApplyWebPresentation(web);
     }
 
-    private static void SetLayeredStyle(nint window, int style)
+    private void SetWidgetPointerStyle(nint window, int style, int desired)
     {
-        // WPF reserves this style for per-pixel opacity. Allow our single change for whole-window alpha.
-        if (!SetWindowSubclass(window, AllowLayeredStyle, LayeredStyleSubclass, 0)) return;
-        try { SetWindowLong(window, ExtendedStyle, style); }
-        finally { RemoveWindowSubclass(window, AllowLayeredStyle, LayeredStyleSubclass); }
+        // WPF clears the layered bit when it refreshes its render target (show, resize, monitor change).
+        // Preserve just our two bits after WPF processes WM_STYLECHANGING.
+        if (desired != 0 && widgetStyleSubclass == null)
+        {
+            widgetStyleSubclass = PreserveWidgetPointerStyle;
+            if (!SetWindowSubclass(window, widgetStyleSubclass, LayeredStyleSubclass, 0))
+            {
+                widgetStyleSubclass = null;
+                return;
+            }
+        }
+        widgetPointerStyle = desired;
+        if ((style & PointerStyleMask) != desired) SetWindowLong(window, ExtendedStyle, (style & ~PointerStyleMask) | desired);
+        if (desired == 0) RemoveWidgetStyleSubclass(window);
+    }
+
+    private nint PreserveWidgetPointerStyle(nint window, uint message, nint style, nint data, nuint id, nuint context)
+    {
+        if (message == NonClientDestroy) RemoveWidgetStyleSubclass(window);
+        var result = DefSubclassProc(window, message, style, data);
+        if (message == StyleChanging && style == ExtendedStyle && data != 0)
+        {
+            const int newStyleOffset = sizeof(int); // STYLESTRUCT.styleNew
+            var proposed = Marshal.ReadInt32(data, newStyleOffset);
+            Marshal.WriteInt32(data, newStyleOffset, (proposed & ~PointerStyleMask) | widgetPointerStyle);
+        }
+        return result;
+    }
+
+    private void RemoveWidgetStyleSubclass(nint window)
+    {
+        if (widgetStyleSubclass == null) return;
+        RemoveWindowSubclass(window, widgetStyleSubclass, LayeredStyleSubclass);
+        widgetStyleSubclass = null;
     }
 
     private static readonly DependencyPropertyKey WidgetBackdropBrushPropertyKey = DependencyProperty.RegisterReadOnly(
