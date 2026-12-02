@@ -12,7 +12,10 @@ internal sealed partial class HabitApp
     internal WidgetThemeResources ThemeResources { get; } = new(Application.Current);
     private readonly List<(WidgetTheme? Theme, RadioButton Option)> themeOptions = [];
     private readonly ComboBox accentOptions = new(), fontOptions = new();
-    private readonly TextBlock accentNotice = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+    private readonly ComboBoxItem unavailableAccent = new() { Content = "테마 기본값 (임시)", IsEnabled = false };
+    private readonly TextBlock accentNotice = new() {
+        Text = "저장한 강조색은 이 테마에서 사용할 수 없습니다.", TextWrapping = TextWrapping.Wrap, FontSize = 12
+    };
     private readonly Button clearUnusedAccent = new(), clearMissingFont = new();
     private readonly DispatcherTimer saveAppearance = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private IReadOnlyList<WidgetAccentVariant>? displayedAccents;
@@ -114,7 +117,7 @@ internal sealed partial class HabitApp
     private void QueueAppearanceSave(bool accentChanged)
     {
         var picker = accentChanged ? accentOptions : fontOptions;
-        if (updatingAppearance || picker.SelectedItem is not ComboBoxItem) return;
+        if (updatingAppearance || picker.SelectedItem is not ComboBoxItem { IsEnabled: true }) return;
         if (accentChanged) pendingAccent = true;
         else pendingFont = true;
         saveAppearance.Stop();
@@ -124,9 +127,11 @@ internal sealed partial class HabitApp
     private void SaveAppearance(Action<Choices>? change = null, bool refreshUi = true)
     {
         saveAppearance.Stop();
-        var accent = (accentOptions.SelectedItem as ComboBoxItem)?.Tag as string;
+        var accentItem = accentOptions.SelectedItem as ComboBoxItem;
+        var accent = accentItem?.Tag as string;
         var font = (fontOptions.SelectedItem as ComboBoxItem)?.Tag as string;
-        var saveAccent = pendingAccent && accent != ThemeResources.EffectiveAccent;
+        var saveAccent = pendingAccent && accentItem is { IsEnabled: true } &&
+            (accent == null ? choices.StoredAccent != null : accent != choices.AccentId);
         var saveFont = pendingFont && !string.Equals(font, choices.FontName, StringComparison.OrdinalIgnoreCase);
         pendingAccent = pendingFont = false;
         if (!saveAccent && !saveFont && change == null) return;
@@ -173,11 +178,19 @@ internal sealed partial class HabitApp
                 foreach (var option in available) AddOption(accentOptions, option.Preset.Label, option.Preset.Id);
                 displayedAccents = available;
             }
-            SelectOption(accentOptions, ThemeResources.EffectiveAccent);
+            var accentUnavailable = choices.StoredAccent != null && ThemeResources.EffectiveAccent == null;
+            if (accentUnavailable)
+            {
+                if (!accentOptions.Items.Contains(unavailableAccent)) accentOptions.Items.Add(unavailableAccent);
+                accentOptions.SelectedItem = unavailableAccent;
+            }
+            else
+            {
+                accentOptions.Items.Remove(unavailableAccent);
+                SelectOption(accentOptions, ThemeResources.EffectiveAccent);
+            }
             SelectOption(fontOptions, choices.FontName);
-            accentNotice.Text = choices.StoredAccent != null && ThemeResources.EffectiveAccent == null
-                ? "이 테마에서는 기본 강조색으로 표시됩니다." : "";
-            accentNotice.Visibility = accentNotice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            accentNotice.Visibility = accentUnavailable ? Visibility.Visible : Visibility.Collapsed;
             clearUnusedAccent.Visibility = accentNotice.Visibility;
             clearMissingFont.Visibility = fontListLoaded && choices.StoredFontFamily != null && fontOptions.SelectedIndex == 0
                 ? Visibility.Visible : Visibility.Collapsed;

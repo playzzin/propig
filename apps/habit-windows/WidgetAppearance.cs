@@ -63,9 +63,9 @@ internal static class WidgetAppearance
 
         Color Read(string role) => colors.TryGetValue(role, out var color) ? color : (Color)palette["GeuttunColor" + role];
         // Include the WPF surfaces used by its status text, working tabs, titlebar icons and separate focus outlines.
-        string[] text = ["Background", "Surface", "SurfaceRaised", "SurfaceSunken", "ChromeWeekdayActive"];
+        string[] text = ["Background", "Surface", "SurfaceRaised", "SurfaceSunken", "ChromeWeekdayActive", "ChromeRowSelected"];
         string[] controls = ["ChromeControlFill", "ChromeChoiceSelected", "ChromeRowHover", "ChromeTitleBar",
-            "ChromeTitleBarActive", "ChromeTitleBarEditing", "ChromeCheckFill", "ChromeScrollTrack", "ChromeRowSelected"];
+            "ChromeTitleBarActive", "ChromeTitleBarEditing", "ChromeCheckFill", "ChromeScrollTrack"];
         return Contrast(preset.Color, preset.Ink) >= 4.5 && text.All(role => Contrast(preset.Color, Read(role)) >= 4.5) &&
             Contrast(Read("TextSecondary"), Read("ChromeRowSelected")) >= 4.5 &&
             controls.All(role => Contrast(preset.Color, Read(role)) >= 3) &&

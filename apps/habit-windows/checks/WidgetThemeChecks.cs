@@ -73,7 +73,7 @@ internal static partial class WidgetThemeChecks
                 WidgetThemes.Resolve(null, null, "invalid") == WidgetTheme.NeonGlass,
                 "Theme resolution must prefer valid local, device, account and default values in order.");
             if (captures != null) Directory.CreateDirectory(Path.Combine(profile.FullName, "captures"));
-            foreach (var phase in new[] { "switch", "restore", "restore-default" })
+            foreach (var phase in new[] { "switch", "restore", "restore-default-accent", "restore-default" })
                 DesktopLayerChecks.RunOnFixtureDesktop($"--widget-theme-isolated {phase} \"{profile.FullName}\"");
             Check(store.Preferences().Theme == null && store.Preferences().WeeklyHabits && !SavedPreferences(profile.FullName).ContainsKey("Theme") &&
                 File.ReadAllText(path) == legacy.ToJsonString(), "Saved theme must preserve the imported preferences and original file.");
@@ -89,7 +89,7 @@ internal static partial class WidgetThemeChecks
 
     internal static void RunIsolated(string phase, string profile)
     {
-        if (!DesktopLayerChecks.OnFixtureDesktop() || phase is not ("switch" or "restore" or "restore-default"))
+        if (!DesktopLayerChecks.OnFixtureDesktop() || phase is not ("switch" or "restore" or "restore-default-accent" or "restore-default"))
             throw new InvalidOperationException("The theme fixture requires the isolated desktop launcher.");
         using var offline = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         offline.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -146,13 +146,27 @@ internal static partial class WidgetThemeChecks
             var (accent, font) = OpenAppearance(app.MainWindow);
             Check(((ComboBoxItem)accent.SelectedItem).Tag as string == "plum" && ((ComboBoxItem)font.SelectedItem).Tag as string == FixtureFont,
                 "The reopened manager must display the restored appearance.");
-            accent.SelectedIndex = font.SelectedIndex = 0;
+            Console.WriteLine($"PASS saved Paper, Plum accent, {FixtureFont} and placements restored in a fresh offline Windows process.");
+            await CheckExplicitDefaultAccent(app.MainWindow, controller, accent, profile);
+            return;
+        }
+        if (phase == "restore-default-accent")
+        {
+            Check((string)system.FindResource("GeuttunThemeId") == "paper" && controller.ThemeResources.EffectiveAccent == null &&
+                !SavedPreferences(profile).ContainsKey("Accent") &&
+                system.FontFamily.Source.StartsWith(FixtureFont + ",", StringComparison.OrdinalIgnoreCase),
+                "An explicit default accent must survive an offline restart in the original compatible theme.");
+            controller.ActivatePanel("main");
+            var (accent, font) = OpenAppearance(app.MainWindow);
+            Check(accent.SelectedIndex == 0 && ((ComboBoxItem)font.SelectedItem).Tag as string == FixtureFont,
+                "The reopened manager must display the default accent and keep the selected font.");
+            font.SelectedIndex = 0;
             var inherit = ThemeChoice(app.MainWindow, "기본값 따르기");
             Click(inherit);
             Check(inherit.IsChecked == true && (string)clock.FindResource("GeuttunThemeId") == "neon-glass" &&
                 new[] { "Theme", "Accent", "FontFamily" }.All(key => !SavedPreferences(profile).ContainsKey(key)),
                 "Returning to product defaults must clear the explicit values.");
-            Console.WriteLine($"PASS saved Paper, Plum accent, {FixtureFont} and placements restored in a fresh offline Windows process.");
+            Console.WriteLine("PASS choosing the default in the WPF accent picker clears the saved incompatible accent across theme changes and an offline restart.");
             return;
         }
         if (phase == "restore-default")

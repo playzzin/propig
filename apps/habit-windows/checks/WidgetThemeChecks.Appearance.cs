@@ -1,5 +1,8 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -82,9 +85,13 @@ internal static partial class WidgetThemeChecks
             await Idle();
             var options = controller.ThemeResources.AccentOptions;
             var theme = WidgetThemes.Parse(themeId)!.Value;
-            Check(options.Count >= 2 && accent.Items.Count == options.Count + 1 &&
-                options.Select(variant => variant.Preset.Id).SequenceEqual(WidgetAppearance.CommonAccentIds(theme)),
-                "The native choices must match the shared manifest after checking actual WPF contrast.");
+            var manifest = WidgetAppearance.CommonAccentIds(theme);
+            Check(options.Count >= 2 && options.Select(variant => variant.Preset.Id).SequenceEqual(manifest) &&
+                accent.Items.OfType<ComboBoxItem>().Where(item => item.IsEnabled).Select(item => item.Tag as string)
+                    .SequenceEqual(new string?[] { null }.Concat(manifest)),
+                $"The selectable {themeId} IDs and order must match the shared manifest after checking actual WPF contrast.");
+            Check(theme != WidgetTheme.NeonGlass || !manifest.Contains("violet"),
+                "Neon Glass must exclude violet because accented text on the selected row is below 4.5:1.");
             foreach (var variant in options)
             {
                 var preset = variant.Preset;
@@ -105,8 +112,10 @@ internal static partial class WidgetThemeChecks
                     WidgetAppearance.Contrast(preset.Color, variant.Colors["ChromeTitleBarEditing"]) >= 3 &&
                     ColorOf(skin.Foreground) == deviceColor && WidgetAppearance.Contrast(deviceColor, mira.ChromeAppearance.DeviceCanvas) >= 4.5,
                     "Edit titlebar icons and the MiraBox skin must remain legible.");
-                Check(WidgetAppearance.Contrast(ColorOf(rowStatus.Foreground), ColorOf(Part<Border>(selectedRow, "Row").Background)) >= 4.5,
-                    "The selected row's secondary label must remain readable on the shared accent tint.");
+                var rowBackground = ColorOf(Part<Border>(selectedRow, "Row").Background);
+                Check(WidgetAppearance.Contrast(preset.Color, rowBackground) >= 4.5 &&
+                    WidgetAppearance.Contrast(ColorOf(rowStatus.Foreground), rowBackground) >= 4.5,
+                    "The selected row must meet both the shared accent-text contract and the native secondary-label contrast.");
                 Check(order.SequenceEqual(WindowOrder(handles)) && active == GetActiveWindow() &&
                     bounds == (clock.WidgetBounds, system.WidgetBounds) && nativeBody.LayoutTransform.Value == scale &&
                     system.Topmost && system.WindowState == WindowState.Normal && clock.IsEditingLayout &&
@@ -124,15 +133,6 @@ internal static partial class WidgetThemeChecks
 
         accent.SelectedItem = Option(accent, "plum");
         await WaitForAppearanceSave(profile, "Accent", "plum");
-        Click(ThemeChoice(manager, "네온 글래스"));
-        await Idle();
-        Check(controller.ThemeResources.EffectiveAccent == null && SavedPreferences(profile)["Accent"]!.GetValue<string>() == "plum" &&
-            ColorOf(done.Background) == (Color)manager.FindResource("GeuttunColorAccent"),
-            "An incompatible saved accent must fall back and remain available when its theme returns.");
-        Click(ThemeChoice(manager, "페이퍼"));
-        await Idle();
-        Check(controller.ThemeResources.EffectiveAccent == "plum" && ((ComboBoxItem)accent.SelectedItem).Tag as string == "plum",
-            "Returning to a compatible theme must restore the accent automatically.");
         var selected = ColorOf(done.Background);
         controller.ThemeResources.UpdateSystemColors(new(Colors.Black, Colors.White, Colors.Black, Colors.Yellow, Colors.Black));
         await Idle();
@@ -160,7 +160,60 @@ internal static partial class WidgetThemeChecks
         };
     }
 
-    private static async Task WaitForAppearanceSave(string profile, string key, string value)
+    private static async Task CheckExplicitDefaultAccent(Window manager, HabitApp controller, ComboBox accent, string profile)
+    {
+        var neon = ThemeChoice(manager, "네온 글래스");
+        var paper = ThemeChoice(manager, "페이퍼");
+        var popup = (IExpandCollapseProvider)new ComboBoxAutomationPeer(accent).GetPattern(PatternInterface.ExpandCollapse);
+        var capture = Directory.Exists(Path.Combine(profile, "captures"));
+        Click(neon);
+        await Idle();
+        Focus(manager, accent);
+        var defaultItem = (ComboBoxItem)accent.Items[0];
+        Check(accent.SelectedItem is ComboBoxItem { IsEnabled: false } &&
+            defaultItem.IsEnabled && controller.ThemeResources.EffectiveAccent == null &&
+            ColorOf((Brush)manager.FindResource("HabitMint")) == (Color)manager.FindResource("GeuttunColorAccent") &&
+            SavedPreferences(profile)["Accent"]?.GetValue<string>() == "plum",
+            "Fallback must display the default palette while preserving the stored incompatible accent.");
+
+        popup.Expand();
+        await Idle();
+        Check(Part<Popup>(accent, "PART_Popup") is { IsOpen: true } && defaultItem.IsVisible && !defaultItem.IsSelected,
+            "Opening the accent popup must leave default visible and available as a separate choice.");
+        if (capture) Capture(manager, profile, "accent-temporary-fallback");
+        popup.Collapse();
+        await Idle();
+        Check(!accent.IsDropDownOpen && SavedPreferences(profile)["Accent"]?.GetValue<string>() == "plum",
+            "Opening and dismissing the popup must preserve the stored accent.");
+        Click(paper);
+        Check(controller.ThemeResources.EffectiveAccent == "plum" && accent.SelectedItem == Option(accent, "plum"),
+            "Returning to a compatible theme before an explicit reset must restore the accent.");
+
+        Click(neon);
+        await Idle();
+        Focus(manager, accent);
+        popup.Expand();
+        await Idle();
+        Press(Key.Home);
+        Check(accent.IsDropDownOpen && SavedPreferences(profile)["Accent"]?.GetValue<string>() == "plum",
+            "Navigating to the default in the open popup must wait for confirmation before saving.");
+        Press(Key.Enter);
+        await WaitForAppearanceSave(profile, "Accent", null);
+        Check(!accent.IsDropDownOpen && accent.SelectedIndex == 0 && !SavedPreferences(profile).ContainsKey("Accent"),
+            "Explicitly choosing the default from the popup with the keyboard must clear the saved incompatible accent.");
+        Click(paper);
+        await Idle();
+        Check((string)manager.FindResource("GeuttunThemeId") == "paper" && controller.ThemeResources.EffectiveAccent == null &&
+            accent.SelectedIndex == 0 && !SavedPreferences(profile).ContainsKey("Accent"),
+            "An explicit default must survive returning to the previously compatible theme.");
+        if (capture) Capture(manager, profile, "accent-explicit-default");
+
+        void Press(Key key) => accent.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(accent)!, 0, key)
+            { RoutedEvent = Keyboard.KeyDownEvent });
+        async Task Idle() => await manager.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+    }
+
+    private static async Task WaitForAppearanceSave(string profile, string key, string? value)
     {
         for (var remaining = 80; SavedPreferences(profile)[key]?.GetValue<string>() != value; remaining--)
         {
