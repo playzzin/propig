@@ -318,6 +318,11 @@ firebase emulators:exec --only auth,firestore --project demo-propig-android-appl
 # Auth·Firestore 에뮬레이터(demo-propig-local)와 NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS=true 개발 서버가 필요하다. 파일 머리말 참고
 GEUTTUN_QA_BASE_URL=http://127.0.0.1:<port> node scripts/verify-geuttun-control-tower-browser.mjs
 
+# 4단계 마지막 왕복(수동, Windows): 웹 화면 요청 → 실제 그뚠뎃 WPF 적용 → 웹 '적용됨', 로컬 편집 충돌 → '거절됨'과 이유
+# Auth 19174·Firestore 8191 에뮬레이터(demo-propig-local), 위 개발 서버, WidgetChecks Release가 필요하다. 파일 머리말 참고
+GEUTTUN_QA_BASE_URL=http://127.0.0.1:<port> GEUTTUN_WINDOWS_FIXTURE_DLL=<ProPig.WidgetChecks.dll> GEUTTUN_QA_OUT=<폴더> \
+  node scripts/verify-geuttun-browser-windows-roundtrip.mjs
+
 # Windows 업로드 검사(게스트·debounce·하트비트·오프라인 재시도·허용 필드)
 dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release
 ```

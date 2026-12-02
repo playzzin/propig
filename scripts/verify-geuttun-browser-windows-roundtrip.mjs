@@ -1,0 +1,323 @@
+// 그뚠 4단계 마지막 왕복(수동 실행): 웹 관제탑(/propig/manage) 화면에서 요청을 보내고, 실제 그뚠뎃 WPF(WidgetChecks
+// --windows-control-fixture, 격리 데스크톱·격리 프로필)가 같은 요청 ID를 적용해 웹이 '적용됨'으로, 로컬 편집과 충돌한
+// 요청은 '거절됨'과 이유로 바뀌는지 Chromium에서 확인한다. 로컬 Auth·Firestore 에뮬레이터와 합성 계정만 쓴다.
+//
+// 준비(Windows):
+//   1. Auth 에뮬레이터 127.0.0.1:19174, Firestore 에뮬레이터 127.0.0.1:8191 (프로젝트 demo-propig-local, DB pppp,
+//      저장소 firestore.rules). WPF 검사기가 이 두 포트만 허용하므로 포트는 고정이다.
+//   2. 개발 서버: NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS=true NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-propig-local
+//      NEXT_PUBLIC_FIREBASE_API_KEY=demo-key next dev -H 127.0.0.1 -p <port>
+//      (브라우저 안에서 기본 에뮬레이터 포트 19099/18080 요청을 19174/8191로 옮긴다. 기본 포트로 가는 요청이 보이면 멈춘다.)
+//   3. dotnet build apps/habit-windows/checks/WidgetChecks.csproj -c Release
+//   4. GEUTTUN_QA_BASE_URL=http://127.0.0.1:<port> GEUTTUN_WINDOWS_FIXTURE_DLL=<ProPig.WidgetChecks.dll>
+//      GEUTTUN_QA_OUT=<빈 폴더> node scripts/verify-geuttun-browser-windows-roundtrip.mjs
+// 결과: <out>/roundtrip.json(요청 ID·사본 버전 전후), pending/applied/rejected 스크린샷, windows-wpf-fixture.log.
+// 스크린샷의 기기 이름은 합성 별칭(QA Windows PC)이고 계정은 example.test 합성 계정이다.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { hostname, userInfo } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { deleteApp, initializeApp } from 'firebase/app';
+import * as firestore from 'firebase/firestore';
+import { chromium } from 'playwright-core';
+
+assert.equal(process.platform, 'win32', 'The real WPF fixture runs on Windows');
+const baseUrl = (process.env.GEUTTUN_QA_BASE_URL ?? '').replace(/\/$/, '');
+assert.ok(/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(baseUrl), 'GEUTTUN_QA_BASE_URL must be a local dev server');
+assert.ok(process.env.GEUTTUN_WINDOWS_FIXTURE_DLL && process.env.GEUTTUN_QA_OUT, 'GEUTTUN_WINDOWS_FIXTURE_DLL and GEUTTUN_QA_OUT are required');
+const dll = resolve(process.env.GEUTTUN_WINDOWS_FIXTURE_DLL);
+const out = resolve(process.env.GEUTTUN_QA_OUT);
+const dotnet = process.env.GEUTTUN_WINDOWS_DOTNET || 'dotnet';
+const chromePath = process.env.CHROME_PATH ?? ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe']
+  .find(path => existsSync(path));
+assert.ok(chromePath, 'Chrome or Chromium is required (CHROME_PATH)');
+const projectId = 'demo-propig-local';
+const authPort = 19174;
+const firestorePort = 8191;
+const alias = 'QA Windows PC';
+await mkdir(out, { recursive: true });
+const temporary = await mkdtemp(join(out, 'wpf-'));
+
+firestore.setLogLevel('silent');
+const { doc, getDocFromServer } = firestore;
+const email = `qa-${randomUUID().slice(0, 8)}@example.test`;
+const password = 'Fixture-only-' + randomUUID().slice(0, 8);
+const deviceId = randomUUID().replaceAll('-', '');
+const authUrl = `http://127.0.0.1:${authPort}/identitytoolkit.googleapis.com/v1`;
+const signUp = await fetch(`${authUrl}/accounts:signUp?key=demo-key`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }),
+});
+assert.equal(signUp.status, 200, 'auth emulator sign-up');
+const { localId: uid, refreshToken } = await signUp.json();
+const session = await (await fetch(`${authUrl}/accounts:signInWithPassword?key=demo-key`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }),
+})).json();
+assert.ok(session.idToken, 'auth emulator sign-in');
+
+const app = initializeApp({ projectId, apiKey: 'demo-key', appId: 'demo-roundtrip' }, randomUUID());
+const db = firestore.getFirestore(app, 'pppp');
+firestore.connectFirestoreEmulator(db, '127.0.0.1', firestorePort, { mockUserToken: { sub: uid } });
+const deviceRef = doc(db, 'users', uid, 'devices', deviceId);
+const calendarRef = doc(deviceRef, 'widgets', 'calendar');
+const requestRef = (id) => doc(deviceRef, 'changeRequests', id);
+const slotRef = (id) => doc(deviceRef, 'changeSlots', id);
+const evidence = {
+  projectId, databaseId: 'pppp', ports: { auth: authPort, firestore: firestorePort, web: Number(new URL(baseUrl).port) },
+  syntheticUid: uid, deviceId, cases: {},
+};
+const secrets = [hostname(), userInfo().username].filter(value => value && value.length >= 3);
+
+// --- Real WPF (WidgetChecks hosts the product HabitApp on an isolated desktop) -----------------------
+let processRun = null;
+let sequence = 0;
+let processLog = '';
+
+async function startWindows() {
+  await writeFile(join(temporary, 'session.fixture.json'), JSON.stringify({ uid, device: deviceId, refresh: refreshToken, sequence: String(sequence), project: projectId, alias }));
+  const child = spawn(dotnet, [dll, '--windows-control-fixture', temporary], { windowsHide: true });
+  child.stdout.on('data', data => { processLog += data; });
+  child.stderr.on('data', data => { processLog += data; });
+  processRun = { child, exited: new Promise((done, fail) => { child.once('error', fail); child.once('close', done); }) };
+  evidence.wpfPids = [...(evidence.wpfPids ?? []), child.pid];
+  return waitFor('ready-' + sequence);
+}
+
+async function stopWindows() {
+  if (!processRun || processRun.child.exitCode != null) return;
+  await step('stop');
+  assert.equal(await processRun.exited, 0, processLog);
+  processRun = null;
+}
+
+async function step(mode = 'sync') {
+  const id = sequence++;
+  const path = join(temporary, 'command-' + id + '.json');
+  await writeFile(path + '.tmp', JSON.stringify({ mode }));
+  await rename(path + '.tmp', path);
+  return waitFor('result-' + id);
+}
+
+async function waitFor(name) {
+  for (let tries = 0; tries < 1500; tries++) {
+    try { return JSON.parse(await readFile(join(temporary, name + '.json'), 'utf8')); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (processRun.child.exitCode != null || processRun.child.signalCode != null) throw new Error(processLog || 'WPF exited.');
+    await pause(40);
+  }
+  throw new Error('Waiting for ' + name + '\n' + processLog);
+}
+
+async function read(ref) {
+  const snapshot = await getDocFromServer(ref);
+  assert.ok(snapshot.exists(), ref.path);
+  return snapshot.data();
+}
+
+async function openRequest(slot) {
+  for (let tries = 0; tries < 100; tries++) {
+    const snapshot = await getDocFromServer(slotRef(slot));
+    if (snapshot.exists() && snapshot.data().requestId) return snapshot.data().requestId;
+    await pause(100);
+  }
+  throw new Error('No request in slot ' + slot);
+}
+
+const summary = (record) => ({
+  status: record.status, reason: record.reason ?? null, target: record.target, widgetId: record.widgetId ?? null,
+  baseVersion: record.baseVersion, appliedVersion: record.appliedVersion ?? null, changes: record.changes,
+  requestedAt: record.requestedAt?.toDate().toISOString(), resolvedAt: record.resolvedAt?.toDate().toISOString() ?? null,
+});
+
+// --- Browser ------------------------------------------------------------------------------------
+const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+evidence.browser = { name: 'chromium', version: browser.version() };
+const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, locale: 'ko-KR' });
+// The dev server's emulator defaults (19099/18080) are moved to the fixture ports inside the page.
+await context.addInitScript(({ auth, store }) => {
+  const swap = (url) => typeof url === 'string'
+    ? url.replace('127.0.0.1:19099', `127.0.0.1:${auth}`).replace('127.0.0.1:18080', `127.0.0.1:${store}`)
+    : url;
+  const open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) { return open.call(this, method, swap(String(url)), ...rest); };
+  const nativeFetch = window.fetch;
+  window.fetch = (input, init) => {
+    if (input instanceof Request) {
+      const bodyless = input.method === 'GET' || input.method === 'HEAD';
+      return (bodyless ? Promise.resolve(undefined) : input.arrayBuffer()).then(body => nativeFetch(swap(input.url), {
+        method: input.method, headers: input.headers, body, credentials: input.credentials, signal: input.signal, ...init,
+      }));
+    }
+    return nativeFetch(swap(String(input)), init);
+  };
+}, { auth: authPort, store: firestorePort });
+let strayRequest = null;
+context.on('request', request => {
+  if (/127\.0\.0\.1:(19099|18080)\//.test(request.url())) strayRequest ??= request.url();
+});
+const page = await context.newPage();
+const pageErrors = [];
+page.on('pageerror', error => pageErrors.push(error.message));
+
+async function signIn() {
+  await page.goto(`${baseUrl}/robots.txt`, { waitUntil: 'domcontentloaded' }).catch(() => {});
+  await page.evaluate(async ({ userId, userEmail, tokens }) => {
+    const user = {
+      uid: userId, email: userEmail, emailVerified: false, isAnonymous: false,
+      providerData: [{ providerId: 'password', uid: userEmail, displayName: null, email: userEmail, phoneNumber: null, photoURL: null }],
+      stsTokenManager: { refreshToken: tokens.refreshToken, accessToken: tokens.idToken, expirationTime: Date.now() + 50 * 60 * 1000 },
+      createdAt: String(Date.now()), lastLoginAt: String(Date.now()), apiKey: 'demo-key', appName: '[DEFAULT]',
+    };
+    await new Promise((done, fail) => {
+      const open = indexedDB.open('firebaseLocalStorageDb', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('firebaseLocalStorage', { keyPath: 'fbase_key' });
+      open.onerror = () => fail(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('firebaseLocalStorage', 'readwrite');
+        tx.objectStore('firebaseLocalStorage').put({ fbase_key: 'firebase:authUser:demo-key:[DEFAULT]', value: user });
+        tx.oncomplete = () => { open.result.close(); done(); };
+        tx.onerror = () => fail(tx.error);
+      };
+    });
+  }, { userId: uid, userEmail: email, tokens: session });
+}
+
+async function shot(name, focus) {
+  await focus.evaluate(element => element.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(200);
+  const text = await page.locator('body').innerText();
+  for (const secret of secrets) assert.ok(!text.toLowerCase().includes(secret.toLowerCase()), `${name}: page shows a local machine or user name`);
+  const path = join(out, name);
+  await page.screenshot({ path, fullPage: false });
+  (evidence.screenshots ??= []).push(name);
+}
+
+const detail = `${baseUrl}/propig/manage/devices/detail?id=${deviceId}`;
+const themeSection = () => page.locator('section', { has: page.getByRole('heading', { name: '기기 테마' }) });
+const calendarForm = () => page.locator('form', { has: page.getByRole('heading', { name: '달력 옵션' }) });
+
+try {
+  await signIn();
+  // Compile the dev routes before the WPF fixture's two-minute command window starts.
+  await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('연결된 기기').first().waitFor({ timeout: 180_000 });
+  await page.goto(detail, { waitUntil: 'domcontentloaded' });
+  await page.waitForLoadState('networkidle', { timeout: 180_000 }).catch(() => {});
+
+  // ---- Success: device theme + accent ------------------------------------------------------------
+  const ready = await startWindows();
+  await step(); // Registration and restored windows settle.
+  const startDevice = await read(deviceRef);
+  assert.equal(startDevice.kind, 'windows');
+  assert.equal(startDevice.reportedName, alias);
+  assert.equal(startDevice.theme, 'minimal');
+  evidence.wpfReady = { pending: ready.pending, deviceTheme: ready.deviceTheme, calendarOpen: ready.calendarOpen };
+
+  await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' });
+  await page.getByText(/1 \/ 1/).first().waitFor({ timeout: 60_000 });
+  await page.getByRole('link', { name: /내 기기/ }).first().click();
+  await page.getByText(alias).first().waitFor({ timeout: 60_000 });
+  await shot('01-manage-device-list.png', page.getByText(alias).first());
+  await page.getByText(alias).first().click();
+  await page.waitForURL(/\/propig\/manage\/devices\/detail\?id=/, { timeout: 30_000 }).catch(async () => { await page.goto(detail, { waitUntil: 'domcontentloaded' }); });
+  assert.ok(page.url().includes(deviceId), 'the Windows device detail is open');
+  await themeSection().getByRole('combobox', { name: '기기 테마' }).waitFor({ timeout: 60_000 });
+
+  const baseSettings = startDevice.settingsVersion ?? 0;
+  await themeSection().getByRole('combobox', { name: '기기 테마' }).selectOption('paper');
+  await themeSection().getByRole('combobox', { name: '강조색' }).selectOption('plum');
+  await themeSection().getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+  await page.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+  const themeId = await openRequest('device');
+  const themePending = await read(requestRef(themeId));
+  assert.equal(themePending.status, 'pending');
+  assert.equal(themePending.baseVersion, baseSettings);
+  await themeSection().getByText('기기 대기 중').waitFor({ timeout: 15_000 });
+  await shot('02-device-theme-pending.png', themeSection().getByText('기기 대기 중'));
+
+  const applied = await step();
+  const themeDone = await read(requestRef(themeId));
+  const afterDevice = await read(deviceRef);
+  assert.equal(themeDone.status, 'applied', JSON.stringify(themeDone));
+  assert.equal(themeDone.appliedVersion, baseSettings + 1);
+  assert.equal(afterDevice.settingsVersion, baseSettings + 1);
+  assert.equal(afterDevice.theme, 'paper');
+  assert.equal(afterDevice.accent, 'plum');
+  assert.ok(themeDone.resolvedAt.isEqual(afterDevice.lastSeenAt), 'applied and the device copy share one commit');
+  assert.equal(applied.deviceTheme?.Theme, 'paper', 'the WPF host holds the requested device theme');
+  assert.equal(applied.pending, null, 'no request staged on the device after applying');
+  await themeSection().getByText('적용됨').waitFor({ timeout: 20_000 });
+  await shot('03-device-theme-applied.png', themeSection().getByText('적용됨'));
+  const idle = await step();
+  const settled = await read(deviceRef);
+  assert.equal(settled.settingsVersion, baseSettings + 1, 'a later heartbeat does not raise the version again');
+  assert.equal((await read(requestRef(themeId))).appliedVersion, baseSettings + 1);
+  evidence.cases.success = {
+    requestId: themeId, request: summary(themeDone),
+    settingsVersion: { before: baseSettings, afterApply: afterDevice.settingsVersion, afterNextHeartbeat: settled.settingsVersion },
+    device: { theme: afterDevice.theme, accent: afterDevice.accent },
+    wpf: { deviceTheme: applied.deviceTheme, pending: applied.pending, nextHeartbeatReads: idle.reads },
+  };
+  console.log(`PASS web device theme ${themeId}: pending → WPF applied → 적용됨; settingsVersion ${baseSettings} → ${baseSettings + 1} once`);
+  await stopWindows();
+
+  // ---- Rejection: the calendar moved on the PC after the web read its copy ----------------------
+  await startWindows();
+  await step();
+  const calendarBefore = await read(calendarRef);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '달력' }).first().click({ timeout: 60_000 });
+  await calendarForm().locator('input[type="range"]').fill('60');
+  await calendarForm().getByRole('button', { name: '옵션 요청 보내기' }).click();
+  await page.getByText(/달력 옵션 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+  const rejectId = await openRequest('widget-calendar');
+  assert.notEqual(rejectId, themeId);
+  const rejectPending = await read(requestRef(rejectId));
+  assert.equal(rejectPending.status, 'pending');
+  assert.equal(rejectPending.baseVersion, calendarBefore.version);
+  await calendarForm().getByText('기기 대기 중').waitFor({ timeout: 15_000 });
+  await shot('04-calendar-options-pending.png', calendarForm().getByText('기기 대기 중'));
+
+  const edited = await step('edit'); // The user drags the calendar on the PC before this request arrives.
+  const rejected = await read(requestRef(rejectId));
+  const calendarAfter = await read(calendarRef);
+  assert.equal(rejected.status, 'rejected', JSON.stringify(rejected));
+  assert.equal(rejected.reason, 'conflict');
+  assert.equal(calendarAfter.version, calendarBefore.version + 1, 'only the local edit raised the copy');
+  assert.notEqual(calendarAfter.opacity, 60, 'the rejected opacity was not applied');
+  await calendarForm().getByText('거절됨').waitFor({ timeout: 20_000 });
+  await calendarForm().getByText(/먼저 바뀌었습니다/).waitFor({ timeout: 5_000 });
+  await shot('05-calendar-options-rejected.png', calendarForm().getByText('거절됨'));
+  evidence.cases.rejected = {
+    requestId: rejectId, request: summary(rejected),
+    widgetVersion: { base: calendarBefore.version, afterLocalEdit: calendarAfter.version },
+    wpf: { opacity: edited.opacity, pending: edited.pending },
+  };
+  console.log(`PASS web calendar options ${rejectId}: local WPF edit first → 거절됨 (conflict) with the reason shown`);
+  await stopWindows();
+
+  assert.equal(strayRequest, null, 'request to a default emulator port: ' + strayRequest);
+  assert.deepEqual(pageErrors, [], 'page errors');
+  await writeFile(join(out, 'roundtrip.json'), JSON.stringify(evidence, null, 2) + '\n');
+  console.log('PASS browser → Firestore → real Windows WPF → Firestore → browser (applied and rejected)');
+} catch (error) {
+  await page.screenshot({ path: join(out, 'failure.png') }).catch(() => {});
+  let text = await page.locator('body').innerText().catch(() => '');
+  for (const secret of secrets) text = text.replaceAll(secret, '<redacted>');
+  console.error('Page at failure:', page.url());
+  console.error(text.slice(0, 3000));
+  throw error;
+} finally {
+  if (processRun && processRun.child.exitCode == null && processRun.child.signalCode == null) {
+    try { await stopWindows(); } catch { processRun.child.kill(); await processRun.exited.catch(() => {}); }
+  }
+  let log = processLog;
+  for (const secret of secrets) log = log.replaceAll(secret, '<redacted>');
+  await writeFile(join(out, 'windows-wpf-fixture.log'), log);
+  await rm(temporary, { recursive: true, force: true });
+  await browser.close();
+  await deleteApp(app);
+}
