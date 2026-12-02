@@ -53,7 +53,11 @@ internal sealed partial class HabitApp
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         ApplyWidgetTheme();
-        try { savedLayout = layoutStore.ReadOrUpdate(); }
+        try
+        {
+            savedLayout = layoutStore.ReadOrUpdate();
+            layoutStore.MigratePresets(savedLayout);
+        }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             System.Diagnostics.Trace.TraceWarning("Could not read desktop widget layout: {0}", error.Message);

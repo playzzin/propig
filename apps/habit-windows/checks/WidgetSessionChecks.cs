@@ -291,7 +291,7 @@ internal static partial class WidgetSessionChecks
         var proxy = "http://" + offline.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
-        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare" or "layout-account")
+        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare" or "layout-account" or "layout-memos")
         {
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
@@ -350,8 +350,8 @@ internal static partial class WidgetSessionChecks
                     return;
                 }
                 var memoRestart = phase is "memo-prepare" or "memo-restore";
-                var memoFixture = account && (memoRestart || phase is "manage" or "memo-close" or "teardown" or "restore" or "empty");
-                if (memoFixture || phase is "manage" or "presets") ServeWidgetFixture(account);
+                var memoFixture = account && (memoRestart || phase is "manage" or "memo-close" or "teardown" or "restore" or "empty" or "layout-memos");
+                if (memoFixture || phase is "manage" or "presets") ServeWidgetFixture(account, layoutMemoList: phase == "layout-memos");
                 var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null);
                 controller.Attach(app, startup: phase is not ("manage" or "offline-manage") && !layoutFixture);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
@@ -768,14 +768,15 @@ internal static partial class WidgetSessionChecks
         """;
 
     // Attach before the first navigation. Hosted runners can show an offline error page or keep retrying a blocked proxy.
-    private static void ServeWidgetFixture(bool account)
+    private static void ServeWidgetFixture(bool account, bool layoutMemoList = false)
     {
         EventManager.RegisterClassHandler(typeof(WebView2), FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
         {
             var view = (WebView2)sender;
             var title = Window.GetWindow(view)?.Title;
-            var guestJournal = !account && title is GuestMemoTitle or GuestTodoTitle;
-            if (title != OfflineTodoTitle && !guestJournal && !(account &&
+            var journalFixture = (!account && title is GuestMemoTitle or GuestTodoTitle) ||
+                (layoutMemoList && title == GuestMemoTitle);
+            if (title != OfflineTodoTitle && !journalFixture && !(account &&
                 title?.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal) == true)) return;
             view.CoreWebView2InitializationCompleted += (_, ready) =>
             {
@@ -792,7 +793,7 @@ internal static partial class WidgetSessionChecks
                         _ => uri.StartsWith(FirebaseHabits.WebOrigin + "/propig/desktop/memo?note=", StringComparison.Ordinal),
                     };
                     if (!match) return;
-                    var html = title == OfflineTodoTitle ? PcVisibilityHtml : guestJournal ? GuestJournalHtml : MemoHtml;
+                    var html = title == OfflineTodoTitle ? PcVisibilityHtml : journalFixture ? GuestJournalHtml : MemoHtml;
                     request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)), 200, "OK",
                         "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
                 };

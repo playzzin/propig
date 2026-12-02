@@ -13,7 +13,8 @@ internal sealed class WidgetSettingsFile<T>(string path) where T : class
     private readonly string mutexName = "ProPig.WidgetLayout." + Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
 
-    internal T ReadOrUpdate(Func<T> create, Action<T>? change = null, bool persistNew = false, bool replaceInvalid = false)
+    internal T ReadOrUpdate(Func<T> create, Action<T>? change = null, bool persistNew = false, bool replaceInvalid = false,
+        Action<T>? inspect = null, Action<T>? afterWrite = null)
     {
         using var mutex = new Mutex(false, mutexName,
             new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = false });
@@ -37,6 +38,7 @@ internal sealed class WidgetSettingsFile<T>(string path) where T : class
             }
             else settings = create();
 
+            inspect?.Invoke(settings);
             change?.Invoke(settings);
             if (change != null || !exists && persistNew)
             {
@@ -48,6 +50,7 @@ internal sealed class WidgetSettingsFile<T>(string path) where T : class
                     writer.Flush(flushToDisk: true);
                 }
                 File.Move(temporary, path, overwrite: true);
+                afterWrite?.Invoke(settings);
             }
             return settings;
         }

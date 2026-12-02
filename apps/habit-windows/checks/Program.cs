@@ -25,6 +25,7 @@ if (args is ["--widget-placement-isolated"])
 }
 if (args is ["--widget-layout-presets"])
 {
+    WidgetPlacementChecks.Run();
     WidgetSessionChecks.CheckSavedLayouts();
     return;
 }

@@ -13,6 +13,7 @@ internal sealed partial class HabitApp
 
     private FrameworkElement? starterLayout;
     private bool applyingSavedLayout;
+    private const string ShowHiddenBeforeApplying = "위젯을 모두 숨긴 상태입니다. 트레이 메뉴의 ‘숨긴 위젯 모두 표시’를 선택한 뒤 배치를 적용해 주세요.";
 
     private bool CanShowStarterLayout =>
         SessionRestored && savedLayout.OfferStarterLayout && trackedPlacements.Count == 0;
@@ -122,9 +123,9 @@ internal sealed partial class HabitApp
                 notice.Text = "배치 파일을 읽거나 저장하지 못했습니다. 다시 시도해 주세요.";
             }
         }
-        void Refresh(DesktopLayout layout, string? selected = null)
+        void Refresh(IEnumerable<WidgetLayoutPreset> layouts, string? selected = null)
         {
-            var presets = WidgetLayoutPreset.Read(layout, uid).OrderBy(preset => preset.Name != WidgetLayoutPreset.PreviousName)
+            var presets = layouts.OrderBy(preset => preset.Name != WidgetLayoutPreset.PreviousName)
                 .ThenBy(preset => preset.Name, StringComparer.CurrentCulture).ToArray();
             list.ItemsSource = presets;
             list.SelectedItem = presets.FirstOrDefault(preset => WidgetLayoutPreset.Names.Equals(preset.Name, selected))
@@ -135,15 +136,15 @@ internal sealed partial class HabitApp
             var title = name.Text.Trim();
             if (!WidgetLayoutPreset.ValidName(title) || WidgetLayoutPreset.Names.Equals(title, WidgetLayoutPreset.PreviousName))
                 throw new LayoutActionException("다른 배치 이름을 입력해 주세요.");
-            var preset = CaptureLayoutPreset(title);
+            var preset = CaptureLayoutPreset(title, WidgetPresetDisplay.Order(ProPigWindow.WidgetMonitors(identifyDisplays: true)));
             if (preset.Windows.Count == 0) throw new LayoutActionException("먼저 저장할 위젯을 열어 주세요.");
-            ChangeSavedLayouts(uid, presets =>
+            var updated = layoutStore.EditPresets(uid, presets =>
             {
                 if (presets.Any(item => WidgetLayoutPreset.Names.Equals(item.Name, title)))
                     throw new LayoutActionException("이 이름으로 저장한 배치가 있습니다. 다른 이름을 입력해 주세요.");
                 presets.Add(preset);
             });
-            Refresh(savedLayout, title);
+            Refresh(updated, title);
             name.Clear();
             notice.Text = $"‘{title}’ 배치를 저장했습니다.";
         }));
@@ -153,7 +154,7 @@ internal sealed partial class HabitApp
             try { ApplySavedLayout(uid, selected.Name); }
             catch (LayoutActionException)
             {
-                Refresh(savedLayout, selected.Name);
+                Refresh(layoutStore.ReadPresets(uid), selected.Name);
                 throw;
             }
             dialog.Close();
@@ -161,8 +162,8 @@ internal sealed partial class HabitApp
         var remove = LayoutButton("선택한 배치 삭제", () => TryAction(() =>
         {
             if (list.SelectedItem is not WidgetLayoutPreset selected) return;
-            ChangeSavedLayouts(uid, presets => presets.RemoveAll(item => WidgetLayoutPreset.Names.Equals(item.Name, selected.Name)));
-            Refresh(savedLayout);
+            Refresh(layoutStore.EditPresets(uid, presets =>
+                presets.RemoveAll(item => WidgetLayoutPreset.Names.Equals(item.Name, selected.Name))));
             notice.Text = $"‘{selected.Name}’ 배치를 삭제했습니다.";
         }));
         list.SelectionChanged += (_, _) => apply.IsEnabled = remove.IsEnabled = list.SelectedItem != null;
@@ -177,11 +178,11 @@ internal sealed partial class HabitApp
         var scroll = NewScrollViewer();
         scroll.Content = new StackPanel { Margin = new Thickness(16, 6, 16, 12), Children = { editor, list, actions } };
         dialog.Content = scroll;
-        TryAction(() => Refresh(layoutStore.ReadOrUpdate()));
+        TryAction(() => Refresh(layoutStore.ReadPresets(uid)));
         dialog.ShowDialog();
     }
 
-    private WidgetLayoutPreset CaptureLayoutPreset(string name)
+    private WidgetLayoutPreset CaptureLayoutPreset(string name, WidgetMonitor[] ordered)
     {
         var windows = new Dictionary<string, WidgetPresetPlacement>(StringComparer.Ordinal);
         foreach (var entry in WidgetEntry.All)
@@ -191,32 +192,21 @@ internal sealed partial class HabitApp
                 throw new LayoutActionException("열린 위젯의 위치를 읽지 못했습니다. 창을 표시한 후 다시 시도해 주세요.");
             var bounds = geometry.Bounds;
             windows.Add(entry.Id, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height, geometry.Monitor,
-                savedLayout.Placement(entry.Id).ScalePercent));
+                savedLayout.Placement(entry.Id).ScalePercent, WidgetPresetDisplay.Capture(bounds, geometry.Monitor, ordered)));
         }
         return new(name, windows);
     }
 
-    private void ChangeSavedLayouts(string? uid, Action<List<WidgetLayoutPreset>> change)
-    {
-        if (!FlushPlacement()) throw new LayoutActionException("현재 배치를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-        savedLayout = layoutStore.ReadOrUpdate(layout =>
-        {
-            var presets = WidgetLayoutPreset.Read(layout, uid);
-            change(presets);
-            WidgetLayoutPreset.Write(layout, uid, presets);
-        });
-    }
-
     private void ApplySavedLayout(string? uid, string name)
     {
+        if (groupHiddenWidgets.Count != 0) throw new LayoutActionException(ShowHiddenBeforeApplying);
         foreach (var window in trackedPlacements.Keys) RememberBounds(window);
         if (!FlushPlacement()) throw new LayoutActionException("현재 배치를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-        var previous = CaptureLayoutPreset(WidgetLayoutPreset.PreviousName);
+        var ordered = WidgetPresetDisplay.Order(ProPigWindow.WidgetMonitors(identifyDisplays: true));
+        var previous = CaptureLayoutPreset(WidgetLayoutPreset.PreviousName, ordered);
         var keepOpen = new HashSet<string>(StringComparer.Ordinal);
-        savedLayout = layoutStore.ReadOrUpdate(layout =>
+        savedLayout = layoutStore.SwitchPreset(uid, name, previous, (layout, preset) =>
         {
-            var presets = WidgetLayoutPreset.Read(layout, uid);
-            var preset = presets.FirstOrDefault(item => WidgetLayoutPreset.Names.Equals(item.Name, name));
             if (preset == null || !preset.CanApply(uid))
                 throw new LayoutActionException("이 배치의 위젯 또는 위치 정보를 읽을 수 없습니다. 다른 배치를 선택해 주세요.");
             foreach (var entry in WidgetEntry.All.Where(entry => entry.CanOpen(uid)))
@@ -225,14 +215,8 @@ internal sealed partial class HabitApp
                 var locked = window?.IsLayoutLocked ?? layout.Placements.GetValueOrDefault(entry.Id)?.Window?.LockPosition == true;
                 var hasPosition = preset.Windows.TryGetValue(entry.Id, out var placement);
                 if ((locked && window != null) || hasPosition) keepOpen.Add(entry.Id);
-                if (!locked && hasPosition) placement!.ApplyTo(layout.Placement(entry.Id));
+                if (!locked && hasPosition) placement!.ApplyTo(layout.Placement(entry.Id), ordered);
                 entry.SetOpen(layout, uid, keepOpen.Contains(entry.Id));
-            }
-            if (previous.Windows.Count != 0)
-            {
-                presets.RemoveAll(item => item.Name == WidgetLayoutPreset.PreviousName);
-                presets.Add(previous);
-                WidgetLayoutPreset.Write(layout, uid, presets);
             }
         });
 

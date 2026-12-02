@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.ExceptionServices;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -18,12 +19,14 @@ internal static partial class WidgetSessionChecks
         var root = Directory.CreateTempSubdirectory("propig-layout-check-");
         try
         {
+            CheckPresetStorage(Directory.CreateDirectory(Path.Combine(root.FullName, "storage")).FullName);
             var legacy = Directory.CreateDirectory(Path.Combine(root.FullName, "legacy"));
             var old = Path.Combine(legacy.FullName, "widget.json");
             const string legacyJson = """{"GuestWidgets":["clock"],"DesktopWidgets":{"Clock":{"Width":425,"Height":310}}}""";
             File.WriteAllText(old, legacyJson);
             var skipped = Directory.CreateDirectory(Path.Combine(root.FullName, "skip"));
             var sample = Directory.CreateDirectory(Path.Combine(root.FullName, "sample"));
+            var memos = Directory.CreateDirectory(Path.Combine(root.FullName, "memos"));
             void Run(string phase, DirectoryInfo profile, string options = "") => DesktopLayerChecks.RunOnFixtureDesktop(
                 $"--widget-session-live layout-{phase} \"{profile.FullName}\"{options}");
             Run("legacy", legacy);
@@ -31,10 +34,20 @@ internal static partial class WidgetSessionChecks
             Run("skip", skipped);
             Run("skipped-restart", skipped);
             Run("sample-switch", sample);
+            RewriteLayoutWithV1Writer(sample.FullName, layout => layout.Placements["system"].Width += 2);
             Run("offline-restart", sample);
             Run("account", sample, " --account");
+            Run("memos", memos, " --account");
         }
-        finally { root.Delete(recursive: true); }
+        finally
+        {
+            // WebView2 may release its temporary profile handles shortly after the fixture host exits.
+            for (var attempt = 0; ; attempt++)
+            {
+                try { root.Delete(recursive: true); break; }
+                catch (IOException) when (attempt < 50) { Thread.Sleep(100); }
+            }
+        }
     }
 
     private static async Task CheckLayoutPhase(Application app, HabitApp controller, string phase, string directory)
@@ -119,9 +132,12 @@ internal static partial class WidgetSessionChecks
                 var clock = Find("clock")!;
                 Check(Find("system") is { IsLayoutLocked: true } && clock.MonitorWorkArea().Contains(clock.WidgetBounds) &&
                     active.Placement("clock").MonitorAnchor is { IsValid: true } current && current.Device != MissingDisplay &&
-                    WidgetLayoutPreset.Read(active, null).Single(item => item.Name == DailyLayout).Windows["clock"].MonitorAnchor?.Device == MissingDisplay,
-                    "Cold start must use live geometry and retain the saved disconnected target.");
-                Console.WriteLine("PASS isolated cold offline relaunch restored active windows, locked geometry and the original preset anchor.");
+                    store.ReadPresets(null).Single(item => item.Name == DailyLayout).Windows["clock"].MonitorAnchor?.Device == MissingDisplay &&
+                    store.ReadPresets(null).Any(item => item.Name == WidgetLayoutPreset.PreviousName) && active.PresetSwitchId == null,
+                    "Cold start after a v1 rewrite must use live geometry and retain sidecar presets including the previous layout.");
+                Apply(WidgetLayoutPreset.PreviousName);
+                Check(Find("dock") != null && Find("habit") == null, "The previous layout must actually apply after a v1 rewrite and cold start.");
+                Console.WriteLine("PASS isolated cold offline relaunch after a pre-preset v1 rewrite, named presets, original anchor and previous layout.");
                 return;
             case "layout-account":
                 Check(Visuals<Button>(main).Any(button => Equals(button.Content, "로그아웃")), "The offline fixture account must be restored.");
@@ -133,10 +149,37 @@ internal static partial class WidgetSessionChecks
                 Edit((_, list) => Check(Pick(list, DailyLayout) != null &&
                     !list.Items.Cast<WidgetLayoutPreset>().Any(item => item.Name == "계정 전용 배치"),
                     "Signed-out layout manager must show only the guest layouts."));
-                Check(WidgetLayoutPreset.Read(store.ReadOrUpdate(), FixtureUid).Single().Name == "계정 전용 배치" &&
-                    WidgetLayoutPreset.Read(store.ReadOrUpdate(), "different-fixture-account").Count == 0,
+                Check(store.ReadPresets(FixtureUid).Single().Name == "계정 전용 배치" &&
+                    store.ReadPresets("different-fixture-account").Count == 0,
                     "Signing out must retain the signed-in layouts privately.");
                 Console.WriteLine("PASS isolated offline account restore, preset save and sign-out keep profiles separate.");
+                return;
+            case "layout-memos":
+                Open("clock");
+                Save(MonitorLayout);
+                var listWindow = Open("memo");
+                var existing = Widgets().ToHashSet();
+                var note = new MemoWindowTarget("preset-fixture-note", false);
+                controller.OpenMemoWindow(note);
+                var editorWindow = Widgets().Single(window => !existing.Contains(window));
+                var editWork = editorWindow.MonitorWorkArea();
+                editorWindow.RestoreWidgetGeometry(new Rect(editWork.Left + 37, editWork.Top + 53, 325, 259),
+                    null, editWork, false);
+                var listView = await ReadyFixture(listWindow);
+                var editorView = await ReadyFixture(editorWindow);
+                await listView.CoreWebView2.ExecuteScriptAsync("const field = document.querySelector('textarea'); field.value = '빠른 메모 편집'; field.dispatchEvent(new Event('input'));");
+                await editorView.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value = '개별 메모 편집'; window.blockSave = true;");
+                var editorBounds = ProPigWindow.WidgetScreenBounds(editorWindow);
+                Apply(MonitorLayout);
+                Check(!listWindow.IsVisible && Find("memo") == null && Widgets().Contains(editorWindow) && editorWindow.IsVisible &&
+                    ProPigWindow.WidgetScreenBounds(editorWindow) == editorBounds &&
+                    JsonSerializer.Deserialize<string>(await editorView.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value")) == "개별 메모 편집" &&
+                    store.ReadOrUpdate().MemosToRestore(FixtureUid).Contains(note),
+                    "A layout switch must leave the same detached memo, its unsaved editor and its physical rectangle intact.");
+                var reopened = await ReadyFixture(Open("memo"));
+                Check(JsonSerializer.Deserialize<string>(await reopened.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value")) == "빠른 메모 편집",
+                    "Reopening the omitted default memo widget must retain the local editor data.");
+                Console.WriteLine("PASS isolated account memo HWND, physical geometry and unsaved text survive a switch; quick memo edit persists on reopen.");
                 return;
         }
 
@@ -167,8 +210,8 @@ internal static partial class WidgetSessionChecks
         scale.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, scale));
         settings.Close();
         Save(DailyLayout);
-        Check(WidgetLayoutPreset.Read(store.ReadOrUpdate(), null).Single(item => item.Name == DailyLayout).Windows["clock"].ScalePercent == 115,
-            "Saving real geometry must retain the setting's widget display scale.");
+        Check(store.ReadPresets(null).Single(item => item.Name == DailyLayout).Windows["clock"] is { ScalePercent: 115, Display.IsValid: true },
+            "Saving real geometry must retain the widget display scale and valid portable geometry.");
         var movedActual = existingClock.WidgetBounds;
         Edit((dialog, list) =>
         {
@@ -179,6 +222,13 @@ internal static partial class WidgetSessionChecks
                 Visuals<TextBlock>(dialog).Any(text => text.Text.Contains("저장하지 못했습니다", StringComparison.Ordinal)),
                 "A failed settings write must leave live windows in their old geometry.");
         });
+        controller.ToggleWidgetVisibility();
+        Apply(MonitorLayout, "숨긴 위젯 모두 표시");
+        Check(Widgets().All(window => !window.IsVisible) && Find("habit") != null && Find("dock") == null &&
+            controller.GroupVisibilityAction().Label.Contains("숨긴 위젯 모두 표시"),
+            "Applying a preset must keep the complete hidden group and avoid opening new windows.");
+        controller.ToggleWidgetVisibility();
+        Check(Widgets().All(window => window.IsVisible), "Showing the group must restore the entire previous layout.");
         Apply(MonitorLayout);
         Check(ReferenceEquals(existingClock, Find("clock")) && existingClock.WidgetBounds == original && Find("habit") == null &&
             Find("system") != null && Find("dock") != null && store.ReadOrUpdate().Placement("clock").ScalePercent == 100,
@@ -190,13 +240,15 @@ internal static partial class WidgetSessionChecks
         var locked = Find("system")!;
         var lockedBounds = locked.WidgetBounds;
         ProPigWindow.ToggleLayoutLockCommand.Execute(null, locked);
-        store.ReadOrUpdate(layout =>
+        store.EditPresets(null, presets =>
         {
-            var presets = WidgetLayoutPreset.Read(layout, null);
             var daily = presets.Single(item => item.Name == DailyLayout);
-            daily.Windows["clock"] = daily.Windows["clock"] with { Left = -90000, MonitorAnchor = new(MissingDisplay, 5, 5) };
+            daily.Windows["clock"] = daily.Windows["clock"] with
+            {
+                Left = -90000, MonitorAnchor = new(MissingDisplay, 5, 5),
+                Display = daily.Windows["clock"].Display! with { StableId = MissingDisplay }
+            };
             presets.Add(new("손상된 배치", new() { ["clock"] = daily.Windows["clock"] with { Width = -20 } }));
-            WidgetLayoutPreset.Write(layout, null, presets);
         });
         Apply("손상된 배치", "위치 정보를 읽을 수 없습니다");
         Check(Widgets().Count() == 3 && existingClock.WidgetBounds == original, "An invalid saved size must not change any live window.");
@@ -210,7 +262,122 @@ internal static partial class WidgetSessionChecks
         Apply(DailyLayout);
         Check(Find("system") == locked && locked.IsLayoutLocked && locked.WidgetBounds == lockedBounds && Find("dock") == null &&
             Find("habit") != null && existingClock.MonitorWorkArea().Contains(existingClock.WidgetBounds),
-            "Disconnected preset targets must land in a current work area without moving or closing a locked window.");
-        Console.WriteLine("PASS isolated monitoring sample, save/apply/return/delete, scale, corrupt preset, denied write, locked window and detached-display fallback.");
+            "Disconnected preset targets must land on screen without moving or closing a locked window.");
+        var fallback = ProPigWindow.WidgetScreenBounds(existingClock);
+        var monitors = WidgetPresetDisplay.Order(ProPigWindow.WidgetMonitors());
+        Check(monitors[0].WorkPixels.Contains(fallback), "A disconnected target must land on the physical primary screen.");
+        var other = monitors.Last();
+        main.Left = other.Work.Left + 14;
+        main.Top = other.Work.Top + 13;
+        var habit = Find("habit")!;
+        habit.Left = existingClock.Left;
+        habit.Top = existingClock.Top;
+        Apply(DailyLayout);
+        Check(ProPigWindow.WidgetScreenBounds(existingClock) == fallback,
+            "Primary fallback must be identical after moving the manager and another layout member.");
+        Apply(MonitorLayout);
+        Apply(DailyLayout);
+        Console.WriteLine("PASS isolated monitoring sample, save/apply/return/delete, hidden group, denied write, locked window and deterministic primary fallback.");
+    }
+
+    private static async Task<WebView2> ReadyFixture(ProPigWindow window)
+    {
+        await WaitFor(() => Visuals<WebView2>(window).SingleOrDefault()?.CoreWebView2 is { } core &&
+            core.Source.StartsWith(FirebaseHabits.WebOrigin, StringComparison.Ordinal), "The isolated memo WebView must navigate.");
+        var web = Visuals<WebView2>(window).Single();
+        var timeout = DateTime.UtcNow.AddSeconds(12);
+        while (await web.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('textarea')") != "true")
+        {
+            Check(DateTime.UtcNow < timeout, $"Missing memo fixture editor in {window.Title}.");
+            await Task.Delay(45);
+        }
+        return web;
+    }
+
+    // The released develop model before this PR knew these v1 fields. It uses the
+    // same mutex, serializer and atomic writer, and discards future members when it saves.
+    private sealed class PrePresetState
+    {
+        public int Version { get; set; } = 1;
+        public Choices Preferences { get; set; } = new();
+        public Dictionary<string, PrePresetLayout> Layouts { get; set; } = new();
+    }
+
+    private sealed class PrePresetLayout : WidgetSelection
+    {
+        public Dictionary<string, DesktopWidgetPlacement> Placements { get; set; } = new();
+        public Dictionary<string, Dictionary<string, bool>> OpenMemos { get; set; } = new();
+    }
+
+    private static void RewriteLayoutWithV1Writer(string directory, Action<PrePresetLayout> change)
+    {
+        var file = new WidgetSettingsFile<PrePresetState>(Path.Combine(directory, "widget-state.json"));
+        file.ReadOrUpdate(() => throw new InvalidOperationException("Missing v1 state fixture."),
+            state => change(state.Layouts["unpackaged"]));
+    }
+
+    private static void CheckPresetStorage(string directory)
+    {
+        var store = new WidgetLayoutStore(directory, null);
+        var oldPreset = new WidgetLayoutPreset("Candidate layout", new()
+        {
+            ["clock"] = new(50, 70, 400, 300, new("saved-screen", 50, 70))
+        });
+        var before = oldPreset with { Name = WidgetLayoutPreset.PreviousName };
+        var replace = before with { Windows = new() { ["habit"] = new(100, 50, 320, 478, null) } };
+        store.ReadOrUpdate(layout =>
+        {
+            layout.GuestWidgets = ["clock"];
+            layout.SavedLayouts = WidgetLayoutPreset.Write(null, "guest", [oldPreset]);
+        });
+        store.MigratePresets(store.ReadOrUpdate());
+        RewriteLayoutWithV1Writer(directory, layout => layout.Placements["clock"] = new() { Width = 410 });
+        Check(store.ReadOrUpdate().SavedLayouts == null && store.ReadPresets(null).Single().Windows["clock"] == oldPreset.Windows["clock"],
+            "The candidate payload must migrate before a pre-preset v1 build saves.");
+        void Switch(WidgetLayoutPreset previous, string id) => store.SwitchPreset(null, oldPreset.Name, previous, (layout, selected) =>
+        {
+            Check(selected?.Windows.ContainsKey("clock") == true, "The switch must read the sidecar.");
+            layout.GuestWidgets = [id];
+        });
+        Switch(before, "system");
+        var confirmed = store.ReadOrUpdate().PresetSwitchId;
+        Check(confirmed != null && store.ReadPresets(null).Single(item => item.Name == before.Name).Windows.ContainsKey("clock"),
+            "The committed switch must publish its matching previous layout.");
+
+        var activeTemporary = Path.Combine(directory, "widget-state.json.tmp");
+        var presetPath = Path.Combine(directory, "WidgetPresets", "unpackaged.json");
+        string InterruptActiveReplace()
+        {
+            using var blocked = File.Open(activeTemporary, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+            try
+            {
+                Switch(replace, "habit");
+                throw new InvalidOperationException("The active write was expected to fail after staging the requested switch.");
+            }
+            catch (IOException) { }
+            using var journal = JsonDocument.Parse(File.ReadAllText(presetPath));
+            return journal.RootElement.GetProperty("Pending").GetProperty("Id").GetString()!;
+        }
+        InterruptActiveReplace();
+        var restarted = new WidgetLayoutStore(directory, null);
+        Check(restarted.ReadOrUpdate().GuestWidgets.SetEquals(["system"]) &&
+            restarted.ReadPresets(null).Single(item => item.Name == before.Name).Windows.ContainsKey("clock"),
+            "A failed active write must neither change the active widgets nor publish its staged recovery.");
+
+        var interruptedReceipt = InterruptActiveReplace();
+        // Simulate process exit after the atomic active replacement and before journal finalization.
+        restarted.ReadOrUpdate(layout =>
+        {
+            layout.PresetSwitchId = interruptedReceipt;
+            layout.GuestWidgets = ["habit"];
+        });
+        var cold = new WidgetLayoutStore(directory, null);
+        cold.MigratePresets(cold.ReadOrUpdate());
+        RewriteLayoutWithV1Writer(directory, layout => layout.Placements["habit"] = new() { Width = 325 });
+        Check(cold.ReadOrUpdate().PresetSwitchId == null && cold.ReadOrUpdate().GuestWidgets.SetEquals(["habit"]) &&
+            cold.ReadPresets(null).Any(item => item.Name == oldPreset.Name) &&
+            cold.ReadPresets(null).Single(item => item.Name == replace.Name).Windows.ContainsKey("habit"),
+            "Restart must publish the matching staged recovery before the next v1 rewrite strips the receipt.");
+        Console.WriteLine("PASS candidate migration, released v1 serialization, active write failure and restart between switch and recovery writes.");
     }
 }

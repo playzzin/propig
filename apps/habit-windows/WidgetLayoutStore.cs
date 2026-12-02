@@ -10,7 +10,8 @@ internal sealed record WidgetMonitorAnchor(string? Device, double? X, double? Y)
     internal bool IsValid => !string.IsNullOrEmpty(Device) && X is double x && double.IsFinite(x) && Y is double y && double.IsFinite(y);
 }
 
-internal sealed record WidgetMonitor(nint Handle, string Device, Rect Pixels, Rect WorkPixels, double Scale, bool Primary)
+internal sealed record WidgetMonitor(nint Handle, string Device, Rect Pixels, Rect WorkPixels, double Scale, bool Primary,
+    string? StableId = null)
 {
     internal Rect Work => new(WorkPixels.Left / Scale, WorkPixels.Top / Scale, WorkPixels.Width / Scale, WorkPixels.Height / Scale);
 
@@ -66,7 +67,10 @@ internal sealed class DesktopLayout : WidgetSelection
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OfferStarterLayout { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    // Migration source for the earlier candidate. Older v1 desktop builds can rewrite it.
     public JsonElement? SavedLayouts { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PresetSwitchId { get; set; }
     // Account profile -> note ID -> whether this editor still needs the new-note route.
     public Dictionary<string, Dictionary<string, bool>> OpenMemos { get; set; } = new();
 
@@ -131,7 +135,7 @@ internal sealed class DesktopWidgetState
     public Dictionary<string, DesktopLayout> Layouts { get; set; } = new();
 }
 
-internal sealed class WidgetLayoutStore
+internal sealed partial class WidgetLayoutStore
 {
     private readonly WidgetSettingsFile<DesktopWidgetState> state;
     private readonly WidgetSettingsFile<DesktopLayout> previousLayout;
@@ -144,6 +148,7 @@ internal sealed class WidgetLayoutStore
         state = new(Path.Combine(dataDirectory, "widget-state.json"));
         previousChoices = new(Path.Combine(dataDirectory, "widget.json"));
         previousLayout = new(Path.Combine(dataDirectory, "WidgetLayouts", identity + ".json"));
+        presetFile = new(Path.Combine(dataDirectory, "WidgetPresets", identity + ".json"));
     }
 
     private DesktopWidgetState Import()
@@ -177,7 +182,7 @@ internal sealed class WidgetLayoutStore
         return document.Preferences;
     }
 
-    internal DesktopLayout ReadOrUpdate(Action<DesktopLayout>? change = null)
+    internal DesktopLayout ReadOrUpdate(Action<DesktopLayout>? change = null, Action<DesktopLayout>? afterWrite = null)
     {
         if (change == null)
         {
@@ -193,7 +198,7 @@ internal sealed class WidgetLayoutStore
             change?.Invoke(layout);
             if (layout.OfferStarterLayout && (layout.GuestWidgets.Count != 0 || layout.OpenWidgets.Count != 0 || layout.OpenMemos.Count != 0))
                 layout.OfferStarterLayout = false;
-        });
+        }, afterWrite: afterWrite == null ? null : value => afterWrite(value.Layouts[identity]));
         return document.Layouts[identity];
     }
 }

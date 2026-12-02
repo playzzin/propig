@@ -93,6 +93,11 @@ internal sealed partial class HabitApp
     private void ApplyWidgetPreset(bool monitoring)
     {
         if (editingLayout || !SessionRestored || exiting) return;
+        if (groupHiddenWidgets.Count != 0)
+        {
+            MessageBox.Show(main, ShowHiddenBeforeApplying, "그뚠뎃 · 위젯 조합", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
         var ids = monitoring ? new[] { "system", "clock", "dock" } : new[] { "memo", "todo", "clock" };
         var entries = ids.Select(id => WidgetEntry.ById(id)!).Where(entry => entry.CanOpen(firebase.Uid)).ToArray();
         foreach (var entry in entries) OpenManagedWidget(entry, restore: false, activate: true);

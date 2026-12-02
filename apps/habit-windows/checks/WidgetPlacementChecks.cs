@@ -37,27 +37,12 @@ internal static class WidgetPlacementChecks
         Check(WidgetMonitor.Restore(ambiguous, [primary]) == null && WidgetMonitor.Restore(legacy, [primary]) == null,
             "A disconnected monitor must return to normal on-screen placement, even with overlapping legacy coordinates.");
 
-        var layout = new DesktopLayout();
-        var stored = new WidgetLayoutPreset("mixed DPI", new()
-        {
-            ["clock"] = new(1350, 100, 480, 360, new(right.Device, 70, 100), 115)
-        });
-        WidgetLayoutPreset.Write(layout, null, [stored]);
-        var preset = WidgetLayoutPreset.Read(layout, null).Single();
-        var live = new DesktopWidgetPlacement { Window = new(DimOnHover: true), HiddenParts = ["date"] };
-        preset.Windows["clock"].ApplyTo(live);
-        Check(preset.CanApply(null) && live.ScalePercent == 115 && live.Window.DimOnHover && !live.IsVisible("date") &&
-            WidgetMonitor.Restore(live, [primary, right]) == (right, new Point(1350, 100)) &&
-            WidgetMonitor.Restore(live, [primary, moved]) == (moved, new Point(-1978, -60)) &&
-            WidgetMonitor.Restore(live, [primary]) == null && preset.Windows["clock"].MonitorAnchor?.Device == right.Device,
-            "A saved preset must keep its target across mixed DPI changes and disconnection without changing window options or widget parts.");
-        layout.GuestWidgets.Add("clock");
-        layout.SavedLayouts = JsonSerializer.Deserialize<JsonElement>(
+        CheckPresetPositions(primary, left, right);
+        var corrupt = JsonSerializer.Deserialize<JsonElement>(
             """{"guest":[{"Name":"partial","Windows":{"clock":{"Width":480}}},{"Name":"overflow","Windows":{"clock":{"Left":1e999,"Top":0,"Width":480,"Height":360}}}]}""");
-        Check(WidgetLayoutPreset.Read(layout, null).Count == 0 && layout.GuestWidgets.SetEquals(["clock"]),
+        Check(WidgetLayoutPreset.Read(corrupt, "guest").Count == 0,
             "Partial and overflowing presets must be ignored independently from the active layout.");
-        layout.SavedLayouts = JsonSerializer.SerializeToElement("damaged envelope");
-        Check(WidgetLayoutPreset.Read(layout, null).Count == 0 && layout.GuestWidgets.SetEquals(["clock"]),
+        Check(WidgetLayoutPreset.Read(JsonSerializer.SerializeToElement("damaged envelope"), "guest").Count == 0,
             "An unreadable preset envelope must not affect the active layout.");
 
         var partial = JsonSerializer.Deserialize<DesktopWidgetPlacement>("""{"Left":-1500,"Width":480,"MonitorAnchor":{"Device":"left","X":10}}""")!;
@@ -86,6 +71,50 @@ internal static class WidgetPlacementChecks
         Check(WidgetPresentation.FitSize(WidgetEntry.ById("mirabox")!, deckSize, new Size(2048, deckSize.Height / 2)) ==
             new Size(deckSize.Width / 2, deckSize.Height / 2), "A height-limited MiraBox preset preserves the deck aspect ratio.");
         Console.WriteLine("PASS same-DPI and mixed-DPI placement, negative monitors, disconnect, legacy and partial layout data.");
+    }
+
+    private static void CheckPresetPositions(WidgetMonitor primary, WidgetMonitor left, WidgetMonitor right)
+    {
+        left = left with { StableId = "stable-b" };
+        right = right with { StableId = "stable-c" };
+        var clone = left with { Handle = 4, Device = "display-z", StableId = "stable-a" };
+        var below = left with { Handle = 5, Pixels = new Rect(left.Pixels.Left, 200, 1200, 800), StableId = "stable-0" };
+        var order = WidgetPresetDisplay.Order([right, left, below, clone, primary]);
+        Check(order.SequenceEqual([primary, clone, left, below, right]),
+            "Slots must sort primary, physical x, physical y, then ordinal stable ID.");
+        var bounds = new Rect(left.Work.Left + 200, left.Work.Top + 240, 400, 480);
+        var anchor = new WidgetMonitorAnchor(left.Device, 200, 240);
+        var display = WidgetPresetDisplay.Capture(bounds, anchor, order)!;
+        Check(display is { MonitorSlot: 2, Rect: { X: 0.125, Y: 0.25, Width: 0.25, Height: 0.5 }, Scale: 1.5 },
+            "Physical work area must determine the ratios even for a negative origin at 150%.");
+        var stored = new WidgetLayoutPreset("mixed DPI", new()
+        {
+            ["clock"] = new(bounds.Left, bounds.Top, bounds.Width, bounds.Height, anchor, 115, display)
+        });
+        var preset = WidgetLayoutPreset.Read(WidgetLayoutPreset.Write(null, "guest", [stored]), "guest").Single();
+        var placement = preset.Windows["clock"];
+        var live = new DesktopWidgetPlacement { Window = new(DimOnHover: true), HiddenParts = ["date"] };
+        placement.ApplyTo(live, order);
+        Check(preset.CanApply(null) && live.ScalePercent == 115 && live.Window.DimOnHover && !live.IsVisible("date") &&
+            live.Left == bounds.Left && live.Top == bounds.Top && live.Width == bounds.Width && live.MonitorAnchor == anchor,
+            "Unchanged screens must restore exact local bounds and preserve other widget settings.");
+
+        var resized = left with { WorkPixels = new Rect(-1280, -180, 1280, 800), Scale = 1 };
+        placement.ApplyTo(live, WidgetPresetDisplay.Order([primary, resized]));
+        Check(live.Left == -1120 && live.Top == 20 && live.Width == 320 && live.Height == 400,
+            "DPI and work-area changes must use ratios even when the Windows display name is unchanged.");
+        var renamed = resized with { Device = "renumbered" };
+        placement.ApplyTo(live, WidgetPresetDisplay.Order([primary, renamed]));
+        Check(live.MonitorAnchor == new WidgetMonitorAnchor(renamed.Device, 160, 200) && live.Left == -1120,
+            "A renumbered Windows display with the same stable ID must use its current work area.");
+        var reused = resized with { StableId = "replacement" };
+        placement.ApplyTo(live, WidgetPresetDisplay.Order([right, reused, primary]));
+        Check(live.MonitorAnchor == new WidgetMonitorAnchor(primary.Device, 240, 258) && live.Width == 480 && live.Height == 516 &&
+            placement.MonitorAnchor == anchor, "A disconnected target must fall back to slot zero even when another screen reused its name.");
+
+        var overflow = WidgetPresetDisplay.Capture(new Rect(bounds.X, bounds.Y, 2400, 1400), new(left.Device, -50, 1300), order);
+        Check(overflow?.Rect == new WidgetPresetRect(0, 0, 1, 1) && placement.MonitorAnchor == anchor,
+            "A window extending outside its source work area must produce a valid fitted portable rectangle.");
     }
 
     internal static void RunWindows()
