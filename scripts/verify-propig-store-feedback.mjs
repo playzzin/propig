@@ -13,11 +13,14 @@ let checks=0;
 for(const [name,source] of callbacks) for(const failure of [false,true]) {
  const events=[];let closed=false;
  const operation=async()=>{if(failure)throw new Error('fixture denied');};
- const context={appRegistry:{isInstalled:()=>false,toggleApp:operation,installApp:operation,moveApp:operation},toast:{success:()=>events.push('success'),error:()=>events.push('error')},setPreviewAppId:()=>{closed=true;}};
+ const orders=[];
+ // A registration hidden from this list (retired on 그뚠웹) keeps its place when the shown apps swap.
+ const context={installedApps:[{id:'fixture'},{id:'other'}],appRegistry:{isInstalled:()=>false,installedAppIds:['fixture','market','other'],toggleApp:operation,installApp:operation,reorderApps:async ids=>{orders.push(ids);await operation();}},toast:{success:()=>events.push('success'),error:()=>events.push('error')},setPreviewAppId:()=>{closed=true;}};
  const callback=vm.runInNewContext(ts.transpileModule(`(${source})`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
  await callback({id:'fixture',title:'검사 앱',status:'available'},1);
  assert.deepEqual(events,[failure?'error':'success']);
  if(failure)assert.equal(closed,false);
+ if(name==='handleMoveApp')assert.deepEqual(orders,[['other','market','fixture']]);
  checks++;
 }
 console.log(`PASS store feedback ${checks}: actual callbacks, success only after ACK, caught failure preserves preview`);

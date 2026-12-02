@@ -11,7 +11,7 @@ import { CalendarPanel } from './ClockCalendar';
 import { WeatherPanel } from './WeatherPanel';
 import { UsageNotes } from './UsageNotes';
 import { DockPanel, MiraBoxPanel, StandaloneMiraBoxPanel, SystemPanel, UsagePanel, type MiraPress } from './DevicePanels';
-import { isPcPanel, pcPanels, readLocalMiraBox, readPcAlias, readPcDock, readPcShareItems, readPcSnapshot, type LocalMiraBox, type MiraModel, type PcDockItem, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
+import { isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readLocalMiraBox, readPcAlias, readPcDock, readPcShareItems, readPcSnapshot, type LocalMiraBox, type MiraModel, type PcDockItem, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
 import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
@@ -242,7 +242,11 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const desktop = Boolean(requestId);
   const entry = useSyncExternalStore(subscribeRoute, initialPanel, serverPanel);
   const [selected, setPanel] = useState<PcPanel | null>(null);
-  const panel = selected ?? entry;
+  // 그뚠웹(일반 브라우저)에는 달력·바로가기 독·국내 증시가 없다. Windows 위젯과 그뚠뎃 대시보드만 연다.
+  const windowsHost = desktop || isWindowsDashboard;
+  const tabs = windowsHost ? pcPanels : webPcPanels;
+  const requested = selected ?? entry;
+  const panel: PcPanel = windowsHost || !windowsOnlyPcPanels.includes(requested) ? requested : 'system';
   const panelLabel = pcPanels.find(p => p.id === panel)?.label;
   function selectPanel(next: PcPanel) {
     setPanel(next);
@@ -351,7 +355,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       </div>
     </section>}
     {!desktop && <nav className={styles.tabs} aria-label="PC 위젯 선택">
-      {pcPanels.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
+      {tabs.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
     {!localPanel && !localMiraView && (!compactSystem || !fresh) && <div className={styles.status}>

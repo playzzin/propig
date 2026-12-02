@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -157,15 +155,6 @@ internal sealed partial class HabitApp
             }
             finally { externalDockAction = false; }
             return;
-        }
-    }
-
-    private static void OpenWebApp(string path)
-    {
-        try { Process.Start(new ProcessStartInfo(FirebaseHabits.WebOrigin + path) { UseShellExecute = true }); }
-        catch (Win32Exception)
-        {
-            MessageBox.Show("기본 브라우저를 열지 못했습니다.", "그뚠뎃", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 

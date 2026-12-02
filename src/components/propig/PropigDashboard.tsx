@@ -63,6 +63,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { auth, ensureFirestorePersistence } from '@/firebase/config';
 import { createHabitWorkspaceRef, saveHabitRecordPatch, saveHabitWorkspaceFields } from '@/app/habit-tracker/_lib/habitWorkspaceStore';
+import { usePlainWebHost } from '@/hooks/usePlainWebHost';
 import { usePropigAppRegistry } from '@/hooks/usePropigAppRegistry';
 import { useStickyNotes } from '@/hooks/useStickyNotes';
 import {
@@ -1134,14 +1135,19 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
     order: widgetOrder, hidden: hiddenWidgetIds, move, setHidden, reset: resetWidgetLayout,
     error: layoutError, retry: retryLayout,
   } = useDashboardLayout(uid ?? null);
+  // 그뚠웹(일반 브라우저)에서 내린 프로그램(국내 증시)의 위젯은 숨긴다. 등록 정보와 위젯 배치는 그대로 두어
+  // 그뚠뎃 대시보드와 그뚠앱이 계속 쓴다.
+  const plainWeb = usePlainWebHost();
   const installedWidgetIds = useMemo(
     () =>
       new Set(
         appRegistry.installedAppIds
-          .map((appId) => getPropigStoreAppById(appId)?.widgetId)
+          .map(getPropigStoreAppById)
+          .filter((app) => !(plainWeb && app?.retiredOnWeb))
+          .map((app) => app?.widgetId)
           .filter((widgetId): widgetId is WidgetId => Boolean(widgetId)),
       ),
-    [appRegistry.installedAppIds],
+    [appRegistry.installedAppIds, plainWeb],
   );
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -2403,10 +2409,12 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
               )}
             </>
           )}
-          <ShowWidgetButton as={Link} href="/propig/market" prefetch={false}>
-            <BarChart3 size={15} aria-hidden="true" />
-            국내 증시
-          </ShowWidgetButton>
+          {!plainWeb && (
+            <ShowWidgetButton as={Link} href="/propig/market" prefetch={false}>
+              <BarChart3 size={15} aria-hidden="true" />
+              국내 증시
+            </ShowWidgetButton>
+          )}
           {layoutError && <LayoutStatus role="status">{layoutError} <ShowWidgetButton type="button" onClick={retryLayout}>다시 시도</ShowWidgetButton></LayoutStatus>}
           {hiddenWidgets.length > 0 ? (
             hiddenWidgets.map((id) => (

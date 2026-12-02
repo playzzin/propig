@@ -20,6 +20,7 @@ import styled, { css, keyframes } from 'styled-components';
 import { toast } from 'sonner';
 import { PROPIG_STORE_APPS, type PropigStoreApp, type PropigWidgetId } from '@/constants/propigStore';
 import { useAuth } from '@/contexts/AuthContext';
+import { usePlainWebHost } from '@/hooks/usePlainWebHost';
 import { usePropigAppRegistry } from '@/hooks/usePropigAppRegistry';
 import { useDashboardBrand } from '@/app/propig/_lib/dashboardBrand';
 
@@ -44,24 +45,27 @@ export default function PropigStore({ onOpenDashboard, onOpenApp }: PropigStoreP
   const brand = useDashboardBrand();
   const { currentUser, loading: authLoading, isConfigured, loginWithGoogle } = useAuth();
   const appRegistry = usePropigAppRegistry();
+  const plainWeb = usePlainWebHost();
   const [isSigningIn, setIsSigningIn] = useState(false);
   const previewDialogRef = useRef<HTMLDialogElement>(null);
   const [previewAppId, setPreviewAppId] = useState<PropigStoreApp['id'] | null>(null);
+  // 그뚠웹에서 내린 프로그램은 일반 브라우저에서만 숨긴다. 등록 정보는 그대로 두어 그뚠뎃·그뚠앱이 계속 쓴다.
+  const storeApps = useMemo(() => (plainWeb ? PROPIG_STORE_APPS.filter((app) => !app.retiredOnWeb) : PROPIG_STORE_APPS), [plainWeb]);
 
   const installedCount = useMemo(
-    () => PROPIG_STORE_APPS.filter((app) => app.status === 'available' && appRegistry.installedAppIdSet.has(app.id)).length,
-    [appRegistry.installedAppIdSet],
+    () => storeApps.filter((app) => app.status === 'available' && appRegistry.installedAppIdSet.has(app.id)).length,
+    [appRegistry.installedAppIdSet, storeApps],
   );
   const installedApps = useMemo(
     () =>
       appRegistry.installedAppIds
-        .map((appId) => PROPIG_STORE_APPS.find((app) => app.id === appId))
+        .map((appId) => storeApps.find((app) => app.id === appId))
         .filter((app): app is PropigStoreApp => Boolean(app && app.status === 'available')),
-    [appRegistry.installedAppIds],
+    [appRegistry.installedAppIds, storeApps],
   );
   const previewApp = useMemo(
-    () => PROPIG_STORE_APPS.find((app) => app.id === previewAppId && app.status === 'available') ?? null,
-    [previewAppId],
+    () => storeApps.find((app) => app.id === previewAppId && app.status === 'available') ?? null,
+    [previewAppId, storeApps],
   );
 
   useEffect(() => {
@@ -127,14 +131,19 @@ export default function PropigStore({ onOpenDashboard, onOpenApp }: PropigStoreP
 
   const handleMoveApp = useCallback(
     async (app: PropigStoreApp, direction: -1 | 1) => {
+      // Swap with the neighbour shown in this list, keeping hidden (retired-on-web) registrations in place.
+      const shown = installedApps.map((item) => item.id);
+      const neighbour = shown[shown.indexOf(app.id) + direction];
+      if (!shown.includes(app.id) || !neighbour) return;
       try {
-        await appRegistry.moveApp(app.id, direction);
+        await appRegistry.reorderApps(appRegistry.installedAppIds.map((id) =>
+          id === app.id ? neighbour : id === neighbour ? app.id : id));
         toast.success('메뉴 순서를 변경했습니다.');
       } catch {
         toast.error('메뉴 순서를 저장하지 못했습니다. 다시 시도해주세요.');
       }
     },
-    [appRegistry],
+    [appRegistry, installedApps],
   );
 
   return (
@@ -239,7 +248,7 @@ export default function PropigStore({ onOpenDashboard, onOpenApp }: PropigStoreP
       </StoreOrderPanel>
 
       <StoreGrid>
-        {PROPIG_STORE_APPS.map((app) => renderStoreCard(app, appRegistry, handleStoreToggle, handlePreviewApp, onOpenApp))}
+        {storeApps.map((app) => renderStoreCard(app, appRegistry, handleStoreToggle, handlePreviewApp, onOpenApp))}
       </StoreGrid>
 
       {previewApp ? (

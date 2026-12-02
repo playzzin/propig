@@ -13,6 +13,12 @@ export const pcPanels = [
 ] as const;
 export type PcPanel = typeof pcPanels[number]['id'];
 export const isPcPanel = (value: unknown): value is PcPanel => pcPanels.some(panel => panel.id === value);
+/**
+ * 그뚠뎃(Windows) 위젯으로만 남은 패널. 그뚠웹 PC 위젯 프로그램(일반 브라우저)은 이 탭을 보여 주지 않고,
+ * ?panel=로 열면 시스템 정보로 바꾼다. Windows 위젯 주소(/propig/desktop/pc-widgets)와 그뚠뎃 대시보드는 그대로 쓴다.
+ */
+export const windowsOnlyPcPanels: readonly PcPanel[] = ['calendar', 'dock', 'market'];
+export const webPcPanels = pcPanels.filter(panel => !windowsOnlyPcPanels.includes(panel.id));
 type PcDrive = { letter: string; totalBytes: number; freeBytes: number };
 type PcNetwork = { receiveBytesPerSecond: number; sendBytesPerSecond: number };
 type PcHardware = {
