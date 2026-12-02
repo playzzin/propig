@@ -188,6 +188,13 @@
         </Setter>
     </Style>
 
+    <Style x:Key="WidgetAppearancePicker" TargetType="ComboBox" BasedOn="{StaticResource WidgetWeatherCities}">
+        <Setter Property="FontFamily" Value="{DynamicResource GeuttunFontSans}" />
+        <Setter Property="MinWidth" Value="148" />
+        <Setter Property="MaxWidth" Value="260" />
+        <Setter Property="MinHeight" Value="30" />
+    </Style>
+
     <Style x:Key="WidgetChoice" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
         <Setter Property="Margin" Value="0,0,5,3" />
@@ -341,7 +348,7 @@
         <Setter Property="ResizeMode" Value="CanResize" />
         <Setter Property="Background" Value="{DynamicResource GeuttunBrushBackground}" />
         <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
-        <Setter Property="FontFamily" Value="{StaticResource GeuttunFontSans}" />
+        <Setter Property="FontFamily" Value="{DynamicResource GeuttunFontSans}" />
         <Setter Property="ChromeAppearance" Value="{DynamicResource WidgetChromeAppearance}" />
         <Setter Property="UseLayoutRounding" Value="True" />
         <Setter Property="Template">

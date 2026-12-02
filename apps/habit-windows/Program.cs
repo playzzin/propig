@@ -17,6 +17,28 @@ internal sealed class Choices : WidgetSelection
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? StoredTheme { get; set; }
 
+    [JsonPropertyName("Accent")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? StoredAccent { get; set; }
+
+    [JsonPropertyName("FontFamily")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? StoredFontFamily { get; set; }
+
+    internal string? AccentId
+    {
+        get => ReadAppearanceId(StoredAccent);
+        set => StoredAccent = value == null ? null : JsonSerializer.SerializeToElement(value);
+    }
+
+    internal string? FontName
+    {
+        get => ReadAppearanceId(StoredFontFamily);
+        set => StoredFontFamily = value == null ? null : JsonSerializer.SerializeToElement(value);
+    }
+
+    private static string? ReadAppearanceId(JsonElement? stored) => stored is { ValueKind: JsonValueKind.String } id ? id.GetString() : null;
+
     internal WidgetTheme? Theme
     {
         get => WidgetThemes.Parse(StoredTheme);
