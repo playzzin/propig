@@ -237,7 +237,7 @@ class GlanceLayoutTest {
                 onNode(hasText("장 마감")).assertExists()
             }
             render(size, { MarketContent(context, palette(), kind, market(failed = true), TestGraph.NOW) }) {
-                onNode(hasText("새 시세를 받지 못했어요")).assertExists()
+                onNode(hasText(if (kind == WidgetSize.WIDE) "새 시세 실패" else "새 시세를 받지 못했어요")).assertExists()
                 onAllNodes(hasText("장 마감")).assertCountEquals(0)
             }
         }

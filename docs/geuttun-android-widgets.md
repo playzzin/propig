@@ -111,7 +111,7 @@ node scripts/verify-mobile-market-snapshot.mjs
 ```
 
 - 시계 검사(`clockShowsTheTimeInEveryHourFormat`): 기기를 12시간제와 24시간제로 바꿔 네 크기마다 시·분 숫자가 잘리지 않고 그려지는지, 오전·오후가 12시간제(2×2 이상)에서만 온전히 보이는지, 2×2 날짜 줄이 짧은 요일로 잘리지 않고 그려지는지 확인하고 `12h-clock-*`, `24h-clock-*` 캡처를 남긴다.
-- 관심 종목 검사(`marketShowsSnapshotStatesAndPush`): 모의 시세 스냅샷을 넣고, `market` 푸시가 목록만 다시 읽어 새 종목은 `시세 없음`, 남은 종목은 시세를 유지하는지 확인한다. 시계를 토요일로 고정해 `장 마감`을 확인하고, 시세 없음·받지 못함·오래된 시세·새 시세 실패·로그아웃 4×2 화면과 푸시 뒤 4×4를 라이트/다크로 캡처한다(`*-market-*`). 산출물 `geuttun-android-widget-checks`에 모두 76장 이상.
+- 관심 종목 검사(`marketShowsSnapshotStatesAndPush`): 모의 시세 스냅샷을 넣고, `market` 푸시가 목록만 다시 읽어 새 종목은 `시세 없음`, 남은 종목은 시세를 유지하는지 확인한다. 시계를 토요일로 고정해 `장 마감`을 확인하고, 시세 없음·받지 못함·오래된 시세·새 시세 실패·로그아웃 4×2 화면과 푸시 뒤 4×4를 라이트/다크로 캡처한다(`*-market-*`). 산출물 `geuttun-android-widget-checks`에 모두 68장(위젯 6종 × 4크기 × 라이트/다크 48, 12·24시간제 시계 8, 관심 종목 상태 12).
 - 에뮬레이터 호스트 검사(`GeuttunWidgetHostTest`): 1.1 provider 이름 유지, 할 일을 누르면 위젯에 바로 반영되고 대기열을 거쳐 저장, 오늘 요약을 누르면 대시보드, `geuttun-widget-refresh` 데이터 메시지(`todo,summary`)가 할 일 위젯만 다시 그리고 메모 위젯은 그대로인지, 40장 스크린샷.
 - Glance 세션이 살아 있는 동안에도 다시 그리도록 `WidgetUpdater.revisions`를 Compose 상태로 읽고 `key(revision)`로 감싼다. 데이터가 Compose 밖(기기 캐시)에 있어서, 이것이 없으면 세션이 끝날 때까지 체크·푸시가 화면에 늦게 나타난다.
 - 단위 검사는 고정된 시각(2026-12-02 00:00 UTC = 09:00 KST)을 쓰며 UTC와 KST에서 같은 결과를 낸다(`JAVA_TOOL_OPTIONS=-Duser.timezone=UTC ./gradlew :app:testDebugUnitTest --rerun`).

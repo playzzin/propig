@@ -262,7 +262,7 @@ class GeuttunWidgetHostTest {
                 put(MarketSnapshot(list, emptyList(), false))
                 GeuttunWidgets.storeMarket(context, "widget-qa", marketJson(saturday - 20 * 3_600_000L), saturday)
             } to "오래된 시세"),
-            "refresh-failed" to ({ GeuttunWidgets.storeMarket(context, "widget-qa", failedRefresh, saturday) } to "새 시세를 받지 못했어요"),
+            "refresh-failed" to ({ GeuttunWidgets.storeMarket(context, "widget-qa", failedRefresh, saturday) } to "새 시세 실패"), // 4x2 short form
             "signed-out" to ({ WidgetGraph.account = { null } } to "로그인이 필요해요"),
         )
         try {

@@ -103,10 +103,12 @@ fun MarketContent(context: Context, palette: WidgetPalette, size: WidgetSize, st
                 modifier = GlanceModifier.fillMaxSize().clickable(open)
                     .semantics { contentDescription = MarketText.describe(view.rows.take(5), status) + ". 그뚠앱 열기" },
             ) {
+                // One line for both: a stale or failed flag takes the title's place so the time and 장 마감 still fit.
                 Row(modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("관심 종목", maxLines = 1, modifier = GlanceModifier.defaultWeight(),
-                        style = TextStyle(color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold))
-                    Text(status.joined, maxLines = 1, style = TextStyle(color = tone, fontSize = 11.sp, fontWeight = emphasis))
+                    Text(status.flag?.let(MarketText::short) ?: "관심 종목", maxLines = 1,
+                        style = TextStyle(color = if (status.flag != null) tone else palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold))
+                    Spacer(GlanceModifier.defaultWeight())
+                    Text(status.rest, maxLines = 1, style = TextStyle(color = tone, fontSize = 11.sp, fontWeight = emphasis))
                 }
                 for (row in view.rows.take(5)) CompactRow(palette, row, showPrice = true)
             }
@@ -140,13 +142,14 @@ private fun SmallQuote(palette: WidgetPalette, row: MarketRow, status: MarketTex
             .semantics { contentDescription = MarketText.describe(listOf(row), status) + ". 그뚠앱 열기" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(row.item.name, maxLines = 1, style = TextStyle(color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.Medium))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(MarketLogic.price(quote.close), maxLines = 1, style = TextStyle(color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Bold))
-            Spacer(GlanceModifier.width(4.dp))
-            Text(MarketLogic.change(quote.change), maxLines = 1,
+        // About 94dp wide: the change sits beside the name and the price has its own line, so neither is cut.
+        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(row.item.name, maxLines = 1, modifier = GlanceModifier.defaultWeight(),
+                style = TextStyle(color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.Medium))
+            Text(MarketLogic.change(quote.change), maxLines = 1, modifier = GlanceModifier.padding(start = 4.dp),
                 style = TextStyle(color = palette.trend(quote.change), fontSize = 11.sp, fontWeight = FontWeight.Medium))
         }
+        Text(MarketLogic.price(quote.close), maxLines = 1, style = TextStyle(color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Bold))
     }
 }
 
@@ -196,23 +199,27 @@ private fun WidgetPalette.trend(change: Double?): ColorProvider = when {
 
 /** Texts of the 관심 종목 widget, kept apart from the layout for the unit tests. */
 object MarketText {
-    /** [lines] for the narrow 2×2 layout, [joined] for one line. */
-    data class Status(val lines: List<String>) {
+    /** [lines] for the narrow 2×2 layout, [joined] for one line; [flag] (오래된 시세, 새 시세 실패) and [rest] for 4×2. */
+    data class Status(val lines: List<String>, val flag: String? = null) {
         val joined get() = lines.joinToString(" · ")
+        val rest get() = (if (flag != null) lines.drop(1) else lines).joinToString(" · ")
     }
+
+    const val FAILED = "새 시세를 받지 못했어요"
+    const val STALE = "오래된 시세"
+
+    /** The 4×2 title-sized form of a flag. */
+    fun short(flag: String) = if (flag == FAILED) "새 시세 실패" else flag
 
     /** `오후 3:12 기준` (another day: `12/1 오후 3:12 기준`), with 오래된 시세, 새 시세 실패 and 장 마감 when they apply. */
     fun status(context: Context, view: MarketView, now: Long): Status {
         val time = view.quotedAt?.let { "${received(context, it, now)} 기준" }
-        return Status(listOfNotNull(
-            when {
-                view.failed -> "새 시세를 받지 못했어요"
-                view.stale -> "오래된 시세"
-                else -> null
-            },
-            time,
-            if (view.open) null else "장 마감",
-        ))
+        val flag = when {
+            view.failed -> FAILED
+            view.stale -> STALE
+            else -> null
+        }
+        return Status(listOfNotNull(flag, time, if (view.open) null else "장 마감"), flag)
     }
 
     fun received(context: Context, time: Long, now: Long): String {
