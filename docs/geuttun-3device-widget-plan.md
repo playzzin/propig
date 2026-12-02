@@ -273,6 +273,19 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 - 상세에서 위젯 사본을 읽기 전용으로 보고, 웹 표시 이름을 바꾸거나 목록에서 뺄 수 있다. 목록에서 빼기는 위젯 사본과 변경 요청을 기기 문서와 함께 한 batch로 지운다. 기기가 다시 연결되면 지금 위젯만 가지고 다시 나타난다.
 - 서버에서 확인되지 않은 빈 캐시 결과는 ‘기기 없음’으로 보여 주지 않는다. 10초 동안 서버 응답이 없으면 연결 오류 화면을 보여 준다.
 
+#### 4단계-B 관제탑
+
+`/propig/manage` 아래에 개요·내 기기·테마·조합·진단·백업 탭이 있다. 화면은 그뚠 토큰(`data-geuttun-theme="calm"`, `--gt-*`)으로 그리고, 머리글 제목은 ‘그뚠 관리’다. 화면 보조 코드는 `src/lib/geuttunControl.ts`(순수 함수), 요청·조합·테마 쓰기는 4단계-A 공용 코드를 그대로 쓴다.
+
+- **개요**: 연결된 기기 수, 대기·적용 중·최근 7일 실패(거절·만료) 요청 수, 3일 넘게 연결되지 않은 기기.
+- **미니맵**(Windows 상세): 화면 문서의 `bounds`를 실제 비율로 그리고(번호는 조합 화면 순서), 위젯은 `widgetRectInPixels`로 놓는다. 화면 문서가 없으면 위젯 DIP 좌표로 대신 그린다. 끌기·크기 조절은 놓는 순간, 키보드(화살표 10 DIP 이동, Alt는 1 DIP, Shift+화살표 크기)는 Enter로 widget 요청을 만든다. 놓은 사각형의 중심이 있는 화면이 `monitor`가 되고 그 화면 작업 영역 기준 DIP로 바뀐다. 잠긴 위젯, 기기가 더 이상 보고하지 않는 화면의 위젯, 적용 중 요청이 있는 위젯은 옮길 수 없다. 대기 요청의 위치는 점선으로 함께 그린다.
+- **요청 합치기**: 같은 대상의 대기 요청은 새 요청으로 `replaced`가 되므로, 웹은 대기 요청의 다른 변경을 새 요청에 옮겨 싣는다(같은 필드는 새 값). 기기 슬롯은 테마와 조합이 함께 쓰므로 조합을 보내도 대기 중인 테마 요청이 사라지지 않는다.
+- **위젯 옵션**: 불투명도, 항상 위, 위치 잠금, 표시 항목, 위젯 테마 덮어쓰기(`widget-theme` capability가 있는 기기만). Android는 표시 항목·테마·불투명도만 보낸다.
+- **테마**: 계정 기본 테마를 1단계 미리보기 카드로 바로 보여 주고 저장한다. 강조색은 manifest 허용 목록만 고른다. 기기 덮어쓰기는 device 요청이며 ‘상속’은 `null`로 보낸다.
+- **조합**: Windows 기기의 현재 배치를 화면 문서로 비율 좌표(`presetWidgetsFromLayout`)로 바꿔 만들고, 이름 바꾸기(불러온 세대·버전으로 저장)와 삭제를 한다. 기기로 보낼 때 presetId·generation·version을 고정하며, 조합이 그 뒤 바뀌어 `conflict`로 거절되면 상세에서 최신 버전으로 다시 보낼 수 있다.
+- **진단**: 하트비트가 늦거나 3일 넘게 없는 기기, 보고한 위젯 수와 사본 수가 다르거나 없는 화면을 가리키는 사본, 24시간 안에 7일 만료가 되는 대기 요청과 이미 만료된 대기 요청, 기기별 요청 기록.
+- **백업**: 기기 문서, 위젯 사본, 화면, 조합(현재 버전 위젯), 계정 테마를 JSON으로 내려받는다. 요청 기록은 넣지 않는다. 비밀처럼 보이는 키와 URL·드라이브·UNC·홈 경로 값은 내보낼 때 다시 걸러 낸다. 가져오기는 아직 없다.
+
 ## 검증
 
 ```bash
@@ -282,6 +295,13 @@ FIRESTORE_EMULATOR_HOST=127.0.0.1:8194 node scripts/verify-geuttun-change-reques
 # 격리 에뮬레이터(프로젝트 demo-propig-devices, DB pppp, 포트 8191)
 dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --device-registry-payload <임시 파일>
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8191 GEUTTUN_DEVICE_WINDOWS_PAYLOAD=<임시 파일> node scripts/verify-device-registry-emulator.mjs
+
+# 4단계-B 관제탑 왕복(가짜 기기가 계약대로 적용: 적용됨·replaced·conflict·locked·7일 만료·조합 고정·Android unsupported·백업)
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8196 node scripts/verify-geuttun-control-tower-emulator.mjs
+
+# 4단계-B 브라우저(1440px·390px, 미니맵 키보드·끌기, 테마, 조합, 진단, 백업, 넘침·대비·포커스·동작 줄이기)
+# Auth·Firestore 에뮬레이터(demo-propig-local)와 NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS=true 개발 서버가 필요하다. 파일 머리말 참고
+GEUTTUN_QA_BASE_URL=http://127.0.0.1:<port> node scripts/verify-geuttun-control-tower-browser.mjs
 
 # Windows 업로드 검사(게스트·debounce·하트비트·오프라인 재시도·허용 필드)
 dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release

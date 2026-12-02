@@ -1,0 +1,180 @@
+'use client';
+
+import { useState, type FormEvent } from 'react';
+import type { ChangeRequestRecord, DeviceChanges } from '@/lib/geuttunChangeRequests';
+import type { DeviceRecord } from '@/lib/geuttunDevices';
+import type { GeuttunPresetSummary } from '@/lib/geuttunPresets';
+import {
+  GEUTTUN_THEME_IDS,
+  accentsForTheme,
+  resolveGeuttunTheme,
+  type GeuttunThemeChoice,
+  type GeuttunThemeId,
+} from '@/lib/geuttunTheme';
+import { RequestStatus, isOpen, sendDeviceRequest, submitErrorText } from '../../controlUi';
+import { accentLabels, themeLabels } from './WidgetOptions';
+import styles from '../../Control.module.css';
+
+const SOURCE_TEXT = { widget: '위젯', device: '이 기기 설정', account: '계정 기본값', default: '그뚠 기본 테마' } as const;
+
+interface Props {
+  uid: string;
+  device: DeviceRecord;
+  /** Newest request of this form's kind (theme or preset), shown with its status. */
+  request: ChangeRequestRecord | null;
+  /**
+   * Newest device request of any kind. Theme and preset requests share the device slot, so a new
+   * request replaces it and carries its pending changes over.
+   */
+  slotRequest: ChangeRequestRecord | null;
+  accountTheme: GeuttunThemeChoice | null;
+  now: number;
+}
+
+/** Device theme override as a device request. Empty selections send null, which means inherit. */
+export function DeviceThemeForm({ uid, device, request, slotRequest, accountTheme, now }: Props) {
+  const open = isOpen(slotRequest, now) ? slotRequest : null;
+  const pending = (open?.changes ?? {}) as DeviceChanges;
+  const [theme, setTheme] = useState<string>(('theme' in pending ? pending.theme : device.theme.theme) ?? '');
+  const [accent, setAccent] = useState<string>(('accent' in pending ? pending.accent : device.theme.accent) ?? '');
+  const [sending, setSending] = useState(false);
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+
+  const current = resolveGeuttunTheme({ device: device.theme, account: accountTheme });
+  const chosen = resolveGeuttunTheme({ device: { theme: (theme || null) as GeuttunThemeId | null, accent: accent || null }, account: accountTheme });
+  const allowed = accentsForTheme(chosen.theme);
+  const accountName = accountTheme?.theme ? themeLabels[accountTheme.theme] : `${themeLabels[current.theme]}(그뚠 기본)`;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const changes: DeviceChanges = {};
+    const nextTheme = (theme || null) as GeuttunThemeId | null;
+    const nextAccent = accent && allowed.includes(accent) ? accent : null;
+    if (nextTheme !== (device.theme.theme ?? null) || 'theme' in pending) changes.theme = nextTheme;
+    if (nextAccent !== (device.theme.accent ?? null) || 'accent' in pending) changes.accent = nextAccent;
+    if (Object.keys(changes).length === 0) {
+      setMessage({ text: '지금 기기 설정과 같습니다.', error: false });
+      return;
+    }
+    setSending(true);
+    setMessage(null);
+    try {
+      await sendDeviceRequest(uid, device.id, device.settingsVersion, changes, open);
+      setMessage({ text: '기기 테마 요청을 보냈습니다. 기기가 적용하면 ‘적용됨’으로 바뀝니다.', error: false });
+    } catch (error) {
+      setMessage({ text: submitErrorText(error), error: true });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <form className={styles.optionsForm} onSubmit={submit}>
+      <p className={styles.note}>
+        지금: 테마 <strong>{themeLabels[current.theme]}</strong>({SOURCE_TEXT[current.themeSource]}) · 강조색 <strong>{current.accent ? accentLabels[current.accent] ?? current.accent : '테마 기본'}</strong>
+        ({SOURCE_TEXT[current.accentSource]}).
+        {device.theme.theme == null && device.theme.accent == null ? ' 이 기기는 덮어쓰기 없이 계정 기본값을 상속합니다.' : ''}
+      </p>
+      <div className={styles.selectRow}>
+        <label className={styles.field}>
+          기기 테마
+          <select className={styles.input} value={theme} onChange={event => { setTheme(event.target.value); setAccent(''); }}>
+            <option value="">상속 — 계정 기본값({accountName})</option>
+            {GEUTTUN_THEME_IDS.map(id => <option key={id} value={id}>{themeLabels[id]}</option>)}
+          </select>
+        </label>
+        <label className={styles.field}>
+          강조색
+          <select className={styles.input} value={allowed.includes(accent) ? accent : ''} onChange={event => setAccent(event.target.value)}>
+            <option value="">상속</option>
+            {allowed.map(id => <option key={id} value={id}>{accentLabels[id] ?? id}</option>)}
+          </select>
+        </label>
+      </div>
+      <p className={styles.note}>‘상속’은 요청에서 null로 보내며, 기기는 덮어쓰기를 지우고 계정 기본값을 따릅니다.</p>
+      <div className={styles.actions}>
+        <button type="submit" className={`${styles.button} ${styles.primary}`} disabled={sending || open?.status === 'applying'}>{sending ? '보내는 중…' : '기기 테마 요청 보내기'}</button>
+        {request ? <RequestStatus request={request} now={now} /> : null}
+      </div>
+      <p className={`${styles.message} ${message?.error ? styles.error : ''}`} role={message?.error ? 'alert' : 'status'}>{message?.text ?? ''}</p>
+    </form>
+  );
+}
+
+/**
+ * Sends a preset to a Windows device: a device request that pins presetId, generation and version.
+ * A request whose preset changed afterwards is rejected by the device with `conflict`; the latest
+ * revision can be sent again from here.
+ */
+export function PresetDeployForm({ uid, device, request, slotRequest, presets, now }: Omit<Props, 'accountTheme'> & { presets: GeuttunPresetSummary[] | null }) {
+  const open = isOpen(slotRequest, now) ? slotRequest : null;
+  const [presetId, setPresetId] = useState('');
+  const [sending, setSending] = useState(false);
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+
+  const applied = device.preset;
+  const appliedSummary = applied ? presets?.find(preset => preset.id === applied.id) ?? null : null;
+  const appliedOutdated = applied && appliedSummary && (appliedSummary.generation !== applied.generation || appliedSummary.version !== applied.version);
+  const requestedPresetId = request && typeof request.changes.presetId === 'string' ? request.changes.presetId : null;
+  const rejectedPreset = request?.status === 'rejected' && request.reason === 'conflict' && requestedPresetId
+    ? presets?.find(preset => preset.id === requestedPresetId) ?? null : null;
+
+  async function send(changes: DeviceChanges, label: string) {
+    setSending(true);
+    setMessage(null);
+    try {
+      await sendDeviceRequest(uid, device.id, device.settingsVersion, changes, open);
+      setMessage({ text: `${label} 요청을 보냈습니다. 그뚠뎃이 받아 적용하면 ‘적용됨’으로 바뀝니다.`, error: false });
+    } catch (error) {
+      setMessage({ text: submitErrorText(error), error: true });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const deploy = (preset: GeuttunPresetSummary) => send(
+    { presetId: preset.id, presetGeneration: preset.generation, presetVersion: preset.version },
+    `‘${preset.name}’ v${preset.version}`,
+  );
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const preset = presets?.find(entry => entry.id === presetId);
+    if (preset) void deploy(preset);
+  }
+
+  return (
+    <form className={styles.optionsForm} onSubmit={submit}>
+      <p className={styles.note}>
+        {applied
+          ? <>지금 적용된 조합: <strong>{appliedSummary?.name ?? '삭제된 조합'}</strong> v{applied.version}{appliedOutdated ? ' — 그 뒤 조합이 바뀌었습니다. 최신 버전을 다시 보낼 수 있습니다.' : ''}</>
+          : '이 기기에 적용된 조합이 없습니다.'}
+      </p>
+      {presets && presets.length === 0 ? <p className={styles.note}>저장한 조합이 없습니다. ‘조합’ 탭에서 기기의 현재 배치로 만들 수 있습니다.</p> : null}
+      <div className={styles.selectRow}>
+        <label className={styles.field}>
+          보낼 조합
+          <select className={styles.input} value={presetId} onChange={event => setPresetId(event.target.value)} disabled={!presets?.length}>
+            <option value="">조합 선택</option>
+            {(presets ?? []).map(preset => <option key={preset.id} value={preset.id}>{preset.name} · v{preset.version} · 위젯 {preset.widgetCount}개</option>)}
+          </select>
+        </label>
+      </div>
+      <div className={styles.actions}>
+        <button type="submit" className={`${styles.button} ${styles.primary}`} disabled={!presetId || sending || open?.status === 'applying'}>이 기기로 보내기</button>
+        {applied ? (
+          <button type="button" className={styles.button} disabled={sending || open?.status === 'applying'}
+            onClick={() => void send({ presetId: null, presetGeneration: null, presetVersion: null }, '조합 해제')}>조합 해제</button>
+        ) : null}
+        {request && 'presetId' in request.changes ? <RequestStatus request={request} now={now} /> : null}
+      </div>
+      {rejectedPreset ? (
+        <div className={styles.callout} role="note">
+          <p>보낸 조합이 그 뒤 바뀌어 기기가 거절했습니다. 최신 버전(v{rejectedPreset.version})으로 다시 보낼 수 있습니다.</p>
+          <button type="button" className={styles.button} disabled={sending} onClick={() => void deploy(rejectedPreset)}>최신 버전으로 다시 보내기</button>
+        </div>
+      ) : null}
+      <p className={`${styles.message} ${message?.error ? styles.error : ''}`} role={message?.error ? 'alert' : 'status'}>{message?.text ?? ''}</p>
+    </form>
+  );
+}

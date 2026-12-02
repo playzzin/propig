@@ -28,7 +28,7 @@
 | Windows | `apps/habit-windows/Themes/Geuttun.Base.xaml`, `Geuttun.<Theme>.xaml` | 테마 사전 하나가 Base를 합친다. 키는 `GeuttunColor*`(Color), `GeuttunBrush*`(SolidColorBrush), `GeuttunFontSize*`, `GeuttunRadius*`, `GeuttunDuration*` 등. `HabitTheme.xaml`이 `Geuttun.NeonGlass.xaml`을 합치고 기존 `HabitMint` 등 키가 토큰을 가리킨다 |
 | Android | `res/values/geuttun_tokens.xml`, `res/values/geuttun_colors.xml`, `res/values-night/geuttun_colors.xml` | 테마별 `geuttun_<theme>_*` 색과 공통 `dimen`·`integer`. 위젯은 별칭 `geuttun_color_*`를 쓰면 낮에는 paper, 밤에는 neon-glass가 된다. 3단계 Glance 위젯에서 사용한다 |
 
-강조색 프리셋은 테마마다 대비 검사를 통과한 것만 허용한다. 허용 목록은 `manifest.json`의 `themes[].accents`에 있다. 읽기 전용 비교 화면은 `/propig/manage/themes`다(메뉴 미연결).
+강조색 프리셋은 테마마다 대비 검사를 통과한 것만 허용한다. 허용 목록은 `manifest.json`의 `themes[].accents`에 있다. 비교 화면과 계정 기본 테마 선택은 `/propig/manage/themes`다.
 
 ## 명령
 
