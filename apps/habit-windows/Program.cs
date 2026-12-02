@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -12,6 +13,15 @@ namespace ProPig.Habits;
 
 internal sealed class Choices : WidgetSelection
 {
+    [JsonPropertyName("Theme")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? StoredTheme { get; set; }
+
+    internal WidgetTheme? Theme
+    {
+        get => WidgetThemes.Parse(StoredTheme);
+        set => StoredTheme = value is { } theme ? JsonSerializer.SerializeToElement(WidgetThemes.Id(theme)) : null;
+    }
     public Dictionary<string, string[]> Habits { get; set; } = new();
     public bool WeeklyHabits { get; set; }
     public double? Left { get; set; }
@@ -53,11 +63,11 @@ internal sealed partial class HabitApp
 {
     private sealed record WidgetLayout(FrameworkElement Root, ContentControl Summary, ScrollViewer List, HabitWidgetMotion Motion);
 
-    private static readonly Brush Foreground = new SolidColorBrush(Color.FromRgb(242, 247, 244));
-    private static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(172, 196, 188));
-    private static readonly Brush Mint = new SolidColorBrush(Color.FromRgb(121, 240, 178));
-    private static readonly Brush Panel = new SolidColorBrush(Color.FromRgb(21, 42, 45));
-    private static readonly Brush FrameLine = new SolidColorBrush(Color.FromRgb(45, 73, 75));
+    private static Brush Foreground => (Brush)Application.Current.FindResource("HabitText");
+    private static Brush Muted => (Brush)Application.Current.FindResource("HabitMuted");
+    private static Brush Mint => (Brush)Application.Current.FindResource("HabitMint");
+    private static Brush Panel => (Brush)Application.Current.FindResource("HabitWidgetSurface");
+    private static Brush FrameLine => (Brush)Application.Current.FindResource("HabitLine");
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
     private readonly FirebaseHabits firebase;
     private readonly Func<string, CancellationToken, Task<string>> createWidgetSession;
@@ -172,6 +182,9 @@ internal sealed partial class HabitApp
         workspacePanel.Children.Add(workspaceBody);
         DockPanel.SetDock(catalogToolbar, Dock.Top);
         catalogPanel.Children.Add(catalogToolbar);
+        var themePicker = MakeThemePicker();
+        DockPanel.SetDock(themePicker, Dock.Top);
+        catalogPanel.Children.Add(themePicker);
         catalogPanel.Children.Add(manager);
         main.Content = new Grid { Children = { mainList, workspacePanel, catalogPanel } };
 

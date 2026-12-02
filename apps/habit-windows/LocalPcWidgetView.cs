@@ -85,6 +85,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         }
         if (surface == DesktopSurface.Clock)
         {
+            Style = (Style)FindResource("HabitScrollViewer");
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             clock = Label();

@@ -179,7 +179,7 @@ internal sealed class WidgetManager : DockPanel
         search.FontSize = 14;
         search.Background = (Brush)FindResource("HabitWidgetSurface");
         search.Foreground = (Brush)FindResource("HabitText");
-        search.BorderBrush = (Brush)FindResource("HabitLine");
+        search.BorderBrush = (Brush)FindResource("HabitControlLine");
         search.BorderThickness = new Thickness(1);
         search.TextChanged += (_, _) => Refresh();
         var label = new Label { Content = "위젯 검색", Target = search, Foreground = search.Foreground,
