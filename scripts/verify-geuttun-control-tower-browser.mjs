@@ -1,0 +1,712 @@
+// 그뚠웹 관제탑(4단계-B) 브라우저 검사: Chromium 1440px·390px에서 개요·미니맵·요청 상태·테마·조합·진단·백업을
+// 확인하고, 키보드와 끌기로 만든 요청을 가짜 기기가 적용하면 화면이 '적용됨'으로 바뀌는지 본다.
+// 로컬 에뮬레이터 전용(운영 데이터 없음). 준비:
+//   1. Auth·Firestore 에뮬레이터(프로젝트 demo-propig-local, DB pppp). 기본 포트는 firebase.local.json(19099/18080).
+//      다른 작업공간이 그 포트를 쓰면 다른 포트로 띄우고 GEUTTUN_QA_AUTH_PORT·GEUTTUN_QA_FIRESTORE_PORT를 준다.
+//      검사 브라우저의 에뮬레이터 요청만 그 포트로 옮기고, 기본 포트로 가는 요청이 보이면 즉시 멈춘다.
+//   2. 개발 서버: NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS=true NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-propig-local next dev
+//   3. GEUTTUN_QA_BASE_URL=http://127.0.0.1:<port> GEUTTUN_QA_OUT=<스크린샷 폴더> node scripts/verify-geuttun-control-tower-browser.mjs
+// Chromium은 CHROME_PATH(없으면 설치된 Chrome)를 쓴다.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { deleteApp, initializeApp } from 'firebase/app';
+import * as firestore from 'firebase/firestore';
+import { chromium } from 'playwright-core';
+
+const baseUrl = (process.env.GEUTTUN_QA_BASE_URL ?? '').replace(/\/$/, '');
+assert.ok(/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(baseUrl), 'GEUTTUN_QA_BASE_URL must be a local dev server');
+const out = process.env.GEUTTUN_QA_OUT ?? 'qa-output/geuttun-control-tower';
+const authPort = Number(process.env.GEUTTUN_QA_AUTH_PORT ?? 19099);
+const firestorePort = Number(process.env.GEUTTUN_QA_FIRESTORE_PORT ?? 18080);
+const projectId = 'demo-propig-local';
+const chromePath = process.env.CHROME_PATH ?? ['C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/chromium', '/usr/bin/google-chrome']
+  .find(path => existsSync(path));
+assert.ok(chromePath, 'Chrome or Chromium is required (CHROME_PATH)');
+await mkdir(out, { recursive: true });
+
+firestore.setLogLevel('silent');
+const { doc, setDoc, getDoc, getDocs, updateDoc, collection, writeBatch, serverTimestamp, query, where } = firestore;
+const hexId = () => randomUUID().replaceAll('-', '');
+const DAY = 24 * 60 * 60 * 1000;
+const email = `qa-${randomUUID().slice(0, 8)}@example.test`;
+const password = 'qa-password-' + randomUUID().slice(0, 8);
+
+// --- Account on the auth emulator, data through the owner's own client (rules apply) -------------
+const signUp = await fetch(`http://127.0.0.1:${authPort}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }),
+});
+assert.equal(signUp.status, 200, 'auth emulator sign-up');
+const { localId: uid } = await signUp.json();
+
+const apps = [];
+function client(sub, claims = {}) {
+  const app = initializeApp({ projectId, apiKey: 'demo-key', appId: 'demo-app' }, randomUUID());
+  const db = firestore.getFirestore(app, 'pppp');
+  firestore.connectFirestoreEmulator(db, '127.0.0.1', firestorePort, { mockUserToken: { sub, ...claims } });
+  apps.push(app);
+  return db;
+}
+const owner = client(uid);
+
+const pcId = hexId();
+const legacyId = hexId();
+const phoneId = hexId();
+const tabletId = hexId();
+const slateId = hexId();
+const pcRef = doc(owner, 'users', uid, 'devices', pcId);
+const screens = [
+  { id: 'scr-primary-0001', name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 2560, height: 1440 }, workArea: { x: 0, y: 0, width: 2560, height: 1392 }, scale: 1.25 },
+  { id: 'scr-left-0000002', name: 'DISPLAY2', primary: false, bounds: { x: -1920, y: 0, width: 1920, height: 1080 }, workArea: { x: -1920, y: 0, width: 1920, height: 1040 }, scale: 1 },
+  { id: 'scr-right-000003', name: 'DISPLAY3', primary: false, bounds: { x: 2560, y: -200, width: 1080, height: 1920 }, workArea: { x: 2560, y: -200, width: 1080, height: 1872 }, scale: 1 },
+];
+const widget = (overrides) => ({
+  schemaVersion: 2, kind: 'clock', monitor: 'DISPLAY1', x: 40, y: 40, width: 320, height: 180, layer: 'desktop', locked: false,
+  opacity: 90, scale: 100, items: ['date', 'weather'], themeOverride: {}, version: 1, updatedAt: serverTimestamp(), ...overrides,
+});
+const device = (kind, overrides) => ({
+  schemaVersion: 1, kind, reportedName: kind === 'windows' ? 'DESKTOP-STUDIO' : 'Galaxy S25', appVersion: '1.6.0',
+  osVersion: kind === 'windows' ? 'Windows 10.0.26100' : 'Android 15', capabilities: kind === 'windows' ? ['widget-layout', 'widget-theme'] : ['widget-theme'],
+  widgetCount: 4, lastSeenAt: serverTimestamp(), createdAt: serverTimestamp(), ...overrides,
+});
+
+{
+  const batch = writeBatch(owner);
+  batch.set(pcRef, device('windows', { displayCount: 3 }));
+  screens.forEach(({ id, ...screen }) => batch.set(doc(pcRef, 'displays', id), { schemaVersion: 1, ...screen, updatedAt: serverTimestamp() }));
+  batch.set(doc(pcRef, 'widgets', 'clock'), widget({}));
+  batch.set(doc(pcRef, 'widgets', 'system'), widget({ kind: 'system', monitor: 'DISPLAY2', x: 60, y: 60, width: 340, height: 260, items: ['cpu', 'gpu', 'ram'] }));
+  batch.set(doc(pcRef, 'widgets', 'memo'), widget({ kind: 'memo', x: 1200, y: 640, width: 360, height: 300, locked: true, items: [] }));
+  batch.set(doc(pcRef, 'widgets', 'calendar'), widget({ kind: 'calendar', monitor: 'DISPLAY3', x: 80, y: 900, width: 300, height: 320, layer: 'topmost' }));
+  await batch.commit();
+  // A stage-1 PC (no screens, no widget-theme capability). Its lastSeenAt is backdated to 5 days ago below.
+  await setDoc(doc(owner, 'users', uid, 'devices', legacyId), device('windows', { reportedName: 'OLD-LAPTOP', capabilities: ['widget-layout'], widgetCount: 2 }));
+  await setDoc(doc(owner, 'users', uid, 'devices', legacyId, 'widgets', 'todo'), widget({ schemaVersion: 1, kind: 'todo', monitor: null, x: 100, y: 120 }));
+  await setDoc(doc(owner, 'users', uid, 'devices', phoneId), device('android', { widgetCount: 1 }));
+  // Two-tab regression devices: calm/mint and calm/violet (violet is not allowed by neon-glass).
+  await setDoc(doc(owner, 'users', uid, 'devices', slateId), device('android', { reportedName: 'Galaxy Tab S', widgetCount: 0, theme: 'calm', accent: 'violet', settingsVersion: 0 }));
+  await setDoc(doc(owner, 'users', uid, 'devices', tabletId), device('android', { reportedName: 'Galaxy Tab', widgetCount: 0, theme: 'calm', accent: 'mint', settingsVersion: 0 }));
+  await setDoc(doc(owner, 'users', uid, 'devices', phoneId, 'widgets', 'summary'), widget({ kind: 'summary', monitor: null, x: 0, y: 0, width: 250, height: 110, items: ['habit', 'todo'] }));
+}
+
+// Backdating server timestamps uses the emulator's own admin bearer (emulator only).
+async function backdate(path, field, millis) {
+  const name = `projects/${projectId}/databases/pppp/documents/${path}`;
+  const response = await fetch(`http://127.0.0.1:${firestorePort}/v1/${name}?updateMask.fieldPaths=${field}`, {
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: { [field]: { timestampValue: new Date(millis).toISOString() } } }),
+  });
+  assert.equal(response.status, 200, 'backdate ' + path + ': ' + await response.text());
+}
+await backdate(`users/${uid}/devices/${legacyId}`, 'lastSeenAt', Date.now() - 5 * DAY);
+
+// Requests in every state, through the shared client code paths (the web and a fake device).
+const { submitChangeRequest, startChangeRequest, rejectChangeRequest, markChangeRequestApplied, changeRequestRef } = await (async () => {
+  const ts = (await import('typescript')).default;
+  const load = async (file, cache = new Map()) => {
+    const url = new URL(file, import.meta.url);
+    if (cache.has(url.href)) return cache.get(url.href);
+    const source = await readFile(url, 'utf8');
+    if (url.pathname.endsWith('.json')) { const value = JSON.parse(source); cache.set(url.href, value); return value; }
+    const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } });
+    const local = {};
+    for (const [, name] of outputText.matchAll(/require\("(\.{1,2}\/[^"]+)"\)/g)) local[name] = await load(new URL(name.endsWith('.json') ? name : name + '.ts', url).href, cache);
+    const exports = {};
+    cache.set(url.href, exports);
+    new Function('require', 'exports', outputText)((name) => local[name] ?? (name === 'firebase/firestore' ? firestore : (() => { throw new Error(name); })()), exports);
+    return exports;
+  };
+  return load('../src/lib/geuttunChangeRequests.ts');
+})();
+
+async function applyAsDevice(deviceId, requestId) {
+  const started = await startChangeRequest(owner, uid, deviceId, requestId);
+  assert.equal(started.state, 'started');
+  const request = started.request;
+  const widgetRef = doc(owner, 'users', uid, 'devices', deviceId, 'widgets', request.widgetId);
+  const current = (await getDoc(widgetRef)).data();
+  const batch = writeBatch(owner);
+  batch.set(widgetRef, { ...current, ...request.changes, version: request.baseVersion + 1, updatedAt: serverTimestamp() });
+  markChangeRequestApplied(batch, changeRequestRef(owner, uid, deviceId, requestId), request);
+  await batch.commit();
+}
+
+const systemApplied = await submitChangeRequest(owner, uid, pcId, { target: 'widget', widgetId: 'system', baseVersion: 1, changes: { opacity: 80 } });
+await applyAsDevice(pcId, systemApplied.requestId);
+const calendarRejected = await submitChangeRequest(owner, uid, pcId, { target: 'widget', widgetId: 'calendar', baseVersion: 1, changes: { x: 10 } });
+await startChangeRequest(owner, uid, pcId, calendarRejected.requestId);
+await rejectChangeRequest(owner, uid, pcId, calendarRejected.requestId, 'conflict');
+const memoLocked = await submitChangeRequest(owner, uid, pcId, { target: 'widget', widgetId: 'memo', baseVersion: 1, changes: { x: 100 } });
+await rejectChangeRequest(owner, uid, pcId, memoLocked.requestId, 'locked');
+const phoneUnsupported = await submitChangeRequest(owner, uid, phoneId, { target: 'widget', widgetId: 'summary', baseVersion: 1, changes: { x: 5 } });
+await rejectChangeRequest(owner, uid, phoneId, phoneUnsupported.requestId, 'unsupported');
+const legacyOld = await submitChangeRequest(owner, uid, legacyId, { target: 'widget', widgetId: 'todo', baseVersion: 1, changes: { opacity: 50 } });
+await backdate(`users/${uid}/devices/${legacyId}/changeRequests/${legacyOld.requestId}`, 'requestedAt', Date.now() - 8 * DAY);
+const legacySoon = await submitChangeRequest(owner, uid, legacyId, { target: 'device', baseVersion: 0, changes: { theme: 'paper' } });
+await backdate(`users/${uid}/devices/${legacyId}/changeRequests/${legacySoon.requestId}`, 'requestedAt', Date.now() - 6.6 * DAY);
+
+// --- Browser ----------------------------------------------------------------------------------
+const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+const results = [];
+let currentPage = null;
+const check = async (label, run) => {
+  try {
+    await run();
+    results.push({ label, ok: true });
+    console.log('PASS', label);
+  } catch (error) {
+    results.push({ label, ok: false, error: String(error?.message ?? error) });
+    console.log('FAIL', label, '-', error?.message ?? error);
+    await currentPage?.screenshot({ path: join(out, `fail-${results.length}.png`), fullPage: true }).catch(() => {});
+  }
+};
+
+async function newPage(width, height, reducedMotion = 'no-preference') {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion, acceptDownloads: true, locale: 'ko-KR' });
+  // Emulator traffic for the default ports goes to the QA ports; nothing reaches another workspace's emulators.
+  if (authPort !== 19099 || firestorePort !== 18080) {
+    await context.addInitScript(({ auth, store }) => {
+      const swap = (url) => typeof url === 'string'
+        ? url.replace('127.0.0.1:19099', `127.0.0.1:${auth}`).replace('127.0.0.1:18080', `127.0.0.1:${store}`)
+        : url;
+      const open = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (method, url, ...rest) { return open.call(this, method, swap(String(url)), ...rest); };
+      const nativeFetch = window.fetch;
+      window.fetch = (input, init) => {
+        // Rebuilding a Request would turn its body into a stream, which Chrome sends only over HTTP/2.
+        if (input instanceof Request) {
+          const bodyless = input.method === 'GET' || input.method === 'HEAD';
+          return (bodyless ? Promise.resolve(undefined) : input.arrayBuffer()).then(body => nativeFetch(swap(input.url), {
+            method: input.method, headers: input.headers, body, credentials: input.credentials, signal: input.signal, ...init,
+          }));
+        }
+        return nativeFetch(swap(String(input)), init);
+      };
+      const NativeEventSource = window.EventSource;
+      if (NativeEventSource) window.EventSource = class extends NativeEventSource { constructor(url, options) { super(swap(String(url)), options); } };
+    }, { auth: authPort, store: firestorePort });
+    // Route interception would break Firestore's streaming fetch, so a request that still reaches the
+    // default ports stops the run instead.
+    context.on('request', request => {
+      if (/127\.0\.0\.1:(19099|18080)\//.test(request.url())) {
+        console.error('Request to the default emulator ports:', request.url());
+        process.exit(2);
+      }
+    });
+  }
+  const page = await context.newPage();
+  currentPage = page;
+  const errors = [];
+  page.on('console', message => { if (process.env.QA_TRACE && message.type() !== 'debug') console.log('[console]', message.text().slice(0, 300)); });
+  page.on('pageerror', error => errors.push(error.message));
+  return { context, page, errors };
+}
+
+// The login modal needs site menu data that an empty emulator does not have, so the test signs in
+// with the auth emulator's REST API and stores the session where the Firebase Auth SDK keeps it
+// (IndexedDB local persistence), as a real sign-in would.
+const session = await (await fetch(`http://127.0.0.1:${authPort}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-key`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }),
+})).json();
+assert.ok(session.idToken, 'auth emulator sign-in');
+
+async function signIn(page) {
+  await page.goto(`${baseUrl}/robots.txt`, { waitUntil: 'domcontentloaded' }).catch(() => {});
+  await page.evaluate(async ({ uid: userId, email: userEmail, session: tokens }) => {
+    const user = {
+      uid: userId, email: userEmail, emailVerified: false, isAnonymous: false,
+      providerData: [{ providerId: 'password', uid: userEmail, displayName: null, email: userEmail, phoneNumber: null, photoURL: null }],
+      stsTokenManager: { refreshToken: tokens.refreshToken, accessToken: tokens.idToken, expirationTime: Date.now() + 50 * 60 * 1000 },
+      createdAt: String(Date.now()), lastLoginAt: String(Date.now()), apiKey: 'demo-key', appName: '[DEFAULT]',
+    };
+    await new Promise((resolve, reject) => {
+      const open = indexedDB.open('firebaseLocalStorageDb', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('firebaseLocalStorage', { keyPath: 'fbase_key' });
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('firebaseLocalStorage', 'readwrite');
+        tx.objectStore('firebaseLocalStorage').put({ fbase_key: 'firebase:authUser:demo-key:[DEFAULT]', value: user });
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+  }, { uid, email, session });
+}
+
+async function noOverflow(page, label) {
+  const overflow = await page.evaluate(() => {
+    const root = document.scrollingElement;
+    const area = document.querySelector('#content-area')?.parentElement ?? document.body;
+    // Content inside a scroll container (the tab bar) may extend past the edge; the container may not.
+    const clipped = (element) => {
+      for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        if (getComputedStyle(parent).overflowX !== 'visible' && parent.getBoundingClientRect().right <= window.innerWidth + 1) return true;
+      }
+      return false;
+    };
+    const wide = [...area.querySelectorAll('*')].filter(element => element.getBoundingClientRect().right > window.innerWidth + 1 && !clipped(element))
+      .slice(0, 3).map(element => element.tagName + '.' + String(element.className).slice(0, 40));
+    return { page: root.scrollWidth - root.clientWidth, wide };
+  });
+  assert.ok(overflow.page <= 1 && overflow.wide.length === 0, `${label}: horizontal overflow ${JSON.stringify(overflow)}`);
+}
+
+async function contrast(page, label) {
+  const axeSource = await readFile(new URL('../node_modules/axe-core/axe.min.js', import.meta.url), 'utf8');
+  await page.addScriptTag({ content: axeSource });
+  const violations = await page.evaluate(async () => {
+    const result = await window.axe.run(document.querySelector('#content-area') ?? document, { runOnly: ['color-contrast', 'button-name', 'label', 'aria-allowed-attr', 'aria-required-attr'] });
+    return result.violations.map(entry => ({ id: entry.id, nodes: entry.nodes.slice(0, 3).map(node => node.target.join(' ')) }));
+  });
+  assert.deepEqual(violations, [], `${label}: axe ${JSON.stringify(violations)}`);
+}
+
+// The app scrolls an inner container, so the manage column is captured as an element (full height).
+async function shot(page, name) {
+  const viewport = page.viewportSize();
+  const height = await page.locator('div[data-geuttun-theme="calm"]').first().evaluate(element => element.scrollHeight);
+  await page.setViewportSize({ width: viewport.width, height: Math.min(8000, Math.max(viewport.height, height + 160)) });
+  await page.waitForTimeout(300);
+  await page.locator('div[data-geuttun-theme="calm"]').first().screenshot({ path: join(out, name) });
+  await page.setViewportSize(viewport);
+}
+const detail = (id) => `${baseUrl}/propig/manage/devices/detail?id=${id}`;
+
+try {
+  for (const [width, height, tag] of [[1440, 1000, '1440'], [390, 844, '390']]) {
+    const { context, page, errors } = await newPage(width, height);
+    await signIn(page);
+
+    await check(`${tag} overview cards and header title`, async () => {
+      await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' });
+      await page.getByText('연결된 기기').first().waitFor({ timeout: 30_000 });
+      await page.waitForFunction(() => !document.body.innerText.includes('…'), null, { timeout: 20_000 }).catch(() => {});
+      const text = await page.locator('#content-area').innerText();
+      assert.match(text, /연결된 기기\s*4 \/ 5/);
+      assert.match(text, /오래 연결되지 않은 기기\s*1/);
+      assert.match(text, /OLD-LAPTOP/);
+      const header = await page.locator('#header').innerText();
+      assert.ok(!header.includes('자기관리'), 'header must not say 자기관리');
+      assert.match(header, /그뚠 관리/);
+      await noOverflow(page, 'overview');
+      await contrast(page, 'overview');
+      await page.screenshot({ path: join(out, `overview-header-${tag}.png`) });
+      await shot(page, `overview-${tag}.png`);
+    });
+
+    await check(`${tag} minimap, statuses and reasons`, async () => {
+      await page.goto(detail(pcId), { waitUntil: 'domcontentloaded' });
+      await page.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
+      const shapes = page.locator('svg[role="group"] g[role="button"]');
+      assert.equal(await shapes.count(), 4);
+      assert.equal(await page.locator('svg[role="group"] g[aria-disabled="true"]').count(), 1, 'the locked memo is not editable');
+      const text = await page.locator('#content-area').innerText();
+      assert.match(text, /화면 3대를 실제 비율로/);
+      assert.match(text, /적용됨/);
+      assert.match(text, /거절됨/);
+      assert.match(text, /먼저 바뀌었습니다/, 'conflict reason in plain words');
+      assert.match(text, /잠겨 있거나/, 'locked reason in plain words');
+      await noOverflow(page, 'device detail');
+      await contrast(page, 'device detail');
+      await shot(page, `device-windows-${tag}.png`);
+    });
+
+    if (tag === '1440') {
+      await check('keyboard edit sends a request; device applies; 적용됨', async () => {
+        const clock = page.locator('svg[role="group"] g[aria-label^="시계·날씨"]');
+        await clock.focus();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('Shift+ArrowDown');
+        await page.getByText(/초안: DISPLAY1 · 60, 40 · 320 × 190/).first().waitFor();
+        await page.keyboard.press('Enter');
+        await page.getByText(/위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        const open = (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', 'clock')))).docs
+          .map(entry => ({ id: entry.id, ...entry.data() }));
+        const pending = open.find(entry => entry.status === 'pending');
+        assert.deepEqual(pending.changes, { x: 60, height: 190 });
+        assert.equal(pending.baseVersion, 1);
+        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('기기 대기 중').waitFor();
+        await applyAsDevice(pcId, pending.id);
+        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('적용됨').waitFor({ timeout: 15_000 });
+        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText(/60, 40 · 320 × 190/).waitFor();
+      });
+
+      await check('review 4: minimap partial revert of a pending change is sent as shown', async () => {
+        const pendingFor = async (widgetId) => (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', widgetId)))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        const clock = page.locator('svg[role="group"] g[aria-label^="시계·날씨"]');
+        // The copy is now 60, 40 · 320 × 190. Ask for height 200 first.
+        await clock.focus();
+        await page.keyboard.press('Shift+ArrowDown');
+        await page.keyboard.press('Enter');
+        await page.getByText(/시계·날씨 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        assert.deepEqual((await pendingFor('clock')).changes, { height: 200 });
+        // Back to the copy height and one step right: only x may remain.
+        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('기기 대기 중').waitFor();
+        await clock.focus();
+        await page.keyboard.press('Shift+ArrowUp');
+        await page.keyboard.press('ArrowRight');
+        await page.getByText(/초안: DISPLAY1 · 70, 40 · 320 × 190/).first().waitFor();
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.body.innerText.includes('위치·크기 요청을 보냈습니다'));
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        assert.deepEqual((await pendingFor('clock')).changes, { x: 70 }, 'the reverted height is not sent');
+      });
+
+      await check('drag moves a widget to another screen (request with monitor)', async () => {
+        const rect = page.locator('svg[role="group"] g[aria-label^="시스템 정보"] rect').first();
+        const box = await rect.boundingBox();
+        const svgBox = await page.locator('svg[role="group"]').boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width / 2 + svgBox.width * 0.4, box.y + box.height / 2 + 20, { steps: 8 });
+        await page.mouse.up();
+        await page.getByText(/시스템 정보 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        const requests = (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', 'system')))).docs.map(entry => entry.data());
+        const pending = requests.find(entry => entry.status === 'pending');
+        assert.equal(pending.changes.monitor, 'DISPLAY1', 'dropped on the primary screen');
+        assert.equal(pending.baseVersion, 2);
+        await shot(page, 'device-windows-drag-pending-1440.png');
+      });
+
+      await check('locked widget cannot be dragged; keyboard explains', async () => {
+        const memo = page.locator('svg[role="group"] g[aria-label^="빠른 메모"]');
+        await memo.focus();
+        await page.keyboard.press('ArrowLeft');
+        await page.getByText(/잠겨 있어 옮길 수 없습니다/).first().waitFor();
+      });
+
+      await check('widget options and device theme requests', async () => {
+        await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '달력' }).click();
+        const form = page.locator('form', { has: page.getByRole('heading', { name: '달력 옵션' }) });
+        await form.locator('input[type="range"]').fill('60');
+        await form.getByRole('combobox', { name: '테마' }).selectOption('calm');
+        await form.getByRole('combobox', { name: '강조색' }).selectOption('violet');
+        await form.getByRole('button', { name: '옵션 요청 보내기' }).click();
+        await page.getByText(/달력 옵션 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        const calendar = (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', 'calendar')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        assert.deepEqual(calendar.changes, { opacity: 60, themeOverride: { theme: 'calm', accent: 'violet' } });
+        const themeSection = page.locator('section', { has: page.getByRole('heading', { name: '기기 테마' }) });
+        assert.match(await themeSection.innerText(), /덮어쓰기 없이 계정 기본값을 상속합니다/, 'inherit is visible');
+        await themeSection.getByRole('combobox', { name: '기기 테마' }).selectOption('paper');
+        await themeSection.getByRole('combobox', { name: '강조색' }).selectOption('ocean');
+        await themeSection.getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await page.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        const deviceRequests = (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('target', '==', 'device')))).docs.map(entry => entry.data());
+        assert.deepEqual(deviceRequests.find(entry => entry.status === 'pending').changes, { theme: 'paper', accent: 'ocean' });
+      });
+    }
+
+    if (tag === '1440') {
+      await check('review2 1: two tabs — theme-only in one tab keeps the accent the other tab sent', async () => {
+        const second = await context.newPage();
+        const pendingDevice = async () => (await getDocs(query(collection(owner, 'users', uid, 'devices', tabletId, 'changeRequests'), where('target', '==', 'device')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        const themeSection = (tab) => tab.locator('section', { has: tab.getByRole('heading', { name: '기기 테마' }) });
+        for (const tab of [page, second]) {
+          await tab.goto(detail(tabletId), { waitUntil: 'domcontentloaded' });
+          await themeSection(tab).getByRole('combobox', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+        }
+        await themeSection(page).getByRole('combobox', { name: '기기 테마' }).selectOption('minimal');
+        await themeSection(second).getByRole('combobox', { name: '강조색' }).selectOption('sky');
+        await themeSection(second).getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await second.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        assert.deepEqual((await pendingDevice()).changes, { accent: 'sky' });
+        await themeSection(page).getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await page.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.deepEqual((await pendingDevice()).changes, { accent: 'sky', theme: 'minimal' }, 'the first tab did not clear the other tab\'s accent');
+        await second.close();
+      });
+
+      await check('review2 2: two tabs — a minimap x edit keeps the height the other tab sent meanwhile', async () => {
+        const second = await context.newPage();
+        for (const tab of [page, second]) {
+          await tab.goto(detail(pcId), { waitUntil: 'domcontentloaded' });
+          await tab.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
+        }
+        const calendarIn = (tab) => tab.locator('svg[role="group"] g[aria-label^="달력"]');
+        await calendarIn(page).focus();
+        await page.keyboard.press('ArrowRight');
+        await page.getByText(/달력 초안: DISPLAY3 · 90, 900/).first().waitFor();
+        await calendarIn(second).focus();
+        await second.keyboard.press('Shift+ArrowDown');
+        await second.keyboard.press('Enter');
+        await second.getByText(/달력 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        // The first tab's draft now shows the height that arrived, with its own x.
+        await page.getByText(/달력 초안: DISPLAY3 · 90, 900 · 300 × 330/).first().waitFor({ timeout: 15_000 });
+        await calendarIn(page).focus();
+        await page.keyboard.press('Enter');
+        await page.getByText(/달력 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        const pending = (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', 'calendar')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        assert.equal(pending.changes.x, 90, 'the first tab\'s x');
+        assert.equal(pending.changes.height, 330, 'the second tab\'s height survives');
+        assert.equal(pending.changes.opacity, 60, 'the earlier options stay');
+        await second.close();
+      });
+
+      await check('review3 1: two tabs — a theme-only change keeps the compatible accent the other tab sent', async () => {
+        const second = await context.newPage();
+        const pendingDevice = async () => (await getDocs(query(collection(owner, 'users', uid, 'devices', slateId, 'changeRequests'), where('target', '==', 'device')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        const themeSection = (tab) => tab.locator('section', { has: tab.getByRole('heading', { name: '기기 테마' }) });
+        for (const tab of [page, second]) {
+          await tab.goto(detail(slateId), { waitUntil: 'domcontentloaded' });
+          await themeSection(tab).getByRole('combobox', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+        }
+        // Tab B changes only the theme: violet is hidden in its select, which is not a choice.
+        await themeSection(second).getByRole('combobox', { name: '기기 테마' }).selectOption('neon-glass');
+        await themeSection(second).getByText(/보라 강조색은 네온 글래스 테마에서 쓸 수 없습니다/).waitFor();
+        // Tab A sends mint, allowed by both themes.
+        await themeSection(page).getByRole('combobox', { name: '강조색' }).selectOption('mint');
+        await themeSection(page).getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await page.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        assert.deepEqual((await pendingDevice()).changes, { accent: 'mint' });
+        await themeSection(second).getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await second.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.deepEqual((await pendingDevice()).changes, { accent: 'mint', theme: 'neon-glass' }, 'mint is not reset to null');
+        // review4 1: tab B now shows what the transaction stored (mint), so choosing 상속 is a real change.
+        assert.equal(await themeSection(second).getByRole('combobox', { name: '강조색' }).inputValue(), 'mint', 'tab B shows the stored mint without a reload');
+        await themeSection(second).getByRole('combobox', { name: '강조색' }).selectOption('');
+        await themeSection(second).getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await second.waitForFunction(() => !document.body.innerText.includes('대기 중인 요청과 같습니다'), null, { timeout: 3000 }).catch(() => {});
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        assert.ok(!(await second.locator('body').innerText()).includes('대기 중인 요청과 같습니다'), 'not reported as no change');
+        assert.deepEqual((await pendingDevice()).changes, { theme: 'neon-glass', accent: null }, 'mint is cleared on the second submission');
+        await second.close();
+      });
+
+      await check('review3 2: two tabs — Shift+Up starts from the height shown after the other tab\'s request', async () => {
+        const second = await context.newPage();
+        for (const tab of [page, second]) {
+          await tab.goto(detail(pcId), { waitUntil: 'domcontentloaded' });
+          await tab.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
+        }
+        const clockIn = (tab) => tab.locator('svg[role="group"] g[aria-label^="시계·날씨"]');
+        const pendingClock = async () => (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', 'clock')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        const copyHeight = (await getDoc(doc(owner, 'users', uid, 'devices', pcId, 'widgets', 'clock'))).data().height;
+        // Tab A starts editing y.
+        await clockIn(page).focus();
+        await page.keyboard.press('ArrowDown');
+        // Tab B asks for the copy height + 10.
+        await clockIn(second).focus();
+        await second.keyboard.press('Shift+ArrowDown');
+        await second.keyboard.press('Enter');
+        await second.getByText(/시계·날씨 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        await page.getByText(new RegExp(`시계·날씨 초안: .* × ${copyHeight + 10}`)).first().waitFor({ timeout: 15_000 });
+        // Tab A presses Shift+Up once: from the shown copy+10 back to the copy height.
+        await clockIn(page).focus();
+        await page.keyboard.press('Shift+ArrowUp');
+        await page.getByText(new RegExp(`시계·날씨 초안: .* × ${copyHeight}$`)).first().waitFor({ timeout: 15_000 }).catch(() => {});
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.body.innerText.includes('위치·크기 요청을 보냈습니다'));
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        const pending = await pendingClock();
+        assert.equal(pending.changes.height, undefined, 'the height is back at the copy value (not copy - 10, not copy + 10)');
+        assert.equal(pending.changes.y, 50, 'tab A\'s y edit is sent');
+        await second.close();
+      });
+    }
+
+    await check(`${tag} stage-1 PC: widget coordinates fallback and no widget theme`, async () => {
+      await page.goto(detail(legacyId), { waitUntil: 'domcontentloaded' });
+      await page.getByText(/위젯 좌표만으로 그렸습니다/).waitFor({ timeout: 30_000 });
+      await page.getByText(/위젯별 테마를 아직 지원하지 않습니다/).waitFor();
+      assert.match(await page.locator('#content-area').innerText(), /만료됨/);
+      await noOverflow(page, 'legacy detail');
+    });
+
+    await check(`${tag} Android: no placement editing`, async () => {
+      await page.goto(detail(phoneId), { waitUntil: 'domcontentloaded' });
+      await page.getByText(/런처가 정하므로 여기서 바꿀 수 없습니다/).waitFor({ timeout: 30_000 });
+      assert.equal(await page.locator('svg[role="group"]').count(), 0);
+      assert.match(await page.locator('#content-area').innerText(), /지원하지 않는 변경/);
+      await noOverflow(page, 'android detail');
+      await contrast(page, 'android detail');
+      await shot(page, `device-android-${tag}.png`);
+    });
+
+    if (tag === '1440') {
+      await check('review 2: theme-only change keeps a compatible pending accent', async () => {
+        const pendingDevice = async () => (await getDocs(query(collection(owner, 'users', uid, 'devices', phoneId, 'changeRequests'), where('target', '==', 'device')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        await page.goto(detail(phoneId), { waitUntil: 'domcontentloaded' });
+        const section = page.locator('section', { has: page.getByRole('heading', { name: '기기 테마' }) });
+        await section.getByRole('combobox', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+        await section.getByRole('combobox', { name: '기기 테마' }).selectOption('calm');
+        await section.getByRole('combobox', { name: '강조색' }).selectOption('sky');
+        await section.getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await page.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        assert.deepEqual((await pendingDevice()).changes, { theme: 'calm', accent: 'sky' });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await section.getByRole('combobox', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+        assert.equal(await section.getByRole('combobox', { name: '강조색' }).inputValue(), 'sky', 'the form starts from the pending request');
+        await section.getByRole('combobox', { name: '기기 테마' }).selectOption('minimal');
+        assert.equal(await section.getByRole('combobox', { name: '강조색' }).inputValue(), 'sky', 'minimal allows sky, so it stays selected');
+        await section.getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await page.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.deepEqual((await pendingDevice()).changes, { theme: 'minimal', accent: 'sky' }, 'the accent is not reset');
+        await section.getByRole('combobox', { name: '기기 테마' }).selectOption('paper');
+        await section.getByText(/하늘 강조색은 종이 테마에서 쓸 수 없습니다/).waitFor();
+        await section.getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        assert.deepEqual((await pendingDevice()).changes, { theme: 'paper' }, 'an accent paper does not allow returns to inherit');
+      });
+    }
+
+    await check(`${tag} themes: account default with live preview`, async () => {
+      await page.goto(`${baseUrl}/propig/manage/themes`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: '계정 기본 테마' }).waitFor({ timeout: 30_000 });
+      await page.locator('label', { hasText: '종이' }).first().click();
+      const accents = await page.locator('input[name="account-accent"]').evaluateAll(inputs => inputs.map(input => input.value));
+      assert.deepEqual(accents, ['', 'ocean', 'plum'], 'paper allows only its manifest accents');
+      await page.locator('label', { hasText: '자두' }).click();
+      if (tag === '1440') {
+        await page.getByRole('button', { name: '계정 기본 테마로 저장' }).click();
+        await page.getByText(/계정 기본 테마를 저장했습니다/).waitFor({ timeout: 15_000 });
+        const saved = (await getDoc(doc(owner, 'users', uid, 'geuttunSettings', 'theme'))).data();
+        assert.deepEqual([saved.theme, saved.accent], ['paper', 'plum']);
+      }
+      assert.equal(await page.locator('section[data-geuttun-theme="paper"][data-geuttun-accent="plum"]').count(), 1, 'preview uses the chosen theme and accent');
+      await noOverflow(page, 'themes');
+      await shot(page, `themes-${tag}.png`);
+    });
+
+    await check(`${tag} presets: create, rename, delete`, async () => {
+      await page.goto(`${baseUrl}/propig/manage/presets`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: /저장한 조합/ }).waitFor({ timeout: 30_000 });
+      const name = `QA 조합 ${tag}`;
+      await page.getByLabel('조합 이름').fill(name);
+      await page.getByText(/현재 위젯 4개를 화면 3대/).waitFor({ timeout: 15_000 });
+      await page.getByRole('button', { name: '현재 배치로 조합 만들기' }).click();
+      await page.getByText(new RegExp(`‘${name}’ 조합을 만들었습니다`)).waitFor({ timeout: 15_000 });
+      const item = page.locator('li', { has: page.getByRole('heading', { name }) });
+      await item.waitFor();
+      await item.getByRole('button', { name: '이름 바꾸기' }).click();
+      await item.getByLabel('새 이름').fill(name + ' 2');
+      await item.getByRole('button', { name: '저장' }).click();
+      await page.getByRole('heading', { name: name + ' 2' }).waitFor({ timeout: 15_000 });
+      await noOverflow(page, 'presets');
+      await contrast(page, 'presets');
+      await shot(page, `presets-${tag}.png`);
+      if (tag === '390') {
+        const renamed = page.locator('li', { has: page.getByRole('heading', { name: name + ' 2' }) });
+        await renamed.getByRole('button', { name: '삭제' }).click();
+        await renamed.getByRole('button', { name: /삭제$/ }).first().click();
+        await page.getByRole('heading', { name: name + ' 2' }).waitFor({ state: 'detached', timeout: 15_000 });
+      }
+    });
+
+    if (tag === '1440') {
+      await check('preset deploy pins generation and version; later edit -> conflict guidance', async () => {
+        await page.goto(detail(pcId), { waitUntil: 'domcontentloaded' });
+        const section = page.locator('section', { has: page.getByRole('heading', { name: '조합 보내기' }) });
+        await section.getByLabel('보낼 조합').selectOption({ index: 1 });
+        await section.getByRole('button', { name: '이 기기로 보내기' }).click();
+        await page.getByText(/요청을 보냈습니다. 그뚠뎃이 받아/).waitFor({ timeout: 15_000 });
+        const presetDocs = (await getDocs(collection(owner, 'users', uid, 'geuttunPresets'))).docs;
+        const preset = presetDocs.find(entry => entry.data().name === 'QA 조합 1440 2');
+        const request = (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('target', '==', 'device')))).docs
+          .map(entry => ({ id: entry.id, ...entry.data() })).find(entry => entry.status === 'pending');
+        assert.deepEqual({ id: request.changes.presetId, g: request.changes.presetGeneration, v: request.changes.presetVersion },
+          { id: preset.id, g: preset.data().generation, v: preset.data().version });
+        assert.equal(request.changes.theme, 'paper', 'the pending device theme request is carried into the replacement');
+        await startChangeRequest(owner, uid, pcId, request.id);
+        await rejectChangeRequest(owner, uid, pcId, request.id, 'conflict');
+        await section.getByText(/최신 버전\(v\d+\)으로 다시 보낼 수 있습니다/).waitFor({ timeout: 15_000 });
+        await shot(page, 'device-windows-preset-conflict-1440.png');
+      });
+
+      await check('reduced motion: skeleton animation off', async () => {
+        const { context: reduced, page: still } = await newPage(1440, 900, 'reduce');
+        await still.goto(`${baseUrl}/propig/manage/backup`, { waitUntil: 'domcontentloaded' });
+        const animation = await still.evaluate(() => {
+          const probe = document.createElement('div');
+          probe.className = [...document.styleSheets].flatMap(sheet => { try { return [...sheet.cssRules]; } catch { return []; } })
+            .map(rule => rule.selectorText).find(selector => selector && /skeleton/.test(selector))?.replace(/^\./, '').split(/[ ,:]/)[0] ?? '';
+          document.body.appendChild(probe);
+          return getComputedStyle(probe).animationName;
+        });
+        assert.equal(animation, 'none');
+        await reduced.close();
+      });
+    }
+
+    await check(`${tag} diagnostics`, async () => {
+      await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: /연결이 늦은 기기/ }).waitFor({ timeout: 30_000 });
+      await page.getByRole('heading', { name: /7일 만료가 가까운 요청 \d+건/ }).waitFor({ timeout: 20_000 });
+      const text = await page.locator('#content-area').innerText();
+      assert.match(text, /OLD-LAPTOP/);
+      assert.match(text, /3일 넘게 연결되지 않았습니다/);
+      assert.match(text, /7일이 지나 만료되었습니다/);
+      assert.match(text, /에 만료됩니다/);
+      assert.match(text, /보고한 위젯 수\(2\)와 올라온 사본 수\(1\)/);
+      await noOverflow(page, 'diagnostics');
+      await contrast(page, 'diagnostics');
+      await shot(page, `diagnostics-${tag}.png`);
+    });
+
+    await check(`${tag} backup download`, async () => {
+      // review4 2: an OS string with a path and an escaped quote, through the real download.
+      await updateDoc(doc(owner, 'users', uid, 'devices', legacyId), { osVersion: 'OS "/home/qa/Name\\"B Private Folder/pay.txt" 1.0' });
+      await page.goto(`${baseUrl}/propig/manage/backup`, { waitUntil: 'domcontentloaded' });
+      const [download] = await Promise.all([
+        page.waitForEvent('download', { timeout: 30_000 }),
+        page.getByRole('button', { name: 'JSON 백업 내려받기' }).click(),
+      ]);
+      assert.match(download.suggestedFilename(), /^geuttun-backup-\d{8}-\d{4}\.json$/);
+      const file = join(out, `backup-${tag}.json`);
+      await download.saveAs(file);
+      const backup = JSON.parse(await readFile(file, 'utf8'));
+      assert.equal(backup.format, 'geuttun-settings-backup');
+      assert.equal(backup.devices.length, 5);
+      assert.equal(backup.devices.find(entry => entry.id === pcId).displays.length, 3);
+      assert.doesNotMatch(JSON.stringify(backup), /:\/\/|token/i);
+      assert.equal(backup.devices.find(entry => entry.id === legacyId).osVersion, '[제외됨]', 'the ambiguous OS string is masked whole');
+      for (const leak of ['Private Folder', 'pay.txt', '/home/qa']) assert.ok(!JSON.stringify(backup).includes(leak), 'download leaks ' + leak);
+      await page.getByText(/백업 파일을 만들었습니다/).waitFor();
+      await noOverflow(page, 'backup');
+      await shot(page, `backup-${tag}.png`);
+    });
+
+    await check(`${tag} keyboard focus visible on tabs`, async () => {
+      await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '조합' }).focus();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
+      const outline = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle);
+      assert.notEqual(outline, 'none');
+    });
+
+    await check(`${tag} no page errors`, async () => {
+      assert.deepEqual(errors.filter(message => !/ResizeObserver|Failed to fetch|NetworkError/.test(message)), []);
+    });
+    await context.close();
+  }
+
+  // Signed-out state.
+  await check('signed-out state', async () => {
+    const { context, page } = await newPage(390, 844);
+    await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('로그인이 필요합니다').waitFor({ timeout: 30_000 });
+    await shot(page, 'signed-out-390.png');
+    await context.close();
+  });
+} finally {
+  await browser.close();
+  await Promise.all(apps.map(app => deleteApp(app)));
+}
+
+const failed = results.filter(result => !result.ok);
+console.log(`${results.length - failed.length}/${results.length} browser checks passed. Screenshots: ${out}`);
+if (failed.length) process.exitCode = 1;

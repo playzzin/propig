@@ -1,0 +1,318 @@
+'use client';
+
+import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { Lock } from 'lucide-react';
+import type { ChangeRequestRecord, WidgetChanges } from '@/lib/geuttunChangeRequests';
+import {
+  REQUEST_STATUS_LABELS,
+  buildMinimapLayout,
+  displayStatus,
+  nudgePlacement,
+  placementChanges,
+  placementOf,
+  placementRect,
+  rectToPlacement,
+  requestedPlacement,
+  type WidgetPlacement,
+} from '@/lib/geuttunControl';
+import type { DeviceDisplay, DeviceRect, DeviceWidgetRecord } from '@/lib/geuttunDevices';
+import { RequestStatus, isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
+import { widgetLabels } from '../deviceUi';
+import styles from '../../Control.module.css';
+
+/**
+ * An edit session: the copy `version` it started from and the axes the user changed with their
+ * values (`values`). What the screen shows is the latest pending placement with these axes on top,
+ * and every key press or drag starts from what is shown. An axis set back to the copy's value is
+ * still an edit, so the merge can replace another tab's pending value with it.
+ */
+type Session = { version: number; values: WidgetChanges };
+type Drag = Session & { id: string; mode: 'move' | 'resize'; pointerId: number; start: { x: number; y: number }; origin: DeviceRect; rect: DeviceRect; startPlacement: WidgetPlacement; moved: boolean };
+type Draft = Session & { id: string };
+
+const DRAG_THRESHOLD_PX = 4;
+
+function svgPoint(svg: SVGSVGElement, clientX: number, clientY: number) {
+  const matrix = svg.getScreenCTM();
+  if (!matrix) return { x: clientX, y: clientY };
+  const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
+  return { x: point.x, y: point.y };
+}
+
+const placementText = (placement: WidgetPlacement) =>
+  `${placement.monitor ?? '가상 데스크톱'} · ${Math.round(placement.x)}, ${Math.round(placement.y)} · ${Math.round(placement.width)} × ${Math.round(placement.height)}`;
+
+export interface LayoutMinimapProps {
+  uid: string;
+  deviceId: string;
+  widgets: DeviceWidgetRecord[];
+  displays: DeviceDisplay[];
+  latest: Map<string, ChangeRequestRecord>;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  now: number;
+}
+
+/**
+ * Windows layout minimap. Screens are drawn from their documents at real proportions (shared
+ * physical pixels); without screens the widget DIP coordinates are drawn as they are. Dragging
+ * or resizing a widget, or Enter after arrow-key edits, sends a widget change request.
+ */
+export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now }: LayoutMinimapProps) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [sending, setSending] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+
+  const layout = useMemo(() => buildMinimapLayout(displays, widgets.map(placementOf)), [displays, widgets]);
+  const knownMonitors = useMemo(() => new Set(displays.map(display => display.name)), [displays]);
+  const pad = Math.max(layout.world.width, layout.world.height) * 0.02;
+  const viewBox = [layout.world.x - pad, layout.world.y - pad, layout.world.width + pad * 2, layout.world.height + pad * 2];
+  const unit = Math.max(viewBox[2], viewBox[3]) / 100;
+
+  const entries = widgets.map(widget => {
+    const request = latest.get(widget.id) ?? null;
+    const open = isOpen(request, now) ? request : null;
+    const asked = open ? requestedPlacement(widget, open.changes) : null;
+    const orphan = layout.mode === 'displays' && widget.monitor != null && !knownMonitors.has(widget.monitor);
+    const editable = !widget.locked && !orphan && open?.status !== 'applying';
+    return { widget, request, open, asked, orphan, editable, name: widgetLabels[widget.kind] ?? widget.kind };
+  });
+
+  /** Where editing starts: the pending request's placement if there is one, otherwise the copy. */
+  const effective = (entry: (typeof entries)[number]) => entry.asked ?? placementOf(entry.widget);
+  /** A draft as shown: the user's changed axes over the latest pending placement. */
+  const shownDraft = (entry: (typeof entries)[number], session: Session): WidgetPlacement => ({ ...effective(entry), ...(session.values as Partial<WidgetPlacement>) });
+  /** The axes that differ between two placements, with their new values. */
+  const changedAxes = (before: WidgetPlacement, after: WidgetPlacement): WidgetChanges => {
+    const changes = placementChanges(before, after);
+    // placementChanges compares with a tolerance; keep exact new values for the axes it reports.
+    return Object.fromEntries(Object.keys(changes).map(key => [key, after[key as keyof WidgetPlacement]])) as WidgetChanges;
+  };
+
+  /**
+   * Sends the axes the user changed since the session started. Values that arrived meanwhile (for
+   * example a height another tab sent) are not part of the edit; the transaction keeps them from the
+   * real pending request and drops any field that is back at the copy's value.
+   */
+  async function send(entry: (typeof entries)[number], session: Session) {
+    const edits = session.values;
+    if (Object.keys(edits).length === 0) {
+      setMessage({ text: '바뀐 위치나 크기가 없습니다.', error: false });
+      return;
+    }
+    setSending(entry.widget.id);
+    setMessage(null);
+    try {
+      // baseVersion is the version the edit started from; a newer copy makes it a StaleEditError.
+      const result = await sendWidgetRequest(uid, deviceId, { ...entry.widget, version: session.version }, edits);
+      setDraft(null);
+      setMessage({
+        text: `${entry.name} 위치·크기 요청을 보냈습니다. 기기가 적용하면 '적용됨'으로 바뀝니다.${result.replacedRequestId ? ' 이전 대기 요청은 새 요청으로 바뀌었습니다.' : ''}`,
+        error: false,
+      });
+    } catch (error) {
+      setMessage({ text: submitErrorText(error), error: true });
+    } finally {
+      setSending(null);
+    }
+  }
+
+  function blockedText(entry: (typeof entries)[number]) {
+    if (entry.widget.locked) return `${entry.name} 위젯은 잠겨 있어 옮길 수 없습니다. 아래 옵션에서 잠금 해제를 요청할 수 있습니다.`;
+    if (entry.orphan) return `${entry.name} 위젯이 놓인 화면(${entry.widget.monitor})을 기기가 더 이상 보고하지 않아 여기서 옮길 수 없습니다.`;
+    return `${entry.name} 위젯은 기기가 이전 요청을 적용하는 중입니다. 끝난 뒤 다시 바꿔 주세요.`;
+  }
+
+  function onPointerDown(event: PointerEvent<SVGElement>, entry: (typeof entries)[number], mode: Drag['mode']) {
+    if (event.button !== 0) return;
+    onSelect(entry.widget.id);
+    if (!entry.editable) {
+      setMessage({ text: blockedText(entry), error: false });
+      return;
+    }
+    const svg = svgRef.current;
+    if (!svg) return;
+    event.preventDefault();
+    event.stopPropagation();
+    (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+    const session: Session = draft?.id === entry.widget.id ? { version: draft.version, values: draft.values } : { version: entry.widget.version, values: {} };
+    const startPlacement = shownDraft(entry, session);
+    const origin = placementRect(startPlacement, layout);
+    setDrag({ ...session, id: entry.widget.id, mode, pointerId: event.pointerId, start: svgPoint(svg, event.clientX, event.clientY), origin, rect: origin, startPlacement, moved: false });
+  }
+
+  function onPointerMove(event: PointerEvent<SVGSVGElement>) {
+    if (!drag || event.pointerId !== drag.pointerId || !svgRef.current) return;
+    const point = svgPoint(svgRef.current, event.clientX, event.clientY);
+    const dx = point.x - drag.start.x;
+    const dy = point.y - drag.start.y;
+    const ctm = svgRef.current.getScreenCTM();
+    const moved = drag.moved || Math.hypot(dx * (ctm?.a ?? 1), dy * (ctm?.d ?? 1)) >= DRAG_THRESHOLD_PX;
+    const rect = drag.mode === 'move'
+      ? { ...drag.origin, x: drag.origin.x + dx, y: drag.origin.y + dy }
+      : { ...drag.origin, width: Math.max(unit, drag.origin.width + dx), height: Math.max(unit, drag.origin.height + dy) };
+    setDrag({ ...drag, rect, moved });
+  }
+
+  function onPointerUp(event: PointerEvent<SVGSVGElement>) {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const entry = entries.find(item => item.widget.id === drag.id);
+    setDrag(null);
+    if (!entry || !drag.moved) return;
+    const dropped = rectToPlacement(drag.rect, drag.startPlacement, layout);
+    void send(entry, { version: drag.version, values: { ...drag.values, ...changedAxes(drag.startPlacement, dropped) } });
+  }
+
+  function onKeyDown(event: KeyboardEvent<SVGGElement>, entry: (typeof entries)[number]) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      onSelect(entry.widget.id);
+      if (event.key === 'Enter' && draft?.id === entry.widget.id) void send(entry, draft);
+      return;
+    }
+    if (event.key === 'Escape' && draft?.id === entry.widget.id) {
+      event.preventDefault();
+      setDraft(null);
+      setMessage({ text: '편집을 취소했습니다.', error: false });
+      return;
+    }
+    const session: Session = draft?.id === entry.widget.id ? draft : { version: entry.widget.version, values: {} };
+    // Each step starts from what is shown now, including values another tab sent meanwhile.
+    const shown = shownDraft(entry, session);
+    const next = nudgePlacement(shown, event.key, event.shiftKey, event.altKey ? 1 : 10);
+    if (!next) return;
+    event.preventDefault();
+    onSelect(entry.widget.id);
+    if (!entry.editable) {
+      setMessage({ text: blockedText(entry), error: false });
+      return;
+    }
+    setDraft({ id: entry.widget.id, version: session.version, values: { ...session.values, ...changedAxes(shown, next) } });
+    setMessage({ text: `${entry.name} 초안: ${placementText(next)}. Enter로 요청을 보내고 Esc로 취소합니다.`, error: false });
+  }
+
+  const selectedEntry = entries.find(entry => entry.widget.id === selectedId) ?? null;
+  const draftEntry = draft ? entries.find(entry => entry.widget.id === draft.id) ?? null : null;
+
+  return (
+    <div className={styles.minimapWrap}>
+      {layout.mode === 'widgets' ? (
+        <p className={styles.note}>이 기기가 화면 정보를 아직 올리지 않아 위젯 좌표만으로 그렸습니다. 화면 경계는 실제와 다를 수 있습니다.</p>
+      ) : (
+        <p className={styles.note}>화면 {layout.displays.length}대를 실제 비율로 그렸습니다. 숫자는 조합의 화면 순서이며 0이 주 화면입니다.</p>
+      )}
+      <div className={styles.minimapFrame}>
+        <svg
+          ref={svgRef}
+          className={styles.minimap}
+          viewBox={viewBox.join(' ')}
+          style={{ aspectRatio: `${viewBox[2]} / ${viewBox[3]}` }}
+          role="group"
+          aria-label="위젯 배치 미니맵. 위젯을 선택한 뒤 화살표로 이동, Shift+화살표로 크기 조절, Enter로 요청을 보냅니다."
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => setDrag(null)}
+        >
+          {layout.displays.map(({ display, slot }) => (
+            <g key={display.id} aria-hidden="true">
+              <rect className={styles.screen} x={display.bounds.x} y={display.bounds.y} width={display.bounds.width} height={display.bounds.height} rx={unit * 0.6} />
+              <rect className={styles.workArea} x={display.workArea.x} y={display.workArea.y} width={display.workArea.width} height={display.workArea.height} />
+              {/* Bottom-left, away from widgets that usually sit at the top; narrow screens get smaller text. */}
+              <text className={styles.screenLabel} x={display.bounds.x + unit * 1.2} y={display.bounds.y + display.bounds.height - unit * 1.2}
+                fontSize={Math.min(unit * 2.2, display.bounds.width / 15)}>
+                {slot} · {display.name}{display.primary ? ' (주)' : ''} · {Math.round(display.scale * 100)}%
+              </text>
+            </g>
+          ))}
+          {entries.map(entry => {
+            const isDragging = drag?.id === entry.widget.id;
+            const drafted = draft?.id === entry.widget.id ? shownDraft(entry, draft) : null;
+            const actual = placementRect(placementOf(entry.widget), layout);
+            const target = isDragging ? drag.rect : drafted ? placementRect(drafted, layout) : entry.asked ? placementRect(entry.asked, layout) : null;
+            const selected = entry.widget.id === selectedId;
+            const status = entry.request ? displayStatus(entry.request, now) : null;
+            const handle = unit * 2.2;
+            return (
+              <g
+                key={entry.widget.id}
+                className={styles.widgetShape}
+                data-selected={selected || undefined}
+                data-locked={!entry.editable || undefined}
+                role="button"
+                tabIndex={0}
+                aria-pressed={selected}
+                aria-disabled={!entry.editable || undefined}
+                aria-label={`${entry.name}, ${placementText(placementOf(entry.widget))}${entry.widget.locked ? ', 잠김' : ''}${status ? `, 요청 ${REQUEST_STATUS_LABELS[status]}` : ''}`}
+                onKeyDown={event => onKeyDown(event, entry)}
+                onFocus={() => onSelect(entry.widget.id)}
+              >
+                <rect
+                  className={styles.widgetRect}
+                  x={actual.x} y={actual.y} width={actual.width} height={actual.height} rx={unit * 0.4}
+                  opacity={target ? 0.45 : 1}
+                  onPointerDown={event => onPointerDown(event, entry, 'move')}
+                />
+                <text className={styles.widgetLabel} x={actual.x + unit * 0.6} y={actual.y + Math.min(unit * 2.2, actual.height * 0.45)}
+                  fontSize={Math.min(unit * 1.8, actual.height * 0.32, actual.width / 5)}>
+                  {entry.widget.locked ? '🔒 ' : ''}{entry.name}
+                </text>
+                {target ? (
+                  <rect
+                    className={styles.targetRect}
+                    data-kind={isDragging || drafted ? 'draft' : status ?? 'pending'}
+                    x={target.x} y={target.y} width={target.width} height={target.height} rx={unit * 0.4}
+                    strokeWidth={unit * 0.35}
+                    onPointerDown={event => onPointerDown(event, entry, 'move')}
+                  />
+                ) : null}
+                {selected && entry.editable ? (() => {
+                  const base = target ?? actual;
+                  return (
+                    <rect
+                      className={styles.handle}
+                      x={base.x + base.width - handle / 2} y={base.y + base.height - handle / 2} width={handle} height={handle}
+                      onPointerDown={event => onPointerDown(event, entry, 'resize')}
+                      aria-hidden="true"
+                    />
+                  );
+                })() : null}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      <p className={styles.legend} aria-hidden="true">
+        <span><i data-kind="copy" /> 기기 사본</span>
+        <span><i data-kind="pending" /> 요청한 위치</span>
+        <span><i data-kind="draft" /> 편집 중</span>
+      </p>
+      {draftEntry && draft ? (
+        <div className={styles.draftBar}>
+          <span>{draftEntry.name} 초안: {placementText(shownDraft(draftEntry, draft))}</span>
+          <button type="button" className={`${styles.button} ${styles.primary}`} disabled={sending != null} onClick={() => void send(draftEntry, draft)}>요청 보내기</button>
+          <button type="button" className={styles.button} onClick={() => setDraft(null)}>취소</button>
+        </div>
+      ) : null}
+      <p className={`${styles.message} ${message?.error ? styles.error : ''}`} role={message?.error ? 'alert' : 'status'} aria-live="polite">
+        {sending ? '요청을 보내는 중…' : message?.text ?? ''}
+      </p>
+      <ul className={styles.widgetList} aria-label="위젯과 요청 상태">
+        {entries.map(entry => (
+          <li key={entry.widget.id}>
+            <button type="button" className={styles.widgetRow} aria-pressed={entry.widget.id === selectedId} onClick={() => onSelect(entry.widget.id)}>
+              <span className={styles.widgetRowName}>
+                {entry.widget.locked ? <Lock size={14} aria-label="잠김" /> : null}
+                {entry.name}
+              </span>
+              <span className={styles.widgetRowMeta}>{placementText(placementOf(entry.widget))}</span>
+            </button>
+            {entry.request ? <RequestStatus request={entry.request} now={now} /> : <span className={styles.widgetRowMeta}>요청 없음</span>}
+          </li>
+        ))}
+      </ul>
+      {selectedEntry && !selectedEntry.editable ? <p className={styles.note}>{blockedText(selectedEntry)}</p> : null}
+    </div>
+  );
+}

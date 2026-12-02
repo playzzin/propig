@@ -1,0 +1,229 @@
+'use client';
+
+import { useState, type FormEvent } from 'react';
+import { X } from 'lucide-react';
+import manifest from '@/styles/geuttun/manifest.json';
+import { canRequestWidgetTheme, type ChangeRequestRecord, type WidgetChanges } from '@/lib/geuttunChangeRequests';
+import type { DeviceRecord, DeviceWidgetRecord } from '@/lib/geuttunDevices';
+import {
+  GEUTTUN_THEME_IDS,
+  accentsForTheme,
+  resolveGeuttunTheme,
+  type GeuttunThemeChoice,
+  type GeuttunThemeId,
+} from '@/lib/geuttunTheme';
+import { overrideAfterChange } from '@/lib/geuttunControl';
+import { RequestStatus, isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
+import { widgetLabels } from '../deviceUi';
+import styles from '../../Control.module.css';
+
+export const themeLabels = Object.fromEntries(manifest.themes.map(theme => [theme.id, theme.label])) as Record<GeuttunThemeId, string>;
+export const accentLabels = Object.fromEntries(Object.entries(manifest.accents).map(([id, accent]) => [id, accent.label])) as Record<string, string>;
+
+const ITEM = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+interface Props {
+  uid: string;
+  device: DeviceRecord;
+  widget: DeviceWidgetRecord;
+  request: ChangeRequestRecord | null;
+  accountTheme: GeuttunThemeChoice | null;
+  now: number;
+}
+
+/**
+ * What the form starts from: the pending request's values over the copy. The theme override is
+ * computed the way devices apply a change (a partial change keeps the copy's other key).
+ */
+function startValues(widget: DeviceWidgetRecord, open: ChangeRequestRecord | null) {
+  const changes = (open?.changes ?? {}) as WidgetChanges;
+  const override = overrideAfterChange(widget.themeOverride, changes.themeOverride);
+  return {
+    opacity: changes.opacity ?? widget.opacity,
+    topmost: (changes.layer ?? widget.layer) === 'topmost',
+    locked: changes.locked ?? widget.locked,
+    items: changes.items ?? widget.items,
+    theme: override.theme ?? '',
+    accent: override.accent ?? '',
+  };
+}
+
+/**
+ * Widget options as change requests: opacity, always on top, lock, shown items and the widget
+ * theme override. Android takes only items, theme and opacity (the launcher places its widgets);
+ * the theme override goes only to devices that report the `widget-theme` capability.
+ */
+export default function WidgetOptions({ uid, device, widget, request, accountTheme, now }: Props) {
+  const open = isOpen(request, now) ? request : null;
+  // Snapshot of what the form showed when editing started, and the fields the user touched since.
+  // Only touched fields that differ from the snapshot are sent; values that arrive meanwhile from
+  // another tab are left to the merge in the transaction.
+  const [initial, setInitial] = useState(() => startValues(widget, open));
+  const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
+  const touch = (...fields: string[]) => setTouched(previous => new Set([...previous, ...fields]));
+  const [opacity, setOpacity] = useState(initial.opacity);
+  const [topmost, setTopmost] = useState(initial.topmost);
+  const [locked, setLocked] = useState(initial.locked);
+  const [items, setItems] = useState<string[]>(initial.items);
+  const [newItem, setNewItem] = useState('');
+  const [theme, setTheme] = useState<string>(initial.theme);
+  const [accent, setAccent] = useState<string>(initial.accent);
+  const [sending, setSending] = useState(false);
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+
+  const android = device.kind === 'android';
+  const themeAllowed = canRequestWidgetTheme(device.capabilities);
+  const busy = open?.status === 'applying';
+  const name = widgetLabels[widget.kind] ?? widget.kind;
+  const effectiveTheme = resolveGeuttunTheme({ widget: theme ? { theme: theme as GeuttunThemeId } : null, device: device.theme, account: accountTheme }).theme;
+  const allowedAccents = accentsForTheme(effectiveTheme);
+  const itemProblem = newItem && !ITEM.test(newItem.trim()) ? '영문 소문자·숫자·.-_만 쓸 수 있습니다.' : null;
+
+  /**
+   * Only what the user changed from the values the form started with (the pending request over
+   * the copy). The transaction merges these with the real pending request and drops fields that
+   * end up equal to the copy.
+   */
+  function buildEdits(): WidgetChanges {
+    const edits: WidgetChanges = {};
+    const changed = (field: string, same: boolean) => touched.has(field) && !same;
+    if (changed('opacity', opacity === initial.opacity)) edits.opacity = opacity;
+    if (!android) {
+      if (changed('layer', topmost === initial.topmost)) edits.layer = topmost ? 'topmost' : 'desktop';
+      if (changed('locked', locked === initial.locked)) edits.locked = locked;
+    }
+    if (changed('items', items.join('\n') === initial.items.join('\n'))) edits.items = items;
+    if (themeAllowed) {
+      const override: { theme?: GeuttunThemeId | null; accent?: string | null } = {};
+      if (changed('theme', theme === initial.theme)) override.theme = (theme || null) as GeuttunThemeId | null;
+      const nextAccent = accent && allowedAccents.includes(accent) ? accent : '';
+      // Only an explicit choice: an allowed accent, or 상속 picked by the user.
+      const accentChoice = accent === '' || allowedAccents.includes(accent);
+      if (accentChoice && changed('accent', nextAccent === initial.accent)) override.accent = nextAccent || null;
+      if (Object.keys(override).length) edits.themeOverride = override;
+    }
+    return edits;
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const edits = buildEdits();
+    if (Object.keys(edits).length === 0) {
+      setMessage({ text: '기기 사본이나 대기 중인 요청과 달라진 옵션이 없습니다.', error: false });
+      return;
+    }
+    setSending(true);
+    setMessage(null);
+    try {
+      const result = await sendWidgetRequest(uid, device.id, widget, edits);
+      // Show and edit from what the transaction actually stored (other tabs' fields included).
+      const stored = startValues(widget, { changes: result.changes } as ChangeRequestRecord);
+      setInitial(stored);
+      setOpacity(stored.opacity);
+      setTopmost(stored.topmost);
+      setLocked(stored.locked);
+      setItems(stored.items);
+      setTheme(stored.theme);
+      setAccent(stored.accent);
+      setTouched(new Set());
+      setMessage({ text: `${name} 옵션 요청을 보냈습니다. 기기가 적용하면 '적용됨'으로 바뀝니다.`, error: false });
+    } catch (error) {
+      setMessage({ text: submitErrorText(error), error: true });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  /**
+   * Changing the theme only changes the theme. An accent the new theme does not allow is hidden in
+   * the select but not sent; the transaction checks the latest accent and returns it to inherit
+   * only when the new theme does not allow it.
+   */
+  function chooseTheme(next: string) {
+    setTheme(next);
+    touch('theme');
+  }
+
+  function addItem() {
+    const value = newItem.trim();
+    if (!value || !ITEM.test(value) || items.includes(value) || items.length >= 32) return;
+    setItems([...items, value]);
+    touch('items');
+    setNewItem('');
+  }
+
+  return (
+    <form className={styles.optionsForm} onSubmit={submit} aria-labelledby={`options-${widget.id}`}>
+      <div className={styles.optionsHead}>
+        <h4 id={`options-${widget.id}`} className={styles.subTitle}>{name} 옵션</h4>
+        {request ? <RequestStatus request={request} now={now} /> : null}
+      </div>
+      {android ? <p className={styles.note}>Android 위젯의 위치·크기·층은 홈 화면(런처)이 정합니다. 여기서는 표시 항목·테마·불투명도만 바꿀 수 있습니다.</p> : null}
+      {widget.locked && !android ? <p className={styles.note}>이 위젯은 위치가 잠겨 있습니다. 잠금 해제를 요청하면 기기가 받아들인 뒤 미니맵에서 옮길 수 있습니다.</p> : null}
+
+      <label className={styles.rangeField}>
+        <span>불투명도 <output>{opacity}%</output></span>
+        <input type="range" min={10} max={100} step={5} value={opacity} onChange={event => { setOpacity(Number(event.target.value)); touch('opacity'); }} />
+      </label>
+
+      {!android ? (
+        <div className={styles.checkRow}>
+          <label><input type="checkbox" checked={topmost} onChange={event => { setTopmost(event.target.checked); touch('layer'); }} /> 항상 위에 표시</label>
+          <label><input type="checkbox" checked={locked} onChange={event => { setLocked(event.target.checked); touch('locked'); }} /> 위치 잠금</label>
+        </div>
+      ) : null}
+
+      <fieldset className={styles.fieldset}>
+        <legend>표시 항목</legend>
+        {items.length ? (
+          <ul className={styles.itemChips}>
+            {items.map(item => (
+              <li key={item}>
+                {item}
+                <button type="button" aria-label={`${item} 빼기`} onClick={() => { setItems(items.filter(entry => entry !== item)); touch('items'); }}><X size={14} aria-hidden="true" /></button>
+              </li>
+            ))}
+          </ul>
+        ) : <p className={styles.note}>표시 항목이 없습니다.</p>}
+        <div className={styles.inlineField}>
+          <label className="sr-only" htmlFor={`item-${widget.id}`}>추가할 항목 키</label>
+          <input id={`item-${widget.id}`} className={styles.input} value={newItem} placeholder="항목 키 (예: date)" maxLength={64}
+            onChange={event => setNewItem(event.target.value)} aria-invalid={itemProblem ? true : undefined}
+            onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addItem(); } }} />
+          <button type="button" className={styles.button} onClick={addItem} disabled={!newItem.trim() || Boolean(itemProblem)}>추가</button>
+        </div>
+        {itemProblem ? <p className={`${styles.message} ${styles.error}`}>{itemProblem}</p> : null}
+      </fieldset>
+
+      <fieldset className={styles.fieldset} disabled={!themeAllowed}>
+        <legend>위젯 테마 덮어쓰기</legend>
+        {!themeAllowed ? (
+          <p className={styles.note}>이 기기는 위젯별 테마를 아직 지원하지 않습니다(기기 업데이트 필요). 기기 전체 테마는 아래 ‘기기 테마’에서 바꿀 수 있습니다.</p>
+        ) : null}
+        <div className={styles.selectRow}>
+          <label className={styles.field}>
+            테마
+            <select className={styles.input} value={theme} onChange={event => chooseTheme(event.target.value)}>
+              <option value="">상속 (기기·계정 설정 따름)</option>
+              {GEUTTUN_THEME_IDS.map(id => <option key={id} value={id}>{themeLabels[id]}</option>)}
+            </select>
+          </label>
+          <label className={styles.field}>
+            강조색
+            <select className={styles.input} value={allowedAccents.includes(accent) ? accent : ''} onChange={event => { setAccent(event.target.value); touch('accent'); }}>
+              <option value="">상속</option>
+              {allowedAccents.map(id => <option key={id} value={id}>{accentLabels[id] ?? id}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className={styles.note}>적용될 테마: {themeLabels[effectiveTheme]}. 강조색은 이 테마가 대비 기준을 통과한 것만 고를 수 있습니다.</p>
+      </fieldset>
+
+      <div className={styles.actions}>
+        <button type="submit" className={`${styles.button} ${styles.primary}`} disabled={sending || busy}>{sending ? '보내는 중…' : '옵션 요청 보내기'}</button>
+        {busy ? <span className={styles.note}>기기가 이전 요청을 적용하는 중입니다.</span> : null}
+      </div>
+      <p className={`${styles.message} ${message?.error ? styles.error : ''}`} role={message?.error ? 'alert' : 'status'}>{message?.text ?? ''}</p>
+    </form>
+  );
+}
