@@ -277,9 +277,11 @@ class GeuttunWidgetHostTest {
                 GeuttunWidgets.storeMarket(context, "widget-qa", marketJson(saturday - 20 * 3_600_000L), saturday)
             } to "오래된 시세"),
             "refresh-failed" to ({ GeuttunWidgets.storeMarket(context, "widget-qa", failedRefresh, saturday) } to "새 시세 실패"), // 4x2 short form
-            // Review 5: quotes kept, but the last list read had no network.
+            // Review 5: quotes kept, but the list read has no network. The fixture stays offline so the widget's own
+            // background refresh (scheduled when it is placed) fails the same way instead of clearing the state.
             "offline" to ({
                 GeuttunWidgets.storeMarket(context, "widget-qa", marketJson(saturday - 3_600_000L), saturday)
+                fixture.offline = true
                 store.markFailure("market", "widget-qa", offline = true, error = null)
             } to "오프라인"),
             "signed-out" to ({ WidgetGraph.account = { null } } to "로그인이 필요해요"),
@@ -296,6 +298,7 @@ class GeuttunWidgetHostTest {
             }
         } finally {
             WidgetGraph.account = { "widget-qa" }
+            fixture.offline = false
         }
 
         // Review 4: a tap opens the app's market screen (it fetches quotes even without 국내 증시 on the dashboard).
@@ -436,6 +439,8 @@ class GeuttunWidgetHostTest {
         /** The account's 관심 종목 list. The data source has no quote call at all: quotes only come from the dashboard. */
         var watchlist: List<WatchItem> = MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock"))
         var watchlistReads = 0
+        /** The list read fails like a dropped network. */
+        var offline = false
 
         companion object {
             fun create(today: String, now: Long) = Fixture(
@@ -463,7 +468,11 @@ class GeuttunWidgetHostTest {
         override suspend fun habits(uid: String, date: String) = Fetched(data.habits, false)
         override suspend fun memos(uid: String) = Fetched(data.memos, false)
         override suspend fun weather(uid: String, now: Long) = Fetched(data.weather, false)
-        override suspend fun marketWatchlist(uid: String) = Fetched(data.watchlist, false).also { data.watchlistReads++ }
+        override suspend fun marketWatchlist(uid: String): Fetched<List<WatchItem>> {
+            if (data.offline) throw java.io.IOException("offline")
+            data.watchlistReads++
+            return Fetched(data.watchlist, false)
+        }
         override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) {
             writes += "todo:$taskId:$dateKey:$done"
             data.tasks = data.tasks.map { if (it.id == taskId) it.copy(completed = if (done) it.completed + dateKey else it.completed - dateKey) else it }
