@@ -59,8 +59,9 @@ internal sealed partial class HabitApp
             System.Diagnostics.Trace.TraceWarning("Could not read desktop widget layout: {0}", error.Message);
         }
         savePlacement.Tick += (_, _) => FlushPlacement();
+        widgetVisibilityHotkey = new WidgetVisibilityHotkey(ToggleWidgetVisibility);
         tray = new WidgetTray(ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys), IsWidgetOpen, FindOrOpen,
-            GroupFoldAction, ToggleGroupFold, ExitApp);
+            GroupFoldAction, ToggleGroupFold, GroupVisibilityAction, ToggleWidgetVisibility, EditWidgetsFromTray, ExitApp);
         if (!startup) ShowMain();
         var createShortcut = CreateDesktopShortcut(showResult: false, preserveMissing: choices.DesktopShortcutCreated);
         await Run(async () =>
@@ -522,6 +523,7 @@ internal sealed partial class HabitApp
         window.UseWidgetFrame();
         var uid = firebase.Uid;
         widgetLayer.Track(window);
+        widgetHover.Track(window);
         var target = memo == null ? new WidgetSettingsTarget(entry) : new(WidgetEntry.DetachedMemo, uid, memo, window, memoEditor);
         var placementId = target.PlacementId;
         var noteRow = memo == null ? null : entry with { Id = placementId, Label = window.SurfaceName! };
@@ -551,7 +553,9 @@ internal sealed partial class HabitApp
             size => ResizeWidget(target, size),
             () => WidgetWindows().Where(peer => peer != window && peer.IsVisible && peer.WindowState == WindowState.Normal),
             () => { RememberBounds(window); FlushPlacement(); });
+        window.IsEditingLayout = editingLayout;
         window.ApplyPresentation(initial);
+        window.IsVisibleChanged += (_, _) => { if (window.IsVisible) groupHiddenWidgets.Remove(window); };
         window.LocationChanged += PlacementChanged;
         window.DpiChanged += (_, e) => PlacementChanged(window, e);
         window.SizeChanged += (_, e) => { PlacementChanged(window, e); RefreshSettings(target); };
@@ -566,6 +570,7 @@ internal sealed partial class HabitApp
         window.Closed += (_, _) =>
         {
             trackedPlacements.Remove(window);
+            groupHiddenWidgets.Remove(window);
             foldedTogether.Remove(window);
             if (noteRow != null) managedNotes.Remove(noteRow);
             manager.Refresh();

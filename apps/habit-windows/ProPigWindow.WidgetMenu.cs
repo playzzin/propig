@@ -83,6 +83,8 @@ internal sealed partial class ProPigWindow
 
         var guides = new WidgetSnapGuides();
         Closed += (_, _) => guides.Dispose();
+        IsVisibleChanged += (_, _) => ResetHoverEffect();
+        StateChanged += (_, _) => ResetHoverEffect();
         SourceInitialized += (_, _) =>
         {
             ApplyWindowOptions();
@@ -92,7 +94,7 @@ internal sealed partial class ProPigWindow
                 const int wmSysCommand = 0x0112, scClose = 0xF060, scMove = 0xF010, scSize = 0xF000, scMaximize = 0xF030;
                 const int wmExitSizeMove = 0x0232, wmMoving = 0x0216, wmCancelMode = 0x001F;
                 const int wmNcRightButtonUp = 0x00A5, caption = 2;
-                if (message is 0x001A or 0x031A) Dispatcher.BeginInvoke(new Action(ApplyWindowOptions));
+                if (message is 0x001A or 0x031A or 0x007E or 0x02E0) Dispatcher.BeginInvoke(new Action(ResetHoverEffect));
                 if (message == wmNcRightButtonUp && command == caption)
                 {
                     OpenWidgetMenu(this, PlacementMode.MousePoint);

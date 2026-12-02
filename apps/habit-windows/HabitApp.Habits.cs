@@ -43,6 +43,7 @@ internal sealed partial class HabitApp
         if (widget != null)
         {
             if (!activate) return;
+            if (!widget.IsVisible) widget.Show();
             if (widget.WindowState == WindowState.Minimized) widget.WindowState = WindowState.Normal;
             widget.Activate();
             return;

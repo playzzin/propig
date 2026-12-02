@@ -3,6 +3,22 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (args is ["--widget-interactions-isolated", var interactionPhase, var interactionProfile])
+{
+    WidgetInteractionChecks.RunIsolated(interactionPhase, interactionProfile);
+    return;
+}
+if (args is ["--widget-interactions"])
+{
+    WidgetInteractionChecks.Run();
+    return;
+}
+if (args is ["--widget-placement-isolated"])
+{
+    DesktopLayerChecks.RunOnFixtureDesktop("--widget-placement-live");
+    return;
+}
+
 if (args is ["--widget-theme-isolated", var themePhase, var themeProfile])
 {
     WidgetThemeChecks.RunIsolated(themePhase, themeProfile);
@@ -502,6 +518,7 @@ if (args is ["--mirabox-special-live"])
 }
 StartupChecks.Run();
 if (args.Length == 0) WidgetThemeChecks.Run();
+if (args.Length == 0) WidgetInteractionChecks.Run();
 WidgetSessionChecks.CheckPreferences();
 await WidgetLocalFirstChecks.Run();
 WidgetPlacementChecks.Run();

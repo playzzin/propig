@@ -24,6 +24,7 @@ internal sealed partial class HabitApp
         if (existing != null)
         {
             if (!activate) return;
+            if (!existing.IsVisible) existing.Show();
             if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
             existing.Activate();
             return;
