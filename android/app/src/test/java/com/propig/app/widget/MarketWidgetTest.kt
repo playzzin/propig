@@ -51,7 +51,7 @@ class MarketWidgetTest {
             assertFalse("cache must not contain $forbidden: $raw", raw.contains(forbidden))
         }
         val payload = WidgetStore(context).entry("market", "uid-a")!!.payload!!
-        assertEquals(setOf("watchlist", "quotes", "failed", "listedAt"), payload.keys().asSequence().toSet())
+        assertEquals(setOf("watchlist", "quotes", "failed", "generation"), payload.keys().asSequence().toSet())
         assertEquals(setOf("code", "name", "kind"), payload.getJSONArray("watchlist").getJSONObject(0).keys().asSequence().toSet())
         assertEquals(setOf("code", "close", "change", "date", "quotedAt"), payload.getJSONArray("quotes").getJSONObject(0).keys().asSequence().toSet())
         assertEquals(listOf("005930", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
@@ -166,7 +166,7 @@ class MarketWidgetTest {
         TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock"))
         val newer = JSONObject()
             .put("watchlist", JSONArray(listOf(item("000660", "SK하이닉스", "stock"), item("KOSPI", "코스피", "index"), item("KOSDAQ", "코스닥", "index"))))
-            .put("quotes", JSONArray(listOf(quote("000660", 150000.0, -0.3)))).put("quotedAt", now + 1)
+            .put("quotes", JSONArray(listOf(quote("000660", 150000.0, -0.3)))).put("quotedAt", now + 1).put("listChanged", true)
         TestGraph.source.duringWatchlistRead = { GeuttunWidgets.storeMarket(context, "uid-a", newer.toString(), now + 1) }
         WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
         assertEquals(listOf("000660", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
@@ -230,6 +230,76 @@ class MarketWidgetTest {
         assertTrue(view.failed && !view.offline)
         assertEquals(2520.0, stored().quote("KOSPI")!!.close, 0.0)
         assertEquals(71200.0, stored().quote("005930")!!.close, 0.0)
+    }
+
+    // ---- regressions from the second PR #151 review -----------------------------------------------------------
+
+    private fun listB() = JSONObject()
+        .put("watchlist", JSONArray(listOf(item("000660", "SK하이닉스", "stock"), item("KOSPI", "코스피", "index"), item("KOSDAQ", "코스닥", "index"))))
+        .put("quotes", JSONArray(listOf(quote("000660", 333.0, 0.4)))).put("quotedAt", now).put("listChanged", true)
+
+    /** Re-review 1: a new selection published in the same millisecond a read started still wins over that read. */
+    @Test fun aSelectionInTheSameMillisecondAsAReadIsKept() = runTest {
+        GeuttunWidgets.storeMarket(context, "uid-a", snapshot().toString(), now)
+        TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock")) // the read brings the old list A
+        TestGraph.source.duringWatchlistRead = { assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listB().toString(), now)) }
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+        assertEquals(listOf("000660", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
+        assertEquals(333.0, stored().quote("000660")!!.close, 0.0)
+    }
+
+    /** Re-review 1: a dashboard still on list A that only refreshes 코스피 never brings A back over a newer list B. */
+    @Test fun anIndexOnlyPublishKeepsTheNewerList() = runTest {
+        GeuttunWidgets.storeMarket(context, "uid-a", snapshot().put("listChanged", true).toString(), now)
+        val listAWithNewKospi = snapshot(at = now + 2, quotes = listOf(quote("KOSPI", 2700.0, 0.9)))
+        // B was chosen on another device; the read is in flight when the dashboard (still on A) publishes 코스피.
+        TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("000660", "SK하이닉스", "stock"))
+        TestGraph.source.duringWatchlistRead = { assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listAWithNewKospi.toString(), now + 2)) }
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+        assertEquals(listOf("000660", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
+        assertEquals(2700.0, stored().quote("KOSPI")!!.close, 0.0)
+        // And after the read: another index-only publish from the same dashboard keeps B.
+        TestGraph.source.duringWatchlistRead = null
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", snapshot(at = now + 3, quotes = listOf(quote("KOSDAQ", 710.0, 0.2))).toString(), now + 3))
+        assertEquals(listOf("000660", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
+        assertEquals(710.0, stored().quote("KOSDAQ")!!.close, 0.0)
+        // A confirmed new selection from the dashboard does replace it.
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", snapshot().put("listChanged", true).toString(), now + 4))
+        assertEquals(listOf("005930", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
+    }
+
+    /** Re-review 2: a quote received 8 days ago keeps that time and stays 오래된 시세; a future time is not trusted. */
+    @Test fun aQuoteOlderThanAWeekKeepsItsReceiveTime() {
+        val eightDays = now - 8 * 86_400_000L
+        val sent = snapshot(at = now, quotes = listOf(quote("KOSPI", 2400.0, 0.1).put("quotedAt", eightDays), quote("KOSDAQ", 700.0, 0.0).put("quotedAt", now + 86_400_000L)))
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", sent.toString(), now))
+        assertEquals(eightDays, stored().quote("KOSPI")!!.quotedAt)
+        assertEquals("a future time falls back to the publish time", now, stored().quote("KOSDAQ")!!.quotedAt)
+        val view = (WidgetRepository.marketState(context, 1) as WidgetState.Ready).data
+        assertEquals(eightDays, view.quotedAt)
+        assertTrue(view.stale)
+    }
+
+    /** Re-review 3: a read that fails (or succeeds) just after sign-out writes nothing into the emptied cache. */
+    @Test fun aReadEndingAfterSignOutWritesNothing() = runTest {
+        GeuttunWidgets.storeMarket(context, "uid-a", snapshot().toString(), now)
+        val cache = context.getSharedPreferences("geuttun-widget-cache", Context.MODE_PRIVATE)
+        for (fail in listOf(true, false)) {
+            WidgetStore(context).setOwner("uid-a"); TestGraph.uid = "uid-a"
+            GeuttunWidgets.storeMarket(context, "uid-a", snapshot().toString(), now)
+            TestGraph.source.duringWatchlistRead = {
+                WidgetStore(context).setOwner(null)
+                TestGraph.uid = null
+                if (fail) throw java.io.IOException("offline")
+            }
+            WidgetRepository.refresh(context, setOf("market", "weather"), onlyInstalled = false)
+            assertFalse("fail=$fail: nothing written after sign-out: ${cache.all}", cache.contains("cache.market"))
+        }
+        // Directly: no failure mark without an active account, even on an empty cache.
+        WidgetStore(context).markFailure("market", "uid-a", offline = true, error = null)
+        assertFalse(cache.contains("cache.market"))
+        assertFalse(WidgetStore(context).putIfActive("todo", CacheEntry("uid-a", now, false, null, JSONObject())))
+        assertFalse(cache.contains("cache.todo"))
     }
 
     @Test fun textsUseSymbolsNotOnlyColour() {

@@ -38,23 +38,24 @@ data class MarketQuote(val code: String, val close: Double, val change: Double?,
  * What the 관심 종목 widget stores: the account's watch list and the quotes the app's dashboard last received.
  * There is no service key, account token or raw response here. [failed] means the dashboard's last refresh did not
  * bring a valid quote for every item it asked for (rejected key, offline, empty response); earlier quotes stay.
- * [listedAt] is when [watchlist] was last set, so a slow list read never replaces a newer list.
+ * [generation] goes up by one each time [watchlist] changes. A list read remembers it when it starts and gives way
+ * if it moved meanwhile, so the order is kept even when both happen in the same millisecond.
  */
-data class MarketSnapshot(val watchlist: List<WatchItem>, val quotes: List<MarketQuote>, val failed: Boolean, val listedAt: Long = 0) {
+data class MarketSnapshot(val watchlist: List<WatchItem>, val quotes: List<MarketQuote>, val failed: Boolean, val generation: Long = 0) {
     fun quote(code: String): MarketQuote? = quotes.firstOrNull { it.code == code }
 
     fun toJson(): JSONObject = JSONObject()
         .put("watchlist", JSONArray(watchlist.map { it.toJson() }))
         .put("quotes", JSONArray(quotes.map { it.toJson() }))
         .put("failed", failed)
-        .put("listedAt", listedAt)
+        .put("generation", generation)
 
     companion object {
         fun fromJson(json: JSONObject) = MarketSnapshot(
             json.optJSONArray("watchlist").objects().mapNotNull { runCatching { WatchItem.fromJson(it) }.getOrNull() },
             json.optJSONArray("quotes").objects().mapNotNull { runCatching { MarketQuote.fromJson(it) }.getOrNull() },
             json.optBoolean("failed"),
-            json.optLong("listedAt"),
+            json.optLong("generation"),
         )
     }
 }
@@ -85,6 +86,8 @@ object MarketLogic {
     private val DATE = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     private const val NAME_MAX = 40
     const val MAX_ITEMS = 20
+    /** 2000-01-01: anything earlier is not a receive time. */
+    private const val EARLIEST = 946_684_800_000L
     /** Quotes received more than 12 hours ago are shown as 오래된 시세. */
     const val STALE_MS = 12 * 3_600_000L
     private val SEOUL: TimeZone = TimeZone.getTimeZone("Asia/Seoul")
@@ -134,8 +137,9 @@ object MarketLogic {
     fun sanitize(input: JSONObject, now: Long): MarketSnapshot? {
         val list = input.optJSONArray("watchlist").objects().take(MAX_ITEMS).mapNotNull(::item).distinctBy { it.code }
         if (list.isEmpty()) return null
-        // A wrong device clock on the web side must not make old quotes look new (or new ones look old).
-        fun time(sent: Long, fallback: Long) = if (sent in (now - 7 * 86_400_000L)..(now + 300_000L)) sent else fallback
+        // A past receive time is kept however old it is (an old quote must stay 오래된 시세). Only a missing value or one
+        // in the future (a wrong clock) is replaced, so nothing can make a quote look newer than it is.
+        fun time(sent: Long, fallback: Long) = if (sent < EARLIEST || sent > now + 300_000L) fallback else minOf(sent, now)
         val quotedAt = time(input.optLong("quotedAt", now), now)
         val quotes = input.optJSONArray("quotes").objects().take(MAX_ITEMS).mapNotNull { json ->
             val code = json.optString("code")
@@ -145,20 +149,31 @@ object MarketLogic {
             // Each quote keeps the time it actually arrived; re-sending it (another item chosen) does not renew it.
             MarketQuote(code, close, number(json, "change")?.takeIf { abs(it) <= 100 }, date, time(json.optLong("quotedAt", quotedAt), quotedAt))
         }.distinctBy { it.code }
-        return MarketSnapshot(list, quotes, input.optBoolean("failed"), now)
+        return MarketSnapshot(list, quotes, input.optBoolean("failed"))
     }
 
-    /** A new dashboard snapshot over the stored one. Items without a new quote keep their last quote. */
-    fun merge(previous: MarketSnapshot?, next: MarketSnapshot): MarketSnapshot =
-        MarketSnapshot(next.watchlist, next.watchlist.mapNotNull { next.quote(it.code) ?: previous?.quote(it.code) }, next.failed, next.listedAt)
+    /** The dashboard says its list is a new selection (`listChanged`); otherwise it only brings quotes. */
+    fun claimsList(input: JSONObject): Boolean = input.optBoolean("listChanged")
 
     /**
-     * The account's list as read at [readAt] (push `market` or the periodic read), applied to the snapshot stored
-     * now: quotes of items still listed stay. A list the dashboard set after the read started wins.
+     * A new dashboard snapshot over the stored one. Items without a new quote keep their last quote. The list is
+     * replaced only when the dashboard [claimsList] (its selection changed) or nothing is stored yet; a quotes-only
+     * publish from a dashboard still showing an older selection never brings that selection back.
      */
-    fun reconcile(previous: MarketSnapshot?, list: List<WatchItem>, readAt: Long): MarketSnapshot {
-        if (previous != null && previous.listedAt > readAt) return previous
-        return MarketSnapshot(list, list.mapNotNull { previous?.quote(it.code) }, previous?.failed ?: false, readAt)
+    fun merge(previous: MarketSnapshot?, next: MarketSnapshot, claimsList: Boolean = true): MarketSnapshot {
+        val list = if (claimsList || previous == null || previous.watchlist.isEmpty()) next.watchlist else previous.watchlist
+        val generation = (previous?.generation ?: 0) + if (previous == null || list != previous.watchlist) 1 else 0
+        return MarketSnapshot(list, list.mapNotNull { next.quote(it.code) ?: previous?.quote(it.code) }, next.failed, generation)
+    }
+
+    /**
+     * The account's list from a read that started when the stored list was at generation [seen] (push `market` or
+     * the periodic read), applied to the snapshot stored now: quotes of items still listed stay. If the list changed
+     * while reading (a dashboard selection, another read), that newer list wins and this read is dropped.
+     */
+    fun reconcile(previous: MarketSnapshot?, list: List<WatchItem>, seen: Long): MarketSnapshot {
+        if (previous != null && (previous.generation != seen || previous.watchlist == list)) return previous
+        return MarketSnapshot(list, list.mapNotNull { previous?.quote(it.code) }, previous?.failed ?: false, (previous?.generation ?: 0) + 1)
     }
 
     /** Rows for one widget: its hidden items removed, at most [limit] (0 = all). */

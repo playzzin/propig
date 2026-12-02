@@ -47,10 +47,12 @@ object WidgetRepository {
                         "weather" -> source.weather(uid, now).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
                         // Only the list is read. It is applied to the snapshot stored when the read ends (see below).
                         "market" -> {
+                            // The list generation when the read starts: a selection published meanwhile wins.
+                            val seen = store.marketSnapshot(uid)?.generation ?: 0L
                             val list = source.marketWatchlist(uid)
                             val before = store.entry(scope, uid)?.toJson()?.toString()
-                            val stored = WidgetGraph.uid(app) == uid && store.updateMarket(uid, now, list.fromCache) { previous ->
-                                MarketLogic.reconcile(previous, list.value, now)
+                            val stored = store.updateMarket(uid, now, list.fromCache) { previous ->
+                                MarketLogic.reconcile(previous, list.value, seen)
                             }
                             if (stored && before != store.entry(scope, uid)?.toJson()?.toString()) changed += scope
                             null
@@ -58,9 +60,8 @@ object WidgetRepository {
                         else -> null
                     }
                     // The account may have changed while reading; the entry is keyed by uid and would be ignored anyway.
-                    if (entry != null && WidgetGraph.uid(app) == uid) {
-                        val previous = store.entry(scope, uid)
-                        store.putEntry(scope, entry)
+                    val previous = if (entry != null) store.entry(scope, uid) else null
+                    if (entry != null && store.putIfActive(scope, entry)) {
                         // A push echoing this device's own tap brings the same data: skip the redraw so nothing flickers.
                         if (previous?.payload?.toString() != entry.payload?.toString() || previous?.offline != entry.offline ||
                             previous.error != entry.error) changed += scope

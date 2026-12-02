@@ -113,7 +113,7 @@ function MarketSession({ uid, source, children }: {
   const stock = usePriceHistory(source, selected.kind === 'stock' ? selected : null, refresh);
   const result = selected.kind === 'stock' ? stock : selected.code === 'KOSPI' ? kospi : kosdaq;
   // Android 관심 종목 home widget: the quotes received here, without the key or the raw response.
-  useMobileMarketSnapshot(uid, selected, result, kospi, kosdaq);
+  useMobileMarketSnapshot(uid, selected, view.ready && !draft, result, kospi, kosdaq);
   const rawBars = result?.status === 'ready' ? result.bars : [];
   const latest = rawBars.at(-1);
   const cutoff = latest ? periodStart(latest.date, months) : '';

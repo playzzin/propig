@@ -153,12 +153,25 @@ class WidgetStore(context: Context) {
      */
     fun markFailure(scope: String, uid: String, offline: Boolean, error: String?) = synchronized(LOCK) {
         val raw = cache.getString("cache.$scope", null)?.let { runCatching { CacheEntry.fromJson(JSONObject(it)) }.getOrNull() }
-        if ((raw != null && raw.uid != uid) || !ownedBy(uid)) return@synchronized
+        if ((raw != null && raw.uid != uid) || !active(uid)) return@synchronized
         putEntry(scope, CacheEntry(uid, raw?.fetchedAt ?: 0, offline, error, raw?.payload))
     }
 
-    /** True when [uid] is the dashboard's confirmed account (or no dashboard confirmed one, as in the 1.1 host). */
-    private fun ownedBy(uid: String): Boolean = owner().let { it == null || it == uid }
+    /**
+     * Stores a read result only if [entry]'s account is still the active one, checked under the same lock that
+     * clears the cache on sign-out, so a read that ends just after a sign-out cannot write into the emptied cache.
+     */
+    fun putIfActive(scope: String, entry: CacheEntry): Boolean = synchronized(LOCK) {
+        if (!active(entry.uid)) return@synchronized false
+        putEntry(scope, entry)
+        true
+    }
+
+    /**
+     * The widgets' account right now: the native session matching the confirmed dashboard account
+     * ([WidgetGraph.account]). Signing out clears the owner first, so this is false from then on.
+     */
+    private fun active(uid: String): Boolean = WidgetGraph.uid(app) == uid
 
     /**
      * Read-modify-write of the 관심 종목 snapshot against the value stored at this moment, so a dashboard publish and a
@@ -166,7 +179,7 @@ class WidgetStore(context: Context) {
      */
     fun updateMarket(uid: String, now: Long, offline: Boolean = false, change: (MarketSnapshot?) -> MarketSnapshot?): Boolean =
         synchronized(LOCK) {
-            if (owner() != uid) return@synchronized false
+            if (owner() != uid || !active(uid)) return@synchronized false
             val next = change(marketSnapshot(uid)) ?: return@synchronized false
             putEntry("market", CacheEntry(uid, now, offline, null, next.toJson()))
             true

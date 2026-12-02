@@ -983,7 +983,7 @@ async function checkMarketReconnect() {
     const handed = JSON.stringify(published.map(entry => entry.payload));
     for (const key of [accountKey, secondKey, guestKey]) assert(!handed.includes(key), 'no service key reaches the widget');
     for (const entry of published) {
-      assert.deepEqual(Object.keys(entry.payload).sort(), ['failed', 'quotedAt', 'quotes', 'watchlist']);
+      assert.deepEqual(Object.keys(entry.payload).sort(), ['failed', 'listChanged', 'quotedAt', 'quotes', 'watchlist']);
       assert.deepEqual(entry.payload.watchlist.map(item => item.code), ['KOSPI', 'KOSDAQ']);
     }
     assert(published.some(entry => entry.payload.quotes.some(quote => quote.code === 'KOSPI' && quote.close === 1234.5)));
