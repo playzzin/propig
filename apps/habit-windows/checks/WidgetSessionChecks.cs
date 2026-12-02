@@ -283,10 +283,16 @@ internal static partial class WidgetSessionChecks
     // Run each phase in a fresh process against the same temporary directory.
     internal static void RunWindowsPhase(string phase, string directory, bool account)
     {
+        var recoveryListFixture = phase is "native-memo-orphans-seed" or "native-memo-orphans-defer" or "native-memo-orphans-list";
+        var nativeMemoFixture = recoveryListFixture ||
+            phase is "native-memo-prepare" or "native-memo-restore" or "native-memo-compose" or "native-memo-compose-restore";
         var layoutFixture = phase.StartsWith("layout-", StringComparison.Ordinal);
-        var hostedMemoFixture = phase == "layout-memos" && DesktopLayerChecks.OnGitHubHostedRunner;
-        if (layoutFixture && !hostedMemoFixture)
+        var interactiveMemoFixture = phase == "layout-memos" && DesktopLayerChecks.CanUseInteractiveWebViewFixture;
+        if (layoutFixture && !interactiveMemoFixture)
             Check(DesktopLayerChecks.OnFixtureDesktop(), "Layout UI checks must run on the unswitched desktop.");
+        if (nativeMemoFixture)
+            Check(!account && DesktopLayerChecks.OnFixtureDesktop() && !File.Exists(Path.Combine(directory, "session.bin")),
+                "The native guest memo check requires an unswitched desktop and a disposable guest profile.");
         // Reserve a non-listening loopback port: neither the HTTP client nor WebView2 can reach a real account.
         using var offline = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         offline.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -321,6 +327,15 @@ internal static partial class WidgetSessionChecks
             File.WriteAllText(Path.Combine(weatherDirectory, "weather-" + city.Station + ".json"),
                 JsonSerializer.Serialize(new NativeWeatherForecast.Reading(city.Station, now.AddHours(-2), hours)));
         }
+        if (phase == "layout-account")
+        {
+            var guestMemo = GuestMemo.New("guest-account-boundary");
+            var guestStore = new GuestMemoStore(directory);
+            guestStore.Initialize([]);
+            guestStore.Save(guestMemo, guestMemo with { Content = "게스트에 남긴 메모" }, creating: true);
+            new WidgetLayoutStore(directory, null).ReadOrUpdate(layout =>
+                layout.ChangeMemo(null, guestMemo.Id, MemoWindowChange.OpenExisting));
+        }
         if (phase == "teardown")
         {
             var layoutPath = Path.Combine(directory, "widget-state.json");
@@ -354,7 +369,9 @@ internal static partial class WidgetSessionChecks
                 var memoRestart = phase is "memo-prepare" or "memo-restore";
                 var memoFixture = account && (memoRestart || phase is "manage" or "memo-close" or "teardown" or "restore" or "empty" or "layout-memos");
                 if (memoFixture || phase is "manage" or "presets") ServeWidgetFixture(account, layoutMemoList: phase == "layout-memos");
-                var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null);
+                string? copiedMemoText = null;
+                var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null,
+                    copyGuestMemo: recoveryListFixture ? text => copiedMemoText = text : null);
                 controller.Attach(app, startup: phase is not ("manage" or "offline-manage") && !layoutFixture);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
@@ -368,6 +385,14 @@ internal static partial class WidgetSessionChecks
                         if (layoutFixture)
                         {
                             await CheckLayoutPhase(app, controller, phase, directory);
+                            app.Shutdown();
+                        }
+                        else if (nativeMemoFixture)
+                        {
+                            if (recoveryListFixture) await CheckGuestMemoRecoveryRows(app, controller, phase, directory, () => copiedMemoText);
+                            else if (phase.StartsWith("native-memo-compose", StringComparison.Ordinal))
+                                await CheckGuestMemoComposition(app, controller, phase, directory);
+                            else await CheckNativeGuestMemos(app, controller, phase, directory);
                             app.Shutdown();
                         }
                         else if (memoRestart) await CheckMemoRestart(app, controller, phase, directory);
@@ -1463,6 +1488,12 @@ internal static partial class WidgetSessionChecks
                     Check(!Visuals<WebView2>(window).Any() && window.Content is ScrollViewer, "Guest habits remain a local WPF view.");
                     continue;
                 }
+                if (entry == "memo")
+                {
+                    await WaitFor(() => Visuals<NativeGuestMemo>(window).Single().IsReady, "The native guest launcher must start offline.");
+                    Check(!Visuals<WebView2>(window).Any(), "The guest memo launcher must not host a WebView.");
+                    continue;
+                }
                 var view = Visuals<WebView2>(window).Single();
                 async Task LocalReady()
                 {
@@ -1477,7 +1508,7 @@ internal static partial class WidgetSessionChecks
                 }
                 await LocalReady();
                 var browser = view.CoreWebView2;
-                Check(browser.Profile.ProfileName == (entry == "memo" ? "MemoWebView-guest" : "TodoWebView-guest") &&
+                Check(browser.Profile.ProfileName == "TodoWebView-guest" &&
                     !browser.Profile.IsInPrivateModeEnabled, "Guest records use a persistent, widget-specific isolated profile.");
                 await browser.ExecuteScriptAsync("const input = document.querySelector('textarea'); input.value = 'guest ' + location.pathname; input.dispatchEvent(new Event('input'));");
                 browser.Reload();
@@ -1487,7 +1518,7 @@ internal static partial class WidgetSessionChecks
             }
             finally { window.RequestClose(); }
         }
-        Console.WriteLine("PASS guest memo and Todo local documents, persistent scoped profiles, and local habits without account access.");
+        Console.WriteLine("PASS offline native guest memo and habits, and Todo's persistent scoped WebView profile.");
     }
 
     private static async Task Exercise(Application app, HabitApp controller, string phase, string directory, bool account)

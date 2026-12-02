@@ -37,10 +37,10 @@ internal static partial class WidgetSessionChecks
             RewriteLayoutWithV1Writer(sample.FullName, layout => layout.Placements["system"].Width += 2);
             Run("offline-restart", sample);
             Run("account", sample, " --account");
-            // WebView2 on the hosted image rejects an HWND on a noninteractive Win32 desktop.
-            // Its disposable VM is already isolated, and still uses the offline temporary profile.
-            if (DesktopLayerChecks.OnGitHubHostedRunner)
-                DesktopLayerChecks.RunOnHostedFixtureDesktop($"--widget-session-live layout-memos \"{memos.FullName}\" --account");
+            // Some WebView2 runtimes cannot load an HWND on an unswitched Win32 desktop.
+            // Both desktop choices use the same disposable account and blocked network.
+            if (DesktopLayerChecks.CanUseInteractiveWebViewFixture)
+                DesktopLayerChecks.RunOnInteractiveFixtureDesktop($"--widget-session-live layout-memos \"{memos.FullName}\" --account");
             else Run("memos", memos, " --account");
         }
         finally
@@ -145,11 +145,16 @@ internal static partial class WidgetSessionChecks
                 return;
             case "layout-account":
                 Check(Visuals<Button>(main).Any(button => Equals(button.Content, "로그아웃")), "The offline fixture account must be restored.");
+                Check(!Widgets().Any(window => Visuals<NativeGuestMemo>(window).Any()),
+                    "A signed-in session must not show the guest's native memo.");
                 Edit((_, list) => Check(list.Items.Count == 0, "Signed-in account must not see saved guest layouts."));
                 Open("clock");
                 Save("계정 전용 배치");
                 ClickButton(MainButton("로그아웃"));
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var restoredMemo = Widgets().SelectMany(window => Visuals<NativeGuestMemo>(window)).Single();
+                Check(restoredMemo.NoteId == "guest-account-boundary" && Visuals<TextBox>(restoredMemo).Single().Text == "게스트에 남긴 메모",
+                    "The signed-out guest must recover the same isolated local record.");
                 Edit((_, list) => Check(Pick(list, DailyLayout) != null &&
                     !list.Items.Cast<WidgetLayoutPreset>().Any(item => item.Name == "계정 전용 배치"),
                     "Signed-out layout manager must show only the guest layouts."));

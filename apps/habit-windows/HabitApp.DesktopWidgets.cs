@@ -33,7 +33,7 @@ internal sealed partial class HabitApp
     private readonly HashSet<ProPigWindow> foldedTogether = [];
 
     private sealed record WidgetSettingsTarget(WidgetEntry Entry, string? Account = null, MemoWindowTarget? Memo = null,
-        ProPigWindow? DetachedWindow = null, Func<DesktopWorkspace?>? MemoEditor = null)
+        ProPigWindow? DetachedWindow = null, Func<IMemoWindowEditor?>? MemoEditor = null)
     {
         internal string PlacementId => Memo?.PlacementId(Account) ?? Entry.Id;
     }
@@ -187,7 +187,7 @@ internal sealed partial class HabitApp
     private WidgetSettingsTarget ManagerTarget(WidgetEntry entry) =>
         managedNotes.GetValueOrDefault(entry) ?? new WidgetSettingsTarget(entry);
 
-    private DesktopWorkspace? ManagedMemoEditor(WidgetEntry entry) =>
+    private IMemoWindowEditor? ManagedMemoEditor(WidgetEntry entry) =>
         managedNotes.TryGetValue(entry, out var target) && CanConfigure(target) ? target.MemoEditor?.Invoke() : null;
 
     private void OpenManagedMemoRecovery(WidgetEntry entry)
@@ -528,7 +528,7 @@ internal sealed partial class HabitApp
     }
 
     private void ShowWidget(ProPigWindow window, WidgetEntry entry, bool restore, MemoWindowTarget? memo = null,
-        Func<DesktopWorkspace?>? memoEditor = null)
+        Func<IMemoWindowEditor?>? memoEditor = null)
     {
         window.UseWidgetFrame();
         var uid = firebase.Uid;
@@ -676,6 +676,7 @@ internal sealed partial class HabitApp
 
     private void ExitApp()
     {
+        if (!SaveGuestMemoViews()) return;
         PrepareToExit();
         Application.Current.Shutdown();
     }

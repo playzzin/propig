@@ -12,6 +12,32 @@ namespace ProPig.Habits;
 
 internal sealed partial class HabitApp
 {
+    private GuestMemoStore? guestMemoStore;
+    private readonly Action<string>? copyGuestMemo;
+    private bool guestMemoTransition;
+
+    private IEnumerable<NativeGuestMemo> GuestMemoViews() => desktopWidgets.Values.Concat(memoWindows.Values)
+        .Select(window => (window.Content as ContentControl)?.Content).OfType<NativeGuestMemo>();
+
+    internal bool SaveGuestMemoViews()
+    {
+        NativeGuestMemo? blocked = null;
+        foreach (var view in GuestMemoViews())
+        {
+            if (!view.SaveBeforeTransition()) blocked ??= view;
+        }
+        if (blocked == null) return true;
+        if (!blocked.InputInProgress && Window.GetWindow(blocked) is ProPigWindow window) window.RevealWidget();
+        blocked.OpenMemoRecovery();
+        return false;
+    }
+
+    private void SetGuestMemoTransition(bool active)
+    {
+        guestMemoTransition = active;
+        foreach (var view in GuestMemoViews()) view.IsEnabled = !active;
+    }
+
     private void OpenDesktopWidget(DesktopSurface surface, string surfaceName, bool activate = true, bool restore = false,
         MemoWindowTarget? memo = null)
     {
@@ -69,8 +95,8 @@ internal sealed partial class HabitApp
         var hasAccountCopy = memo is { Creation: false };
         bool IsCurrentMemoWindow() => memo != null && !exiting && !suspendingWidgets && firebase.Uid == uid &&
             memoWindows.GetValueOrDefault(memo.Id) == window;
-        bool IsCurrentMemo(DesktopWorkspace view) => renderer == view && IsCurrentMemoWindow();
-        void FinishMemoClose(DesktopWorkspace view)
+        bool IsCurrentMemo(IMemoWindowEditor view) => ReferenceEquals(renderer, view) && IsCurrentMemoWindow();
+        void FinishMemoClose(IMemoWindowEditor view)
         {
             if (!IsCurrentMemo(view)) return;
             window.Closing -= CloseMemo;
@@ -80,7 +106,7 @@ internal sealed partial class HabitApp
         {
             if (exiting || suspendingWidgets) return;
             args.Cancel = true;
-            if (closingMemo || renderer is not DesktopWorkspace view || !IsCurrentMemo(view)) return;
+            if (closingMemo || renderer is not IMemoWindowEditor view || !IsCurrentMemo(view)) return;
             closingMemo = true;
             try
             {
@@ -89,9 +115,29 @@ internal sealed partial class HabitApp
             }
             finally { closingMemo = false; }
         }
+        void TrackMemo(IMemoWindowEditor view)
+        {
+            if (memo == null) return;
+            view.CloseMemoWithoutSaving += () => FinishMemoClose(view);
+            view.MemoStateChanged += () =>
+            {
+                if (!IsCurrentMemo(view)) return;
+                NameMemo(view.MemoState.Title);
+                if (!hasAccountCopy && view.MemoState.HasAccountCopy)
+                {
+                    hasAccountCopy = true;
+                    var key = (uid, memo.Id);
+                    changedMemos[key] = changedMemos.GetValueOrDefault(key, MemoWindowChange.ConfirmAccountCopy) == MemoWindowChange.OpenNew
+                        ? MemoWindowChange.OpenExisting : MemoWindowChange.ConfirmAccountCopy;
+                    FlushPlacement();
+                }
+                manager.Refresh();
+            };
+        }
         void AttachRenderer()
         {
             renderer?.Dispose();
+            window.ApplyNativePresentation = null;
             if (LocalPcWidgetView.Supports(surface))
             {
                 var native = new NativePcWidget(window, firebase, uid, surface, pcWidgets, sessionReady: () => SessionRestored);
@@ -99,39 +145,30 @@ internal sealed partial class HabitApp
                 body.Content = native.View;
                 window.ApplyNativePresentation = native.View.ApplyPresentation;
             }
+            else if (surface == DesktopSurface.Memo && uid == null)
+            {
+                guestMemoStore ??= new GuestMemoStore(firebase.DataDirectory);
+                var native = new NativeGuestMemo(window, firebase.DataDirectory, guestMemoStore, memo, OpenMemoWindow,
+                    () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.Memo)), copyGuestMemo) { IsEnabled = !guestMemoTransition };
+                renderer = native;
+                TrackMemo(native);
+                body.Content = native;
+                window.ApplyNativePresentation = native.ApplyPresentation;
+            }
             else if (uid == null && (market || surface == DesktopSurface.Calendar))
             {
                 var view = new PublicWidgetView(surface, surfaceName, firebase.DataDirectory, AttachRenderer, uid);
                 renderer = view;
                 body.Content = view;
-                window.ApplyNativePresentation = null;
             }
             else
             {
                 var view = new DesktopWorkspace(firebase, uid, surface, AttachRenderer, ReconnectWorkspace,
                     recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, pcWidgets: pcWidgets,
                     openMemo: OpenMemoWindow, memo: memo, createWorkspaceSession: createWidgetSession);
-                if (memo != null)
-                {
-                    view.CloseMemoWithoutSaving += () => FinishMemoClose(view);
-                    view.MemoStateChanged += () =>
-                    {
-                        if (!IsCurrentMemo(view)) return;
-                        NameMemo(view.MemoState.Title);
-                        if (!hasAccountCopy && view.MemoState.HasAccountCopy)
-                        {
-                            hasAccountCopy = true;
-                            var key = (uid, memo.Id);
-                            changedMemos[key] = changedMemos.GetValueOrDefault(key, MemoWindowChange.ConfirmAccountCopy) == MemoWindowChange.OpenNew
-                                ? MemoWindowChange.OpenExisting : MemoWindowChange.ConfirmAccountCopy;
-                            FlushPlacement();
-                        }
-                        manager.Refresh();
-                    };
-                }
                 renderer = view;
+                TrackMemo(view);
                 body.Content = view;
-                window.ApplyNativePresentation = null;
             }
             window.ApplyNativePresentation?.Invoke(savedLayout.Placement(notePlacement ?? entry.Id));
         }
@@ -142,7 +179,7 @@ internal sealed partial class HabitApp
             if (memo != null && window.UnloadRequested && IsCurrentMemoWindow())
             {
                 var reopen = hasAccountCopy ? memo with { Creation = false } : memo;
-                var warning = (renderer as DesktopWorkspace)?.MemoState.Warning;
+                var warning = (renderer as IMemoWindowEditor)?.MemoState.Warning;
                 OfferReopen(uid, notePlacement!, window.SurfaceName!, () => OpenMemoWindow(reopen), warning);
             }
             body.Content = null;
@@ -155,7 +192,7 @@ internal sealed partial class HabitApp
         if (memo == null) desktopWidgets.Add(surface, window);
         else memoWindows.Add(memo.Id, window);
         AttachRenderer();
-        ShowWidget(window, entry, restore, memo, memo == null ? null : () => renderer as DesktopWorkspace);
+        ShowWidget(window, entry, restore, memo, memo == null ? null : () => renderer as IMemoWindowEditor);
     }
 
     internal void OpenMemoWindow(MemoWindowTarget memo) => OpenDesktopWidget(DesktopSurface.Memo, "메모", memo: memo);

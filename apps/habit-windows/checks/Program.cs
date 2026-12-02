@@ -506,6 +506,16 @@ if (args is ["--mirabox-readonly"])
     return;
 }
 if (await WidgetOfflinePageChecks.TryRunAsync(args)) return;
+if (args is ["--widget-native-guest-memo"])
+{
+    WidgetSessionChecks.RunNativeGuestMemos();
+    return;
+}
+if (args is ["--resident-performance", var setup, var profile, var result])
+{
+    WidgetSessionChecks.RunResidentPerformance(setup, profile, result);
+    return;
+}
 if (args is ["--widget-session-live", var phase, var directory, ..] &&
     (args.Length == 3 || args is [_, _, _, "--account"]))
 {
