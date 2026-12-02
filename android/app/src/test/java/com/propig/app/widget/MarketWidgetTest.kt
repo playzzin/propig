@@ -56,7 +56,7 @@ class MarketWidgetTest {
             assertFalse("cache must not contain $forbidden: $raw", raw.contains(forbidden))
         }
         val payload = WidgetStore(context).entry("market", "uid-a")!!.payload!!
-        assertEquals(setOf("watchlist", "quotes", "failed", "generation", "revision"), payload.keys().asSequence().toSet())
+        assertEquals(setOf("watchlist", "quotes", "failed", "generation", "revision", "readTicket"), payload.keys().asSequence().toSet())
         assertEquals(setOf("code", "name", "kind"), payload.getJSONArray("watchlist").getJSONObject(0).keys().asSequence().toSet())
         assertEquals(setOf("code", "close", "change", "date", "quotedAt"), payload.getJSONArray("quotes").getJSONObject(0).keys().asSequence().toSet())
         assertEquals(listOf("005930", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
