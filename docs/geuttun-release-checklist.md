@@ -25,8 +25,8 @@
 
 ## 2. 사전 조건
 
-- [ ] `develop`에 4단계 작업이 모두 병합됨: #155(그뚠앱 요청 적용, `geuttunWidgetPushSettings` 추가), Windows 요청 적용(Codex), 5단계-A(이 문서).
-- [ ] #155가 들어오면 `.github/workflows/firebase-deploy.yml`의 ‘Deploy 그뚠 widget push functions’ 목록에 `functions:geuttunWidgetPushSettings`를 더한다. 빠지면 `node scripts/verify-firebase-deploy-functions.mjs`가 실패하고, 운영 워크플로도 배포 전에 멈춘다.
+- [ ] `develop`에 4단계 작업이 모두 병합됨: #155(그뚠앱 요청 적용, `geuttunWidgetPushSettings`, 병합됨), Windows 요청 적용(Codex), 5단계-A(이 문서).
+- [ ] 위젯 푸시 모듈에 함수가 새로 생기면 `.github/workflows/firebase-deploy.yml`의 ‘Deploy 그뚠 widget push functions’ 목록에 더한다. 빠지면 `node scripts/verify-firebase-deploy-functions.mjs`가 실패하고, 운영 워크플로도 배포 전에 멈춘다.
 - [ ] 최신 `develop` CI(`CI`·`Habit store packages`) 통과, 미리보기 `Cloud preview QA` 통과.
 - [ ] 에뮬레이터 검사 통과(로컬 또는 CI): `verify-geuttun-change-requests-emulator.mjs`, `verify-geuttun-control-tower-emulator.mjs`, `verify-geuttun-widget-push-emulator.mjs`, `verify-geuttun-android-widgets-emulator.mjs`, `verify-device-registry-emulator.mjs`.
 - [ ] `npm run verify:firestore-boundary`, `npm run verify:deployment-boundary`, `node scripts/verify-firebase-deploy-functions.mjs`, `node scripts/verify-geuttun-guide.mjs` 통과.
@@ -68,7 +68,7 @@ firebase deploy --only firestore:rules --project propig-63524
 | `geuttunWidgetPushMarket` | Firestore 트리거 `users/{uid}/propigStore/marketView` | 같음 | 같음 |
 | `geuttunWidgetPushWeather` | Firestore 트리거 `users/{uid}/pcWidgetSettings/weather` | 같음 | 같음 |
 | `flushGeuttunWidgetPush` | 1분 스케줄 | `asia-northeast3` | 같음 |
-| `geuttunWidgetPushSettings` | Firestore 트리거 `users/{uid}/devices/{deviceId}/changeRequests/{requestId}` (**#155 병합 후 추가**) | 같음 | #155 |
+| `geuttunWidgetPushSettings` | Firestore 트리거 `users/{uid}/devices/{deviceId}/changeRequests/{requestId}` (Android 기기에 `settings` 푸시) | 같음 | 같음(#155) |
 
 - 워크플로 단계: `Verify functions`(빌드) → **`Verify targeted function list`**(`node scripts/verify-firebase-deploy-functions.mjs --built`: 목록의 모든 이름이 빌드된 Cloud Function인지, 위젯 푸시 모듈의 모든 export가 목록에 있는지) → 기존 데스크톱 로그인·`accountMarket` 배포와 확인 → **`Deploy 그뚠 widget push functions`** → Hosting.
 - 처음 배포 때 Eventarc·Cloud Scheduler API와 서비스 에이전트 권한을 콘솔에서 확인한다. 같은 종류인 `onVideoStudioJobQueued`·`dispatchMemoReminders`가 운영에 있으면 이미 갖춰져 있다.
@@ -77,11 +77,10 @@ firebase deploy --only firestore:rules --project propig-63524
 
   ```bash
   firebase deploy --project propig-63524 --non-interactive \
-    --only functions:geuttunWidgetPushHabit,functions:geuttunWidgetPushTodo,functions:geuttunWidgetPushMemo,functions:geuttunWidgetPushMarket,functions:geuttunWidgetPushWeather,functions:flushGeuttunWidgetPush
-  # #155 병합 뒤에는 ,functions:geuttunWidgetPushSettings 를 더한다
+    --only functions:geuttunWidgetPushHabit,functions:geuttunWidgetPushTodo,functions:geuttunWidgetPushMemo,functions:geuttunWidgetPushMarket,functions:geuttunWidgetPushWeather,functions:geuttunWidgetPushSettings,functions:flushGeuttunWidgetPush
   ```
 
-- 배포 후 확인: 콘솔 Functions 목록에 위 함수가 `asia-northeast3`로 있다. 테스트 계정에서 할 일을 체크하고 로그에 `Widget refresh push failed.`·`Widget refresh pushes dropped after retries.`(#155 뒤에는 `Settings push failed.`도) 오류가 없는지, `flushGeuttunWidgetPush`가 1분마다 성공하는지 본다. 로그에는 개수와 오류 코드만 남는다.
+- 배포 후 확인: 콘솔 Functions 목록에 위 함수가 `asia-northeast3`로 있다. 테스트 계정에서 할 일을 체크하고 로그에 `Widget refresh push failed.`·`Settings push failed.`·`Widget refresh pushes dropped after retries.` 오류가 없는지, `flushGeuttunWidgetPush`가 1분마다 성공하는지 본다. 로그에는 개수와 오류 코드만 남는다.
 
 ### 3.4 Hosting (A5, `main` 병합 시 자동)
 
@@ -103,7 +102,7 @@ firebase deploy --only firestore:rules --project propig-63524
 
 ### 4.2 Functions
 
-- 위젯 푸시만 멈추기: 새 함수만 지운다(새 함수라 이전 버전이 없다). 승인 후 `firebase functions:delete geuttunWidgetPushHabit geuttunWidgetPushTodo geuttunWidgetPushMemo geuttunWidgetPushMarket geuttunWidgetPushWeather flushGeuttunWidgetPush [geuttunWidgetPushSettings] --region asia-northeast3 --project propig-63524`. 위젯은 15분 보조 갱신으로 계속 동작한다. `geuttunWidgetPushQueue`의 남은 문서는 해롭지 않다(서버 전용).
+- 위젯 푸시만 멈추기: 새 함수만 지운다(새 함수라 이전 버전이 없다). 승인 후 `firebase functions:delete geuttunWidgetPushHabit geuttunWidgetPushTodo geuttunWidgetPushMemo geuttunWidgetPushMarket geuttunWidgetPushWeather geuttunWidgetPushSettings flushGeuttunWidgetPush --region asia-northeast3 --project propig-63524`. 위젯은 15분 보조 갱신으로 계속 동작한다. `geuttunWidgetPushQueue`의 남은 문서는 해롭지 않다(서버 전용).
 - 기존 함수(`createHabitDesktopLogin` 등)를 되돌릴 때: 직전 정상 `main` 커밋을 체크아웃해 같은 이름을 지정 배포한다.
 - FCM API는 함수를 지운 뒤 사용 중지해도 된다.
 
