@@ -24,7 +24,7 @@ Windows 2단계에서 게스트와 로그인 계정의 **빠른 메모 목록과
 | 오늘 습관 | WPF | 계정별 또는 게스트 로컬 장부를 먼저 열고 지원되는 계정 기록을 연결 후 동기화한다. |
 | 빠른 메모 목록 및 개별 메모 | WebView2 | 게스트와 로그인 계정 모두 WPF로 열고 재실행한다. 계정별 이관과 오프라인 저널, 동기화와 충돌 사본을 지원한다. 체크리스트 및 전체 편집은 기존 메모장 전체 보기에서 연다. |
 | 빠른 할 일 | WebView2 | 게스트와 로그인 계정 모두 WPF로 날짜별 일정, 미정 할 일, 시간·분류, 검색 및 반복 할 일의 날짜별 완료를 지원한다. 오프라인 생성과 완료, 기존 저널 이관, 계정 동기화와 충돌 복구를 지원한다. |
-| 달력 | WebView2 | 게스트는 읽기 전용 공개 페이지, 계정은 PC 위젯 페이지를 사용한다. 두 경로 모두 가져올 웹 페이지가 필요하다. |
+| 달력 | WebView2 | 게스트와 로그인 계정의 상주 창은 WPF로 연다. 한국 표준시의 월 달력, 이전·다음·오늘, 주말 및 인접 월 날짜 표시를 지원한다. 공개 달력과 PC 위젯의 기존 웹 경로도 사용할 수 있다. |
 | 국내 증시 | WebView2 | 공개·계정 경로 모두 전용 영구 프로필을 사용한다. 계정 경로는 로그인 세션과 관심 종목 연동이 필요하다. 첫 설치에서 네트워크를 차단하면 실제 데이터 화면을 확인할 수 없다. |
 | AI 사용량 | WebView2, 계정 전용 | Windows 수집기를 브리지에서 호출한다. 사용량 화면과 계정 관련 동작은 웹 코드에 있다. |
 | 버킷리스트 | WebView2, 계정 전용 | 카탈로그에서 상주 기록 도구로 열며 편집기는 계정 웹 메뉴 페이지다. |
@@ -40,6 +40,7 @@ dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release
 dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-guest-memo
 dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-account-memo
 dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-todo
+dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-calendar
 ```
 
 전환하지 않은 Win32 데스크톱에서 이전 계정 WebView2 화면이 초기화되지 않는 PC에서는 `PROPIG_WIDGET_CHECKS_INTERACTIVE_WEBVIEW=1`을 현재 테스트 셸에 설정하면 그 검사를 일반 데스크톱에서 실행한다. 계정과 디스크는 동일한 임시 fixture를 쓰고 Windows와 WebView2 HTTP 요청은 수신하지 않는 루프백 프록시로 차단한다. 게스트 네이티브 작성·복원 검사는 항상 전환하지 않은 데스크톱에서 실행한다.
@@ -64,6 +65,8 @@ node apps/habit-windows/checks/Verify-AccountMemoEmulator.mjs <dotnet.exe> <ProP
 node apps/habit-windows/checks/Verify-TodoEmulator.mjs <dotnet.exe> <ProPig.WidgetChecks.dll> <auth-port> <firestore-port>
 ```
 
+달력 검사는 게스트와 합성 계정의 임시 프로필에서 카탈로그 열기와 새로운 Windows 프로세스의 자동 복원을 확인한다. 위젯은 한국 표준시를 사용하며 표시될 때 다음 자정을 예약한다. Windows 절전 복귀와 시스템 시각 변경에도 날짜를 다시 확인한다. 포커스가 달력에 있을 때 Page Up·Page Down으로 월을 이동하고 Home으로 오늘을 표시할 수 있다. 검사는 윤년과 일요일부터 시작하는 6주 표, 주말·인접 날짜 옵션, 작은 창의 125% 배율, 클릭 통과와 배치 편집, 네 테마·강조색·한글 글꼴·고대비를 확인한다. 자정에는 WPF 타이머와 시험용 시계를 사용하고 절전 복귀 신호는 합성한다. 실제 장치 절전 복귀는 별도 실기 범위다.
+
 ## 상주 성능 재현
 
 동일한 `desktop-pages` 디렉터리, .NET SDK, Windows 세션과 화면 배치에서 실행한다. 비교할 두 SHA의 Windows 파일만 임시 디렉터리로 추출하고 동일한 계측 코드를 빌드한다. 비어 있는 테스트 프로필 하나당 창 10개를 제품의 배치 복원 경로로 열고, 원래 프로필에서 프로세스를 다시 시작한다.
@@ -72,12 +75,12 @@ node apps/habit-windows/checks/Verify-TodoEmulator.mjs <dotnet.exe> <ProPig.Widg
 ./apps/habit-windows/checks/Measure-ResidentWidgets.ps1 -Baseline 76158b65d219660c5325275a53d5273d50399d55 -Candidate <PR커밋SHA> -WidgetPages <desktop-pages-디렉터리> -Repetitions 3
 ```
 
-- **카탈로그**는 게스트가 열 수 있는 실제 기본 위젯 10종을 사용한다. 메모와 할 일은 이전 버전의 패키지 페이지가 준비될 때까지 기다린다. 달력과 국내 증시는 오프라인에서 각 실제 창과 WebView2를 열되 동일한 짧은 로컬 문서로 네트워크 응답을 대체한다. 이 두 시간은 로컬 호스트 비용을 나타내며 실제 데이터 조회 시간을 포함하지 않는다.
+- **카탈로그**는 게스트가 열 수 있는 실제 기본 위젯 10종을 사용한다. 이전 버전의 웹 메모와 할 일은 패키지 페이지가 준비될 때까지 기다린다. 웹 달력과 국내 증시는 오프라인에서 실제 창과 WebView2를 열고 짧은 로컬 문서로 네트워크 응답을 대체한다. WPF로 전환한 달력은 실제 날짜를 계산해 표시한다. 웹 응답을 대체해 측정한 시간에는 실제 데이터 조회 시간이 없다.
 - **메모**는 제품이 지원하는 빠른 메모 목록 하나와 서로 다른 ID의 새 개별 메모 아홉 개를 사용한다. 메모만 상주할 때 남는 WebView2 프로세스를 확인하기 위한 구성이다.
 - 각 창이 표시되고 사용 가능한 상태를 35ms 간격으로 관찰한다. 기록은 앱 테스트 프로세스에서 `Application.Run`을 시작한 시점부터이며 `ReadyMs`는 열 창 모두가 준비된 시점이다. 오프라인 프로필의 첫 실행과 새 프로세스 재실행을 각각 기록한다.
 - 준비 5초 후 8초 동안 초당 한 번씩 호스트와 해당 프로필의 WebView2 프로세스만 측정한다. CPU는 한 논리 코어 대비 비율, 메모리는 작업 집합과 전용 바이트의 합계다. 작업 집합의 합에는 프로세스 간 공유 페이지가 중복될 수 있다. JSON에 프로세스 ID, 창별 렌더러, 좌표, 포커스 보존과 재실행 좌표 일치 여부를 남긴다. 준비 또는 복원이 실패하면 해당 실행을 실패로 기록한다.
 
 ## 후속 범위
 
-- 달력은 공개·계정 일정 렌더링, 국내 증시는 캐시와 관심 종목, AI 사용량은 Windows 브리지와 계정 기능, 버킷리스트는 기존 계정 편집을 보존하는 별도 전환이 남아 있다.
+- 국내 증시는 캐시와 관심 종목, AI 사용량은 Windows 브리지와 계정 기능, 버킷리스트는 기존 계정 편집을 보존하는 별도 전환이 남아 있다.
 - 실제 Microsoft 한국어 IME 입력, 설치된 MSIX를 통한 이전 버전의 프로필 이관, 운영 연결은 별도의 기기 검수에 해당한다.

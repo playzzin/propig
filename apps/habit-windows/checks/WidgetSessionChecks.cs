@@ -287,6 +287,8 @@ internal static partial class WidgetSessionChecks
         var nativeMemoFixture = recoveryListFixture ||
             phase is "native-memo-prepare" or "native-memo-restore" or "native-memo-compose" or "native-memo-compose-restore";
         var layoutFixture = phase.StartsWith("layout-", StringComparison.Ordinal);
+        var calendarFixture = phase is "calendar-open" or "calendar-restore";
+        if (calendarFixture) PrepareCalendarFixture(phase, directory, account);
         var interactiveMemoFixture = phase == "layout-memos" && DesktopLayerChecks.CanUseInteractiveWebViewFixture;
         if (layoutFixture && !interactiveMemoFixture)
             Check(DesktopLayerChecks.OnFixtureDesktop(), "Layout UI checks must run on the unswitched desktop.");
@@ -299,7 +301,7 @@ internal static partial class WidgetSessionChecks
         var proxy = "http://" + offline.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
-        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare" or "layout-account" or "layout-memos")
+        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare" or "layout-account" or "layout-memos" or "calendar-open")
         {
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
@@ -391,7 +393,12 @@ internal static partial class WidgetSessionChecks
                             while (!controller.SessionRestored) await Task.Delay(20);
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
-                        if (layoutFixture)
+                        if (calendarFixture)
+                        {
+                            await CheckCalendarPhase(app, controller, phase, directory, account);
+                            app.Shutdown();
+                        }
+                        else if (layoutFixture)
                         {
                             await CheckLayoutPhase(app, controller, phase, directory);
                             app.Shutdown();
@@ -1317,7 +1324,7 @@ internal static partial class WidgetSessionChecks
             core.Navigate("https://example.invalid/outside");
             await Task.Delay(200);
             Check(WidgetWebHost.IsEntry(new Uri(CalendarPage), core.Source), "A foreign top-level URL cannot replace the public calendar.");
-            Console.WriteLine("PASS real public calendar WebView without native privileges, foreign document rejection.");
+            Console.WriteLine("PASS compatibility public calendar WebView without native privileges, foreign document rejection.");
         }
         finally { window.Close(); }
     }
