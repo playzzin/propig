@@ -54,6 +54,9 @@ jobs:
           npm run build --prefix functions
           npm install --global firebase-tools@15.37.0
 
+      - name: Comparison self-test (database and full-path matching, fixtures)
+        run: node scripts/inventory/selftest.mjs
+
       - name: Run checks on emulators and dump what they wrote
         env:
           OUT: ${{ runner.temp }}/inventory

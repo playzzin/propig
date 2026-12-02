@@ -23,28 +23,25 @@ if (runs.length === 0) failures.push('no runs recorded');
 const shape = template => template.replace(/\{(uid|contains-uid|id|\?)\}/g, '{id}');
 const chain = template => template.split('/').filter((_, index) => index % 2 === 0);
 
-// Static entries: { shape, chain, database|null, evidence[] }
+// Static entries: { shape, database, evidence[] }. Every entry names its database; the static scan resolves
+// parent references and helper paths into full paths, so a match must agree on the database and on the whole
+// path from the root. There is no partial or suffix matching.
 const staticEntries = [];
-for (const { template, files } of scan.firestore) {
+for (const { template, database, files } of scan.firestore) {
   if (template.startsWith('**/')) continue;
+  if (!database) throw new Error(`static entry without a database: ${template}`);
   const full = template.split('/').length % 2 === 1 ? `${template}/{id}` : template;
-  staticEntries.push({ template, shape: shape(full), chain: chain(full), database: null, evidence: files });
+  staticEntries.push({ template, shape: shape(full), database, evidence: files });
 }
 for (const { template, database, evidence } of scan.windows ?? []) {
-  staticEntries.push({ template, shape: shape(template), chain: chain(template), database, evidence, windows: true });
+  staticEntries.push({ template, shape: shape(template), database, evidence, windows: true });
 }
 
-/** Exact shape match, or a static path built relative to a parent reference (its collection chain is a suffix). */
+/** The static entries with the same database and the same full path. */
 function staticMatch(database, template) {
   const wanted = shape(template);
-  const wantedChain = chain(template);
-  const sameDb = entry => entry.database === null || entry.database === database;
-  const exact = staticEntries.find(entry => sameDb(entry) && entry.shape === wanted);
-  if (exact) return { kind: '같은 경로', entry: exact };
-  const suffix = staticEntries.find(entry => sameDb(entry) && entry.chain.length >= 1 && entry.chain.length < wantedChain.length &&
-    entry.chain.join('/') === wantedChain.slice(-entry.chain.length).join('/') && entry.chain.length >= (wantedChain.length > 2 ? 1 : 2));
-  if (suffix) return { kind: '상위 참조 기준', entry: suffix };
-  return null;
+  const exact = staticEntries.find(entry => entry.database === database && entry.shape === wanted);
+  return exact ? { kind: `같은 경로(${exact.windows ? '그뚠뎃' : '코드'})`, entry: exact } : null;
 }
 
 const runtime = new Map();
@@ -103,14 +100,14 @@ for (const entry of scan.windows ?? []) {
   out(`| ${entry.database} | \`${entry.template}\` | ${entry.evidence.map(item => `\`${item}\``).join(', ')} | ${recorded ? '있음(웹 경로로 실행 확인)' : '없음(코드로만 확인)'} |`);
 }
 out('');
-const runtimeChains = new Set(sorted.map(entry => chain(entry.template).join('/')));
+const runtimeChains = new Set(sorted.map(entry => `${entry.database}:${chain(entry.template).join('/')}`));
 out('## 코드로만 확인 (정적 스캔에는 있고 이번 실행에서는 생기지 않은 경로)');
 out('');
-out('| 경로 | 파일 |');
-out('| --- | --- |');
-for (const { template, files } of scan.firestore) {
-  if (runtimeChains.has(chain(template).join('/'))) continue;
-  out(`| \`${template}\` | ${files.slice(0, 3).map(file => `\`${file}\``).join(', ')}${files.length > 3 ? ` 외 ${files.length - 3}` : ''} |`);
+out('| DB | 경로 | 파일 |');
+out('| --- | --- | --- |');
+for (const { template, database, files } of scan.firestore) {
+  if (runtimeChains.has(`${database}:${chain(template).join('/')}`)) continue;
+  out(`| ${database} | \`${template}\` | ${files.slice(0, 3).map(file => `\`${file}\``).join(', ')}${files.length > 3 ? ` 외 ${files.length - 3}` : ''} |`);
 }
 out('');
 out('## Storage');

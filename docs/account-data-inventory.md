@@ -27,7 +27,7 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 
 1. 기존 에뮬레이터 검사 10개와 서비스 실행 1개를 각각 자기 `demo-*` 프로젝트에서 돌린다. 서비스 실행(`scripts/inventory/exercise-services.mjs`)은 합성 사용자 하나가 실제 `src/services`의 할 일·버킷리스트·회사 프로젝트 보드 코드를 실행한다.
 2. 실행이 끝날 때마다 `scripts/inventory/dump-emulator.mjs`가 남은 문서를 모두 읽는다. `users/` 아래 문서 ID를 사용자 ID로 보고, 그 ID가 경로나 필드 값에 든 문서를 나열한다. 값은 기록하지 않고 경로와 필드 이름만 남긴다.
-3. `scripts/inventory/static-paths.mjs`가 `src`·`functions/src`·`apps/habit-windows`·`android`의 Firestore·Storage 경로를 정적으로 찾는다. 그뚠뎃(C#)은 REST 이름을 URL·사용자 루트 속성·지역 경로 변수·Listen 대상·컬렉션 상수로 조합하므로 `scripts/inventory/windows-paths.mjs`가 따로 추적하고 파일:줄 근거를 남긴다. `scripts/inventory/compare.mjs`가 같은 DB와 경로로 덤프와 대조한다.
+3. `scripts/inventory/static-paths.mjs`가 `src`·`functions/src`·`apps/habit-windows`·`android`의 Firestore·Storage 경로를 정적으로 찾는다. 그뚠뎃(C#)은 REST 이름을 URL·사용자 루트 속성·지역 경로 변수·Listen 대상·컬렉션 상수로 조합하므로 `scripts/inventory/windows-paths.mjs`가 따로 추적하고 파일:줄 근거를 남긴다. 정적 항목마다 실제 DB를 붙인다(웹 `src/firebase/config.ts`, Next 서버 `src/lib/firebase-admin.ts`, Functions `functions/src/firestore.ts`, Android `FirestoreWidgetSource.DATABASE`, 그뚠뎃 REST URL은 모두 `pppp`, `admin.firestore()`를 쓰는 `src/agents`만 `(default)`). 경로 도우미(`devicesPath(uid)` 등)를 펼치고 참조 변수(`const device = doc(...)`)를 따라가 상위 경로까지 전체 경로로 만든다. 상위를 알 수 없는 상대 경로는 내지 않는다. `scripts/inventory/compare.mjs`는 **DB와 루트부터의 전체 경로가 모두 같을 때만** 일치로 본다(마지막 컬렉션 이름만 같은 경우는 불일치).
 4. **실패하면 멈춘다.** 검사·덤프·에뮬레이터의 종료 상태를 실행마다 따로 기록하고, 하나라도 0이 아니거나 덤프가 HTTP 오류를 받거나 필수 DB가 비었거나 실행에서 생긴 경로를 정적 스캔이 찾지 못하면 작업이 실패한다. 실패해도 보고서와 덤프는 산출물로 남는다.
 
 결과는 실행 [46888036510](https://github.com/playzzin/propig/actions/runs/46888036510)(통과)의 산출물 `account-data-inventory`(`report.md`, 실행별 덤프)에 있다. 11개 실행이 모두 통과했고, 사용자에 연결된 문서 218개가 23가지 경로로 나왔다. 실행에서 생긴 경로는 모두 정적 스캔과 맞았다.
@@ -45,7 +45,8 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 
 **기존 목록과 다른 점**
 
-- 처음 정적 스캔이 놓친 경로가 실행에서 3개 나왔다: `devices/{id}/changeSlots`, `devices/{id}/displays`, `geuttunPresets/{id}/widgets/{index}`. 상위 문서 참조에서 조합하는 경로라 대조가 이제 상위 참조 기준으로 맞춘다. 이 목록의 2절에는 이미 있었다.
+- 처음 정적 스캔이 놓친 경로가 실행에서 3개 나왔다: `devices/{id}/changeSlots`, `devices/{id}/displays`, `geuttunPresets/{id}/widgets/{index}`. 호출부를 따라 전체 경로로 연결했다: `src/lib/geuttunChangeRequests.ts`의 `doc(db, ...devicePath(uid, deviceId), 'changeSlots', slotId)`, `src/lib/geuttunDevices.ts`의 `collection(db, ...devicesPath(uid), deviceId, 'displays')`와 `const device = doc(db, ...devicesPath(uid), deviceId)` 뒤의 `collection(device, 'changeSlots')`, `src/lib/geuttunPresets.ts`의 `const ref = doc(db, ...presetsPath(uid), presetId)` 뒤의 `doc(ref, 'widgets', String(index))`. 모두 `pppp`. 이 목록의 2절에는 이미 있었다.
+- 대조 회귀 입력(`scripts/inventory/fixtures/`, `node scripts/inventory/selftest.mjs`): 정상 실행의 23개 경로는 통과(종료 0), `(default):users/{uid}/todoWidgetSync/{id}`(웹은 `pppp`에 씀)와 `pppp:users/{uid}/inventoryCannotMatch/{id}/widgets/{id}`(알려진 부모 없음)는 각각 실패(종료 1). 워크플로가 실행 전에 이 자체 검사를 먼저 돌린다.
 - 처음 정적 스캔은 그뚠뎃의 Firestore 경로를 하나도 찾지 못했다. 아래 ‘그뚠뎃 경로’ 표로 보완했다.
 - `habitTracker/workspace` 문서는 경로뿐 아니라 필드 `userId`에도 uid를 담는다. 처리는 그대로 **삭제**다.
 - `corpProjectBoards`(회사 프로젝트 보드, 관리자 공용 콘텐츠)에 작성자 uid와 **이메일**이 남는 것을 실행으로 확인했다(3-1절).

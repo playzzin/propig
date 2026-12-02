@@ -1,0 +1,32 @@
+{
+ "label": "fixture",
+ "project": "demo-propig-fixture",
+ "databases": {
+  "pppp": 23,
+  "(default)": 0
+ },
+ "totalDocuments": 23,
+ "userIdCount": 1,
+ "auth": [],
+ "allTemplates": [],
+ "storageObjects": 0,
+ "storageLinked": [],
+ "required": [
+  "pppp"
+ ],
+ "problems": [],
+ "linkedDocuments": [
+  {
+   "database": "(default)",
+   "template": "users/{uid}/todoWidgetSync/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [
+    "result",
+    "sequence",
+    "updatedAt"
+   ],
+   "missingParent": false
+  }
+ ]
+}
