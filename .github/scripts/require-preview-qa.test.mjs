@@ -1,12 +1,38 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { requirePreviewQA } from './require-preview-qa.mjs';
+import { findPush, requirePreviewQA } from './require-preview-qa.mjs';
 
 const source = { repo: 'playzzin/propig', branch: 'codex/preview', sha: 'a'.repeat(40) };
 const push = { databaseId: 42, headBranch: source.branch, headSha: source.sha, event: 'push',
   status: 'completed', conclusion: 'success', url: 'https://github.com/playzzin/propig/actions/runs/42' };
 const qa = { name: 'Cloud preview QA', status: 'completed', conclusion: 'success', html_url: push.url + '/job/50' };
 const ready = { readPush: () => push, readJobs: () => [qa], sleep: () => assert.fail('Unexpected wait') };
+
+test('the recent CI list supplies an exact push missing from GitHub’s filtered results', async () => {
+  const otherRuns = [
+    { ...push, event: 'pull_request' },
+    { ...push, event: 'workflow_dispatch' },
+    { ...push, headBranch: 'codex/other' },
+    { ...push, headSha: 'b'.repeat(40) },
+  ];
+  const readGithub = recent => args => {
+    assert.deepEqual(args.slice(0, 6), ['run', 'list', '--repo', source.repo, '--workflow', 'ci.yml']);
+    if (args.includes('--branch')) return [];
+    assert.ok(args.includes('100'));
+    return recent;
+  };
+  const found = findPush(source, readGithub([...otherRuns, push]));
+  assert.equal(found, push);
+  assert.equal(findPush(source, readGithub(otherRuns)), undefined);
+  assert.deepEqual(await requirePreviewQA(source, { ...ready, readPush: () => found }),
+    { run: push.url, job: qa.html_url });
+
+  const failedPush = { ...push, databaseId: 43, conclusion: 'failure' };
+  await assert.rejects(requirePreviewQA(source, {
+    ...ready,
+    readPush: () => findPush(source, readGithub([failedPush, push])),
+  }), /Branch CI finished with failure/);
+});
 
 test('a PR opened before or after its exact branch push sees the same successful browser check', async () => {
   const runs = [undefined, { ...push, status: 'in_progress', conclusion: null }, push];

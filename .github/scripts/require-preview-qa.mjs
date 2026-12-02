@@ -10,11 +10,16 @@ function githubJson(args) {
   return JSON.parse(execFileSync('gh', args, { encoding: 'utf8', timeout: 30_000 }));
 }
 
-function findPush({ branch, sha }) {
-  const [run] = githubJson(['run', 'list', '--repo', repository, '--workflow', 'ci.yml',
-    '--event', 'push', '--branch', branch, '--commit', sha, '--limit', '1',
-    '--json', 'databaseId,headBranch,headSha,event,status,conclusion,url']);
-  return run;
+export function findPush({ branch, sha }, readGithub = githubJson) {
+  const runs = ['run', 'list', '--repo', repository, '--workflow', 'ci.yml'];
+  const fields = 'databaseId,headBranch,headSha,event,status,conclusion,url';
+  const [run] = readGithub([...runs,
+    '--event', 'push', '--branch', branch, '--commit', sha, '--limit', '1', '--json', fields]);
+  if (run) return run;
+
+  // GitHub can list a run before it becomes visible to the filters.
+  return readGithub([...runs, '--limit', '100', '--json', fields]).find(candidate =>
+    candidate.event === 'push' && candidate.headBranch === branch && candidate.headSha === sha);
 }
 
 function findJobs(runId) {
