@@ -17,7 +17,8 @@
 | A7 | 계정 삭제 경로 | Play 정책 필수. 앱 안 진입점 + 앱 밖 웹 경로 + 서버 삭제 범위(Play 자료 3절). 별도 PR에서 진행. 데이터 삭제 백엔드를 새로 만들어야 하면 그 구현을 따로 승인받는다 | — | 추천안 승인(2026-12-02), 진행 중(출시 차단) |
 | A8 | Play 내부 테스트 업로드 | 업로드 키 생성, Play 앱 서명, 서명 AAB 업로드, 테스터 초대 | 트랙에서 버전 비활성화 | 대기 |
 | A9 | Play 공개 출시 | 단계적 출시 시작 비율 결정 | ‘출시 중단’(4.4절) | 대기 |
-| A10 | Microsoft Store 제출 | 6절(Codex 작성) | 6절 | 대기 |
+| A10a | Microsoft Store 테스트 후보 제출 | 운영 규칙·Functions·Hosting 확인 뒤 비공개 대상 또는 패키지 플라이트로 제출한다. 심사용 운영 계정이 필요하면 계정 생성과 권한 범위도 승인에 포함한다(6.3절) | 6.4절 | 대기 |
+| A10b | Microsoft Store 공개 배포 | Store 후보 실기 통과 뒤 공개 전환 또는 기존 공개 제품의 일반 대상 업데이트를 승인한다. 단계적 배포를 쓰면 시작 비율과 확대 기준도 확인한다(6.3·6.4절) | 6.4절 | 대기 |
 | A11 | 공개 스토어 링크 반영 | `src/app/propig/about/guideContent.ts` `STORE_LINKS` 채우기 → PR → A3 경로로 Hosting 배포 | 링크를 `null`로 되돌림 | 대기 |
 | A12 | 결정 사항 | (a) **규칙 배포는 워크플로에 넣지 않고, 배포할 때마다 따로 승인받아 수동으로 한다**(3.1절). (b) `POST_NOTIFICATIONS`는 요청하지 않는다(런타임 요청 없음, 매니페스트 병합 선언 제거). (c) Firebase Analytics 사용을 Play 데이터 보안에 공개한다(Play 자료 3절). (d) 관심 종목 휴장일 감지 여부(Q13). (e) 개인정보처리방침은 `/propig/privacy` 초안(A13) | — | (a)(b)(c)(e) 추천안 승인(2026-12-02), (d) Q13 |
 | A13 | 개인정보처리방침 오너 검토 → 운영 공개 승인 | 두 단계다. ① 오너가 `/propig/privacy` 초안의 내용(수집 항목, 기기에 남는 것, 보관·삭제, 위탁, 문의처)을 검토하고 대괄호 항목을 채운 뒤 ‘초안’ 표시를 떼는 PR을 승인한다. ② 그 페이지를 운영에 공개하는 것을 승인한다. **②는 A3(`main` 병합)의 선행 조건이다.** 페이지와 계정 메뉴 링크는 정적 경로라 `main`에 들어가면 Hosting으로 바로 공개되고, `noindex`는 검색 색인만 막는다. ①이 끝나지 않았는데 A3를 해야 하면 #160의 페이지와 메뉴 링크를 `main`에 넣지 않는다 | 페이지·메뉴 링크를 뺀 커밋으로 Hosting 재배포 | 대기 |
@@ -31,7 +32,7 @@
 - [ ] 최신 `develop` CI(`CI`·`Habit store packages`) 통과, 미리보기 `Cloud preview QA` 통과.
 - [ ] 에뮬레이터 검사 통과(로컬 또는 CI): `verify-geuttun-change-requests-emulator.mjs`, `verify-geuttun-control-tower-emulator.mjs`, `verify-geuttun-widget-push-emulator.mjs`, `verify-geuttun-android-widgets-emulator.mjs`, `verify-device-registry-emulator.mjs`.
 - [ ] `npm run verify:firestore-boundary`, `npm run verify:deployment-boundary`, `node scripts/verify-firebase-deploy-functions.mjs`, `node scripts/verify-geuttun-guide.mjs` 통과.
-- [ ] 7절 실기 QA 중 ‘배포 전’ 항목 통과.
+- [ ] 7절 실기 QA 중 ‘배포 전’ 항목 통과. 이때 Windows는 격리 테스트 설치본과 에뮬레이터를 사용할 수 있다. Store 서명 설치본이 필요한 ‘Store 후보’ 항목(Q3–Q5, Q24–Q28)은 A3 및 운영 확인 뒤 A10a의 후보로 실행하고 A10b 전에 통과한다.
 
 ## 3. 운영 배포 순서
 
@@ -90,26 +91,26 @@ firebase deploy --only firestore:rules --project propig-63524
 - 워크플로가 정적 내보내기를 빌드하고 브라우저 게이트(`.github/scripts/verify-static-browser.sh`)를 통과한 뒤 `firebase deploy --only hosting`을 한다.
 - 배포 후 확인: `/propig/about`(시작하기·도움말, 스토어 자리 표시), `/propig/manage`(로그인 후 개요, 기기 없으면 시작하기 카드), `/habit-tracker/connect`(워크플로가 자동 확인).
 - Windows 새 패키지는 Hosting의 `/propig/desktop/**` 경로와 웹이 보내는 브리지 메시지(예: #161 국내 증시 스냅샷)를 쓰므로 **Hosting이 먼저, MSIX 제출이 나중**이다.
-- **배포 직전에 지금 운영 Hosting 버전 ID(`v0`)를 기록하고, 배포 직후 새 버전 ID(`v1`)를 기록한다.** MSIX를 제출할 때 그 패키지가 필요로 하는 최소 Hosting 버전으로 `v1`을 적는다. 이 값이 4.1절 되돌리기의 기준이다.
+- **배포 직전에 지금 운영 Hosting 버전 ID(`v0`)를 기록하고, 배포 직후 새 버전 ID(`v1`)를 기록한다.** MSIX를 제출할 때 필요한 경로와 브리지를 `v1`에서 검증하고 패키지 버전과 함께 기록한다. 이 기록이 4.1절 되돌리기의 기준이다.
 
 ### 3.5 순서 요약
 
-0. A13 개인정보처리방침 오너 검토 → 운영 공개 승인 → 1. A1 규칙(수동) → 2. A2 FCM API → 3. A3 `main` 병합(워크플로: 함수 목록 검증 → 기존 함수 → 위젯 푸시 함수 → Hosting) → 4. 운영 확인 → 5. A8 Play 내부 테스트, A10 Microsoft Store 비공개 대상 → 6. 7절 실기 QA → 7. A9 공개 출시·A11 링크 반영.
+0. A13 개인정보처리방침 오너 검토 → 운영 공개 승인 → 1. A1 규칙(수동) → 2. A2 FCM API → 3. A3 `main` 병합(워크플로: 함수 목록 검증 → 기존 함수 → 위젯 푸시 함수 → Hosting) → 4. 운영 확인 → 5. A8 Play 내부 테스트, A10a Microsoft Store 테스트 후보 → 6. 7절 실기 QA → 7. A9 Play 공개 출시, A10b Microsoft Store 공개 전환 또는 일반 대상 업데이트 → A11 링크 반영.
 
 ## 4. 되돌리기 계획
 
 ### 4.1 Hosting
 
-- 1순위: Firebase 콘솔 → Hosting → 릴리스 기록 → 직전 릴리스 **롤백**.
-- CLI: 직전 버전 ID를 확인해 복제한다. `firebase hosting:clone propig-63524@<이전 버전 ID> propig-63524:live`(버전 ID는 콘솔 릴리스 기록 또는 Hosting REST API에서 확인).
+- Firebase 콘솔 → Hosting → 릴리스 기록에서 현재 설치된 구·신 Windows 패키지와 호환을 확인한 릴리스로 롤백한다. 직전 릴리스와도 이 호환 조건을 먼저 확인한다.
+- CLI에서 호환을 확인한 버전 ID를 복제한다. `firebase hosting:clone propig-63524@<호환 버전 ID> propig-63524:live`(버전 ID는 콘솔 릴리스 기록 또는 Hosting REST API에서 확인).
 - Hosting만 되돌리면 함수와 규칙은 새 상태로 남는다. 새 규칙은 이전 웹이 쓰는 필드를 허용하므로 **데이터 호환성**은 문제없다.
 - **Windows 브리지 호환성은 따로 확인한다.** 그뚠뎃은 Hosting의 `/propig/desktop/**` 화면과 웹이 보내는 브리지 메시지에 기대므로, 설치된 패키지와 Hosting 버전의 조합이 맞아야 한다.
 
   | 설치된 그뚠뎃 | 되돌릴 Hosting | 결과 |
   | --- | --- | --- |
-  | 구버전(이번 출시 전 패키지) | `v0` 이후 어느 버전이든 | 구버전은 기존 경로(`/propig/desktop`, `/habit-tracker/desktop`)만 쓰므로 동작한다. 로그인·위젯 열기를 확인한다 |
-  | 새 패키지(A10에서 제출) | 새 패키지가 요구하는 최소 버전(`v1`) 이상 | 동작한다 |
-  | 새 패키지 | `v1`보다 이전(`v0` 등) | **웹 연동이 끊길 수 있다**(예: 국내 증시 스냅샷 메시지가 없어 시세가 갱신되지 않음). 이 조합으로 되돌리지 않는다. 불가피하면 먼저 Store에서 새 패키지 단계적 출시를 중단(6절)하고 원인을 고친 Hosting을 다시 배포한다 |
+  | 구버전(이번 출시 전 패키지) | `v0` 또는 구버전 호환을 검증한 버전 | 기존 경로(`/propig/desktop`, `/habit-tracker/desktop`)에서 로그인과 위젯 열기를 확인한다 |
+  | 새 패키지(A10a 후보 및 A10b 공개 배포) | `v1` 또는 새 패키지의 경로·브리지를 검증한 버전 | 브라우저 연결과 국내 증시 스냅샷을 확인한다 |
+  | 새 패키지 | 필요한 경로·브리지가 빠진 Hosting 버전 | **웹 연동이 끊길 수 있다.** 구·신 설치본 모두와 호환되는 Hosting으로 복구한다. 호환 버전이 없으면 6.4절에 따라 진행 중인 Store 배포를 중단하고 원인을 고친 Hosting을 다시 배포한다 |
 
   되돌린 뒤에는 구버전 패키지와 새 패키지가 설치된 PC 각각에서 로그인(브라우저 연결 승인 포함), 위젯 열기, 메모·할 일 동기화, 웹 브리지를 쓰는 위젯(국내 증시 등)을 확인한다.
 
@@ -127,7 +128,7 @@ firebase deploy --only firestore:rules --project propig-63524
 ### 4.4 스토어
 
 - **Play**: 단계적 출시 중이면 Play Console → 프로덕션 → **출시 중단**. 이미 받은 사용자는 그대로이며, 고친 버전(더 큰 `versionCode`)으로 다시 출시한다. 내부 테스트 트랙은 해당 버전을 비활성화한다. 다운그레이드는 불가하다.
-- **Microsoft Store**: 6절(Codex).
+- Microsoft Store 패키지의 배포 중단과 복구는 6.4절을 따른다.
 - 공개 링크를 이미 넣었다면 `STORE_LINKS`를 `null`로 되돌리는 PR로 안내 페이지를 ‘공개 준비 중’으로 돌린다.
 
 ## 5. 공개 링크 바꾸기
@@ -137,23 +138,63 @@ firebase deploy --only firestore:rules --project propig-63524
 3. `node scripts/verify-geuttun-guide.mjs`의 ‘store links are placeholders until release’ 검사를 새 값에 맞게 고친다.
 4. PR → `develop` → 승인된 `main` 병합으로 Hosting 배포.
 
-## 6. Windows Store (Codex 작성 예정)
+## 6. Windows Store
 
-> **이 절은 Codex가 채운다.** 담당: Windows Store 패키지·목록·실기 QA.
->
-> 채울 내용: 패키지 ID·Publisher(`HABIT_WINDOWS_PACKAGE_NAME`, `HABIT_WINDOWS_PUBLISHER`), 버전 규칙, 목록 문구·스크린샷, 비공개 대상(‘ProPig Windows 비공개 테스트’) → 공개 전환 절차, 단계적 출시·중단 방법, 되돌리기, 승인 항목 A10의 세부.
+기존 Microsoft Store 제품 `9P80XDSKT26X`의 한국어 예약 이름 **그뚠뎃**을 사용한다. Windows 11 x64가 대상이다. 2026-12-02 검수 PC에서 확인한 설치본은 Store 서명 `heddun.ProPig` 1.4.24.0이며 Publisher는 `CN=C42B4B74-19CF-45EE-9B4D-7EC672EEA9B3`, 패키지 패밀리는 `heddun.ProPig_g16qkw42g5bxa`다. 제출 전 Partner Center의 제품 ID, 패키지 이름, Publisher 및 비공개·공개 대상에 배포한 버전을 대조한다. [기존 Store 인계](./habit-store-widgets-handoff.md) · [Microsoft 패키지 요구 사항](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/app-package-requirements?pivots=store-installer-msix)
+
+### 6.1 출시 후보와 서명
+
+1. Windows 2단계 상주 위젯과 4단계 관제탑 요청 적용까지 통합한 커밋을 정한다. 같은 커밋의 Windows 패키지와 `desktop-pages` 검사를 확인한다. 계정 로그인, 시세 상세와 스냅샷, 기존 위젯 경로를 검증한 Hosting 버전 ID를 함께 기록한다.
+2. 로컬 후보를 만드는 PowerShell 세션의 환경 변수 `HABIT_WINDOWS_PACKAGE_NAME`과 `HABIT_WINDOWS_PUBLISHER`에 Partner Center의 식별자를 둘 다 지정한다. GitHub Actions에서는 같은 이름의 저장소 변수를 사용한다. 현재 패키지 워크플로는 `-Version`을 생략하므로 스크립트 기본값 1.4.4.0으로 빌드한다. 제출 후보에는 배포한 호환 패키지보다 높은 네 구간 버전을 명시하고 마지막 구간을 0으로 둔다. [패키지 워크플로](../.github/workflows/habit-store-build.yml) · [패키지 스크립트](../apps/habit-windows/package.ps1) · [Store 버전 번호](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/app-package-requirements?pivots=store-installer-msix#package-version-numbering)
+3. 깨끗한 후보 작업 트리에서 같은 커밋의 `desktop-pages`를 준비한다. `$windowsReleaseVersion`, `$windowsWidgetPages`, `$windowsPackageDirectory`를 각각 확인한 후보 버전과 전용 디렉터리로 설정하고 패키지한다.
+
+   ```powershell
+   ./apps/habit-windows/package.ps1 `
+     -PackageName $env:HABIT_WINDOWS_PACKAGE_NAME `
+     -Publisher $env:HABIT_WINDOWS_PUBLISHER `
+     -Version $windowsReleaseVersion `
+     -WidgetPages $windowsWidgetPages `
+     -OutputDirectory $windowsPackageDirectory
+
+   Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $windowsPackageDirectory 'ProPig-Habits-x64.msix')
+   ```
+
+4. MakeAppx로 후보 MSIX를 격리 폴더에 풀어 `AppxManifest.xml`의 이름·Publisher·버전·x64·한국어 표시 이름을 대조한다. 실행 파일, `WidgetWeb`의 메모·할 일 페이지와 정적 자산, 시작 작업과 `propig-widgets:` 등록을 확인한다. 커밋, 파일 SHA-256과 대응하는 설치본 기록을 저장한다. Windows App Certification Kit를 실행한 경우 결과도 기록한다.
+5. Store 제출 파일은 Partner Center가 수락한 MSIX를 사용한다. Microsoft Store가 배포본에 서명한다. 로컬 인증서 테스트는 격리 테스트 설치본에서 수행한다. 실제 업그레이드는 같은 패키지 패밀리의 Store 서명 이전 버전과 A10a의 Store 후보로 확인한다. `Get-AppxPackage -Name heddun.ProPig`으로 설치된 버전, Publisher, 패밀리, `SignatureKind`를 기록한다. [Microsoft Store 서명과 검증](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist#signing)
+
+### 6.2 한국어 등록 정보
+
+**제목** 그뚠뎃
+
+**설명 초안** 바탕화면에서 할 일, 습관과 메모를 보고 기록하세요. 달력과 PC 정보 등 필요한 위젯을 골라 배치하고, 테마와 글꼴을 바꾸거나 저장한 배치를 다시 불러올 수 있습니다. ProPig 계정을 연결하면 웹·Android와 기록을 이어 쓰고, 그뚠웹 관제탑에서 이 PC의 위젯 설정과 적용 결과를 확인할 수 있습니다.
+
+**화면 자료** 같은 Windows 출시 후보와 예시 데이터로 데스크톱 PNG를 준비한다. 바탕화면의 빠른 할 일·습관·메모, 달력과 시스템 정보, 위젯 관리의 테마·저장 배치, 웹 관제탑에서 Windows에 적용된 결과를 보여 준다. 화면에 실제 계정·PC 이름·로컬 경로·시세 인증키가 들어가지 않게 한다. 제출에는 최소 한 장이 필요하다. [Store 등록 정보](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/add-and-edit-store-listing-info#screenshots) · [이미지 규격](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images)
+
+**제출 정보** A13에서 오너가 검토해 공개한 개인정보처리방침과 확인된 지원 URL을 등록한다. Partner Center의 심사 메모(Notes for certification)에 합성 데이터 계정의 사용 방법, 로그인 없이 확인할 수 있는 위젯, `runFullTrust`가 필요한 트레이·바탕화면 창, 원격 설정 적용 확인 경로를 적는다. 승인된 전용 심사 계정의 자격 증명은 이 심사 메모에서만 전달한다. 지원 범위와 등급은 제출하는 Windows 빌드와 대조한다. [Microsoft Store 출시 준비](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist#store-listing) · [심사 메모 설정](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/manage-submission-options#notes-for-certification)
+
+### 6.3 Store 후보 제출과 Windows 실기
+
+- §3의 규칙·Functions·Hosting 확인을 마친 뒤 Partner Center에서 기존 제품의 현재 공개 대상을 확인한다. A10a 승인 범위에서 제품이 비공개이면 **ProPig Windows 비공개 테스트** 그룹과 전용 링크를 쓴다. 이미 공개된 제품이면 패키지 플라이트로 후보를 제출하고 지정한 테스트 그룹만 업데이트를 받도록 한다. 별도 깨끗한 Windows 사용자와 이전 Store 설치본이 있는 사용자를 사용해 새 설치와 인플레이스 업데이트를 각각 검증한다. [비공개 대상 설정](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options#private-audience) · [패키지 플라이트](https://learn.microsoft.com/en-us/windows/apps/publish/package-flights)
+- §7의 Windows 항목을 후보 버전으로 실행한다. 이전 설치본의 게스트·계정 메모와 할 일, 대기 편집과 이관 원본, 저장 배치와 첫 실행 예시, 오프라인 재시작, 한국어 IME, 키보드·OS 고대비·Narrator, Win+D·Explorer, 혼합 DPI·화면 분리를 확인한다. 달력은 240 DIP에서 테마·글꼴, 실제 절전·시각 변경, 125·150·175% 렌더링을 확인한다. 국내 증시 설정과 시세 캐시, MiraBox와 기존 PC 위젯도 검증한다.
+- 같은 테스트 계정에서 관제탑의 배치·테마·조합 요청을 설치된 Windows 앱에 적용하고 웹에서 같은 요청 ID와 버전을 확인한다. 잠금, 이미 바뀐 버전, 네트워크 재연결과 중복 요청을 확인한다. 메모·할 일 변경 전후의 ID 토큰 갱신과 구독 복구, 계정 간 격리 및 Android와 같은 시나리오의 왕복을 기록한다.
+- 검수 결과에 커밋·버전·기기·Hosting 버전·재현 로그를 붙인다. 사용자 데이터는 예시로 대체한다. Store 후보의 실기 결과를 붙인 뒤 A10b 공개 배포 승인을 받는다. 처음 공개하는 제품은 공개 대상으로 전환하고, 이미 공개된 제품은 일반 대상 업데이트를 제출한다. 제품을 공개 대상으로 제출하면 이후 제출에서 비공개 대상을 다시 선택할 수 없다. [공개 대상 전환](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options#audience)
+
+### 6.4 공개 업데이트와 복구
+
+- 기존 사용자의 공개 업데이트에 Partner Center의 단계적 패키지 배포를 사용하면, 시작 비율과 확대 기준을 승인받고 문제 시 Rollout을 중단한다. 중단 후 이미 설치된 후보는 해당 PC에 남는다. 영향받은 PC에는 데이터를 보존하는 새 수정 빌드를 더 높은 버전으로 제출한다. 기존 정상 패키지, 이관 테스트 기록과 호환 Hosting 버전을 보관한다. [단계적 패키지 배포](https://learn.microsoft.com/en-us/windows/apps/publish/gradual-package-rollout)
+- Hosting 원인이면 §4.1에서 해당 Windows 설치본의 인증·웹 브리지를 지원하는 버전으로 복구한다. 설치된 이전·새 Windows 버전의 로그인, 시세 설정과 조회, 대시보드, 관제탑 요청 왕복을 다시 확인한다. 로컬 이관 데이터는 테스트 프로필의 원본과 대조해 새 패키지에서 복구한다.
 
 ## 7. 실기 QA 표
 
-결과 칸은 실행할 때 채운다(통과·실패·보류, 날짜, 커밋, 기기). 운영 계정을 쓰는 항목은 개인 데이터가 화면이나 기록에 남지 않게 별도 테스트 계정으로 한다.
+결과 칸은 실행할 때 채운다(통과·실패·보류, 날짜, 커밋, 기기). ‘Store 후보’는 A10a 후보가 테스트 그룹에 도착한 뒤 A10b 공개 배포 전에 확인한다. 운영 계정을 쓰는 항목은 개인 데이터가 화면이나 기록에 남지 않게 별도 테스트 계정으로 한다.
 
 | # | 영역 | 항목 | 환경 | 절차 | 기대 결과 | 시점 | 담당 | 결과 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Q1 | 입력 | 실제 한국어 IME — 메모 | Windows 11, Microsoft 한국어 입력기, 설치된 MSIX | 개별 메모 창에서 조합 중 입력·확정·취소(Esc)·조합 중 창 닫기·다른 창 포커스 이동 | 확정 본문만 저장, 조합 중 텍스트는 ‘조합 중 입력 복구’로만 반영, 글자 유실·중복 없음 | 배포 전 | Codex | |
 | Q2 | 입력 | 실제 한국어 IME — 할 일 | 같음 | 빠른 할 일 추가 입력에서 조합 중 Enter, 조합 중 닫기 | 조합 완료 전 저장되지 않음, 확정 후 한 번만 추가 | 배포 전 | Codex | |
-| Q3 | 이관 | 설치된 MSIX의 첫 이관 — 게스트 메모 | 이전 버전 MSIX로 게스트 메모를 만든 PC | 새 MSIX로 업데이트 후 첫 실행 | 메모 전부 이관, 손상 행은 `UnreadableLegacyUtf16`에 보존, ‘보관 위치 보기’에 제외 건수 | 배포 전 | Codex | |
-| Q4 | 이관 | 첫 이관 — 계정 메모 | 이전 버전에서 계정 로그인·메모 대기 기록이 있는 PC | 업데이트 후 첫 실행 | 확정·대기·충돌 사본 이관, 원본 WebView2 저장소 키·값 유지 | 배포 전 | Codex | |
-| Q5 | 이관 | 첫 이관 — 할 일 | 이전 버전에서 빠른 할 일을 쓴 PC | 업데이트 후 첫 실행 | 할 일·완료 상태 유지, 중복 없음 | 배포 전 | Codex | |
+| Q3 | 이관 | 설치된 MSIX의 첫 이관 — 게스트 메모 | 이전 버전 MSIX로 게스트 메모를 만든 PC | 새 MSIX로 업데이트 후 첫 실행 | 메모 전부 이관, 손상 행은 `UnreadableLegacyUtf16`에 보존, ‘보관 위치 보기’에 제외 건수 | Store 후보 | Codex | |
+| Q4 | 이관 | 첫 이관 — 계정 메모 | 이전 버전에서 계정 로그인·메모 대기 기록이 있는 PC | 업데이트 후 첫 실행 | 확정·대기·충돌 사본 이관, 원본 WebView2 저장소 키·값 유지 | Store 후보 | Codex | |
+| Q5 | 이관 | 첫 이관 — 할 일 | 이전 버전에서 빠른 할 일을 쓴 PC | 업데이트 후 첫 실행 | 할 일·완료 상태 유지, 중복 없음 | Store 후보 | Codex | |
 | Q6 | 인증 | 매시간 ID 토큰 만료 중 Listen 유지 | 운영, 테스트 계정, 메모 창 2시간 이상 열어 둠 | 다른 기기에서 메모 수정을 1시간 경계 전후로 반복 | 재연결 후에도 변경이 1분 안에 반영, 전체 재조회 폭주 없음 | 배포 후 | Codex | |
 | Q7 | 인증 | 계정 정지 | 운영, 테스트 계정을 Firebase Auth에서 사용 중지 | 그뚠뎃·그뚠앱·그뚠웹 동작 관찰 후 다시 사용 설정 | 각 기기가 ‘다시 로그인/연결 승인’ 안내, 로컬 초안 보존, 무한 재시도 없음 | 배포 후 | Claude·Codex | |
 | Q8 | 비용 | 운영 과금 — Listen 재개 | 운영, Cloud Billing 보고서 | 메모 창 상주 24시간, 네트워크 끊김·복구 3회 | 재개 시 전체 컬렉션 재읽기가 없음(재개 토큰), 읽기 수가 예상 범위 | 배포 후 | Codex | |
@@ -172,6 +213,11 @@ firebase deploy --only firestore:rules --project propig-63524
 | Q21 | 웹 | 시작하기·도움말 | 운영 Hosting | `/propig/about` 1440·390px, 키보드, 스크린 리더 | 넘침 없음, 포커스 보임, 링크 동작, 스토어 자리 표시 | 배포 후 | Claude | |
 | Q22 | 웹 | 관제탑 빈 상태 | 운영, 기기 없는 새 테스트 계정 | `/propig/manage` | 시작하기 카드 → `/propig/about#start` | 배포 후 | Claude | |
 | Q23 | 클릭 통과 | 빠져나오기 | 설치된 MSIX | 위젯 ‘클릭 통과’ 켬 → 트레이 ‘위젯 편집…’ → 클릭 통과 끔 → 배치 편집 완료. Ctrl+Alt+Shift+F11 두 번 | 안내 페이지 설명과 같은 동작 | 배포 전 | Codex | |
+| Q24 | Windows | 국내 증시 업그레이드와 캐시 | 이전 Store 설치본과 Store 후보, 호환 Hosting, 승인된 시세 검수 환경 | 업데이트 후 연결 설정·상세 창을 열고 종목을 갱신한 뒤 오프라인 재시작 | 기존 프로필과 키 유지, 새 종목과 수신 시각 반영, 캐시만 열릴 때 저장된 값이라고 표시 | Store 후보 | Codex | |
+| Q25 | Windows | 새 설치·배치 및 오프라인 복원 | 깨끗한 Windows 사용자와 기존 Store 사용자, Store 후보 | 첫 실행 예시, 테마 네 종·강조색·글꼴, 저장한 조합을 확인하고 위젯 10개 상주에서 포커스와 리소스를 측정한 뒤 오프라인 재시작 | 예시가 첫 실행에 표시되고 기존 배치·프리셋과 창 좌표가 복원됨. 포커스와 리소스 측정 기록 | Store 후보 | Codex | |
+| Q26 | Windows | 달력 실기·접근성 | Store 후보, 너비 240 DIP, 125·150·175%와 혼합 DPI, OS 고대비, Narrator 또는 NVDA | 테마·글꼴 변경, 키보드로 월 이동, 실제 절전 복귀와 시각·표준시간대 변경 | 날짜·포커스 식별, 맨 아래 주까지 탐색 가능, 복귀 날짜와 월 이동 낭독이 동작 | Store 후보 | Codex | |
+| Q27 | 관제탑 | 웹 → Windows·Android → 웹 | 같은 승인된 테스트 계정, 설치된 Store 후보와 Play 내부 테스트 빌드 | 두 기기에 같은 시나리오로 지원하는 설정을 요청한다. Windows에서 배치·테마·조합의 합친 요청, 잠금·버전 충돌·오프라인 재연결·중복을 확인한다 | 기기별 요청 ID가 웹·기기에서 일치, 합친 Windows 요청에 적용 결과 하나와 한 번 증가한 버전, 거절 시 설정 유지 | Store 후보 | Codex·Claude | |
+| Q28 | Windows | MiraBox·기존 PC 위젯 | Store 후보, 격리 프로필 | MiraBox 온라인·오프라인 화면과 시스템·PC 위젯을 열고 웹 연결을 확인 | 기존 표시·포커스·설정 정상, 오프라인 재실행 후 저장값 복원 | Store 후보 | Codex | |
 
 ## 8. 출시 뒤
 
