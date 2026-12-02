@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
@@ -37,11 +38,7 @@ internal static partial class WidgetSessionChecks
             RewriteLayoutWithV1Writer(sample.FullName, layout => layout.Placements["system"].Width += 2);
             Run("offline-restart", sample);
             Run("account", sample, " --account");
-            // Some WebView2 runtimes cannot load an HWND on an unswitched Win32 desktop.
-            // Both desktop choices use the same disposable account and blocked network.
-            if (DesktopLayerChecks.CanUseInteractiveWebViewFixture)
-                DesktopLayerChecks.RunOnInteractiveFixtureDesktop($"--widget-session-live layout-memos \"{memos.FullName}\" --account");
-            else Run("memos", memos, " --account");
+            Run("memos", memos, " --account");
         }
         finally
         {
@@ -145,14 +142,14 @@ internal static partial class WidgetSessionChecks
                 return;
             case "layout-account":
                 Check(Visuals<Button>(main).Any(button => Equals(button.Content, "로그아웃")), "The offline fixture account must be restored.");
-                Check(!Widgets().Any(window => Visuals<NativeGuestMemo>(window).Any()),
+                Check(!Widgets().Any(window => Visuals<NativeMemo>(window).Any()),
                     "A signed-in session must not show the guest's native memo.");
                 Edit((_, list) => Check(list.Items.Count == 0, "Signed-in account must not see saved guest layouts."));
                 Open("clock");
                 Save("계정 전용 배치");
                 ClickButton(MainButton("로그아웃"));
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                var restoredMemo = Widgets().SelectMany(window => Visuals<NativeGuestMemo>(window)).Single();
+                var restoredMemo = Widgets().SelectMany(window => Visuals<NativeMemo>(window)).Single();
                 Check(restoredMemo.NoteId == "guest-account-boundary" && Visuals<TextBox>(restoredMemo).Single().Text == "게스트에 남긴 메모",
                     "The signed-out guest must recover the same isolated local record.");
                 Edit((_, list) => Check(Pick(list, DailyLayout) != null &&
@@ -174,20 +171,26 @@ internal static partial class WidgetSessionChecks
                 var editWork = editorWindow.MonitorWorkArea();
                 editorWindow.RestoreWidgetGeometry(new Rect(editWork.Left + 37, editWork.Top + 53, 325, 259),
                     null, editWork, false);
-                var listView = await ReadyFixture(listWindow);
-                var editorView = await ReadyFixture(editorWindow);
-                await listView.CoreWebView2.ExecuteScriptAsync("const field = document.querySelector('textarea'); field.value = '빠른 메모 편집'; field.dispatchEvent(new Event('input'));");
-                await editorView.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value = '개별 메모 편집'; window.blockSave = true;");
+                await WaitFor(() => MemoView(listWindow).IsReady && MemoView(editorWindow).IsReady, "The native memo pair must be ready.");
+                var accountStore = new AccountMemoStore(directory, FixtureUid);
+                var listNote = accountStore.Read()["layout-list-note"];
+                accountStore.Save(listNote, listNote with { Content = "빠른 메모 편집" }, creating: false);
+                var editor = MemoText(editorWindow);
                 var editorBounds = ProPigWindow.WidgetScreenBounds(editorWindow);
-                Apply(MonitorLayout);
+                using (File.Open(accountStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    editor.Text = "개별 메모 편집";
+                    Apply(MonitorLayout);
+                }
                 Check(!listWindow.IsVisible && Find("memo") == null && Widgets().Contains(editorWindow) && editorWindow.IsVisible &&
                     ProPigWindow.WidgetScreenBounds(editorWindow) == editorBounds &&
-                    JsonSerializer.Deserialize<string>(await editorView.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value")) == "개별 메모 편집" &&
+                    editor.Text == "개별 메모 편집" &&
                     store.ReadOrUpdate().MemosToRestore(FixtureUid).Contains(note),
                     "A layout switch must leave the same detached memo, its unsaved editor and its physical rectangle intact.");
-                var reopened = await ReadyFixture(Open("memo"));
-                Check(JsonSerializer.Deserialize<string>(await reopened.CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value")) == "빠른 메모 편집",
-                    "Reopening the omitted default memo widget must retain the local editor data.");
+                var reopened = Open("memo");
+                await WaitFor(() => MemoView(reopened).IsReady, "The native list must reopen.");
+                Check(Visuals<Button>(MemoView(reopened)).Any(control => AutomationProperties.GetName(control) == "빠른 메모 편집 열기"),
+                    "Reopening the omitted list must display the durable local note.");
                 Console.WriteLine("PASS isolated account memo HWND, physical geometry and unsaved text survive a switch; quick memo edit persists on reopen.");
                 return;
         }
@@ -287,20 +290,6 @@ internal static partial class WidgetSessionChecks
         Apply(MonitorLayout);
         Apply(DailyLayout);
         Console.WriteLine("PASS isolated monitoring sample, save/apply/return/delete, hidden group, denied write, locked window and deterministic primary fallback.");
-    }
-
-    private static async Task<WebView2> ReadyFixture(ProPigWindow window)
-    {
-        await WaitFor(() => Visuals<WebView2>(window).SingleOrDefault()?.CoreWebView2 is { } core &&
-            core.Source.StartsWith(FirebaseHabits.WebOrigin, StringComparison.Ordinal), "The isolated memo WebView must navigate.");
-        var web = Visuals<WebView2>(window).Single();
-        var timeout = DateTime.UtcNow.AddSeconds(12);
-        while (await web.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('textarea')") != "true")
-        {
-            Check(DateTime.UtcNow < timeout, $"Missing memo fixture editor in {window.Title}.");
-            await Task.Delay(45);
-        }
-        return web;
     }
 
     // The released develop model before this PR knew these v1 fields. It uses the

@@ -281,11 +281,11 @@ internal static class WidgetOfflinePageChecks
             await Until(() =>
             {
                 list.UpdateLayout();
-                return Task.FromResult(Children<NativeGuestMemo>(list).Single().IsReady ||
+                return Task.FromResult(Children<NativeMemo>(list).Single().IsReady ||
                     Children<Button>(list).Any(button => button.IsVisible && Equals(button.Content, "다시 열기")));
             },
                 "A failed migration must show that it could not open.");
-            if (store.Exists || Children<NativeGuestMemo>(list).Single().IsReady ||
+            if (store.Exists || Children<NativeMemo>(list).Single().IsReady ||
                 Children<Expander>(list).Any(item => item.IsVisible && AutomationProperties.GetAutomationId(item) == "GuestMemoUnreadableLegacy"))
                 throw new InvalidOperationException("A source or journal access failure must not publish a migration or a preservation notice.");
             Console.WriteLine($"PASS {phase} shows migration failure and leaves no completed journal.");
@@ -405,7 +405,7 @@ internal static class WidgetOfflinePageChecks
         const string todoGuest = "document.body.innerText.includes('게스트 · 이 PC에 저장') && !!document.querySelector('form[aria-label=\"오늘 할 일 추가\"] input:not(:disabled)')";
         controller.ActivatePanel("memo");
         var list = await WindowFor(app, w => w.SurfaceName == "빠른 메모");
-        await Until(() => Task.FromResult(Children<NativeGuestMemo>(list).Single().IsReady), "The offline native memo was not ready.");
+        await Until(() => Task.FromResult(Children<NativeMemo>(list).Single().IsReady), "The offline native memo was not ready.");
         list.UpdateLayout();
         var store = new GuestMemoStore(profile);
         var journal = store.ReadJournal();
@@ -429,7 +429,7 @@ internal static class WidgetOfflinePageChecks
         Click(Children<Button>(list).Single(button => AutomationProperties.GetName(button) == label + " 열기"));
         var note = await WindowFor(app, w => w.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal));
         note.UpdateLayout();
-        var native = Children<NativeGuestMemo>(note).Single();
+        var native = Children<NativeMemo>(note).Single();
         var editor = Children<TextBox>(native).Single(input => AutomationProperties.GetName(input) == "메모 내용");
         var noteId = native.NoteId!;
         if (noteId != id.ToString("N") || Children<WebView2>(list).Any() || Children<WebView2>(note).Any() ||

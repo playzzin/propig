@@ -6,7 +6,6 @@ using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using Microsoft.Web.WebView2.Wpf;
 using ProPig.Habits;
 
 internal static partial class WidgetSessionChecks
@@ -20,8 +19,7 @@ internal static partial class WidgetSessionChecks
         ProPigWindow[] Notes() => app.Windows.OfType<ProPigWindow>().Where(window =>
             window.IsVisible && window.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal)).ToArray();
         ProPigWindow? Find(MemoWindowTarget target) => Notes().SingleOrDefault(window =>
-            Visuals<WebView2>(window).Any(web => web.IsVisible && web.CoreWebView2?.Source ==
-                FirebaseHabits.WebOrigin + "/propig/desktop/memo" + target.Query));
+            MemoView(window) is { IsReady: true } memo && memo.NoteId == target.Id);
         static int[] Bounds(Window window)
         {
             Check(GetWindowRect(new WindowInteropHelper(window).Handle, out var rect), "The memo must have a physical window.");
@@ -48,7 +46,7 @@ internal static partial class WidgetSessionChecks
             Check(before == $"사용 가능한 도구 {toolCount}개 · 열린 창 {initialWindows}개", "The manager must distinguish tool types from open windows.");
             controller.OpenMemoWindow(closed);
             controller.OpenMemoWindow(kept);
-            await WaitFor(() => Find(closed) != null && Find(kept) != null, "Both distinct note URLs must be connected.");
+            await WaitFor(() => Find(closed) != null && Find(kept) != null, "Both native memo editors must open.");
             var first = Find(closed)!;
             var second = Find(kept)!;
             var work = second.MonitorWorkArea();
@@ -58,26 +56,24 @@ internal static partial class WidgetSessionChecks
             var firstBounds = Bounds(first);
             var keptBounds = Bounds(second);
             Check(!firstBounds.SequenceEqual(keptBounds), "The two notes should have distinct screen rectangles.");
-            var editor = Visuals<WebView2>(first).Single().CoreWebView2;
+            var editor = MemoText(first);
             controller.ActivatePanel("main");
             Check(Counter() == $"사용 가능한 도구 {toolCount}개 · 열린 창 {initialWindows + 2}개", "Two note instances must add two windows without changing the tool count.");
-            await editor.ExecuteScriptAsync("post('workspace-memo-storage', {status:'local-only'})");
+            editor.Text = "장보기 목록";
             await WaitFor(() => Visuals<Button>(manager).Count(b => b.IsVisible && Equals(b.Content, "이 PC에만 저장됨")) == 1,
                 "Only the affected note should offer recovery.");
             Invoke(NamedButton(manager, first.SurfaceName + " · 이 PC에만 저장됨 · 복구 열기"));
             await WaitFor(() => first.IsActive, "The manager should activate the affected note.");
-            Check(await editor.ExecuteScriptAsync("window.recoveryOpened === true") == "true" && second.IsVisible,
+            Check(Visuals<Button>(first).Any(button => button.IsVisible && Equals(button.Content, "내용 복사")) && second.IsVisible,
                 "Recovery must reach the same editor and leave both notes open.");
-            await editor.ExecuteScriptAsync("post('workspace-memo-storage', {status:'ok'})");
-            await WaitFor(() => !Visuals<Button>(manager).Any(b => b.IsVisible && Equals(b.Content, "이 PC에만 저장됨")),
-                "Acknowledged notes should no longer show a storage warning.");
-            await editor.ExecuteScriptAsync("document.querySelector('textarea').value = '장보기 목록'; window.blockSave = true");
-            Invoke(NamedButton(first, "닫기"));
-            await WaitFor(() => Visuals<Button>(first).Any(button => button.IsVisible && Equals(button.Content, "저장 후 닫기 다시 시도")),
-                "A pending save must keep the first note open.");
+            editor.Text = "장보기 목록과 회의";
+            using (File.Open(new AccountMemoStore(directory, FixtureUid).FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Invoke(NamedButton(first, "닫기"));
+                await WaitFor(() => MemoView(first).MemoState.Status == MemoSaveStatus.Attention, "A failed save must keep the first note open.");
+            }
             Check(store.ReadOrUpdate().MemosToRestore(FixtureUid).ToHashSet().SetEquals([closed, kept]),
                 "A blocked close must keep both notes in the restart set.");
-            await editor.ExecuteScriptAsync("window.blockSave = false");
             var firstLabel = first.SurfaceName;
             Invoke(NamedButton(first, "닫기"));
             await WaitFor(() => !first.IsVisible, "The first note must close after saving.");
@@ -89,8 +85,7 @@ internal static partial class WidgetSessionChecks
             var reopened = Find(closed)!;
             Check(Bounds(reopened).SequenceEqual(firstBounds) && Find(kept) == second && Notes().Length == 2,
                 "Undo must preserve both windows and restore the closed one's rectangle.");
-            var text = await Visuals<WebView2>(reopened).Single().CoreWebView2.ExecuteScriptAsync("document.querySelector('textarea').value");
-            Check(JsonSerializer.Deserialize<string>(text) == "장보기 목록", "Undo should show the saved memo text.");
+            Check(MemoText(reopened).Text == "장보기 목록과 회의", "Undo should show the saved memo text.");
             Invoke(NamedButton(reopened, "닫기"));
             await WaitFor(() => !reopened.IsVisible, "The reopened note should close from its own caption.");
             Check(store.ReadOrUpdate().MemosToRestore(FixtureUid).SequenceEqual([kept]),

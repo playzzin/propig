@@ -7,7 +7,7 @@ using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
-internal sealed partial class NativeGuestMemo
+internal sealed partial class NativeMemo
 {
     private readonly DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private readonly TextBox editor = Input("메모 내용");
@@ -15,30 +15,34 @@ internal sealed partial class NativeGuestMemo
     private readonly StackPanel compositionRecovery = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock saveStatus = Label("");
     private readonly TextBlock errorStatus = Label("", "HabitText");
-    private GuestMemo? previous, draft;
-    private GuestMemoComposition? savedComposition, reviewComposition;
+    private LocalMemo? previous, draft;
+    private MemoComposition? savedComposition, reviewComposition;
     private ComboBox? palette;
     private Border? editorFrame;
     private Button? archiveButton;
     private bool composing, completingComposition, creating, confirming, failed, recoveryOpen, refreshingEditor;
+    private bool accountPending, accountHasCopy, accountReadOnly;
     private int compositionRevision;
     internal bool InputInProgress => composing || completingComposition;
 
-    private void BuildEditor(GuestMemo? note, GuestMemoComposition? recovery)
+    private void BuildEditor(LocalMemo? note, MemoComposition? recovery)
     {
-        if (note?.IsChecklist == true || note?.IsArchived == true || note == null && target?.Creation != true && recovery == null)
+        if (note is { IsChecklist: true, NeedsReview: false } ||
+            note?.IsArchived == true && account == null || note == null && target?.Creation != true && recovery == null)
         {
-            ShowEditorMessage(note?.IsChecklist == true ? "이 메모는 체크리스트입니다." :
+            ShowEditorMessage(note?.IsChecklist == true ? "체크리스트는 메모장 전체에서 편집할 수 있어요." :
                 note?.IsArchived == true ? "메모를 보관했어요." : "이 PC에 이 메모의 사본이 없습니다.");
             if (note != null) PublishState(Split(note.Content).Title, note.NeedsReview);
             return;
         }
 
         creating = note == null;
-        previous = draft = note ?? GuestMemo.New(target!.Id);
+        previous = draft = note ?? LocalMemo.New(target!.Id);
         savedComposition = reviewComposition = recovery;
+        accountReadOnly = account != null && (note?.IsArchived == true || note?.IsChecklist == true);
         var panel = new DockPanel();
         var header = new WrapPanel { Children = { ActionButton("목록", openList) } };
+        AddAccountActions(header);
         var colors = new ComboBox { MinWidth = 75, Margin = new Thickness(0, 0, 4, 3) };
         colors.SetResourceReference(StyleProperty, "WidgetAppearancePicker");
         AutomationProperties.SetName(colors, "메모 색상");
@@ -68,7 +72,7 @@ internal sealed partial class NativeGuestMemo
         {
             confirming = false;
             confirm.Visibility = Visibility.Collapsed;
-            editor.IsReadOnly = false;
+            editor.IsReadOnly = accountReadOnly;
             editor.Focus();
         }
         confirm.Children.Add(new WrapPanel { Children = { ActionButton("취소", EndConfirmation),
@@ -76,7 +80,7 @@ internal sealed partial class NativeGuestMemo
             {
                 EndConfirmation();
                 draft = draft! with { IsArchived = true };
-                if (SavePending()) ShowEditorMessage("메모를 보관했어요.");
+                if (SavePending() && account == null) ShowEditorMessage("메모를 보관했어요.");
             }, primary: true) } });
         SetDock(header, Dock.Top);
         SetDock(confirm, Dock.Top);
@@ -87,7 +91,7 @@ internal sealed partial class NativeGuestMemo
         editor.TextWrapping = TextWrapping.Wrap;
         editor.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         editor.Text = draft.Content;
-        editor.IsReadOnly = recovery != null;
+        editor.IsReadOnly = recovery != null || accountReadOnly;
         editor.MaxLength = Math.Max(GuestMemoStore.MaxContentLength, draft.Content.Length);
         editor.CaretIndex = editor.Text.Length;
         AutomationProperties.SetHelpText(editor, "첫 줄에 제목을 쓰고 아래에 내용을 적으세요.");
@@ -107,6 +111,7 @@ internal sealed partial class NativeGuestMemo
         editor.LostKeyboardFocus += (_, _) => PreserveCompositionOnFocusLoss();
         saveTimer.Tick += (_, _) => SavePending();
         AutomationProperties.SetLiveSetting(saveStatus, AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(saveStatus, "MemoSaveStatus");
         AutomationProperties.SetLiveSetting(errorStatus, AutomationLiveSetting.Polite);
         recoveryButtons.Children.Add(ActionButton("다시 저장", RetrySave));
         recoveryButtons.Children.Add(ActionButton("새 메모로 저장", SaveCopy));
@@ -126,6 +131,7 @@ internal sealed partial class NativeGuestMemo
         } });
         var footer = new StackPanel { Margin = new Thickness(0, 4, 0, 0),
             Children = { saveStatus, errorStatus, recoveryButtons, compositionRecovery } };
+        if (account != null) footer.Children.Add(connectionStatus);
         SetDock(footer, Dock.Bottom);
         panel.Children.Add(footer);
         editorFrame = new Border { BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = Swatch(draft.Color), Child = editor };
@@ -138,7 +144,55 @@ internal sealed partial class NativeGuestMemo
 
     private void ShowEditorMessage(string message)
     {
-        content.Content = new StackPanel { Children = { ActionButton("목록", openList), Label(message) } };
+        var controls = new WrapPanel { Children = { ActionButton("목록", openList) } };
+        AddAccountActions(controls);
+        var panel = new StackPanel { Children = { controls, Label(message) } };
+        if (account != null)
+        {
+            if (connectionStatus.Parent is Panel prior) prior.Children.Remove(connectionStatus);
+            panel.Children.Add(connectionStatus);
+        }
+        content.Content = panel;
+    }
+
+    private void ReadAccountRevision(LocalMemoStore.Journal journal)
+    {
+        if (account == null || target == null) return;
+        var row = journal.AccountRevisions?.GetValueOrDefault(target.Id);
+        accountPending = row?.Pending == true;
+        accountHasCopy = row?.Base != null;
+    }
+
+    private void RefreshAccountEditor()
+    {
+        if (disposed || target == null || HasPending || InputInProgress || failed || confirming ||
+            CurrentComposition != savedComposition) return;
+        try
+        {
+            var journal = store.ReadJournal();
+            var note = journal.Notes.GetValueOrDefault(target.Id);
+            ReadAccountRevision(journal);
+            if (draft == null && note != null && editorFrame == null)
+            {
+                if (connectionStatus.Parent is Panel prior) prior.Children.Remove(connectionStatus);
+                BuildEditor(note, journal.CompositionDrafts.GetValueOrDefault(target.Id));
+                return;
+            }
+            if (draft == null) return;
+            accountReadOnly = !creating && (note == null || note.IsArchived || note.IsChecklist);
+            editor.IsReadOnly = accountReadOnly || reviewComposition != null;
+            if (note != null)
+            {
+                previous = draft = note;
+                creating = false;
+                SyncEditorText();
+                if (palette != null)
+                    palette.SelectedItem = palette.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, note.Color));
+                if (editorFrame != null) editorFrame.BorderBrush = Swatch(note.Color);
+            }
+            UpdateEditorState();
+        }
+        catch (Exception error) when (IsStorageError(error)) { /* The current editor remains available for recovery. */ }
     }
 
     private void ApplyEditorPresentation()
@@ -196,7 +250,7 @@ internal sealed partial class NativeGuestMemo
     }
 
     private bool HasPending => draft != previous && (!creating || !string.IsNullOrWhiteSpace(draft?.Content));
-    private GuestMemoComposition? CurrentComposition => composing && draft != null && editor.Text != draft.Content
+    private MemoComposition? CurrentComposition => composing && draft != null && editor.Text != draft.Content
         ? new(draft.Content, editor.Text) : reviewComposition;
 
     private void QueueSave()
@@ -215,6 +269,7 @@ internal sealed partial class NativeGuestMemo
         if ((!saveNote && composition == savedComposition) || previous == null || draft == null) return true;
         try
         {
+            account?.CheckAccount();
             var saved = store.SaveEditor(previous, draft, creating, saveNote, savedComposition, composition);
             if (saveNote) previous = draft = saved;
             savedComposition = composition;
@@ -225,10 +280,11 @@ internal sealed partial class NativeGuestMemo
             if (saveNote) creating = false;
             failed = false;
             errorStatus.Text = "";
+            if (!InputInProgress) RefreshAccountEditorIfNeeded();
             UpdateEditorState();
             return true;
         }
-        catch (Exception error) when (IsStorageError(error))
+        catch (Exception error) when (IsStorageError(error) || account != null && error is OperationCanceledException)
         {
             failed = true;
             recoveryOpen = true;
@@ -237,6 +293,11 @@ internal sealed partial class NativeGuestMemo
             UpdateEditorState();
             return false;
         }
+    }
+
+    private void RefreshAccountEditorIfNeeded()
+    {
+        if (account != null) RefreshAccountEditor();
     }
 
     private void SyncEditorText()
@@ -271,7 +332,7 @@ internal sealed partial class NativeGuestMemo
             UpdateEditorState();
             return;
         }
-        editor.IsReadOnly = false;
+        editor.IsReadOnly = accountReadOnly;
         editor.Focus();
     }
 
@@ -279,8 +340,9 @@ internal sealed partial class NativeGuestMemo
     {
         if (SavePending())
         {
-            errorStatus.Text = "이 PC의 저장 상태를 확인했어요.";
-            if (draft?.IsArchived == true) ShowEditorMessage("메모를 보관했어요.");
+            account?.Refresh(force: true, retry: target?.Id);
+            errorStatus.Text = account == null ? "이 PC의 저장 상태를 확인했어요." : "이 PC에 저장했어요. 계정 동기화를 확인합니다.";
+            if (draft?.IsArchived == true && account == null) ShowEditorMessage("메모를 보관했어요.");
         }
     }
 
@@ -310,23 +372,44 @@ internal sealed partial class NativeGuestMemo
     private void SaveCopy()
     {
         if (draft == null || InputInProgress || reviewComposition != null || string.IsNullOrWhiteSpace(draft.Content)) return;
-        var newNote = GuestMemo.New(Guid.NewGuid().ToString("D"));
+        var newNote = LocalMemo.New(Guid.NewGuid().ToString("D"));
         try
         {
+            account?.CheckAccount();
             if (previous?.NeedsReview == true && !failed)
             {
+                if (store is AccountMemoStore accountStore)
+                {
+                    if (!SavePending() || draft == null) return;
+                    var id = previous.Id;
+                    var copy = accountStore.SaveConflictCopy(id, draft);
+                    account?.Refresh(force: true);
+                    if (copy.Id == id)
+                    {
+                        previous = draft = copy;
+                        RefreshAccountEditor();
+                        return;
+                    }
+                    openMemo(new(copy.Id, false));
+                    CloseMemoWithoutSaving?.Invoke();
+                    return;
+                }
                 previous = draft = store.Save(previous, draft with { NeedsReview = false }, creating: false);
                 UpdateEditorState();
                 errorStatus.Text = "이 PC에 메모를 저장했어요.";
                 return;
             }
-            var saved = store.Save(newNote, newNote with { Content = draft.Content, Color = draft.Color }, creating: true);
+            var saved = store.Save(newNote, newNote with { Content = draft.Content, Color = draft.Color, OtherFields = draft.OtherFields }, creating: true);
             previous = draft = null;
             failed = false;
             openMemo(new(saved.Id, false));
             CloseMemoWithoutSaving?.Invoke();
         }
-        catch (Exception error) when (IsStorageError(error)) { errorStatus.Text = "새 메모를 저장하지 못했어요. 내용을 복사해 주세요."; }
+        catch (Exception error) when (IsStorageError(error) || account != null && error is OperationCanceledException)
+        {
+            errorStatus.Text = error is System.IO.InvalidDataException ? error.Message :
+                "새 메모를 저장하지 못했어요. 내용을 복사해 주세요.";
+        }
     }
 
     public Task<bool> FlushMemoAsync()
@@ -360,20 +443,24 @@ internal sealed partial class NativeGuestMemo
     {
         if (draft == null) return;
         var attention = failed || draft.NeedsReview || reviewComposition != null || recoveryOpen && InputInProgress;
-        if (archiveButton != null) archiveButton.IsEnabled = !creating && !InputInProgress && reviewComposition == null && !confirming && !failed;
+        if (archiveButton != null) archiveButton.IsEnabled = !creating && !accountReadOnly && !InputInProgress && reviewComposition == null && !confirming && !failed;
+        if (palette != null) palette.IsEnabled = !accountReadOnly;
         compositionRecovery.Visibility = reviewComposition != null ? Visibility.Visible : Visibility.Collapsed;
         recoveryButtons.Visibility = recoveryOpen || attention ? Visibility.Visible : Visibility.Collapsed;
         errorStatus.Visibility = recoveryButtons.Visibility;
         saveStatus.Text = failed ? "저장 확인 필요" : draft.NeedsReview ? "이 PC의 변경 · 확인 필요" :
             HasPending || CurrentComposition != savedComposition ? "이 PC에 저장 중…" :
-            InputInProgress ? "조합 중 · 확정된 본문 저장됨" : creating ? "입력하면 이 PC에 저장" : "이 PC에 저장됨";
+            InputInProgress ? "조합 중 · 확정된 본문 저장됨" : creating ? "입력하면 이 PC에 저장" :
+            accountPending ? "이 PC에 저장됨 · 계정 동기화 대기" : accountReadOnly ? "메모장 전체에서 확인할 수 있어요." :
+            accountHasCopy ? "이 PC와 계정에 저장됨" : "이 PC에 저장됨";
         PublishState(Split(draft.Content).Title, attention);
     }
 
     private void PublishState(string title, bool attention)
     {
         if (title.Length > 80) title = title[..(char.IsHighSurrogate(title[79]) ? 79 : 80)];
-        var next = new MemoEditorState(title, attention ? MemoSaveStatus.Attention : MemoSaveStatus.Normal, false);
+        var next = new MemoEditorState(title, attention ? MemoSaveStatus.Attention :
+            accountPending ? MemoSaveStatus.Local : MemoSaveStatus.Normal, accountHasCopy);
         if (MemoState == next) return;
         MemoState = next;
         MemoStateChanged?.Invoke();

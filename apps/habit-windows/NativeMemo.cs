@@ -11,7 +11,7 @@ using Microsoft.Web.WebView2.Core;
 
 namespace ProPig.Habits;
 
-internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, IDisposable
+internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDisposable
 {
     private const string RecoveryOnlyTitle = "확정하지 못한 새 메모";
     internal static readonly IReadOnlyDictionary<string, (string Name, uint Rgb)> Colors =
@@ -20,7 +20,9 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
             ["rose"] = ("분홍", 0xeea2b7), ["violet"] = ("보라", 0xc1acef), ["slate"] = ("회색", 0xa5b4c5)
         };
     private readonly ProPigWindow owner;
-    private readonly GuestMemoStore store;
+    private readonly LocalMemoStore store;
+    private readonly AccountMemoSync? account;
+    private readonly Action? openFullMemo;
     private readonly string directory;
     private readonly Action<MemoWindowTarget> openMemo;
     private readonly Action openList;
@@ -31,6 +33,8 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly TextBlock loadStatus = Label("이 PC의 메모를 여는 중입니다.");
     private readonly TextBlock listStatus = Label("이 PC의 게스트 메모");
+    private readonly TextBlock connectionStatus = Label("");
+    private readonly Button? reconnectButton;
     private readonly Expander unreadableLegacy = new() { Visibility = Visibility.Collapsed };
     private readonly StackPanel notes = new();
     private readonly TextBox search = Input("메모 검색");
@@ -49,8 +53,9 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
     internal bool IsReady { get; private set; }
     internal string? NoteId => target?.Id;
 
-    internal NativeGuestMemo(ProPigWindow owner, string directory, GuestMemoStore store, MemoWindowTarget? target,
-        Action<MemoWindowTarget> openMemo, Action openList, Action<string>? copyMemoText = null)
+    internal NativeMemo(ProPigWindow owner, string directory, LocalMemoStore store, MemoWindowTarget? target,
+        Action<MemoWindowTarget> openMemo, Action openList, Action<string>? copyMemoText = null,
+        AccountMemoSync? account = null, Action? openFullMemo = null, Func<Task>? reconnect = null)
     {
         this.owner = owner;
         this.directory = directory;
@@ -58,11 +63,15 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         this.target = target;
         this.openMemo = openMemo;
         this.openList = openList;
+        this.account = account;
+        this.openFullMemo = openFullMemo;
         this.copyMemoText = copyMemoText ?? Clipboard.SetText;
         Margin = new Thickness(10, 8, 10, 8);
         TextElementFont(this);
         AutomationProperties.SetLiveSetting(loadStatus, AutomationLiveSetting.Polite);
         retryLoad = ActionButton("다시 열기", () => _ = LoadAsync());
+        if (reconnect != null)
+            reconnectButton = ActionButton("계정 다시 연결", () => _ = reconnect());
         retryLoad.Visibility = Visibility.Collapsed;
         Children.Add(content);
         content.Content = new StackPanel { Children = { loadStatus, retryLoad } };
@@ -85,14 +94,28 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         var cancel = lifetime.Token;
         try
         {
-            await GuestMemoMigration.ImportAsync(directory, store, owner, cancel);
+            await MemoProfileMigration.ImportAsync(directory, store, owner, cancel, account == null ? null : account.CheckAccount);
             cancel.ThrowIfCancellationRequested();
+            account?.CheckAccount();
             var journal = store.ReadJournal();
             if (target == null) BuildList();
-            else BuildEditor(journal.Notes.GetValueOrDefault(target.Id), journal.CompositionDrafts.GetValueOrDefault(target.Id));
+            else
+            {
+                ReadAccountRevision(journal);
+                BuildEditor(journal.Notes.GetValueOrDefault(target.Id), journal.CompositionDrafts.GetValueOrDefault(target.Id));
+                if (account != null) store.Changed += RefreshAccountEditor;
+            }
             IsReady = true;
+            if (account != null)
+            {
+                account.StatusChanged += UpdateConnectionStatus;
+                owner.Activated += RefreshAccount;
+                UpdateConnectionStatus();
+                account.Refresh();
+            }
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (account != null) { }
         catch (Exception error) when (IsStorageError(error) ||
             error is COMException or TimeoutException or InvalidOperationException or WebView2RuntimeNotFoundException)
         {
@@ -119,6 +142,7 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
             RefreshList();
         });
         var header = new WrapPanel { Children = { ActionButton("새 메모", StartMemo, primary: true), archive } };
+        AddAccountActions(header);
         archive.Click += (_, _) => archive.Content = archived ? "전체 메모" : "보관함";
         search.Margin = new Thickness(0, 2, 0, 5);
         search.TextChanged += (_, _) => RefreshList();
@@ -126,6 +150,7 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         AutomationProperties.SetAutomationId(unreadableLegacy, "GuestMemoUnreadableLegacy");
         unreadableLegacy.Content = Label(store.FilePath, "HabitText");
         var top = new StackPanel { Children = { header, Label("메모 검색"), search, listStatus, unreadableLegacy } };
+        if (account != null) top.Children.Add(connectionStatus);
         SetDock(top, Dock.Top);
         layout.Children.Add(top);
         layout.Children.Add(new ScrollViewer { Content = notes, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
@@ -147,7 +172,8 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
                 .OrderByDescending(note => !archived && note.IsPinned).ThenByDescending(note => note.UpdatedAt);
             var focused = (Keyboard.FocusedElement as FrameworkElement)?.Tag as string;
             notes.Children.Clear();
-            foreach (var note in rows) notes.Children.Add(MemoRow(note));
+            foreach (var note in rows)
+                notes.Children.Add(MemoRow(note, journal.AccountRevisions?.GetValueOrDefault(note.Id)?.Pending == true));
             if (!archived && Matches(RecoveryOnlyTitle))
                 foreach (var id in journal.CompositionDrafts.Keys.Where(id => !journal.Notes.ContainsKey(id)).Order(StringComparer.Ordinal))
                     notes.Children.Add(RecoveryOnlyRow(id));
@@ -156,7 +182,7 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
                 var visible = notes.Children.OfType<Border>().SelectMany(row => ((DockPanel)row.Child).Children.OfType<Button>());
                 visible.FirstOrDefault(button => Equals(button.Tag, focused))?.Focus();
             }
-            listStatus.Text = notes.Children.Count > 0 ? "이 PC의 게스트 메모" :
+            listStatus.Text = notes.Children.Count > 0 ? (account == null ? "이 PC의 게스트 메모" : "계정 메모") :
                 terms.Length > 0 ? "검색 결과가 없어요." : archived ? "보관한 메모가 없어요." : "아직 메모가 없어요.";
             var unreadableCount = journal.UnreadableLegacyUtf16.Count;
             unreadableLegacy.Header = $"열 수 없는 이전 메모 {unreadableCount}개를 보존했어요. 보관 위치 보기";
@@ -180,7 +206,7 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         return card;
     }
 
-    private Border MemoRow(GuestMemo note)
+    private Border MemoRow(LocalMemo note, bool pending)
     {
         var (title, body) = Split(note.Content);
         if (title.Length == 0) title = "제목 없는 메모";
@@ -198,16 +224,19 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         heading.TextWrapping = TextWrapping.NoWrap;
         var copy = new StackPanel { Children = { heading, description } };
         if (note.NeedsReview) copy.Children.Add(Label("이 PC의 변경 · 확인 필요"));
+        else if (pending) copy.Children.Add(Label("계정 동기화 대기"));
 
         var open = ActionButton(title, () =>
         {
-            if (archived) UpdateFromList(note, note with { IsArchived = false });
+            if (archived && !note.NeedsReview) UpdateFromList(note, note with { IsArchived = false });
+            else if (note.IsChecklist && !note.NeedsReview && openFullMemo != null) openFullMemo();
             else openMemo(new(note.Id, false));
         });
         open.Tag = "open/" + note.Id;
         open.Content = copy;
         open.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        AutomationProperties.SetName(open, title + (archived ? " 복원" : " 열기"));
+        AutomationProperties.SetName(open, title + (archived && !note.NeedsReview ? " 복원" :
+            note.IsChecklist && !note.NeedsReview && openFullMemo != null ? " 메모장 전체에서 열기" : " 열기"));
         var row = new DockPanel();
         if (!archived && presentation.VisibilityFor("memo-pin") == Visibility.Visible)
         {
@@ -226,13 +255,34 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
     private static Border MemoCard(DockPanel row) => new() { BorderThickness = new Thickness(3, 0, 0, 0),
         CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 0, 3), Child = row };
 
-    private void UpdateFromList(GuestMemo previous, GuestMemo next)
+    private void UpdateFromList(LocalMemo previous, LocalMemo next)
     {
-        try { store.Save(previous, next, creating: false); }
+        try { account?.CheckAccount(); store.Save(previous, next, creating: false); }
+        catch (OperationCanceledException) when (account != null) { }
         catch (Exception error) when (IsStorageError(error)) { listStatus.Text = "메모의 변경을 저장하지 못했어요. 다시 시도해 주세요."; }
     }
 
-    private static string SearchText(GuestMemo memo) => string.Join(' ', new[] { memo.Content }
+    private void AddAccountActions(WrapPanel header)
+    {
+        if (account == null) return;
+        header.Children.Add(ActionButton("새로고침", () => account.Refresh(force: true)));
+        if (openFullMemo != null) header.Children.Add(ActionButton("메모장 전체 보기", openFullMemo));
+        if (reconnectButton != null)
+        {
+            if (reconnectButton.Parent is Panel prior) prior.Children.Remove(reconnectButton);
+            header.Children.Add(reconnectButton);
+        }
+    }
+
+    private void RefreshAccount(object? sender, EventArgs args) => account?.Refresh();
+
+    private void UpdateConnectionStatus()
+    {
+        connectionStatus.Text = account?.Status ?? "";
+        if (reconnectButton != null) reconnectButton.Visibility = account?.NeedsReconnect == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string SearchText(LocalMemo memo) => string.Join(' ', new[] { memo.Content }
         .Concat(memo.ExtraItems("tags").Where(tag => tag.ValueKind == JsonValueKind.String).Select(tag => tag.GetString()))
         .Concat(memo.ExtraItems("checklistItems").Where(item => item.ValueKind == JsonValueKind.Object &&
             item.TryGetProperty("text", out var value) && value.ValueKind == JsonValueKind.String).Select(item => item.GetProperty("text").GetString())));
@@ -307,6 +357,12 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         disposed = true;
         saveTimer.Stop();
         store.Changed -= RefreshList;
+        store.Changed -= RefreshAccountEditor;
+        if (account != null)
+        {
+            owner.Activated -= RefreshAccount;
+            account.StatusChanged -= UpdateConnectionStatus;
+        }
         lifetime.Cancel();
         lifetime.Dispose();
     }

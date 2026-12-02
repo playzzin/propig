@@ -175,15 +175,16 @@ internal sealed partial class HabitApp
         app.MainWindow = main;
         app.Startup += async (_, _) => await StartAsync(startup);
         // Another application can still stop logoff. Mark the app as exiting only when WPF exits.
-        app.SessionEnding += (_, args) => args.Cancel = !SaveGuestMemoViews();
+        app.SessionEnding += (_, args) => args.Cancel = !SaveMemoViews();
         app.Exit += (_, _) => Stop();
     }
 
     internal HabitApp(string dataDirectory, Func<string, CancellationToken, Task<string>>? createWidgetSession = null,
-        Action<string>? copyGuestMemo = null)
+        Action<string>? copyMemoText = null, Func<string, Action, MemoFirestore>? openMemoFirestore = null)
     {
         firebase = new FirebaseHabits(dataDirectory);
-        this.copyGuestMemo = copyGuestMemo;
+        this.copyMemoText = copyMemoText;
+        this.openMemoFirestore = openMemoFirestore ?? firebase.OpenMemoFirestore;
         this.createWidgetSession = createWidgetSession ?? firebase.CreateWorkspaceSessionAsync;
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, UpdateDevice, ActivatePanel, lifetime.Token);

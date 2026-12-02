@@ -511,6 +511,21 @@ if (args is ["--widget-native-guest-memo"])
     WidgetSessionChecks.RunNativeGuestMemos();
     return;
 }
+if (args is ["--widget-native-account-memo"])
+{
+    WidgetSessionChecks.CheckAccountMemoWindows();
+    return;
+}
+if (args is ["--widget-account-memo-phase", var accountMemoPhase, var memoProfile])
+{
+    WidgetSessionChecks.RunAccountMemoPhase(accountMemoPhase, memoProfile);
+    return;
+}
+if (args is ["--widget-account-memo-emulator", var memoEmulatorPhase, var memoEmulatorProfile])
+{
+    WidgetSessionChecks.RunAccountMemoOnIsolatedDesktop(memoEmulatorPhase, memoEmulatorProfile);
+    return;
+}
 if (args is ["--resident-performance", var setup, var profile, var result])
 {
     WidgetSessionChecks.RunResidentPerformance(setup, profile, result);
@@ -540,7 +555,11 @@ if (args is ["--mirabox-special-live"])
 StartupChecks.Run();
 if (args.Length == 0) WidgetThemeChecks.Run();
 if (args.Length == 0) WidgetInteractionChecks.Run();
-if (args.Length == 0) WidgetSessionChecks.CheckSavedLayouts();
+if (args.Length == 0)
+{
+    WidgetSessionChecks.CheckSavedLayouts();
+    WidgetSessionChecks.CheckAccountMemoWindows();
+}
 WidgetSessionChecks.CheckPreferences();
 await WidgetLocalFirstChecks.Run();
 WidgetPlacementChecks.Run();

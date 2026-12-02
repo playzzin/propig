@@ -14,7 +14,7 @@ internal sealed class WidgetSettingsFile<T>(string path) where T : class
         SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
 
     internal T ReadOrUpdate(Func<T> create, Action<T>? change = null, bool persistNew = false, bool replaceInvalid = false,
-        Action<T>? inspect = null, Action<T>? afterWrite = null)
+        Action<T>? inspect = null, Action<T>? afterWrite = null, Func<bool>? shouldWrite = null)
     {
         using var mutex = new Mutex(false, mutexName,
             new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = false });
@@ -40,7 +40,7 @@ internal sealed class WidgetSettingsFile<T>(string path) where T : class
 
             inspect?.Invoke(settings);
             change?.Invoke(settings);
-            if (change != null || !exists && persistNew)
+            if ((change != null || !exists && persistNew) && (shouldWrite == null || shouldWrite()))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 var temporary = path + ".tmp";

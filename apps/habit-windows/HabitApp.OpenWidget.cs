@@ -13,16 +13,31 @@ namespace ProPig.Habits;
 internal sealed partial class HabitApp
 {
     private GuestMemoStore? guestMemoStore;
-    private readonly Action<string>? copyGuestMemo;
-    private bool guestMemoTransition;
+    private AccountMemoSync? accountMemoSync;
+    private readonly Func<string, Action, MemoFirestore> openMemoFirestore;
+    private readonly Action<string>? copyMemoText;
+    private bool memoTransition;
 
-    private IEnumerable<NativeGuestMemo> GuestMemoViews() => desktopWidgets.Values.Concat(memoWindows.Values)
-        .Select(window => (window.Content as ContentControl)?.Content).OfType<NativeGuestMemo>();
-
-    internal bool SaveGuestMemoViews()
+    private AccountMemoSync AccountMemos(string uid)
     {
-        NativeGuestMemo? blocked = null;
-        foreach (var view in GuestMemoViews())
+        if (accountMemoSync is { } current && current.Store.Uid == uid) return current;
+        StopAccountMemos();
+        return accountMemoSync = new(new(firebase.DataDirectory, uid), firebase.MemoSessionGuard(uid), openMemoFirestore);
+    }
+
+    private void StopAccountMemos()
+    {
+        accountMemoSync?.Dispose();
+        accountMemoSync = null;
+    }
+
+    private IEnumerable<NativeMemo> MemoViews() => desktopWidgets.Values.Concat(memoWindows.Values)
+        .Select(window => (window.Content as ContentControl)?.Content).OfType<NativeMemo>();
+
+    internal bool SaveMemoViews()
+    {
+        NativeMemo? blocked = null;
+        foreach (var view in MemoViews())
         {
             if (!view.SaveBeforeTransition()) blocked ??= view;
         }
@@ -32,10 +47,10 @@ internal sealed partial class HabitApp
         return false;
     }
 
-    private void SetGuestMemoTransition(bool active)
+    private void SetMemoTransition(bool active)
     {
-        guestMemoTransition = active;
-        foreach (var view in GuestMemoViews()) view.IsEnabled = !active;
+        memoTransition = active;
+        foreach (var view in MemoViews()) view.IsEnabled = !active;
     }
 
     private void OpenDesktopWidget(DesktopSurface surface, string surfaceName, bool activate = true, bool restore = false,
@@ -145,11 +160,14 @@ internal sealed partial class HabitApp
                 body.Content = native.View;
                 window.ApplyNativePresentation = native.View.ApplyPresentation;
             }
-            else if (surface == DesktopSurface.Memo && uid == null)
+            else if (surface == DesktopSurface.Memo)
             {
-                guestMemoStore ??= new GuestMemoStore(firebase.DataDirectory);
-                var native = new NativeGuestMemo(window, firebase.DataDirectory, guestMemoStore, memo, OpenMemoWindow,
-                    () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.Memo)), copyGuestMemo) { IsEnabled = !guestMemoTransition };
+                var account = uid == null ? null : AccountMemos(uid);
+                var store = (LocalMemoStore?)account?.Store ?? (guestMemoStore ??= new GuestMemoStore(firebase.DataDirectory));
+                var native = new NativeMemo(window, firebase.DataDirectory, store, memo, OpenMemoWindow,
+                    () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.Memo)), copyMemoText, account,
+                    account == null ? null : () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.MemoWorkspace)),
+                    account == null ? null : ReconnectWorkspace) { IsEnabled = !memoTransition };
                 renderer = native;
                 TrackMemo(native);
                 body.Content = native;

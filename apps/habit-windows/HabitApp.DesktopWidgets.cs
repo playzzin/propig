@@ -241,6 +241,7 @@ internal sealed partial class HabitApp
     private void RestoreWidgets()
     {
         var uid = firebase.Uid;
+        if (uid != null) AccountMemos(uid).Start();
         var days = RecordDates(FirebaseHabits.Today).Distinct().ToArray();
         try { PaintLocalHabits(uid, new HabitLedger(firebase.DataDirectory, uid).Read(), days); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
@@ -260,6 +261,7 @@ internal sealed partial class HabitApp
 
     private void SuspendAccountWidgets()
     {
+        StopAccountMemos();
         foldedTogether.Clear();
         manager.ShowHome();
         ForgetClosedWidget();
@@ -671,12 +673,13 @@ internal sealed partial class HabitApp
         ForgetClosedWidget();
         FinishLayoutEdit(false);
         exiting = true;
+        StopAccountMemos();
         FlushPlacement();
     }
 
     private void ExitApp()
     {
-        if (!SaveGuestMemoViews()) return;
+        if (!SaveMemoViews()) return;
         PrepareToExit();
         Application.Current.Shutdown();
     }
