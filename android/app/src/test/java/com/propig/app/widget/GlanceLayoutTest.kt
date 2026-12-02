@@ -248,6 +248,13 @@ class GlanceLayoutTest {
                 onNode(hasTextEqualTo("코스피")).assertExists()
             }
         }
+        // Two flags on 4×2: the second one and the time are compact so 장 마감 still fits.
+        render(WidgetSize.WIDE_SIZE, { MarketContent(context, palette(), WidgetSize.WIDE, market(failed = true, stale = true, open = false), TestGraph.NOW) }) {
+            onNode(hasTextEqualTo("새 시세 실패")).assertExists()
+            onNode(hasText("오래됨 · ")).assertExists()
+            onNode(hasText("장 마감")).assertExists()
+            onAllNodes(hasText("기준")).assertCountEquals(0)
+        }
         // 2×1 keeps the quote; its description carries the time and the market state.
         render(WidgetSize.SMALL_SIZE, { MarketContent(context, palette(), WidgetSize.SMALL, market(stale = true, open = false), TestGraph.NOW) }) {
             onNode(hasTextEqualTo("71,200")).assertExists()

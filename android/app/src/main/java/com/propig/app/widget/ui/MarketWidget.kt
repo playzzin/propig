@@ -109,7 +109,8 @@ fun MarketContent(context: Context, palette: WidgetPalette, size: WidgetSize, st
                     Text(status.flags.firstOrNull()?.let(MarketText::short) ?: "관심 종목", maxLines = 1,
                         style = TextStyle(color = if (status.flags.isNotEmpty()) tone else palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold))
                     Spacer(GlanceModifier.defaultWeight())
-                    Text(status.rest, maxLines = 1, style = TextStyle(color = tone, fontSize = 11.sp, fontWeight = emphasis))
+                    Text(status.rest, maxLines = 1, modifier = GlanceModifier.padding(start = 6.dp),
+                        style = TextStyle(color = tone, fontSize = 11.sp, fontWeight = emphasis))
                 }
                 for (row in view.rows.take(5)) CompactRow(palette, row, showPrice = true)
             }
@@ -208,7 +209,9 @@ object MarketText {
         private val tail get() = listOfNotNull(time, if (closed) "장 마감" else null)
         val lines get() = listOfNotNull(flags.joinToString(" · ", transform = MarketText::short).ifEmpty { null }) + tail
         val joined get() = (flags + tail).joinToString(" · ")
-        val rest get() = (flags.drop(1).map(MarketText::short) + tail).joinToString(" · ")
+        // With a second flag beside the title, the flag and time get their compact forms so 장 마감 still fits on 4×2.
+        val rest get() = if (flags.size < 2) tail.joinToString(" · ")
+            else (flags.drop(1).map(MarketText::compact) + listOfNotNull(time?.removeSuffix(" 기준"), if (closed) "장 마감" else null)).joinToString(" · ")
     }
 
     const val FAILED = "새 시세를 받지 못했어요"
@@ -217,6 +220,9 @@ object MarketText {
 
     /** The short form of a flag for narrow places. */
     fun short(flag: String) = if (flag == FAILED) "새 시세 실패" else flag
+
+    /** The shortest form, for a second flag on the 4×2 status line. */
+    fun compact(flag: String) = if (flag == STALE) "오래됨" else short(flag)
 
     /** `오후 3:12 기준` (another day: `12/1 오후 3:12 기준`), with 오래된 시세, 새 시세 실패 and 장 마감 when they apply. */
     fun status(context: Context, view: MarketView, now: Long): Status {
