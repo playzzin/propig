@@ -30,7 +30,7 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 3. `scripts/inventory/static-paths.mjs`가 `src`·`functions/src`·`apps/habit-windows`·`android`의 Firestore·Storage 경로를 정적으로 찾는다. 그뚠뎃(C#)은 REST 이름을 URL·사용자 루트 속성·지역 경로 변수·Listen 대상·컬렉션 상수로 조합하므로 `scripts/inventory/windows-paths.mjs`가 따로 추적하고 파일:줄 근거를 남긴다. 정적 항목마다 실제 DB를 붙인다(웹 `src/firebase/config.ts`, Next 서버 `src/lib/firebase-admin.ts`, Functions `functions/src/firestore.ts`, Android `FirestoreWidgetSource.DATABASE`, 그뚠뎃 REST URL은 모두 `pppp`, `admin.firestore()`를 쓰는 `src/agents`만 `(default)`). 경로 도우미(`devicesPath(uid)` 등)를 펼치고 참조 변수(`const device = doc(...)`)를 따라가 상위 경로까지 전체 경로로 만든다. 상위를 알 수 없는 상대 경로는 내지 않는다. `scripts/inventory/compare.mjs`는 **DB와 루트부터의 전체 경로가 모두 같을 때만** 일치로 본다(마지막 컬렉션 이름만 같은 경우는 불일치).
 4. **실패하면 멈춘다.** 검사·덤프·에뮬레이터의 종료 상태를 실행마다 따로 기록하고, 하나라도 0이 아니거나 덤프가 HTTP 오류를 받거나 필수 DB가 비었거나 실행에서 생긴 경로를 정적 스캔이 찾지 못하면 작업이 실패한다. 실패해도 보고서와 덤프는 산출물로 남는다.
 
-결과는 실행 [46888036510](https://github.com/playzzin/propig/actions/runs/46888036510)(통과)의 산출물 `account-data-inventory`(`report.md`, 실행별 덤프)에 있다. 11개 실행이 모두 통과했고, 사용자에 연결된 문서 218개가 23가지 경로로 나왔다. 실행에서 생긴 경로는 모두 정적 스캔과 맞았다.
+결과는 실행 [46893351151](https://github.com/playzzin/propig/actions/runs/46893351151)(통과, DB·전체 경로 일치 기준과 대조 자체 검사 포함. 같은 결과의 이전 실행 [46888036510](https://github.com/playzzin/propig/actions/runs/46888036510))의 산출물 `account-data-inventory`(`report.md`, 실행별 덤프)에 있다. 11개 실행이 모두 통과했고, 사용자에 연결된 문서 218개가 23가지 경로로 나왔다. 실행에서 생긴 경로는 모두 정적 스캔과 맞았다.
 
 실패를 일부러 넣은 확인 실행(임시 브랜치 `inventory-probe/*`, 병합하지 않음):
 
