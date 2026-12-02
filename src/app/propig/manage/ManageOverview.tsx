@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import { Activity, Download, Layers, MonitorSmartphone, Palette } from 'lucide-react';
+import { Activity, Download, Layers, MonitorSmartphone, Palette, Rocket } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { countRequests, deviceHealth } from '@/lib/geuttunControl';
 import { deviceName } from '@/lib/geuttunDevices';
@@ -94,7 +94,13 @@ export default function ManageOverview() {
           <Stat label="오래 연결되지 않은 기기" value={String(stale.length)} hint="3일 넘게 연결 기록 없음" tone={stale.length ? 'warning' : undefined} />
         </ul>
         {list.length === 0 ? (
-          <p className={control.note} style={{ marginTop: 12 }}>아직 연결된 기기가 없습니다. 그뚠뎃(Windows)이나 그뚠앱(Android)에서 이 계정으로 로그인하면 나타납니다.</p>
+          <Link className={styles.card} style={{ marginTop: 12 }} href="/propig/about#start" prefetch={false} data-overview-empty="start">
+            <div className={styles.cardHead}>
+              <span className={styles.icon}><Rocket size={20} aria-hidden="true" /></span>
+              <h3 className={styles.name}>첫 기기 연결하기</h3>
+            </div>
+            <p className={styles.muted}>아직 연결된 기기가 없습니다. 그뚠뎃(Windows)이나 그뚠앱(Android)을 설치하고 이 계정으로 로그인하면 여기에 나타납니다. 시작하기 안내에서 설치부터 위젯 추가까지 차례로 따라 해 보세요.</p>
+          </Link>
         ) : null}
         {stale.length ? (
           <ul className={control.issueList} style={{ marginTop: 12 }} aria-label="오래 연결되지 않은 기기">

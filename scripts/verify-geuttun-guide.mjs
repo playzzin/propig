@@ -1,0 +1,160 @@
+#!/usr/bin/env node
+// 그뚠 시작하기 안내(/propig/about)와 관제탑 개요 빈 상태 카드의 구조 검사. 네트워크·Firebase 없이 실제 컴포넌트를
+// 서버 렌더링으로 그린다(의존 모듈은 고정값으로 바꾼다).
+//
+// - 시작하기 5단계가 계정 → 그뚠뎃 → 그뚠앱 → 위젯 추가 → 관제탑 순서다.
+// - 스토어 링크가 비어 있으면 자리 표시를 보여 주고, 기존 Windows 테스터(MSIX) 경로는 남아 있다.
+// - 도움말 항목(동기화·로그인·목록에서 빼기·요청 상태·클릭 통과·안 보일 때)과 개인정보 절이 있다.
+// - 전체 숨김 단축키가 그뚠뎃 WidgetVisibilityHotkey.cs와 같다.
+// - 그뚠뎃 위젯 설정이 숨기는 표시 항목(data-widget-part 'mobile'·'features')이 남아 있다.
+// - 기기가 없는 로그인 사용자에게만 관제탑 개요가 시작하기 카드(/propig/about#start)를 보여 준다.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+const React = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
+
+function load(file, replacements) {
+  const filename = path.join(root, file);
+  const { outputText } = ts.transpileModule(readFileSync(filename, 'utf8'), {
+    fileName: filename,
+    compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  });
+  const exports = {};
+  const module = { exports };
+  const fixture = id => {
+    if (Object.hasOwn(replacements, id)) return replacements[id];
+    if (id === 'react' || id === 'react/jsx-runtime') return require(id);
+    if (id.endsWith('.module.css')) return new Proxy({}, { get: (_, key) => (typeof key === 'string' && key !== '__esModule' ? key : undefined) });
+    if (id.endsWith('.css')) return {};
+    if (id === 'lucide-react') return new Proxy({}, { get: (_, key) => () => React.createElement('svg', { 'data-icon': String(key) }) });
+    throw new Error(`Unexpected dependency of ${file}: ${id}`);
+  };
+  vm.compileFunction(outputText, ['exports', 'require', 'module'], { filename })(exports, fixture, module);
+  return module.exports;
+}
+
+const NextLink = ({ href, prefetch: _prefetch, children, ...rest }) => React.createElement('a', { href, ...rest }, children);
+const link = { __esModule: true, default: NextLink };
+const results = [];
+const check = (name, fn) => {
+  fn();
+  results.push(name);
+};
+
+// --- Guide --------------------------------------------------------------------------------------
+const content = load('src/app/propig/about/guideContent.ts', {});
+const control = {
+  REQUEST_STATUS_LABELS: new Proxy({}, { get: (_, key) => `status:${String(key)}` }),
+  REQUEST_REASON_TEXT: new Proxy({}, { get: (_, key) => `reason:${String(key)}` }),
+};
+const guideWith = links => load('src/app/propig/about/WidgetGuide.tsx', {
+  'next/link': link, '@/lib/geuttunControl': control, './guideContent': { ...content, STORE_LINKS: links },
+}).default;
+const html = renderToStaticMarkup(React.createElement(guideWith(content.STORE_LINKS)));
+const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+
+check('store links are placeholders until release', () => {
+  assert.deepEqual(content.STORE_LINKS, { play: null, microsoft: null });
+  assert.match(html, /data-store-placeholder="Microsoft Store"/);
+  assert.match(html, /data-store-placeholder="Google Play"/);
+});
+
+check('existing Windows tester (MSIX) path is kept', () => {
+  assert.equal(content.TESTER_LINKS.windows, 'https://apps.microsoft.com/detail/restricted/9P80XDSKT26X');
+  assert.ok(html.includes(`href="${content.TESTER_LINKS.windows}"`));
+});
+
+check('a store link replaces its placeholder once set', () => {
+  const published = renderToStaticMarkup(React.createElement(guideWith({ play: 'https://play.example/app', microsoft: null })));
+  assert.ok(published.includes('href="https://play.example/app"'));
+  assert.doesNotMatch(published, /data-store-placeholder="Google Play"/);
+  assert.match(published, /data-store-placeholder="Microsoft Store"/);
+});
+
+check('start steps run account → 그뚠뎃 → 그뚠앱 → widgets → control tower', () => {
+  const steps = [...html.matchAll(/<li class="step"[^>]*>.*?<h3>(.*?)<\/h3>/g)].map(match => match[1]);
+  assert.deepEqual(steps, ['계정에 로그인하기', 'Windows에 그뚠뎃 설치하기', 'Android에 그뚠앱 설치하기', '기기마다 위젯 추가하기', '관제탑에서 한눈에 관리하기']);
+  assert.ok(html.includes('id="start"') && html.includes('id="help"') && html.includes('id="privacy"'));
+  assert.ok(html.includes('href="/propig/manage"'));
+});
+
+check('help topics are present', () => {
+  for (const topic of ['동기화 상태', '로그인이 만료', '목록에서 빼려면', '요청 상태', '클릭 통과', '위젯이 안 보여요']) {
+    assert.ok(text.includes(topic), `missing help topic: ${topic}`);
+  }
+  for (const state of ['pending', 'applying', 'applied', 'rejected', 'expired']) assert.ok(text.includes(`status:${state}`), state);
+  for (const reason of ['conflict', 'locked', 'unsupported', 'invalid']) assert.ok(text.includes(`reason:${reason}`), reason);
+  assert.ok(text.includes('계정에 동기화되는 것') && text.includes('기기 밖으로 나가지 않는 것'));
+});
+
+check('hide-all shortcut matches the Windows hotkey', () => {
+  const hotkey = readFileSync(path.join(root, 'apps/habit-windows/WidgetVisibilityHotkey.cs'), 'utf8');
+  const shortcut = hotkey.match(/Shortcut = "([^"]+)"/)?.[1];
+  assert.equal(content.HIDE_ALL_SHORTCUT.join('+'), shortcut);
+  assert.ok(text.includes(shortcut));
+  const tray = readFileSync(path.join(root, 'apps/habit-windows/WidgetTray.cs'), 'utf8');
+  assert.ok(tray.includes('"위젯 편집…"') && text.includes('위젯 편집…'), 'tray item name');
+});
+
+check('그뚠뎃 display parts mobile/features are kept', () => {
+  const presentation = readFileSync(path.join(root, 'apps/habit-windows/WidgetPresentation.cs'), 'utf8');
+  const parts = [...presentation.match(/"guide" => \[(.*)\]/)[1].matchAll(/new\("([^"]+)"/g)].map(match => match[1]);
+  for (const part of parts) assert.match(html, new RegExp(`data-widget-part="${part}"`), part);
+});
+
+check('example screenshots exist and have alt text', () => {
+  const images = [...html.matchAll(/<img src="([^"]+)" alt="([^"]+)"/g)];
+  assert.equal(images.length, 4);
+  for (const [, src, alt] of images) {
+    readFileSync(path.join(root, 'public', src));
+    assert.ok(alt.length > 10);
+  }
+});
+
+// --- Control tower overview empty state -----------------------------------------------------------
+function overview({ uid, devices }) {
+  const ready = { state: 'ready', value: devices, fromCache: false };
+  const Overview = load('src/app/propig/manage/ManageOverview.tsx', {
+    'next/link': link,
+    '@/contexts/AuthContext': { useAuth: () => ({ currentUser: uid ? { uid } : null, loading: false }) },
+    '@/lib/geuttunControl': {
+      countRequests: () => ({ pending: 0, applying: 0, failed: 0 }),
+      deviceHealth: () => 'connected',
+    },
+    '@/lib/geuttunDevices': { deviceName: device => device.reportedName },
+    './devices/deviceUi': {
+      CachedNote: () => null, LoadingList: () => null, OfflinePanel: () => null, StatePanel: () => null,
+      SignedOut: () => React.createElement('p', null, 'signed-out'),
+      lastSeenText: () => '', loadErrorText: () => '', useNow: () => 0, useServerTimeout: () => false,
+    },
+    './useManageData': {
+      useDevices: () => ready,
+      useDeviceBundles: () => Object.fromEntries(devices.map(device => [device.id, { requests: [] }])),
+    },
+  }).default;
+  return renderToStaticMarkup(React.createElement(Overview));
+}
+
+check('signed-in account without devices gets the start card', () => {
+  const empty = overview({ uid: 'qa', devices: [] });
+  assert.match(empty, /<a [^>]*href="\/propig\/about#start"[^>]*data-overview-empty="start"/);
+  assert.ok(empty.includes('첫 기기 연결하기'));
+});
+
+check('accounts with devices and signed-out visitors do not', () => {
+  const one = overview({ uid: 'qa', devices: [{ id: 'a'.repeat(32), reportedName: 'PC', lastSeenAt: null }] });
+  assert.doesNotMatch(one, /data-overview-empty/);
+  const signedOut = overview({ uid: null, devices: [] });
+  assert.doesNotMatch(signedOut, /data-overview-empty/);
+  assert.ok(signedOut.includes('signed-out'));
+});
+
+for (const name of results) console.log(`PASS ${name}`);
