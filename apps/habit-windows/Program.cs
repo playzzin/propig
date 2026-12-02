@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -12,7 +13,15 @@ namespace ProPig.Habits;
 
 internal sealed class Choices : WidgetSelection
 {
-    public WidgetTheme Theme { get; set; }
+    [JsonPropertyName("Theme")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? StoredTheme { get; set; }
+
+    internal WidgetTheme? Theme
+    {
+        get => WidgetThemes.Parse(StoredTheme);
+        set => StoredTheme = value is { } theme ? JsonSerializer.SerializeToElement(WidgetThemes.Id(theme)) : null;
+    }
     public Dictionary<string, string[]> Habits { get; set; } = new();
     public bool WeeklyHabits { get; set; }
     public double? Left { get; set; }

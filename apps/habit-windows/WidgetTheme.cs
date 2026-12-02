@@ -1,42 +1,50 @@
 using System.ComponentModel;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace ProPig.Habits;
 
-[JsonConverter(typeof(WidgetThemeConverter))]
 internal enum WidgetTheme { NeonGlass, Calm, Paper, Minimal }
 
-internal sealed class WidgetThemeConverter : JsonConverter<WidgetTheme>
+internal static class WidgetThemes
 {
-    public override WidgetTheme Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
-    {
-        if (reader.TokenType == JsonTokenType.String)
-            return reader.GetString() switch
-            {
-                "calm" => WidgetTheme.Calm,
-                "paper" => WidgetTheme.Paper,
-                "minimal" => WidgetTheme.Minimal,
-                _ => WidgetTheme.NeonGlass
-            };
-        reader.Skip();
-        return WidgetTheme.NeonGlass;
-    }
+    internal static WidgetTheme? Parse(JsonElement? saved) => saved is { ValueKind: JsonValueKind.String } id
+        ? Parse(id.GetString()) : null;
 
-    public override void Write(Utf8JsonWriter writer, WidgetTheme theme, JsonSerializerOptions options) =>
-        writer.WriteStringValue(theme switch
-        {
-            WidgetTheme.Calm => "calm",
-            WidgetTheme.Paper => "paper",
-            WidgetTheme.Minimal => "minimal",
-            _ => "neon-glass"
-        });
+    internal static WidgetTheme? Parse(string? id) => id switch
+    {
+        "neon-glass" => WidgetTheme.NeonGlass,
+        "calm" => WidgetTheme.Calm,
+        "paper" => WidgetTheme.Paper,
+        "minimal" => WidgetTheme.Minimal,
+        _ => null
+    };
+
+    internal static string Id(WidgetTheme theme) => theme switch
+    {
+        WidgetTheme.Calm => "calm",
+        WidgetTheme.Paper => "paper",
+        WidgetTheme.Minimal => "minimal",
+        _ => "neon-glass"
+    };
+
+    internal static WidgetTheme Resolve(WidgetTheme? local = null, string? deviceId = null, string? accountId = null) =>
+        local ?? Parse(deviceId) ?? Parse(accountId) ?? WidgetTheme.NeonGlass;
 }
 
 internal sealed record WidgetChromeAppearance(Color Canvas, Color DeviceCanvas, bool IsDark, bool HighContrast = false);
+
+internal sealed record WidgetSystemColors(Color Window, Color WindowText, Color Control, Color Highlight, Color HighlightText)
+{
+    internal static WidgetSystemColors? Capture() => SystemParameters.HighContrast
+        ? new(SystemColors.WindowColor, SystemColors.WindowTextColor, SystemColors.ControlColor,
+            SystemColors.HighlightColor, SystemColors.HighlightTextColor)
+        : null;
+}
 
 internal sealed class WidgetThemeResources
 {
@@ -44,6 +52,7 @@ internal sealed class WidgetThemeResources
     [
         ("HabitMint", "Accent"), ("HabitInk", "OnAccent"), ("HabitText", "Text"),
         ("HabitMuted", "TextSecondary"), ("HabitLine", "Border"), ("HabitWidgetSurface", "Surface"),
+        ("HabitControlLine", "BorderStrong"),
         ("HabitChartCpu", "Chart2"), ("HabitChartGpu", "Chart4"), ("HabitChartMemory", "Chart1")
     ];
 
@@ -51,6 +60,7 @@ internal sealed class WidgetThemeResources
     private readonly Dictionary<string, SolidColorBrush> aliasColors = new();
     private readonly Application app;
     private WidgetTheme selected;
+    private WidgetSystemColors? systemColors;
 
     internal WidgetThemeResources(Application app)
     {
@@ -69,32 +79,38 @@ internal sealed class WidgetThemeResources
         Apply(WidgetTheme.NeonGlass);
         app.Resources.MergedDictionaries.Add(resources);
         SystemParameters.StaticPropertyChanged += SystemParametersChanged;
-        app.Exit += (_, _) => SystemParameters.StaticPropertyChanged -= SystemParametersChanged;
+        SystemEvents.UserPreferenceChanged += UserPreferenceChanged;
+        app.Exit += (_, _) =>
+        {
+            SystemParameters.StaticPropertyChanged -= SystemParametersChanged;
+            SystemEvents.UserPreferenceChanged -= UserPreferenceChanged;
+        };
     }
 
-    internal void Apply(WidgetTheme theme) => Apply(theme, SystemParameters.HighContrast);
+    internal void Apply(WidgetTheme theme) => Apply(theme, WidgetSystemColors.Capture());
 
-    internal void Apply(WidgetTheme theme, bool highContrast)
+    private void Apply(WidgetTheme theme, WidgetSystemColors? colors)
     {
         selected = theme;
+        systemColors = colors;
         var palette = new ResourceDictionary
         {
             Source = new Uri($"pack://application:,,,/ProPig.Habits;component/Themes/Geuttun.{theme}.xaml")
         };
         var isDark = (bool)palette["GeuttunThemeIsDark"];
         var weatherIconBackground = isDark ? Brushes.Transparent : (SolidColorBrush)palette["GeuttunBrushText"];
-        var deviceSurface = isDark && !highContrast ? (SolidColorBrush)palette["GeuttunBrushChromeDeviceFrame"] :
+        var deviceSurface = isDark && colors == null ? (SolidColorBrush)palette["GeuttunBrushChromeDeviceFrame"] :
             (SolidColorBrush)app.FindResource("MiraBoxDefaultSurface");
         var appearance = new WidgetChromeAppearance((Color)palette["GeuttunColorChromeFrameBackground"], deviceSurface.Color, isDark);
         palette.Add("WidgetGlassSurface", Glass(palette, "Surface", new Point(0, 35), BrushMappingMode.Absolute));
         palette.Add("WidgetGlassEdge", Glass(palette, "Edge", new Point(.75, 1)));
         palette.Add("WidgetGlassActiveEdge", Glass(palette, "EdgeActive", new Point(.75, 1)));
-        if (highContrast)
+        if (colors != null)
         {
-            palette = HighContrast(palette);
-            var window = SystemColors.WindowColor;
+            palette = HighContrast(palette, colors);
+            var window = colors.Window;
             var luminance = 0.2126 * window.ScR + 0.7152 * window.ScG + 0.0722 * window.ScB;
-            weatherIconBackground = luminance > 0.18 ? SystemColors.WindowTextBrush : Brushes.Transparent;
+            weatherIconBackground = luminance > 0.18 ? (SolidColorBrush)palette["GeuttunBrushText"] : Brushes.Transparent;
             appearance = new(window, deviceSurface.Color, false, HighContrast: true);
         }
         palette.Add("WidgetChromeAppearance", appearance);
@@ -119,33 +135,48 @@ internal sealed class WidgetThemeResources
 
     private void SystemParametersChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(SystemParameters.HighContrast) ||
-            SystemParameters.HighContrast)
-            app.Dispatcher.BeginInvoke(() => Apply(selected));
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(SystemParameters.HighContrast)) QueueSystemPaletteRefresh();
     }
 
-    private static ResourceDictionary HighContrast(ResourceDictionary theme)
+    private void UserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is UserPreferenceCategory.Accessibility or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle)
+            QueueSystemPaletteRefresh();
+    }
+
+    private void QueueSystemPaletteRefresh() => app.Dispatcher.BeginInvoke(
+        DispatcherPriority.Background, () => UpdateSystemColors(WidgetSystemColors.Capture()));
+
+    internal void UpdateSystemColors(WidgetSystemColors? colors)
+    {
+        if (systemColors != colors) Apply(selected, colors);
+    }
+
+    private static ResourceDictionary HighContrast(ResourceDictionary theme, WidgetSystemColors colors)
     {
         var palette = new ResourceDictionary { MergedDictionaries = { theme } };
-        void Use(SolidColorBrush brush, params string[] tokens)
+        SolidColorBrush Use(Color color, params string[] tokens)
         {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
             foreach (var token in tokens) palette.Add("GeuttunBrush" + token, brush);
+            return brush;
         }
 
-        Use(SystemColors.WindowBrush, "Background", "Surface", "SurfaceRaised", "SurfaceSunken", "AccentSoft",
+        var surface = Use(colors.Window, "Background", "Surface", "SurfaceRaised", "SurfaceSunken", "AccentSoft",
             "ChromeTitleBar", "ChromeTitleBarActive", "ChromeTitleBarEditing", "ChromeBrandTile", "ChromeDeviceFrame",
             "ChromeChoiceSelected", "ChromeRowSelected", "ChromeRecordDone", "ChromeWeekdayActive", "ChromeScrollTrack");
-        Use(SystemColors.ControlBrush, "ChromeControlFill", "ChromeCheckFill", "ChromeCaptionHover", "ChromeCaptionPressed",
+        Use(colors.Control, "ChromeControlFill", "ChromeCheckFill", "ChromeCaptionHover", "ChromeCaptionPressed",
             "ChromeCloseHover", "ChromeRowHover", "ChromeProgressTrack");
-        Use(SystemColors.WindowTextBrush, "Text", "TextSecondary", "TextMuted", "Border", "BorderStrong", "Warning", "Info",
+        var text = Use(colors.WindowText, "Text", "TextSecondary", "TextMuted", "Border", "BorderStrong", "Warning", "Info",
             "ChromeFrameBorder", "ChromeWidgetTitle", "ChromeWidgetMark", "ChromeCaptionGlyph", "ChromeCloseGlyph",
             "ChromeTitleBarDivider", "ChromeTitleSeparator", "ChromeBrandTileBorder", "ChromeToolbarBorder",
             "ChromeScrollThumb", "ChromeScrollThumbHover", "ChromeFocusRing", "Chart1", "Chart2", "Chart4");
-        Use(SystemColors.HighlightBrush, "Accent", "Success", "ChromeFrameBorderActive", "ChromeListFocus", "ChromeRecordDoneBorder");
-        Use(SystemColors.HighlightTextBrush, "OnAccent");
-        palette.Add("WidgetGlassSurface", SystemColors.WindowBrush);
-        palette.Add("WidgetGlassEdge", SystemColors.WindowTextBrush);
-        palette.Add("WidgetGlassActiveEdge", SystemColors.HighlightBrush);
+        var highlight = Use(colors.Highlight, "Accent", "Success", "ChromeFrameBorderActive", "ChromeListFocus", "ChromeRecordDoneBorder");
+        Use(colors.HighlightText, "OnAccent");
+        palette.Add("WidgetGlassSurface", surface);
+        palette.Add("WidgetGlassEdge", text);
+        palette.Add("WidgetGlassActiveEdge", highlight);
         return palette;
     }
 }

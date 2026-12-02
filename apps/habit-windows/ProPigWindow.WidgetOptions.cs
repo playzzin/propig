@@ -28,8 +28,8 @@ internal sealed partial class ProPigWindow
     }
 
     private bool HighContrast => ChromeAppearance.HighContrast || SystemParameters.HighContrast;
-    private Color WidgetCanvasColor => HasMiraSkinFrame ? ChromeAppearance.DeviceCanvas : HighContrast
-        ? SystemColors.WindowColor : ChromeAppearance.Canvas;
+    private Color WidgetCanvasColor => HasMiraSkinFrame ? ChromeAppearance.DeviceCanvas :
+        SystemParameters.HighContrast && !ChromeAppearance.HighContrast ? SystemColors.WindowColor : ChromeAppearance.Canvas;
     private (int Opacity, WidgetBackdrop Backdrop, bool HighContrast, WidgetChromeAppearance Appearance)? appliedEffect;
 
     private void ApplyWindowOptions()

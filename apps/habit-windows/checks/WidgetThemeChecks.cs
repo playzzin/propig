@@ -32,7 +32,7 @@ internal static class WidgetThemeChecks
                     [DesktopSurface.System] = new()
                     {
                         Width = 360, Height = 410, ScalePercent = 85, HiddenParts = ["disks"],
-                        Window = new(LockPosition: true)
+                        Window = new(AlwaysOnTop: true, LockPosition: true)
                     }
                 }
             })!.AsObject();
@@ -56,14 +56,23 @@ internal static class WidgetThemeChecks
                 preferences["Theme"] = invalid;
                 var state = new JsonObject { ["Version"] = 1, ["Preferences"] = preferences, ["Layouts"] = new JsonObject() };
                 File.WriteAllText(Path.Combine(invalidProfile.FullName, "widget-state.json"), state.ToJsonString());
-                var choices = new WidgetLayoutStore(invalidProfile.FullName, null).Preferences();
-                Check(choices.Theme == WidgetTheme.NeonGlass && choices.WeeklyHabits && choices.GuestWidgets.SetEquals(["clock", "system"]),
-                    "Invalid theme values must fall back without discarding preferences.");
+                var invalidStore = new WidgetLayoutStore(invalidProfile.FullName, null);
+                var choices = invalidStore.Preferences(value => value.Left = 42);
+                var rewritten = SavedPreferences(invalidProfile.FullName);
+                Check(choices.Theme == null && WidgetThemes.Resolve(choices.Theme) == WidgetTheme.NeonGlass && choices.WeeklyHabits &&
+                    choices.GuestWidgets.SetEquals(["clock", "system"]) && rewritten["Left"]!.GetValue<double>() == 42 &&
+                    JsonNode.DeepEquals(rewritten["Theme"], invalid) && (invalid != null || !rewritten.ContainsKey("Theme")),
+                    "Unrelated saves must preserve unrecognized values and omit an inherited theme.");
             }
+            Check(WidgetThemes.Resolve(WidgetTheme.NeonGlass, "calm", "paper") == WidgetTheme.NeonGlass &&
+                WidgetThemes.Resolve(null, "calm", "paper") == WidgetTheme.Calm &&
+                WidgetThemes.Resolve(null, "future", "paper") == WidgetTheme.Paper &&
+                WidgetThemes.Resolve(null, null, "invalid") == WidgetTheme.NeonGlass,
+                "Theme resolution must prefer valid local, device, account and default values in order.");
             if (captures != null) Directory.CreateDirectory(Path.Combine(profile.FullName, "captures"));
-            foreach (var phase in new[] { "switch", "restore" })
+            foreach (var phase in new[] { "switch", "restore", "restore-default" })
                 DesktopLayerChecks.RunOnFixtureDesktop($"--widget-theme-isolated {phase} \"{profile.FullName}\"");
-            Check(store.Preferences().Theme == WidgetTheme.Paper && store.Preferences().WeeklyHabits &&
+            Check(store.Preferences().Theme == null && store.Preferences().WeeklyHabits && !SavedPreferences(profile.FullName).ContainsKey("Theme") &&
                 File.ReadAllText(path) == legacy.ToJsonString(), "Saved theme must preserve the imported preferences and original file.");
             if (captures != null)
             {
@@ -77,7 +86,7 @@ internal static class WidgetThemeChecks
 
     internal static void RunIsolated(string phase, string profile)
     {
-        if (!DesktopLayerChecks.OnFixtureDesktop() || phase is not ("switch" or "restore"))
+        if (!DesktopLayerChecks.OnFixtureDesktop() || phase is not ("switch" or "restore" or "restore-default"))
             throw new InvalidOperationException("The theme fixture requires the isolated desktop launcher.");
         using var offline = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         offline.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -97,7 +106,7 @@ internal static class WidgetThemeChecks
                     Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml")
                 });
                 var controller = new HabitApp(profile);
-                controller.Attach(app, startup: phase == "restore");
+                controller.Attach(app, startup: phase != "switch");
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
                     try { await VerifySession(app, controller, phase, profile); }
@@ -120,23 +129,45 @@ internal static class WidgetThemeChecks
         Check(controller.SessionRestored, "The widget session did not restore offline.");
         var clock = FindWidget(app, "clock");
         var system = FindWidget(app, "system");
-        var placement = new WidgetLayoutStore(profile, null).ReadOrUpdate().Placement("system");
-        Check(clock.IsVisible && system.IsVisible && system.IsLayoutLocked && placement.Width == 360 &&
+        var store = new WidgetLayoutStore(profile, null);
+        var placement = store.ReadOrUpdate().Placement("system");
+        Check(clock.IsVisible && system.IsVisible && system.IsLayoutLocked && system.Topmost && !clock.Topmost && placement.Width == 360 &&
             placement.ScalePercent == 85 && !placement.IsVisible("disks"), "Legacy layout and options must be restored.");
         if (phase == "restore")
         {
             Check((string)system.FindResource("GeuttunThemeId") == "paper" && !system.ChromeAppearance.IsDark &&
                 ColorOf(system.Foreground) == Color.FromRgb(27, 37, 32), "Paper must be active before offline startup restores the windows.");
+            controller.ActivatePanel("main");
+            var inherit = ThemeChoice(app.MainWindow, "기본값 따르기");
+            Click(inherit);
+            Check(inherit.IsChecked == true && (string)clock.FindResource("GeuttunThemeId") == "neon-glass" &&
+                !SavedPreferences(profile).ContainsKey("Theme"), "Follow default must clear the explicit theme.");
             Console.WriteLine("PASS saved Paper theme and existing placements restored in a fresh offline Windows process.");
+            return;
+        }
+        if (phase == "restore-default")
+        {
+            Check(store.Preferences(value => value.Left = 42).Theme == null && !SavedPreferences(profile).ContainsKey("Theme") &&
+                (string)clock.FindResource("GeuttunThemeId") == "neon-glass", "The reset default must survive restart and unrelated saves.");
+            Console.WriteLine("PASS unset, invalid and inherited themes survive ordinary saves and future theme precedence is deterministic.");
             return;
         }
 
         var manager = app.MainWindow;
-        Check((string)manager.FindResource("GeuttunThemeId") == "neon-glass", "A legacy offline launch must default to Neon Glass.");
+        Check((string)manager.FindResource("GeuttunThemeId") == "neon-glass" && ThemeChoice(manager, "기본값 따르기").IsChecked == true &&
+            store.Preferences(value => value.Left = 24).Theme == null && !SavedPreferences(profile).ContainsKey("Theme"),
+            "A legacy offline launch must render Neon Glass without saving an explicit theme.");
         controller.ActivatePanel("settings/clock");
         var settings = app.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == "위젯 설정");
+        var skin = new MiraBoxSkin();
+        skin.UseFamily(MiraBoxFamily.N4);
+        var mira = new ProPigWindow("MiraBox N4 fixture", 610, 390, "MiraBox N4") { Content = skin, ShowActivated = false };
+        mira.UseWidgetFrame();
+        mira.AddWidgetMenu(WidgetEntry.ById("mirabox-n4")!, () => { }, _ => { }, () => { }, () => { }, _ => { }, () => [], () => { });
+        mira.ApplyPresentation(new DesktopWidgetPlacement());
+        mira.Show();
         var bounds = (clock.WidgetBounds, system.WidgetBounds);
-        var instances = (Handle(clock), Handle(system), Handle(settings), Handle(manager));
+        var instances = new[] { Handle(clock), Handle(system), Handle(settings), Handle(manager), Handle(mira) };
         var body = Visuals<TextBlock>(system).First(text => text.Text == "네트워크");
         var done = Visuals<Button>(settings).Single(button => Equals(button.Content, "닫기"));
         var edit = Visuals<Button>(manager).Single(button => Equals(button.Content, "배치 편집"));
@@ -145,18 +176,32 @@ internal static class WidgetThemeChecks
         Check(clock.IsEditingLayout && system.IsEditingLayout, "The fixture must enter the real placement editor.");
         var search = Visuals<TextBox>(manager).Single(text => text.IsVisible);
         var cities = Visuals<ComboBox>(clock).Single(box => box.IsVisible);
+        var row = Visuals<ListBoxItem>(manager).Single(item => item.Tag is WidgetEntry { Id: "system" });
+        row.IsSelected = true;
+        var tab = Visuals<TabItem>(settings).Single(item => item.IsSelected);
+        var check = Visuals<CheckBox>(settings).Single(box => Equals(box.Content, "날짜"));
+        Check(check.IsChecked == true, "The settings fixture must display a checked component.");
+        var capture = Directory.Exists(Path.Combine(profile, "captures"));
         var themeColors = new HashSet<Color>();
         var glassColors = new HashSet<Color>();
+        Focus(settings, done);
         foreach (var (label, id) in new[] { ("차분", "calm"), ("미니멀", "minimal"), ("네온 글래스", "neon-glass"), ("페이퍼", "paper") })
         {
-            var choice = Visuals<RadioButton>(manager).Single(button => button.GroupName == "WidgetTheme" && Equals(button.Content, label));
+            var choice = ThemeChoice(manager, label);
+            var order = WindowOrder(instances);
+            var active = GetActiveWindow();
+            var focused = Keyboard.FocusedElement;
             Click(choice);
             await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-            Check(choice.IsChecked == true && (string)choice.FindResource("GeuttunThemeId") == id,
+            Check(choice.IsChecked == true && (string)choice.FindResource("GeuttunThemeId") == id &&
+                SavedPreferences(profile)["Theme"]?.GetValue<string>() == id,
                 "The management option must select the requested theme.");
-            Check(instances == (Handle(clock), Handle(system), Handle(settings), Handle(manager)) &&
+            Check(instances.SequenceEqual(new[] { Handle(clock), Handle(system), Handle(settings), Handle(manager), Handle(mira) }) &&
                 bounds == (clock.WidgetBounds, system.WidgetBounds) && clock.IsEditingLayout && system.IsEditingLayout &&
                 clock.IsVisible && system.IsVisible && settings.IsVisible, "The existing windows, geometry and editing session must survive.");
+            Check(order.SequenceEqual(WindowOrder(instances)) && GetActiveWindow() == active &&
+                ReferenceEquals(Keyboard.FocusedElement, focused) && system.Topmost && !clock.Topmost,
+                "Switching theme must preserve native z-order, active window, keyboard focus and pinning.");
             var text = ColorOf(manager.Foreground);
             var background = ColorOf(manager.Background);
             var glass = (LinearGradientBrush)Part<Border>(clock, "Frame").Background;
@@ -176,16 +221,19 @@ internal static class WidgetThemeChecks
                 ColorOf(settings.Background) == background && selected != background,
                 "The existing management list, system body and settings must update their brushes.");
             Check(themeColors.Add(background) && glassColors.Add(glass.GradientStops[0].Color), "The four palettes must remain visually distinct.");
+            var deckBackground = ColorOf(Part<Border>(mira, "Frame").Background);
+            Check(deckBackground == mira.ChromeAppearance.DeviceCanvas && Contrast(ColorOf(skin.Foreground), deckBackground) >= 4.5 &&
+                ColorOf(Part<Border>(mira, "TitleBar").Background) == ColorOf((Brush)mira.FindResource("GeuttunBrushChromeTitleBar")),
+                "The native MiraBox chrome must update while the deck labels stay legible.");
             CheckWeatherIconContrast(clock, glass.GradientStops[2].Color, id);
+            if (id == "paper") Check(Contrast(ColorOf(search.BorderBrush), background) >= 3 &&
+                Contrast(ColorOf(search.BorderBrush), ColorOf(search.Background)) >= 3,
+                "The Paper search field boundary must be distinguishable from both surrounding surfaces.");
 
-            Focus(settings, done);
-            var focusBorder = Part<Border>(done, "FocusRing");
-            Check(done.IsKeyboardFocused && focusBorder.IsVisible && ColorOf(focusBorder.BorderBrush) == focus.Color,
-                "The focused settings button must draw the current focus ring.");
-            if (Directory.Exists(Path.Combine(profile, "captures")))
+            VerifyFocusStates(choice, id);
+            if (capture)
             {
-                Capture(settings, profile, id + "-settings");
-                Capture(manager, profile, id + "-manager");
+                if (id == "paper") Capture(mira, profile, id + "-mira-n4");
                 Click(finish);
                 clock.UpdateLayout();
                 Capture(clock, profile, id + "-clock");
@@ -200,30 +248,85 @@ internal static class WidgetThemeChecks
             "The themed forecast picker must still expose native ComboBox items.");
         cities.IsDropDownOpen = false;
 
-        controller.ThemeResources.Apply(WidgetTheme.Paper, highContrast: true);
-        await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-        Check(ColorOf(Part<Border>(clock, "Frame").Background) == SystemColors.WindowColor &&
-            ColorOf(search.Foreground) == SystemColors.WindowTextColor && ColorOf(done.Foreground) == SystemColors.HighlightTextColor &&
-            ColorOf(done.Background) == SystemColors.HighlightColor && !clock.HasWidgetBackdrop,
-            "The high-contrast overlay must use the Windows palette and a solid surface.");
-        CheckWeatherIconContrast(clock, SystemColors.WindowColor, "Windows high contrast");
-        controller.ThemeResources.Apply(WidgetTheme.Paper, highContrast: false);
+        var darkContrast = new WidgetSystemColors(Colors.Black, Colors.White, Colors.Black, Colors.Yellow, Colors.Black);
+        var lightContrast = new WidgetSystemColors(Colors.White, Colors.Black, Colors.White, Colors.Navy, Colors.White);
+        foreach (var (colors, name) in new[] { (darkContrast, "high-contrast-dark"), (lightContrast, "high-contrast-light") })
+        {
+            controller.ThemeResources.UpdateSystemColors(colors);
+            await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Check(ColorOf(Part<Border>(clock, "Frame").Background) == colors.Window && clock.ChromeAppearance.Canvas == colors.Window &&
+                ColorOf(search.Foreground) == colors.WindowText && ColorOf(done.Foreground) == colors.HighlightText &&
+                ColorOf(done.Background) == colors.Highlight && !clock.HasWidgetBackdrop,
+                "The refreshed high-contrast overlay must use the current system palette and a solid surface.");
+            var appearance = clock.ChromeAppearance;
+            controller.ThemeResources.UpdateSystemColors(colors with { });
+            Check(ReferenceEquals(clock.ChromeAppearance, appearance), "Unrelated notifications must not recreate the same palette.");
+            CheckWeatherIconContrast(clock, colors.Window, name);
+            VerifyFocusStates(ThemeChoice(manager, "페이퍼"), name);
+        }
+        controller.ThemeResources.UpdateSystemColors(null);
         Check((string)clock.FindResource("GeuttunThemeId") == "paper" && Part<Border>(clock, "Frame").Background is LinearGradientBrush,
             "Disabling the high-contrast overlay must return to the selected theme.");
 
-        Console.WriteLine("PASS all four themes update the same resident WPF widgets, manager and settings while placement editing remains active.");
-        Console.WriteLine("PASS generated glass, title/body/selection/button contrast, actual focus outlines and the Windows high-contrast palette.");
+        Console.WriteLine("PASS all four themes update the same resident WPF widgets, manager, settings and MiraBox chrome while preserving geometry, pinning, z-order, focus and placement editing.");
+        Console.WriteLine("PASS selected radio, row, tab and checkbox focus outlines, Paper input boundaries, and dark-to-light high-contrast refresh in real WPF controls.");
         Console.WriteLine("PASS rendered forecast uses cloudy and rainy icons that meet the 3:1 pixel contrast check in all four themes and high contrast.");
+
+        void VerifyFocusStates(RadioButton choice, string id)
+        {
+            var outlines = new (Window Window, Control Control, string Part, string Label)[]
+            {
+                (manager, choice, "ChoiceFrame", "radio"), (manager, row, "Row", "row"),
+                (settings, tab, "TabFrame", "tab"), (settings, check, "Indicator", "check"),
+                (settings, done, "Frame", "button")
+            };
+            foreach (var (window, control, selectionPart, label) in outlines)
+            {
+                Focus(manager, search);
+                var ring = Part<Border>(control, "FocusRing");
+                var selection = Part<Border>(control, selectionPart);
+                var border = ColorOf(selection.BorderBrush);
+                Check(!ring.IsVisible, "An unfocused control must not draw a focus ring.");
+                Focus(window, control);
+                Check(control.IsKeyboardFocused && ring.IsVisible && ring.BorderThickness.Left >= 2 &&
+                    ring.Margin.Left != 0 && ColorOf(ring.BorderBrush) == ColorOf((Brush)window.FindResource("GeuttunBrushChromeFocusRing")) &&
+                    Contrast(ColorOf(ring.BorderBrush), ColorOf(window.Background)) >= 3 && ColorOf(selection.BorderBrush) == border,
+                    $"The focused {label} must add a separate outline in {id} and preserve its selection border.");
+                if (capture) Capture(window, profile, id + "-" + label + "-focus");
+            }
+            Check(choice.IsChecked == true && row.IsSelected && tab.IsSelected && check.IsChecked == true,
+                "Focusing a selected control must preserve the selection.");
+        }
     }
+
+    private static JsonObject SavedPreferences(string profile) =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(profile, "widget-state.json")))!["Preferences"]!.AsObject();
 
     private static ProPigWindow FindWidget(Application app, string id) => app.Windows.OfType<ProPigWindow>()
         .Single(window => window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.Label} 위젯");
+
+    private static RadioButton ThemeChoice(Window manager, string label) => Visuals<RadioButton>(manager)
+        .Single(button => button.GroupName == "WidgetTheme" && Equals(button.Content, label));
 
     private static void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
     private static nint Handle(Window window) => new WindowInteropHelper(window).Handle;
 
     [DllImport("user32.dll")]
     private static extern nint SetFocus(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetActiveWindow();
+
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint hwnd, uint command);
+
+    private static nint[] WindowOrder(nint[] handles) => handles.OrderBy(handle =>
+    {
+        const uint previousWindow = 3; // GW_HWNDPREV
+        var index = 0;
+        for (var previous = GetWindow(handle, previousWindow); previous != 0; previous = GetWindow(previous, previousWindow)) index++;
+        return index;
+    }).ToArray();
 
     private static void Focus(Window window, Control control)
     {
