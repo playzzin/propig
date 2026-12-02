@@ -21,7 +21,7 @@ internal sealed partial class NativeMemo
     private Border? editorFrame;
     private Button? archiveButton;
     private bool composing, completingComposition, creating, confirming, failed, recoveryOpen, refreshingEditor;
-    private bool accountPending, accountHasCopy, accountReadOnly;
+    private bool accountPending, accountHasCopy, accountReadOnly, accountMissing;
     private int compositionRevision;
     internal bool InputInProgress => composing || completingComposition;
 
@@ -179,7 +179,8 @@ internal sealed partial class NativeMemo
                 return;
             }
             if (draft == null) return;
-            accountReadOnly = !creating && (note == null || note.IsArchived || note.IsChecklist);
+            accountMissing = !creating && note == null;
+            accountReadOnly = accountMissing || note?.IsArchived == true || note?.IsChecklist == true;
             editor.IsReadOnly = accountReadOnly || reviewComposition != null;
             if (note != null)
             {
@@ -189,6 +190,11 @@ internal sealed partial class NativeMemo
                 if (palette != null)
                     palette.SelectedItem = palette.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, note.Color));
                 if (editorFrame != null) editorFrame.BorderBrush = Swatch(note.Color);
+            }
+            else if (accountMissing)
+            {
+                previous = draft = LocalMemo.New(target.Id);
+                SyncEditorText();
             }
             UpdateEditorState();
         }
@@ -399,7 +405,8 @@ internal sealed partial class NativeMemo
                 errorStatus.Text = "이 PC에 메모를 저장했어요.";
                 return;
             }
-            var saved = store.Save(newNote, newNote with { Content = draft.Content, Color = draft.Color, OtherFields = draft.OtherFields }, creating: true);
+            var saved = store.Save(newNote, newNote with { Content = draft.Content, Color = draft.Color,
+                OtherFields = draft.OtherFields, RemoteFields = draft.RemoteFields }, creating: true);
             previous = draft = null;
             failed = false;
             openMemo(new(saved.Id, false));
@@ -451,7 +458,8 @@ internal sealed partial class NativeMemo
         saveStatus.Text = failed ? "저장 확인 필요" : draft.NeedsReview ? "이 PC의 변경 · 확인 필요" :
             HasPending || CurrentComposition != savedComposition ? "이 PC에 저장 중…" :
             InputInProgress ? "조합 중 · 확정된 본문 저장됨" : creating ? "입력하면 이 PC에 저장" :
-            accountPending ? "이 PC에 저장됨 · 계정 동기화 대기" : accountReadOnly ? "메모장 전체에서 확인할 수 있어요." :
+            accountPending ? "이 PC에 저장됨 · 계정 동기화 대기" : accountMissing ? "계정에서 이 메모가 삭제되었어요." :
+            accountReadOnly ? "메모장 전체에서 확인할 수 있어요." :
             accountHasCopy ? "이 PC와 계정에 저장됨" : "이 PC에 저장됨";
         PublishState(Split(draft.Content).Title, attention);
     }

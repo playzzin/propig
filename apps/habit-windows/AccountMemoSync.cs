@@ -13,6 +13,8 @@ internal sealed class AccountMemoSync : IDisposable
     private readonly Action checkSession;
     private readonly CancellationTokenSource lifetime = new();
     private readonly DispatcherTimer timer = new();
+    private readonly DispatcherTimer poll = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(30) };
+    private readonly HashSet<ProPigWindow> visibleWindows = [];
     private DateTimeOffset lastRefresh;
     private bool disposed, running, refresh, queued, refreshFailed;
     private string? retryId;
@@ -34,6 +36,10 @@ internal sealed class AccountMemoSync : IDisposable
             timer.Stop();
             _ = RunAsync();
         };
+        poll.Tick += (_, _) =>
+        {
+            if (!NeedsReconnect && !running && !refreshFailed) Refresh();
+        };
     }
 
     internal void CheckAccount()
@@ -47,6 +53,22 @@ internal sealed class AccountMemoSync : IDisposable
         if (!Store.Exists) return;
         // Only fetch account documents when a memo view requests them.
         Schedule(TimeSpan.FromMilliseconds(450));
+    }
+
+    internal void SetVisible(ProPigWindow window, bool visible)
+    {
+        if (disposed) return;
+        if (visible)
+        {
+            if (!visibleWindows.Add(window) || visibleWindows.Count != 1) return;
+            poll.Start();
+            Refresh();
+        }
+        else if (visibleWindows.Remove(window) && visibleWindows.Count == 0)
+        {
+            poll.Stop();
+            refresh = refreshFailed = false;
+        }
     }
 
     internal void Refresh(bool force = false, string? retry = null)
@@ -107,7 +129,7 @@ internal sealed class AccountMemoSync : IDisposable
         {
             var auth = error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden };
             retryConnection = !auth;
-            refreshFailed = pull && !auth;
+            refreshFailed = pull && !auth && visibleWindows.Count != 0;
             SetStatus(auth ? "계정 연결을 확인해 주세요. 변경은 이 PC에 저장됩니다." :
                 "계정 동기화를 기다리고 있어요. 변경은 이 PC에 저장됩니다.", auth);
         }
@@ -131,6 +153,8 @@ internal sealed class AccountMemoSync : IDisposable
     {
         disposed = true;
         timer.Stop();
+        poll.Stop();
+        visibleWindows.Clear();
         Store.Changed -= OnChanged;
         lifetime.Cancel();
         lifetime.Dispose();

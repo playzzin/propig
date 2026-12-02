@@ -1902,7 +1902,8 @@ internal static partial class WidgetSessionChecks
                 await CloseNote(firstNote);
                 Check(Notes().Single() == secondNote, "Closing a note must leave other notes open.");
                 Check(store.ReadOrUpdate().MemosToRestore(FixtureUid).SequenceEqual([secondTarget]) &&
-                    Visuals<TextBlock>(manager).Any(label => label.IsVisible && label.Text == $"‘{firstNote.SurfaceName}’ 창을 닫았어요."),
+                    Visuals<TextBlock>(manager).Any(label => label.IsVisible &&
+                        label.Text == $"‘{firstNote.SurfaceName}’ 창을 닫았어요. 이 PC에만 저장됨"),
                     "Only a confirmed close removes the selection and offers the named note in the manager.");
                 ClickButton(NamedButton(manager, firstNote.SurfaceName + " 다시 열기"));
                 var reopenedNote = Notes().Single(window => window != secondNote);
@@ -2204,9 +2205,11 @@ internal static partial class WidgetSessionChecks
                 var notes = app.Windows.OfType<ProPigWindow>().Where(note => note.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal)).ToArray();
                 foreach (var (target, index) in RestartNotes.Select((target, index) => (target, index)))
                 {
-                    await WaitFor(() => notes.Any(w => MemoView(w) is { IsReady: true } view && view.NoteId == target.Id),
+                    bool IsTarget(ProPigWindow window) =>
+                        window.Content is ContentControl { Content: NativeMemo { IsReady: true } view } && view.NoteId == target.Id;
+                    await WaitFor(() => notes.Any(IsTarget),
                         "The account must restore the right native memo document and creation route.");
-                    var note = notes.Single(w => MemoView(w).NoteId == target.Id);
+                    var note = notes.Single(IsTarget);
                     Check(PixelBounds(note).SequenceEqual(expected[index]), "Both note windows must return to their own original physical bounds.");
                     if (phase == "restore") await CloseNote(note);
                 }

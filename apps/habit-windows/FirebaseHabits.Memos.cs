@@ -185,7 +185,7 @@ internal sealed class MemoFirestore(HttpClient http, string origin, string datab
         note = note with { Content = Text("content") ?? "", Color = color, IsPinned = Flag("isPinned"), IsArchived = Flag("isArchived"),
             UpdatedAt = updated.ValueKind == JsonValueKind.Number ? updated.GetDouble() : 0 };
         foreach (var key in new[] { "id", "content", "color", "isPinned", "isArchived", "updatedAt" }) fields.Remove(key);
-        return note with { OtherFields = fields };
+        return note with { RemoteFields = fields };
     }
 
     private static double ReadTimestamp(string? value) => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
@@ -216,10 +216,10 @@ internal sealed class MemoFirestore(HttpClient http, string origin, string datab
         patch.Add("isArchived", new { booleanValue = note.IsArchived });
         foreach (var (field, fallback) in new (string, double)[] { ("x", 120), ("y", 120), ("w", 280), ("h", 240), ("zIndex", 1) })
         {
-            var value = note.OtherFields?.GetValueOrDefault(field);
+            var value = note.Fields?.GetValueOrDefault(field);
             patch.Add(field, new { doubleValue = value is { ValueKind: JsonValueKind.Number } number ? number.GetDouble() : fallback });
         }
-        if (note.OtherFields is not { } extras) return;
+        if (note.Fields is not { } extras) return;
         foreach (var field in new[] { "tags", "memoType", "checklistItems", "priority", "reminderAt", "reminderAcknowledgedAt" })
             if (extras.TryGetValue(field, out var value)) patch.Add(field, EncodeField(value));
     }

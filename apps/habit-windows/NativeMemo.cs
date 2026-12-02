@@ -110,6 +110,8 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
             {
                 account.StatusChanged += UpdateConnectionStatus;
                 owner.Activated += RefreshAccount;
+                owner.IsVisibleChanged += ObserveAccount;
+                account.SetVisible(owner, owner.IsVisible);
                 UpdateConnectionStatus();
                 account.Refresh();
             }
@@ -276,6 +278,8 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
 
     private void RefreshAccount(object? sender, EventArgs args) => account?.Refresh();
 
+    private void ObserveAccount(object sender, DependencyPropertyChangedEventArgs args) => account?.SetVisible(owner, owner.IsVisible);
+
     private void UpdateConnectionStatus()
     {
         connectionStatus.Text = account?.Status ?? "";
@@ -361,6 +365,8 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         if (account != null)
         {
             owner.Activated -= RefreshAccount;
+            owner.IsVisibleChanged -= ObserveAccount;
+            account.SetVisible(owner, false);
             account.StatusChanged -= UpdateConnectionStatus;
         }
         lifetime.Cancel();

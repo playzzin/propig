@@ -236,7 +236,7 @@ internal sealed class AccountMemoStore(string directory, string uid)
                 if (note == null || revisions.GetValueOrDefault(id) is { } row && (row.Pending || row.Conflict || row.Recovery)) continue;
                 if (journal.Notes.TryGetValue(id, out var existing) &&
                     MemoFields.From(existing) == MemoFields.From(note) && existing.UpdatedAt == note.UpdatedAt &&
-                    JsonSerializer.Serialize(existing.OtherFields) == JsonSerializer.Serialize(note.OtherFields) &&
+                    JsonSerializer.Serialize(existing.Fields) == JsonSerializer.Serialize(note.Fields) &&
                     !revisions[id].AwaitingPresence) continue;
                 Put(journal, note, new(MemoFields.From(note), NewId(), false, false));
                 changed = true;

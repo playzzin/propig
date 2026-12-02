@@ -10,12 +10,16 @@ internal sealed record LocalMemo(string Id, string Content, string Color, bool I
 {
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? OtherFields { get; init; }
+    // A Firestore field name can equal one of this record's JSON properties.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, JsonElement>? RemoteFields { get; init; }
     public bool NeedsReview { get; init; }
 
-    internal bool IsChecklist => OtherFields?.GetValueOrDefault("memoType") is { ValueKind: JsonValueKind.String } type &&
+    internal Dictionary<string, JsonElement>? Fields => RemoteFields ?? OtherFields;
+    internal bool IsChecklist => Fields?.GetValueOrDefault("memoType") is { ValueKind: JsonValueKind.String } type &&
         type.GetString() == "checklist";
     internal IEnumerable<JsonElement> ExtraItems(string key) =>
-        OtherFields?.GetValueOrDefault(key) is { ValueKind: JsonValueKind.Array } value ? value.EnumerateArray() : [];
+        Fields?.GetValueOrDefault(key) is { ValueKind: JsonValueKind.Array } value ? value.EnumerateArray() : [];
 
     internal static LocalMemo New(string id) => new(id, "", "sun", false, false, 0);
 }

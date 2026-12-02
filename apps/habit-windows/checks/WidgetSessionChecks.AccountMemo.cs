@@ -19,6 +19,7 @@ internal static partial class WidgetSessionChecks
     private sealed record MemoFixture(string Uid, string? Origin, string? Project, string? Token);
     private const string AccountCommand = "--widget-account-memo-phase";
     private const string WebNote = "web-note_2026";
+    private const string OpenWebNote = "watched-web-note";
     private const string LocalNote = "offline-native-note";
     private const string LegacyPending = "legacy-pending";
     private const string LegacyCached = "legacy-cached";
@@ -52,7 +53,7 @@ internal static partial class WidgetSessionChecks
     }
 
     internal static void RunAccountMemoOnIsolatedDesktop(string phase, string profile) =>
-        DesktopLayerChecks.RunOnFixtureDesktop($"{AccountCommand} {phase} \"{profile}\"");
+        DesktopLayerChecks.RunOnFixtureDesktop($"{AccountCommand} {phase} \"{profile}\"", timeout: 90_000);
 
     internal static void RunAccountMemoPhase(string phase, string profile)
     {
@@ -64,7 +65,7 @@ internal static partial class WidgetSessionChecks
         var fixture = JsonSerializer.Deserialize<MemoFixture>(File.ReadAllText(Path.Combine(profile, "memo-fixture.json")))!;
         if (fixture.Origin != null)
         {
-            Check(phase is "online" or "offline" or "reconnect" or "other-account" && DesktopLayerChecks.OnFixtureDesktop() &&
+            Check(phase is "online" or "offline" or "reconnect" or "other-account" or "watch-web" && DesktopLayerChecks.OnFixtureDesktop() &&
                 Uri.TryCreate(fixture.Origin, UriKind.Absolute, out var uri) && uri is { Scheme: "http", Host: "127.0.0.1",
                     AbsolutePath: "/", Query: "", Fragment: "", UserInfo: "" } &&
                 fixture.Project?.StartsWith("demo-", StringComparison.Ordinal) == true && fixture.Project.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') &&
@@ -195,7 +196,7 @@ internal static partial class WidgetSessionChecks
     private sealed class MemoTestTransport : DelegatingHandler
     {
         internal bool Offline, LoseNextCommit;
-        internal int LostCommits, SuccessfulCommits;
+        internal int LostCommits, SuccessfulCommits, SuccessfulQueries;
 
         internal MemoTestTransport() : base(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { }
 
@@ -203,6 +204,8 @@ internal static partial class WidgetSessionChecks
         {
             if (Offline) throw new HttpRequestException("Synthetic offline boundary.");
             var response = await base.SendAsync(request, cancel);
+            if (response.IsSuccessStatusCode && request.RequestUri!.AbsolutePath.EndsWith(":runQuery", StringComparison.Ordinal))
+                SuccessfulQueries++;
             if (!response.IsSuccessStatusCode || !request.RequestUri!.AbsolutePath.EndsWith(":commit", StringComparison.Ordinal)) return response;
             SuccessfulCommits++;
             if (!LoseNextCommit) return response;
@@ -334,6 +337,9 @@ internal static partial class WidgetSessionChecks
                 Check(Visuals<Button>(MemoView(list)).Any(b => AutomationProperties.GetName(b) == "Web created memo 열기") &&
                     Visuals<Button>(MemoView(list)).Any(b => AutomationProperties.GetName(b) == "Web checklist 메모장 전체에서 열기"),
                     "The native list must show web memo and checklist entry points.");
+                Check(store.Read()[WebNote] is { NeedsReview: false, RemoteFields: { } fields } &&
+                    fields["NeedsReview"].GetString() == "a web extension field" && fields["UpdatedAt"].ValueKind == JsonValueKind.String,
+                    "Additional web fields must not change journal metadata even when their names match.");
                 var online = await Open(WebNote);
                 Check(MemoText(online).Text == "Web created memo", "The native editor must display the same document.");
                 transport.LoseNextCommit = true;
@@ -380,6 +386,26 @@ internal static partial class WidgetSessionChecks
                 await WaitFor(() => MemoView(List()).IsReady, "The guest list must open on its own profile after sign-out.");
                 Check(new GuestMemoStore(profile).Read().Count == 0, "Account notes must not enter the guest journal.");
                 Console.WriteLine("PASS second Auth account and signed-out guest have isolated native memo journals.");
+                return;
+            case "watch-web":
+                await WaitFor(() => HasBody(OpenWebNote, "Before web edit"), "The watched web memo must be cached.");
+                var watched = await Open(OpenWebNote);
+                var watchedInput = MemoText(watched);
+                var active = watched.IsActive;
+                var listActive = list.IsActive;
+                File.WriteAllText(Path.Combine(profile, "watch-ready"), "");
+                await WaitFor(() => watchedInput.Text == "Changed from web" &&
+                    Visuals<Button>(MemoView(list)).Any(b => AutomationProperties.GetName(b) == "Changed from web 열기"),
+                    "The WPF list and editor must show the web update without a refresh or focus change.", seconds: 36);
+                File.WriteAllText(Path.Combine(profile, "watch-updated"), "");
+                await WaitFor(() => !store.Read().ContainsKey(OpenWebNote) && watchedInput.IsReadOnly &&
+                    watchedInput.Text.Length == 0 && !Visuals<Button>(MemoView(list))
+                        .Any(b => AutomationProperties.GetName(b) == "Changed from web 열기"),
+                    "Both WPF views must reflect web deletion without a refresh or focus change.", seconds: 36);
+                Check(watched.IsActive == active && list.IsActive == listActive,
+                    "Neither operation may need focus changes to reconcile.");
+                Check(transport.SuccessfulQueries == 3, "The two open Windows must share the initial refresh and the two automatic polls.");
+                Console.WriteLine("PASS web edit and delete reached both open WPF windows without manual refresh or focus changes.");
                 return;
             default: throw new ArgumentException("Unknown account fixture phase.");
         }

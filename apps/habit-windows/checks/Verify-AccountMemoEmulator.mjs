@@ -1,13 +1,14 @@
 // Uses the same Firebase client SDK and stickyNotes document path as the web app.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } from 'firebase/auth';
 import {
-  collection, connectFirestoreEmulator, doc, getDocFromServer, getDocsFromServer,
+  collection, connectFirestoreEmulator, deleteDoc, doc, getDocFromServer, getDocsFromServer,
   getFirestore, serverTimestamp, setDoc, terminate, updateDoc,
 } from 'firebase/firestore';
 
@@ -30,15 +31,47 @@ async function connect(label) {
   return { db, user, notes: collection(db, 'users', user.uid, 'stickyNotes') };
 }
 
-async function windows(phase, user) {
+async function windowsArguments(phase, user) {
   await writeFile(join(profile, 'memo-fixture.json'), JSON.stringify({
     Uid: user.uid, Origin: 'http://127.0.0.1:' + firestorePort, Project: project, Token: await user.getIdToken(),
   }));
-  const result = spawnSync(dotnet, [resolve(dll), '--widget-account-memo-emulator', phase, profile], {
+  return [resolve(dll), '--widget-account-memo-emulator', phase, profile];
+}
+
+async function windows(phase, user) {
+  const result = spawnSync(dotnet, await windowsArguments(phase, user), {
     stdio: 'inherit', windowsHide: true, timeout: 65_000,
   });
   if (result.error) throw result.error;
   assert.equal(result.status, 0, 'Windows failed phase ' + phase);
+}
+
+async function watchWebEdits(owner) {
+  const watched = doc(owner.notes, 'watched-web-note');
+  await setDoc(watched, { content: 'Before web edit', updatedAt: serverTimestamp() });
+  const child = spawn(dotnet, await windowsArguments('watch-web', owner.user), { stdio: 'inherit', windowsHide: true });
+  const exited = new Promise((resolveExit, reject) => {
+    child.once('error', reject);
+    child.once('exit', resolveExit);
+  });
+  async function stage(name) {
+    const deadline = Date.now() + 38_000;
+    while (Date.now() < deadline && child.exitCode === null) {
+      try { await access(join(profile, name)); return; }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      await delay(100);
+    }
+    throw new Error('Windows did not complete ' + name);
+  }
+  try {
+    await stage('watch-ready');
+    await updateDoc(watched, { content: 'Changed from web', updatedAt: serverTimestamp() });
+    await stage('watch-updated');
+    await deleteDoc(watched);
+    assert.equal(await exited, 0, 'Windows failed the live web memo check');
+  } finally {
+    if (child.exitCode === null) await exited;
+  }
 }
 
 try {
@@ -47,7 +80,8 @@ try {
   const memo = doc(first.notes, 'web-note_2026');
   const checklist = doc(first.notes, 'web-checklist');
   const extra = { tags: ['web-tag'], color: 'sky', priority: 'high', x: 19, isPinned: true,
-    isArchived: false, otherWebField: { preserved: 'this is fixture data' } };
+    isArchived: false, otherWebField: { preserved: 'this is fixture data' }, NeedsReview: 'a web extension field',
+    UpdatedAt: 'a web extension field with the same spelling as the local journal property' };
   await setDoc(memo, { ...extra, content: 'Web created memo', createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   await setDoc(checklist, { content: 'Web checklist', memoType: 'checklist',
     checklistItems: [{ id: 'item', text: 'one', isChecked: true, comments: [] }],
@@ -80,6 +114,7 @@ try {
   assert.equal(recovery.length, 1);
   assert.notEqual(recovery[0].id, memo.id);
   await windows('other-account', other.user);
+  await watchWebEdits(first);
   console.log('PASS Firebase web SDK round trip across fresh WPF processes, field isolation, permissions and conflict copy.');
 } finally {
   for (const { app, db } of applications) {
