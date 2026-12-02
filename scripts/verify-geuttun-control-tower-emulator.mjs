@@ -557,10 +557,10 @@ try {
   await tabA(pc3Now, { theme: 'calm' });
   assert.deepEqual((await latestOpen(pc3Id, 'device')).changes, { accent: 'sky' }, 'reverting the theme leaves the other tab\'s accent');
   const keptOpen = await latestOpen(pc3Id, 'device');
-  await assert.rejects(tabA(pc3Now, { theme: 'paper' }), (error) => error instanceof control.IncompatibleAccentError,
-    'paper does not allow the pending sky: refused instead of clearing or keeping a broken pair');
+  await assert.rejects(tabA(pc3Now, { theme: 'paper', accent: 'sky' }), (error) => error instanceof control.IncompatibleAccentError,
+    'an accent the user sent that the theme does not allow is refused');
   assert.equal((await latestOpen(pc3Id, 'device')).id, keptOpen.id, 'the refused submission leaves the pending request');
-  console.log('PASS review2 1: a theme-only submission keeps another tab\'s accent; a clashing pair is refused');
+  console.log('PASS review2 1: a theme-only submission keeps another tab\'s accent; a clashing pair the user sent is refused');
 
   // 3. Version order: the device moved to settingsVersion 1 and a new pending request is on 1.
   assert.equal(await pc3.apply(keptOpen.id), 'applied');
@@ -600,8 +600,11 @@ try {
   const clock3b = await readWidget(web, pc3Id, 'clock');
   await assert.rejects(widgetSubmit(web, clock3, { opacity: 50 }), (error) => error instanceof control.StaleEditError, 'an edit from the old copy version is stale');
   await widgetSubmit(web, clock3b, { themeOverride: { accent: 'rose' } });
-  await assert.rejects(widgetSubmit(web2, clock3b, { themeOverride: { theme: 'paper' } }), (error) => error instanceof control.IncompatibleAccentError,
-    'a widget theme that does not allow the pending accent is refused');
+  await assert.rejects(widgetSubmit(web2, clock3b, { themeOverride: { theme: 'paper', accent: 'rose' } }), (error) => error instanceof control.IncompatibleAccentError,
+    'a widget theme with an accent the user sent that it does not allow is refused');
+  const themeOnlyPaper = await widgetSubmit(web2, clock3b, { themeOverride: { theme: 'paper' } });
+  assert.deepEqual(themeOnlyPaper.changes.themeOverride, { theme: 'paper' },
+    'a theme-only change returns the latest pending accent (rose) to inherit only because paper does not allow it');
   console.log('PASS review2 4: a cleared override stays cleared under a later theme-only change; forms show what devices keep');
 
   // 5. Backup: whole names with spaced paths or phone numbers are masked; other text keeps the rest.
@@ -628,6 +631,83 @@ try {
   }
   for (const safe of ['DESKTOP-STUDIO', '업무용 PC 2', 'Galaxy S25', 'OLD-LAPTOP']) assert.ok(!control.isUnsafeName(safe), 'safe name: ' + safe);
   console.log('PASS review2 5: names with spaced paths or phone numbers are masked whole; free text masks quoted paths and international numbers');
+
+  // --- 13. Third Codex review (6145120536) ----------------------------------------------------
+  // 1. calm/violet. Tab A sends mint (allowed by calm and neon-glass); tab B changed only the theme to
+  // neon-glass. The accent is judged on the latest value in the transaction: mint stays.
+  const pc4Id = hexId();
+  const pc4 = new FakeDevice(pcDb, pc4Id, 'windows');
+  await setDoc(pc4.ref, deviceDoc('windows', { theme: 'calm', accent: 'violet', settingsVersion: 0 }));
+  await setDoc(doc(pc4.ref, 'widgets', 'clock'), widgetDoc({ themeOverride: { theme: 'calm', accent: 'violet' } }));
+  const pc4Device = async () => devices.readDevice(pc4Id, (await getDoc(doc(web, 'users', uid, 'devices', pc4Id))).data());
+  const pc4Submit = (db, record, edits) => control.submitControlRequest(db, uid, pc4Id, { target: 'device', baseVersion: record.settingsVersion }, edits, deviceOriginal(record));
+  const pc4Start = await pc4Device();
+  assert.equal(theme.isAccentAllowed('neon-glass', 'violet'), false);
+  assert.equal(theme.isAccentAllowed('neon-glass', 'mint'), true);
+  await pc4Submit(web, pc4Start, { accent: 'mint' });
+  const themeOnly4 = await pc4Submit(web2, pc4Start, { theme: 'neon-glass' });
+  assert.deepEqual(themeOnly4.changes, { accent: 'mint', theme: 'neon-glass' }, 'the other tab\'s compatible mint is kept');
+  await assert.rejects(pc4Submit(web, pc4Start, { accent: 'violet' }), (error) => error instanceof control.IncompatibleAccentError,
+    'explicitly choosing violet under the pending neon-glass is refused');
+  assert.equal(await pc4.apply(themeOnly4.requestId), 'applied');
+  assert.deepEqual((await pc4Device()).theme, { theme: 'neon-glass', accent: 'mint' }, 'the device stores neon-glass with mint');
+  // Without another tab: the stored violet is not allowed by neon-glass, so it returns to inherit.
+  const pc5Id = hexId();
+  const pc5 = new FakeDevice(pcDb, pc5Id, 'windows');
+  await setDoc(pc5.ref, deviceDoc('windows', { theme: 'calm', accent: 'violet', settingsVersion: 0 }));
+  const pc5Start = devices.readDevice(pc5Id, (await getDoc(doc(web, 'users', uid, 'devices', pc5Id))).data());
+  const pc5Reset = await control.submitControlRequest(web, uid, pc5Id, { target: 'device', baseVersion: 0 }, { theme: 'neon-glass' }, deviceOriginal(pc5Start));
+  assert.deepEqual(pc5Reset.changes, { theme: 'neon-glass', accent: null }, 'a stored accent the new theme does not allow returns to inherit');
+  assert.equal(await pc5.apply(pc5Reset.requestId), 'applied');
+  // Widget override: same rule.
+  const clock4 = await readWidget(web, pc4Id, 'clock');
+  const widget4 = (db, copy, edits) => control.submitControlRequest(db, uid, pc4Id, { target: 'widget', widgetId: 'clock', baseVersion: copy.version }, edits,
+    { monitor: copy.monitor, x: copy.x, y: copy.y, width: copy.width, height: copy.height, layer: copy.layer, locked: copy.locked,
+      opacity: copy.opacity, scale: copy.scale, items: copy.items, themeOverride: copy.themeOverride });
+  await widget4(web, clock4, { themeOverride: { accent: 'mint' } });
+  const widgetThemeOnly = await widget4(web2, clock4, { themeOverride: { theme: 'neon-glass' } });
+  assert.deepEqual(widgetThemeOnly.changes.themeOverride, { accent: 'mint', theme: 'neon-glass' }, 'widget: the other tab\'s mint is kept');
+  assert.equal(await pc4.apply(widgetThemeOnly.requestId), 'applied');
+  assert.deepEqual((await readWidget(web, pc4Id, 'clock')).themeOverride, { theme: 'neon-glass', accent: 'mint' });
+  console.log('PASS review3 1: a theme-only change keeps another tab\'s compatible accent (device and widget); only a clashing latest accent returns to inherit');
+
+  // 2. Minimap: tab B edited x; tab A's height 190 arrives; B presses Shift+Up once from the shown 190.
+  const clock5 = await readWidget(web, pc4Id, 'clock'); // 40, 40, 320 x 180
+  const copyPlacement = control.placementOf(clock5);
+  const valuesB = { x: 50 }; // B's session so far
+  await widget4(web, clock5, { height: 190 });
+  const pendingPlacement = control.requestedPlacement(clock5, (await latestOpen(pc4Id, 'widget')).changes);
+  const shownB = { ...pendingPlacement, ...valuesB };
+  assert.equal(shownB.height, 190, 'B shows the height that arrived');
+  const nextB = control.nudgePlacement(shownB, 'ArrowUp', true, 10);
+  assert.equal(nextB.height, 180, 'the step starts from the shown 190');
+  const changedB = Object.fromEntries(Object.keys(control.placementChanges(shownB, nextB)).map(key => [key, nextB[key]]));
+  const sentB = await widget4(web2, clock5, { ...valuesB, ...changedB });
+  assert.deepEqual(sentB.changes, { x: 50 }, 'height set back to the copy value replaces the pending 190 and is then dropped');
+  assert.equal(await pc4.apply(sentB.requestId), 'applied');
+  const clock5After = await readWidget(web, pc4Id, 'clock');
+  assert.deepEqual([clock5After.x, clock5After.height], [50, copyPlacement.height], 'stored height is 180, not 170 or 190');
+  console.log('PASS review3 2: keyboard resize starts from the shown height and a revert to the copy value is kept as an edit');
+
+  // 3. Backup: quotes mixed inside a quoted path; the whole quoted span is masked.
+  await updateDoc(pc4.ref, { osVersion: 'OS "/home/qa/John\'s Private Folder/pay.txt" 1.0' });
+  const backup4 = control.buildGeuttunBackup(await control.collectGeuttunBackup(web, uid, exportedAt));
+  assert.equal(backup4.devices.find(entry => entry.id === pc4Id).osVersion, 'OS ' + control.BACKUP_REDACTED + ' 1.0');
+  assert.ok(!JSON.stringify(backup4).includes('Private Folder'), 'no part of the quoted path remains');
+  const cases = [
+    ['OS "/home/qa/John\'s Private Folder/pay.txt" 1.0', 'OS [제외됨] 1.0'],
+    ["a 'C:\\My \"x\" dir\\f.txt' b", 'a [제외됨] b'],
+    ['\u201c~/내 문서/x\'s y\u201d 끝', '[제외됨] 끝'],
+    ['\u300cC:\\a b\u300d z', '[제외됨] z'],
+    ['x `\\\\srv\\share\\a "b" c` y', 'x [제외됨] y'],
+    ['see /Users/kim/a b c', 'see [제외됨]'],
+    ['"unclosed /home/x y', '[제외됨]'],
+    ['John\'s PC "/home/a b" ok', 'John\'s PC [제외됨] ok'],
+    ['go https://x.test/a?b now', 'go [제외됨] now'],
+    ['Windows 10.0.26100', 'Windows 10.0.26100'],
+  ];
+  for (const [input, expected] of cases) assert.equal(control.redactBackupText(input), expected, 'redact ' + input);
+  console.log('PASS review3 3: quoted paths are masked to their matching closing quote, mixed and nested quotes included; unclosed ones to the end');
 
   // Change summaries used by the history list.
   assert.equal(control.describeChanges({ monitor: 'DISPLAY3', x: 1, width: 2 }), '위치·크기');

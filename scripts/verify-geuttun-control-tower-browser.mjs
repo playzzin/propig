@@ -55,6 +55,7 @@ const pcId = hexId();
 const legacyId = hexId();
 const phoneId = hexId();
 const tabletId = hexId();
+const slateId = hexId();
 const pcRef = doc(owner, 'users', uid, 'devices', pcId);
 const screens = [
   { id: 'scr-primary-0001', name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 2560, height: 1440 }, workArea: { x: 0, y: 0, width: 2560, height: 1392 }, scale: 1.25 },
@@ -84,7 +85,8 @@ const device = (kind, overrides) => ({
   await setDoc(doc(owner, 'users', uid, 'devices', legacyId), device('windows', { reportedName: 'OLD-LAPTOP', capabilities: ['widget-layout'], widgetCount: 2 }));
   await setDoc(doc(owner, 'users', uid, 'devices', legacyId, 'widgets', 'todo'), widget({ schemaVersion: 1, kind: 'todo', monitor: null, x: 100, y: 120 }));
   await setDoc(doc(owner, 'users', uid, 'devices', phoneId), device('android', { widgetCount: 1 }));
-  // Two-tab regression device: theme calm, accent mint.
+  // Two-tab regression devices: calm/mint and calm/violet (violet is not allowed by neon-glass).
+  await setDoc(doc(owner, 'users', uid, 'devices', slateId), device('android', { reportedName: 'Galaxy Tab S', widgetCount: 0, theme: 'calm', accent: 'violet', settingsVersion: 0 }));
   await setDoc(doc(owner, 'users', uid, 'devices', tabletId), device('android', { reportedName: 'Galaxy Tab', widgetCount: 0, theme: 'calm', accent: 'mint', settingsVersion: 0 }));
   await setDoc(doc(owner, 'users', uid, 'devices', phoneId, 'widgets', 'summary'), widget({ kind: 'summary', monitor: null, x: 0, y: 0, width: 250, height: 110, items: ['habit', 'todo'] }));
 }
@@ -283,7 +285,7 @@ try {
       await page.getByText('연결된 기기').first().waitFor({ timeout: 30_000 });
       await page.waitForFunction(() => !document.body.innerText.includes('…'), null, { timeout: 20_000 }).catch(() => {});
       const text = await page.locator('#content-area').innerText();
-      assert.match(text, /연결된 기기\s*3 \/ 4/);
+      assert.match(text, /연결된 기기\s*4 \/ 5/);
       assert.match(text, /오래 연결되지 않은 기기\s*1/);
       assert.match(text, /OLD-LAPTOP/);
       const header = await page.locator('#header').innerText();
@@ -449,6 +451,61 @@ try {
         await second.close();
       });
 
+      await check('review3 1: two tabs — a theme-only change keeps the compatible accent the other tab sent', async () => {
+        const second = await context.newPage();
+        const pendingDevice = async () => (await getDocs(query(collection(owner, 'users', uid, 'devices', slateId, 'changeRequests'), where('target', '==', 'device')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        const themeSection = (tab) => tab.locator('section', { has: tab.getByRole('heading', { name: '기기 테마' }) });
+        for (const tab of [page, second]) {
+          await tab.goto(detail(slateId), { waitUntil: 'domcontentloaded' });
+          await themeSection(tab).getByRole('combobox', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+        }
+        // Tab B changes only the theme: violet is hidden in its select, which is not a choice.
+        await themeSection(second).getByRole('combobox', { name: '기기 테마' }).selectOption('neon-glass');
+        await themeSection(second).getByText(/보라 강조색은 네온 글래스 테마에서 쓸 수 없습니다/).waitFor();
+        // Tab A sends mint, allowed by both themes.
+        await themeSection(page).getByRole('combobox', { name: '강조색' }).selectOption('mint');
+        await themeSection(page).getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await page.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        assert.deepEqual((await pendingDevice()).changes, { accent: 'mint' });
+        await themeSection(second).getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await second.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.deepEqual((await pendingDevice()).changes, { accent: 'mint', theme: 'neon-glass' }, 'mint is not reset to null');
+        await second.close();
+      });
+
+      await check('review3 2: two tabs — Shift+Up starts from the height shown after the other tab\'s request', async () => {
+        const second = await context.newPage();
+        for (const tab of [page, second]) {
+          await tab.goto(detail(pcId), { waitUntil: 'domcontentloaded' });
+          await tab.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
+        }
+        const clockIn = (tab) => tab.locator('svg[role="group"] g[aria-label^="시계·날씨"]');
+        const pendingClock = async () => (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', 'clock')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        const copyHeight = (await getDoc(doc(owner, 'users', uid, 'devices', pcId, 'widgets', 'clock'))).data().height;
+        // Tab A starts editing y.
+        await clockIn(page).focus();
+        await page.keyboard.press('ArrowDown');
+        // Tab B asks for the copy height + 10.
+        await clockIn(second).focus();
+        await second.keyboard.press('Shift+ArrowDown');
+        await second.keyboard.press('Enter');
+        await second.getByText(/시계·날씨 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        await page.getByText(new RegExp(`시계·날씨 초안: .* × ${copyHeight + 10}`)).first().waitFor({ timeout: 15_000 });
+        // Tab A presses Shift+Up once: from the shown copy+10 back to the copy height.
+        await clockIn(page).focus();
+        await page.keyboard.press('Shift+ArrowUp');
+        await page.getByText(new RegExp(`시계·날씨 초안: .* × ${copyHeight}$`)).first().waitFor({ timeout: 15_000 }).catch(() => {});
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.body.innerText.includes('위치·크기 요청을 보냈습니다'));
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        const pending = await pendingClock();
+        assert.equal(pending.changes.height, undefined, 'the height is back at the copy value (not copy - 10, not copy + 10)');
+        assert.equal(pending.changes.y, 50, 'tab A\'s y edit is sent');
+        await second.close();
+      });
     }
 
     await check(`${tag} stage-1 PC: widget coordinates fallback and no widget theme`, async () => {
@@ -491,7 +548,7 @@ try {
         await new Promise(resolve => setTimeout(resolve, 800));
         assert.deepEqual((await pendingDevice()).changes, { theme: 'minimal', accent: 'sky' }, 'the accent is not reset');
         await section.getByRole('combobox', { name: '기기 테마' }).selectOption('paper');
-        await section.getByText(/강조색은 종이 테마에서 쓸 수 없어 상속으로 바꿨습니다/).waitFor();
+        await section.getByText(/하늘 강조색은 종이 테마에서 쓸 수 없습니다/).waitFor();
         await section.getByRole('button', { name: '기기 테마 요청 보내기' }).click();
         await new Promise(resolve => setTimeout(resolve, 1500));
         assert.deepEqual((await pendingDevice()).changes, { theme: 'paper' }, 'an accent paper does not allow returns to inherit');
@@ -602,7 +659,7 @@ try {
       await download.saveAs(file);
       const backup = JSON.parse(await readFile(file, 'utf8'));
       assert.equal(backup.format, 'geuttun-settings-backup');
-      assert.equal(backup.devices.length, 4);
+      assert.equal(backup.devices.length, 5);
       assert.equal(backup.devices.find(entry => entry.id === pcId).displays.length, 3);
       assert.doesNotMatch(JSON.stringify(backup), /:\/\/|token/i);
       await page.getByText(/백업 파일을 만들었습니다/).waitFor();

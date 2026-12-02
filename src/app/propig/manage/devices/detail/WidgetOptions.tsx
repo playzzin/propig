@@ -97,7 +97,9 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
       const override: { theme?: GeuttunThemeId | null; accent?: string | null } = {};
       if (changed('theme', theme === initial.theme)) override.theme = (theme || null) as GeuttunThemeId | null;
       const nextAccent = accent && allowedAccents.includes(accent) ? accent : '';
-      if (changed('accent', nextAccent === initial.accent)) override.accent = nextAccent || null;
+      // Only an explicit choice: an allowed accent, or 상속 picked by the user.
+      const accentChoice = accent === '' || allowedAccents.includes(accent);
+      if (accentChoice && changed('accent', nextAccent === initial.accent)) override.accent = nextAccent || null;
       if (Object.keys(override).length) edits.themeOverride = override;
     }
     return edits;
@@ -125,15 +127,14 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
     }
   }
 
-  /** Changing the theme keeps the accent when the new theme allows it. */
+  /**
+   * Changing the theme only changes the theme. An accent the new theme does not allow is hidden in
+   * the select but not sent; the transaction checks the latest accent and returns it to inherit
+   * only when the new theme does not allow it.
+   */
   function chooseTheme(next: string) {
     setTheme(next);
     touch('theme');
-    const nextTheme = resolveGeuttunTheme({ widget: next ? { theme: next as GeuttunThemeId } : null, device: device.theme, account: accountTheme }).theme;
-    if (accent && !accentsForTheme(nextTheme).includes(accent)) {
-      setAccent('');
-      touch('accent');
-    }
   }
 
   function addItem() {

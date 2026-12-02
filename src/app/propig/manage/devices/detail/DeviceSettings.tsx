@@ -54,18 +54,19 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
   const allowed = accentsForTheme(chosen.theme);
   const accountName = accountTheme?.theme ? themeLabels[accountTheme.theme] : `${themeLabels[current.theme]}(그뚠 기본)`;
 
-  /** Changing the theme keeps the accent when the new theme allows it; otherwise it returns to inherit. */
+  /**
+   * Changing the theme only changes the theme. If the accent shown is not allowed by the new theme,
+   * the select shows inherit, but that is a display change, not the user's choice: no accent is
+   * sent, and the transaction checks the latest accent (this form's, another tab's or the stored
+   * one) and returns it to inherit only if the new theme does not allow it.
+   */
   function chooseTheme(next: string) {
     setTheme(next);
     touch('theme');
     const nextTheme = resolveGeuttunTheme({ device: { theme: (next || null) as GeuttunThemeId | null }, account: accountTheme }).theme;
-    if (accent && !accentsForTheme(nextTheme).includes(accent)) {
-      setAccent('');
-      touch('accent');
-      setAccentNote(`${accentLabels[accent] ?? accent} 강조색은 ${themeLabels[nextTheme]} 테마에서 쓸 수 없어 상속으로 바꿨습니다.`);
-    } else {
-      setAccentNote(null);
-    }
+    setAccentNote(accent && !accentsForTheme(nextTheme).includes(accent)
+      ? `${accentLabels[accent] ?? accent} 강조색은 ${themeLabels[nextTheme]} 테마에서 쓸 수 없습니다. 보낼 때 기기의 최신 강조색이 이 테마에 맞지 않으면 상속으로 돌아가고, 맞으면 그대로 둡니다.`
+      : null);
   }
 
   async function submit(event: FormEvent) {
@@ -75,7 +76,10 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
     const edits: DeviceChanges = {};
     const nextAccent = accent && allowed.includes(accent) ? accent : '';
     if (touched.has('theme') && theme !== start.theme) edits.theme = (theme || null) as GeuttunThemeId | null;
-    if (touched.has('accent') && nextAccent !== start.accent) edits.accent = nextAccent || null;
+    // Only an explicit choice is sent: a chosen accent the theme allows, or 상속 picked by the user.
+    // An accent hidden because the theme changed is not a choice.
+    const accentChoice = accent === '' || allowed.includes(accent);
+    if (touched.has('accent') && accentChoice && nextAccent !== start.accent) edits.accent = nextAccent || null;
     if (Object.keys(edits).length === 0) {
       setMessage({ text: '지금 기기 설정이나 대기 중인 요청과 같습니다.', error: false });
       return;

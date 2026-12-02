@@ -270,7 +270,8 @@ export interface ControlRequestResult {
  * 3. merges with the pending request of the same baseVersion (mergePendingChanges), dropping a
  *    pending preset pin that no longer matches the preset (reported, the screen asks to choose
  *    the preset again), and
- * 4. refuses a theme and accent pair the theme does not allow (IncompatibleAccentError).
+ * 4. checks the theme against the latest accent: an accent the user sent that the theme does not
+ *    allow is refused (IncompatibleAccentError); one the user did not send returns to inherit.
  */
 export async function submitControlRequest(
   db: Firestore,
@@ -304,13 +305,26 @@ export async function submitControlRequest(
         droppedStalePreset = true;
       }
     }
-    const merged = mergePendingChanges(pending, definedEdits, original);
-    const clash = input.target === 'device'
-      ? incompatibleAccent(merged, original)
-      : 'themeOverride' in merged
-        ? incompatibleAccent(overrideAfterChange(readGeuttunThemeChoice(original.themeOverride as Record<string, unknown>), merged.themeOverride) as Record<string, unknown>, {})
-        : null;
-    if (clash) throw new IncompatibleAccentError(clash.theme, clash.accent);
+    let merged = mergePendingChanges(pending, definedEdits, original);
+    // Compatibility is judged on the latest accent read here (pending or stored), not on what the
+    // screen showed. An accent the user sent that the theme does not allow is refused; an accent the
+    // user did not send (another tab's, or the stored one) is returned to inherit only when the new
+    // theme does not allow it. A compatible accent is always kept.
+    if (input.target === 'device') {
+      const clash = incompatibleAccent(merged, original);
+      if (clash) {
+        if ('accent' in definedEdits) throw new IncompatibleAccentError(clash.theme, clash.accent);
+        merged = mergePendingChanges(merged, { accent: null }, original);
+      }
+    } else if ('themeOverride' in merged) {
+      const copyOverride = readGeuttunThemeChoice(original.themeOverride as Record<string, unknown>);
+      const clash = incompatibleAccent(overrideAfterChange(copyOverride, merged.themeOverride) as Record<string, unknown>, {});
+      if (clash) {
+        const sentAccent = isPlainObject(definedEdits.themeOverride) && 'accent' in definedEdits.themeOverride;
+        if (sentAccent) throw new IncompatibleAccentError(clash.theme, clash.accent);
+        merged = mergePendingChanges(merged, { themeOverride: { accent: null } }, original);
+      }
+    }
     return merged;
   });
   return { ...result, droppedStalePreset };
@@ -588,19 +602,70 @@ export function widgetCopyIssues(
 export const BACKUP_FORMAT = 'geuttun-settings-backup';
 export const BACKUP_VERSION = 1;
 
-// Text that must never leave in a backup. Paths may contain spaces (quoted or not), so a path
-// match runs to the closing quote or the end of the text. Phone numbers cover Korean domestic and
-// international forms with spaces, dots, dashes and parentheses.
-const PATH_TAIL = String.raw`(?:"[^"]*"?|'[^']*'?|[^"'\n]*)`;
-const REDACT_PATTERNS: RegExp[] = [
-  /[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*/g,
-  new RegExp(String.raw`["']?\b[A-Za-z]:[\\/]` + PATH_TAIL, 'g'),
-  new RegExp(String.raw`["']?\\\\` + PATH_TAIL, 'g'),
-  new RegExp(String.raw`["']?(?:~|%[A-Za-z_]+%|\$(?:HOME|USERPROFILE|\{HOME\}))[\\/]` + PATH_TAIL, 'g'),
-  new RegExp(String.raw`["']?/(?:Users|home|root|var|etc|tmp|mnt|data|opt|private|Volumes|media|srv)/` + PATH_TAIL, 'g'),
+// Text that must never leave in a backup. A path may contain spaces and quote characters, so its
+// end is found by pairing quotes (findPathEnd), not by a pattern. Phone numbers cover Korean
+// domestic and international forms with spaces, dots, dashes and parentheses.
+const PATH_START = /[A-Za-z][A-Za-z0-9+.-]*:\/\/|\b[A-Za-z]:[\\/]|\\\\|(?:~|%[A-Za-z_]+%|\$(?:HOME|USERPROFILE|\{HOME\}))[\\/]|\/(?:Users|home|root|var|etc|tmp|mnt|data|opt|private|Volumes|media|srv)\//g;
+const CONTACT_PATTERNS: RegExp[] = [
   /[^\s@]+@[^\s@]+\.[^\s@]+/g,
   PHONE_PATTERN(),
 ];
+const REDACT_PATTERNS: RegExp[] = [PATH_START, ...CONTACT_PATTERNS];
+
+/** Opening quote -> closing quote. Straight quotes close themselves. */
+const QUOTE_PAIRS: Record<string, string> = { '"': '"', "'": "'", '`': '`', '\u201c': '\u201d', '\u2018': '\u2019', '\u00ab': '\u00bb', '\u300c': '\u300d', '\u300e': '\u300f' };
+/** Quotes that open a quoted span inside text; apostrophes inside words are not openers. */
+const DOUBLE_OPENERS = new Set(['"', '`', '\u201c', '\u00ab', '\u300c', '\u300e']);
+
+/**
+ * The quoted span a path at `start` sits in, as [open index, close quote]. A double-type quote
+ * (", “, «, 「, 『, `) opened earlier and not yet closed encloses the path even when other quotes,
+ * such as an apostrophe in a folder name, appear inside it. A single quote counts only when it is
+ * right before the path.
+ */
+function enclosingQuote(text: string, start: number): [number, string] | null {
+  const open: Array<[number, string]> = [];
+  for (let index = 0; index < start; index += 1) {
+    const char = text[index];
+    const top = open[open.length - 1];
+    if (top && char === top[1]) { open.pop(); continue; }
+    if (DOUBLE_OPENERS.has(char)) open.push([index, QUOTE_PAIRS[char]]);
+  }
+  if (open.length) return open[open.length - 1];
+  const before = text[start - 1];
+  if (before === "'" || before === '\u2018') return [start - 1, QUOTE_PAIRS[before]];
+  return null;
+}
+
+/**
+ * Masks every path or URL: from its opening quote to the matching closing quote, or, when it is
+ * not quoted or the quote never closes, to the end of the text (the boundary cannot be known).
+ */
+export function redactPaths(text: string): string {
+  let result = '';
+  let cursor = 0;
+  PATH_START.lastIndex = 0;
+  for (let match = PATH_START.exec(text); match; match = PATH_START.exec(text)) {
+    const start = match.index;
+    if (start < cursor) continue;
+    const quote = enclosingQuote(text, start);
+    let from = start;
+    let to = text.length;
+    if (quote) {
+      const close = text.indexOf(quote[1], start + match[0].length);
+      from = Math.max(cursor, quote[0]);
+      if (close >= 0) to = close + 1;
+    } else if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(match[0])) {
+      // An unquoted URL ends at the first space.
+      const space = text.slice(start).search(/\s/);
+      to = space < 0 ? text.length : start + space;
+    }
+    result += text.slice(cursor, from) + BACKUP_REDACTED;
+    cursor = to;
+    PATH_START.lastIndex = Math.max(to, start + 1);
+  }
+  return result + text.slice(cursor);
+}
 
 /** Domestic (0XX-XXXX-XXXX, 0X.XXX.XXXX, 0XXXXXXXXXX) and international (+82 10 1234 5678, +1 (555) 123-4567) numbers. */
 function PHONE_PATTERN(): RegExp {
@@ -624,7 +689,7 @@ const UNSAFE_KEY = /token|secret|password|passwd|credential|cookie|session|path|
 
 /** Masks URLs, paths, e-mail addresses and phone numbers inside a string. */
 export function redactBackupText(value: string): string {
-  return REDACT_PATTERNS.reduce((text, pattern) => text.replace(pattern, BACKUP_REDACTED), value);
+  return CONTACT_PATTERNS.reduce((text, pattern) => text.replace(pattern, BACKUP_REDACTED), redactPaths(value));
 }
 
 /**

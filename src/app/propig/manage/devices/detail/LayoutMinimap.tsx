@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Lock } from 'lucide-react';
-import type { ChangeRequestRecord } from '@/lib/geuttunChangeRequests';
+import type { ChangeRequestRecord, WidgetChanges } from '@/lib/geuttunChangeRequests';
 import {
   REQUEST_STATUS_LABELS,
   buildMinimapLayout,
@@ -20,10 +20,15 @@ import { RequestStatus, isOpen, sendWidgetRequest, submitErrorText } from '../..
 import { widgetLabels } from '../deviceUi';
 import styles from '../../Control.module.css';
 
-/** An edit session starts from the placement shown (`base`) at the copy's `version`. */
-type Session = { base: WidgetPlacement; version: number };
-type Drag = Session & { id: string; mode: 'move' | 'resize'; pointerId: number; start: { x: number; y: number }; origin: DeviceRect; rect: DeviceRect; moved: boolean };
-type Draft = Session & { id: string; placement: WidgetPlacement };
+/**
+ * An edit session: the copy `version` it started from and the axes the user changed with their
+ * values (`values`). What the screen shows is the latest pending placement with these axes on top,
+ * and every key press or drag starts from what is shown. An axis set back to the copy's value is
+ * still an edit, so the merge can replace another tab's pending value with it.
+ */
+type Session = { version: number; values: WidgetChanges };
+type Drag = Session & { id: string; mode: 'move' | 'resize'; pointerId: number; start: { x: number; y: number }; origin: DeviceRect; rect: DeviceRect; startPlacement: WidgetPlacement; moved: boolean };
+type Draft = Session & { id: string };
 
 const DRAG_THRESHOLD_PX = 4;
 
@@ -78,15 +83,21 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
   /** Where editing starts: the pending request's placement if there is one, otherwise the copy. */
   const effective = (entry: (typeof entries)[number]) => entry.asked ?? placementOf(entry.widget);
   /** A draft as shown: the user's changed axes over the latest pending placement. */
-  const shownDraft = (entry: (typeof entries)[number], session: Draft) => ({ ...effective(entry), ...placementChanges(session.base, session.placement) });
+  const shownDraft = (entry: (typeof entries)[number], session: Session): WidgetPlacement => ({ ...effective(entry), ...(session.values as Partial<WidgetPlacement>) });
+  /** The axes that differ between two placements, with their new values. */
+  const changedAxes = (before: WidgetPlacement, after: WidgetPlacement): WidgetChanges => {
+    const changes = placementChanges(before, after);
+    // placementChanges compares with a tolerance; keep exact new values for the axes it reports.
+    return Object.fromEntries(Object.keys(changes).map(key => [key, after[key as keyof WidgetPlacement]])) as WidgetChanges;
+  };
 
   /**
    * Sends the axes the user changed since the session started. Values that arrived meanwhile (for
    * example a height another tab sent) are not part of the edit; the transaction keeps them from the
    * real pending request and drops any field that is back at the copy's value.
    */
-  async function send(entry: (typeof entries)[number], placement: WidgetPlacement, session: Session) {
-    const edits = placementChanges(session.base, placement);
+  async function send(entry: (typeof entries)[number], session: Session) {
+    const edits = session.values;
     if (Object.keys(edits).length === 0) {
       setMessage({ text: '바뀐 위치나 크기가 없습니다.', error: false });
       return;
@@ -126,9 +137,10 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     event.preventDefault();
     event.stopPropagation();
     (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
-    const session: Session = draft?.id === entry.widget.id ? { base: draft.base, version: draft.version } : { base: effective(entry), version: entry.widget.version };
-    const origin = placementRect(draft?.id === entry.widget.id ? shownDraft(entry, draft) : effective(entry), layout);
-    setDrag({ ...session, id: entry.widget.id, mode, pointerId: event.pointerId, start: svgPoint(svg, event.clientX, event.clientY), origin, rect: origin, moved: false });
+    const session: Session = draft?.id === entry.widget.id ? { version: draft.version, values: draft.values } : { version: entry.widget.version, values: {} };
+    const startPlacement = shownDraft(entry, session);
+    const origin = placementRect(startPlacement, layout);
+    setDrag({ ...session, id: entry.widget.id, mode, pointerId: event.pointerId, start: svgPoint(svg, event.clientX, event.clientY), origin, rect: origin, startPlacement, moved: false });
   }
 
   function onPointerMove(event: PointerEvent<SVGSVGElement>) {
@@ -149,15 +161,15 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const entry = entries.find(item => item.widget.id === drag.id);
     setDrag(null);
     if (!entry || !drag.moved) return;
-    const current = draft?.id === entry.widget.id ? shownDraft(entry, draft) : effective(entry);
-    void send(entry, rectToPlacement(drag.rect, current, layout), drag);
+    const dropped = rectToPlacement(drag.rect, drag.startPlacement, layout);
+    void send(entry, { version: drag.version, values: { ...drag.values, ...changedAxes(drag.startPlacement, dropped) } });
   }
 
   function onKeyDown(event: KeyboardEvent<SVGGElement>, entry: (typeof entries)[number]) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       onSelect(entry.widget.id);
-      if (event.key === 'Enter' && draft?.id === entry.widget.id) void send(entry, draft.placement, draft);
+      if (event.key === 'Enter' && draft?.id === entry.widget.id) void send(entry, draft);
       return;
     }
     if (event.key === 'Escape' && draft?.id === entry.widget.id) {
@@ -166,9 +178,10 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       setMessage({ text: '편집을 취소했습니다.', error: false });
       return;
     }
-    const session: Session = draft?.id === entry.widget.id ? draft : { base: effective(entry), version: entry.widget.version };
-    const base = draft?.id === entry.widget.id ? draft.placement : effective(entry);
-    const next = nudgePlacement(base, event.key, event.shiftKey, event.altKey ? 1 : 10);
+    const session: Session = draft?.id === entry.widget.id ? draft : { version: entry.widget.version, values: {} };
+    // Each step starts from what is shown now, including values another tab sent meanwhile.
+    const shown = shownDraft(entry, session);
+    const next = nudgePlacement(shown, event.key, event.shiftKey, event.altKey ? 1 : 10);
     if (!next) return;
     event.preventDefault();
     onSelect(entry.widget.id);
@@ -176,7 +189,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       setMessage({ text: blockedText(entry), error: false });
       return;
     }
-    setDraft({ id: entry.widget.id, placement: next, base: session.base, version: session.version });
+    setDraft({ id: entry.widget.id, version: session.version, values: { ...session.values, ...changedAxes(shown, next) } });
     setMessage({ text: `${entry.name} 초안: ${placementText(next)}. Enter로 요청을 보내고 Esc로 취소합니다.`, error: false });
   }
 
@@ -278,7 +291,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       {draftEntry && draft ? (
         <div className={styles.draftBar}>
           <span>{draftEntry.name} 초안: {placementText(shownDraft(draftEntry, draft))}</span>
-          <button type="button" className={`${styles.button} ${styles.primary}`} disabled={sending != null} onClick={() => void send(draftEntry, draft.placement, draft)}>요청 보내기</button>
+          <button type="button" className={`${styles.button} ${styles.primary}`} disabled={sending != null} onClick={() => void send(draftEntry, draft)}>요청 보내기</button>
           <button type="button" className={styles.button} onClick={() => setDraft(null)}>취소</button>
         </div>
       ) : null}
