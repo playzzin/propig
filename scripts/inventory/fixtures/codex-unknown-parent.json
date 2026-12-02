@@ -1,0 +1,30 @@
+{
+ "label": "fixture",
+ "project": "demo-propig-fixture",
+ "databases": {
+  "pppp": 23,
+  "(default)": 0
+ },
+ "totalDocuments": 23,
+ "userIdCount": 1,
+ "auth": [],
+ "allTemplates": [],
+ "storageObjects": 0,
+ "storageLinked": [],
+ "required": [
+  "pppp"
+ ],
+ "problems": [],
+ "linkedDocuments": [
+  {
+   "database": "pppp",
+   "template": "users/{uid}/inventoryCannotMatch/{id}/widgets/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [
+    "kind"
+   ],
+   "missingParent": false
+  }
+ ]
+}

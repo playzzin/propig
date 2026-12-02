@@ -1,0 +1,211 @@
+{
+ "label": "fixture",
+ "project": "demo-propig-fixture",
+ "databases": {
+  "pppp": 23,
+  "(default)": 0
+ },
+ "totalDocuments": 23,
+ "userIdCount": 1,
+ "auth": [],
+ "allTemplates": [],
+ "storageObjects": 0,
+ "storageLinked": [],
+ "required": [
+  "pppp"
+ ],
+ "problems": [],
+ "linkedDocuments": [
+  {
+   "database": "pppp",
+   "template": "corpProjectBoards/{id}",
+   "uidInPath": false,
+   "uidFields": [
+    "updatedBy",
+    "updatedByEmail"
+   ],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "geuttunWidgetPushQueue/{uid}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "memoReminderJobs/{id}",
+   "uidInPath": false,
+   "uidFields": [
+    "userId"
+   ],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/bucketListCategories/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/bucketListItems/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/devices/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/devices/{id}/changeRequests/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/devices/{id}/changeSlots/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/devices/{id}/displays/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/devices/{id}/widgets/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/geuttunPresets/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/geuttunPresets/{id}/widgets/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/geuttunSettings/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/geuttunWidgetReceipts/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/habitTracker/{id}",
+   "uidInPath": true,
+   "uidFields": [
+    "userId"
+   ],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/memoNotifications/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/propigStore/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/pushTargets/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/stickyNotes/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/todoListCategories/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/todoListTasks/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  },
+  {
+   "database": "pppp",
+   "template": "users/{uid}/todoWidgetSync/{id}",
+   "uidInPath": true,
+   "uidFields": [],
+   "fields": [],
+   "missingParent": false
+  }
+ ]
+}

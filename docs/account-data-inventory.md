@@ -21,6 +21,56 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 
 **법정 보관 대상은 지금 코드에 없다.** 주문·결제·환불·청약 철회 기록(전자상거래법 5년·3년), 세금계산서 같은 거래 기록을 저장하는 컬렉션이나 결제 연동 코드가 없다(`toss`·`portone`·`iamport`·`stripe`·`orders`·`payments` 검색 결과는 소개 문구뿐). 유료 기능이 생기면 이 표에 더한다. 단, 아래 ‘AI 사용 비용 장부’는 회사 회계 자료라서 익명화 보관을 제안한다.
 
+## 경로 대조 결과 (2026-12-02)
+
+**방법.** `.github/workflows/account-data-inventory.yml`(수동 실행)이 GitHub Actions 러너에서 격리 에뮬레이터를 띄운다. 운영 프로젝트와 비밀값은 쓰지 않는다.
+
+1. 기존 에뮬레이터 검사 10개와 서비스 실행 1개를 각각 자기 `demo-*` 프로젝트에서 돌린다. 서비스 실행(`scripts/inventory/exercise-services.mjs`)은 합성 사용자 하나가 실제 `src/services`의 할 일·버킷리스트·회사 프로젝트 보드 코드를 실행한다.
+2. 실행이 끝날 때마다 `scripts/inventory/dump-emulator.mjs`가 남은 문서를 모두 읽는다. `users/` 아래 문서 ID를 사용자 ID로 보고, 그 ID가 경로나 필드 값에 든 문서를 나열한다. 값은 기록하지 않고 경로와 필드 이름만 남긴다.
+3. `scripts/inventory/static-paths.mjs`가 `src`·`functions/src`·`apps/habit-windows`·`android`의 Firestore·Storage 경로를 정적으로 찾는다. 그뚠뎃(C#)은 REST 이름을 URL·사용자 루트 속성·지역 경로 변수·Listen 대상·컬렉션 상수로 조합하므로 `scripts/inventory/windows-paths.mjs`가 따로 추적하고 파일:줄 근거를 남긴다. 정적 항목마다 실제 DB를 붙인다(웹 `src/firebase/config.ts`, Next 서버 `src/lib/firebase-admin.ts`, Functions `functions/src/firestore.ts`, Android `FirestoreWidgetSource.DATABASE`, 그뚠뎃 REST URL은 모두 `pppp`, `admin.firestore()`를 쓰는 `src/agents`만 `(default)`). 경로 도우미(`devicesPath(uid)` 등)를 펼치고 참조 변수(`const device = doc(...)`)를 따라가 상위 경로까지 전체 경로로 만든다. 상위를 알 수 없는 상대 경로는 내지 않는다. `scripts/inventory/compare.mjs`는 **DB와 루트부터의 전체 경로가 모두 같을 때만** 일치로 본다(마지막 컬렉션 이름만 같은 경우는 불일치).
+4. **실패하면 멈춘다.** 검사·덤프·에뮬레이터의 종료 상태를 실행마다 따로 기록하고, 하나라도 0이 아니거나 덤프가 HTTP 오류를 받거나 필수 DB가 비었거나 실행에서 생긴 경로를 정적 스캔이 찾지 못하면 작업이 실패한다. 실패해도 보고서와 덤프는 산출물로 남는다.
+
+결과는 실행 [46893351151](https://github.com/playzzin/propig/actions/runs/46893351151)(통과, DB·전체 경로 일치 기준과 대조 자체 검사 포함. 같은 결과의 이전 실행 [46888036510](https://github.com/playzzin/propig/actions/runs/46888036510))의 산출물 `account-data-inventory`(`report.md`, 실행별 덤프)에 있다. 11개 실행이 모두 통과했고, 사용자에 연결된 문서 218개가 23가지 경로로 나왔다. 실행에서 생긴 경로는 모두 정적 스캔과 맞았다.
+
+실패를 일부러 넣은 확인 실행(임시 브랜치 `inventory-probe/*`, 병합하지 않음):
+
+| 넣은 실패 | 실행 | 결과 |
+| --- | --- | --- |
+| 서비스 실행 한 단계에서 예외(`service-throw`) | [46888044779](https://github.com/playzzin/propig/actions/runs/46888044779) | 실패 — `services: check exited 1`. 산출물은 남음 |
+| 한 실행의 덤프를 빈 포트로(`dump-port`) | [46888052748](https://github.com/playzzin/propig/actions/runs/46888052748) | 실패 — `habit-store-sync: pppp: fetch failed`, `dump exited 1`. 산출물은 남음 |
+
+이전 실행 46881855687(22aaef9)은 실패를 흡수하는 구조였으므로 근거로 쓰지 않는다.
+
+**실행으로 확인한 경로**(아래 표에서 ✔. 실제 덤프 기록이 있는 경로만): `users/{uid}`와 하위 `todoWidgetSync`(웹 `replayDesktopChange`), `bucketListCategories`, `bucketListItems`, `devices/{id}`(+`changeRequests`, `changeSlots`, `displays`, `widgets`), `geuttunPresets/{id}`(+`widgets/{index}`), `geuttunSettings`, `geuttunWidgetReceipts`, `habitTracker`, `memoNotifications`, `propigStore`, `pushTargets`, `stickyNotes`, `todoListCategories`, `todoListTasks`. 최상위 `geuttunWidgetPushQueue/{uid}`(문서 ID), `memoReminderJobs`(필드 `userId`), `corpProjectBoards`(필드 `updatedBy`, `updatedByEmail`).
+
+**기존 목록과 다른 점**
+
+- 처음 정적 스캔이 놓친 경로가 실행에서 3개 나왔다: `devices/{id}/changeSlots`, `devices/{id}/displays`, `geuttunPresets/{id}/widgets/{index}`. 호출부를 따라 전체 경로로 연결했다: `src/lib/geuttunChangeRequests.ts`의 `doc(db, ...devicePath(uid, deviceId), 'changeSlots', slotId)`, `src/lib/geuttunDevices.ts`의 `collection(db, ...devicesPath(uid), deviceId, 'displays')`와 `const device = doc(db, ...devicesPath(uid), deviceId)` 뒤의 `collection(device, 'changeSlots')`, `src/lib/geuttunPresets.ts`의 `const ref = doc(db, ...presetsPath(uid), presetId)` 뒤의 `doc(ref, 'widgets', String(index))`. 모두 `pppp`. 이 목록의 2절에는 이미 있었다.
+- 대조 회귀 입력(`scripts/inventory/fixtures/`, `node scripts/inventory/selftest.mjs`): 정상 실행의 23개 경로는 통과(종료 0), `(default):users/{uid}/todoWidgetSync/{id}`(웹은 `pppp`에 씀)와 `pppp:users/{uid}/inventoryCannotMatch/{id}/widgets/{id}`(알려진 부모 없음)는 각각 실패(종료 1). 워크플로가 실행 전에 이 자체 검사를 먼저 돌린다.
+- 처음 정적 스캔은 그뚠뎃의 Firestore 경로를 하나도 찾지 못했다. 아래 ‘그뚠뎃 경로’ 표로 보완했다.
+- `habitTracker/workspace` 문서는 경로뿐 아니라 필드 `userId`에도 uid를 담는다. 처리는 그대로 **삭제**다.
+- `corpProjectBoards`(회사 프로젝트 보드, 관리자 공용 콘텐츠)에 작성자 uid와 **이메일**이 남는 것을 실행으로 확인했다(3-1절).
+- 에이전트 실험용 `src/agents/**` 외에 Functions 트리거용 최상위 `agent_jobs`, `sub_agent_jobs`가 있다(3-2절).
+- 정적 스캔의 `users/{uid}/storyboards/{id}/audio|final|frames|images|references|videos`는 Firestore가 아니라 **Storage** 경로다(4절).
+- Auth 계정을 만드는 검사는 없었다(검사들은 에뮬레이터 모의 토큰을 쓴다). Auth 항목은 코드로 확인했다.
+
+**그뚠뎃 경로**(모두 `pppp`. 이번 실행은 Windows 앱을 돌리지 않았으므로 그뚠뎃 자체의 쓰기는 모두 코드로만 확인이다. 같은 경로를 웹 코드가 쓴 덤프 기록이 있으면 함께 적는다):
+
+| 경로 | 근거(파일:줄) | 같은 경로의 덤프 기록 |
+| --- | --- | --- |
+| `users/{uid}/devices/{id}` | `apps/habit-windows/DeviceRegistry.cs:220`, `FirebaseHabits.Devices.cs:34` | 있음(웹·검사) |
+| `users/{uid}/devices/{id}/widgets/{id}` | `DeviceRegistry.cs:256`, `:262`, `FirebaseHabits.Devices.cs:37` | 있음(웹·검사) |
+| `users/{uid}/habitTracker/workspace` | `FirebaseHabits.cs:278` | 있음(웹·검사) |
+| `users/{uid}/pcWidgetDevices/{기기 ID}` | `FirebaseHabits.cs:227` | **없음 — 코드로만 확인** |
+| `users/{uid}/pcWidgetSettings/weather` | `FirebaseHabits.Weather.cs:25` | **없음 — 코드로만 확인** |
+| `users/{uid}/stickyNotes/{id}` | `FirebaseHabits.Memos.cs:30`, `:101`, `FirebaseHabits.MemoListen.cs:49` | 있음(웹·검사) |
+| `users/{uid}/todoListTasks/{id}`, `todoListCategories/{id}` | `FirebaseHabits.Todos.cs:93` | 있음(웹 서비스 실행) |
+| `users/{uid}/todoWidgetSync/{client}` | `FirebaseHabits.Todos.cs:68`, `:94`, `:103` | 있음(웹 `replayDesktopChange`) |
+
+`windows-sync` 검사는 웹 SDK로 Windows 본창 화면의 저장 함수를 재현하는 것이라 그뚠뎃의 REST 쓰기를 직접 확인하지 않는다. 그뚠뎃 자체 쓰기를 실행으로 확인하려면 Windows 러너에서 `apps/habit-windows/checks/Verify-TodoEmulator.mjs` 같은 왕복 검사를 같은 덤프와 함께 돌려야 한다(후속).
+
+**코드로만 확인**(실행하지 못한 기능): 스토리보드, 영상 스튜디오, AI 생성·이모티콘 스튜디오, 제작 수신함, 북마크, 유튜브 분석, 계산기, ERP 홈 설정, 시세 계정 연결, 데스크톱 로그인 기록, 활동 기록, 관리자 콘텐츠(프로젝트 보드 제외), Storage 전체. 대부분 Functions(`hostingApi`)와 외부 AI 제공자를 거쳐서, 에뮬레이터에서 돌리려면 Functions 에뮬레이터와 제공자 모의 객체가 필요하다. 표에서 ✔가 없는 행이 여기에 해당한다.
+
 ## 1. Firebase Authentication
 
 | 데이터 | 근거 | 제안 |
@@ -35,16 +85,16 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | 하위 컬렉션 | 제품 | 근거 | 제안 |
 | --- | --- | --- | --- |
 | (문서 자체) `users/{uid}` | 공통 | `hostingAdminUsers.ts`(이메일·이름·사진·역할·사용 중지) | **삭제** |
-| `todoListTasks`, `todoListCategories`, `todoWidgetSync` | 할 일 | `src/services`, 그뚠앱 위젯 | **삭제** |
-| `habitTracker` | 습관 | 웹·그뚠뎃·그뚠앱 | **삭제** |
-| `stickyNotes`, `memoNotifications` | 메모 | 웹·그뚠뎃·`memoReminders` | **삭제** |
-| `bucketListItems`, `bucketListCategories` | 버킷리스트 | `bucketListService.ts` | **삭제** |
-| `propigStore`(앱 등록·`marketView`), `propigCalculator` | 그뚠웹 | `dashboardPreferences.ts`, `PropigCalculator` | **삭제** |
-| `pcWidgetSettings`, `pcWidgetDevices` | PC 위젯·PC 공유 | 그뚠뎃 REST | **삭제** |
-| `devices/{id}` + `widgets`·`displays`·`changeRequests`·`changeSlots` | 그뚠 관제탑 | `firestore.rules` `match /devices` | **삭제** — 기존 `removeDevice` 순서(요청·슬롯·화면 → 위젯+기기 마지막 batch)를 그대로 쓴다. 규칙 우회가 필요 없으면 Admin SDK `recursiveDelete` |
-| `geuttunSettings`, `geuttunPresets/{id}/widgets` | 그뚠 테마·조합 | 규칙 | **삭제** |
-| `pushTargets` | 그뚠앱 FCM 토큰 | 규칙(관리자도 읽기 불가) | **삭제** |
-| `geuttunWidgetReceipts` | 그뚠앱 쓰기 중복 방지 | `docs/geuttun-android-widgets.md` | **삭제** |
+| `todoListTasks`, `todoListCategories`, `todoWidgetSync` ✔ | 할 일 | 웹 `src/services/todoListService.ts`(서비스 실행으로 확인. `todoWidgetSync`는 `replayDesktopChange`), 그뚠앱 위젯. 그뚠뎃 REST 쓰기는 코드로만 확인(`apps/habit-windows/FirebaseHabits.Todos.cs:93-103`) | **삭제** |
+| `habitTracker` ✔ | 습관 | 웹·그뚠뎃·그뚠앱. 문서 안에 `userId` 필드도 있다(실행 확인) | **삭제** |
+| `stickyNotes`, `memoNotifications` ✔ | 메모 | 웹·그뚠뎃·`memoReminders` | **삭제** |
+| `bucketListItems`, `bucketListCategories` ✔ | 버킷리스트 | `bucketListService.ts` | **삭제** |
+| `propigStore` ✔(앱 등록·`marketView`), `propigCalculator` | 그뚠웹 | `dashboardPreferences.ts`, `PropigCalculator` | **삭제** |
+| `pcWidgetSettings`(`weather`), `pcWidgetDevices/{기기 ID}` | PC 위젯·PC 공유 | 그뚠뎃 REST — 코드로만 확인(`apps/habit-windows/FirebaseHabits.Weather.cs:25`, `apps/habit-windows/FirebaseHabits.cs:227`). 웹 `PcWidgetBoard.tsx`·`WeatherPanel` 쓰기도 실행하지 않음 | **삭제** |
+| `devices/{id}` + `widgets`·`displays`·`changeRequests`·`changeSlots` ✔ | 그뚠 관제탑 | `firestore.rules` `match /devices` | **삭제** — 기존 `removeDevice` 순서(요청·슬롯·화면 → 위젯+기기 마지막 batch)를 그대로 쓴다. 규칙 우회가 필요 없으면 Admin SDK `recursiveDelete` |
+| `geuttunSettings`, `geuttunPresets/{id}/widgets` ✔ | 그뚠 테마·조합 | 규칙 | **삭제** |
+| `pushTargets` ✔ | 그뚠앱 FCM 토큰 | 규칙(관리자도 읽기 불가) | **삭제** |
+| `geuttunWidgetReceipts` ✔ | 그뚠앱 쓰기 중복 방지 | `docs/geuttun-android-widgets.md` | **삭제** |
 | `marketAccount/status` | 계정 시세 연결 상태 | `functions/src/marketAccount.ts` | **삭제** |
 | `preferences/erpHome` | ERP 홈 | `hostingCoreRoutes.ts` | **삭제** |
 | `youtubeAnalyses`, `youtubeCategories` | 유튜브 분석 | `src/services` | **삭제** |
@@ -61,8 +111,8 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | `ai_generations` | `userId` | 규칙, `generateImage.ts` | **삭제**(Storage `ai_generations/{uid}/**`와 함께) |
 | `video_studio_projects`, `video_studio_clips` | `userId` | 규칙 | **삭제**(Storage `video_studio/{uid}/**`와 함께) |
 | `video_studio_jobs` | `userId` | 규칙(쓰기는 서버만) | 진행 중 작업은 먼저 취소·드레인한 뒤 **익명화**(비용·제공자 정산 근거), 끝난 작업은 **삭제** — 오너 결정 |
-| `memoReminderJobs` | `userId` | `functions/src/triggers/memoReminders.ts` | **삭제** |
-| `geuttunWidgetPushQueue/{uid}` | 문서 ID | `functions/src/geuttunWidgetPush.ts` | **삭제** |
+| `memoReminderJobs` ✔ | `userId` | `functions/src/triggers/memoReminders.ts` | **삭제** |
+| `geuttunWidgetPushQueue/{uid}` ✔ | 문서 ID | `functions/src/geuttunWidgetPush.ts` | **삭제** |
 | `marketAccountCredentials/{uid}` | 문서 ID(암호화한 시세 인증키) | `marketAccount.ts` | **삭제** |
 | `onboardingInvitations/habitDesktopAuth/accounts/{sha256(uid)}`, `…/grants/{codeHash}`(`uid`) | uid 해시, uid | `habitDesktopAuth.ts` | **삭제**(grant는 수명이 짧지만 남은 것을 함께 지운다) |
 | `onboardingInvitations/{id}` | `email`, 받은 uid | `onboardingInvitations.ts` | 이 사람에게 보낸 초대는 **삭제**, 이 사람이 보낸 초대의 보낸 사람 표시는 **익명화** |
@@ -71,14 +121,49 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | `openrouter_usage` | 요청자 uid | `openrouterUsage.ts` | **익명화**(비용 장부) |
 | `aiDailyBudgets`, `aiOperationReservations`(+`resultChunks`), `aiBudgetPolicies`, 그 `audit` | 키에 uid 포함(`imageBudgetKey(uid, …)`) | `imageBudgetOperations.ts`, 규칙 주석 “Financial policy and accounting” | **익명화** 보관(회계 장부). `resultChunks`(생성 결과 조각)는 **삭제** |
 | `serverRateLimits`, `rateLimits` | uid 해시 키 | `security.ts` 등 | **만료**(창이 지나면 의미 없음) 또는 함께 **삭제** |
-| `userPreferences`, `sessions`, `files`, `apiKeys`, `agentMetrics` | `userId` 등 | `src/agents/**`(에이전트 실험 코드) | 운영에서 쓰는지 **확인 필요**. 쓰면 **삭제**(`agentMetrics`는 익명화) |
-| `corpPages`, `corpPageDrafts`, `corpPageVersions`, `albums`, `corpProjectBoards`, `menuSettings`, `system_settings`, `managedArtifacts*` | 작성·수정한 관리자 uid가 있을 수 있음 | 규칙(관리자 쓰기) | 공용 콘텐츠는 **유지**, 작성자 uid가 있으면 **익명화** |
+| `userPreferences`, `sessions`, `files`, `apiKeys`, `agentMetrics`(+`systemMetrics`, `slowQueries`) | `userId` 등 | `src/agents/**` | **배포된 코드는 쓰지 않는다**(3-2절). 데이터가 남아 있으면 `userId`가 일치하는 문서를 **삭제**, 지표 컬렉션은 **익명화** |
+| `agent_jobs`, `sub_agent_jobs` | 작업 문서(3-2절) | `functions/src/agentRunner.ts` 트리거 | 앱에서 만드는 곳이 없다. 남아 있으면 관리자가 만든 실험 기록이므로 처리 방식은 오너 결정 대기 |
+| 관리자 공용 콘텐츠 | 작성·수정한 관리자의 uid·이메일·이름 | 3-1절 | 콘텐츠는 **유지**, 작성자 필드만 **익명화** |
+
+### 3-1. 관리자 공용 콘텐츠의 작성자 필드
+
+블로그 글과 상점 상품은 Firestore에 저장하지 않는다(상점 목록은 `src/constants/propigStore.ts`의 고정 값이고, 블로그용 글 컬렉션은 코드에 없다). 작성자 정보가 남는 곳은 아래다.
+
+| 컬렉션 | 필드 | 근거 | 익명화 방법(제안) |
+| --- | --- | --- | --- |
+| `corpProjectBoards/{mode}` | `updatedBy`(uid), `updatedByEmail` | `src/services/projectBoardService.ts` `saveBoard` (실행 확인 ✔) | `updatedBy`를 대체 값으로, `updatedByEmail`을 `null`로 |
+| `managedArtifacts/{id}` (+`managedArtifactContents`·`managedArtifactPaths`) | `createdBy`·`updatedBy` = `{ uid, email, displayName }` | `src/services/managedArtifactService.ts`, `src/schemas/managedArtifactSchema.ts` | `{ uid: 대체 값, email: null, displayName: null }` |
+| `menuSettings/sites` | `updatedBy`(uid) | `functions/src/api/hostingCoreRoutes.ts`, `src/app/api/admin/menu-sites/route.ts` | 대체 값 |
+| `system_settings/ai` | `updatedBy`(uid. 이전 웹 화면은 이름·이메일 문자열을 썼다) | `functions/src/api/hostingAiConfigRoutes.ts`, `src/app/admin/openrouter-settings/page.tsx` | 대체 값 |
+| `userAccess/{다른 사용자 uid}` | `updatedBy`(권한을 바꾼 관리자 uid) | `src/app/api/admin/users/route.ts` | 다른 사용자의 문서에 남으므로 대체 값 |
+| `aiBudgetPolicies/{key}`와 `audit` | `updatedBy`(관리자 uid) | `functions/src/api/imageBudgetOperations.ts` | 대체 값(회계 감사 기록은 익명화 보관) |
+| `onboardingInvitations/{id}` | `createdBy`(보낸 관리자), `acceptedBy`(받은 사용자), `email` | `src/lib/server/onboarding-invitations.ts` | 보낸 사람이면 `createdBy`를 대체 값으로, 받은 사람이면 초대 문서를 삭제 |
+| `users/{uid}/preferences/erpHome` | `updatedBy = { uid, email }` | `functions/src/api/hostingCoreRoutes.ts` | 본인 문서라 `users/{uid}`와 함께 삭제 |
+| `corpPages`, `corpPageDrafts`, `corpPageVersions`, `albums` | 코드에서 작성자 필드를 쓰지 않는다(`corpPages*`는 코드에 쓰기 경로가 없고, 사진 앨범은 파일 정보만 쓴다) | 정적 스캔 | 해당 없음. 콘솔에서 직접 넣은 값이 있는지는 오너 확인 |
+
+대체 값(예: `deleted-user`)과 익명화 범위는 **오너 결정 대기**다. 공용 Storage(`drive/shared/**`, `images/albums/**`, `corp/**`)는 코드가 업로드한 사람을 경로나 사용자 지정 메타데이터에 남기지 않는다(사진은 앨범 문서가 경로만 가진다). 콘솔·CLI로 올린 파일의 메타데이터는 코드로 알 수 없다.
+
+### 3-2. 에이전트 실험용 컬렉션
+
+운영 데이터는 읽지 않고 배포 대상만 보고 판단했다.
+
+- `sessions`·`userPreferences`(`MemoryManager`), `files`(`MultimodalProcessor`), `apiKeys`·`rateLimits`(`RateLimiter`), `agentMetrics`·`systemMetrics`·`slowQueries`(`MetricsCollector`)를 쓰는 클래스는 `src/agents/__tests__/agent.test.ts`에서만 가져온다.
+- 배포되는 코드(`src/app/api/**` 5곳과 `src/lib/server/managed-text-provider.ts`)가 `src/agents`에서 가져오는 것은 `llm/LLMAdapter`뿐이다. 이 API는 운영에서 `hostingApi`가 대신하고(`docs/api-runtime-boundary.json`), `functions/src`는 `src/agents`를 가져오지 않는다.
+- 규칙상 이 컬렉션들은 최상위 관리자 와일드카드로만 쓸 수 있다.
+- **결론: 지금 배포되는 Hosting·Functions는 이 컬렉션에 쓰지 않는다.** 과거 실험으로 남은 문서가 있을 수는 있다.
+- Functions의 `onAgentJobCreated`·`onSubAgentJobCreated`(`agent_jobs`, `sub_agent_jobs` 트리거)는 `functions/src/index.ts`가 export하지만 `Firebase Deploy` 워크플로의 배포 목록에는 없다. 앱 코드에서 이 컬렉션에 문서를 만드는 곳도 없다.
+
+**오너 확인 질문**(운영 데이터를 보는 일이므로 오너가 직접):
+
+1. Firebase 콘솔 → Firestore → 데이터베이스 `pppp`와 `(default)`의 최상위 컬렉션 목록에 `sessions`, `files`, `apiKeys`, `userPreferences`, `agentMetrics`, `systemMetrics`, `slowQueries`, `rateLimits`, `agent_jobs`, `sub_agent_jobs`가 있는가? 있다면 문서 수는 대략 얼마인가?
+2. Firebase 콘솔 → Functions 목록에 `onAgentJobCreated`, `onSubAgentJobCreated`가 배포되어 있는가?
+3. 둘 다 없으면 계정 삭제 범위에서 이 항목을 뺀다. 있으면 위 표의 처리(사용자 문서 삭제, 지표 익명화)를 적용하거나 컬렉션째 정리한다(오너 결정 대기).
 
 ## 4. Cloud Storage (`storage.rules`)
 
 | 경로 | 제안 |
 | --- | --- |
-| `users/{uid}/**` | **삭제** |
+| `users/{uid}/**` — 스토리보드 `users/{uid}/storyboards/{id}/references·images·videos·frames·audio·final/…`(`imageStoryboardService.ts`), 이미지 생성 업로드(`imageGenerationService.ts`) | **삭제** (코드로만 확인) |
 | `drive/{uid}/**` | **삭제** |
 | `ai_generations/{uid}/**` | **삭제** |
 | `video_studio/{uid}/{projectId}/**` | **삭제**(진행 중 작업 드레인 뒤) |
@@ -89,9 +174,12 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | 위치 | 내용 | 처리 |
 | --- | --- | --- |
 | 그뚠뎃 로그인 세션 파일(DPAPI로 암호화한 갱신 토큰) | 로그인 | 로그아웃(`FirebaseHabits.SignOut`)이 이 파일만 지운다. Auth 삭제 뒤에는 다음 갱신이 거부되어 연결 확인 안내가 뜬다 |
-| 그뚠뎃 게스트 기록, 계정별 습관 장부, 메모·할 일 저널(대기 편집, 충돌·복구 사본, `UnreadableLegacyUtf16` 원문), `widget-state.json`(배치), `WidgetPresets/`(조합) | 오프라인 편집, 배치 | 로그아웃해도 남는다(다시 로그인하면 이어짐). 계정 삭제 때 이 PC의 계정별 파일을 지울지는 앱 쪽 작업(오너 결정) |
+| 그뚠뎃 게스트 기록, 계정별 습관 장부, 메모·할 일 저널(대기 편집, 충돌·복구 사본, `UnreadableLegacyUtf16` 원문), `WidgetPresets/`(조합) | 오프라인 편집, 배치 | 계정마다 **파일이 따로** 있다. 로그아웃해도 남고 같은 계정으로 다시 로그인하면 이어진다. 계정 삭제 때 이 PC의 계정별 파일을 지울지는 앱 쪽 작업(오너 결정 대기) |
+| 그뚠뎃 `widget-state.json`(한 파일) | 앱 공통 설정·창 위치·위젯 배치와 함께, **같은 파일 안에 계정별 레코드**가 있다: `PcDevices[uid]`(기기 ID = 관제탑·PC 공유의 `deviceId`, PC 공유 켜짐, 별칭, 공유 범위, 신뢰한 보기, 목록에서 빼기 진행 상태), 계정별 표시 습관 선택(`Habits`). 키가 계정 uid다(`apps/habit-windows/Program.cs:47-55`, `PcWidgetHub.cs:9-17`) | 계정 전환은 다른 키의 레코드를 쓰므로 이전 계정의 기기 레코드가 파일에 **남는다**. 계정 삭제 때 해당 uid 키만 지울지 결정(오너 결정 대기) |
+| 그뚠뎃 날씨 `weather-native-v1/city-<guest 또는 account-uid SHA-256>.json`, `weather-<관측소>.json` | 도시 설정(`Station`, `Client`, `Revision`)과 **보내지 못한 변경 표시**(`Pending`), 관측소별 예보 캐시(계정 정보 없음) (`apps/habit-windows/NativeWeatherForecast.cs:19-28, 55-70, 123`) | 계정마다 도시 파일이 따로 있고 로그아웃해도 남는다. 대기 중 변경은 다음 로그인 때 계정의 `pcWidgetSettings/weather`로 보낸다 |
+| 그뚠뎃 국내 증시 WebView2 프로필(`MarketWebView` 또는 공용 `WidgetBrowser` 아래 `MarketWebView-<계정 해시>`) | 웹 화면의 `geuttun-market` IndexedDB: 시세 인증키를 **AES-GCM으로 암호화한 값과 추출 불가 키**(`src/app/propig/market/marketConnection.ts:64-82`), 화면 설정. 기존 프로필이 있으면 그 위치를 그대로 쓴다(`apps/habit-windows/WidgetBrowserEnvironment.cs:19-40`, `DesktopWorkspace.cs:95`) | 계정·게스트마다 프로필이 따로다. 로그아웃해도 남는다. 사용자가 웹 화면에서 ‘연결 해제’로 지울 수 있다. 계정 삭제 때 지울지 결정(오너 결정 대기) |
 | 그뚠뎃 이전 버전 WebView2 프로필(이관 원본) | 이관 전 메모·할 일 원본 | 이관 뒤에도 키와 값을 그대로 둔다(`docs/geuttun-windows-resident-widget-handoff.md`). 정리 시점은 오너 결정 |
-| (#161이 출시 범위에 들어오면) 그뚠뎃 국내 증시 프로필별 시세 캐시 | 종목·종가·수신 시각. 인증키 없음 | 게스트·UID별로 분리. 계정 삭제 때 함께 지울지 결정 |
+| 그뚠뎃 국내 증시 시세 캐시 `%LOCALAPPDATA%\ProPig\Habits\market-native-v1\<guest 또는 uid SHA-256 앞 16바이트 hex>.json`(#161, MSIX에서는 패키지 전용 위치로 가상화될 수 있음) | `NativeMarketSnapshot`: `Watchlist`(최대 3개, `Code`·`Name`·`Kind`), `Quotes`(`Code`·`Close`·`Change`·`Date`·`QuotedAt`), `ListRevision`, `Status`. 인증키·토큰·원본 응답 없음(`IsValid`가 허용 필드와 값 범위만 통과) | 로그아웃·계정 전환 때 **지우지 않는다**. 계정마다 파일이 달라 다른 계정이 읽지 않는다. 계정 삭제 때 이 PC의 해당 파일을 지울지 결정(오너 결정 대기) |
 | 그뚠앱 위젯 캐시·대기열·`geuttun-device`, WebView 저장소 | 위젯 표시값, 대기 쓰기 | 로그아웃(`DashboardWidget.signOut`)·계정 변경 때 지운다. 삭제 흐름은 마지막에 로그아웃을 부르게 한다 |
 | 웹 브라우저 사이트 데이터: localStorage·IndexedDB(`geuttun-market` 암호화 시세 키 등), 분석 쿠키 | 화면 설정, 시세 키, 분석 ID | 삭제 화면에서 로그아웃과 함께 지운다. 브라우저 사이트 데이터는 Windows·Android 앱 데이터와 저장 위치가 다르다 |
 
@@ -116,9 +204,10 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 6. Firebase Auth 사용자 삭제(마지막. 앞 단계가 실패하면 다시 실행할 수 있게 남겨 둔다).
 7. 처리 기록: 삭제 요청 시각과 완료 시각만, uid 해시로 남긴다(분쟁 대응). 보관 기간 오너 결정.
 
-## 확인 필요
+## 오너 결정 대기와 남은 확인
 
-- `src/agents/**`의 `sessions`·`files`·`apiKeys`·`userPreferences`·`agentMetrics`를 운영에서 쓰는지.
-- 관리자 공용 콘텐츠(`corpPages` 등)와 공용 Storage에 작성자 uid가 남는지.
+- ~~`src/agents/**` 컬렉션을 운영에서 쓰는지~~ → 배포 코드는 쓰지 않는다(3-2절). 남은 데이터가 있는지는 3-2절의 콘솔 확인 질문.
+- ~~관리자 공용 콘텐츠에 작성자 uid가 남는지~~ → 3-1절. 대체 값과 익명화 범위는 **오너 결정 대기**.
 - 이모티콘 스튜디오·제작 수신함·ERP 세무 화면이 위 표 밖의 경로를 쓰는지(헬퍼 함수로 경로를 만드는 곳은 이름 검색에 다 잡히지 않았다). 구현 전에 Firestore 에뮬레이터에 전 기능을 한 번씩 돌려 실제 생성 경로를 덤프해 이 표와 대조한다.
-- `activityLogs`, `openrouter_usage`, AI 비용 장부의 보관 기간.
+- **오너 결정 대기**: `activityLogs`, `openrouter_usage`, AI 비용 장부의 보관 기간과 익명화 범위, 처리 기록(삭제 요청·완료 시각)의 보관 기간, 끝난 `video_studio_jobs`의 처리, `agent_jobs`·`sub_agent_jobs`의 처리, 기기 로컬 파일(그뚠뎃 저널·시세 캐시)을 계정 삭제 때 지울지.
+- 코드로만 확인한 기능(위 ‘경로 대조 결과’)을 실행으로 확인하려면 Functions 에뮬레이터와 AI 제공자 모의 객체로 `hostingApi`를 돌리는 검사가 더 필요하다. 삭제 구현 전에 추가한다.
