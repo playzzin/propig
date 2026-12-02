@@ -185,14 +185,18 @@ internal static partial class WidgetSessionChecks
                 "The shared high-contrast palette must keep today legible and retain keyboard focus.");
             controller.ThemeResources.UpdateSystemColors(null);
 
+            clock.Now = new(2021, 5, 31, 15, 0, 0, TimeSpan.Zero);
+            KeyCalendar(previous, Key.PageDown);
+            Check(MonthHeading(calendar) == "2021년 6월" && !today.IsEnabled,
+                "Navigation before the midnight repaint must advance the month actually shown by the control.");
             window.SetWidgetCollapsed(true);
             var reads = clock.Reads;
-            clock.Now = new(2021, 5, 31, 15, 0, 0, TimeSpan.Zero);
+            clock.Now = new(2021, 6, 30, 15, 0, 0, TimeSpan.Zero);
             calendar.OnPowerModeChanged(null, new(PowerModes.Resume));
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(clock.Reads == reads, "A folded calendar must stop reading the clock.");
             window.SetWidgetCollapsed(false);
-            Check(MonthHeading(calendar) == "2021년 6월", "Unfolding must refresh to KST today.");
+            Check(MonthHeading(calendar) == "2021년 7월", "Unfolding must refresh to KST today.");
             window.Hide();
             reads = clock.Reads;
             clock.Now = new(2026, 12, 31, 15, 0, 0, TimeSpan.Zero);

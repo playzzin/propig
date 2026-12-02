@@ -123,13 +123,13 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
     }
 
     private void OnClockChanged(object? sender, EventArgs e) =>
-        Dispatcher.InvokeAsync(RefreshDay, DispatcherPriority.Background);
+        Dispatcher.InvokeAsync(() => RefreshDay(), DispatcherPriority.Background);
 
-    private void RefreshDay()
+    private void RefreshDay(DateTimeOffset? seoulNow = null)
     {
         if (!observing) return;
         midnight.Stop();
-        var now = time.GetUtcNow().ToOffset(Korea);
+        var now = seoulNow ?? time.GetUtcNow().ToOffset(Korea);
         var today = DateOnly.FromDateTime(now.DateTime);
         ShowMonth(today);
         if (today == DateOnly.MaxValue) return;
@@ -142,13 +142,15 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
 
     private void Move(int months)
     {
-        var today = DateOnly.FromDateTime(time.GetUtcNow().ToOffset(Korea).DateTime);
-        var current = FirstOfMonth(today);
-        var shown = selectedMonth ?? current;
+        if (!observing) return;
+        var now = time.GetUtcNow().ToOffset(Korea);
+        var current = FirstOfMonth(DateOnly.FromDateTime(now.DateTime));
+        // An input event can arrive after KST midnight and before the dispatcher refreshes the view.
+        var shown = renderedMonth ?? current;
         if ((months < 0 && shown == DateOnly.MinValue) || (months > 0 && shown == FirstOfMonth(DateOnly.MaxValue))) return;
         var target = shown.AddMonths(months);
         selectedMonth = target == current ? null : target;
-        RefreshDay();
+        RefreshDay(now);
     }
 
     private void ReturnToToday()
