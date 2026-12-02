@@ -1,0 +1,222 @@
+package com.propig.app.widget
+
+import android.content.Context
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What a widget shows. The five screens are [SignedOut], [Loading], [Failed] and [Ready] (empty or with data; offline when [Ready.offline]). */
+sealed interface WidgetState<out T> {
+    data object SignedOut : WidgetState<Nothing>
+    data object Loading : WidgetState<Nothing>
+    data class Failed(val message: String) : WidgetState<Nothing>
+    data class Ready<T>(val data: T, val offline: Boolean, val updatedAt: Long, val notice: String? = null) : WidgetState<T>
+}
+
+data class MemoView(val note: MemoNote?, val choices: Int, val pending: Boolean)
+data class SummaryView(val counts: SummaryCounts, val openTodos: List<TodoRow>, val openHabits: List<HabitRow>)
+
+object WidgetRepository {
+    const val LOAD_ERROR = "불러오지 못했어요"
+
+    // ---- reading -------------------------------------------------------------------------------------------
+
+    /**
+     * Reads Firestore for [scopes] and stores the result. Returns true when a network problem means it should be
+     * retried later. Widgets showing these scopes are redrawn either way.
+     */
+    suspend fun refresh(context: Context, scopes: Set<String>, onlyInstalled: Boolean = true): Boolean {
+        val app = context.applicationContext
+        val store = WidgetStore(app)
+        val uid = WidgetGraph.uid(app)
+        val installed = if (onlyInstalled) WidgetUpdater.installedKinds(app).flatMap { it.dataScopes }.toSet() else RefreshScopes.ALL_DATA
+        val wanted = scopes.intersect(installed)
+        var retry = false
+        val changed = mutableSetOf<String>()
+        if (uid != null) {
+            val source = WidgetGraph.source(app)
+            val now = WidgetGraph.clock()
+            val today = WidgetLogic.today(now)
+            for (scope in wanted) {
+                try {
+                    val entry = when (scope) {
+                        "todo" -> source.todos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("tasks", JSONArray(it.value.map(TodoTask::toJson)))) }
+                        "habit" -> source.habits(uid, today).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
+                        "memo" -> source.memos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("notes", JSONArray(it.value.map(MemoNote::toJson)))) }
+                        "weather" -> source.weather(uid, now).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
+                        else -> null
+                    }
+                    // The account may have changed while reading; the entry is keyed by uid and would be ignored anyway.
+                    if (entry != null && WidgetGraph.uid(app) == uid) {
+                        val previous = store.entry(scope, uid)
+                        store.putEntry(scope, entry)
+                        // A push echoing this device's own tap brings the same data: skip the redraw so nothing flickers.
+                        if (previous?.payload?.toString() != entry.payload?.toString() || previous?.offline != entry.offline ||
+                            previous.error != entry.error) changed += scope
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    val permanent = error is PermanentWidgetError ||
+                        (error as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                    if (!permanent) retry = true
+                    store.markFailure(scope, uid, offline = !permanent, error = if (permanent) LOAD_ERROR else null)
+                    changed += scope
+                }
+            }
+        }
+        val redraw = if (uid == null) scopes else changed + (scopes - wanted)
+        WidgetUpdater.update(app, WidgetKind.affectedBy(redraw))
+        return retry
+    }
+
+    fun <T> state(context: Context, scope: String, build: (uid: String, entry: CacheEntry) -> T): WidgetState<T> {
+        val store = WidgetStore(context)
+        val uid = WidgetGraph.uid(context) ?: return WidgetState.SignedOut
+        val entry = store.entry(scope, uid) ?: return WidgetState.Loading
+        if (entry.payload == null) return if (entry.error != null) WidgetState.Failed(entry.error) else if (entry.offline) WidgetState.Failed("연결할 수 없어요") else WidgetState.Loading
+        return WidgetState.Ready(build(uid, entry), entry.offline, entry.fetchedAt, store.notice(scope, uid, WidgetGraph.clock()) ?: entry.error)
+    }
+
+    fun todoState(context: Context): WidgetState<List<TodoRow>> {
+        val store = WidgetStore(context)
+        val today = WidgetLogic.today(WidgetGraph.clock())
+        return state(context, "todo") { uid, _ -> WidgetLogic.todoRows(store.todos(uid).orEmpty(), today, store.pending(uid)) }
+    }
+
+    fun habitState(context: Context, appWidgetId: Int): WidgetState<List<HabitRow>> {
+        val store = WidgetStore(context)
+        val today = WidgetLogic.today(WidgetGraph.clock())
+        val selected = store.config(appWidgetId).habits ?: legacySelection(context)
+        return state(context, "habit") { uid, _ -> WidgetLogic.habitRows(store.habitDay(uid), today, selected, store.pending(uid)) }
+    }
+
+    fun memoState(context: Context, appWidgetId: Int): WidgetState<MemoView> {
+        val store = WidgetStore(context)
+        val memoId = store.config(appWidgetId).memoId
+        return state(context, "memo") { uid, _ ->
+            val notes = store.memos(uid).orEmpty()
+            val note = (memoId?.let { id -> notes.firstOrNull { it.id == id } } ?: WidgetLogic.defaultMemo(notes))
+            val (shown, pending) = note?.let { WidgetLogic.memoWithPending(it, store.pending(uid)) } ?: (null to false)
+            MemoView(shown, notes.size, pending)
+        }
+    }
+
+    fun summaryState(context: Context): WidgetState<SummaryView> {
+        val store = WidgetStore(context)
+        val uid = WidgetGraph.uid(context) ?: return WidgetState.SignedOut
+        val today = WidgetLogic.today(WidgetGraph.clock())
+        val todo = store.entry("todo", uid)
+        val habit = store.entry("habit", uid)
+        val published = store.publishedSummary(uid, today)
+        if (todo?.payload == null || habit?.payload == null) {
+            // The dashboard's last published counts keep the 1.1 behaviour until the first native read lands.
+            if (published != null) return WidgetState.Ready(SummaryView(published.first, emptyList(), emptyList()), false, published.second)
+            val error = todo?.error ?: habit?.error
+            return if (error != null) WidgetState.Failed(error) else WidgetState.Loading
+        }
+        val pending = store.pending(uid)
+        val tasks = store.todos(uid).orEmpty()
+        val day = store.habitDay(uid)
+        val counts = WidgetLogic.summary(tasks, day, today, pending)
+        val openTodos = WidgetLogic.todoRows(tasks, today, pending).filter { !it.done }
+        val openHabits = WidgetLogic.habitRows(day, today, null, pending).filter { !it.checked }
+        val fetchedAt = minOf(todo.fetchedAt, habit.fetchedAt)
+        if (published != null && published.second > fetchedAt) {
+            return WidgetState.Ready(SummaryView(published.first, openTodos, openHabits), false, published.second)
+        }
+        val notice = store.notice("todo", uid, WidgetGraph.clock()) ?: store.notice("habit", uid, WidgetGraph.clock()) ?: todo.error ?: habit.error
+        return WidgetState.Ready(SummaryView(counts, openTodos, openHabits), todo.offline || habit.offline, fetchedAt, notice)
+    }
+
+    fun weatherState(context: Context): WidgetState<Weather> =
+        state(context, "weather") { uid, _ -> WidgetStore(context).weather(uid) ?: Weather("", "", emptyList()) }
+
+    /** The 1.1 habit selection made in HabitsActivity, used by widgets without their own selection. */
+    fun legacySelection(context: Context): List<String>? {
+        val uid = WidgetGraph.uid(context) ?: return null
+        return context.getSharedPreferences("habit-widget", Context.MODE_PRIVATE).getStringSet(uid, null)?.toList()
+    }
+
+    // ---- writing -------------------------------------------------------------------------------------------
+
+    /** Shows the change at once, queues it, and asks WorkManager to send it when the network is available. */
+    suspend fun submit(context: Context, build: (uid: String, today: String) -> PendingAction?): PendingAction? {
+        val app = context.applicationContext
+        val uid = WidgetGraph.uid(app) ?: return null
+        val action = build(uid, WidgetLogic.today(WidgetGraph.clock())) ?: return null
+        WidgetStore(app).run {
+            clearNotice(action.scope)
+            enqueue(action)
+        }
+        WidgetUpdater.update(app, WidgetKind.affectedBy(setOf(action.scope)))
+        WidgetWork.flush(app)
+        return action
+    }
+
+    suspend fun toggleTodo(context: Context, taskId: String, dateKey: String, done: Boolean) = submit(context) { uid, today ->
+        // A widget drawn yesterday cannot tick today's occurrence; the redraw shows today.
+        if (dateKey != today && dateKey != TODO_ANYTIME) null
+        else PendingAction(WidgetStore.newId(), uid, PendingAction.TODO_TOGGLE, taskId, dateKey, done)
+    }
+
+    suspend fun toggleHabit(context: Context, habitId: String, date: String, checked: Boolean) = submit(context) { uid, today ->
+        if (date != today) null else PendingAction(WidgetStore.newId(), uid, PendingAction.HABIT_TOGGLE, habitId, date, checked)
+    }
+
+    suspend fun addTodo(context: Context, title: String) = submit(context) { uid, today ->
+        WidgetLogic.cleanLine(title)?.let { PendingAction(WidgetStore.newId(), uid, PendingAction.TODO_ADD, WidgetStore.newId(), today, text = it) }
+    }
+
+    suspend fun appendMemo(context: Context, memoId: String, line: String) = submit(context) { uid, today ->
+        WidgetLogic.cleanLine(line)?.let { PendingAction(WidgetStore.newId(), uid, PendingAction.MEMO_APPEND, memoId, today, text = it) }
+    }
+
+    /**
+     * Sends queued writes in order. Writes of another account are dropped. A write that can never succeed is dropped
+     * and its widget shows 저장하지 못했어요. Returns true when the rest must wait for the network.
+     */
+    suspend fun flush(context: Context): Boolean {
+        val app = context.applicationContext
+        val store = WidgetStore(app)
+        val uid = WidgetGraph.uid(app)
+        val source by lazy { WidgetGraph.source(app) }
+        val touched = mutableSetOf<String>()
+        var retry = false
+        for (action in store.allPending()) {
+            if (action.uid != uid) {
+                store.remove(action.id)
+                continue
+            }
+            try {
+                when (action.type) {
+                    PendingAction.TODO_TOGGLE -> source.setTodoDone(uid, action.target, action.date, action.done)
+                    PendingAction.TODO_ADD -> source.createTodo(uid, action.target, action.text, action.date)
+                    PendingAction.HABIT_TOGGLE -> source.setHabitChecked(uid, action.date, action.target, action.done)
+                    PendingAction.MEMO_APPEND -> source.appendMemoLine(uid, action.target, action.text, action.id)
+                }
+                store.remove(action.id)
+                touched += action.scope
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: PermanentWidgetError) {
+                store.remove(action.id)
+                store.putNotice(action.scope, uid, SAVE_ERROR, WidgetGraph.clock())
+                touched += action.scope
+            } catch (error: Exception) {
+                store.replace(action.copy(attempts = action.attempts + 1))
+                retry = true
+                break
+            }
+        }
+        if (touched.isNotEmpty() && uid != null) {
+            refresh(app, touched)
+            // The queue changed even when the server data equals the optimistic view (or a write was dropped).
+            WidgetUpdater.update(app, WidgetKind.affectedBy(touched))
+        } else if (retry) WidgetUpdater.update(app, WidgetKind.entries.toSet())
+        return retry
+    }
+
+    const val SAVE_ERROR = "저장하지 못했어요"
+}

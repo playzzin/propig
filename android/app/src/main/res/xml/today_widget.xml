@@ -1,7 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Jetpack Glance draws this widget. 2x1, 2x2, 4x2 and 4x4 each have a layout (SizeMode.Responsive). -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:minWidth="150dp" android:minHeight="95dp"
-    android:targetCellWidth="3" android:targetCellHeight="2"
-    android:resizeMode="horizontal|vertical" android:initialLayout="@layout/today_widget"
-    android:description="@string/today_widget_description"
-    android:updatePeriodMillis="1800000" android:widgetCategory="home_screen" />
+    android:minWidth="110dp"
+    android:minHeight="40dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="40dp"
+    android:maxResizeWidth="530dp"
+    android:maxResizeHeight="530dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:updatePeriodMillis="0"
+    android:initialLayout="@layout/glance_default_loading_layout"
+    android:previewLayout="@layout/widget_preview_summary"
+    android:previewImage="@drawable/widget_preview_summary"
+    android:description="@string/widget_summary_description"
+    android:configure="com.propig.app.widget.WidgetConfigActivity"
+    android:widgetFeatures="reconfigurable|configuration_optional" />

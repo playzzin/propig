@@ -1,0 +1,317 @@
+package com.propig.app
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetHostView
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.propig.app.widget.CacheEntry
+import com.propig.app.widget.Fetched
+import com.propig.app.widget.HabitDay
+import com.propig.app.widget.HabitDef
+import com.propig.app.widget.MemoNote
+import com.propig.app.widget.TodoTask
+import com.propig.app.widget.Weather
+import com.propig.app.widget.WeatherHour
+import com.propig.app.widget.WidgetConfig
+import com.propig.app.widget.WidgetDataSource
+import com.propig.app.widget.WidgetGraph
+import com.propig.app.widget.WidgetKind
+import com.propig.app.widget.WidgetLogic
+import com.propig.app.widget.WidgetStore
+import com.propig.app.widget.WidgetUpdater
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.Collections
+
+/**
+ * Binds the five Glance widgets in a real AppWidgetHost on a disposable emulator with fixture data (no network, no
+ * Firebase account), checks the 1.1 provider names, a tap on a to-do, opening the dashboard, and saves a screenshot
+ * of every widget at 2×1, 2×2, 4×2 and 4×4. scripts/check-android-dashboard-widget.sh runs it in light and dark mode.
+ */
+@RunWith(AndroidJUnit4::class)
+class GeuttunWidgetHostTest {
+    private val instrumentation: Instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context: Context = instrumentation.targetContext
+    private val manager = AppWidgetManager.getInstance(context)
+    private val host = AppWidgetHost(context, 0x4755)
+    private val writes = Collections.synchronizedList(mutableListOf<String>())
+    private lateinit var activity: Activity
+    private lateinit var mount: LinearLayout
+    private val today = WidgetLogic.today()
+    private lateinit var fixture: Fixture
+
+    @Before fun setUp() {
+        WidgetGraph.account = { "widget-qa" }
+        val store = WidgetStore(context)
+        store.setOwner("widget-qa")
+        seed(store)
+        activity = instrumentation.startActivitySync(Intent().setClassName(context, "com.propig.app.HabitsActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        mount = LinearLayout(activity)
+        instrumentation.runOnMainSync {
+            mount.orientation = LinearLayout.VERTICAL
+            activity.setContentView(mount)
+            host.startListening()
+        }
+    }
+
+    @After fun tearDown() {
+        instrumentation.runOnMainSync {
+            host.stopListening()
+            host.deleteHost()
+            activity.finish()
+        }
+        WidgetStore(context).setOwner(null)
+    }
+
+    @Test fun keepsLegacyProvidersAndHandlesTaps() {
+        for ((kind, name) in mapOf(WidgetKind.SUMMARY to "com.propig.app.TodayWidget", WidgetKind.HABIT to "com.propig.app.HabitWidget")) {
+            assertEquals("1.1 provider name kept for $kind", name, WidgetUpdater.receivers.getValue(kind).name)
+        }
+        val todo = bind(WidgetKind.TODO, 250, 250)
+        waitForText(todo, "보고서 보내기")
+
+        // A tap ticks the row at once and reaches the data source through the queue.
+        click(todo, "보고서 보내기")
+        waitForText(todo, "오늘 할 일 · 4") // the tick shows before the write is sent
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        while (SystemClock.elapsedRealtime() < deadline && writes.none { it.startsWith("todo:t3:") }) SystemClock.sleep(200)
+        assertTrue("tap reached the store: $writes", writes.any { it == "todo:t3:$today:true" })
+
+        val monitor = instrumentation.addMonitor("com.propig.app.MainActivity", null, false)
+        try {
+            val summary = bind(WidgetKind.SUMMARY, 250, 110)
+            waitForText(summary, "오늘 요약")
+            click(summary, "오늘 요약")
+            val opened = instrumentation.waitForMonitorWithTimeout(monitor, 15_000)
+            assertNotNull("Tapping 오늘 요약 opens the dashboard", opened)
+            opened.finish()
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    /** A `geuttun-widget-refresh` data message re-reads only its scopes (here todo,summary; memo stays). */
+    @Test fun pushRefreshesOnlyTheNamedScopes() {
+        val todo = bind(WidgetKind.TODO, 250, 250)
+        val memo = bind(WidgetKind.MEMO, 250, 250)
+        waitForText(todo, "보고서 보내기")
+        waitForText(memo, "우유")
+        fixture.tasks = fixture.tasks + TodoTask("t7", "푸시로 온 할 일", today, "", "once", createdAt = 7)
+        fixture.memos = listOf(fixture.memos.single().copy(content = listOf("장보기 목록", "푸시 전에는 없던 줄").joinToString("\n")))
+        val scheduled = com.propig.app.widget.GeuttunMessagingService.handle(context,
+            mapOf("kind" to "geuttun-widget-refresh", "scopes" to "todo,summary", "at" to System.currentTimeMillis().toString()))
+        assertEquals(setOf("todo", "habit"), scheduled)
+        waitForText(todo, "푸시로 온 할 일")
+        SystemClock.sleep(1_500)
+        var memoText = ""
+        instrumentation.runOnMainSync { memoText = texts(memo).joinToString { it.text } }
+        assertTrue("memo was not in the push scopes", "우유" in memoText && "푸시 전에는 없던 줄" !in memoText)
+        assertTrue("a push for another kind is ignored", com.propig.app.widget.GeuttunMessagingService.handle(context, mapOf("kind" to "other")).isEmpty())
+    }
+
+    /**
+     * The clock must show its hour and minute digits in the host at every size, in the hour format the device uses
+     * (the script sets `time_12_24` to 12 and then 24). Regression: a single "a h:mm" view wrapped at the space
+     * on a narrow widget and the host showed only "AM".
+     */
+    @Test fun clockShowsTheTimeInEveryHourFormat() {
+        val hours = InstrumentationRegistry.getArguments().getString("hours", "12")
+        val is24 = android.text.format.DateFormat.is24HourFormat(context)
+        assertEquals("device hour format", hours == "24", is24)
+        val out = File(context.filesDir, "widget-shots").apply { mkdirs() }
+        val sizes = linkedMapOf("2x1" to (110 to 48), "2x2" to (110 to 110), "4x2" to (250 to 110), "4x4" to (250 to 250))
+        val digits = Regex(if (is24) "^\\d{2}:\\d{2}$" else "^\\d{1,2}:\\d{2}$")
+        for ((label, size) in sizes) {
+            val view = bind(WidgetKind.CLOCK, size.first, size.second)
+            waitForText(view, "°")
+            SystemClock.sleep(300)
+            var time = ""
+            var fits = false
+            var markers = emptyList<String>()
+            instrumentation.runOnMainSync {
+                // A view counts only when it is drawn whole: inside the widget and with its text inside the view.
+                fun whole(text: TextView): Boolean {
+                    val rect = android.graphics.Rect()
+                    return text.isShown && text.getGlobalVisibleRect(rect) && rect.width() == text.width && rect.height() == text.height &&
+                        text.lineCount == 1 &&
+                        text.paint.measureText(text.text.toString()) <= text.width - text.totalPaddingLeft - text.totalPaddingRight + 1
+                }
+                val clock = view.findViewById<TextView>(R.id.widget_clock_time)
+                time = clock?.text?.toString().orEmpty()
+                fits = clock != null && whole(clock)
+                val amPm = java.text.DateFormatSymbols.getInstance().amPmStrings.filter { it.isNotBlank() }
+                markers = texts(view).filter { tv -> amPm.any { tv.text.contains(it) } && whole(tv) }.map { it.text.toString() }
+            }
+            capture(view, File(out, "$hours" + "h-clock-$label.png"))
+            assertTrue("$hours-hour clock at $label shows hour and minute digits, was '$time'", digits.matches(time))
+            assertTrue("$hours-hour clock at $label is drawn whole: '$time'", fits)
+            // 12-hour mode shows AM/PM whole at 2x2 and larger (2x1 leaves it out to keep the digits); 24-hour never.
+            if (is24 || label == "2x1") assertTrue("no AM/PM at $label in ${hours}h mode: $markers", markers.isEmpty())
+            else assertTrue("AM/PM drawn whole in 12-hour mode at $label", markers.isNotEmpty())
+            instrumentation.runOnMainSync { mount.removeView(view) }
+            host.deleteAppWidgetId(view.appWidgetId)
+        }
+    }
+
+    @Test fun capturesEveryWidgetAtEverySize() {
+        val theme = InstrumentationRegistry.getArguments().getString("theme", "light")
+        val out = File(context.filesDir, "widget-shots").apply { mkdirs() }
+        val sizes = linkedMapOf("2x1" to (110 to 48), "2x2" to (110 to 110), "4x2" to (250 to 110), "4x4" to (250 to 250))
+        val expected = mapOf(
+            WidgetKind.TODO to "할 일 ·", WidgetKind.HABIT to "습관", WidgetKind.MEMO to "장보기 목록",
+            WidgetKind.SUMMARY to "습관", WidgetKind.CLOCK to "°",
+        )
+        for (kind in WidgetKind.entries) for ((label, size) in sizes) {
+            val view = bind(kind, size.first, size.second)
+            // 2×1 shows a number instead of the list.
+            val small = mapOf(WidgetKind.TODO to "남은 할 일", WidgetKind.HABIT to "오늘 습관")
+            waitForText(view, if (label == "2x1") small[kind] ?: expected.getValue(kind) else expected.getValue(kind))
+            SystemClock.sleep(300)
+            val file = File(out, "$theme-${kind.id}-$label.png")
+            capture(view, file)
+            assertTrue("saved ${file.name}", file.length() > 0)
+            instrumentation.runOnMainSync { mount.removeView(view) }
+            host.deleteAppWidgetId(view.appWidgetId)
+        }
+    }
+
+    private fun seed(store: WidgetStore) {
+        val now = System.currentTimeMillis()
+        fixture = Fixture.create(today, now)
+        store.putEntry("todo", CacheEntry("widget-qa", now, false, null, JSONObject().put("tasks", JSONArray(fixture.tasks.map { it.toJson() }))))
+        store.putEntry("habit", CacheEntry("widget-qa", now, false, null, fixture.habits.toJson()))
+        store.putEntry("memo", CacheEntry("widget-qa", now, false, null, JSONObject().put("notes", JSONArray(fixture.memos.map { it.toJson() }))))
+        store.putEntry("weather", CacheEntry("widget-qa", now, false, null, fixture.weather.toJson()))
+        WidgetGraph.source = { FixtureSource(fixture, writes) }
+    }
+
+    private fun bind(kind: WidgetKind, widthDp: Int, heightDp: Int): AppWidgetHostView {
+        val provider = ComponentName(context, WidgetUpdater.receivers.getValue(kind))
+        val info: AppWidgetProviderInfo = manager.installedProviders.firstOrNull { it.provider == provider }
+            ?: error("Android registered $provider")
+        assertTrue((info.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0)
+        assertNotNull("configuration screen for $kind", info.configure)
+        val id = host.allocateAppWidgetId()
+        assertTrue("bound $provider", manager.bindAppWidgetIdIfAllowed(id, provider))
+        WidgetStore(context).putConfig(id, WidgetConfig())
+        val density = context.resources.displayMetrics.density
+        // The host subtracts its default padding from the reported size, as a launcher does; add it back so the
+        // widget receives exactly widthDp × heightDp.
+        val padding = AppWidgetHostView.getDefaultPaddingForWidget(context, provider, null)
+        val padW = ((padding.left + padding.right) / density).toInt()
+        val padH = ((padding.top + padding.bottom) / density).toInt()
+        var view: AppWidgetHostView? = null
+        instrumentation.runOnMainSync {
+            view = host.createView(activity, id, info).also {
+                @Suppress("DEPRECATION")
+                it.updateAppWidgetSize(Bundle(), widthDp + padW, heightDp + padH, widthDp + padW, heightDp + padH)
+                mount.addView(it, LinearLayout.LayoutParams(((widthDp + padW) * density).toInt(), ((heightDp + padH) * density).toInt()))
+            }
+        }
+        runBlocking { WidgetUpdater.update(context, setOf(kind)) }
+        return view!!
+    }
+
+    private fun texts(view: View, into: MutableList<TextView> = mutableListOf()): List<TextView> {
+        if (view is TextView) into += view
+        if (view is ViewGroup) for (i in 0 until view.childCount) texts(view.getChildAt(i), into)
+        return into
+    }
+
+    private fun waitForText(view: AppWidgetHostView, text: String) {
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            var found = false
+            instrumentation.runOnMainSync { found = texts(view).any { it.isShown && it.text.toString().contains(text) } }
+            if (found) return
+            SystemClock.sleep(150)
+        }
+        var seen = ""
+        instrumentation.runOnMainSync { seen = texts(view).joinToString(" | ") { "${it.text}${if (it.isShown) "" else " (hidden)"}" } }
+        fail("Timed out waiting for '$text' in ${view.appWidgetInfo.provider.shortClassName}; showing: $seen")
+    }
+
+    private fun click(view: AppWidgetHostView, text: String) {
+        var clicked = false
+        instrumentation.runOnMainSync {
+            var target: View? = texts(view).firstOrNull { it.text.toString().contains(text) }
+            while (target != null && !target.hasOnClickListeners()) target = target.parent as? View
+            clicked = target?.performClick() == true
+        }
+        assertTrue("clickable '$text'", clicked)
+    }
+
+    private fun capture(view: View, file: File) {
+        var bitmap: Bitmap? = null
+        instrumentation.runOnMainSync {
+            bitmap = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888).also {
+                // A neutral wallpaper behind the widget so transparency and both themes are visible.
+                val canvas = Canvas(it)
+                canvas.drawColor(0xFF6B7280.toInt())
+                view.draw(canvas)
+            }
+        }
+        file.outputStream().use { bitmap!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private class Fixture(var tasks: List<TodoTask>, var habits: HabitDay, var memos: List<MemoNote>, val weather: Weather) {
+        companion object {
+            fun create(today: String, now: Long) = Fixture(
+                listOf(
+                    TodoTask("t1", "장보기", today, "09:00", "once", createdAt = 1),
+                    TodoTask("t2", "운동 30분", today, "18:00", "once", createdAt = 2),
+                    TodoTask("t3", "보고서 보내기", today, "", "once", createdAt = 3),
+                    TodoTask("t4", "치과 예약", today, "", "once", completed = setOf(today), createdAt = 4),
+                    TodoTask("t5", "책 반납", "", "", "unscheduled", createdAt = 5),
+                    TodoTask("t6", "세탁", today, "", "daily", createdAt = 6),
+                ),
+                HabitDay(today, listOf(HabitDef("h1", "물 2L 마시기", 0, "check"), HabitDef("h2", "스트레칭", 1, "check"),
+                    HabitDef("h3", "일기 쓰기", 2, "check"), HabitDef("h4", "영양제", 3, "check")), setOf("h1"), setOf("h1")),
+                listOf(MemoNote("m1", listOf("장보기 목록", "우유", "달걀", "사과", "식빵", "치즈").joinToString("\n"), true, false, now)),
+                Weather("47108", "서울", (0 until 24).map {
+                    WeatherHour(now - 3_600_000L + it * 3_600_000L, 4.0 + it % 6, if (it % 4 == 0) "cloudy" else "clear-day", it * 3 % 100)
+                }),
+            )
+        }
+    }
+
+    /** Fixture data source: no network or Firebase; writes are recorded and applied to the fixture. */
+    private class FixtureSource(private val data: Fixture, private val writes: MutableList<String>) : WidgetDataSource {
+        override suspend fun todos(uid: String) = Fetched(data.tasks, false)
+        override suspend fun habits(uid: String, date: String) = Fetched(data.habits, false)
+        override suspend fun memos(uid: String) = Fetched(data.memos, false)
+        override suspend fun weather(uid: String, now: Long) = Fetched(data.weather, false)
+        override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) {
+            writes += "todo:$taskId:$dateKey:$done"
+            data.tasks = data.tasks.map { if (it.id == taskId) it.copy(completed = if (done) it.completed + dateKey else it.completed - dateKey) else it }
+        }
+        override suspend fun createTodo(uid: String, taskId: String, title: String, date: String) { writes += "add:$title" }
+        override suspend fun setHabitChecked(uid: String, date: String, habitId: String, checked: Boolean) { writes += "habit:$habitId:$checked" }
+        override suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String) { writes += "memo:$memoId:$line" }
+    }
+}

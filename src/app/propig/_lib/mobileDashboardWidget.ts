@@ -9,10 +9,20 @@ export interface MobileWidgetSnapshot {
   todoTotal: number;
 }
 
+export interface NativeAndroidDevice {
+  deviceId: string;
+  appVersion: string;
+  osVersion: string;
+  reportedName: string;
+}
+
 interface DashboardWidgetPlugin {
   setAccount(options: { uid: string | null }): Promise<void>;
   publish(options: MobileWidgetSnapshot & { uid: string }): Promise<void>;
   requestPin(): Promise<{ supported: boolean }>;
+  // Android 1.2.0+ (Glance widgets). Older native hosts reject these and the callers fall back.
+  device?(options: { uid: string; deviceId?: string }): Promise<NativeAndroidDevice>;
+  signOut?(options: { uid: string | null }): Promise<void>;
 }
 
 type DashboardPlatform = 'web' | 'android' | 'ios' | 'windows';
@@ -97,5 +107,38 @@ export async function requestMobileWidgetPin(): Promise<boolean> {
     return plugin ? (await plugin.requestPin()).supported : false;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Android 1.2.0+: the native device ID (adopting `suggestedId`, the dashboard's earlier WebView ID, once) and the
+ * installed APK version. Returns null on the web, iOS and older Android hosts.
+ */
+export async function readNativeAndroidDevice(uid: string, suggestedId?: string): Promise<NativeAndroidDevice | null> {
+  if (getDashboardPlatform() !== 'android') return null;
+  try {
+    await loadPlugin();
+    if (!plugin?.device) return null;
+    const result = await plugin.device({ uid, deviceId: suggestedId });
+    return result && /^[a-f0-9]{32}$/.test(result.deviceId) && typeof result.appVersion === 'string' ? {
+      deviceId: result.deviceId, appVersion: result.appVersion,
+      osVersion: String(result.osVersion ?? ''), reportedName: String(result.reportedName ?? ''),
+    } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Runs before signing out on Android: the native side deletes this install's push target while the session is
+ * still valid and clears the home screen widgets. Never throws; sign-out continues either way.
+ */
+export async function prepareMobileWidgetSignOut(uid: string | null): Promise<void> {
+  if (getDashboardPlatform() !== 'android') return;
+  try {
+    await loadPlugin();
+    if (plugin?.signOut) await plugin.signOut({ uid });
+  } catch {
+    // An older native host has no signOut; setAccount(null) still clears the widgets.
   }
 }

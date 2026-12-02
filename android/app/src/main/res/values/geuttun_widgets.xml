@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_todo_name">오늘 할 일</string>
+    <string name="widget_todo_description">오늘 할 일을 보고 바로 체크하거나 추가합니다</string>
+    <string name="widget_habit_description">고른 체크형 습관을 홈 화면에서 바로 기록합니다</string>
+    <string name="widget_memo_name">고정 메모</string>
+    <string name="widget_memo_description">고정한 메모를 보고 한 줄을 덧붙입니다</string>
+    <string name="widget_summary_description">오늘 할 일과 습관의 완료 수를 보여 줍니다</string>
+    <string name="widget_clock_name">시계·날씨</string>
+    <string name="widget_clock_description">시계와 계정에서 고른 도시의 날씨를 보여 줍니다</string>
+
+    <item name="widget_config_save" type="id" />
+    <item name="widget_config_opacity" type="id" />
+    <item name="widget_quick_input" type="id" />
+    <item name="widget_quick_submit" type="id" />
+
+    <!-- The + window: a small dialog over the home screen, not the app. -->
+    <style name="GeuttunQuickInput" parent="Theme.AppCompat.DayNight.Dialog">
+        <item name="colorAccent">@color/geuttun_color_accent</item>
+        <item name="android:windowCloseOnTouchOutside">true</item>
+        <item name="windowNoTitle">true</item>
+    </style>
+
+    <style name="GeuttunWidgetConfig" parent="Theme.AppCompat.DayNight.DarkActionBar">
+        <item name="colorAccent">@color/geuttun_color_accent</item>
+    </style>
+</resources>

@@ -68,14 +68,14 @@ public final class HabitsActivity extends Activity {
         if (listener != null) listener.remove();
         workspace = null;
         String uid = Habits.uid();
-        HabitWidget.publish(this, uid, null, null);
+        com.propig.app.widget.WidgetUpdater.requestRefresh(this, "habit");
         render();
         if (uid == null) return;
         listener = Habits.workspace(uid).addSnapshotListener(MetadataChanges.INCLUDE, (data, error) -> {
             if (!Habits.owns(uid)) return;
             workspace = data;
             message = error == null ? null : "기록을 불러오지 못했습니다.";
-            HabitWidget.publish(this, uid, data, message);
+            if (data != null && !data.getMetadata().hasPendingWrites()) com.propig.app.widget.WidgetUpdater.requestRefresh(this, "habit");
             render();
         });
     }
@@ -141,7 +141,7 @@ public final class HabitsActivity extends Activity {
         if (BuildConfig.DASHBOARD_HOST) button("그뚠앱 대시보드 열기", this::openDashboard);
         else button("로그아웃", () -> {
             auth.signOut();
-            HabitWidget.publish(this, null, null, null);
+            com.propig.app.widget.WidgetUpdater.requestRefresh(this, "habit");
         });
         if (workspace == null) return;
         List<Habits.Item> rows = Habits.items(workspace, date);
@@ -175,7 +175,7 @@ public final class HabitsActivity extends Activity {
                 if (value) selected.add(row.id());
                 else selected.remove(row.id());
                 Habits.saveSelected(this, uid, selected);
-                HabitWidget.publish(this, uid, workspace, null);
+                com.propig.app.widget.WidgetUpdater.requestRefresh(this, "habit");
             });
         }
         scroll.post(() -> scroll.scrollTo(0, offset));

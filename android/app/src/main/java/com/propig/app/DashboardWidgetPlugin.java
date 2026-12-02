@@ -2,42 +2,51 @@ package com.propig.app;
 
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
-import android.content.SharedPreferences;
 import android.os.Build;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.util.Objects;
+import com.propig.app.widget.GeuttunWidgets;
+import java.util.Map;
 
+/** Bridge between the web dashboard and the home screen widgets (src/app/propig/_lib/mobileDashboardWidget.ts). */
 @CapacitorPlugin(name = "DashboardWidget")
 public final class DashboardWidgetPlugin extends Plugin {
     @PluginMethod public void setAccount(PluginCall call) {
-        String uid = call.getString("uid");
-        SharedPreferences saved = TodayWidget.storage(getContext());
-        if (!Objects.equals(saved.getString("uid", null), uid)) {
-            saved.edit().clear().putString("uid", uid).apply();
-            TodayWidget.refresh(getContext());
-            HabitWidget.refresh(getContext(), null);
-        }
+        GeuttunWidgets.setAccount(getContext(), call.getString("uid"));
         call.resolve();
     }
 
     @PluginMethod public void publish(PluginCall call) {
-        SharedPreferences saved = TodayWidget.storage(getContext());
         String uid = call.getString("uid");
         String day = call.getString("date");
         Integer todoDone = call.getInt("todoDone"), todoTotal = call.getInt("todoTotal");
         Integer habitDone = call.getInt("habitDone"), habitTotal = call.getInt("habitTotal");
-        if (uid != null && uid.equals(saved.getString("uid", null)) && Habits.today().equals(day)
-            && validCount(todoDone, todoTotal) && validCount(habitDone, habitTotal)) {
-            saved.edit().putString("date", day).putLong("updatedAt", System.currentTimeMillis())
-                .putInt("todoDone", todoDone).putInt("todoTotal", todoTotal)
-                .putInt("habitDone", habitDone).putInt("habitTotal", habitTotal).apply();
-            TodayWidget.refresh(getContext());
+        if (uid != null && day != null && validCount(todoDone, todoTotal) && validCount(habitDone, habitTotal)) {
+            GeuttunWidgets.publishSummary(getContext(), uid, day, todoDone, todoTotal, habitDone, habitTotal);
         }
         call.resolve();
+    }
+
+    /** Native device ID and app version for users/{uid}/devices (adopts the dashboard's earlier ID once). */
+    @PluginMethod public void device(PluginCall call) {
+        String uid = call.getString("uid");
+        if (uid == null || uid.isEmpty()) {
+            call.reject("uid required");
+            return;
+        }
+        JSObject result = new JSObject();
+        for (Map.Entry<String, String> entry : GeuttunWidgets.deviceInfo(getContext(), uid, call.getString("deviceId")).entrySet()) {
+            result.put(entry.getKey(), entry.getValue());
+        }
+        call.resolve(result);
+    }
+
+    /** Runs before the native sign-out: removes the push target and clears the widgets. */
+    @PluginMethod public void signOut(PluginCall call) {
+        GeuttunWidgets.prepareSignOut(getContext(), call.getString("uid"), call::resolve);
     }
 
     private static boolean validCount(Integer done, Integer total) {

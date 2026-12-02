@@ -23,6 +23,8 @@
         </activity>
 
         <activity android:name=".HabitsActivity" android:exported="false" />
+        <!-- Home screen widgets (Jetpack Glance). HabitWidget and TodayWidget keep their 1.1 component names so
+             widgets already on home screens survive the update. See docs/geuttun-android-widgets.md. -->
         <receiver android:name=".HabitWidget" android:exported="false" android:label="@string/habit_widget_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/habit_widget" />
@@ -31,6 +33,50 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/today_widget" />
         </receiver>
+        <receiver android:name=".widget.ui.TodoWidgetReceiver" android:exported="false" android:label="@string/widget_todo_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/todo_widget" />
+        </receiver>
+        <receiver android:name=".widget.ui.MemoWidgetReceiver" android:exported="false" android:label="@string/widget_memo_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/memo_widget" />
+        </receiver>
+        <receiver android:name=".widget.ui.ClockWidgetReceiver" android:exported="false" android:label="@string/widget_clock_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/clock_widget" />
+        </receiver>
+        <!-- Re-computes 오늘 after a clock or time zone change and re-registers after an app update. -->
+        <receiver android:name=".widget.WidgetSystemReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_config_title"
+            android:theme="@style/GeuttunWidgetConfig"
+            android:excludeFromRecents="true"
+            android:taskAffinity="">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
+        <activity
+            android:name=".widget.QuickInputActivity"
+            android:exported="false"
+            android:theme="@style/GeuttunQuickInput"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.propig.app.widget.input"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <!-- Data-only refresh messages for the widgets; nothing is shown as a notification. -->
+        <service android:name=".widget.GeuttunMessagingService" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

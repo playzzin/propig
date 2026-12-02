@@ -1,0 +1,256 @@
+package com.propig.app.widget
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+/** A write made on a widget that has not reached Firestore yet. Kept on the device until it is sent. */
+data class PendingAction(
+    val id: String,
+    val uid: String,
+    val type: String,
+    val target: String,
+    val date: String,
+    val done: Boolean = false,
+    val text: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val attempts: Int = 0,
+) {
+    val scope: String
+        get() = when (type) {
+            TODO_TOGGLE, TODO_ADD -> "todo"
+            HABIT_TOGGLE -> "habit"
+            else -> "memo"
+        }
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("uid", uid).put("type", type).put("target", target)
+        .put("date", date).put("done", done).put("text", text).put("createdAt", createdAt).put("attempts", attempts)
+
+    companion object {
+        const val TODO_TOGGLE = "todo-toggle"
+        const val TODO_ADD = "todo-add"
+        const val HABIT_TOGGLE = "habit-toggle"
+        const val MEMO_APPEND = "memo-append"
+
+        fun fromJson(json: JSONObject) = PendingAction(
+            json.getString("id"), json.getString("uid"), json.getString("type"), json.getString("target"),
+            json.optString("date"), json.optBoolean("done"), json.optString("text"), json.optLong("createdAt"),
+            json.optInt("attempts"),
+        )
+    }
+}
+
+/** Cached data for one scope (`todo`, `habit`, `memo`, `weather`) and the account it belongs to. */
+data class CacheEntry(val uid: String, val fetchedAt: Long, val offline: Boolean, val error: String?, val payload: JSONObject?) {
+    fun toJson(): JSONObject = JSONObject().put("uid", uid).put("fetchedAt", fetchedAt).put("offline", offline)
+        .putOpt("error", error).putOpt("payload", payload)
+
+    companion object {
+        fun fromJson(json: JSONObject) = CacheEntry(
+            json.getString("uid"), json.optLong("fetchedAt"), json.optBoolean("offline"),
+            json.optString("error").ifEmpty { null }, json.optJSONObject("payload"),
+        )
+    }
+}
+
+enum class WidgetTheme(val id: String, val label: String) {
+    TOKEN("geuttun", "그뚠 테마"),
+    DEVICE("device", "휴대폰 배경색");
+
+    companion object {
+        fun byId(id: String?) = entries.firstOrNull { it.id == id } ?: TOKEN
+    }
+}
+
+/**
+ * Settings for one placed widget. [habits] and [memoId] belong to the signed-in account and are cleared when it
+ * changes. A widget placed before 1.2.0 has no entry and uses the defaults, so it keeps working after the update.
+ */
+data class WidgetConfig(
+    val theme: WidgetTheme = WidgetTheme.TOKEN,
+    val opacity: Int = 100,
+    val habits: List<String>? = null,
+    val memoId: String? = null,
+) {
+    fun toJson(): JSONObject = JSONObject().put("theme", theme.id).put("opacity", opacity)
+        .putOpt("habits", habits?.let { JSONArray(it) }).putOpt("memoId", memoId)
+
+    companion object {
+        const val MIN_OPACITY = 40
+        fun fromJson(json: JSONObject) = WidgetConfig(
+            WidgetTheme.byId(json.optString("theme")),
+            json.optInt("opacity", 100).coerceIn(MIN_OPACITY, 100),
+            json.optJSONArray("habits")?.strings(),
+            json.optString("memoId").ifEmpty { null },
+        )
+    }
+}
+
+/** App-private storage for the widgets. Nothing here leaves the device except through [FirestoreWidgetSource]. */
+class WidgetStore(context: Context) {
+    private val app = context.applicationContext
+    private val cache: SharedPreferences = app.getSharedPreferences(CACHE, Context.MODE_PRIVATE)
+    private val config: SharedPreferences = app.getSharedPreferences(CONFIG, Context.MODE_PRIVATE)
+    private val queue: SharedPreferences = app.getSharedPreferences(QUEUE, Context.MODE_PRIVATE)
+
+    // ---- account ---------------------------------------------------------------------------------------------
+
+    /** The account the dashboard last confirmed (`DashboardWidgetPlugin.setAccount`). Shared with the 1.1 widget. */
+    fun owner(): String? = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE).getString("uid", null)
+
+    /**
+     * Records the dashboard account. On a change every cached value, queued write and account-specific selection is
+     * removed so another account's data never shows. Returns true when the account changed.
+     */
+    fun setOwner(uid: String?): Boolean {
+        val legacy = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE)
+        if (legacy.getString("uid", null) == uid && legacy.contains("uid") == (uid != null)) return false
+        legacy.edit().clear().apply { if (uid != null) putString("uid", uid) }.commit()
+        clearAccountData()
+        return true
+    }
+
+    fun clearAccountData() {
+        synchronized(LOCK) {
+            cache.edit().clear().commit()
+            queue.edit().clear().commit()
+            val edit = config.edit()
+            for ((key, value) in config.all) {
+                if (value !is String) continue
+                val cleaned = runCatching { WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null) }.getOrNull()
+                if (cleaned == null) edit.remove(key) else edit.putString(key, cleaned.toJson().toString())
+            }
+            edit.commit()
+        }
+    }
+
+    // ---- cache -----------------------------------------------------------------------------------------------
+
+    fun entry(scope: String, uid: String?): CacheEntry? {
+        if (uid == null) return null
+        val raw = cache.getString("cache.$scope", null) ?: return null
+        return runCatching { CacheEntry.fromJson(JSONObject(raw)) }.getOrNull()?.takeIf { it.uid == uid }
+    }
+
+    fun putEntry(scope: String, entry: CacheEntry) {
+        cache.edit().putString("cache.$scope", entry.toJson().toString()).commit()
+    }
+
+    /** Keeps the last good payload and marks it offline or failed. */
+    fun markFailure(scope: String, uid: String, offline: Boolean, error: String?) {
+        val previous = entry(scope, uid)
+        putEntry(scope, CacheEntry(uid, previous?.fetchedAt ?: 0, offline, error, previous?.payload))
+    }
+
+    /** A short message (for example 저장하지 못했어요) shown on the widget for ten minutes. */
+    fun putNotice(scope: String, uid: String, text: String, at: Long) {
+        cache.edit().putString("notice.$scope", JSONObject().put("uid", uid).put("text", text).put("at", at).toString()).commit()
+    }
+
+    fun notice(scope: String, uid: String, now: Long): String? {
+        val json = cache.getString("notice.$scope", null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+        return json.optString("text").takeIf { json.optString("uid") == uid && now - json.optLong("at") in 0..NOTICE_MS }
+    }
+
+    fun clearNotice(scope: String) {
+        cache.edit().remove("notice.$scope").commit()
+    }
+
+    fun todos(uid: String?): List<TodoTask>? =
+        entry("todo", uid)?.payload?.optJSONArray("tasks")?.objects()?.map(TodoTask::fromJson)
+
+    fun habitDay(uid: String?): HabitDay? = entry("habit", uid)?.payload?.let(HabitDay::fromJson)
+
+    fun memos(uid: String?): List<MemoNote>? =
+        entry("memo", uid)?.payload?.optJSONArray("notes")?.objects()?.map(MemoNote::fromJson)
+
+    fun weather(uid: String?): Weather? = entry("weather", uid)?.payload?.let { runCatching { Weather.fromJson(it) }.getOrNull() }
+
+    /**
+     * Counts the dashboard published while it was open. Before the first publish under 1.2 this falls back to what
+     * the 1.1 TodayWidget stored in `dashboard-today`, so an update installed offline keeps showing today's counts.
+     */
+    fun publishedSummary(uid: String?, today: String): Pair<SummaryCounts, Long>? {
+        val entry = entry("summary", uid) ?: return legacySummary(uid, today)
+        val payload = entry.payload ?: return null
+        if (payload.optString("date") != today) return null
+        return SummaryCounts.fromJson(payload) to entry.fetchedAt
+    }
+
+    private fun legacySummary(uid: String?, today: String): Pair<SummaryCounts, Long>? {
+        val legacy = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE)
+        if (uid == null || legacy.getString("uid", null) != uid || legacy.getString("date", null) != today) return null
+        if (!legacy.contains("todoTotal") || !legacy.contains("habitTotal")) return null
+        val counts = SummaryCounts(legacy.getInt("todoDone", 0), legacy.getInt("todoTotal", 0), legacy.getInt("habitDone", 0), legacy.getInt("habitTotal", 0))
+        return counts to legacy.getLong("updatedAt", 0)
+    }
+
+    fun putPublishedSummary(uid: String, date: String, counts: SummaryCounts, at: Long = System.currentTimeMillis()) {
+        putEntry("summary", CacheEntry(uid, at, false, null, counts.toJson().put("date", date)))
+    }
+
+    // ---- per-widget settings ---------------------------------------------------------------------------------
+
+    fun config(appWidgetId: Int): WidgetConfig =
+        config.getString("w$appWidgetId", null)?.let { runCatching { WidgetConfig.fromJson(JSONObject(it)) }.getOrNull() }
+            ?: WidgetConfig()
+
+    fun hasConfig(appWidgetId: Int) = config.contains("w$appWidgetId")
+
+    fun putConfig(appWidgetId: Int, value: WidgetConfig) {
+        config.edit().putString("w$appWidgetId", value.toJson().toString()).commit()
+    }
+
+    fun removeConfig(appWidgetId: Int) {
+        config.edit().remove("w$appWidgetId").commit()
+    }
+
+    // ---- offline queue ---------------------------------------------------------------------------------------
+
+    fun pending(uid: String?): List<PendingAction> =
+        if (uid == null) emptyList() else readQueue().filter { it.uid == uid }
+
+    /**
+     * Queues a write. A newer toggle of the same item replaces an older unsent one, because a toggle stores the
+     * final state rather than a difference.
+     */
+    fun enqueue(action: PendingAction): PendingAction {
+        synchronized(LOCK) {
+            val list = readQueue().filterNot {
+                it.uid == action.uid && it.type == action.type && action.type != PendingAction.TODO_ADD &&
+                    action.type != PendingAction.MEMO_APPEND && it.target == action.target && it.date == action.date
+            } + action
+            writeQueue(list)
+        }
+        return action
+    }
+
+    fun remove(id: String) = synchronized(LOCK) { writeQueue(readQueue().filterNot { it.id == id }) }
+
+    fun replace(action: PendingAction) = synchronized(LOCK) { writeQueue(readQueue().map { if (it.id == action.id) action else it }) }
+
+    fun allPending(): List<PendingAction> = readQueue()
+
+    private fun readQueue(): List<PendingAction> {
+        val raw = queue.getString("actions", null) ?: return emptyList()
+        return runCatching { JSONArray(raw).objects().map(PendingAction::fromJson) }.getOrDefault(emptyList())
+    }
+
+    private fun writeQueue(list: List<PendingAction>) {
+        queue.edit().putString("actions", JSONArray(list.map { it.toJson() }).toString()).commit()
+    }
+
+    companion object {
+        private const val CACHE = "geuttun-widget-cache"
+        private const val CONFIG = "geuttun-widget-config"
+        private const val QUEUE = "geuttun-widget-queue"
+        /** The 1.1 `TodayWidget` storage. Its `uid` key is the dashboard account and stays where it was. */
+        const val LEGACY_TODAY = "dashboard-today"
+        private val LOCK = Any()
+        private const val NOTICE_MS = 10 * 60_000L
+
+        fun newId(): String = UUID.randomUUID().toString().replace("-", "")
+    }
+}
