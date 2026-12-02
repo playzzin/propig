@@ -20,7 +20,7 @@
 - 배치의 원본은 기기다. 웹은 변경을 **요청**만 보내고, 기기가 적용한 뒤 웹에 ‘적용됨’으로 표시한다. 요청 계약은 아래 4단계 절이다.
 - Android 위젯은 Jetpack Glance로 다시 만든다(3단계).
 - iPhone은 이번 범위 밖이다. 기존 iOS 동작은 깨지 않는다.
-- 테마 커스터마이즈는 강조색과 글꼴까지만 허용한다.
+- 테마 커스터마이즈는 강조색과 글꼴까지만 허용한다. 글꼴은 기기마다 설치된 글꼴이 달라서 기기 로컬 설정이며, 동기화하지 않고 4단계 계약(기기 문서·위젯 사본·변경 요청)에도 넣지 않는다.
 
 ## 데이터 구조 (1단계)
 
@@ -216,6 +216,8 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 `{ theme, accent?, updatedAt }`. `theme`은 `neon-glass` \| `calm` \| `paper` \| `minimal`, `accent`는 강조색 프리셋 ID, `updatedAt`은 서버 시각이다. 다른 문서 ID는 거부된다.
 
 선택 순서는 **위젯 덮어쓰기 → 기기 덮어쓰기 → 계정 기본값 → 기본 테마**(`manifest.json`의 `defaultTheme`)다. 테마는 이 순서로 처음 정해진 값을 쓴다. 강조색도 같은 순서로 찾되, 고른 테마가 허용하지 않는 강조색(`manifest.json`의 `themes[].accents`)은 건너뛰고, 없으면 테마 자체 강조색을 쓴다. 공용 코드는 `src/lib/geuttunTheme.ts`의 `resolveGeuttunTheme`, `applyGeuttunThemeChange`(생략은 유지, `null`은 상속)다.
+
+테마별 허용 강조색의 정본은 `design/tokens/geuttun.tokens.json`의 `contrast.accent` 대비 쌍이다. 여기에는 WPF가 실제로 그리는 선택 표면(`chrome.rowSelected`·`choiceSelected`·`weekdayActive`·`titleBarEditing`)과 그 위 글자, 강조색 포커스 윤곽, 컨트롤 표면, 유리 그라데이션이 들어간다. `npm run build:tokens`가 이 쌍을 모두 통과한 조합만 `manifest.json`의 `themes[].accents`로 생성하고, 웹·Windows·Android는 이 목록만 쓴다. 기준에 못 미치는 조합은 목록에서 빠진다(예: `neon-glass` + `violet`은 rowSelected 위 강조색 글자가 4.48:1이라 빠짐). Windows 검사는 자기 계산 결과가 manifest 목록과 같은지 단언해서, 둘이 어긋나면 실패하게 한다(그뚠뎃 쪽 작업).
 
 ### 조합 `users/{uid}/geuttunPresets/{presetId}`
 

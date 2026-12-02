@@ -171,6 +171,10 @@ try {
   assert.deepEqual(requests.unsupportedOnAndroid({ x: 1, opacity: 50, items: [] }), ['x']);
   assert.equal(requests.canRequestWidgetTheme(['widget-layout']), false, 'stage-1 그뚠뎃 does not take widget theme requests');
   assert.equal(requests.canRequestWidgetTheme(['widget-layout', 'widget-theme']), true);
+  assert.equal(theme.isAccentAllowed('neon-glass', 'violet'), false, 'neon-glass + violet fails the WPF rowSelected pair (4.48:1)');
+  assert.equal(theme.isAccentAllowed('calm', 'violet'), true);
+  assert.deepEqual(theme.resolveGeuttunTheme({ device: { theme: 'neon-glass', accent: 'violet' }, account: { accent: 'sky' } }),
+    { theme: 'neon-glass', accent: 'sky', themeSource: 'device', accentSource: 'account' }, 'a disallowed accent falls through to the next layer');
   assert.equal(requests.changeRequestInputProblem({ target: 'device', baseVersion: 0, changes: { presetId: 'a' } }), 'presetVersion');
   assert.equal(requests.isChangeRequestExpired({ status: 'pending', requestedAt: new Date(Date.now() - 8 * DAY) }), true);
   assert.equal(requests.isChangeRequestExpired({ status: 'applied', requestedAt: new Date(Date.now() - 8 * DAY) }), false);

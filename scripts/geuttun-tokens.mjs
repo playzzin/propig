@@ -111,13 +111,18 @@ const resolved = Object.fromEntries(themeIds.map((id) => [id, resolveTheme(id)])
 
 function lookup(theme, path) {
   if (path.startsWith('chrome.')) return theme.chrome[path.slice(7)];
-  return theme.color[path];
+  const glass = /^glass\.(\w+)\.(\d+)$/.exec(path);
+  if (glass) return theme.glass[glass[1]][Number(glass[2])];
+  const value = theme.color[path];
+  if (!value) throw new Error(`대비 쌍의 ${path}를 찾지 못했다.`);
+  return value;
 }
 
 // 강조색을 덮어쓸 때의 파생 값. 대비 검사와 이후 단계의 런타임 계산이 같은 식을 쓴다.
 function accentVariant(theme, accent) {
   const color = { ...theme.color, accent: accent.accent, onAccent: accent.onAccent };
-  const chrome = { ...theme.chrome };
+  // Windows draws focus outlines in the accent once an accent preset is chosen.
+  const chrome = { ...theme.chrome, focusRing: accent.accent };
   for (const [path, rule] of Object.entries(accentMix)) {
     if (path === 'description') continue;
     const value = mix(accent.accent, lookup(theme, rule.with), rule.weight);
@@ -141,19 +146,24 @@ function checkContrast() {
       }
     }
   }
-  // 강조색 프리셋은 테마마다 AA를 통과한 조합만 허용한다.
+  // 강조색 프리셋은 테마마다 contrast.accent의 모든 쌍(WPF가 실제로 그리는 선택 표면·포커스
+  // 윤곽·유리 표면 포함)을 통과한 조합만 허용한다. 이 목록이 manifest themes[].accents의 정본이다.
+  const accentPairs = [...contrast.accent.text.map((p) => [...p, 4.5]), ...contrast.accent.ui.map((p) => [...p, 3])];
   const allowedAccents = {};
+  const rejectedAccents = [];
   for (const theme of Object.values(resolved)) {
     allowedAccents[theme.id] = [];
     for (const [name, accent] of Object.entries(accents)) {
       const variant = accentVariant(theme, accent);
-      const ok = [...contrast.accentText.map((p) => [...p, 4.5]), ['accent', 'chrome.choiceSelected', 4.5], ['accent', 'background', 3]]
-        .every(([fg, bg, min]) => contrastRatio(lookup(variant, fg), lookup(variant, bg), variant.color.background) >= min);
-      if (ok) allowedAccents[theme.id].push(name);
+      const failing = accentPairs
+        .map(([fg, bg, min]) => ({ fg, bg, min, ratio: contrastRatio(lookup(variant, fg), lookup(variant, bg), variant.color.background) }))
+        .filter((pair) => pair.ratio < pair.min);
+      if (failing.length === 0) allowedAccents[theme.id].push(name);
+      else rejectedAccents.push(`${theme.id}+${name}: ${failing.map((f) => `${f.fg} / ${f.bg} ${f.ratio.toFixed(2)}`).join(', ')}`);
     }
     if (allowedAccents[theme.id].length < 2) failures.push(`${theme.id}: AA를 통과한 강조색 프리셋이 2개 미만이다.`);
   }
-  return { failures, rows, allowedAccents };
+  return { failures, rows, allowedAccents, rejectedAccents };
 }
 
 // ---------- 웹 CSS ----------
@@ -364,6 +374,7 @@ const normalize = (s) => s.replace(/\r\n/g, '\n');
 if (process.argv.includes('--report')) {
   for (const r of contrastResult.rows) console.log(`${r.ratio >= r.min ? 'PASS' : 'FAIL'} ${r.theme.padEnd(10)} ${r.pair.padEnd(44)} ${r.ratio.toFixed(2)}`);
   for (const [id, list] of Object.entries(contrastResult.allowedAccents)) console.log(`accents ${id}: ${list.join(', ')}`);
+  for (const line of contrastResult.rejectedAccents) console.log(`excluded ${line}`);
 }
 
 let failed = false;

@@ -18,7 +18,7 @@
 | `accentMix` | 강조색을 덮어쓸 때 파생 색(선택 배경 등)을 만드는 섞기 비율 |
 | `contrast` | WCAG AA로 검사할 글자·배경 쌍 |
 
-테마는 `neon-glass`(기본, 그뚠뎃 위젯의 어두운 유리), `calm`(`/propig` 대시보드의 청회색), `paper`(밝은 낮 화면), `minimal`(글자 위주) 4종이다. `neon-glass`의 `chrome` 값은 기존 `HabitTheme.xaml`의 색을 그대로 옮긴 것이다. 테마 커스터마이즈는 강조색과 글꼴까지만 허용한다.
+테마는 `neon-glass`(기본, 그뚠뎃 위젯의 어두운 유리), `calm`(`/propig` 대시보드의 청회색), `paper`(밝은 낮 화면), `minimal`(글자 위주) 4종이다. `neon-glass`의 `chrome` 값은 기존 `HabitTheme.xaml`의 색을 그대로 옮긴 것이다. 테마 커스터마이즈는 강조색과 글꼴까지만 허용한다. 테마별 허용 강조색은 `contrast.accent`의 대비 쌍(WPF 선택 표면·포커스 윤곽·유리 표면 포함)을 모두 통과한 조합이며, 생성된 `manifest.json`의 `themes[].accents`가 모든 플랫폼의 정본이다. 글꼴은 기기 로컬 설정이다.
 
 ## 생성물
 
