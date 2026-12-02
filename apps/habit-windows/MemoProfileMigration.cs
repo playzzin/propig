@@ -31,53 +31,8 @@ internal static class MemoProfileMigration
     private static async Task<Dictionary<string, string?>> ReadProfileAsync(string directory, string? uid,
         ProPigWindow parent, string[] prefixes, CancellationToken cancel)
     {
-        var (folder, profile) = DesktopWorkspace.StorageFor(DesktopSurface.Memo, uid);
-        var (root, name, profileExists) = WidgetBrowserEnvironment.StoragePath(directory, folder, profile, checkAccess: true);
-        var profilePath = Path.Combine(root, "EBWebView", "WV2Profile_" + name);
-        if (!profileExists) return [];
-
-        // Read the exact prior profile at its original origin. The controller renders no window
-        // content and loads a local response with no app scripts, network resources or host objects.
-        var handle = new WindowInteropHelper(parent).Handle;
-        using var browser = WidgetBrowserEnvironment.Acquire(directory, folder, profile, out var selected);
-        var environment = await browser.Environment;
-        cancel.ThrowIfCancellationRequested();
-        var options = environment.CreateCoreWebView2ControllerOptions();
-        options.ProfileName = selected;
-        var controller = await environment.CreateCoreWebView2ControllerAsync(handle, options);
-        try
+        return await LegacyWidgetProfile.ReadAsync(directory, DesktopSurface.Memo, uid, parent, [], async (core, address, marker) =>
         {
-            cancel.ThrowIfCancellationRequested();
-            controller.IsVisible = false;
-            var core = controller.CoreWebView2;
-            if (core.Profile.IsInPrivateModeEnabled ||
-                !Path.TrimEndingDirectorySeparator(Path.GetFullPath(core.Profile.ProfilePath))
-                    .Equals(profilePath, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("이전 메모 프로필을 확인하지 못했어요.");
-
-            core.Settings.AreHostObjectsAllowed = false;
-            core.Settings.IsWebMessageEnabled = false;
-            core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
-            var marker = Guid.NewGuid().ToString("N");
-            var address = FirebaseHabits.WebOrigin + "/propig/desktop/memo?desktop-import=" + marker;
-            var loaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
-                CoreWebView2WebResourceRequestSourceKinds.All);
-            core.WebResourceRequested += (_, args) =>
-            {
-                args.Response = args.Request.Uri == address && args.Request.Method == "GET" &&
-                    args.ResourceContext == CoreWebView2WebResourceContext.Document
-                    ? environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(
-                        $"<!doctype html><meta charset=utf-8><title>{marker}</title>")), 200, "OK",
-                        "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'")
-                    : environment.CreateWebResourceResponse(null, 403, "Denied", "");
-            };
-            core.NavigationStarting += (_, args) => args.Cancel = args.Uri != address;
-            core.NavigationCompleted += (_, args) => loaded.TrySetResult(args.IsSuccess && core.Source == address);
-            core.Navigate(address);
-            if (!await loaded.Task.WaitAsync(TimeSpan.FromSeconds(12), cancel))
-                throw new InvalidDataException("이전 메모의 저장소를 열지 못했어요.");
-
             var serializedPrefixes = JsonSerializer.Serialize(prefixes);
             var script = $$"""
                 (() => {
@@ -103,6 +58,63 @@ internal static class MemoProfileMigration
             var exported = await core.ExecuteScriptAsync(script).WaitAsync(TimeSpan.FromSeconds(6), cancel);
             return JsonSerializer.Deserialize<Dictionary<string, string?>>(exported)
                 ?? throw new InvalidDataException("이전 메모를 읽지 못했어요.");
+        }, cancel);
+    }
+}
+
+internal static class LegacyWidgetProfile
+{
+    internal static async Task<T> ReadAsync<T>(string directory, DesktopSurface surface, string? uid, ProPigWindow parent, T missing,
+        Func<CoreWebView2, string, string, Task<T>> read, CancellationToken cancel)
+    {
+        var (folder, profile) = DesktopWorkspace.StorageFor(surface, uid);
+        var (root, name, profileExists) = WidgetBrowserEnvironment.StoragePath(directory, folder, profile, checkAccess: true);
+        var profilePath = Path.Combine(root, "EBWebView", "WV2Profile_" + name);
+        if (!profileExists) return missing;
+
+        // Read the exact prior profile at its original origin. The controller renders no window
+        // content and loads a local response with no app scripts, network resources or host objects.
+        var handle = new WindowInteropHelper(parent).Handle;
+        using var browser = WidgetBrowserEnvironment.Acquire(directory, folder, profile, out var selected);
+        var environment = await browser.Environment;
+        cancel.ThrowIfCancellationRequested();
+        var options = environment.CreateCoreWebView2ControllerOptions();
+        options.ProfileName = selected;
+        var controller = await environment.CreateCoreWebView2ControllerAsync(handle, options);
+        try
+        {
+            cancel.ThrowIfCancellationRequested();
+            controller.IsVisible = false;
+            var core = controller.CoreWebView2;
+            if (core.Profile.IsInPrivateModeEnabled ||
+                !Path.TrimEndingDirectorySeparator(Path.GetFullPath(core.Profile.ProfilePath))
+                    .Equals(profilePath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("이전 위젯 프로필을 확인하지 못했어요.");
+
+            core.Settings.AreHostObjectsAllowed = false;
+            core.Settings.IsWebMessageEnabled = false;
+            core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
+            var marker = Guid.NewGuid().ToString("N");
+            var path = surface == DesktopSurface.Memo ? "/propig/desktop/memo" : DesktopWorkspace.EntryPath(surface);
+            var address = FirebaseHabits.WebOrigin + path + "?desktop-import=" + marker;
+            var loaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, args) =>
+            {
+                args.Response = args.Request.Uri == address && args.Request.Method == "GET" &&
+                    args.ResourceContext == CoreWebView2WebResourceContext.Document
+                    ? environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(
+                        $"<!doctype html><meta charset=utf-8><title>{marker}</title>")), 200, "OK",
+                        "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'")
+                    : environment.CreateWebResourceResponse(null, 403, "Denied", "");
+            };
+            core.NavigationStarting += (_, args) => args.Cancel = args.Uri != address;
+            core.NavigationCompleted += (_, args) => loaded.TrySetResult(args.IsSuccess && core.Source == address);
+            core.Navigate(address);
+            if (!await loaded.Task.WaitAsync(TimeSpan.FromSeconds(12), cancel))
+                throw new InvalidDataException("이전 위젯 저장소를 열지 못했어요.");
+            return await read(core, address, marker);
         }
         finally { controller.Close(); }
     }

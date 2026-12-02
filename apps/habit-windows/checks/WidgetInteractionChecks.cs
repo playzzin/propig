@@ -157,7 +157,7 @@ internal static class WidgetInteractionChecks
                 {
                     try
                     {
-                        if (phase == "webview") await CheckWebView(app, controller);
+                        if (phase == "webview") await CheckWebView(app, controller, profile);
                         else await CheckSession(app, controller, phase, profile);
                     }
                     catch (Exception error) { failure = error; }
@@ -173,12 +173,14 @@ internal static class WidgetInteractionChecks
         if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private static async Task CheckWebView(Application app, HabitApp controller)
+    private static async Task CheckWebView(Application app, HabitApp controller, string profile)
     {
         for (var attempt = 0; !controller.SessionRestored && attempt < 100; attempt++) await Task.Delay(50);
         Check(controller.SessionRestored, "The offline probe session must start.");
-        controller.ActivatePanel("todo");
-        var todo = Widget(app, "todo");
+        var todo = new ProPigWindow("Legacy WebView widget interaction fixture", 330, 420, "이전 할 일");
+        using var browser = new DesktopWorkspace(new FirebaseHabits(profile), null, DesktopSurface.Todo, () => { }, () => Task.CompletedTask);
+        todo.Content = browser;
+        todo.Show();
         WebView2? view = null;
         CoreWebView2? core = null;
         for (var attempt = 0; attempt < 160; attempt++)
@@ -263,7 +265,7 @@ internal static class WidgetInteractionChecks
 
         widget.Window = widget.Window with { ClickThrough = true };
         todo.ApplyPresentation(widget);
-        controller.EditWidgetsFromTray();
+        todo.IsEditingLayout = true;
         await Idle(app);
         var target = NativeHit(point);
         Check(todo.IsEditingLayout && !PassesClicks(todo) && target != Handle(todo) && GetAncestor(target, 2) == Handle(todo),
@@ -276,7 +278,7 @@ internal static class WidgetInteractionChecks
         for (var attempt = 0; attempt < 20 && await core.ExecuteScriptAsync("window.fixturePointerDown") == "0"; attempt++)
             await Task.Delay(50);
         Check(await core.ExecuteScriptAsync("window.fixturePointerDown") != "0", "The native mouse message must reach the browser DOM while editing.");
-        app.MainWindow.Close();
+        todo.IsEditingLayout = false;
         Check(!todo.IsEditingLayout && PassesClicks(todo), "Canceling edit must restore click-through on the actual web widget.");
         Console.WriteLine($"PASS real WebView2 Todo frame captures and native clicks reached the DOM during edit. Mica available/restored: {mica}.");
 

@@ -37,18 +37,8 @@ internal sealed partial class MemoFirestore
         Check();
         var bearer = await token(cancel);
         Check();
-        using var channel = GrpcChannel.ForAddress(origin, new GrpcChannelOptions
-        {
-            HttpHandler = listenHandler?.Invoke(),
-            DisposeHttpClient = true
-        });
-        var client = new Firestore.FirestoreClient(channel);
-        using var call = client.Listen(new Metadata
-        {
-            { "authorization", "Bearer " + bearer },
-            { "google-cloud-resource-prefix", database },
-            { "x-goog-request-params", "database=" + Uri.EscapeDataString(database) }
-        }, cancellationToken: cancel);
+        using var channel = FirestoreWatch.Channel(origin, listenHandler);
+        using var call = FirestoreWatch.Listen(channel, database, bearer, cancel);
         const int targetId = 1;
         var target = new Target
         {
@@ -125,4 +115,18 @@ internal sealed partial class MemoFirestore
         Check();
         throw new RpcException(new Status(StatusCode.Unavailable, "Cloud memo watch closed."));
     }
+}
+
+internal static class FirestoreWatch
+{
+    internal static GrpcChannel Channel(string origin, Func<HttpMessageHandler>? handler) => GrpcChannel.ForAddress(origin,
+        new GrpcChannelOptions { HttpHandler = handler?.Invoke(), DisposeHttpClient = true });
+
+    internal static AsyncDuplexStreamingCall<ListenRequest, ListenResponse> Listen(GrpcChannel channel, string database,
+        string bearer, CancellationToken cancel) => new Firestore.FirestoreClient(channel).Listen(new Metadata
+    {
+        { "authorization", "Bearer " + bearer },
+        { "google-cloud-resource-prefix", database },
+        { "x-goog-request-params", "database=" + Uri.EscapeDataString(database) }
+    }, cancellationToken: cancel);
 }

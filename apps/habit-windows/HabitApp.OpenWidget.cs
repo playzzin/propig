@@ -14,7 +14,9 @@ internal sealed partial class HabitApp
 {
     private GuestMemoStore? guestMemoStore;
     private AccountMemoSync? accountMemoSync;
+    private AccountTodoSync? accountTodoSync;
     private readonly Func<string, Action, MemoFirestore> openMemoFirestore;
+    private readonly Func<string, Action, TodoFirestore> openTodoFirestore;
     private readonly Action<string>? copyMemoText;
     private bool memoTransition;
 
@@ -32,6 +34,20 @@ internal sealed partial class HabitApp
         return account?.StopAsync() ?? Task.CompletedTask;
     }
 
+    private AccountTodoSync AccountTodos(string uid)
+    {
+        if (accountTodoSync is { } current && current.Store.Uid == uid) return current;
+        _ = StopAccountTodos();
+        return accountTodoSync = new(firebase.DataDirectory, uid, firebase.MemoSessionGuard(uid), openTodoFirestore);
+    }
+
+    private Task StopAccountTodos()
+    {
+        var account = accountTodoSync;
+        accountTodoSync = null;
+        return account?.StopAsync() ?? Task.CompletedTask;
+    }
+
     private IEnumerable<NativeMemo> MemoViews() => desktopWidgets.Values.Concat(memoWindows.Values)
         .Select(window => (window.Content as ContentControl)?.Content).OfType<NativeMemo>();
 
@@ -42,7 +58,16 @@ internal sealed partial class HabitApp
         {
             if (!view.SaveBeforeTransition()) blocked ??= view;
         }
-        if (blocked == null) return true;
+        if (blocked == null)
+        {
+            if (desktopWidgets.GetValueOrDefault(DesktopSurface.Todo) is ProPigWindow todoWindow &&
+                todoWindow.Content is ContentControl { Content: NativeTodo todo } && !todo.SaveBeforeClose())
+            {
+                todoWindow.RevealWidget();
+                return false;
+            }
+            return true;
+        }
         if (!blocked.InputInProgress && Window.GetWindow(blocked) is ProPigWindow window) window.RevealWidget();
         blocked.OpenMemoRecovery();
         return false;
@@ -52,6 +77,8 @@ internal sealed partial class HabitApp
     {
         memoTransition = active;
         foreach (var view in MemoViews()) view.IsEnabled = !active;
+        if (desktopWidgets.GetValueOrDefault(DesktopSurface.Todo)?.Content is ContentControl { Content: NativeTodo todo })
+            todo.IsEnabled = !active;
     }
 
     private void OpenDesktopWidget(DesktopSurface surface, string surfaceName, bool activate = true, bool restore = false,
@@ -161,6 +188,17 @@ internal sealed partial class HabitApp
                 body.Content = native.View;
                 window.ApplyNativePresentation = native.View.ApplyPresentation;
             }
+            else if (surface == DesktopSurface.Todo)
+            {
+                var account = uid == null ? null : AccountTodos(uid);
+                var store = account?.Store ?? new TodoStore(firebase.DataDirectory, null);
+                var native = new NativeTodo(window, firebase.DataDirectory, store, account,
+                    account == null ? null : () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.TodoPlanner)),
+                    account == null ? null : ReconnectWorkspace) { IsEnabled = !memoTransition };
+                renderer = native;
+                body.Content = native;
+                window.ApplyNativePresentation = native.ApplyPresentation;
+            }
             else if (surface == DesktopSurface.Memo)
             {
                 var account = uid == null ? null : AccountMemos(uid);
@@ -193,6 +231,10 @@ internal sealed partial class HabitApp
         }
 
         if (memo != null) window.Closing += CloseMemo;
+        if (surface == DesktopSurface.Todo) window.Closing += (_, args) =>
+        {
+            if (!exiting && !suspendingWidgets && renderer is NativeTodo todo && !todo.SaveBeforeClose()) args.Cancel = true;
+        };
         window.Closed += (_, _) =>
         {
             if (memo != null && window.UnloadRequested && IsCurrentMemoWindow())

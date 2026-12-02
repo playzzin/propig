@@ -1490,31 +1490,12 @@ internal static partial class WidgetSessionChecks
                     Check(!Visuals<WebView2>(window).Any(), "The guest memo launcher must not host a WebView.");
                     continue;
                 }
-                var view = Visuals<WebView2>(window).Single();
-                async Task LocalReady()
-                {
-                    var until = DateTime.UtcNow.AddSeconds(15);
-                    while (DateTime.UtcNow < until)
-                    {
-                        if (view.IsVisible && view.CoreWebView2 is { } core && await core.ExecuteScriptAsync(
-                            "window.fixtureLocal === true && window.fixtureSession !== true") == "true") return;
-                        await Task.Delay(50);
-                    }
-                    throw new InvalidOperationException("Guest " + entry + " did not use the scoped unauthenticated renderer.");
-                }
-                await LocalReady();
-                var browser = view.CoreWebView2;
-                Check(browser.Profile.ProfileName == "TodoWebView-guest" &&
-                    !browser.Profile.IsInPrivateModeEnabled, "Guest records use a persistent, widget-specific isolated profile.");
-                await browser.ExecuteScriptAsync("const input = document.querySelector('textarea'); input.value = 'guest ' + location.pathname; input.dispatchEvent(new Event('input'));");
-                browser.Reload();
-                await LocalReady();
-                Check(await browser.ExecuteScriptAsync("document.querySelector('textarea').value === 'guest ' + location.pathname") == "true",
-                    "The guest profile must preserve the document's local records across reload.");
+                await WaitFor(() => Visuals<NativeTodo>(window).Single().IsReady, "Native guest Todo must start offline.");
+                Check(!Visuals<WebView2>(window).Any(), "Quick Todo should render in WPF.");
             }
             finally { window.RequestClose(); }
         }
-        Console.WriteLine("PASS offline native guest memo and habits, and Todo's persistent scoped WebView profile.");
+        Console.WriteLine("PASS offline native guest memo, habits, and Quick Todo.");
     }
 
     private static async Task Exercise(Application app, HabitApp controller, string phase, string directory, bool account)

@@ -516,6 +516,21 @@ if (args is ["--widget-native-account-memo"])
     WidgetSessionChecks.CheckAccountMemoWindows();
     return;
 }
+if (args is ["--widget-native-todo"])
+{
+    WidgetSessionChecks.CheckNativeTodoWindows();
+    return;
+}
+if (args is ["--widget-todo-phase", var todoPhase, var todoProfile])
+{
+    WidgetSessionChecks.RunNativeTodoPhase(todoPhase, todoProfile);
+    return;
+}
+if (args is ["--widget-todo-emulator", var todoEmulatorPhase, var todoEmulatorProfile])
+{
+    WidgetSessionChecks.RunNativeTodoOnDesktop(todoEmulatorPhase, todoEmulatorProfile);
+    return;
+}
 if (args is ["--widget-account-memo-phase", var accountMemoPhase, var memoProfile])
 {
     WidgetSessionChecks.RunAccountMemoPhase(accountMemoPhase, memoProfile);
@@ -559,6 +574,7 @@ if (args.Length == 0)
 {
     WidgetSessionChecks.CheckSavedLayouts();
     WidgetSessionChecks.CheckAccountMemoWindows();
+    WidgetSessionChecks.CheckNativeTodoWindows();
 }
 WidgetSessionChecks.CheckPreferences();
 await WidgetLocalFirstChecks.Run();

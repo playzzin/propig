@@ -8,6 +8,10 @@ Windows 2단계에서 게스트와 로그인 계정의 **빠른 메모 목록과
 
 입력기 조합 중에도 확정된 본문과 진행 중인 화면의 텍스트를 각각 저장한다. 새 프로세스는 확정된 본문을 먼저 표시한다. 조합 중 텍스트는 **조합 중 입력 복구**를 눌러 반영할 수 있다. 복구를 미루고 창을 닫아도 확정 본문이 없는 복구본은 일반 목록의 **확정하지 못한 새 메모**에서 다시 열 수 있다. 이때 목록에는 미확정 본문이 표시되지 않는다. 선택 영역에서 시작한 조합이 비어 있는 업데이트로 끝나면 WPF가 적용한 본문을 저장하고 복구본을 정리한다. 편집기가 여전히 조합 중이면 닫기·로그인·종료를 보류하고 저장을 시도한다.
 
+게스트와 로그인 계정의 **빠른 할 일**도 WPF로 열린다. 기존 전용 WebView2 프로필에서 현재 소유자 키의 `geuttun-desktop-todos` IndexedDB를 읽기 전용으로 열고, 확정 목록과 대기 순서, 충돌 사본, 연결된 할 일을 계정별 원자적 저널로 옮긴다. 오래된 계정 캐시도 읽는다. 이관할 때 사용한 숨은 브라우저 컨트롤러는 즉시 닫힌다. 전체 일정표는 기존 전체 웹 도구에서 연다.
+
+계정 목록은 Firestore의 `todoListTasks`와 `todoListCategories`를 한 gRPC 연결의 두 구독 대상으로 받는다. 수정과 삭제를 서버 읽기 시각 순서로 적용하고 재연결 시 서버의 재개 토큰을 사용한다. 날짜별 완료는 현재 버전의 할 일과 날짜를 확인한 뒤 해당 날짜에만 적용한다. 생성과 완료는 `todoWidgetSync`의 이전 클라이언트 ID 및 순서 영수증과 같은 트랜잭션에서 처리한다. 충돌에 연결된 할 일은 **새 항목으로 복구** 또는 **계정 상태 사용**을 선택할 때까지 이 PC에 남는다. 마지막 창을 닫으면 구독이 끝나고 앱이 실행되는 동안 대기 쓰기는 계속한다.
+
 ## PC 위젯 카탈로그
 
 | 사용자 경로 | #152 기준 | 이번 변경과 오프라인 동작 |
@@ -15,7 +19,7 @@ Windows 2단계에서 게스트와 로그인 계정의 **빠른 메모 목록과
 | 시계·날씨, 시스템 정보, 바로가기 독, MiraBox XL, MiraBox N4 | WPF | Windows에서 바로 열고 배치를 복원한다. 로컬 측정·기기 보기와 연결 후 명령·갱신은 기존 경로를 사용한다. |
 | 오늘 습관 | WPF | 계정별 또는 게스트 로컬 장부를 먼저 열고 지원되는 계정 기록을 연결 후 동기화한다. |
 | 빠른 메모 목록 및 개별 메모 | WebView2 | 게스트와 로그인 계정 모두 WPF로 열고 재실행한다. 계정별 이관과 오프라인 저널, 동기화와 충돌 사본을 지원한다. 체크리스트 및 전체 편집은 기존 메모장 전체 보기에서 연다. |
-| 빠른 할 일 | WebView2 | 패키지의 로컬 페이지와 영구 계정·게스트 프로필을 사용한다. 오프라인 편집과 재실행이 지원된다. |
+| 빠른 할 일 | WebView2 | 게스트와 로그인 계정 모두 WPF로 날짜별 일정, 미정 할 일, 시간·분류, 검색 및 반복 할 일의 날짜별 완료를 지원한다. 오프라인 생성과 완료, 기존 저널 이관, 계정 동기화와 충돌 복구를 지원한다. |
 | 달력 | WebView2 | 게스트는 읽기 전용 공개 페이지, 계정은 PC 위젯 페이지를 사용한다. 두 경로 모두 가져올 웹 페이지가 필요하다. |
 | 국내 증시 | WebView2 | 공개·계정 경로 모두 전용 영구 프로필을 사용한다. 계정 경로는 로그인 세션과 관심 종목 연동이 필요하다. 첫 설치에서 네트워크를 차단하면 실제 데이터 화면을 확인할 수 없다. |
 | AI 사용량 | WebView2, 계정 전용 | Windows 수집기를 브리지에서 호출한다. 사용량 화면과 계정 관련 동작은 웹 코드에 있다. |
@@ -31,11 +35,12 @@ dotnet build apps/habit-windows/HabitWindows.csproj -c Release
 dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release
 dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-guest-memo
 dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-account-memo
+dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-todo
 ```
 
 전환하지 않은 Win32 데스크톱에서 이전 계정 WebView2 화면이 초기화되지 않는 PC에서는 `PROPIG_WIDGET_CHECKS_INTERACTIVE_WEBVIEW=1`을 현재 테스트 셸에 설정하면 그 검사를 일반 데스크톱에서 실행한다. 계정과 디스크는 동일한 임시 fixture를 쓰고 Windows와 WebView2 HTTP 요청은 수신하지 않는 루프백 프록시로 차단한다. 게스트 네이티브 작성·복원 검사는 항상 전환하지 않은 데스크톱에서 실행한다.
 
-`desktop-pages` 아티팩트를 `ProPig.WidgetChecks.dll` 옆의 `WidgetWeb`에 두고 `--widget-offline-pages`를 실행한다. 별도 프로세스가 동일한 WebView2 게스트 프로필에 정상 행, 손상 JSON·스키마, 짝 없는 서로게이트가 포함된 행을 넣어 검증한다. 대상 프로필이나 저널 쓰기가 막히면 이관이 완료되지 않음을 확인한다. 성공 후에는 제외 건수와 경로, 정상 메모 닫기와 재실행, 원래 키와 UTF-16 원문 보존을 검사한다. 빠른 할 일의 실제 패키지 페이지도 같은 오프라인 조건에서 작성·복원한다.
+`desktop-pages` 아티팩트를 `ProPig.WidgetChecks.dll` 옆의 `WidgetWeb`에 두고 `--widget-offline-pages`를 실행한다. 별도 프로세스가 동일한 WebView2 게스트 프로필에 정상 행, 손상 JSON·스키마, 짝 없는 서로게이트가 포함된 행을 넣어 검증한다. 대상 프로필이나 저널 쓰기가 막히면 이관이 완료되지 않음을 확인한다. 성공 후에는 제외 건수와 경로, 정상 메모 닫기와 재실행, 원래 키와 UTF-16 원문 보존을 검사한다. 이전 빠른 할 일은 실제 패키지 페이지로 IndexedDB에 기록한 뒤, WPF가 같은 ID를 이관하고 별도 프로세스에서 오프라인 작성분과 원본을 복원하는지 확인한다.
 
 `--widget-native-guest-memo`는 전환하지 않은 Windows 데스크톱에서 실제 WPF 편집기를 열고 합성 조합 이벤트로 저장, 쓰기 실패와 재시도, 선택 대체 취소, 연속 조합, 포커스 이동, 종료 전 보존을 검사한다. 세 프로세스를 차례로 실행해 미확정 신규 메모를 저장하고, 자동 복원한 창에서 복구를 미룬 채 닫고, 다시 실행해 목록에서 같은 ID를 열어 복사·복구·버리기를 확인한다. 복사는 시험용 수신기로 확인한다. 실제 한국어 입력기의 조합과 취소는 별도의 실기 검수에 해당한다.
 
@@ -45,6 +50,12 @@ dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c
 
 ```powershell
 node apps/habit-windows/checks/Verify-AccountMemoEmulator.mjs <dotnet.exe> <ProPig.WidgetChecks.dll> <demo-project> <auth-port> <firestore-port>
+```
+
+빠른 할 일의 집중 검사는 격리 데스크톱에서 게스트 생성, 날짜별 완료, 쓰기 실패 후 창 닫기 보류와 재시도, 검색, 클릭 통과·그룹 숨김·배치 편집과 테마 변경, 새 프로세스 복원을 확인한다. 한국어 입력은 합성 WPF 조합과 취소 이벤트를 사용한다. 계정 왕복은 프로젝트 `demo-propig-todo`를 사용한다. 기존 소유자 규칙과 `pppp` 데이터베이스를 사용하는 전용 Auth·Firestore 에뮬레이터를 루프백에 실행한 뒤 아래 명령을 실행한다. 계정별 IndexedDB 원본과 이전 카테고리 충돌, 웹이 변경한 문서의 날짜별 완료와 추가 필드 보존, 대기 쓰기의 영수증, 열린 WPF의 실시간 수정·삭제, 32초 유휴 중 컬렉션 재조회 부재, 재연결과 로그아웃 세대를 확인한다.
+
+```powershell
+node apps/habit-windows/checks/Verify-TodoEmulator.mjs <dotnet.exe> <ProPig.WidgetChecks.dll> <auth-port> <firestore-port>
 ```
 
 ## 상주 성능 재현
@@ -62,5 +73,5 @@ node apps/habit-windows/checks/Verify-AccountMemoEmulator.mjs <dotnet.exe> <ProP
 
 ## 후속 범위
 
-- 빠른 할 일은 이전 저널과 계정 동기화, 달력은 공개·계정 일정 렌더링, 국내 증시는 캐시와 관심 종목, AI 사용량은 Windows 브리지와 계정 기능, 버킷리스트는 기존 계정 편집을 보존하는 별도 전환이 남아 있다.
+- 달력은 공개·계정 일정 렌더링, 국내 증시는 캐시와 관심 종목, AI 사용량은 Windows 브리지와 계정 기능, 버킷리스트는 기존 계정 편집을 보존하는 별도 전환이 남아 있다.
 - 실제 Microsoft 한국어 IME 입력, 설치된 MSIX를 통한 이전 버전의 프로필 이관, 운영 연결은 별도의 기기 검수에 해당한다.
