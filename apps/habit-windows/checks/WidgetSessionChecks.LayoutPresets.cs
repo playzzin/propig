@@ -145,11 +145,6 @@ internal static partial class WidgetSessionChecks
                 return;
             case "layout-account":
                 Check(Visuals<Button>(main).Any(button => Equals(button.Content, "로그아웃")), "The offline fixture account must be restored.");
-                var guestMemo = GuestMemo.New("guest-account-boundary");
-                var guestStore = new GuestMemoStore(directory);
-                guestStore.Initialize([]);
-                guestStore.Save(guestMemo, guestMemo with { Content = "게스트에 남긴 메모" }, creating: true);
-                store.ReadOrUpdate(layout => layout.ChangeMemo(null, guestMemo.Id, MemoWindowChange.OpenExisting));
                 Check(!Widgets().Any(window => Visuals<NativeGuestMemo>(window).Any()),
                     "A signed-in session must not show the guest's native memo.");
                 Edit((_, list) => Check(list.Items.Count == 0, "Signed-in account must not see saved guest layouts."));
@@ -157,11 +152,8 @@ internal static partial class WidgetSessionChecks
                 Save("계정 전용 배치");
                 ClickButton(MainButton("로그아웃"));
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                // The controller reads its layout once at startup. Explicitly reopen the guest record while
-                // signed out to check that the same ID uses only the former guest's local content.
-                controller.OpenMemoWindow(new(guestMemo.Id, false));
                 var restoredMemo = Widgets().SelectMany(window => Visuals<NativeGuestMemo>(window)).Single();
-                Check(restoredMemo.NoteId == guestMemo.Id && Visuals<TextBox>(restoredMemo).Single().Text == "게스트에 남긴 메모",
+                Check(restoredMemo.NoteId == "guest-account-boundary" && Visuals<TextBox>(restoredMemo).Single().Text == "게스트에 남긴 메모",
                     "The signed-out guest must recover the same isolated local record.");
                 Edit((_, list) => Check(Pick(list, DailyLayout) != null &&
                     !list.Items.Cast<WidgetLayoutPreset>().Any(item => item.Name == "계정 전용 배치"),

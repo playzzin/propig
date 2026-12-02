@@ -131,7 +131,10 @@ internal static class WidgetInteractionChecks
 
     internal static void RunIsolated(string phase, string profile)
     {
-        Check(DesktopLayerChecks.OnFixtureDesktop() && phase is "exercise" or "restore" or "webview", "Run the fixture on an isolated desktop.");
+        var allowedDesktop = DesktopLayerChecks.OnFixtureDesktop() ||
+            phase == "webview" && DesktopLayerChecks.CanUseInteractiveWebViewFixture;
+        Check(allowedDesktop && phase is "exercise" or "restore" or "webview",
+            "Run on an isolated desktop or opt into the disposable interactive WebView fixture.");
         using var offline = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         offline.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         var proxy = "http://" + offline.LocalEndPoint;

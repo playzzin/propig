@@ -325,6 +325,15 @@ internal static partial class WidgetSessionChecks
             File.WriteAllText(Path.Combine(weatherDirectory, "weather-" + city.Station + ".json"),
                 JsonSerializer.Serialize(new NativeWeatherForecast.Reading(city.Station, now.AddHours(-2), hours)));
         }
+        if (phase == "layout-account")
+        {
+            var guestMemo = GuestMemo.New("guest-account-boundary");
+            var guestStore = new GuestMemoStore(directory);
+            guestStore.Initialize([]);
+            guestStore.Save(guestMemo, guestMemo with { Content = "게스트에 남긴 메모" }, creating: true);
+            new WidgetLayoutStore(directory, null).ReadOrUpdate(layout =>
+                layout.ChangeMemo(null, guestMemo.Id, MemoWindowChange.OpenExisting));
+        }
         if (phase == "teardown")
         {
             var layoutPath = Path.Combine(directory, "widget-state.json");
