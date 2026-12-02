@@ -20,8 +20,10 @@ import { RequestStatus, isOpen, sendWidgetRequest, submitErrorText } from '../..
 import { widgetLabels } from '../deviceUi';
 import styles from '../../Control.module.css';
 
-type Drag = { id: string; mode: 'move' | 'resize'; pointerId: number; start: { x: number; y: number }; origin: DeviceRect; rect: DeviceRect; moved: boolean };
-type Draft = { id: string; placement: WidgetPlacement };
+/** An edit session starts from the placement shown (`base`) at the copy's `version`. */
+type Session = { base: WidgetPlacement; version: number };
+type Drag = Session & { id: string; mode: 'move' | 'resize'; pointerId: number; start: { x: number; y: number }; origin: DeviceRect; rect: DeviceRect; moved: boolean };
+type Draft = Session & { id: string; placement: WidgetPlacement };
 
 const DRAG_THRESHOLD_PX = 4;
 
@@ -75,12 +77,16 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
 
   /** Where editing starts: the pending request's placement if there is one, otherwise the copy. */
   const effective = (entry: (typeof entries)[number]) => entry.asked ?? placementOf(entry.widget);
+  /** A draft as shown: the user's changed axes over the latest pending placement. */
+  const shownDraft = (entry: (typeof entries)[number], session: Draft) => ({ ...effective(entry), ...placementChanges(session.base, session.placement) });
 
-  async function send(entry: (typeof entries)[number], placement: WidgetPlacement) {
-    // Edits are what changed from the placement shown when editing started (the pending request's
-    // placement if any). The transaction merges them with the real pending request and drops any
-    // field that is back at the copy's value, so a partial revert reaches the device.
-    const edits = placementChanges(effective(entry), placement);
+  /**
+   * Sends the axes the user changed since the session started. Values that arrived meanwhile (for
+   * example a height another tab sent) are not part of the edit; the transaction keeps them from the
+   * real pending request and drops any field that is back at the copy's value.
+   */
+  async function send(entry: (typeof entries)[number], placement: WidgetPlacement, session: Session) {
+    const edits = placementChanges(session.base, placement);
     if (Object.keys(edits).length === 0) {
       setMessage({ text: '바뀐 위치나 크기가 없습니다.', error: false });
       return;
@@ -88,7 +94,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     setSending(entry.widget.id);
     setMessage(null);
     try {
-      const result = await sendWidgetRequest(uid, deviceId, entry.widget, edits);
+      // baseVersion is the version the edit started from; a newer copy makes it a StaleEditError.
+      const result = await sendWidgetRequest(uid, deviceId, { ...entry.widget, version: session.version }, edits);
       setDraft(null);
       setMessage({
         text: `${entry.name} 위치·크기 요청을 보냈습니다. 기기가 적용하면 '적용됨'으로 바뀝니다.${result.replacedRequestId ? ' 이전 대기 요청은 새 요청으로 바뀌었습니다.' : ''}`,
@@ -119,8 +126,9 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     event.preventDefault();
     event.stopPropagation();
     (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
-    const origin = placementRect(draft?.id === entry.widget.id ? draft.placement : effective(entry), layout);
-    setDrag({ id: entry.widget.id, mode, pointerId: event.pointerId, start: svgPoint(svg, event.clientX, event.clientY), origin, rect: origin, moved: false });
+    const session: Session = draft?.id === entry.widget.id ? { base: draft.base, version: draft.version } : { base: effective(entry), version: entry.widget.version };
+    const origin = placementRect(draft?.id === entry.widget.id ? shownDraft(entry, draft) : effective(entry), layout);
+    setDrag({ ...session, id: entry.widget.id, mode, pointerId: event.pointerId, start: svgPoint(svg, event.clientX, event.clientY), origin, rect: origin, moved: false });
   }
 
   function onPointerMove(event: PointerEvent<SVGSVGElement>) {
@@ -141,15 +149,15 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const entry = entries.find(item => item.widget.id === drag.id);
     setDrag(null);
     if (!entry || !drag.moved) return;
-    const base = draft?.id === entry.widget.id ? draft.placement : effective(entry);
-    void send(entry, rectToPlacement(drag.rect, base, layout));
+    const current = draft?.id === entry.widget.id ? shownDraft(entry, draft) : effective(entry);
+    void send(entry, rectToPlacement(drag.rect, current, layout), drag);
   }
 
   function onKeyDown(event: KeyboardEvent<SVGGElement>, entry: (typeof entries)[number]) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       onSelect(entry.widget.id);
-      if (event.key === 'Enter' && draft?.id === entry.widget.id) void send(entry, draft.placement);
+      if (event.key === 'Enter' && draft?.id === entry.widget.id) void send(entry, draft.placement, draft);
       return;
     }
     if (event.key === 'Escape' && draft?.id === entry.widget.id) {
@@ -158,6 +166,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       setMessage({ text: '편집을 취소했습니다.', error: false });
       return;
     }
+    const session: Session = draft?.id === entry.widget.id ? draft : { base: effective(entry), version: entry.widget.version };
     const base = draft?.id === entry.widget.id ? draft.placement : effective(entry);
     const next = nudgePlacement(base, event.key, event.shiftKey, event.altKey ? 1 : 10);
     if (!next) return;
@@ -167,7 +176,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       setMessage({ text: blockedText(entry), error: false });
       return;
     }
-    setDraft({ id: entry.widget.id, placement: next });
+    setDraft({ id: entry.widget.id, placement: next, base: session.base, version: session.version });
     setMessage({ text: `${entry.name} 초안: ${placementText(next)}. Enter로 요청을 보내고 Esc로 취소합니다.`, error: false });
   }
 
@@ -206,7 +215,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
           ))}
           {entries.map(entry => {
             const isDragging = drag?.id === entry.widget.id;
-            const drafted = draft?.id === entry.widget.id ? draft.placement : null;
+            const drafted = draft?.id === entry.widget.id ? shownDraft(entry, draft) : null;
             const actual = placementRect(placementOf(entry.widget), layout);
             const target = isDragging ? drag.rect : drafted ? placementRect(drafted, layout) : entry.asked ? placementRect(entry.asked, layout) : null;
             const selected = entry.widget.id === selectedId;
@@ -268,8 +277,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       </p>
       {draftEntry && draft ? (
         <div className={styles.draftBar}>
-          <span>{draftEntry.name} 초안: {placementText(draft.placement)}</span>
-          <button type="button" className={`${styles.button} ${styles.primary}`} disabled={sending != null} onClick={() => void send(draftEntry, draft.placement)}>요청 보내기</button>
+          <span>{draftEntry.name} 초안: {placementText(shownDraft(draftEntry, draft))}</span>
+          <button type="button" className={`${styles.button} ${styles.primary}`} disabled={sending != null} onClick={() => void send(draftEntry, draft.placement, draft)}>요청 보내기</button>
           <button type="button" className={styles.button} onClick={() => setDraft(null)}>취소</button>
         </div>
       ) : null}

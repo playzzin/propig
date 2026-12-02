@@ -54,6 +54,7 @@ const owner = client(uid);
 const pcId = hexId();
 const legacyId = hexId();
 const phoneId = hexId();
+const tabletId = hexId();
 const pcRef = doc(owner, 'users', uid, 'devices', pcId);
 const screens = [
   { id: 'scr-primary-0001', name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 2560, height: 1440 }, workArea: { x: 0, y: 0, width: 2560, height: 1392 }, scale: 1.25 },
@@ -83,6 +84,8 @@ const device = (kind, overrides) => ({
   await setDoc(doc(owner, 'users', uid, 'devices', legacyId), device('windows', { reportedName: 'OLD-LAPTOP', capabilities: ['widget-layout'], widgetCount: 2 }));
   await setDoc(doc(owner, 'users', uid, 'devices', legacyId, 'widgets', 'todo'), widget({ schemaVersion: 1, kind: 'todo', monitor: null, x: 100, y: 120 }));
   await setDoc(doc(owner, 'users', uid, 'devices', phoneId), device('android', { widgetCount: 1 }));
+  // Two-tab regression device: theme calm, accent mint.
+  await setDoc(doc(owner, 'users', uid, 'devices', tabletId), device('android', { reportedName: 'Galaxy Tab', widgetCount: 0, theme: 'calm', accent: 'mint', settingsVersion: 0 }));
   await setDoc(doc(owner, 'users', uid, 'devices', phoneId, 'widgets', 'summary'), widget({ kind: 'summary', monitor: null, x: 0, y: 0, width: 250, height: 110, items: ['habit', 'todo'] }));
 }
 
@@ -280,7 +283,7 @@ try {
       await page.getByText('연결된 기기').first().waitFor({ timeout: 30_000 });
       await page.waitForFunction(() => !document.body.innerText.includes('…'), null, { timeout: 20_000 }).catch(() => {});
       const text = await page.locator('#content-area').innerText();
-      assert.match(text, /연결된 기기\s*2 \/ 3/);
+      assert.match(text, /연결된 기기\s*3 \/ 4/);
       assert.match(text, /오래 연결되지 않은 기기\s*1/);
       assert.match(text, /OLD-LAPTOP/);
       const header = await page.locator('#header').innerText();
@@ -395,6 +398,57 @@ try {
         const deviceRequests = (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('target', '==', 'device')))).docs.map(entry => entry.data());
         assert.deepEqual(deviceRequests.find(entry => entry.status === 'pending').changes, { theme: 'paper', accent: 'ocean' });
       });
+    }
+
+    if (tag === '1440') {
+      await check('review2 1: two tabs — theme-only in one tab keeps the accent the other tab sent', async () => {
+        const second = await context.newPage();
+        const pendingDevice = async () => (await getDocs(query(collection(owner, 'users', uid, 'devices', tabletId, 'changeRequests'), where('target', '==', 'device')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        const themeSection = (tab) => tab.locator('section', { has: tab.getByRole('heading', { name: '기기 테마' }) });
+        for (const tab of [page, second]) {
+          await tab.goto(detail(tabletId), { waitUntil: 'domcontentloaded' });
+          await themeSection(tab).getByRole('combobox', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+        }
+        await themeSection(page).getByRole('combobox', { name: '기기 테마' }).selectOption('minimal');
+        await themeSection(second).getByRole('combobox', { name: '강조색' }).selectOption('sky');
+        await themeSection(second).getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await second.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        assert.deepEqual((await pendingDevice()).changes, { accent: 'sky' });
+        await themeSection(page).getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await page.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.deepEqual((await pendingDevice()).changes, { accent: 'sky', theme: 'minimal' }, 'the first tab did not clear the other tab\'s accent');
+        await second.close();
+      });
+
+      await check('review2 2: two tabs — a minimap x edit keeps the height the other tab sent meanwhile', async () => {
+        const second = await context.newPage();
+        for (const tab of [page, second]) {
+          await tab.goto(detail(pcId), { waitUntil: 'domcontentloaded' });
+          await tab.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
+        }
+        const calendarIn = (tab) => tab.locator('svg[role="group"] g[aria-label^="달력"]');
+        await calendarIn(page).focus();
+        await page.keyboard.press('ArrowRight');
+        await page.getByText(/달력 초안: DISPLAY3 · 90, 900/).first().waitFor();
+        await calendarIn(second).focus();
+        await second.keyboard.press('Shift+ArrowDown');
+        await second.keyboard.press('Enter');
+        await second.getByText(/달력 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        // The first tab's draft now shows the height that arrived, with its own x.
+        await page.getByText(/달력 초안: DISPLAY3 · 90, 900 · 300 × 330/).first().waitFor({ timeout: 15_000 });
+        await calendarIn(page).focus();
+        await page.keyboard.press('Enter');
+        await page.getByText(/달력 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        const pending = (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', 'calendar')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        assert.equal(pending.changes.x, 90, 'the first tab\'s x');
+        assert.equal(pending.changes.height, 330, 'the second tab\'s height survives');
+        assert.equal(pending.changes.opacity, 60, 'the earlier options stay');
+        await second.close();
+      });
+
     }
 
     await check(`${tag} stage-1 PC: widget coordinates fallback and no widget theme`, async () => {
@@ -548,7 +602,7 @@ try {
       await download.saveAs(file);
       const backup = JSON.parse(await readFile(file, 'utf8'));
       assert.equal(backup.format, 'geuttun-settings-backup');
-      assert.equal(backup.devices.length, 3);
+      assert.equal(backup.devices.length, 4);
       assert.equal(backup.devices.find(entry => entry.id === pcId).displays.length, 3);
       assert.doesNotMatch(JSON.stringify(backup), /:\/\/|token/i);
       await page.getByText(/백업 파일을 만들었습니다/).waitFor();

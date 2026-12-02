@@ -24,6 +24,14 @@ import {
   type DeviceWidgetRecord,
 } from './geuttunDevices';
 import { PRESET_MONITOR_SLOTS, PRESET_WIDGETS_MAX, type PresetWidget, type PresetWidgetOptions } from './geuttunPresets';
+import {
+  applyGeuttunThemeChange,
+  isAccentAllowed,
+  isGeuttunThemeId,
+  readGeuttunThemeChoice,
+  type GeuttunThemeChoice,
+  type GeuttunThemeId,
+} from './geuttunTheme';
 
 // --- Request status ---------------------------------------------------------------------
 
@@ -118,6 +126,10 @@ function themeChoiceText(choice: Record<string, unknown>): string {
 }
 
 // --- Merging with the pending request ---------------------------------------------------
+//
+// Screens send only the fields the user changed since editing started (field-level tracking).
+// submitControlRequest merges them inside the slot transaction with the pending request it reads
+// there, after checking that the submission is not older than the target or the pending request.
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value != null && typeof value === 'object' && !Array.isArray(value);
@@ -134,17 +146,37 @@ export function sameFieldValue(a: unknown, b: unknown): boolean {
 }
 
 const PRESET_KEYS = ['presetId', 'presetGeneration', 'presetVersion'] as const;
+const THEME_KEYS = ['theme', 'accent'] as const;
 
 /**
- * Merges a new edit into the pending request of the same target.
- * - `pending`: the changes of the request the slot points at, only when it is still pending,
- *   not expired and asked against the same baseVersion (the caller checks; pass null otherwise).
- * - `edits`: only the fields the user changed on screen, with their new values (null = inherit).
- * - `original`: the target's values at baseVersion (the copy or the device settings).
- * Fields only in the pending request are kept; a field in both takes the new value. A
- * `themeOverride` merges by its inner keys. A field that ends equal to the original is dropped, so
- * reverting part of a pending change reaches the device. When everything returns to the original,
- * the edits are sent as they are, which replaces the pending request with the original values.
+ * A widget themeOverride change as explicit keys: null (clear the whole override) becomes both
+ * keys null, so merging a later partial change on top cannot bring an older value back.
+ */
+function explicitOverride(value: unknown): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return { theme: null, accent: null };
+  return isPlainObject(value) ? { ...value } : undefined;
+}
+
+/**
+ * The widget override the device will hold after applying `change` to the copy's override, the
+ * same way devices apply it (applyGeuttunThemeChange). Forms start from this value.
+ */
+export function overrideAfterChange(copy: GeuttunThemeChoice, change: unknown): GeuttunThemeChoice {
+  if (change === undefined) return copy;
+  return applyGeuttunThemeChange(copy, change === null ? null : explicitOverride(change) as GeuttunThemeChoice);
+}
+
+/**
+ * Merges a submission into the pending request of the same target and version.
+ * - `pending`: the pending request's changes (null when there is none to merge with).
+ * - `edits`: only the fields the user changed. Only these replace pending values; every other
+ *   pending field stays. A themeOverride merges by key, and a cleared override (null) clears both
+ *   keys. A theme-only edit never clears an accent.
+ * - `original`: the target's values at baseVersion (the copy, or the device settings).
+ * Afterwards a field equal to the original is dropped, so reverting part of a pending change
+ * reaches the device. When everything is back at the original, the edits are sent as they are and
+ * replace the pending request with the original values.
  */
 export function mergePendingChanges(
   pending: Record<string, unknown> | null,
@@ -152,26 +184,26 @@ export function mergePendingChanges(
   original: Record<string, unknown>,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...(pending ?? {}) };
+  if ('themeOverride' in merged) merged.themeOverride = explicitOverride(merged.themeOverride);
   for (const [key, value] of Object.entries(edits)) {
     if (value === undefined) continue;
-    if (key === 'themeOverride' && isPlainObject(value) && isPlainObject(merged.themeOverride)) {
-      merged.themeOverride = { ...merged.themeOverride, ...value };
+    if (key === 'themeOverride') {
+      const next = explicitOverride(value) ?? {};
+      merged.themeOverride = { ...(isPlainObject(merged.themeOverride) ? merged.themeOverride : {}), ...next };
     } else {
       merged[key] = value;
     }
   }
-  // The preset pin travels as one unit: keep it only if presetId differs from the original pin.
+
   const presetSame = PRESET_KEYS.every(key => sameFieldValue(merged[key], original[key]));
   for (const key of Object.keys(merged)) {
-    if (key === 'themeOverride' && merged.themeOverride === null) {
-      // Clearing an override that is already empty changes nothing.
-      if (!isPlainObject(original.themeOverride) || Object.keys(original.themeOverride).length === 0) delete merged.themeOverride;
-      continue;
-    }
-    if (key === 'themeOverride' && isPlainObject(merged.themeOverride)) {
+    if (key === 'themeOverride') {
       const base = isPlainObject(original.themeOverride) ? original.themeOverride : {};
-      const inner = Object.fromEntries(Object.entries(merged.themeOverride).filter(([name, entry]) => !sameFieldValue(entry, base[name])));
+      const inner = Object.fromEntries(Object.entries(merged.themeOverride as Record<string, unknown>)
+        .filter(([name, entry]) => !sameFieldValue(entry, base[name])));
       if (Object.keys(inner).length === 0) delete merged.themeOverride;
+      // Clearing every key the copy has is the same as clearing the override.
+      else if (THEME_KEYS.every(name => inner[name] === null || (!(name in inner) && base[name] == null))) merged.themeOverride = null;
       else merged.themeOverride = inner;
       continue;
     }
@@ -185,10 +217,40 @@ export function mergePendingChanges(
   return Object.fromEntries(Object.entries(edits).filter(([, value]) => value !== undefined));
 }
 
+/**
+ * Theme and accent after the merged request is applied: the merged value, else the stored one.
+ * Returns the accent that the theme does not allow, or null. Null themes (inherit) are not checked
+ * because the account default decides them later and the resolver skips a disallowed accent.
+ */
+export function incompatibleAccent(merged: Record<string, unknown>, original: Record<string, unknown>): { theme: GeuttunThemeId; accent: string } | null {
+  const pick = (key: 'theme' | 'accent') => (key in merged ? merged[key] : original[key]) ?? null;
+  const theme = pick('theme');
+  const accent = pick('accent');
+  if (!isGeuttunThemeId(theme) || typeof accent !== 'string') return null;
+  return isAccentAllowed(theme, accent) ? null : { theme, accent };
+}
+
 export class NoChangeError extends Error {
   constructor() {
     super('기기 사본이나 대기 중인 요청과 달라진 값이 없습니다.');
     this.name = 'NoChangeError';
+  }
+}
+
+/** The submission was made against an older version than the target or its pending request. */
+export class StaleEditError extends Error {
+  readonly code = 'conflict';
+  constructor() {
+    super('다른 곳에서 먼저 바뀌었습니다. 화면이 최신 상태로 바뀐 뒤 다시 보내 주세요. 대기 중인 요청은 그대로 둡니다.');
+    this.name = 'StaleEditError';
+  }
+}
+
+/** The merged request would pair a theme with an accent the theme does not allow. */
+export class IncompatibleAccentError extends Error {
+  constructor(readonly theme: GeuttunThemeId, readonly accent: string) {
+    super(`대기 중이거나 저장된 강조색(${accent})은 이 테마(${theme})에서 쓸 수 없습니다. 강조색을 함께 골라 다시 보내 주세요.`);
+    this.name = 'IncompatibleAccentError';
   }
 }
 
@@ -201,10 +263,14 @@ export interface ControlRequestResult {
 }
 
 /**
- * Web: sends an edit as a change request, merged inside the slot transaction with the pending
- * request it replaces (the real pending request, not what the screen remembered). A pending preset
- * pin that no longer matches the preset's generation and version is dropped instead of making the
- * whole request fail; the result says so, and the screen asks to choose the preset again.
+ * Web: sends the user's edits as a change request. Inside the slot transaction it
+ * 1. reads the target (widget copy version or device settingsVersion) and refuses a submission
+ *    whose baseVersion is not current (StaleEditError, the pending request stays),
+ * 2. refuses one older than the pending request's baseVersion the same way,
+ * 3. merges with the pending request of the same baseVersion (mergePendingChanges), dropping a
+ *    pending preset pin that no longer matches the preset (reported, the screen asks to choose
+ *    the preset again), and
+ * 4. refuses a theme and accent pair the theme does not allow (IncompatibleAccentError).
  */
 export async function submitControlRequest(
   db: Firestore,
@@ -217,20 +283,35 @@ export async function submitControlRequest(
   const definedEdits = Object.fromEntries(Object.entries(edits).filter(([, value]) => value !== undefined));
   if (Object.keys(definedEdits).length === 0) throw new NoChangeError();
   let droppedStalePreset = false;
+  const deviceRef = doc(db, 'users', uid, 'devices', deviceId);
   const result = await submitChangeRequest(db, uid, deviceId, { ...input, changes: definedEdits } as ChangeRequestInput, async ({ previous, transaction }) => {
     droppedStalePreset = false;
-    const usable = previous && previous.status === 'pending' && !isChangeRequestExpired(previous) &&
-      previous.schemaVersion === 2 && previous.baseVersion === input.baseVersion;
-    const pending = usable ? { ...previous.changes } : null;
+    const target = await transaction.get(input.target === 'widget' ? doc(deviceRef, 'widgets', input.widgetId) : deviceRef);
+    const data = target.exists() ? target.data() : null;
+    const currentVersion = input.target === 'widget'
+      ? (Number.isInteger(data?.version) ? data!.version as number : null)
+      : (Number.isInteger(data?.settingsVersion) ? data!.settingsVersion as number : 0);
+    if (currentVersion !== input.baseVersion) throw new StaleEditError();
+
+    const live = previous && previous.status === 'pending' && !isChangeRequestExpired(previous) && previous.schemaVersion === 2;
+    if (live && previous.baseVersion > input.baseVersion) throw new StaleEditError();
+    const pending = live && previous.baseVersion === input.baseVersion ? { ...previous.changes } : null;
     if (pending && typeof pending.presetId === 'string' && !('presetId' in definedEdits)) {
       const preset = await transaction.get(doc(db, 'users', uid, 'geuttunPresets', pending.presetId));
-      const data = preset.exists() ? preset.data() : null;
-      if (!data || data.generation !== pending.presetGeneration || data.version !== pending.presetVersion) {
+      const presetData = preset.exists() ? preset.data() : null;
+      if (!presetData || presetData.generation !== pending.presetGeneration || presetData.version !== pending.presetVersion) {
         PRESET_KEYS.forEach(key => delete pending[key]);
         droppedStalePreset = true;
       }
     }
-    return mergePendingChanges(pending, definedEdits, original);
+    const merged = mergePendingChanges(pending, definedEdits, original);
+    const clash = input.target === 'device'
+      ? incompatibleAccent(merged, original)
+      : 'themeOverride' in merged
+        ? incompatibleAccent(overrideAfterChange(readGeuttunThemeChoice(original.themeOverride as Record<string, unknown>), merged.themeOverride) as Record<string, unknown>, {})
+        : null;
+    if (clash) throw new IncompatibleAccentError(clash.theme, clash.accent);
+    return merged;
   });
   return { ...result, droppedStalePreset };
 }
@@ -507,18 +588,37 @@ export function widgetCopyIssues(
 export const BACKUP_FORMAT = 'geuttun-settings-backup';
 export const BACKUP_VERSION = 1;
 
-// Text that must never leave in a backup: URLs, drive/UNC paths, home and system paths, e-mail
-// addresses and phone numbers. Matching parts of a user-entered name are masked, not dropped.
+// Text that must never leave in a backup. Paths may contain spaces (quoted or not), so a path
+// match runs to the closing quote or the end of the text. Phone numbers cover Korean domestic and
+// international forms with spaces, dots, dashes and parentheses.
+const PATH_TAIL = String.raw`(?:"[^"]*"?|'[^']*'?|[^"'\n]*)`;
 const REDACT_PATTERNS: RegExp[] = [
   /[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*/g,
-  /\b[A-Za-z]:[\\/]\S*/g,
-  /\\\\\S*/g,
-  /(?:~|%[A-Za-z]+%|\$HOME)[\\/]\S*/g,
-  /\/(?:Users|home|root|var|etc|tmp|mnt|data|opt|private|Volumes)\/\S*/g,
+  new RegExp(String.raw`["']?\b[A-Za-z]:[\\/]` + PATH_TAIL, 'g'),
+  new RegExp(String.raw`["']?\\\\` + PATH_TAIL, 'g'),
+  new RegExp(String.raw`["']?(?:~|%[A-Za-z_]+%|\$(?:HOME|USERPROFILE|\{HOME\}))[\\/]` + PATH_TAIL, 'g'),
+  new RegExp(String.raw`["']?/(?:Users|home|root|var|etc|tmp|mnt|data|opt|private|Volumes|media|srv)/` + PATH_TAIL, 'g'),
   /[^\s@]+@[^\s@]+\.[^\s@]+/g,
-  /\+?\d{2,4}[\s-]\d{3,4}[\s-]\d{4}\b/g,
-  /\b0\d{9,10}\b/g,
+  PHONE_PATTERN(),
 ];
+
+/** Domestic (0XX-XXXX-XXXX, 0X.XXX.XXXX, 0XXXXXXXXXX) and international (+82 10 1234 5678, +1 (555) 123-4567) numbers. */
+function PHONE_PATTERN(): RegExp {
+  return /(?:\+\d{1,3}[\s.\-]?(?:\(\d{1,4}\)|\d{1,4})(?:[\s.\-]?\d{2,4}){2,3}|\(?\b0\d{1,2}\)?[\s.\-]?\d{3,4}[\s.\-]\d{4}\b|\b0\d{9,10}\b)/g;
+}
+
+/**
+ * Names the user typed (device and preset names). If one contains anything that looks like a path,
+ * URL, e-mail address or phone number, the whole name is masked: a path with spaces or a number
+ * written in an unusual way cannot be cut out of free text reliably.
+ */
+const NAME_FIELDS = new Set(['reportedName', 'displayName', 'name']);
+const UNSAFE_NAME = /[\\/]|:\/\/|@|~|%[A-Za-z_]+%|\$[A-Za-z_{]|(?:\+?\d[\s.\-()]*){7,}/;
+
+export function isUnsafeName(value: string): boolean {
+  return UNSAFE_NAME.test(value) || REDACT_PATTERNS.some(pattern => { pattern.lastIndex = 0; return pattern.test(value); });
+}
+
 export const BACKUP_REDACTED = '[제외됨]';
 const UNSAFE_KEY = /token|secret|password|passwd|credential|cookie|session|path|url|uri|serial|apikey|api_key|email|phone/i;
 
@@ -564,7 +664,12 @@ export const BACKUP_FIELDS = {
 
 function pickBackupFields(data: unknown, fields: readonly string[]): Record<string, unknown> {
   if (!isPlainObject(data)) return {};
-  const picked = Object.fromEntries(fields.filter(field => field in data).map(field => [field, data[field]]));
+  const picked = Object.fromEntries(fields.filter(field => field in data).map(field => {
+    const value = data[field];
+    // User-entered names are kept whole or masked whole.
+    if (NAME_FIELDS.has(field) && typeof value === 'string' && isUnsafeName(value)) return [field, BACKUP_REDACTED];
+    return [field, value];
+  }));
   return scrubBackupValue(picked) as Record<string, unknown>;
 }
 

@@ -35,11 +35,16 @@ interface Props {
 export function DeviceThemeForm({ uid, device, request, slotRequest, accountTheme, now }: Props) {
   const open = isOpen(slotRequest, now) ? slotRequest : null;
   const pending = (open?.changes ?? {}) as DeviceChanges;
-  // Start values: the pending request over the device settings, as the form shows them.
-  const startTheme = ('theme' in pending ? pending.theme : device.theme.theme) ?? '';
-  const startAccent = ('accent' in pending ? pending.accent : device.theme.accent) ?? '';
-  const [theme, setTheme] = useState<string>(startTheme);
-  const [accent, setAccent] = useState<string>(startAccent);
+  // Snapshot of what the form showed when editing started (the pending request over the device
+  // settings) and the fields the user touched. A value another tab sends meanwhile is not resent.
+  const [start, setStart] = useState(() => ({
+    theme: ('theme' in pending ? pending.theme : device.theme.theme) ?? '',
+    accent: ('accent' in pending ? pending.accent : device.theme.accent) ?? '',
+  }));
+  const [touched, setTouched] = useState<ReadonlySet<'theme' | 'accent'>>(() => new Set());
+  const touch = (...fields: Array<'theme' | 'accent'>) => setTouched(previous => new Set([...previous, ...fields]));
+  const [theme, setTheme] = useState<string>(start.theme);
+  const [accent, setAccent] = useState<string>(start.accent);
   const [accentNote, setAccentNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
@@ -52,9 +57,11 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
   /** Changing the theme keeps the accent when the new theme allows it; otherwise it returns to inherit. */
   function chooseTheme(next: string) {
     setTheme(next);
+    touch('theme');
     const nextTheme = resolveGeuttunTheme({ device: { theme: (next || null) as GeuttunThemeId | null }, account: accountTheme }).theme;
     if (accent && !accentsForTheme(nextTheme).includes(accent)) {
       setAccent('');
+      touch('accent');
       setAccentNote(`${accentLabels[accent] ?? accent} 강조색은 ${themeLabels[nextTheme]} 테마에서 쓸 수 없어 상속으로 바꿨습니다.`);
     } else {
       setAccentNote(null);
@@ -63,11 +70,12 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    // Only what the user changed from the values the form started with.
+    // Only the fields the user touched and changed since editing started. A theme-only edit never
+    // sends an accent, so an accent another tab chose stays (the merge refuses a clash).
     const edits: DeviceChanges = {};
     const nextAccent = accent && allowed.includes(accent) ? accent : '';
-    if (theme !== startTheme) edits.theme = (theme || null) as GeuttunThemeId | null;
-    if (nextAccent !== startAccent) edits.accent = nextAccent || null;
+    if (touched.has('theme') && theme !== start.theme) edits.theme = (theme || null) as GeuttunThemeId | null;
+    if (touched.has('accent') && nextAccent !== start.accent) edits.accent = nextAccent || null;
     if (Object.keys(edits).length === 0) {
       setMessage({ text: '지금 기기 설정이나 대기 중인 요청과 같습니다.', error: false });
       return;
@@ -76,6 +84,8 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
     setMessage(null);
     try {
       const result = await sendDeviceRequest(uid, device, edits);
+      setStart({ theme, accent: nextAccent });
+      setTouched(new Set());
       setMessage({ text: `기기 테마 요청을 보냈습니다. 기기가 적용하면 ‘적용됨’으로 바뀝니다.${result.droppedStalePreset ? STALE_PRESET_NOTE : ''}`, error: false });
     } catch (error) {
       setMessage({ text: submitErrorText(error), error: true });
@@ -101,7 +111,7 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
         </label>
         <label className={styles.field}>
           강조색
-          <select className={styles.input} value={allowed.includes(accent) ? accent : ''} onChange={event => { setAccent(event.target.value); setAccentNote(null); }}>
+          <select className={styles.input} value={allowed.includes(accent) ? accent : ''} onChange={event => { setAccent(event.target.value); touch('accent'); setAccentNote(null); }}>
             <option value="">상속</option>
             {allowed.map(id => <option key={id} value={id}>{accentLabels[id] ?? id}</option>)}
           </select>

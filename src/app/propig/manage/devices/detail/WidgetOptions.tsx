@@ -12,6 +12,7 @@ import {
   type GeuttunThemeChoice,
   type GeuttunThemeId,
 } from '@/lib/geuttunTheme';
+import { overrideAfterChange } from '@/lib/geuttunControl';
 import { RequestStatus, isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
 import { widgetLabels } from '../deviceUi';
 import styles from '../../Control.module.css';
@@ -30,10 +31,13 @@ interface Props {
   now: number;
 }
 
-/** What the form starts from: the pending request's values over the copy. */
+/**
+ * What the form starts from: the pending request's values over the copy. The theme override is
+ * computed the way devices apply a change (a partial change keeps the copy's other key).
+ */
 function startValues(widget: DeviceWidgetRecord, open: ChangeRequestRecord | null) {
   const changes = (open?.changes ?? {}) as WidgetChanges;
-  const override = 'themeOverride' in changes ? (changes.themeOverride ?? {}) : widget.themeOverride;
+  const override = overrideAfterChange(widget.themeOverride, changes.themeOverride);
   return {
     opacity: changes.opacity ?? widget.opacity,
     topmost: (changes.layer ?? widget.layer) === 'topmost',
@@ -51,7 +55,12 @@ function startValues(widget: DeviceWidgetRecord, open: ChangeRequestRecord | nul
  */
 export default function WidgetOptions({ uid, device, widget, request, accountTheme, now }: Props) {
   const open = isOpen(request, now) ? request : null;
-  const initial = startValues(widget, open);
+  // Snapshot of what the form showed when editing started, and the fields the user touched since.
+  // Only touched fields that differ from the snapshot are sent; values that arrive meanwhile from
+  // another tab are left to the merge in the transaction.
+  const [initial, setInitial] = useState(() => startValues(widget, open));
+  const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
+  const touch = (...fields: string[]) => setTouched(previous => new Set([...previous, ...fields]));
   const [opacity, setOpacity] = useState(initial.opacity);
   const [topmost, setTopmost] = useState(initial.topmost);
   const [locked, setLocked] = useState(initial.locked);
@@ -77,17 +86,18 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
    */
   function buildEdits(): WidgetChanges {
     const edits: WidgetChanges = {};
-    if (opacity !== initial.opacity) edits.opacity = opacity;
+    const changed = (field: string, same: boolean) => touched.has(field) && !same;
+    if (changed('opacity', opacity === initial.opacity)) edits.opacity = opacity;
     if (!android) {
-      if (topmost !== initial.topmost) edits.layer = topmost ? 'topmost' : 'desktop';
-      if (locked !== initial.locked) edits.locked = locked;
+      if (changed('layer', topmost === initial.topmost)) edits.layer = topmost ? 'topmost' : 'desktop';
+      if (changed('locked', locked === initial.locked)) edits.locked = locked;
     }
-    if (items.join('\n') !== initial.items.join('\n')) edits.items = items;
+    if (changed('items', items.join('\n') === initial.items.join('\n'))) edits.items = items;
     if (themeAllowed) {
       const override: { theme?: GeuttunThemeId | null; accent?: string | null } = {};
-      if (theme !== initial.theme) override.theme = (theme || null) as GeuttunThemeId | null;
+      if (changed('theme', theme === initial.theme)) override.theme = (theme || null) as GeuttunThemeId | null;
       const nextAccent = accent && allowedAccents.includes(accent) ? accent : '';
-      if (nextAccent !== initial.accent) override.accent = nextAccent || null;
+      if (changed('accent', nextAccent === initial.accent)) override.accent = nextAccent || null;
       if (Object.keys(override).length) edits.themeOverride = override;
     }
     return edits;
@@ -104,6 +114,9 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
     setMessage(null);
     try {
       await sendWidgetRequest(uid, device.id, widget, edits);
+      // The sent values are now the starting point for the next edit.
+      setInitial({ opacity, topmost, locked, items, theme, accent: accent && allowedAccents.includes(accent) ? accent : '' });
+      setTouched(new Set());
       setMessage({ text: `${name} 옵션 요청을 보냈습니다. 기기가 적용하면 '적용됨'으로 바뀝니다.`, error: false });
     } catch (error) {
       setMessage({ text: submitErrorText(error), error: true });
@@ -115,14 +128,19 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
   /** Changing the theme keeps the accent when the new theme allows it. */
   function chooseTheme(next: string) {
     setTheme(next);
+    touch('theme');
     const nextTheme = resolveGeuttunTheme({ widget: next ? { theme: next as GeuttunThemeId } : null, device: device.theme, account: accountTheme }).theme;
-    if (accent && !accentsForTheme(nextTheme).includes(accent)) setAccent('');
+    if (accent && !accentsForTheme(nextTheme).includes(accent)) {
+      setAccent('');
+      touch('accent');
+    }
   }
 
   function addItem() {
     const value = newItem.trim();
     if (!value || !ITEM.test(value) || items.includes(value) || items.length >= 32) return;
     setItems([...items, value]);
+    touch('items');
     setNewItem('');
   }
 
@@ -137,13 +155,13 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
 
       <label className={styles.rangeField}>
         <span>불투명도 <output>{opacity}%</output></span>
-        <input type="range" min={10} max={100} step={5} value={opacity} onChange={event => setOpacity(Number(event.target.value))} />
+        <input type="range" min={10} max={100} step={5} value={opacity} onChange={event => { setOpacity(Number(event.target.value)); touch('opacity'); }} />
       </label>
 
       {!android ? (
         <div className={styles.checkRow}>
-          <label><input type="checkbox" checked={topmost} onChange={event => setTopmost(event.target.checked)} /> 항상 위에 표시</label>
-          <label><input type="checkbox" checked={locked} onChange={event => setLocked(event.target.checked)} /> 위치 잠금</label>
+          <label><input type="checkbox" checked={topmost} onChange={event => { setTopmost(event.target.checked); touch('layer'); }} /> 항상 위에 표시</label>
+          <label><input type="checkbox" checked={locked} onChange={event => { setLocked(event.target.checked); touch('locked'); }} /> 위치 잠금</label>
         </div>
       ) : null}
 
@@ -154,7 +172,7 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
             {items.map(item => (
               <li key={item}>
                 {item}
-                <button type="button" aria-label={`${item} 빼기`} onClick={() => setItems(items.filter(entry => entry !== item))}><X size={14} aria-hidden="true" /></button>
+                <button type="button" aria-label={`${item} 빼기`} onClick={() => { setItems(items.filter(entry => entry !== item)); touch('items'); }}><X size={14} aria-hidden="true" /></button>
               </li>
             ))}
           </ul>
@@ -184,7 +202,7 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
           </label>
           <label className={styles.field}>
             강조색
-            <select className={styles.input} value={allowedAccents.includes(accent) ? accent : ''} onChange={event => setAccent(event.target.value)}>
+            <select className={styles.input} value={allowedAccents.includes(accent) ? accent : ''} onChange={event => { setAccent(event.target.value); touch('accent'); }}>
               <option value="">상속</option>
               {allowedAccents.map(id => <option key={id} value={id}>{accentLabels[id] ?? id}</option>)}
             </select>
