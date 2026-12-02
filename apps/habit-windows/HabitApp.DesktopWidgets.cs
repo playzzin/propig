@@ -53,7 +53,11 @@ internal sealed partial class HabitApp
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         ApplyWidgetTheme();
-        try { savedLayout = layoutStore.ReadOrUpdate(); }
+        try
+        {
+            savedLayout = layoutStore.ReadOrUpdate();
+            layoutStore.MigratePresets(savedLayout);
+        }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             System.Diagnostics.Trace.TraceWarning("Could not read desktop widget layout: {0}", error.Message);
@@ -481,7 +485,8 @@ internal sealed partial class HabitApp
             Math.Min(bottom, top + Math.Min(occupied.Count, 8) * 24));
     }
 
-    private void RestoreWidgetPosition(ProPigWindow window, WidgetEntry entry, DesktopWidgetPlacement placement, bool detachedMemo = false)
+    private (WidgetMonitor? Monitor, Rect Work, Rect Bounds) ResolveWidgetPosition(
+        ProPigWindow window, WidgetEntry entry, DesktopWidgetPlacement placement, bool detachedMemo = false)
     {
         var monitors = ProPigWindow.WidgetMonitors();
         var saved = WidgetMonitor.Restore(placement, monitors);
@@ -503,17 +508,22 @@ internal sealed partial class HabitApp
         else
         {
             var scale = monitor?.Scale ?? VisualTreeHelper.GetDpi(window).DpiScaleX;
-            var occupied = WidgetWindows().Where(peer => peer.IsVisible && peer.WindowState != WindowState.Minimized)
+            var occupied = WidgetWindows().Where(peer => peer != window && peer.IsVisible && peer.WindowState != WindowState.Minimized)
                 .Select(ProPigWindow.WidgetScreenBounds).Where(bounds => !bounds.IsEmpty)
                 .Select(bounds => new Rect(bounds.Left / scale, bounds.Top / scale, bounds.Width / scale, bounds.Height / scale)).ToArray();
             position = InitialWidgetPosition(work, size, occupied);
         }
-        var fitted = WidgetMonitor.Fit(work, new Rect(position, size));
+        return (monitor, work, WidgetMonitor.Fit(work, new Rect(position, size)));
+    }
+
+    private void RestoreWidgetPosition(ProPigWindow window, WidgetEntry entry, DesktopWidgetPlacement placement, bool detachedMemo = false)
+    {
+        var (monitor, _, fitted) = ResolveWidgetPosition(window, entry, placement, detachedMemo);
         if (monitor != null) window.PlaceOnWidgetMonitor(monitor, fitted);
         else
         {
-            window.Width = size.Width;
-            window.Height = size.Height;
+            window.Width = fitted.Width;
+            window.Height = fitted.Height;
         }
     }
 
@@ -603,12 +613,12 @@ internal sealed partial class HabitApp
         savePlacement.Start();
     }
 
-    private void FlushPlacement()
+    private bool FlushPlacement()
     {
         savePlacement.Stop();
         if (changedBounds.Count == 0 && changedActive.Count == 0 && changedMemos.Count == 0 &&
             changedSizes.Count == 0 && changedScales.Count == 0 && changedParts.Count == 0 &&
-            changedWindowOptions.Count == 0 && changeSystemView == null) return;
+            changedWindowOptions.Count == 0 && changeSystemView == null) return true;
         void Apply(DesktopLayout layout)
         {
             foreach (var (id, (bounds, monitor)) in changedBounds)
@@ -644,12 +654,14 @@ internal sealed partial class HabitApp
             changedWindowOptions.Clear();
             changeSystemView = null;
             NotifyDeviceLayoutChanged();
+            return true;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             Apply(savedLayout);
             System.Diagnostics.Trace.TraceWarning("Could not save desktop widget layout: {0}", error.Message);
             if (!exiting && error is IOException) SchedulePlacementSave(TimeSpan.FromSeconds(4));
+            return false;
         }
     }
 

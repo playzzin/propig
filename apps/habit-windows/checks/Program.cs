@@ -23,6 +23,12 @@ if (args is ["--widget-placement-isolated"])
     DesktopLayerChecks.RunOnFixtureDesktop("--widget-placement-live");
     return;
 }
+if (args is ["--widget-layout-presets"])
+{
+    WidgetPlacementChecks.Run();
+    WidgetSessionChecks.CheckSavedLayouts();
+    return;
+}
 
 if (args is ["--widget-theme-isolated", var themePhase, var themeProfile])
 {
@@ -524,6 +530,7 @@ if (args is ["--mirabox-special-live"])
 StartupChecks.Run();
 if (args.Length == 0) WidgetThemeChecks.Run();
 if (args.Length == 0) WidgetInteractionChecks.Run();
+if (args.Length == 0) WidgetSessionChecks.CheckSavedLayouts();
 WidgetSessionChecks.CheckPreferences();
 await WidgetLocalFirstChecks.Run();
 WidgetPlacementChecks.Run();
@@ -577,25 +584,27 @@ try
 finally { fixture.Delete(recursive: true); }
 
 using var sampler = new PcWidgetSampler();
-var first = sampler.Sample(includeHardware: true);
+// The default suite verifies providers with CheckProviders' isolated fixtures.
+var liveProviders = args.Contains("--live");
+var first = sampler.Sample(includeHardware: true, includeUsage: liveProviders);
 await Task.Delay(1700);
-var live = sampler.Sample();
+var live = sampler.Sample(includeUsage: liveProviders);
 Check(live.Source == "windows" && live.SampledAt > first.SampledAt, "The standalone native sampler must advance.");
 Check(live.System.Cpu is >= 0 and <= 100 && live.System.Ram is >= 0 and <= 100 && live.System.Disk is >= 0 and <= 100, "Read CPU, memory and disk directly from Windows.");
-Check(live.Usage != null, "A missing provider is represented as a provider status.");
+Check((live.Usage != null) == liveProviders, "Installed provider queries must be restricted to the explicit live check.");
 Check(PcHardware.MemoryType(34, 0) == "DDR5" && PcHardware.MemoryType(35, 26) == "LPDDR5" &&
     PcHardware.MemoryType(2, 26) == "DDR4" && PcHardware.MemoryType(255, 0) == null,
     "Decode current memory types and retain a fallback for older providers.");
-var local = sampler.Sample(includeHardware: true);
+var local = sampler.Sample(includeHardware: true, includeUsage: liveProviders);
 Check(local.System.Hardware is { MemoryUsableBytes: > 0, MemoryUsedBytes: >= 0, OsBuild: > 0 },
     "Attach live physical memory and Windows information to the local snapshot.");
-Check(!JsonSerializer.Serialize(sampler.Sample().System, PcWidgetSampler.Json).Contains("\"hardware\"", StringComparison.Ordinal),
+Check(!JsonSerializer.Serialize(sampler.Sample(includeUsage: liveProviders).System, PcWidgetSampler.Json).Contains("\"hardware\"", StringComparison.Ordinal),
     "Sampling for web sharing after a local read must omit the hardware inventory.");
 if (args.Contains("--hardware-live"))
 {
     Console.WriteLine("Local hardware: " + JsonSerializer.Serialize(PcHardware.Read(), PcWidgetSampler.Json));
 }
-if (args.Contains("--live"))
+if (liveProviders)
 {
     for (var i = 0; i < 12 && (live.Usage?.Providers.Any(p => p.Id == "codex" && p.Status == "WAIT") == true || live.Sensors?.Gpu == null); i++)
     {

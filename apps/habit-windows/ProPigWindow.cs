@@ -323,8 +323,9 @@ internal sealed partial class ProPigWindow : Window
         return hwnd == 0 ? 0 : MonitorFromWindow(hwnd, MonitorDefaultToNearest);
     }
 
-    internal static IReadOnlyList<WidgetMonitor> WidgetMonitors()
+    internal static IReadOnlyList<WidgetMonitor> WidgetMonitors(bool identifyDisplays = false)
     {
+        var ids = identifyDisplays ? PcMiraBoxMonitor.ReadDisplays().ToDictionary(display => display.Handle, display => display.Id) : null;
         var monitors = new List<WidgetMonitor>();
         EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
         {
@@ -337,7 +338,7 @@ internal sealed partial class ProPigWindow : Window
             try
             {
                 var dpi = GetDpiForWindow(probe);
-                if (dpi > 0) monitors.Add(screen with { Scale = dpi / 96d });
+                if (dpi > 0) monitors.Add(screen with { Scale = dpi / 96d, StableId = ids?.GetValueOrDefault(monitor) });
             }
             finally { DestroyWindow(probe); }
             return true;
