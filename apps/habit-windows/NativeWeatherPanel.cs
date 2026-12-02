@@ -23,7 +23,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
     private readonly Func<bool>? accountReady;
     private readonly ComboBox cities;
     private readonly Button retry;
-    private readonly Image currentIcon = new() { Width = 32, Height = 32, Stretch = Stretch.Uniform };
+    private readonly Border currentIcon = IconPlate(32);
     private readonly TextBlock currentDegrees = Label(size: 23), currentSummary = Label(size: 11, resource: "HabitMuted"),
         heading = Label("7일 예보", 13), status = Label(size: 11, resource: "HabitMuted");
     private readonly StackPanel current, forecastSection;
@@ -62,7 +62,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
 
         currentDegrees.FontWeight = FontWeights.SemiBold;
         var readingText = new StackPanel { Margin = new Thickness(6, 0, 0, 0), Children = { currentDegrees, currentSummary } };
-        current = new StackPanel { Orientation = Orientation.Horizontal, Children = { IconPlate(currentIcon), readingText } };
+        current = new StackPanel { Orientation = Orientation.Horizontal, Children = { currentIcon, readingText } };
         heading.FontWeight = FontWeights.SemiBold;
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
         forecastSection = new StackPanel { Margin = new Thickness(0, 6, 0, 0), Children = { heading, week } };
@@ -319,12 +319,11 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
             now - nextHour.Time >= NativeWeatherForecast.HourLength ? "마지막 예보" : "현재 시각 예보";
         var summary = currentLabel + " · " + NativeWeatherForecast.Symbol(nextHour?.Icon).Label;
         if (currentSummary.Text != summary) currentSummary.Text = summary;
-        if (!ReferenceEquals(nextHour, paintedHour) || currentIcon.Source == null)
+        if (!ReferenceEquals(nextHour, paintedHour) || ((Image)currentIcon.Child).Source == null)
         {
             paintedHour = nextHour;
             var symbol = NativeWeatherForecast.Symbol(nextHour?.Icon);
-            currentIcon.Source = FindArtwork(symbol.Artwork);
-            AutomationProperties.SetName(currentIcon, symbol.Label);
+            PaintIcon(currentIcon, symbol);
             currentDegrees.Text = Value(nextHour?.Temperature, "°");
             AutomationProperties.SetName(currentDegrees, "예보 기온 " + Description(nextHour?.Temperature, "°"));
         }
@@ -345,8 +344,8 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         title.FontWeight = FontWeights.SemiBold;
         var date = CenterLabel(day.Date.ToString("M/d", Korean), 10, "HabitMuted");
         var symbol = NativeWeatherForecast.Symbol(day.Icon);
-        var icon = new Image { Source = FindArtwork(symbol.Artwork), Width = 21, Height = 21, Stretch = Stretch.Uniform };
-        AutomationProperties.SetName(icon, symbol.Label);
+        var icon = IconPlate(21);
+        PaintIcon(icon, symbol);
         var high = CenterLabel(Value(day.High, "°"), 11, "GeuttunBrushWarning");
         var low = CenterLabel(Value(day.Low, "°"), 11, "GeuttunBrushInfo");
         var rain = CenterLabel(Value(day.Rain, "%"), 10, "HabitMuted");
@@ -355,7 +354,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         AutomationProperties.SetName(rain, "최대 강수확률 " + Description(day.Rain, "%"));
         var cell = new ForecastCell
         {
-            Child = new StackPanel { Children = { title, date, IconPlate(icon), high, low, rain } },
+            Child = new StackPanel { Children = { title, date, icon, high, low, rain } },
             Margin = new Thickness(1, 0, 1, 0), Padding = new Thickness(0, 3, 0, 3),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5)
         };
@@ -371,17 +370,21 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         return cell;
     }
 
-    private static Border IconPlate(Image icon)
+    private static Border IconPlate(double size) => new()
     {
-        // Keep the original weather art and its layout. Pale clouds need a dark
-        // backing on light themes, even though the surrounding labels are readable.
-        var plate = new Border
-        {
-            Child = icon, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            CornerRadius = new CornerRadius(4)
-        };
-        plate.SetResourceReference(Border.BackgroundProperty, "WidgetWeatherIconBackground");
-        return plate;
+        Child = new Image { Width = size, Height = size, Stretch = Stretch.Uniform },
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        CornerRadius = new CornerRadius(4)
+    };
+
+    private static void PaintIcon(Border plate, (string Label, string Artwork) symbol)
+    {
+        var icon = (Image)plate.Child;
+        icon.Source = FindArtwork(symbol.Artwork);
+        AutomationProperties.SetName(icon, symbol.Label);
+        // The no-data artwork has dark lettering. The forecast artwork has pale shapes.
+        if (symbol.Artwork == "not-available") plate.ClearValue(Border.BackgroundProperty);
+        else plate.SetResourceReference(Border.BackgroundProperty, "WidgetWeatherIconBackground");
     }
 
     private sealed class ForecastCell : Border
