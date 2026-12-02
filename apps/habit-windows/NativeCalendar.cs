@@ -19,6 +19,7 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
     private readonly TimeProvider time;
     private readonly DispatcherTimer midnight = new(DispatcherPriority.Background);
     private readonly StackPanel panel = new() { Margin = new Thickness(10, 9, 10, 10) };
+    private readonly WrapPanel header = new() { Margin = new Thickness(0, 0, 0, 6) };
     private readonly Grid grid = new();
     private readonly TextBlock heading = new() { FontSize = 16, FontWeight = FontWeights.SemiBold,
         VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 3) };
@@ -27,6 +28,7 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
     private readonly (Border Frame, TextBlock Number)[] cells = new (Border, TextBlock)[42];
     private DateOnly? selectedMonth, renderedDay, renderedMonth;
     private bool weekends = true, adjacent = true, observing, disposed;
+    private double scale = 1;
 
     internal NativeCalendar(ProPigWindow owner, TimeProvider? time = null)
     {
@@ -47,7 +49,9 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
         todayButton = Navigation("오늘", "오늘", ReturnToToday);
         next = Navigation("›", "다음 달", () => Move(1));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Children = { previous, todayButton, next } };
-        panel.Children.Add(new WrapPanel { Margin = new Thickness(0, 0, 0, 6), Children = { heading, buttons } });
+        header.Children.Add(heading);
+        header.Children.Add(buttons);
+        panel.Children.Add(header);
         AutomationProperties.SetAutomationId(grid, "CalendarDays");
         panel.Children.Add(grid);
 
@@ -56,7 +60,7 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
             grid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
             var day = weekdayHeaders[column] = CalendarLabel(Weekdays[column]);
             day.FontWeight = FontWeights.SemiBold;
-            day.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            day.SetResourceReference(TextBlock.ForegroundProperty, DayBrush(column, "HabitMuted"));
             AutomationProperties.SetName(day, Weekdays[column] + "요일");
             Grid.SetColumn(day, column);
             grid.Children.Add(day);
@@ -66,7 +70,7 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
         for (var slot = 0; slot < cells.Length; slot++)
         {
             var label = CalendarLabel("");
-            var frame = new Border { Child = label, CornerRadius = new CornerRadius(6), Margin = new Thickness(1, 1, 1, 1) };
+            var frame = new Border { Child = label, CornerRadius = new CornerRadius(6), Margin = new Thickness(1, 0, 1, 0) };
             Grid.SetColumn(frame, slot % 7);
             Grid.SetRow(frame, 1 + slot / 7);
             grid.Children.Add(frame);
@@ -80,12 +84,15 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
         owner.StateChanged += ActivityChanged;
         owner.WidgetCollapseChanged += UpdateActivity;
         PreviewKeyDown += Navigate;
+        SizeChanged += (_, _) => FitRows();
+        header.SizeChanged += (_, _) => FitRows();
     }
 
     internal void ApplyPresentation(DesktopWidgetPlacement placement)
     {
-        var scale = WidgetPresentation.ValidScale(placement.ScalePercent) / 100d;
+        scale = WidgetPresentation.ValidScale(placement.ScalePercent) / 100d;
         panel.LayoutTransform = new ScaleTransform(scale, scale);
+        FitRows();
         weekends = placement.IsVisible("weekends");
         adjacent = placement.IsVisible("adjacent-dates");
         foreach (var column in new[] { 0, 6 })
@@ -94,6 +101,17 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
             weekdayHeaders[column].Visibility = weekends ? Visibility.Visible : Visibility.Collapsed;
         }
         if (renderedDay is { } today && renderedMonth is { } month) RenderDays(today, month);
+    }
+
+    private void FitRows()
+    {
+        var available = ActualHeight / scale - panel.Margin.Top - panel.Margin.Bottom -
+            header.ActualHeight - header.Margin.Bottom - 1;
+        var weekdayHeight = available < 191 ? 19 : 23;
+        grid.RowDefinitions[0].MinHeight = weekdayHeight;
+        var dayHeight = Math.Floor(Math.Clamp((available - weekdayHeight) / 6, 18, 28));
+        for (var row = 1; row < grid.RowDefinitions.Count; row++)
+            grid.RowDefinitions[row].MinHeight = dayHeight;
     }
 
     private void ActivityChanged(object? sender, EventArgs e) => UpdateActivity();
@@ -175,12 +193,13 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
     private void ShowMonth(DateOnly today)
     {
         var currentMonth = FirstOfMonth(today);
+        if (selectedMonth == currentMonth) selectedMonth = null;
         var month = selectedMonth ?? currentMonth;
         if (renderedDay == today && renderedMonth == month) return;
         if (renderedMonth != month)
         {
             heading.Text = month.ToString("yyyy년 M월", Korean);
-            if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            if (renderedMonth.HasValue && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
                 UIElementAutomationPeer.CreatePeerForElement(heading)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         }
         renderedDay = today;
@@ -213,16 +232,24 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
             label.Text = day.Day.ToString(Korean);
             AutomationProperties.SetName(label, day.ToString("yyyy년 M월 d일 dddd", Korean) + (isToday ? ", 오늘" : ""));
             label.FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal;
-            label.SetResourceReference(TextBlock.ForegroundProperty, isToday ? "HabitInk" : outside ? "HabitMuted" : "HabitText");
+            label.FontStyle = outside ? FontStyles.Italic : FontStyles.Normal;
+            label.SetResourceReference(TextBlock.ForegroundProperty, isToday ? "HabitInk" : outside ? "HabitMuted" : DayBrush(slot % 7, "HabitText"));
             if (isToday) frame.SetResourceReference(Border.BackgroundProperty, "HabitMint");
             else frame.ClearValue(Border.BackgroundProperty);
         }
     }
 
+    private static string DayBrush(int column, string weekday) => column switch
+    {
+        0 => "GeuttunBrushWarning",
+        6 => "GeuttunBrushInfo",
+        _ => weekday
+    };
+
     private static TextBlock CalendarLabel(string text) => new()
     {
         Text = text, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0)
+        VerticalAlignment = VerticalAlignment.Center
     };
 
     private static Button Navigation(string glyph, string name, Action action)

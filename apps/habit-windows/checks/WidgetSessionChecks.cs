@@ -287,7 +287,7 @@ internal static partial class WidgetSessionChecks
         var nativeMemoFixture = recoveryListFixture ||
             phase is "native-memo-prepare" or "native-memo-restore" or "native-memo-compose" or "native-memo-compose-restore";
         var layoutFixture = phase.StartsWith("layout-", StringComparison.Ordinal);
-        var calendarFixture = phase is "calendar-open" or "calendar-restore";
+        var calendarFixture = phase is "calendar-open" or "calendar-restore" or "calendar-revoked";
         if (calendarFixture) PrepareCalendarFixture(phase, directory, account);
         var interactiveMemoFixture = phase == "layout-memos" && DesktopLayerChecks.CanUseInteractiveWebViewFixture;
         if (layoutFixture && !interactiveMemoFixture)
@@ -301,7 +301,7 @@ internal static partial class WidgetSessionChecks
         var proxy = "http://" + offline.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
-        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare" or "layout-account" or "layout-memos" or "calendar-open")
+        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare" or "layout-account" or "layout-memos" or "calendar-open" or "calendar-revoked")
         {
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
@@ -383,11 +383,18 @@ internal static partial class WidgetSessionChecks
                 string? copiedMemoText = null;
                 var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null,
                     copyMemoText: recoveryListFixture ? text => copiedMemoText = text : null);
+                var calendarRevocation = phase == "calendar-revoked" ? HoldCalendarRefresh(controller) : null;
                 controller.Attach(app, startup: phase is not ("manage" or "offline-manage") && !layoutFixture);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
                     try
                     {
+                        if (calendarRevocation != null)
+                        {
+                            await CheckCalendarRevocation(app, controller, directory, calendarRevocation);
+                            app.Shutdown();
+                            return;
+                        }
                         async Task WaitForSession()
                         {
                             while (!controller.SessionRestored) await Task.Delay(20);

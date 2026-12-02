@@ -1,10 +1,14 @@
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -19,13 +23,19 @@ internal static partial class WidgetSessionChecks
 
     internal static void CheckNativeCalendarWindows()
     {
-        foreach (var account in new[] { false, true })
+        (bool Account, string[] Phases)[] scenarios =
+        [
+            (false, ["calendar-open", "calendar-restore"]),
+            (true, ["calendar-open", "calendar-restore"]),
+            (true, ["calendar-revoked"])
+        ];
+        foreach (var (account, phases) in scenarios)
         {
             var profile = Directory.CreateTempSubdirectory("propig-calendar-check-");
             File.WriteAllText(Path.Combine(profile.FullName, ".calendar-fixture"), profile.Name);
             try
             {
-                foreach (var phase in new[] { "calendar-open", "calendar-restore" })
+                foreach (var phase in phases)
                     DesktopLayerChecks.RunOnFixtureDesktop($"--widget-session-live {phase} \"{profile.FullName}\"{(account ? " --account" : "")}");
             }
             finally { profile.Delete(recursive: true); }
@@ -42,11 +52,16 @@ internal static partial class WidgetSessionChecks
             File.ReadAllText(Path.Combine(profile.FullName, ".calendar-fixture")) == profile.Name,
             "Calendar checks require a disposable profile on an unswitched desktop.");
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(profile.FullName, "WidgetBrowser"));
-        if (phase != "calendar-open") return;
+        if (phase == "calendar-restore") return;
         new WidgetLayoutStore(directory, null).ReadOrUpdate(layout =>
         {
             var entry = WidgetEntry.ForSurface(DesktopSurface.Calendar);
             entry.SetOpen(layout, account ? null : "other-calendar-account", true);
+            if (phase == "calendar-revoked")
+            {
+                entry.SetOpen(layout, FixtureUid, true);
+                WidgetEntry.ForSurface(DesktopSurface.Dock).SetOpen(layout, null, true);
+            }
             var placement = layout.Placement(entry.Id);
             placement.Width = 240;
             placement.Height = 322;
@@ -54,6 +69,67 @@ internal static partial class WidgetSessionChecks
             placement.Window = new(AlwaysOnTop: true, ClickThrough: true);
             placement.HiddenParts = ["adjacent-dates"];
         });
+    }
+
+    private sealed class CalendarRefreshFixture
+    {
+        private readonly TaskCompletionSource<HttpResponseMessage> response = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Requests { get; private set; }
+
+        internal async Task<HttpResponseMessage> Refresh(string refreshToken, CancellationToken cancel)
+        {
+            Check(refreshToken == "unused-fixture", "The refresh must use only the synthetic session.");
+            Requests++;
+            return await response.Task.WaitAsync(cancel);
+        }
+
+        internal void Revoke()
+        {
+            var denial = new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"error":{"message":"USER_DISABLED"}}""")
+            };
+            if (!response.TrySetResult(denial)) denial.Dispose();
+        }
+    }
+
+    private static CalendarRefreshFixture HoldCalendarRefresh(HabitApp controller)
+    {
+        var fixture = new CalendarRefreshFixture();
+        const BindingFlags instanceFields = BindingFlags.Instance | BindingFlags.NonPublic;
+        // Reuse FirebaseHabits' response seam without widening the product startup API for this fixture.
+        var firebase = typeof(HabitApp).GetFields(instanceFields).Single(field => field.FieldType == typeof(FirebaseHabits)).GetValue(controller);
+        var callback = typeof(FirebaseHabits).GetFields(instanceFields)
+            .Single(field => field.FieldType == typeof(Func<string, CancellationToken, Task<HttpResponseMessage>>));
+        callback.SetValue(firebase, (Func<string, CancellationToken, Task<HttpResponseMessage>>)fixture.Refresh);
+        return fixture;
+    }
+
+    private static async Task CheckCalendarRevocation(Application app, HabitApp controller, string directory, CalendarRefreshFixture refresh)
+    {
+        ProPigWindow[] Calendars() => app.Windows.OfType<ProPigWindow>().Where(window => window.SurfaceName == "달력").ToArray();
+        var dock = WidgetEntry.ForSurface(DesktopSurface.Dock);
+        bool GuestDockVisible() => app.Windows.OfType<ProPigWindow>().Any(window => window.SurfaceName == dock.Label && window.IsVisible);
+        try
+        {
+            await WaitFor(() => refresh.Requests == 1 && Calendars() is [{ IsVisible: true }],
+                "An account calendar must restore while its only token refresh is held.");
+            var early = Calendars().Single();
+            Check(!controller.SessionRestored && !early.IsActive && !GuestDockVisible() && Visuals<NativeCalendar>(early).Count() == 1,
+                "Only the current account window should be visible before its refresh response.");
+            var closed = false;
+            early.Closed += (_, _) => closed = true;
+            refresh.Revoke();
+            await WaitFor(() => controller.SessionRestored && closed && Calendars() is [{ IsVisible: true }] && GuestDockVisible(),
+                "A rejected account must close its calendar and restore the guest windows.");
+            var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
+            Check(!ReferenceEquals(early, Calendars().Single()) && !File.Exists(Path.Combine(directory, "session.bin")) &&
+                WidgetEntry.ToRestore(layout, FixtureUid).Single().Id == "calendar" &&
+                WidgetEntry.ToRestore(layout, null).Select(entry => entry.Id).ToHashSet().SetEquals(["calendar", dock.Id]),
+                "The rejected account must leave both persisted layouts intact and restore a new guest calendar.");
+            Console.WriteLine("PASS account calendar restores before a held refresh; rejection closes it and restores the guest layout once.");
+        }
+        finally { refresh.Revoke(); }
     }
 
     private static async Task CheckCalendarPhase(Application app, HabitApp controller, string phase, string directory, bool account)
@@ -78,8 +154,12 @@ internal static partial class WidgetSessionChecks
             Cells(calendar).Count(cell => cell.IsVisible) == DateTime.DaysInMonth(today.Year, today.Month) && DateLabel(calendar, today).IsVisible,
             "The session must show a native calendar with KST today and the saved date visibility without opening a WebView2 profile.");
         Check(Math.Abs(window.ActualWidth - 240) < 2 && Math.Abs(window.ActualHeight - 322) < 2 && window.Topmost && window.PassesPointerInput &&
-            ((FrameworkElement)calendar.Content).LayoutTransform is ScaleTransform { ScaleX: 1.25 } && calendar.ScrollableWidth == 0,
-            "The narrow window must honor the persisted scale, size and window options without horizontal scrolling.");
+            ((FrameworkElement)calendar.Content).LayoutTransform is ScaleTransform { ScaleX: 1.25 },
+            "The narrow window must honor the persisted scale, size and window options.");
+        CheckCompactDates(calendar);
+        var actions = window.ContextMenu.Items.OfType<MenuItem>().Select(item => item.Header).OfType<string>().ToArray();
+        Check(actions.Contains("위젯 설정…") && actions.Contains("창 동작 설정") && actions.Contains("앱 열기") && !actions.Contains("이 PC 연결 설정"),
+            "Common window and appearance settings stay available without a PC connection action on the local-only calendar.");
         var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
         Check(WidgetEntry.ToRestore(layout, account ? FixtureUid : null).Single().Id == "calendar" &&
             File.Exists(Path.Combine(directory, "session.bin")) == account,
@@ -160,13 +240,19 @@ internal static partial class WidgetSessionChecks
             window.UpdateLayout();
             Check(Cells(calendar).Count(cell => cell.IsVisible) == 21 && !DateLabel(calendar, new(2021, 5, 30)).IsVisible &&
                 !DateLabel(calendar, new(2021, 6, 1)).IsVisible &&
-                Visuals<TextBlock>(calendar).Single(label => AutomationProperties.GetName(label) == "일요일").Visibility == Visibility.Collapsed &&
-                calendar.ScrollableWidth == 0, "Both display options must hide their dates or headers without squeezing the weekday columns.");
-            calendar.ApplyPresentation(new());
+                Visuals<TextBlock>(calendar).Single(label => AutomationProperties.GetName(label) == "일요일").Visibility == Visibility.Collapsed,
+                "Both display options must hide their dates or headers.");
+            calendar.ApplyPresentation(new() { ScalePercent = 125 });
             window.UpdateLayout();
             Check(Cells(calendar).All(cell => cell.IsVisible), "Re-enabling date parts must show all 42 slots in the same month.");
+            CheckCompactDates(calendar);
 
             Keyboard.Focus(previous);
+            var sunday = DateLabel(calendar, new(2021, 5, 30));
+            var saturday = DateLabel(calendar, new(2021, 5, 29));
+            var sundayHeading = Visuals<TextBlock>(calendar).Single(label => AutomationProperties.GetName(label) == "일요일");
+            var saturdayHeading = Visuals<TextBlock>(calendar).Single(label => AutomationProperties.GetName(label) == "토요일");
+            var outside = DateLabel(calendar, new(2021, 6, 1));
             foreach (var theme in Enum.GetValues<WidgetTheme>())
             {
                 var accent = theme == WidgetTheme.Paper ? "plum" : "sky";
@@ -174,29 +260,50 @@ internal static partial class WidgetSessionChecks
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Check(last.FontFamily.Source.StartsWith(WidgetThemeChecks.FixtureFont + ",", StringComparison.OrdinalIgnoreCase) &&
                     controller.ThemeResources.EffectiveAccent == accent && previous.IsKeyboardFocused &&
-                    ((SolidColorBrush)((Border)last.Parent).Background).Color == ((SolidColorBrush)calendar.FindResource("HabitMint")).Color,
-                    $"{theme} must adapt today's accent and Korean font without replacing calendar controls or taking keyboard focus.");
+                    ((SolidColorBrush)((Border)last.Parent).Background).Color == ((SolidColorBrush)calendar.FindResource("HabitMint")).Color &&
+                    ((SolidColorBrush)sunday.Foreground).Color == ((SolidColorBrush)sundayHeading.Foreground).Color &&
+                    ((SolidColorBrush)saturday.Foreground).Color == ((SolidColorBrush)saturdayHeading.Foreground).Color &&
+                    ((SolidColorBrush)sunday.Foreground).Color != ((SolidColorBrush)saturday.Foreground).Color,
+                    $"{theme} must adapt today's accent, weekend colors and Korean font without taking keyboard focus.");
+                CheckCompactDates(calendar);
             }
             var highContrast = new WidgetSystemColors(Colors.Black, Colors.White, Colors.DarkGray, Colors.Yellow, Colors.Black);
             controller.ThemeResources.UpdateSystemColors(highContrast);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(((SolidColorBrush)((Border)last.Parent).Background).Color == highContrast.Highlight &&
-                ((SolidColorBrush)last.Foreground).Color == highContrast.HighlightText && previous.IsKeyboardFocused,
-                "The shared high-contrast palette must keep today legible and retain keyboard focus.");
+                ((SolidColorBrush)last.Foreground).Color == highContrast.HighlightText && outside.FontStyle == FontStyles.Italic &&
+                ((SolidColorBrush)outside.Foreground).Color == highContrast.WindowText && previous.IsKeyboardFocused,
+                "The high-contrast palette must keep today legible and distinguish adjacent dates without depending on color.");
             controller.ThemeResources.UpdateSystemColors(null);
 
             clock.Now = new(2021, 5, 31, 15, 0, 0, TimeSpan.Zero);
             KeyCalendar(previous, Key.PageDown);
             Check(MonthHeading(calendar) == "2021년 6월" && !today.IsEnabled,
                 "Navigation before the midnight repaint must advance the month actually shown by the control.");
-            window.SetWidgetCollapsed(true);
-            var reads = clock.Reads;
+            KeyCalendar(previous, Key.PageDown);
             clock.Now = new(2021, 6, 30, 15, 0, 0, TimeSpan.Zero);
+            calendar.OnPowerModeChanged(null, new(PowerModes.Resume));
+            await WaitFor(() => !today.IsEnabled, "When a browsed future month becomes current, Today must be disabled.");
+            clock.Now = new(2021, 7, 31, 15, 0, 0, TimeSpan.Zero);
+            calendar.OnPowerModeChanged(null, new(PowerModes.Resume));
+            await WaitFor(() => MonthHeading(calendar) == "2021년 8월", "The formerly browsed month must follow today across the following midnight.");
+
+            window.WindowState = WindowState.Minimized;
+            var reads = clock.Reads;
+            clock.Now = new(2021, 8, 31, 15, 0, 0, TimeSpan.Zero);
+            calendar.OnPowerModeChanged(null, new(PowerModes.Resume));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(clock.Reads == reads, "A minimized calendar must stop reading the clock.");
+            window.WindowState = WindowState.Normal;
+            await WaitFor(() => MonthHeading(calendar) == "2021년 9월", "Returning from minimized must refresh the date.");
+            window.SetWidgetCollapsed(true);
+            reads = clock.Reads;
+            clock.Now = new(2021, 9, 30, 15, 0, 0, TimeSpan.Zero);
             calendar.OnPowerModeChanged(null, new(PowerModes.Resume));
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(clock.Reads == reads, "A folded calendar must stop reading the clock.");
             window.SetWidgetCollapsed(false);
-            Check(MonthHeading(calendar) == "2021년 7월", "Unfolding must refresh to KST today.");
+            Check(MonthHeading(calendar) == "2021년 10월", "Unfolding must refresh to KST today.");
             window.Hide();
             reads = clock.Reads;
             clock.Now = new(2026, 12, 31, 15, 0, 0, TimeSpan.Zero);
@@ -212,6 +319,13 @@ internal static partial class WidgetSessionChecks
 
     private static Border[] Cells(NativeCalendar calendar) => Visuals<Grid>(calendar)
         .Single(grid => AutomationProperties.GetAutomationId(grid) == "CalendarDays").Children.OfType<Border>().ToArray();
+
+    private static void CheckCompactDates(NativeCalendar calendar)
+    {
+        var labels = Cells(calendar).Where(cell => cell.IsVisible).Select(cell => (TextBlock)cell.Child);
+        Check(calendar.ScrollableHeight < 2 && labels.All(label => LayoutInformation.GetLayoutClip(label) == null),
+            $"The narrow 125% window must fit the six weeks and unclipped date labels, with scroll extent {calendar.ScrollableHeight}.");
+    }
 
     private static TextBlock DateLabel(NativeCalendar calendar, DateOnly day) => Cells(calendar).Select(cell => (TextBlock)cell.Child)
         .Single(label => AutomationProperties.GetName(label).StartsWith(day.ToString("yyyy년 M월 d일 dddd", CalendarKorean), StringComparison.Ordinal));
