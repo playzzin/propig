@@ -443,3 +443,14 @@
     grid-column: 1 / -1;
   }
 }
+
+.compareTitle {
+  font-size: 18px;
+  margin: 32px auto 16px;
+  max-width: 1240px;
+}
+
+.picker {
+  margin: 0 auto 28px;
+  max-width: 1240px;
+}

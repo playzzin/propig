@@ -108,6 +108,13 @@ function getRouteViewState(pathname: string | null, menuTitle: string | null): V
     };
   }
 
+  if (pathname === '/propig/manage' || pathname.startsWith('/propig/manage/')) {
+    return {
+      title: '그뚠 관리',
+      description: '기기별 위젯 배치, 테마, 조합, 요청 기록과 백업을 관리합니다.',
+    };
+  }
+
   if (pathname.startsWith('/propig/') || pathname.startsWith('/shop/')) {
     return {
       title: '자기관리',

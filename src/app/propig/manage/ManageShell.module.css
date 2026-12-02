@@ -1,8 +1,9 @@
 .page {
   min-width: 0;
   min-height: 100%;
-  color: var(--text-main);
-  background: var(--bg-base);
+  font-family: var(--gt-font-sans);
+  color: var(--gt-color-text);
+  background: var(--gt-color-background);
 }
 
 .content {
@@ -22,7 +23,7 @@
 
 .eyebrow {
   margin: 0 0 2px;
-  color: var(--text-muted);
+  color: var(--gt-color-text-muted);
   font-size: 0.8125rem;
   font-weight: 600;
 }
@@ -41,7 +42,7 @@
   margin-bottom: 20px;
   padding-bottom: 2px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--gt-color-border);
 }
 
 .navLink {
@@ -51,7 +52,7 @@
   min-height: 44px;
   padding-inline: 12px;
   border-bottom: 2px solid transparent;
-  color: var(--text-muted);
+  color: var(--gt-color-text-muted);
   font-size: 0.9375rem;
   font-weight: 600;
   text-decoration: none;
@@ -59,12 +60,12 @@
 }
 
 .navLink:hover {
-  color: var(--text-main);
+  color: var(--gt-color-text);
 }
 
 .navLink[aria-current='page'] {
-  border-bottom-color: var(--primary);
-  color: var(--text-main);
+  border-bottom-color: var(--gt-color-accent);
+  color: var(--gt-color-text);
 }
 
 .button,
@@ -75,10 +76,10 @@
   gap: 6px;
   min-height: 44px;
   padding-inline: 14px;
-  border: 1px solid var(--border-medium);
+  border: 1px solid var(--gt-color-border-strong);
   border-radius: 8px;
-  color: var(--text-main);
-  background: var(--bg-card);
+  color: var(--gt-color-text);
+  background: var(--gt-color-surface);
   font: inherit;
   font-size: 0.875rem;
   text-decoration: none;
@@ -87,7 +88,7 @@
 
 .button:hover,
 .backLink:hover {
-  background: var(--bg-elevated);
+  background: var(--gt-color-surface-raised);
 }
 
 .button:disabled {
@@ -97,16 +98,17 @@
 
 .primary {
   border-color: transparent;
-  color: #fff;
-  background: var(--primary);
+  color: var(--gt-color-on-accent);
+  background: var(--gt-color-accent);
 }
 
 .primary:hover {
-  background: var(--primary-dark);
+  background: var(--gt-color-accent);
+  filter: brightness(1.08);
 }
 
 .danger {
-  color: #d93f3f;
+  color: var(--gt-color-danger);
 }
 
 .button:focus-visible,
@@ -114,7 +116,7 @@
 .navLink:focus-visible,
 .card:focus-visible,
 .input:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--gt-color-accent);
   outline-offset: 2px;
 }
 
@@ -130,16 +132,16 @@
   gap: 8px;
   min-width: 0;
   padding: 16px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--gt-color-border);
   border-radius: 12px;
   color: inherit;
-  background: var(--bg-card);
+  background: var(--gt-color-surface);
   text-decoration: none;
 }
 
 a.card:hover {
-  border-color: var(--border-medium);
-  background: var(--bg-elevated);
+  border-color: var(--gt-color-border-strong);
+  background: var(--gt-color-surface-raised);
 }
 
 .cardHead {
@@ -156,8 +158,8 @@ a.card:hover {
   width: 40px;
   height: 40px;
   border-radius: 10px;
-  color: var(--primary);
-  background: var(--primary-glow, rgba(66, 211, 146, 0.12));
+  color: var(--gt-color-accent);
+  background: var(--gt-color-accent-soft);
 }
 
 .name {
@@ -172,7 +174,7 @@ a.card:hover {
 
 .muted {
   margin: 0;
-  color: var(--text-muted);
+  color: var(--gt-color-text-muted);
   font-size: 0.875rem;
   line-height: 1.5;
 }
@@ -182,7 +184,7 @@ a.card:hover {
   flex-wrap: wrap;
   gap: 4px 12px;
   margin: 0;
-  color: var(--text-muted);
+  color: var(--gt-color-text-muted);
   font-size: 0.8125rem;
 }
 
@@ -198,23 +200,23 @@ a.card:hover {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--text-dim, #8a8f98);
+  background: var(--gt-color-text-muted);
   content: '';
 }
 
 .online {
-  color: #1f9d63;
+  color: var(--gt-color-success);
 }
 
 .online::before {
-  background: #27c07a;
+  background: var(--gt-color-success);
 }
 
 .panel {
   padding: 24px;
-  border: 1px dashed var(--border-medium);
+  border: 1px dashed var(--gt-color-border-strong);
   border-radius: 12px;
-  background: var(--bg-card);
+  background: var(--gt-color-surface);
   text-align: center;
 }
 
@@ -238,7 +240,7 @@ a.card:hover {
 .skeleton {
   height: 112px;
   border-radius: 12px;
-  background: linear-gradient(90deg, var(--bg-card), var(--bg-elevated), var(--bg-card));
+  background: linear-gradient(90deg, var(--gt-color-surface), var(--gt-color-surface-raised), var(--gt-color-surface));
   background-size: 200% 100%;
   animation: shimmer 1.4s ease-in-out infinite;
 }
@@ -271,27 +273,27 @@ a.card:hover {
 .table th,
 .table td {
   padding: 10px 8px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--gt-color-border);
   text-align: left;
   vertical-align: top;
 }
 
 .table thead th {
-  color: var(--text-muted);
+  color: var(--gt-color-text-muted);
   font-weight: 600;
 }
 
 .table tbody th {
-  color: var(--text-main);
+  color: var(--gt-color-text);
   font-weight: 600;
   white-space: nowrap;
 }
 
 .tableWrap {
   overflow-x: auto;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--gt-color-border);
   border-radius: 12px;
-  background: var(--bg-card);
+  background: var(--gt-color-surface);
 }
 
 .chips {
@@ -303,8 +305,8 @@ a.card:hover {
 .chip {
   padding: 2px 8px;
   border-radius: 999px;
-  color: var(--text-muted);
-  background: var(--bg-elevated);
+  color: var(--gt-color-text-muted);
+  background: var(--gt-color-surface-raised);
   font-size: 0.75rem;
 }
 
@@ -327,10 +329,10 @@ a.card:hover {
 .input {
   min-height: 44px;
   padding-inline: 12px;
-  border: 1px solid var(--border-medium);
+  border: 1px solid var(--gt-color-border-strong);
   border-radius: 8px;
-  color: var(--text-main);
-  background: var(--bg-base);
+  color: var(--gt-color-text);
+  background: var(--gt-color-background);
   font: inherit;
   font-weight: 400;
 }
@@ -341,7 +343,7 @@ a.card:hover {
 }
 
 .error {
-  color: #d93f3f;
+  color: var(--gt-color-danger);
 }
 
 .facts {
@@ -353,13 +355,13 @@ a.card:hover {
 
 .facts div {
   padding: 12px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--gt-color-border);
   border-radius: 10px;
-  background: var(--bg-card);
+  background: var(--gt-color-surface);
 }
 
 .facts dt {
-  color: var(--text-muted);
+  color: var(--gt-color-text-muted);
   font-size: 0.75rem;
 }
 

@@ -273,6 +273,19 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 - 상세에서 위젯 사본을 읽기 전용으로 보고, 웹 표시 이름을 바꾸거나 목록에서 뺄 수 있다. 목록에서 빼기는 위젯 사본과 변경 요청을 기기 문서와 함께 한 batch로 지운다. 기기가 다시 연결되면 지금 위젯만 가지고 다시 나타난다.
 - 서버에서 확인되지 않은 빈 캐시 결과는 ‘기기 없음’으로 보여 주지 않는다. 10초 동안 서버 응답이 없으면 연결 오류 화면을 보여 준다.
 
+#### 4단계-B 관제탑
+
+`/propig/manage` 아래에 개요·내 기기·테마·조합·진단·백업 탭이 있다. 화면은 그뚠 토큰(`data-geuttun-theme="calm"`, `--gt-*`)으로 그리고, 머리글 제목은 ‘그뚠 관리’다. 화면 보조 코드는 `src/lib/geuttunControl.ts`(순수 함수), 요청·조합·테마 쓰기는 4단계-A 공용 코드를 그대로 쓴다.
+
+- **개요**: 연결된 기기 수, 대기·적용 중 요청 수, 최근 7일 실패(거절·만료) 요청 수, 3일 넘게 연결되지 않은 기기. 실패 시점은 기기의 `resolvedAt`, 기기가 아직 표시하지 않은 만료는 `requestedAt + 7일`이다. 그보다 오래된 미정리 요청은 진단에서 본다.
+- **미니맵**(Windows 상세): 화면 문서의 `bounds`를 실제 비율로 그리고(번호는 조합 화면 순서), 위젯은 `widgetRectInPixels`로 놓는다. 화면 문서가 없으면 위젯 DIP 좌표로 대신 그린다. 끌기·크기 조절은 놓는 순간, 키보드(화살표 10 DIP 이동, Alt는 1 DIP, Shift+화살표 크기)는 Enter로 widget 요청을 만든다. 놓은 사각형의 중심이 있는 화면이 `monitor`가 되고 그 화면 작업 영역 기준 DIP로 바뀐다. 잠긴 위젯, 기기가 더 이상 보고하지 않는 화면의 위젯, 적용 중 요청이 있는 위젯은 옮길 수 없다. 대기 요청의 위치는 점선으로 함께 그린다.
+- **요청 합치기**: 폼과 미니맵은 편집을 시작한 대상 버전과 사용자가 바꾼 필드만 기록해 보낸다. 편집 중 다른 탭에서 온 값은 보내지 않는다. 미니맵의 키보드·끌기는 지금 화면에 보이는 배치(최신 대기 위치 위에 내가 바꾼 축)에서 시작하고, 사본 값으로 되돌린 축도 바꾼 필드로 보낸다. 테마를 바꿔 강조색 선택지가 상속으로 보이는 것은 화면 표시일 뿐 사용자의 선택이 아니어서 보내지 않는다. 제출이 성공하면 폼의 표시값과 다음 편집 기준을 트랜잭션이 실제로 남긴 대기 변경값(다른 탭 값 포함)으로 바꾼다. `submitChangeRequest`의 선택 `merge`(요청 형식·규칙은 그대로)로 `submitControlRequest`가 슬롯 트랜잭션 안에서 처리한다: (1) 대상(위젯 사본 `version`, 기기 `settingsVersion`)을 읽어 제출의 `baseVersion`이 현재가 아니면, 또는 대기 요청의 `baseVersion`보다 오래됐으면 `StaleEditError`로 멈추고 대기 요청은 그대로 둔다. (2) 같은 `baseVersion`의 대기 요청과 합칠 때 제출에 든 필드만 바꾸고 나머지는 둔다. 테마만 보낸 제출은 강조색을 지우지 않는다. `themeOverride`는 키별로 합치며, 전체 초기화(`null`)는 테마·강조색 둘 다 상속으로 바꾼 것으로 다뤄서 뒤이은 부분 변경이 이전 값을 되살리지 않게 한다. (3) 합친 뒤 사본·기기 설정과 같아진 필드는 빼서, 일부를 되돌린 것도 기기에 간다. (4) 강조색 호환성은 트랜잭션에서 읽은 최신 강조색(대기 또는 저장)으로 판단한다. 사용자가 보낸 강조색을 테마가 허용하지 않으면 `IncompatibleAccentError`로 멈추고, 사용자가 보내지 않은 강조색은 새 테마가 허용하지 않을 때만 상속으로 돌린다. 호환되는 강조색은 그대로 둔다. (5) 대기 조합 고정값이 그 뒤 조합 저장·삭제로 맞지 않으면 그 세 필드만 빼고 알린다. 폼이 보여 주는 위젯 테마 시작값은 기기와 같은 방식(`applyGeuttunThemeChange`)으로 계산한다.
+- **위젯 옵션**: 불투명도, 항상 위, 위치 잠금, 표시 항목, 위젯 테마 덮어쓰기(`widget-theme` capability가 있는 기기만). Android는 표시 항목·테마·불투명도만 보낸다.
+- **테마**: 계정 기본 테마를 1단계 미리보기 카드로 바로 보여 주고 저장한다. 강조색은 manifest 허용 목록만 고른다. 기기 덮어쓰기는 device 요청이며 ‘상속’은 `null`로 보낸다.
+- **조합**: Windows 기기의 현재 배치를 화면 문서로 비율 좌표(`presetWidgetsFromLayout`)로 바꿔 만들고, 이름 바꾸기(불러온 세대·버전으로 저장)와 삭제를 한다. 기기로 보낼 때 presetId·generation·version을 고정하며, 조합이 그 뒤 바뀌어 `conflict`로 거절되면 상세에서 최신 버전으로 다시 보낼 수 있다.
+- **진단**: 하트비트가 늦거나 3일 넘게 없는 기기, 보고한 위젯 수와 사본 수가 다르거나 없는 화면을 가리키는 사본, 24시간 안에 7일 만료가 되는 대기 요청과 이미 만료된 대기 요청, 기기별 요청 기록.
+- **백업**: 기기 문서, 위젯 사본, 화면, 조합(현재 버전 위젯), 계정 테마를 JSON으로 내려받는다. 요청 기록은 넣지 않는다. 문서마다 계약의 필드 허용 목록만 넣고, 비밀처럼 보이는 키는 뺀다. 사용자가 입력한 이름(기기 이름·표시 이름·조합 이름)은 그대로 넣되, 경로·URL·이메일·전화번호처럼 보이는 것이 하나라도 있으면 이름 전체를 `[제외됨]`으로 가린다. 그 밖의 문자열은 경로·URL을 여는 따옴표와 짝이 맞는 닫는 따옴표까지(안에 다른 따옴표가 섞여도) 가리고, 따옴표가 없거나 닫히지 않으면 문자열 끝까지 가린다. 경로와 함께 이스케이프된 따옴표(`\"` 등)가 있으면 경계를 믿을 수 없으므로 문자열 전체를 가린다. 국내·국제 전화번호 형식도 가린다. 가져오기는 아직 없다.
+
 ## 검증
 
 ```bash
@@ -282,6 +295,13 @@ FIRESTORE_EMULATOR_HOST=127.0.0.1:8194 node scripts/verify-geuttun-change-reques
 # 격리 에뮬레이터(프로젝트 demo-propig-devices, DB pppp, 포트 8191)
 dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --device-registry-payload <임시 파일>
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8191 GEUTTUN_DEVICE_WINDOWS_PAYLOAD=<임시 파일> node scripts/verify-device-registry-emulator.mjs
+
+# 4단계-B 관제탑 왕복(가짜 기기가 계약대로 적용: 적용됨·replaced·conflict·locked·7일 만료·조합 고정·Android unsupported·백업)
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8196 node scripts/verify-geuttun-control-tower-emulator.mjs
+
+# 4단계-B 브라우저(1440px·390px, 미니맵 키보드·끌기, 테마, 조합, 진단, 백업, 넘침·대비·포커스·동작 줄이기)
+# Auth·Firestore 에뮬레이터(demo-propig-local)와 NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS=true 개발 서버가 필요하다. 파일 머리말 참고
+GEUTTUN_QA_BASE_URL=http://127.0.0.1:<port> node scripts/verify-geuttun-control-tower-browser.mjs
 
 # Windows 업로드 검사(게스트·debounce·하트비트·오프라인 재시도·허용 필드)
 dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release
