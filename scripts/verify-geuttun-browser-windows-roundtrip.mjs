@@ -47,10 +47,29 @@ const defaultEmulatorPorts = new Set(['18080', '19099']);
 // off Chromium's implicit loopback bypass, so other loopback ports go to the proxy): a redirect that the route handler
 // does not see, or a socket, to any other address or loopback port fails without reaching it. Service
 // workers are blocked so that every request goes through the same route handler.
-async function openBoundedBrowser({ webOrigin, allowed }) {
-  const origins = new Set([webOrigin, ...allowed]);
+// One allowlist entry: scheme, hostname and effective port. WHATWG URLs drop a default port (http 80, https 443),
+// so url.host would turn http://127.0.0.1:80 into a bare-host bypass for every port; the port is always explicit.
+// WebSocket schemes map to their HTTP pair; any other scheme is refused.
+function endpoint(raw) {
+  const url = new URL(raw);
+  const scheme = { 'http:': 'http', 'https:': 'https', 'ws:': 'http', 'wss:': 'https' }[url.protocol];
+  if (!scheme) throw new Error('Unsupported scheme in the network allowlist: ' + url.protocol);
+  const port = url.port || (scheme === 'https' ? '443' : '80');
+  return { scheme, hostPort: `${url.hostname}:${port}`, key: `${scheme}://${url.hostname}:${port}` };
+}
+
+function proxyBypassList(origins) {
+  for (const origin of origins) {
+    if (!/^https?:$/.test(new URL(origin).protocol)) throw new Error('Allowed origins must be http or https: ' + origin);
+  }
   // '<-loopback>' first: Chromium then bypasses only the listed host:port pairs (Playwright does not add its own).
-  const bypass = ['<-loopback>', ...[...origins].map(origin => new URL(origin).host)].join(',');
+  return ['<-loopback>', ...new Set(origins.map(origin => endpoint(origin).hostPort))].join(',');
+}
+
+async function openBoundedBrowser({ webOrigin, allowed }) {
+  const origins = [webOrigin, ...allowed];
+  const allowedKeys = new Set(origins.map(origin => endpoint(origin).key));
+  const bypass = proxyBypassList(origins);
   const browser = await chromium.launch({ executablePath: chromePath, headless: true, proxy: { server: 'http://127.0.0.1:1', bypass } });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, locale: 'ko-KR', serviceWorkers: 'block' });
   // The root layout links two CDN stylesheets (icon font, Pretendard). They are aborted like everything else;
@@ -62,7 +81,7 @@ async function openBoundedBrowser({ webOrigin, allowed }) {
     if (raw.startsWith('data:') || raw.startsWith('blob:')) return true;
     const url = new URL(raw);
     if (defaultEmulatorPorts.has(url.port)) return false;
-    return origins.has(url.origin.replace(/^ws(s?):/, 'http$1:'));
+    try { return allowedKeys.has(endpoint(raw).key); } catch { return false; }
   };
   await context.route('**/*', route => {
     const url = route.request().url();
@@ -84,6 +103,23 @@ async function openBoundedBrowser({ webOrigin, allowed }) {
 // port must receive nothing. A control browser with the old blanket loopback bypass shows the test is live.
 //   node scripts/verify-geuttun-browser-windows-roundtrip.mjs --boundary-selftest
 if (process.argv[2] === '--boundary-selftest') {
+  // String-level regression (no server on port 80): every bypass entry is host:port, never a bare host.
+  const bypassCases = [
+    ['http://127.0.0.1:80', '127.0.0.1:80'], ['http://localhost:80', 'localhost:80'], ['http://127.0.0.1', '127.0.0.1:80'],
+    ['https://127.0.0.1', '127.0.0.1:443'], ['https://localhost:443', 'localhost:443'], ['http://127.0.0.1:3127', '127.0.0.1:3127'],
+  ];
+  for (const [origin, expected] of bypassCases) {
+    const entries = proxyBypassList([origin, 'http://127.0.0.1:19174', 'http://127.0.0.1:8191']).split(',');
+    assert.deepEqual(entries, ['<-loopback>', expected, '127.0.0.1:19174', '127.0.0.1:8191'], origin);
+    assert.ok(entries.slice(1).every(entry => /^[^:]+:\d+$/.test(entry)), origin + ': bare host in ' + entries);
+  }
+  for (const origin of ['ftp://127.0.0.1:21', 'ws://127.0.0.1:3127', 'file:///C:/']) {
+    assert.throws(() => proxyBypassList([origin]), /must be http or https/, origin);
+  }
+  assert.equal(endpoint('ws://127.0.0.1:3127/_next/hmr').key, 'http://127.0.0.1:3127');
+  assert.equal(endpoint('http://127.0.0.1/x').key, 'http://127.0.0.1:80');
+  assert.notEqual(endpoint('http://127.0.0.1:8080/').key, endpoint('http://127.0.0.1/').key);
+  console.log('PASS bypass entries: default ports 80/443 stay explicit host:port; non-http(s) origins refused');
   const listen = (handler) => new Promise(done => { const server = createServer(handler); server.listen(0, '127.0.0.1', () => done(server)); });
   let targetHits = 0;
   const target = await listen((request, response) => { targetHits++; response.end('reached'); });
