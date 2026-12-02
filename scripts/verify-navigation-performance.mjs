@@ -108,7 +108,6 @@ async function runViewport(browser, viewport) {
     for (const [selector, text] of [
       ['#company-brands', 'BRAND PORTFOLIO'],
       ['#dashboard2-operating', '회사통계'],
-      ['section[aria-labelledby="company-next-step-title"]', '사업 제휴 문의'],
     ]) {
       const section = page.locator(`main ${selector}`);
       await section.waitFor({ state: 'attached', timeout: maxTransitionMs });

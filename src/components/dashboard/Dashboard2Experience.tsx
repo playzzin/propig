@@ -12,6 +12,7 @@ import styled from 'styled-components';
 import { BarChart3, PieChart, Scale } from 'lucide-react';
 import FounderStory from '@/components/corp/FounderStory';
 import CeoGreeting from '@/components/corp/CeoGreeting';
+import CompanyBrandPortfolio from '@/components/corp/CompanyBrandPortfolio';
 import { ceoCharacterStages } from '@/components/corp/ceoCharacterStages';
 import { getDashboardStyleCorpVariant } from '@/constants/dashboardStyleCorpRoutes';
 
@@ -526,35 +527,6 @@ const ceoDocumentTabs: CeoDocumentTabOption[] = [
   { id: 'analysis', label: '대표통계', eyebrow: 'ANALYSIS' },
   { id: 'history', label: '연혁도', eyebrow: 'HISTORY' },
 ];
-
-const companyBrandCollection = [
-  {
-    id: 'cyeng',
-    name: 'CYENG 청연 ERP',
-    category: 'ERP Brand',
-    description: '현장과 사무실의 업무를 연결하고 일상의 운영을 체계적으로 관리하는 ERP 브랜드입니다.',
-  },
-  {
-    id: 'jeonguk',
-    name: '전국시스템인력',
-    category: 'Workforce Brand',
-    description: '시스템동바리 · 시스템비계 인력공급업체로, 건설 현장에 필요한 인력을 연결합니다.',
-  },
-  {
-    id: 'geuttun',
-    name: '그뚠',
-    category: '대시보드 위젯',
-    description: '그뚠웹 대시보드, 그뚠앱의 휴대폰 홈 화면, 그뚠뎃의 Windows 바탕화면에서 메모와 할 일 등 필요한 정보를 위젯으로 확인합니다.',
-  },
-  {
-    id: 'geuttun-story',
-    name: '그뚠스토리',
-    category: 'Webtoon Brand',
-    description: '작은 목표에서 시작한 창업과 일상, 그 뒤의 솔직한 이야기를 웹툰으로 전하는 브랜드입니다.',
-  },
-];
-
-
 
 function formatNumber(value: number, decimals = 0): string {
   return Number(value || 0).toLocaleString('ko-KR', {
@@ -1509,45 +1481,7 @@ export default function Dashboard2Experience({
       {!isCeoVariant ? (
         <BusinessSection id="company-brands" aria-label="회사 브랜드">
           <SectionInner>
-                  <CompanyBrandIntro>
-                    <div>
-                      <span>BRAND PORTFOLIO</span>
-                      <h3>기술과 일상을 연결하는 브랜드</h3>
-                    </div>
-                    <p>업무를 연결하는 ERP, 현장을 잇는 인력공급, 일상을 돕는 대시보드 위젯, 경험을 전하는 웹툰. 서로 다른 브랜드가 SIMPLYPIG의 방향을 함께 만들어갑니다.</p>
-                  </CompanyBrandIntro>
-
-                  <CompanyBrandGrid onPlayCapture={(event) => {
-                    for (const video of event.currentTarget.querySelectorAll('video')) {
-                      if (video !== event.target && !video.paused) video.pause();
-                    }
-                  }}>
-                    {companyBrandCollection.map((brand) => {
-                      const film = `/videos/corp/brands/${brand.id}`;
-                      return (
-                        <article key={brand.id}>
-                          <video
-                            aria-label={`${brand.name} 브랜드 영상`}
-                            controls
-                            playsInline
-                            preload="none"
-                            poster={`${film}.webp`}
-                            width={1280}
-                            height={720}
-                          >
-                            <source src={`${film}.mp4`} type="video/mp4" />
-                            <track kind="captions" src={`${film}.vtt`} srcLang="ko" label="한국어" />
-                            <a href={`${film}.mp4`}>${brand.name} 브랜드 영상 열기</a>
-                          </video>
-                          <footer>
-                            <small>{brand.category}</small>
-                            <h4>{brand.name}</h4>
-                            <p>{brand.description}</p>
-                          </footer>
-                        </article>
-                      );
-                    })}
-                  </CompanyBrandGrid>
+            <CompanyBrandPortfolio />
           </SectionInner>
         </BusinessSection>
       ) : null}
@@ -1571,31 +1505,6 @@ export default function Dashboard2Experience({
           </StatisticsPresentation>
         </OperatingSection>
       ) : null}
-
-      {!isCeoVariant ? (
-        <CompanyNextStepSection aria-labelledby="company-next-step-title">
-          <CompanyNextStepInner>
-            <CompanyNextStepCopy>
-              <span>START WITH THE RIGHT SIGNAL</span>
-              <h2 id="company-next-step-title">다음 실행을 함께 설계할 준비가 되어 있습니다</h2>
-              <p>
-                제품 구축, 업무자동화, AI 영상, 리셀러 파트너 운영 중 지금 가장 중요한 과제를 알려주세요.
-                현황과 목표에 맞는 첫 실행 단계를 함께 정리합니다.
-              </p>
-            </CompanyNextStepCopy>
-            <CompanyNextStepActions>
-              <CompanyPrimaryAction href="/corp/partnership/business">
-                사업 제휴 문의
-                <FontAwesomeIcon icon={faArrowRight} aria-hidden="true" />
-              </CompanyPrimaryAction>
-              <CompanySecondaryAction href="/corp/company/product-introduction#company-introduction-execution">
-                실행 방식 다시 보기
-              </CompanySecondaryAction>
-            </CompanyNextStepActions>
-          </CompanyNextStepInner>
-        </CompanyNextStepSection>
-      ) : null}
-
 
     </PageShell>
   );
@@ -2639,154 +2548,6 @@ const OperatingSection = styled(motion.section)`
   border-block: 1px solid #e8eaf1;
   background: #f7f8fb;
   padding: 64px 20px;
-`;
-
-const CompanyNextStepSection = styled.section`
-  position: relative;
-  overflow: hidden;
-  background:
-    linear-gradient(135deg, rgba(45, 212, 191, 0.16), transparent 34%),
-    linear-gradient(310deg, rgba(96, 165, 250, 0.18), transparent 38%),
-    #0d1726;
-  padding: 72px 20px;
-  color: #ffffff;
-
-  &::after {
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(rgba(226, 232, 240, 0.07) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(226, 232, 240, 0.07) 1px, transparent 1px);
-    background-size: 52px 52px;
-    content: '';
-    opacity: 0.54;
-    pointer-events: none;
-  }
-
-  @media (max-width: 640px) {
-    padding: 52px 20px;
-  }
-`;
-
-const CompanyNextStepInner = styled.div`
-  position: relative;
-  z-index: 1;
-  width: min(1180px, 100%);
-  margin: 0 auto;
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 32px;
-
-  @media (max-width: 820px) {
-    align-items: stretch;
-    flex-direction: column;
-  }
-`;
-
-const CompanyNextStepCopy = styled.div`
-  max-width: 720px;
-
-  > span {
-    color: #99f6e4;
-    font-size: 0.72rem;
-    font-weight: 950;
-    letter-spacing: 0.1em;
-  }
-
-  h2 {
-    margin: 14px 0 0;
-    color: #ffffff;
-    font-size: clamp(2rem, 4vw, 3.2rem);
-    font-weight: 950;
-    line-height: 1.13;
-    word-break: keep-all;
-  }
-
-  p {
-    margin: 16px 0 0;
-    color: #cbd5e1;
-    font-size: 1rem;
-    font-weight: 700;
-    line-height: 1.72;
-    word-break: keep-all;
-  }
-`;
-
-const CompanyNextStepActions = styled.div`
-  min-width: min(100%, 264px);
-  display: grid;
-  gap: 10px;
-
-  @media (max-width: 820px) {
-    width: min(100%, 360px);
-  }
-
-  @media (max-width: 640px) {
-    width: 100%;
-  }
-`;
-
-const CompanyPrimaryAction = styled.a`
-  min-height: 52px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  border: 1px solid #f8fafc;
-  border-radius: 8px;
-  background: #f8fafc;
-  padding: 0 16px;
-  color: #0f172a;
-  font-size: 0.92rem;
-  font-weight: 950;
-  text-decoration: none;
-  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
-
-  &:hover {
-    border-color: #99f6e4;
-    background: #99f6e4;
-    transform: translateY(-1px);
-  }
-
-  &:focus-visible {
-    outline: 3px solid #ffffff;
-    outline-offset: 3px;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-
-    &:hover {
-      transform: none;
-    }
-  }
-`;
-
-const CompanySecondaryAction = styled.a`
-  min-height: 48px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(226, 232, 240, 0.32);
-  border-radius: 8px;
-  padding: 0 16px;
-  color: #e2e8f0;
-  font-size: 0.87rem;
-  font-weight: 900;
-  text-decoration: none;
-  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
-
-  &:hover {
-    border-color: rgba(153, 246, 228, 0.7);
-    background: rgba(153, 246, 228, 0.1);
-    color: #ffffff;
-  }
-
-  &:focus-visible {
-    outline: 3px solid #99f6e4;
-    outline-offset: 3px;
-  }
 `;
 
 const OperatingInner = styled.div`
@@ -4114,109 +3875,6 @@ const CeoDocumentPanel = styled.div<{ $statistics?: boolean; $history?: boolean 
     > #ceo-company-history { border-radius: inherit; }
     @media (max-width: 720px) { padding: 0; }
   ` : ''}
-`;
-
-const CompanyBrandIntro = styled.header`
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 28px;
-  margin-bottom: 22px;
-
-  span {
-    color: #2563eb;
-    font-size: 0.72rem;
-    font-weight: 950;
-    letter-spacing: 0.12em;
-  }
-
-  h3 {
-    margin: 6px 0 0;
-    color: #172033;
-    font-size: 1.65rem;
-    font-weight: 950;
-    line-height: 1.2;
-    word-break: keep-all;
-  }
-
-  p {
-    max-width: 460px;
-    margin: 0;
-    color: #64748b;
-    font-size: 0.88rem;
-    font-weight: 700;
-    line-height: 1.65;
-    text-align: right;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 1100px) {
-    display: block;
-
-    p {
-      margin-top: 10px;
-      text-align: left;
-    }
-  }
-`;
-
-const CompanyBrandGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-
-  article {
-    min-width: 0;
-    overflow: hidden;
-    border: 1px solid #dfe6ef;
-    border-radius: 12px;
-    background: #ffffff;
-  }
-
-  video {
-    display: block;
-    width: 100%;
-    height: auto;
-    aspect-ratio: 16 / 9;
-    object-fit: contain;
-    background: #071523;
-  }
-
-  footer {
-    padding: 18px;
-  }
-
-  footer small {
-    color: #2563eb;
-    font-size: 0.68rem;
-    font-weight: 950;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  h4 {
-    margin: 7px 0 0;
-    color: #172033;
-    font-size: 1.16rem;
-    font-weight: 950;
-  }
-
-  footer p {
-    margin: 8px 0 0;
-    color: #64748b;
-    font-size: 0.8rem;
-    font-weight: 700;
-    line-height: 1.6;
-    word-break: keep-all;
-  }
-
-  @media (max-width: 1100px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  @media (max-width: 560px) {
-    grid-template-columns: 1fr;
-  }
 `;
 
 const _ImpactSection = styled.section`
