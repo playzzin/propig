@@ -1314,6 +1314,11 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
     todo.anytimeTasks.filter((task) => task.completedDates.includes(TODO_ANYTIME_COMPLETION_KEY)).length;
   const todoOpenCount = Math.max(0, todoTodayTotal - todoDoneCount);
   const bucketOpenCount = bucket.items.filter((item) => item.status !== 'done').length;
+  const bucketStatusCounts: Record<BucketStatus, number> = { planned: 0, progress: 0, done: 0 };
+  bucket.items.forEach((item) => {
+    bucketStatusCounts[item.status] += 1;
+  });
+  const bucketDoneCount = bucketStatusCounts.done;
   const dailyTotalCount = (installedWidgetIds.has('habit') ? habitTotalCount : 0) + (installedWidgetIds.has('todo') ? todoTodayTotal : 0);
   const dailyDoneCount = (installedWidgetIds.has('habit') ? habitDoneCount : 0) + (installedWidgetIds.has('todo') ? todoDoneCount : 0);
   const dailyProgress = dailyTotalCount > 0 ? Math.round((dailyDoneCount / dailyTotalCount) * 100) : 0;
@@ -2121,6 +2126,20 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
           </QuickForm>
 
           <StatusText>{bucket.error ?? getWidgetStatusText(bucket.state, currentUser)}</StatusText>
+          {bucket.items.length > 0 ? (
+            <BucketProgress aria-label={`버킷 ${bucket.items.length}개 중 ${bucketDoneCount}개 달성`}>
+              <BucketProgressBar aria-hidden="true">
+                {(['done', 'progress', 'planned'] as const).map((status) =>
+                  bucketStatusCounts[status] > 0 ? (
+                    <BucketProgressSegment key={status} $status={status} style={{ flexGrow: bucketStatusCounts[status] }} />
+                  ) : null,
+                )}
+              </BucketProgressBar>
+              <span>
+                달성 <strong>{bucketDoneCount}</strong>/{bucket.items.length}
+              </span>
+            </BucketProgress>
+          ) : null}
           <RowList>
             {visibleBuckets.length > 0 ? (
               visibleBuckets.map((item) => {
@@ -2159,6 +2178,7 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
                       <RowMain>
                         <RowTitle>{item.title}</RowTitle>
                         <RowMeta>
+                          <BucketCategoryDot $color={accent} aria-hidden="true" />
                           <span>{category?.label ?? '기본'}</span>
                           <DdayPill $tone={getBucketDdayTone(item, todayKey)}>{formatBucketDday(item.targetDate, todayKey)}</DdayPill>
                           {item.targetDate ? <span>{item.targetDate}</span> : null}
@@ -4142,14 +4162,15 @@ const AccordionState = styled.span<{ $open: boolean }>`
   }
 `;
 
+// 버킷 상태 색은 /bucket-list와 그뚠뎃 위젯과 같은 의미로 맞춘다: 계획=회색, 진행=파랑, 달성=초록.
 const StatusPill = styled.button<{ $status: BucketStatus }>`
   background: ${({ $status }) =>
-    $status === 'done' ? 'var(--accent-soft)' : $status === 'progress' ? 'rgba(247, 199, 109, 0.16)' : 'rgba(143, 184, 255, 0.14)'};
+    $status === 'done' ? 'var(--accent-soft)' : $status === 'progress' ? 'rgba(143, 184, 255, 0.14)' : 'rgba(255, 255, 255, 0.06)'};
   border: 1px solid
     ${({ $status }) =>
-      $status === 'done' ? 'var(--accent-border)' : $status === 'progress' ? 'rgba(247, 199, 109, 0.48)' : 'rgba(143, 184, 255, 0.42)'};
+      $status === 'done' ? 'var(--accent-border)' : $status === 'progress' ? 'rgba(143, 184, 255, 0.42)' : 'var(--border)'};
   border-radius: 999px;
-  color: ${({ $status }) => ($status === 'done' ? '#baf5d0' : $status === 'progress' ? 'var(--warning)' : 'var(--blue)')};
+  color: ${({ $status }) => ($status === 'done' ? '#baf5d0' : $status === 'progress' ? 'var(--blue)' : 'var(--muted)')};
   cursor: pointer;
   font-size: 0.75rem;
   font-weight: 900;
@@ -4161,6 +4182,50 @@ const StatusPill = styled.button<{ $status: BucketStatus }>`
   body[data-propig-design='codeit'] & {
     color: ${({ $status }) => ($status === 'done' ? 'var(--codeit-primary)' : $status === 'progress' ? 'var(--warning)' : 'var(--blue)')};
   }
+`;
+
+const BucketProgress = styled.div`
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  font-size: 0.76rem;
+  font-weight: 800;
+  gap: 10px;
+  margin: -4px 0 10px;
+
+  strong {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  span {
+    flex: 0 0 auto;
+  }
+`;
+
+const BucketProgressBar = styled.div`
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  display: flex;
+  flex: 1 1 auto;
+  gap: 2px;
+  height: 6px;
+  overflow: hidden;
+`;
+
+const BucketProgressSegment = styled.span<{ $status: BucketStatus }>`
+  background: ${({ $status }) => ($status === 'done' ? 'var(--accent)' : $status === 'progress' ? 'var(--blue)' : 'rgba(175, 189, 202, 0.45)')};
+  flex-basis: 0;
+  min-width: 4px;
+`;
+
+const BucketCategoryDot = styled.i<{ $color: string }>`
+  background: ${({ $color }) => $color};
+  border-radius: 999px;
+  display: inline-block;
+  flex: 0 0 auto;
+  height: 8px;
+  width: 8px;
 `;
 
 const DdayPill = styled.span<{ $tone: DdayTone }>`
