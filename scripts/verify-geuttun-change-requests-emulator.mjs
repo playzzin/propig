@@ -245,7 +245,8 @@ try {
   const androidId = hexId();
   const androidRef = doc(owner, 'users', uid, 'devices', androidId);
   await denied(setDoc(androidRef, device({ kind: 'android', displayCount: 1 })), 'screens are Windows only');
-  await denied(setDoc(androidRef, device({ kind: 'android', presetId: 'evening', presetVersion: 1 })), 'presets are Windows only');
+  await denied(setDoc(androidRef, device({ kind: 'android', presetId: 'evening', presetGeneration: 'GenerationFixture01', presetVersion: 1 })), 'presets are Windows only');
+  await denied(updateDoc(deviceRef, { presetId: 'evening', presetVersion: 1, settingsVersion: 1 }), 'device preset needs its generation');
   await allowed(setDoc(androidRef, device({ kind: 'android', theme: 'paper', accent: 'ocean' })), 'android stores a theme override');
   await allowed(setDoc(doc(androidRef, 'widgets', 'todo'), widget({ kind: 'todo', monitor: null })), 'android widget copy');
   await denied(setDoc(doc(androidRef, 'displays', screens[0].id), displayDoc(screens[0])), 'android has no screen documents');
@@ -277,7 +278,33 @@ try {
   assert.equal(legacyUpload.status, 403, 'stage-1 upload cannot clear a schemaVersion 2 copy');
   assert.deepEqual((await getDoc(doc(legacyRef, 'widgets', 'clock'))).data().themeOverride, { theme: 'calm' }, 'the override survives');
   await allowed(setDoc(doc(legacyRef, 'widgets', 'clock'), widget({ schemaVersion: 2, themeOverride: {}, version: 4 })), 'new 그뚠뎃 can clear its own override');
-  await allowed(devices.removeDevice(owner, uid, legacyId), 'remove the legacy fixture');
+
+  // Stage-1 그뚠뎃 returns with the same device id and prunes widgets it does not know: plain deletes.
+  await allowed(setDoc(doc(legacyRef, 'widgets', 'notes'), widget({ kind: 'memo', schemaVersion: 2, themeOverride: { theme: 'paper' } })), 'a theme-aware copy');
+  await allowed(setDoc(doc(legacyRef, 'widgets', 'old'), widget({ kind: 'system' })), 'a stage-1 copy');
+  const legacyPrune = (widgetIds) => {
+    const batch = writeBatch(owner);
+    batch.update(legacyRef, { reportedName: 'DESKTOP-OLD', lastSeenAt: serverTimestamp() });
+    widgetIds.forEach((id) => batch.delete(doc(legacyRef, 'widgets', id)));
+    return batch.commit();
+  };
+  await denied(legacyPrune(['notes']), 'stage-1 prune cannot delete a schemaVersion 2 copy');
+  await denied(deleteDoc(doc(legacyRef, 'widgets', 'notes')), 'a lone delete cannot remove a schemaVersion 2 copy');
+  assert.deepEqual((await getDoc(doc(legacyRef, 'widgets', 'notes'))).data().themeOverride, { theme: 'paper' }, 'the themed copy survives the stage-1 prune');
+  await allowed(legacyPrune(['old']), 'stage-1 prune still removes stage-1 copies');
+  // A theme-aware client closing a widget stamps widgetSyncAt in the same commit.
+  await allowed((() => {
+    const batch = writeBatch(owner);
+    batch.update(legacyRef, { widgetSyncAt: serverTimestamp(), lastSeenAt: serverTimestamp() });
+    batch.delete(doc(legacyRef, 'widgets', 'notes'));
+    return batch.commit();
+  })(), 'a theme-aware client deletes its closed widget');
+  await allowed(setDoc(doc(legacyRef, 'widgets', 'notes'), widget({ kind: 'memo', schemaVersion: 2, themeOverride: { theme: 'paper' } })), 'the copy again');
+  await denied(updateDoc(legacyRef, { widgetSyncAt: new Date() }), 'widgetSyncAt is a timestamp the client cannot backdate to pass');
+  await allowed(deleteDoc(doc(admin, 'users', uid, 'devices', legacyId, 'widgets', 'notes')), 'admin deletes a schemaVersion 2 copy for support');
+  await allowed(setDoc(doc(legacyRef, 'widgets', 'notes'), widget({ kind: 'memo', schemaVersion: 2, themeOverride: { theme: 'paper' } })), 'the copy once more');
+  await allowed(devices.removeDevice(owner, uid, legacyId), 'explicit device removal deletes schemaVersion 2 copies');
+  assert.equal((await getDocs(collection(legacyRef, 'widgets'))).size, 0);
 
   // --- Account theme default --------------------------------------------------------------
   const accountTheme = doc(owner, 'users', uid, 'geuttunSettings', 'theme');
@@ -296,7 +323,8 @@ try {
 
   // --- Presets: preset document + one document per widget, written in one commit ----------
   const presetRef = doc(owner, 'users', uid, 'geuttunPresets', 'evening');
-  const presetDoc = (overrides = {}) => ({ name: '저녁 배치', kind: 'windows', version: 1, widgetCount: 1, updatedAt: serverTimestamp(), ...overrides });
+  const GENERATION = 'GenerationFixture01';
+  const presetDoc = (overrides = {}) => ({ name: '저녁 배치', kind: 'windows', generation: GENERATION, version: 1, widgetCount: 1, updatedAt: serverTimestamp(), ...overrides });
   const presetWidgetDoc = (index, overrides = {}) => ({ ...presetWidget(index), presetVersion: 1, ...overrides });
   const savePresetRaw = (db, preset, widgets, id = 'evening') => {
     const batch = writeBatch(db);
@@ -306,6 +334,9 @@ try {
     return batch.commit();
   };
   await denied(savePresetRaw(owner, presetDoc({ version: 2 }), [presetWidgetDoc(0, { presetVersion: 2 })]), 'new preset starts at version 1');
+  const { generation: _omitted, ...withoutGeneration } = presetDoc();
+  await denied(savePresetRaw(owner, withoutGeneration, [presetWidgetDoc(0)]), 'a preset has a generation');
+  await denied(savePresetRaw(owner, presetDoc({ generation: 'short' }), [presetWidgetDoc(0)]), 'generation format');
   await denied(savePresetRaw(owner, presetDoc({ kind: 'android' }), [presetWidgetDoc(0)]), 'presets are Windows');
   await denied(savePresetRaw(owner, presetDoc({ name: 'C:\\layouts\\evening' }), [presetWidgetDoc(0)]), 'path as preset name');
   await denied(savePresetRaw(owner, presetDoc({ widgetCount: 33 }), []), 'at most 32 widgets');
@@ -319,52 +350,77 @@ try {
   await denied(savePresetRaw(other, presetDoc(), [presetWidgetDoc(0)]), 'another account writes a preset');
   await denied(savePresetRaw(admin, presetDoc(), [presetWidgetDoc(0)]), 'admin cannot write a preset');
   const fullPreset = Array.from({ length: 32 }, (_, index) => presetWidget(index));
-  assert.equal(await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치', widgets: fullPreset }, null), 1, 'owner saves a full 32-widget preset');
+  const v1 = await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치', widgets: fullPreset }, null);
+  assert.equal(v1.version, 1, 'owner saves a full 32-widget preset');
+  assert.match(v1.generation, /^[A-Za-z0-9_-]{16,64}$/, 'a new preset gets a generation');
   await assert.rejects(presets.savePreset(owner, uid, 'evening', { name: '새 조합', widgets: [] }, null), (error) => error.name === 'PresetConflictError',
     'creating over an existing preset is a conflict');
   assert.equal((await presets.loadPreset(owner, uid, 'evening')).widgets.length, 32);
   await denied(setDoc(doc(presetRef, 'widgets', '0'), presetWidgetDoc(0, { rect: { x: 0.9, y: 0, width: 0.1, height: 0.1 } })),
     'a widget cannot change outside a preset save');
-  assert.equal(await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치 2', widgets: [presetWidget(1), presetWidget(2)] }, 1), 2, 'saving again bumps the version');
+  const v2 = await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치 2', widgets: [presetWidget(1), presetWidget(2)] }, v1);
+  assert.deepEqual(v2, { generation: v1.generation, version: 2 }, 'saving again bumps the version and keeps the generation');
   const loaded = await presets.loadPreset(owner, uid, 'evening');
   assert.equal(loaded.version, 2);
   assert.equal(loaded.widgets.length, 2);
   assert.equal((await getDocs(collection(presetRef, 'widgets'))).size, 2, 'widgets beyond the new count are removed');
   await denied(updateDoc(presetRef, { version: 4, updatedAt: serverTimestamp() }), 'preset versions do not skip');
+  await denied(updateDoc(presetRef, { version: 3, generation: 'AnotherGeneration1', updatedAt: serverTimestamp() }), 'the generation never changes on save');
   await denied(deleteDoc(doc(presetRef, 'widgets', '0')), 'a current widget cannot be deleted on its own');
   await allowed(getDocs(collection(admin, 'users', uid, 'geuttunPresets')), 'admin lists presets');
   await allowed(getDocs(collection(admin, 'users', uid, 'geuttunPresets', 'evening', 'widgets')), 'admin lists preset widgets');
   await denied(getDocs(collection(other, 'users', uid, 'geuttunPresets')), 'another account lists presets');
   await denied(getDocs(collection(other, 'users', uid, 'geuttunPresets', 'evening', 'widgets')), 'another account lists preset widgets');
-  assert.equal(await presets.loadPreset(owner, uid, 'evening', 1), null, 'a pinned old version no longer loads');
-  assert.equal((await presets.loadPreset(owner, uid, 'evening', 2)).widgets.length, 2, 'the pinned current version loads complete');
+  assert.equal(await presets.loadPreset(owner, uid, 'evening', v1), null, 'a pinned old version no longer loads');
+  assert.equal((await presets.loadPreset(owner, uid, 'evening', v2)).widgets.length, 2, 'the pinned current version loads complete');
 
   // Two editors who both loaded version 2: one saves, the other gets a conflict, not a raw permission error.
   const editors = await Promise.allSettled([
-    presets.savePreset(createClient(uid), uid, 'evening', { name: '편집 A', widgets: [presetWidget(3)] }, 2),
-    presets.savePreset(createClient(uid), uid, 'evening', { name: '편집 B', widgets: [presetWidget(4), presetWidget(5), presetWidget(6)] }, 2),
+    presets.savePreset(createClient(uid), uid, 'evening', { name: '편집 A', widgets: [presetWidget(3)] }, v2),
+    presets.savePreset(createClient(uid), uid, 'evening', { name: '편집 B', widgets: [presetWidget(4), presetWidget(5), presetWidget(6)] }, v2),
   ]);
   assert.equal(editors.filter((entry) => entry.status === 'fulfilled').length, 1, 'exactly one concurrent editor wins');
   const loser = editors.find((entry) => entry.status === 'rejected');
   assert.equal(loser.reason.name, 'PresetConflictError', 'the other editor sees a conflict: ' + loser.reason);
+  const v3 = editors.find((entry) => entry.status === 'fulfilled').value;
   const afterEditors = await presets.loadPreset(owner, uid, 'evening');
   assert.equal(afterEditors.version, 3);
   assert.equal((await getDocs(collection(presetRef, 'widgets'))).size, afterEditors.widgetCount, 'no widget left from the losing editor');
 
   // Another tab expands the preset, then this tab (holding the newer version) shrinks it: nothing stale remains.
-  const expanded = await presets.savePreset(createClient(uid), uid, 'evening', { name: '확장', widgets: Array.from({ length: 10 }, (_, index) => presetWidget(index)) }, 3);
-  await assert.rejects(presets.savePreset(owner, uid, 'evening', { name: '오래된 탭', widgets: [presetWidget(0)] }, 3),
+  const expanded = await presets.savePreset(createClient(uid), uid, 'evening', { name: '확장', widgets: Array.from({ length: 10 }, (_, index) => presetWidget(index)) }, v3);
+  await assert.rejects(presets.savePreset(owner, uid, 'evening', { name: '오래된 탭', widgets: [presetWidget(0)] }, v3),
     (error) => error.name === 'PresetConflictError', 'a tab holding the old version cannot shrink it');
-  assert.equal(await presets.savePreset(owner, uid, 'evening', { name: '축소', widgets: [presetWidget(0)] }, expanded), expanded + 1, 'shrink after reload');
+  const shrunk = await presets.savePreset(owner, uid, 'evening', { name: '축소', widgets: [presetWidget(0)] }, expanded);
+  assert.equal(shrunk.version, expanded.version + 1, 'shrink after reload');
   assert.equal((await getDocs(collection(presetRef, 'widgets'))).size, 1, 'shrinking removes every widget beyond the new count');
 
-  await presets.savePreset(owner, uid, 'scratch', { name: '임시', widgets: [presetWidget(0), presetWidget(1), presetWidget(2)] }, null);
-  await assert.rejects(presets.deletePreset(owner, uid, 'scratch', 7), (error) => error.name === 'PresetConflictError', 'delete checks the loaded version');
-  await allowed(presets.deletePreset(owner, uid, 'scratch', 1), 'owner deletes a preset with its widgets');
+  const scratch = await presets.savePreset(owner, uid, 'scratch', { name: '임시', widgets: [presetWidget(0), presetWidget(1), presetWidget(2)] }, null);
+  await assert.rejects(presets.deletePreset(owner, uid, 'scratch', { ...scratch, version: 7 }), (error) => error.name === 'PresetConflictError', 'delete checks the loaded version');
+  await allowed(presets.deletePreset(owner, uid, 'scratch', scratch), 'owner deletes a preset with its widgets');
   assert.equal((await getDoc(doc(owner, 'users', uid, 'geuttunPresets', 'scratch'))).exists(), false);
   assert.equal((await getDocs(collection(owner, 'users', uid, 'geuttunPresets', 'scratch', 'widgets'))).size, 0, 'no widget remains after delete');
-  await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치 2', widgets: [presetWidget(1), presetWidget(2)] }, expanded + 1);
-  const eveningVersion = expanded + 2;
+  const evening = await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치 2', widgets: [presetWidget(1), presetWidget(2)] }, shrunk);
+  const eveningVersion = evening.version;
+  const eveningGeneration = evening.generation;
+
+  // A request pinned to a deleted preset must not match a new preset created under the same id.
+  const reuseA = await presets.savePreset(owner, uid, 'reuse', { name: '재사용 A', widgets: [presetWidget(0)] }, null);
+  const pinned = await requests.submitChangeRequest(owner, uid, deviceId,
+    { target: 'device', baseVersion: 2, changes: { presetId: 'reuse', presetGeneration: reuseA.generation, presetVersion: reuseA.version } });
+  await allowed(presets.deletePreset(owner, uid, 'reuse', reuseA), 'delete the pinned preset');
+  const reuseB = await presets.savePreset(owner, uid, 'reuse', { name: '재사용 B', widgets: [presetWidget(5), presetWidget(6)] }, null);
+  assert.equal(reuseB.version, reuseA.version, 'the recreated preset starts at the same version');
+  assert.notEqual(reuseB.generation, reuseA.generation, 'but with a new generation');
+  assert.equal(await presets.loadPreset(owner, uid, 'reuse', reuseA), null, 'the old pinned request does not read the recreated preset');
+  assert.equal((await presets.loadPreset(owner, uid, 'reuse', reuseB)).widgets.length, 2);
+  assert.equal((await requests.startChangeRequest(owner, uid, deviceId, pinned.requestId)).state, 'started');
+  assert.equal(await requests.rejectChangeRequest(owner, uid, deviceId, pinned.requestId, 'conflict', '조합이 다시 만들어졌습니다.'), true,
+    'the device rejects the old pinned request as conflict');
+  await denied(requests.submitChangeRequest(owner, uid, deviceId,
+    { target: 'device', baseVersion: 2, changes: { presetId: 'reuse', presetGeneration: reuseA.generation, presetVersion: reuseA.version } }),
+  'a new request cannot pin the deleted generation');
+  await presets.deletePreset(owner, uid, 'reuse', reuseB);
 
   // --- Request creation -------------------------------------------------------------------
   const submit = (input, db = owner, target = deviceId) => requests.submitChangeRequest(db, uid, target, input);
@@ -413,8 +469,10 @@ try {
     ['unknown theme', { theme: 'sepia' }],
     ['widget key on the device', { x: 1 }],
     ['presetId without version', { presetId: 'evening' }],
-    ['stale preset version', { presetId: 'evening', presetVersion: 1 }],
-    ['missing preset', { presetId: 'nope', presetVersion: 1 }],
+    ['preset without generation', { presetId: 'evening', presetVersion: eveningVersion }],
+    ['stale preset version', { presetId: 'evening', presetGeneration: eveningGeneration, presetVersion: 1 }],
+    ['other preset generation', { presetId: 'evening', presetGeneration: 'AnotherGeneration1', presetVersion: eveningVersion }],
+    ['missing preset', { presetId: 'nope', presetGeneration: eveningGeneration, presetVersion: 1 }],
   ]) {
     await denied(raw('dev-' + randomUUID().slice(0, 8), { ...deviceBase, changes }, 'device'), 'device create: ' + label);
   }
@@ -510,10 +568,10 @@ try {
   assert.equal(await requests.rejectChangeRequest(owner, uid, androidId, androidMove.requestId, 'unsupported'), true);
 
   // --- Transitions: device target ---------------------------------------------------------
-  const deviceRequest = await submit({ target: 'device', baseVersion: 2, changes: { theme: 'paper', accent: null, presetId: 'evening', presetVersion: eveningVersion } });
+  const deviceRequest = await submit({ target: 'device', baseVersion: 2, changes: { theme: 'paper', accent: null, presetId: 'evening', presetGeneration: eveningGeneration, presetVersion: eveningVersion } });
   assert.equal((await getDoc(slotRef('device'))).data().requestId, deviceRequest.requestId);
-  await denied(raw('second-device', { ...deviceBase, changes: { presetId: 'evening', presetVersion: eveningVersion } }, 'device'), 'second open device request');
-  await denied(requests.submitChangeRequest(owner, uid, androidId, { target: 'device', baseVersion: 0, changes: { presetId: 'evening', presetVersion: eveningVersion } }),
+  await denied(raw('second-device', { ...deviceBase, changes: { presetId: 'evening', presetGeneration: eveningGeneration, presetVersion: eveningVersion } }, 'device'), 'second open device request');
+  await denied(requests.submitChangeRequest(owner, uid, androidId, { target: 'device', baseVersion: 0, changes: { presetId: 'evening', presetGeneration: eveningGeneration, presetVersion: eveningVersion } }),
     'android cannot take a preset');
   await allowed(requests.submitChangeRequest(owner, uid, androidId, { target: 'device', baseVersion: 0, changes: { theme: null } }),
     'android device theme back to inherit');
@@ -521,13 +579,13 @@ try {
   const deviceRequestRef = doc(requestsRef, deviceRequest.requestId);
   await denied((() => {
     const batch = writeBatch(owner);
-    batch.update(deviceRef, { theme: 'paper', presetId: 'evening', presetVersion: eveningVersion, settingsVersion: 3 });
+    batch.update(deviceRef, { theme: 'paper', presetId: 'evening', presetGeneration: eveningGeneration, presetVersion: eveningVersion, settingsVersion: 3 });
     requests.markChangeRequestApplied(batch, deviceRequestRef, { baseVersion: 2 });
     return batch.commit();
   })(), 'device applied commit must carry a heartbeat');
   await allowed((() => {
     const batch = writeBatch(owner);
-    batch.update(deviceRef, { theme: 'paper', presetId: 'evening', presetVersion: eveningVersion, settingsVersion: 3, lastSeenAt: serverTimestamp() });
+    batch.update(deviceRef, { theme: 'paper', presetId: 'evening', presetGeneration: eveningGeneration, presetVersion: eveningVersion, settingsVersion: 3, lastSeenAt: serverTimestamp() });
     requests.markChangeRequestApplied(batch, deviceRequestRef, { baseVersion: 2 });
     return batch.commit();
   })(), 'device applies settings and status in one commit');
@@ -643,7 +701,7 @@ try {
   assert.equal((await getDocs(collection(deviceRef, 'changeSlots'))).size, 0);
   assert.equal((await getDocs(displaysRef)).size, 0, 'screen documents are removed with the device');
 
-  console.log(`PASS Firestore emulator: change requests v2 (creation checks, every transition, slots, applied bound to baseVersion, pending-only expiry, restart recovery, v1 read-only), race web replace vs device start (${outcomes.started} started, ${outcomes.replaced} replaced), concurrent web tabs, 5 and 16 screens with detach, device settings/settingsVersion, stage-1 Windows boundary, account theme, presets (concurrent editors, shrink, delete, pinned versions), admin read/delete only, cross-account denial, forbidden fields`);
+  console.log(`PASS Firestore emulator: change requests v2 (creation checks, every transition, slots, applied bound to baseVersion, pending-only expiry, restart recovery, v1 read-only), race web replace vs device start (${outcomes.started} started, ${outcomes.replaced} replaced), concurrent web tabs, 5 and 16 screens with detach, device settings/settingsVersion, stage-1 Windows boundary, account theme, presets (concurrent editors, shrink, delete, pinned versions, id reuse gets a new generation), stage-1 prune cannot delete schemaVersion 2 copies, admin read/delete only, cross-account denial, forbidden fields`);
 } finally {
   await Promise.all(apps.map(async ({ app, db }) => {
     await firestore.terminate(db);

@@ -2,7 +2,7 @@
 // in widgets/{index}. Each save writes the preset (version + 1) and all its widgets in one commit.
 // Rectangles are 0..1 ratios of the target monitor's work area, so a preset survives a different
 // resolution or DPI. A device applies a preset through a device change request that pins
-// presetId and presetVersion. Contract: docs/geuttun-3device-widget-plan.md (조합).
+// presetId, generation and presetVersion. Contract: docs/geuttun-3device-widget-plan.md (조합).
 import {
   collection,
   doc,
@@ -46,9 +46,17 @@ export interface GeuttunPresetSummary {
   id: string;
   name: string;
   kind: 'windows';
+  /** Random id set when the preset is created and kept across saves; a recreated preset gets a new one. */
+  generation: string;
   version: number;
   widgetCount: number;
   updatedAt: Date | null;
+}
+
+/** What an editor loaded or a request pinned: the preset generation and its version. */
+export interface PresetRevision {
+  generation: string;
+  version: number;
 }
 
 export interface GeuttunPreset extends GeuttunPresetSummary {
@@ -102,11 +110,13 @@ export function presetProblem(preset: Pick<GeuttunPreset, 'name' | 'widgets'>): 
 }
 
 export function readPresetSummary(id: string, data: DocumentData): GeuttunPresetSummary | null {
-  if (data.kind !== 'windows' || !Number.isInteger(data.version) || !Number.isInteger(data.widgetCount)) return null;
+  if (data.kind !== 'windows' || !Number.isInteger(data.version) || !Number.isInteger(data.widgetCount) ||
+    typeof data.generation !== 'string') return null;
   return {
     id,
     name: typeof data.name === 'string' ? data.name : id,
     kind: 'windows',
+    generation: data.generation,
     version: data.version,
     widgetCount: data.widgetCount,
     updatedAt: data.updatedAt && typeof data.updatedAt.toDate === 'function' ? data.updatedAt.toDate() : null,
@@ -155,26 +165,31 @@ async function retryAfterRace<T>(run: () => Promise<T>, attempts = 3): Promise<T
   }
 }
 
-const versionOf = (data: DocumentData | undefined): number | null =>
-  data && Number.isInteger(data.version) ? data.version : null;
+const revisionOf = (data: DocumentData | undefined): PresetRevision | null =>
+  data && Number.isInteger(data.version) && typeof data.generation === 'string'
+    ? { generation: data.generation, version: data.version }
+    : null;
+
+const sameRevision = (a: PresetRevision | null | undefined, b: PresetRevision | null) =>
+  a == null ? b == null : b != null && a.generation === b.generation && a.version === b.version;
 
 /**
  * Loads one consistent preset version: widgets 0..widgetCount-1, each stamped with that version.
- * Returns null when the preset is missing, is not at `expectedVersion` (when given), or a widget of
- * this version is missing. A device applying a request passes the pinned presetVersion and rejects
- * with `conflict` on null.
+ * Returns null when the preset is missing, is not at `expected` (generation and version, when
+ * given), or a widget of this version is missing. A device applying a request passes the pinned
+ * presetGeneration and presetVersion and rejects with `conflict` on null.
  */
 export async function loadPreset(
   db: Firestore,
   uid: string,
   presetId: string,
-  expectedVersion?: number,
+  expected?: PresetRevision,
 ): Promise<GeuttunPreset | null> {
   const ref = doc(db, ...presetsPath(uid), presetId);
   return runTransaction(db, async transaction => {
     const snapshot = await transaction.get(ref);
     const summary = snapshot.exists() ? readPresetSummary(snapshot.id, snapshot.data()) : null;
-    if (!summary || (expectedVersion !== undefined && summary.version !== expectedVersion)) return null;
+    if (!summary || (expected !== undefined && !sameRevision(expected, summary))) return null;
     const widgets: PresetWidget[] = [];
     for (let index = 0; index < summary.widgetCount; index += 1) {
       const entry = await transaction.get(doc(ref, 'widgets', String(index)));
@@ -192,8 +207,8 @@ export async function loadPreset(
 }
 
 /**
- * Creates a preset (`expectedVersion` null) or saves the next version of the one the editor loaded
- * (`expectedVersion` = the version it read). The preset and every widget go in one transaction that
+ * Creates a preset (`expected` null, with a new random generation) or saves the next version of the
+ * one the editor loaded (`expected` = the generation and version it read). The preset and every widget go in one transaction that
  * also deletes every index from the new count up to the maximum, so a shrinking save leaves no
  * stale widget. If someone else saved or deleted it first, PresetConflictError is thrown.
  * Device requests pin the version; a device rejects a request whose pinned version is no longer
@@ -204,20 +219,24 @@ export async function savePreset(
   uid: string,
   presetId: string,
   preset: Pick<GeuttunPreset, 'name' | 'widgets'>,
-  expectedVersion: number | null,
-): Promise<number> {
+  expected: PresetRevision | null,
+): Promise<PresetRevision> {
   if (!isPresetId(presetId)) throw new Error('조합 ID가 올바르지 않습니다.');
   const problem = presetProblem(preset);
   if (problem) throw new Error(`조합 형식이 올바르지 않습니다: ${problem}`);
   const ref = doc(db, ...presetsPath(uid), presetId);
   return retryAfterRace(() => runTransaction(db, async transaction => {
     const current = await transaction.get(ref);
-    const currentVersion = current.exists() ? versionOf(current.data()) : null;
-    if (currentVersion !== expectedVersion) throw new PresetConflictError(expectedVersion, currentVersion);
-    const version = (currentVersion ?? 0) + 1;
+    const currentRevision = current.exists() ? revisionOf(current.data()) : null;
+    if (!sameRevision(expected, currentRevision)) {
+      throw new PresetConflictError(expected?.version ?? null, currentRevision?.version ?? null);
+    }
+    const version = (currentRevision?.version ?? 0) + 1;
+    const generation = currentRevision?.generation ?? doc(collection(db, ...presetsPath(uid))).id;
     transaction.set(ref, {
       name: preset.name.trim(),
       kind: 'windows',
+      generation,
       version,
       widgetCount: preset.widgets.length,
       updatedAt: serverTimestamp(),
@@ -234,22 +253,23 @@ export async function savePreset(
     for (let index = preset.widgets.length; index < PRESET_WIDGETS_MAX; index += 1) {
       transaction.delete(doc(ref, 'widgets', String(index)));
     }
-    return version;
+    return { generation, version };
   }));
 }
 
 /**
- * Deletes the preset with every widget index in one transaction. With `expectedVersion`, a preset
- * someone saved since it was loaded is not deleted (PresetConflictError). Requests that pinned the
- * deleted preset are rejected by the device with `conflict`.
+ * Deletes the preset with every widget index in one transaction. With `expected`, a preset someone
+ * saved or recreated since it was loaded is not deleted (PresetConflictError). Requests that pinned
+ * the deleted preset are rejected by the device with `conflict`, also after the id is reused,
+ * because a recreated preset has a new generation.
  */
-export async function deletePreset(db: Firestore, uid: string, presetId: string, expectedVersion?: number): Promise<void> {
+export async function deletePreset(db: Firestore, uid: string, presetId: string, expected?: PresetRevision): Promise<void> {
   const ref = doc(db, ...presetsPath(uid), presetId);
   await retryAfterRace(() => runTransaction(db, async transaction => {
     const current = await transaction.get(ref);
-    const currentVersion = current.exists() ? versionOf(current.data()) : null;
-    if (expectedVersion !== undefined && currentVersion !== expectedVersion) {
-      throw new PresetConflictError(expectedVersion, currentVersion);
+    const currentRevision = current.exists() ? revisionOf(current.data()) : null;
+    if (expected !== undefined && !sameRevision(expected, currentRevision)) {
+      throw new PresetConflictError(expected.version, currentRevision?.version ?? null);
     }
     transaction.delete(ref);
     for (let index = 0; index < PRESET_WIDGETS_MAX; index += 1) transaction.delete(doc(ref, 'widgets', String(index)));

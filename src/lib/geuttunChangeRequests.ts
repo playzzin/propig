@@ -61,11 +61,16 @@ export function canRequestWidgetTheme(capabilities: readonly string[]): boolean 
   return capabilities.includes(WIDGET_THEME_CAPABILITY);
 }
 
-/** Device-level settings. presetId and presetVersion always travel together; a null pair clears the preset. */
+/**
+ * Device-level settings. presetId, presetGeneration and presetVersion always travel together and
+ * pin the exact preset the web showed (a preset recreated under the same id has a new generation);
+ * all three null clear the preset.
+ */
 export interface DeviceChanges {
   theme?: GeuttunThemeId | null;
   accent?: string | null;
   presetId?: string | null;
+  presetGeneration?: string | null;
   presetVersion?: number | null;
 }
 
@@ -96,7 +101,8 @@ const PRESET_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MONITOR = /^[A-Za-z0-9_.-]{1,64}$/;
 const TOKEN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const WIDGET_KEYS = ['monitor', 'x', 'y', 'width', 'height', 'layer', 'locked', 'opacity', 'scale', 'items', 'themeOverride'];
-const DEVICE_KEYS = ['theme', 'accent', 'presetId', 'presetVersion'];
+const DEVICE_KEYS = ['theme', 'accent', 'presetId', 'presetGeneration', 'presetVersion'];
+const PRESET_GENERATION = /^[A-Za-z0-9_-]{16,64}$/;
 const STATUSES: readonly ChangeRequestStatus[] = ['pending', 'applying', 'applied', 'rejected', 'expired', 'replaced'];
 const REASONS: readonly ChangeRequestReason[] = ['conflict', 'locked', 'unsupported', 'invalid', 'expired'];
 
@@ -181,10 +187,11 @@ export function changeRequestInputProblem(input: ChangeRequestInput): string | n
   if ('theme' in changes && changes.theme !== undefined && changes.theme !== null && !isGeuttunThemeId(changes.theme)) return 'theme';
   if ('accent' in changes && changes.accent !== undefined && changes.accent !== null && !isGeuttunAccentId(changes.accent)) return 'accent';
   const hasPresetId = changes.presetId !== undefined;
-  const hasPresetVersion = changes.presetVersion !== undefined;
-  if (hasPresetId !== hasPresetVersion) return 'presetVersion';
-  if (hasPresetId && !(changes.presetId === null && changes.presetVersion === null)) {
+  if (hasPresetId !== (changes.presetVersion !== undefined)) return 'presetVersion';
+  if (hasPresetId !== (changes.presetGeneration !== undefined)) return 'presetGeneration';
+  if (hasPresetId && !(changes.presetId === null && changes.presetVersion === null && changes.presetGeneration === null)) {
     if (typeof changes.presetId !== 'string' || !PRESET_ID.test(changes.presetId)) return 'presetId';
+    if (typeof changes.presetGeneration !== 'string' || !PRESET_GENERATION.test(changes.presetGeneration)) return 'presetGeneration';
     if (!isInt(changes.presetVersion) || (changes.presetVersion as number) < 1) return 'presetVersion';
   }
   return null;

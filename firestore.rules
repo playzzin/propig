@@ -207,6 +207,12 @@ service cloud.firestore {
       return value is string && value.matches('^[a-z][a-z0-9-]{0,23}$');
     }
 
+    // Random id a preset gets when it is created and keeps across saves. Recreating a deleted
+    // preset under the same id gives it a new generation, so requests pinned to the old one fail.
+    function validGeuttunPresetGeneration(value) {
+      return value is string && value.matches('^[A-Za-z0-9_-]{16,64}$');
+    }
+
     function validGeuttunPresetId(value) {
       return value is string && value.matches('^[A-Za-z0-9_-]{1,64}$');
     }
@@ -252,10 +258,12 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
-    // The applied preset of a Windows device. Both null or both missing means none.
+    // The applied preset of a Windows device: id, generation and version together, or none.
     function validDevicePreset(data) {
-      return (data.get('presetId', null) == null && data.get('presetVersion', null) == null) ||
+      return (data.get('presetId', null) == null && data.get('presetVersion', null) == null &&
+          data.get('presetGeneration', null) == null) ||
         (data.kind == 'windows' && validGeuttunPresetId(data.get('presetId', null)) &&
+          validGeuttunPresetGeneration(data.get('presetGeneration', null)) &&
           data.get('presetVersion', null) is int && data.presetVersion >= 1);
     }
 
@@ -263,7 +271,8 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'schemaVersion', 'kind', 'reportedName', 'displayName', 'appVersion', 'osVersion',
           'lastSeenAt', 'capabilities', 'widgetCount', 'createdAt',
-          'settingsVersion', 'theme', 'accent', 'presetId', 'presetVersion', 'displayCount'
+          'settingsVersion', 'theme', 'accent', 'presetId', 'presetGeneration', 'presetVersion', 'displayCount',
+          'widgetSyncAt'
         ]) &&
         data.keys().hasAll(['schemaVersion', 'kind', 'reportedName', 'appVersion', 'osVersion',
           'lastSeenAt', 'capabilities', 'createdAt']) &&
@@ -278,6 +287,7 @@ service cloud.firestore {
         (!('widgetCount' in data) || (data.widgetCount is int && data.widgetCount >= 0 && data.widgetCount <= 64)) &&
         (!('settingsVersion' in data) || (data.settingsVersion is int && data.settingsVersion >= 0)) &&
         validOptionalTheme(data) && validOptionalAccent(data) && validDevicePreset(data) &&
+        (!('widgetSyncAt' in data) || data.widgetSyncAt is timestamp) &&
         (!('displayCount' in data) || (data.kind == 'windows' && data.displayCount is int &&
           data.displayCount >= 0 && data.displayCount <= 16));
     }
@@ -291,7 +301,7 @@ service cloud.firestore {
     function validDeviceSettingsVersionStep() {
       return deviceSettingsVersion(request.resource.data) == deviceSettingsVersion(resource.data) + 1 ||
         (deviceSettingsVersion(request.resource.data) == deviceSettingsVersion(resource.data) &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['theme', 'accent', 'presetId', 'presetVersion']));
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['theme', 'accent', 'presetId', 'presetGeneration', 'presetVersion']));
     }
 
     // Stored widget theme override: a missing key inherits.
@@ -379,19 +389,23 @@ service cloud.firestore {
         (!('themeOverride' in changes) || validThemeOverrideChange(changes.themeOverride));
     }
 
-    // A preset request pins the preset version the web showed; a null pair clears the preset.
+    // A preset request pins the preset id, generation and version the web showed; all three null
+    // clear the preset.
     function validDeviceChanges(userId, deviceId, changes) {
-      return changes.keys().hasOnly(['theme', 'accent', 'presetId', 'presetVersion']) &&
+      return changes.keys().hasOnly(['theme', 'accent', 'presetId', 'presetGeneration', 'presetVersion']) &&
         validOptionalTheme(changes) && validOptionalAccent(changes) &&
         (('presetId' in changes) == ('presetVersion' in changes)) &&
+        (('presetId' in changes) == ('presetGeneration' in changes)) &&
         (
           !('presetId' in changes) ||
-          (changes.presetId == null && changes.presetVersion == null) ||
+          (changes.presetId == null && changes.presetVersion == null && changes.presetGeneration == null) ||
           (
             validGeuttunPresetId(changes.presetId) && changes.presetVersion is int &&
+            validGeuttunPresetGeneration(changes.presetGeneration) &&
             get(devicePath(userId, deviceId)).data.kind == 'windows' &&
             exists(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(changes.presetId)) &&
-            get(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(changes.presetId)).data.version == changes.presetVersion
+            get(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(changes.presetId)).data.version == changes.presetVersion &&
+            get(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(changes.presetId)).data.generation == changes.presetGeneration
           )
         );
     }
@@ -516,9 +530,10 @@ service cloud.firestore {
     }
 
     function validGeuttunPreset(data) {
-      return data.keys().hasOnly(['name', 'kind', 'version', 'widgetCount', 'updatedAt']) &&
-        data.keys().hasAll(['name', 'kind', 'version', 'widgetCount', 'updatedAt']) &&
+      return data.keys().hasOnly(['name', 'kind', 'generation', 'version', 'widgetCount', 'updatedAt']) &&
+        data.keys().hasAll(['name', 'kind', 'generation', 'version', 'widgetCount', 'updatedAt']) &&
         validDeviceText(data.name, 40) &&
+        validGeuttunPresetGeneration(data.generation) &&
         data.kind == 'windows' &&
         data.version is int && data.version >= 1 &&
         data.widgetCount is int && data.widgetCount >= 0 && data.widgetCount <= 32 &&
@@ -672,13 +687,16 @@ service cloud.firestore {
         allow create: if isOwner(userId) && validDeviceId(deviceId) &&
           validDevice(request.resource.data) &&
           request.resource.data.createdAt == request.time &&
-          request.resource.data.lastSeenAt == request.time;
+          request.resource.data.lastSeenAt == request.time &&
+          request.resource.data.get('widgetSyncAt', request.time) == request.time;
         allow update: if isOwner(userId) && validDevice(request.resource.data) &&
           request.resource.data.kind == resource.data.kind &&
           request.resource.data.createdAt == resource.data.createdAt &&
           (request.resource.data.lastSeenAt == request.time ||
             request.resource.data.lastSeenAt == resource.data.lastSeenAt) &&
-          validDeviceSettingsVersionStep();
+          validDeviceSettingsVersionStep() &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['widgetSyncAt']) ||
+            request.resource.data.widgetSyncAt == request.time);
         allow delete: if isOwner(userId) || isAdmin();
 
         match /widgets/{widgetId} {
@@ -688,7 +706,13 @@ service cloud.firestore {
           allow update: if isOwner(userId) && validDeviceWidget(request.resource.data) &&
             request.resource.data.version == resource.data.version + 1 &&
             (resource.data.schemaVersion == 1 || request.resource.data.schemaVersion == 2);
-          allow delete: if isOwner(userId) || isAdmin();
+          // Stage-1 그뚠뎃 prunes copies it does not know with plain deletes. A schemaVersion 2 copy
+          // may only go together with the device, or in a commit that sets the device's
+          // widgetSyncAt to this commit's server time, which only theme-aware clients write.
+          allow delete: if isAdmin() || (isOwner(userId) && (
+            resource == null || resource.data.get('schemaVersion', 1) == 1 ||
+            !existsAfter(devicePath(userId, deviceId)) ||
+            getAfter(devicePath(userId, deviceId)).data.get('widgetSyncAt', null) == request.time));
         }
 
         // Windows screens for the web minimap; the device adds, updates and removes its own.
@@ -737,7 +761,8 @@ service cloud.firestore {
         allow create: if isOwner(userId) && validGeuttunPresetId(presetId) &&
           validGeuttunPreset(request.resource.data) && request.resource.data.version == 1;
         allow update: if isOwner(userId) && validGeuttunPreset(request.resource.data) &&
-          request.resource.data.version == resource.data.version + 1;
+          request.resource.data.version == resource.data.version + 1 &&
+          request.resource.data.generation == resource.data.generation;
 
         // Widget {index} (0-based, below widgetCount) of the preset version written in this commit.
         match /widgets/{index} {

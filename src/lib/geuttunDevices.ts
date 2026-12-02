@@ -35,7 +35,7 @@ export interface DeviceRecord {
   settingsVersion: number;
   /** Device theme override (stage 4). Empty when the device inherits the account default. */
   theme: GeuttunThemeChoice;
-  preset: { id: string; version: number } | null;
+  preset: { id: string; generation: string; version: number } | null;
   /** Number of screens the Windows device reported (devices/{id}/displays). Null until reported. */
   displayCount: number | null;
 }
@@ -199,8 +199,8 @@ export function readDevice(id: string, data: DocumentData): DeviceRecord | null 
     widgetCount: typeof data.widgetCount === 'number' ? data.widgetCount : null,
     settingsVersion: Number.isInteger(data.settingsVersion) ? data.settingsVersion : 0,
     theme: readGeuttunThemeChoice(data),
-    preset: typeof data.presetId === 'string' && Number.isInteger(data.presetVersion)
-      ? { id: data.presetId, version: data.presetVersion }
+    preset: typeof data.presetId === 'string' && typeof data.presetGeneration === 'string' && Number.isInteger(data.presetVersion)
+      ? { id: data.presetId, generation: data.presetGeneration, version: data.presetVersion }
       : null,
     displayCount: Number.isInteger(data.displayCount) ? data.displayCount : null,
   };
@@ -328,7 +328,9 @@ export async function removeDevice(db: Firestore, uid: string, deviceId: string)
     getDocs(collection(device, 'changeSlots')),
     getDocs(collection(device, 'displays')),
   ]);
-  const refs = [...widgets.docs, ...requests.docs, ...slots.docs, ...displays.docs].map(entry => entry.ref);
+  // Widget copies go last so they land in the final batch with the device delete: the rules let
+  // schemaVersion 2 copies go only with the device (or in a theme-aware device's own commit).
+  const refs = [...requests.docs, ...slots.docs, ...displays.docs, ...widgets.docs].map(entry => entry.ref);
   // A device uploads a few dozen widget copies at most, so this is one batch in practice.
   // Larger request histories fall back to child-first chunks with the device deleted last.
   const LIMIT = 499;
