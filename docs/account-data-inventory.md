@@ -27,20 +27,46 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 
 1. 기존 에뮬레이터 검사 10개와 서비스 실행 1개를 각각 자기 `demo-*` 프로젝트에서 돌린다. 서비스 실행(`scripts/inventory/exercise-services.mjs`)은 합성 사용자 하나가 실제 `src/services`의 할 일·버킷리스트·회사 프로젝트 보드 코드를 실행한다.
 2. 실행이 끝날 때마다 `scripts/inventory/dump-emulator.mjs`가 남은 문서를 모두 읽는다. `users/` 아래 문서 ID를 사용자 ID로 보고, 그 ID가 경로나 필드 값에 든 문서를 나열한다. 값은 기록하지 않고 경로와 필드 이름만 남긴다.
-3. `scripts/inventory/static-paths.mjs`가 `src`·`functions/src`·`apps/habit-windows`·`android`의 Firestore·Storage 경로를 정적으로 찾는다. `scripts/inventory/compare.mjs`가 둘을 대조한다.
+3. `scripts/inventory/static-paths.mjs`가 `src`·`functions/src`·`apps/habit-windows`·`android`의 Firestore·Storage 경로를 정적으로 찾는다. 그뚠뎃(C#)은 REST 이름을 URL·사용자 루트 속성·지역 경로 변수·Listen 대상·컬렉션 상수로 조합하므로 `scripts/inventory/windows-paths.mjs`가 따로 추적하고 파일:줄 근거를 남긴다. `scripts/inventory/compare.mjs`가 같은 DB와 경로로 덤프와 대조한다.
+4. **실패하면 멈춘다.** 검사·덤프·에뮬레이터의 종료 상태를 실행마다 따로 기록하고, 하나라도 0이 아니거나 덤프가 HTTP 오류를 받거나 필수 DB가 비었거나 실행에서 생긴 경로를 정적 스캔이 찾지 못하면 작업이 실패한다. 실패해도 보고서와 덤프는 산출물로 남는다.
 
-결과는 실행 [46881855687](https://github.com/playzzin/propig/actions/runs/46881855687)의 산출물 `account-data-inventory`(`report.md`, 실행별 덤프)에 있다. 11개 실행이 모두 통과했고, 사용자에 연결된 문서 216개가 22가지 경로로 나왔다.
+결과는 실행 [46888036510](https://github.com/playzzin/propig/actions/runs/46888036510)(통과)의 산출물 `account-data-inventory`(`report.md`, 실행별 덤프)에 있다. 11개 실행이 모두 통과했고, 사용자에 연결된 문서 218개가 23가지 경로로 나왔다. 실행에서 생긴 경로는 모두 정적 스캔과 맞았다.
 
-**실행으로 확인한 경로**(아래 표에서 ✔): `users/{uid}`와 하위 `bucketListCategories`, `bucketListItems`, `devices/{id}`(+`changeRequests`, `changeSlots`, `displays`, `widgets`), `geuttunPresets/{id}`(+`widgets/{index}`), `geuttunSettings`, `geuttunWidgetReceipts`, `habitTracker`, `memoNotifications`, `propigStore`, `pushTargets`, `stickyNotes`, `todoListCategories`, `todoListTasks`. 최상위 `geuttunWidgetPushQueue/{uid}`(문서 ID), `memoReminderJobs`(필드 `userId`), `corpProjectBoards`(필드 `updatedBy`, `updatedByEmail`).
+실패를 일부러 넣은 확인 실행(임시 브랜치 `inventory-probe/*`, 병합하지 않음):
+
+| 넣은 실패 | 실행 | 결과 |
+| --- | --- | --- |
+| 서비스 실행 한 단계에서 예외(`service-throw`) | [46888044779](https://github.com/playzzin/propig/actions/runs/46888044779) | 실패 — `services: check exited 1`. 산출물은 남음 |
+| 한 실행의 덤프를 빈 포트로(`dump-port`) | [46888052748](https://github.com/playzzin/propig/actions/runs/46888052748) | 실패 — `habit-store-sync: pppp: fetch failed`, `dump exited 1`. 산출물은 남음 |
+
+이전 실행 46881855687(22aaef9)은 실패를 흡수하는 구조였으므로 근거로 쓰지 않는다.
+
+**실행으로 확인한 경로**(아래 표에서 ✔. 실제 덤프 기록이 있는 경로만): `users/{uid}`와 하위 `todoWidgetSync`(웹 `replayDesktopChange`), `bucketListCategories`, `bucketListItems`, `devices/{id}`(+`changeRequests`, `changeSlots`, `displays`, `widgets`), `geuttunPresets/{id}`(+`widgets/{index}`), `geuttunSettings`, `geuttunWidgetReceipts`, `habitTracker`, `memoNotifications`, `propigStore`, `pushTargets`, `stickyNotes`, `todoListCategories`, `todoListTasks`. 최상위 `geuttunWidgetPushQueue/{uid}`(문서 ID), `memoReminderJobs`(필드 `userId`), `corpProjectBoards`(필드 `updatedBy`, `updatedByEmail`).
 
 **기존 목록과 다른 점**
 
-- 정적 스캔이 놓친 경로가 실행에서 3개 나왔다: `devices/{id}/changeSlots`, `devices/{id}/displays`, `geuttunPresets/{id}/widgets/{index}`. 모두 경로를 헬퍼 함수로 조립하는 곳이다. 이 목록의 2절에는 이미 있었다.
+- 처음 정적 스캔이 놓친 경로가 실행에서 3개 나왔다: `devices/{id}/changeSlots`, `devices/{id}/displays`, `geuttunPresets/{id}/widgets/{index}`. 상위 문서 참조에서 조합하는 경로라 대조가 이제 상위 참조 기준으로 맞춘다. 이 목록의 2절에는 이미 있었다.
+- 처음 정적 스캔은 그뚠뎃의 Firestore 경로를 하나도 찾지 못했다. 아래 ‘그뚠뎃 경로’ 표로 보완했다.
 - `habitTracker/workspace` 문서는 경로뿐 아니라 필드 `userId`에도 uid를 담는다. 처리는 그대로 **삭제**다.
 - `corpProjectBoards`(회사 프로젝트 보드, 관리자 공용 콘텐츠)에 작성자 uid와 **이메일**이 남는 것을 실행으로 확인했다(3-1절).
 - 에이전트 실험용 `src/agents/**` 외에 Functions 트리거용 최상위 `agent_jobs`, `sub_agent_jobs`가 있다(3-2절).
 - 정적 스캔의 `users/{uid}/storyboards/{id}/audio|final|frames|images|references|videos`는 Firestore가 아니라 **Storage** 경로다(4절).
 - Auth 계정을 만드는 검사는 없었다(검사들은 에뮬레이터 모의 토큰을 쓴다). Auth 항목은 코드로 확인했다.
+
+**그뚠뎃 경로**(모두 `pppp`. 이번 실행은 Windows 앱을 돌리지 않았으므로 그뚠뎃 자체의 쓰기는 모두 코드로만 확인이다. 같은 경로를 웹 코드가 쓴 덤프 기록이 있으면 함께 적는다):
+
+| 경로 | 근거(파일:줄) | 같은 경로의 덤프 기록 |
+| --- | --- | --- |
+| `users/{uid}/devices/{id}` | `apps/habit-windows/DeviceRegistry.cs:220`, `FirebaseHabits.Devices.cs:34` | 있음(웹·검사) |
+| `users/{uid}/devices/{id}/widgets/{id}` | `DeviceRegistry.cs:256`, `:262`, `FirebaseHabits.Devices.cs:37` | 있음(웹·검사) |
+| `users/{uid}/habitTracker/workspace` | `FirebaseHabits.cs:278` | 있음(웹·검사) |
+| `users/{uid}/pcWidgetDevices/{기기 ID}` | `FirebaseHabits.cs:227` | **없음 — 코드로만 확인** |
+| `users/{uid}/pcWidgetSettings/weather` | `FirebaseHabits.Weather.cs:25` | **없음 — 코드로만 확인** |
+| `users/{uid}/stickyNotes/{id}` | `FirebaseHabits.Memos.cs:30`, `:101`, `FirebaseHabits.MemoListen.cs:49` | 있음(웹·검사) |
+| `users/{uid}/todoListTasks/{id}`, `todoListCategories/{id}` | `FirebaseHabits.Todos.cs:93` | 있음(웹 서비스 실행) |
+| `users/{uid}/todoWidgetSync/{client}` | `FirebaseHabits.Todos.cs:68`, `:94`, `:103` | 있음(웹 `replayDesktopChange`) |
+
+`windows-sync` 검사는 웹 SDK로 Windows 본창 화면의 저장 함수를 재현하는 것이라 그뚠뎃의 REST 쓰기를 직접 확인하지 않는다. 그뚠뎃 자체 쓰기를 실행으로 확인하려면 Windows 러너에서 `apps/habit-windows/checks/Verify-TodoEmulator.mjs` 같은 왕복 검사를 같은 덤프와 함께 돌려야 한다(후속).
 
 **코드로만 확인**(실행하지 못한 기능): 스토리보드, 영상 스튜디오, AI 생성·이모티콘 스튜디오, 제작 수신함, 북마크, 유튜브 분석, 계산기, ERP 홈 설정, 시세 계정 연결, 데스크톱 로그인 기록, 활동 기록, 관리자 콘텐츠(프로젝트 보드 제외), Storage 전체. 대부분 Functions(`hostingApi`)와 외부 AI 제공자를 거쳐서, 에뮬레이터에서 돌리려면 Functions 에뮬레이터와 제공자 모의 객체가 필요하다. 표에서 ✔가 없는 행이 여기에 해당한다.
 

@@ -18,9 +18,6 @@ on:
         type: choice
         default: none
         options: [none, dump-port, service-throw]
-  # TEMPORARY for the proof runs; removed before review.
-  push:
-    branches: [codex/9950x-account-data-inventory, 'inventory-probe/**']
 
 permissions:
   contents: read
