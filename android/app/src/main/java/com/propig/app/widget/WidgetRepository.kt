@@ -50,15 +50,19 @@ object WidgetRepository {
                         "weather" -> source.weather(uid, now).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
                         // Only the list is read. It is applied to the snapshot stored when the read ends (see below).
                         "market" -> {
-                            // The list generation when the read starts: a selection published meanwhile wins.
-                            val seen = store.marketSnapshot(uid)?.generation ?: 0L
+                            // Numbered when it starts: of two reads that disagree at one revision, the later one wins.
+                            val ticket = store.nextMarketTicket()
                             val read = source.marketWatchlist(uid)
                             val before = store.entry(scope, uid)?.toJson()?.toString()
+                            var conflict = false
                             // A device-cache answer only shows 오프라인 (and fills an empty widget); see reconcile.
                             val stored = store.updateMarket(uid, session, now, read.fromCache) { previous ->
-                                MarketLogic.reconcile(previous, read.value, read.fromCache, seen)
+                                conflict = MarketLogic.readConflicts(previous, read.value, read.fromCache, ticket)
+                                MarketLogic.reconcile(previous, read.value, read.fromCache, ticket)
                             }
                             if (stored && before != store.entry(scope, uid)?.toJson()?.toString()) changed += scope
+                            // An older client's selection made two server reads disagree: ask the server once more now.
+                            if (stored && conflict) WidgetWork.refresh(app, setOf("market"))
                             null
                         }
                         else -> null

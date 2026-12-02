@@ -53,7 +53,14 @@ object GeuttunWidgets {
         val input = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return false
         val next = MarketLogic.sanitize(input, now) ?: return false
         val store = WidgetStore(context)
-        return store.updateMarket(uid, store.session(), now) { previous -> MarketLogic.merge(previous, next) }
+        var conflict = false
+        val stored = store.updateMarket(uid, store.session(), now) { previous ->
+            conflict = MarketLogic.publishConflicts(previous, next)
+            MarketLogic.merge(previous, next)
+        }
+        // Same revision, another list: an older client changed it. Keep ours and let a server read decide now.
+        if (stored && conflict) WidgetWork.refresh(context.applicationContext, setOf("market"))
+        return stored
     }
 
     /** Device ID (adopting the dashboard's earlier WebView ID once) plus the native version for the device entry. */

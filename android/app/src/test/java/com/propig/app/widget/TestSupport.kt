@@ -22,6 +22,9 @@ class FakeSource : WidgetDataSource {
     /** `marketView.revision` of the list read, and whether Firestore answered from its device cache. */
     var watchlistRevision = 0L
     var watchlistFromCache = false
+    /** Per-read answers and gates (read number from 1), to overlap reads and choose which one ends first. */
+    var listForRead: ((Int) -> MarketList)? = null
+    var readGate: (suspend (Int) -> Unit)? = null
     val writes = mutableListOf<String>()
     val missing = mutableSetOf<String>()
     /** Memo appends already applied, keyed by queue action ID (the server's receipt documents). */
@@ -49,9 +52,10 @@ class FakeSource : WidgetDataSource {
     override suspend fun weather(uid: String, now: Long) = network().let { Fetched(weather, false) }
     override suspend fun marketWatchlist(uid: String): Fetched<MarketList> {
         network()
-        watchlistReads++
-        val read = MarketList(watchlist, watchlistRevision)
+        val index = ++watchlistReads
+        val read = listForRead?.invoke(index) ?: MarketList(watchlist, watchlistRevision)
         val fromCache = watchlistFromCache
+        readGate?.invoke(index)
         duringWatchlistRead?.invoke()
         return Fetched(read, fromCache)
     }
@@ -102,6 +106,7 @@ object TestGraph {
         source.habitDay = HabitDay("", emptyList(), emptySet(), emptySet())
         source.watchlist = MarketLogic.watchlist(null); source.watchlistReads = 0; source.duringWatchlistRead = null
         source.watchlistRevision = 0; source.watchlistFromCache = false
+        source.listForRead = null; source.readGate = null
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }
         WidgetGraph.clock = { NOW }

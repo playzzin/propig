@@ -1,6 +1,11 @@
 package com.propig.app.widget
 
 import android.content.Context
+import androidx.work.WorkManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -381,6 +386,62 @@ class MarketWidgetTest {
             assertFalse("fail=$fail: the new session is not marked offline", WidgetStore(context).entry("market", "uid-a")!!.offline)
             assertNull("fail=$fail: weather from the earlier session is not stored", WidgetStore(context).entry("weather", "uid-a"))
         }
+    }
+
+    // ---- fourth PR #151 review: an older client's write at the same revision, with two reads overlapping -------
+
+    private fun marketRefreshQueued() =
+        WorkManager.getInstance(context).getWorkInfosForUniqueWork("geuttun-widgets-refresh-market").get().isNotEmpty()
+
+    /**
+     * An older client changed A to B without raising revision 12. A periodic refresh started first and reads A; a
+     * market push started later and reads B. Whichever ends first, B (the later-started read) is kept.
+     */
+    private fun overlappingReadsKeepTheLaterStartedOne(pushEndsFirst: Boolean) = runTest {
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listWith("005930", "삼성전자", 12, quote("005930", 71200.0, 1.0)).toString(), now))
+        val a = MarketList(MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock")), 12)
+        val b = MarketList(MarketLogic.watchlist(WatchItem("000660", "SK하이닉스", "stock")), 12)
+        val refreshGate = CompletableDeferred<Unit>()
+        val pushGate = CompletableDeferred<Unit>()
+        TestGraph.source.listForRead = { index -> if (index == 1) a else b }
+        TestGraph.source.readGate = { index -> if (index == 1) refreshGate.await() else if (index == 2) pushGate.await() }
+        val refresh = launch { WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false) }
+        runCurrent() // the periodic refresh has its ticket and waits for its answer
+        val push = launch { WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false) }
+        runCurrent()
+        val first = if (pushEndsFirst) pushGate else refreshGate
+        val second = if (pushEndsFirst) refreshGate else pushGate
+        first.complete(Unit); runCurrent()
+        second.complete(Unit); advanceUntilIdle()
+        refresh.join(); push.join()
+        assertEquals("pushEndsFirst=$pushEndsFirst", "000660", stored().watchlist.first().code)
+        assertEquals(12L, stored().revision)
+        assertTrue(stored().readTicket >= 2)
+        // The losing read (refresh ending last) asks the server again at once.
+        if (pushEndsFirst) assertTrue("a conflicting answer schedules a server re-read", marketRefreshQueued())
+    }
+
+    @Test fun anOlderClientsWriteWithThePushReadEndingFirst() = overlappingReadsKeepTheLaterStartedOne(pushEndsFirst = true)
+
+    @Test fun anOlderClientsWriteWithTheRefreshReadEndingFirst() = overlappingReadsKeepTheLaterStartedOne(pushEndsFirst = false)
+
+    /** A dashboard showing another list at the same revision keeps the stored list, re-reads the server, and a failed re-read shows. */
+    @Test fun aSameRevisionConflictFromTheDashboardRereadsTheServer() = runTest {
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listWith("005930", "삼성전자", 12).toString(), now))
+        assertFalse(marketRefreshQueued())
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listWith("000660", "SK하이닉스", 12, quote("KOSPI", 2610.0, 0.1)).toString(), now))
+        assertEquals("005930", stored().watchlist.first().code)
+        assertEquals(2610.0, stored().quote("KOSPI")!!.close, 0.0)
+        assertTrue("a same-revision conflict schedules a server re-read", marketRefreshQueued())
+        // The re-read decides: the server says B at revision 12, read after the stored list was set.
+        TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("000660", "SK하이닉스", "stock"))
+        TestGraph.source.watchlistRevision = 12
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+        assertEquals("000660", stored().watchlist.first().code)
+        // If the re-read fails, the widget keeps the list and says it could not refresh.
+        TestGraph.source.offline = true
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+        assertTrue((WidgetRepository.marketState(context, 1) as WidgetState.Ready).data.offline)
     }
 
     @Test fun textsUseSymbolsNotOnlyColour() {

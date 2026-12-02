@@ -191,6 +191,13 @@ class WidgetStore(context: Context) {
             true
         }
 
+    /** The next 관심 종목 list-read start number (see [MarketSnapshot.readTicket]); cleared with the account's cache. */
+    fun nextMarketTicket(): Long = synchronized(LOCK) {
+        val next = cache.getLong(MARKET_TICKET, 0) + 1
+        cache.edit().putLong(MARKET_TICKET, next).commit()
+        next
+    }
+
     /** A short message (for example 저장하지 못했어요) shown on the widget for ten minutes. */
     fun putNotice(scope: String, uid: String, text: String, at: Long) {
         cache.edit().putString("notice.$scope", JSONObject().put("uid", uid).put("text", text).put("at", at).toString()).commit()
@@ -300,6 +307,7 @@ class WidgetStore(context: Context) {
         /** The 1.1 `TodayWidget` storage. Its `uid` key is the dashboard account and stays where it was. */
         const val LEGACY_TODAY = "dashboard-today"
         private const val SESSION = "session"
+        private const val MARKET_TICKET = "market.ticket"
         private val LOCK = Any()
         private const val NOTICE_MS = 10 * 60_000L
 

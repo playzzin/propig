@@ -45,8 +45,9 @@ data class MarketList(val items: List<WatchItem>, val revision: Long)
  * The list has one source of truth, the server-confirmed `marketView`: [revision] is that document's `revision`
  * (raised by every write, see dashboardPreferences.ts), or [UNCONFIRMED] for a list only seen in a device cache. A
  * list replaces the stored one only with a higher revision, whoever brings it (a list read or the dashboard), so an
- * older selection can never come back. [generation] counts local list changes and only breaks a tie between two
- * reads of the same revision (a document written by an older client that did not raise it).
+ * older selection can never come back. [generation] counts local list changes. [readTicket] is the start number of
+ * the latest server list read applied: an older client changes the selection without raising the revision, so two
+ * reads of the same revision can disagree, and then only the read that started later may replace the list.
  */
 data class MarketSnapshot(
     val watchlist: List<WatchItem>,
@@ -54,6 +55,7 @@ data class MarketSnapshot(
     val failed: Boolean,
     val generation: Long = 0,
     val revision: Long = UNCONFIRMED,
+    val readTicket: Long = 0,
 ) {
     fun quote(code: String): MarketQuote? = quotes.firstOrNull { it.code == code }
 
@@ -63,6 +65,7 @@ data class MarketSnapshot(
         .put("failed", failed)
         .put("generation", generation)
         .put("revision", revision)
+        .put("readTicket", readTicket)
 
     companion object {
         const val UNCONFIRMED = -1L
@@ -73,6 +76,7 @@ data class MarketSnapshot(
             json.optBoolean("failed"),
             json.optLong("generation"),
             json.optLong("revision", UNCONFIRMED),
+            json.optLong("readTicket"),
         )
     }
 }
@@ -182,29 +186,50 @@ object MarketLogic {
         val list = if (takeList) next.watchlist else previous!!.watchlist
         val revision = if (takeList) next.revision else previous!!.revision
         val generation = (previous?.generation ?: 0) + if (previous == null || list != previous.watchlist) 1 else 0
-        return MarketSnapshot(list, list.mapNotNull { next.quote(it.code) ?: previous?.quote(it.code) }, next.failed, generation, revision)
+        return MarketSnapshot(list, list.mapNotNull { next.quote(it.code) ?: previous?.quote(it.code) }, next.failed, generation, revision,
+            previous?.readTicket ?: 0)
     }
 
     /**
-     * A list read (push `market` or the periodic read) that started when the stored list was at generation [seen],
-     * applied to the snapshot stored now. A device-cache answer ([fromCache]) only fills an empty widget; it never
-     * replaces a list. A server answer replaces it when its revision is higher, or on a tie when nothing changed
-     * locally since the read started (an older client wrote without raising the revision). Quotes of items still
-     * listed stay.
+     * The dashboard shows a server-confirmed list of the stored revision that differs from the stored list: an older
+     * client changed the selection without raising the revision. The list is kept and the server is asked again.
      */
-    fun reconcile(previous: MarketSnapshot?, read: MarketList, fromCache: Boolean, seen: Long): MarketSnapshot {
+    fun publishConflicts(previous: MarketSnapshot?, next: MarketSnapshot): Boolean =
+        previous != null && next.revision >= 0 && next.revision == previous.revision && next.watchlist != previous.watchlist
+
+    /**
+     * A list read (push `market` or the periodic read) with start number [ticket], applied to the snapshot stored
+     * now. A device-cache answer ([fromCache]) only fills an empty widget; it never replaces a list. A server answer
+     * replaces it when its revision is higher, or, at the same revision with a different list (an older client
+     * wrote without raising it), when this read started after the read that set the stored list. Quotes of items
+     * still listed stay. A server answer of the stored list still records its ticket, so an earlier read that ends
+     * later cannot replace it.
+     */
+    fun reconcile(previous: MarketSnapshot?, read: MarketList, fromCache: Boolean, ticket: Long): MarketSnapshot {
         val empty = previous == null || previous.watchlist.isEmpty()
         val apply = when {
             fromCache -> empty
             empty -> true
             else -> read.revision > previous!!.revision ||
-                (read.revision == previous.revision && previous.generation == seen && read.items != previous.watchlist)
+                (read.revision == previous.revision && read.items != previous.watchlist && ticket > previous.readTicket)
         }
-        if (!apply) return previous!!
+        if (!apply) {
+            val seenLater = !fromCache && read.revision == previous!!.revision && read.items == previous.watchlist && ticket > previous.readTicket
+            return if (seenLater) previous.copy(readTicket = ticket) else previous
+        }
         val revision = if (fromCache) MarketSnapshot.UNCONFIRMED else read.revision
         val generation = (previous?.generation ?: 0) + if (read.items != previous?.watchlist) 1 else 0
-        return MarketSnapshot(read.items, read.items.mapNotNull { previous?.quote(it.code) }, previous?.failed ?: false, generation, revision)
+        val readTicket = if (fromCache) previous?.readTicket ?: 0 else maxOf(ticket, previous?.readTicket ?: 0)
+        return MarketSnapshot(read.items, read.items.mapNotNull { previous?.quote(it.code) }, previous?.failed ?: false, generation, revision, readTicket)
     }
+
+    /**
+     * A server answer of the stored revision with another list that lost to a later-started read. The server is read
+     * again in this session, so the latest selection lands without waiting for the next refresh or user action.
+     */
+    fun readConflicts(previous: MarketSnapshot?, read: MarketList, fromCache: Boolean, ticket: Long): Boolean =
+        !fromCache && previous != null && previous.watchlist.isNotEmpty() && read.revision == previous.revision &&
+            read.items != previous.watchlist && ticket <= previous.readTicket
 
     /** Rows for one widget: its hidden items removed, at most [limit] (0 = all). */
     fun view(snapshot: MarketSnapshot, hidden: Collection<String>, limit: Int, now: Long, offline: Boolean = false): MarketView {
