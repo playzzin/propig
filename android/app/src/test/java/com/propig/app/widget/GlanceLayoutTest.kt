@@ -155,7 +155,11 @@ class GlanceLayoutTest {
         for ((kind, size) in sizes) {
             render(size, { ClockContent(context, palette(), kind, WidgetState.Ready(weather, false, TestGraph.NOW), TestGraph.NOW) }) {
                 // 2×2 has no side column; the line under the clock carries the weather.
-                onNode(hasTextEqualTo(if (kind == WidgetSize.SQUARE) "서울 맑음 3°" else "☀ 3°")).assertExists()
+                onNode(hasTextEqualTo(when (kind) {
+                    WidgetSize.SQUARE -> "서울 맑음 3°"
+                    WidgetSize.SMALL -> "3°" // 2x1 keeps room for the clock digits
+                    else -> "☀ 3°"
+                })).assertExists()
             }
         }
         render(WidgetSize.SQUARE_SIZE, { ClockContent(context, palette(), WidgetSize.SQUARE, WidgetState.SignedOut, TestGraph.NOW) }) {

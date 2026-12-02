@@ -24,11 +24,21 @@ package=com.propig.app
 # The test uses a real AppWidgetHost in the instrumented app on a disposable emulator.
 user_id=$("${device[@]}" shell am get-current-user | tr -d '\r')
 "${device[@]}" shell appwidget grantbind --package "$package" --user "$user_id"
-trap '"${device[@]}" shell appwidget revokebind --package "$package" --user "$user_id"' EXIT
+hour_format=$("${device[@]}" shell settings get system time_12_24 | tr -d '\r')
+restore() {
+  "${device[@]}" shell cmd uimode night no >/dev/null 2>&1
+  if [[ $hour_format == 12 || $hour_format == 24 ]]; then
+    "${device[@]}" shell settings put system time_12_24 "$hour_format" >/dev/null 2>&1
+  else
+    "${device[@]}" shell settings delete system time_12_24 >/dev/null 2>&1
+  fi
+  "${device[@]}" shell appwidget revokebind --package "$package" --user "$user_id"
+}
+trap restore EXIT
 
 run_test() {
-  local method=$1 theme=$2 expected=$3 result
-  result=$("${device[@]}" shell am instrument -w -e theme "$theme" \
+  local method=$1 theme=$2 expected=$3 hours=${4:-12} result
+  result=$("${device[@]}" shell am instrument -w -e theme "$theme" -e hours "$hours" \
     -e class "$package.GeuttunWidgetHostTest#$method" \
     "$package.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r')
   echo "$result"
@@ -46,14 +56,24 @@ shots=${ANDROID_WIDGET_SHOTS:-android/app/build/outputs/widget-shots}
 # Saved in the debuggable test build's private files; read back with run-as (Android 11 hides Android/data).
 mkdir -p "$shots"
 "${device[@]}" shell run-as "$package" rm -rf files/widget-shots
-trap '"${device[@]}" shell cmd uimode night no >/dev/null 2>&1; "${device[@]}" shell appwidget revokebind --package "$package" --user "$user_id"' EXIT
 for theme in light dark; do
   if [[ $theme == dark ]]; then "${device[@]}" shell cmd uimode night yes; else "${device[@]}" shell cmd uimode night no; fi
   "${device[@]}" shell am force-stop "$package"
   sleep 2
   run_test capturesEveryWidgetAtEverySize "$theme" 'OK (1 test)'
 done
+
+# The clock in 12- and 24-hour mode: hour and minute digits must be visible at every size (12h-clock-*, 24h-clock-*).
+"${device[@]}" shell cmd uimode night no
+for hours in 12 24; do
+  "${device[@]}" shell settings put system time_12_24 "$hours"
+  "${device[@]}" shell am force-stop "$package"
+  sleep 2
+  run_test clockShowsTheTimeInEveryHourFormat light 'OK (1 test)' "$hours"
+done
+
 "${device[@]}" exec-out run-as "$package" tar -cf - -C files widget-shots | tar -xf - -C "$shots" --strip-components=1
 count=$(find "$shots" -name '*.png' | wc -l)
 echo "Captured $count widget screenshots in $shots"
-[[ $count -ge 40 ]]
+# 5 widgets x 4 sizes x light/dark, plus the clock x 4 sizes x 12/24-hour.
+[[ $count -ge 48 ]]

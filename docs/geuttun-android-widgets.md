@@ -33,7 +33,7 @@
 
 상태 화면은 다섯 가지다. 로그인 필요(누르면 앱), 불러오는 중, 빈 값, 오류(누르면 다시 시도), 오프라인(마지막 데이터 + `오프라인 · 오후 3:12 기준`). 저장이 끝내 실패하면 10분 동안 `저장하지 못했어요`를 보여 준다.
 
-디자인은 1단계 토큰(`res/values/geuttun_*.xml`)을 쓴다. 그뚠 테마는 낮에 paper, 밤에 neon-glass이고, 글자·강조색 쌍은 `npm run verify:tokens`의 AA 검사 대상 쌍만 쓴다. 휴대폰 배경색 테마는 Android 12 이상의 동적 색(system_neutral/accent)이며 그보다 낮으면 그뚠 테마로 그린다. 누르는 곳은 모두 48dp 이상이고 내용 설명을 단다. 시계는 RemoteViews `TextClock`이라 앱을 깨우지 않고 간다.
+디자인은 1단계 토큰(`res/values/geuttun_*.xml`)을 쓴다. 그뚠 테마는 낮에 paper, 밤에 neon-glass이고, 글자·강조색 쌍은 `npm run verify:tokens`의 AA 검사 대상 쌍만 쓴다. 휴대폰 배경색 테마는 Android 12 이상의 동적 색(system_neutral/accent)이며 그보다 낮으면 그뚠 테마로 그린다. 누르는 곳은 모두 48dp 이상이고 내용 설명을 단다. 시계는 RemoteViews `TextClock`이라 앱을 깨우지 않고 간다. 숫자(`h:mm`/`HH:mm`)는 줄바꿈 없는 한 줄로 두고 오전·오후는 따로 그린다. 2×1은 숫자와 기온만, 2×2는 오전·오후를 날짜 줄 앞에 둔다. 하나의 `a h:mm`에 `maxLines`만 주면 좁은 위젯에서 공백에서 줄이 바뀌어 `AM`만 보였다.
 
 위젯 선택기 미리보기는 Android 12 이상에서 `widget_preview_*` 레이아웃, 그 아래에서 `widget_preview_*` 그림을 쓴다. 설명은 `widget_*_description`이다.
 
@@ -95,6 +95,7 @@ bash scripts/check-android-dashboard-widget.sh android/app/build/outputs/apk/deb
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8194 node scripts/verify-geuttun-android-widgets-emulator.mjs
 ```
 
+- 시계 검사(`clockShowsTheTimeInEveryHourFormat`): 기기를 12시간제와 24시간제로 바꿔 네 크기마다 시·분 숫자가 잘리지 않고 그려지는지, 오전·오후가 12시간제(2×2 이상)에서만 온전히 보이는지 확인하고 `12h-clock-*`, `24h-clock-*` 캡처를 남긴다(산출물 `geuttun-android-widget-checks`에 모두 48장).
 - 에뮬레이터 호스트 검사(`GeuttunWidgetHostTest`): 1.1 provider 이름 유지, 할 일을 누르면 위젯에 바로 반영되고 대기열을 거쳐 저장, 오늘 요약을 누르면 대시보드, `geuttun-widget-refresh` 데이터 메시지(`todo,summary`)가 할 일 위젯만 다시 그리고 메모 위젯은 그대로인지, 40장 스크린샷.
 - Glance 세션이 살아 있는 동안에도 다시 그리도록 `WidgetUpdater.revisions`를 Compose 상태로 읽고 `key(revision)`로 감싼다. 데이터가 Compose 밖(기기 캐시)에 있어서, 이것이 없으면 세션이 끝날 때까지 체크·푸시가 화면에 늦게 나타난다.
 - 단위 검사는 고정된 시각(2026-12-02 00:00 UTC = 09:00 KST)을 쓰며 UTC와 KST에서 같은 결과를 낸다(`JAVA_TOOL_OPTIONS=-Duser.timezone=UTC ./gradlew :app:testDebugUnitTest --rerun`).

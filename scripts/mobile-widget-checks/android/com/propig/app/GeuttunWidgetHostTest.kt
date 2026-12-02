@@ -134,6 +134,50 @@ class GeuttunWidgetHostTest {
         assertTrue("a push for another kind is ignored", com.propig.app.widget.GeuttunMessagingService.handle(context, mapOf("kind" to "other")).isEmpty())
     }
 
+    /**
+     * The clock must show its hour and minute digits in the host at every size, in the hour format the device uses
+     * (the script sets `time_12_24` to 12 and then 24). Regression: a single "a h:mm" view wrapped at the space
+     * on a narrow widget and the host showed only "AM".
+     */
+    @Test fun clockShowsTheTimeInEveryHourFormat() {
+        val hours = InstrumentationRegistry.getArguments().getString("hours", "12")
+        val is24 = android.text.format.DateFormat.is24HourFormat(context)
+        assertEquals("device hour format", hours == "24", is24)
+        val out = File(context.filesDir, "widget-shots").apply { mkdirs() }
+        val sizes = linkedMapOf("2x1" to (110 to 48), "2x2" to (110 to 110), "4x2" to (250 to 110), "4x4" to (250 to 250))
+        val digits = Regex(if (is24) "^\\d{2}:\\d{2}$" else "^\\d{1,2}:\\d{2}$")
+        for ((label, size) in sizes) {
+            val view = bind(WidgetKind.CLOCK, size.first, size.second)
+            waitForText(view, "°")
+            SystemClock.sleep(300)
+            var time = ""
+            var fits = false
+            var markers = emptyList<String>()
+            instrumentation.runOnMainSync {
+                // A view counts only when it is drawn whole: inside the widget and with its text inside the view.
+                fun whole(text: TextView): Boolean {
+                    val rect = android.graphics.Rect()
+                    return text.isShown && text.getGlobalVisibleRect(rect) && rect.width() == text.width && rect.height() == text.height &&
+                        text.lineCount == 1 &&
+                        text.paint.measureText(text.text.toString()) <= text.width - text.totalPaddingLeft - text.totalPaddingRight + 1
+                }
+                val clock = view.findViewById<TextView>(R.id.widget_clock_time)
+                time = clock?.text?.toString().orEmpty()
+                fits = clock != null && whole(clock)
+                val amPm = java.text.DateFormatSymbols.getInstance().amPmStrings.filter { it.isNotBlank() }
+                markers = texts(view).filter { tv -> amPm.any { tv.text.contains(it) } && whole(tv) }.map { it.text.toString() }
+            }
+            capture(view, File(out, "$hours" + "h-clock-$label.png"))
+            assertTrue("$hours-hour clock at $label shows hour and minute digits, was '$time'", digits.matches(time))
+            assertTrue("$hours-hour clock at $label is drawn whole: '$time'", fits)
+            // 12-hour mode shows AM/PM whole at 2x2 and larger (2x1 leaves it out to keep the digits); 24-hour never.
+            if (is24 || label == "2x1") assertTrue("no AM/PM at $label in ${hours}h mode: $markers", markers.isEmpty())
+            else assertTrue("AM/PM drawn whole in 12-hour mode at $label", markers.isNotEmpty())
+            instrumentation.runOnMainSync { mount.removeView(view) }
+            host.deleteAppWidgetId(view.appWidgetId)
+        }
+    }
+
     @Test fun capturesEveryWidgetAtEverySize() {
         val theme = InstrumentationRegistry.getArguments().getString("theme", "light")
         val out = File(context.filesDir, "widget-shots").apply { mkdirs() }
