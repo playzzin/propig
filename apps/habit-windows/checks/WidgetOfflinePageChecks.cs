@@ -491,9 +491,19 @@ internal static class WidgetOfflinePageChecks
               const database = indexedDB.open('geuttun-desktop-todos');
               database.onsuccess = () => {
                 const db = database.result;
-                const tx = db.transaction('owners', 'readonly');
-                const get = tx.objectStore('owners').get('guest');
-                tx.oncomplete = () => { window['{{key}}'] = JSON.stringify(get.result); db.close(); };
+                const first = {{(first ? "true" : "false")}};
+                const tx = db.transaction('owners', first ? 'readwrite' : 'readonly');
+                const owners = tx.objectStore('owners');
+                const get = owners.get('guest');
+                let original;
+                get.onsuccess = () => {
+                  original = get.result;
+                  if (first) {
+                    original.conflicts.push({ sequence: 0 });
+                    owners.put(original, 'guest');
+                  }
+                };
+                tx.oncomplete = () => { window['{{key}}'] = JSON.stringify(original); db.close(); };
               };
             })()
             """);
@@ -519,6 +529,9 @@ internal static class WidgetOfflinePageChecks
         var previous = JsonSerializer.Deserialize<TodoJournal>(original!, TodoStore.WebJson)!;
         if (previous.Tasks.Single().Id != todoStore.Read().Tasks.Single(item => item.Title == task).Id)
             throw new InvalidOperationException("Migration changed the guest task ID.");
+        if (todoStore.Read().ExcludedLegacyRows.Single() is not { Key: "conflicts[0]", Value: "{\"sequence\":0}" } ||
+            !Children<Expander>(todo).Any(item => item.IsVisible && item.Header is string header && header.Contains("1개")))
+            throw new InvalidOperationException("An unreadable guest conflict must remain locally quarantined beside the valid guest task.");
         const string offline = "오프라인에서 WPF로 추가한 할 일";
         if (first)
         {

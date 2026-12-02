@@ -129,6 +129,13 @@ internal sealed class AccountTodoSync
         {
             CheckAccount();
             var state = Store.Read();
+            if (state is { Revoked: false, LegacyPendingHeld: true, LegacyResumeRequested: true })
+            {
+                var old = await cloud.ReadReceiptAsync(state.ClientId, cancel);
+                CheckAccount();
+                Store.ResumeLegacy(state.ClientId, old);
+                state = Store.Read();
+            }
             while (!state.Revoked && !state.LegacyPendingHeld && state.Pending.FirstOrDefault() is { } next)
             {
                 var outcome = await cloud.ReplayAsync(state.ClientId, next, cancel);

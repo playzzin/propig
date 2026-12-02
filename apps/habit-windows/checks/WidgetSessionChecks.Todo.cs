@@ -61,7 +61,7 @@ internal static partial class WidgetSessionChecks
         Check(guest || fixture is { Token.Length: > 0, Project: TodoProject, Origin: not null } &&
             Uri.TryCreate(fixture.Origin, UriKind.Absolute, out var uri) && uri is { Host: "127.0.0.1", Scheme: "http", AbsolutePath: "/", Query: "", UserInfo: "", Fragment: "" } &&
             phase is "seed" or "verify" or "offline" or "reconnect" or "other" or "watch" or "generation" or "auth" or
-                "seed-damaged" or "verify-damaged" or "damaged" or "damaged-reopen",
+                "seed-damaged" or "verify-damaged" or "damaged" or "damaged-reopen" or "damaged-resume" or "damaged-final",
             "Only a dedicated loopback Auth/Firestore emulator fixture is supported.");
         Check(DesktopLayerChecks.OnFixtureDesktop(), "Todo fixture must use an isolated desktop.");
         using var blocked = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
@@ -84,7 +84,7 @@ internal static partial class WidgetSessionChecks
                 HabitApp.EnablePerMonitorDpi();
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new() { Source = new("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
-                using var transport = new MemoTestTransport { Offline = phase is "offline" or "damaged" or "damaged-reopen", LoseNextCommit = phase == "reconnect" };
+                using var transport = new MemoTestTransport { Offline = phase is "offline" or "damaged" or "damaged-reopen", LoseNextCommit = phase is "reconnect" or "damaged-resume" };
                 using var client = new HttpClient(transport) { Timeout = TimeSpan.FromSeconds(6) };
                 TodoFirestore Open(string uid, Action guard) => fixture == null ? throw new InvalidOperationException("Unexpected account.") :
                     new(client, fixture.Origin!, $"projects/{fixture.Project}/databases/pppp", uid, (_, _) => Task.FromResult(fixture.Token!), guard, transport.NewWatchHandler);
@@ -250,6 +250,18 @@ internal static partial class WidgetSessionChecks
             throw new InvalidOperationException("Migration must stop when the original receipt identity is unreadable.");
         }
         catch (InvalidDataException) { }
+        var guest = new TodoJournal { Tasks = [task] };
+        var guestSource = JsonSerializer.SerializeToNode(guest, TodoStore.WebJson)!.AsObject();
+        guestSource["conflicts"]!.AsArray().Add(new System.Text.Json.Nodes.JsonObject { ["sequence"] = 0 });
+        Check(TodoProfileMigration.ParseLegacy(guestSource.ToJsonString(), null) is { Tasks.Count: 1, ExcludedLegacyRows.Count: 1 },
+            "An unreadable guest conflict cannot prevent valid guest items from opening.");
+        guestSource["pending"] = JsonSerializer.SerializeToNode(legacy.Pending, TodoStore.WebJson);
+        try
+        {
+            TodoProfileMigration.ParseLegacy(guestSource.ToJsonString(), null);
+            throw new InvalidOperationException("A guest profile cannot import even a well-formed account queue.");
+        }
+        catch (InvalidDataException) { }
     }
 
     private static async Task CheckLegacyTodoProfile(string profile, string uid, string phase)
@@ -305,7 +317,10 @@ internal static partial class WidgetSessionChecks
                       fixture.tasks.push({...fixture.tasks[0], id:'bad-surrogate', title:'\ud800'});
                       fixture.categories.push({id:'no-label'});
                       fixture.conflicts.push({ sequence: 0, change: { type: 'unknown' } });
-                      fixture.pending.splice(1, 0, { change: { type: 'unknown' } });
+                      fixture.pending.forEach(item => item.sequence++);
+                      fixture.sequence++;
+                      fixture.pending.unshift({ sequence: 2, change: { type: 'task', task: {...fixture.tasks[0], id:'already-applied-task', title:'이미 처리한 이전 할 일'} } });
+                      fixture.pending.splice(2, 0, { change: { type: 'unknown' } });
                     }
                     if (seed) keys.forEach((key, index) => store.put(index === 0 ? fixture : {...fixture,clientId:key}, key));
                     const reads = keys.map(key => store.get(key));
@@ -342,15 +357,16 @@ internal static partial class WidgetSessionChecks
         {
             var journal = store.Read();
             Check(journal.LegacyPendingHeld && journal.Tasks.Single().Id == WebTodoId && TodoRow(window, "이전 웹 사본") != null &&
-                journal.Conflicts.Single().Change.Task?.Id == LegacyConflictId && journal.ExcludedLegacyRows.Count == 7 &&
+                journal.Conflicts.Single().Change.Task?.Id == LegacyConflictId && journal.ExcludedLegacyRows.Count == 8 &&
                 journal.ExcludedLegacyRows["tasks[1]"].Contains("\\ud800", StringComparison.Ordinal) &&
-                journal.ExcludedLegacyRows["pending[0]"].Contains(LegacyCategoryId, StringComparison.Ordinal) &&
-                journal.ExcludedLegacyRows["pending[3]"].Contains("2026-04-10", StringComparison.Ordinal),
+                journal.ExcludedLegacyRows["pending[0]"].Contains("already-applied-task", StringComparison.Ordinal) &&
+                journal.ExcludedLegacyRows["pending[1]"].Contains(LegacyCategoryId, StringComparison.Ordinal) &&
+                journal.ExcludedLegacyRows["pending[4]"].Contains("2026-04-10", StringComparison.Ordinal),
                 "Valid confirmed and conflict rows must open while the exact unreadable rows and the entire dependency chain are held.");
-            var notice = Visuals<Expander>(TodoView(window)).Single(item => item.Header is string heading && heading.Contains("7개"));
+            var notice = Visuals<Expander>(TodoView(window)).Single(item => item.Header is string heading && heading.Contains("8개"));
             notice.IsExpanded = true;
             window.UpdateLayout();
-            Check(notice.IsVisible && notice.Content is TextBlock location && location.Text.Contains(store.FilePath, StringComparison.Ordinal),
+            Check(notice.IsVisible && Visuals<TextBlock>(notice).Any(location => location.Text.Contains(store.FilePath, StringComparison.Ordinal)),
                 "The user must be able to see the number and file location of kept legacy rows.");
             if (phase == "damaged")
             {
@@ -368,6 +384,41 @@ internal static partial class WidgetSessionChecks
                 Check(store.Read().Pending.Count == 1 && transport.SuccessfulCommits == 0, "No receipt may advance past the held legacy queue.");
             }
             Console.WriteLine("PASS mixed real IndexedDB rows, unpaired surrogate, preserved queue dependencies and local writes without advancing the receipt.");
+            return;
+        }
+        if (phase is "damaged-resume" or "damaged-final")
+        {
+            const string Before = "보류 중에도 이 PC에 저장", After = "재개 직후 편집";
+            if (phase == "damaged-resume")
+            {
+                var initial = store.Read();
+                Check(initial.LegacyPendingHeld && initial.Pending.Single().Change.Task?.Title == Before,
+                    "An already-migrated held journal must keep its native edit across process restart.");
+                var notice = Visuals<Expander>(TodoView(window)).Single(item => item.Header is string heading && heading.Contains("8개"));
+                notice.IsExpanded = true;
+                TodoPress(window, "원문 보관 후 새 변경 동기화");
+                await WaitFor(() => !store.Read().LegacyPendingHeld, "Authorizing resume did not verify and retire the previous receipt.");
+                var switched = store.Read();
+                var recovery = switched.Conflicts.Single(item => item.LegacyCopy);
+                Check(switched.ClientId != initial.ClientId && switched.ExcludedLegacyRows.SequenceEqual(initial.ExcludedLegacyRows) &&
+                    recovery.Change.Category is { Label: "이전 오프라인 분류", Color: "#a78bfa" } &&
+                    recovery.DependentTasks?.Single() is { CategoryId: LegacyCategoryId } task && task.Id != LegacyTodoId &&
+                    task.CompletedDates.SequenceEqual(["2026-04-10"]), "Resume must preserve source rows and category dependency in a separate review copy.");
+                TodoField(window, "할 일 제목").Text = After;
+                TodoPress(window, "추가");
+                TodoPress(window, "새 항목으로 복구", index: 1);
+                await WaitFor(() => transport.LostCommits == 1,
+                    "The new receipt flow needs a committed write whose acknowledgement is lost.");
+                Check(store.Read().Pending.Count > 0, "The acknowledgement must still be unresolved at process close.");
+                window.RequestClose();
+            }
+            else await WaitFor(() => store.Read().Pending.Count == 0 && store.Read().Tasks.Any(item => item.Title == Before) &&
+                store.Read().Tasks.Any(item => item.Title == After), "The cold process must drain pending native edits through the same new receipt.");
+            var resumed = store.Read();
+            Check(resumed.ArchivedLegacyReceipt is { ClientId: "previous-web-client", PreviousSequence: 5, ConfirmedSequence: 3, Result: "conflict" } &&
+                resumed.ClientId != "previous-web-client" && !resumed.LegacyPendingHeld && resumed.ExcludedLegacyRows.Count == 8,
+                "The raw archive, old receipt, and both native writes must survive the new flow and another process.");
+            Console.WriteLine($"PASS {phase}: explicit new receipt flow, old receipt and archive frozen, dependency copy and native edits retained.");
             return;
         }
         if (phase == "offline")

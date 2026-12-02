@@ -27,6 +27,7 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
     private string DocumentsUrl => $"{origin}/v1/{database}/documents";
 
     internal sealed record Outcome(string Result, TodoChange? Applied = null, DateTimeOffset? Time = null);
+    internal sealed record Receipt(long Sequence, string? Result);
     private sealed record Remote(JsonElement Fields, string Version);
 
     internal static bool ValidId(string? id) => id is { Length: > 0 } && id is not ("." or "..") &&
@@ -59,6 +60,31 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
     internal Task<Outcome> ReplayAsync(string client, TodoOperation operation, CancellationToken cancel) =>
         WithTokenAsync(bearer => ReplayAsync(client, operation, bearer, cancel), cancel);
 
+    internal Task<Receipt> ReadReceiptAsync(string client, CancellationToken cancel)
+    {
+        if (!ValidId(uid) || !ValidId(client)) throw new InvalidDataException("Invalid to-do receipt address.");
+        return WithTokenAsync(async bearer =>
+        {
+            var remote = await GetAsync(Receipts, client, null, bearer, cancel);
+            if (remote == null) return new Receipt(0, null);
+            var receipt = ReadReceipt(remote);
+            if (receipt.Sequence < 1 || receipt.Result is not ("applied" or "conflict"))
+                throw new InvalidDataException("Could not verify the previous to-do receipt.");
+            return receipt;
+        }, cancel);
+    }
+
+    private static Receipt ReadReceipt(Remote? remote)
+    {
+        if (remote == null) return new(0, null);
+        var sequence = Field(remote.Fields, "sequence");
+        var number = Field(sequence, "integerValue") is { ValueKind: JsonValueKind.String } integer &&
+            long.TryParse(integer.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value :
+            Field(sequence, "doubleValue") is { ValueKind: JsonValueKind.Number } real && real.TryGetDouble(out var doubleValue) &&
+            doubleValue is >= 0 and <= 9_007_199_254_740_991 && Math.Truncate(doubleValue) == doubleValue ? (long)doubleValue : 0;
+        return new(number, Text(remote.Fields, "result"));
+    }
+
     private async Task<Outcome> ReplayAsync(string client, TodoOperation operation, string bearer, CancellationToken cancel)
     {
         var change = operation.Change;
@@ -75,11 +101,9 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
             try
             {
                 var last = await GetAsync(Receipts, client, transaction, bearer, cancel);
-                var previous = last?.Fields;
-                var seq = previous is { } fields && fields.TryGetProperty("sequence", out var sequence) &&
-                    sequence.TryGetProperty("integerValue", out var value) && long.TryParse(value.GetString(), out var read) ? read : 0;
-                if (seq >= operation.Sequence)
-                    return new(seq == operation.Sequence && Text(previous!.Value, "result") == "conflict" ? "conflict" : "already-applied");
+                var previous = ReadReceipt(last);
+                if (previous.Sequence >= operation.Sequence)
+                    return new(previous.Sequence == operation.Sequence && previous.Result == "conflict" ? "conflict" : "already-applied");
 
                 var saved = await GetAsync(collection, id!, transaction, bearer, cancel);
                 var current = change.Type == "completion" && saved != null ? ReadTask(id!, saved.Fields, redactNote: false) : null;
@@ -139,10 +163,11 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
         throw new HttpRequestException("The to-do document changed while saving.");
     }
 
-    private async Task<Remote?> GetAsync(string collection, string id, string transaction, string bearer, CancellationToken cancel)
+    private async Task<Remote?> GetAsync(string collection, string id, string? transaction, string bearer, CancellationToken cancel)
     {
         var name = $"{UserName}/{collection}/{id}";
-        var result = await CallAsync(DocumentsUrl + ":batchGet", new { documents = new[] { name }, transaction }, bearer, cancel);
+        var documents = new[] { name };
+        var result = await CallAsync(DocumentsUrl + ":batchGet", transaction == null ? new { documents } : (object)new { documents, transaction }, bearer, cancel);
         var row = result.EnumerateArray().Single();
         if (row.TryGetProperty("missing", out var missing) && missing.GetString() == name) return null;
         if (!row.TryGetProperty("found", out var doc) || doc.GetProperty("name").GetString() != name)

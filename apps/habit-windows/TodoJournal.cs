@@ -54,13 +54,14 @@ internal sealed record TodoChange(string Type, QuickTodo? Task = null, QuickTodo
     internal static TodoChange Complete(QuickTodo task, string key, bool done) => new("completion", task, DateKey: key, Completed: done);
 }
 
-internal sealed record TodoOperation(long Sequence, TodoChange Change, List<QuickTodo>? DependentTasks = null);
+internal sealed record TodoOperation(long Sequence, TodoChange Change, List<QuickTodo>? DependentTasks = null, bool LegacyCopy = false);
+internal sealed record TodoLegacyReceipt(string ClientId, long PreviousSequence, long ConfirmedSequence, string? Result);
 
 internal sealed class TodoJournal
 {
     [JsonRequired] public int Version { get; init; } = 1;
     public string? Owner { get; set; }
-    [JsonRequired] public string ClientId { get; init; } = Guid.NewGuid().ToString();
+    [JsonRequired] public string ClientId { get; set; } = Guid.NewGuid().ToString();
     [JsonRequired] public long Sequence { get; set; }
     [JsonRequired] public long Revision { get; set; }
     public long? VerifiedAt { get; set; }
@@ -71,6 +72,8 @@ internal sealed class TodoJournal
     [JsonRequired] public List<TodoOperation> Conflicts { get; set; } = [];
     public Dictionary<string, string> ExcludedLegacyRows { get; set; } = [];
     public bool LegacyPendingHeld { get; set; }
+    public bool LegacyResumeRequested { get; set; }
+    public TodoLegacyReceipt? ArchivedLegacyReceipt { get; set; }
     public DateTimeOffset? CommittedThrough { get; set; }
 
     internal TodoJournal WithPending()
@@ -117,7 +120,8 @@ internal sealed class TodoStore(string root, string? uid, Action? checkSession =
         if (journal.Version != 1 || !TodoFirestore.ValidId(journal.ClientId) ||
             journal.Owner != owner || journal.Sequence < 0 || journal.Revision < 0 || journal.ExcludedLegacyRows == null ||
             journal.Pending == null || journal.Conflicts == null || journal.Tasks == null || journal.Categories == null ||
-            uid == null && (journal.Pending.Count != 0 || journal.Conflicts.Count != 0 || journal.Revoked) ||
+            uid == null && (journal.Pending.Count != 0 || journal.Conflicts.Count != 0 || journal.Revoked || journal.LegacyPendingHeld ||
+                journal.LegacyResumeRequested || journal.ArchivedLegacyReceipt != null) ||
             !journal.Tasks.All(Valid) || !journal.Categories.All(Valid) ||
             !journal.Pending.All(Valid) || !journal.Conflicts.All(Valid) ||
             !journal.Pending.Select(entry => entry.Sequence).SequenceEqual(journal.Pending.Select(entry => entry.Sequence).Distinct().Order()) ||
@@ -172,6 +176,39 @@ internal sealed class TodoStore(string root, string? uid, Action? checkSession =
     }
 
     internal void Save(TodoChange change) => Change(state => { Append(state, change); return true; });
+
+    internal void RequestLegacyResume() => Change(state =>
+    {
+        if (!state.LegacyPendingHeld || state.LegacyResumeRequested || state.Revoked) return false;
+        return state.LegacyResumeRequested = true;
+    });
+
+    internal void ResumeLegacy(string client, TodoFirestore.Receipt receipt) => Change(state =>
+    {
+        if (!state.LegacyPendingHeld || !state.LegacyResumeRequested || state.Revoked || state.ClientId != client) return false;
+        var previousSequence = state.Pending.Count == 0 ? state.Sequence : state.Pending[0].Sequence - 1;
+        state.ArchivedLegacyReceipt = new(client, previousSequence, receipt.Sequence, receipt.Result);
+        var old = new TodoJournal();
+        foreach (var entry in TodoProfileMigration.ReadHeldOperations(state.ExcludedLegacyRows, previousSequence))
+        {
+            if (entry.Sequence > receipt.Sequence || entry.Sequence == receipt.Sequence && receipt.Result == "conflict")
+                old.Apply(entry.Change);
+        }
+        foreach (var category in old.Categories)
+        {
+            var dependents = old.Tasks.Where(task => task.CategoryId == category.Id)
+                .Select(task => task with { Id = Guid.NewGuid().ToString() }).ToList();
+            state.Conflicts.Add(new(++state.Sequence, TodoChange.Create(category), dependents, LegacyCopy: true));
+        }
+        foreach (var task in old.Tasks.Where(task => old.Categories.All(category => category.Id != task.CategoryId)))
+            state.Conflicts.Add(new(++state.Sequence, TodoChange.Create(task), LegacyCopy: true));
+
+        // Every new edit was saved locally while sending was suspended. Keep its identity and order,
+        // and retire the previous receipt address without advancing or overwriting it.
+        state.ClientId = Guid.NewGuid().ToString();
+        state.LegacyPendingHeld = state.LegacyResumeRequested = false;
+        return true;
+    });
 
     internal void Deny() => Change(state =>
     {
@@ -238,6 +275,11 @@ internal sealed class TodoStore(string root, string? uid, Action? checkSession =
     {
         var conflict = state.Conflicts.FirstOrDefault(item => item.Sequence == sequence);
         if (conflict == null || state.Revoked) return false;
+        if (!copy && conflict.LegacyCopy)
+        {
+            state.Conflicts.Remove(conflict);
+            return true;
+        }
         var stamp = DateTimeOffset.UtcNow.ToString("O");
         var id = Guid.NewGuid().ToString();
         var categoryId = "";

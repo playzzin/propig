@@ -110,13 +110,12 @@ internal static class TodoProfileMigration
 
         journal.Tasks = ReadRows<QuickTodo>("tasks", TodoStore.Valid);
         journal.Categories = ReadRows<QuickTodoCategory>("categories", TodoStore.Valid);
-        journal.Conflicts = ReadRows<TodoOperation>("conflicts", item => TodoStore.Valid(item) && item!.Sequence <= sequence, ReadOperation);
+        journal.Conflicts = ReadRows<TodoOperation>("conflicts", item => TodoStore.Valid(item) && (uid == null || item!.Sequence <= sequence), ReadOperation);
         var conflictSequences = Array("conflicts").Where(item => item.ValueKind == JsonValueKind.Object &&
             item.TryGetProperty("sequence", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out _))
             .Select(item => item.GetProperty("sequence").GetInt64()).ToHashSet();
         var pendingRows = Array("pending");
-        if (uid == null && (pendingRows.Length != 0 || journal.Conflicts.Count != 0 ||
-            journal.ExcludedLegacyRows.Keys.Any(key => key.StartsWith("conflicts[", StringComparison.Ordinal))))
+        if (uid == null && (pendingRows.Length != 0 || journal.Conflicts.Count != 0))
             throw new InvalidDataException("게스트 저널에 계정 대기 작업이 있어요.");
 
         long previous = 0;
@@ -158,6 +157,21 @@ internal static class TodoProfileMigration
             }
             return items;
         }
+    }
+
+    internal static IEnumerable<TodoOperation> ReadHeldOperations(Dictionary<string, string> rows, long previousSequence)
+    {
+        // The index is the source queue order. Treat ambiguous duplicate sequences as raw-only
+        // records so a copy never applies two alternatives for one original operation.
+        var operations = new List<TodoOperation>();
+        for (var index = 0; rows.TryGetValue($"pending[{index}]", out var raw); index++)
+        {
+            using var item = JsonDocument.Parse(raw);
+            var entry = ReadOperation(item.RootElement);
+            if (TodoStore.Valid(entry) && entry!.Sequence <= previousSequence) operations.Add(entry);
+        }
+        var unique = operations.GroupBy(entry => entry.Sequence).Where(group => group.Count() == 1).Select(group => group.Key).ToHashSet();
+        return operations.Where(entry => unique.Contains(entry.Sequence));
     }
 
     private static TodoOperation? ReadOperation(JsonElement row)
