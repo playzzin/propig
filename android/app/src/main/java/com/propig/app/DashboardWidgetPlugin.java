@@ -30,6 +30,15 @@ public final class DashboardWidgetPlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * 관심 종목 snapshot built by the dashboard from quotes it already received: the watch list, names, closes,
+     * changes and the receive time. The native side keeps only those allow-listed fields (MarketLogic.sanitize).
+     */
+    @PluginMethod public void publishMarket(PluginCall call) {
+        GeuttunWidgets.publishMarket(getContext(), call.getString("uid"), call.getData().toString());
+        call.resolve();
+    }
+
     /** Native device ID and app version for users/{uid}/devices (adopts the dashboard's earlier ID once). */
     @PluginMethod public void device(PluginCall call) {
         String uid = call.getString("uid");

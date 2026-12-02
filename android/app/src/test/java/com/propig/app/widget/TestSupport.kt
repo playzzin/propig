@@ -14,6 +14,17 @@ class FakeSource : WidgetDataSource {
     var habitDay = HabitDay("", emptyList(), emptySet(), emptySet())
     var memos = mutableListOf<MemoNote>()
     var weather = Weather("47108", "서울", emptyList())
+    /** The account's 관심 종목 list (`propigStore/marketView`). There is deliberately no quote call to fake. */
+    var watchlist = MarketLogic.watchlist(null)
+    var watchlistReads = 0
+    /** Runs while the list read is in flight (another publish, a sign-out); may throw to fail the read. */
+    var duringWatchlistRead: (suspend () -> Unit)? = null
+    /** `marketView.revision` of the list read, and whether Firestore answered from its device cache. */
+    var watchlistRevision = 0L
+    var watchlistFromCache = false
+    /** Per-read answers and gates (read number from 1), to overlap reads and choose which one ends first. */
+    var listForRead: ((Int) -> MarketList)? = null
+    var readGate: (suspend (Int) -> Unit)? = null
     val writes = mutableListOf<String>()
     val missing = mutableSetOf<String>()
     /** Memo appends already applied, keyed by queue action ID (the server's receipt documents). */
@@ -39,6 +50,15 @@ class FakeSource : WidgetDataSource {
     override suspend fun habits(uid: String, date: String) = network().let { Fetched(habitDay.copy(date = date), false) }
     override suspend fun memos(uid: String) = network().let { Fetched(memos.toList(), false) }
     override suspend fun weather(uid: String, now: Long) = network().let { Fetched(weather, false) }
+    override suspend fun marketWatchlist(uid: String): Fetched<MarketList> {
+        network()
+        val index = ++watchlistReads
+        val read = listForRead?.invoke(index) ?: MarketList(watchlist, watchlistRevision)
+        val fromCache = watchlistFromCache
+        readGate?.invoke(index)
+        duringWatchlistRead?.invoke()
+        return Fetched(read, fromCache)
+    }
 
     override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) {
         network()
@@ -84,9 +104,14 @@ object TestGraph {
         source.tasks.clear(); source.memos.clear(); source.writes.clear(); source.missing.clear(); source.receipts.clear()
         source.loseNextReply = false; source.writeDelay = 0
         source.habitDay = HabitDay("", emptyList(), emptySet(), emptySet())
+        source.watchlist = MarketLogic.watchlist(null); source.watchlistReads = 0; source.duringWatchlistRead = null
+        source.watchlistRevision = 0; source.watchlistFromCache = false
+        source.listForRead = null; source.readGate = null
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }
         WidgetGraph.clock = { NOW }
+        rechecks = 0
+        WidgetGraph.marketRecheck = { rechecks++ }
         WidgetStore(context).setOwner("uid-a")
         WidgetStore(context).clearAccountData()
         return context
@@ -96,6 +121,9 @@ object TestGraph {
      * 2026-12-02 09:00 KST = 00:00 UTC, a fixed instant (a Wednesday in both zones). It must not depend on the
      * machine's zone: the weather fixtures are KST timestamps and CI runs in UTC.
      */
+    /** Server re-reads of the 관심 종목 list that were requested (WidgetGraph.marketRecheck). */
+    var rechecks = 0
+
     val NOW: Long = java.time.Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()
     const val WRITE_TIMEOUT_FOR_TESTS = 20_000L
     const val TODAY = "2026-12-02"

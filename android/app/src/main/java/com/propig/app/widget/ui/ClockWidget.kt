@@ -112,14 +112,24 @@ fun ClockContent(context: Context, palette: WidgetPalette, size: WidgetSize, sta
     }
 }
 
+/** Date line formats of the 2×2 clock: short weekday (E) in both hour formats. */
+const val SQUARE_DATE_12H = "a M/d E"
+const val SQUARE_DATE_24H = "M/d E"
+/** 4×2 and 4×4 (and widget_clock_time.xml): the full weekday. */
+const val LONG_DATE = "M월 d일 EEEE"
+
 /** The time itself is a RemoteViews TextClock so it ticks without waking the app. */
-private fun clockViews(context: Context, palette: WidgetPalette, timeSp: Float, size: WidgetSize): RemoteViews {
+internal fun clockViews(context: Context, palette: WidgetPalette, timeSp: Float, size: WidgetSize): RemoteViews {
     val views = RemoteViews(context.packageName, R.layout.widget_clock_time)
     views.setTextViewTextSize(R.id.widget_clock_time, TypedValue.COMPLEX_UNIT_SP, timeSp)
-    // 2x1: digits only. 2x2 (~94dp inside): AM/PM moves to the start of the date line so the digits keep their room.
+    // 2x1: digits only. 2x2 (~94dp inside): AM/PM moves to the start of the date line so the digits keep their room,
+    // and the date is short in both hour formats. The 24-hour format kept the long "M월 d일 EEEE", so an English
+    // weekday ("Wednesday") was squeezed on 2x2.
     views.setViewVisibility(R.id.widget_clock_date, if (size == WidgetSize.SMALL) View.GONE else View.VISIBLE)
     views.setViewVisibility(R.id.widget_clock_ampm, if (size == WidgetSize.SMALL || size == WidgetSize.SQUARE) View.GONE else View.VISIBLE)
-    if (size == WidgetSize.SQUARE) views.setCharSequence(R.id.widget_clock_date, "setFormat12Hour", "a M/d E")
+    // Set for every size: a host may re-apply these views onto the ones it inflated for another size.
+    views.setCharSequence(R.id.widget_clock_date, "setFormat12Hour", if (size == WidgetSize.SQUARE) SQUARE_DATE_12H else LONG_DATE)
+    views.setCharSequence(R.id.widget_clock_date, "setFormat24Hour", if (size == WidgetSize.SQUARE) SQUARE_DATE_24H else LONG_DATE)
     val (day, night) = palette.textPair
     for (id in intArrayOf(R.id.widget_clock_time, R.id.widget_clock_ampm, R.id.widget_clock_date)) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) views.setColorInt(id, "setTextColor", day, night)

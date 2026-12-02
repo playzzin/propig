@@ -30,6 +30,12 @@ data class WidgetPalette(
     val border: ColorProvider,
     val danger: ColorProvider,
     val warning: ColorProvider,
+    /**
+     * 관심 종목 rise and fall: the Korean convention, red (danger) up and blue (info) down. Both are AA text pairs
+     * on the surface in `npm run verify:tokens`, and the widget always adds ▲/▼ so colour is never the only cue.
+     */
+    val up: ColorProvider,
+    val down: ColorProvider,
     /** Raw day/night pairs for RemoteViews that Glance does not draw (the clock). */
     val textPair: Pair<Int, Int>,
 )
@@ -55,6 +61,8 @@ object WidgetPalettes {
             border = pair(R.color.geuttun_paper_border_strong, R.color.geuttun_neon_glass_border_strong),
             danger = pair(R.color.geuttun_paper_danger, R.color.geuttun_neon_glass_danger),
             warning = pair(R.color.geuttun_paper_warning, R.color.geuttun_neon_glass_warning),
+            up = pair(R.color.geuttun_paper_danger, R.color.geuttun_neon_glass_danger),
+            down = pair(R.color.geuttun_paper_info, R.color.geuttun_neon_glass_info),
             textPair = context.getColor(R.color.geuttun_paper_text) to context.getColor(R.color.geuttun_neon_glass_text),
         )
     }
@@ -73,6 +81,8 @@ object WidgetPalettes {
             border = pair(android.R.color.system_neutral2_500, android.R.color.system_neutral2_400),
             danger = pair(R.color.geuttun_paper_danger, R.color.geuttun_neon_glass_danger),
             warning = pair(R.color.geuttun_paper_warning, R.color.geuttun_neon_glass_warning),
+            up = pair(R.color.geuttun_paper_danger, R.color.geuttun_neon_glass_danger),
+            down = pair(R.color.geuttun_paper_info, R.color.geuttun_neon_glass_info),
             textPair = context.getColor(android.R.color.system_neutral1_900) to context.getColor(android.R.color.system_neutral1_50),
         )
     }

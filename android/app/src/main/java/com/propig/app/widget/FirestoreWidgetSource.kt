@@ -86,6 +86,15 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
         return Fetched(weather, false)
     }
 
+    override suspend fun marketWatchlist(uid: String): Fetched<MarketList> {
+        // The same document and rules as the web's useMarketView; only the chosen instrument is read.
+        val doc = timed(READ_TIMEOUT) { user(uid).collection("propigStore").document("marketView").get().await() }
+        val selected = MarketLogic.instrument(doc.get("instrument") as? Map<*, *>) ?: MarketLogic.INDICES[0]
+        // `revision` is raised by every web write of this document (dashboardPreferences.ts); 0 before the first one.
+        val revision = (doc.get("revision") as? Number)?.toLong()?.takeIf { it >= 0 } ?: 0L
+        return Fetched(MarketList(MarketLogic.watchlist(selected), revision), doc.metadata.isFromCache)
+    }
+
     override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) = write {
         user(uid).collection("todoListTasks").document(taskId).update(
             "completedDates", if (done) FieldValue.arrayUnion(dateKey) else FieldValue.arrayRemove(dateKey),

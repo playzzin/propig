@@ -30,6 +30,9 @@ object WidgetRepository {
         val app = context.applicationContext
         val store = WidgetStore(app)
         val uid = WidgetGraph.uid(app)
+        // Every result below is stored only if this account and sign-in are still the active ones (checked under the
+        // store's lock), so a slow read never reaches another account or a later sign-in of the same account.
+        val session = store.session()
         val installed = if (onlyInstalled) WidgetUpdater.installedKinds(app).flatMap { it.dataScopes }.toSet() else RefreshScopes.ALL_DATA
         val wanted = scopes.intersect(installed)
         var retry = false
@@ -45,12 +48,29 @@ object WidgetRepository {
                         "habit" -> source.habits(uid, today).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
                         "memo" -> source.memos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("notes", JSONArray(it.value.map(MemoNote::toJson)))) }
                         "weather" -> source.weather(uid, now).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
+                        // Only the list is read. It is applied to the snapshot stored when the read ends (see below).
+                        "market" -> {
+                            // Numbered when it starts: of two reads that disagree at one revision, the later one wins.
+                            val ticket = store.nextMarketTicket()
+                            val read = source.marketWatchlist(uid)
+                            val before = store.entry(scope, uid)?.toJson()?.toString()
+                            var conflict = false
+                            // A device-cache answer only shows 오프라인 (and fills an empty widget); see reconcile.
+                            val stored = store.updateMarket(uid, session, now, read.fromCache) { previous ->
+                                conflict = MarketLogic.readConflicts(previous, read.value, read.fromCache)
+                                MarketLogic.reconcile(previous, read.value, read.fromCache, ticket)
+                            }
+                            if (stored && before != store.entry(scope, uid)?.toJson()?.toString()) changed += scope
+                            // An older client's selection made two server answers disagree, applied or not: ask the
+                            // server once more now. A re-read that agrees with the stored list schedules nothing.
+                            if (stored && conflict) WidgetGraph.marketRecheck(app)
+                            null
+                        }
                         else -> null
                     }
                     // The account may have changed while reading; the entry is keyed by uid and would be ignored anyway.
-                    if (entry != null && WidgetGraph.uid(app) == uid) {
-                        val previous = store.entry(scope, uid)
-                        store.putEntry(scope, entry)
+                    val previous = if (entry != null) store.entry(scope, uid) else null
+                    if (entry != null && store.putIfActive(scope, entry, session)) {
                         // A push echoing this device's own tap brings the same data: skip the redraw so nothing flickers.
                         if (previous?.payload?.toString() != entry.payload?.toString() || previous?.offline != entry.offline ||
                             previous.error != entry.error) changed += scope
@@ -61,7 +81,8 @@ object WidgetRepository {
                     val permanent = error is PermanentWidgetError ||
                         (error as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
                     if (!permanent) retry = true
-                    store.markFailure(scope, uid, offline = !permanent, error = if (permanent) LOAD_ERROR else null)
+                    // A read of an account that signed out meanwhile must not mark the new account's cache.
+                    store.markFailure(scope, uid, session, offline = !permanent, error = if (permanent) LOAD_ERROR else null)
                     changed += scope
                 }
             }
@@ -132,6 +153,16 @@ object WidgetRepository {
 
     fun weatherState(context: Context): WidgetState<Weather> =
         state(context, "weather") { uid, _ -> WidgetStore(context).weather(uid) ?: Weather("", "", emptyList()) }
+
+    /** 관심 종목: the stored snapshot through this widget's settings. No quote is requested here. */
+    fun marketState(context: Context, appWidgetId: Int): WidgetState<MarketView> {
+        val store = WidgetStore(context)
+        val config = store.config(appWidgetId)
+        return state(context, "market") { uid, entry ->
+            val snapshot = store.marketSnapshot(uid) ?: MarketSnapshot(emptyList(), emptyList(), false)
+            MarketLogic.view(snapshot, config.marketHidden.orEmpty(), config.marketLimit, WidgetGraph.clock(), entry.offline)
+        }
+    }
 
     /** The 1.1 habit selection made in HabitsActivity, used by widgets without their own selection. */
     fun legacySelection(context: Context): List<String>? {

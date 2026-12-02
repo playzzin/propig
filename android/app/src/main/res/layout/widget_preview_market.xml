@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget picker preview (Android 12+). Static sample content; no account data or quotes. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_preview_background" android:orientation="vertical" android:padding="12dp">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="6dp"
+        android:text="관심 종목" android:textColor="@color/geuttun_color_text" android:textSize="15sp" android:textStyle="bold" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="코스피  ▲0.52%" android:textColor="@color/geuttun_color_danger" android:textSize="14sp" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="코스닥  ▼0.31%" android:textColor="@color/geuttun_color_info" android:textSize="14sp" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp"
+        android:text="오후 3:12 기준" android:textColor="@color/geuttun_color_text_secondary" android:textSize="12sp" />
+</LinearLayout>
