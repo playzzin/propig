@@ -32,7 +32,7 @@
 - [ ] 최신 `develop` CI(`CI`·`Habit store packages`) 통과, 미리보기 `Cloud preview QA` 통과.
 - [ ] 에뮬레이터 검사 통과(로컬 또는 CI): `verify-geuttun-change-requests-emulator.mjs`, `verify-geuttun-control-tower-emulator.mjs`, `verify-geuttun-widget-push-emulator.mjs`, `verify-geuttun-android-widgets-emulator.mjs`, `verify-device-registry-emulator.mjs`.
 - [ ] `npm run verify:firestore-boundary`, `npm run verify:deployment-boundary`, `node scripts/verify-firebase-deploy-functions.mjs`, `node scripts/verify-geuttun-guide.mjs` 통과.
-- [ ] 7절 실기 QA 중 ‘배포 전’ 항목 통과. 이때 Windows는 격리 테스트 설치본과 에뮬레이터를 사용할 수 있다. Store 서명 설치본이 필요한 ‘Store 후보’ 항목(Q3–Q5, Q24–Q28)은 A3 및 운영 확인 뒤 A10a의 후보로 실행하고 A10b 전에 통과한다.
+- [ ] 7절 실기 QA 중 ‘배포 전’ 항목 통과. 이때 Windows는 격리 테스트 설치본과 에뮬레이터를 사용할 수 있다. Store 서명 설치본이 필요한 ‘Store 후보’ 항목(Q3–Q5, Q24–Q29)은 A3 및 운영 확인 뒤 A10a의 후보로 실행하고 A10b 전에 통과한다.
 
 ## 3. 운영 배포 순서
 
@@ -218,6 +218,7 @@ firebase deploy --only firestore:rules --project propig-63524
 | Q26 | Windows | 달력 실기·접근성 | Store 후보, 너비 240 DIP, 125·150·175%와 혼합 DPI, OS 고대비, Narrator 또는 NVDA | 테마·글꼴 변경, 키보드로 월 이동, 실제 절전 복귀와 시각·표준시간대 변경 | 날짜·포커스 식별, 맨 아래 주까지 탐색 가능, 복귀 날짜와 월 이동 낭독이 동작 | Store 후보 | Codex | |
 | Q27 | 관제탑 | 웹 → Windows·Android → 웹 | 같은 승인된 테스트 계정, 설치된 Store 후보와 Play 내부 테스트 빌드 | 두 기기에 같은 시나리오로 지원하는 설정을 요청한다. Windows에서 배치·테마·조합의 합친 요청, 잠금·버전 충돌·오프라인 재연결·중복을 확인한다 | 기기별 요청 ID가 웹·기기에서 일치, 합친 Windows 요청에 적용 결과 하나와 한 번 증가한 버전, 거절 시 설정 유지 | Store 후보 | Codex·Claude | |
 | Q28 | Windows | MiraBox·기존 PC 위젯 | Store 후보, 격리 프로필 | MiraBox 온라인·오프라인 화면과 시스템·PC 위젯을 열고 웹 연결을 확인 | 기존 표시·포커스·설정 정상, 오프라인 재실행 후 저장값 복원 | Store 후보 | Codex | |
+| Q29 | Windows | AI 사용량 실기 | 이전 Store 설치본과 후보, 격리 Windows 테스트 프로필, 검수용 Codex CLI·Claude Code·Antigravity와 ProPig 테스트 계정 | 공유 항목과 상태줄 설정을 기록하고 업데이트한다. CLI·상태줄과 수집값을 대조하고 좁은 창의 Tab·마우스·OS 고대비, 접기·숨김·오프라인 재실행을 확인한다. 공유와 Claude Code 상태줄을 각각 켜고 해제한 뒤 로그아웃·게스트를 확인한다 | 잔여량·초기화·측정 시각과 Codex·Claude 7일 기록이 원본과 일치함. 포커스·캐럿 표시, 숨긴 창의 조회 중단, 재실행 뒤 배치 복원. 업데이트 전의 공유 선택·상태줄 연결 유지, 웹에는 선택한 항목만 표시. 연결한 상태줄이 동작하고 해제 뒤 다른 설정값이 보존됨. 로그아웃·게스트 상태에서 수집 및 새 공유 전송 0건 | Store 후보 | Codex | |
 
 ## 8. 출시 뒤
 
