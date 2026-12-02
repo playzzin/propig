@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { indices, type Instrument } from '../market/marketData';
 import { getDashboardPlatform, publishMobileMarket } from './mobileDashboardWidget';
-import { buildMobileMarketSnapshot, type QuoteResult } from './mobileMarketSnapshot';
+import { buildMobileMarketSnapshot, nativeMarketPayload, type QuoteResult } from './mobileMarketSnapshot';
 
 /**
  * Android: after the market dashboard receives quotes, or its watch list changes, sends a key-free snapshot to the
@@ -14,6 +14,6 @@ export function useMobileMarketSnapshot(uid: string | null, selected: Instrument
   useEffect(() => {
     if (!uid || getDashboardPlatform() !== 'android') return;
     const snapshot = buildMobileMarketSnapshot([selected, ...indices], [chosen, kospi, kosdaq], Date.now());
-    if (snapshot) void publishMobileMarket(uid, snapshot);
+    if (snapshot) void publishMobileMarket(uid, nativeMarketPayload(snapshot));
   }, [uid, selected, chosen, kospi, kosdaq]);
 }

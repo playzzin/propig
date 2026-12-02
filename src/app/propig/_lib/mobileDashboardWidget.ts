@@ -1,6 +1,6 @@
 import type { CapacitorGlobal } from '@capacitor/core';
 import { isWindowsDashboard, isWindowsMenuWidget } from '@/lib/desktopWorkspaceRoute';
-import { nativeMarketPayload, type MobileMarketSnapshot } from './mobileMarketSnapshot';
+import type { MobileMarketSnapshot } from './mobileMarketSnapshot';
 
 export interface MobileWidgetSnapshot {
   date: string;
@@ -105,13 +105,13 @@ export function publishMobileWidget(uid: string, snapshot: MobileWidgetSnapshot)
 
 /**
  * Android: hands the 관심 종목 home widget the quotes this dashboard already received (watch list, names, closes,
- * changes, receive time). No service key, account token or raw response is passed, and the widget never requests
- * quotes itself. Sign-out and account changes clear it through setAccount.
+ * changes, receive time). [payload] must come from `nativeMarketPayload` (useMobileMarketSnapshot), so no service
+ * key, account token or raw response is passed; the native side filters with the same allow-list again. The
+ * widget never requests quotes itself. Sign-out and account changes clear it through setAccount.
  */
-export function publishMobileMarket(uid: string, snapshot: MobileMarketSnapshot): Promise<void> {
+export function publishMobileMarket(uid: string, payload: MobileMarketSnapshot): Promise<void> {
   if (getDashboardPlatform() !== 'android' || !uid || uid !== activeUid) return Promise.resolve();
   const expected = revision;
-  const payload = nativeMarketPayload(snapshot);
   return enqueue(async widget => {
     if (expected !== revision) return;
     await confirmAccount(widget, uid, expected);

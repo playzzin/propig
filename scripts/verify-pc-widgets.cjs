@@ -755,7 +755,18 @@ function marketFixture(auth, host) {
       return () => changes.removeEventListener(scope, read);
     },
   };
+  // The 관심 종목 widget hook with the Android bridge recorded: what it would hand the home widget.
+  const published = [];
+  const mobileMarket = load('../_lib/mobileMarketWidget.ts', {
+    '../market/marketData': data,
+    './mobileMarketSnapshot': load('../_lib/mobileMarketSnapshot.ts'),
+    './mobileDashboardWidget': {
+      getDashboardPlatform: () => 'android',
+      async publishMobileMarket(uid, payload) { published.push({ uid, payload: JSON.parse(JSON.stringify(payload)) }); },
+    },
+  });
   const Market = load('../market/MarketDashboard.tsx', {
+    '@/app/propig/_lib/mobileMarketWidget': mobileMarket,
     '@/lib/desktopWorkspaceRoute': host,
     '@/contexts/AuthContext': { useAuth: () => auth },
     '@/app/propig/_lib/dashboardPreferences': { useMarketView: () => ({ instrument: data.indices[0], months: 3, mode: 'line', ready: true }) },
@@ -783,13 +794,13 @@ function marketFixture(auth, host) {
       },
     },
   }).default;
-  return { Market, connection, requests, storageCalls, linked };
+  return { Market, connection, requests, storageCalls, linked, published };
 }
 
 async function checkMarketReconnect() {
   const auth = { currentUser: null, loading: true };
   const host = { isWindowsDashboard: false, isWindowsMenuWidget: false };
-  const { Market, connection, requests, storageCalls, linked } = marketFixture(auth, host);
+  const { Market, connection, requests, storageCalls, linked, published } = marketFixture(auth, host);
   const accountKey = 'fixture-first-account', secondKey = 'fixture-second-account', guestKey = 'fixture-guest-market';
   let view, compact = false;
   const render = () => element(Market, { compact });
@@ -965,6 +976,17 @@ async function checkMarketReconnect() {
     assert.equal(inputs('checkbox').length, 1);
     assert.equal(inputs('checkbox')[0].props.checked, false, 'account sharing in a detached dashboard requires consent');
     assert.equal(storageCalls.length, beforeDashboardWidget, 'a detached InPrivate dashboard never reads a permanent device key');
+
+    // 관심 종목 widget: signed-in sessions hand over received quotes only, never a key, and guests nothing.
+    assert(published.length > 0, 'a signed-in Android dashboard publishes the widget snapshot');
+    assert(published.every(entry => entry.uid !== null), 'a guest session publishes nothing');
+    const handed = JSON.stringify(published.map(entry => entry.payload));
+    for (const key of [accountKey, secondKey, guestKey]) assert(!handed.includes(key), 'no service key reaches the widget');
+    for (const entry of published) {
+      assert.deepEqual(Object.keys(entry.payload).sort(), ['failed', 'quotedAt', 'quotes', 'watchlist']);
+      assert.deepEqual(entry.payload.watchlist.map(item => item.code), ['KOSPI', 'KOSDAQ']);
+    }
+    assert(published.some(entry => entry.payload.quotes.some(quote => quote.code === 'KOSPI' && quote.close === 1234.5)));
   } finally {
     await act(async () => view.unmount());
     delete window.chrome;
