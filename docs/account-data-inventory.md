@@ -2,7 +2,12 @@
 
 계정 삭제(Play 정책 필수, 출시 점검표 A7)의 범위를 정하기 위한 목록이다. **운영 데이터는 읽지 않았다.** 코드(`src/**`, `functions/src/**`, `apps/habit-windows/**`, `android/**`), `firestore.rules`, `storage.rules`, `docs/**`만 근거로 했다. 처리 방식은 **제안**이며 오너가 정한다.
 
-ProPig의 Firebase 계정은 corp·blog·shop·admin·ERP·스토리보드·영상·그뚠이 함께 쓴다. 계정 삭제는 모든 제품의 데이터를 지운다.
+ProPig의 Firebase 계정은 corp·blog·shop·admin·ERP·스토리보드·영상·그뚠이 함께 쓴다. 그래서 두 가지를 나눠서 정한다.
+
+- **공용 로그인 종료**: Firebase Authentication 사용자를 지우면 모든 ProPig 사이트와 그뚠뎃·그뚠앱의 로그인이 함께 끝난다(1절). 되돌릴 수 없다.
+- **제품별 데이터 제거**: Firestore·Storage의 데이터는 제품마다 경로가 다르다(2~4절). 계정 전체 삭제라면 모두 지우고, 특정 제품만 그만 쓰는 경우라면 로그인은 남기고 그 제품의 경로만 지울 수 있다. 어느 쪽을 제공할지는 오너 결정(31번)이다.
+
+Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된다고 안내한다. 그 화면은 요청할 수 있는 범위(계정 전체·데이터만), 처리 기간, 법령·회계 등으로 보관하는 예외를 알려야 한다. [Google Play 계정 삭제 요건](https://support.google.com/googleplay/android-developer/answer/13327111)
 
 ## 처리 방식
 
@@ -83,9 +88,14 @@ ProPig의 Firebase 계정은 corp·blog·shop·admin·ERP·스토리보드·영�
 
 | 위치 | 내용 | 처리 |
 | --- | --- | --- |
-| 그뚠뎃 `widget-state.json`, 계정별 메모·할 일 저널, DPAPI 보관 갱신 토큰, WebView2 프로필 | 배치, 오프라인 편집, 로그인 | Auth 삭제로 토큰이 끊긴 뒤 다음 실행에서 로그아웃 처리. 로컬 파일 정리는 앱 쪽 작업(오너 결정). 앱 제거 때 지워진다 |
+| 그뚠뎃 로그인 세션 파일(DPAPI로 암호화한 갱신 토큰) | 로그인 | 로그아웃(`FirebaseHabits.SignOut`)이 이 파일만 지운다. Auth 삭제 뒤에는 다음 갱신이 거부되어 연결 확인 안내가 뜬다 |
+| 그뚠뎃 게스트 기록, 계정별 습관 장부, 메모·할 일 저널(대기 편집, 충돌·복구 사본, `UnreadableLegacyUtf16` 원문), `widget-state.json`(배치), `WidgetPresets/`(조합) | 오프라인 편집, 배치 | 로그아웃해도 남는다(다시 로그인하면 이어짐). 계정 삭제 때 이 PC의 계정별 파일을 지울지는 앱 쪽 작업(오너 결정) |
+| 그뚠뎃 이전 버전 WebView2 프로필(이관 원본) | 이관 전 메모·할 일 원본 | 이관 뒤에도 키와 값을 그대로 둔다(`docs/geuttun-windows-resident-widget-handoff.md`). 정리 시점은 오너 결정 |
+| (#161이 출시 범위에 들어오면) 그뚠뎃 국내 증시 프로필별 시세 캐시 | 종목·종가·수신 시각. 인증키 없음 | 게스트·UID별로 분리. 계정 삭제 때 함께 지울지 결정 |
 | 그뚠앱 위젯 캐시·대기열·`geuttun-device`, WebView 저장소 | 위젯 표시값, 대기 쓰기 | 로그아웃(`DashboardWidget.signOut`)·계정 변경 때 지운다. 삭제 흐름은 마지막에 로그아웃을 부르게 한다 |
-| 웹 브라우저 localStorage·IndexedDB(`geuttun-market` 암호화 시세 키 등) | 화면 설정, 시세 키 | 삭제 화면에서 로그아웃과 함께 지운다 |
+| 웹 브라우저 사이트 데이터: localStorage·IndexedDB(`geuttun-market` 암호화 시세 키 등), 분석 쿠키 | 화면 설정, 시세 키, 분석 ID | 삭제 화면에서 로그아웃과 함께 지운다. 브라우저 사이트 데이터는 Windows·Android 앱 데이터와 저장 위치가 다르다 |
+
+**설치 제거 때 무엇이 지워지는지는 아직 확정하지 않았다.** MSIX(Store·직접 설치)와 Play 설치, 사용자 데이터 폴더 위치에 따라 남는 파일이 다를 수 있으므로, 설치 형태별로 제거 후 남는 파일을 실기에서 확인한 뒤 이 표와 개인정보처리방침에 적는다.
 
 ## 6. 외부 서비스
 
