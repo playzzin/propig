@@ -30,10 +30,10 @@ export interface MobileMarketSnapshot {
   /** 이번에 끝난 요청 중 유효한 시세를 주지 못한 것이 있음(인증 거절, 오프라인, 빈 응답) */
   failed: boolean;
   /**
-   * 이 대시보드가 서버에서 확인한 관심 목록이 직전에 넘긴 것과 달라 목록을 바꾸라고 알림. false면 시세만 넘기며,
-   * 위젯은 이미 가진(다른 기기에서 바뀐 더 새로운) 목록을 그대로 둔다.
+   * 이 대시보드가 보여 주는 관심 목록의 서버 revision(`marketView.revision`). 서버에서 확인되지 않은 목록(첫 표시의
+   * 기기 캐시, 오프라인 복원)은 -1이다. 위젯은 더 높은 revision일 때만 목록을 바꾸고 시세는 언제나 합친다.
    */
-  listChanged?: boolean;
+  listRevision?: number;
 }
 
 type Item = { kind: 'index' | 'stock'; code: string; name: string };
@@ -51,19 +51,7 @@ function finite(value: unknown): value is number {
 }
 
 const arrivals = new WeakMap<object, number>();
-const claimed = new Map<string, string>();
 
-/**
- * [uid]의 관심 목록이 서버에서 확인된 값([confirmed])이고 이 대시보드가 직전에 넘긴 목록과 다를 때만 true.
- * 확인되지 않은 캐시 값이나 같은 목록으로 지수만 새로 받은 게시는 목록을 바꾸지 않는다.
- */
-export function claimsListChange(uid: string, watchlist: readonly { code: string }[], confirmed: boolean): boolean {
-  if (!confirmed) return false;
-  const key = watchlist.map(item => item.code).join(',');
-  if (claimed.get(uid) === key) return false;
-  claimed.set(uid, key);
-  return true;
-}
 
 /**
  * 결과 객체를 처음 본 시각. 같은 결과(다시 받지 않은 지수 등)는 다음 게시에서도 같은 시각을 돌려준다.
@@ -108,6 +96,6 @@ export function nativeMarketPayload(snapshot: MobileMarketSnapshot): MobileMarke
     quotes: snapshot.quotes.map(({ code, close, change, date, quotedAt }) => ({ code, close, change, date, quotedAt })),
     quotedAt: snapshot.quotedAt,
     failed: snapshot.failed === true,
-    listChanged: snapshot.listChanged === true,
+    listRevision: Number.isSafeInteger(snapshot.listRevision) && (snapshot.listRevision ?? -1) >= 0 ? snapshot.listRevision : -1,
   };
 }

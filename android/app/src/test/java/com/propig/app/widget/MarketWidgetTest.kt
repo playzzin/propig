@@ -51,7 +51,7 @@ class MarketWidgetTest {
             assertFalse("cache must not contain $forbidden: $raw", raw.contains(forbidden))
         }
         val payload = WidgetStore(context).entry("market", "uid-a")!!.payload!!
-        assertEquals(setOf("watchlist", "quotes", "failed", "generation"), payload.keys().asSequence().toSet())
+        assertEquals(setOf("watchlist", "quotes", "failed", "generation", "revision"), payload.keys().asSequence().toSet())
         assertEquals(setOf("code", "name", "kind"), payload.getJSONArray("watchlist").getJSONObject(0).keys().asSequence().toSet())
         assertEquals(setOf("code", "close", "change", "date", "quotedAt"), payload.getJSONArray("quotes").getJSONObject(0).keys().asSequence().toSet())
         assertEquals(listOf("005930", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
@@ -166,7 +166,7 @@ class MarketWidgetTest {
         TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock"))
         val newer = JSONObject()
             .put("watchlist", JSONArray(listOf(item("000660", "SK하이닉스", "stock"), item("KOSPI", "코스피", "index"), item("KOSDAQ", "코스닥", "index"))))
-            .put("quotes", JSONArray(listOf(quote("000660", 150000.0, -0.3)))).put("quotedAt", now + 1).put("listChanged", true)
+            .put("quotes", JSONArray(listOf(quote("000660", 150000.0, -0.3)))).put("quotedAt", now + 1).put("listRevision", 3)
         TestGraph.source.duringWatchlistRead = { GeuttunWidgets.storeMarket(context, "uid-a", newer.toString(), now + 1) }
         WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
         assertEquals(listOf("000660", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
@@ -187,7 +187,7 @@ class MarketWidgetTest {
         assertEquals(300.0, view.rows.first().quote!!.close, 0.0)
         assertFalse(view.offline)
         // And directly: a failure mark for another account is ignored.
-        WidgetStore(context).markFailure("market", "uid-a", offline = true, error = null)
+        WidgetStore(context).markFailure("market", "uid-a", WidgetStore(context).session(), offline = true, error = null)
         assertEquals("uid-b", WidgetStore(context).entry("market", "uid-b")!!.uid)
         assertFalse(WidgetStore(context).entry("market", "uid-b")!!.offline)
     }
@@ -236,7 +236,7 @@ class MarketWidgetTest {
 
     private fun listB() = JSONObject()
         .put("watchlist", JSONArray(listOf(item("000660", "SK하이닉스", "stock"), item("KOSPI", "코스피", "index"), item("KOSDAQ", "코스닥", "index"))))
-        .put("quotes", JSONArray(listOf(quote("000660", 333.0, 0.4)))).put("quotedAt", now).put("listChanged", true)
+        .put("quotes", JSONArray(listOf(quote("000660", 333.0, 0.4)))).put("quotedAt", now).put("listRevision", 1)
 
     /** Re-review 1: a new selection published in the same millisecond a read started still wins over that read. */
     @Test fun aSelectionInTheSameMillisecondAsAReadIsKept() = runTest {
@@ -250,21 +250,22 @@ class MarketWidgetTest {
 
     /** Re-review 1: a dashboard still on list A that only refreshes 코스피 never brings A back over a newer list B. */
     @Test fun anIndexOnlyPublishKeepsTheNewerList() = runTest {
-        GeuttunWidgets.storeMarket(context, "uid-a", snapshot().put("listChanged", true).toString(), now)
-        val listAWithNewKospi = snapshot(at = now + 2, quotes = listOf(quote("KOSPI", 2700.0, 0.9)))
+        GeuttunWidgets.storeMarket(context, "uid-a", snapshot().put("listRevision", 1).toString(), now)
+        val listAWithNewKospi = snapshot(at = now + 2, quotes = listOf(quote("KOSPI", 2700.0, 0.9))).put("listRevision", 1)
         // B was chosen on another device; the read is in flight when the dashboard (still on A) publishes 코스피.
         TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("000660", "SK하이닉스", "stock"))
+        TestGraph.source.watchlistRevision = 2
         TestGraph.source.duringWatchlistRead = { assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listAWithNewKospi.toString(), now + 2)) }
         WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
         assertEquals(listOf("000660", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
         assertEquals(2700.0, stored().quote("KOSPI")!!.close, 0.0)
         // And after the read: another index-only publish from the same dashboard keeps B.
         TestGraph.source.duringWatchlistRead = null
-        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", snapshot(at = now + 3, quotes = listOf(quote("KOSDAQ", 710.0, 0.2))).toString(), now + 3))
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", snapshot(at = now + 3, quotes = listOf(quote("KOSDAQ", 710.0, 0.2))).put("listRevision", 1).toString(), now + 3))
         assertEquals(listOf("000660", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
         assertEquals(710.0, stored().quote("KOSDAQ")!!.close, 0.0)
         // A confirmed new selection from the dashboard does replace it.
-        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", snapshot().put("listChanged", true).toString(), now + 4))
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", snapshot().put("listRevision", 3).toString(), now + 4))
         assertEquals(listOf("005930", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
     }
 
@@ -296,10 +297,90 @@ class MarketWidgetTest {
             assertFalse("fail=$fail: nothing written after sign-out: ${cache.all}", cache.contains("cache.market"))
         }
         // Directly: no failure mark without an active account, even on an empty cache.
-        WidgetStore(context).markFailure("market", "uid-a", offline = true, error = null)
+        WidgetStore(context).markFailure("market", "uid-a", WidgetStore(context).session(), offline = true, error = null)
         assertFalse(cache.contains("cache.market"))
-        assertFalse(WidgetStore(context).putIfActive("todo", CacheEntry("uid-a", now, false, null, JSONObject())))
+        assertFalse(WidgetStore(context).putIfActive("todo", CacheEntry("uid-a", now, false, null, JSONObject()), WidgetStore(context).session()))
         assertFalse(cache.contains("cache.todo"))
+    }
+
+    // ---- third PR #151 review: one source of truth for the list (server revision) and a session per sign-in ----
+
+    private fun listWith(code: String, name: String, revision: Long?, vararg quotes: JSONObject) = JSONObject()
+        .put("watchlist", JSONArray(listOf(item(code, name, "stock"), item("KOSPI", "코스피", "index"), item("KOSDAQ", "코스닥", "index"))))
+        .put("quotes", JSONArray(quotes.toList())).put("quotedAt", now).apply { if (revision != null) put("listRevision", revision) }
+
+    private suspend fun readServerList(code: String, name: String, revision: Long, fromCache: Boolean = false) {
+        TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem(code, name, "stock"))
+        TestGraph.source.watchlistRevision = revision
+        TestGraph.source.watchlistFromCache = fromCache
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+    }
+
+    /** First paint: a dashboard showing an older selection (lower revision, or not yet server-confirmed) keeps B. */
+    @Test fun firstPaintOfAnOlderSelectionKeepsTheNewerList() = runTest {
+        readServerList("000660", "SK하이닉스", revision = 6) // B, chosen on another device
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listWith("005930", "삼성전자", 5, quote("KOSPI", 2600.0, 0.1)).toString(), now))
+        assertEquals("000660", stored().watchlist.first().code)
+        assertEquals(2600.0, stored().quote("KOSPI")!!.close, 0.0) // the quotes still merge
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listWith("005930", "삼성전자", null, quote("KOSDAQ", 701.0, 0.1)).toString(), now))
+        assertEquals("000660", stored().watchlist.first().code)
+        assertEquals(701.0, stored().quote("KOSDAQ")!!.close, 0.0)
+        assertEquals(6L, stored().revision)
+    }
+
+    /** A real selection: the dashboard publishes the list at the revision its own write produced. */
+    @Test fun aRealSelectionReplacesTheList() = runTest {
+        readServerList("000660", "SK하이닉스", revision = 6)
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listWith("005930", "삼성전자", 7, quote("005930", 71500.0, 0.4)).toString(), now))
+        assertEquals("005930", stored().watchlist.first().code)
+        assertEquals(7L, stored().revision)
+        // A later read of the older revision (a slow push read) does not undo it.
+        readServerList("000660", "SK하이닉스", revision = 6)
+        assertEquals("005930", stored().watchlist.first().code)
+    }
+
+    /** Offline restore: a device-cache answer fills an empty widget, unconfirmed, and the next server read replaces it. */
+    @Test fun aCacheAnswerOnlyFillsAnEmptyWidget() = runTest {
+        readServerList("005930", "삼성전자", revision = 9, fromCache = true)
+        assertEquals("005930", stored().watchlist.first().code)
+        assertEquals(MarketSnapshot.UNCONFIRMED, stored().revision)
+        assertTrue((WidgetRepository.marketState(context, 1) as WidgetState.Ready).data.offline)
+        readServerList("000660", "SK하이닉스", revision = 0)
+        assertEquals("000660", stored().watchlist.first().code)
+        assertFalse((WidgetRepository.marketState(context, 1) as WidgetState.Ready).data.offline)
+    }
+
+    /** Cache read: an old cached list never replaces a confirmed one or its quotes; it only shows 오프라인. */
+    @Test fun aCacheAnswerNeverReplacesAConfirmedList() = runTest {
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listWith("000660", "SK하이닉스", 6, quote("000660", 335.0, 0.2)).toString(), now))
+        readServerList("005930", "삼성전자", revision = 99, fromCache = true)
+        assertEquals("000660", stored().watchlist.first().code)
+        assertEquals(335.0, stored().quote("000660")!!.close, 0.0)
+        assertTrue((WidgetRepository.marketState(context, 1) as WidgetState.Ready).data.offline)
+    }
+
+    /** The same account signing in again starts a new session: results of reads from the earlier one are dropped. */
+    @Test fun aSignInAgainWithTheSameAccountIgnoresTheEarlierSession() = runTest {
+        for (fail in listOf(false, true)) {
+            WidgetStore(context).setOwner(null); WidgetStore(context).setOwner("uid-a")
+            assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", snapshot().toString(), now))
+            val firstSession = WidgetStore(context).session()
+            TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock"))
+            TestGraph.source.watchlistRevision = 99 // even a higher revision from the earlier session must not land
+            TestGraph.source.duringWatchlistRead = {
+                WidgetStore(context).setOwner(null)
+                WidgetStore(context).setOwner("uid-a") // TestGraph.uid stays uid-a: the same account
+                assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listWith("000660", "SK하이닉스", 2, quote("000660", 400.0, 0.3)).toString(), now))
+                if (fail) throw java.io.IOException("offline")
+            }
+            WidgetRepository.refresh(context, setOf("market", "weather"), onlyInstalled = false)
+            TestGraph.source.duringWatchlistRead = null
+            assertTrue(firstSession != WidgetStore(context).session())
+            assertEquals("fail=$fail", "000660", stored().watchlist.first().code)
+            assertEquals(400.0, stored().quote("000660")!!.close, 0.0)
+            assertFalse("fail=$fail: the new session is not marked offline", WidgetStore(context).entry("market", "uid-a")!!.offline)
+            assertNull("fail=$fail: weather from the earlier session is not stored", WidgetStore(context).entry("weather", "uid-a"))
+        }
     }
 
     @Test fun textsUseSymbolsNotOnlyColour() {

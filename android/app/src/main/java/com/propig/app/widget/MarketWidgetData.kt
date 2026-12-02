@@ -34,14 +34,27 @@ data class MarketQuote(val code: String, val close: Double, val change: Double?,
     }
 }
 
+/** The account's list as read from `propigStore/marketView`, with that document's server [revision]. */
+data class MarketList(val items: List<WatchItem>, val revision: Long)
+
 /**
  * What the 관심 종목 widget stores: the account's watch list and the quotes the app's dashboard last received.
  * There is no service key, account token or raw response here. [failed] means the dashboard's last refresh did not
  * bring a valid quote for every item it asked for (rejected key, offline, empty response); earlier quotes stay.
- * [generation] goes up by one each time [watchlist] changes. A list read remembers it when it starts and gives way
- * if it moved meanwhile, so the order is kept even when both happen in the same millisecond.
+ *
+ * The list has one source of truth, the server-confirmed `marketView`: [revision] is that document's `revision`
+ * (raised by every write, see dashboardPreferences.ts), or [UNCONFIRMED] for a list only seen in a device cache. A
+ * list replaces the stored one only with a higher revision, whoever brings it (a list read or the dashboard), so an
+ * older selection can never come back. [generation] counts local list changes and only breaks a tie between two
+ * reads of the same revision (a document written by an older client that did not raise it).
  */
-data class MarketSnapshot(val watchlist: List<WatchItem>, val quotes: List<MarketQuote>, val failed: Boolean, val generation: Long = 0) {
+data class MarketSnapshot(
+    val watchlist: List<WatchItem>,
+    val quotes: List<MarketQuote>,
+    val failed: Boolean,
+    val generation: Long = 0,
+    val revision: Long = UNCONFIRMED,
+) {
     fun quote(code: String): MarketQuote? = quotes.firstOrNull { it.code == code }
 
     fun toJson(): JSONObject = JSONObject()
@@ -49,13 +62,17 @@ data class MarketSnapshot(val watchlist: List<WatchItem>, val quotes: List<Marke
         .put("quotes", JSONArray(quotes.map { it.toJson() }))
         .put("failed", failed)
         .put("generation", generation)
+        .put("revision", revision)
 
     companion object {
+        const val UNCONFIRMED = -1L
+
         fun fromJson(json: JSONObject) = MarketSnapshot(
             json.optJSONArray("watchlist").objects().mapNotNull { runCatching { WatchItem.fromJson(it) }.getOrNull() },
             json.optJSONArray("quotes").objects().mapNotNull { runCatching { MarketQuote.fromJson(it) }.getOrNull() },
             json.optBoolean("failed"),
             json.optLong("generation"),
+            json.optLong("revision", UNCONFIRMED),
         )
     }
 }
@@ -149,31 +166,44 @@ object MarketLogic {
             // Each quote keeps the time it actually arrived; re-sending it (another item chosen) does not renew it.
             MarketQuote(code, close, number(json, "change")?.takeIf { abs(it) <= 100 }, date, time(json.optLong("quotedAt", quotedAt), quotedAt))
         }.distinctBy { it.code }
-        return MarketSnapshot(list, quotes, input.optBoolean("failed"))
+        // The server revision of the list the dashboard shows; -1 when it is not server-confirmed (first paint from a
+        // device cache, offline restore). Such a list can only fill an empty widget.
+        val revision = input.optLong("listRevision", MarketSnapshot.UNCONFIRMED).coerceAtLeast(MarketSnapshot.UNCONFIRMED)
+        return MarketSnapshot(list, quotes, input.optBoolean("failed"), revision = revision)
     }
 
-    /** The dashboard says its list is a new selection (`listChanged`); otherwise it only brings quotes. */
-    fun claimsList(input: JSONObject): Boolean = input.optBoolean("listChanged")
-
     /**
-     * A new dashboard snapshot over the stored one. Items without a new quote keep their last quote. The list is
-     * replaced only when the dashboard [claimsList] (its selection changed) or nothing is stored yet; a quotes-only
-     * publish from a dashboard still showing an older selection never brings that selection back.
+     * A dashboard snapshot over the stored one. Its quotes always merge (items without a new quote keep their last
+     * one). Its list replaces the stored list only when it has a higher server revision, or nothing is stored yet:
+     * the first paint of an older selection, or an index refresh on a screen still showing it, never brings it back.
      */
-    fun merge(previous: MarketSnapshot?, next: MarketSnapshot, claimsList: Boolean = true): MarketSnapshot {
-        val list = if (claimsList || previous == null || previous.watchlist.isEmpty()) next.watchlist else previous.watchlist
+    fun merge(previous: MarketSnapshot?, next: MarketSnapshot): MarketSnapshot {
+        val takeList = previous == null || previous.watchlist.isEmpty() || next.revision > previous.revision
+        val list = if (takeList) next.watchlist else previous!!.watchlist
+        val revision = if (takeList) next.revision else previous!!.revision
         val generation = (previous?.generation ?: 0) + if (previous == null || list != previous.watchlist) 1 else 0
-        return MarketSnapshot(list, list.mapNotNull { next.quote(it.code) ?: previous?.quote(it.code) }, next.failed, generation)
+        return MarketSnapshot(list, list.mapNotNull { next.quote(it.code) ?: previous?.quote(it.code) }, next.failed, generation, revision)
     }
 
     /**
-     * The account's list from a read that started when the stored list was at generation [seen] (push `market` or
-     * the periodic read), applied to the snapshot stored now: quotes of items still listed stay. If the list changed
-     * while reading (a dashboard selection, another read), that newer list wins and this read is dropped.
+     * A list read (push `market` or the periodic read) that started when the stored list was at generation [seen],
+     * applied to the snapshot stored now. A device-cache answer ([fromCache]) only fills an empty widget; it never
+     * replaces a list. A server answer replaces it when its revision is higher, or on a tie when nothing changed
+     * locally since the read started (an older client wrote without raising the revision). Quotes of items still
+     * listed stay.
      */
-    fun reconcile(previous: MarketSnapshot?, list: List<WatchItem>, seen: Long): MarketSnapshot {
-        if (previous != null && (previous.generation != seen || previous.watchlist == list)) return previous
-        return MarketSnapshot(list, list.mapNotNull { previous?.quote(it.code) }, previous?.failed ?: false, (previous?.generation ?: 0) + 1)
+    fun reconcile(previous: MarketSnapshot?, read: MarketList, fromCache: Boolean, seen: Long): MarketSnapshot {
+        val empty = previous == null || previous.watchlist.isEmpty()
+        val apply = when {
+            fromCache -> empty
+            empty -> true
+            else -> read.revision > previous!!.revision ||
+                (read.revision == previous.revision && previous.generation == seen && read.items != previous.watchlist)
+        }
+        if (!apply) return previous!!
+        val revision = if (fromCache) MarketSnapshot.UNCONFIRMED else read.revision
+        val generation = (previous?.generation ?: 0) + if (read.items != previous?.watchlist) 1 else 0
+        return MarketSnapshot(read.items, read.items.mapNotNull { previous?.quote(it.code) }, previous?.failed ?: false, generation, revision)
     }
 
     /** Rows for one widget: its hidden items removed, at most [limit] (0 = all). */

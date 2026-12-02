@@ -30,6 +30,9 @@ object WidgetRepository {
         val app = context.applicationContext
         val store = WidgetStore(app)
         val uid = WidgetGraph.uid(app)
+        // Every result below is stored only if this account and sign-in are still the active ones (checked under the
+        // store's lock), so a slow read never reaches another account or a later sign-in of the same account.
+        val session = store.session()
         val installed = if (onlyInstalled) WidgetUpdater.installedKinds(app).flatMap { it.dataScopes }.toSet() else RefreshScopes.ALL_DATA
         val wanted = scopes.intersect(installed)
         var retry = false
@@ -49,10 +52,11 @@ object WidgetRepository {
                         "market" -> {
                             // The list generation when the read starts: a selection published meanwhile wins.
                             val seen = store.marketSnapshot(uid)?.generation ?: 0L
-                            val list = source.marketWatchlist(uid)
+                            val read = source.marketWatchlist(uid)
                             val before = store.entry(scope, uid)?.toJson()?.toString()
-                            val stored = store.updateMarket(uid, now, list.fromCache) { previous ->
-                                MarketLogic.reconcile(previous, list.value, seen)
+                            // A device-cache answer only shows 오프라인 (and fills an empty widget); see reconcile.
+                            val stored = store.updateMarket(uid, session, now, read.fromCache) { previous ->
+                                MarketLogic.reconcile(previous, read.value, read.fromCache, seen)
                             }
                             if (stored && before != store.entry(scope, uid)?.toJson()?.toString()) changed += scope
                             null
@@ -61,7 +65,7 @@ object WidgetRepository {
                     }
                     // The account may have changed while reading; the entry is keyed by uid and would be ignored anyway.
                     val previous = if (entry != null) store.entry(scope, uid) else null
-                    if (entry != null && store.putIfActive(scope, entry)) {
+                    if (entry != null && store.putIfActive(scope, entry, session)) {
                         // A push echoing this device's own tap brings the same data: skip the redraw so nothing flickers.
                         if (previous?.payload?.toString() != entry.payload?.toString() || previous?.offline != entry.offline ||
                             previous.error != entry.error) changed += scope
@@ -73,10 +77,8 @@ object WidgetRepository {
                         (error as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
                     if (!permanent) retry = true
                     // A read of an account that signed out meanwhile must not mark the new account's cache.
-                    if (WidgetGraph.uid(app) == uid) {
-                        store.markFailure(scope, uid, offline = !permanent, error = if (permanent) LOAD_ERROR else null)
-                        changed += scope
-                    }
+                    store.markFailure(scope, uid, session, offline = !permanent, error = if (permanent) LOAD_ERROR else null)
+                    changed += scope
                 }
             }
         }

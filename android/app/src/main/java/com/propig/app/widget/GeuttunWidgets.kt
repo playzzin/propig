@@ -52,8 +52,8 @@ object GeuttunWidgets {
         if (uid == null) return false
         val input = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return false
         val next = MarketLogic.sanitize(input, now) ?: return false
-        val claimsList = MarketLogic.claimsList(input)
-        return WidgetStore(context).updateMarket(uid, now) { previous -> MarketLogic.merge(previous, next, claimsList) }
+        val store = WidgetStore(context)
+        return store.updateMarket(uid, store.session(), now) { previous -> MarketLogic.merge(previous, next) }
     }
 
     /** Device ID (adopting the dashboard's earlier WebView ID once) plus the native version for the device entry. */

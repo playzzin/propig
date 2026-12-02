@@ -15,7 +15,7 @@ const tempPath = path.join(tmpdir(), `mobileMarketSnapshot-${Date.now()}.mjs`);
 await writeFile(tempPath, outputText, 'utf8');
 
 try {
-  const { buildMobileMarketSnapshot, claimsListChange, nativeMarketPayload, receivedAt } = await import(pathToFileURL(tempPath).href);
+  const { buildMobileMarketSnapshot, nativeMarketPayload, receivedAt } = await import(pathToFileURL(tempPath).href);
   const kospi = { kind: 'index', code: 'KOSPI', name: '코스피' };
   const kosdaq = { kind: 'index', code: 'KOSDAQ', name: '코스닥' };
   const samsung = { kind: 'stock', code: '005930', name: '삼성전자', market: 'KOSPI', isin: 'KR7005930003' };
@@ -64,22 +64,19 @@ try {
   for (const forbidden of [secret, 'serviceKey', 'idToken', 'token', 'raw', 'url', 'isin', 'apis.data.go.kr', 'open']) {
     assert.ok(!text.includes(forbidden), `payload must not contain ${forbidden}: ${text}`);
   }
-  assert.deepEqual(Object.keys(payload).sort(), ['failed', 'listChanged', 'quotedAt', 'quotes', 'watchlist']);
+  assert.deepEqual(Object.keys(payload).sort(), ['failed', 'listRevision', 'quotedAt', 'quotes', 'watchlist']);
   assert.ok(!JSON.stringify(payload.quotes).includes('url'));
   assert.deepEqual(payload.watchlist.flatMap(Object.keys).filter((key, i, all) => all.indexOf(key) === i).sort(), ['code', 'kind', 'name']);
   assert.deepEqual(payload.quotes.flatMap(Object.keys).filter((key, i, all) => all.indexOf(key) === i).sort(), ['change', 'close', 'code', 'date', 'quotedAt']);
-  assert.deepEqual(payload, { ...ready, listChanged: false });
+  assert.deepEqual(payload, { ...ready, listRevision: -1 });
 
-  // 회귀(재검토 1): 목록을 바꾸라고 하는 것은 서버가 확인한 새 선택뿐이다. 같은 목록으로 지수만 다시 받은 게시나
-  // 확인되지 않은 캐시 목록은 위젯의 (다른 기기에서 바뀐) 목록을 되돌리지 않는다.
-  const listA = [{ code: '005930' }, { code: 'KOSPI' }, { code: 'KOSDAQ' }];
-  const listB = [{ code: '000660' }, { code: 'KOSPI' }, { code: 'KOSDAQ' }];
-  assert.equal(claimsListChange('qa-1', listA, false), false, 'an unconfirmed (cached) list never claims');
-  assert.equal(claimsListChange('qa-1', listA, true), true, 'the first confirmed list claims');
-  assert.equal(claimsListChange('qa-1', listA, true), false, 'index-only refresh on the same list does not claim');
-  assert.equal(claimsListChange('qa-1', listB, true), true, 'a new selection claims');
-  assert.equal(claimsListChange('qa-2', listB, true), true, 'per account');
-  assert.equal(nativeMarketPayload({ ...ready, listChanged: true }).listChanged, true);
+  // 회귀(재검토 1·3): 목록 순서는 서버 revision이 정한다. 확인된 값만 넘기고, 확인되지 않은 목록(첫 표시 캐시,
+  // 오프라인 복원)이나 잘못된 값은 -1(위젯이 빈 경우에만 채움)이다.
+  assert.equal(nativeMarketPayload({ ...ready, listRevision: 7 }).listRevision, 7);
+  assert.equal(nativeMarketPayload({ ...ready, listRevision: 0 }).listRevision, 0);
+  for (const bad of [-1, -5, 1.5, Number.NaN, '3', undefined, null]) {
+    assert.equal(nativeMarketPayload({ ...ready, listRevision: bad }).listRevision, -1, `invalid revision ${String(bad)}`);
+  }
 
   // 회귀(재검토 2): 8일 전에 받은 시세의 수신 시각은 다시 게시해도 그대로 넘긴다.
   const eightDays = at - 8 * 86_400_000;
@@ -108,7 +105,7 @@ try {
   const allGood = buildMobileMarketSnapshot([kospi, kosdaq], [kospiResult, { instrument: kosdaq, status: 'ready', bars: [bar('2026-12-01', 700, 0)] }], at);
   assert.equal(allGood.failed, false);
 
-  console.log('mobile market snapshot: 11 checks passed (order, watch-list change, failure, key/token-free payload, per-quote receive time, empty or partial refresh, list claims, 8-day-old time)');
+  console.log('mobile market snapshot: 11 checks passed (order, watch-list change, failure, key/token-free payload, per-quote receive time, empty or partial refresh, list revision, 8-day-old time)');
 } finally {
   await rm(tempPath, { force: true });
 }

@@ -19,6 +19,9 @@ class FakeSource : WidgetDataSource {
     var watchlistReads = 0
     /** Runs while the list read is in flight (another publish, a sign-out); may throw to fail the read. */
     var duringWatchlistRead: (suspend () -> Unit)? = null
+    /** `marketView.revision` of the list read, and whether Firestore answered from its device cache. */
+    var watchlistRevision = 0L
+    var watchlistFromCache = false
     val writes = mutableListOf<String>()
     val missing = mutableSetOf<String>()
     /** Memo appends already applied, keyed by queue action ID (the server's receipt documents). */
@@ -44,12 +47,13 @@ class FakeSource : WidgetDataSource {
     override suspend fun habits(uid: String, date: String) = network().let { Fetched(habitDay.copy(date = date), false) }
     override suspend fun memos(uid: String) = network().let { Fetched(memos.toList(), false) }
     override suspend fun weather(uid: String, now: Long) = network().let { Fetched(weather, false) }
-    override suspend fun marketWatchlist(uid: String): Fetched<List<WatchItem>> {
+    override suspend fun marketWatchlist(uid: String): Fetched<MarketList> {
         network()
         watchlistReads++
-        val list = watchlist
+        val read = MarketList(watchlist, watchlistRevision)
+        val fromCache = watchlistFromCache
         duringWatchlistRead?.invoke()
-        return Fetched(list, false)
+        return Fetched(read, fromCache)
     }
 
     override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) {
@@ -97,6 +101,7 @@ object TestGraph {
         source.loseNextReply = false; source.writeDelay = 0
         source.habitDay = HabitDay("", emptyList(), emptySet(), emptySet())
         source.watchlist = MarketLogic.watchlist(null); source.watchlistReads = 0; source.duringWatchlistRead = null
+        source.watchlistRevision = 0; source.watchlistFromCache = false
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }
         WidgetGraph.clock = { NOW }

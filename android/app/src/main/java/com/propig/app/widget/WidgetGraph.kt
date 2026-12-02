@@ -15,7 +15,7 @@ interface WidgetDataSource {
     suspend fun memos(uid: String): Fetched<List<MemoNote>>
     suspend fun weather(uid: String, now: Long): Fetched<Weather>
     /** The account's 관심 종목 list from `propigStore/marketView`. Never a quote: quotes come from the dashboard. */
-    suspend fun marketWatchlist(uid: String): Fetched<List<WatchItem>>
+    suspend fun marketWatchlist(uid: String): Fetched<MarketList>
 
     suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean)
     suspend fun createTodo(uid: String, taskId: String, title: String, date: String)

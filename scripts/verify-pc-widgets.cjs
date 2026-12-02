@@ -769,7 +769,7 @@ function marketFixture(auth, host) {
     '@/app/propig/_lib/mobileMarketWidget': mobileMarket,
     '@/lib/desktopWorkspaceRoute': host,
     '@/contexts/AuthContext': { useAuth: () => auth },
-    '@/app/propig/_lib/dashboardPreferences': { useMarketView: () => ({ instrument: data.indices[0], months: 3, mode: 'line', ready: true }) },
+    '@/app/propig/_lib/dashboardPreferences': { useMarketView: () => ({ instrument: data.indices[0], months: 3, mode: 'line', revision: 4, ready: true }) },
     './accountMarketClient': {
       watchAccountMarket(uid, handler) {
         const notify = () => handler(linked.has(uid));
@@ -983,8 +983,9 @@ async function checkMarketReconnect() {
     const handed = JSON.stringify(published.map(entry => entry.payload));
     for (const key of [accountKey, secondKey, guestKey]) assert(!handed.includes(key), 'no service key reaches the widget');
     for (const entry of published) {
-      assert.deepEqual(Object.keys(entry.payload).sort(), ['failed', 'listChanged', 'quotedAt', 'quotes', 'watchlist']);
+      assert.deepEqual(Object.keys(entry.payload).sort(), ['failed', 'listRevision', 'quotedAt', 'quotes', 'watchlist']);
       assert.deepEqual(entry.payload.watchlist.map(item => item.code), ['KOSPI', 'KOSDAQ']);
+      assert.equal(entry.payload.listRevision, 4, 'the server-confirmed list revision orders the widget list');
     }
     assert(published.some(entry => entry.payload.quotes.some(quote => quote.code === 'KOSPI' && quote.close === 1234.5)));
   } finally {

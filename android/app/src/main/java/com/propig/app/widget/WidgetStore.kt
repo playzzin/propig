@@ -113,13 +113,18 @@ class WidgetStore(context: Context) {
      * Records the dashboard account. On a change every cached value, queued write and account-specific selection is
      * removed so another account's data never shows. Returns true when the account changed.
      */
-    fun setOwner(uid: String?): Boolean {
+    fun setOwner(uid: String?): Boolean = synchronized(LOCK) {
         val legacy = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE)
-        if (legacy.getString("uid", null) == uid && legacy.contains("uid") == (uid != null)) return false
-        legacy.edit().clear().apply { if (uid != null) putString("uid", uid) }.commit()
+        if (legacy.getString("uid", null) == uid && legacy.contains("uid") == (uid != null)) return@synchronized false
+        // Every sign-in gets a new session, also for the same account after a sign-out: work started in the earlier
+        // session can then never store into this one.
+        legacy.edit().clear().apply { if (uid != null) putString("uid", uid).putString(SESSION, newId()) }.commit()
         clearAccountData()
-        return true
+        true
     }
+
+    /** This sign-in's session ID (null for an account confirmed before sessions existed). Capture it with the uid. */
+    fun session(): String? = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE).getString(SESSION, null)
 
     fun clearAccountData() {
         synchronized(LOCK) {
@@ -151,9 +156,9 @@ class WidgetStore(context: Context) {
      * Keeps the last good payload and marks it offline or failed. A late failure of another account's read never
      * touches the cache: only the account the dashboard confirmed, and only over its own (or no) entry.
      */
-    fun markFailure(scope: String, uid: String, offline: Boolean, error: String?) = synchronized(LOCK) {
+    fun markFailure(scope: String, uid: String, session: String?, offline: Boolean, error: String?) = synchronized(LOCK) {
         val raw = cache.getString("cache.$scope", null)?.let { runCatching { CacheEntry.fromJson(JSONObject(it)) }.getOrNull() }
-        if ((raw != null && raw.uid != uid) || !active(uid)) return@synchronized
+        if ((raw != null && raw.uid != uid) || !active(uid, session)) return@synchronized
         putEntry(scope, CacheEntry(uid, raw?.fetchedAt ?: 0, offline, error, raw?.payload))
     }
 
@@ -161,25 +166,26 @@ class WidgetStore(context: Context) {
      * Stores a read result only if [entry]'s account is still the active one, checked under the same lock that
      * clears the cache on sign-out, so a read that ends just after a sign-out cannot write into the emptied cache.
      */
-    fun putIfActive(scope: String, entry: CacheEntry): Boolean = synchronized(LOCK) {
-        if (!active(entry.uid)) return@synchronized false
+    fun putIfActive(scope: String, entry: CacheEntry, session: String?): Boolean = synchronized(LOCK) {
+        if (!active(entry.uid, session)) return@synchronized false
         putEntry(scope, entry)
         true
     }
 
     /**
-     * The widgets' account right now: the native session matching the confirmed dashboard account
-     * ([WidgetGraph.account]). Signing out clears the owner first, so this is false from then on.
+     * True when work that started for [uid] in sign-in [session] may still store: the widgets' account is that uid
+     * ([WidgetGraph.account]) and no sign-out or new sign-in happened since. Always called under [LOCK], the lock
+     * [setOwner] holds while it switches the owner and clears the cache.
      */
-    private fun active(uid: String): Boolean = WidgetGraph.uid(app) == uid
+    private fun active(uid: String, session: String?): Boolean = WidgetGraph.uid(app) == uid && session() == session
 
     /**
      * Read-modify-write of the 관심 종목 snapshot against the value stored at this moment, so a dashboard publish and a
      * list read that overlap never drop each other's quotes or list. Ignored unless [uid] is the confirmed account.
      */
-    fun updateMarket(uid: String, now: Long, offline: Boolean = false, change: (MarketSnapshot?) -> MarketSnapshot?): Boolean =
+    fun updateMarket(uid: String, session: String?, now: Long, offline: Boolean = false, change: (MarketSnapshot?) -> MarketSnapshot?): Boolean =
         synchronized(LOCK) {
-            if (owner() != uid || !active(uid)) return@synchronized false
+            if (owner() != uid || !active(uid, session)) return@synchronized false
             val next = change(marketSnapshot(uid)) ?: return@synchronized false
             putEntry("market", CacheEntry(uid, now, offline, null, next.toJson()))
             true
@@ -293,6 +299,7 @@ class WidgetStore(context: Context) {
         private const val QUEUE = "geuttun-widget-queue"
         /** The 1.1 `TodayWidget` storage. Its `uid` key is the dashboard account and stays where it was. */
         const val LEGACY_TODAY = "dashboard-today"
+        private const val SESSION = "session"
         private val LOCK = Any()
         private const val NOTICE_MS = 10 * 60_000L
 
