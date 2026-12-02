@@ -7,9 +7,24 @@ using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
-internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surface, string? MenuPath = null)
+internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surface, string? MenuPath = null, string? HabitView = null)
 {
     internal static readonly WidgetEntry Habit = new("habit", "오늘 습관", null);
+    // 기록·통계·관리·설명서는 습관 트래커 창 하나 안의 보기다. 창과 배치 키는 habit-daily 하나다.
+    internal static readonly WidgetEntry HabitTracker = new("habit-daily", "습관 트래커", DesktopSurface.HabitDaily, "/habit-tracker");
+    // Former separate habit windows. Deep links, saved layouts, presets and older device requests can still name these
+    // IDs and paths; they resolve to the one habit window on that view. Views match HabitView in HabitTrackerApp.tsx.
+    internal static readonly (string Id, string View, string Path)[] HabitViews =
+    [
+        ("habit-stats", "stats", "/habit-tracker/stats"),
+        ("habit-manage", "manage", "/habit-tracker/manage"),
+        ("habit-manual", "manual", "/habit-tracker/manual"),
+    ];
+    internal static bool IsLegacyHabitId(string? id) => HabitViews.Any(view => view.Id == id);
+    internal static bool IsHabitView(string? view) => view == "daily" || HabitViews.Any(item => item.View == view);
+    internal WidgetEntry Canonical => HabitView == null ? this : this with { HabitView = null };
+    private static WidgetEntry? LegacyHabit(Func<(string Id, string View, string Path), bool> match) =>
+        HabitViews.Where(match).Select(view => HabitTracker with { HabitView = view.View }).FirstOrDefault();
     internal static readonly WidgetEntry DetachedMemo = new("memo-note", "개별 메모", DesktopSurface.Memo);
     internal bool IsMemoInstance => Id.StartsWith("memo/", StringComparison.Ordinal);
     internal string OpenActionLabel(bool open) => Label + (open ? " · 창 찾기" : " · 열기");
@@ -21,10 +36,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         new("todo-planner", "할 일 일정표 전체 보기", DesktopSurface.TodoPlanner, "/todo-list"),
         new("memo-workspace", "메모장 전체 보기", DesktopSurface.MemoWorkspace, "/propig/memos"),
         new("sticky-notes", "스티커 메모", DesktopSurface.StickyNotes, "/sticky-notes"),
-        new("habit-daily", "습관 기록", DesktopSurface.HabitDaily, "/habit-tracker"),
-        new("habit-stats", "습관 통계", DesktopSurface.HabitStats, "/habit-tracker/stats"),
-        new("habit-manage", "습관 관리", DesktopSurface.HabitManage, "/habit-tracker/manage"),
-        new("habit-manual", "습관 사용 설명서", DesktopSurface.HabitManual, "/habit-tracker/manual"),
+        HabitTracker,
         .. PcWidgetWindows.Panels.Select(panel => new WidgetEntry(panel.Id, panel.Label, panel.Surface,
             panel.Surface == DesktopSurface.Market ? "/propig/market" : null)),
         new("calculator", "계산기", DesktopSurface.Calculator, "/propig/calculator"),
@@ -49,10 +61,11 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             "mirabox-n4" => ["미라박스N4", "미라박스엔포"],
             "memo" => ["메모장"],
             "todo" => ["할일일정표"],
+            "habit-daily" => ["습관기록", "습관통계", "습관관리", "습관사용설명서"],
             _ => []
         }).Any(alias => alias.Contains(query, StringComparison.OrdinalIgnoreCase));
 
-    internal static WidgetEntry? ById(string? id) => All.FirstOrDefault(entry => entry.Id == id);
+    internal static WidgetEntry? ById(string? id) => All.FirstOrDefault(entry => entry.Id == id) ?? LegacyHabit(view => view.Id == id);
     internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) ||
         this == Habit || Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
@@ -66,7 +79,19 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             return ForSurface(panel.Id == null ? DesktopSurface.System : panel.Surface);
         }
         if (path == "/shop") path = "/propig";
-        return All.FirstOrDefault(entry => entry.MenuPath == path);
+        return All.FirstOrDefault(entry => entry.MenuPath == path) ?? LegacyHabit(view => view.Path == path);
+    }
+
+    // Copies the first usable legacy habit window value to the single habit window when it has none. Legacy keys stay
+    // so an older build that shares the file still reads its own windows.
+    internal static bool MergeLegacyHabitWindows<T>(Dictionary<string, T>? values, Func<T, bool> usable) where T : class
+    {
+        if (values == null || values.GetValueOrDefault(HabitTracker.Id) is { } current && usable(current)) return false;
+        var legacy = HabitViews.Select(view => values.GetValueOrDefault(view.Id)).FirstOrDefault(value => value != null && usable(value));
+        if (legacy == null) return false;
+        // A copy, so later changes to the habit window do not move the legacy entry with it.
+        values[HabitTracker.Id] = System.Text.Json.JsonSerializer.Deserialize<T>(System.Text.Json.JsonSerializer.Serialize(legacy))!;
+        return true;
     }
 
     internal static WidgetEntry? FromDashboardUrl(string? source)

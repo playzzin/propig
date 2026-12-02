@@ -139,6 +139,56 @@ internal static partial class WidgetSessionChecks
         Check(position == new Point(12, 12), "A new widget must pick a different corner when the first one is occupied.");
     }
 
+    // 기록·통계·관리·설명서 share one habit tracker window. Older IDs, paths and saved layouts still reach it.
+    private static void CheckHabitTrackerWindow()
+    {
+        var habit = WidgetEntry.HabitTracker;
+        Check(WidgetEntry.All.Count(entry => entry.Surface is DesktopSurface.HabitDaily or DesktopSurface.HabitStats or
+                DesktopSurface.HabitManage or DesktopSurface.HabitManual) == 1 && WidgetEntry.All.Contains(habit) &&
+            WidgetEntry.All.All(entry => !WidgetEntry.IsLegacyHabitId(entry.Id)),
+            "The habit tracker has one window and one layout key.");
+        foreach (var (id, view, path) in WidgetEntry.HabitViews)
+        {
+            var byId = WidgetEntry.ById(id);
+            Check(byId?.Canonical == habit && byId.HabitView == view && byId.Id == habit.Id && WidgetEntry.IsHabitView(view) &&
+                WidgetEntry.ForMenu(path) == byId && WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + path + "/") == byId &&
+                PcWidgetWindows.FromCommandLine(["propig-widgets:" + id]) == id,
+                "A former habit window ID or path opens the habit tracker on its view: " + id);
+        }
+        Check(WidgetEntry.ById(habit.Id) == habit && habit.HabitView == null && WidgetEntry.IsHabitView("daily") &&
+            !WidgetEntry.IsHabitView("habit-stats") && !WidgetEntry.IsHabitView(null), "Only the four habit views are accepted.");
+
+        var legacy = new DesktopLayout
+        {
+            GuestWidgets = ["habit-manual"],
+            OpenWidgets = { [FixtureUid] = ["habit-stats", "habit-manual", "memo"] },
+            Placements = { ["habit-manage"] = new() { Left = 10, Top = 20, Width = 700, Height = 500 }, ["habit-daily"] = new() },
+        };
+        legacy.MergeLegacyHabitLayout();
+        var merged = legacy.Placement(habit.Id);
+        Check(legacy.OpenWidgets[FixtureUid].SetEquals(["habit-daily", "memo"]) && legacy.GuestWidgets.SetEquals(["habit-daily"]) &&
+            WidgetEntry.ToRestore(legacy, FixtureUid).Count(entry => entry == habit) == 1 &&
+            merged is { Left: 10, Top: 20, Width: 700, Height: 500 } && !ReferenceEquals(merged, legacy.Placements["habit-manage"]) &&
+            legacy.Placements.ContainsKey("habit-manage"),
+            "Separate habit windows from an older layout restore once as the habit tracker at their saved position.");
+        var own = new DesktopLayout
+        {
+            OpenWidgets = { [FixtureUid] = ["habit-daily", "habit-stats"] },
+            Placements = { ["habit-daily"] = new() { Width = 300, Height = 200 }, ["habit-stats"] = new() { Width = 900, Height = 600 } },
+        };
+        own.MergeLegacyHabitLayout();
+        Check(own.OpenWidgets[FixtureUid].SetEquals(["habit-daily"]) && own.Placements["habit-daily"].Width == 300,
+            "The habit tracker keeps its own saved position over a former habit window.");
+
+        var presets = JsonSerializer.SerializeToElement(new Dictionary<string, WidgetLayoutPreset[]>
+        {
+            ["profile"] = [new("습관 작업", new() { ["habit-stats"] = new(1, 2, 640, 480, null) })],
+        });
+        var preset = WidgetLayoutPreset.Read(presets, "profile").Single();
+        Check(preset.Windows.GetValueOrDefault("habit-daily") == preset.Windows["habit-stats"] && preset.CanApply(FixtureUid),
+            "A preset saved with a former habit window places the habit tracker.");
+    }
+
     internal static void CheckMenuWidgets()
     {
         var entryUri = new Uri(FirebaseHabits.WebOrigin + DesktopWorkspace.EntryPath(DesktopSurface.System));
@@ -181,6 +231,7 @@ internal static partial class WidgetSessionChecks
         Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig?windows=dashboard")?.Id == "dashboard" &&
             WidgetEntry.ForMenu("/propig/memos")?.Id == "memo-workspace" && WidgetEntry.ForMenu("/todo-list")?.Id == "todo-planner" &&
             WidgetEntry.ForMenu("/habit-tracker")?.Id == "habit-daily", "Detach the full menu without replacing its quick widget.");
+        CheckHabitTrackerWindow();
         Check(WidgetEntry.ForMenu("/propig/pc-widgets", "dock/restart")?.Id == "system" &&
             WidgetEntry.FromDashboardUrl("https://example.com/todo-list") == null &&
             WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/admin") == null &&

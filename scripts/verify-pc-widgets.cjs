@@ -1681,9 +1681,17 @@ async function checkMenuWidgets(store) {
           assert.deepEqual(messages.at(-1), { version: 1, requestId: ready.requestId, type: 'workspace-open', target: app.path });
         }
       } else if (id === 'habit-daily') {
-        screen.onViewChange('stats');
-        assert.equal(messages.at(-1).target, '/habit-tracker/stats');
-        screen.onWorkspaceWrite();
+        // 기록·통계·관리·설명서 switch inside this one window instead of asking Windows for another window.
+        const sent = messages.length;
+        await act(async () => screen.onViewChange('stats'));
+        assert.equal(view.root.findByType('output').props['data-screen'], 'habit-stats');
+        assert.equal(messages.length, sent, 'a habit view tab does not open another window');
+        await act(async () => window.dispatchEvent(new CustomEvent('geuttun-habit-view', { detail: 'manual' })));
+        assert.equal(view.root.findByType('output').props['data-screen'], 'habit-manual', 'Windows switches the open habit window');
+        await act(async () => window.dispatchEvent(new CustomEvent('geuttun-habit-view', { detail: 'unknown' })));
+        assert.equal(view.root.findByType('output').props['data-screen'], 'habit-manual');
+        assert.equal(messages.length, sent);
+        view.root.findByType('output').props.onWorkspaceWrite();
         assert.equal(messages.at(-1).type, 'workspace-records-changed');
       } else if (id === 'dashboard') {
         screen.onOpenRoute('/bucket-list');

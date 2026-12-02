@@ -165,12 +165,19 @@ internal static class WindowsControlPlanning
                 if (!canReplace) throw new ControlRejected("locked");
                 if (displays.Count == 0) throw new ControlRejected("invalid");
                 displaySignature = DisplaySignature(displays);
-                foreach (var row in presetRows)
+                // Older presets can name the former habit stats/manage/manual windows. They place the one habit
+                // tracker window unless the preset also names that window itself.
+                foreach (var row in presetRows.OrderBy(row => WidgetEntry.IsLegacyHabitId(row.Text("type"))))
                 {
-                    var id = row.Text("type");
-                    if (id == null || WidgetEntry.ById(id) is not { } entry || !entry.CanOpen(uid))
+                    var type = row.Text("type");
+                    if (type == null || WidgetEntry.ById(type) is not { } entry || !entry.CanOpen(uid))
                         throw new ControlRejected("unsupported");
-                    if (placements.ContainsKey(id)) throw new ControlRejected("invalid");
+                    var id = entry.Id;
+                    if (placements.ContainsKey(id))
+                    {
+                        if (type != id) continue;
+                        throw new ControlRejected("invalid");
+                    }
                     var current = layout.FindPlacement(uid, id);
                     if (current?.Window.LockPosition == true && layout.OpenWidgets.GetValueOrDefault(uid)?.Contains(id) == true)
                         throw new ControlRejected("locked");

@@ -119,6 +119,7 @@ internal sealed partial class DesktopWorkspace
                     host.ShowContent();
                     PostPcVisibility();
                     await ShowPendingPcSettingsAsync();
+                    await ShowPendingHabitViewAsync();
                     break;
                 case "workspace-todo-network-failed" when atEntry && tokenDelivered && !connected && offlineTodoSupported:
                     ShowOfflineTodo(id!, navigation);

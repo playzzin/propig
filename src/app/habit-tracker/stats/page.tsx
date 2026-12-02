@@ -1,5 +1,4 @@
-import HabitTrackerRoute from '@/components/habits/HabitTrackerRoute';
-
+// The habit tracker layout renders this view so switching views keeps one screen.
 export default function HabitTrackerStatsPage() {
-  return <HabitTrackerRoute initialView="stats" />;
+  return null;
 }
