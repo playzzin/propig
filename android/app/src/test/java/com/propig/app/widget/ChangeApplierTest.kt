@@ -447,6 +447,55 @@ class ChangeApplierTest {
         assertEquals(90, store.config(clock).opacity)
     }
 
+    // ---- re-review of ce4676d (Codex): device theme results ---------------------------------------------------------
+
+    @Test fun deviceResultLostThenSignInAgainAppliesTheNextRequestAtTheServerVersion() = runTest {
+        backend.add("d0", mapOf("theme" to "calm"), baseVersion = 0, requestedAt = TestGraph.NOW - 9_000)
+        run()
+        backend.add("d1", mapOf("theme" to "paper", "accent" to "ocean"), baseVersion = 1, requestedAt = TestGraph.NOW - 8_000)
+        backend.loseNextCommitReply = true
+        assertTrue(run().retry)
+        assertEquals("applied", backend.status("d1"))
+        assertEquals(2L, backend.settingsVersion)
+
+        store.setOwner(null)
+        store.setOwner("uid-a")
+        assertNull("the sign-out emptied the device mirror", store.deviceSettings("uid-a"))
+        // The web saw v2 and asks for plum.
+        backend.add("d2", mapOf("accent" to "plum"), baseVersion = 2, requestedAt = TestGraph.NOW - 1_000)
+        val report = run()
+
+        assertEquals("d1 settled, then d2 applied in the same run", listOf("d2"), report.applied)
+        assertEquals("applied", backend.status("d2"))
+        assertEquals(3L, backend.requests.getValue("d2")["appliedVersion"])
+        assertEquals(3L, backend.settingsVersion)
+        assertEquals(ThemeChoice("paper", "plum"), backend.deviceChoice)
+        assertEquals(DeviceSettings(3, ThemeChoice("paper", "plum")), store.deviceSettings("uid-a"))
+        assertTrue(store.journal("uid-a").isEmpty())
+    }
+
+    @Test fun lateConflictOfAnEarlierSessionLeavesTheResultToTheNewSession() = runTest {
+        backend.add("d0", mapOf("theme" to "calm"), baseVersion = 0, requestedAt = TestGraph.NOW - 9_000)
+        run()
+        backend.add("d1", mapOf("theme" to "paper", "accent" to "ocean"), baseVersion = 1, requestedAt = TestGraph.NOW - 8_000)
+        backend.beforeCommit = {
+            // The server moved to v2 minimal while the result was on its way, and the same account signed in again.
+            backend.settingsVersion = 2
+            backend.deviceChoice = ThemeChoice("minimal")
+            store.setOwner(null)
+            store.setOwner("uid-a")
+        }
+        run()
+        backend.beforeCommit = null
+        assertEquals("conflict", backend.requests.getValue("d1")["reason"])
+        assertEquals("the earlier session left its saved result", listOf("d1"), store.journal("uid-a").map { it.requestId })
+        assertTrue("no stale paper/ocean in the new session", store.deviceSettings("uid-a")?.choice != ThemeChoice("paper", "ocean"))
+
+        run() // the new session settles it from the server's latest state
+        assertTrue(store.journal("uid-a").isEmpty())
+        assertEquals(DeviceSettings(2, ThemeChoice("minimal")), store.deviceSettings("uid-a"))
+    }
+
     @Test fun undoChangeTouchesOnlyFieldsStillHoldingTheRequestValue() {
         val previous = org.json.JSONObject().put("opacity", 70).put("theme", "device")
         val next = org.json.JSONObject().put("opacity", 55).put("theme", "geuttun").put("items", org.json.JSONArray(listOf("date")))

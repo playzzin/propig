@@ -228,9 +228,14 @@ class WidgetStore(context: Context) {
         edit.commit()
     }
 
-    /** The server has the result: keep the local change and forget the entry. */
-    fun confirm(entry: AppliedChange) {
-        synchronized(LOCK) { config.edit().remove(JOURNAL + entry.requestId).commit() }
+    /**
+     * The server has the result: keep the local change and forget the entry. Like every local write of a run, only for
+     * the sign-in that ran it: a late answer to an earlier session leaves the entry to the current one, which settles it
+     * from the server's latest state. Returns false when nothing was done.
+     */
+    fun confirm(entry: AppliedChange, session: String?): Boolean = synchronized(LOCK) {
+        if (!active(entry.uid, session)) return@synchronized false
+        config.edit().remove(JOURNAL + entry.requestId).commit()
     }
 
     /**
@@ -238,9 +243,10 @@ class WidgetStore(context: Context) {
      * Only fields that still hold the request's value go back; an edit made on the phone after the request was applied
      * (while the result was being sent, or offline) is newer and stays.
      */
-    fun revert(entry: AppliedChange) {
+    fun revert(entry: AppliedChange, session: String?) {
         synchronized(LOCK) {
-            if (!config.contains(JOURNAL + entry.requestId)) return
+            // Checked under the lock that switches accounts: an earlier session never writes into the current one.
+            if (!active(entry.uid, session) || !config.contains(JOURNAL + entry.requestId)) return
             val edit = config.edit().remove(JOURNAL + entry.requestId)
             if (entry.previous != null) {
                 val key = if (entry.appWidgetId != null) "w${entry.appWidgetId}" else "$REMOTE.device.${entry.uid}"

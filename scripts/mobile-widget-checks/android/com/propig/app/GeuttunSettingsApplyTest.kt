@@ -212,6 +212,71 @@ class GeuttunSettingsApplyTest {
         cancelWork()
     }
 
+    /** Re-review P1: a device result is committed but its reply is lost. */
+    @Test fun applyLosingTheDeviceReply() = runBlocking<Unit> {
+        WidgetGraph.settings = { object : SettingsBackend by FirestoreSettingsBackend() {
+            override suspend fun commitDevice(uid: String, deviceId: String, request: AppliedChange, next: ThemeChoice): CommitResult {
+                FirestoreSettingsBackend().commitDevice(uid, deviceId, request, next)
+                throw IOException("reply lost after the device commit")
+            }
+        } }
+        assertTrue(ChangeApplier.run(context).retry)
+        assertEquals("saved for the resend", 1, store.journal(uid).size)
+        cancelWork()
+    }
+
+    /**
+     * Re-review P1: the same account signs in again (the sign-out empties the device mirror) while the web already asks
+     * for the next device change at the server's version. One run settles the saved result, mirrors the server and
+     * applies the new request.
+     */
+    @Test fun signInAgainThenApplyTheNextDeviceRequest() = runBlocking<Unit> {
+        store.setOwner(null)
+        auth.signOut()
+        signIn()
+        store.setOwner(auth.currentUser!!.uid)
+        assertEquals("kept across the sign-out", 1, store.journal(uid).size)
+        val report = ChangeApplier.run(context)
+        assertFalse(report.retry)
+        assertEquals("the next request applied in the same run: $report", 1, report.applied.size)
+        assertTrue(report.rejected.isEmpty())
+        assertTrue(store.journal(uid).isEmpty())
+        assertEquals(DeviceSettings(args.getString("expectVersion")!!.toLong(), ThemeChoice(args.getString("expectTheme"), args.getString("expectAccent"))),
+            store.deviceSettings(uid))
+        cancelWork()
+    }
+
+    /**
+     * Re-review P2: while the device result is sent, the server moves on (another writer, minimal) and the same account
+     * signs in again. The earlier session's conflict leaves its saved result; the new session settles it and mirrors the
+     * server instead of restoring the old theme.
+     */
+    @Test fun lateConflictFromAnEarlierSession() = runBlocking<Unit> {
+        WidgetGraph.settings = { object : SettingsBackend by FirestoreSettingsBackend() {
+            override suspend fun commitDevice(uid: String, deviceId: String, request: AppliedChange, next: ThemeChoice): CommitResult {
+                val ref = db.collection("users").document(uid).collection("devices").document(deviceId)
+                val version = ref.get(com.google.firebase.firestore.Source.SERVER).await().getLong("settingsVersion") ?: 0
+                ref.update(mapOf("settingsVersion" to version + 1, "theme" to "minimal", "accent" to com.google.firebase.firestore.FieldValue.delete(),
+                    "lastSeenAt" to com.google.firebase.firestore.FieldValue.serverTimestamp())).await()
+                store.setOwner(null)
+                auth.signOut()
+                signIn()
+                store.setOwner(auth.currentUser!!.uid)
+                return FirestoreSettingsBackend().commitDevice(uid, deviceId, request, next)
+            }
+        } }
+        val stale = ChangeApplier.run(context)
+        assertEquals(listOf("conflict"), stale.rejected.values.toList())
+        assertEquals("the earlier session left its saved result", 1, store.journal(uid).size)
+        assertTrue("no stale theme written into the new session", store.deviceSettings(uid)?.choice?.accent == null)
+
+        WidgetGraph.settings = { FirestoreSettingsBackend() }
+        ChangeApplier.run(context)
+        assertTrue(store.journal(uid).isEmpty())
+        assertEquals(ThemeChoice("minimal"), store.deviceSettings(uid)?.choice)
+        cancelWork()
+    }
+
     /** Signing out and in to the same account while the loop starts a request: the old sign-in reports nothing. */
     @Test fun reloginDuringTheRun() = runBlocking<Unit> {
         val before = WidgetUpdater.ids(context, WidgetKind.CLOCK).associateWith { store.config(it).toJson().toString() }

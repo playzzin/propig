@@ -208,9 +208,17 @@ object ChangeApplier {
         val redraw = mutableSetOf<WidgetKind>()
         fun stillActive() = WidgetGraph.uid(app) == uid && store.session() == session
         try {
-            val device = backend.device(uid, deviceId) ?: return Report()
-            val account = backend.accountTheme(uid)
-            if (store.putRemoteMirror(uid, session, device, account)) redraw += WidgetKind.entries
+            /**
+             * Mirrors the server's device layer (settingsVersion, theme, accent) and the account theme. It runs again after
+             * saved results are settled and at the end, so a device request is always compared with the server's version,
+             * never with a mirror emptied by a sign-out or left at a refused result.
+             */
+            suspend fun mirror(): Boolean {
+                val device = backend.device(uid, deviceId) ?: return false
+                if (store.putRemoteMirror(uid, session, device, backend.accountTheme(uid))) redraw += WidgetKind.entries
+                return true
+            }
+            if (!mirror()) return Report()
             fun record(id: String, outcome: Outcome?) {
                 when (outcome) {
                     is Outcome.Applied -> { applied += id; redraw += outcome.kinds }
@@ -228,9 +236,10 @@ object ChangeApplier {
                     entry.widgetId, entry.baseVersion, emptyMap(), ChangeRequest.APPLYING, null)
                 record(entry.requestId, process(app, store, backend, uid, session, deviceId, resumed, ::stillActive))
             }
+            if (!stillActive()) return Report(applied, rejected, retry = false)
+            if (settled.isNotEmpty()) mirror()
             // 2. Local edits not uploaded yet go up first, so a request based on an older copy becomes a real conflict.
             //    While the upload fails, requests stay pending and the run is retried.
-            if (!stillActive()) return Report(applied, rejected, retry = false)
             if (!WidgetGraph.syncWidgets(app)) return Report(applied, rejected, retry = true)
             // 3. Open requests, oldest first.
             for (request in backend.openRequests(uid, deviceId)) {
@@ -242,6 +251,7 @@ object ChangeApplier {
                     is Outcome.Rejected -> { rejected[request.id] = outcome.reason; redraw += outcome.kinds }
                 }
             }
+            if (stillActive() && (applied.isNotEmpty() || rejected.isNotEmpty())) mirror()
             return Report(applied, rejected, retry = false)
         } catch (error: CancellationException) {
             throw error
@@ -268,13 +278,13 @@ object ChangeApplier {
             StartResult.Expired -> return Outcome.Rejected("expired", emptySet())
             is StartResult.Closed -> {
                 // Finished meanwhile (for example applied by an earlier run whose reply was lost): settle the entry.
-                store.journalFor(open.id)?.let { if (started.status == "applied") store.confirm(it) else store.revert(it) }
+                store.journalFor(open.id)?.let { if (started.status == "applied") store.confirm(it, session) else store.revert(it, session) }
                 return null
             }
         }
         val kinds = kindsOf(app, request)
         // Resumed after a restart or a dropped connection: send the saved result.
-        store.journalFor(request.id)?.takeIf { it.uid == uid }?.let { return send(app, store, backend, uid, deviceId, request, it, kinds, stillActive) }
+        store.journalFor(request.id)?.takeIf { it.uid == uid }?.let { return send(app, store, backend, uid, session, deviceId, request, it, kinds, stillActive) }
 
         val decision: Decision<JSONObject> = if (request.isWidget) {
             val appWidgetId = ChangeRequest.appWidgetId(request.widgetId)
@@ -313,11 +323,11 @@ object ChangeApplier {
         // Saved with the local change; stops if the account or sign-in changed since the run started.
         if (!store.applyLocally(entry, session)) return null
         WidgetUpdater.update(app, kinds)
-        return send(app, store, backend, uid, deviceId, request, entry, kinds, stillActive)
+        return send(app, store, backend, uid, session, deviceId, request, entry, kinds, stillActive)
     }
 
     private suspend fun send(
-        app: Context, store: WidgetStore, backend: SettingsBackend, uid: String, deviceId: String,
+        app: Context, store: WidgetStore, backend: SettingsBackend, uid: String, session: String?, deviceId: String,
         request: ChangeRequest, entry: AppliedChange, kinds: Set<WidgetKind>, stillActive: () -> Boolean,
     ): Outcome? {
         // Signed out (or in again) since the run started: the local change was undone with the account data. The
@@ -327,7 +337,7 @@ object ChangeApplier {
             val instance = WidgetGraph.instances(app).firstOrNull { it.appWidgetId == entry.appWidgetId }
             if (instance == null) {
                 // The widget was removed before the result went out: nothing to report as applied.
-                store.revert(entry)
+                store.revert(entry, session)
                 backend.reject(uid, deviceId, request.id, ChangeEvaluator.INVALID, "이 기기에 없는 위젯입니다.")
                 return Outcome.Rejected(ChangeEvaluator.INVALID, kinds)
             }
@@ -338,16 +348,16 @@ object ChangeApplier {
         }
         return when (result) {
             CommitResult.Applied, CommitResult.AlreadyApplied -> {
-                store.confirm(entry)
+                store.confirm(entry, session)
                 Outcome.Applied(kinds)
             }
             CommitResult.Conflict -> {
-                store.revert(entry)
+                store.revert(entry, session)
                 backend.reject(uid, deviceId, request.id, ChangeEvaluator.CONFLICT, "기기의 설정이 그 사이 바뀌었습니다.")
                 Outcome.Rejected(ChangeEvaluator.CONFLICT, kinds)
             }
             is CommitResult.Closed -> {
-                store.revert(entry)
+                store.revert(entry, session)
                 Outcome.Rejected(result.status ?: "closed", kinds)
             }
         }

@@ -83,6 +83,13 @@ web editDuringSend; phase editWhileTheResultIsSent -e opacity 85; web verifyEdit
 # The kept 85% goes up on the next run, before the draw requests read the copy version.
 phase apply
 
+# Re-review of ce4676d: a device result's reply is lost, the same account signs in again, the next request applies.
+web deviceLost; phase applyLosingTheDeviceReply; web deviceNext
+phase signInAgainThenApplyTheNextDeviceRequest -e expectVersion "$(field expectDeviceVersion)" -e expectTheme paper -e expectAccent plum
+web verifyDeviceNext
+# The server moves on while the device result is sent and the same account signs in again before the conflict lands.
+web deviceLate; phase lateConflictFromAnEarlierSession; web verifyDeviceLate
+
 # The widget is redrawn with the applied theme, opacity and sections in a real AppWidgetHost.
 web draw1; phase apply; web verifyDraw1
 phase drawsTheAppliedSettings -e expectOpacity 60 -e expectTheme calm -e expectWeather false

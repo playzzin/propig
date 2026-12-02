@@ -311,6 +311,38 @@ const phases = {
     console.log('PASS edit while sending: the result ended as conflict and the device kept its newer 85% (checked on the device)');
   },
 
+  // Re-review P1 (Codex, ce4676d): a device result whose reply was lost, then the same account signs in again while
+  // the web asks for the next device change at the server's latest version.
+  async deviceLost() {
+    state.requests.deviceLost = await submit('device', { theme: 'paper', accent: 'ocean' });
+    await save();
+  },
+  async deviceNext() {
+    await expectApplied(state.requests.deviceLost, 'device result before the lost reply');
+    state.requests.deviceNext = await submit('device', { accent: 'plum' });
+    state.expectDeviceVersion = state.requests.deviceNext.base + 1;
+    await save();
+  },
+  async verifyDeviceNext() {
+    await expectApplied(state.requests.deviceNext, 'next device request after signing in again');
+    const stored = await device();
+    assert.deepEqual([stored.settingsVersion, stored.theme, stored.accent], [state.expectDeviceVersion, 'paper', 'plum']);
+    console.log('PASS device result lost then same-uid sign-in: settled, mirrored the server version and applied paper/plum at base+1 in one run');
+  },
+
+  // Re-review P2: the server moves on while the device result is sent and the same account signs in again.
+  async deviceLate() {
+    state.requests.deviceLate = await submit('device', { theme: 'paper', accent: 'ocean' });
+    await save();
+  },
+  async verifyDeviceLate() {
+    const result = await request(state.requests.deviceLate.id);
+    assert.deepEqual([result.status, result.reason], ['rejected', 'conflict']);
+    const stored = await device();
+    assert.deepEqual([stored.settingsVersion, stored.theme, stored.accent], [state.requests.deviceLate.base + 1, 'minimal', undefined]);
+    console.log('PASS late conflict of an earlier session: the new session settled it and kept the server minimal theme (checked on the device)');
+  },
+
   async draw1() {
     state.requests.draw1 = await submit('clock', { opacity: 60, items: ['date'] });
     await save();
