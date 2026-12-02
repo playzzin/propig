@@ -290,7 +290,28 @@ internal static class WidgetOfflinePageChecks
             if (store.Exists || Children<NativeMemo>(list).Single().IsReady ||
                 Children<Expander>(list).Any(item => item.IsVisible && AutomationProperties.GetAutomationId(item) == "GuestMemoUnreadableLegacy"))
                 throw new InvalidOperationException("A source or journal access failure must not publish a migration or a preservation notice.");
-            Console.WriteLine($"PASS {phase} shows migration failure and leaves no completed journal.");
+            var todoBlockedTemp = Path.Combine(profile, "NativeTodo", "guest.json.tmp");
+            if (phase == "blocked-write") Directory.CreateDirectory(todoBlockedTemp);
+            else
+            {
+                var todoLegacy = Directory.CreateDirectory(Path.Combine(profile, "TodoWebView", "EBWebView"));
+                File.WriteAllBytes(Path.Combine(todoLegacy.FullName, "WV2Profile_guest"), []);
+            }
+            try
+            {
+                controller.ActivatePanel("todo");
+                var todoWindow = await WindowFor(app, w => w.SurfaceName == "빠른 할 일");
+                await Until(() =>
+                {
+                    todoWindow.UpdateLayout();
+                    return Task.FromResult(Children<NativeTodo>(todoWindow).Single().IsReady ||
+                        Children<Button>(todoWindow).Any(button => button.IsVisible && Equals(button.Content, "다시 열기")));
+                }, "Failed Todo migration must show a retry.");
+                if (new TodoStore(profile, null).Exists || Children<NativeTodo>(todoWindow).Single().IsReady)
+                    throw new InvalidOperationException("A Todo source or save access failure must not initialize an empty journal.");
+            }
+            finally { if (phase == "blocked-write") Directory.Delete(todoBlockedTemp); }
+            Console.WriteLine($"PASS {phase} shows migration failure and leaves no completed memo or Todo journal.");
         }
         finally
         {
@@ -443,13 +464,15 @@ internal static class WidgetOfflinePageChecks
             new WidgetLayoutStore(profile, null).ReadOrUpdate().MemosToRestore(null).Any())
             throw new InvalidOperationException("Caption close must flush the native editor and unregister the guest note.");
 
-        controller.ActivatePanel("todo");
-        var todo = await WindowFor(app, w => w.SurfaceName == "빠른 할 일");
-        var todoCore = await Ready(todo, profile, "Todo", todoGuest);
-        todo.SetWidgetCollapsed(true);
+        var legacyTodo = new ProPigWindow("이전 빠른 할 일 이관 검사", 350, 470, "이전 빠른 할 일") { ShowActivated = false };
+        using var legacy = new DesktopWorkspace(new FirebaseHabits(profile), null, DesktopSurface.Todo, () => { }, () => Task.CompletedTask);
+        legacyTodo.Content = legacy;
+        legacyTodo.Show();
+        var todoCore = await Ready(legacyTodo, profile, "Todo", todoGuest);
+        legacyTodo.SetWidgetCollapsed(true);
         await Until(() => Task.FromResult(todoCore.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Low),
             "Folding Todo must lower its memory target.");
-        todo.SetWidgetCollapsed(false);
+        legacyTodo.SetWidgetCollapsed(false);
         await Until(() => Task.FromResult(todoCore.MemoryUsageTargetLevel == CoreWebView2MemoryUsageTargetLevel.Normal),
             "Expanding Todo restores its active memory target.");
         if (first)
@@ -462,9 +485,61 @@ internal static class WidgetOfflinePageChecks
         }
         await Until(async () => await todoCore.ExecuteScriptAsync("!!(" + taskInput + ") && !(" + taskInput + ").checked && !(" + taskInput + ").disabled") == "true",
             "The guest task was not committed or was absent after a cold restart.");
+        var key = Guid.NewGuid().ToString("N");
+        await todoCore.ExecuteScriptAsync($$"""
+            (() => {
+              const database = indexedDB.open('geuttun-desktop-todos');
+              database.onsuccess = () => {
+                const db = database.result;
+                const first = {{(first ? "true" : "false")}};
+                const tx = db.transaction('owners', first ? 'readwrite' : 'readonly');
+                const owners = tx.objectStore('owners');
+                const get = owners.get('guest');
+                let original;
+                get.onsuccess = () => {
+                  original = get.result;
+                  if (first) {
+                    original.conflicts.push({ sequence: 0 });
+                    owners.put(original, 'guest');
+                  }
+                };
+                tx.oncomplete = () => { window['{{key}}'] = JSON.stringify(original); db.close(); };
+              };
+            })()
+            """);
+        string? original = null;
+        await Until(async () => (original = JsonSerializer.Deserialize<string?>(
+            await todoCore.ExecuteScriptAsync($"window['{key}'] ?? null"))) != null, "Old packaged Todo must commit an IndexedDB journal.");
+        var originalPath = Path.Combine(profile, "legacy-todo-source.json");
+        if (first) File.WriteAllText(originalPath, original!);
+        else if (original != File.ReadAllText(originalPath)) throw new InvalidOperationException("The old Todo journal was changed after migration.");
         using var browser = Process.GetProcessById(checked((int)todoCore.BrowserProcessId));
         var saved = new Evidence(noteId, Environment.ProcessId, browser.Id, browser.StartTime.ToUniversalTime().Ticks);
         File.WriteAllText(Path.Combine(profile, phase + ".json"), JsonSerializer.Serialize(saved));
+        legacy.Dispose();
+        legacyTodo.Close();
+
+        controller.ActivatePanel("todo");
+        var todo = await WindowFor(app, w => w.SurfaceName == "빠른 할 일");
+        await Until(() => Task.FromResult(Children<NativeTodo>(todo).Single().IsReady), "The native guest Todo was not ready.");
+        todo.UpdateLayout();
+        if (Children<WebView2>(todo).Any() || !Children<CheckBox>(todo).Any(box => AutomationProperties.GetName(box) == task))
+            throw new InvalidOperationException("Native Todo must render the actual migrated guest task without a WebView.");
+        var todoStore = new TodoStore(profile, null);
+        var previous = JsonSerializer.Deserialize<TodoJournal>(original!, TodoStore.WebJson)!;
+        if (previous.Tasks.Single().Id != todoStore.Read().Tasks.Single(item => item.Title == task).Id)
+            throw new InvalidOperationException("Migration changed the guest task ID.");
+        if (todoStore.Read().ExcludedLegacyRows.Single() is not { Key: "conflicts[0]", Value: "{\"sequence\":0}" } ||
+            !Children<Expander>(todo).Any(item => item.IsVisible && item.Header is string header && header.Contains("1개")))
+            throw new InvalidOperationException("An unreadable guest conflict must remain locally quarantined beside the valid guest task.");
+        const string offline = "오프라인에서 WPF로 추가한 할 일";
+        if (first)
+        {
+            Children<TextBox>(todo).Single(input => AutomationProperties.GetName(input) == "할 일 제목").Text = offline;
+            Click(Children<Button>(todo).Single(button => Equals(button.Content, "추가")));
+        }
+        await Until(() => Task.FromResult(todoStore.Read().Tasks.Any(item => item.Title == offline)),
+            "The WPF offline task was not saved across restart.");
         await CaptionClose(todo);
         await CaptionClose(list);
         if (File.Exists(Path.Combine(profile, "session.bin"))) throw new InvalidOperationException("Guest phase created an account session.");
