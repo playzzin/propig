@@ -82,7 +82,9 @@ internal static class WidgetDataSafetyChecks
             if (!online) throw new HttpRequestException("Fixture offline");
             copies.Remove((account, device));
         }
-        PcWidgetHub Start() => new(() => active, Send, () => choices.PcDevices, Update, _ => { }, default, clock);
+        PcWidgetHub Start() => new(() => active, Send, () => choices.PcDevices, Update, _ => { }, default, clock,
+            sampleUsage: () => new(clock.GetUtcNow().ToUnixTimeMilliseconds(),
+                [new("codex", "OK", 35, 60, null, null)], [], []));
         string? Status(PcWidgetHub hub, string account = first) => hub.DeletionStatus(account, choices.PcDevices[account]);
 
         using (var hub = Start())

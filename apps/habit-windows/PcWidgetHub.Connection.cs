@@ -88,7 +88,7 @@ internal sealed partial class PcWidgetHub
         });
         void Update(string changed)
         {
-            if (changed != uid) return;
+            if (changed != uid || activeAccount() != uid || !current()) return;
             var link = devices().GetValueOrDefault(uid);
             var items = link?.ShareItems ?? PcShareItems.All;
             refreshing = true;

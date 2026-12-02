@@ -131,6 +131,7 @@ internal sealed partial class HabitApp
             window.AddDeviceSettings(PcMiraBoxModel.IsDeck(surface) ? "MiraBox 로컬 설정" : "이 PC 연결 설정", () =>
             {
                 if (renderer is NativePcWidget native) native.View.OpenSettings();
+                else if (renderer is NativeUsage usage) usage.OpenSettings();
                 else if (renderer is DesktopWorkspace workspace) workspace.OpenPcSettings();
             });
         var closingMemo = false;
@@ -186,6 +187,13 @@ internal sealed partial class HabitApp
                 renderer = native;
                 body.Content = native.View;
                 window.ApplyNativePresentation = native.View.ApplyPresentation;
+            }
+            else if (surface == DesktopSurface.Usage && uid != null)
+            {
+                var native = new NativeUsage(window, pcWidgets, uid, firebase.MemoSessionGuard(uid), () => SessionRestored);
+                renderer = native;
+                body.Content = native;
+                window.ApplyNativePresentation = native.ApplyPresentation;
             }
             else if (surface == DesktopSurface.Todo)
             {

@@ -78,7 +78,8 @@ internal sealed partial class HabitApp
                     if (exiting) return;
                     restoring = firebase.Uid;
                     foreach (var entry in WidgetEntry.ToRestore(savedLayout, restoring)
-                        .Where(entry => entry.Surface is DesktopSurface.Calendar or DesktopSurface.Market || LocalPcWidgetView.Supports(entry.Surface)))
+                        .Where(entry => entry.Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Usage ||
+                            LocalPcWidgetView.Supports(entry.Surface)))
                         OpenDesktopWidget(entry.Surface!.Value, entry.Label, activate: false, restore: true);
                 });
             }

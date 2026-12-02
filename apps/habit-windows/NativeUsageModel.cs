@@ -1,0 +1,96 @@
+using System.Globalization;
+
+namespace ProPig.Habits;
+
+internal static class NativeUsageModel
+{
+    internal static readonly (string Id, string Name, string Note)[] Providers =
+        [("codex", "Codex", "계정 한도"), ("claude", "Claude Code", "계정 한도"), ("antigravity", "Antigravity", "Gemini 모델 그룹")];
+
+    private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
+    private static readonly TimeSpan Freshness = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(4);
+
+    internal static PcProvider? Current(PcProvider? provider, DateTimeOffset now)
+    {
+        if (provider == null) return null;
+        if (provider.Id == "claude" && provider.AuthStatus == "signed-out")
+            return provider with { Status = "LOGIN", Short = null, Weekly = null, ShortReset = null, WeeklyReset = null };
+        if (provider.Status is not ("OK" or "NONE")) return provider;
+        var observed = Time(provider.MeasuredAt);
+        if (observed is { } measured && (now - measured > Freshness || measured > now.AddMinutes(1)))
+            return provider with { Status = "STALE", MeasuredAt = measured > now.AddMinutes(1) ? null : provider.MeasuredAt,
+                Short = null, Weekly = null };
+        if (provider.Status == "NONE") return provider;
+        var shortLimit = Time(provider.ShortReset) <= now ? null : provider.Short;
+        var weekly = Time(provider.WeeklyReset) <= now ? null : provider.Weekly;
+        return provider with { Short = shortLimit, Weekly = weekly, Status = shortLimit == null && weekly == null ? "STALE" : "OK" };
+    }
+
+    internal static string State(string id, PcProvider? provider) => provider?.Status switch
+    {
+        "OK" => "조회 완료", "WAIT" => id == "claude" ? "수집 대기" : "조회 중", "BUSY" => "조회 제한",
+        "LOGIN" => "로그인 필요", "INSTALL" => "CLI 설치 필요", "SETUP" => "상태줄 연결 필요",
+        "IDE" => "IDE에서 직접 기록 가능", "NONE" => "한도 미제공", "ERROR" => "조회 실패",
+        "MANUAL" => "직접 입력", "STALE" => id == "claude" ? "갱신 대기" : "최근 사용량 대기",
+        null => "수집 전", _ => "상태 미확인"
+    };
+
+    internal static string Guidance(string id, PcProvider? provider)
+    {
+        var cli = id switch { "codex" => "Codex CLI", "claude" => "Claude Code", _ => "Antigravity CLI" };
+        return provider?.Status switch
+        {
+            "OK" or "MANUAL" => provider.Short == null && provider.Weekly == null ? "현재 표시할 잔여 한도가 없습니다." : "",
+            "INSTALL" => $"이 PC에 {cli}를 설치하고 로그인해 주세요.",
+            "LOGIN" => $"{cli}에서 로그인해 주세요.",
+            "SETUP" => $"이 PC 연결 설정에서 {cli} 상태줄을 연결해 주세요.",
+            "IDE" => "IDE에서 확인한 잔여량을 사용량 직접 기록에 입력해 주세요.",
+            "NONE" => $"{cli}에서 잔여 한도를 확인해 주세요.",
+            "BUSY" => "조회가 제한되었습니다. 잠시 뒤 다시 확인해 주세요.",
+            "WAIT" or "STALE" => id == "codex" ? "최신 한도를 기다리는 중입니다. Codex CLI 로그인을 확인해 주세요."
+                : $"연결한 {cli}에서 작업을 실행하면 상태줄의 한도가 갱신됩니다.",
+            null => "이 PC에서 사용량을 수집하는 중입니다.",
+            _ => $"{cli} 실행 상태와 이 PC의 연결을 확인해 주세요."
+        };
+    }
+
+    internal static string ClaudeAuth(string? value) => value switch
+    {
+        "connected" => "CLI 로그인 확인됨", "signed-out" => "CLI 로그아웃 상태", "unavailable" => "CLI 로그인 상태 미확인",
+        "checking" => "CLI 로그인 확인 중", _ => ""
+    };
+
+    internal static string Stamp(long? value, DateTimeOffset now)
+    {
+        if (Time(value) is not { } observed || observed > now.AddMinutes(1)) return "";
+        var prefix = now - observed > Freshness ? "이전 측정" : "측정";
+        return prefix + " " + LocalTime(observed);
+    }
+
+    internal static string Reset(long? value, DateTimeOffset now)
+    {
+        if (Time(value) is not { } reset) return "";
+        var remaining = (long)Math.Ceiling((reset - now).TotalMinutes);
+        if (remaining <= 0) return LocalTime(reset) + " 초기화 시각 지남";
+        var until = remaining >= 1440 ? $"{remaining / 1440}일 {remaining / 60 % 24}시간"
+            : remaining >= 60 ? $"{remaining / 60}시간 {remaining % 60}분" : $"{remaining}분";
+        return $"{LocalTime(reset)} 초기화 · {until} 후";
+    }
+
+    internal static string Pace(PcProvider provider, long? updated, DateTimeOffset now)
+    {
+        if (provider.Id == "antigravity" || provider.Weekly is not double weekly ||
+            Time(provider.WeeklyReset) is not { } reset || reset <= now ||
+            Time(provider.MeasuredAt ?? (provider.Id == "codex" ? updated : null)) is not { } observed || reset <= observed) return "";
+        var days = (reset - observed).TotalDays;
+        var amount = Format(weekly * Math.Min(1, 1 / days)) + "%p";
+        return days < 1 ? $"초기화까지 사용 가능 {amount}" : $"측정 시점 기준 하루 약 {amount} 사용 가능";
+    }
+
+    internal static string Format(double number) => number.ToString("0.#", Korean);
+    internal static string Tokens(long number) => number.ToString("N0", Korean);
+    private static string LocalTime(DateTimeOffset value) => value.ToLocalTime().ToString("MM-dd HH:mm", Korean);
+    private static DateTimeOffset? Time(long? value) => value is >= 1_000_000_000_000 and <= 4_102_444_800_000
+        ? DateTimeOffset.FromUnixTimeMilliseconds(value.Value) : null;
+}

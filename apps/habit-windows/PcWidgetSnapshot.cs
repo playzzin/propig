@@ -97,7 +97,7 @@ internal sealed class PcWidgetSampler : IDisposable
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (last == null || now < last.SampledAt || now - last.SampledAt >= 1500) last = Capture(now);
-        var sample = last with { Usage = includeUsage ? ai.Sample() : null };
+        var sample = last with { Usage = includeUsage ? SampleUsage() : null };
         if (!includeHardware) return sample;
         hardwareScan ??= Task.Run(PcHardware.Read);
         var hardware = hardwareScan.IsCompletedSuccessfully ? hardwareScan.Result : new PcHardware();
@@ -107,6 +107,8 @@ internal sealed class PcWidgetSampler : IDisposable
             MemoryUsedBytes = memoryUsedBytes,
         } } };
     }
+
+    internal PcUsage SampleUsage() => ai.Sample();
 
     private PcSnapshot Capture(long now)
     {
