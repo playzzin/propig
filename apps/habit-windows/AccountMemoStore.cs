@@ -68,13 +68,12 @@ internal sealed class AccountMemoStore(string directory, string uid)
                     using var json = JsonDocument.Parse(raw);
                     var draft = json.RootElement;
                     if (draft.ValueKind != JsonValueKind.Object || !Text(draft, "id", 1) || !Text(draft, "content") ||
+                        draft.GetProperty("id").GetString() != id ||
                         draft.TryGetProperty("previousContent", out _) && !Text(draft, "previousContent"))
                     {
                         journal.UnreadableLegacyUtf16.Add(key, encoded);
                         continue;
                     }
-                    if (draft.GetProperty("id").GetString() != id)
-                        throw new InvalidDataException("이전 초안의 메모 주소를 확인하지 못했어요.");
                     ImportDraft(journal, id, draft);
                 }
                 catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
@@ -95,6 +94,7 @@ internal sealed class AccountMemoStore(string directory, string uid)
         var previous = Read("previousContent");
         var existing = journal.Notes.GetValueOrDefault(id);
         if (existing?.Content == content && existing.Color == color) return;
+        // Preserve an existing unresolved conflict as well as pending edits when an older draft differs.
         var recovery = existing != null && (journal.AccountRevisions![id].Pending ||
             journal.AccountRevisions[id].Conflict || existing.Content != previous);
         var note = (existing ?? LocalMemo.New(id)) with { Id = recovery ? NewId() : id, Content = content, Color = color };

@@ -267,7 +267,7 @@ internal static partial class WidgetSessionChecks
         core.Navigate(address);
         Check(await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10)), "The isolated real account WebView2 profile did not navigate.");
         string[] keys = [store.JournalPrefix + LegacyCached, store.JournalPrefix + LegacyPending, store.JournalPrefix + "review-old",
-            store.DraftPrefix + LegacyPending, store.JournalPrefix + "invalid", "geuttun-local-memo:v1:guest:other",
+            store.DraftPrefix + LegacyPending, store.JournalPrefix + "invalid", store.DraftPrefix + "mismatched-draft-address", "geuttun-local-memo:v1:guest:other",
             "geuttun-local-memo:v1:account:someone-else:other"];
         if (seed)
         {
@@ -283,7 +283,8 @@ internal static partial class WidgetSessionChecks
                     JSON.stringify(row('legacy-pending','offline edit',{pending:true})),
                     JSON.stringify(row('review-old','recovery copy',{base:null,recovery:true,conflict:true})),
                     JSON.stringify({id:'legacy-pending',content:'different earlier draft',previousContent:state.content,color:'sky'}),
-                    '{invalid', JSON.stringify(row('other','guest only')), JSON.stringify(row('other','other owner only')),
+                    '{invalid', JSON.stringify({id:'different-draft-id',content:'mismatched old draft'}),
+                    JSON.stringify(row('other','guest only')), JSON.stringify(row('other','other owner only')),
                   ];
                   keys.forEach((key,i) => localStorage.setItem(key,values[i]));
                 })({{JsonSerializer.Serialize(keys)}})
@@ -329,7 +330,9 @@ internal static partial class WidgetSessionChecks
             case "profile-import":
                 var journal = store.ReadJournal();
                 Check(journal.Notes.Count == 4 && journal.Notes.Values.Count(n => n.NeedsReview) == 2 &&
-                    journal.UnreadableLegacyUtf16.Count == 1 && journal.AccountRevisions![LegacyPending].Pending &&
+                    journal.UnreadableLegacyUtf16.Count == 2 &&
+                    journal.UnreadableLegacyUtf16.ContainsKey(store.DraftPrefix + "mismatched-draft-address") &&
+                    journal.AccountRevisions![LegacyPending].Pending &&
                     journal.AccountRevisions[LegacyPending].Base?.Content == "confirmed before offline edit" &&
                     !journal.AccountRevisions[LegacyCached].Pending && !new GuestMemoStore(profile).Exists,
                     "Account import must preserve the basis, pending changes, separate old draft, and rejected row in its own journal.");
