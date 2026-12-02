@@ -17,6 +17,7 @@ internal sealed partial class HabitApp
     private AccountTodoSync? accountTodoSync;
     private readonly Func<string, Action, MemoFirestore> openMemoFirestore;
     private readonly Func<string, Action, TodoFirestore> openTodoFirestore;
+    private readonly Func<string, Action, BucketFirestore> openBucketFirestore;
     private readonly Action<string>? copyMemoText;
     private bool memoTransition;
 
@@ -195,6 +196,15 @@ internal sealed partial class HabitApp
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;
             }
+            else if (surface == DesktopSurface.Bucket && uid != null)
+            {
+                var checkSession = firebase.MemoSessionGuard(uid);
+                var native = new NativeBucket(new(firebase.DataDirectory, uid), openBucketFirestore(uid, checkSession), checkSession,
+                    () => OpenBucketEditor(window, uid, checkSession), ReconnectWorkspace, initialWidgetSession.Task);
+                renderer = native;
+                body.Content = native;
+                window.ApplyNativePresentation = native.ApplyPresentation;
+            }
             else if (surface == DesktopSurface.Todo)
             {
                 var account = uid == null ? null : AccountTodos(uid);
@@ -272,4 +282,41 @@ internal sealed partial class HabitApp
     }
 
     internal void OpenMemoWindow(MemoWindowTarget memo) => OpenDesktopWidget(DesktopSurface.Memo, "메모", memo: memo);
+
+    private void OpenBucketEditor(ProPigWindow widgetWindow, string uid, Action checkSession)
+    {
+        if (!SessionRestored || exiting || suspendingWidgets || !widgetWindow.IsLoaded) return;
+        try { checkSession(); }
+        catch (OperationCanceledException) { return; }
+        if (widgetWindow.OwnedWindows.OfType<ProPigWindow>().FirstOrDefault(window => window.Content is DesktopWorkspace) is { } existing)
+        {
+            existing.Activate();
+            return;
+        }
+
+        var editor = new ProPigWindow("버킷리스트 전체 편집 · 그뚠뎃", 900, 680, "버킷리스트 전체 편집")
+        {
+            Owner = widgetWindow,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        DesktopWorkspace? workspace = null;
+        void OpenEditorBody()
+        {
+            try { checkSession(); }
+            catch (OperationCanceledException) { return; }
+            workspace?.Dispose();
+            workspace = new DesktopWorkspace(firebase, uid, DesktopSurface.Bucket, OpenEditorBody, ReconnectWorkspace,
+                openWidget: OpenMenuWidget, createWorkspaceSession: async (account, cancel) =>
+                {
+                    checkSession();
+                    var token = await createWidgetSession(account, cancel);
+                    checkSession();
+                    return token;
+                });
+            editor.Content = workspace;
+        }
+        editor.Closed += (_, _) => workspace?.Dispose();
+        OpenEditorBody();
+        editor.Show();
+    }
 }
