@@ -168,12 +168,23 @@ class WidgetStore(context: Context) {
 
     fun weather(uid: String?): Weather? = entry("weather", uid)?.payload?.let { runCatching { Weather.fromJson(it) }.getOrNull() }
 
-    /** Counts the dashboard published while it was open (the 1.1 path). */
+    /**
+     * Counts the dashboard published while it was open. Before the first publish under 1.2 this falls back to what
+     * the 1.1 TodayWidget stored in `dashboard-today`, so an update installed offline keeps showing today's counts.
+     */
     fun publishedSummary(uid: String?, today: String): Pair<SummaryCounts, Long>? {
-        val entry = entry("summary", uid) ?: return null
+        val entry = entry("summary", uid) ?: return legacySummary(uid, today)
         val payload = entry.payload ?: return null
         if (payload.optString("date") != today) return null
         return SummaryCounts.fromJson(payload) to entry.fetchedAt
+    }
+
+    private fun legacySummary(uid: String?, today: String): Pair<SummaryCounts, Long>? {
+        val legacy = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE)
+        if (uid == null || legacy.getString("uid", null) != uid || legacy.getString("date", null) != today) return null
+        if (!legacy.contains("todoTotal") || !legacy.contains("habitTotal")) return null
+        val counts = SummaryCounts(legacy.getInt("todoDone", 0), legacy.getInt("todoTotal", 0), legacy.getInt("habitDone", 0), legacy.getInt("habitTotal", 0))
+        return counts to legacy.getLong("updatedAt", 0)
     }
 
     fun putPublishedSummary(uid: String, date: String, counts: SummaryCounts, at: Long = System.currentTimeMillis()) {

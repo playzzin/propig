@@ -16,8 +16,24 @@ class FakeSource : WidgetDataSource {
     var weather = Weather("47108", "서울", emptyList())
     val writes = mutableListOf<String>()
     val missing = mutableSetOf<String>()
+    /** Memo appends already applied, keyed by queue action ID (the server's receipt documents). */
+    val receipts = mutableSetOf<String>()
+    /** Apply the next write but lose its reply, like a dropped connection after the commit. */
+    var loseNextReply = false
+    /** The next write answers only after this many ms (virtual time under runTest). */
+    var writeDelay = 0L
 
     private fun network() { if (offline) throw IOException("offline") }
+
+    private suspend fun slow() {
+        val wait = writeDelay
+        writeDelay = 0
+        if (wait > 0) timed(TestGraph.WRITE_TIMEOUT_FOR_TESTS) { kotlinx.coroutines.delay(wait) }
+    }
+
+    private fun reply() {
+        if (loseNextReply) { loseNextReply = false; throw IOException("reply lost") }
+    }
 
     override suspend fun todos(uid: String) = network().let { Fetched(tasks.toList(), false) }
     override suspend fun habits(uid: String, date: String) = network().let { Fetched(habitDay.copy(date = date), false) }
@@ -26,6 +42,7 @@ class FakeSource : WidgetDataSource {
 
     override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) {
         network()
+        slow()
         if (taskId in missing) throw PermanentWidgetError("deleted")
         writes += "todo:$taskId:$dateKey:$done"
         tasks.replaceAll { if (it.id == taskId) it.copy(completed = if (done) it.completed + dateKey else it.completed - dateKey) else it }
@@ -43,10 +60,13 @@ class FakeSource : WidgetDataSource {
         habitDay = habitDay.copy(checked = if (checked) habitDay.checked + habitId else habitDay.checked - habitId)
     }
 
-    override suspend fun appendMemoLine(uid: String, memoId: String, line: String) {
+    override suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String) {
         network()
+        if (actionId in receipts) return reply() // same queue entry: already applied
         writes += "memo:$memoId:$line"
         memos.replaceAll { if (it.id == memoId) it.copy(content = WidgetLogic.appendLine(it.content, line)!!) else it }
+        receipts += actionId
+        reply()
     }
 }
 
@@ -61,7 +81,8 @@ object TestGraph {
         )
         uid = "uid-a"
         source.offline = false
-        source.tasks.clear(); source.memos.clear(); source.writes.clear(); source.missing.clear()
+        source.tasks.clear(); source.memos.clear(); source.writes.clear(); source.missing.clear(); source.receipts.clear()
+        source.loseNextReply = false; source.writeDelay = 0
         source.habitDay = HabitDay("", emptyList(), emptySet(), emptySet())
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }
@@ -71,7 +92,11 @@ object TestGraph {
         return context
     }
 
-    /** 2026-12-02 09:00 local time (a Wednesday). */
-    val NOW: Long = java.util.Calendar.getInstance().apply { clear(); set(2026, 11, 2, 9, 0) }.timeInMillis
+    /**
+     * 2026-12-02 09:00 KST = 00:00 UTC, a fixed instant (a Wednesday in both zones). It must not depend on the
+     * machine's zone: the weather fixtures are KST timestamps and CI runs in UTC.
+     */
+    val NOW: Long = java.time.Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()
+    const val WRITE_TIMEOUT_FOR_TESTS = 20_000L
     const val TODAY = "2026-12-02"
 }

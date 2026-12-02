@@ -268,6 +268,6 @@ class GeuttunWidgetHostTest {
         }
         override suspend fun createTodo(uid: String, taskId: String, title: String, date: String) { writes += "add:$title" }
         override suspend fun setHabitChecked(uid: String, date: String, habitId: String, checked: Boolean) { writes += "habit:$habitId:$checked" }
-        override suspend fun appendMemoLine(uid: String, memoId: String, line: String) { writes += "memo:$memoId:$line" }
+        override suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String) { writes += "memo:$memoId:$line" }
     }
 }

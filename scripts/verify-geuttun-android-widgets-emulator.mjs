@@ -114,6 +114,19 @@ try {
   assert.equal((await getDoc(doc(mine, 'users', uid, 'devices', legacyId))).get('appVersion'), 'web');
 
   await denied(updateDoc(deviceRef, { kind: 'windows' }), 'kind stays android');
+
+  // Memo appends commit a receipt keyed by the queue entry (FirestoreWidgetSource.appendMemoLine).
+  const memo = doc(mine, 'users', uid, 'stickyNotes', 'memo-1');
+  await allowed(setDoc(memo, { content: '장보기', isPinned: true, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }), 'memo fixture');
+  const receipt = doc(mine, 'users', uid, 'geuttunWidgetReceipts', hexId());
+  await allowed(firestore.runTransaction(mine, async (tx) => {
+    assert.equal((await tx.get(receipt)).exists(), false);
+    const note = await tx.get(memo);
+    tx.update(memo, { content: note.get('content') + '\n우유', updatedAt: serverTimestamp() });
+    tx.set(receipt, { kind: 'memo-append', at: serverTimestamp() });
+  }), 'memo line with its receipt');
+  assert.equal((await getDoc(receipt)).exists(), true);
+  await denied(setDoc(doc(other, 'users', uid, 'geuttunWidgetReceipts', hexId()), { kind: 'memo-append', at: serverTimestamp() }), 'receipt in another account');
   console.log('그뚠앱 Android widget payloads: all checks passed');
 } finally {
   await Promise.all(apps.map((app) => deleteApp(app)));

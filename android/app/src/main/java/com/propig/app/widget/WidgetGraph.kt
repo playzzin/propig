@@ -18,7 +18,21 @@ interface WidgetDataSource {
     suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean)
     suspend fun createTodo(uid: String, taskId: String, title: String, date: String)
     suspend fun setHabitChecked(uid: String, date: String, habitId: String, checked: Boolean)
-    suspend fun appendMemoLine(uid: String, memoId: String, line: String)
+    /** [actionId] is the queue entry's ID: a retry of the same entry must not add the line twice. */
+    suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String)
+}
+
+/** One of our own deadlines passed. Unlike a cancelled job this is retried later like any network error. */
+class WidgetTimeoutException(message: String) : java.io.IOException(message)
+
+/**
+ * [withTimeout] that reports its own deadline as [WidgetTimeoutException]. A plain timeout is a
+ * CancellationException, which callers must rethrow for real cancellation and would therefore skip the retry.
+ */
+suspend fun <T> timed(millis: Long, block: suspend () -> T): T = try {
+    kotlinx.coroutines.withTimeout(millis) { block() }
+} catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+    throw WidgetTimeoutException("No answer within $millis ms")
 }
 
 /** Thrown for writes that can never succeed (deleted item, rule rejection, memo too long). They are dropped. */

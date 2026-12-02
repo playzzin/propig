@@ -66,6 +66,52 @@ class WidgetSyncTest {
         assertEquals("장보기\n달걀\n사과", source.memos.single().content)
     }
 
+    @Test fun aRepeatedOrSuffixLineIsStillAdded() = runTest {
+        source.memos += MemoNote("m1", "프로젝트 회의", true, false, 1)
+        WidgetRepository.appendMemo(context, "m1", "회의")      // a suffix of the last line
+        WidgetRepository.appendMemo(context, "m1", "회의")      // the same line again, on purpose
+        WidgetRepository.flush(context)
+        assertEquals("프로젝트 회의\n회의\n회의", source.memos.single().content)
+    }
+
+    @Test fun aRetryAfterALostReplyDoesNotDuplicateTheLine() = runTest {
+        source.memos += MemoNote("m1", "장보기", true, false, 1)
+        WidgetRepository.appendMemo(context, "m1", "우유")
+        source.loseNextReply = true
+        assertTrue("lost reply: keep the entry and retry", WidgetRepository.flush(context))
+        assertEquals(1, WidgetStore(context).allPending().size)
+        // Another device adds a line before the retry; the retry must not add 우유 again.
+        source.memos.replaceAll { it.copy(content = it.content + "\n달걀") }
+        assertFalse(WidgetRepository.flush(context))
+        assertEquals("장보기\n우유\n달걀", source.memos.single().content)
+        assertTrue(WidgetStore(context).allPending().isEmpty())
+    }
+
+    @Test fun aWriteThatTimesOutIsRetriedNotDropped() = runTest {
+        source.tasks += TodoTask("t1", "장보기", today, "", "once")
+        WidgetRepository.toggleTodo(context, "t1", today, true)
+        source.writeDelay = 60_000 // longer than the write deadline
+        assertTrue("a timeout is a retry, not a cancellation", WidgetRepository.flush(context))
+        assertEquals(1, WidgetStore(context).pending("uid-a").size)
+        assertFalse(WidgetRepository.flush(context))
+        assertEquals(listOf("todo:t1:$today:true"), source.writes)
+    }
+
+    @Test fun summaryFrom11KeepsShowingAfterAnOfflineUpdate() = runTest {
+        // What the 1.1 TodayWidget stored before the update; no native read has happened (offline).
+        context.getSharedPreferences(WidgetStore.LEGACY_TODAY, Context.MODE_PRIVATE).edit().clear()
+            .putString("uid", "uid-a").putString("date", today).putLong("updatedAt", 1234)
+            .putInt("todoDone", 2).putInt("todoTotal", 5).putInt("habitDone", 1).putInt("habitTotal", 3).commit()
+        source.offline = true
+        WidgetRepository.refresh(context, setOf("todo", "habit"), onlyInstalled = false)
+        val shown = WidgetRepository.summaryState(context) as WidgetState.Ready
+        assertEquals(SummaryCounts(2, 5, 1, 3), shown.data.counts)
+        assertEquals(1234L, shown.updatedAt)
+        // Yesterday's or another account's 1.1 counts are not shown.
+        context.getSharedPreferences(WidgetStore.LEGACY_TODAY, Context.MODE_PRIVATE).edit().putString("date", "2026-12-01").commit()
+        assertFalse(WidgetRepository.summaryState(context) is WidgetState.Ready)
+    }
+
     @Test fun yesterdaysWidgetCannotTickToday() = runTest {
         assertNull(WidgetRepository.toggleHabit(context, "h1", "2026-12-01", true))
         assertNull(WidgetRepository.toggleTodo(context, "t1", "2026-12-01", true))

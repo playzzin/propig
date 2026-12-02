@@ -11,7 +11,6 @@ import com.google.firebase.firestore.FirebaseFirestoreException.Code
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,7 +33,7 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
     private fun user(uid: String) = db.collection("users").document(uid)
 
     override suspend fun todos(uid: String): Fetched<List<TodoTask>> {
-        val snapshot = withTimeout(READ_TIMEOUT) { user(uid).collection("todoListTasks").get().await() }
+        val snapshot = timed(READ_TIMEOUT) { user(uid).collection("todoListTasks").get().await() }
         val tasks = snapshot.documents.mapNotNull { doc ->
             val title = doc.getString("title") ?: return@mapNotNull null
             val recurrence = doc.get("recurrence") as? Map<*, *>
@@ -52,7 +51,7 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
     }
 
     override suspend fun habits(uid: String, date: String): Fetched<HabitDay> {
-        val doc = withTimeout(READ_TIMEOUT) { workspace(uid).get().await() }
+        val doc = timed(READ_TIMEOUT) { workspace(uid).get().await() }
         val habits = (doc.get("habits") as? List<*>).orEmpty().mapNotNull { raw ->
             val entry = raw as? Map<*, *> ?: return@mapNotNull null
             val id = (entry["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -65,7 +64,7 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
     }
 
     override suspend fun memos(uid: String): Fetched<List<MemoNote>> {
-        val snapshot = withTimeout(READ_TIMEOUT) { user(uid).collection("stickyNotes").get().await() }
+        val snapshot = timed(READ_TIMEOUT) { user(uid).collection("stickyNotes").get().await() }
         val notes = snapshot.documents.mapNotNull { doc ->
             if (doc.getBoolean("isArchived") == true) return@mapNotNull null
             val updated = when (val value = doc.get("updatedAt")) {
@@ -81,7 +80,7 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
 
     override suspend fun weather(uid: String, now: Long): Fetched<Weather> {
         // The account's city is the one 그뚠웹 and 그뚠뎃 use (pcWidgetSettings/weather.station).
-        val settings = runCatching { withTimeout(READ_TIMEOUT) { user(uid).collection("pcWidgetSettings").document("weather").get().await() } }.getOrNull()
+        val settings = runCatching { timed(READ_TIMEOUT) { user(uid).collection("pcWidgetSettings").document("weather").get().await() } }.getOrNull()
         val station = settings?.getString("station")?.takeIf { it in CITIES } ?: DEFAULT_STATION
         val weather = withContext(Dispatchers.IO) { BrightSky.fetch(station, now) }
         return Fetched(weather, false)
@@ -119,19 +118,21 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
         ).await()
     }
 
-    override suspend fun appendMemoLine(uid: String, memoId: String, line: String) = write {
+    override suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String) = write {
         val ref = user(uid).collection("stickyNotes").document(memoId)
+        // A receipt per queue entry, committed with the memo, makes a retry after a lost reply a no-op while a
+        // second, identical line typed on purpose (another entry) is still added.
+        val receipt = user(uid).collection(RECEIPTS).document(actionId)
         db.runTransaction { transaction ->
+            if (transaction.get(receipt).exists()) return@runTransaction null
             val snapshot = transaction.get(ref)
             if (!snapshot.exists()) throw PermanentWidgetError("메모가 삭제되었습니다.")
             if (snapshot.getString("memoType") == "checklist" || snapshot.getBoolean("isArchived") == true) {
                 throw PermanentWidgetError("이 메모는 앱에서 편집해 주세요.")
             }
-            val content = snapshot.getString("content") ?: ""
-            // A retry after a lost reply finds the line already there.
-            if (content.endsWith(line)) return@runTransaction null
-            val next = WidgetLogic.appendLine(content, line) ?: throw PermanentWidgetError("메모가 너무 깁니다.")
+            val next = WidgetLogic.appendLine(snapshot.getString("content") ?: "", line) ?: throw PermanentWidgetError("메모가 너무 깁니다.")
             transaction.update(ref, mapOf("content" to next, "updatedAt" to FieldValue.serverTimestamp()))
+            transaction.set(receipt, mapOf("kind" to "memo-append", "at" to FieldValue.serverTimestamp()))
             null
         }.await()
     }
@@ -140,7 +141,7 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
 
     private suspend fun write(block: suspend () -> Unit) {
         try {
-            withTimeout(WRITE_TIMEOUT) { block() }
+            timed(WRITE_TIMEOUT) { block() }
         } catch (error: FirebaseFirestoreException) {
             if (error.code in PERMANENT) throw PermanentWidgetError(error.message ?: error.code.name)
             (error.cause as? PermanentWidgetError)?.let { throw it }
@@ -150,6 +151,8 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
 
     companion object {
         const val DATABASE = "pppp"
+        /** `users/{uid}/geuttunWidgetReceipts/{actionId}`: applied widget memo appends (kind and time only). */
+        const val RECEIPTS = "geuttunWidgetReceipts"
         private const val READ_TIMEOUT = 20_000L
         private const val WRITE_TIMEOUT = 20_000L
         private val PERMANENT = setOf(Code.PERMISSION_DENIED, Code.NOT_FOUND, Code.INVALID_ARGUMENT, Code.OUT_OF_RANGE, Code.FAILED_PRECONDITION)

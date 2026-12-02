@@ -194,7 +194,7 @@ object WidgetRepository {
                     PendingAction.TODO_TOGGLE -> source.setTodoDone(uid, action.target, action.date, action.done)
                     PendingAction.TODO_ADD -> source.createTodo(uid, action.target, action.text, action.date)
                     PendingAction.HABIT_TOGGLE -> source.setHabitChecked(uid, action.date, action.target, action.done)
-                    PendingAction.MEMO_APPEND -> source.appendMemoLine(uid, action.target, action.text)
+                    PendingAction.MEMO_APPEND -> source.appendMemoLine(uid, action.target, action.text, action.id)
                 }
                 store.remove(action.id)
                 touched += action.scope

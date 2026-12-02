@@ -10,7 +10,6 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.propig.app.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.SecureRandom
@@ -116,7 +115,7 @@ object DeviceRegistry {
         val now = System.currentTimeMillis()
         if (!force && last?.optString("sig") == signature && now - last.optLong("at") < RESYNC_MS) return true
         return try {
-            withTimeout(30_000) { upload(uid, deviceId, instances) }
+            timed(30_000) { upload(uid, deviceId, instances) }
             prefs.edit().putString("sync.$uid", JSONObject().put("sig", signature).put("at", now).toString()).apply()
             true
         } catch (error: CancellationException) {
@@ -168,13 +167,13 @@ object PushRegistration {
         val app = context.applicationContext
         val uid = WidgetGraph.uid(app) ?: return true
         return try {
-            val token = withTimeout(20_000) { FirebaseMessaging.getInstance().token.await() }
+            val token = timed(20_000) { FirebaseMessaging.getInstance().token.await() }
             val deviceId = DeviceIdentity.get(app, uid)
             val prefs = DeviceIdentity.prefs(app)
             val saved = prefs.getString("push.$uid", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
             val now = System.currentTimeMillis()
             if (saved?.optString("token") == token && saved.optString("device") == deviceId && now - saved.optLong("at") < RESEND_MS) return true
-            withTimeout(20_000) {
+            timed(20_000) {
                 FirebaseFirestore.getInstance(FirebaseApp.getInstance(), FirestoreWidgetSource.DATABASE)
                     .collection("users").document(uid).collection("pushTargets").document(deviceId).set(fields(token)).await()
             }
@@ -193,13 +192,13 @@ object PushRegistration {
         val deviceId = DeviceIdentity.existing(app, uid)
         if (deviceId != null) {
             runCatching {
-                withTimeout(5_000) {
+                timed(5_000) {
                     FirebaseFirestore.getInstance(FirebaseApp.getInstance(), FirestoreWidgetSource.DATABASE)
                         .collection("users").document(uid).collection("pushTargets").document(deviceId).delete().await()
                 }
             }
         }
-        runCatching { withTimeout(5_000) { FirebaseMessaging.getInstance().deleteToken().await() } }
+        runCatching { timed(5_000) { FirebaseMessaging.getInstance().deleteToken().await() } }
         DeviceIdentity.prefs(app).edit().remove("push.$uid").remove("sync.$uid").apply()
     }
 }

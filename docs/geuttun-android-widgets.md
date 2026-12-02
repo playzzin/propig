@@ -51,6 +51,7 @@
 ## 기록과 갱신
 
 - **체크·추가**: 누르면 기기 대기열(`geuttun-widget-queue`)에 넣고 바로 다시 그린다. WorkManager가 네트워크가 있을 때 순서대로 보낸다. 오프라인이면 남겨 두고 재시도한다. 같은 항목을 여러 번 누르면 마지막 상태만 보낸다. 다른 계정의 대기 항목은 보내지 않고 버린다. 지워진 항목처럼 다시 해도 안 되는 쓰기는 버리고 알린다.
+- **중복 방지와 시간 초과**: 메모 한 줄은 대기열 항목 ID로 `users/{uid}/geuttunWidgetReceipts/{actionId}`(종류와 시각만)를 같은 트랜잭션에 쓴다. 응답을 잃은 뒤 재시도해도 두 번 붙지 않고, 일부러 같은 문장을 다시 입력하거나 앞 줄의 끝과 같은 문장을 입력해도 저장된다. 할 일 추가는 미리 만든 문서 ID로 같은 효과를 낸다. 읽기·쓰기의 자체 제한 시간(20초)은 취소가 아니라 네트워크 오류로 처리해 대기열을 남기고 다시 시도한다.
 - **`+`**: 앱 전체가 아니라 다이얼로그 테마의 `QuickInputActivity`(한 줄, 200자)만 연다.
 - **푸시**: `GeuttunMessagingService`가 data 메시지 `{ kind: 'geuttun-widget-refresh', scopes, at }`를 받아 해당 범위만 다시 읽는다(`habit,summary` → 습관·요약, `todo,summary` → 할 일·요약, `memo`, `weather`; `market`은 무시). 알림은 띄우지 않는다. 다시 읽은 값이 같으면 다시 그리지 않아, 자기 체크가 푸시로 되돌아와도 깜박이지 않는다.
 - **보조 갱신**: 위젯이 하나라도 있으면 15분 주기 WorkManager 갱신을 둔다. 자정에 한 번 다시 그려 `오늘`을 새로 계산하고, 시간·시간대 변경과 앱 업데이트 때도 다시 읽는다. 마지막 위젯을 지우면 주기 작업을 끈다.
@@ -72,7 +73,7 @@
 
 ## 기존 위젯 이전
 
-1.1의 `오늘 요약`(`com.propig.app.TodayWidget`)과 `오늘 습관`(`com.propig.app.HabitWidget`)은 같은 클래스 이름과 같은 provider XML 이름을 유지한다. 업데이트 뒤 Android가 같은 위젯을 Glance로 다시 그리므로 홈 화면에서 사라지지 않는다. 앱 ID와 서명 체계는 그대로이고 `versionName`만 `1.2.0`으로 올렸다(`versionCode`는 기존처럼 `HABIT_ANDROID_VERSION_CODE`).
+1.1의 `오늘 요약`(`com.propig.app.TodayWidget`)과 `오늘 습관`(`com.propig.app.HabitWidget`)은 같은 클래스 이름과 같은 provider XML 이름을 유지한다. 업데이트 뒤 Android가 같은 위젯을 Glance로 다시 그리므로 홈 화면에서 사라지지 않는다. 1.1이 `dashboard-today`에 남긴 오늘 완료 수는 같은 계정·같은 날이면 첫 네이티브 읽기 전까지 그대로 보여 준다(오프라인에서 업데이트해도 값이 사라지지 않는다). 앱 ID와 서명 체계는 그대로이고 `versionName`만 `1.2.0`으로 올렸다(`versionCode`는 기존처럼 `HABIT_ANDROID_VERSION_CODE`).
 
 `android/habit-store`는 앱의 소스 세트로만 쓴다. 독립 Gradle 프로젝트(`ProPigHabits`)는 CI에서 만들지 않았고 위젯 코드가 `android/app`의 Kotlin으로 옮겨져 더 이상 따로 빌드되지 않는다.
 
@@ -96,6 +97,7 @@ FIRESTORE_EMULATOR_HOST=127.0.0.1:8194 node scripts/verify-geuttun-android-widge
 
 - 에뮬레이터 호스트 검사(`GeuttunWidgetHostTest`): 1.1 provider 이름 유지, 할 일을 누르면 위젯에 바로 반영되고 대기열을 거쳐 저장, 오늘 요약을 누르면 대시보드, `geuttun-widget-refresh` 데이터 메시지(`todo,summary`)가 할 일 위젯만 다시 그리고 메모 위젯은 그대로인지, 40장 스크린샷.
 - Glance 세션이 살아 있는 동안에도 다시 그리도록 `WidgetUpdater.revisions`를 Compose 상태로 읽고 `key(revision)`로 감싼다. 데이터가 Compose 밖(기기 캐시)에 있어서, 이것이 없으면 세션이 끝날 때까지 체크·푸시가 화면에 늦게 나타난다.
+- 단위 검사는 고정된 시각(2026-12-02 00:00 UTC = 09:00 KST)을 쓰며 UTC와 KST에서 같은 결과를 낸다(`JAVA_TOOL_OPTIONS=-Duser.timezone=UTC ./gradlew :app:testDebugUnitTest --rerun`).
 - 단위 검사(Robolectric): `GlanceLayoutTest`(크기별 화면, 상태 5종, 동적 색), `WidgetSyncTest`(오프라인 대기열, 재시도, 영구 실패, 계정 변경, 푸시 범위, 같은 값 재그리기 생략), `WidgetConfigActivityTest`(설정 저장·취소), `WidgetLogicTest`(웹과 같은 반복·요약 규칙, 허용 필드).
 - CI `Habit store packages`의 Android 작업이 위 명령을 실행하고, 스크린샷과 단위 검사 보고서를 `geuttun-android-widget-checks` 산출물로 올린다.
 - 에뮬레이터 검사는 고정 데이터만 쓰고 Firebase나 네트워크에 쓰지 않는다.
