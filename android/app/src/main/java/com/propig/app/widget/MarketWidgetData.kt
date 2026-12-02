@@ -224,12 +224,14 @@ object MarketLogic {
     }
 
     /**
-     * A server answer of the stored revision with another list that lost to a later-started read. The server is read
-     * again in this session, so the latest selection lands without waiting for the next refresh or user action.
+     * A server answer of the stored revision with another list, whether it is applied or loses to a later-started
+     * read. Only an older client writes like that, and the order the server answered in is then not the order of the
+     * writes (a later-started read can still bring the earlier list). The server is read once more in this session;
+     * a re-read that finds the stored list is not a conflict, so the checks stop as soon as the answers agree.
      */
-    fun readConflicts(previous: MarketSnapshot?, read: MarketList, fromCache: Boolean, ticket: Long): Boolean =
+    fun readConflicts(previous: MarketSnapshot?, read: MarketList, fromCache: Boolean): Boolean =
         !fromCache && previous != null && previous.watchlist.isNotEmpty() && read.revision == previous.revision &&
-            read.items != previous.watchlist && ticket <= previous.readTicket
+            read.items != previous.watchlist
 
     /** Rows for one widget: its hidden items removed, at most [limit] (0 = all). */
     fun view(snapshot: MarketSnapshot, hidden: Collection<String>, limit: Int, now: Long, offline: Boolean = false): MarketView {

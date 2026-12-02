@@ -59,7 +59,7 @@ object GeuttunWidgets {
             MarketLogic.merge(previous, next)
         }
         // Same revision, another list: an older client changed it. Keep ours and let a server read decide now.
-        if (stored && conflict) WidgetWork.refresh(context.applicationContext, setOf("market"))
+        if (stored && conflict) WidgetGraph.marketRecheck(context.applicationContext)
         return stored
     }
 

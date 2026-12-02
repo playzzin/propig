@@ -60,5 +60,8 @@ object WidgetGraph {
 
     @Volatile var clock: () -> Long = { System.currentTimeMillis() }
 
+    /** Asks the server for the 관심 종목 list again (a same-revision conflict). Tests count the calls. */
+    @Volatile var marketRecheck: (Context) -> Unit = { context -> WidgetWork.refresh(context.applicationContext, setOf("market")) }
+
     fun uid(context: Context): String? = account(context)
 }

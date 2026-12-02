@@ -57,12 +57,13 @@ object WidgetRepository {
                             var conflict = false
                             // A device-cache answer only shows 오프라인 (and fills an empty widget); see reconcile.
                             val stored = store.updateMarket(uid, session, now, read.fromCache) { previous ->
-                                conflict = MarketLogic.readConflicts(previous, read.value, read.fromCache, ticket)
+                                conflict = MarketLogic.readConflicts(previous, read.value, read.fromCache)
                                 MarketLogic.reconcile(previous, read.value, read.fromCache, ticket)
                             }
                             if (stored && before != store.entry(scope, uid)?.toJson()?.toString()) changed += scope
-                            // An older client's selection made two server reads disagree: ask the server once more now.
-                            if (stored && conflict) WidgetWork.refresh(app, setOf("market"))
+                            // An older client's selection made two server answers disagree, applied or not: ask the
+                            // server once more now. A re-read that agrees with the stored list schedules nothing.
+                            if (stored && conflict) WidgetGraph.marketRecheck(app)
                             null
                         }
                         else -> null

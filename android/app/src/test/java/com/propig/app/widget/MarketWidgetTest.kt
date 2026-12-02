@@ -1,7 +1,6 @@
 package com.propig.app.widget
 
 import android.content.Context
-import androidx.work.WorkManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -390,8 +389,7 @@ class MarketWidgetTest {
 
     // ---- fourth PR #151 review: an older client's write at the same revision, with two reads overlapping -------
 
-    private fun marketRefreshQueued() =
-        WorkManager.getInstance(context).getWorkInfosForUniqueWork("geuttun-widgets-refresh-market").get().isNotEmpty()
+    private fun marketRefreshQueued() = TestGraph.rechecks > 0
 
     /**
      * An older client changed A to B without raising revision 12. A periodic refresh started first and reads A; a
@@ -442,6 +440,67 @@ class MarketWidgetTest {
         TestGraph.source.offline = true
         WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
         assertTrue((WidgetRepository.marketState(context, 1) as WidgetState.Ready).data.offline)
+    }
+
+    // ---- fifth PR #151 review: the server's answer order inverted at one revision -------------------------------
+
+    /**
+     * An older client wrote B over A at revision 12. The earlier-started read answers B and lands first; the
+     * later-started read still answers the old A and lands last, so it applies A. Applying a same-revision list asks
+     * the server again, and the re-reads converge on B without scheduling forever. [pushFirst] swaps the roles: which
+     * of the market push and the periodic refresh holds the earlier ticket.
+     */
+    private fun aLaterReadOfTheOldListIsRechecked(pushFirst: Boolean) = runTest {
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listWith("005930", "삼성전자", 12).toString(), now))
+        val a = MarketList(MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock")), 12)
+        val b = MarketList(MarketLogic.watchlist(WatchItem("000660", "SK하이닉스", "stock")), 12)
+        val earlierGate = CompletableDeferred<Unit>()
+        val laterGate = CompletableDeferred<Unit>()
+        // Read 1 (earlier ticket) observes B; read 2 (later ticket) observes the old A; every re-read sees B.
+        TestGraph.source.listForRead = { index -> if (index == 2) a else b }
+        TestGraph.source.readGate = { index -> if (index == 1) earlierGate.await() else if (index == 2) laterGate.await() }
+        val push = setOf("market")
+        val periodic = RefreshScopes.ALL_DATA
+        val earlier = launch { WidgetRepository.refresh(context, if (pushFirst) push else periodic, onlyInstalled = false) }
+        runCurrent()
+        val later = launch { WidgetRepository.refresh(context, if (pushFirst) periodic else push, onlyInstalled = false) }
+        runCurrent()
+        earlierGate.complete(Unit); runCurrent()
+        assertEquals("000660", stored().watchlist.first().code)
+        laterGate.complete(Unit); advanceUntilIdle()
+        earlier.join(); later.join()
+        assertEquals("the later-started read applied the old list", "005930", stored().watchlist.first().code)
+        assertTrue("applying a same-revision list asks the server again", TestGraph.rechecks > 0)
+        // Run the requested re-reads (the RefreshWorker would): they converge on B and then stop.
+        var rounds = 0
+        while (TestGraph.rechecks > 0) {
+            TestGraph.rechecks = 0
+            WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+            assertTrue("re-reads must stop once the answers agree", ++rounds <= 3)
+        }
+        assertEquals("000660", stored().watchlist.first().code)
+        assertEquals(12L, stored().revision)
+        // With no new conflict, another read schedules nothing.
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+        assertEquals(0, TestGraph.rechecks)
+        assertEquals("000660", stored().watchlist.first().code)
+    }
+
+    @Test fun anInvertedAnswerOrderConvergesWithThePushFirst() = aLaterReadOfTheOldListIsRechecked(pushFirst = true)
+
+    @Test fun anInvertedAnswerOrderConvergesWithThePeriodicRefreshFirst() = aLaterReadOfTheOldListIsRechecked(pushFirst = false)
+
+    /** Agreeing answers never ask the server again. */
+    @Test fun agreeingReadsScheduleNoRecheck() = runTest {
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", listWith("005930", "삼성전자", 12).toString(), now))
+        TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock"))
+        TestGraph.source.watchlistRevision = 12
+        repeat(3) { WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false) }
+        TestGraph.source.watchlistRevision = 13
+        TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("000660", "SK하이닉스", "stock"))
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false) // a higher revision is not a conflict
+        assertEquals("000660", stored().watchlist.first().code)
+        assertEquals(0, TestGraph.rechecks)
     }
 
     @Test fun textsUseSymbolsNotOnlyColour() {

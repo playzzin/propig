@@ -110,6 +110,8 @@ object TestGraph {
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }
         WidgetGraph.clock = { NOW }
+        rechecks = 0
+        WidgetGraph.marketRecheck = { rechecks++ }
         WidgetStore(context).setOwner("uid-a")
         WidgetStore(context).clearAccountData()
         return context
@@ -119,6 +121,9 @@ object TestGraph {
      * 2026-12-02 09:00 KST = 00:00 UTC, a fixed instant (a Wednesday in both zones). It must not depend on the
      * machine's zone: the weather fixtures are KST timestamps and CI runs in UTC.
      */
+    /** Server re-reads of the 관심 종목 list that were requested (WidgetGraph.marketRecheck). */
+    var rechecks = 0
+
     val NOW: Long = java.time.Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()
     const val WRITE_TIMEOUT_FOR_TESTS = 20_000L
     const val TODAY = "2026-12-02"
