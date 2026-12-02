@@ -215,7 +215,7 @@ object MarketLogic {
         }
         if (!apply) {
             val seenLater = !fromCache && read.revision == previous!!.revision && read.items == previous.watchlist && ticket > previous.readTicket
-            return if (seenLater) previous.copy(readTicket = ticket) else previous
+            return if (seenLater) previous.copy(readTicket = ticket) else previous!!
         }
         val revision = if (fromCache) MarketSnapshot.UNCONFIRMED else read.revision
         val generation = (previous?.generation ?: 0) + if (read.items != previous?.watchlist) 1 else 0
