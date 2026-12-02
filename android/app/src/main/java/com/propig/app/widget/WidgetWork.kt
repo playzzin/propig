@@ -124,6 +124,9 @@ class MidnightWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
 class AccountWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        // Results saved before a sign-out or a lost reply are settled first; the forced upload then cannot replace an
+        // applied result with older local values (widgets with an unsettled result are skipped by the upload).
+        ChangeApplier.run(applicationContext)
         val synced = DeviceRegistry.sync(applicationContext, force = true)
         val registered = PushRegistration.register(applicationContext)
         if (synced) WidgetWork.settings(applicationContext)

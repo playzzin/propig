@@ -269,6 +269,48 @@ const phases = {
     console.log('PASS same-uid sign-in: the request started by the old session is applied by the new one');
   },
 
+  // Review P1 (Codex, b25b010): a local edit whose upload fails must not be overwritten by an older request.
+  async uploadFails() {
+    state.requests.uploadFails = await submit('clock', { opacity: 55 });
+    await save();
+  },
+  async verifyUploadFailsPending() {
+    assert.equal((await request(state.requests.uploadFails.id)).status, 'pending', 'left pending while the upload fails');
+    assert.equal((await copy(widgetIdOf('clock'))).version, state.requests.uploadFails.base, 'copy untouched');
+  },
+  async verifyUploadFailsConflict() {
+    const result = await request(state.requests.uploadFails.id);
+    assert.deepEqual([result.status, result.reason], ['rejected', 'conflict'], 'the request predates the local edit');
+    const stored = await copy(widgetIdOf('clock'));
+    assert.equal(stored.version, state.requests.uploadFails.base + 1, 'the local edit went up first');
+    assert.equal(stored.opacity, 90, 'the local 90% is what the copy shows');
+    console.log('PASS failed upload: the older request stayed pending, then ended as conflict after the 90% went up');
+  },
+
+  // Review P1: a lost reply, then the same account signs in again; the forced upload must not undo the result.
+  async lostThenSignIn() {
+    state.requests.lostThenSignIn = await submit('clock', { opacity: 45 });
+    await save();
+  },
+  async verifyLostThenSignIn() {
+    const entry = state.requests.lostThenSignIn;
+    await expectApplied(entry, 'applied before the lost reply');
+    const stored = await copy(widgetIdOf('clock'));
+    assert.deepEqual([stored.version, stored.opacity], [entry.base + 1, 45], 'the forced upload kept the applied result');
+    console.log('PASS lost reply then same-uid sign-in: the saved result was settled before the forced upload (appliedVersion matches the copy)');
+  },
+
+  // Review P2: an edit made while the result is sent survives the conflict.
+  async editDuringSend() {
+    state.requests.editDuringSend = await submit('clock', { opacity: 50 });
+    await save();
+  },
+  async verifyEditDuringSend() {
+    const result = await request(state.requests.editDuringSend.id);
+    assert.deepEqual([result.status, result.reason], ['rejected', 'conflict']);
+    console.log('PASS edit while sending: the result ended as conflict and the device kept its newer 85% (checked on the device)');
+  },
+
   async draw1() {
     state.requests.draw1 = await submit('clock', { opacity: 60, items: ['date'] });
     await save();

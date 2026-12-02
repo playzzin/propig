@@ -67,15 +67,18 @@ data class AppliedChange(
     val baseVersion: Long,
     val previous: JSONObject?,
     val next: JSONObject,
+    /** The device entry it belongs to; with [uid] it survives sign-outs until that account settles it. */
+    val deviceId: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().put("requestId", requestId).put("uid", uid).putOpt("widgetId", widgetId)
         .putOpt("appWidgetId", appWidgetId).put("baseVersion", baseVersion).putOpt("previous", previous).put("next", next)
+        .putOpt("deviceId", deviceId)
 
     companion object {
         fun fromJson(json: JSONObject) = AppliedChange(
             json.getString("requestId"), json.getString("uid"), json.optString("widgetId").ifEmpty { null },
             if (json.has("appWidgetId")) json.getInt("appWidgetId") else null, json.getLong("baseVersion"),
-            json.optJSONObject("previous"), json.getJSONObject("next"),
+            json.optJSONObject("previous"), json.getJSONObject("next"), json.optString("deviceId").ifEmpty { null },
         )
     }
 }
@@ -208,18 +211,31 @@ object ChangeApplier {
             val device = backend.device(uid, deviceId) ?: return Report()
             val account = backend.accountTheme(uid)
             if (store.putRemoteMirror(uid, session, device, account)) redraw += WidgetKind.entries
-            // Local edits not uploaded yet go first, so a request based on an older copy is a real conflict.
-            WidgetGraph.syncWidgets(app)
-            val open = backend.openRequests(uid, deviceId)
-            // A result whose reply was lost may already be applied (no longer open): settle what was saved for it.
-            for (entry in store.journal(uid).filter { saved -> open.none { it.id == saved.requestId } }) {
-                if (!stillActive()) break
-                val status = (backend.start(uid, deviceId, entry.requestId, WidgetGraph.clock()) as? StartResult.Closed)?.status ?: continue
-                if (status == "applied") store.confirm(entry) else store.revert(entry)
-                redraw += kindsOf(app, entry.appWidgetId)
+            fun record(id: String, outcome: Outcome?) {
+                when (outcome) {
+                    is Outcome.Applied -> { applied += id; redraw += outcome.kinds }
+                    is Outcome.Rejected -> { rejected[id] = outcome.reason; redraw += outcome.kinds }
+                    null -> Unit
+                }
             }
-            for (request in open) {
+            // 1. Results saved earlier (a restart, a lost reply, signing in again) are settled before any upload, so the
+            //    copy sync can never replace an applied result with older local values.
+            val settled = mutableSetOf<String>()
+            for (entry in store.journal(uid).filter { it.deviceId == null || it.deviceId == deviceId }) {
                 if (!stillActive()) break
+                settled += entry.requestId
+                val resumed = ChangeRequest(entry.requestId, if (entry.appWidgetId == null) ChangeRequest.DEVICE else ChangeRequest.WIDGET,
+                    entry.widgetId, entry.baseVersion, emptyMap(), ChangeRequest.APPLYING, null)
+                record(entry.requestId, process(app, store, backend, uid, session, deviceId, resumed, ::stillActive))
+            }
+            // 2. Local edits not uploaded yet go up first, so a request based on an older copy becomes a real conflict.
+            //    While the upload fails, requests stay pending and the run is retried.
+            if (!stillActive()) return Report(applied, rejected, retry = false)
+            if (!WidgetGraph.syncWidgets(app)) return Report(applied, rejected, retry = true)
+            // 3. Open requests, oldest first.
+            for (request in backend.openRequests(uid, deviceId)) {
+                if (!stillActive()) break
+                if (request.id in settled) continue
                 val outcome = process(app, store, backend, uid, session, deviceId, request, ::stillActive) ?: continue
                 when (outcome) {
                     is Outcome.Applied -> { applied += request.id; redraw += outcome.kinds }
@@ -293,7 +309,7 @@ object ChangeApplier {
         val appWidgetId = if (request.isWidget) ChangeRequest.appWidgetId(request.widgetId) else null
         val previous = if (appWidgetId != null) store.config(appWidgetId).toJson()
         else (store.deviceSettings(uid) ?: DeviceSettings(request.baseVersion, ThemeChoice())).toJson()
-        val entry = AppliedChange(request.id, uid, request.widgetId, appWidgetId, request.baseVersion, previous, next)
+        val entry = AppliedChange(request.id, uid, request.widgetId, appWidgetId, request.baseVersion, previous, next, deviceId)
         // Saved with the local change; stops if the account or sign-in changed since the run started.
         if (!store.applyLocally(entry, session)) return null
         WidgetUpdater.update(app, kinds)

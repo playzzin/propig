@@ -155,6 +155,63 @@ class GeuttunSettingsApplyTest {
         cancelWork()
     }
 
+    /**
+     * Review P1: the phone saves 90% but the copy upload fails. The run must leave the web's older request pending and
+     * ask to run again; the next normal `apply` uploads 90% first and the request ends as `conflict`.
+     */
+    @Test fun saveLocallyWhileTheUploadFails() = runBlocking<Unit> {
+        val clock = WidgetUpdater.ids(context, WidgetKind.CLOCK).single()
+        store.putConfig(clock, store.config(clock).copy(opacity = args.getString("opacity")!!.toInt()))
+        WidgetGraph.syncWidgets = { false }
+        val report = ChangeApplier.run(context)
+        assertTrue("upload failed: run again later", report.retry)
+        assertTrue("nothing applied while the local edit is not uploaded", report.applied.isEmpty() && report.rejected.isEmpty())
+        cancelWork()
+    }
+
+    /**
+     * Review P1: after a lost reply the account signs out and in again. Like AccountWorker, the saved result is settled
+     * before the forced upload, so the copy keeps the applied value and version.
+     */
+    @Test fun signInAgainAfterALostReply() = runBlocking<Unit> {
+        assertEquals("a saved result waits", 1, store.journal(uid).size)
+        store.setOwner(null)
+        auth.signOut()
+        signIn()
+        store.setOwner(auth.currentUser!!.uid)
+        assertEquals("kept across the sign-out", 1, store.journal(uid).size)
+        ChangeApplier.run(context)
+        assertTrue(DeviceRegistry.sync(context, force = true))
+        assertTrue(store.journal(uid).isEmpty())
+        val clock = WidgetUpdater.ids(context, WidgetKind.CLOCK).single()
+        assertEquals(args.getString("expectOpacity")!!.toInt(), store.config(clock).opacity)
+        cancelWork()
+    }
+
+    /**
+     * Review P2: while the result is being sent the user saves 90% and another upload moves the copy. The result ends as
+     * `conflict` and only what the request changed goes back; the 90% stays.
+     */
+    @Test fun editWhileTheResultIsSent() = runBlocking<Unit> {
+        val clock = WidgetUpdater.ids(context, WidgetKind.CLOCK).single()
+        val saved = args.getString("opacity")!!.toInt()
+        WidgetGraph.settings = { object : SettingsBackend by FirestoreSettingsBackend() {
+            override suspend fun commitWidget(uid: String, deviceId: String, request: AppliedChange, copy: Map<String, Any?>): CommitResult {
+                store.putConfig(clock, store.config(clock).copy(opacity = saved))
+                // Another upload of this widget lands first (version + 1), as DeviceRegistry would write it.
+                val ref = db.collection("users").document(uid).collection("devices").document(deviceId).collection("widgets").document(request.widgetId!!)
+                val current = ref.get(com.google.firebase.firestore.Source.SERVER).await().data!!
+                ref.set(current + mapOf("version" to (current["version"] as Long) + 1, "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp())).await()
+                return FirestoreSettingsBackend().commitWidget(uid, deviceId, request, copy)
+            }
+        } }
+        val report = ChangeApplier.run(context)
+        assertEquals(listOf("conflict"), report.rejected.values.toList())
+        assertEquals("the newer local edit stays", saved, store.config(clock).opacity)
+        assertTrue(store.journal(uid).isEmpty())
+        cancelWork()
+    }
+
     /** Signing out and in to the same account while the loop starts a request: the old sign-in reports nothing. */
     @Test fun reloginDuringTheRun() = runBlocking<Unit> {
         val before = WidgetUpdater.ids(context, WidgetKind.CLOCK).associateWith { store.config(it).toJson().toString() }

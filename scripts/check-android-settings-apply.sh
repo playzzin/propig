@@ -73,6 +73,16 @@ web drop; phase applyDroppingBeforeTheCommit; web verifyDropOpen; phase apply; w
 # Signing out and in to the same account while a request starts; the new session applies it.
 web relogin; phase reloginDuringTheRun; web verifyReloginOpen; phase apply; web verifyReloginSettled
 
+# Review of b25b010: the phone saves 90% while its copy upload fails; the older web request waits, then conflicts.
+web uploadFails; phase saveLocallyWhileTheUploadFails -e opacity 90; web verifyUploadFailsPending
+phase apply; web verifyUploadFailsConflict
+# A lost reply, then the same account signs in again: the result is settled before the forced upload.
+web lostThenSignIn; phase applyLosingTheReply; phase signInAgainAfterALostReply -e expectOpacity 45; web verifyLostThenSignIn
+# The user saves 85% while the result is sent and another upload wins: conflict, and the 85% stays.
+web editDuringSend; phase editWhileTheResultIsSent -e opacity 85; web verifyEditDuringSend
+# The kept 85% goes up on the next run, before the draw requests read the copy version.
+phase apply
+
 # The widget is redrawn with the applied theme, opacity and sections in a real AppWidgetHost.
 web draw1; phase apply; web verifyDraw1
 phase drawsTheAppliedSettings -e expectOpacity 60 -e expectTheme calm -e expectWeather false

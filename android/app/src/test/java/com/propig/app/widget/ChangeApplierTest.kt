@@ -352,18 +352,109 @@ class ChangeApplierTest {
         assertTrue(work.single().state == WorkInfo.State.ENQUEUED || work.single().state == WorkInfo.State.SUCCEEDED)
     }
 
-    @Test fun accountChangeUndoesUnconfirmedChangesAndDropsTheWebOverride() = runTest {
+    @Test fun accountChangeKeepsTheSavedResultForItsAccountAndHidesTheWebOverride() = runTest {
         store.putConfig(clock, WidgetConfig(opacity = 90, themeOverride = ThemeChoice("calm"), items = listOf("date"), overrideUid = "uid-a"))
         store.applyLocally(AppliedChange("r", "uid-a", "android-$clock", clock, 3, store.config(clock).toJson(),
             store.config(clock).copy(opacity = 50).toJson()), store.session())
         assertEquals(50, store.config(clock).opacity)
+        TestGraph.uid = "uid-b"
         store.setOwner("uid-b")
         val after = store.config(clock)
-        assertEquals("unconfirmed change undone", 90, after.opacity)
+        assertEquals("the result may already be applied on the server: kept", 50, after.opacity)
         assertEquals(ThemeChoice(), after.themeOverride)
         assertEquals("sections stay like opacity", listOf("date"), after.items)
-        assertTrue(store.journal("uid-a").isEmpty())
+        assertEquals("kept for uid-a only", listOf("r"), store.journal("uid-a").map { it.requestId })
+        assertTrue(store.journal("uid-b").isEmpty())
         assertNull(store.deviceSettings("uid-a"))
+    }
+
+    // ---- review of b25b010 (Codex): setting loss on three paths ---------------------------------------------------
+
+    @Test fun failedCopyUploadKeepsTheRequestPendingThenItIsAConflict() = runTest {
+        run()
+        val v = backend.widgets.getValue("android-$clock")["version"] as Long
+        backend.add("web55", mapOf("opacity" to 55L), widgetId = "android-$clock", baseVersion = v)
+        store.putConfig(clock, store.config(clock).copy(opacity = 90)) // saved on the phone, not uploaded yet
+        TestGraph.syncFails = true
+
+        assertTrue("upload failed: try again later", run().retry)
+        assertEquals("pending", backend.status("web55"))
+        assertEquals(90, store.config(clock).opacity)
+        assertEquals(v, backend.widgets.getValue("android-$clock")["version"])
+
+        TestGraph.syncFails = false
+        run()
+        assertEquals("the request predates the local edit", "conflict", backend.requests.getValue("web55")["reason"])
+        assertEquals(90, store.config(clock).opacity)
+        assertEquals(v + 1, backend.widgets.getValue("android-$clock")["version"])
+        assertEquals(90, backend.widgets.getValue("android-$clock")["opacity"])
+    }
+
+    @Test fun lostReplyThenSignInAgainSettlesBeforeTheForcedUpload() = runTest {
+        store.putConfig(clock, store.config(clock).copy(opacity = 70))
+        run()
+        val v = backend.widgets.getValue("android-$clock")["version"] as Long
+        backend.add("web55", mapOf("opacity" to 55L), widgetId = "android-$clock", baseVersion = v)
+        backend.loseNextCommitReply = true
+        assertTrue(run().retry)
+        assertEquals("applied", backend.status("web55"))
+
+        store.setOwner(null)
+        store.setOwner("uid-a")
+        assertEquals("kept across the sign-out", listOf("web55"), store.journal("uid-a").map { it.requestId })
+        assertEquals(55, store.config(clock).opacity)
+        // Even an upload before settling leaves the widget with a pending result alone.
+        WidgetGraph.syncWidgets(context)
+        assertEquals(v + 1, backend.widgets.getValue("android-$clock")["version"])
+        // AccountWorker order: settle saved results, then the forced upload.
+        run()
+        WidgetGraph.syncWidgets(context)
+        assertTrue(store.journal("uid-a").isEmpty())
+        assertEquals(55, store.config(clock).opacity)
+        assertEquals("web appliedVersion matches what is shown", v + 1, backend.widgets.getValue("android-$clock")["version"])
+        assertEquals(55, backend.widgets.getValue("android-$clock")["opacity"])
+        assertEquals(v + 1, backend.requests.getValue("web55")["appliedVersion"])
+    }
+
+    @Test fun conflictKeepsAnEditMadeWhileTheResultWasBeingSent() = runTest {
+        store.putConfig(clock, store.config(clock).copy(opacity = 70))
+        run()
+        val v = backend.widgets.getValue("android-$clock")["version"] as Long
+        backend.add("web55", mapOf("opacity" to 55L, "items" to listOf("date")), widgetId = "android-$clock", baseVersion = v)
+        backend.beforeCommit = {
+            store.putConfig(clock, store.config(clock).copy(opacity = 90)) // the user saves 90 meanwhile
+            backend.widgets.getValue("android-$clock")["version"] = v + 1 // and the target moved
+        }
+        run()
+        assertEquals("conflict", backend.requests.getValue("web55")["reason"])
+        assertEquals("the newer local edit stays", 90, store.config(clock).opacity)
+        assertEquals("what the request changed and nobody touched goes back", listOf("date", "weather", "forecast"),
+            store.config(clock).sections(WidgetKind.CLOCK))
+    }
+
+    @Test fun conflictAfterReconnectKeepsAnEditMadeOffline() = runTest {
+        store.putConfig(clock, store.config(clock).copy(opacity = 70))
+        run()
+        val v = backend.widgets.getValue("android-$clock")["version"] as Long
+        backend.add("web55", mapOf("opacity" to 55L), widgetId = "android-$clock", baseVersion = v)
+        backend.beforeCommit = { throw java.io.IOException("offline") }
+        assertTrue(run().retry)
+        backend.beforeCommit = null
+        store.putConfig(clock, store.config(clock).copy(opacity = 90)) // saved offline
+        backend.widgets.getValue("android-$clock")["version"] = v + 1 // another upload won meanwhile
+        run()
+        assertEquals("conflict", backend.requests.getValue("web55")["reason"])
+        assertEquals(90, store.config(clock).opacity)
+    }
+
+    @Test fun undoChangeTouchesOnlyFieldsStillHoldingTheRequestValue() {
+        val previous = org.json.JSONObject().put("opacity", 70).put("theme", "device")
+        val next = org.json.JSONObject().put("opacity", 55).put("theme", "geuttun").put("items", org.json.JSONArray(listOf("date")))
+        val current = org.json.JSONObject().put("opacity", 90).put("theme", "geuttun").put("items", org.json.JSONArray(listOf("date")))
+        val undone = WidgetStore.undoChange(current, previous, next)
+        assertEquals(90, undone.getInt("opacity"))
+        assertEquals("device", undone.getString("theme"))
+        assertFalse(undone.has("items"))
     }
 
     @Test fun signingInAgainToTheSameAccountKeepsItsWebOverride() = runTest {

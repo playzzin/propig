@@ -155,17 +155,9 @@ class WidgetStore(context: Context) {
             cache.edit().clear().commit()
             queue.edit().clear().commit()
             val edit = config.edit()
-            val values = config.all.toMutableMap()
-            // A change applied locally but never confirmed belongs to the previous sign-in's request: put the widget
-            // back first. Signing in to the same account again re-applies that request from the start.
+            // Saved request results (`journal.*`) stay: they belong to their account and device, and that account settles
+            // them before any copy upload when it signs in again (a result may already be applied on the server).
             for ((key, value) in config.all) {
-                if (!key.startsWith(JOURNAL) || value !is String) continue
-                val entry = runCatching { AppliedChange.fromJson(JSONObject(value)) }.getOrNull()
-                if (entry?.appWidgetId != null && entry.previous != null) values["w${entry.appWidgetId}"] = entry.previous.toString()
-                values.remove(key)
-                edit.remove(key)
-            }
-            for ((key, value) in values) {
                 if (key.startsWith(REMOTE)) { edit.remove(key); continue }
                 if (!key.startsWith("w") || value !is String) continue
                 // Opacity, sections, the local theme and the web override stay. The override belongs to the account that
@@ -241,14 +233,19 @@ class WidgetStore(context: Context) {
         synchronized(LOCK) { config.edit().remove(JOURNAL + entry.requestId).commit() }
     }
 
-    /** The result was refused (`conflict`): restore what the widget or device had before and forget the entry. */
+    /**
+     * The result was refused (`conflict`) or will not be reported: undo what this request changed and forget the entry.
+     * Only fields that still hold the request's value go back; an edit made on the phone after the request was applied
+     * (while the result was being sent, or offline) is newer and stays.
+     */
     fun revert(entry: AppliedChange) {
         synchronized(LOCK) {
             if (!config.contains(JOURNAL + entry.requestId)) return
             val edit = config.edit().remove(JOURNAL + entry.requestId)
             if (entry.previous != null) {
-                if (entry.appWidgetId != null) edit.putString("w${entry.appWidgetId}", entry.previous.toString())
-                else edit.putString("$REMOTE.device.${entry.uid}", entry.previous.toString())
+                val key = if (entry.appWidgetId != null) "w${entry.appWidgetId}" else "$REMOTE.device.${entry.uid}"
+                val current = config.getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                edit.putString(key, undoChange(current, entry.previous, entry.next).toString())
             }
             edit.commit()
         }
@@ -432,5 +429,17 @@ class WidgetStore(context: Context) {
         private const val NOTICE_MS = 10 * 60_000L
 
         fun newId(): String = UUID.randomUUID().toString().replace("-", "")
+
+        /** [current] with each field that went from [previous] to [next] set back, unless it changed again since. */
+        internal fun undoChange(current: JSONObject?, previous: JSONObject, next: JSONObject): JSONObject {
+            val result = JSONObject((current ?: next).toString())
+            val keys = (previous.keys().asSequence() + next.keys().asSequence()).toSet()
+            for (key in keys) {
+                val after = next.opt(key)?.toString()
+                if (previous.opt(key)?.toString() == after || result.opt(key)?.toString() != after) continue
+                if (previous.has(key)) result.put(key, previous.get(key)) else result.remove(key)
+            }
+            return result
+        }
     }
 }

@@ -95,6 +95,8 @@ object TestGraph {
     val source = FakeSource()
     /** Stage 4 change requests; replaced for every test. */
     var settings = FakeSettingsBackend()
+    /** The copy upload fails (offline, a refused commit) while true. */
+    var syncFails = false
     /** Widgets on the (fake) home screen: appWidgetId to kind. */
     val placed = linkedMapOf<Int, WidgetKind>()
 
@@ -121,7 +123,9 @@ object TestGraph {
         WidgetGraph.settings = { settings }
         WidgetGraph.instances = { ctx -> placed.map { (id, kind) -> WidgetInstance(kind, id, 250, 110, WidgetStore(ctx).config(id)) } }
         // Uploads local widget edits like DeviceRegistry: a changed copy goes up at version + 1.
+        syncFails = false
         WidgetGraph.syncWidgets = { ctx ->
+            if (syncFails) false else run {
             val pendingResults = WidgetStore(ctx).journal(uid).mapNotNull { it.widgetId }.toSet()
             for (instance in WidgetGraph.instances(ctx)) {
                 if (instance.documentId in pendingResults) continue
@@ -132,6 +136,7 @@ object TestGraph {
                 }
             }
             true
+            }
         }
         WidgetStore(context).setOwner("uid-a")
         WidgetStore(context).clearAccountData()
