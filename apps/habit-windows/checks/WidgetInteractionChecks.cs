@@ -178,6 +178,8 @@ internal static class WidgetInteractionChecks
         for (var attempt = 0; !controller.SessionRestored && attempt < 100; attempt++) await Task.Delay(50);
         Check(controller.SessionRestored, "The offline probe session must start.");
         var todo = new ProPigWindow("Legacy WebView widget interaction fixture", 330, 420, "이전 할 일");
+        todo.UseWidgetFrame();
+        todo.AddWidgetMenu(WidgetEntry.ForSurface(DesktopSurface.Todo), () => { }, _ => { }, () => { }, () => { }, _ => { }, () => [], () => { });
         using var browser = new DesktopWorkspace(new FirebaseHabits(profile), null, DesktopSurface.Todo, () => { }, () => Task.CompletedTask);
         todo.Content = browser;
         todo.Show();
@@ -222,16 +224,12 @@ internal static class WidgetInteractionChecks
         });
         Check(SetWindowPos(behind.Handle, 0, 0, 0, 0, 0, 0x13), "Could not position the window behind the real Todo.");
         var baselineCompositeColors = 0;
-        Point? cursor = null;
-        using var tracker = new WidgetHoverTracker(() => cursor);
-        tracker.Track(todo);
         await Rendered("baseline");
         widget.Window = widget.Window with { ClickThrough = true };
         todo.ApplyPresentation(widget);
         Check(GetAncestor(NativeHit(point), 2) == behind.Handle && PassesClicks(todo), "The real WebView2 area must pass hits to the lower HWND.");
         await Rendered("click-through");
-        cursor = point;
-        tracker.UpdateAt(point);
+        todo.SetHoverDim(true);
         Check(Alpha(todo) == 166 && !todo.HasWidgetBackdrop, "Hover must dim the web widget's native window.");
         const string computedAppearance = "[getComputedStyle(document.body).fontFamily, getComputedStyle(document.body).color, getComputedStyle(document.body).backgroundColor, document.documentElement.dataset.geuttunAccent ?? null]";
         var beforeAppearance = await core.ExecuteScriptAsync(computedAppearance);
@@ -248,9 +246,8 @@ internal static class WidgetInteractionChecks
         Check(Alpha(todo) == 166, "The native dim must remain active during the WebView frame capture.");
         widget.Window = widget.Window with { ClickThrough = false };
         todo.ApplyPresentation(widget);
-        // Sample outside when hovering ends. Cached material must follow the saved option again.
-        cursor = new Point(bounds.Left - 20, bounds.Top - 20);
-        tracker.UpdateAt(cursor.Value);
+        // The WebView check exercises the composition transition; the resident native checks exercise pointer tracking.
+        todo.SetHoverDim(false);
         Check(Alpha(todo) == 255 && todo.HasWidgetBackdrop == mica && (!mica || MicaActive()),
             "Leaving hover must restore the original opacity, native Mica and the transparent WebView background.");
         var transitionColors = new List<int>();
@@ -266,10 +263,12 @@ internal static class WidgetInteractionChecks
         widget.Window = widget.Window with { ClickThrough = true };
         todo.ApplyPresentation(widget);
         todo.IsEditingLayout = true;
+        Check(SetWindowPos(Handle(todo), -1, 0, 0, 0, 0, 0x13), "Could not keep the isolated legacy widget above the probe HWND.");
         await Idle(app);
+        point = view.PointToScreen(new Point(position.GetProperty("x").GetDouble() * scale, position.GetProperty("y").GetDouble() * scale));
         var target = NativeHit(point);
         Check(todo.IsEditingLayout && !PassesClicks(todo) && target != Handle(todo) && GetAncestor(target, 2) == Handle(todo),
-            "Editing must restore native hit testing to the actual browser child.");
+            $"Editing must restore native hit testing to the actual browser child (hit {target}, root {GetAncestor(target, 2)}, host {Handle(todo)}).");
         var mouse = new NativePoint((int)point.X, (int)point.Y);
         Check(ScreenToClient(target, ref mouse), "Could not translate the browser input point.");
         var coordinates = (nint)((mouse.X & 0xffff) | (mouse.Y << 16));

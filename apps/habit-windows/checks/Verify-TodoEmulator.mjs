@@ -84,7 +84,7 @@ try {
   assert.deepEqual(recovered.completedDates, ['2026-04-10']);
   assert.equal((await getDocFromServer(category)).data().label, 'Existing web category');
   assert.equal((await getDocsFromServer(first.categories)).size, 2);
-  assert.equal((await getDocFromServer(doc(first.db, 'users', first.user.uid, 'todoWidgetSync', 'previous-web-client'))).data().sequence, 7);
+  assert.equal((await getDocFromServer(doc(first.db, 'users', first.user.uid, 'todoWidgetSync', 'previous-web-client'))).data().sequence, 8);
   await windows('verify', first.user);
   await windows('other', other.user);
 

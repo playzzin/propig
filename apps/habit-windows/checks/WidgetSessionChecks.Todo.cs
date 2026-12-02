@@ -22,6 +22,7 @@ internal static partial class WidgetSessionChecks
     private const string TodoProject = "demo-propig-todo";
     private const string LegacyTodoId = "fixture-legacy-todo";
     private const string LegacyCategoryId = "fixture-legacy-category";
+    private const string LegacyConflictId = "fixture-previous-conflict";
     private const string WebTodoId = "fixture-web-task";
     private sealed record TodoFixture(string Uid, string? Origin = null, string? Project = null, string? Token = null);
 
@@ -131,10 +132,11 @@ internal static partial class WidgetSessionChecks
         window.UpdateLayout();
         return Visuals<CheckBox>(TodoView(window)).FirstOrDefault(item => AutomationProperties.GetName(item) == title);
     }
-    private static void TodoPress(ProPigWindow window, string label)
+    private static void TodoPress(ProPigWindow window, string label, int? index = null)
     {
         window.UpdateLayout();
-        Visuals<Button>(TodoView(window)).Single(item => Equals(item.Content, label)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var matching = Visuals<Button>(TodoView(window)).Where(item => Equals(item.Content, label));
+        (index is { } position ? matching.ElementAt(position) : matching.Single()).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
 
     private static async Task CheckGuestTodo(Application app, HabitApp controller, string profile, bool write)
@@ -251,8 +253,9 @@ internal static partial class WidgetSessionChecks
         var category = new QuickTodoCategory(LegacyCategoryId, "이전 오프라인 분류", "#a78bfa", task.CreatedAt, task.UpdatedAt);
         var fixture = new TodoJournal
         {
-            ClientId = "previous-web-client", Sequence = 3, Revision = 4, VerifiedAt = 1000, Tasks = [cached],
-            Pending = [new(1, TodoChange.Create(category)), new(2, TodoChange.Create(task)), new(3, TodoChange.Complete(task, "2026-04-10", true))]
+            ClientId = "previous-web-client", Sequence = 4, Revision = 5, VerifiedAt = 1000, Tasks = [cached],
+            Conflicts = [new(1, TodoChange.Create(FixtureTodo(LegacyConflictId, "이전에 보관한 충돌 사본")))],
+            Pending = [new(2, TodoChange.Create(category)), new(3, TodoChange.Create(task)), new(4, TodoChange.Complete(task, "2026-04-10", true))]
         };
         var serialized = JsonSerializer.Serialize(fixture, TodoStore.WebJson);
         var fingerprint = await LegacyWidgetProfile.ReadAsync(profile, DesktopSurface.Todo, uid, window, "", async (core, address, marker) =>
@@ -312,14 +315,15 @@ internal static partial class WidgetSessionChecks
         if (phase == "offline")
         {
             var journal = store.Read();
-            Check(journal.ClientId == "previous-web-client" && journal.Pending.Select(row => row.Sequence).SequenceEqual([1L, 2L, 3L]) &&
+            Check(journal.ClientId == "previous-web-client" && journal.Pending.Select(row => row.Sequence).SequenceEqual([2L, 3L, 4L]) &&
+                journal.Conflicts.Single().Change.Task?.Id == LegacyConflictId &&
                 TodoRow(window, "이전 웹 사본") != null && !new TodoStore(profile, null).Exists,
-                "Offline migration should import only the current UID and keep client ID, queue order, and confirmed copy.");
+                "Offline migration should import only the current UID and keep client ID, queue order, existing conflict and confirmed copy.");
             TodoRow(window, "이전 웹 사본")!.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             TodoField(window, "할 일 제목").Text = "네이티브 오프라인 생성";
             TodoPress(window, "추가");
             window.RequestClose();
-            Check(!window.IsVisible && store.Read().Pending.Select(row => row.Sequence).SequenceEqual([1L, 2L, 3L, 4L, 5L]),
+            Check(!window.IsVisible && store.Read().Pending.Select(row => row.Sequence).SequenceEqual([2L, 3L, 4L, 5L, 6L]),
                 "Offline completion and creation must be durably queued before close.");
             Console.WriteLine("PASS native account Todo: actual IndexedDB migration and offline close with ordered edits.");
             return;
@@ -334,11 +338,14 @@ internal static partial class WidgetSessionChecks
         }
         if (phase == "reconnect")
         {
-            await WaitFor(() => store.Read().Pending.Count == 0 && store.Read().Conflicts.Count == 1 && transport.LostCommits == 1,
+            await WaitFor(() => store.Read().Pending.Count == 0 && store.Read().Conflicts.Count == 2 && transport.LostCommits == 1,
                 "A lost acknowledgement must settle against the same conflict receipt.", seconds: 32);
-            var conflict = store.Read().Conflicts.Single();
-            Check(conflict.Sequence == 1 && conflict.DependentTasks?.Single().CompletedDates.SequenceEqual(["2026-04-10"]) == true,
+            var conflicts = store.Read().Conflicts;
+            Check(conflicts[0].Sequence == 1 && conflicts[0].Change.Task?.Id == LegacyConflictId &&
+                conflicts[1].Sequence == 2 && conflicts[1].DependentTasks?.Single().CompletedDates.SequenceEqual(["2026-04-10"]) == true,
                 "Category collision must retain the dependent task and its specific occurrence.");
+            TodoPress(window, "계정 상태 사용", index: 0);
+            Check(store.Read().Conflicts.Single().Sequence == 2, "The user may dismiss the already preserved legacy conflict without syncing its task.");
             TodoPress(window, "새 항목으로 복구");
             await WaitFor(() => store.Read().Pending.Count == 0 && store.Read().Conflicts.Count == 0, "The restored fork must drain normally.");
             Console.WriteLine("PASS reconnect: preexisting account category preserved, dependent recovery and lost receipt converge exactly once.");
