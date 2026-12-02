@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Text.Json;
 using Google.Cloud.Firestore.V1;
 using Google.Protobuf;
@@ -9,19 +10,51 @@ namespace ProPig.Habits;
 
 internal sealed partial class TodoFirestore
 {
-    internal sealed class WatchTarget(string collection, int id)
+    internal sealed class WatchState : FirestoreCollectionWatch.Cursor
     {
-        internal string Collection { get; } = collection;
-        internal int Id { get; } = id;
+        internal WatchState() : base(new(Tasks, 1, Descending: true), new(Categories, 2, Descending: false)) { }
+    }
+
+    internal Task WatchAsync(WatchState state, Func<List<QuickTodo>, List<QuickTodoCategory>, DateTimeOffset, bool> receive,
+        Action heartbeat, CancellationToken cancel) => WithTokenAsync(async bearer =>
+        {
+            await FirestoreCollectionWatch.ListenAsync(origin, database, UserName, bearer, listenHandler, state, Check,
+                (collections, read) => receive(ReadCollection(collections[1], (id, fields) => ReadTask(id, fields)),
+                    ReadCollection(collections[2], ReadCategory), read), heartbeat, cancel);
+            return true;
+        }, cancel);
+
+    private static List<T> ReadCollection<T>(IReadOnlyDictionary<string, Document> documents,
+        Func<string, JsonElement, T?> parse) where T : class
+    {
+        var result = new List<T>();
+        foreach (var (id, doc) in documents)
+        {
+            using var json = JsonDocument.Parse(JsonFormatter.Default.Format(doc));
+            if (parse(id, Field(json.RootElement, "fields")) is { } item) result.Add(item);
+        }
+        return result;
+    }
+}
+
+internal static class FirestoreCollectionWatch
+{
+    internal sealed record TargetSpec(string Collection, int Id, bool Descending);
+
+    internal sealed class WatchTarget(TargetSpec spec)
+    {
+        internal string Collection => spec.Collection;
+        internal int Id => spec.Id;
+        internal bool Descending => spec.Descending;
         internal Dictionary<string, Document> Docs { get; set; } = new(StringComparer.Ordinal);
         internal ByteString Token { get; set; } = ByteString.Empty;
         internal Timestamp? Time { get; set; }
         internal void Reset() { Docs.Clear(); Token = ByteString.Empty; Time = null; }
     }
 
-    internal sealed class WatchState
+    internal class Cursor(params TargetSpec[] specs)
     {
-        internal WatchTarget[] Targets { get; } = [new(Tasks, 1), new(Categories, 2)];
+        internal WatchTarget[] Targets { get; } = specs.Select(spec => new WatchTarget(spec)).ToArray();
         internal void Reset() { foreach (var target in Targets) target.Reset(); }
     }
 
@@ -32,17 +65,12 @@ internal sealed partial class TodoFirestore
         internal bool Current { get; set; }
     }
 
-    internal Task WatchAsync(WatchState state, Func<List<QuickTodo>, List<QuickTodoCategory>, DateTimeOffset, bool> receive,
-        Action heartbeat, CancellationToken cancel) => WithTokenAsync(async bearer =>
-        {
-            await ListenAsync(state, receive, heartbeat, bearer, cancel);
-            return true;
-        }, cancel);
-
-    private async Task ListenAsync(WatchState state, Func<List<QuickTodo>, List<QuickTodoCategory>, DateTimeOffset, bool> receive,
-        Action heartbeat, string bearer, CancellationToken cancel)
+    internal static async Task ListenAsync(string origin, string database, string userName, string bearer,
+        Func<HttpMessageHandler>? listenHandler, Cursor state, Action<CancellationToken> check,
+        Func<Dictionary<int, IReadOnlyDictionary<string, Document>>, DateTimeOffset, bool> receive,
+        Action heartbeat, CancellationToken cancel)
     {
-        Check(cancel);
+        check(cancel);
         using var channel = FirestoreWatch.Channel(origin, listenHandler);
         using var call = FirestoreWatch.Listen(channel, database, bearer, cancel);
         var streams = state.Targets.ToDictionary(cursor => cursor.Id, cursor => new StreamTarget(cursor));
@@ -51,11 +79,11 @@ internal sealed partial class TodoFirestore
             var target = new Target
             {
                 TargetId = cursor.Id,
-                Query = new Target.Types.QueryTarget { Parent = UserName, StructuredQuery = new StructuredQuery
+                Query = new Target.Types.QueryTarget { Parent = userName, StructuredQuery = new StructuredQuery
                 {
                     From = { new StructuredQuery.Types.CollectionSelector { CollectionId = cursor.Collection } },
                     OrderBy = { new StructuredQuery.Types.Order { Field = new StructuredQuery.Types.FieldReference { FieldPath = "createdAt" },
-                        Direction = cursor.Collection == Tasks ? StructuredQuery.Types.Direction.Descending : StructuredQuery.Types.Direction.Ascending } }
+                        Direction = cursor.Descending ? StructuredQuery.Types.Direction.Descending : StructuredQuery.Types.Direction.Ascending } }
                 } }
             };
             if (cursor.Time != null)
@@ -69,7 +97,7 @@ internal sealed partial class TodoFirestore
         var publish = true;
         while (await call.ResponseStream.MoveNext(cancel))
         {
-            Check(cancel);
+            check(cancel);
             var response = call.ResponseStream.Current;
             if (response.DocumentChange is { } change)
             {
@@ -94,7 +122,7 @@ internal sealed partial class TodoFirestore
             else if (response.Filter is { } filter && streams.TryGetValue(filter.TargetId, out var stream) && filter.Count != stream.Docs.Count)
             {
                 state.Targets.Single(cursor => cursor.Id == filter.TargetId).Reset();
-                throw new InvalidDataException("To-do watch requires a fresh target.");
+                throw new InvalidDataException("Firestore watch requires a fresh target.");
             }
             else if (response.TargetChange is { } status)
             {
@@ -105,7 +133,7 @@ internal sealed partial class TodoFirestore
                     if (status.TargetChangeType == TargetChange.Types.TargetChangeType.Remove)
                     {
                         var code = status.Cause?.Code ?? 0;
-                        throw new RpcException(new Status(code == 0 ? StatusCode.Unavailable : (StatusCode)code, "To-do watch ended."));
+                        throw new RpcException(new Status(code == 0 ? StatusCode.Unavailable : (StatusCode)code, "Firestore watch ended."));
                     }
                     if (status.TargetChangeType == TargetChange.Types.TargetChangeType.Reset)
                     {
@@ -124,9 +152,9 @@ internal sealed partial class TodoFirestore
                 var read = new DateTimeOffset(status.ReadTime.ToDateTime());
                 if (publish)
                 {
-                    var tasks = ReadCollection(state.Targets[0], streams[1], (id, fields) => ReadTask(id, fields));
-                    var categories = ReadCollection(state.Targets[1], streams[2], ReadCategory);
-                    if (!receive(tasks, categories, read)) continue;
+                    var collections = state.Targets.ToDictionary(cursor => cursor.Id,
+                        cursor => ReadCollection(userName, cursor, streams[cursor.Id]));
+                    if (!receive(collections, read)) continue;
                 }
                 heartbeat();
                 foreach (var cursor in state.Targets)
@@ -139,20 +167,19 @@ internal sealed partial class TodoFirestore
                 publish = false;
             }
         }
-        Check(cancel);
-        throw new RpcException(new Status(StatusCode.Unavailable, "To-do watch closed."));
+        check(cancel);
+        throw new RpcException(new Status(StatusCode.Unavailable, "Firestore watch closed."));
     }
 
-    private List<T> ReadCollection<T>(WatchTarget cursor, StreamTarget stream, Func<string, JsonElement, T?> parse) where T : class
+    private static IReadOnlyDictionary<string, Document> ReadCollection(string userName, WatchTarget cursor, StreamTarget stream)
     {
-        var prefix = $"{UserName}/{cursor.Collection}/";
-        var result = new List<T>();
+        var prefix = $"{userName}/{cursor.Collection}/";
+        var result = new Dictionary<string, Document>(StringComparer.Ordinal);
         foreach (var doc in stream.Docs.Values)
         {
-            if (!doc.Name.StartsWith(prefix, StringComparison.Ordinal) || !ValidId(doc.Name[prefix.Length..]))
-                throw new InvalidDataException("Unexpected to-do watch document.");
-            using var json = JsonDocument.Parse(JsonFormatter.Default.Format(doc));
-            if (parse(doc.Name[prefix.Length..], Field(json.RootElement, "fields")) is { } item) result.Add(item);
+            if (!doc.Name.StartsWith(prefix, StringComparison.Ordinal) || !TodoFirestore.ValidId(doc.Name[prefix.Length..]))
+                throw new InvalidDataException("Unexpected Firestore watch document.");
+            result.Add(doc.Name[prefix.Length..], doc);
         }
         return result;
     }

@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$Candidate,
     [Parameter(Mandatory)][string]$WidgetPages,
     [ValidateRange(1, 10)][int]$Repetitions = 3,
-    [string]$Dotnet = 'dotnet'
+    [string]$Dotnet = 'dotnet',
+    [ValidateSet('catalog', 'memo', 'catalog-account')][string[]]$Setups = @('catalog', 'memo')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,11 +57,12 @@ $metadata = @{
     LogicalProcessors = [Environment]::ProcessorCount
     Processor = (Get-CimInstance Win32_Processor).Name
     Repetitions = $Repetitions
+    Setups = $Setups
 }
 $metadata | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'metadata.json')
 for ($run = 1; $run -le $Repetitions; $run++) {
     $order = if ($run % 2) { 'baseline', 'candidate' } else { 'candidate', 'baseline' }
-    foreach ($setup in 'catalog', 'memo') {
+    foreach ($setup in $Setups) {
         foreach ($name in $order) {
             $profile = New-Item -ItemType Directory -Path (Join-Path $root "$name-$setup-$run")
             foreach ($phase in 'create', 'restore') {

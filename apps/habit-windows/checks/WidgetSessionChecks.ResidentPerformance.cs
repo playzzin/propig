@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -19,6 +20,8 @@ internal static partial class WidgetSessionChecks
 {
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint window);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern nint CreateToolhelp32Snapshot(uint flags, uint processId);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
@@ -70,7 +73,8 @@ internal static partial class WidgetSessionChecks
         }
         finally { CloseHandle(snapshot); }
     }
-    private sealed record ResidentWindow(string Id, string Renderer, double ReadyMs, int[] Bounds);
+    private const string ResidentAccountUid = "fixture-resident-account";
+    private sealed record ResidentWindow(string Id, string Renderer, double ReadyMs, int[] Bounds, string? Display, uint Dpi);
     private sealed record IdleSample(double Timestamp, int Processes, int WebViewProcesses, double CpuMs,
         long WorkingSetBytes, long PrivateBytes);
 
@@ -78,13 +82,23 @@ internal static partial class WidgetSessionChecks
     internal static void RunResidentPerformance(string setup, string directory, string output)
     {
         bool memoOnly = setup is "memo-create" or "memo-restore";
-        bool restoring = setup is "catalog-restore" or "memo-restore";
-        Check(memoOnly || setup is "catalog-create" or "catalog-restore", "Unknown resident performance setup.");
-        Check(!File.Exists(Path.Combine(directory, "session.bin")), "Use a disposable guest profile.");
+        bool account = setup is "catalog-account-create" or "catalog-account-restore";
+        bool restoring = setup is "catalog-restore" or "memo-restore" or "catalog-account-restore";
+        Check(account || memoOnly || setup is "catalog-create" or "catalog-restore", "Unknown resident performance setup.");
+        var sessionPath = Path.Combine(directory, "session.bin");
+        if (account && restoring)
+        {
+            var saved = ProtectedData.Unprotect(File.ReadAllBytes(sessionPath), null, DataProtectionScope.CurrentUser);
+            Check(JsonSerializer.Deserialize<Session>(saved) == new Session(ResidentAccountUid, "unused-fixture"),
+                "The account measurement must restore its own synthetic session.");
+        }
+        else Check(!File.Exists(sessionPath), "Use a disposable profile.");
         Check(Directory.Exists(Path.Combine(AppContext.BaseDirectory, "WidgetWeb")), "Stage the actual packaged editor pages.");
         var layout = new WidgetLayoutStore(directory, null);
-        var entries = memoOnly ? [WidgetEntry.ById("memo")!] : WidgetEntry.All.Where(entry =>
-            !entry.IsFullScreenTool && entry.CanOpen(null)).ToArray();
+        var entries = memoOnly ? [WidgetEntry.ById("memo")!] : account
+            ? new[] { "habit", "todo", "calendar", "clock", "system", "dock", "market", "mirabox", "mirabox-n4", "bucket" }
+                .Select(id => WidgetEntry.ById(id)!).ToArray()
+            : WidgetEntry.All.Where(entry => !entry.IsFullScreenTool && entry.CanOpen(null)).ToArray();
         var noteIds = memoOnly ? Enumerable.Range(1, 9).Select(i => $"benchmark-note-{i}").ToArray() : [];
         Check(entries.Length + noteIds.Length == 10, "Expected ten supported resident windows.");
         if (!restoring)
@@ -93,9 +107,11 @@ internal static partial class WidgetSessionChecks
                 "The create phase requires a fresh profile.");
             layout.ReadOrUpdate(state =>
             {
-                foreach (var entry in entries) entry.SetOpen(state, null, true);
+                foreach (var entry in entries) entry.SetOpen(state, account ? ResidentAccountUid : null, true);
                 foreach (var note in noteIds) state.ChangeMemo(null, note, MemoWindowChange.OpenNew);
             });
+            if (account) File.WriteAllBytes(sessionPath, ProtectedData.Protect(
+                JsonSerializer.SerializeToUtf8Bytes(new Session(ResidentAccountUid, "unused-fixture")), null, DataProtectionScope.CurrentUser));
         }
 
         using var guard = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
@@ -116,12 +132,26 @@ internal static partial class WidgetSessionChecks
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary
                     { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
                 ServeResidentPublicPages();
+                var displays = ProPigWindow.WidgetMonitors();
+                if (account && !restoring && displays.Count != 0)
+                    layout.ReadOrUpdate(state =>
+                    {
+                        for (var index = 0; index < entries.Length; index++)
+                        {
+                            var display = displays[index % displays.Count];
+                            var offset = 46 + 28 * (index / displays.Count);
+                            var placement = state.Placement(entries[index].Id);
+                            placement.MonitorAnchor = new(display.Device, offset, offset);
+                            placement.Left = display.Work.Left + offset;
+                            placement.Top = display.Work.Top + offset;
+                        }
+                    });
                 var elapsed = new Stopwatch();
                 var foreground = GetForegroundWindow();
                 var ready = new Dictionary<string, ResidentWindow>();
                 var browsers = new Dictionary<uint, CoreWebView2Environment>();
                 var expected = entries.Select(entry => entry.Id).Concat(noteIds).ToHashSet();
-                var controller = new HabitApp(directory);
+                var controller = new HabitApp(directory, account ? (_, _) => Task.FromResult("fixture-resident-session") : null);
                 controller.Attach(app, startup: true);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
@@ -155,20 +185,23 @@ internal static partial class WidgetSessionChecks
                                         "memo" => "!!document.querySelector('[data-memo-heading]') && !!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='새 메모'&&!b.disabled)",
                                         "todo" => "!!document.querySelector('form[aria-label=\"오늘 할 일 추가\"] input:not(:disabled)')",
                                         "calendar" or "market" => "!!document.querySelector('[data-resident-fixture]')",
+                                        "bucket" => "window.residentWorkspaceReady === true",
                                         _ when id != null && noteIds.Contains(id) => "!!document.querySelector('textarea[data-memo-editor]')",
                                         _ => null
                                     };
                                     if (condition == null || await core.ExecuteScriptAsync(condition).WaitAsync(TimeSpan.FromSeconds(3)) != "true")
                                         continue;
                                 }
-                                else if ((id is "memo" or "market" || id != null && noteIds.Contains(id)) &&
+                                else if ((id is "memo" or "market" or "bucket" || id != null && noteIds.Contains(id)) &&
                                     nativeContent?.GetType().GetProperty("IsReady",
                                         System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(nativeContent) is not true)
                                     continue;
-                                if (id == null || !expected.Contains(id) || ready.ContainsKey(id) ||
-                                    !GetWindowRect(new WindowInteropHelper(window).Handle, out var bounds)) continue;
+                                var handle = new WindowInteropHelper(window).Handle;
+                                if (id == null || !expected.Contains(id) || ready.ContainsKey(id) || !GetWindowRect(handle, out var bounds)) continue;
                                 ready[id] = new(id, renderer, elapsed.Elapsed.TotalMilliseconds,
-                                    [bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top]);
+                                    [bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top],
+                                    displays.FirstOrDefault(display => display.Handle == ProPigWindow.GetMonitor(window))?.Device,
+                                    GetDpiForWindow(handle));
                             }
                             if (ready.Count < expected.Count) await Task.Delay(35);
                         }
@@ -180,8 +213,9 @@ internal static partial class WidgetSessionChecks
                         {
                             var first = JsonSerializer.Deserialize<ResidentWindow[]>(File.ReadAllText(Path.Combine(directory, "benchmark-bounds.json")))!;
                             Check(first.Length == ordered.Length && first.Zip(ordered).All(pair =>
-                                pair.First.Id == pair.Second.Id && pair.First.Bounds.SequenceEqual(pair.Second.Bounds)),
-                                "The same ten widget rectangles must restore without movement.");
+                                pair.First.Id == pair.Second.Id && pair.First.Bounds.SequenceEqual(pair.Second.Bounds) &&
+                                pair.First.Display == pair.Second.Display && pair.First.Dpi == pair.Second.Dpi),
+                                "The same ten widget rectangles must restore on their original displays and DPI.");
                         }
                         else File.WriteAllText(Path.Combine(directory, "benchmark-bounds.json"), JsonSerializer.Serialize(ordered));
 
@@ -229,6 +263,8 @@ internal static partial class WidgetSessionChecks
                         File.WriteAllText(output, JsonSerializer.Serialize(new
                         {
                             Setup = setup, HostPid = host.Id, ReadyMs = ordered.Max(window => window.ReadyMs), Windows = ordered,
+                            Displays = displays.Select(display => new { display.Device, display.Scale, Work = display.WorkPixels.ToString() }),
+                            MixedDisplayDpi = displays.Select(display => display.Scale).Distinct().Count() > 1,
                             FocusUnchanged = unchanged, NoWidgetActive = noWidgetHasFocus, LayoutRestored = restoring,
                             BrowserRoots = browsers.Keys.ToArray(), Samples = samples,
                             AverageCpuPercentOfOneCore = (samples[^1].CpuMs - samples[0].CpuMs) /
@@ -257,9 +293,13 @@ internal static partial class WidgetSessionChecks
         EventManager.RegisterClassHandler(typeof(WebView2), FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
         {
             var view = (WebView2)sender;
-            if (Window.GetWindow(view) is not ProPigWindow { SurfaceName: "달력" or "국내 증시" } window) return;
-            var uri = FirebaseHabits.WebOrigin +
-                (window.SurfaceName == "달력" ? "/propig/desktop/pc-widgets?public=calendar" : "/propig/desktop/market");
+            if (Window.GetWindow(view) is not ProPigWindow { SurfaceName: "달력" or "국내 증시" or "버킷리스트" } window) return;
+            var uri = FirebaseHabits.WebOrigin + (window.SurfaceName switch
+            {
+                "달력" => "/propig/desktop/pc-widgets?public=calendar",
+                "버킷리스트" => "/propig/desktop/menu?widget=bucket",
+                _ => "/propig/desktop/market"
+            });
             view.CoreWebView2InitializationCompleted += (_, initialization) =>
             {
                 if (!initialization.IsSuccess) return;
@@ -268,8 +308,19 @@ internal static partial class WidgetSessionChecks
                 core.WebResourceRequested += (_, request) =>
                 {
                     if (request.Request.Uri != uri) return;
-                    request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(
-                        "<!doctype html><meta charset=utf-8><main data-resident-fixture>Offline timing fixture</main>")),
+                    var html = "<!doctype html><meta charset=utf-8><main data-resident-fixture>Offline timing fixture</main>";
+                    if (window.SurfaceName == "버킷리스트") html += """
+                        <script>
+                        const requestId = crypto.randomUUID();
+                        chrome.webview.addEventListener('message', ({data}) => {
+                            if (data.type !== 'workspace-session' || data.requestId !== requestId) return;
+                            window.residentWorkspaceReady = true;
+                            chrome.webview.postMessage({type:'workspace-connected', version:1, requestId});
+                        });
+                        chrome.webview.postMessage({type:'workspace-ready', version:1, requestId});
+                        </script>
+                        """;
+                    request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),
                         200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
                 };
             };
