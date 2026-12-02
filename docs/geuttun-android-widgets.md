@@ -88,10 +88,14 @@
 ```bash
 cd android
 ./gradlew :app:assembleDebug :app:bundleRelease :app:assembleDebugAndroidTest :app:testDebugUnitTest
-# 에뮬레이터: 위젯 바인딩·탭·대시보드 열기, 위젯 5종 × 4크기 × 라이트/다크 스크린샷
+# Android 에뮬레이터: 위젯 바인딩·탭·대시보드 열기, 푸시 범위 갱신, 위젯 5종 × 4크기 × 라이트/다크 스크린샷
 bash scripts/check-android-dashboard-widget.sh android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+# Firestore 에뮬레이터(격리, demo-propig-android-widgets): 네이티브가 쓰는 pushTargets·devices·widgets 값과 규칙
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8194 node scripts/verify-geuttun-android-widgets-emulator.mjs
 ```
 
+- 에뮬레이터 호스트 검사(`GeuttunWidgetHostTest`): 1.1 provider 이름 유지, 할 일을 누르면 위젯에 바로 반영되고 대기열을 거쳐 저장, 오늘 요약을 누르면 대시보드, `geuttun-widget-refresh` 데이터 메시지(`todo,summary`)가 할 일 위젯만 다시 그리고 메모 위젯은 그대로인지, 40장 스크린샷.
+- Glance 세션이 살아 있는 동안에도 다시 그리도록 `WidgetUpdater.revisions`를 Compose 상태로 읽고 `key(revision)`로 감싼다. 데이터가 Compose 밖(기기 캐시)에 있어서, 이것이 없으면 세션이 끝날 때까지 체크·푸시가 화면에 늦게 나타난다.
 - 단위 검사(Robolectric): `GlanceLayoutTest`(크기별 화면, 상태 5종, 동적 색), `WidgetSyncTest`(오프라인 대기열, 재시도, 영구 실패, 계정 변경, 푸시 범위, 같은 값 재그리기 생략), `WidgetConfigActivityTest`(설정 저장·취소), `WidgetLogicTest`(웹과 같은 반복·요약 규칙, 허용 필드).
 - CI `Habit store packages`의 Android 작업이 위 명령을 실행하고, 스크린샷과 단위 검사 보고서를 `geuttun-android-widget-checks` 산출물로 올린다.
 - 에뮬레이터 검사는 고정 데이터만 쓰고 Firebase나 네트워크에 쓰지 않는다.

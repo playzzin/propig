@@ -17,7 +17,7 @@ import com.propig.app.widget.WidgetStore
 
 class TodoWidget : GeuttunWidget(WidgetKind.TODO) {
     @Composable
-    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize) {
+    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize, revision: Long) {
         val config = WidgetStore(context).config(appWidgetId)
         TodoContent(context, WidgetPalettes.of(context, config), size, WidgetRepository.todoState(context), appWidgetId)
     }

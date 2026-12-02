@@ -41,7 +41,7 @@ import com.propig.app.widget.WidgetStore
 /** 오늘 요약. The receiver keeps the 1.1 component name `com.propig.app.TodayWidget`. */
 class SummaryGlanceWidget : GeuttunWidget(WidgetKind.SUMMARY) {
     @Composable
-    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize) {
+    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize, revision: Long) {
         val config = WidgetStore(context).config(appWidgetId)
         SummaryContent(context, WidgetPalettes.of(context, config), size, WidgetRepository.summaryState(context),
             WidgetLogic.today(WidgetGraph.clock()))

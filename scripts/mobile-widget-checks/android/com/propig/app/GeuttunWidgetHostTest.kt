@@ -63,6 +63,7 @@ class GeuttunWidgetHostTest {
     private lateinit var activity: Activity
     private lateinit var mount: LinearLayout
     private val today = WidgetLogic.today()
+    private lateinit var fixture: Fixture
 
     @Before fun setUp() {
         WidgetGraph.account = { "widget-qa" }
@@ -96,6 +97,7 @@ class GeuttunWidgetHostTest {
 
         // A tap ticks the row at once and reaches the data source through the queue.
         click(todo, "보고서 보내기")
+        waitForText(todo, "오늘 할 일 · 4") // the tick shows before the write is sent
         val deadline = SystemClock.elapsedRealtime() + 30_000
         while (SystemClock.elapsedRealtime() < deadline && writes.none { it.startsWith("todo:t3:") }) SystemClock.sleep(200)
         assertTrue("tap reached the store: $writes", writes.any { it == "todo:t3:$today:true" })
@@ -113,12 +115,31 @@ class GeuttunWidgetHostTest {
         }
     }
 
+    /** A `geuttun-widget-refresh` data message re-reads only its scopes (here todo,summary; memo stays). */
+    @Test fun pushRefreshesOnlyTheNamedScopes() {
+        val todo = bind(WidgetKind.TODO, 250, 250)
+        val memo = bind(WidgetKind.MEMO, 250, 250)
+        waitForText(todo, "보고서 보내기")
+        waitForText(memo, "우유")
+        fixture.tasks = fixture.tasks + TodoTask("t7", "푸시로 온 할 일", today, "", "once", createdAt = 7)
+        fixture.memos = listOf(fixture.memos.single().copy(content = listOf("장보기 목록", "푸시 전에는 없던 줄").joinToString("\n")))
+        val scheduled = com.propig.app.widget.GeuttunMessagingService.handle(context,
+            mapOf("kind" to "geuttun-widget-refresh", "scopes" to "todo,summary", "at" to System.currentTimeMillis().toString()))
+        assertEquals(setOf("todo", "habit"), scheduled)
+        waitForText(todo, "푸시로 온 할 일")
+        SystemClock.sleep(1_500)
+        var memoText = ""
+        instrumentation.runOnMainSync { memoText = texts(memo).joinToString { it.text } }
+        assertTrue("memo was not in the push scopes", "우유" in memoText && "푸시 전에는 없던 줄" !in memoText)
+        assertTrue("a push for another kind is ignored", com.propig.app.widget.GeuttunMessagingService.handle(context, mapOf("kind" to "other")).isEmpty())
+    }
+
     @Test fun capturesEveryWidgetAtEverySize() {
         val theme = InstrumentationRegistry.getArguments().getString("theme", "light")
         val out = File(context.filesDir, "widget-shots").apply { mkdirs() }
         val sizes = linkedMapOf("2x1" to (110 to 48), "2x2" to (110 to 110), "4x2" to (250 to 110), "4x4" to (250 to 250))
         val expected = mapOf(
-            WidgetKind.TODO to "오늘 할 일", WidgetKind.HABIT to "오늘 습관", WidgetKind.MEMO to "장보기 목록",
+            WidgetKind.TODO to "할 일 ·", WidgetKind.HABIT to "습관", WidgetKind.MEMO to "장보기 목록",
             WidgetKind.SUMMARY to "습관", WidgetKind.CLOCK to "°",
         )
         for (kind in WidgetKind.entries) for ((label, size) in sizes) {
@@ -137,7 +158,7 @@ class GeuttunWidgetHostTest {
 
     private fun seed(store: WidgetStore) {
         val now = System.currentTimeMillis()
-        val fixture = Fixture.create(today, now)
+        fixture = Fixture.create(today, now)
         store.putEntry("todo", CacheEntry("widget-qa", now, false, null, JSONObject().put("tasks", JSONArray(fixture.tasks.map { it.toJson() }))))
         store.putEntry("habit", CacheEntry("widget-qa", now, false, null, fixture.habits.toJson()))
         store.putEntry("memo", CacheEntry("widget-qa", now, false, null, JSONObject().put("notes", JSONArray(fixture.memos.map { it.toJson() }))))
@@ -214,7 +235,7 @@ class GeuttunWidgetHostTest {
         file.outputStream().use { bitmap!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private class Fixture(var tasks: List<TodoTask>, var habits: HabitDay, val memos: List<MemoNote>, val weather: Weather) {
+    private class Fixture(var tasks: List<TodoTask>, var habits: HabitDay, var memos: List<MemoNote>, val weather: Weather) {
         companion object {
             fun create(today: String, now: Long) = Fixture(
                 listOf(

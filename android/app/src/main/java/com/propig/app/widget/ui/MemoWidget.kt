@@ -25,7 +25,7 @@ import com.propig.app.widget.WidgetStore
 
 class MemoWidget : GeuttunWidget(WidgetKind.MEMO) {
     @Composable
-    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize) {
+    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize, revision: Long) {
         val config = WidgetStore(context).config(appWidgetId)
         MemoContent(context, WidgetPalettes.of(context, config), size, WidgetRepository.memoState(context, appWidgetId), appWidgetId)
     }

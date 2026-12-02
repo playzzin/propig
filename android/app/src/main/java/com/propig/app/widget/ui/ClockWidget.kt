@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
 
 class ClockWidget : GeuttunWidget(WidgetKind.CLOCK) {
     @Composable
-    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize) {
+    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize, revision: Long) {
         val config = WidgetStore(context).config(appWidgetId)
         ClockContent(context, WidgetPalettes.of(context, config), size, WidgetRepository.weatherState(context), WidgetGraph.clock())
     }

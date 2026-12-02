@@ -17,6 +17,8 @@ import com.propig.app.widget.ui.MemoWidgetReceiver
 import com.propig.app.widget.ui.SummaryGlanceWidget
 import com.propig.app.widget.ui.TodoWidget
 import com.propig.app.widget.ui.TodoWidgetReceiver
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 /** Which receiver and Glance widget draw each kind, and redraws after data changes. */
 object WidgetUpdater {
@@ -60,8 +62,15 @@ object WidgetUpdater {
         }.sortedBy { it.appWidgetId }
     }
 
+    /**
+     * Ticks once per data change. A running Glance session collects it as Compose state, so it recomposes and
+     * re-reads the device cache; a session that has ended starts again through [GlanceAppWidget.update].
+     */
+    val revisions = MutableStateFlow(0L)
+
     /** Bumps each widget's revision so a running Glance session recomposes, then asks Glance to draw it. */
     suspend fun update(context: Context, kinds: Set<WidgetKind>) {
+        if (kinds.isNotEmpty()) revisions.update { it + 1 }
         val glance = GlanceAppWidgetManager(context)
         for (kind in kinds) {
             val ids = ids(context, kind)

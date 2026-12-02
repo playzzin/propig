@@ -18,7 +18,7 @@ import com.propig.app.widget.WidgetStore
 /** 오늘 습관. The receiver keeps the 1.1 component name `com.propig.app.HabitWidget` so placed widgets stay. */
 class HabitGlanceWidget : GeuttunWidget(WidgetKind.HABIT) {
     @Composable
-    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize) {
+    override fun Content(context: Context, appWidgetId: Int, size: WidgetSize, revision: Long) {
         val config = WidgetStore(context).config(appWidgetId)
         HabitContent(context, WidgetPalettes.of(context, config), size, WidgetRepository.habitState(context, appWidgetId),
             WidgetLogic.today(WidgetGraph.clock()))

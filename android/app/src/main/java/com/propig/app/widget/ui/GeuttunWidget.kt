@@ -4,6 +4,8 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.os.Bundle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.LocalSize
@@ -28,14 +30,17 @@ abstract class GeuttunWidget(val kind: WidgetKind) : GlanceAppWidget() {
         val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
         requestFirstRead(context)
         provideContent {
-            // Reading the revision subscribes this composition to WidgetUpdater.update().
-            currentState(REVISION)
-            Content(context, appWidgetId, WidgetSize.of(LocalSize.current))
+            // The data lives outside Compose state (the device cache). WidgetUpdater.update() bumps both
+            // revisions after every change, and key() makes Compose re-run Content instead of skipping it.
+            val revision = (currentState(REVISION) ?: 0L) + WidgetUpdater.revisions.collectAsState().value
+            key(revision) {
+                Content(context, appWidgetId, WidgetSize.of(LocalSize.current), revision)
+            }
         }
     }
 
     @Composable
-    abstract fun Content(context: Context, appWidgetId: Int, size: WidgetSize)
+    abstract fun Content(context: Context, appWidgetId: Int, size: WidgetSize, revision: Long)
 
     /** Reads data when nothing is cached for the signed-in account, or the cached habits are from another day. */
     private fun requestFirstRead(context: Context) {

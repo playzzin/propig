@@ -38,6 +38,8 @@ run_test() {
 
 # Five Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
 run_test keepsLegacyProvidersAndHandlesTaps light 'OK (1 test)'
+# A widget refresh push (data message) re-reads only the scopes it names.
+run_test pushRefreshesOnlyTheNamedScopes light 'OK (1 test)'
 
 # Every widget at 2x1, 2x2, 4x2 and 4x4 in light and dark mode. Screenshots go to $shots.
 shots=${ANDROID_WIDGET_SHOTS:-android/app/build/outputs/widget-shots}
