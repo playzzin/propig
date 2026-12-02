@@ -161,7 +161,7 @@ internal static partial class WidgetSessionChecks
                                     if (condition == null || await core.ExecuteScriptAsync(condition).WaitAsync(TimeSpan.FromSeconds(3)) != "true")
                                         continue;
                                 }
-                                else if ((id == "memo" || id != null && noteIds.Contains(id)) &&
+                                else if ((id is "memo" or "market" || id != null && noteIds.Contains(id)) &&
                                     nativeContent?.GetType().GetProperty("IsReady",
                                         System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(nativeContent) is not true)
                                     continue;

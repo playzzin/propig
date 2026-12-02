@@ -85,7 +85,6 @@ internal sealed partial class HabitApp
         MemoWindowTarget? memo = null)
     {
         var market = surface == DesktopSurface.Market;
-        if (market && !SessionRestored) { pendingPanel = "market"; return; }
         var uid = firebase.Uid;
         var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
         if (lifetime.IsCancellationRequested || !entry.CanOpen(uid)) return;
@@ -219,11 +218,12 @@ internal sealed partial class HabitApp
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;
             }
-            else if (uid == null && market)
+            else if (market)
             {
-                var view = new PublicWidgetView(surface, surfaceName, firebase.DataDirectory, AttachRenderer, uid);
-                renderer = view;
-                body.Content = view;
+                var native = new NativeMarket(window, firebase, uid, createWidgetSession, ReconnectWorkspace);
+                renderer = native;
+                body.Content = native;
+                window.ApplyNativePresentation = native.ApplyPresentation;
             }
             else
             {

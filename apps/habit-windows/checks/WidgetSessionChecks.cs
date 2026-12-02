@@ -289,6 +289,8 @@ internal static partial class WidgetSessionChecks
         var layoutFixture = phase.StartsWith("layout-", StringComparison.Ordinal);
         var calendarFixture = phase is "calendar-open" or "calendar-restore" or "calendar-revoked";
         if (calendarFixture) PrepareCalendarFixture(phase, directory, account);
+        var marketFixture = phase is "market-open" or "market-restore";
+        if (marketFixture) PrepareMarketFixture(phase, directory, account);
         var interactiveMemoFixture = phase == "layout-memos" && DesktopLayerChecks.CanUseInteractiveWebViewFixture;
         if (layoutFixture && !interactiveMemoFixture)
             Check(DesktopLayerChecks.OnFixtureDesktop(), "Layout UI checks must run on the unswitched desktop.");
@@ -301,7 +303,7 @@ internal static partial class WidgetSessionChecks
         var proxy = "http://" + offline.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
-        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare" or "layout-account" or "layout-memos" or "calendar-open" or "calendar-revoked")
+        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare" or "layout-account" or "layout-memos" or "calendar-open" or "calendar-revoked" or "market-open")
         {
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
@@ -381,7 +383,8 @@ internal static partial class WidgetSessionChecks
                 var memoFixture = account && (memoRestart || phase is "manage" or "memo-close" or "teardown" or "restore" or "empty" or "layout-memos");
                 if (memoFixture || phase is "manage" or "presets") ServeWidgetFixture(account, layoutMemoList: phase == "layout-memos");
                 string? copiedMemoText = null;
-                var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null,
+                var marketPages = marketFixture ? new MarketFixturePages(directory, account) : null;
+                var controller = new HabitApp(directory, memoFixture || marketFixture ? (_, _) => Task.FromResult("fixture-session") : null,
                     copyMemoText: recoveryListFixture ? text => copiedMemoText = text : null);
                 var calendarRevocation = phase == "calendar-revoked" ? HoldCalendarRefresh(controller) : null;
                 controller.Attach(app, startup: phase is not ("manage" or "offline-manage") && !layoutFixture);
@@ -400,7 +403,12 @@ internal static partial class WidgetSessionChecks
                             while (!controller.SessionRestored) await Task.Delay(20);
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
-                        if (calendarFixture)
+                        if (marketPages != null)
+                        {
+                            await CheckMarketPhase(app, controller, phase, directory, account, marketPages);
+                            app.Shutdown();
+                        }
+                        else if (calendarFixture)
                         {
                             await CheckCalendarPhase(app, controller, phase, directory, account);
                             app.Shutdown();

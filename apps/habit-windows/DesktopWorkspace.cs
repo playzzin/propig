@@ -20,6 +20,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
     private readonly DesktopSurface surface;
     private readonly (string Folder, string? Profile) storage;
     private readonly WidgetWebHost host;
+    private readonly MarketWidgetBridge? marketBridge;
     private WebView2 web => host.View;
     private readonly DispatcherTimer timeout = new() { Interval = TimeSpan.FromSeconds(40) };
     private readonly CancellationTokenSource lifetime = new();
@@ -70,6 +71,10 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
     }
 
     internal string? AccountUid { get; }
+    internal void MarketCommand(string action)
+    {
+        if (!failed && !disposed && connected) marketBridge?.Command(entry, web.CoreWebView2, action);
+    }
     internal event Action? CloseMemoWithoutSaving;
     internal WidgetEntry? CurrentMenu => !disposed && connected && !failed && firebase.Uid == AccountUid && openPcPanel != null
         ? WidgetEntry.FromDashboardUrl(web.CoreWebView2?.Source) : null;
@@ -100,13 +105,14 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
         Action? recordsChanged = null, Action<WidgetEntry>? openWidget = null, PcWidgetHub? pcWidgets = null,
         Action<string>? openPcPanel = null, Action? currentMenuChanged = null,
         Action<MemoWindowTarget>? openMemo = null, MemoWindowTarget? memo = null,
-        Func<string, CancellationToken, Task<string>>? createWorkspaceSession = null)
+        Func<string, CancellationToken, Task<string>>? createWorkspaceSession = null, MarketWidgetBridge? marketBridge = null)
     {
         if (LocalPcWidgetView.Supports(surface)) throw new ArgumentOutOfRangeException(nameof(surface), "This widget uses a native renderer.");
         entry = new Uri(FirebaseHabits.WebOrigin + (memo == null ? EntryPath(surface) : "/propig/desktop/memo" + memo.Query));
         this.firebase = firebase;
         this.createWorkspaceSession = createWorkspaceSession ?? firebase.CreateWorkspaceSessionAsync;
         this.surface = surface;
+        this.marketBridge = surface == DesktopSurface.Market ? marketBridge : null;
         storage = StorageFor(surface, uid);
         this.pcWidgets = surface != DesktopSurface.Market && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
         if (surface == DesktopSurface.Memo)
@@ -201,7 +207,8 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
                     try { Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true }); }
                     catch (Win32Exception) { }
                 }
-                else if (surface is DesktopSurface.Market or DesktopSurface.Dashboard or DesktopSurface.Workspace)
+                else if (surface == DesktopSurface.Market ? connected && IsWorkspacePage(core.Source) && marketBridge?.IsCurrent != false
+                    : surface is DesktopSurface.Dashboard or DesktopSurface.Workspace)
                     PublicWidgetView.OpenMarketSource(e);
             };
             if (currentMenuChanged != null) core.SourceChanged += (_, _) => currentMenuChanged();
@@ -238,6 +245,16 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     "if (window === window.top) Object.defineProperty(window, '__geuttunMarketProfile', {value: 'persistent'});");
                 if (lifetime.IsCancellationRequested) return;
+                if (marketBridge != null)
+                {
+                    core.WebMessageReceived += (_, args) =>
+                    {
+                        if (!disposed && !failed && connected && !lifetime.IsCancellationRequested)
+                            marketBridge.Receive(entry, core.Source, args.Source, args.WebMessageAsJson);
+                    };
+                    await core.AddScriptToExecuteOnDocumentCreatedAsync(marketBridge.Script);
+                    if (lifetime.IsCancellationRequested) return;
+                }
             }
             if (surface == DesktopSurface.Todo)
             {
@@ -294,7 +311,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
             else if (IsWorkspacePage(web.CoreWebView2?.Source) && WidgetEntry.ById(target) is { } widget) openWidget(widget);
             return;
         }
-        if (!IsWorkspacePage(args.Uri) || failed)
+        if (!IsWorkspacePage(args.Uri) || failed || (marketBridge != null && !marketBridge.AllowNavigation(args.NavigationId)))
         {
             args.Cancel = true;
             return;
@@ -321,13 +338,13 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
     {
         try
         {
-            if (AccountUid == null) return;
+            if (AccountUid == null || marketBridge?.IsCurrent == false) return;
             using var todoDeadline = offlineTodoSupported || localReady ? CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token) : null;
             todoDeadline?.CancelAfter(TimeSpan.FromSeconds(18));
             var customToken = await createWorkspaceSession(AccountUid, todoDeadline?.Token ?? lifetime.Token);
             var core = web.CoreWebView2;
             if (lifetime.IsCancellationRequested || navigation != document || requestId != id
-                || firebase.Uid != AccountUid || core == null || !IsWorkspacePage(core.Source)) return;
+                || firebase.Uid != AccountUid || marketBridge?.IsCurrent == false || core == null || !IsWorkspacePage(core.Source)) return;
             var payload = JsonSerializer.Serialize(new { type = "workspace-session", version = ProtocolVersion, requestId = id, uid = AccountUid, customToken });
             core.PostWebMessageAsJson(payload);
             tokenDelivered = true;
@@ -376,6 +393,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
     {
         if (failed || disposed) return;
         failed = true;
+        marketBridge?.Fail();
         if (renewConnection)
         {
             localReady = connected = memoDurable = false;

@@ -17,6 +17,7 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
     private readonly string title;
     private readonly bool market;
     private readonly string? marketProfile;
+    private readonly MarketWidgetBridge? marketBridge;
     private readonly string dataDirectory;
     private static readonly HashSet<string> SourcePages = new(StringComparer.Ordinal)
     {
@@ -27,6 +28,11 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
     private readonly WidgetWebHost host;
     private bool failed;
     private bool disposed;
+
+    internal void MarketCommand(string action)
+    {
+        if (!failed && !disposed) marketBridge?.Command(entry, host.View.CoreWebView2, action);
+    }
 
     // WebView2 appends this name to the IndexedDB paths in the Store app's data folder.
     internal static string AccountProfileName(string? uid) => uid == null
@@ -39,11 +45,13 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
         catch (Win32Exception) { }
     }
 
-    public PublicWidgetView(DesktopSurface surface, string title, string dataDirectory, Action retryLoad, string? uid)
+    public PublicWidgetView(DesktopSurface surface, string title, string dataDirectory, Action retryLoad, string? uid,
+        MarketWidgetBridge? marketBridge = null)
     {
         this.dataDirectory = dataDirectory;
         this.title = title;
         market = surface == DesktopSurface.Market;
+        this.marketBridge = market ? marketBridge : null;
         marketProfile = market ? AccountProfileName(uid) : null;
         entry = new Uri(FirebaseHabits.WebOrigin + (surface switch
         {
@@ -63,16 +71,17 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
         try
         {
             var core = await host.InitializeAsync(dataDirectory, market ? "MarketWebView" : "PublicWidgetsWebView",
-                marketProfile, webMessages: false);
+                marketProfile, webMessages: marketBridge != null);
             if (core == null || disposed || failed) return;
             core.NavigationStarting += (_, navigation) =>
             {
-                navigation.Cancel = failed || !WidgetWebHost.IsEntry(entry, navigation.Uri);
+                navigation.Cancel = failed || !WidgetWebHost.IsEntry(entry, navigation.Uri) ||
+                    (marketBridge != null && !marketBridge.AllowNavigation(navigation.NavigationId));
             };
             core.NewWindowRequested += (_, request) =>
             {
                 request.Handled = true;
-                if (market) OpenMarketSource(request);
+                if (market && WidgetWebHost.IsEntry(entry, core.Source) && marketBridge?.IsCurrent != false) OpenMarketSource(request);
             };
             core.NavigationCompleted += (_, navigation) =>
             {
@@ -90,6 +99,15 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     "if (window === window.top) Object.defineProperty(window, '__geuttunMarketProfile', {value: 'persistent'});");
                 if (disposed) return;
+                if (marketBridge != null)
+                {
+                    core.WebMessageReceived += (_, args) =>
+                    {
+                        if (!disposed && !failed) marketBridge.Receive(entry, core.Source, args.Source, args.WebMessageAsJson);
+                    };
+                    await core.AddScriptToExecuteOnDocumentCreatedAsync(marketBridge.Script);
+                    if (disposed) return;
+                }
             }
             host.View.Source = entry;
         }
@@ -107,6 +125,7 @@ internal sealed class PublicWidgetView : DockPanel, IDisposable
     {
         if (disposed || failed) return;
         failed = true;
+        marketBridge?.Fail();
         host.ShowFailure(message, "다시 시도");
     }
 

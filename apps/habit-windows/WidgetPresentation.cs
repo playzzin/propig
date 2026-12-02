@@ -77,7 +77,7 @@ internal static class WidgetPresentation
         "usage" => [new("history", "7일 토큰 사용량"), new("credits", "Codex 초기화권")],
         "mirabox" or "mirabox-n4" => [new("connection", "기기 연결 상태")],
         "dock" => [new("web-shortcuts", "웹 서비스"), new("app-shortcuts", "Windows 앱"), new("tool-shortcuts", "폴더와 도구")],
-        "market" => [new("indices", "코스피·코스닥 지수"), new("search", "종목 검색"), new("chart", "가격 차트")],
+        "market" => [new("indices", "코스피·코스닥 지수"), new("search", "종목 검색 바로가기"), new("chart", "전체 차트 바로가기")],
         "dashboard" => [new("date", "오늘 날짜"), new("progress", "오늘 루틴 진행률")],
         "store" => [new("summary", "앱 요약"), new("description", "앱 상세 설명")],
         "memo-workspace" => [new("metadata", "목록의 날짜·태그·상태")],

@@ -741,6 +741,7 @@ function marketFixture(auth, host) {
   const storageCalls = [];
   const data = load('../../../../functions/src/shared/koreanMarket.ts');
   const bars = [{ date: '2024-02-29', close: 1234.5, open: 1200, high: 1300, low: 1190, change: 1.2 }];
+  const provider = { async prices() { return bars; } };
   const connection = {
     ...load('../market/marketConnection.ts', { './marketData': data }),
     async readMarketConnection(scope) { storageCalls.push('read'); return saved.get(scope) ?? null; },
@@ -757,11 +758,13 @@ function marketFixture(auth, host) {
   };
   // The 관심 종목 widget hook with the Android bridge recorded: what it would hand the home widget.
   const published = [];
+  const mobileSnapshot = load('../_lib/mobileMarketSnapshot.ts');
+  const preferences = { instrument: data.indices[0], months: 3, mode: 'line', revision: 4, ready: true };
   const mobileMarket = load('../_lib/mobileMarketWidget.ts', {
     '../market/marketData': data,
-    './mobileMarketSnapshot': load('../_lib/mobileMarketSnapshot.ts'),
+    './mobileMarketSnapshot': mobileSnapshot,
     './mobileDashboardWidget': {
-      getDashboardPlatform: () => 'android',
+      getDashboardPlatform: () => window.__geuttunNativeMarket ? 'windows' : 'android',
       async publishMobileMarket(uid, payload) { published.push({ uid, payload: JSON.parse(JSON.stringify(payload)) }); },
     },
   });
@@ -769,7 +772,7 @@ function marketFixture(auth, host) {
     '@/app/propig/_lib/mobileMarketWidget': mobileMarket,
     '@/lib/desktopWorkspaceRoute': host,
     '@/contexts/AuthContext': { useAuth: () => auth },
-    '@/app/propig/_lib/dashboardPreferences': { useMarketView: () => ({ instrument: data.indices[0], months: 3, mode: 'line', revision: 4, ready: true }) },
+    '@/app/propig/_lib/dashboardPreferences': { useMarketView: () => preferences },
     './accountMarketClient': {
       watchAccountMarket(uid, handler) {
         const notify = () => handler(linked.has(uid));
@@ -782,25 +785,29 @@ function marketFixture(auth, host) {
       async loadAccountPrices(uid, instrument) {
         assert(linked.has(uid));
         requests.push({ uid, code: instrument.code });
-        return bars;
+        return provider.prices(instrument);
       },
     },
     './MarketChart': load('../market/MarketChart.tsx'),
     './marketData': data, './marketConnection': connection,
+    './windowsMarketSnapshot': load('../market/windowsMarketSnapshot.ts', {
+      '@/app/propig/_lib/mobileMarketSnapshot': mobileSnapshot,
+      './marketData': data,
+    }),
     './marketClient': {
       async loadPrices(key, instrument) {
         requests.push({ key, code: instrument.code });
-        return bars;
+        return provider.prices(instrument);
       },
     },
   }).default;
-  return { Market, connection, requests, storageCalls, linked, published };
+  return { Market, connection, requests, storageCalls, linked, published, preferences, provider };
 }
 
 async function checkMarketReconnect() {
   const auth = { currentUser: null, loading: true };
   const host = { isWindowsDashboard: false, isWindowsMenuWidget: false };
-  const { Market, connection, requests, storageCalls, linked, published } = marketFixture(auth, host);
+  const { Market, connection, requests, storageCalls, linked, published, preferences, provider } = marketFixture(auth, host);
   const accountKey = 'fixture-first-account', secondKey = 'fixture-second-account', guestKey = 'fixture-guest-market';
   let view, compact = false;
   const render = () => element(Market, { compact });
@@ -968,6 +975,78 @@ async function checkMarketReconnect() {
     assert.equal(linked.size, 0);
     assert.match(renderedText(view.root), /이 기기에서 자동 연결/);
 
+    const snapshots = [];
+    const requestId = '92e9c1fa-750b-42ab-bf3c-5461fe727b20';
+    const bridge = new EventTarget();
+    bridge.postMessage = message => snapshots.push(structuredClone(message));
+    window.chrome = { webview: bridge };
+    window.top = window;
+    window.__geuttunNativeMarket = { id: requestId, snapshotOnly: true };
+    await reopen();
+    assert.equal(view.toJSON(), null, 'the one-shot quote reader mounts no chart or key editor');
+    assert.equal(snapshots.length, 1, 'the one-shot reader publishes after its quote requests settle');
+    const [{ type, version, id, snapshot }] = snapshots;
+    assert.deepEqual([type, version, id], ['market-snapshot', 1, requestId]);
+    assert.deepEqual(Object.keys(snapshot).sort(), ['listRevision', 'quotes', 'status', 'watchlist']);
+    assert.equal(snapshot.listRevision, 4);
+    assert.equal(snapshot.status, 'ready');
+    assert.deepEqual(snapshot.quotes.map(quote => quote.code), ['KOSPI', 'KOSDAQ']);
+    assert(snapshot.quotes.every(quote => Number.isSafeInteger(quote.quotedAt) && quote.close === 1234.5));
+    assert.deepEqual(Object.keys(snapshot.quotes[0]).sort(), ['change', 'close', 'code', 'date', 'quotedAt']);
+    assert(!JSON.stringify(snapshots).includes('fixture-windows-profile'), 'the Windows bridge carries no saved key');
+    window.__geuttunNativeMarket = { id: requestId, snapshotOnly: false };
+    await reopen();
+    assert(button('새로고침'), 'the full native detail document keeps the usual market controls');
+    start = requests.length;
+    const command = id => bridge.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'market-command', version: 1, id, action: 'refresh' },
+    }));
+    await act(async () => command('11111111-1111-4111-a111-111111111111'));
+    assert.equal(requests.length, start, 'an old market round cannot trigger a lookup');
+    await act(async () => command(requestId));
+    expectQuotes('fixture-windows-profile', start);
+    preferences.ready = false;
+    snapshots.length = 0;
+    const existingTimers = new Set(timers.keys());
+    await act(async () => view.update(render()));
+    assert.equal(snapshots.length, 0, 'the cached account list gets a grace period for server confirmation');
+    await act(async () => {
+      for (const [timer, callback] of timers) if (!existingTimers.has(timer)) callback();
+    });
+    assert.equal(snapshots.at(-1)?.snapshot.listRevision, -1, 'a cached account list is unconfirmed');
+    preferences.ready = true;
+    await act(async () => view.update(render()));
+    assert.equal(snapshots.at(-1)?.snapshot.listRevision, 4, 'the server-confirmed list carries its stored revision');
+    assert.deepEqual(snapshots.at(-1).snapshot.quotes, snapshots.at(-2).snapshot.quotes,
+      'confirming the list does not make already received prices newer');
+    const pendingQuotes = new Map();
+    const regularPrices = provider.prices;
+    provider.prices = instrument => instrument.kind === 'stock'
+      ? new Promise(resolve => pendingQuotes.set(instrument.code, resolve))
+      : regularPrices(instrument);
+    async function serverSelect(code) {
+      preferences.instrument = { kind: 'stock', code, name: code, market: 'KOSPI', isin: null };
+      await act(async () => view.update(render()));
+      assert(pendingQuotes.has(code));
+    }
+    preferences.revision = 65;
+    await serverSelect('035420');
+    await serverSelect('000660');
+    const bar = close => ({ date: '2024-02-29', close, change: 1.2 });
+    await act(async () => pendingQuotes.get('000660')([bar(12345)]));
+    const last = snapshots.at(-1).snapshot;
+    assert.equal(last.listRevision, 65);
+    assert.equal(last.watchlist[0].code, '000660');
+    assert(last.quotes.some(quote => quote.code === '000660' && quote.close === 12345));
+    start = snapshots.length;
+    await act(async () => pendingQuotes.get('035420')([bar(98765)]));
+    assert.equal(snapshots.length, start, 'a late quote for a previously confirmed selection cannot republish its list');
+    provider.prices = regularPrices;
+    preferences.instrument = { kind: 'index', code: 'KOSPI', name: '코스피' };
+    preferences.revision = 4;
+    delete window.__geuttunNativeMarket;
+    delete window.top;
+
     host.isWindowsMenuWidget = true;
     window.location.pathname = '/propig/desktop/menu';
     const beforeDashboardWidget = storageCalls.length;
@@ -992,6 +1071,8 @@ async function checkMarketReconnect() {
     await act(async () => view.unmount());
     delete window.chrome;
     delete window.__geuttunMarketProfile;
+    delete window.__geuttunNativeMarket;
+    delete window.top;
     window.location.pathname = '/propig';
   }
 }
