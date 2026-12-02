@@ -283,7 +283,7 @@ internal static partial class WidgetSessionChecks
     // Run each phase in a fresh process against the same temporary directory.
     internal static void RunWindowsPhase(string phase, string directory, bool account)
     {
-        var nativeMemoFixture = phase is "native-memo-prepare" or "native-memo-restore";
+        var nativeMemoFixture = phase is "native-memo-prepare" or "native-memo-restore" or "native-memo-compose" or "native-memo-compose-restore";
         var layoutFixture = phase.StartsWith("layout-", StringComparison.Ordinal);
         var interactiveMemoFixture = phase == "layout-memos" && DesktopLayerChecks.CanUseInteractiveWebViewFixture;
         if (layoutFixture && !interactiveMemoFixture)
@@ -385,7 +385,9 @@ internal static partial class WidgetSessionChecks
                         }
                         else if (nativeMemoFixture)
                         {
-                            await CheckNativeGuestMemos(app, controller, phase, directory);
+                            if (phase.StartsWith("native-memo-compose", StringComparison.Ordinal))
+                                await CheckGuestMemoComposition(app, controller, phase, directory);
+                            else await CheckNativeGuestMemos(app, controller, phase, directory);
                             app.Shutdown();
                         }
                         else if (memoRestart) await CheckMemoRestart(app, controller, phase, directory);

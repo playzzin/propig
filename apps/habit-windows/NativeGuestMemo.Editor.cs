@@ -12,17 +12,21 @@ internal sealed partial class NativeGuestMemo
     private readonly DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private readonly TextBox editor = Input("메모 내용");
     private readonly WrapPanel recoveryButtons = new() { Visibility = Visibility.Collapsed };
+    private readonly StackPanel compositionRecovery = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock saveStatus = Label("");
     private readonly TextBlock errorStatus = Label("", "HabitText");
     private GuestMemo? previous, draft;
+    private GuestMemoComposition? savedComposition, reviewComposition;
     private ComboBox? palette;
     private Border? editorFrame;
     private Button? archiveButton;
-    private bool composing, creating, confirming, failed, recoveryOpen, refreshingEditor;
+    private bool composing, completingComposition, creating, confirming, failed, recoveryOpen, refreshingEditor;
+    private int compositionRevision;
+    internal bool InputInProgress => composing || completingComposition;
 
-    private void BuildEditor(GuestMemo? note)
+    private void BuildEditor(GuestMemo? note, GuestMemoComposition? recovery)
     {
-        if (note?.IsChecklist == true || note?.IsArchived == true || note == null && target?.Creation != true)
+        if (note?.IsChecklist == true || note?.IsArchived == true || note == null && target?.Creation != true && recovery == null)
         {
             ShowEditorMessage(note?.IsChecklist == true ? "이 메모는 체크리스트입니다." :
                 note?.IsArchived == true ? "메모를 보관했어요." : "이 PC에 이 메모의 사본이 없습니다.");
@@ -32,6 +36,7 @@ internal sealed partial class NativeGuestMemo
 
         creating = note == null;
         previous = draft = note ?? GuestMemo.New(target!.Id);
+        savedComposition = reviewComposition = recovery;
         var panel = new DockPanel();
         var header = new WrapPanel { Children = { ActionButton("목록", openList) } };
         var colors = new ComboBox { MinWidth = 75, Margin = new Thickness(0, 0, 4, 3) };
@@ -82,23 +87,37 @@ internal sealed partial class NativeGuestMemo
         editor.TextWrapping = TextWrapping.Wrap;
         editor.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         editor.Text = draft.Content;
+        editor.IsReadOnly = recovery != null;
         editor.MaxLength = Math.Max(GuestMemoStore.MaxContentLength, draft.Content.Length);
         editor.CaretIndex = editor.Text.Length;
         AutomationProperties.SetHelpText(editor, "첫 줄에 제목을 쓰고 아래에 내용을 적으세요.");
         editor.TextChanged += (_, _) =>
         {
             if (refreshingEditor) return;
-            draft = draft! with { Content = editor.Text };
+            if (!InputInProgress) draft = draft! with { Content = editor.Text };
             QueueSave();
         };
         TextCompositionManager.AddPreviewTextInputStartHandler(editor, (_, _) => BeginComposition());
-        TextCompositionManager.AddPreviewTextInputUpdateHandler(editor, (_, _) => BeginComposition());
+        TextCompositionManager.AddPreviewTextInputUpdateHandler(editor, (_, args) =>
+        {
+            BeginComposition();
+            if (args.TextComposition.CompositionText.Length == 0) CheckAbandonedComposition(lostFocus: false);
+        });
         TextCompositionManager.AddPreviewTextInputHandler(editor, (_, _) =>
         {
             if (!composing) return;
             composing = false;
-            QueueSave();
+            completingComposition = true;
+            var revision = ++compositionRevision;
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (disposed || revision != compositionRevision) return;
+                completingComposition = false;
+                draft = draft! with { Content = editor.Text };
+                QueueSave();
+            }, DispatcherPriority.Input);
         });
+        editor.LostKeyboardFocus += (_, _) => CheckAbandonedComposition(lostFocus: true);
         saveTimer.Tick += (_, _) => SavePending();
         AutomationProperties.SetLiveSetting(saveStatus, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(errorStatus, AutomationLiveSetting.Polite);
@@ -112,7 +131,14 @@ internal sealed partial class NativeGuestMemo
                 CloseMemoWithoutSaving?.Invoke();
         });
         recoveryButtons.Children.Add(discard);
-        var footer = new StackPanel { Margin = new Thickness(0, 4, 0, 0), Children = { saveStatus, errorStatus, recoveryButtons } };
+        compositionRecovery.Children.Add(Label("이전 입력에서 확정하지 못한 내용이 있어요."));
+        compositionRecovery.Children.Add(new WrapPanel { Children = {
+            ActionButton("조합 중 입력 복구", () => ResolveCompositionRecovery(restore: true)),
+            ActionButton("조합 중 입력 버리기", () => ResolveCompositionRecovery(restore: false)),
+            ActionButton("조합 중 입력 복사", CopyText)
+        } });
+        var footer = new StackPanel { Margin = new Thickness(0, 4, 0, 0),
+            Children = { saveStatus, errorStatus, recoveryButtons, compositionRecovery } };
         SetDock(footer, Dock.Bottom);
         panel.Children.Add(footer);
         editorFrame = new Border { BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = Swatch(draft.Color), Child = editor };
@@ -136,42 +162,65 @@ internal sealed partial class NativeGuestMemo
 
     private void BeginComposition()
     {
+        // The previous completion can be followed by the next syllable in the same TSF edit.
+        // At PreviewTextInputStart the control has yet to apply the new provisional text.
+        if (completingComposition) draft = draft! with { Content = editor.Text };
+        completingComposition = false;
+        compositionRevision++;
         composing = true;
-        saveTimer.Stop();
         UpdateEditorState();
     }
 
+    private void CheckAbandonedComposition(bool lostFocus)
+    {
+        if (!composing) return;
+        var revision = compositionRevision;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (disposed || !composing || revision != compositionRevision || draft == null) return;
+            if (lostFocus ? editor.IsKeyboardFocused : editor.Text != draft.Content) return;
+            // If the input service ended without a completion event, keep any remaining text
+            // available for recovery while the last confirmed body stays intact.
+            if (editor.Text != draft.Content) reviewComposition = new(draft.Content, editor.Text);
+            composing = false;
+            if (reviewComposition != null)
+            {
+                SyncEditorText();
+                editor.IsReadOnly = true;
+            }
+            QueueSave();
+        }, DispatcherPriority.Input);
+    }
+
     private bool HasPending => draft != previous && (!creating || !string.IsNullOrWhiteSpace(draft?.Content));
+    private GuestMemoComposition? CurrentComposition => composing && draft != null && editor.Text != draft.Content
+        ? new(draft.Content, editor.Text) : reviewComposition;
 
     private void QueueSave()
     {
         saveTimer.Stop();
-        if (!composing && HasPending) saveTimer.Start();
+        if (HasPending || CurrentComposition != savedComposition) saveTimer.Start();
         UpdateEditorState();
     }
 
     private bool SavePending()
     {
         saveTimer.Stop();
-        if (composing) return false;
-        if (!HasPending || previous == null || draft == null) return true;
+        if (completingComposition) return false;
+        var composition = CurrentComposition;
+        var saveNote = HasPending;
+        if ((!saveNote && composition == savedComposition) || previous == null || draft == null) return true;
         try
         {
-            previous = draft = store.Save(previous, draft, creating);
-            if (editor.Text != draft.Content)
-            {
-                refreshingEditor = true;
-                try
-                {
-                    editor.Text = draft.Content;
-                    editor.MaxLength = Math.Max(GuestMemoStore.MaxContentLength, draft.Content.Length);
-                }
-                finally { refreshingEditor = false; }
-            }
+            var saved = store.SaveEditor(previous, draft, creating, saveNote, savedComposition, composition);
+            if (saveNote) previous = draft = saved;
+            savedComposition = composition;
+            if (!InputInProgress) SyncEditorText();
             if (palette != null)
                 palette.SelectedItem = palette.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, draft.Color));
             if (editorFrame != null) editorFrame.BorderBrush = Swatch(draft.Color);
-            creating = failed = false;
+            if (saveNote) creating = false;
+            failed = false;
             errorStatus.Text = "";
             UpdateEditorState();
             return true;
@@ -187,6 +236,42 @@ internal sealed partial class NativeGuestMemo
         }
     }
 
+    private void SyncEditorText()
+    {
+        if (draft == null || editor.Text == draft.Content) return;
+        refreshingEditor = true;
+        try
+        {
+            editor.Text = draft.Content;
+            editor.MaxLength = Math.Max(GuestMemoStore.MaxContentLength, draft.Content.Length);
+        }
+        finally { refreshingEditor = false; }
+    }
+
+    private void ResolveCompositionRecovery(bool restore)
+    {
+        if (reviewComposition is not { } recovery || draft == null) return;
+        if (restore && draft.Content != recovery.BaseContent)
+        {
+            recoveryOpen = true;
+            errorStatus.Text = "저장된 본문이 바뀌었어요. 조합 중 입력을 복사해 주세요.";
+            UpdateEditorState();
+            return;
+        }
+        var before = draft;
+        reviewComposition = null;
+        if (restore) draft = draft with { Content = recovery.Content };
+        if (!SavePending())
+        {
+            draft = before;
+            reviewComposition = recovery;
+            UpdateEditorState();
+            return;
+        }
+        editor.IsReadOnly = false;
+        editor.Focus();
+    }
+
     private void RetrySave()
     {
         if (SavePending())
@@ -199,18 +284,29 @@ internal sealed partial class NativeGuestMemo
     private void CopyText()
     {
         if (draft == null) return;
-        try { Clipboard.SetText(draft.Content); errorStatus.Text = "메모 내용을 복사했어요."; }
+        try
+        {
+            Clipboard.SetText(CurrentComposition?.Content ?? draft.Content);
+            recoveryOpen = true;
+            UpdateEditorState();
+            errorStatus.Text = "메모 내용을 복사했어요.";
+        }
         catch (ExternalException)
         {
-            editor.Focus();
-            editor.SelectAll();
-            errorStatus.Text = "선택한 내용을 복사하려면 Ctrl+C를 누르세요.";
+            if (InputInProgress || reviewComposition != null)
+                errorStatus.Text = "클립보드를 사용할 수 없어요. 다시 복사해 주세요.";
+            else
+            {
+                editor.Focus();
+                editor.SelectAll();
+                errorStatus.Text = "선택한 내용을 복사하려면 Ctrl+C를 누르세요.";
+            }
         }
     }
 
     private void SaveCopy()
     {
-        if (draft == null || composing || string.IsNullOrWhiteSpace(draft.Content)) return;
+        if (draft == null || InputInProgress || reviewComposition != null || string.IsNullOrWhiteSpace(draft.Content)) return;
         var newNote = GuestMemo.New(Guid.NewGuid().ToString("D"));
         try
         {
@@ -232,36 +328,43 @@ internal sealed partial class NativeGuestMemo
 
     public Task<bool> FlushMemoAsync()
     {
-        var saved = SavePending();
+        var saved = SaveBeforeTransition();
         if (!saved)
         {
-            if (composing) errorStatus.Text = "입력을 마친 뒤 다시 닫아 주세요.";
-            owner.RevealWidget();
+            if (!InputInProgress) owner.RevealWidget();
             OpenMemoRecovery();
         }
         return Task.FromResult(saved);
     }
 
-    internal bool SaveBeforeTransition() => SavePending();
+    internal bool SaveBeforeTransition()
+    {
+        if (!SavePending()) return false;
+        if (!InputInProgress) return true;
+        errorStatus.Text = "입력을 마친 뒤 다시 시도해 주세요.";
+        return false;
+    }
 
     public void OpenMemoRecovery()
     {
         if (disposed || draft == null) return;
         recoveryOpen = true;
         UpdateEditorState();
-        recoveryButtons.Children.OfType<Button>().First().Focus();
+        if (!InputInProgress) recoveryButtons.Children.OfType<Button>().First().Focus();
     }
 
     private void UpdateEditorState()
     {
         if (draft == null) return;
-        var attention = failed || draft.NeedsReview || recoveryOpen && composing;
-        if (archiveButton != null) archiveButton.IsEnabled = !creating && !composing && !confirming && !failed;
+        var attention = failed || draft.NeedsReview || reviewComposition != null || recoveryOpen && InputInProgress;
+        if (archiveButton != null) archiveButton.IsEnabled = !creating && !InputInProgress && reviewComposition == null && !confirming && !failed;
+        compositionRecovery.Visibility = reviewComposition != null ? Visibility.Visible : Visibility.Collapsed;
         recoveryButtons.Visibility = recoveryOpen || attention ? Visibility.Visible : Visibility.Collapsed;
         errorStatus.Visibility = recoveryButtons.Visibility;
         saveStatus.Text = failed ? "저장 확인 필요" : draft.NeedsReview ? "이 PC의 변경 · 확인 필요" :
-            creating && !HasPending ? "입력하면 이 PC에 저장" : HasPending ? "이 PC에 저장 중…" : "이 PC에 저장됨";
-        PublishState(composing ? MemoState.Title : Split(draft.Content).Title, attention);
+            HasPending || CurrentComposition != savedComposition ? "이 PC에 저장 중…" :
+            InputInProgress ? "조합 중 · 확정된 본문 저장됨" : creating ? "입력하면 이 PC에 저장" : "이 PC에 저장됨";
+        PublishState(Split(draft.Content).Title, attention);
     }
 
     private void PublishState(string title, bool attention)

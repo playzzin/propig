@@ -29,6 +29,7 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly TextBlock loadStatus = Label("이 PC의 메모를 여는 중입니다.");
     private readonly TextBlock listStatus = Label("이 PC의 게스트 메모");
+    private readonly Expander unreadableLegacy = new() { Visibility = Visibility.Collapsed };
     private readonly StackPanel notes = new();
     private readonly TextBox search = Input("메모 검색");
     private readonly Button retryLoad;
@@ -83,10 +84,10 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         {
             await GuestMemoMigration.ImportAsync(directory, store, owner, cancel);
             cancel.ThrowIfCancellationRequested();
-            var records = store.Read();
-            IsReady = true;
+            var journal = store.ReadJournal();
             if (target == null) BuildList();
-            else BuildEditor(records.GetValueOrDefault(target.Id));
+            else BuildEditor(journal.Notes.GetValueOrDefault(target.Id), journal.CompositionDrafts.GetValueOrDefault(target.Id));
+            IsReady = true;
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception error) when (IsStorageError(error) ||
@@ -119,7 +120,9 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         search.Margin = new Thickness(0, 2, 0, 5);
         search.TextChanged += (_, _) => RefreshList();
         var layout = new DockPanel();
-        var top = new StackPanel { Children = { header, Label("메모 검색"), search, listStatus } };
+        AutomationProperties.SetAutomationId(unreadableLegacy, "GuestMemoUnreadableLegacy");
+        unreadableLegacy.Content = Label(store.FilePath, "HabitText");
+        var top = new StackPanel { Children = { header, Label("메모 검색"), search, listStatus, unreadableLegacy } };
         SetDock(top, Dock.Top);
         layout.Children.Add(top);
         layout.Children.Add(new ScrollViewer { Content = notes, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
@@ -134,7 +137,8 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         try
         {
             var terms = search.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var rows = store.Read().Values.Where(note => note.IsArchived == archived && terms.All(term =>
+            var journal = store.ReadJournal();
+            var rows = journal.Notes.Values.Where(note => note.IsArchived == archived && terms.All(term =>
                 CultureInfo.GetCultureInfo("ko-KR").CompareInfo.IndexOf(SearchText(note), term, CompareOptions.IgnoreCase) >= 0))
                 .OrderByDescending(note => !archived && note.IsPinned).ThenByDescending(note => note.UpdatedAt).ToArray();
             var focused = (Keyboard.FocusedElement as FrameworkElement)?.Tag as string;
@@ -147,8 +151,15 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
             }
             listStatus.Text = rows.Length > 0 ? "이 PC의 게스트 메모" :
                 terms.Length > 0 ? "검색 결과가 없어요." : archived ? "보관한 메모가 없어요." : "아직 메모가 없어요.";
+            var unreadableCount = journal.UnreadableLegacyUtf16.Count;
+            unreadableLegacy.Header = $"열 수 없는 이전 메모 {unreadableCount}개를 보존했어요. 보관 위치 보기";
+            unreadableLegacy.Visibility = unreadableCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        catch (Exception error) when (IsStorageError(error)) { listStatus.Text = "이 PC의 메모 저장소를 확인하지 못했어요."; }
+        catch (Exception error) when (IsStorageError(error))
+        {
+            listStatus.Text = "이 PC의 메모 저장소를 확인하지 못했어요.";
+            unreadableLegacy.Visibility = Visibility.Collapsed;
+        }
     }
 
     private Border MemoRow(GuestMemo note)
@@ -208,7 +219,8 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
 
     private void OnKeyDown(object sender, KeyEventArgs args)
     {
-        if (!IsReady || composing || (Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+        if (!IsReady || (Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+        if (InputInProgress && args.Key != Key.Enter) return;
         switch (args.Key)
         {
             case Key.N: StartMemo(); break;

@@ -22,10 +22,9 @@ internal static class GuestMemoMigration
     private static async Task ImportProfileAsync(string directory, GuestMemoStore store, ProPigWindow parent, CancellationToken cancel)
     {
         var (folder, profile) = DesktopWorkspace.StorageFor(DesktopSurface.Memo, null);
-        var (root, name) = WidgetBrowserEnvironment.StoragePath(directory, folder, profile);
+        var (root, name, profileExists) = WidgetBrowserEnvironment.StoragePath(directory, folder, profile, checkAccess: true);
         var profilePath = Path.Combine(root, "EBWebView", "WV2Profile_" + name);
-        try { _ = File.GetAttributes(profilePath); }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        if (!profileExists)
         {
             store.Initialize([]);
             return;
@@ -80,14 +79,23 @@ internal static class GuestMemoMigration
                   const result = Object.create(null);
                   for (let i = 0; i < localStorage.length; i++) {
                     const key = localStorage.key(i);
-                    if (key?.startsWith('{{prefix}}') && /^[A-Za-z0-9_-]{1,128}$/.test(key.slice({{prefix.Length}})))
-                      result[key] = localStorage.getItem(key);
+                    if (!key?.startsWith('{{prefix}}') ||
+                        !/^[A-Za-z0-9_-]{1,128}$/.test(key.slice({{prefix.Length}}))) continue;
+                    const value = localStorage.getItem(key);
+                    if (value === null) continue;
+                    // Transfer the exact UTF-16 code units, including unpaired surrogates in damaged rows.
+                    let bytes = '';
+                    for (let j = 0; j < value.length; j++) {
+                      const unit = value.charCodeAt(j);
+                      bytes += String.fromCharCode(unit & 255, unit >>> 8);
+                    }
+                    result[key] = btoa(bytes);
                   }
                   return result;
                 })()
                 """;
             var exported = await core.ExecuteScriptAsync(script).WaitAsync(TimeSpan.FromSeconds(6), cancel);
-            var rows = JsonSerializer.Deserialize<Dictionary<string, string>>(exported)
+            var rows = JsonSerializer.Deserialize<Dictionary<string, string?>>(exported)
                 ?? throw new InvalidDataException("이전 메모를 읽지 못했어요.");
             cancel.ThrowIfCancellationRequested();
             store.Initialize(rows);

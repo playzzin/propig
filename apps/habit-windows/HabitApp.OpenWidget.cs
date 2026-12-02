@@ -18,16 +18,17 @@ internal sealed partial class HabitApp
     private IEnumerable<NativeGuestMemo> GuestMemoViews() => desktopWidgets.Values.Concat(memoWindows.Values)
         .Select(window => (window.Content as ContentControl)?.Content).OfType<NativeGuestMemo>();
 
-    private bool SaveGuestMemoViews()
+    internal bool SaveGuestMemoViews()
     {
+        NativeGuestMemo? blocked = null;
         foreach (var view in GuestMemoViews())
         {
-            if (view.SaveBeforeTransition()) continue;
-            if (Window.GetWindow(view) is ProPigWindow window) window.RevealWidget();
-            view.OpenMemoRecovery();
-            return false;
+            if (!view.SaveBeforeTransition()) blocked ??= view;
         }
-        return true;
+        if (blocked == null) return true;
+        if (!blocked.InputInProgress && Window.GetWindow(blocked) is ProPigWindow window) window.RevealWidget();
+        blocked.OpenMemoRecovery();
+        return false;
     }
 
     private void SetGuestMemoTransition(bool active)

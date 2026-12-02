@@ -3,8 +3,10 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Wpf;
 using ProPig.Habits;
 
@@ -15,9 +17,19 @@ internal static partial class WidgetSessionChecks
         var profile = Directory.CreateTempSubdirectory("propig-native-guest-memo-").FullName;
         foreach (var phase in new[] { "native-memo-prepare", "native-memo-restore" })
             DesktopLayerChecks.RunOnFixtureDesktop($"--widget-session-live {phase} \"{profile}\"");
+        var composition = Path.Combine(profile, "composition");
+        Directory.CreateDirectory(composition);
+        foreach (var phase in new[] { "native-memo-compose", "native-memo-compose-restore" })
+            DesktopLayerChecks.RunOnFixtureDesktop($"--widget-session-live {phase} \"{composition}\"");
     }
 
     private sealed record GuestMemoEvidence(string Id, int[] Bounds);
+
+    private sealed class FixtureTextComposition : TextComposition
+    {
+        internal FixtureTextComposition(TextBox editor, string interim)
+            : base(InputManager.Current, editor, "", TextCompositionAutoComplete.Off) => CompositionText = interim;
+    }
 
     private static async Task CheckNativeGuestMemos(Application app, HabitApp controller, string phase, string directory)
     {
@@ -107,5 +119,104 @@ internal static partial class WidgetSessionChecks
             "Ending layout editing restores pass-through and the original memo geometry.");
         File.WriteAllText(evidenceFile, JsonSerializer.Serialize(new GuestMemoEvidence(noteId, storedBounds)));
         Console.WriteLine($"PASS native guest create, recovery, search, pin, reopen, click-through, group hide and layout editing in PID {Environment.ProcessId}.");
+    }
+
+    // WPF TextComposition routes and visible TextBox snapshots are synthetic. This runs in a
+    // disposable Windows desktop and never changes the installed or active Windows IME.
+    private static async Task CheckGuestMemoComposition(Application app, HabitApp controller, string phase, string directory)
+    {
+        const string id = "composition-fixture";
+        const string committed = "회의 기록";
+        const string continued = committed + " 업무";
+        const string interrupted = continued + " ㄴ";
+        var store = new GuestMemoStore(directory);
+        var target = new MemoWindowTarget(id, true);
+        if (phase == "native-memo-compose") controller.OpenMemoWindow(target);
+        var note = app.Windows.OfType<ProPigWindow>().Single(window =>
+            window.Content is ContentControl { Content: NativeGuestMemo { NoteId: id } });
+        var memo = Visuals<NativeGuestMemo>(note).Single();
+        note.UpdateLayout();
+        var editor = Visuals<TextBox>(note).Single(input => AutomationProperties.GetName(input) == "메모 내용");
+        void Click(string label) => Visuals<Button>(note).Single(button => Equals(button.Content, label))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        static bool HasState(GuestMemoStore.Journal journal, string noteId, string confirmed, string? provisional) =>
+            journal.Notes.GetValueOrDefault(noteId)?.Content == confirmed &&
+            (provisional == null ? !journal.CompositionDrafts.ContainsKey(noteId) :
+                journal.CompositionDrafts.GetValueOrDefault(noteId) == new GuestMemoComposition(confirmed, provisional));
+        bool Stored(string confirmed, string? provisional = null) => HasState(store.ReadJournal(), id, confirmed, provisional);
+        void Composition(RoutedEvent inputEvent, string interim = "")
+        {
+            var input = new FixtureTextComposition(editor, interim);
+            editor.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, input) { RoutedEvent = inputEvent });
+        }
+        void Start(string text)
+        {
+            Composition(TextCompositionManager.PreviewTextInputStartEvent, "ㅎ");
+            editor.Text = text;
+        }
+        void Finish(string text)
+        {
+            Composition(TextCompositionManager.PreviewTextInputEvent);
+            editor.Text = text;
+        }
+        if (phase == "native-memo-compose-restore")
+        {
+            Check(!memo.InputInProgress && editor.IsReadOnly && editor.Text == continued && Stored(continued, interrupted),
+                "A new process must load the confirmed body and its separate, unaccepted composition recovery.");
+            Click("조합 중 입력 복구");
+            Check(!editor.IsReadOnly && editor.Text == interrupted && Stored(interrupted),
+                "Explicit recovery must commit the saved draft and remove the separate recovery record.");
+            Console.WriteLine("PASS cold process restores confirmed memo and unconfirmed composition separately; explicit recovery commits it.");
+            return;
+        }
+
+        editor.Text = committed;
+        var interim = committed + " ㅎ";
+        Start(interim);
+        await WaitFor(() => Stored(committed, interim), "The timer must save the pre-composition edit and checkpoint the interim text separately.");
+        Check(memo.InputInProgress && editor.Text == interim, "Autosave must leave the active TextBox intact.");
+        var revisedInterim = committed + " 하";
+        using (var blocker = File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            editor.Text = revisedInterim;
+            Check(!controller.SaveGuestMemoViews() && memo.MemoState.Status == MemoSaveStatus.Attention,
+                "The login and exit guard must report a failed checkpoint and block the transition.");
+            note.RequestClose();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(note.IsVisible && editor.Text == revisedInterim && Stored(committed, interim),
+                "Caption close after a failed checkpoint must preserve the live editor and the last durable copy.");
+        }
+        Click("다시 저장");
+        Check(editor.Text == revisedInterim && memo.InputInProgress && Stored(committed, revisedInterim) && !controller.SaveGuestMemoViews(),
+            "Retry must checkpoint an active composition and leave closure blocked until the IME resolves it.");
+
+        editor.Text = committed;
+        Composition(TextCompositionManager.PreviewTextInputUpdateEvent);
+        await WaitFor(() => !memo.InputInProgress && Stored(committed), "An empty update that restores the confirmed text must clear the canceled draft.");
+        Start(interim);
+        await WaitFor(() => Stored(committed, interim), "Checkpoint a composition before the normal cancellation route.");
+        Finish(committed);
+        await WaitFor(() => !memo.InputInProgress && Stored(committed), "Completion after the input service cancels must keep the confirmed body.");
+        Start(committed + " ㅇ");
+        Finish(committed + " 업");
+        Start(committed + " 업무");
+        Finish(continued);
+        await WaitFor(() => Stored(continued), "An immediate next composition must preserve each resolved edit.");
+
+        Start(interrupted);
+        var lost = new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount, editor, note)
+            { RoutedEvent = Keyboard.LostKeyboardFocusEvent };
+        editor.RaiseEvent(lost);
+        await WaitFor(() => editor.IsReadOnly && Stored(continued, interrupted),
+            "Focus loss without a completion event must expose recovery without committing the interim text.");
+        Click("조합 중 입력 버리기");
+        Check(!editor.IsReadOnly && editor.Text == continued && Stored(continued),
+            "Discard after focus loss must clear only the unconfirmed recovery and resume editing.");
+
+        Start(interrupted);
+        await WaitFor(() => Stored(continued, interrupted), "Leave a separate checkpoint for the next real process.");
+        Check(!controller.SaveGuestMemoViews() && editor.Text == interrupted && Stored(continued, interrupted),
+            "Transitions during ongoing input keep both durable copies without forcing a commit.");
+        Console.WriteLine("PASS synthetic WPF composition debounce, write failure and retry, cancel, successive completion, focus loss and transition guard.");
     }
 }

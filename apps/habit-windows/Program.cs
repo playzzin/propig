@@ -174,11 +174,8 @@ internal sealed partial class HabitApp
     {
         app.MainWindow = main;
         app.Startup += async (_, _) => await StartAsync(startup);
-        app.SessionEnding += (_, args) =>
-        {
-            if (SaveGuestMemoViews()) PrepareToExit();
-            else args.Cancel = true;
-        };
+        // Another application can still stop logoff. Mark the app as exiting only when WPF exits.
+        app.SessionEnding += (_, args) => args.Cancel = !SaveGuestMemoViews();
         app.Exit += (_, _) => Stop();
     }
 
