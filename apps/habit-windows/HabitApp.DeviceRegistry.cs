@@ -7,6 +7,7 @@ namespace ProPig.Habits;
 internal sealed partial class HabitApp
 {
     private DeviceRegistry? deviceRegistry;
+    private WindowsControlReport? lastWindowsControlReport;
     private readonly Func<string, Action, Func<WindowsControlRest, Task>, CancellationToken, Task> runWindowsControls;
     private readonly Func<IReadOnlyList<WidgetMonitor>> readControlMonitors;
 
@@ -52,11 +53,17 @@ internal sealed partial class HabitApp
         if (choices.Theme is { } explicitTheme && legacyAccent != null &&
             !WidgetAppearance.CommonAccentIds(explicitTheme).Contains(legacyAccent)) legacyAccent = null;
         var legacy = legacyTheme == null && legacyAccent == null ? null : new ControlTheme(legacyTheme, legacyAccent);
-        return runWindowsControls(job.Account, guard, rest => new WindowsControls(rest, job, Read, Save,
-            () => ControlDisplay.Collect(job.DeviceId, readControlMonitors()),
-            () => editingLayout || applyingSavedLayout || suspendingWidgets || memoTransition,
-            () => groupHiddenWidgets.Count == 0 && SaveMemoViews(reveal: false),
-            ShowWindowsControlResult, legacy).Run(), cancel);
+        return runWindowsControls(job.Account, guard, async rest =>
+        {
+            var controls = new WindowsControls(rest, job, Read, Save,
+                () => ControlDisplay.Collect(job.DeviceId, readControlMonitors()),
+                () => editingLayout || applyingSavedLayout || suspendingWidgets || memoTransition,
+                () => groupHiddenWidgets.Count == 0 && SaveMemoViews(reveal: false),
+                ShowWindowsControlResult, legacy, lastWindowsControlReport);
+            var report = await controls.Run();
+            rest.CheckSession();
+            lastWindowsControlReport = report;
+        }, cancel);
     }
 
     private void RestoreWindowsControlScope()

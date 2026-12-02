@@ -5,10 +5,13 @@ using System.Text.Json.Nodes;
 
 namespace ProPig.Habits;
 
+internal sealed record WindowsControlReport(string Account, string DeviceId, string? CreatedAt,
+    string WidgetSignature, string DisplaySignature);
+
 /// <summary>Shares the registration scheduler. A device never publishes an ordinary copy over its saved result.</summary>
 internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job, Func<DesktopLayout> layout,
     Action<Action<DesktopLayout>> save, Func<ControlDisplay[]> screens, Func<bool> editing,
-    Func<bool> canReplace, Action<WindowsControlPlan?> show, ControlTheme? legacyTheme)
+    Func<bool> canReplace, Action<WindowsControlPlan?> show, ControlTheme? legacyTheme, WindowsControlReport? previousReport)
 {
     private readonly string user = rest.User(job.Account);
     private string Device => user + "/devices/" + job.DeviceId;
@@ -18,12 +21,13 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
     private const string Slots = "/changeSlots/";
 
     private WindowsControlState? Local => layout().ControlState(job.Account);
+    private WindowsControlReport? lastReport = previousReport;
 
-    internal async Task Run()
+    internal async Task<WindowsControlReport?> Run()
     {
         for (var attempt = 0; ; attempt++)
         {
-            try { await Sync(); return; }
+            try { await Sync(); return lastReport; }
             catch (ControlRequestException error) when (error.MayBeRace && attempt < 2) { rest.CheckSession(); }
         }
     }
@@ -60,6 +64,7 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
             device = await rest.Read(Device) ?? throw new IOException("Device was removed.");
             open = await rest.OpenRequests(Device);
         }
+        if (await TryHeartbeat(device, open)) return;
         var copies = await rest.List(Device + Widgets);
         var displays = await rest.List(Device + Displays);
         await Report(device, copies, displays, open);
@@ -92,18 +97,45 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
         show(null);
     }
 
+    private async Task<bool> TryHeartbeat(ControlDocument device, IReadOnlyList<ControlDocument> requests)
+    {
+        if (lastReport == null || job.WidgetsChanged || requests.Count != 0) return false;
+        var current = layout();
+        if (current.ControlState(job.Account)?.PendingDeviceTheme != null) return false;
+        var widgets = LocalWidgets(current);
+        var displays = screens();
+        if (device.Number("widgetCount") != widgets.Length || device.Number("displayCount") != displays.Length ||
+            lastReport != ReportSignature(device, widgets, displays)) return false;
+
+        var fields = DeviceFields();
+        await rest.Commit([WindowsControlRest.Write(Device, fields, device, ["lastSeenAt"], fields.Select(row => row.Key).ToArray())]);
+        return true;
+    }
+
+    private JsonObject DeviceFields() => new()
+    {
+        ["schemaVersion"] = 1, ["kind"] = "windows", ["reportedName"] = job.Report.Name,
+        ["appVersion"] = job.Report.AppVersion, ["osVersion"] = job.Report.OsVersion,
+        ["capabilities"] = WindowsControlRest.Strings(job.Report.Capabilities.Append("widget-theme").Distinct()),
+    };
+
+    private DeviceWidgetCopy[] LocalWidgets(DesktopLayout current) =>
+        DeviceRegistry.ReadWidgets(current, job.Account).Take(64).ToArray();
+
+    private WindowsControlReport ReportSignature(ControlDocument device, DeviceWidgetCopy[] widgets, ControlDisplay[] displays) => new(
+        job.Account, job.DeviceId, device.Text("createdAt"),
+        string.Join('\n', widgets.OrderBy(widget => widget.Id, StringComparer.Ordinal)
+            .Select(widget => widget.Id + ":" + WindowsControlPlanning.CopyFields(widget, 0).ToJsonString())),
+        string.Join('\n', displays.Select(display => display.Id + ":" + display.Fields().ToJsonString())));
+
     private async Task Report(ControlDocument? device, IReadOnlyList<ControlDocument> copies,
         IReadOnlyList<ControlDocument> displays, IReadOnlyList<ControlDocument> requests)
     {
-        var live = DeviceRegistry.ReadWidgets(layout(), job.Account).Take(64).ToArray();
+        var live = LocalWidgets(layout());
         var screensNow = screens();
-        var fields = new JsonObject
-        {
-            ["schemaVersion"] = 1, ["kind"] = "windows", ["reportedName"] = job.Report.Name,
-            ["appVersion"] = job.Report.AppVersion, ["osVersion"] = job.Report.OsVersion,
-            ["capabilities"] = WindowsControlRest.Strings(job.Report.Capabilities.Append("widget-theme").Distinct()),
-            ["widgetCount"] = live.Length, ["displayCount"] = screensNow.Length,
-        };
+        var fields = DeviceFields();
+        fields["widgetCount"] = live.Length;
+        fields["displayCount"] = screensNow.Length;
         var byId = copies.ToDictionary(copy => copy.Id);
         var writes = new List<JsonObject>();
         var applying = requests.Where(row => row.Text("status") == "applying").ToArray();
@@ -148,6 +180,8 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
         writes.AddRange(displays.Where(row => screensNow.All(screen => screen.Id != row.Id)).Select(WindowsControlRest.Delete));
         if (writes.Count > 500) throw new InvalidDataException("Too many device changes to report together.");
         await rest.Commit(writes);
+        // A request can defer writes. Reconcile the copies on the first idle pass after it resolves.
+        lastReport = device != null && requests.Count == 0 ? ReportSignature(device, live, screensNow) : null;
         if (localTheme != null)
         {
             Store(state =>
