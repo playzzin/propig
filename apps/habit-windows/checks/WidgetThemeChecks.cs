@@ -176,6 +176,7 @@ internal static class WidgetThemeChecks
                 ColorOf(settings.Background) == background && selected != background,
                 "The existing management list, system body and settings must update their brushes.");
             Check(themeColors.Add(background) && glassColors.Add(glass.GradientStops[0].Color), "The four palettes must remain visually distinct.");
+            CheckWeatherIconContrast(clock, glass.GradientStops[2].Color, id);
 
             Focus(settings, done);
             var focusBorder = Part<Border>(done, "FocusRing");
@@ -205,12 +206,14 @@ internal static class WidgetThemeChecks
             ColorOf(search.Foreground) == SystemColors.WindowTextColor && ColorOf(done.Foreground) == SystemColors.HighlightTextColor &&
             ColorOf(done.Background) == SystemColors.HighlightColor && !clock.HasWidgetBackdrop,
             "The high-contrast overlay must use the Windows palette and a solid surface.");
+        CheckWeatherIconContrast(clock, SystemColors.WindowColor, "Windows high contrast");
         controller.ThemeResources.Apply(WidgetTheme.Paper, highContrast: false);
         Check((string)clock.FindResource("GeuttunThemeId") == "paper" && Part<Border>(clock, "Frame").Background is LinearGradientBrush,
             "Disabling the high-contrast overlay must return to the selected theme.");
 
         Console.WriteLine("PASS all four themes update the same resident WPF widgets, manager and settings while placement editing remains active.");
         Console.WriteLine("PASS generated glass, title/body/selection/button contrast, actual focus outlines and the Windows high-contrast palette.");
+        Console.WriteLine("PASS rendered forecast uses cloudy and rainy icons that meet the 3:1 pixel contrast check in all four themes and high contrast.");
     }
 
     private static ProPigWindow FindWidget(Application app, string id) => app.Windows.OfType<ProPigWindow>()
@@ -238,6 +241,36 @@ internal static class WidgetThemeChecks
 
     private static T Part<T>(Control control, string name) => (T)control.Template.FindName(name, control);
     private static Color ColorOf(Brush brush) => ((SolidColorBrush)brush).Color;
+
+    private static void CheckWeatherIconContrast(Window clock, Color windowBackground, string theme)
+    {
+        var icons = Visuals<Border>(clock).Where(border => border.Child is Image { Source: BitmapSource })
+            .Where(border => ((Image)border.Child).Width is 21 or 32).ToArray();
+        Check(icons.Length == 8, "The forecast fixture must display the current conditions and seven days.");
+        var artwork = icons.Select(plate => ((BitmapImage)((Image)plate.Child).Source).UriSource.Segments[^1]).ToHashSet();
+        Check(artwork.SetEquals(["partly-cloudy-day.png", "rain.png"]), "The forecast must use the cloudy and rainy fixture icons.");
+        var forecastBackground = ColorOf((Brush)clock.FindResource("HabitWidgetSurface"));
+        foreach (var plate in icons)
+        {
+            var image = (Image)plate.Child;
+            var behind = image.Width == 32 ? windowBackground : forecastBackground;
+            var background = plate.Background is SolidColorBrush brush ? Composite(brush.Color, behind) : behind;
+            var bitmap = new FormatConvertedBitmap((BitmapSource)image.Source, PixelFormats.Bgra32, null, 0);
+            var stride = bitmap.PixelWidth * 4;
+            var pixels = new byte[stride * bitmap.PixelHeight];
+            bitmap.CopyPixels(pixels, stride, 0);
+            int opaque = 0, readable = 0;
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                if (pixels[i + 3] < 240) continue;
+                opaque++;
+                var pixel = Color.FromRgb(pixels[i + 2], pixels[i + 1], pixels[i]);
+                if (Contrast(pixel, background) >= 3) readable++;
+            }
+            Check(opaque > 0 && readable * 2 >= opaque,
+                $"At least half of the forecast icon's opaque pixels must reach 3:1 contrast in {theme} ({readable}/{opaque}).");
+        }
+    }
 
     private static Color Composite(Color color, Color background)
     {

@@ -82,6 +82,7 @@ internal sealed class WidgetThemeResources
             Source = new Uri($"pack://application:,,,/ProPig.Habits;component/Themes/Geuttun.{theme}.xaml")
         };
         var isDark = (bool)palette["GeuttunThemeIsDark"];
+        var weatherIconBackground = isDark ? Brushes.Transparent : (SolidColorBrush)palette["GeuttunBrushText"];
         var deviceSurface = isDark && !highContrast ? (SolidColorBrush)palette["GeuttunBrushChromeDeviceFrame"] :
             (SolidColorBrush)app.FindResource("MiraBoxDefaultSurface");
         var appearance = new WidgetChromeAppearance((Color)palette["GeuttunColorChromeFrameBackground"], deviceSurface.Color, isDark);
@@ -91,10 +92,14 @@ internal sealed class WidgetThemeResources
         if (highContrast)
         {
             palette = HighContrast(palette);
-            appearance = new(SystemColors.WindowColor, deviceSurface.Color, false, HighContrast: true);
+            var window = SystemColors.WindowColor;
+            var luminance = 0.2126 * window.ScR + 0.7152 * window.ScG + 0.0722 * window.ScB;
+            weatherIconBackground = luminance > 0.18 ? SystemColors.WindowTextBrush : Brushes.Transparent;
+            appearance = new(window, deviceSurface.Color, false, HighContrast: true);
         }
         palette.Add("WidgetChromeAppearance", appearance);
         palette.Add("WidgetDeviceSkinSurface", deviceSurface);
+        palette.Add("WidgetWeatherIconBackground", weatherIconBackground);
         if (resources.MergedDictionaries.Count == 0) resources.MergedDictionaries.Add(palette);
         else resources.MergedDictionaries[0] = palette;
         foreach (var (alias, token) in HabitBrushes)

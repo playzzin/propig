@@ -62,7 +62,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
 
         currentDegrees.FontWeight = FontWeights.SemiBold;
         var readingText = new StackPanel { Margin = new Thickness(6, 0, 0, 0), Children = { currentDegrees, currentSummary } };
-        current = new StackPanel { Orientation = Orientation.Horizontal, Children = { currentIcon, readingText } };
+        current = new StackPanel { Orientation = Orientation.Horizontal, Children = { IconPlate(currentIcon), readingText } };
         heading.FontWeight = FontWeights.SemiBold;
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
         forecastSection = new StackPanel { Margin = new Thickness(0, 6, 0, 0), Children = { heading, week } };
@@ -355,7 +355,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         AutomationProperties.SetName(rain, "최대 강수확률 " + Description(day.Rain, "%"));
         var cell = new ForecastCell
         {
-            Child = new StackPanel { Children = { title, date, icon, high, low, rain } },
+            Child = new StackPanel { Children = { title, date, IconPlate(icon), high, low, rain } },
             Margin = new Thickness(1, 0, 1, 0), Padding = new Thickness(0, 3, 0, 3),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5)
         };
@@ -369,6 +369,19 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         AutomationProperties.SetName(cell, accessibleDate);
         AutomationProperties.SetHelpText(cell, help);
         return cell;
+    }
+
+    private static Border IconPlate(Image icon)
+    {
+        // Keep the original weather art and its layout. Pale clouds need a dark
+        // backing on light themes, even though the surrounding labels are readable.
+        var plate = new Border
+        {
+            Child = icon, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(4)
+        };
+        plate.SetResourceReference(Border.BackgroundProperty, "WidgetWeatherIconBackground");
+        return plate;
     }
 
     private sealed class ForecastCell : Border
