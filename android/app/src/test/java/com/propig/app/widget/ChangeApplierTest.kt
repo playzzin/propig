@@ -296,7 +296,7 @@ class ChangeApplierTest {
     }
 
     @Test @Config(qualifiers = "notnight") fun paletteDrawsTheResolvedThemeAndOpacity() {
-        store.putConfig(clock, WidgetConfig(opacity = 60, themeOverride = ThemeChoice("calm", "rose")))
+        store.putConfig(clock, WidgetConfig(opacity = 60, themeOverride = ThemeChoice("calm", "rose"), overrideUid = "uid-a"))
         val palette = WidgetPalettes.of(context, store.config(clock))
         val rose = GeuttunTokens.themes.getValue("calm").accents.getValue("rose")
         assertEquals(rose.accent, palette.accent.getColor(context).toArgb())
@@ -353,7 +353,7 @@ class ChangeApplierTest {
     }
 
     @Test fun accountChangeUndoesUnconfirmedChangesAndDropsTheWebOverride() = runTest {
-        store.putConfig(clock, WidgetConfig(opacity = 90, themeOverride = ThemeChoice("calm"), items = listOf("date")))
+        store.putConfig(clock, WidgetConfig(opacity = 90, themeOverride = ThemeChoice("calm"), items = listOf("date"), overrideUid = "uid-a"))
         store.applyLocally(AppliedChange("r", "uid-a", "android-$clock", clock, 3, store.config(clock).toJson(),
             store.config(clock).copy(opacity = 50).toJson()), store.session())
         assertEquals(50, store.config(clock).opacity)
@@ -364,5 +364,26 @@ class ChangeApplierTest {
         assertEquals("sections stay like opacity", listOf("date"), after.items)
         assertTrue(store.journal("uid-a").isEmpty())
         assertNull(store.deviceSettings("uid-a"))
+    }
+
+    @Test fun signingInAgainToTheSameAccountKeepsItsWebOverride() = runTest {
+        run()
+        val v = backend.widgets.getValue("android-$clock")["version"] as Long
+        backend.add("r", mapOf("themeOverride" to mapOf("theme" to "calm", "accent" to "sky")), widgetId = "android-$clock", baseVersion = v)
+        run()
+        assertEquals(ThemeChoice("calm", "sky"), store.config(clock).themeOverride)
+
+        store.setOwner(null)
+        assertEquals("signed out: not shown", ThemeChoice(), store.config(clock).themeOverride)
+        store.setOwner("uid-a")
+        assertEquals("same account again: still its override", ThemeChoice("calm", "sky"), store.config(clock).themeOverride)
+        run()
+        assertEquals("the copy keeps the override (no upload without it)", mapOf("theme" to "calm", "accent" to "sky"),
+            backend.widgets.getValue("android-$clock")["themeOverride"])
+        assertEquals(v + 1, backend.widgets.getValue("android-$clock")["version"])
+
+        TestGraph.uid = "uid-b"
+        store.setOwner("uid-b")
+        assertEquals("another account never sees it", ThemeChoice(), store.config(clock).themeOverride)
     }
 }

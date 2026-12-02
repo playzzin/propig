@@ -266,7 +266,7 @@ object ChangeApplier {
             when (val version = request.widgetId?.let { backend.widgetVersion(uid, deviceId, it) }) {
                 null -> Decision.Reject(ChangeEvaluator.INVALID, "이 기기에 없는 위젯입니다.")
                 request.baseVersion -> when (val result = ChangeEvaluator.widget(instance?.kind, store.config(appWidgetId ?: -1), request.changes)) {
-                    is Decision.Apply -> Decision.Apply(result.next.toJson())
+                    is Decision.Apply -> Decision.Apply(result.next.copy(overrideUid = uid).toJson())
                     is Decision.Reject -> result
                 }
                 else -> if (request.changes.keys.any { it !in AndroidWidgetContract.WIDGET_KEYS }) {

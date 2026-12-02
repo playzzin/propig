@@ -81,6 +81,11 @@ data class WidgetConfig(
     val themeOverride: ThemeChoice = ThemeChoice(),
     /** Shown sections ([AndroidWidgetContract.items]); null shows all of them. */
     val items: List<String>? = null,
+    /**
+     * The account whose request set [themeOverride]. [WidgetStore.config] shows the override only to that account, so
+     * signing in again to the same account keeps it while another account never sees it.
+     */
+    val overrideUid: String? = null,
 ) {
     /** The sections this widget shows, in vocabulary order. */
     fun sections(kind: WidgetKind): List<String> {
@@ -96,6 +101,7 @@ data class WidgetConfig(
         .putOpt("marketHidden", marketHidden?.let { JSONArray(it) }).put("marketLimit", marketLimit)
         .putOpt("themeOverride", themeOverride.takeUnless { it.isEmpty }?.toJson())
         .putOpt("items", items?.let { JSONArray(it) })
+        .putOpt("overrideUid", overrideUid)
 
     companion object {
         const val MIN_OPACITY = 40
@@ -110,6 +116,7 @@ data class WidgetConfig(
             json.optInt("marketLimit", 0).takeIf { it in MARKET_LIMITS } ?: 0,
             ThemeChoice.fromJson(json.optJSONObject("themeOverride")),
             json.optJSONArray("items")?.strings(),
+            json.optString("overrideUid").ifEmpty { null },
         )
     }
 }
@@ -161,9 +168,10 @@ class WidgetStore(context: Context) {
             for ((key, value) in values) {
                 if (key.startsWith(REMOTE)) { edit.remove(key); continue }
                 if (!key.startsWith("w") || value !is String) continue
-                // The web's widget theme override is the account's choice; opacity, sections and the local theme stay.
+                // Opacity, sections, the local theme and the web override stay. The override belongs to the account that
+                // set it ([WidgetConfig.overrideUid]) and is shown only to that account (see [config]).
                 val cleaned = runCatching {
-                    WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null, marketHidden = null, themeOverride = ThemeChoice())
+                    WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null, marketHidden = null)
                 }.getOrNull()
                 if (cleaned == null) edit.remove(key) else edit.putString(key, cleaned.toJson().toString())
             }
@@ -357,9 +365,13 @@ class WidgetStore(context: Context) {
 
     // ---- per-widget settings ---------------------------------------------------------------------------------
 
-    fun config(appWidgetId: Int): WidgetConfig =
-        config.getString("w$appWidgetId", null)?.let { runCatching { WidgetConfig.fromJson(JSONObject(it)) }.getOrNull() }
-            ?: WidgetConfig()
+    fun config(appWidgetId: Int): WidgetConfig {
+        val stored = config.getString("w$appWidgetId", null)?.let { runCatching { WidgetConfig.fromJson(JSONObject(it)) }.getOrNull() }
+            ?: return WidgetConfig()
+        // Another account's web override is neither drawn nor reported.
+        return if (stored.themeOverride.isEmpty || stored.overrideUid == owner()) stored
+        else stored.copy(themeOverride = ThemeChoice(), overrideUid = null)
+    }
 
     fun hasConfig(appWidgetId: Int) = config.contains("w$appWidgetId")
 

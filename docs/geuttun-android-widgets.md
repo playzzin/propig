@@ -40,7 +40,7 @@
 - **테마**: 위젯 덮어쓰기 → 기기 → 계정(`geuttunSettings/theme`) 순서. 아무 층도 테마를 정하지 않으면 지금처럼 낮 paper·밤 neon-glass다. 색은 `npm run build:tokens`가 만드는 `ui/GeuttunTokens.kt`(테마별 색과 대비 검사를 통과한 강조색만의 파생 값)에서 읽는다. 웹이 테마를 정하면 ‘휴대폰 배경색’이 그뚠 테마로 바뀌고, 설정 화면에서 다시 휴대폰 배경색을 고르면 그 위젯의 웹 덮어쓰기를 지운다.
 - **흐름**: `ChangeApplier`(`widget/ChangeRequests.kt`)가 `RemoteSync` 잠금 안에서 로컬 편집을 먼저 올리고, 열린 요청을 `requestedAt` 순으로 `applying` → 로컬 적용(요청 ID와 한 commit) → 다시 그리기 → 사본·`applied` 한 트랜잭션으로 처리한다. 재시작·단절 뒤에는 저장한 결과부터 보낸다. 깨우는 곳은 푸시 `settings`, 15분 주기, 앱·위젯 시작, 로그인·재연결(`WidgetWork.settings`).
 - **사본**: `schemaVersion: 2`, `items`는 보이는 구역, `themeOverride`, capabilities에 `widget-theme`. 이전의 `size-*`·`theme-*` 보고 토큰은 뺐다(크기는 `width`/`height`).
-- **계정**: 로컬 저장은 같은 UID·세션일 때만. 로그아웃·계정 변경은 확정 안 된 적용을 되돌리고 웹 덮어쓰기를 지운다.
+- **계정**: 로컬 저장은 같은 UID·세션일 때만. 로그아웃·계정 변경은 확정 안 된 적용을 되돌린다. 웹 덮어쓰기는 적용한 계정(`overrideUid`)에만 보이므로 같은 계정 재로그인 뒤에도 남고, 다른 계정에는 보이지 않는다.
 
 ## 크기와 화면
 
