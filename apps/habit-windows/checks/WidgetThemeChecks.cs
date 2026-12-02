@@ -16,7 +16,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ProPig.Habits;
 
-internal static class WidgetThemeChecks
+internal static partial class WidgetThemeChecks
 {
     internal static void Run(string? captures = null)
     {
@@ -54,6 +54,8 @@ internal static class WidgetThemeChecks
                 var invalidProfile = Directory.CreateDirectory(Path.Combine(profile.FullName, "invalid-" + Guid.NewGuid()));
                 var preferences = legacy.DeepClone();
                 preferences["Theme"] = invalid;
+                preferences["Accent"] = invalid?.DeepClone();
+                preferences["FontFamily"] = invalid?.DeepClone();
                 var state = new JsonObject { ["Version"] = 1, ["Preferences"] = preferences, ["Layouts"] = new JsonObject() };
                 File.WriteAllText(Path.Combine(invalidProfile.FullName, "widget-state.json"), state.ToJsonString());
                 var invalidStore = new WidgetLayoutStore(invalidProfile.FullName, null);
@@ -61,7 +63,8 @@ internal static class WidgetThemeChecks
                 var rewritten = SavedPreferences(invalidProfile.FullName);
                 Check(choices.Theme == null && WidgetThemes.Resolve(choices.Theme) == WidgetTheme.NeonGlass && choices.WeeklyHabits &&
                     choices.GuestWidgets.SetEquals(["clock", "system"]) && rewritten["Left"]!.GetValue<double>() == 42 &&
-                    JsonNode.DeepEquals(rewritten["Theme"], invalid) && (invalid != null || !rewritten.ContainsKey("Theme")),
+                    new[] { "Theme", "Accent", "FontFamily" }.All(key =>
+                        JsonNode.DeepEquals(rewritten[key], invalid) && (invalid != null || !rewritten.ContainsKey(key))),
                     "Unrelated saves must preserve unrecognized values and omit an inherited theme.");
             }
             Check(WidgetThemes.Resolve(WidgetTheme.NeonGlass, "calm", "paper") == WidgetTheme.NeonGlass &&
@@ -70,7 +73,7 @@ internal static class WidgetThemeChecks
                 WidgetThemes.Resolve(null, null, "invalid") == WidgetTheme.NeonGlass,
                 "Theme resolution must prefer valid local, device, account and default values in order.");
             if (captures != null) Directory.CreateDirectory(Path.Combine(profile.FullName, "captures"));
-            foreach (var phase in new[] { "switch", "restore", "restore-default" })
+            foreach (var phase in new[] { "switch", "restore", "restore-default-accent", "restore-default" })
                 DesktopLayerChecks.RunOnFixtureDesktop($"--widget-theme-isolated {phase} \"{profile.FullName}\"");
             Check(store.Preferences().Theme == null && store.Preferences().WeeklyHabits && !SavedPreferences(profile.FullName).ContainsKey("Theme") &&
                 File.ReadAllText(path) == legacy.ToJsonString(), "Saved theme must preserve the imported preferences and original file.");
@@ -86,7 +89,7 @@ internal static class WidgetThemeChecks
 
     internal static void RunIsolated(string phase, string profile)
     {
-        if (!DesktopLayerChecks.OnFixtureDesktop() || phase is not ("switch" or "restore" or "restore-default"))
+        if (!DesktopLayerChecks.OnFixtureDesktop() || phase is not ("switch" or "restore" or "restore-default-accent" or "restore-default"))
             throw new InvalidOperationException("The theme fixture requires the isolated desktop launcher.");
         using var offline = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         offline.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -136,19 +139,42 @@ internal static class WidgetThemeChecks
         if (phase == "restore")
         {
             Check((string)system.FindResource("GeuttunThemeId") == "paper" && !system.ChromeAppearance.IsDark &&
-                ColorOf(system.Foreground) == Color.FromRgb(27, 37, 32), "Paper must be active before offline startup restores the windows.");
+                ColorOf(system.Foreground) == Color.FromRgb(27, 37, 32) && controller.ThemeResources.EffectiveAccent == "plum" &&
+                system.FontFamily.Source.StartsWith(FixtureFont + ",", StringComparison.OrdinalIgnoreCase),
+                "Paper, the accent and the selected installed font must be active at offline startup.");
             controller.ActivatePanel("main");
+            var (accent, font) = OpenAppearance(app.MainWindow);
+            Check(((ComboBoxItem)accent.SelectedItem).Tag as string == "plum" && ((ComboBoxItem)font.SelectedItem).Tag as string == FixtureFont,
+                "The reopened manager must display the restored appearance.");
+            Console.WriteLine($"PASS saved Paper, Plum accent, {FixtureFont} and placements restored in a fresh offline Windows process.");
+            await CheckExplicitDefaultAccent(app.MainWindow, controller, accent, profile);
+            return;
+        }
+        if (phase == "restore-default-accent")
+        {
+            Check((string)system.FindResource("GeuttunThemeId") == "paper" && controller.ThemeResources.EffectiveAccent == null &&
+                !SavedPreferences(profile).ContainsKey("Accent") &&
+                system.FontFamily.Source.StartsWith(FixtureFont + ",", StringComparison.OrdinalIgnoreCase),
+                "An explicit default accent must survive an offline restart in the original compatible theme.");
+            controller.ActivatePanel("main");
+            var (accent, font) = OpenAppearance(app.MainWindow);
+            Check(accent.SelectedIndex == 0 && ((ComboBoxItem)font.SelectedItem).Tag as string == FixtureFont,
+                "The reopened manager must display the default accent and keep the selected font.");
+            font.SelectedIndex = 0;
             var inherit = ThemeChoice(app.MainWindow, "기본값 따르기");
             Click(inherit);
             Check(inherit.IsChecked == true && (string)clock.FindResource("GeuttunThemeId") == "neon-glass" &&
-                !SavedPreferences(profile).ContainsKey("Theme"), "Follow default must clear the explicit theme.");
-            Console.WriteLine("PASS saved Paper theme and existing placements restored in a fresh offline Windows process.");
+                new[] { "Theme", "Accent", "FontFamily" }.All(key => !SavedPreferences(profile).ContainsKey(key)),
+                "Returning to product defaults must clear the explicit values.");
+            Console.WriteLine("PASS choosing the default in the WPF accent picker clears the saved incompatible accent across theme changes and an offline restart.");
             return;
         }
         if (phase == "restore-default")
         {
-            Check(store.Preferences(value => value.Left = 42).Theme == null && !SavedPreferences(profile).ContainsKey("Theme") &&
-                (string)clock.FindResource("GeuttunThemeId") == "neon-glass", "The reset default must survive restart and unrelated saves.");
+            Check(store.Preferences(value => value.Left = 42).Theme == null &&
+                new[] { "Theme", "Accent", "FontFamily" }.All(key => !SavedPreferences(profile).ContainsKey(key)) &&
+                controller.ThemeResources.EffectiveAccent == null && !clock.FontFamily.Source.StartsWith(FixtureFont + ",", StringComparison.OrdinalIgnoreCase) &&
+                (string)clock.FindResource("GeuttunThemeId") == "neon-glass", "The reset defaults must survive restart and unrelated saves.");
             Console.WriteLine("PASS unset, invalid and inherited themes survive ordinary saves and future theme precedence is deterministic.");
             return;
         }
@@ -267,6 +293,7 @@ internal static class WidgetThemeChecks
         controller.ThemeResources.UpdateSystemColors(null);
         Check((string)clock.FindResource("GeuttunThemeId") == "paper" && Part<Border>(clock, "Frame").Background is LinearGradientBrush,
             "Disabling the high-contrast overlay must return to the selected theme.");
+        await CheckAppearance(app, controller, clock, system, settings, mira, skin, done, profile, capture);
 
         Console.WriteLine("PASS all four themes update the same resident WPF widgets, manager, settings and MiraBox chrome while preserving geometry, pinning, z-order, focus and placement editing.");
         Console.WriteLine("PASS selected radio, row, tab and checkbox focus outlines, Paper input boundaries, and dark-to-light high-contrast refresh in real WPF controls.");

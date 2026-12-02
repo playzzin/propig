@@ -58,8 +58,10 @@ internal sealed class WidgetThemeResources
 
     private readonly ResourceDictionary resources = new();
     private readonly Dictionary<string, SolidColorBrush> aliasColors = new();
+    private readonly Dictionary<WidgetTheme, WidgetAccentVariant[]> accents = new();
     private readonly Application app;
     private WidgetTheme selected;
+    private string? selectedAccent, selectedFont;
     private WidgetSystemColors? systemColors;
 
     internal WidgetThemeResources(Application app)
@@ -87,16 +89,29 @@ internal sealed class WidgetThemeResources
         };
     }
 
-    internal void Apply(WidgetTheme theme) => Apply(theme, WidgetSystemColors.Capture());
+    internal IReadOnlyList<WidgetAccentVariant> AccentOptions => accents[selected];
+    internal string? EffectiveAccent { get; private set; }
 
-    private void Apply(WidgetTheme theme, WidgetSystemColors? colors)
+    internal void Apply(WidgetTheme theme, string? accent = null, string? font = null)
     {
         selected = theme;
+        selectedAccent = accent;
+        selectedFont = font;
+        Apply(WidgetSystemColors.Capture());
+    }
+
+    private void Apply(WidgetSystemColors? colors)
+    {
         systemColors = colors;
         var palette = new ResourceDictionary
         {
-            Source = new Uri($"pack://application:,,,/ProPig.Habits;component/Themes/Geuttun.{theme}.xaml")
+            Source = new Uri($"pack://application:,,,/ProPig.Habits;component/Themes/Geuttun.{selected}.xaml")
         };
+        if (!accents.TryGetValue(selected, out var options)) accents[selected] = options = WidgetAppearance.AccentOptions(selected, palette);
+        var accent = options.FirstOrDefault(option => option.Preset.Id == selectedAccent);
+        EffectiveAccent = accent?.Preset.Id;
+        var font = WidgetAppearance.Font((FontFamily)palette["GeuttunFontSans"], selectedFont);
+        if (colors == null && accent != null) palette = accent.Overlay(palette);
         var isDark = (bool)palette["GeuttunThemeIsDark"];
         var weatherIconBackground = isDark ? Brushes.Transparent : (SolidColorBrush)palette["GeuttunBrushText"];
         var deviceSurface = isDark && colors == null ? (SolidColorBrush)palette["GeuttunBrushChromeDeviceFrame"] :
@@ -114,6 +129,7 @@ internal sealed class WidgetThemeResources
             appearance = new(window, deviceSurface.Color, false, HighContrast: true);
         }
         palette.Add("WidgetChromeAppearance", appearance);
+        palette.Add("GeuttunFontSans", font);
         palette.Add("WidgetDeviceSkinSurface", deviceSurface);
         palette.Add("WidgetWeatherIconBackground", weatherIconBackground);
         if (resources.MergedDictionaries.Count == 0) resources.MergedDictionaries.Add(palette);
@@ -149,7 +165,7 @@ internal sealed class WidgetThemeResources
 
     internal void UpdateSystemColors(WidgetSystemColors? colors)
     {
-        if (systemColors != colors) Apply(selected, colors);
+        if (systemColors != colors) Apply(colors);
     }
 
     private static ResourceDictionary HighContrast(ResourceDictionary theme, WidgetSystemColors colors)

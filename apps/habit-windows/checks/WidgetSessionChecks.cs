@@ -35,6 +35,8 @@ internal static partial class WidgetSessionChecks
     private static extern bool GetWindowRect(nint hwnd, out NativeBounds bounds);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
     private static extern int GetWindowLong(nint hwnd, int index);
+    [DllImport("user32.dll")]
+    private static extern nint SetActiveWindow(nint hwnd);
 
     private static void Check(bool condition, string message)
     {
@@ -2256,6 +2258,30 @@ internal static partial class WidgetSessionChecks
                 var undo = NamedButton(manager, oldNote.SurfaceName + " 다시 열기");
                 Check(undo.IsVisible && Visuals<TextBlock>(manager).Any(label => label.Text == $"‘{oldNote.SurfaceName}’ 창을 닫았어요. 이 PC에만 저장됨"),
                     "The recent-close action keeps the local-only warning.");
+                var notice = Visuals<ContentControl>(manager).Single(control =>
+                    control.Content is DockPanel panel && Visuals<Button>(panel).Contains(undo));
+                // The notice deliberately pauses when hovered, keyboard-focused or inactive. Keep the hosted
+                // runner's stationary pointer off the notice by moving only this fixture window if needed.
+                Mouse.Synchronize();
+                Console.WriteLine($"Recent-close timer before fixture adjustment: active {main.IsActive}, hover {notice.IsMouseOver}, notice focus {notice.IsKeyboardFocusWithin}.");
+                if (notice.IsMouseOver)
+                {
+                    var work = ((ProPigWindow)main).MonitorWorkArea();
+                    main.Height = Math.Max(main.MinHeight, work.Height / 2);
+                    main.Top = work.Top;
+                    main.UpdateLayout();
+                    Mouse.Synchronize();
+                    if (notice.IsMouseOver)
+                    {
+                        main.Top = work.Bottom - main.Height;
+                        main.UpdateLayout();
+                        Mouse.Synchronize();
+                    }
+                }
+                SetActiveWindow(new WindowInteropHelper(main).Handle);
+                Keyboard.Focus(Visuals<TextBox>(manager).Single(input => input.IsVisible));
+                Check(main.IsActive && !notice.IsMouseOver && !notice.IsKeyboardFocusWithin,
+                    $"The recent-close timer must be unpaused (active {main.IsActive}, hover {notice.IsMouseOver}, notice focus {notice.IsKeyboardFocusWithin}).");
                 await WaitFor(() => !undo.IsVisible, "The recent-close action must expire.", seconds: 18);
                 controller.OpenMemoWindow(retained);
                 await WaitFor(RetainedConnected, "The reopened memo must reconnect before testing account teardown.");

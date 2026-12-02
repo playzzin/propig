@@ -655,6 +655,7 @@ internal sealed partial class HabitApp
 
     private void PrepareToExit()
     {
+        SaveAppearance(refreshUi: false);
         ForgetClosedWidget();
         FinishLayoutEdit(false);
         exiting = true;

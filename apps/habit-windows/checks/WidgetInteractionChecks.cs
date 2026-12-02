@@ -225,6 +225,17 @@ internal static class WidgetInteractionChecks
         cursor = point;
         tracker.UpdateAt(point);
         Check(Alpha(memo) == 166 && !memo.HasWidgetBackdrop, "Hover must dim the web widget's native window.");
+        const string computedAppearance = "[getComputedStyle(document.body).fontFamily, getComputedStyle(document.body).color, getComputedStyle(document.body).backgroundColor, document.documentElement.dataset.geuttunAccent ?? null]";
+        var beforeAppearance = await core.ExecuteScriptAsync(computedAppearance);
+        var handle = Handle(memo);
+        controller.ThemeResources.Apply(WidgetTheme.NeonGlass, "sky", WidgetThemeChecks.FixtureFont);
+        await Idle(app);
+        Check(memo.FontFamily.Source.StartsWith(WidgetThemeChecks.FixtureFont + ",", StringComparison.OrdinalIgnoreCase) &&
+            controller.ThemeResources.EffectiveAccent == "sky" &&
+            await core.ExecuteScriptAsync(computedAppearance) == beforeAppearance &&
+            Handle(memo) == handle && Alpha(memo) == 166 && PassesClicks(memo),
+            "Live Windows appearance must update the WebView host chrome and preserve web CSS and layered hit testing.");
+        Console.WriteLine("PASS packaged WebView2 changes host appearance while keeping the document's computed font and colors.");
         await Rendered("hover");
         Check(Alpha(memo) == 166, "The native dim must remain active during the WebView frame capture.");
         widget.Window = widget.Window with { ClickThrough = false };
@@ -332,7 +343,8 @@ internal static class WidgetInteractionChecks
         Check(saved.Window is { ClickThrough: false, DimOnHover: false, AlwaysOnTop: true, OpacityPercent: 85 } &&
             saved.ScalePercent == 85 && PassesClicks(clock) == false && Alpha(clock) == 217 && system.IsLayoutLocked,
             $"Legacy settings must keep opacity, scale, pin and lock with both new options off. Saved: {saved.Window}, scale {saved.ScalePercent}, native alpha {Alpha(clock)}, pass through {PassesClicks(clock)}, locked {system.IsLayoutLocked}, contrast {SystemParameters.HighContrast}/{clock.ChromeAppearance.HighContrast}.");
-        using var tracker = new WidgetHoverTracker();
+        Point? fixtureCursor = null;
+        using var tracker = new WidgetHoverTracker(() => fixtureCursor);
         tracker.Track(clock);
         Check(!tracker.IsSampling, "The default widget must not start cursor sampling.");
 
@@ -364,9 +376,16 @@ internal static class WidgetInteractionChecks
         Check(clicks == 2 && PassesClicks(clock), "Click messages at both tested points must reach the lower window.");
 
         Check(tracker.IsSampling, "Only an opted-in visible widget must start cursor sampling.");
+        fixtureCursor = client;
         tracker.UpdateAt(client);
         Check(Alpha(clock) == 140 && GetAncestor(NativeHit(client), 2) == behind.Handle,
             "Hover must dim relative to saved opacity while click-through remains active.");
+        controller.ThemeResources.Apply(WidgetTheme.Calm, "sky", WidgetThemeChecks.FixtureFont);
+        await Idle(app);
+        Check(controller.ThemeResources.EffectiveAccent == "sky" && Alpha(clock) == 140 && PassesClicks(clock) &&
+            GetAncestor(NativeHit(client), 2) == behind.Handle && clock.Topmost,
+            $"Appearance changes must preserve hover dim, native hit pass-through and pin (accent {controller.ThemeResources.EffectiveAccent}, alpha {Alpha(clock)}, pass-through {PassesClicks(clock)}, pin {clock.Topmost}).");
+        fixtureCursor = null;
         tracker.UpdateAt(new(bounds.Left - 20, bounds.Top - 20));
         Check(Alpha(clock) == 217, "Leaving the widget must restore the saved opacity.");
         tracker.UpdateAt(client);
@@ -407,7 +426,13 @@ internal static class WidgetInteractionChecks
         dock.Hide();
         clock.SetWidgetCollapsed(true);
         system.WindowState = WindowState.Minimized;
+        await Idle(app);
         var storedBounds = clock.WidgetBounds;
+        controller.ThemeResources.Apply(WidgetTheme.NeonGlass, "rose", WidgetThemeChecks.FixtureFont);
+        await Idle(app);
+        Check(clock.IsWidgetCollapsed && clock.WidgetBounds == storedBounds && clock.Topmost && PassesClicks(clock) &&
+            system.WindowState == WindowState.Minimized && controller.ThemeResources.EffectiveAccent == "rose",
+            $"Appearance must preserve folded and minimized windows (clock folded {clock.IsWidgetCollapsed}, bounds {storedBounds} to {clock.WidgetBounds}, pin {clock.Topmost}, pass-through {PassesClicks(clock)}, system {system.WindowState}, accent {controller.ThemeResources.EffectiveAccent}).");
         var foreground = GetFocus();
         var login = Visuals<Button>(manager).Single(button => Equals(button.Content, "ProPig Google 로그인"));
         Check(controller.GroupVisibilityAction().Enabled && controller.GroupVisibilityAction().Label.Contains(WidgetVisibilityHotkey.Shortcut) &&
