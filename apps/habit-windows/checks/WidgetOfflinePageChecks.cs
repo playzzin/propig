@@ -149,8 +149,11 @@ internal static class WidgetOfflinePageChecks
         guard.Bind(new IPEndPoint(IPAddress.Loopback, 0)); // Bound and never listening.
         string proxy = "http://" + guard.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
-        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER",
-            Path.Combine(profile, phase == "blocked-source" ? "UnexpectedWidgetBrowser" : "WidgetBrowser"));
+        // Failure injections use separate fixture directories so the seeded browser profile stays
+        // intact and the test does not depend on WebView2 runtime profile override precedence.
+        var directory = phase is "blocked-source" or "blocked-write"
+            ? Directory.CreateDirectory(Path.Combine(profile, phase)).FullName : profile;
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(directory, "WidgetBrowser"));
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
             $"--disable-background-networking --disable-quic --proxy-bypass-list=<-loopback> --proxy-server={proxy}");
         Exception? failure = null;
@@ -162,14 +165,14 @@ internal static class WidgetOfflinePageChecks
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary
                     { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
-                var controller = new HabitApp(profile);
+                var controller = new HabitApp(directory);
                 controller.Attach(app, startup: true);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
                     try
                     {
                         if (phase is "seed" or "verify-source") await CheckLegacyMemo(phase, profile, id);
-                        else if (phase is "blocked-source" or "blocked-write") await CheckBlockedMigration(app, controller, phase, profile);
+                        else if (phase is "blocked-source" or "blocked-write") await CheckBlockedMigration(app, controller, phase, directory);
                         else await Exercise(app, controller, phase, profile, id);
                     }
                     catch (Exception error) { failure = error; }
@@ -266,11 +269,21 @@ internal static class WidgetOfflinePageChecks
         var store = new GuestMemoStore(profile);
         var blockedTemp = store.FilePath + ".tmp";
         if (phase == "blocked-write") Directory.CreateDirectory(blockedTemp);
+        else
+        {
+            var legacy = Directory.CreateDirectory(Path.Combine(profile, "MemoWebView", "EBWebView"));
+            File.WriteAllBytes(Path.Combine(legacy.FullName, "WV2Profile_guest"), []);
+        }
         try
         {
             controller.ActivatePanel("memo");
             var list = await WindowFor(app, w => w.SurfaceName == "빠른 메모");
-            await Until(() => Task.FromResult(Children<Button>(list).Any(button => button.IsVisible && Equals(button.Content, "다시 열기"))),
+            await Until(() =>
+            {
+                list.UpdateLayout();
+                return Task.FromResult(Children<NativeGuestMemo>(list).Single().IsReady ||
+                    Children<Button>(list).Any(button => button.IsVisible && Equals(button.Content, "다시 열기")));
+            },
                 "A failed migration must show that it could not open.");
             if (store.Exists || Children<NativeGuestMemo>(list).Single().IsReady ||
                 Children<Expander>(list).Any(item => item.IsVisible && AutomationProperties.GetAutomationId(item) == "GuestMemoUnreadableLegacy"))
