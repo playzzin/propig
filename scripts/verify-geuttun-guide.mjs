@@ -92,7 +92,8 @@ check('help topics are present', () => {
   }
   for (const state of ['pending', 'applying', 'applied', 'rejected', 'expired']) assert.ok(text.includes(`status:${state}`), state);
   for (const reason of ['conflict', 'locked', 'unsupported', 'invalid']) assert.ok(text.includes(`reason:${reason}`), reason);
-  assert.ok(text.includes('계정에 동기화되는 것') && text.includes('기기 밖으로 나가지 않는 것'));
+  for (const heading of ['계정에 동기화되는 것', '이 기기에 남는 것', '보내지 않는 것', '로그아웃하면']) assert.ok(text.includes(heading), heading);
+  assert.ok(!text.includes('로그인 토큰은 기기 밖으로'), 'tokens are sent for auth, never described as never leaving');
 });
 
 check('hide-all shortcut matches the Windows hotkey', () => {

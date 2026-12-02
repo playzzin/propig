@@ -10,9 +10,9 @@
 | --- | --- | --- | --- | --- |
 | A1 | Firestore 규칙 운영 배포 | `firebase deploy --only firestore:rules`. `devices/**`, `changeRequests`·`changeSlots`, `displays`, `geuttunSettings`, `geuttunPresets`, `pushTargets`, `geuttunWidgetPushQueue` 규칙 | 4.3절 | 대기 |
 | A2 | FCM API(V1) 켜기 | Google Cloud 프로젝트 `propig-63524`에서 *Firebase Cloud Messaging API (V1)* 사용 설정 | API 사용 중지 | 대기 |
-| A3 | `develop` → `main` 병합 | `Firebase Deploy` 워크플로가 자동 실행된다: 기존 데스크톱 로그인·시세 함수 → **그뚠 위젯 푸시 함수** → Hosting | 4.1·4.2절 | 대기 |
+| A3 | `develop` → `main` 병합 | `Firebase Deploy` 워크플로가 자동 실행된다: 기존 데스크톱 로그인·시세 함수 → **그뚠 위젯 푸시 함수** → Hosting. **선행 조건: A13**(개인정보처리방침 페이지와 계정 메뉴 링크가 Hosting에 함께 공개된다) | 4.1·4.2절 | 대기 |
 | A4 | Functions 운영 배포(A3에 포함) | 3.3절 함수 목록. 새 Firestore 트리거·1분 스케줄이 생긴다(실행 비용 발생) | 4.2절 | 대기 |
-| A5 | Hosting 운영 배포(A3에 포함) | 시작하기 안내, 관제탑, 위젯 브리지 | 4.1절 | 대기 |
+| A5 | Hosting 운영 배포(A3에 포함) | 시작하기 안내, 관제탑, 위젯 브리지, `/propig/privacy`(#160). 배포 전에 지금 운영 Hosting 버전 ID를 기록한다(4.1절) | 4.1절 | 대기 |
 | A6 | 운영 과금 확인 | Listen 재개·푸시 함수 실행량을 하루 지켜본 뒤 예산 알림 기준 확정 | — | 대기 |
 | A7 | 계정 삭제 경로 | Play 정책 필수. 앱 안 진입점 + 앱 밖 웹 경로 + 서버 삭제 범위(Play 자료 3절). 별도 PR에서 진행. 데이터 삭제 백엔드를 새로 만들어야 하면 그 구현을 따로 승인받는다 | — | 추천안 승인(2026-12-02), 진행 중(출시 차단) |
 | A8 | Play 내부 테스트 업로드 | 업로드 키 생성, Play 앱 서명, 서명 AAB 업로드, 테스터 초대 | 트랙에서 버전 비활성화 | 대기 |
@@ -20,7 +20,7 @@
 | A10 | Microsoft Store 제출 | 6절(Codex 작성) | 6절 | 대기 |
 | A11 | 공개 스토어 링크 반영 | `src/app/propig/about/guideContent.ts` `STORE_LINKS` 채우기 → PR → A3 경로로 Hosting 배포 | 링크를 `null`로 되돌림 | 대기 |
 | A12 | 결정 사항 | (a) **규칙 배포는 워크플로에 넣지 않고, 배포할 때마다 따로 승인받아 수동으로 한다**(3.1절). (b) `POST_NOTIFICATIONS`는 요청하지 않는다(런타임 요청 없음, 매니페스트 병합 선언 제거). (c) Firebase Analytics 사용을 Play 데이터 보안에 공개한다(Play 자료 3절). (d) 관심 종목 휴장일 감지 여부(Q13). (e) 개인정보처리방침은 `/propig/privacy` 초안(A13) | — | (a)(b)(c)(e) 추천안 승인(2026-12-02), (d) Q13 |
-| A13 | 개인정보처리방침 초안 검토 | `/propig/privacy` 초안의 내용(수집 항목, 보관·삭제, 문의처)을 오너가 검토하고 ‘초안’ 표시를 뗀다. Play 등록과 공개 출시 전에 끝낸다 | 페이지를 초안으로 되돌림 | 대기 |
+| A13 | 개인정보처리방침 오너 검토 → 운영 공개 승인 | 두 단계다. ① 오너가 `/propig/privacy` 초안의 내용(수집 항목, 기기에 남는 것, 보관·삭제, 위탁, 문의처)을 검토하고 대괄호 항목을 채운 뒤 ‘초안’ 표시를 떼는 PR을 승인한다. ② 그 페이지를 운영에 공개하는 것을 승인한다. **②는 A3(`main` 병합)의 선행 조건이다.** 페이지와 계정 메뉴 링크는 정적 경로라 `main`에 들어가면 Hosting으로 바로 공개되고, `noindex`는 검색 색인만 막는다. ①이 끝나지 않았는데 A3를 해야 하면 #160의 페이지와 메뉴 링크를 `main`에 넣지 않는다 | 페이지·메뉴 링크를 뺀 커밋으로 Hosting 재배포 | 대기 |
 
 비용·인증·원본 데이터 경계: A1~A5는 운영 변경, A2·A4·A6은 비용 경계, A7은 인증·사용자 데이터 삭제 경계다. 각각 따로 승인받는다.
 
@@ -89,11 +89,12 @@ firebase deploy --only firestore:rules --project propig-63524
 
 - 워크플로가 정적 내보내기를 빌드하고 브라우저 게이트(`.github/scripts/verify-static-browser.sh`)를 통과한 뒤 `firebase deploy --only hosting`을 한다.
 - 배포 후 확인: `/propig/about`(시작하기·도움말, 스토어 자리 표시), `/propig/manage`(로그인 후 개요, 기기 없으면 시작하기 카드), `/habit-tracker/connect`(워크플로가 자동 확인).
-- Windows 새 패키지는 Hosting의 `/propig/desktop/**` 경로를 쓰므로 **Hosting이 먼저, MSIX 제출이 나중**이다.
+- Windows 새 패키지는 Hosting의 `/propig/desktop/**` 경로와 웹이 보내는 브리지 메시지(예: #161 국내 증시 스냅샷)를 쓰므로 **Hosting이 먼저, MSIX 제출이 나중**이다.
+- **배포 직전에 지금 운영 Hosting 버전 ID(`v0`)를 기록하고, 배포 직후 새 버전 ID(`v1`)를 기록한다.** MSIX를 제출할 때 그 패키지가 필요로 하는 최소 Hosting 버전으로 `v1`을 적는다. 이 값이 4.1절 되돌리기의 기준이다.
 
 ### 3.5 순서 요약
 
-1. A1 규칙(수동) → 2. A2 FCM API → 3. A3 `main` 병합(워크플로: 함수 목록 검증 → 기존 함수 → 위젯 푸시 함수 → Hosting) → 4. 운영 확인 → 5. A8 Play 내부 테스트, A10 Microsoft Store 비공개 대상 → 6. 7절 실기 QA → 7. A9 공개 출시·A11 링크 반영.
+0. A13 개인정보처리방침 오너 검토 → 운영 공개 승인 → 1. A1 규칙(수동) → 2. A2 FCM API → 3. A3 `main` 병합(워크플로: 함수 목록 검증 → 기존 함수 → 위젯 푸시 함수 → Hosting) → 4. 운영 확인 → 5. A8 Play 내부 테스트, A10 Microsoft Store 비공개 대상 → 6. 7절 실기 QA → 7. A9 공개 출시·A11 링크 반영.
 
 ## 4. 되돌리기 계획
 
@@ -101,7 +102,16 @@ firebase deploy --only firestore:rules --project propig-63524
 
 - 1순위: Firebase 콘솔 → Hosting → 릴리스 기록 → 직전 릴리스 **롤백**.
 - CLI: 직전 버전 ID를 확인해 복제한다. `firebase hosting:clone propig-63524@<이전 버전 ID> propig-63524:live`(버전 ID는 콘솔 릴리스 기록 또는 Hosting REST API에서 확인).
-- Hosting만 되돌리면 함수와 규칙은 새 상태로 남는다. 새 규칙은 이전 웹이 쓰는 필드를 허용하므로 문제없다.
+- Hosting만 되돌리면 함수와 규칙은 새 상태로 남는다. 새 규칙은 이전 웹이 쓰는 필드를 허용하므로 **데이터 호환성**은 문제없다.
+- **Windows 브리지 호환성은 따로 확인한다.** 그뚠뎃은 Hosting의 `/propig/desktop/**` 화면과 웹이 보내는 브리지 메시지에 기대므로, 설치된 패키지와 Hosting 버전의 조합이 맞아야 한다.
+
+  | 설치된 그뚠뎃 | 되돌릴 Hosting | 결과 |
+  | --- | --- | --- |
+  | 구버전(이번 출시 전 패키지) | `v0` 이후 어느 버전이든 | 구버전은 기존 경로(`/propig/desktop`, `/habit-tracker/desktop`)만 쓰므로 동작한다. 로그인·위젯 열기를 확인한다 |
+  | 새 패키지(A10에서 제출) | 새 패키지가 요구하는 최소 버전(`v1`) 이상 | 동작한다 |
+  | 새 패키지 | `v1`보다 이전(`v0` 등) | **웹 연동이 끊길 수 있다**(예: 국내 증시 스냅샷 메시지가 없어 시세가 갱신되지 않음). 이 조합으로 되돌리지 않는다. 불가피하면 먼저 Store에서 새 패키지 단계적 출시를 중단(6절)하고 원인을 고친 Hosting을 다시 배포한다 |
+
+  되돌린 뒤에는 구버전 패키지와 새 패키지가 설치된 PC 각각에서 로그인(브라우저 연결 승인 포함), 위젯 열기, 메모·할 일 동기화, 웹 브리지를 쓰는 위젯(국내 증시 등)을 확인한다.
 
 ### 4.2 Functions
 

@@ -371,6 +371,10 @@ ol.bullets {
   font-weight: var(--gt-font-weight-bold);
 }
 
+.panel h3.panelSub {
+  margin-top: var(--gt-space-4);
+}
+
 .section > p.muted {
   margin: var(--gt-space-3) 0 0;
 }

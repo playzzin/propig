@@ -247,18 +247,30 @@ export default function WidgetGuide({ desktop = false }: { desktop?: boolean }) 
                 <li>기기 등록 정보: 기기 이름, 앱·OS 버전, 지원 기능, 위젯 개수, 마지막 연결 시각</li>
                 <li>위젯 배치 사본: 위젯 종류, 위치·크기, 불투명도, 표시 항목, 테마 (Windows는 모니터 크기·배율도)</li>
                 <li>계정 기본 테마, 저장한 조합, 관제탑 요청 기록</li>
-                <li data-widget-part="mobile">Android 위젯 새로 고침 알림을 받기 위한 푸시 토큰(이 계정 본인만 읽을 수 있고, 로그아웃하면 지워집니다)</li>
+                <li data-widget-part="mobile">Android 위젯을 새로 고치기 위한 푸시 토큰. 앱에서는 계정 본인만 읽을 수 있고, 푸시를 보내는 서버 함수가 씁니다</li>
+                <li>‘PC 공유’를 켠 경우에만: 고른 범위의 PC 측정값(시스템·센서·네트워크, AI 사용량, MiraBox 연결 요약)</li>
               </ul>
             </div>
             <div className={styles.panel}>
-              <h3>기기 밖으로 나가지 않는 것</h3>
+              <h3>이 기기에 남는 것</h3>
               <ul className={styles.bullets}>
-                <li>로그인 토큰: 그뚠뎃은 Windows 사용자 보호 저장소(DPAPI)에, 그뚠앱은 앱 저장소에만 둡니다</li>
-                <li>기기 등록과 배치 사본에는 파일 경로, 주소(URL), 장치 일련번호, 메모 본문을 넣지 않습니다</li>
+                <li>로그인 세션: 그뚠뎃은 Windows 사용자 보호 저장소(DPAPI)에 암호화해 두고, 그뚠앱은 앱 저장소에 둡니다. 로그인을 유지하거나 계정 데이터를 주고받을 때만 인증 서버와 데이터 서버에 HTTPS로 보냅니다</li>
+                <li>그뚠뎃: 게스트 기록, 계정별 습관·메모·할 일 저널(보내지 못한 편집, 충돌·복구 사본), 위젯 배치와 조합, 이전 버전 웹 저장소(이관 원본과 읽지 못한 행의 원문)</li>
+                <li data-widget-part="mobile">그뚠앱: 위젯 표시용 캐시와 보내지 못한 체크·추가</li>
                 <li>위젯 글꼴 선택, 숨긴 종목 같은 기기별 표시 설정</li>
-                <li>PC 측정값(CPU·메모리 등)은 ‘PC 공유’를 켰을 때만 올라갑니다</li>
                 <li>국내 증시 인증키는 브라우저의 암호화 저장소에 둡니다(계정 시세 연결을 고르면 서버에 암호화해 보관). 위젯은 키를 받지 않습니다</li>
-                <li>로그인하지 않고 쓰는 게스트 데이터</li>
+              </ul>
+            </div>
+            <div className={styles.panel}>
+              <h3>보내지 않는 것</h3>
+              <ul className={styles.bullets}>
+                <li>기기 등록과 배치 사본에는 파일 경로, 주소(URL), 장치 일련번호, 메모 본문을 넣지 않습니다</li>
+                <li>로그인하지 않고 쓰는 게스트 기록</li>
+              </ul>
+              <h3 className={styles.panelSub}>로그아웃하면</h3>
+              <ul className={styles.bullets}>
+                <li>그뚠뎃: 이 PC의 로그인 세션 파일을 지웁니다. 저널과 위젯 배치는 남아 같은 계정으로 다시 로그인하면 이어집니다</li>
+                <li data-widget-part="mobile">그뚠앱: 위젯 캐시와 보내지 못한 작업을 지우고, 연결되어 있으면 푸시 토큰 등록을 해제합니다. 오프라인이면 남은 토큰은 서버가 무효를 확인할 때 지웁니다</li>
               </ul>
             </div>
           </div>
