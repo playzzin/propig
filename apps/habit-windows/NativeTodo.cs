@@ -22,6 +22,7 @@ internal sealed class NativeTodo : Grid, IDisposable
     private readonly TextBlock message = Label("이 PC의 할 일을 여는 중이에요."), connection = Label(""), counts = Label("");
     private readonly TextBox title = Input("할 일 제목"), search = Input("할 일 검색"), time = Input("시간 (HH:mm)"), categoryName = Input("분류 이름");
     private readonly ComboBox category = new() { DisplayMemberPath = nameof(QuickTodoCategory.Label), SelectedValuePath = nameof(QuickTodoCategory.Id) };
+    private readonly Expander excluded = new() { Visibility = Visibility.Collapsed };
     private readonly DatePicker date = new() { SelectedDate = DateTime.Today };
     private readonly CheckBox anytime = new() { Content = "날짜 미정", Margin = new Thickness(0, 4, 8, 4) };
     private readonly WrapPanel categoryForm = new(), failure = new();
@@ -63,6 +64,9 @@ internal sealed class NativeTodo : Grid, IDisposable
         root.Children.Add(connection);
         root.Children.Add(message);
         root.Children.Add(failure);
+        excluded.SetResourceReference(Control.ForegroundProperty, "HabitText");
+        excluded.Content = Label($"이 PC의 보관 위치\n{store.FilePath}");
+        root.Children.Add(excluded);
         root.Children.Add(editor);
         root.Children.Add(rows);
         Children.Add(new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
@@ -160,6 +164,10 @@ internal sealed class NativeTodo : Grid, IDisposable
             editor.Visibility = unavailable ? Visibility.Collapsed : Visibility.Visible;
             connection.Text = account?.Status ?? "이 PC의 게스트 할 일";
             counts.Text = journal.Pending.Count == 0 ? "" : $"계정 동기화 대기 {journal.Pending.Count}개";
+            excluded.Visibility = journal.ExcludedLegacyRows.Count > 0 && !unavailable ? Visibility.Visible : Visibility.Collapsed;
+            excluded.Header = $"이전 할 일 보관 위치 보기 · {journal.ExcludedLegacyRows.Count}개";
+            if (journal.LegacyPendingHeld)
+                counts.Text = $"이전 대기 기록 확인이 필요해요. 계정으로 보내지 않은 새 변경 {journal.Pending.Count}개가 이 PC에 있어요.";
             if (!unavailable)
             {
                 var previous = category.SelectedValue as string ?? "";
@@ -174,7 +182,7 @@ internal sealed class NativeTodo : Grid, IDisposable
         catch (Exception error) when (AccountTodoSync.StorageError(error))
         {
             ShowMessage("이 PC에 저장된 할 일을 확인하지 못했어요.");
-            if (account?.Denied == true) { editor.Visibility = Visibility.Collapsed; rows.Children.Clear(); }
+            if (account?.Denied == true) { editor.Visibility = excluded.Visibility = Visibility.Collapsed; rows.Children.Clear(); }
         }
     }
 

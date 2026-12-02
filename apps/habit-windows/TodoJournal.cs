@@ -69,6 +69,8 @@ internal sealed class TodoJournal
     [JsonRequired] public List<QuickTodoCategory> Categories { get; set; } = [];
     [JsonRequired] public List<TodoOperation> Pending { get; set; } = [];
     [JsonRequired] public List<TodoOperation> Conflicts { get; set; } = [];
+    public Dictionary<string, string> ExcludedLegacyRows { get; set; } = [];
+    public bool LegacyPendingHeld { get; set; }
     public DateTimeOffset? CommittedThrough { get; set; }
 
     internal TodoJournal WithPending()
@@ -102,16 +104,18 @@ internal sealed class TodoStore(string root, string? uid, Action? checkSession =
 {
     internal static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
     private readonly string owner = uid == null ? "guest" : "account:" + uid;
-    private readonly WidgetSettingsFile<TodoJournal> file = new(Path.Combine(root, "NativeTodo",
-        uid == null ? "guest.json" : "account-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(uid))) + ".json"));
+    private static string PathFor(string root, string? uid) => Path.Combine(root, "NativeTodo",
+        uid == null ? "guest.json" : "account-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(uid))) + ".json");
+    internal string FilePath => PathFor(root, uid);
+    private readonly WidgetSettingsFile<TodoJournal> file = new(PathFor(root, uid));
     internal bool Exists => file.Exists;
     internal string? Uid => uid;
     internal event Action? Changed;
 
-    private void Validate(TodoJournal journal, bool import = false)
+    private void Validate(TodoJournal journal)
     {
         if (journal.Version != 1 || !TodoFirestore.ValidId(journal.ClientId) ||
-            (import ? journal.Owner != null : journal.Owner != owner) || journal.Sequence < 0 || journal.Revision < 0 ||
+            journal.Owner != owner || journal.Sequence < 0 || journal.Revision < 0 || journal.ExcludedLegacyRows == null ||
             journal.Pending == null || journal.Conflicts == null || journal.Tasks == null || journal.Categories == null ||
             uid == null && (journal.Pending.Count != 0 || journal.Conflicts.Count != 0 || journal.Revoked) ||
             !journal.Tasks.All(Valid) || !journal.Categories.All(Valid) ||
@@ -121,14 +125,14 @@ internal sealed class TodoStore(string root, string? uid, Action? checkSession =
             throw new InvalidDataException("할 일 저장 형식을 확인할 수 없어요.");
     }
 
-    private static bool Valid(QuickTodo? task) => task != null && TodoFirestore.ValidId(task.Id) &&
+    internal static bool Valid(QuickTodo? task) => task != null && TodoFirestore.ValidId(task.Id) &&
         task.Title != null && task.Note != null && task.Time != null && task.CategoryId != null && task.StartDate != null &&
         task.CreatedAt != null && task.UpdatedAt != null && task.CompletedDates != null && task.Recurrence is { } repeat &&
         repeat.Mode is "unscheduled" or "once" or "daily" or "weekly" or "monthly" or "dates" &&
         repeat.Dates != null && repeat.Weekdays != null && repeat.MonthDays != null;
-    private static bool Valid(QuickTodoCategory? item) => item != null && TodoFirestore.ValidId(item.Id) &&
+    internal static bool Valid(QuickTodoCategory? item) => item != null && TodoFirestore.ValidId(item.Id) &&
         item.Label != null && item.Color != null && item.CreatedAt != null && item.UpdatedAt != null;
-    private static bool Valid(TodoOperation? entry) => entry is { Sequence: > 0, Change: { } change } &&
+    internal static bool Valid(TodoOperation? entry) => entry is { Sequence: > 0, Change: { } change } &&
         (entry.DependentTasks?.All(Valid) ?? true) && (change.Type switch
         {
             "category" => Valid(change.Category) && change.Task == null,
@@ -140,7 +144,6 @@ internal sealed class TodoStore(string root, string? uid, Action? checkSession =
     internal void Initialize(TodoJournal? source)
     {
         checkSession?.Invoke();
-        if (source != null) Validate(source, import: true);
         var journal = source ?? new();
         journal.Owner = owner;
         file.ReadOrUpdate(() => journal, inspect: state => Validate(state), persistNew: true,
@@ -244,7 +247,10 @@ internal sealed class TodoStore(string root, string? uid, Action? checkSession =
             Append(state, TodoChange.Create(category with { Id = id, CreatedAt = stamp, UpdatedAt = stamp }));
         }
         else if (copy && conflict.Change.Task is { } task)
+        {
+            if (conflict.Change.Type == "completion") task = task.SetCompleted(conflict.Change.DateKey!, conflict.Change.Completed);
             Append(state, TodoChange.Create(task with { Id = id, CreatedAt = stamp, UpdatedAt = stamp }));
+        }
         foreach (var task in conflict.DependentTasks ?? []) Append(state, TodoChange.Create(task with { CategoryId = categoryId }));
         state.Conflicts.Remove(conflict);
         return true;

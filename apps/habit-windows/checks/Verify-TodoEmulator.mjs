@@ -60,6 +60,7 @@ let passed = false;
 try {
   const first = await account('first');
   const other = await account('other');
+  const damaged = await account('damaged');
   const remote = doc(first.tasks, 'fixture-web-task');
   const category = doc(first.categories, 'fixture-legacy-category');
   await setDoc(remote, task('서버 할 일', { arbitraryWebField: { preserve: true }, completedDates: ['2026-04-12'], updatedAt: 1000 }));
@@ -87,6 +88,12 @@ try {
   assert.equal((await getDocFromServer(doc(first.db, 'users', first.user.uid, 'todoWidgetSync', 'previous-web-client'))).data().sequence, 8);
   await windows('verify', first.user);
   await windows('other', other.user);
+  await windows('seed-damaged', damaged.user);
+  await windows('damaged', damaged.user);
+  await windows('damaged-reopen', damaged.user);
+  await windows('verify-damaged', damaged.user);
+  assert.equal((await getDocsFromServer(damaged.tasks)).size, 0);
+  assert.equal((await getDocsFromServer(collection(damaged.db, 'users', damaged.user.uid, 'todoWidgetSync'))).size, 0);
 
   const watched = doc(first.tasks, 'watch-web');
   await setDoc(watched, task('웹에서 수정하기 전', { updatedAt: 1000 }));
@@ -107,6 +114,8 @@ try {
     await stage('generation-replaced');
     await setDoc(doc(first.tasks, 'new-generation-todo'), task('새 로그인에서 보이는 할 일'));
   });
+  await windows('auth', first.user);
+  assert.equal((await getDocsFromServer(first.tasks)).docs.filter(item => item.data().title === 'Token refresh after lost acknowledgement').length, 1);
   passed = true;
   console.log('PASS Firebase Auth/Firestore web SDK ↔ native Todo, preserving updates, receipt order, and account data boundaries.');
 } finally {

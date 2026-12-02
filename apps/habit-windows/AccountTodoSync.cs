@@ -129,7 +129,7 @@ internal sealed class AccountTodoSync
         {
             CheckAccount();
             var state = Store.Read();
-            while (!state.Revoked && state.Pending.FirstOrDefault() is { } next)
+            while (!state.Revoked && !state.LegacyPendingHeld && state.Pending.FirstOrDefault() is { } next)
             {
                 var outcome = await cloud.ReplayAsync(state.ClientId, next, cancel);
                 CheckAccount();
@@ -157,8 +157,8 @@ internal sealed class AccountTodoSync
 
     private bool HandleError(Exception error)
     {
-        var unauthorized = error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } or
-            RpcException { StatusCode: StatusCode.Unauthenticated or StatusCode.PermissionDenied };
+        var unauthorized = error is FirebaseRefreshException { RequiresSignIn: true } || error is not FirebaseRefreshException &&
+            error is (HttpRequestException { StatusCode: HttpStatusCode.Forbidden } or RpcException { StatusCode: StatusCode.PermissionDenied });
         if (unauthorized)
         {
             cursor.Reset();

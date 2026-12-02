@@ -6,17 +6,19 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Google.Cloud.Firestore.V1;
+using Grpc.Core;
 
 namespace ProPig.Habits;
 
 internal sealed partial class FirebaseHabits
 {
     internal TodoFirestore OpenTodoFirestore(string uid, Action checkAccount) =>
-        new(Http, "https://firestore.googleapis.com", DatabasePath, uid, TokenAsync, checkAccount);
+        new(Http, "https://firestore.googleapis.com", DatabasePath, uid,
+            (rejected, cancel) => WidgetTokenAsync(rejected, checkAccount, cancel), checkAccount);
 }
 
 internal sealed partial class TodoFirestore(HttpClient http, string origin, string database, string uid,
-    Func<CancellationToken, Task<string>> token, Action checkAccount, Func<HttpMessageHandler>? listenHandler = null)
+    Func<string?, CancellationToken, Task<string>> token, Action checkAccount, Func<HttpMessageHandler>? listenHandler = null)
 {
     internal const string Tasks = "todoListTasks";
     internal const string Categories = "todoListCategories";
@@ -37,7 +39,27 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
         checkAccount();
     }
 
-    internal async Task<Outcome> ReplayAsync(string client, TodoOperation operation, CancellationToken cancel)
+    private async Task<T> WithTokenAsync<T>(Func<string, Task<T>> operation, CancellationToken cancel)
+    {
+        Check(cancel);
+        var bearer = await token(null, cancel);
+        Check(cancel);
+        try { return await operation(bearer); }
+        catch (Exception error) when (error is not FirebaseRefreshException && (error is HttpRequestException
+            { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } or
+            RpcException { StatusCode: StatusCode.Unauthenticated or StatusCode.PermissionDenied }))
+        {
+            Check(cancel);
+            bearer = await token(bearer, cancel);
+            Check(cancel);
+            return await operation(bearer);
+        }
+    }
+
+    internal Task<Outcome> ReplayAsync(string client, TodoOperation operation, CancellationToken cancel) =>
+        WithTokenAsync(bearer => ReplayAsync(client, operation, bearer, cancel), cancel);
+
+    private async Task<Outcome> ReplayAsync(string client, TodoOperation operation, string bearer, CancellationToken cancel)
     {
         var change = operation.Change;
         var id = change.Category?.Id ?? change.Task?.Id;
@@ -47,19 +69,19 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
         var target = $"{UserName}/{collection}/{id}";
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            var begin = await CallAsync(HttpMethod.Post, DocumentsUrl + ":beginTransaction", new { }, cancel);
+            var begin = await CallAsync(DocumentsUrl + ":beginTransaction", new { }, bearer, cancel);
             var transaction = begin.GetProperty("transaction").GetString()!;
             var finished = false;
             try
             {
-                var last = await GetAsync(Receipts, client, transaction, cancel);
+                var last = await GetAsync(Receipts, client, transaction, bearer, cancel);
                 var previous = last?.Fields;
                 var seq = previous is { } fields && fields.TryGetProperty("sequence", out var sequence) &&
                     sequence.TryGetProperty("integerValue", out var value) && long.TryParse(value.GetString(), out var read) ? read : 0;
                 if (seq >= operation.Sequence)
                     return new(seq == operation.Sequence && Text(previous!.Value, "result") == "conflict" ? "conflict" : "already-applied");
 
-                var saved = await GetAsync(collection, id!, transaction, cancel);
+                var saved = await GetAsync(collection, id!, transaction, bearer, cancel);
                 var current = change.Type == "completion" && saved != null ? ReadTask(id!, saved.Fields, redactNote: false) : null;
                 var result = (change.Type == "completion" ? current?.Occurs(change.DateKey!) != true : saved != null)
                     ? "conflict" : "applied";
@@ -99,7 +121,7 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
                     currentDocument = last == null ? (object)new { exists = false } : new { updateTime = last.Version },
                     updateTransforms = ServerTime()
                 });
-                var committed = await CallAsync(HttpMethod.Post, DocumentsUrl + ":commit", new { transaction, writes }, cancel);
+                var committed = await CallAsync(DocumentsUrl + ":commit", new { transaction, writes }, bearer, cancel);
                 finished = true;
                 var time = DateTimeOffset.Parse(committed.GetProperty("commitTime").GetString()!, CultureInfo.InvariantCulture);
                 return new(result, applied, time);
@@ -109,7 +131,7 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
             {
                 if (!finished && !cancel.IsCancellationRequested)
                 {
-                    try { await CallAsync(HttpMethod.Post, DocumentsUrl + ":rollback", new { transaction }, cancel); }
+                    try { await CallAsync(DocumentsUrl + ":rollback", new { transaction }, bearer, cancel); }
                     catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or IOException) { }
                 }
             }
@@ -117,10 +139,10 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
         throw new HttpRequestException("The to-do document changed while saving.");
     }
 
-    private async Task<Remote?> GetAsync(string collection, string id, string transaction, CancellationToken cancel)
+    private async Task<Remote?> GetAsync(string collection, string id, string transaction, string bearer, CancellationToken cancel)
     {
         var name = $"{UserName}/{collection}/{id}";
-        var result = await CallAsync(HttpMethod.Post, DocumentsUrl + ":batchGet", new { documents = new[] { name }, transaction }, cancel);
+        var result = await CallAsync(DocumentsUrl + ":batchGet", new { documents = new[] { name }, transaction }, bearer, cancel);
         var row = result.EnumerateArray().Single();
         if (row.TryGetProperty("missing", out var missing) && missing.GetString() == name) return null;
         if (!row.TryGetProperty("found", out var doc) || doc.GetProperty("name").GetString() != name)
@@ -128,14 +150,12 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
         return new(doc.TryGetProperty("fields", out var fields) ? fields : default, doc.GetProperty("updateTime").GetString()!);
     }
 
-    private async Task<JsonElement> CallAsync(HttpMethod method, string url, object? body, CancellationToken cancel)
+    private async Task<JsonElement> CallAsync(string url, object body, string bearer, CancellationToken cancel)
     {
         Check(cancel);
-        var bearer = await token(cancel);
-        Check(cancel);
-        using var request = new HttpRequestMessage(method, url);
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
         request.Headers.Authorization = new("Bearer", bearer);
-        if (body != null) request.Content = JsonContent.Create(body);
+        request.Content = JsonContent.Create(body);
         using var response = await http.SendAsync(request, cancel);
         Check(cancel);
         response.EnsureSuccessStatusCode();

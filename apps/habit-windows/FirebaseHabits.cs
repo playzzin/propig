@@ -14,8 +14,14 @@ namespace ProPig.Habits;
 
 internal sealed record Habit(string Id, string Name, string Category, uint Color, int Position, bool Checked);
 internal sealed record Session(string Uid, string RefreshToken);
+internal sealed class FirebaseRefreshException(HttpStatusCode status, bool requiresSignIn)
+    : HttpRequestException("Firebase session refresh was rejected.", null, status)
+{
+    internal bool RequiresSignIn { get; } = requiresSignIn;
+}
 
-internal sealed partial class FirebaseHabits(string dataDirectory)
+internal sealed partial class FirebaseHabits(string dataDirectory,
+    Func<string, CancellationToken, Task<HttpResponseMessage>>? refreshResponse = null)
 {
     private const string Project = "propig-63524";
     internal const string WebOrigin = "https://propig-63524.web.app";
@@ -67,6 +73,8 @@ internal sealed partial class FirebaseHabits(string dataDirectory)
             var bytes = ProtectedData.Unprotect(await File.ReadAllBytesAsync(sessionPath), null, DataProtectionScope.CurrentUser);
             session = JsonSerializer.Deserialize<Session>(bytes);
             sessionRevision++;
+            idToken = null;
+            expires = default;
             CryptographicOperations.ZeroMemory(bytes);
         }
         catch (Exception failure) when (failure is CryptographicException or JsonException or IOException)
@@ -278,23 +286,48 @@ internal sealed partial class FirebaseHabits(string dataDirectory)
         return apiKey ?? throw new InvalidDataException("Firebase configuration is unavailable.");
     }
 
-    private async Task<string> TokenAsync(CancellationToken cancel = default)
+    private Task<string> TokenAsync(CancellationToken cancel = default) => WidgetTokenAsync(null, null, cancel);
+
+    internal async Task<string> WidgetTokenAsync(string? rejected, Action? checkAccount, CancellationToken cancel)
     {
         await tokenRefresh.WaitAsync(cancel);
         try
         {
+            checkAccount?.Invoke();
             var current = session ?? throw new InvalidOperationException("Sign in first.");
-            if (idToken != null && expires > DateTimeOffset.UtcNow.AddMinutes(1)) return idToken;
-            var key = await KeyAsync(cancel);
-            using var body = new FormUrlEncodedContent(new Dictionary<string, string>
+            var revision = sessionRevision;
+            void CheckCurrent()
             {
-                ["grant_type"] = "refresh_token", ["refresh_token"] = current.RefreshToken
-            });
-            using var response = await Http.PostAsync($"https://securetoken.googleapis.com/v1/token?key={Uri.EscapeDataString(key)}", body, cancel);
-            response.EnsureSuccessStatusCode();
-            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
-            if (!ReferenceEquals(session, current) || json.RootElement.GetProperty("user_id").GetString() != current.Uid)
-                throw new InvalidOperationException("Account changed.");
+                cancel.ThrowIfCancellationRequested();
+                checkAccount?.Invoke();
+                if (revision != sessionRevision || !ReferenceEquals(session, current))
+                    throw new OperationCanceledException("Account changed.");
+            }
+            // A write and a watch can reject the same token. Reuse another caller's successful refresh.
+            if (idToken != null && idToken != rejected && expires > DateTimeOffset.UtcNow.AddMinutes(1)) return idToken;
+            if (idToken != null && idToken == rejected) expires = default;
+            using var response = await RefreshAsync(current.RefreshToken, CheckCurrent, cancel);
+            CheckCurrent();
+            var raw = await response.Content.ReadAsStringAsync(cancel);
+            CheckCurrent();
+            if (!response.IsSuccessStatusCode)
+            {
+                var reason = "";
+                try
+                {
+                    using var error = JsonDocument.Parse(raw);
+                    if (error.RootElement.ValueKind == JsonValueKind.Object &&
+                        error.RootElement.TryGetProperty("error", out var detail) && detail.ValueKind == JsonValueKind.Object &&
+                        detail.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String)
+                        reason = message.GetString() ?? "";
+                }
+                catch (JsonException) { }
+                throw new FirebaseRefreshException(response.StatusCode, reason is
+                    "USER_DISABLED" or "USER_NOT_FOUND" or "TOKEN_EXPIRED" or "INVALID_REFRESH_TOKEN");
+            }
+            using var json = JsonDocument.Parse(raw);
+            if (json.RootElement.GetProperty("user_id").GetString() != current.Uid)
+                throw new InvalidDataException("Unexpected Firebase token owner.");
             Store(json.RootElement, fromRefresh: true);
             return idToken ?? throw new InvalidDataException("No ID token.");
         }
@@ -302,6 +335,18 @@ internal sealed partial class FirebaseHabits(string dataDirectory)
         {
             tokenRefresh.Release();
         }
+    }
+
+    private async Task<HttpResponseMessage> RefreshAsync(string refreshToken, Action checkCurrent, CancellationToken cancel)
+    {
+        if (refreshResponse != null) return await refreshResponse(refreshToken, cancel);
+        var key = await KeyAsync(cancel);
+        checkCurrent();
+        using var body = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "refresh_token", ["refresh_token"] = refreshToken
+        });
+        return await Http.PostAsync($"https://securetoken.googleapis.com/v1/token?key={Uri.EscapeDataString(key)}", body, cancel);
     }
 
     private void Store(JsonElement data, bool fromRefresh)

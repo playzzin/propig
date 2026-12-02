@@ -32,11 +32,16 @@ internal sealed partial class TodoFirestore
         internal bool Current { get; set; }
     }
 
-    internal async Task WatchAsync(WatchState state, Func<List<QuickTodo>, List<QuickTodoCategory>, DateTimeOffset, bool> receive,
-        Action heartbeat, CancellationToken cancel)
+    internal Task WatchAsync(WatchState state, Func<List<QuickTodo>, List<QuickTodoCategory>, DateTimeOffset, bool> receive,
+        Action heartbeat, CancellationToken cancel) => WithTokenAsync(async bearer =>
+        {
+            await ListenAsync(state, receive, heartbeat, bearer, cancel);
+            return true;
+        }, cancel);
+
+    private async Task ListenAsync(WatchState state, Func<List<QuickTodo>, List<QuickTodoCategory>, DateTimeOffset, bool> receive,
+        Action heartbeat, string bearer, CancellationToken cancel)
     {
-        Check(cancel);
-        var bearer = await token(cancel);
         Check(cancel);
         using var channel = FirestoreWatch.Channel(origin, listenHandler);
         using var call = FirestoreWatch.Listen(channel, database, bearer, cancel);

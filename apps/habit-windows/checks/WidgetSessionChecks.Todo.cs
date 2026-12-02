@@ -42,7 +42,7 @@ internal static partial class WidgetSessionChecks
     internal static void RunNativeTodoOnDesktop(string phase, string profile)
     {
         DesktopLayerChecks.RunOnFixtureDesktop($"{TodoPhase} {phase} \"{profile}\"", timeout: 115_000);
-        if (phase is "seed" or "verify")
+        if (phase is "seed" or "verify" or "seed-damaged" or "verify-damaged")
         {
             var browser = JsonSerializer.Deserialize<BrowserProof>(File.ReadAllText(Path.Combine(profile, $"todo-{phase}-browser.json")))!;
             WidgetOfflinePageChecks.WaitForBrowserExit(browser.Id, browser.Started).GetAwaiter().GetResult();
@@ -60,7 +60,8 @@ internal static partial class WidgetSessionChecks
         var fixture = guest ? null : JsonSerializer.Deserialize<TodoFixture>(File.ReadAllText(Path.Combine(profile, "todo-fixture.json")));
         Check(guest || fixture is { Token.Length: > 0, Project: TodoProject, Origin: not null } &&
             Uri.TryCreate(fixture.Origin, UriKind.Absolute, out var uri) && uri is { Host: "127.0.0.1", Scheme: "http", AbsolutePath: "/", Query: "", UserInfo: "", Fragment: "" } &&
-            phase is "seed" or "verify" or "offline" or "reconnect" or "other" or "watch" or "generation",
+            phase is "seed" or "verify" or "offline" or "reconnect" or "other" or "watch" or "generation" or "auth" or
+                "seed-damaged" or "verify-damaged" or "damaged" or "damaged-reopen",
             "Only a dedicated loopback Auth/Firestore emulator fixture is supported.");
         Check(DesktopLayerChecks.OnFixtureDesktop(), "Todo fixture must use an isolated desktop.");
         using var blocked = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
@@ -70,7 +71,8 @@ internal static partial class WidgetSessionChecks
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(profile, "WidgetBrowser"));
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
             $"--disable-background-networking --disable-quic --proxy-bypass-list=<-loopback> --proxy-server={proxy}");
-        if (fixture != null && phase is not ("seed" or "verify" or "generation"))
+        bool sessionWindow = phase is not ("seed" or "verify" or "generation" or "seed-damaged" or "verify-damaged" or "auth");
+        if (fixture != null && sessionWindow)
             File.WriteAllBytes(Path.Combine(profile, "session.bin"), ProtectedData.Protect(
                 JsonSerializer.SerializeToUtf8Bytes(new Session(fixture.Uid, "synthetic-unusable-refresh-token")), null, DataProtectionScope.CurrentUser));
 
@@ -82,18 +84,20 @@ internal static partial class WidgetSessionChecks
                 HabitApp.EnablePerMonitorDpi();
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new() { Source = new("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
-                using var transport = new MemoTestTransport { Offline = phase == "offline", LoseNextCommit = phase == "reconnect" };
+                using var transport = new MemoTestTransport { Offline = phase is "offline" or "damaged" or "damaged-reopen", LoseNextCommit = phase == "reconnect" };
                 using var client = new HttpClient(transport) { Timeout = TimeSpan.FromSeconds(6) };
                 TodoFirestore Open(string uid, Action guard) => fixture == null ? throw new InvalidOperationException("Unexpected account.") :
-                    new(client, fixture.Origin!, $"projects/{fixture.Project}/databases/pppp", uid, _ => Task.FromResult(fixture.Token!), guard, transport.NewWatchHandler);
+                    new(client, fixture.Origin!, $"projects/{fixture.Project}/databases/pppp", uid, (_, _) => Task.FromResult(fixture.Token!), guard, transport.NewWatchHandler);
                 var controller = new HabitApp(profile, openTodoFirestore: Open);
-                if (phase is not ("seed" or "verify" or "generation")) controller.Attach(app, startup: true);
+                if (sessionWindow) controller.Attach(app, startup: true);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
                     try
                     {
-                        if (phase is "seed" or "verify") await CheckLegacyTodoProfile(profile, fixture!.Uid, phase == "seed");
+                        if (phase is "seed" or "verify" or "seed-damaged" or "verify-damaged")
+                            await CheckLegacyTodoProfile(profile, fixture!.Uid, phase);
                         else if (phase == "generation") await CheckTodoGeneration(profile, fixture!, Open);
+                        else if (phase == "auth") await CheckTodoAuthentication(profile, fixture!);
                         else
                         {
                             await WaitFor(() => controller.SessionRestored, "Todo fixture session did not restore.");
@@ -232,10 +236,26 @@ internal static partial class WidgetSessionChecks
             "A late ack and older snapshot must preserve the newer observed web edit.");
         store.Receive([], [], clock.AddSeconds(3));
         Check(store.Read().Tasks.Count == 0, "A verified newer deletion must remove the task.");
+
+        var legacy = new TodoJournal { ClientId = "old-todo", Sequence = 1, Tasks = [task], Pending = [new(1, TodoChange.Create(task))] };
+        var source = JsonSerializer.SerializeToNode(legacy, TodoStore.WebJson)!.AsObject();
+        source["tasks"]!.AsArray().Add(new System.Text.Json.Nodes.JsonObject { ["id"] = "unreadable" });
+        var imported = TodoProfileMigration.ParseLegacy(source.ToJsonString(), "ordering-fixture")!;
+        Check(imported is { LegacyPendingHeld: false, Tasks.Count: 1, Pending.Count: 1, ExcludedLegacyRows.Count: 1 },
+            "A malformed confirmed row alone must not hold a valid, internally ordered pending queue.");
+        source["clientId"] = null;
+        try
+        {
+            TodoProfileMigration.ParseLegacy(source.ToJsonString(), "ordering-fixture");
+            throw new InvalidOperationException("Migration must stop when the original receipt identity is unreadable.");
+        }
+        catch (InvalidDataException) { }
     }
 
-    private static async Task CheckLegacyTodoProfile(string profile, string uid, bool seed)
+    private static async Task CheckLegacyTodoProfile(string profile, string uid, string phase)
     {
+        var seed = phase.StartsWith("seed", StringComparison.Ordinal);
+        var damaged = phase.EndsWith("damaged", StringComparison.Ordinal);
         var window = new ProPigWindow("Synthetic old Todo profile", 300, 250) { ShowActivated = false };
         window.Show();
         if (seed)
@@ -265,7 +285,7 @@ internal static partial class WidgetSessionChecks
             Check(Path.TrimEndingDirectorySeparator(Path.GetFullPath(core.Profile.ProfilePath)).Equals(expected, StringComparison.OrdinalIgnoreCase),
                 "Fixture can only write the synthetic legacy account profile.");
             using (var browser = Process.GetProcessById(checked((int)core.BrowserProcessId)))
-                File.WriteAllText(Path.Combine(profile, seed ? "todo-seed-browser.json" : "todo-verify-browser.json"),
+                File.WriteAllText(Path.Combine(profile, $"todo-{phase}-browser.json"),
                     JsonSerializer.Serialize(new { browser.Id, Started = browser.StartTime.ToUniversalTime().Ticks }));
             var owner = JsonSerializer.Serialize("account:" + uid);
             var begin = await core.ExecuteScriptAsync($$"""
@@ -281,6 +301,12 @@ internal static partial class WidgetSessionChecks
                     const store = tx.objectStore('owners');
                     const keys = [{{owner}}, 'guest', 'account:foreign'];
                     const fixture = {{serialized}};
+                    if ({{(damaged ? "true" : "false")}}) {
+                      fixture.tasks.push({...fixture.tasks[0], id:'bad-surrogate', title:'\ud800'});
+                      fixture.categories.push({id:'no-label'});
+                      fixture.conflicts.push({ sequence: 0, change: { type: 'unknown' } });
+                      fixture.pending.splice(1, 0, { change: { type: 'unknown' } });
+                    }
                     if (seed) keys.forEach((key, index) => store.put(index === 0 ? fixture : {...fixture,clientId:key}, key));
                     const reads = keys.map(key => store.get(key));
                     tx.onabort = () => window.fixtureResult = 'error';
@@ -300,7 +326,7 @@ internal static partial class WidgetSessionChecks
             return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw!)));
         }, CancellationToken.None);
         window.Close();
-        var proof = Path.Combine(profile, "todo-source-sha256");
+        var proof = Path.Combine(profile, damaged ? "todo-damaged-source-sha256" : "todo-source-sha256");
         if (seed) File.WriteAllText(proof, fingerprint);
         else Check(fingerprint == File.ReadAllText(proof), "Native Todo changed its source, guest, or foreign IndexedDB record.");
         Console.WriteLine(seed ? "PASS real account IndexedDB seed with an ordered queue and two foreign keys." : "PASS legacy IndexedDB rows unchanged in a fresh WebView2 process.");
@@ -312,6 +338,38 @@ internal static partial class WidgetSessionChecks
         var store = new TodoStore(profile, uid);
         var date = Visuals<DatePicker>(TodoView(window)).Single();
         date.SelectedDate = new(2026, 4, 11);
+        if (phase is "damaged" or "damaged-reopen")
+        {
+            var journal = store.Read();
+            Check(journal.LegacyPendingHeld && journal.Tasks.Single().Id == WebTodoId && TodoRow(window, "이전 웹 사본") != null &&
+                journal.Conflicts.Single().Change.Task?.Id == LegacyConflictId && journal.ExcludedLegacyRows.Count == 7 &&
+                journal.ExcludedLegacyRows["tasks[1]"].Contains("\\ud800", StringComparison.Ordinal) &&
+                journal.ExcludedLegacyRows["pending[0]"].Contains(LegacyCategoryId, StringComparison.Ordinal) &&
+                journal.ExcludedLegacyRows["pending[3]"].Contains("2026-04-10", StringComparison.Ordinal),
+                "Valid confirmed and conflict rows must open while the exact unreadable rows and the entire dependency chain are held.");
+            var notice = Visuals<Expander>(TodoView(window)).Single(item => item.Header is string heading && heading.Contains("7개"));
+            notice.IsExpanded = true;
+            window.UpdateLayout();
+            Check(notice.IsVisible && notice.Content is TextBlock location && location.Text.Contains(store.FilePath, StringComparison.Ordinal),
+                "The user must be able to see the number and file location of kept legacy rows.");
+            if (phase == "damaged")
+            {
+                TodoField(window, "할 일 제목").Text = "보류 중에도 이 PC에 저장";
+                TodoPress(window, "추가");
+                window.RequestClose();
+            }
+            Check(store.Read().Pending.Single().Change.Task?.Title == "보류 중에도 이 PC에 저장", "New offline change must survive close and reopen.");
+            if (phase == "damaged-reopen")
+            {
+                transport.Offline = false;
+                TodoPress(window, "동기화 다시 시도");
+                await WaitFor(() => transport.WatchConnections > 0, "The damaged profile should still observe the account.");
+                await Task.Delay(1500);
+                Check(store.Read().Pending.Count == 1 && transport.SuccessfulCommits == 0, "No receipt may advance past the held legacy queue.");
+            }
+            Console.WriteLine("PASS mixed real IndexedDB rows, unpaired surrogate, preserved queue dependencies and local writes without advancing the receipt.");
+            return;
+        }
         if (phase == "offline")
         {
             var journal = store.Read();
@@ -423,7 +481,7 @@ internal static partial class WidgetSessionChecks
             using var transport = new TodoReplyPause(endpoint);
             using var client = new HttpClient(transport) { Timeout = TimeSpan.FromSeconds(8) };
             var old = new TodoFirestore(client, fixture.Origin!, $"projects/{fixture.Project}/databases/pppp", uid,
-                _ => Task.FromResult(fixture.Token!), firebase.MemoSessionGuard(uid));
+                (_, _) => Task.FromResult(fixture.Token!), firebase.MemoSessionGuard(uid));
             var key = endpoint == ":commit" ? "commit" : "read";
             var operation = new TodoOperation(1, TodoChange.Create(FixtureTodo("generation-" + key, "Synthetic late " + key)));
             var attempt = old.ReplayAsync("generation-" + key, operation, CancellationToken.None);

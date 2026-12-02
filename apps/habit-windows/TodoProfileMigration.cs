@@ -49,6 +49,7 @@ internal static class TodoProfileMigration
                               tx.onabort = tx.onerror = () => { db.close(); reject(); };
                               tx.oncomplete = () => {
                                 db.close();
+                                if (request.result === null) { reject(); return; }
                                 try { resolve(request.result === undefined ? fallback() : request.result); }
                                 catch { reject(); }
                               };
@@ -77,7 +78,7 @@ internal static class TodoProfileMigration
                         using var result = JsonDocument.Parse(response);
                         if (result.RootElement.GetProperty("success").GetBoolean() &&
                             result.RootElement.TryGetProperty("json", out var payload) && payload.GetString() is { } json)
-                            return JsonSerializer.Deserialize<TodoJournal>(json, TodoStore.WebJson);
+                            return ParseLegacy(json, store.Uid);
                         break;
                     }
                 }
@@ -86,5 +87,91 @@ internal static class TodoProfileMigration
             }, cancel);
         cancel.ThrowIfCancellationRequested();
         store.Initialize(journal);
+    }
+
+    internal static TodoJournal? ParseLegacy(string json, string? uid)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.ValueKind == JsonValueKind.Null) return null;
+        if (root.ValueKind != JsonValueKind.Object || Number("version") != 1 ||
+            root.TryGetProperty("owner", out var owner) && owner.ValueKind != JsonValueKind.Null ||
+            !root.TryGetProperty("clientId", out var client) || client.ValueKind != JsonValueKind.String || !TodoFirestore.ValidId(client.GetString()))
+            throw new InvalidDataException("이전 할 일 저널의 소유자 또는 영수증 정보를 확인하지 못했어요.");
+        var rev = Number("revision");
+        var sequence = Number("sequence");
+        if (sequence is < 0 or > 9_007_199_254_740_991 || rev is < 0 or > 9_007_199_254_740_991 ||
+            !root.TryGetProperty("revoked", out var revoked) || revoked.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+            uid == null && (revoked.GetBoolean() || sequence != 0))
+            throw new InvalidDataException("이전 할 일 저널의 순서 또는 권한 정보를 확인하지 못했어요.");
+        var journal = new TodoJournal { ClientId = client.GetString()!, Revision = rev, Sequence = sequence, Revoked = revoked.GetBoolean() };
+        if (root.TryGetProperty("verifiedAt", out var verified) && verified.ValueKind == JsonValueKind.Number && verified.TryGetInt64(out var time))
+            journal.VerifiedAt = time;
+
+        journal.Tasks = ReadRows<QuickTodo>("tasks", TodoStore.Valid);
+        journal.Categories = ReadRows<QuickTodoCategory>("categories", TodoStore.Valid);
+        journal.Conflicts = ReadRows<TodoOperation>("conflicts", item => TodoStore.Valid(item) && item!.Sequence <= sequence, ReadOperation);
+        var conflictSequences = Array("conflicts").Where(item => item.ValueKind == JsonValueKind.Object &&
+            item.TryGetProperty("sequence", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out _))
+            .Select(item => item.GetProperty("sequence").GetInt64()).ToHashSet();
+        var pendingRows = Array("pending");
+        if (uid == null && (pendingRows.Length != 0 || journal.Conflicts.Count != 0 ||
+            journal.ExcludedLegacyRows.Keys.Any(key => key.StartsWith("conflicts[", StringComparison.Ordinal))))
+            throw new InvalidDataException("게스트 저널에 계정 대기 작업이 있어요.");
+
+        long previous = 0;
+        foreach (var row in pendingRows)
+        {
+            var item = ReadOperation(row);
+            if (!TodoStore.Valid(item) || item!.Sequence <= previous || item.Sequence > sequence ||
+                conflictSequences.Contains(item.Sequence))
+            {
+                // A damaged operation may create a category or task used anywhere later in this
+                // queue. Preserve the original ordered queue and keep its receipt from advancing.
+                journal.LegacyPendingHeld = true;
+                journal.Pending.Clear();
+                for (var index = 0; index < pendingRows.Length; index++)
+                    journal.ExcludedLegacyRows.Add($"pending[{index}]", pendingRows[index].GetRawText());
+                break;
+            }
+            previous = item.Sequence;
+            journal.Pending.Add(item);
+        }
+        return journal;
+
+        long Number(string key) => root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number &&
+            value.TryGetInt64(out var parsed) ? parsed : -1;
+
+        JsonElement[] Array(string key) => root.TryGetProperty(key, out var list) && list.ValueKind == JsonValueKind.Array ?
+            list.EnumerateArray().ToArray() : throw new InvalidDataException("이전 할 일 저널의 목록 구조를 확인하지 못했어요.");
+
+        List<T> ReadRows<T>(string key, Func<T?, bool> valid, Func<JsonElement, T?>? read = null) where T : class
+        {
+            var items = new List<T>();
+            var index = 0;
+            foreach (var row in Array(key))
+            {
+                var item = (read ?? ReadRow<T>)(row);
+                if (valid(item)) items.Add(item!);
+                else journal.ExcludedLegacyRows.Add($"{key}[{index}]", row.GetRawText());
+                index++;
+            }
+            return items;
+        }
+    }
+
+    private static TodoOperation? ReadOperation(JsonElement row)
+    {
+        var item = ReadRow<TodoOperation>(row);
+        return item?.Change?.Type == "completion" &&
+            (!row.TryGetProperty("change", out var change) || change.ValueKind != JsonValueKind.Object ||
+             !change.TryGetProperty("completed", out var done) || done.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            ? null : item;
+    }
+
+    private static T? ReadRow<T>(JsonElement row) where T : class
+    {
+        try { return row.Deserialize<T>(TodoStore.WebJson); }
+        catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
     }
 }
