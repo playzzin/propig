@@ -637,11 +637,18 @@ function enclosingQuote(text: string, start: number): [number, string] | null {
   return null;
 }
 
+/** A quote preceded by a backslash: written as an escape, so it cannot be trusted as a boundary. */
+const ESCAPED_QUOTE = /\\["'`“”‘’«»「」『』]/;
+
 /**
  * Masks every path or URL: from its opening quote to the matching closing quote, or, when it is
  * not quoted or the quote never closes, to the end of the text (the boundary cannot be known).
+ * A text that holds a path and an escaped quote (\") has no reliable boundary at all: a backslash
+ * may end a Windows folder or escape the quote. Such a text is masked whole.
  */
 export function redactPaths(text: string): string {
+  PATH_START.lastIndex = 0;
+  if (ESCAPED_QUOTE.test(text) && PATH_START.test(text)) return BACKUP_REDACTED;
   let result = '';
   let cursor = 0;
   PATH_START.lastIndex = 0;

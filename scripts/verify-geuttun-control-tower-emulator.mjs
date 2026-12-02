@@ -709,6 +709,23 @@ try {
   for (const [input, expected] of cases) assert.equal(control.redactBackupText(input), expected, 'redact ' + input);
   console.log('PASS review3 3: quoted paths are masked to their matching closing quote, mixed and nested quotes included; unclosed ones to the end');
 
+  // --- 14. Fourth Codex review (6145421936): an escaped quote is not a boundary ----------------
+  const escaped = 'OS "/home/qa/Name\\"B Private Folder/pay.txt" 1.0';
+  assert.ok(escaped.includes('\\"'), 'the fixture holds a backslash-escaped quote');
+  await updateDoc(pc4.ref, { osVersion: escaped });
+  const backup5 = control.buildGeuttunBackup(await control.collectGeuttunBackup(web, uid, exportedAt));
+  assert.equal(backup5.devices.find(entry => entry.id === pc4Id).osVersion, control.BACKUP_REDACTED, 'an ambiguous string is masked whole');
+  const json5 = JSON.stringify(backup5);
+  for (const leak of ['Private Folder', 'pay.txt', 'Name\\"B', '/home/qa']) assert.ok(!json5.includes(leak), 'backup leaks ' + leak);
+  for (const input of [
+    escaped,
+    "OS '/home/qa/it\\'s secret/a.txt' 1.0",
+    'run "C:\\Users\\kim\\" then "D:\\x y\\z.txt"',
+    'x \u201c~/a\\\u201d b c\u201d y',
+  ]) assert.equal(control.redactBackupText(input), control.BACKUP_REDACTED, 'masked whole: ' + input);
+  assert.equal(control.redactBackupText('PC "ok\\"name" 1.0'), 'PC "ok\\"name" 1.0', 'an escaped quote without a path is left alone');
+  console.log('PASS review4 2: a string with a path and an escaped quote is masked whole (real document and download path)');
+
   // Change summaries used by the history list.
   assert.equal(control.describeChanges({ monitor: 'DISPLAY3', x: 1, width: 2 }), '위치·크기');
   assert.equal(control.describeChanges({ theme: null }), '테마 상속');

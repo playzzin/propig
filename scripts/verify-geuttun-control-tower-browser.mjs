@@ -28,7 +28,7 @@ assert.ok(chromePath, 'Chrome or Chromium is required (CHROME_PATH)');
 await mkdir(out, { recursive: true });
 
 firestore.setLogLevel('silent');
-const { doc, setDoc, getDoc, getDocs, collection, writeBatch, serverTimestamp, query, where } = firestore;
+const { doc, setDoc, getDoc, getDocs, updateDoc, collection, writeBatch, serverTimestamp, query, where } = firestore;
 const hexId = () => randomUUID().replaceAll('-', '');
 const DAY = 24 * 60 * 60 * 1000;
 const email = `qa-${randomUUID().slice(0, 8)}@example.test`;
@@ -472,6 +472,14 @@ try {
         await second.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
         await new Promise(resolve => setTimeout(resolve, 800));
         assert.deepEqual((await pendingDevice()).changes, { accent: 'mint', theme: 'neon-glass' }, 'mint is not reset to null');
+        // review4 1: tab B now shows what the transaction stored (mint), so choosing 상속 is a real change.
+        assert.equal(await themeSection(second).getByRole('combobox', { name: '강조색' }).inputValue(), 'mint', 'tab B shows the stored mint without a reload');
+        await themeSection(second).getByRole('combobox', { name: '강조색' }).selectOption('');
+        await themeSection(second).getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await second.waitForFunction(() => !document.body.innerText.includes('대기 중인 요청과 같습니다'), null, { timeout: 3000 }).catch(() => {});
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        assert.ok(!(await second.locator('body').innerText()).includes('대기 중인 요청과 같습니다'), 'not reported as no change');
+        assert.deepEqual((await pendingDevice()).changes, { theme: 'neon-glass', accent: null }, 'mint is cleared on the second submission');
         await second.close();
       });
 
@@ -649,6 +657,8 @@ try {
     });
 
     await check(`${tag} backup download`, async () => {
+      // review4 2: an OS string with a path and an escaped quote, through the real download.
+      await updateDoc(doc(owner, 'users', uid, 'devices', legacyId), { osVersion: 'OS "/home/qa/Name\\"B Private Folder/pay.txt" 1.0' });
       await page.goto(`${baseUrl}/propig/manage/backup`, { waitUntil: 'domcontentloaded' });
       const [download] = await Promise.all([
         page.waitForEvent('download', { timeout: 30_000 }),
@@ -662,6 +672,8 @@ try {
       assert.equal(backup.devices.length, 5);
       assert.equal(backup.devices.find(entry => entry.id === pcId).displays.length, 3);
       assert.doesNotMatch(JSON.stringify(backup), /:\/\/|token/i);
+      assert.equal(backup.devices.find(entry => entry.id === legacyId).osVersion, '[제외됨]', 'the ambiguous OS string is masked whole');
+      for (const leak of ['Private Folder', 'pay.txt', '/home/qa']) assert.ok(!JSON.stringify(backup).includes(leak), 'download leaks ' + leak);
       await page.getByText(/백업 파일을 만들었습니다/).waitFor();
       await noOverflow(page, 'backup');
       await shot(page, `backup-${tag}.png`);

@@ -115,9 +115,16 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
     setSending(true);
     setMessage(null);
     try {
-      await sendWidgetRequest(uid, device.id, widget, edits);
-      // The sent values are now the starting point for the next edit.
-      setInitial({ opacity, topmost, locked, items, theme, accent: accent && allowedAccents.includes(accent) ? accent : '' });
+      const result = await sendWidgetRequest(uid, device.id, widget, edits);
+      // Show and edit from what the transaction actually stored (other tabs' fields included).
+      const stored = startValues(widget, { changes: result.changes } as ChangeRequestRecord);
+      setInitial(stored);
+      setOpacity(stored.opacity);
+      setTopmost(stored.topmost);
+      setLocked(stored.locked);
+      setItems(stored.items);
+      setTheme(stored.theme);
+      setAccent(stored.accent);
       setTouched(new Set());
       setMessage({ text: `${name} 옵션 요청을 보냈습니다. 기기가 적용하면 '적용됨'으로 바뀝니다.`, error: false });
     } catch (error) {

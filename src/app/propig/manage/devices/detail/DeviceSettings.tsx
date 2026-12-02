@@ -88,7 +88,17 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
     setMessage(null);
     try {
       const result = await sendDeviceRequest(uid, device, edits);
-      setStart({ theme, accent: nextAccent });
+      // Show and edit from what the transaction actually stored (it may keep another tab's accent or
+      // return a clashing one to inherit), not from what this form sent.
+      const stored = result.changes as DeviceChanges;
+      const next = {
+        theme: ('theme' in stored ? stored.theme : device.theme.theme) ?? '',
+        accent: ('accent' in stored ? stored.accent : device.theme.accent) ?? '',
+      };
+      setStart(next);
+      setTheme(next.theme);
+      setAccent(next.accent);
+      setAccentNote(null);
       setTouched(new Set());
       setMessage({ text: `기기 테마 요청을 보냈습니다. 기기가 적용하면 ‘적용됨’으로 바뀝니다.${result.droppedStalePreset ? STALE_PRESET_NOTE : ''}`, error: false });
     } catch (error) {
