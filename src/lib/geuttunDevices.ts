@@ -36,8 +36,8 @@ export interface DeviceRecord {
   /** Device theme override (stage 4). Empty when the device inherits the account default. */
   theme: GeuttunThemeChoice;
   preset: { id: string; version: number } | null;
-  /** Windows monitors in DIP for the web minimap. Empty until the device reports them. */
-  displays: DeviceDisplay[];
+  /** Number of screens the Windows device reported (devices/{id}/displays). Null until reported. */
+  displayCount: number | null;
 }
 
 export interface DeviceRect {
@@ -47,13 +47,24 @@ export interface DeviceRect {
   height: number;
 }
 
+/**
+ * devices/{deviceId}/displays/{displayId}. bounds and workArea are physical pixels of the Windows
+ * virtual desktop, one coordinate space shared by every screen (the primary screen's top-left is
+ * 0,0; other screens may be negative). scale is that screen's DPI / 96.
+ */
 export interface DeviceDisplay {
+  /** Opaque id the device derives for the screen; stable across restarts. */
   id: string;
+  /** The value widget copies use as `monitor` (e.g. DISPLAY2). */
+  name: string;
+  primary: boolean;
   bounds: DeviceRect;
   workArea: DeviceRect;
-  /** DPI scale as a ratio (1.25 = 125%). */
   scale: number;
+  updatedAt: Date | null;
 }
+
+export const DEVICE_DISPLAYS_MAX = 16;
 
 export type DeviceWidgetLayer = 'desktop' | 'topmost';
 
@@ -126,13 +137,51 @@ function readRect(value: unknown): DeviceRect | null {
   return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
-function readDisplay(value: unknown): DeviceDisplay | null {
-  if (!value || typeof value !== 'object') return null;
-  const display = value as Record<string, unknown>;
-  const bounds = readRect(display.bounds);
-  const workArea = readRect(display.workArea);
-  if (typeof display.id !== 'string' || !bounds || !workArea) return null;
-  return { id: display.id, bounds, workArea, scale: number(display.scale, 1) };
+export function readDeviceDisplay(id: string, data: DocumentData): DeviceDisplay | null {
+  const bounds = readRect(data.bounds);
+  const workArea = readRect(data.workArea);
+  if (typeof data.name !== 'string' || !bounds || !workArea) return null;
+  return {
+    id,
+    name: data.name,
+    primary: data.primary === true,
+    bounds,
+    workArea,
+    scale: number(data.scale, 1),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+/**
+ * Places a widget copy on the shared pixel space. Widget x, y, width and height are DIP relative
+ * to the work area of its `monitor`; DIP times the screen scale gives pixels.
+ */
+export function widgetRectInPixels(
+  widget: Pick<DeviceWidgetRecord, 'x' | 'y' | 'width' | 'height'>,
+  display: Pick<DeviceDisplay, 'workArea' | 'scale'>,
+): DeviceRect {
+  return {
+    x: display.workArea.x + widget.x * display.scale,
+    y: display.workArea.y + widget.y * display.scale,
+    width: widget.width * display.scale,
+    height: widget.height * display.scale,
+  };
+}
+
+/** Places a preset rectangle (0..1 ratios of the work area) on the shared pixel space. */
+export function ratioRectInPixels(rect: DeviceRect, display: Pick<DeviceDisplay, 'workArea'>): DeviceRect {
+  const area = display.workArea;
+  return {
+    x: area.x + rect.x * area.width,
+    y: area.y + rect.y * area.height,
+    width: rect.width * area.width,
+    height: rect.height * area.height,
+  };
+}
+
+/** Preset monitorSlot order: primary first, then left to right, then top to bottom. */
+export function orderDisplaysForPresetSlots<T extends Pick<DeviceDisplay, 'primary' | 'bounds'>>(displays: T[]): T[] {
+  return [...displays].sort((a, b) => Number(b.primary) - Number(a.primary) || a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
 }
 
 export function readDevice(id: string, data: DocumentData): DeviceRecord | null {
@@ -153,7 +202,7 @@ export function readDevice(id: string, data: DocumentData): DeviceRecord | null 
     preset: typeof data.presetId === 'string' && Number.isInteger(data.presetVersion)
       ? { id: data.presetId, version: data.presetVersion }
       : null,
-    displays: Array.isArray(data.displays) ? data.displays.map(readDisplay).filter((entry): entry is DeviceDisplay => entry != null) : [],
+    displayCount: Number.isInteger(data.displayCount) ? data.displayCount : null,
   };
 }
 
@@ -236,6 +285,27 @@ export function subscribeDeviceWidgets(
   );
 }
 
+/** Screens of a Windows device, in preset slot order (primary first, then left to right). */
+export function subscribeDeviceDisplays(
+  db: Firestore,
+  uid: string,
+  deviceId: string,
+  next: (displays: Snapshot<DeviceDisplay[]>) => void,
+  fail: (error: Error) => void,
+): () => void {
+  return onSnapshot(
+    collection(db, ...devicesPath(uid), deviceId, 'displays'),
+    withMetadata,
+    snapshot => next({
+      value: orderDisplaysForPresetSlots(snapshot.docs
+        .map(entry => readDeviceDisplay(entry.id, entry.data()))
+        .filter((entry): entry is DeviceDisplay => entry != null)),
+      fromCache: snapshot.metadata.fromCache,
+    }),
+    fail,
+  );
+}
+
 /** Saves the web-only display name. An empty value restores the name the device reports. */
 export async function renameDevice(db: Firestore, uid: string, deviceId: string, displayName: string): Promise<void> {
   const name = displayName.trim();
@@ -245,19 +315,20 @@ export async function renameDevice(db: Firestore, uid: string, deviceId: string,
 }
 
 /**
- * Removes the device entry with its widget copies, change requests and request slots in one batch.
+ * Removes the device entry with its widget copies, change requests, request slots and screens in one batch.
  * Firestore keeps subcollections when a parent is deleted, so the children go explicitly.
  * The device creates the entry again the next time it connects with this account and then
  * uploads only the widgets it currently has.
  */
 export async function removeDevice(db: Firestore, uid: string, deviceId: string): Promise<void> {
   const device = doc(db, ...devicesPath(uid), deviceId);
-  const [widgets, requests, slots] = await Promise.all([
+  const [widgets, requests, slots, displays] = await Promise.all([
     getDocs(collection(device, 'widgets')),
     getDocs(collection(device, 'changeRequests')),
     getDocs(collection(device, 'changeSlots')),
+    getDocs(collection(device, 'displays')),
   ]);
-  const refs = [...widgets.docs, ...requests.docs, ...slots.docs].map(entry => entry.ref);
+  const refs = [...widgets.docs, ...requests.docs, ...slots.docs, ...displays.docs].map(entry => entry.ref);
   // A device uploads a few dozen widget copies at most, so this is one batch in practice.
   // Larger request histories fall back to child-first chunks with the device deleted last.
   const LIMIT = 499;

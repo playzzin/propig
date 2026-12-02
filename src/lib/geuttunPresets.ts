@@ -6,7 +6,6 @@
 import {
   collection,
   doc,
-  getDocs,
   onSnapshot,
   runTransaction,
   serverTimestamp,
@@ -132,17 +131,50 @@ export function subscribePresets(
   );
 }
 
+export class PresetConflictError extends Error {
+  constructor(readonly expectedVersion: number | null, readonly currentVersion: number | null) {
+    super(currentVersion == null
+      ? '조합이 이미 삭제되었습니다. 목록을 새로 고친 뒤 다시 시도해 주세요.'
+      : '다른 곳에서 조합을 먼저 저장했습니다. 최신 조합을 불러온 뒤 다시 저장해 주세요.');
+    this.name = 'PresetConflictError';
+  }
+}
+
+/**
+ * A save racing another save is checked by the rules against the winner's version and fails with
+ * permission-denied. Running the transaction again reads the new version, which then surfaces as
+ * PresetConflictError instead of a raw permission error.
+ */
+async function retryAfterRace<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'permission-denied' || attempt >= attempts) throw error;
+    }
+  }
+}
+
+const versionOf = (data: DocumentData | undefined): number | null =>
+  data && Number.isInteger(data.version) ? data.version : null;
+
 /**
  * Loads one consistent preset version: widgets 0..widgetCount-1, each stamped with that version.
- * Returns null when the preset is missing or a widget of this version is missing (a device treats
- * that as `invalid`).
+ * Returns null when the preset is missing, is not at `expectedVersion` (when given), or a widget of
+ * this version is missing. A device applying a request passes the pinned presetVersion and rejects
+ * with `conflict` on null.
  */
-export async function loadPreset(db: Firestore, uid: string, presetId: string): Promise<GeuttunPreset | null> {
+export async function loadPreset(
+  db: Firestore,
+  uid: string,
+  presetId: string,
+  expectedVersion?: number,
+): Promise<GeuttunPreset | null> {
   const ref = doc(db, ...presetsPath(uid), presetId);
   return runTransaction(db, async transaction => {
     const snapshot = await transaction.get(ref);
     const summary = snapshot.exists() ? readPresetSummary(snapshot.id, snapshot.data()) : null;
-    if (!summary) return null;
+    if (!summary || (expectedVersion !== undefined && summary.version !== expectedVersion)) return null;
     const widgets: PresetWidget[] = [];
     for (let index = 0; index < summary.widgetCount; index += 1) {
       const entry = await transaction.get(doc(ref, 'widgets', String(index)));
@@ -160,24 +192,29 @@ export async function loadPreset(db: Firestore, uid: string, presetId: string): 
 }
 
 /**
- * Creates a preset (version 1) or saves its next version, writing the preset and every widget in
- * one commit and deleting widgets beyond the new count. Device requests pin the version; a device
- * rejects a request whose pinned version is no longer current. Returns the saved version.
+ * Creates a preset (`expectedVersion` null) or saves the next version of the one the editor loaded
+ * (`expectedVersion` = the version it read). The preset and every widget go in one transaction that
+ * also deletes every index from the new count up to the maximum, so a shrinking save leaves no
+ * stale widget. If someone else saved or deleted it first, PresetConflictError is thrown.
+ * Device requests pin the version; a device rejects a request whose pinned version is no longer
+ * current. Returns the saved version.
  */
 export async function savePreset(
   db: Firestore,
   uid: string,
   presetId: string,
   preset: Pick<GeuttunPreset, 'name' | 'widgets'>,
+  expectedVersion: number | null,
 ): Promise<number> {
   if (!isPresetId(presetId)) throw new Error('조합 ID가 올바르지 않습니다.');
   const problem = presetProblem(preset);
   if (problem) throw new Error(`조합 형식이 올바르지 않습니다: ${problem}`);
   const ref = doc(db, ...presetsPath(uid), presetId);
-  const existing = await getDocs(collection(ref, 'widgets'));
-  return runTransaction(db, async transaction => {
+  return retryAfterRace(() => runTransaction(db, async transaction => {
     const current = await transaction.get(ref);
-    const version = current.exists() && Number.isInteger(current.data().version) ? current.data().version + 1 : 1;
+    const currentVersion = current.exists() ? versionOf(current.data()) : null;
+    if (currentVersion !== expectedVersion) throw new PresetConflictError(expectedVersion, currentVersion);
+    const version = (currentVersion ?? 0) + 1;
     transaction.set(ref, {
       name: preset.name.trim(),
       kind: 'windows',
@@ -194,19 +231,27 @@ export async function savePreset(
         presetVersion: version,
       });
     });
-    existing.docs
-      .filter(entry => !/^\d+$/.test(entry.id) || Number(entry.id) >= preset.widgets.length)
-      .forEach(entry => transaction.delete(entry.ref));
+    for (let index = preset.widgets.length; index < PRESET_WIDGETS_MAX; index += 1) {
+      transaction.delete(doc(ref, 'widgets', String(index)));
+    }
     return version;
-  });
+  }));
 }
 
-/** Deletes the preset with its widgets in one commit. */
-export async function deletePreset(db: Firestore, uid: string, presetId: string): Promise<void> {
+/**
+ * Deletes the preset with every widget index in one transaction. With `expectedVersion`, a preset
+ * someone saved since it was loaded is not deleted (PresetConflictError). Requests that pinned the
+ * deleted preset are rejected by the device with `conflict`.
+ */
+export async function deletePreset(db: Firestore, uid: string, presetId: string, expectedVersion?: number): Promise<void> {
   const ref = doc(db, ...presetsPath(uid), presetId);
-  const widgets = await getDocs(collection(ref, 'widgets'));
-  await runTransaction(db, async transaction => {
+  await retryAfterRace(() => runTransaction(db, async transaction => {
+    const current = await transaction.get(ref);
+    const currentVersion = current.exists() ? versionOf(current.data()) : null;
+    if (expectedVersion !== undefined && currentVersion !== expectedVersion) {
+      throw new PresetConflictError(expectedVersion, currentVersion);
+    }
     transaction.delete(ref);
-    widgets.docs.forEach(entry => transaction.delete(entry.ref));
-  });
+    for (let index = 0; index < PRESET_WIDGETS_MAX; index += 1) transaction.delete(doc(ref, 'widgets', String(index)));
+  }));
 }

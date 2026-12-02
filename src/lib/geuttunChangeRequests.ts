@@ -50,6 +50,17 @@ export interface WidgetChanges {
 
 export const ANDROID_WIDGET_CHANGE_KEYS: readonly (keyof WidgetChanges)[] = ['items', 'themeOverride', 'opacity'];
 
+/**
+ * Capability a device reports once it stores widget theme overrides (schemaVersion 2 copies).
+ * Stage-1 그뚠뎃 rewrites whole widget copies with an empty override, so the web sends
+ * `themeOverride` requests only to devices that report this.
+ */
+export const WIDGET_THEME_CAPABILITY = 'widget-theme';
+
+export function canRequestWidgetTheme(capabilities: readonly string[]): boolean {
+  return capabilities.includes(WIDGET_THEME_CAPABILITY);
+}
+
 /** Device-level settings. presetId and presetVersion always travel together; a null pair clears the preset. */
 export interface DeviceChanges {
   theme?: GeuttunThemeId | null;
@@ -197,10 +208,14 @@ export function changeRequestExpiresAt(requestedAt: Date): Date {
   return new Date(requestedAt.getTime() + CHANGE_REQUEST_TTL_MS);
 }
 
-/** True when an open request is past its 7 days. The web shows it as expired even before a device marks it. */
+/**
+ * True when a request is expired or is still pending past its 7 days. The web shows the latter as
+ * expired before a device marks it. Only pending requests expire: a request the device already
+ * started (`applying`) is finished by the device, even after a restart past 7 days.
+ */
 export function isChangeRequestExpired(record: Pick<ChangeRequestRecord, 'status' | 'requestedAt'>, now = Date.now()): boolean {
   if (record.status === 'expired') return true;
-  if (!OPEN_CHANGE_REQUEST_STATUSES.includes(record.status) || record.requestedAt == null) return false;
+  if (record.status !== 'pending' || record.requestedAt == null) return false;
   return now >= changeRequestExpiresAt(record.requestedAt).getTime();
 }
 
@@ -324,8 +339,9 @@ export type StartChangeRequestResult =
 
 /**
  * Device: claims a pending request (pending -> applying) so the web can no longer replace it.
- * A request past 7 days is marked expired instead of being applied. An `applying` request is
- * returned as started again, so a device that restarted resumes it.
+ * A pending request past 7 days is marked expired instead of being applied. An `applying` request
+ * is returned as started again at any age, so a device that restarted resumes it: it commits the
+ * saved result (applied with the copy) or rejects it when no saved result exists.
  */
 export async function startChangeRequest(
   db: Firestore,
@@ -376,16 +392,20 @@ export async function rejectChangeRequest(
 }
 
 /**
- * Device: adds the applied status to the commit that writes the applied copy. For a widget the same
- * commit writes the widget document (version = appliedVersion, updatedAt = server time); for the
- * device it writes the device document (settingsVersion = appliedVersion, lastSeenAt = server time).
+ * Device: adds the applied status to the commit that writes the applied copy. The target must be
+ * at the request's baseVersion before the commit and at baseVersion + 1 after it. For a widget the
+ * same commit writes the widget document (version = baseVersion + 1, updatedAt = server time); for
+ * the device it writes the device document (settingsVersion = baseVersion + 1, lastSeenAt = server
+ * time). If the target moved since the request, the device rejects with `conflict` instead.
  */
 export function markChangeRequestApplied(
   writer: WriteBatch | Transaction,
   ref: DocumentReference,
-  appliedVersion: number,
-): void {
+  request: Pick<ChangeRequestRecord, 'baseVersion'>,
+): number {
+  const appliedVersion = request.baseVersion + 1;
   const fields = { status: 'applied', appliedVersion, resolvedAt: serverTimestamp() };
   if ('commit' in writer) writer.update(ref, fields);
   else writer.update(ref, fields);
+  return appliedVersion;
 }

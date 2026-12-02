@@ -220,12 +220,13 @@ service cloud.firestore {
       return data.get('accent', null) == null || validGeuttunAccentId(data.accent);
     }
 
-    // Monitor rectangles in DIP, as the device reports them for the web minimap. Kept short:
-    // rules stop at 1000 evaluated expressions per request. Comparing a non-number errors (denied).
-    function validDipRect(value) {
-      let rect = value;
-      return rect.keys().hasOnly(['x', 'y', 'width', 'height']) &&
-        rect.x is number && rect.y is number && rect.width > 0 && rect.height > 0;
+    // Screen rectangles in physical pixels of the Windows virtual desktop (shared by all screens).
+    function validPixelRect(rect) {
+      return rect is map && rect.keys().hasOnly(['x', 'y', 'width', 'height']) &&
+        rect.x is int && rect.x >= -1000000 && rect.x <= 1000000 &&
+        rect.y is int && rect.y >= -1000000 && rect.y <= 1000000 &&
+        rect.width is int && rect.width > 0 && rect.width <= 100000 &&
+        rect.height is int && rect.height > 0 && rect.height <= 100000;
     }
 
     // Preset rectangles as 0..1 ratios of the target monitor's work area.
@@ -237,23 +238,18 @@ service cloud.firestore {
         rect.height is number && rect.height > 0 && rect.height <= 1;
     }
 
-    function validDeviceDisplay(value) {
-      let display = value;
-      return display.keys().hasOnly(['id', 'bounds', 'workArea', 'scale']) &&
-        display.id.matches('^[A-Za-z0-9_.-]{1,64}$') &&
-        validDipRect(display.bounds) && validDipRect(display.workArea) &&
-        display.scale >= 0.5 && display.scale <= 8;
-    }
-
-    // Rules have no loops, so each entry is checked by index. Every reference to the incoming
-    // document counts its whole contents toward the 1000-expression limit, which caps the list at 4.
-    function validDeviceDisplays(value) {
-      let displays = value;
-      return displays is list && displays.size() <= 4 &&
-        (displays.size() < 1 || validDeviceDisplay(displays[0])) &&
-        (displays.size() < 2 || validDeviceDisplay(displays[1])) &&
-        (displays.size() < 3 || validDeviceDisplay(displays[2])) &&
-        (displays.size() < 4 || validDeviceDisplay(displays[3]));
+    // devices/{deviceId}/displays/{displayId}: one document per screen, so a device with many
+    // screens stays far below the rules' 1000-expression limit. displayId is an opaque id the
+    // device derives (never a serial number); name is the value widget copies use as `monitor`.
+    function validDeviceDisplayDoc(data) {
+      return data.keys().hasOnly(['schemaVersion', 'name', 'primary', 'bounds', 'workArea', 'scale', 'updatedAt']) &&
+        data.keys().hasAll(['schemaVersion', 'name', 'primary', 'bounds', 'workArea', 'scale', 'updatedAt']) &&
+        data.schemaVersion == 1 &&
+        data.name is string && data.name.matches('^[A-Za-z0-9_.-]{1,64}$') &&
+        data.primary is bool &&
+        validPixelRect(data.bounds) && validPixelRect(data.workArea) &&
+        data.scale is number && data.scale >= 0.5 && data.scale <= 8 &&
+        data.updatedAt == request.time;
     }
 
     // The applied preset of a Windows device. Both null or both missing means none.
@@ -267,7 +263,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'schemaVersion', 'kind', 'reportedName', 'displayName', 'appVersion', 'osVersion',
           'lastSeenAt', 'capabilities', 'widgetCount', 'createdAt',
-          'settingsVersion', 'theme', 'accent', 'presetId', 'presetVersion', 'displays'
+          'settingsVersion', 'theme', 'accent', 'presetId', 'presetVersion', 'displayCount'
         ]) &&
         data.keys().hasAll(['schemaVersion', 'kind', 'reportedName', 'appVersion', 'osVersion',
           'lastSeenAt', 'capabilities', 'createdAt']) &&
@@ -282,12 +278,8 @@ service cloud.firestore {
         (!('widgetCount' in data) || (data.widgetCount is int && data.widgetCount >= 0 && data.widgetCount <= 64)) &&
         (!('settingsVersion' in data) || (data.settingsVersion is int && data.settingsVersion >= 0)) &&
         validOptionalTheme(data) && validOptionalAccent(data) && validDevicePreset(data) &&
-        (!('displays' in data) || data.kind == 'windows');
-    }
-
-    // Checked on create and whenever the list changes, not on every heartbeat.
-    function validDeviceDisplaysField(data) {
-      return !('displays' in data) || validDeviceDisplays(data.displays);
+        (!('displayCount' in data) || (data.kind == 'windows' && data.displayCount is int &&
+          data.displayCount >= 0 && data.displayCount <= 16));
     }
 
     // settingsVersion is what device change requests compare against (missing = 0). It moves by
@@ -342,10 +334,11 @@ service cloud.firestore {
         ]) &&
         data.keys().hasAll(['schemaVersion', 'kind', 'x', 'y', 'width', 'height', 'layer', 'locked',
           'opacity', 'scale', 'items', 'version', 'updatedAt']) &&
-        data.schemaVersion == 1 &&
+        data.schemaVersion in [1, 2] &&
         data.kind is string && data.kind.matches('^[a-z0-9][a-z0-9-]{0,47}$') &&
         validDeviceLayout(data) &&
         (!('themeOverride' in data) || validThemeOverride(data.themeOverride)) &&
+        (data.schemaVersion == 2 || !('themeOverride' in data) || data.themeOverride.size() == 0) &&
         data.version is int && data.version >= 1 &&
         data.updatedAt == request.time;
     }
@@ -426,18 +419,25 @@ service cloud.firestore {
       return data.requestedAt + duration.value(7, 'd');
     }
 
-    // The applied status and the applied copy go in one commit. The target's server timestamp
-    // proves it was written by that commit, and its version is the reported appliedVersion.
+    // The applied status and the applied copy go in one commit: before it the target is at the
+    // request's baseVersion, after it at baseVersion + 1 (= appliedVersion), written by this commit
+    // (server timestamp). A device that changed the target meanwhile rejects with `conflict`.
     function appliedTargetMatches(userId, deviceId, before, appliedVersion) {
-      return before.target == 'widget'
-        ? getAfter(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/widgets/$(before.widgetId)).data.version == appliedVersion &&
-          getAfter(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/widgets/$(before.widgetId)).data.updatedAt == request.time
-        : deviceSettingsVersion(getAfter(devicePath(userId, deviceId)).data) == appliedVersion &&
-          getAfter(devicePath(userId, deviceId)).data.lastSeenAt == request.time;
+      return appliedVersion == before.baseVersion + 1 && (
+        before.target == 'widget'
+          ? get(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/widgets/$(before.widgetId)).data.version == before.baseVersion &&
+            getAfter(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/widgets/$(before.widgetId)).data.version == appliedVersion &&
+            getAfter(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/widgets/$(before.widgetId)).data.updatedAt == request.time
+          : deviceSettingsVersion(get(devicePath(userId, deviceId)).data) == before.baseVersion &&
+            deviceSettingsVersion(getAfter(devicePath(userId, deviceId)).data) == appliedVersion &&
+            getAfter(devicePath(userId, deviceId)).data.lastSeenAt == request.time
+      );
     }
 
-    // pending -> applying -> applied | rejected | expired
+    // pending -> applying -> applied | rejected
     // pending -> rejected | replaced | expired   (pending never jumps to applied)
+    // Only pending requests expire. A started request is finished by its device, even after a
+    // restart past 7 days, so a saved local result can still be reported.
     function validChangeRequestTransition(userId, deviceId, requestId) {
       let before = resource.data;
       let after = request.resource.data;
@@ -453,7 +453,7 @@ service cloud.firestore {
           validChangeRequestId(after.replacedBy) && after.replacedBy != requestId &&
           getAfter(changeSlotPath(userId, deviceId, changeSlotIdOf(before))).data.requestId == after.replacedBy
         ) || (
-          before.status in ['pending', 'applying'] && after.status == 'expired' &&
+          before.status == 'pending' && after.status == 'expired' &&
           changed.hasOnly(['status', 'resolvedAt', 'reason']) && after.resolvedAt == request.time &&
           after.reason == 'expired' && request.time >= changeRequestExpiresAt(before)
         ) || (
@@ -464,7 +464,7 @@ service cloud.firestore {
         ) || (
           before.status == 'applying' && after.status == 'applied' &&
           changed.hasOnly(['status', 'resolvedAt', 'appliedVersion']) && after.resolvedAt == request.time &&
-          after.appliedVersion is int && after.appliedVersion > before.baseVersion &&
+          after.appliedVersion is int &&
           appliedTargetMatches(userId, deviceId, before, after.appliedVersion)
         )
       );
@@ -670,7 +670,7 @@ service cloud.firestore {
       match /devices/{deviceId} {
         allow read: if isOwner(userId) || isAdmin();
         allow create: if isOwner(userId) && validDeviceId(deviceId) &&
-          validDevice(request.resource.data) && validDeviceDisplaysField(request.resource.data) &&
+          validDevice(request.resource.data) &&
           request.resource.data.createdAt == request.time &&
           request.resource.data.lastSeenAt == request.time;
         allow update: if isOwner(userId) && validDevice(request.resource.data) &&
@@ -678,9 +678,7 @@ service cloud.firestore {
           request.resource.data.createdAt == resource.data.createdAt &&
           (request.resource.data.lastSeenAt == request.time ||
             request.resource.data.lastSeenAt == resource.data.lastSeenAt) &&
-          validDeviceSettingsVersionStep() &&
-          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['displays']) ||
-            validDeviceDisplaysField(request.resource.data));
+          validDeviceSettingsVersionStep();
         allow delete: if isOwner(userId) || isAdmin();
 
         match /widgets/{widgetId} {
@@ -688,7 +686,17 @@ service cloud.firestore {
           allow create: if isOwner(userId) && validDeviceWidgetId(widgetId) &&
             validDeviceWidget(request.resource.data) && request.resource.data.version == 1;
           allow update: if isOwner(userId) && validDeviceWidget(request.resource.data) &&
-            request.resource.data.version == resource.data.version + 1;
+            request.resource.data.version == resource.data.version + 1 &&
+            (resource.data.schemaVersion == 1 || request.resource.data.schemaVersion == 2);
+          allow delete: if isOwner(userId) || isAdmin();
+        }
+
+        // Windows screens for the web minimap; the device adds, updates and removes its own.
+        match /displays/{displayId} {
+          allow read: if isOwner(userId) || isAdmin();
+          allow create, update: if isOwner(userId) && displayId.matches('^[A-Za-z0-9_-]{8,64}$') &&
+            getAfter(devicePath(userId, deviceId)).data.kind == 'windows' &&
+            validDeviceDisplayDoc(request.resource.data);
           allow delete: if isOwner(userId) || isAdmin();
         }
 

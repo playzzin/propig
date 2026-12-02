@@ -1,5 +1,6 @@
 // Firestore rules and client contract for 그뚠 stage 4: change requests v2 with target slots,
-// device settings (theme, preset, displays), the account theme default and Windows presets.
+// device settings (theme, preset), per-screen display documents, the account theme default,
+// Windows presets and the boundary with stage-1 Windows writers.
 // Run against an isolated emulator only (no production data):
 //   FIRESTORE_EMULATOR_HOST=127.0.0.1:8194 node scripts/verify-geuttun-change-requests-emulator.mjs
 // Contract: docs/geuttun-3device-widget-plan.md.
@@ -8,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { deleteApp as deleteAdminApp, initializeApp as initializeAdminApp } from 'firebase-admin/app';
 import { getFirestore as getAdminFirestore, Timestamp as AdminTimestamp } from 'firebase-admin/firestore';
+import { createMockUserToken } from '@firebase/util';
 import { deleteApp, initializeApp } from 'firebase/app';
 import * as firestore from 'firebase/firestore';
 import ts from 'typescript';
@@ -87,12 +89,49 @@ function widget(overrides = {}) {
   };
 }
 
-const display = (id, x = 0, scale = 1.5) => ({
-  id,
-  bounds: { x, y: 0, width: 2560, height: 1440 },
-  workArea: { x, y: 0, width: 2560, height: 1392 },
-  scale,
-});
+// Five screens in one virtual desktop (physical pixels): mixed DPI, one left of and one above the primary.
+const screens = [
+  { id: 'scr-primary-0001', name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 3840, height: 2160 }, workArea: { x: 0, y: 0, width: 3840, height: 2088 }, scale: 1.5 },
+  { id: 'scr-left-0000002', name: 'DISPLAY2', primary: false, bounds: { x: -1920, y: 0, width: 1920, height: 1080 }, workArea: { x: -1920, y: 0, width: 1920, height: 1040 }, scale: 1 },
+  { id: 'scr-right-000003', name: 'DISPLAY3', primary: false, bounds: { x: 3840, y: 0, width: 2560, height: 1440 }, workArea: { x: 3840, y: 0, width: 2560, height: 1392 }, scale: 1.25 },
+  { id: 'scr-top-00000004', name: 'DISPLAY4', primary: false, bounds: { x: 0, y: -1440, width: 2560, height: 1440 }, workArea: { x: 0, y: -1440, width: 2560, height: 1440 }, scale: 1.25 },
+  { id: 'scr-far-00000005', name: 'DISPLAY5', primary: false, bounds: { x: 6400, y: 0, width: 1080, height: 1920 }, workArea: { x: 6400, y: 0, width: 1080, height: 1872 }, scale: 1 },
+];
+const displayDoc = ({ id, ...rest }, overrides = {}) => ({ schemaVersion: 1, ...rest, updatedAt: serverTimestamp(), ...overrides });
+
+// A stage-1 그뚠뎃 upload: device fields with an update mask, widget copies replaced whole
+// (schemaVersion 1, empty themeOverride). Mirrors apps/habit-windows/DeviceRegistry.cs.
+async function legacyWindowsCommit(accountUid, path, widgetVersion) {
+  const base = `projects/${projectId}/databases/${databaseId}/documents/users/${accountUid}/devices/${path}`;
+  const text = (value) => ({ stringValue: value });
+  const body = { writes: [
+    {
+      update: { name: base, fields: {
+        schemaVersion: { integerValue: '1' }, kind: text('windows'), reportedName: text('DESKTOP-OLD'),
+        appVersion: text('1.4.4.0'), osVersion: text('Windows 10.0.26100'), capabilities: { arrayValue: { values: [text('widget-layout')] } },
+        widgetCount: { integerValue: '1' },
+      } },
+      updateMask: { fieldPaths: ['schemaVersion', 'kind', 'reportedName', 'appVersion', 'osVersion', 'capabilities', 'widgetCount'] },
+      currentDocument: { exists: true },
+      updateTransforms: [{ fieldPath: 'lastSeenAt', setToServerValue: 'REQUEST_TIME' }],
+    },
+    {
+      update: { name: `${base}/widgets/clock`, fields: {
+        schemaVersion: { integerValue: '1' }, kind: text('clock'), monitor: text('DISPLAY1'), x: { doubleValue: 24 }, y: { doubleValue: 48 },
+        width: { doubleValue: 320 }, height: { doubleValue: 180 }, layer: text('desktop'), locked: { booleanValue: false },
+        opacity: { integerValue: '90' }, scale: { integerValue: '100' }, items: { arrayValue: { values: [text('date')] } },
+        themeOverride: { mapValue: { fields: {} } }, version: { integerValue: String(widgetVersion) },
+      } },
+      currentDocument: { exists: true },
+      updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+    },
+  ] };
+  return fetch(`http://${emulator}/v1/projects/${projectId}/databases/${databaseId}/documents:commit`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + createMockUserToken({ sub: accountUid, admin: false, role: 'user' }, projectId), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
 
 const presetWidget = (index) => ({
   type: index % 2 ? 'system' : 'clock',
@@ -130,6 +169,8 @@ try {
   assert.equal(requests.changeSlotId({ target: 'device' }), 'device');
   assert.equal(requests.changeSlotId({ target: 'widget', widgetId: 'clock' }), 'widget-clock');
   assert.deepEqual(requests.unsupportedOnAndroid({ x: 1, opacity: 50, items: [] }), ['x']);
+  assert.equal(requests.canRequestWidgetTheme(['widget-layout']), false, 'stage-1 그뚠뎃 does not take widget theme requests');
+  assert.equal(requests.canRequestWidgetTheme(['widget-layout', 'widget-theme']), true);
   assert.equal(requests.changeRequestInputProblem({ target: 'device', baseVersion: 0, changes: { presetId: 'a' } }), 'presetVersion');
   assert.equal(requests.isChangeRequestExpired({ status: 'pending', requestedAt: new Date(Date.now() - 8 * DAY) }), true);
   assert.equal(requests.isChangeRequestExpired({ status: 'applied', requestedAt: new Date(Date.now() - 8 * DAY) }), false);
@@ -146,14 +187,52 @@ try {
   await allowed(setDoc(deviceRef, device()), 'owner registers device');
   await allowed(setDoc(widgetRef, widget()), 'owner uploads widget copy');
 
-  // --- Device settings: displays, theme, preset, settingsVersion --------------------------
-  await allowed(updateDoc(deviceRef, { displays: [0, 1, 2, 3].map((index) => display('DISPLAY' + (index + 1), index * 2560)) }),
-    'device reports 4 displays');
-  await denied(updateDoc(deviceRef, { displays: [0, 1, 2, 3, 4].map((index) => display('DISPLAY' + index)) }), 'at most 4 displays');
-  await denied(updateDoc(deviceRef, { displays: [{ ...display('DISPLAY1'), serial: 'ABC123' }] }), 'display fields are allow-listed');
-  await denied(updateDoc(deviceRef, { displays: [display('\\\\.\\DISPLAY1')] }), 'raw device path as display id');
-  await denied(updateDoc(deviceRef, { displays: [display('DISPLAY1', 0, 0)] }), 'display scale range');
-  await denied(updateDoc(deviceRef, { displays: [{ ...display('DISPLAY1'), workArea: { x: 0, y: 0, width: 0, height: 10 } }] }), 'empty work area');
+  // --- Screens: one document per display, shared virtual-desktop pixels -------------------
+  const displaysRef = collection(deviceRef, 'displays');
+  const registerScreens = (list) => {
+    const batch = writeBatch(owner);
+    list.forEach((screen) => batch.set(doc(displaysRef, screen.id), displayDoc(screen)));
+    batch.update(deviceRef, { displayCount: list.length, lastSeenAt: serverTimestamp() });
+    return batch.commit();
+  };
+  await allowed(registerScreens(screens), 'device registers 5 screens with its heartbeat');
+  await allowed(registerScreens(screens), 'device refreshes 5 screens');
+  const sixteen = Array.from({ length: 16 }, (_, index) => ({
+    ...screens[index % 5], id: 'scr-many-' + String(index).padStart(7, '0'), name: 'DISPLAY' + (index + 1),
+    bounds: { x: index * 1920, y: 0, width: 1920, height: 1080 }, workArea: { x: index * 1920, y: 0, width: 1920, height: 1040 }, primary: index === 0,
+  }));
+  await allowed(registerScreens(sixteen), 'device registers 16 screens');
+  await denied(updateDoc(deviceRef, { displayCount: 17 }), 'displayCount is at most 16');
+  await allowed((() => {
+    const batch = writeBatch(owner);
+    sixteen.filter((screen) => !screens.some((kept) => kept.id === screen.id)).forEach((screen) => batch.delete(doc(displaysRef, screen.id)));
+    screens.forEach((screen) => batch.set(doc(displaysRef, screen.id), displayDoc(screen)));
+    batch.update(deviceRef, { displayCount: screens.length, lastSeenAt: serverTimestamp() });
+    return batch.commit();
+  })(), 'device detaches screens it no longer has');
+  assert.equal((await getDocs(displaysRef)).size, 5);
+  await allowed(updateDoc(deviceRef, { lastSeenAt: serverTimestamp() }), 'heartbeat with 5 screens');
+  await denied(updateDoc(deviceRef, { displays: [screens[0]] }), 'screens are not a list on the device document');
+  await denied(setDoc(doc(displaysRef, 'short'), displayDoc(screens[0])), 'display id format');
+  await denied(setDoc(doc(displaysRef, screens[0].id), displayDoc(screens[0], { serial: 'ABC123' })), 'display fields are allow-listed');
+  await denied(setDoc(doc(displaysRef, screens[0].id), displayDoc(screens[0], { name: '\\\\.\\DISPLAY1' })), 'raw device path as display name');
+  await denied(setDoc(doc(displaysRef, screens[0].id), displayDoc(screens[0], { scale: 0 })), 'display scale range');
+  await denied(setDoc(doc(displaysRef, screens[0].id), displayDoc(screens[0], { bounds: { x: 0.5, y: 0, width: 10, height: 10 } })), 'pixel coordinates are integers');
+  await denied(setDoc(doc(displaysRef, screens[0].id), displayDoc(screens[0], { workArea: { x: 0, y: 0, width: 0, height: 10 } })), 'empty work area');
+  await denied(setDoc(doc(displaysRef, screens[0].id), displayDoc(screens[0], { updatedAt: new Date() })), 'display updatedAt is server time');
+  await denied(setDoc(doc(other, 'users', uid, 'devices', deviceId, 'displays', screens[0].id), displayDoc(screens[0])), 'another account writes a screen');
+  await denied(setDoc(doc(admin, 'users', uid, 'devices', deviceId, 'displays', screens[0].id), displayDoc(screens[0])), 'admin cannot write a screen');
+  await allowed(getDocs(collection(admin, 'users', uid, 'devices', deviceId, 'displays')), 'admin lists screens');
+  await denied(getDocs(collection(other, 'users', uid, 'devices', deviceId, 'displays')), 'another account lists screens');
+  const shown = (await getDocs(displaysRef)).docs.map((entry) => devices.readDeviceDisplay(entry.id, entry.data()));
+  const ordered = devices.orderDisplaysForPresetSlots(shown);
+  assert.deepEqual(ordered.map((screen) => screen.name), ['DISPLAY1', 'DISPLAY2', 'DISPLAY4', 'DISPLAY3', 'DISPLAY5'], 'preset slots: primary, then left to right');
+  assert.deepEqual(devices.widgetRectInPixels({ x: 100, y: 40, width: 320, height: 180 }, shown.find((screen) => screen.name === 'DISPLAY3')),
+    { x: 3965, y: 50, width: 400, height: 225 }, 'widget DIP on a 125% screen to shared pixels');
+  assert.deepEqual(devices.ratioRectInPixels({ x: 0.5, y: 0.25, width: 0.25, height: 0.5 }, shown.find((screen) => screen.name === 'DISPLAY2')),
+    { x: -960, y: 260, width: 480, height: 520 }, 'preset ratio on a screen left of the primary');
+
+  // --- Device settings: theme, preset, settingsVersion --------------------------------------
   await denied(updateDoc(deviceRef, { theme: 'calm' }), 'device theme change must bump settingsVersion');
   await denied(updateDoc(deviceRef, { theme: 'calm', settingsVersion: 2 }), 'settingsVersion moves by one');
   await denied(updateDoc(deviceRef, { theme: 'sepia', settingsVersion: 1 }), 'unknown theme');
@@ -165,19 +244,40 @@ try {
   await allowed(updateDoc(deviceRef, { accent: deleteField(), settingsVersion: 2 }), 'device returns accent to inherit');
   const androidId = hexId();
   const androidRef = doc(owner, 'users', uid, 'devices', androidId);
-  await denied(setDoc(androidRef, device({ kind: 'android', displays: [display('DISPLAY1')] })), 'displays are Windows only');
+  await denied(setDoc(androidRef, device({ kind: 'android', displayCount: 1 })), 'screens are Windows only');
   await denied(setDoc(androidRef, device({ kind: 'android', presetId: 'evening', presetVersion: 1 })), 'presets are Windows only');
   await allowed(setDoc(androidRef, device({ kind: 'android', theme: 'paper', accent: 'ocean' })), 'android stores a theme override');
   await allowed(setDoc(doc(androidRef, 'widgets', 'todo'), widget({ kind: 'todo', monitor: null })), 'android widget copy');
+  await denied(setDoc(doc(androidRef, 'displays', screens[0].id), displayDoc(screens[0])), 'android has no screen documents');
   const read = devices.readDevice(deviceId, (await getDoc(deviceRef)).data());
   assert.equal(read.settingsVersion, 2);
   assert.deepEqual(read.theme, { theme: 'calm' });
-  assert.equal(read.displays.length, 4);
+  assert.equal(read.displayCount, 5);
 
   // --- Widget copy theme override ---------------------------------------------------------
-  await allowed(setDoc(widgetRef, widget({ themeOverride: { theme: 'minimal', accent: 'amber' }, version: 2 })), 'widget copy stores an override');
-  await denied(setDoc(widgetRef, widget({ themeOverride: { font: 'x' }, version: 3 })), 'override keys are theme and accent');
-  await denied(setDoc(widgetRef, widget({ themeOverride: { theme: null }, version: 3 })), 'stored overrides omit inherited keys');
+  await denied(setDoc(widgetRef, widget({ themeOverride: { theme: 'minimal' }, version: 2 })), 'schemaVersion 1 copies carry no override');
+  await allowed(setDoc(widgetRef, widget({ schemaVersion: 2, themeOverride: { theme: 'minimal', accent: 'amber' }, version: 2 })), 'schemaVersion 2 copy stores an override');
+  await denied(setDoc(widgetRef, widget({ schemaVersion: 2, themeOverride: { font: 'x' }, version: 3 })), 'override keys are theme and accent');
+  await denied(setDoc(widgetRef, widget({ schemaVersion: 2, themeOverride: { theme: null }, version: 3 })), 'stored overrides omit inherited keys');
+
+  // --- Stage-1 그뚠뎃 against new fields --------------------------------------------------------
+  // The legacy device write uses an update mask, so device theme fields survive; its whole-document
+  // widget write (schemaVersion 1, empty override) may not replace a schemaVersion 2 copy.
+  const legacyId = hexId();
+  const legacyRef = doc(owner, 'users', uid, 'devices', legacyId);
+  await allowed(setDoc(legacyRef, device({ theme: 'paper', accent: 'plum', settingsVersion: 4 })), 'device with settings');
+  await allowed(setDoc(doc(legacyRef, 'widgets', 'clock'), widget()), 'legacy widget copy');
+  let legacyUpload = await legacyWindowsCommit(uid, legacyId, 2);
+  assert.equal(legacyUpload.status, 200, 'stage-1 upload over a stage-1 copy: ' + await legacyUpload.text());
+  const legacyDevice = (await getDoc(legacyRef)).data();
+  assert.deepEqual([legacyDevice.theme, legacyDevice.accent, legacyDevice.settingsVersion, legacyDevice.reportedName], ['paper', 'plum', 4, 'DESKTOP-OLD'],
+    'the masked device write keeps theme, accent and settingsVersion');
+  await allowed(setDoc(doc(legacyRef, 'widgets', 'clock'), widget({ schemaVersion: 2, themeOverride: { theme: 'calm' }, version: 3 })), 'new 그뚠뎃 writes an override');
+  legacyUpload = await legacyWindowsCommit(uid, legacyId, 4);
+  assert.equal(legacyUpload.status, 403, 'stage-1 upload cannot clear a schemaVersion 2 copy');
+  assert.deepEqual((await getDoc(doc(legacyRef, 'widgets', 'clock'))).data().themeOverride, { theme: 'calm' }, 'the override survives');
+  await allowed(setDoc(doc(legacyRef, 'widgets', 'clock'), widget({ schemaVersion: 2, themeOverride: {}, version: 4 })), 'new 그뚠뎃 can clear its own override');
+  await allowed(devices.removeDevice(owner, uid, legacyId), 'remove the legacy fixture');
 
   // --- Account theme default --------------------------------------------------------------
   const accountTheme = doc(owner, 'users', uid, 'geuttunSettings', 'theme');
@@ -219,11 +319,13 @@ try {
   await denied(savePresetRaw(other, presetDoc(), [presetWidgetDoc(0)]), 'another account writes a preset');
   await denied(savePresetRaw(admin, presetDoc(), [presetWidgetDoc(0)]), 'admin cannot write a preset');
   const fullPreset = Array.from({ length: 32 }, (_, index) => presetWidget(index));
-  assert.equal(await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치', widgets: fullPreset }), 1, 'owner saves a full 32-widget preset');
+  assert.equal(await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치', widgets: fullPreset }, null), 1, 'owner saves a full 32-widget preset');
+  await assert.rejects(presets.savePreset(owner, uid, 'evening', { name: '새 조합', widgets: [] }, null), (error) => error.name === 'PresetConflictError',
+    'creating over an existing preset is a conflict');
   assert.equal((await presets.loadPreset(owner, uid, 'evening')).widgets.length, 32);
   await denied(setDoc(doc(presetRef, 'widgets', '0'), presetWidgetDoc(0, { rect: { x: 0.9, y: 0, width: 0.1, height: 0.1 } })),
     'a widget cannot change outside a preset save');
-  assert.equal(await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치 2', widgets: [presetWidget(1), presetWidget(2)] }), 2, 'saving again bumps the version');
+  assert.equal(await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치 2', widgets: [presetWidget(1), presetWidget(2)] }, 1), 2, 'saving again bumps the version');
   const loaded = await presets.loadPreset(owner, uid, 'evening');
   assert.equal(loaded.version, 2);
   assert.equal(loaded.widgets.length, 2);
@@ -234,9 +336,35 @@ try {
   await allowed(getDocs(collection(admin, 'users', uid, 'geuttunPresets', 'evening', 'widgets')), 'admin lists preset widgets');
   await denied(getDocs(collection(other, 'users', uid, 'geuttunPresets')), 'another account lists presets');
   await denied(getDocs(collection(other, 'users', uid, 'geuttunPresets', 'evening', 'widgets')), 'another account lists preset widgets');
-  await presets.savePreset(owner, uid, 'scratch', { name: '임시', widgets: [presetWidget(0)] });
-  await allowed(presets.deletePreset(owner, uid, 'scratch'), 'owner deletes a preset with its widgets');
-  assert.equal((await getDocs(collection(owner, 'users', uid, 'geuttunPresets', 'scratch', 'widgets'))).size, 0);
+  assert.equal(await presets.loadPreset(owner, uid, 'evening', 1), null, 'a pinned old version no longer loads');
+  assert.equal((await presets.loadPreset(owner, uid, 'evening', 2)).widgets.length, 2, 'the pinned current version loads complete');
+
+  // Two editors who both loaded version 2: one saves, the other gets a conflict, not a raw permission error.
+  const editors = await Promise.allSettled([
+    presets.savePreset(createClient(uid), uid, 'evening', { name: '편집 A', widgets: [presetWidget(3)] }, 2),
+    presets.savePreset(createClient(uid), uid, 'evening', { name: '편집 B', widgets: [presetWidget(4), presetWidget(5), presetWidget(6)] }, 2),
+  ]);
+  assert.equal(editors.filter((entry) => entry.status === 'fulfilled').length, 1, 'exactly one concurrent editor wins');
+  const loser = editors.find((entry) => entry.status === 'rejected');
+  assert.equal(loser.reason.name, 'PresetConflictError', 'the other editor sees a conflict: ' + loser.reason);
+  const afterEditors = await presets.loadPreset(owner, uid, 'evening');
+  assert.equal(afterEditors.version, 3);
+  assert.equal((await getDocs(collection(presetRef, 'widgets'))).size, afterEditors.widgetCount, 'no widget left from the losing editor');
+
+  // Another tab expands the preset, then this tab (holding the newer version) shrinks it: nothing stale remains.
+  const expanded = await presets.savePreset(createClient(uid), uid, 'evening', { name: '확장', widgets: Array.from({ length: 10 }, (_, index) => presetWidget(index)) }, 3);
+  await assert.rejects(presets.savePreset(owner, uid, 'evening', { name: '오래된 탭', widgets: [presetWidget(0)] }, 3),
+    (error) => error.name === 'PresetConflictError', 'a tab holding the old version cannot shrink it');
+  assert.equal(await presets.savePreset(owner, uid, 'evening', { name: '축소', widgets: [presetWidget(0)] }, expanded), expanded + 1, 'shrink after reload');
+  assert.equal((await getDocs(collection(presetRef, 'widgets'))).size, 1, 'shrinking removes every widget beyond the new count');
+
+  await presets.savePreset(owner, uid, 'scratch', { name: '임시', widgets: [presetWidget(0), presetWidget(1), presetWidget(2)] }, null);
+  await assert.rejects(presets.deletePreset(owner, uid, 'scratch', 7), (error) => error.name === 'PresetConflictError', 'delete checks the loaded version');
+  await allowed(presets.deletePreset(owner, uid, 'scratch', 1), 'owner deletes a preset with its widgets');
+  assert.equal((await getDoc(doc(owner, 'users', uid, 'geuttunPresets', 'scratch'))).exists(), false);
+  assert.equal((await getDocs(collection(owner, 'users', uid, 'geuttunPresets', 'scratch', 'widgets'))).size, 0, 'no widget remains after delete');
+  await presets.savePreset(owner, uid, 'evening', { name: '저녁 배치 2', widgets: [presetWidget(1), presetWidget(2)] }, expanded + 1);
+  const eveningVersion = expanded + 2;
 
   // --- Request creation -------------------------------------------------------------------
   const submit = (input, db = owner, target = deviceId) => requests.submitChangeRequest(db, uid, target, input);
@@ -324,14 +452,14 @@ try {
   await denied(updateDoc(secondRef, { status: 'applied', appliedVersion: 3, resolvedAt: serverTimestamp() }), 'applied needs the widget copy in the same commit');
   await denied((() => {
     const batch = writeBatch(owner);
-    batch.set(widgetRef, widget({ x: 60, version: 3, themeOverride: { theme: 'minimal', accent: 'amber' } }));
-    requests.markChangeRequestApplied(batch, secondRef, 4);
+    batch.set(widgetRef, widget({ schemaVersion: 2, x: 60, version: 3, themeOverride: { theme: 'minimal', accent: 'amber' } }));
+    batch.update(secondRef, { status: 'applied', appliedVersion: 4, resolvedAt: serverTimestamp() });
     return batch.commit();
-  })(), 'appliedVersion must be the written widget version');
+  })(), 'appliedVersion must be baseVersion + 1 and the written widget version');
   await allowed((() => {
     const batch = writeBatch(owner);
-    batch.set(widgetRef, widget({ x: 60, version: 3, themeOverride: { theme: 'minimal', accent: 'amber' } }));
-    requests.markChangeRequestApplied(batch, secondRef, 3);
+    batch.set(widgetRef, widget({ schemaVersion: 2, x: 60, version: 3, themeOverride: { theme: 'minimal', accent: 'amber' } }));
+    assert.equal(requests.markChangeRequestApplied(batch, secondRef, started.request), 3);
     return batch.commit();
   })(), 'device applies the copy and status in one commit');
   await denied(updateDoc(secondRef, { status: 'rejected', reason: 'conflict', resolvedAt: serverTimestamp() }), 'applied is final');
@@ -353,6 +481,25 @@ try {
   await requests.startChangeRequest(owner, uid, deviceId, fourth.requestId);
   assert.equal(await requests.rejectChangeRequest(owner, uid, deviceId, fourth.requestId, 'locked'), true, 'applying -> rejected');
 
+  // baseVersion is bound to the target's version before the applied commit.
+  const fifth = await submit({ ...widgetInput, baseVersion: 3, changes: { width: 380 } });
+  const fifthStart = await requests.startChangeRequest(owner, uid, deviceId, fifth.requestId);
+  await allowed(setDoc(widgetRef, widget({ schemaVersion: 2, x: 61, version: 4 })), 'the device uploads a local edit meanwhile');
+  const fifthRef = doc(requestsRef, fifth.requestId);
+  await denied((() => {
+    const batch = writeBatch(owner);
+    batch.set(widgetRef, widget({ schemaVersion: 2, width: 380, version: 5 }));
+    batch.update(fifthRef, { status: 'applied', appliedVersion: 5, resolvedAt: serverTimestamp() });
+    return batch.commit();
+  })(), 'applied cannot skip over a version the request did not see');
+  await denied((() => {
+    const batch = writeBatch(owner);
+    batch.set(widgetRef, widget({ schemaVersion: 2, width: 380, version: 5 }));
+    requests.markChangeRequestApplied(batch, fifthRef, fifthStart.request);
+    return batch.commit();
+  })(), 'applied with baseVersion + 1 fails once the target moved');
+  assert.equal(await requests.rejectChangeRequest(owner, uid, deviceId, fifth.requestId, 'conflict'), true, 'the device rejects the stale request as conflict');
+
   // Android: themeOverride null and opacity are valid requests; position is rejected by the device.
   const androidRequest = await requests.submitChangeRequest(owner, uid, androidId,
     { target: 'widget', widgetId: 'todo', baseVersion: 1, changes: { themeOverride: null, opacity: 70 } });
@@ -363,10 +510,10 @@ try {
   assert.equal(await requests.rejectChangeRequest(owner, uid, androidId, androidMove.requestId, 'unsupported'), true);
 
   // --- Transitions: device target ---------------------------------------------------------
-  const deviceRequest = await submit({ target: 'device', baseVersion: 2, changes: { theme: 'paper', accent: null, presetId: 'evening', presetVersion: 2 } });
+  const deviceRequest = await submit({ target: 'device', baseVersion: 2, changes: { theme: 'paper', accent: null, presetId: 'evening', presetVersion: eveningVersion } });
   assert.equal((await getDoc(slotRef('device'))).data().requestId, deviceRequest.requestId);
-  await denied(raw('second-device', { ...deviceBase, changes: { presetId: 'evening', presetVersion: 2 } }, 'device'), 'second open device request');
-  await denied(requests.submitChangeRequest(owner, uid, androidId, { target: 'device', baseVersion: 0, changes: { presetId: 'evening', presetVersion: 2 } }),
+  await denied(raw('second-device', { ...deviceBase, changes: { presetId: 'evening', presetVersion: eveningVersion } }, 'device'), 'second open device request');
+  await denied(requests.submitChangeRequest(owner, uid, androidId, { target: 'device', baseVersion: 0, changes: { presetId: 'evening', presetVersion: eveningVersion } }),
     'android cannot take a preset');
   await allowed(requests.submitChangeRequest(owner, uid, androidId, { target: 'device', baseVersion: 0, changes: { theme: null } }),
     'android device theme back to inherit');
@@ -374,14 +521,14 @@ try {
   const deviceRequestRef = doc(requestsRef, deviceRequest.requestId);
   await denied((() => {
     const batch = writeBatch(owner);
-    batch.update(deviceRef, { theme: 'paper', presetId: 'evening', presetVersion: 2, settingsVersion: 3 });
-    requests.markChangeRequestApplied(batch, deviceRequestRef, 3);
+    batch.update(deviceRef, { theme: 'paper', presetId: 'evening', presetVersion: eveningVersion, settingsVersion: 3 });
+    requests.markChangeRequestApplied(batch, deviceRequestRef, { baseVersion: 2 });
     return batch.commit();
   })(), 'device applied commit must carry a heartbeat');
   await allowed((() => {
     const batch = writeBatch(owner);
-    batch.update(deviceRef, { theme: 'paper', presetId: 'evening', presetVersion: 2, settingsVersion: 3, lastSeenAt: serverTimestamp() });
-    requests.markChangeRequestApplied(batch, deviceRequestRef, 3);
+    batch.update(deviceRef, { theme: 'paper', presetId: 'evening', presetVersion: eveningVersion, settingsVersion: 3, lastSeenAt: serverTimestamp() });
+    requests.markChangeRequestApplied(batch, deviceRequestRef, { baseVersion: 2 });
     return batch.commit();
   })(), 'device applies settings and status in one commit');
   assert.equal((await getDoc(deviceRef)).data().settingsVersion, 3);
@@ -439,8 +586,24 @@ try {
   const expired = requests.readChangeRequest('old-pending', (await getDoc(doc(requestsRef, 'old-pending'))).data());
   assert.equal(expired.status, 'expired');
   assert.equal(expired.reason, 'expired');
+  // A request started before a long outage: the device restarts after 7 days and reports its saved result.
+  await allowed(setDoc(doc(deviceRef, 'widgets', 'old-b'), widget({ kind: 'clock' })), 'target of the old started request');
   await seedOld('old-applying', 'old-b', 'applying');
-  await allowed(updateDoc(doc(requestsRef, 'old-applying'), { status: 'expired', reason: 'expired', resolvedAt: serverTimestamp() }), 'applying -> expired after 7 days');
+  await denied(updateDoc(doc(requestsRef, 'old-applying'), { status: 'expired', reason: 'expired', resolvedAt: serverTimestamp() }), 'a started request does not expire');
+  const resumed = await requests.startChangeRequest(owner, uid, deviceId, 'old-applying');
+  assert.equal(resumed.state, 'started', 'the restarted device resumes the started request');
+  assert.equal(requests.isChangeRequestExpired(resumed.request), false, 'the web does not show a started request as expired');
+  await assert.rejects(submit({ target: 'widget', widgetId: 'old-b', baseVersion: 1, changes: { opacity: 30 } }),
+    (error) => error.name === 'ChangeRequestBusyError', 'the slot stays held until the device reports');
+  await allowed((() => {
+    const batch = writeBatch(owner);
+    batch.set(doc(deviceRef, 'widgets', 'old-b'), widget({ kind: 'clock', opacity: 40, version: 2 }));
+    requests.markChangeRequestApplied(batch, doc(requestsRef, 'old-applying'), resumed.request);
+    return batch.commit();
+  })(), 'the saved result is reported after the restart');
+  await seedOld('old-lost', 'old-d', 'applying');
+  assert.equal(await requests.rejectChangeRequest(owner, uid, deviceId, 'old-lost', 'invalid', '저장된 적용 결과가 없습니다.'), true,
+    'a device without a saved result rejects the started request');
   await seedOld('old-web', 'old-c', 'pending');
   assert.equal(requests.isChangeRequestExpired(requests.readChangeRequest('old-web', (await getDoc(doc(requestsRef, 'old-web'))).data())), true,
     'the web shows an unmarked old request as expired');
@@ -474,12 +637,13 @@ try {
   await allowed(deleteDoc(doc(admin, 'users', uid, 'geuttunPresets', 'evening')), 'admin deletes a preset');
   await allowed(deleteDoc(doc(admin, 'users', uid, 'geuttunSettings', 'theme')), 'admin deletes the theme');
 
-  // --- Removal clears requests and slots ------------------------------------------------------
+  // --- Removal clears requests, slots and screens -----------------------------------------------
   await allowed(devices.removeDevice(owner, uid, deviceId), 'owner removes the device');
   assert.equal((await getDocs(requestsRef)).size, 0);
   assert.equal((await getDocs(collection(deviceRef, 'changeSlots'))).size, 0);
+  assert.equal((await getDocs(displaysRef)).size, 0, 'screen documents are removed with the device');
 
-  console.log(`PASS Firestore emulator: change requests v2 (creation checks, every transition, slots, expiry, v1 read-only), race web replace vs device start (${outcomes.started} started, ${outcomes.replaced} replaced), concurrent web tabs, device settings/displays/settingsVersion, account theme, presets, admin read/delete only, cross-account denial, forbidden fields`);
+  console.log(`PASS Firestore emulator: change requests v2 (creation checks, every transition, slots, applied bound to baseVersion, pending-only expiry, restart recovery, v1 read-only), race web replace vs device start (${outcomes.started} started, ${outcomes.replaced} replaced), concurrent web tabs, 5 and 16 screens with detach, device settings/settingsVersion, stage-1 Windows boundary, account theme, presets (concurrent editors, shrink, delete, pinned versions), admin read/delete only, cross-account denial, forbidden fields`);
 } finally {
   await Promise.all(apps.map(async ({ app, db }) => {
     await firestore.terminate(db);

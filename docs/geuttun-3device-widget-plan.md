@@ -47,7 +47,7 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 | `capabilities` | 소문자 토큰 목록, 16개 이하 | 기기 |
 | `widgetCount` | 0~64 정수, 선택 | 기기 |
 | `createdAt` | 처음 등록할 때의 서버 시각 (변경 불가) | 기기 |
-| `settingsVersion`, `theme`, `accent`, `presetId`, `presetVersion`, `displays` | 4단계. 아래 ‘기기 설정과 표시 정보’ | 기기 |
+| `settingsVersion`, `theme`, `accent`, `presetId`, `presetVersion`, `displayCount` | 4단계. 아래 ‘기기 설정과 화면’ | 기기 |
 
 `deviceId`는 32자리 소문자 16진수다. 문자열 필드는 URL(`scheme://`), 드라이브 경로(`C:\`, `C:/`), UNC 경로(`\\`)를 담을 수 없다. 웹에서 ‘연결됨’은 `lastSeenAt`이 2분 이내인 경우다.
 
@@ -55,16 +55,16 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 
 | 필드 | 형식 |
 | --- | --- |
-| `schemaVersion` | `1` |
+| `schemaVersion` | `1`(1단계 그뚠뎃, `themeOverride`는 비어 있음) 또는 `2`(테마를 아는 기기). 아래 ‘구버전과의 경계’ |
 | `kind` | 위젯 종류 ID (`clock`, `system`, `memo` 등) |
-| `monitor` | 모니터 표시 이름(`DISPLAY2`) 또는 `null`(절대 좌표) |
+| `monitor` | 화면 문서의 `name`(`DISPLAY2`) 또는 `null`(절대 좌표) |
 | `x`, `y`, `width`, `height` | DIP. 모니터가 있으면 해당 모니터 작업 영역 기준 |
 | `layer` | `desktop`(바탕화면) \| `topmost`(항상 위) |
 | `locked` | 위치 잠금 |
 | `opacity` | 10~100 |
 | `scale` | 25~400 (%) |
 | `items` | 표시 중인 항목 키 목록 |
-| `themeOverride` | `{ theme?, accent? }`. 비어 있으면 상속(4단계) |
+| `themeOverride` | `{ theme?, accent? }`. 비어 있으면 상속. 값은 `schemaVersion: 2`에서만(4단계) |
 | `version` | 1부터 시작해 내용이 바뀔 때마다 1씩 증가 |
 | `updatedAt` | 서버 시각 |
 
@@ -101,8 +101,8 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 | `pending` → `applying` | 기기 | `startedAt` 서버 시각, `requestedAt`부터 7일이 지나기 전 |
 | `pending` → `replaced` | 웹 | 같은 commit에서 슬롯이 `replacedBy`로 옮겨 간다 |
 | `pending`·`applying` → `rejected` | 기기 | reason 코드. 로컬 배치는 바꾸지 않는다 |
-| `pending`·`applying` → `expired` | 기기(웹도 가능) | `requestedAt`부터 7일이 지났다. `reason: expired` |
-| `applying` → `applied` | 기기 | 적용한 사본과 같은 commit. widget은 위젯 문서(`version == appliedVersion`, `updatedAt` 서버 시각), device는 기기 문서(`settingsVersion == appliedVersion`, `lastSeenAt` 서버 시각)를 함께 쓴다. `appliedVersion > baseVersion` |
+| `pending` → `expired` | 기기(웹도 가능) | `requestedAt`부터 7일이 지났다. `reason: expired`. 시작된(`applying`) 요청은 만료되지 않는다 |
+| `applying` → `applied` | 기기 | 적용한 사본과 같은 commit. commit 전 대상 버전이 `baseVersion`이고, commit 뒤 `baseVersion + 1 == appliedVersion`이다. widget은 위젯 문서(`version`, `updatedAt` 서버 시각), device는 기기 문서(`settingsVersion`, `lastSeenAt` 서버 시각)를 함께 쓴다. 시간 제한 없음 |
 
 `pending`이 바로 `applied`가 될 수는 없다. 기기가 먼저 `applying`으로 표시해야 웹이 그 요청을 바꾸지 못한다. 끝난 상태는 바꿀 수 없다.
 
@@ -121,9 +121,15 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 
 경쟁: 웹 교체와 기기 시작이 동시에 일어나면 한쪽만 commit된다. 진 쪽은 규칙이 바뀐 상태로 검사하므로 트랜잭션 재시도 대신 `permission-denied`를 받을 수 있다. 공용 코드는 이때 트랜잭션을 다시 실행해 새 상태를 본다(`applying`이면 웹은 Busy, `replaced`면 기기는 시작하지 않는다). 그뚠뎃 REST 구현도 같은 처리를 한다.
 
-#### 만료
+#### 만료와 재시작 복구
 
-서버 `requestedAt`부터 7일. 기기는 재연결 때 오래된 `pending`을 적용하지 않고 `expired`로 바꾼다. 웹은 아직 표시되지 않은 요청도 `isChangeRequestExpired`로 만료로 보여 주고, 새 요청은 그 요청을 `replaced`로 바꾸며 만든다. 기기가 이미 `applying`으로 표시한 요청은 7일이 지나도 `applied`나 `rejected`로 끝낼 수 있다(재시작 뒤 결과 전송).
+- 만료는 **`pending`에만** 적용한다. 서버 `requestedAt`부터 7일이 지난 `pending`은 시작할 수 없고 `expired`가 된다. 기기는 재연결 때 적용하지 않고 `expired`로 바꾼다. 웹은 아직 표시되지 않은 요청도 `isChangeRequestExpired`로 만료로 보여 주고, 새 요청은 그 요청을 `replaced`로 바꾸며 만든다.
+- 기기가 `applying`으로 표시한 요청은 만료되지 않는다. 슬롯은 기기가 `applied`나 `rejected`를 보낼 때까지 잡혀 있고(웹 새 요청은 Busy), 7일이 지나도 결과를 보낼 수 있다.
+- 재시작·단절 뒤 기기는 자기 기기의 `applying` 요청을 모두 다시 읽어 끝낸다(`startChangeRequest`는 `applying`을 나이와 상관없이 `started`로 돌려준다).
+  - 요청 ID와 함께 저장한 적용 결과가 있고 대상이 아직 `baseVersion`이면: 사본(`baseVersion + 1`)과 `applied`를 한 commit으로 보낸다.
+  - 저장한 결과가 없으면(적용 전에 멈춤) 처음부터 다시 적용하거나 `rejected`(`invalid`)로 끝낸다.
+  - 대상이 이미 다른 버전이면(그 사이 다른 업로드) 규칙이 `applied`를 거부하므로 `rejected`(`conflict`)로 끝낸다.
+- 기기는 `applying` 요청의 대상을 결과 commit 밖에서 따로 올리지 않는다. 그 사이 올리면 위 세 번째 경우가 된다.
 
 #### 기기 쪽 의무
 
@@ -131,13 +137,15 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 
 1. 열린 요청을 읽어 `startChangeRequest`처럼 `pending` → `applying`을 트랜잭션(또는 REST `currentDocument.updateTime` 조건)으로 잡는다. 이미 `applying`이면 이어서 처리한다.
 2. `baseVersion`을 현재 버전과 비교한다. 다르면 `conflict`. 잠긴 위젯이나 편집 중인 배치는 `locked`. 지원하지 않는 필드는 `unsupported`, 값·조합이 맞지 않으면(테마가 허용하지 않는 강조색, 없는 위젯, 불완전한 조합) `invalid`로 거절한다.
-3. 요청 ID를 로컬 변경과 함께 내구성 있게 저장하고, 적용한 사본과 `applied`를 한 조건부 commit으로 쓴다. 재시작·단절 뒤에는 결과 전송부터 이어 간다.
+3. 요청 ID를 로컬 변경과 함께 내구성 있게 저장하고, 적용한 사본과 `applied`를 한 조건부 commit으로 쓴다. 재시작·단절 뒤에는 위 ‘만료와 재시작 복구’대로 결과 전송부터 이어 간다.
+4. 조합 요청은 `loadPreset(presetId, presetVersion)`처럼 요청이 고정한 버전의 완전한 사본(위젯 `0..widgetCount-1`이 모두 그 `presetVersion`)을 읽어 확인한 뒤 적용한다. 조합이 다른 버전이거나 지워졌으면 `conflict`.
 
 그뚠뎃(Windows, Codex 담당):
 
 - 60초 heartbeat와 로그인·재연결 때 열린 요청을 확인한다.
 - 아직 서버에 올라가지 않은 로컬 편집까지 비교해 충돌을 판단한다. 편집 중인 배치나 잠긴 위젯은 덮어쓰지 않는다.
-- 기기 설정(`theme`·`accent`·`presetId`·`presetVersion`)을 바꾸는 commit은 `settingsVersion`을 1 올린다. 업로드는 지금처럼 `updateMask`로 해서 이 필드들을 지우지 않는다.
+- 기기 설정(`theme`·`accent`·`presetId`·`presetVersion`)을 바꾸는 commit은 `settingsVersion`을 1 올린다. 기기 문서는 지금처럼 `updateMask`로 써서 자기가 쓰지 않는 필드를 지우지 않는다.
+- 테마를 아는 그뚠뎃은 위젯 사본을 `schemaVersion: 2`로 쓰고 `themeOverride`를 그대로 싣는다. 화면은 아래 화면 문서로 올린다.
 - 조합은 대상 모니터의 현재 작업 영역과 배율로 비율 좌표를 복원한다. `monitorSlot`에 해당하는 모니터가 없으면 주 모니터(슬롯 0)에 놓고, 작업 영역 밖으로 나가면 안쪽으로 당긴다.
 
 그뚠앱(Android):
@@ -145,7 +153,9 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 - 푸시 `settings` 범위로 바로 받고, WorkManager 주기 작업으로 보완한다.
 - 위치·크기 요청은 `unsupported`로 거절한다.
 
-### 기기 설정과 표시 정보 (4단계에서 추가한 기기 문서 필드)
+### 기기 설정과 화면 (4단계)
+
+기기 문서에 추가한 필드:
 
 | 필드 | 형식 | 쓰는 쪽 |
 | --- | --- | --- |
@@ -153,11 +163,46 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 | `theme` | 테마 ID. 없거나 `null`이면 상속 | 기기 |
 | `accent` | 강조색 프리셋 ID(`^[a-z][a-z0-9-]{0,23}$`). 없거나 `null`이면 상속 | 기기 |
 | `presetId`, `presetVersion` | 마지막으로 적용한 조합. 둘 다 있거나 둘 다 없다. Windows만 | 기기 |
-| `displays` | Windows만. 최대 4개 `{ id, bounds, workArea, scale }`. `id`는 위젯 `monitor`와 같은 형식, `bounds`·`workArea`는 DIP `{ x, y, width, height }`, `scale`은 배율(1.25 = 125%, 0.5~8) | 기기 |
+| `displayCount` | 0~16. 올린 화면 문서 수. Windows만 | 기기 |
 
-`displays`는 웹 미니맵용이며 바뀔 때만 검사한다(heartbeat마다 다시 검사하지 않는다). 4개 제한은 규칙의 평가식 1000개 제한 때문이다. 들어오는 문서를 참조할 때마다 문서 전체 크기가 평가 수에 들어가서, 기기 문서 검사와 함께 5개까지만 통과했다. 업로드 구현은 Codex 담당이다.
+#### 화면 `devices/{deviceId}/displays/{displayId}` (Windows)
 
-위젯 사본의 `themeOverride`는 이제 `{ theme?, accent? }`를 저장한다(상속하는 키는 넣지 않는다).
+화면마다 문서 하나다. 화면 목록을 기기 문서의 배열로 두면 규칙 평가식 1000개 제한 때문에 화면 4~5대에서 등록·갱신이 거부되어(검사 결과), 화면별 문서로 나눴다. 문서 하나의 검사는 작아서 화면 수와 상관없이 통과한다. 상한은 16대이고, 기기가 지킨다(규칙은 문서 수를 셀 수 없으므로 `displayCount` ≤ 16만 검사한다).
+
+| 필드 | 형식 |
+| --- | --- |
+| 문서 ID | 기기가 화면마다 만드는 안정적인 불투명 ID(`^[A-Za-z0-9_-]{8,64}$`). 재시작해도 같다. 장치 일련번호나 장치 경로를 그대로 쓰지 않는다(예: 계정·기기 ID와 모니터 장치 인스턴스 경로를 섞은 해시) |
+| `schemaVersion` | `1` |
+| `name` | 위젯 사본 `monitor`에 쓰는 이름(`DISPLAY2`, `^[A-Za-z0-9_.-]{1,64}$`) |
+| `primary` | 주 화면 여부 |
+| `bounds`, `workArea` | 공통 가상 데스크톱의 **물리 픽셀** 정수 `{ x, y, width, height }` |
+| `scale` | 그 화면의 DPI ÷ 96 (1.25 = 125%, 0.5~8) |
+| `updatedAt` | 서버 시각 |
+
+좌표계와 연결:
+
+- **공통 좌표계**는 Windows 가상 데스크톱의 물리 픽셀이다(Per-Monitor DPI Aware v2에서 `GetMonitorInfo`가 주는 값). 주 화면 왼쪽 위가 (0, 0)이고, 왼쪽·위에 있는 화면은 음수다. 혼합 DPI에서도 모든 화면이 한 좌표계에 놓이므로 웹 미니맵은 `bounds`를 그대로 축소해 그린다.
+- **위젯 사본**의 `x`·`y`·`width`·`height`는 지금처럼 `monitor` 화면 작업 영역 기준 DIP다. 픽셀 위치는 `workArea.x + x × scale`, `workArea.y + y × scale`, 크기는 `width × scale`, `height × scale`이다(`widgetRectInPixels`). `monitor`가 `null`이면 가상 데스크톱 기준 DIP(주 화면 배율)로 본다.
+- **조합** `rect`는 대상 화면 작업 영역의 0~1 비율이다. 픽셀은 `workArea.x + rect.x × workArea.width` 등이다(`ratioRectInPixels`). 그뚠뎃은 이것을 그 화면의 DIP로 바꿔 창을 놓는다.
+- **조합 `monitorSlot`**은 화면 순서다. 주 화면이 0이고, 나머지는 `bounds.x`, 같으면 `bounds.y` 순이다(`orderDisplaysForPresetSlots`). 해당 순번의 화면이 없으면 주 화면에 놓고, 작업 영역 밖으로 나가면 안쪽으로 당긴다.
+
+등록·갱신·분리: 그뚠뎃은 화면 구성이 바뀌면(연결·분리·해상도·배율·작업 영역 변화) 바뀐 화면 문서를 쓰고, 없어진 화면 문서를 지우고, `displayCount`를 같은 commit에 쓴다. 하트비트마다 다시 쓸 필요는 없다. 기기 삭제(`removeDevice`)는 화면 문서도 함께 지운다. 운영 관리자는 읽기·삭제만, 다른 계정은 모두 거부다.
+
+#### 구버전과의 경계 (필드 소유와 병합)
+
+| 문서·필드 | 소유 | 병합 방식 |
+| --- | --- | --- |
+| 기기 문서 보고 필드(`reportedName`·`appVersion`·`osVersion`·`capabilities`·`widgetCount`·`lastSeenAt`) | 기기 | 문서가 있으면 `updateMask`(REST)나 `updateDoc`으로 자기 필드만 쓴다 |
+| 기기 문서 `displayName` | 웹 | `updateDoc` |
+| 기기 문서 `settingsVersion`·`theme`·`accent`·`presetId`·`presetVersion`·`displayCount` | 기기(4단계 그뚠뎃·그뚠앱) | `updateMask`. 1단계 그뚠뎃은 이 필드를 모르고 마스크에 넣지 않으므로 그대로 남는다 |
+| 위젯 사본 전체 | 기기 | 문서 전체 교체. 그래서 버전으로 경계를 둔다 |
+| 화면 문서 | 기기(4단계 그뚠뎃) | 문서 전체 교체 |
+
+1단계 그뚠뎃은 위젯 사본을 `schemaVersion: 1`, `themeOverride: {}`로 통째로 쓴다. 그래서 규칙은 다음을 강제한다.
+
+- `schemaVersion: 1` 사본은 `themeOverride`가 비어 있어야 한다. 값이 있는 덮어쓰기는 `schemaVersion: 2`에만 들어간다.
+- `schemaVersion: 2` 사본을 `schemaVersion: 1`로 덮어쓸 수 없다. 1단계 그뚠뎃이 그런 업로드를 보내면 commit 전체가 거부되고, 서버의 테마 값은 남는다(그 기기는 업데이트할 때까지 업로드가 멈춘다).
+- 웹은 위젯 테마 요청(`themeOverride`)을 테마를 아는 기기에만 보낸다. 기기는 `capabilities`에 `widget-theme`을 넣어 알린다. 이 토큰이 없는 기기에는 웹이 위젯 테마 요청을 만들지 않는다. 기기 수준 테마(`theme`·`accent`)는 기기 문서에 있어 구버전도 지우지 않는다.
 
 ### 테마 `users/{uid}/geuttunSettings/theme`
 
@@ -172,9 +217,12 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 | `geuttunPresets/{presetId}` | `name`(40자), `kind: 'windows'`, `version`(1부터, 저장마다 +1), `widgetCount`(0~32), `updatedAt`(서버 시각) |
 | `geuttunPresets/{presetId}/widgets/{index}` | `type`, `monitorSlot`(0~7), `rect`(작업 영역 기준 0~1 비율 `{ x, y, width, height }`), `options`(선택: `layer`, `locked`, `opacity`, `scale`, `items`, `themeOverride`), `presetVersion` |
 
-합의한 계약은 조합 문서 안의 `widgets` 배열이었다. 하지만 지도 목록을 규칙으로 검사하면 위젯 2개에서 평가식 1000개 제한에 걸린다. 그래서 위젯 모양은 그대로 두고 위젯마다 문서(`index`는 0부터)를 둔다. 저장은 조합 문서와 모든 위젯을 한 commit으로 쓰고(규칙이 `presetVersion == 새 version`, 같은 서버 시각, `index < widgetCount`를 확인), 줄어든 위젯은 같은 commit에서 지운다. 한 버전을 읽을 때는 `0..widgetCount-1`이 모두 그 `presetVersion`인지 확인한다(`loadPreset`). 맞지 않으면 기기는 `invalid`로 거절한다. 공용 코드는 `src/lib/geuttunPresets.ts`다.
+합의한 계약은 조합 문서 안의 `widgets` 배열이었다. 하지만 지도 목록을 규칙으로 검사하면 위젯 2개에서 평가식 1000개 제한에 걸린다. 그래서 위젯 모양은 그대로 두고 위젯마다 문서(`index`는 0부터)를 둔다. 공용 코드는 `src/lib/geuttunPresets.ts`다.
 
-조합 요청은 `presetId`와 선택 시점의 `presetVersion`을 함께 고정한다. 기기가 적용할 때 조합이 다른 버전이면 `conflict`로 거절한다.
+- **저장**(`savePreset(…, expectedVersion)`): 편집기는 불러온 버전을 `expectedVersion`으로 넘긴다(새 조합은 `null`). 한 트랜잭션에서 부모를 읽어 버전이 다르면 `PresetConflictError`로 멈추고, 같으면 부모(version + 1, `widgetCount`)와 모든 위젯(`presetVersion` = 새 version)을 쓰고, 새 개수부터 최대 32까지의 위젯 문서를 지운다. 규칙은 `version == 이전 + 1`, 위젯의 `presetVersion`·같은 서버 시각·`index < widgetCount`를 확인한다. 두 편집기가 동시에 저장하면 진 쪽은 규칙 거부를 받고, 공용 코드는 트랜잭션을 다시 실행해 새 버전을 보고 `PresetConflictError`로 알린다.
+- **삭제**(`deletePreset(…, expectedVersion?)`): 같은 방식으로 버전을 확인하고, 부모와 위젯 0~31을 한 트랜잭션으로 지운다. 규칙은 부모가 commit 뒤에 없을 때 위젯 삭제를 허용한다.
+- **읽기**(`loadPreset(…, expectedVersion?)`): `0..widgetCount-1`이 모두 그 `presetVersion`인지 한 트랜잭션으로 확인한다. 고정한 버전과 다르면 `null`.
+- **이미 보낸 요청의 고정 버전**: 조합은 최신 버전 하나만 둔다(이전 버전을 보관하지 않는다). 요청을 만든 뒤 조합을 다시 저장하거나 지우면, 기기는 그 요청을 적용하지 않고 `conflict`로 거절한다. 웹은 거절 사유를 보여 주고 최신 버전으로 다시 보내게 한다. 요청을 만들 때는 규칙이 고정한 버전이 현재 버전인지 확인한다.
 
 ### 저장 금지
 
@@ -225,9 +273,9 @@ FIRESTORE_EMULATOR_HOST=127.0.0.1:8191 GEUTTUN_DEVICE_WINDOWS_PAYLOAD=<임시 �
 dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release
 ```
 
-에뮬레이터 검사는 본인 허용, 관리자 읽기·삭제 허용과 생성·수정 거부, 다른 계정 거부, 금지 필드 거부, 위젯 버전 증가, 변경 요청 상태 전환, Android 등록, 그뚠뎃 REST commit 재현, 목록에서 빼기 후 하위 문서(위젯·요청·슬롯) 0개, 위젯을 줄여 다시 등록했을 때 지금 위젯만 남는지, 앱이 켜진 채 목록에서 뺀 뒤 하트비트가 기기와 위젯을 함께 복원하는지를 확인한다.
+에뮬레이터 검사는 본인 허용, 관리자 읽기·삭제 허용과 생성·수정 거부, 다른 계정 거부, 금지 필드 거부, 위젯 버전 증가, 변경 요청 상태 전환, Android 등록, 그뚠뎃 REST commit 재현, 목록에서 빼기 후 하위 문서(위젯·요청·슬롯·화면) 0개, 위젯을 줄여 다시 등록했을 때 지금 위젯만 남는지, 앱이 켜진 채 목록에서 뺀 뒤 하트비트가 기기와 위젯을 함께 복원하는지를 확인한다.
 
-4단계 검사는 생성 검증(대상·위젯 ID·baseVersion·허용 필드·서버 시각), 모든 상태 전이와 끝난 상태 고정, 슬롯 없이 만들기·슬롯 우회 거부, 웹 교체와 기기 시작의 경쟁(어느 쪽이 이기든 열린 요청 1개), 여러 웹 탭 동시 요청, 7일 만료(관리자 SDK로 과거 시각 기록), v1 읽기 전용, 기기 설정·`settingsVersion`·`displays`, 계정 테마, 조합 저장·버전·위젯 정리, 관리자 읽기·삭제만, 다른 계정 거부, 금지 필드를 확인한다.
+4단계 검사는 생성 검증(대상·위젯 ID·baseVersion·허용 필드·서버 시각), 모든 상태 전이와 끝난 상태 고정, `applied`의 baseVersion→appliedVersion 묶음(대상이 그 사이 바뀌면 거부), 7일이 지난 시작된 요청의 재시작 뒤 결과 전송·시작되지 않은 요청의 만료, 화면 5대·16대 등록·갱신·분리·기기 삭제, 1단계 그뚠뎃 REST 업로드(기기 테마 보존, schemaVersion 2 위젯 덮어쓰기 거부), 조합 동시 편집 충돌·확장 뒤 축소·삭제·고정 버전, 슬롯 없이 만들기·슬롯 우회 거부, 웹 교체와 기기 시작의 경쟁(어느 쪽이 이기든 열린 요청 1개), 여러 웹 탭 동시 요청, 7일 만료(관리자 SDK로 과거 시각 기록), v1 읽기 전용, 기기 설정·`settingsVersion`, 계정 테마, 조합 저장·버전·위젯 정리, 관리자 읽기·삭제만, 다른 계정 거부, 금지 필드를 확인한다.
 
 Windows에서 에뮬레이터 jar를 직접 띄울 때는 `-Duser.language=en`을 준다. 한국어 로캘에서는 규칙 오류 메시지 번들을 찾지 못해 요청이 멈춘다. 이름 있는 DB(`pppp`)는 시작할 때 `--rules`로 준 규칙을 쓰므로, 규칙을 바꾸면 에뮬레이터를 다시 시작한다.
 
