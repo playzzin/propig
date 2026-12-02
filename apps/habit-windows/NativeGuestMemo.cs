@@ -13,6 +13,7 @@ namespace ProPig.Habits;
 
 internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, IDisposable
 {
+    private const string RecoveryOnlyTitle = "확정하지 못한 새 메모";
     internal static readonly IReadOnlyDictionary<string, (string Name, uint Rgb)> Colors =
         new Dictionary<string, (string, uint)> {
             ["sun"] = ("노랑", 0xe7c66e), ["lime"] = ("연두", 0xa7dc7a), ["sky"] = ("하늘", 0x83c7eb),
@@ -23,6 +24,7 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
     private readonly string directory;
     private readonly Action<MemoWindowTarget> openMemo;
     private readonly Action openList;
+    private readonly Action<string> copyMemoText;
     private readonly MemoWindowTarget? target;
     private readonly CancellationTokenSource lifetime = new();
     private readonly ContentControl content = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -48,7 +50,7 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
     internal string? NoteId => target?.Id;
 
     internal NativeGuestMemo(ProPigWindow owner, string directory, GuestMemoStore store, MemoWindowTarget? target,
-        Action<MemoWindowTarget> openMemo, Action openList)
+        Action<MemoWindowTarget> openMemo, Action openList, Action<string>? copyMemoText = null)
     {
         this.owner = owner;
         this.directory = directory;
@@ -56,6 +58,7 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         this.target = target;
         this.openMemo = openMemo;
         this.openList = openList;
+        this.copyMemoText = copyMemoText ?? Clipboard.SetText;
         Margin = new Thickness(10, 8, 10, 8);
         TextElementFont(this);
         AutomationProperties.SetLiveSetting(loadStatus, AutomationLiveSetting.Polite);
@@ -138,18 +141,22 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
         {
             var terms = search.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var journal = store.ReadJournal();
-            var rows = journal.Notes.Values.Where(note => note.IsArchived == archived && terms.All(term =>
-                CultureInfo.GetCultureInfo("ko-KR").CompareInfo.IndexOf(SearchText(note), term, CompareOptions.IgnoreCase) >= 0))
-                .OrderByDescending(note => !archived && note.IsPinned).ThenByDescending(note => note.UpdatedAt).ToArray();
+            var culture = CultureInfo.GetCultureInfo("ko-KR").CompareInfo;
+            bool Matches(string text) => terms.All(term => culture.IndexOf(text, term, CompareOptions.IgnoreCase) >= 0);
+            var rows = journal.Notes.Values.Where(note => note.IsArchived == archived && Matches(SearchText(note)))
+                .OrderByDescending(note => !archived && note.IsPinned).ThenByDescending(note => note.UpdatedAt);
             var focused = (Keyboard.FocusedElement as FrameworkElement)?.Tag as string;
             notes.Children.Clear();
             foreach (var note in rows) notes.Children.Add(MemoRow(note));
+            if (!archived && Matches(RecoveryOnlyTitle))
+                foreach (var id in journal.CompositionDrafts.Keys.Where(id => !journal.Notes.ContainsKey(id)).Order(StringComparer.Ordinal))
+                    notes.Children.Add(RecoveryOnlyRow(id));
             if (focused != null)
             {
                 var visible = notes.Children.OfType<Border>().SelectMany(row => ((DockPanel)row.Child).Children.OfType<Button>());
                 visible.FirstOrDefault(button => Equals(button.Tag, focused))?.Focus();
             }
-            listStatus.Text = rows.Length > 0 ? "이 PC의 게스트 메모" :
+            listStatus.Text = notes.Children.Count > 0 ? "이 PC의 게스트 메모" :
                 terms.Length > 0 ? "검색 결과가 없어요." : archived ? "보관한 메모가 없어요." : "아직 메모가 없어요.";
             var unreadableCount = journal.UnreadableLegacyUtf16.Count;
             unreadableLegacy.Header = $"열 수 없는 이전 메모 {unreadableCount}개를 보존했어요. 보관 위치 보기";
@@ -160,6 +167,17 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
             listStatus.Text = "이 PC의 메모 저장소를 확인하지 못했어요.";
             unreadableLegacy.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private Border RecoveryOnlyRow(string id)
+    {
+        var open = ActionButton(RecoveryOnlyTitle, () => openMemo(new(id, true)));
+        open.Tag = "open/" + id;
+        AutomationProperties.SetName(open, RecoveryOnlyTitle + " · 복구 열기");
+        var row = new DockPanel { Children = { open } };
+        var card = MemoCard(row);
+        card.SetResourceReference(Border.BorderBrushProperty, "HabitMint");
+        return card;
     }
 
     private Border MemoRow(GuestMemo note)
@@ -200,9 +218,13 @@ internal sealed partial class NativeGuestMemo : DockPanel, IMemoWindowEditor, ID
             row.Children.Add(pin);
         }
         row.Children.Add(open);
-        return new Border { BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = Swatch(note.Color),
-            CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 0, 3), Child = row };
+        var card = MemoCard(row);
+        card.BorderBrush = Swatch(note.Color);
+        return card;
     }
+
+    private static Border MemoCard(DockPanel row) => new() { BorderThickness = new Thickness(3, 0, 0, 0),
+        CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 0, 3), Child = row };
 
     private void UpdateFromList(GuestMemo previous, GuestMemo next)
     {

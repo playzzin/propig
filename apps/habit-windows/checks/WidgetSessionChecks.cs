@@ -283,7 +283,9 @@ internal static partial class WidgetSessionChecks
     // Run each phase in a fresh process against the same temporary directory.
     internal static void RunWindowsPhase(string phase, string directory, bool account)
     {
-        var nativeMemoFixture = phase is "native-memo-prepare" or "native-memo-restore" or "native-memo-compose" or "native-memo-compose-restore";
+        var recoveryListFixture = phase is "native-memo-orphans-seed" or "native-memo-orphans-defer" or "native-memo-orphans-list";
+        var nativeMemoFixture = recoveryListFixture ||
+            phase is "native-memo-prepare" or "native-memo-restore" or "native-memo-compose" or "native-memo-compose-restore";
         var layoutFixture = phase.StartsWith("layout-", StringComparison.Ordinal);
         var interactiveMemoFixture = phase == "layout-memos" && DesktopLayerChecks.CanUseInteractiveWebViewFixture;
         if (layoutFixture && !interactiveMemoFixture)
@@ -367,7 +369,9 @@ internal static partial class WidgetSessionChecks
                 var memoRestart = phase is "memo-prepare" or "memo-restore";
                 var memoFixture = account && (memoRestart || phase is "manage" or "memo-close" or "teardown" or "restore" or "empty" or "layout-memos");
                 if (memoFixture || phase is "manage" or "presets") ServeWidgetFixture(account, layoutMemoList: phase == "layout-memos");
-                var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null);
+                string? copiedMemoText = null;
+                var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null,
+                    copyGuestMemo: recoveryListFixture ? text => copiedMemoText = text : null);
                 controller.Attach(app, startup: phase is not ("manage" or "offline-manage") && !layoutFixture);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
@@ -385,7 +389,8 @@ internal static partial class WidgetSessionChecks
                         }
                         else if (nativeMemoFixture)
                         {
-                            if (phase.StartsWith("native-memo-compose", StringComparison.Ordinal))
+                            if (recoveryListFixture) await CheckGuestMemoRecoveryRows(app, controller, phase, directory, () => copiedMemoText);
+                            else if (phase.StartsWith("native-memo-compose", StringComparison.Ordinal))
                                 await CheckGuestMemoComposition(app, controller, phase, directory);
                             else await CheckNativeGuestMemos(app, controller, phase, directory);
                             app.Shutdown();

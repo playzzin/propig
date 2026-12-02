@@ -178,6 +178,7 @@ internal sealed class GuestMemoStore(string directory)
             next.Content.Length > Math.Max(MaxContentLength, previous.Content.Length))
             throw new InvalidDataException("메모 주소 또는 글자 수를 확인해 주세요.");
         var saved = previous;
+        var listChanged = saveNote;
         file.ReadOrUpdate(() => throw new FileNotFoundException("Guest memo migration has not finished."), journal =>
         {
             var current = journal.Notes.GetValueOrDefault(next.Id);
@@ -187,6 +188,7 @@ internal sealed class GuestMemoStore(string directory)
                 if (journal.CompositionDrafts.GetValueOrDefault(next.Id) != recovery.Before ||
                     recovery.After != null && (creating ? current != null : current?.Content != previous.Content))
                     throw new InvalidDataException(conflict);
+                if (current == null && (recovery.Before == null) != (recovery.After == null)) listChanged = true;
                 if (recovery.After == null) journal.CompositionDrafts.Remove(next.Id);
                 else journal.CompositionDrafts[next.Id] = recovery.After;
             }
@@ -212,7 +214,7 @@ internal sealed class GuestMemoStore(string directory)
             };
             journal.Notes[next.Id] = saved;
         }, inspect: Validate);
-        if (saveNote) Changed?.Invoke();
+        if (listChanged) Changed?.Invoke();
         return saved;
     }
 }

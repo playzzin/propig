@@ -179,9 +179,11 @@ internal sealed partial class HabitApp
         app.Exit += (_, _) => Stop();
     }
 
-    internal HabitApp(string dataDirectory, Func<string, CancellationToken, Task<string>>? createWidgetSession = null)
+    internal HabitApp(string dataDirectory, Func<string, CancellationToken, Task<string>>? createWidgetSession = null,
+        Action<string>? copyGuestMemo = null)
     {
         firebase = new FirebaseHabits(dataDirectory);
+        this.copyGuestMemo = copyGuestMemo;
         this.createWidgetSession = createWidgetSession ?? firebase.CreateWorkspaceSessionAsync;
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, UpdateDevice, ActivatePanel, lifetime.Token);

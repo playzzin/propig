@@ -13,6 +13,7 @@ namespace ProPig.Habits;
 internal sealed partial class HabitApp
 {
     private GuestMemoStore? guestMemoStore;
+    private readonly Action<string>? copyGuestMemo;
     private bool guestMemoTransition;
 
     private IEnumerable<NativeGuestMemo> GuestMemoViews() => desktopWidgets.Values.Concat(memoWindows.Values)
@@ -148,7 +149,7 @@ internal sealed partial class HabitApp
             {
                 guestMemoStore ??= new GuestMemoStore(firebase.DataDirectory);
                 var native = new NativeGuestMemo(window, firebase.DataDirectory, guestMemoStore, memo, OpenMemoWindow,
-                    () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.Memo))) { IsEnabled = !guestMemoTransition };
+                    () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.Memo)), copyGuestMemo) { IsEnabled = !guestMemoTransition };
                 renderer = native;
                 TrackMemo(native);
                 body.Content = native;

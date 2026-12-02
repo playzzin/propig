@@ -100,24 +100,11 @@ internal sealed partial class NativeGuestMemo
         TextCompositionManager.AddPreviewTextInputStartHandler(editor, (_, _) => BeginComposition());
         TextCompositionManager.AddPreviewTextInputUpdateHandler(editor, (_, args) =>
         {
-            BeginComposition();
-            if (args.TextComposition.CompositionText.Length == 0) CheckAbandonedComposition(lostFocus: false);
+            if (args.TextComposition.CompositionText.Length == 0) CompleteComposition();
+            else BeginComposition();
         });
-        TextCompositionManager.AddPreviewTextInputHandler(editor, (_, _) =>
-        {
-            if (!composing) return;
-            composing = false;
-            completingComposition = true;
-            var revision = ++compositionRevision;
-            _ = Dispatcher.InvokeAsync(() =>
-            {
-                if (disposed || revision != compositionRevision) return;
-                completingComposition = false;
-                draft = draft! with { Content = editor.Text };
-                QueueSave();
-            }, DispatcherPriority.Input);
-        });
-        editor.LostKeyboardFocus += (_, _) => CheckAbandonedComposition(lostFocus: true);
+        TextCompositionManager.AddPreviewTextInputHandler(editor, (_, _) => CompleteComposition());
+        editor.LostKeyboardFocus += (_, _) => PreserveCompositionOnFocusLoss();
         saveTimer.Tick += (_, _) => SavePending();
         AutomationProperties.SetLiveSetting(saveStatus, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(errorStatus, AutomationLiveSetting.Polite);
@@ -171,14 +158,30 @@ internal sealed partial class NativeGuestMemo
         UpdateEditorState();
     }
 
-    private void CheckAbandonedComposition(bool lostFocus)
+    private void CompleteComposition()
+    {
+        if (!composing) return;
+        composing = false;
+        completingComposition = true;
+        var revision = ++compositionRevision;
+        // WPF applies the completion or empty update after the preview event. In a selection
+        // replacement the resulting text can differ from the body before composition started.
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (disposed || revision != compositionRevision) return;
+            completingComposition = false;
+            draft = draft! with { Content = editor.Text };
+            QueueSave();
+        }, DispatcherPriority.Input);
+    }
+
+    private void PreserveCompositionOnFocusLoss()
     {
         if (!composing) return;
         var revision = compositionRevision;
         _ = Dispatcher.InvokeAsync(() =>
         {
-            if (disposed || !composing || revision != compositionRevision || draft == null) return;
-            if (lostFocus ? editor.IsKeyboardFocused : editor.Text != draft.Content) return;
+            if (disposed || !composing || revision != compositionRevision || draft == null || editor.IsKeyboardFocused) return;
             // If the input service ended without a completion event, keep any remaining text
             // available for recovery while the last confirmed body stays intact.
             if (editor.Text != draft.Content) reviewComposition = new(draft.Content, editor.Text);
@@ -286,7 +289,7 @@ internal sealed partial class NativeGuestMemo
         if (draft == null) return;
         try
         {
-            Clipboard.SetText(CurrentComposition?.Content ?? draft.Content);
+            copyMemoText(CurrentComposition?.Content ?? draft.Content);
             recoveryOpen = true;
             UpdateEditorState();
             errorStatus.Text = "메모 내용을 복사했어요.";
