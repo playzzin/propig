@@ -77,5 +77,5 @@ done
 "${device[@]}" exec-out run-as "$package" tar -cf - -C files widget-shots | tar -xf - -C "$shots" --strip-components=1
 count=$(find "$shots" -name '*.png' | wc -l)
 echo "Captured $count widget screenshots in $shots"
-# 6 widgets x 4 sizes x light/dark (48), the clock x 4 sizes in 12/24-hour (8), 6 관심 종목 states x light/dark (12).
-[[ $count -ge 68 ]]
+# 6 widgets x 4 sizes x light/dark (48), the clock x 4 sizes in 12/24-hour (8), 7 관심 종목 states x light/dark (14).
+[[ $count -ge 70 ]]

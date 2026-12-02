@@ -45,9 +45,15 @@ object WidgetRepository {
                         "habit" -> source.habits(uid, today).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
                         "memo" -> source.memos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("notes", JSONArray(it.value.map(MemoNote::toJson)))) }
                         "weather" -> source.weather(uid, now).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
-                        // Only the list is read; the quotes the dashboard sent stay for the items still listed.
-                        "market" -> source.marketWatchlist(uid).let {
-                            CacheEntry(uid, now, it.fromCache, null, MarketLogic.reconcile(store.marketSnapshot(uid), it.value).toJson())
+                        // Only the list is read. It is applied to the snapshot stored when the read ends (see below).
+                        "market" -> {
+                            val list = source.marketWatchlist(uid)
+                            val before = store.entry(scope, uid)?.toJson()?.toString()
+                            val stored = WidgetGraph.uid(app) == uid && store.updateMarket(uid, now, list.fromCache) { previous ->
+                                MarketLogic.reconcile(previous, list.value, now)
+                            }
+                            if (stored && before != store.entry(scope, uid)?.toJson()?.toString()) changed += scope
+                            null
                         }
                         else -> null
                     }
@@ -65,8 +71,11 @@ object WidgetRepository {
                     val permanent = error is PermanentWidgetError ||
                         (error as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
                     if (!permanent) retry = true
-                    store.markFailure(scope, uid, offline = !permanent, error = if (permanent) LOAD_ERROR else null)
-                    changed += scope
+                    // A read of an account that signed out meanwhile must not mark the new account's cache.
+                    if (WidgetGraph.uid(app) == uid) {
+                        store.markFailure(scope, uid, offline = !permanent, error = if (permanent) LOAD_ERROR else null)
+                        changed += scope
+                    }
                 }
             }
         }
@@ -141,9 +150,9 @@ object WidgetRepository {
     fun marketState(context: Context, appWidgetId: Int): WidgetState<MarketView> {
         val store = WidgetStore(context)
         val config = store.config(appWidgetId)
-        return state(context, "market") { uid, _ ->
+        return state(context, "market") { uid, entry ->
             val snapshot = store.marketSnapshot(uid) ?: MarketSnapshot(emptyList(), emptyList(), false)
-            MarketLogic.view(snapshot, config.marketHidden.orEmpty(), config.marketLimit, WidgetGraph.clock())
+            MarketLogic.view(snapshot, config.marketHidden.orEmpty(), config.marketLimit, WidgetGraph.clock(), entry.offline)
         }
     }
 

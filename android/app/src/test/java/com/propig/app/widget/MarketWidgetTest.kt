@@ -51,7 +51,7 @@ class MarketWidgetTest {
             assertFalse("cache must not contain $forbidden: $raw", raw.contains(forbidden))
         }
         val payload = WidgetStore(context).entry("market", "uid-a")!!.payload!!
-        assertEquals(setOf("watchlist", "quotes", "failed"), payload.keys().asSequence().toSet())
+        assertEquals(setOf("watchlist", "quotes", "failed", "listedAt"), payload.keys().asSequence().toSet())
         assertEquals(setOf("code", "name", "kind"), payload.getJSONArray("watchlist").getJSONObject(0).keys().asSequence().toSet())
         assertEquals(setOf("code", "close", "change", "date", "quotedAt"), payload.getJSONArray("quotes").getJSONObject(0).keys().asSequence().toSet())
         assertEquals(listOf("005930", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
@@ -143,6 +143,93 @@ class MarketWidgetTest {
         assertFalse(MarketLogic.isOpen(kst("2026-12-02T08:59:00+09:00")))
         assertFalse(MarketLogic.isOpen(kst("2026-12-05T11:00:00+09:00"))) // Saturday
         assertFalse(MarketLogic.isOpen(kst("2026-12-06T11:00:00+09:00"))) // Sunday
+    }
+
+    // ---- regressions from the PR #151 review ------------------------------------------------------------------
+
+    /** Review 1: a list read that ends after the dashboard published must not bring back the older quotes. */
+    @Test fun aSlowListReadKeepsQuotesPublishedMeanwhile() = runTest {
+        GeuttunWidgets.storeMarket(context, "uid-a", snapshot().toString(), now)
+        TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock"))
+        TestGraph.source.duringWatchlistRead = {
+            assertTrue(GeuttunWidgets.storeMarket(context, "uid-a",
+                snapshot(at = now + 1, quotes = listOf(quote("005930", 222.0, 1.0), quote("KOSPI", 2600.0, 0.5))).toString(), now + 1))
+        }
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+        assertEquals(222.0, stored().quote("005930")!!.close, 0.0)
+        assertEquals(2600.0, stored().quote("KOSPI")!!.close, 0.0)
+    }
+
+    /** Review 1: a newer list from the dashboard also wins over the list a slow read brings back. */
+    @Test fun aSlowListReadKeepsANewerListFromTheDashboard() = runTest {
+        GeuttunWidgets.storeMarket(context, "uid-a", snapshot().toString(), now)
+        TestGraph.source.watchlist = MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock"))
+        val newer = JSONObject()
+            .put("watchlist", JSONArray(listOf(item("000660", "SK하이닉스", "stock"), item("KOSPI", "코스피", "index"), item("KOSDAQ", "코스닥", "index"))))
+            .put("quotes", JSONArray(listOf(quote("000660", 150000.0, -0.3)))).put("quotedAt", now + 1)
+        TestGraph.source.duringWatchlistRead = { GeuttunWidgets.storeMarket(context, "uid-a", newer.toString(), now + 1) }
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+        assertEquals(listOf("000660", "KOSPI", "KOSDAQ"), stored().watchlist.map { it.code })
+        assertEquals(150000.0, stored().quote("000660")!!.close, 0.0)
+    }
+
+    /** Review 2: the previous account's read failing late leaves the new account's quotes alone. */
+    @Test fun aLateFailureOfThePreviousAccountKeepsTheNewAccountsQuotes() = runTest {
+        GeuttunWidgets.storeMarket(context, "uid-a", snapshot().toString(), now)
+        TestGraph.source.duringWatchlistRead = {
+            WidgetStore(context).setOwner("uid-b")
+            TestGraph.uid = "uid-b"
+            assertTrue(GeuttunWidgets.storeMarket(context, "uid-b", snapshot(quotes = listOf(quote("005930", 300.0, 0.1))).toString(), now))
+            throw java.io.IOException("offline")
+        }
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+        val view = (WidgetRepository.marketState(context, 1) as WidgetState.Ready).data
+        assertEquals(300.0, view.rows.first().quote!!.close, 0.0)
+        assertFalse(view.offline)
+        // And directly: a failure mark for another account is ignored.
+        WidgetStore(context).markFailure("market", "uid-a", offline = true, error = null)
+        assertEquals("uid-b", WidgetStore(context).entry("market", "uid-b")!!.uid)
+        assertFalse(WidgetStore(context).entry("market", "uid-b")!!.offline)
+    }
+
+    /** Review 3: a quote keeps the time it arrived, so re-sending it with another stock leaves it stale. */
+    @Test fun eachQuoteKeepsItsOwnReceiveTime() {
+        val old = now - 13 * 3_600_000L
+        val sent = snapshot(at = now, quotes = listOf(quote("005930", 71200.0, 1.71), quote("KOSPI", 2512.34, -0.52).put("quotedAt", old)))
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", sent.toString(), now))
+        assertEquals(old, stored().quote("KOSPI")!!.quotedAt)
+        assertEquals(now, stored().quote("005930")!!.quotedAt)
+        val view = (WidgetRepository.marketState(context, 1) as WidgetState.Ready).data
+        assertEquals(old, view.quotedAt)
+        assertTrue(view.stale)
+    }
+
+    /** Review 4: a tap opens the market screen of the app's own origin, not the dashboard start page. */
+    @Test fun aTapOpensTheMarketScreen() {
+        val intent = com.propig.app.widget.ui.WidgetActions.marketIntent(context)
+        assertEquals(com.propig.app.MainActivity.OPEN_MARKET, intent.action)
+        assertEquals("com.propig.app.MainActivity", intent.component!!.className)
+        assertEquals("https://propig-63524.firebaseapp.com/propig/market",
+            com.propig.app.MainActivity.marketUrl("https://propig-63524.firebaseapp.com/propig?x=1#top"))
+        assertEquals("https://propig-63524--pr151.web.app/propig/market",
+            com.propig.app.MainActivity.marketUrl("https://propig-63524--pr151.web.app"))
+    }
+
+    /** Review 5: with quotes kept, an offline list read or a failed refresh is still shown. */
+    @Test fun offlineAndFailedRefreshesAreShownOverKeptQuotes() = runTest {
+        GeuttunWidgets.storeMarket(context, "uid-a", snapshot().toString(), now)
+        TestGraph.source.offline = true
+        WidgetRepository.refresh(context, setOf("market"), onlyInstalled = false)
+        val offline = (WidgetRepository.marketState(context, 1) as WidgetState.Ready).data
+        assertTrue(offline.offline && offline.hasQuotes)
+        TestGraph.source.offline = false
+        // Some quotes arrived but one item did not: the refresh is reported as failed and the rest are kept.
+        val partial = snapshot(failed = true, quotes = listOf(quote("KOSPI", 2520.0, 0.1)))
+        assertTrue(GeuttunWidgets.storeMarket(context, "uid-a", partial.toString(), now))
+        val view = (WidgetRepository.marketState(context, 1) as WidgetState.Ready).data
+        assertTrue(view.failed && !view.offline)
+        assertEquals(2520.0, stored().quote("KOSPI")!!.close, 0.0)
+        assertEquals(71200.0, stored().quote("005930")!!.close, 0.0)
     }
 
     @Test fun textsUseSymbolsNotOnlyColour() {

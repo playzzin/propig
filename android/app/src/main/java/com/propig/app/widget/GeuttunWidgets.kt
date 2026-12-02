@@ -49,12 +49,9 @@ object GeuttunWidgets {
 
     /** Stores a dashboard snapshot for the confirmed account. Returns false when it is ignored. */
     fun storeMarket(context: Context, uid: String?, json: String, now: Long): Boolean {
-        val store = WidgetStore(context)
-        if (uid == null || store.owner() != uid) return false
+        if (uid == null) return false
         val next = runCatching { MarketLogic.sanitize(org.json.JSONObject(json), now) }.getOrNull() ?: return false
-        val merged = MarketLogic.merge(store.marketSnapshot(uid), next)
-        store.putEntry("market", CacheEntry(uid, now, false, null, merged.toJson()))
-        return true
+        return WidgetStore(context).updateMarket(uid, now) { previous -> MarketLogic.merge(previous, next) }
     }
 
     /** Device ID (adopting the dashboard's earlier WebView ID once) plus the native version for the device entry. */

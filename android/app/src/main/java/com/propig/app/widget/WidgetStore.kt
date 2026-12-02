@@ -147,11 +147,30 @@ class WidgetStore(context: Context) {
         cache.edit().putString("cache.$scope", entry.toJson().toString()).commit()
     }
 
-    /** Keeps the last good payload and marks it offline or failed. */
-    fun markFailure(scope: String, uid: String, offline: Boolean, error: String?) {
-        val previous = entry(scope, uid)
-        putEntry(scope, CacheEntry(uid, previous?.fetchedAt ?: 0, offline, error, previous?.payload))
+    /**
+     * Keeps the last good payload and marks it offline or failed. A late failure of another account's read never
+     * touches the cache: only the account the dashboard confirmed, and only over its own (or no) entry.
+     */
+    fun markFailure(scope: String, uid: String, offline: Boolean, error: String?) = synchronized(LOCK) {
+        val raw = cache.getString("cache.$scope", null)?.let { runCatching { CacheEntry.fromJson(JSONObject(it)) }.getOrNull() }
+        if ((raw != null && raw.uid != uid) || !ownedBy(uid)) return@synchronized
+        putEntry(scope, CacheEntry(uid, raw?.fetchedAt ?: 0, offline, error, raw?.payload))
     }
+
+    /** True when [uid] is the dashboard's confirmed account (or no dashboard confirmed one, as in the 1.1 host). */
+    private fun ownedBy(uid: String): Boolean = owner().let { it == null || it == uid }
+
+    /**
+     * Read-modify-write of the 관심 종목 snapshot against the value stored at this moment, so a dashboard publish and a
+     * list read that overlap never drop each other's quotes or list. Ignored unless [uid] is the confirmed account.
+     */
+    fun updateMarket(uid: String, now: Long, offline: Boolean = false, change: (MarketSnapshot?) -> MarketSnapshot?): Boolean =
+        synchronized(LOCK) {
+            if (owner() != uid) return@synchronized false
+            val next = change(marketSnapshot(uid)) ?: return@synchronized false
+            putEntry("market", CacheEntry(uid, now, offline, null, next.toJson()))
+            true
+        }
 
     /** A short message (for example 저장하지 못했어요) shown on the widget for ten minutes. */
     fun putNotice(scope: String, uid: String, text: String, at: Long) {

@@ -133,6 +133,19 @@ class GeuttunWidgetHostTest {
         val scheduled = com.propig.app.widget.GeuttunMessagingService.handle(context,
             mapOf("kind" to "geuttun-widget-refresh", "scopes" to "todo,summary", "at" to System.currentTimeMillis().toString()))
         assertEquals(setOf("todo", "habit"), scheduled)
+        // Wait on state, not only on the screen: first the refresh worker must have stored the pushed task. If it
+        // never does, the failure names the worker state and the cache (push → WorkManager → data source).
+        waitUntil("the push refresh stored the new to-do", {
+            val infos = androidx.work.WorkManager.getInstance(context).getWorkInfosForUniqueWork("geuttun-widgets-refresh-habit-todo").get()
+            "work=" + infos.joinToString { "${it.state}(attempt ${it.runAttemptCount})" } +
+                " cached=" + WidgetStore(context).todos("widget-qa")?.map { it.id }
+        }) { WidgetStore(context).todos("widget-qa")?.any { it.id == "t7" } == true }
+        // Then the host. On API 30 a Glance list is a RemoteViews collection whose rows can lag behind the header the
+        // host already redrew; log it and redraw once, as the next update would, before failing.
+        if (!showsText(todo, "푸시로 온 할 일", 10_000)) {
+            android.util.Log.w("GeuttunWidgetHostTest", "Stored t7 but the host list still shows: ${shownTexts(todo)}; redrawing once")
+            runBlocking { WidgetUpdater.update(context, setOf(WidgetKind.TODO)) }
+        }
         waitForText(todo, "푸시로 온 할 일")
         SystemClock.sleep(1_500)
         var memoText = ""
@@ -263,6 +276,11 @@ class GeuttunWidgetHostTest {
                 GeuttunWidgets.storeMarket(context, "widget-qa", marketJson(saturday - 20 * 3_600_000L), saturday)
             } to "오래된 시세"),
             "refresh-failed" to ({ GeuttunWidgets.storeMarket(context, "widget-qa", failedRefresh, saturday) } to "새 시세 실패"), // 4x2 short form
+            // Review 5: quotes kept, but the last list read had no network.
+            "offline" to ({
+                GeuttunWidgets.storeMarket(context, "widget-qa", marketJson(saturday - 3_600_000L), saturday)
+                store.markFailure("market", "widget-qa", offline = true, error = null)
+            } to "오프라인"),
             "signed-out" to ({ WidgetGraph.account = { null } } to "로그인이 필요해요"),
         )
         try {
@@ -277,6 +295,21 @@ class GeuttunWidgetHostTest {
             }
         } finally {
             WidgetGraph.account = { "widget-qa" }
+        }
+
+        // Review 4: a tap opens the app's market screen (it fetches quotes even without 국내 증시 on the dashboard).
+        // Last, because the opened app may confirm another account and clear the widget cache.
+        val tapped = bind(WidgetKind.MARKET, 250, 250)
+        waitForText(tapped, "관심 종목")
+        val monitor = instrumentation.addMonitor("com.propig.app.MainActivity", null, false)
+        try {
+            click(tapped, "관심 종목")
+            val opened = instrumentation.waitForMonitorWithTimeout(monitor, 15_000)
+            assertNotNull("Tapping 관심 종목 opens the app", opened)
+            assertEquals("the market screen is requested", MainActivity.OPEN_MARKET, opened.intent.action)
+            opened.finish()
+        } finally {
+            instrumentation.removeMonitor(monitor)
         }
     }
 
@@ -333,6 +366,33 @@ class GeuttunWidgetHostTest {
         if (view is TextView) into += view
         if (view is ViewGroup) for (i in 0 until view.childCount) texts(view.getChildAt(i), into)
         return into
+    }
+
+    private fun shownTexts(view: AppWidgetHostView): String {
+        var seen = ""
+        instrumentation.runOnMainSync { seen = texts(view).filter { it.isShown }.joinToString(" | ") { it.text } }
+        return seen
+    }
+
+    private fun showsText(view: AppWidgetHostView, text: String, millis: Long): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + millis
+        while (SystemClock.elapsedRealtime() < deadline) {
+            var found = false
+            instrumentation.runOnMainSync { found = texts(view).any { it.isShown && it.text.toString().contains(text) } }
+            if (found) return true
+            SystemClock.sleep(150)
+        }
+        return false
+    }
+
+    /** Waits for a state condition; the failure message carries [describe] so a timeout says where it stopped. */
+    private fun waitUntil(what: String, describe: () -> String, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (condition()) return
+            SystemClock.sleep(150)
+        }
+        fail("Timed out waiting until $what: ${describe()}")
     }
 
     private fun waitForText(view: AppWidgetHostView, text: String) {

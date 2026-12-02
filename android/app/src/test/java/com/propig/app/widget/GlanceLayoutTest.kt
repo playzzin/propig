@@ -183,8 +183,8 @@ class GlanceLayoutTest {
     ) + (4..6).map { MarketRow(WatchItem("00000$it", "종목$it", "stock"), MarketQuote("00000$it", 1000.0 * it, 0.1, "2026-12-01", TestGraph.NOW)) }
         .take((count - 3).coerceAtLeast(0))
 
-    private fun market(rows: List<MarketRow> = marketRows(), stale: Boolean = false, failed: Boolean = false, open: Boolean = true) =
-        WidgetState.Ready(MarketView(rows, rows.mapNotNull { it.quote?.quotedAt }.minOrNull(), stale, failed, open), false, TestGraph.NOW)
+    private fun market(rows: List<MarketRow> = marketRows(), stale: Boolean = false, failed: Boolean = false, open: Boolean = true, offline: Boolean = false) =
+        WidgetState.Ready(MarketView(rows, rows.mapNotNull { it.quote?.quotedAt }.minOrNull(), stale, failed, open, offline), offline, TestGraph.NOW)
 
     @Test fun marketSizes() {
         render(WidgetSize.SMALL_SIZE, { MarketContent(context, palette(), WidgetSize.SMALL, market(), TestGraph.NOW) }) {
@@ -237,8 +237,15 @@ class GlanceLayoutTest {
                 onNode(hasText("장 마감")).assertExists()
             }
             render(size, { MarketContent(context, palette(), kind, market(failed = true), TestGraph.NOW) }) {
-                onNode(hasText(if (kind == WidgetSize.WIDE) "새 시세 실패" else "새 시세를 받지 못했어요")).assertExists()
+                onNode(hasText(if (kind == WidgetSize.LARGE) "새 시세를 받지 못했어요" else "새 시세 실패")).assertExists()
                 onAllNodes(hasText("장 마감")).assertCountEquals(0)
+            }
+        }
+        // Review 5: kept quotes with an offline list read and a failed refresh still say so.
+        for ((kind, size) in sizes - WidgetSize.SMALL) {
+            render(size, { MarketContent(context, palette(), kind, market(offline = true, failed = true), TestGraph.NOW) }) {
+                onNode(hasText("오프라인")).assertExists()
+                onNode(hasTextEqualTo("코스피")).assertExists()
             }
         }
         // 2×1 keeps the quote; its description carries the time and the market state.

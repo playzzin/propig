@@ -17,6 +17,8 @@ class FakeSource : WidgetDataSource {
     /** The account's 관심 종목 list (`propigStore/marketView`). There is deliberately no quote call to fake. */
     var watchlist = MarketLogic.watchlist(null)
     var watchlistReads = 0
+    /** Runs while the list read is in flight (another publish, a sign-out); may throw to fail the read. */
+    var duringWatchlistRead: (suspend () -> Unit)? = null
     val writes = mutableListOf<String>()
     val missing = mutableSetOf<String>()
     /** Memo appends already applied, keyed by queue action ID (the server's receipt documents). */
@@ -42,7 +44,13 @@ class FakeSource : WidgetDataSource {
     override suspend fun habits(uid: String, date: String) = network().let { Fetched(habitDay.copy(date = date), false) }
     override suspend fun memos(uid: String) = network().let { Fetched(memos.toList(), false) }
     override suspend fun weather(uid: String, now: Long) = network().let { Fetched(weather, false) }
-    override suspend fun marketWatchlist(uid: String) = network().let { watchlistReads++; Fetched(watchlist, false) }
+    override suspend fun marketWatchlist(uid: String): Fetched<List<WatchItem>> {
+        network()
+        watchlistReads++
+        val list = watchlist
+        duringWatchlistRead?.invoke()
+        return Fetched(list, false)
+    }
 
     override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) {
         network()
@@ -88,7 +96,7 @@ object TestGraph {
         source.tasks.clear(); source.memos.clear(); source.writes.clear(); source.missing.clear(); source.receipts.clear()
         source.loseNextReply = false; source.writeDelay = 0
         source.habitDay = HabitDay("", emptyList(), emptySet(), emptySet())
-        source.watchlist = MarketLogic.watchlist(null); source.watchlistReads = 0
+        source.watchlist = MarketLogic.watchlist(null); source.watchlistReads = 0; source.duringWatchlistRead = null
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }
         WidgetGraph.clock = { NOW }

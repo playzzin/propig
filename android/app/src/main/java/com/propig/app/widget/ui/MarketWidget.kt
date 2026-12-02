@@ -55,7 +55,8 @@ class MarketWidgetReceiver : GeuttunWidgetReceiver() {
 
 @Composable
 fun MarketContent(context: Context, palette: WidgetPalette, size: WidgetSize, state: WidgetState<MarketView>, now: Long) {
-    val open = WidgetActions.openApp(context)
+    // Always the market screen: it fetches quotes even when 국내 증시 is hidden or not installed on the dashboard.
+    val open = WidgetActions.openMarket(context)
     val retry = WidgetActions.refresh(setOf("market"))
     val ready = state as? WidgetState.Ready<MarketView>
     val view = ready?.data
@@ -82,10 +83,10 @@ fun MarketContent(context: Context, palette: WidgetPalette, size: WidgetSize, st
         val status = MarketText.status(context, view, now)
         val tone = when {
             view.failed -> palette.danger
-            view.stale -> palette.warning
+            view.offline || view.stale -> palette.warning
             else -> palette.textSecondary
         }
-        val emphasis = if (view.failed || view.stale) FontWeight.Bold else FontWeight.Medium
+        val emphasis = if (status.flags.isNotEmpty()) FontWeight.Bold else FontWeight.Medium
         when (size) {
             WidgetSize.SQUARE -> Column(
                 modifier = GlanceModifier.fillMaxSize().clickable(open)
@@ -105,8 +106,8 @@ fun MarketContent(context: Context, palette: WidgetPalette, size: WidgetSize, st
             ) {
                 // One line for both: a stale or failed flag takes the title's place so the time and 장 마감 still fit.
                 Row(modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(status.flag?.let(MarketText::short) ?: "관심 종목", maxLines = 1,
-                        style = TextStyle(color = if (status.flag != null) tone else palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold))
+                    Text(status.flags.firstOrNull()?.let(MarketText::short) ?: "관심 종목", maxLines = 1,
+                        style = TextStyle(color = if (status.flags.isNotEmpty()) tone else palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold))
                     Spacer(GlanceModifier.defaultWeight())
                     Text(status.rest, maxLines = 1, style = TextStyle(color = tone, fontSize = 11.sp, fontWeight = emphasis))
                 }
@@ -199,27 +200,33 @@ private fun WidgetPalette.trend(change: Double?): ColorProvider = when {
 
 /** Texts of the 관심 종목 widget, kept apart from the layout for the unit tests. */
 object MarketText {
-    /** [lines] for the narrow 2×2 layout, [joined] for one line; [flag] (오래된 시세, 새 시세 실패) and [rest] for 4×2. */
-    data class Status(val lines: List<String>, val flag: String? = null) {
-        val joined get() = lines.joinToString(" · ")
-        val rest get() = (if (flag != null) lines.drop(1) else lines).joinToString(" · ")
+    /**
+     * [flags] (오프라인, 새 시세를 받지 못했어요, 오래된 시세), the receive [time] and 장 마감. [lines] for the narrow
+     * 2×2 layout, [joined] for one line, and for 4×2 the first flag in the title's place with [rest] beside it.
+     */
+    data class Status(val flags: List<String>, val time: String?, val closed: Boolean) {
+        private val tail get() = listOfNotNull(time, if (closed) "장 마감" else null)
+        val lines get() = listOfNotNull(flags.joinToString(" · ", transform = MarketText::short).ifEmpty { null }) + tail
+        val joined get() = (flags + tail).joinToString(" · ")
+        val rest get() = (flags.drop(1).map(MarketText::short) + tail).joinToString(" · ")
     }
 
     const val FAILED = "새 시세를 받지 못했어요"
     const val STALE = "오래된 시세"
+    const val OFFLINE = "오프라인"
 
-    /** The 4×2 title-sized form of a flag. */
+    /** The short form of a flag for narrow places. */
     fun short(flag: String) = if (flag == FAILED) "새 시세 실패" else flag
 
     /** `오후 3:12 기준` (another day: `12/1 오후 3:12 기준`), with 오래된 시세, 새 시세 실패 and 장 마감 when they apply. */
     fun status(context: Context, view: MarketView, now: Long): Status {
         val time = view.quotedAt?.let { "${received(context, it, now)} 기준" }
-        val flag = when {
-            view.failed -> FAILED
-            view.stale -> STALE
-            else -> null
-        }
-        return Status(listOfNotNull(flag, time, if (view.open) null else "장 마감"), flag)
+        val flags = listOfNotNull(
+            if (view.offline) OFFLINE else null,
+            if (view.failed) FAILED else null,
+            if (view.stale) STALE else null,
+        )
+        return Status(flags, time, !view.open)
     }
 
     fun received(context: Context, time: Long, now: Long): String {
@@ -242,5 +249,5 @@ object MarketText {
     }
 
     fun describe(rows: List<MarketRow>, status: Status): String =
-        (listOf("관심 종목") + rows.map(::row) + status.lines).joinToString(". ")
+        (listOf("관심 종목") + rows.map(::row) + status.joined).joinToString(". ")
 }

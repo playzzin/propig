@@ -15,7 +15,7 @@ const tempPath = path.join(tmpdir(), `mobileMarketSnapshot-${Date.now()}.mjs`);
 await writeFile(tempPath, outputText, 'utf8');
 
 try {
-  const { buildMobileMarketSnapshot, nativeMarketPayload } = await import(pathToFileURL(tempPath).href);
+  const { buildMobileMarketSnapshot, nativeMarketPayload, receivedAt } = await import(pathToFileURL(tempPath).href);
   const kospi = { kind: 'index', code: 'KOSPI', name: '코스피' };
   const kosdaq = { kind: 'index', code: 'KOSDAQ', name: '코스닥' };
   const samsung = { kind: 'stock', code: '005930', name: '삼성전자', market: 'KOSPI', isin: 'KR7005930003' };
@@ -33,9 +33,9 @@ try {
   ], at);
   assert.deepEqual(ready, {
     watchlist: [{ code: '005930', name: '삼성전자', kind: 'stock' }, { code: 'KOSPI', name: '코스피', kind: 'index' }, { code: 'KOSDAQ', name: '코스닥', kind: 'index' }],
-    quotes: [{ code: '005930', close: 71200, change: 1.71, date: '2026-12-01' }, { code: 'KOSPI', close: 2512.34, change: 0.52, date: '2026-12-01' }],
+    quotes: [{ code: '005930', close: 71200, change: 1.71, date: '2026-12-01', quotedAt: at }, { code: 'KOSPI', close: 2512.34, change: 0.52, date: '2026-12-01', quotedAt: at }],
     quotedAt: at,
-    failed: false,
+    failed: true, // 코스닥 요청이 실패했다: 받은 시세는 넘기되 '새로 받지 못함'을 알린다.
   });
 
   // 지수를 고르면 목록이 겹치지 않는다. 받는 중인 종목은 시세 없이 목록에만 있다(관심 목록 변경).
@@ -65,11 +65,34 @@ try {
     assert.ok(!text.includes(forbidden), `payload must not contain ${forbidden}: ${text}`);
   }
   assert.deepEqual(Object.keys(payload).sort(), ['failed', 'quotedAt', 'quotes', 'watchlist']);
+  assert.ok(!JSON.stringify(payload.quotes).includes('url'));
   assert.deepEqual(payload.watchlist.flatMap(Object.keys).filter((key, i, all) => all.indexOf(key) === i).sort(), ['code', 'kind', 'name']);
-  assert.deepEqual(payload.quotes.flatMap(Object.keys).filter((key, i, all) => all.indexOf(key) === i).sort(), ['change', 'close', 'code', 'date']);
+  assert.deepEqual(payload.quotes.flatMap(Object.keys).filter((key, i, all) => all.indexOf(key) === i).sort(), ['change', 'close', 'code', 'date', 'quotedAt']);
   assert.deepEqual(payload, ready);
 
-  console.log('mobile market snapshot: 6 checks passed (order, watch-list change, failure, key/token-free payload)');
+  // 회귀(리뷰 3): 종목을 바꿔 다시 게시해도 다시 받지 않은 지수의 조회 시각은 그대로다.
+  const kospiResult = { instrument: kospi, status: 'ready', bars: [bar('2026-12-01', 2512.34, 0.52)] };
+  const old = at - 13 * 3_600_000;
+  const first = buildMobileMarketSnapshot([samsung, kospi, kosdaq], [null, kospiResult, null], old, result => receivedAt(result, old));
+  const hynix = { kind: 'stock', code: '000660', name: 'SK하이닉스', market: 'KOSPI', isin: null };
+  const hynixResult = { instrument: hynix, status: 'ready', bars: [bar('2026-12-01', 150000, -0.3)] };
+  const second = buildMobileMarketSnapshot([hynix, kospi, kosdaq], [hynixResult, kospiResult, null], at, result => receivedAt(result, at));
+  assert.equal(first.quotes.find(quote => quote.code === 'KOSPI').quotedAt, old);
+  assert.equal(second.quotes.find(quote => quote.code === 'KOSPI').quotedAt, old, 'the index was not fetched again');
+  assert.equal(second.quotes.find(quote => quote.code === '000660').quotedAt, at);
+
+  // 회귀(리뷰 5): 빈 응답이나 잘못된 마지막 봉은 성공이 아니다. 일부만 받아도 실패를 알린다.
+  const empty = buildMobileMarketSnapshot([kospi, kosdaq], [
+    { instrument: kospi, status: 'ready', bars: [] },
+    { instrument: kosdaq, status: 'ready', bars: [{ date: 'bad', close: 1, change: 0 }] },
+  ], at);
+  assert.deepEqual([empty.quotes.length, empty.failed], [0, true]);
+  const partial = buildMobileMarketSnapshot([kospi, kosdaq], [kospiResult, { instrument: kosdaq, status: 'ready', bars: [] }], at);
+  assert.deepEqual([partial.quotes.map(quote => quote.code), partial.failed], [['KOSPI'], true]);
+  const allGood = buildMobileMarketSnapshot([kospi, kosdaq], [kospiResult, { instrument: kosdaq, status: 'ready', bars: [bar('2026-12-01', 700, 0)] }], at);
+  assert.equal(allGood.failed, false);
+
+  console.log('mobile market snapshot: 9 checks passed (order, watch-list change, failure, key/token-free payload, per-quote receive time, empty or partial refresh)');
 } finally {
   await rm(tempPath, { force: true });
 }
