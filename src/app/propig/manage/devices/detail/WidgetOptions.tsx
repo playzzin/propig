@@ -3,7 +3,14 @@
 import { useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import manifest from '@/styles/geuttun/manifest.json';
-import { canRequestWidgetTheme, type ChangeRequestRecord, type WidgetChanges } from '@/lib/geuttunChangeRequests';
+import {
+  ANDROID_WIDGET_ITEM_LABELS,
+  WIDGET_OPACITY_RANGE,
+  androidWidgetItems,
+  canRequestWidgetTheme,
+  type ChangeRequestRecord,
+  type WidgetChanges,
+} from '@/lib/geuttunChangeRequests';
 import type { DeviceRecord, DeviceWidgetRecord } from '@/lib/geuttunDevices';
 import {
   GEUTTUN_THEME_IDS,
@@ -35,14 +42,18 @@ interface Props {
  * What the form starts from: the pending request's values over the copy. The theme override is
  * computed the way devices apply a change (a partial change keeps the copy's other key).
  */
-function startValues(widget: DeviceWidgetRecord, open: ChangeRequestRecord | null) {
+function startValues(widget: DeviceWidgetRecord, open: ChangeRequestRecord | null, android: boolean) {
   const changes = (open?.changes ?? {}) as WidgetChanges;
   const override = overrideAfterChange(widget.themeOverride, changes.themeOverride);
+  const items = changes.items ?? widget.items;
+  // Android widgets show sections from a fixed vocabulary per kind; older copies also reported
+  // size and theme tokens, which are not choices.
+  const vocabulary = androidWidgetItems(widget.kind);
   return {
     opacity: changes.opacity ?? widget.opacity,
     topmost: (changes.layer ?? widget.layer) === 'topmost',
     locked: changes.locked ?? widget.locked,
-    items: changes.items ?? widget.items,
+    items: android ? vocabulary.filter(item => items.includes(item)) : items,
     theme: override.theme ?? '',
     accent: override.accent ?? '',
   };
@@ -58,7 +69,8 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
   // Snapshot of what the form showed when editing started, and the fields the user touched since.
   // Only touched fields that differ from the snapshot are sent; values that arrive meanwhile from
   // another tab are left to the merge in the transaction.
-  const [initial, setInitial] = useState(() => startValues(widget, open));
+  const android = device.kind === 'android';
+  const [initial, setInitial] = useState(() => startValues(widget, open, android));
   const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
   const touch = (...fields: string[]) => setTouched(previous => new Set([...previous, ...fields]));
   const [opacity, setOpacity] = useState(initial.opacity);
@@ -71,7 +83,8 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
-  const android = device.kind === 'android';
+  const opacityRange = WIDGET_OPACITY_RANGE[android ? 'android' : 'windows'];
+  const vocabulary = androidWidgetItems(widget.kind);
   const themeAllowed = canRequestWidgetTheme(device.capabilities);
   const busy = open?.status === 'applying';
   const name = widgetLabels[widget.kind] ?? widget.kind;
@@ -117,7 +130,7 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
     try {
       const result = await sendWidgetRequest(uid, device.id, widget, edits);
       // Show and edit from what the transaction actually stored (other tabs' fields included).
-      const stored = startValues(widget, { changes: result.changes } as ChangeRequestRecord);
+      const stored = startValues(widget, { changes: result.changes } as ChangeRequestRecord, android);
       setInitial(stored);
       setOpacity(stored.opacity);
       setTopmost(stored.topmost);
@@ -144,6 +157,14 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
     touch('theme');
   }
 
+  function toggleAndroidItem(item: string, shown: boolean) {
+    const next = new Set(items);
+    if (shown) next.add(item);
+    else next.delete(item);
+    setItems(vocabulary.filter(entry => next.has(entry)));
+    touch('items');
+  }
+
   function addItem() {
     const value = newItem.trim();
     if (!value || !ITEM.test(value) || items.includes(value) || items.length >= 32) return;
@@ -163,7 +184,7 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
 
       <label className={styles.rangeField}>
         <span>불투명도 <output>{opacity}%</output></span>
-        <input type="range" min={10} max={100} step={5} value={opacity} onChange={event => { setOpacity(Number(event.target.value)); touch('opacity'); }} />
+        <input type="range" min={opacityRange.min} max={opacityRange.max} step={5} value={opacity} onChange={event => { setOpacity(Number(event.target.value)); touch('opacity'); }} />
       </label>
 
       {!android ? (
@@ -173,6 +194,20 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
         </div>
       ) : null}
 
+      {android ? (
+        <fieldset className={styles.fieldset}>
+          <legend>표시 항목</legend>
+          {vocabulary.length ? (
+            <div className={styles.checkRow}>
+              {vocabulary.map(item => (
+                <label key={item}>
+                  <input type="checkbox" checked={items.includes(item)} onChange={event => toggleAndroidItem(item, event.target.checked)} /> {ANDROID_WIDGET_ITEM_LABELS[item] ?? item}
+                </label>
+              ))}
+            </div>
+          ) : <p className={styles.note}>이 Android 위젯에는 고를 표시 항목이 없습니다.</p>}
+        </fieldset>
+      ) : (
       <fieldset className={styles.fieldset}>
         <legend>표시 항목</legend>
         {items.length ? (
@@ -194,6 +229,7 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
         </div>
         {itemProblem ? <p className={`${styles.message} ${styles.error}`}>{itemProblem}</p> : null}
       </fieldset>
+      )}
 
       <fieldset className={styles.fieldset} disabled={!themeAllowed}>
         <legend>위젯 테마 덮어쓰기</legend>

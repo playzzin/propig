@@ -19,9 +19,13 @@ class GeuttunMessagingService : FirebaseMessagingService() {
     companion object {
         const val KIND = "geuttun-widget-refresh"
 
-        /** Returns the data scopes that were scheduled, for tests. */
+        /**
+         * Returns the data scopes that were scheduled, for tests. `settings` (stage 4, sent only to the device a change
+         * request is for) starts the apply loop instead of a data read.
+         */
         fun handle(context: android.content.Context, data: Map<String, String>): Set<String> {
             if (data["kind"] != KIND) return emptySet()
+            if (RefreshScopes.settings(data["scopes"])) WidgetWork.settings(context.applicationContext)
             val scopes = RefreshScopes.parse(data["scopes"])
             WidgetWork.refresh(context.applicationContext, scopes)
             return scopes

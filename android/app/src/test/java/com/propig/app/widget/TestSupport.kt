@@ -93,6 +93,10 @@ class FakeSource : WidgetDataSource {
 object TestGraph {
     var uid: String? = "uid-a"
     val source = FakeSource()
+    /** Stage 4 change requests; replaced for every test. */
+    var settings = FakeSettingsBackend()
+    /** Widgets on the (fake) home screen: appWidgetId to kind. */
+    val placed = linkedMapOf<Int, WidgetKind>()
 
     fun install(): Context {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -112,6 +116,23 @@ object TestGraph {
         WidgetGraph.clock = { NOW }
         rechecks = 0
         WidgetGraph.marketRecheck = { rechecks++ }
+        settings = FakeSettingsBackend()
+        placed.clear()
+        WidgetGraph.settings = { settings }
+        WidgetGraph.instances = { ctx -> placed.map { (id, kind) -> WidgetInstance(kind, id, 250, 110, WidgetStore(ctx).config(id)) } }
+        // Uploads local widget edits like DeviceRegistry: a changed copy goes up at version + 1.
+        WidgetGraph.syncWidgets = { ctx ->
+            val pendingResults = WidgetStore(ctx).journal(uid).mapNotNull { it.widgetId }.toSet()
+            for (instance in WidgetGraph.instances(ctx)) {
+                if (instance.documentId in pendingResults) continue
+                val stored = settings.widgets[instance.documentId]
+                if (stored == null || !DeviceRegistry.sameCopy(stored, instance.content())) {
+                    val version = (stored?.get("version") as Number?)?.toLong() ?: 0
+                    settings.widgets[instance.documentId] = (instance.content() + ("version" to version + 1)).toMutableMap()
+                }
+            }
+            true
+        }
         WidgetStore(context).setOwner("uid-a")
         WidgetStore(context).clearAccountData()
         return context

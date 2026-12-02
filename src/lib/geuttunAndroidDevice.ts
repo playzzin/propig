@@ -8,7 +8,9 @@ import { getDashboardPlatform, readNativeAndroidDevice } from '@/app/propig/_lib
 const HEARTBEAT_MS = 60 * 1000;
 const STORAGE_PREFIX = 'geuttun.device.android.';
 const ANDROID_CAPABILITIES = ['dashboard', 'home-widgets'];
-// Same list as DeviceRegistry.kt so the two writers do not flip the value.
+// Written only when the dashboard creates the entry before the native registry does. Afterwards the native app
+// (DeviceRegistry.kt) owns `capabilities`: it adds `widget-theme` once it applies widget themes (stage 4), and a
+// heartbeat must not take that away.
 const NATIVE_CAPABILITIES = ['dashboard', 'home-widgets', 'push'];
 
 export interface AndroidDeviceReport {
@@ -58,14 +60,13 @@ export async function reportAndroidDevice(db: Firestore, uid: string, deviceId: 
     reportedName: report.reportedName,
     appVersion: report.appVersion,
     osVersion: report.osVersion,
-    capabilities: nativeWidgets ? NATIVE_CAPABILITIES : ANDROID_CAPABILITIES,
     // The native app reports widgetCount with the widget copies; an older APK has none.
-    ...(nativeWidgets ? {} : { widgetCount: 0 }),
+    ...(nativeWidgets ? {} : { widgetCount: 0, capabilities: ANDROID_CAPABILITIES }),
     lastSeenAt: serverTimestamp(),
   };
   const existing = await getDoc(ref);
   if (existing.exists()) await updateDoc(ref, fields);
-  else await setDoc(ref, { ...fields, createdAt: serverTimestamp() });
+  else await setDoc(ref, { ...fields, capabilities: nativeWidgets ? NATIVE_CAPABILITIES : ANDROID_CAPABILITIES, createdAt: serverTimestamp() });
 }
 
 let activeUid: string | null = null;

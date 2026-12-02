@@ -3,14 +3,16 @@ package com.propig.app.widget.ui
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
-import androidx.annotation.ColorRes
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.color.ColorProvider
 import androidx.glance.unit.ColorProvider
 import com.propig.app.R
+import com.propig.app.widget.ResolvedTheme
+import com.propig.app.widget.ThemeRules
 import com.propig.app.widget.WidgetConfig
+import com.propig.app.widget.WidgetStore
 import com.propig.app.widget.WidgetTheme
 
 /**
@@ -41,29 +43,45 @@ data class WidgetPalette(
 )
 
 object WidgetPalettes {
+    /**
+     * 휴대폰 배경색 (Android 12+) draws the dynamic palette. Otherwise the 그뚠 theme is chosen in the contract's
+     * order: the widget override, the device layer, then the account default ([ThemeRules.resolve]). When no layer
+     * picks a theme, Android follows the system: paper by day, neon-glass at night. Accents come only from the
+     * manifest's allowed list for the drawn theme ([GeuttunTokens]).
+     */
     fun of(context: Context, config: WidgetConfig): WidgetPalette {
         val alpha = config.opacity.coerceIn(WidgetConfig.MIN_OPACITY, 100) / 100f
-        return if (config.theme == WidgetTheme.DEVICE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dynamic(context, alpha)
-        else tokens(context, alpha)
+        if (config.theme == WidgetTheme.DEVICE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return dynamic(context, alpha)
+        val store = WidgetStore(context)
+        val uid = store.owner()
+        return themed(ThemeRules.resolve(config.themeOverride, store.deviceSettings(uid)?.choice, store.accountTheme(uid)), alpha)
     }
 
-    private fun tokens(context: Context, alpha: Float): WidgetPalette {
-        fun pair(@ColorRes day: Int, @ColorRes night: Int, a: Float = 1f) =
-            ColorProvider(day = Color(context.getColor(day)).copy(alpha = a), night = Color(context.getColor(night)).copy(alpha = a))
+    /** Colours of one theme with an allowed accent (null: the theme's own accent). */
+    fun colors(theme: String, accent: String?): GeuttunThemeColors {
+        val tokens = GeuttunTokens.themes.getValue(theme)
+        return accent?.let { tokens.accents[it] } ?: tokens.colors
+    }
+
+    fun themed(resolved: ResolvedTheme, alpha: Float): WidgetPalette {
+        val day = colors(resolved.theme ?: ThemeRules.DAY_THEME, resolved.dayAccent)
+        val night = colors(resolved.theme ?: ThemeRules.NIGHT_THEME, resolved.nightAccent)
+        fun pair(pick: (GeuttunThemeColors) -> Int, a: Float = 1f) =
+            ColorProvider(day = Color(pick(day)).copy(alpha = a), night = Color(pick(night)).copy(alpha = a))
         return WidgetPalette(
-            background = pair(R.color.geuttun_paper_surface, R.color.geuttun_neon_glass_surface, alpha),
-            surface = pair(R.color.geuttun_paper_surface_raised, R.color.geuttun_neon_glass_surface_raised),
-            text = pair(R.color.geuttun_paper_text, R.color.geuttun_neon_glass_text),
-            textSecondary = pair(R.color.geuttun_paper_text_secondary, R.color.geuttun_neon_glass_text_secondary),
-            accent = pair(R.color.geuttun_paper_accent, R.color.geuttun_neon_glass_accent),
-            onAccent = pair(R.color.geuttun_paper_on_accent, R.color.geuttun_neon_glass_on_accent),
-            accentSoft = pair(R.color.geuttun_paper_accent_soft, R.color.geuttun_neon_glass_accent_soft),
-            border = pair(R.color.geuttun_paper_border_strong, R.color.geuttun_neon_glass_border_strong),
-            danger = pair(R.color.geuttun_paper_danger, R.color.geuttun_neon_glass_danger),
-            warning = pair(R.color.geuttun_paper_warning, R.color.geuttun_neon_glass_warning),
-            up = pair(R.color.geuttun_paper_danger, R.color.geuttun_neon_glass_danger),
-            down = pair(R.color.geuttun_paper_info, R.color.geuttun_neon_glass_info),
-            textPair = context.getColor(R.color.geuttun_paper_text) to context.getColor(R.color.geuttun_neon_glass_text),
+            background = pair({ it.surface }, alpha),
+            surface = pair({ it.surfaceRaised }),
+            text = pair({ it.text }),
+            textSecondary = pair({ it.textSecondary }),
+            accent = pair({ it.accent }),
+            onAccent = pair({ it.onAccent }),
+            accentSoft = pair({ it.accentSoft }),
+            border = pair({ it.borderStrong }),
+            danger = pair({ it.danger }),
+            warning = pair({ it.warning }),
+            up = pair({ it.danger }),
+            down = pair({ it.info }),
+            textPair = day.text to night.text,
         )
     }
 

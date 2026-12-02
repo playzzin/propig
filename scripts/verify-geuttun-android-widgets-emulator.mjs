@@ -44,12 +44,13 @@ const pushTarget = (overrides = {}) => ({ platform: 'android', token: fcmToken, 
 // DeviceRegistry.documentFields
 const device = (count) => ({
   schemaVersion: 1, kind: 'android', reportedName: 'sdk_gphone64_x86_64', appVersion: '1.2.0', osVersion: 'Android 11',
-  capabilities: ['dashboard', 'home-widgets', 'push'], widgetCount: count, lastSeenAt: serverTimestamp(),
+  capabilities: ['dashboard', 'home-widgets', 'push', 'widget-theme'], widgetCount: count, lastSeenAt: serverTimestamp(),
 });
-// WidgetInstance.fields
+// WidgetInstance.fields (stage 4: schemaVersion 2, items = shown sections, the web's theme override)
+const SECTIONS = { summary: ['todo', 'habit'], clock: ['date', 'weather', 'forecast'] };
 const widget = (kind, version, overrides = {}) => ({
-  schemaVersion: 1, kind, monitor: null, x: 0, y: 0, width: 250, height: 110, layer: 'desktop', locked: false,
-  opacity: 80, scale: 100, items: ['size-4x2', 'theme-geuttun'], themeOverride: {}, version, updatedAt: serverTimestamp(),
+  schemaVersion: 2, kind, monitor: null, x: 0, y: 0, width: 250, height: 110, layer: 'desktop', locked: false,
+  opacity: 80, scale: 100, items: SECTIONS[kind] ?? [], themeOverride: {}, version, updatedAt: serverTimestamp(),
   ...overrides,
 });
 
@@ -90,9 +91,15 @@ try {
   await allowed(first.commit(), 'native device and widget copies');
 
   // A changed widget bumps its version; removed widgets are deleted; the device update keeps createdAt.
+  // schemaVersion 2 copies are removed only in a commit that stamps widgetSyncAt (stage-1 prune protection).
+  const unstamped = writeBatch(mine);
+  unstamped.update(deviceRef, device(kinds.length - 1));
+  unstamped.delete(doc(deviceRef, 'widgets', 'android-14'));
+  await denied(unstamped.commit(), 'v2 copy removed without widgetSyncAt');
   const second = writeBatch(mine);
-  second.update(deviceRef, device(kinds.length - 1));
-  second.set(doc(deviceRef, 'widgets', 'android-10'), widget('todo', 2, { width: 110, items: ['size-2x2', 'theme-device'] }));
+  second.update(deviceRef, { ...device(kinds.length - 1), widgetSyncAt: serverTimestamp() });
+  second.set(doc(deviceRef, 'widgets', 'android-10'), widget('todo', 2, { width: 110 }));
+  second.set(doc(deviceRef, 'widgets', 'android-13'), widget('summary', 2, { items: ['habit'], themeOverride: { theme: 'calm', accent: 'sky' } }));
   second.delete(doc(deviceRef, 'widgets', 'android-14'));
   await allowed(second.commit(), 'resync');
   await denied(setDoc(doc(deviceRef, 'widgets', 'android-11'), widget('habit', 1)), 'unchanged version on update');
@@ -106,7 +113,7 @@ try {
   const saved = (await getDoc(deviceRef)).data();
   assert.equal(saved.widgetCount, kinds.length - 1, 'heartbeat keeps the native widget count');
   assert.equal(saved.appVersion, '1.2.0', 'native APK version, not "web"');
-  assert.deepEqual(saved.capabilities, ['dashboard', 'home-widgets', 'push']);
+  assert.deepEqual(saved.capabilities, ['dashboard', 'home-widgets', 'push', 'widget-theme']);
 
   // An older APK (no native bridge) still registers with the WebView fallback.
   const legacyId = hexId();

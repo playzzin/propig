@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug builds only. Cleartext is allowed solely for the Android emulator's alias of the host machine (10.0.2.2), where
+  scripts/check-android-settings-apply.sh runs the Firebase Auth and Firestore emulators. Release builds keep the
+  platform default (no cleartext).
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>

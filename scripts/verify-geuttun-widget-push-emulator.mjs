@@ -311,6 +311,79 @@ try {
   assert.equal(okSent.length, 0);
   assert.equal((await queueDoc(nextUser).get()).data().dueAt, T2 + 75_000);
   console.log('PASS retries: immediate throw, scheduled throw, device-level transient error re-queued and processed by the next sweep; 30s/60s/120s backoff then dropped; 45s slow sweep keeps 30s spacing per user');
+
+  // --- Stage 4: `settings` push to the requested Android device only ------------------
+  const T3 = 2_200_000_000_000;
+  const settingsUser = 'push-settings-' + randomUUID();
+  const phone = hexId(), tablet = hexId(), pc = hexId(), silent = hexId();
+  const phoneToken = token('phone'), tabletToken = token('tablet');
+  const deviceDoc = (id, kind) => db.doc(`users/${settingsUser}/devices/${id}`).set({ kind, schemaVersion: 1 });
+  await Promise.all([deviceDoc(phone, 'android'), deviceDoc(tablet, 'android'), deviceDoc(pc, 'windows'), deviceDoc(silent, 'android')]);
+  await db.doc(`users/${settingsUser}/pushTargets/${phone}`).set({ platform: 'android', token: phoneToken, appVersion: '1.3.0', updatedAt: at(1) });
+  await db.doc(`users/${settingsUser}/pushTargets/${tablet}`).set({ platform: 'android', token: tabletToken, appVersion: '1.3.0', updatedAt: at(2) });
+  const pending = { schemaVersion: 2, target: 'widget', widgetId: 'android-7', baseVersion: 3, changes: { opacity: 80, items: ['date'] }, status: 'pending', requestedAt: at(5) };
+  const settingsPush = (deviceId, before, after, clockFn, s = ok) => push.handleChangeRequestWrite(db, s, settingsUser, deviceId, before, after, clockFn);
+
+  okSent.length = 0;
+  assert.equal(await settingsPush(phone, undefined, pending, fixed(T3)), 'sent', 'a new pending request pushes at once');
+  assert.deepEqual(okSent.map(m => [m.token, m.data.scopes]), [[phoneToken, 'settings']], 'only the requested device, only settings');
+  assert.deepEqual(Object.keys(okSent[0].data).sort(), ['at', 'kind', 'scopes']);
+  assert.equal('notification' in okSent[0], false);
+  for (const secret of ['android-7', 'opacity', 'date', settingsUser, phone]) assert.equal(JSON.stringify(okSent).includes(secret), false, 'no request content: ' + secret);
+
+  // Transitions that do not newly wait for the device do not push; Windows devices never do.
+  okSent.length = 0;
+  for (const [label, before, after] of [
+    ['applying', pending, { ...pending, status: 'applying' }],
+    ['applied', { ...pending, status: 'applying' }, { ...pending, status: 'applied', appliedVersion: 4 }],
+    ['replaced', pending, { ...pending, status: 'replaced', replacedBy: 'next' }],
+    ['rejected', pending, { ...pending, status: 'rejected', reason: 'invalid' }],
+    ['deleted', pending, undefined],
+    ['pending edit', pending, { ...pending, baseVersion: 4 }],
+  ]) assert.equal(await settingsPush(phone, before, after, fixed(T3 + 60_000)), 'ignored', label);
+  assert.equal(await settingsPush(pc, undefined, pending, fixed(T3 + 60_000)), 'ignored', 'windows device polls instead');
+  assert.equal(await push.handleChangeRequestWrite(db, ok, settingsUser, 'not-a-device', undefined, pending, fixed(T3 + 60_000)), 'ignored');
+  assert.equal(okSent.length, 0);
+
+  // Inside the window a data change and a settings request merge: the data scope reaches every
+  // device, `settings` only the requested one.
+  assert.equal(await settingsPush(tablet, undefined, pending, fixed(T3 + 5_000)), 'queued');
+  assert.equal(await push.handleWidgetSourceWrite(db, ok, 'todo', settingsUser, undefined, todo, fixed(T3 + 6_000)), 'queued');
+  state = (await queueDoc(settingsUser).get()).data();
+  assert.deepEqual([state.pendingScopes, state.settingsDevices], [['todo', 'summary', 'settings'], [tablet]]);
+  // Earlier users' leftover queue entries are due too; look at this user's messages only.
+  const mineOnly = () => okSent.filter(m => m.token === phoneToken || m.token === tabletToken);
+  await push.flushDueWidgetRefreshes(db, fixed(T3 + 30_000), ok);
+  assert.deepEqual(Object.fromEntries(mineOnly().map(m => [m.token, m.data.scopes])), {
+    [phoneToken]: 'todo,summary', [tabletToken]: 'todo,summary,settings',
+  });
+  state = (await queueDoc(settingsUser).get()).data();
+  assert.deepEqual([state.pendingScopes, state.settingsDevices], [[], []]);
+
+  // A transient failure keeps the device list for the retry.
+  okSent.length = 0;
+  const failTablet = { async sendEach(messages) {
+    return { responses: messages.map(m => m.token === tabletToken ? { success: false, error: { code: 'messaging/internal-error' } } : { success: true }) };
+  } };
+  assert.equal(await settingsPush(tablet, undefined, pending, fixed(T3 + 100_000), failTablet), 'retry');
+  state = (await queueDoc(settingsUser).get()).data();
+  assert.deepEqual([state.pendingScopes, state.settingsDevices, state.attempts], [['settings'], [tablet], 1]);
+  await push.flushDueWidgetRefreshes(db, fixed(T3 + 130_000), ok);
+  assert.deepEqual(mineOnly().map(m => [m.token, m.data.scopes]), [[tabletToken, 'settings']], 'retry reaches the requested device only');
+
+  // A dead token of the requested device is removed; a device without a target is a no-op.
+  okSent.length = 0;
+  const deadTablet = { async sendEach(messages) {
+    return { responses: messages.map(() => ({ success: false, error: { code: 'messaging/registration-token-not-registered' } })) };
+  } };
+  assert.equal(await settingsPush(tablet, undefined, pending, fixed(T3 + 200_000), deadTablet), 'sent');
+  assert.equal((await db.doc(`users/${settingsUser}/pushTargets/${tablet}`).get()).exists, false, 'unregistered token removed');
+  assert.equal((await db.doc(`users/${settingsUser}/pushTargets/${phone}`).get()).exists, true, 'other device untouched');
+  assert.equal(await settingsPush(silent, undefined, pending, fixed(T3 + 300_000)), 'sent');
+  assert.equal(okSent.length, 0, 'no target, nothing sent');
+  assert.deepEqual(push.normalizeSettingsDevices([phone, 'bad', phone, tablet, 7]), [phone, tablet]);
+  assert.equal(push.encodeScopes(['settings', 'market', 'todo']), 'todo,market,settings');
+  console.log('PASS settings: pending request pushes settings to its Android device only, other transitions and Windows ignored, merged with data scopes in the window, retry keeps the device, dead token removed, no request content');
 } finally {
   await Promise.all(clients.map(app => deleteApp(app)));
   await admin.deleteApp(adminApp);

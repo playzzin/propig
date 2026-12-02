@@ -3,6 +3,7 @@ package com.propig.app.widget
 import android.content.Context
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 import com.propig.app.BuildConfig
 
 /** Result of a read. [fromCache] means Firestore answered from its device cache (offline). */
@@ -57,6 +58,24 @@ object WidgetGraph {
     }
 
     @Volatile var source: (Context) -> WidgetDataSource = { context -> FirestoreWidgetSource(context.applicationContext) }
+
+    /** Stage 4 change requests (`changeRequests`, the device and widget copies). Tests use an in-memory fake. */
+    @Volatile var settings: (Context) -> SettingsBackend = { FirestoreSettingsBackend() }
+
+    /**
+     * The `pppp` database the device registry and the settings apply loop write to. The emulator round trip
+     * (scripts/mobile-widget-checks/android) points it at an isolated `demo-` project on the Firestore emulator.
+     */
+    @Volatile var firestore: () -> FirebaseFirestore = { FirebaseFirestore.getInstance(FirebaseApp.getInstance(), FirestoreWidgetSource.DATABASE) }
+
+    /** FCM registration (`pushTargets`). The emulator round trip turns it off so nothing reaches FCM. */
+    @Volatile var pushEnabled = true
+
+    /** The placed widgets ([WidgetUpdater.instances]); tests place widgets without a launcher. */
+    @Volatile var instances: (Context) -> List<WidgetInstance> = { context -> WidgetUpdater.instances(context) }
+
+    /** Uploads local widget edits before requests are compared (caller holds [RemoteSync.mutex]). */
+    @Volatile var syncWidgets: suspend (Context) -> Boolean = { context -> DeviceRegistry.syncLocked(context, force = false) }
 
     @Volatile var clock: () -> Long = { System.currentTimeMillis() }
 

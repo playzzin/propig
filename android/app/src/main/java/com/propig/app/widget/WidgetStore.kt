@@ -77,10 +77,25 @@ data class WidgetConfig(
     val memoId: String? = null,
     val marketHidden: List<String>? = null,
     val marketLimit: Int = 0,
+    /** Widget theme override set from the web control tower (stage 4). Empty inherits the device and account. */
+    val themeOverride: ThemeChoice = ThemeChoice(),
+    /** Shown sections ([AndroidWidgetContract.items]); null shows all of them. */
+    val items: List<String>? = null,
 ) {
+    /** The sections this widget shows, in vocabulary order. */
+    fun sections(kind: WidgetKind): List<String> {
+        val vocabulary = AndroidWidgetContract.items(kind)
+        val chosen = items ?: return vocabulary
+        return vocabulary.filter { it in chosen }
+    }
+
+    fun shows(kind: WidgetKind, section: String): Boolean = section in sections(kind)
+
     fun toJson(): JSONObject = JSONObject().put("theme", theme.id).put("opacity", opacity)
         .putOpt("habits", habits?.let { JSONArray(it) }).putOpt("memoId", memoId)
         .putOpt("marketHidden", marketHidden?.let { JSONArray(it) }).put("marketLimit", marketLimit)
+        .putOpt("themeOverride", themeOverride.takeUnless { it.isEmpty }?.toJson())
+        .putOpt("items", items?.let { JSONArray(it) })
 
     companion object {
         const val MIN_OPACITY = 40
@@ -93,6 +108,8 @@ data class WidgetConfig(
             json.optString("memoId").ifEmpty { null },
             json.optJSONArray("marketHidden")?.strings(),
             json.optInt("marketLimit", 0).takeIf { it in MARKET_LIMITS } ?: 0,
+            ThemeChoice.fromJson(json.optJSONObject("themeOverride")),
+            json.optJSONArray("items")?.strings(),
         )
     }
 }
@@ -131,10 +148,99 @@ class WidgetStore(context: Context) {
             cache.edit().clear().commit()
             queue.edit().clear().commit()
             val edit = config.edit()
+            val values = config.all.toMutableMap()
+            // A change applied locally but never confirmed belongs to the previous sign-in's request: put the widget
+            // back first. Signing in to the same account again re-applies that request from the start.
             for ((key, value) in config.all) {
-                if (value !is String) continue
-                val cleaned = runCatching { WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null, marketHidden = null) }.getOrNull()
+                if (!key.startsWith(JOURNAL) || value !is String) continue
+                val entry = runCatching { AppliedChange.fromJson(JSONObject(value)) }.getOrNull()
+                if (entry?.appWidgetId != null && entry.previous != null) values["w${entry.appWidgetId}"] = entry.previous.toString()
+                values.remove(key)
+                edit.remove(key)
+            }
+            for ((key, value) in values) {
+                if (key.startsWith(REMOTE)) { edit.remove(key); continue }
+                if (!key.startsWith("w") || value !is String) continue
+                // The web's widget theme override is the account's choice; opacity, sections and the local theme stay.
+                val cleaned = runCatching {
+                    WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null, marketHidden = null, themeOverride = ThemeChoice())
+                }.getOrNull()
                 if (cleaned == null) edit.remove(key) else edit.putString(key, cleaned.toJson().toString())
+            }
+            edit.commit()
+        }
+    }
+
+    // ---- stage 4 remote settings ------------------------------------------------------------------------------
+
+    /** The device document's theme layer and settingsVersion as last read from (or committed to) the server. */
+    fun deviceSettings(uid: String?): DeviceSettings? {
+        if (uid == null) return null
+        return config.getString("$REMOTE.device.$uid", null)?.let { runCatching { DeviceSettings.fromJson(JSONObject(it)) }.getOrNull() }
+    }
+
+    /** The account default theme (`geuttunSettings/theme`) as last read. */
+    fun accountTheme(uid: String?): ThemeChoice? {
+        if (uid == null) return null
+        return config.getString("$REMOTE.account.$uid", null)?.let { runCatching { ThemeChoice.fromJson(JSONObject(it)) }.getOrNull() }
+    }
+
+    /**
+     * Stores what the server says about the device layer and the account theme, only for the active sign-in. A
+     * device layer with an unconfirmed local change ([journal]) is left alone. Returns true when either changed.
+     */
+    fun putRemoteMirror(uid: String, session: String?, device: DeviceSettings?, account: ThemeChoice?): Boolean = synchronized(LOCK) {
+        if (!active(uid, session)) return@synchronized false
+        val edit = config.edit()
+        var changed = false
+        val deviceBusy = journal(uid).any { it.appWidgetId == null }
+        if (device != null && !deviceBusy && device != deviceSettings(uid)) {
+            edit.putString("$REMOTE.device.$uid", device.toJson().toString())
+            changed = true
+        }
+        val accountChoice = account ?: ThemeChoice()
+        if (accountChoice != (accountTheme(uid) ?: ThemeChoice())) {
+            edit.putString("$REMOTE.account.$uid", accountChoice.toJson().toString())
+            changed = true
+        }
+        edit.commit()
+        changed
+    }
+
+    /** Local changes applied for requests whose result has not reached the server yet. */
+    fun journal(uid: String?): List<AppliedChange> = config.all.entries
+        .filter { it.key.startsWith(JOURNAL) && it.value is String }
+        .mapNotNull { runCatching { AppliedChange.fromJson(JSONObject(it.value as String)) }.getOrNull() }
+        .filter { it.uid == uid }
+
+    fun journalFor(requestId: String): AppliedChange? =
+        config.getString(JOURNAL + requestId, null)?.let { runCatching { AppliedChange.fromJson(JSONObject(it)) }.getOrNull() }
+
+    /**
+     * Applies [entry] locally and records it under its request ID in one commit of the same file, so a restart sees
+     * both or neither. Only for the sign-in the work started in.
+     */
+    fun applyLocally(entry: AppliedChange, session: String?): Boolean = synchronized(LOCK) {
+        if (!active(entry.uid, session)) return@synchronized false
+        val edit = config.edit().putString(JOURNAL + entry.requestId, entry.toJson().toString())
+        if (entry.appWidgetId != null) edit.putString("w${entry.appWidgetId}", entry.next.toString())
+        else edit.putString("$REMOTE.device.${entry.uid}", entry.next.toString())
+        edit.commit()
+    }
+
+    /** The server has the result: keep the local change and forget the entry. */
+    fun confirm(entry: AppliedChange) {
+        synchronized(LOCK) { config.edit().remove(JOURNAL + entry.requestId).commit() }
+    }
+
+    /** The result was refused (`conflict`): restore what the widget or device had before and forget the entry. */
+    fun revert(entry: AppliedChange) {
+        synchronized(LOCK) {
+            if (!config.contains(JOURNAL + entry.requestId)) return
+            val edit = config.edit().remove(JOURNAL + entry.requestId)
+            if (entry.previous != null) {
+                if (entry.appWidgetId != null) edit.putString("w${entry.appWidgetId}", entry.previous.toString())
+                else edit.putString("$REMOTE.device.${entry.uid}", entry.previous.toString())
             }
             edit.commit()
         }
@@ -308,6 +414,8 @@ class WidgetStore(context: Context) {
         const val LEGACY_TODAY = "dashboard-today"
         private const val SESSION = "session"
         private const val MARKET_TICKET = "market.ticket"
+        private const val JOURNAL = "journal."
+        private const val REMOTE = "remote"
         private val LOCK = Any()
         private const val NOTICE_MS = 10 * 60_000L
 

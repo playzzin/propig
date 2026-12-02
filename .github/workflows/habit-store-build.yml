@@ -17,6 +17,11 @@ on:
       - 'src/services/todoListService.ts'
       - 'src/lib/geuttunAndroidDevice.ts'
       - 'src/app/propig/_lib/mobileDashboardWidget.ts'
+      - 'src/lib/geuttunChangeRequests.ts'
+      - 'src/lib/geuttunTheme.ts'
+      - 'firestore.rules'
+      - 'scripts/check-android-settings-apply.sh'
+      - 'scripts/verify-geuttun-android-apply-emulator.mjs'
       - '.github/workflows/habit-store-build.yml'
   push:
     branches: ['codex/**', develop]
@@ -35,6 +40,11 @@ on:
       - 'src/services/todoListService.ts'
       - 'src/lib/geuttunAndroidDevice.ts'
       - 'src/app/propig/_lib/mobileDashboardWidget.ts'
+      - 'src/lib/geuttunChangeRequests.ts'
+      - 'src/lib/geuttunTheme.ts'
+      - 'firestore.rules'
+      - 'scripts/check-android-settings-apply.sh'
+      - 'scripts/verify-geuttun-android-apply-emulator.mjs'
       - '.github/workflows/habit-store-build.yml'
   workflow_dispatch:
     inputs:
@@ -208,13 +218,32 @@ jobs:
           bash android/gradlew -p android --no-daemon -I "$RUNNER_TEMP/mobile-central.gradle" :app:bundleRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
+      - name: Prepare Firebase emulators for the settings round trip
+        run: |
+          npm install --global firebase-tools@15.37.0
+          cat > "$RUNNER_TEMP/firebase-android-apply.json" <<JSON
+          {
+            "firestore": { "database": "pppp", "rules": "$GITHUB_WORKSPACE/firestore.rules" },
+            "emulators": {
+              "auth": { "host": "127.0.0.1", "port": 9198 },
+              "firestore": { "host": "127.0.0.1", "port": 8198, "websocketPort": 9158 },
+              "hub": { "host": "127.0.0.1", "port": 4498 },
+              "logging": { "host": "127.0.0.1", "port": 4598 },
+              "ui": { "enabled": false },
+              "singleProjectMode": true
+            }
+          }
+          JSON
       - name: Bind and exercise home screen widgets
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 30
           arch: x86_64
           profile: pixel_4
-          script: bash scripts/check-android-dashboard-widget.sh android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          # Then the stage-4 settings round trip against Auth and Firestore emulators on this runner (demo project).
+          script: |
+            bash scripts/check-android-dashboard-widget.sh android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            firebase emulators:exec --only auth,firestore --project demo-propig-android-apply --config "$RUNNER_TEMP/firebase-android-apply.json" "bash scripts/check-android-settings-apply.sh android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
       - name: Upload widget screenshots and unit test reports
         if: always()
         uses: actions/upload-artifact@v4
