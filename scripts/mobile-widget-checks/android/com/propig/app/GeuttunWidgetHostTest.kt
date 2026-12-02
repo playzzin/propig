@@ -38,6 +38,7 @@ import com.propig.app.widget.WidgetKind
 import com.propig.app.widget.WidgetLogic
 import com.propig.app.widget.WidgetStore
 import com.propig.app.widget.WidgetUpdater
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -136,7 +137,7 @@ class GeuttunWidgetHostTest {
         // Wait on state, not only on the screen: first the refresh worker must have stored the pushed task. If it
         // never does, the failure names the worker state and the cache (push → WorkManager → data source).
         waitUntil("the push refresh stored the new to-do", {
-            val infos = androidx.work.WorkManager.getInstance(context).getWorkInfosForUniqueWork("geuttun-widgets-refresh-habit-todo").get()
+            val infos = runBlocking { androidx.work.WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow("geuttun-widgets-refresh-habit-todo").first() }
             "work=" + infos.joinToString { "${it.state}(attempt ${it.runAttemptCount})" } +
                 " cached=" + WidgetStore(context).todos("widget-qa")?.map { it.id }
         }) { WidgetStore(context).todos("widget-qa")?.any { it.id == "t7" } == true }
