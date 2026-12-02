@@ -11,7 +11,11 @@
 // 경계: 브라우저를 열기 전에 Node가 개발 서버의 HTML과 정적 청크만 받아 demo-propig-local과 에뮬레이터 스위치·
 //   호스트·포트가 컴파일돼 있는지 확인하고, 아니면 계정도 만들지 않고 멈춘다. 브라우저는 개발 서버와 19174·8191만
 //   허용하고, 그 밖의 주소(루프백이 아닌 모든 주소, 18080·19099)는 보내기 전에 끊는다. 레이아웃의 CDN 스타일시트
-//   두 개만 끊긴 채 기록하고, 그 밖에 끊긴 요청이 있으면 실패한다. 닫힌 루프백 프록시가 리디렉션·소켓도 막는다.
+//   두 개만 끊긴 채 기록하고, 그 밖에 끊긴 요청이 있으면 실패한다. 브라우저 프록시는 닫힌 루프백 포트이고
+//   (<-loopback>으로 암시적 루프백 우회를 끈 뒤) 허용한 세 host:port만 우회하므로, 라우팅 밖의 리디렉션·소켓은
+//   다른 루프백 포트로도 닿지 않는다. 서비스 워커는 막는다. 웹 포트가 18080·19099이면 첫 요청 전에 멈춘다.
+//   리디렉션 경계 자체 검사(합성 서버 두 개, 앱·에뮬레이터 불필요):
+//     node scripts/verify-geuttun-browser-windows-roundtrip.mjs --boundary-selftest
 //   실패 스크린샷도 PC·사용자 이름 점검을 통과한 화면만 남긴다.
 //   3. dotnet build apps/habit-windows/checks/WidgetChecks.csproj -c Release
 //   4. GEUTTUN_QA_BASE_URL=http://127.0.0.1:<port> GEUTTUN_WINDOWS_FIXTURE_DLL=<ProPig.WidgetChecks.dll>
@@ -22,6 +26,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { hostname, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -30,6 +35,96 @@ import { deleteApp, initializeApp } from 'firebase/app';
 import * as firestore from 'firebase/firestore';
 import { chromium } from 'playwright-core';
 
+const chromePath = process.env.CHROME_PATH ?? ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe']
+  .find(path => existsSync(path));
+assert.ok(chromePath, 'Chrome or Chromium is required (CHROME_PATH)');
+const defaultEmulatorPorts = new Set(['18080', '19099']);
+
+// Network boundary for the browser: only the dev server and the two fixture emulators, decided before each
+// request is sent. Everything else (any non-loopback address, any other loopback port, and the default
+// emulator ports 18080/19099 that another workspace may own) is aborted unsent by the route handlers. The
+// browser's proxy is a closed loopback port that only these three host:port pairs bypass (<-loopback> turns
+// off Chromium's implicit loopback bypass, so other loopback ports go to the proxy): a redirect that the route handler
+// does not see, or a socket, to any other address or loopback port fails without reaching it. Service
+// workers are blocked so that every request goes through the same route handler.
+async function openBoundedBrowser({ webOrigin, allowed }) {
+  const origins = new Set([webOrigin, ...allowed]);
+  // '<-loopback>' first: Chromium then bypasses only the listed host:port pairs (Playwright does not add its own).
+  const bypass = ['<-loopback>', ...[...origins].map(origin => new URL(origin).host)].join(',');
+  const browser = await chromium.launch({ executablePath: chromePath, headless: true, proxy: { server: 'http://127.0.0.1:1', bypass } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, locale: 'ko-KR', serviceWorkers: 'block' });
+  // The root layout links two CDN stylesheets (icon font, Pretendard). They are aborted like everything else;
+  // only these stylesheet loads are recorded instead of failing the run.
+  const cdnStylesheetHosts = new Set(['cdnjs.cloudflare.com', 'cdn.jsdelivr.net']);
+  const blocked = [];
+  const blockedStylesheets = new Set();
+  const allowedUrl = (raw) => {
+    if (raw.startsWith('data:') || raw.startsWith('blob:')) return true;
+    const url = new URL(raw);
+    if (defaultEmulatorPorts.has(url.port)) return false;
+    return origins.has(url.origin.replace(/^ws(s?):/, 'http$1:'));
+  };
+  await context.route('**/*', route => {
+    const url = route.request().url();
+    if (allowedUrl(url)) return route.fallback();
+    if (route.request().resourceType() === 'stylesheet' && cdnStylesheetHosts.has(new URL(url).host)) blockedStylesheets.add(url.slice(0, 200));
+    else blocked.push(url.slice(0, 200));
+    return route.abort('blockedbyclient');
+  });
+  await context.routeWebSocket(/.*/, socket => {
+    if (allowedUrl(socket.url())) { socket.connectToServer(); return; }
+    blocked.push(socket.url().slice(0, 200));
+    socket.close();
+  });
+  return { browser, context, blocked, blockedStylesheets, bypass };
+}
+
+// Self-test of the redirect boundary with two synthetic loopback servers (no app, no emulators, and no
+// request to 18080/19099): the allowed server answers 302 to a loopback port outside the allowlist, and that
+// port must receive nothing. A control browser with the old blanket loopback bypass shows the test is live.
+//   node scripts/verify-geuttun-browser-windows-roundtrip.mjs --boundary-selftest
+if (process.argv[2] === '--boundary-selftest') {
+  const listen = (handler) => new Promise(done => { const server = createServer(handler); server.listen(0, '127.0.0.1', () => done(server)); });
+  let targetHits = 0;
+  const target = await listen((request, response) => { targetHits++; response.end('reached'); });
+  const targetOrigin = `http://127.0.0.1:${target.address().port}`;
+  let redirects = 0;
+  const allowedServer = await listen((request, response) => {
+    if (request.url.startsWith('/redirect')) { redirects++; response.writeHead(302, { Location: targetOrigin + '/landed' }); response.end(); return; }
+    response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<!doctype html><title>allowed</title>');
+  });
+  const allowedOrigin = `http://127.0.0.1:${allowedServer.address().port}`;
+  const attempt = async (page) => {
+    await page.goto(allowedOrigin + '/', { waitUntil: 'domcontentloaded' });
+    const subresource = await page.evaluate(() => fetch('/redirect-fetch').then(response => 'status ' + response.status, error => 'error ' + error.name));
+    const navigation = await page.goto(allowedOrigin + '/redirect-navigation')
+      .then(response => 'status ' + response?.status(), error => 'error ' + error.message.split('\n')[0]);
+    return { subresource, navigation };
+  };
+  try {
+    const bounded = await openBoundedBrowser({ webOrigin: allowedOrigin, allowed: [] });
+    const guarded = await attempt(await bounded.context.newPage());
+    await bounded.browser.close();
+    const guardedHits = targetHits;
+    console.log('bounded browser', JSON.stringify({ bypass: bounded.bypass, ...guarded, redirectsServed: redirects, targetHits: guardedHits }));
+    assert.ok(redirects >= 2, 'the allowed server answered both redirects');
+    assert.equal(guardedHits, 0, 'the loopback port outside the allowlist received a request');
+
+    const control = await chromium.launch({ executablePath: chromePath, headless: true, proxy: { server: 'http://127.0.0.1:1', bypass: '127.0.0.1,localhost' } });
+    const controlContext = await control.newContext();
+    await controlContext.route('**/*', route => (new URL(route.request().url()).origin === allowedOrigin ? route.fallback() : route.abort('blockedbyclient')));
+    const unguarded = await attempt(await controlContext.newPage());
+    await control.close();
+    console.log('control browser (old 127.0.0.1,localhost bypass)', JSON.stringify({ ...unguarded, targetHits }));
+    assert.ok(targetHits > 0, 'control: the redirect should reach the target without the port-scoped bypass');
+    console.log(`PASS boundary self-test: 302 from the allowed port to another loopback port sent 0 requests (control without the fix: ${targetHits})`);
+  } finally {
+    allowedServer.close();
+    target.close();
+  }
+  process.exit(0);
+}
+
 assert.equal(process.platform, 'win32', 'The real WPF fixture runs on Windows');
 const baseUrl = (process.env.GEUTTUN_QA_BASE_URL ?? '').replace(/\/$/, '');
 assert.ok(/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(baseUrl), 'GEUTTUN_QA_BASE_URL must be a local dev server');
@@ -37,14 +132,12 @@ assert.ok(process.env.GEUTTUN_WINDOWS_FIXTURE_DLL && process.env.GEUTTUN_QA_OUT,
 const dll = resolve(process.env.GEUTTUN_WINDOWS_FIXTURE_DLL);
 const out = resolve(process.env.GEUTTUN_QA_OUT);
 const dotnet = process.env.GEUTTUN_WINDOWS_DOTNET || 'dotnet';
-const chromePath = process.env.CHROME_PATH ?? ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe']
-  .find(path => existsSync(path));
-assert.ok(chromePath, 'Chrome or Chromium is required (CHROME_PATH)');
 const projectId = 'demo-propig-local';
 const authPort = 19174;
 const firestorePort = 8191;
 const alias = 'QA Windows PC';
 const webOrigin = new URL(baseUrl).origin;
+assert.ok(!defaultEmulatorPorts.has(new URL(baseUrl).port), 'GEUTTUN_QA_BASE_URL must not use the default emulator ports 18080/19099');
 
 // Preflight, before the browser opens anything: the dev server's client bundles must carry the demo project
 // and the local emulator switch. This only downloads HTML and static chunks from Node, so no client code runs.
@@ -168,12 +261,10 @@ const summary = (record) => ({
 });
 
 // --- Browser ------------------------------------------------------------------------------------
-const browser = await chromium.launch({
-  executablePath: chromePath, headless: true,
-  proxy: { server: 'http://127.0.0.1:1', bypass: '127.0.0.1,localhost' },
+const { browser, context, blocked, blockedStylesheets, bypass } = await openBoundedBrowser({
+  webOrigin, allowed: [`http://127.0.0.1:${authPort}`, `http://127.0.0.1:${firestorePort}`],
 });
-evidence.browser = { name: 'chromium', version: browser.version() };
-const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, locale: 'ko-KR' });
+evidence.browser = { name: 'chromium', version: browser.version(), proxyBypass: bypass, serviceWorkers: 'block' };
 // The dev server's emulator defaults (19099/18080) are moved to the fixture ports inside the page.
 await context.addInitScript(({ auth, store }) => {
   const swap = (url) => typeof url === 'string'
@@ -192,34 +283,6 @@ await context.addInitScript(({ auth, store }) => {
     return nativeFetch(swap(String(input)), init);
   };
 }, { auth: authPort, store: firestorePort });
-// Network boundary: only the dev server and the two fixture emulators, decided before each request is sent.
-// Everything else (any non-loopback address, and the default emulator ports 18080/19099 that another
-// workspace may own) is aborted unsent. The browser's proxy (a closed loopback port, loopback bypassed) also
-// stops redirects and sockets to any non-loopback address that the route handler does not see.
-const allowedOrigins = new Set([webOrigin, `http://127.0.0.1:${authPort}`, `http://127.0.0.1:${firestorePort}`]);
-// The root layout links two CDN stylesheets (icon font, Pretendard). They are aborted like everything else;
-// only these stylesheet loads are recorded instead of failing the run.
-const cdnStylesheetHosts = new Set(['cdnjs.cloudflare.com', 'cdn.jsdelivr.net']);
-const blocked = [];
-const blockedStylesheets = new Set();
-const allowedUrl = (raw) => {
-  if (raw.startsWith('data:') || raw.startsWith('blob:')) return true;
-  const url = new URL(raw);
-  if (url.port === '18080' || url.port === '19099') return false;
-  return allowedOrigins.has(url.origin.replace(/^ws(s?):/, 'http$1:'));
-};
-await context.route('**/*', route => {
-  const url = route.request().url();
-  if (allowedUrl(url)) return route.fallback();
-  if (route.request().resourceType() === 'stylesheet' && cdnStylesheetHosts.has(new URL(url).host)) blockedStylesheets.add(url.slice(0, 200));
-  else blocked.push(url.slice(0, 200));
-  return route.abort('blockedbyclient');
-});
-await context.routeWebSocket(/.*/, socket => {
-  if (allowedUrl(socket.url())) { socket.connectToServer(); return; }
-  blocked.push(socket.url().slice(0, 200));
-  socket.close();
-});
 const assertNoBlocked = (label) => assert.deepEqual(blocked, [], `${label}: blocked requests outside the loopback allowlist`);
 const page = await context.newPage();
 const pageErrors = [];
