@@ -9,6 +9,7 @@ import MarketChart, { priceText, type ChartMode } from './MarketChart';
 import { connectAccountMarket, disconnectAccountMarket, findAccountStocks, loadAccountPrices, watchAccountMarket } from './accountMarketClient';
 import { findStocks, loadPrices } from './marketClient';
 import { forgetMarketConnection, marketConnectionScope, readMarketConnection, saveMarketConnection, subscribeMarketConnection } from './marketConnection';
+import { focusMarketSection, listenToWindowsMarket, postWindowsMarket, windowsMarketRequest } from './windowsMarketSnapshot';
 import {
   indices, marketSources, normalizeServiceKey,
   type Instrument, type MarketStock, type PriceBar,
@@ -27,7 +28,7 @@ function periodStart(end: string, months: number) {
   return new Date(Date.UTC(year, targetMonth, Math.min(day, lastDay))).toISOString().slice(0, 10);
 }
 
-type LoadResult = { instrument: Instrument; refresh: number } & (
+type LoadResult = { instrument: Instrument; refresh: number; receivedAt: number } & (
   { status: 'ready'; bars: PriceBar[] } | { status: 'error'; message: string }
 );
 type SearchResult = { status: 'idle' | 'loading' } |
@@ -45,11 +46,11 @@ function usePriceHistory(source: Source, instrument: Instrument | null, refresh:
       : loadPrices(source.value, instrument, controller.signal);
     void request.then(
       bars => {
-        if (!controller.signal.aborted) setResult({ instrument, refresh, status: 'ready', bars });
+        if (!controller.signal.aborted) setResult({ instrument, refresh, status: 'ready', bars, receivedAt: Date.now() });
       },
       (error: unknown) => {
         if (!controller.signal.aborted) setResult({
-          instrument, refresh, status: 'error',
+          instrument, refresh, status: 'error', receivedAt: Date.now(),
           message: error instanceof Error ? error.message : '시세를 불러오지 못했습니다.',
         });
       },
@@ -82,8 +83,8 @@ function IndexButton({ instrument, active, result, onClick }: {
   );
 }
 
-function MarketSession({ uid, source, children }: {
-  uid: string | null; source: Source; children: ReactNode;
+function MarketSession({ uid, source, snapshotOnly, children }: {
+  uid: string | null; source: Source; snapshotOnly: boolean; children: ReactNode;
 }) {
   const view = useMarketView(uid);
   // A device key can still provide quotes while its account's chart preferences are offline.
@@ -113,7 +114,24 @@ function MarketSession({ uid, source, children }: {
   const stock = usePriceHistory(source, selected.kind === 'stock' ? selected : null, refresh);
   const result = selected.kind === 'stock' ? stock : selected.code === 'KOSPI' ? kospi : kosdaq;
   // Android 관심 종목 home widget: the quotes received here, without the key or the raw response.
-  useMobileMarketSnapshot(uid, selected, view.ready && !draft ? view.revision : -1, result, kospi, kosdaq);
+  const revision = view.ready && !draft ? view.revision : -1;
+  useMobileMarketSnapshot(uid, selected, revision, result, kospi, kosdaq);
+  useEffect(() => {
+    if (!windowsMarketRequest()) return;
+    const results = selected.kind === 'stock' ? [stock, kospi, kosdaq] : [kospi, kosdaq];
+    if (!results.every(item => item !== null)) return;
+    const publish = () => {
+      const hasPrices = results.some(item => item.status === 'ready' && item.bars.length > 0);
+      const error = results.some(item => item.status === 'error');
+      postWindowsMarket(hasPrices ? 'ready' : navigator.onLine === false ? 'offline' : error ? 'failed' : 'empty',
+        { instrument: selected, revision, results });
+    };
+    // A local or offline selection can fill an empty cache. Give the confirmed account revision a
+    // short opportunity to arrive before a one-shot reader closes the browser.
+    if (!uid || revision >= 0) { publish(); return; }
+    const wait = window.setTimeout(publish, 1500);
+    return () => window.clearTimeout(wait);
+  }, [uid, selected, revision, stock, kospi, kosdaq]);
   const rawBars = result?.status === 'ready' ? result.bars : [];
   const latest = rawBars.at(-1);
   const cutoff = latest ? periodStart(latest.date, months) : '';
@@ -121,6 +139,9 @@ function MarketSession({ uid, source, children }: {
   const unit = selected.kind === 'index' ? 'p' : '원';
 
   useEffect(() => () => searchRequest.current?.abort(), []);
+  useEffect(() => listenToWindowsMarket(action => {
+    if (action === 'refresh') setRefresh(count => count + 1);
+  }), []);
 
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -146,6 +167,8 @@ function MarketSession({ uid, source, children }: {
     );
   }
 
+  if (snapshotOnly) return null;
+
   return (
     <>
       <div className={styles.indices} aria-label="시장 지수" data-widget-part="indices">
@@ -154,7 +177,7 @@ function MarketSession({ uid, source, children }: {
         <IndexButton instrument={indices[1]} active={selected.kind === 'index' && selected.code === indices[1].code} result={kosdaq}
           onClick={() => selectInstrument(indices[1])} />
       </div>
-      <div className={styles.searchCard} data-widget-part="search">
+      <div className={styles.searchCard} data-widget-part="search" tabIndex={-1}>
         <form className={styles.form} onSubmit={submitSearch}>
           <label className={styles.field}>
             종목 검색
@@ -177,7 +200,7 @@ function MarketSession({ uid, source, children }: {
           </ul>
         ) : <p role="status" className={styles.notice}>검색 결과가 없습니다. 종목명이나 6자리 코드를 확인해 주세요.</p>)}
       </div>
-      <section className={styles.chartCard} aria-label="선택한 종목 차트">
+      <section className={styles.chartCard} aria-label="선택한 종목 차트" data-market-chart tabIndex={-1}>
         <div className={styles.chartHeading}>
           <div>
             <h2>{selected.name} <small>{selected.code}</small></h2>
@@ -204,7 +227,7 @@ function MarketSession({ uid, source, children }: {
           </div>
         )}
       </section>
-      <div className={styles.sessionControls}>
+      <div className={styles.sessionControls} data-market-connection tabIndex={-1}>
         <button type="button" className={styles.secondary} onClick={() => setRefresh(count => count + 1)}>새로고침</button>
         {children}
       </div>
@@ -226,11 +249,11 @@ function marketHost() {
   return isWindowsDashboard || isWindowsMenuWidget ? 'windows-main' : 'profile';
 }
 
-export default function MarketDashboard({ compact = false }: { compact?: boolean }) {
+export default function MarketDashboard({ compact = false, publicWidget = false }: { compact?: boolean; publicWidget?: boolean }) {
   const { currentUser, loading } = useAuth();
   const host = useSyncExternalStore(subscribeToHost, marketHost, serverHost);
-  if (loading || host === 'checking') return <p className={styles.notice} role="status">시세 연결을 확인하는 중…</p>;
-  const uid = currentUser?.uid ?? null;
+  if ((!publicWidget && loading) || host === 'checking') return <p className={styles.notice} role="status">시세 연결을 확인하는 중…</p>;
+  const uid = publicWidget ? null : currentUser?.uid ?? null;
   return <MarketProfile key={host + ':' + marketConnectionScope(uid)} uid={uid} compact={compact} host={host}/>;
 }
 
@@ -324,6 +347,22 @@ function MarketProfile({ uid, compact, host }: { uid: string | null; compact: bo
   const checkingAccount = uid !== null && !account.known && !account.watchFailed;
   const source = account.connected ? sharedSource : checkingAccount ? null : connection;
   const busy = pending === 'write' || account.busy;
+  const snapshotOnly = windowsMarketRequest()?.snapshotOnly === true;
+  const sectionOpened = useRef(false);
+
+  useEffect(() => {
+    if (windowsMarketRequest() && !source && !pending && !checkingAccount && !editing)
+      postWindowsMarket(navigator.onLine === false ? 'offline' : notice || account.watchFailed ? 'failed' : 'unconnected');
+  }, [source, pending, checkingAccount, editing, notice, account.watchFailed]);
+
+  useEffect(() => {
+    const requested = windowsMarketRequest()?.section;
+    if (!sectionOpened.current && requested && !pending && !checkingAccount)
+      sectionOpened.current = focusMarketSection(requested);
+  }, [pending, checkingAccount, source]);
+  useEffect(() => listenToWindowsMarket(action => {
+    if (action !== 'refresh') focusMarketSection(action);
+  }), []);
 
   function activate(value: string, saved: boolean) {
     setConnection(previous => previous?.value === value && previous.saved === saved
@@ -452,13 +491,18 @@ function MarketProfile({ uid, compact, host }: { uid: string | null; compact: bo
     }
   }
 
+  if (snapshotOnly) return source && !editing ? (
+    <MarketSession key={source.kind === 'account' ? 'account:' + account.revision : 'device:' + source.revision}
+      uid={uid} source={source} snapshotOnly>{null}</MarketSession>
+  ) : null;
+
   return (
     <div className={styles.dashboard} data-compact={compact || undefined}>
       {host === 'windows-main' && <div className={styles.sessionControls}>
         <a className={styles.primary} href="propig-widgets:market">바탕화면에 띄우기</a>
       </div>}
       {!source && (pending === 'read' || checkingAccount) ? <p className={styles.notice} role="status">저장된 시세 연결을 확인하는 중…</p> : source && !editing ? (
-        <MarketSession key={source.kind === 'account' ? 'account:' + account.revision : 'device:' + source.revision} uid={uid} source={source}>
+        <MarketSession key={source.kind === 'account' ? 'account:' + account.revision : 'device:' + source.revision} uid={uid} source={source} snapshotOnly={false}>
           {source.kind === 'account' ? <>
             <small>이 계정으로 자동 연결</small>
             <button type="button" className={styles.secondary} disabled={busy} onClick={() => openEditor('account')}>계정 인증키 변경</button>
@@ -472,7 +516,7 @@ function MarketProfile({ uid, compact, host }: { uid: string | null; compact: bo
           </>}
         </MarketSession>
       ) : (
-        <section className={styles.connectCard}>
+        <section className={styles.connectCard} data-market-connection tabIndex={-1}>
           <h2>{editing === 'share-device' ? '현재 인증키를 계정에 연결' : editing === 'account' ? '계정 인증키 변경' : editing ? '인증키 변경' : '시세 데이터 연결'}</h2>
           {editing !== 'share-device' && <p>공공데이터포털에서 지수시세와 주식시세 이용을 신청한 뒤 본인의 인증키를 입력하세요.</p>}
           <form onSubmit={connect} autoComplete="off">

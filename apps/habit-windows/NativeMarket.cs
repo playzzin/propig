@@ -1,0 +1,343 @@
+using System.Globalization;
+using System.IO;
+using System.Net.NetworkInformation;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace ProPig.Habits;
+
+internal sealed class NativeMarket : Grid, IDisposable
+{
+    private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
+    private readonly ProPigWindow owner;
+    private readonly FirebaseHabits firebase;
+    private readonly string? uid;
+    private readonly Action? checkAccount;
+    private readonly Func<string, CancellationToken, Task<string>> createSession;
+    private readonly Func<Task> reconnect;
+    private readonly WidgetSettingsFile<NativeMarketSnapshot> cache;
+    private readonly StackPanel panel = new() { Margin = new Thickness(10, 8, 10, 10) };
+    private readonly StackPanel rows = new(), indexRows = new(), stockRows = new();
+    private readonly TextBlock status = Label("");
+    private readonly ContentControl refreshHost = new() { Width = 1, Height = 1, Visibility = Visibility.Hidden };
+    private readonly DispatcherTimer deadline = new() { Interval = TimeSpan.FromSeconds(35) };
+    private readonly DispatcherTimer age = new(DispatcherPriority.Background);
+    private readonly Button search, chart;
+    private IDisposable? refreshRenderer, detailsRenderer;
+    private ProPigWindow? details;
+    private NativeMarketSnapshot snapshot = new();
+    private string? result;
+    private int updates;
+    private bool readingCache = true, refreshing, storageFailed, disposed;
+
+    internal bool IsReady => !readingCache;
+
+    internal NativeMarket(ProPigWindow owner, FirebaseHabits firebase, string? uid,
+        Func<string, CancellationToken, Task<string>> createSession, Func<Task> reconnect)
+    {
+        this.owner = owner;
+        this.firebase = firebase;
+        this.uid = uid;
+        this.createSession = createSession;
+        this.reconnect = reconnect;
+        checkAccount = uid == null ? null : firebase.MemoSessionGuard(uid);
+        cache = NativeMarketSnapshot.Cache(firebase.DataDirectory, uid);
+        AutomationProperties.SetName(this, "국내 증시");
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var scroll = new ScrollViewer { Content = panel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        scroll.SetResourceReference(StyleProperty, "HabitScrollViewer");
+        scroll.SetResourceReference(Control.FontFamilyProperty, "GeuttunFontSans");
+        Children.Add(scroll);
+        Children.Add(refreshHost);
+        panel.Children.Add(status);
+        rows.Children.Add(indexRows);
+        rows.Children.Add(stockRows);
+        panel.Children.Add(rows);
+        var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        actions.Children.Add(Button("시세 새로고침", Refresh));
+        actions.Children.Add(Button("시세 연결 설정", () => OpenDetails("settings")));
+        search = Button("종목 검색", () => OpenDetails("search"));
+        chart = Button("전체 차트", () => OpenDetails("chart"));
+        actions.Children.Add(search);
+        actions.Children.Add(chart);
+        panel.Children.Add(actions);
+        deadline.Tick += (_, _) => { FinishRefresh(); result = "failed"; Paint(); };
+        age.Tick += (_, _) => Paint();
+        IsVisibleChanged += (_, _) => MarketActivityChanged();
+        owner.StateChanged += MarketWindowStateChanged;
+        owner.WidgetCollapseChanged += MarketActivityChanged;
+        Loaded += ReadCache;
+        Paint();
+    }
+
+    internal void ApplyPresentation(DesktopWidgetPlacement placement)
+    {
+        var scale = WidgetPresentation.ValidScale(placement.ScalePercent) / 100d;
+        panel.LayoutTransform = new ScaleTransform(scale, scale);
+        indexRows.Visibility = placement.IsVisible("indices") ? Visibility.Visible : Visibility.Collapsed;
+        search.Visibility = placement.IsVisible("search") ? Visibility.Visible : Visibility.Collapsed;
+        chart.Visibility = placement.IsVisible("chart") ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private bool IsCurrent()
+    {
+        if (disposed || firebase.Uid != uid) return false;
+        try { checkAccount?.Invoke(); return true; }
+        catch (OperationCanceledException) { return false; }
+    }
+
+    private async void ReadCache(object sender, RoutedEventArgs args)
+    {
+        Loaded -= ReadCache;
+        var before = updates;
+        try
+        {
+            var saved = await Task.Run(() => cache.ReadOrUpdate(() => new(), inspect: NativeMarketSnapshot.VerifyCache));
+            if (IsCurrent() && before == updates) snapshot = saved;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            if (IsCurrent() && before == updates) storageFailed = true;
+        }
+        finally
+        {
+            readingCache = false;
+            if (IsCurrent()) Paint();
+        }
+    }
+
+    private void Refresh()
+    {
+        if (!IsCurrent() || refreshing) return;
+        if (details != null)
+        {
+            MarketCommand("refresh");
+            return;
+        }
+        if (!NetworkInterface.GetIsNetworkAvailable())
+        {
+            result = "offline";
+            Paint();
+            return;
+        }
+        refreshing = true;
+        result = null;
+        var (view, renderer) = CreateRenderer(true, () => { FinishRefresh(); Refresh(); });
+        refreshRenderer = renderer;
+        refreshHost.Content = view;
+        deadline.Start();
+        Paint();
+    }
+
+    private void MarketCommand(string action)
+    {
+        if (detailsRenderer is PublicWidgetView guest) guest.MarketCommand(action);
+        else if (detailsRenderer is DesktopWorkspace account) account.MarketCommand(action);
+        if (details is not { } window) return;
+        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+        window.Activate();
+    }
+
+    private void OpenDetails(string section)
+    {
+        if (!IsCurrent()) return;
+        if (details != null)
+        {
+            MarketCommand(section);
+            return;
+        }
+        FinishRefresh();
+        var window = new ProPigWindow("국내 증시 · 시세 연결과 차트", 760, 670)
+        {
+            Owner = owner,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false
+        };
+        details = window;
+        void Attach()
+        {
+            if (!IsCurrent() || details != window) return;
+            window.Content = null;
+            detailsRenderer?.Dispose();
+            var (view, renderer) = CreateRenderer(false, Attach, section);
+            detailsRenderer = renderer;
+            window.Content = view;
+        }
+        window.Closed += (_, _) =>
+        {
+            details = null;
+            window.Content = null;
+            detailsRenderer?.Dispose();
+            detailsRenderer = null;
+        };
+        Attach();
+        window.Show();
+        Paint();
+    }
+
+    private (FrameworkElement View, IDisposable Renderer) CreateRenderer(bool snapshotOnly, Action retry, string? section = null)
+    {
+        IDisposable? instance = null;
+        bool Active() => IsCurrent() && instance != null &&
+            ReferenceEquals(snapshotOnly ? refreshRenderer : detailsRenderer, instance);
+        void Receive(NativeMarketSnapshot update)
+        {
+            if (!Active()) return;
+            ApplySnapshot(update);
+            if (snapshotOnly) Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+            {
+                if (!Active()) return;
+                FinishRefresh();
+                Paint();
+            });
+        }
+        var bridge = new MarketWidgetBridge(snapshotOnly, Active, Receive, section);
+        if (uid == null)
+        {
+            var view = new PublicWidgetView(DesktopSurface.Market, "국내 증시", firebase.DataDirectory, retry, null, bridge);
+            instance = view;
+            return (view, view);
+        }
+        var workspace = new DesktopWorkspace(firebase, uid, DesktopSurface.Market, retry, reconnect,
+            createWorkspaceSession: createSession, marketBridge: bridge);
+        instance = workspace;
+        return (workspace, workspace);
+    }
+
+    private void ApplySnapshot(NativeMarketSnapshot update)
+    {
+        updates++;
+        result = update.Status;
+        if (update.Watchlist.Length != 0)
+        {
+            var now = DateTimeOffset.UtcNow;
+            snapshot.Merge(update, uid == null, now);
+            try
+            {
+                snapshot = cache.ReadOrUpdate(() => new(), persisted =>
+                {
+                    if (!persisted.IsValid())
+                    {
+                        persisted.Watchlist = [];
+                        persisted.Quotes = [];
+                        persisted.ListRevision = -1;
+                    }
+                    persisted.Merge(update, uid == null, now);
+                }, replaceInvalid: true, shouldWrite: IsCurrent);
+                storageFailed = false;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+            {
+                storageFailed = true;
+            }
+        }
+        Paint();
+    }
+
+    private void FinishRefresh()
+    {
+        refreshing = false;
+        deadline.Stop();
+        refreshHost.Content = null;
+        refreshRenderer?.Dispose();
+        refreshRenderer = null;
+    }
+
+    private void Paint()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var items = snapshot.Watchlist.Length == 0 ? NativeMarketSnapshot.Indices : snapshot.Watchlist;
+        indexRows.Children.Clear();
+        stockRows.Children.Clear();
+        var hasQuotes = snapshot.Quotes.Length != 0;
+        var stale = snapshot.Quotes.Any(quote => now - DateTimeOffset.FromUnixTimeMilliseconds(quote.QuotedAt) >= NativeMarketSnapshot.StaleAfter);
+        var text = refreshing ? "시세를 확인하는 중이에요." : result switch
+        {
+            "ready" => "최근 조회 시세",
+            "partial" => "일부 시세를 가져오지 못했습니다.",
+            "empty" => "조회된 시세가 없습니다.",
+            "unconnected" => "시세 연결이 필요합니다.",
+            "offline" => "오프라인입니다.",
+            "failed" => "시세를 확인하지 못했습니다.",
+            _ when readingCache => "이 PC의 시세를 여는 중이에요.",
+            _ when !NetworkInterface.GetIsNetworkAvailable() => "오프라인입니다.",
+            _ when !hasQuotes => "저장된 시세가 없습니다.",
+            _ => "마지막으로 저장한 시세"
+        };
+        if (hasQuotes && result is not ("ready" or null)) text += " 저장된 값이 표시될 수 있습니다.";
+        if (stale) text += " 오래된 시세가 있습니다.";
+        if (storageFailed) text += " 이 PC의 시세 저장소를 확인할 수 없습니다.";
+        status.Text = text;
+        foreach (var item in items)
+        {
+            var quote = snapshot.Quotes.SingleOrDefault(quote => quote.Code == item.Code);
+            var name = Label(item.Name + " (" + item.Code + ")");
+            name.FontWeight = FontWeights.SemiBold;
+            var row = new StackPanel { Margin = new Thickness(0, 7, 0, 0), Children = { name } };
+            if (quote != null)
+            {
+                var price = quote.Close.ToString("#,##0.##", Korean) + (item.Kind == "index" ? " p" : "원");
+                if (quote.Change is double change) price += "  " + change.ToString("+0.##;-0.##;0", Korean) + "%";
+                row.Children.Add(Label(price));
+                var received = DateTimeOffset.FromUnixTimeMilliseconds(quote.QuotedAt).ToOffset(TimeSpan.FromHours(9));
+                var date = Label($"기준 {quote.Date} · 수신 {received:MM-dd HH:mm} KST");
+                date.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+                row.Children.Add(date);
+            }
+            else row.Children.Add(Label("시세 없음"));
+            (item.Kind == "index" ? indexRows : stockRows).Children.Add(row);
+        }
+        UpdateAgeTimer(now);
+    }
+
+    private void MarketWindowStateChanged(object? sender, EventArgs args) => MarketActivityChanged();
+
+    private void MarketActivityChanged()
+    {
+        if (IsCurrent() && IsVisible && !owner.IsWidgetCollapsed && owner.WindowState != WindowState.Minimized) Paint();
+        else age.Stop();
+    }
+
+    private void UpdateAgeTimer(DateTimeOffset now)
+    {
+        age.Stop();
+        if (!IsCurrent() || !IsVisible || owner.IsWidgetCollapsed || owner.WindowState == WindowState.Minimized) return;
+        var next = snapshot.Quotes.Select(quote => NativeMarketSnapshot.StaleAfter - (now - DateTimeOffset.FromUnixTimeMilliseconds(quote.QuotedAt)))
+            .Where(remaining => remaining > TimeSpan.Zero).DefaultIfEmpty().Min();
+        if (next == TimeSpan.Zero) return;
+        age.Interval = TimeSpan.FromMilliseconds(Math.Clamp(next.TotalMilliseconds, 1, NativeMarketSnapshot.StaleAfter.TotalMilliseconds));
+        age.Start();
+    }
+
+    private static TextBlock Label(string text)
+    {
+        var label = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        label.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+        return label;
+    }
+
+    private static Button Button(string label, Action action)
+    {
+        var button = new Button { Content = label, Margin = new Thickness(0, 3, 4, 0) };
+        button.SetResourceReference(StyleProperty, "HabitButton");
+        AutomationProperties.SetName(button, label);
+        button.Click += (_, _) => action();
+        return button;
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        Loaded -= ReadCache;
+        age.Stop();
+        owner.StateChanged -= MarketWindowStateChanged;
+        owner.WidgetCollapseChanged -= MarketActivityChanged;
+        FinishRefresh();
+        details?.Close();
+    }
+}

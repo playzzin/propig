@@ -11,5 +11,5 @@ export default function DesktopMarketContent() {
   const signed = useSyncExternalStore<boolean | null>(subscribe, usesAccount, () => null);
   if (signed === null) return null;
   if (signed) return <DesktopSession fullPage>{() => <MarketDashboard compact />}</DesktopSession>;
-  return <MarketDashboard compact />;
+  return <MarketDashboard compact publicWidget />;
 }

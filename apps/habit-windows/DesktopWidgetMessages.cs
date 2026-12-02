@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -21,6 +22,61 @@ internal enum DesktopSurface
     Market,
     Dashboard, Store, MemoWorkspace, StickyNotes, TodoPlanner, HabitDaily, HabitStats, HabitManage,
     HabitManual, Bucket, Calculator, Bookmarks, Guide, MiraBoxN4
+}
+
+internal sealed class MarketWidgetBridge(bool snapshotOnly, Func<bool> isCurrent, Action<NativeMarketSnapshot> received,
+    string? section = null)
+{
+    private sealed record Message(string Type, int Version, Guid Id, NativeMarketSnapshot? Snapshot);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = false,
+        NumberHandling = JsonNumberHandling.Strict,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        MaxDepth = 6
+    };
+    private readonly Guid id = Guid.NewGuid();
+    private ulong? document;
+    private bool completed;
+
+    internal bool IsCurrent => isCurrent();
+    internal string Script => "if (window === window.top) Object.defineProperty(window, '__geuttunNativeMarket', {value: Object.freeze(" +
+        JsonSerializer.Serialize(new { id, snapshotOnly, section }) + ")});";
+
+    internal void Command(Uri entry, Microsoft.Web.WebView2.Core.CoreWebView2? core, string action)
+    {
+        if (snapshotOnly || !IsCurrent || document == null || core == null || !WidgetWebHost.IsEntry(entry, core.Source)) return;
+        try { core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "market-command", version = 1, id, action })); }
+        catch (Exception error) when (error is InvalidOperationException or COMException) { }
+    }
+
+    internal bool AllowNavigation(ulong navigationId)
+    {
+        if (!IsCurrent || (document != null && document != navigationId)) return false;
+        document = navigationId;
+        return true;
+    }
+
+    internal void Receive(Uri entry, string? currentEntry, string source, string json)
+    {
+        if (document == null || !IsCurrent || completed || json.Length > 4096 ||
+            !WidgetWebHost.IsEntry(entry, source) || !WidgetWebHost.IsEntry(entry, currentEntry)) return;
+        Message? message;
+        try { message = JsonSerializer.Deserialize<Message>(json, Json); }
+        catch (JsonException) { return; }
+        if (message is not { Type: "market-snapshot", Version: 1, Snapshot: { } snapshot } ||
+            message.Id != id || !snapshot.IsValid()) return;
+        Publish(snapshot);
+    }
+
+    internal void Fail() => Publish(new() { Status = "failed" });
+
+    private void Publish(NativeMarketSnapshot snapshot)
+    {
+        if (completed || !IsCurrent) return;
+        completed = snapshotOnly;
+        received(snapshot);
+    }
 }
 
 internal sealed record MemoWindowTarget(string Id, bool Creation)
