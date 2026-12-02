@@ -39,7 +39,6 @@ internal static partial class WidgetSessionChecks
 
     private static async Task CheckLayoutPhase(Application app, HabitApp controller, string phase, string directory)
     {
-        Check(DesktopLayerChecks.OnFixtureDesktop(), "Layout UI checks must run on the unswitched desktop.");
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         var main = app.MainWindow;
         var store = new WidgetLayoutStore(directory, null);

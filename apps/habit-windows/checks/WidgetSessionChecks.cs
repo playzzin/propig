@@ -283,6 +283,8 @@ internal static partial class WidgetSessionChecks
     // Run each phase in a fresh process against the same temporary directory.
     internal static void RunWindowsPhase(string phase, string directory, bool account)
     {
+        var layoutFixture = phase.StartsWith("layout-", StringComparison.Ordinal);
+        if (layoutFixture) Check(DesktopLayerChecks.OnFixtureDesktop(), "Layout UI checks must run on the unswitched desktop.");
         // Reserve a non-listening loopback port: neither the HTTP client nor WebView2 can reach a real account.
         using var offline = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         offline.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -351,7 +353,7 @@ internal static partial class WidgetSessionChecks
                 var memoFixture = account && (memoRestart || phase is "manage" or "memo-close" or "teardown" or "restore" or "empty");
                 if (memoFixture || phase is "manage" or "presets") ServeWidgetFixture(account);
                 var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null);
-                controller.Attach(app, startup: phase is not ("manage" or "offline-manage") && !phase.StartsWith("layout-", StringComparison.Ordinal));
+                controller.Attach(app, startup: phase is not ("manage" or "offline-manage") && !layoutFixture);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
                     try
@@ -361,7 +363,7 @@ internal static partial class WidgetSessionChecks
                             while (!controller.SessionRestored) await Task.Delay(20);
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
-                        if (phase.StartsWith("layout-", StringComparison.Ordinal))
+                        if (layoutFixture)
                         {
                             await CheckLayoutPhase(app, controller, phase, directory);
                             app.Shutdown();
