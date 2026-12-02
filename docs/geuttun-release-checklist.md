@@ -170,14 +170,14 @@ firebase deploy --only firestore:rules --project propig-63524
 
 **화면 자료** 같은 Windows 출시 후보와 예시 데이터로 데스크톱 PNG를 준비한다. 바탕화면의 빠른 할 일·습관·메모, 달력과 시스템 정보, 위젯 관리의 테마·저장 배치, 웹 관제탑에서 Windows에 적용된 결과를 보여 준다. 화면에 실제 계정·PC 이름·로컬 경로·시세 인증키가 들어가지 않게 한다. 제출에는 최소 한 장이 필요하다. [Store 등록 정보](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/add-and-edit-store-listing-info#screenshots) · [이미지 규격](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images)
 
-**제출 정보** A13에서 오너가 검토해 공개한 개인정보처리방침과 확인된 지원 URL을 등록한다. 심사 메모에는 합성 데이터 계정의 사용 방법, 로그인 없이 확인할 수 있는 위젯, `runFullTrust`가 필요한 트레이·바탕화면 창, 원격 설정 적용 확인 경로를 적는다. 지원 범위와 등급은 제출하는 Windows 빌드와 대조한다. [Microsoft Store 출시 준비](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist#store-listing)
+**제출 정보** A13에서 오너가 검토해 공개한 개인정보처리방침과 확인된 지원 URL을 등록한다. Partner Center의 심사 메모(Notes for certification)에 합성 데이터 계정의 사용 방법, 로그인 없이 확인할 수 있는 위젯, `runFullTrust`가 필요한 트레이·바탕화면 창, 원격 설정 적용 확인 경로를 적는다. 승인된 전용 심사 계정의 자격 증명은 이 심사 메모에서만 전달한다. 지원 범위와 등급은 제출하는 Windows 빌드와 대조한다. [Microsoft Store 출시 준비](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist#store-listing) · [심사 메모 설정](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/manage-submission-options#notes-for-certification)
 
 ### 6.3 Store 후보 제출과 Windows 실기
 
 - §3의 규칙·Functions·Hosting 확인을 마친 뒤 Partner Center에서 기존 제품의 현재 공개 대상을 확인한다. A10a 승인 범위에서 제품이 비공개이면 **ProPig Windows 비공개 테스트** 그룹과 전용 링크를 쓴다. 이미 공개된 제품이면 패키지 플라이트로 후보를 제출하고 지정한 테스트 그룹만 업데이트를 받도록 한다. 별도 깨끗한 Windows 사용자와 이전 Store 설치본이 있는 사용자를 사용해 새 설치와 인플레이스 업데이트를 각각 검증한다. [비공개 대상 설정](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options#private-audience) · [패키지 플라이트](https://learn.microsoft.com/en-us/windows/apps/publish/package-flights)
 - §7의 Windows 항목을 후보 버전으로 실행한다. 이전 설치본의 게스트·계정 메모와 할 일, 대기 편집과 이관 원본, 저장 배치와 첫 실행 예시, 오프라인 재시작, 한국어 IME, 키보드·OS 고대비·Narrator, Win+D·Explorer, 혼합 DPI·화면 분리를 확인한다. 달력은 240 DIP에서 테마·글꼴, 실제 절전·시각 변경, 125·150·175% 렌더링을 확인한다. 국내 증시 설정과 시세 캐시, MiraBox와 기존 PC 위젯도 검증한다.
 - 같은 테스트 계정에서 관제탑의 배치·테마·조합 요청을 설치된 Windows 앱에 적용하고 웹에서 같은 요청 ID와 버전을 확인한다. 잠금, 이미 바뀐 버전, 네트워크 재연결과 중복 요청을 확인한다. 메모·할 일 변경 전후의 ID 토큰 갱신과 구독 복구, 계정 간 격리 및 Android와 같은 시나리오의 왕복을 기록한다.
-- 검수 결과에 커밋·버전·기기·Hosting 버전·재현 로그를 붙인다. 사용자 데이터는 예시로 대체한다. Store 후보의 실기 결과를 붙인 뒤 A10b 공개 배포 승인을 받는다. 처음 공개하는 제품은 공개 대상으로 전환하고, 이미 공개된 제품은 일반 대상 업데이트를 제출한다. [공개 대상 전환](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options#audience)
+- 검수 결과에 커밋·버전·기기·Hosting 버전·재현 로그를 붙인다. 사용자 데이터는 예시로 대체한다. Store 후보의 실기 결과를 붙인 뒤 A10b 공개 배포 승인을 받는다. 처음 공개하는 제품은 공개 대상으로 전환하고, 이미 공개된 제품은 일반 대상 업데이트를 제출한다. 제품을 공개 대상으로 제출하면 이후 제출에서 비공개 대상을 다시 선택할 수 없다. [공개 대상 전환](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options#audience)
 
 ### 6.4 공개 업데이트와 복구
 
