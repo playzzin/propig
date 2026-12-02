@@ -47,40 +47,52 @@ internal static class DesktopLayerChecks
             name.ToString().StartsWith(FixtureDesktopPrefix, StringComparison.Ordinal);
     }
 
+    internal static bool OnGitHubHostedRunner =>
+        Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+        Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted";
+
+    internal static void RunOnHostedFixtureDesktop(string arguments)
+    {
+        if (!OnGitHubHostedRunner) throw new InvalidOperationException("The runner desktop is reserved for GitHub's disposable VM.");
+        RunFixtureProcess(arguments, null);
+    }
+
     internal static void RunOnFixtureDesktop(string arguments)
     {
         // Start the child on the unswitched desktop before COM creates any STA HWNDs.
         var name = FixtureDesktopPrefix + Guid.NewGuid().ToString("N");
         var desktop = CreateDesktop(name, null, 0, 0, 0xcf, 0);
         if (desktop == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try { RunFixtureProcess(arguments, name); }
+        finally { CloseDesktop(desktop); }
+    }
+
+    private static void RunFixtureProcess(string arguments, string? desktop)
+    {
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("The fixture executable path is unavailable.");
+        var assembly = System.IO.Path.GetExtension(Environment.GetCommandLineArgs()[0]) == ".dll" &&
+            string.Equals(System.IO.Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
+            ? $" \"{typeof(DesktopLayerChecks).Assembly.Location}\"" : "";
+        var command = new StringBuilder($"\"{executable}\"{assembly} {arguments}");
+        var startup = new StartupInfo
+        {
+            Size = Marshal.SizeOf<StartupInfo>(), Desktop = desktop, Flags = 0x100, // STARTF_USESTDHANDLES
+            Input = GetStdHandle(-10), Output = GetStdHandle(-11), Error = GetStdHandle(-12)
+        };
+        if (!CreateProcess(executable, command, 0, 0, true, 0x08000000, 0, null, ref startup, out var child)) // CREATE_NO_WINDOW
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        CloseHandle(child.Thread);
         try
         {
-            var executable = Environment.ProcessPath ?? throw new InvalidOperationException("The fixture executable path is unavailable.");
-            var assembly = System.IO.Path.GetExtension(Environment.GetCommandLineArgs()[0]) == ".dll" &&
-                string.Equals(System.IO.Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
-                ? $" \"{typeof(DesktopLayerChecks).Assembly.Location}\"" : "";
-            var command = new StringBuilder($"\"{executable}\"{assembly} {arguments}");
-            var startup = new StartupInfo
+            if (WaitForSingleObject(child.Process, 45000) != 0)
             {
-                Size = Marshal.SizeOf<StartupInfo>(), Desktop = name, Flags = 0x100, // STARTF_USESTDHANDLES
-                Input = GetStdHandle(-10), Output = GetStdHandle(-11), Error = GetStdHandle(-12)
-            };
-            if (!CreateProcess(executable, command, 0, 0, true, 0x08000000, 0, null, ref startup, out var child)) // CREATE_NO_WINDOW
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-            CloseHandle(child.Thread);
-            try
-            {
-                if (WaitForSingleObject(child.Process, 45000) != 0)
-                {
-                    TerminateProcess(child.Process, 1);
-                    throw new InvalidOperationException("The isolated desktop fixture did not finish within 45 seconds.");
-                }
-                if (!GetExitCodeProcess(child.Process, out var exitCode) || exitCode != 0)
-                    throw new InvalidOperationException($"The isolated desktop fixture exited with code {exitCode}.");
+                TerminateProcess(child.Process, 1);
+                throw new InvalidOperationException("The desktop fixture did not finish within 45 seconds.");
             }
-            finally { CloseHandle(child.Process); }
+            if (!GetExitCodeProcess(child.Process, out var exitCode) || exitCode != 0)
+                throw new InvalidOperationException($"The desktop fixture exited with code {exitCode}.");
         }
-        finally { CloseDesktop(desktop); }
+        finally { CloseHandle(child.Process); }
     }
 
     // Explicit live check only: exercises the real Explorer Show Desktop toggle.

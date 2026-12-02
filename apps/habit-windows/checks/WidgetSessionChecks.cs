@@ -284,7 +284,9 @@ internal static partial class WidgetSessionChecks
     internal static void RunWindowsPhase(string phase, string directory, bool account)
     {
         var layoutFixture = phase.StartsWith("layout-", StringComparison.Ordinal);
-        if (layoutFixture) Check(DesktopLayerChecks.OnFixtureDesktop(), "Layout UI checks must run on the unswitched desktop.");
+        var hostedMemoFixture = phase == "layout-memos" && DesktopLayerChecks.OnGitHubHostedRunner;
+        if (layoutFixture && !hostedMemoFixture)
+            Check(DesktopLayerChecks.OnFixtureDesktop(), "Layout UI checks must run on the unswitched desktop.");
         // Reserve a non-listening loopback port: neither the HTTP client nor WebView2 can reach a real account.
         using var offline = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         offline.Bind(new IPEndPoint(IPAddress.Loopback, 0));

@@ -37,7 +37,11 @@ internal static partial class WidgetSessionChecks
             RewriteLayoutWithV1Writer(sample.FullName, layout => layout.Placements["system"].Width += 2);
             Run("offline-restart", sample);
             Run("account", sample, " --account");
-            Run("memos", memos, " --account");
+            // WebView2 on the hosted image rejects an HWND on a noninteractive Win32 desktop.
+            // Its disposable VM is already isolated, and still uses the offline temporary profile.
+            if (DesktopLayerChecks.OnGitHubHostedRunner)
+                DesktopLayerChecks.RunOnHostedFixtureDesktop($"--widget-session-live layout-memos \"{memos.FullName}\" --account");
+            else Run("memos", memos, " --account");
         }
         finally
         {
