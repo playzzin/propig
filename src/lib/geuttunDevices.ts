@@ -1,4 +1,5 @@
-// Account device registry: users/{uid}/devices/{deviceId} with widget copies and stage-4 change requests.
+// Account device registry: users/{uid}/devices/{deviceId} with widget copies and stage-4 change requests
+// (requests and their slots: src/lib/geuttunChangeRequests.ts).
 // The device is the source of truth for its layout. The web reads copies, renames entries and removes them.
 // Schema and rules: docs/geuttun-3device-widget-plan.md, firestore.rules (match /devices/{deviceId}).
 import {
@@ -9,12 +10,14 @@ import {
   onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
   updateDoc,
   writeBatch,
   type DocumentData,
   type Firestore,
   type Timestamp,
 } from 'firebase/firestore';
+import { readGeuttunThemeChoice, type GeuttunThemeChoice } from './geuttunTheme';
 
 export type DeviceKind = 'windows' | 'android';
 
@@ -29,7 +32,40 @@ export interface DeviceRecord {
   createdAt: Date | null;
   capabilities: string[];
   widgetCount: number | null;
+  /** Compared with device-level change requests. Missing means 0. */
+  settingsVersion: number;
+  /** Device theme override (stage 4). Empty when the device inherits the account default. */
+  theme: GeuttunThemeChoice;
+  preset: { id: string; generation: string; version: number } | null;
+  /** Number of screens the Windows device reported (devices/{id}/displays). Null until reported. */
+  displayCount: number | null;
 }
+
+export interface DeviceRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * devices/{deviceId}/displays/{displayId}. bounds and workArea are physical pixels of the Windows
+ * virtual desktop, one coordinate space shared by every screen (the primary screen's top-left is
+ * 0,0; other screens may be negative). scale is that screen's DPI / 96.
+ */
+export interface DeviceDisplay {
+  /** Opaque id the device derives for the screen; stable across restarts. */
+  id: string;
+  /** The value widget copies use as `monitor` (e.g. DISPLAY2). */
+  name: string;
+  primary: boolean;
+  bounds: DeviceRect;
+  workArea: DeviceRect;
+  scale: number;
+  updatedAt: Date | null;
+}
+
+export const DEVICE_DISPLAYS_MAX = 16;
 
 export type DeviceWidgetLayer = 'desktop' | 'topmost';
 
@@ -46,22 +82,9 @@ export interface DeviceWidgetRecord {
   opacity: number;
   scale: number;
   items: string[];
+  themeOverride: GeuttunThemeChoice;
   version: number;
   updatedAt: Date | null;
-}
-
-/** Stage 4 only. Devices apply requests and mark them applied or rejected. */
-export interface DeviceChangeRequest {
-  schemaVersion: 1;
-  widgetId: string;
-  baseVersion: number;
-  changes: Partial<Pick<DeviceWidgetRecord, 'monitor' | 'x' | 'y' | 'width' | 'height' | 'layer' | 'locked' | 'opacity' | 'scale' | 'items'>> & {
-    themeOverride?: Record<string, never>;
-  };
-  status: 'pending' | 'applied' | 'rejected';
-  requestedAt: Timestamp;
-  resolvedAt?: Timestamp;
-  reason?: string;
 }
 
 export const DEVICE_CONNECTED_WINDOW_MS = 2 * 60 * 1000;
@@ -108,6 +131,60 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
+function readRect(value: unknown): DeviceRect | null {
+  if (!value || typeof value !== 'object') return null;
+  const rect = value as Record<string, unknown>;
+  const [x, y, width, height] = [rect.x, rect.y, rect.width, rect.height].map(entry => number(entry, Number.NaN));
+  return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
+export function readDeviceDisplay(id: string, data: DocumentData): DeviceDisplay | null {
+  const bounds = readRect(data.bounds);
+  const workArea = readRect(data.workArea);
+  if (typeof data.name !== 'string' || !bounds || !workArea) return null;
+  return {
+    id,
+    name: data.name,
+    primary: data.primary === true,
+    bounds,
+    workArea,
+    scale: number(data.scale, 1),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+/**
+ * Places a widget copy on the shared pixel space. Widget x, y, width and height are DIP relative
+ * to the work area of its `monitor`; DIP times the screen scale gives pixels.
+ */
+export function widgetRectInPixels(
+  widget: Pick<DeviceWidgetRecord, 'x' | 'y' | 'width' | 'height'>,
+  display: Pick<DeviceDisplay, 'workArea' | 'scale'>,
+): DeviceRect {
+  return {
+    x: display.workArea.x + widget.x * display.scale,
+    y: display.workArea.y + widget.y * display.scale,
+    width: widget.width * display.scale,
+    height: widget.height * display.scale,
+  };
+}
+
+/** Places a preset rectangle (0..1 ratios of the work area) on the shared pixel space. */
+export function ratioRectInPixels(rect: DeviceRect, display: Pick<DeviceDisplay, 'workArea'>): DeviceRect {
+  const area = display.workArea;
+  return {
+    x: area.x + rect.x * area.width,
+    y: area.y + rect.y * area.height,
+    width: rect.width * area.width,
+    height: rect.height * area.height,
+  };
+}
+
+/** Preset monitorSlot order: primary first, then left to right, then top to bottom. */
+export function orderDisplaysForPresetSlots<T extends Pick<DeviceDisplay, 'primary' | 'bounds'>>(displays: T[]): T[] {
+  return [...displays].sort((a, b) => Number(b.primary) - Number(a.primary) || a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
+}
+
 export function readDevice(id: string, data: DocumentData): DeviceRecord | null {
   if (data.kind !== 'windows' && data.kind !== 'android') return null;
   return {
@@ -121,6 +198,12 @@ export function readDevice(id: string, data: DocumentData): DeviceRecord | null 
     createdAt: toDate(data.createdAt),
     capabilities: strings(data.capabilities),
     widgetCount: typeof data.widgetCount === 'number' ? data.widgetCount : null,
+    settingsVersion: Number.isInteger(data.settingsVersion) ? data.settingsVersion : 0,
+    theme: readGeuttunThemeChoice(data),
+    preset: typeof data.presetId === 'string' && typeof data.presetGeneration === 'string' && Number.isInteger(data.presetVersion)
+      ? { id: data.presetId, generation: data.presetGeneration, version: data.presetVersion }
+      : null,
+    displayCount: Number.isInteger(data.displayCount) ? data.displayCount : null,
   };
 }
 
@@ -138,6 +221,7 @@ export function readDeviceWidget(id: string, data: DocumentData): DeviceWidgetRe
     opacity: number(data.opacity, 100),
     scale: number(data.scale, 100),
     items: strings(data.items),
+    themeOverride: readGeuttunThemeChoice(data.themeOverride),
     version: number(data.version, 1),
     updatedAt: toDate(data.updatedAt),
   };
@@ -202,6 +286,27 @@ export function subscribeDeviceWidgets(
   );
 }
 
+/** Screens of a Windows device, in preset slot order (primary first, then left to right). */
+export function subscribeDeviceDisplays(
+  db: Firestore,
+  uid: string,
+  deviceId: string,
+  next: (displays: Snapshot<DeviceDisplay[]>) => void,
+  fail: (error: Error) => void,
+): () => void {
+  return onSnapshot(
+    collection(db, ...devicesPath(uid), deviceId, 'displays'),
+    withMetadata,
+    snapshot => next({
+      value: orderDisplaysForPresetSlots(snapshot.docs
+        .map(entry => readDeviceDisplay(entry.id, entry.data()))
+        .filter((entry): entry is DeviceDisplay => entry != null)),
+      fromCache: snapshot.metadata.fromCache,
+    }),
+    fail,
+  );
+}
+
 /** Saves the web-only display name. An empty value restores the name the device reports. */
 export async function renameDevice(db: Firestore, uid: string, deviceId: string, displayName: string): Promise<void> {
   const name = displayName.trim();
@@ -210,31 +315,65 @@ export async function renameDevice(db: Firestore, uid: string, deviceId: string,
   await updateDoc(doc(db, ...devicesPath(uid), deviceId), { displayName: name ? name : deleteField() });
 }
 
+/** Firestore's limit on writes in one batch. */
+const BATCH_WRITE_LIMIT = 500;
+
+function isPermissionDenied(error: unknown): boolean {
+  return (error as { code?: string }).code === 'permission-denied';
+}
+
 /**
- * Removes the device entry with its widget copies and change requests in one batch.
+ * Removes the device entry with its widget copies, change requests, request slots and screens.
  * Firestore keeps subcollections when a parent is deleted, so the children go explicitly.
+ *
+ * Batch order (the rules let a schemaVersion 2 widget copy go only together with the device, in a
+ * commit that stamps the device's widgetSyncAt, or by an admin):
+ * 1. Requests, slots and screens in batches of up to 500. These never contain a widget copy.
+ * 2. Widget copies together with the device delete in one final batch (up to 499 copies).
+ * 3. Only if there are more copies than fit (devices report at most 64, so this is a damaged
+ *    account): the overflow goes first in batches of 499 deletes plus a widgetSyncAt stamp on the
+ *    device. An admin cannot write the device, so for an admin the stamp is dropped; admin
+ *    deletes are allowed without it.
+ * A failure part-way leaves the device and its remaining copies; running it again finishes.
  * The device creates the entry again the next time it connects with this account and then
  * uploads only the widgets it currently has.
  */
 export async function removeDevice(db: Firestore, uid: string, deviceId: string): Promise<void> {
   const device = doc(db, ...devicesPath(uid), deviceId);
-  const [widgets, requests] = await Promise.all([
+  const [widgets, requests, slots, displays] = await Promise.all([
     getDocs(collection(device, 'widgets')),
     getDocs(collection(device, 'changeRequests')),
+    getDocs(collection(device, 'changeSlots')),
+    getDocs(collection(device, 'displays')),
   ]);
-  const refs = [...widgets.docs, ...requests.docs].map(entry => entry.ref);
-  // A device uploads a few dozen widget copies at most, so this is one batch in practice.
-  // Larger request histories fall back to child-first chunks with the device deleted last.
-  const LIMIT = 499;
-  let pending = refs;
-  while (pending.length > LIMIT) {
-    const chunk = writeBatch(db);
-    pending.slice(0, LIMIT).forEach(ref => chunk.delete(ref));
-    await chunk.commit();
-    pending = pending.slice(LIMIT);
+
+  const others = [...requests.docs, ...slots.docs, ...displays.docs].map(entry => entry.ref);
+  for (let start = 0; start < others.length; start += BATCH_WRITE_LIMIT) {
+    const batch = writeBatch(db);
+    others.slice(start, start + BATCH_WRITE_LIMIT).forEach(ref => batch.delete(ref));
+    await batch.commit();
   }
+
+  const copies = widgets.docs.map(entry => entry.ref);
+  const finalCopies = BATCH_WRITE_LIMIT - 1;
+  const overflow = copies.slice(0, Math.max(0, copies.length - finalCopies));
+  for (let start = 0; start < overflow.length; start += BATCH_WRITE_LIMIT - 1) {
+    const chunk = overflow.slice(start, start + BATCH_WRITE_LIMIT - 1);
+    const stamped = writeBatch(db);
+    chunk.forEach(ref => stamped.delete(ref));
+    stamped.update(device, { widgetSyncAt: serverTimestamp() });
+    try {
+      await stamped.commit();
+    } catch (error) {
+      if (!isPermissionDenied(error)) throw error;
+      const plain = writeBatch(db);
+      chunk.forEach(ref => plain.delete(ref));
+      await plain.commit();
+    }
+  }
+
   const batch = writeBatch(db);
-  pending.forEach(ref => batch.delete(ref));
+  copies.slice(overflow.length).forEach(ref => batch.delete(ref));
   batch.delete(device);
   await batch.commit();
 }

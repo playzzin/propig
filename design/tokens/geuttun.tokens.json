@@ -343,6 +343,40 @@
     "ui": [
       ["borderStrong", "surface"], ["chrome.focusRing", "surface"], ["chrome.scrollThumb", "chrome.scrollTrack"]
     ],
-    "accentText": [["onAccent", "accent"], ["accent", "surface"]]
+    "accent": {
+      "description": "강조색 프리셋을 테마에 허용하는 기준. 정본은 이 목록이고, 웹·Windows·Android는 생성된 manifest의 themes[].accents만 쓴다. 강조색을 덮어쓴 변형(accentMix 적용, 포커스 윤곽 = 강조색)에서 모든 쌍을 통과해야 허용한다. text는 4.5:1, ui는 3:1. glass.surface.N은 유리 그라데이션의 N번째 색이다.",
+      "text": [
+        ["onAccent", "accent"],
+        ["accent", "background"],
+        ["accent", "surface"],
+        ["accent", "surfaceRaised"],
+        ["accent", "surfaceSunken"],
+        ["accent", "accentSoft"],
+        ["accent", "chrome.rowSelected"],
+        ["accent", "chrome.weekdayActive"],
+        ["accent", "chrome.choiceSelected"],
+        ["text", "chrome.rowSelected"],
+        ["text", "chrome.choiceSelected"],
+        ["text", "chrome.weekdayActive"],
+        ["text", "chrome.titleBarEditing"],
+        ["textSecondary", "chrome.rowSelected"],
+        ["textSecondary", "chrome.choiceSelected"],
+        ["textSecondary", "chrome.weekdayActive"]
+      ],
+      "ui": [
+        ["chrome.focusRing", "surface"],
+        ["chrome.focusRing", "chrome.controlFill"],
+        ["accent", "chrome.controlFill"],
+        ["accent", "chrome.rowHover"],
+        ["accent", "chrome.titleBar"],
+        ["accent", "chrome.titleBarActive"],
+        ["accent", "chrome.titleBarEditing"],
+        ["accent", "chrome.checkFill"],
+        ["accent", "chrome.scrollTrack"],
+        ["accent", "glass.surface.0"],
+        ["accent", "glass.surface.1"],
+        ["accent", "glass.surface.2"]
+      ]
+    }
   }
 }
