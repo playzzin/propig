@@ -14,6 +14,8 @@ interface WidgetDataSource {
     suspend fun habits(uid: String, date: String): Fetched<HabitDay>
     suspend fun memos(uid: String): Fetched<List<MemoNote>>
     suspend fun weather(uid: String, now: Long): Fetched<Weather>
+    /** The account's 관심 종목 list from `propigStore/marketView`. Never a quote: quotes come from the dashboard. */
+    suspend fun marketWatchlist(uid: String): Fetched<MarketList>
 
     suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean)
     suspend fun createTodo(uid: String, taskId: String, title: String, date: String)
@@ -57,6 +59,9 @@ object WidgetGraph {
     @Volatile var source: (Context) -> WidgetDataSource = { context -> FirestoreWidgetSource(context.applicationContext) }
 
     @Volatile var clock: () -> Long = { System.currentTimeMillis() }
+
+    /** Asks the server for the 관심 종목 list again (a same-revision conflict). Tests count the calls. */
+    @Volatile var marketRecheck: (Context) -> Unit = { context -> WidgetWork.refresh(context.applicationContext, setOf("market")) }
 
     fun uid(context: Context): String? = account(context)
 }

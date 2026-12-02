@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useAuth } from '@/contexts/AuthContext';
 import { isWindowsDashboard, isWindowsMenuWidget } from '@/lib/desktopWorkspaceRoute';
 import { useMarketView } from '@/app/propig/_lib/dashboardPreferences';
+import { useMobileMarketSnapshot } from '@/app/propig/_lib/mobileMarketWidget';
 import MarketChart, { priceText, type ChartMode } from './MarketChart';
 import { connectAccountMarket, disconnectAccountMarket, findAccountStocks, loadAccountPrices, watchAccountMarket } from './accountMarketClient';
 import { findStocks, loadPrices } from './marketClient';
@@ -111,6 +112,8 @@ function MarketSession({ uid, source, children }: {
   const kosdaq = usePriceHistory(source, indices[1], refresh);
   const stock = usePriceHistory(source, selected.kind === 'stock' ? selected : null, refresh);
   const result = selected.kind === 'stock' ? stock : selected.code === 'KOSPI' ? kospi : kosdaq;
+  // Android 관심 종목 home widget: the quotes received here, without the key or the raw response.
+  useMobileMarketSnapshot(uid, selected, view.ready && !draft ? view.revision : -1, result, kospi, kosdaq);
   const rawBars = result?.status === 'ready' ? result.bars : [];
   const latest = rawBars.at(-1);
   const cutoff = latest ? periodStart(latest.date, months) : '';

@@ -1,5 +1,6 @@
 import type { CapacitorGlobal } from '@capacitor/core';
 import { isWindowsDashboard, isWindowsMenuWidget } from '@/lib/desktopWorkspaceRoute';
+import type { MobileMarketSnapshot } from './mobileMarketSnapshot';
 
 export interface MobileWidgetSnapshot {
   date: string;
@@ -23,6 +24,8 @@ interface DashboardWidgetPlugin {
   // Android 1.2.0+ (Glance widgets). Older native hosts reject these and the callers fall back.
   device?(options: { uid: string; deviceId?: string }): Promise<NativeAndroidDevice>;
   signOut?(options: { uid: string | null }): Promise<void>;
+  // Android hosts with the 관심 종목 widget. Older hosts reject it.
+  publishMarket?(options: MobileMarketSnapshot & { uid: string }): Promise<void>;
 }
 
 type DashboardPlatform = 'web' | 'android' | 'ios' | 'windows';
@@ -97,6 +100,24 @@ export function publishMobileWidget(uid: string, snapshot: MobileWidgetSnapshot)
     if (expected !== revision) return;
     await confirmAccount(widget, uid, expected);
     if (expected === revision) await widget.publish({ ...snapshot, uid });
+  });
+}
+
+/**
+ * Android: hands the 관심 종목 home widget the quotes this dashboard already received (watch list, names, closes,
+ * changes, receive time). [payload] must come from `nativeMarketPayload` (useMobileMarketSnapshot), so no service
+ * key, account token or raw response is passed; the native side filters with the same allow-list again. The
+ * widget never requests quotes itself. Sign-out and account changes clear it through setAccount.
+ */
+export function publishMobileMarket(uid: string, payload: MobileMarketSnapshot): Promise<void> {
+  if (getDashboardPlatform() !== 'android' || !uid || uid !== activeUid) return Promise.resolve();
+  const expected = revision;
+  return enqueue(async widget => {
+    if (expected !== revision) return;
+    await confirmAccount(widget, uid, expected);
+    if (expected !== revision || !widget.publishMarket) return;
+    // An older APK has no publishMarket. Its rejection must not reset the confirmed account.
+    await widget.publishMarket({ ...payload, uid }).catch(() => undefined);
   });
 }
 

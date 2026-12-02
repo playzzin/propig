@@ -46,7 +46,7 @@ run_test() {
   grep -Fxq "$expected" <<< "$result"
 }
 
-# Five Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
+# Six Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
 run_test keepsLegacyProvidersAndHandlesTaps light 'OK (1 test)'
 # A widget refresh push (data message) re-reads only the scopes it names.
 run_test pushRefreshesOnlyTheNamedScopes light 'OK (1 test)'
@@ -61,6 +61,8 @@ for theme in light dark; do
   "${device[@]}" shell am force-stop "$package"
   sleep 2
   run_test capturesEveryWidgetAtEverySize "$theme" 'OK (1 test)'
+  # 관심 종목 with mock quotes: push `market` re-reads the list only, then its state screens (market-*).
+  run_test marketShowsSnapshotStatesAndPush "$theme" 'OK (1 test)'
 done
 
 # The clock in 12- and 24-hour mode: hour and minute digits must be visible at every size (12h-clock-*, 24h-clock-*).
@@ -75,5 +77,5 @@ done
 "${device[@]}" exec-out run-as "$package" tar -cf - -C files widget-shots | tar -xf - -C "$shots" --strip-components=1
 count=$(find "$shots" -name '*.png' | wc -l)
 echo "Captured $count widget screenshots in $shots"
-# 5 widgets x 4 sizes x light/dark, plus the clock x 4 sizes x 12/24-hour.
-[[ $count -ge 48 ]]
+# 6 widgets x 4 sizes x light/dark (48), the clock x 4 sizes in 12/24-hour (8), 7 관심 종목 states x light/dark (14).
+[[ $count -ge 70 ]]

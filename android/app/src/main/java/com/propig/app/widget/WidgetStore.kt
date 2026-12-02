@@ -42,7 +42,7 @@ data class PendingAction(
     }
 }
 
-/** Cached data for one scope (`todo`, `habit`, `memo`, `weather`) and the account it belongs to. */
+/** Cached data for one scope (`todo`, `habit`, `memo`, `weather`, `market`) and the account it belongs to. */
 data class CacheEntry(val uid: String, val fetchedAt: Long, val offline: Boolean, val error: String?, val payload: JSONObject?) {
     fun toJson(): JSONObject = JSONObject().put("uid", uid).put("fetchedAt", fetchedAt).put("offline", offline)
         .putOpt("error", error).putOpt("payload", payload)
@@ -65,25 +65,34 @@ enum class WidgetTheme(val id: String, val label: String) {
 }
 
 /**
- * Settings for one placed widget. [habits] and [memoId] belong to the signed-in account and are cleared when it
- * changes. A widget placed before 1.2.0 has no entry and uses the defaults, so it keeps working after the update.
+ * Settings for one placed widget. [habits], [memoId] and [marketHidden] belong to the signed-in account and are
+ * cleared when it changes. A widget placed before 1.2.0 has no entry and uses the defaults, so it keeps working
+ * after the update. [marketHidden] lists the watch-list codes this 관심 종목 widget leaves out (so an item added
+ * later shows by default) and [marketLimit] caps how many it shows (0 = as many as the size allows).
  */
 data class WidgetConfig(
     val theme: WidgetTheme = WidgetTheme.TOKEN,
     val opacity: Int = 100,
     val habits: List<String>? = null,
     val memoId: String? = null,
+    val marketHidden: List<String>? = null,
+    val marketLimit: Int = 0,
 ) {
     fun toJson(): JSONObject = JSONObject().put("theme", theme.id).put("opacity", opacity)
         .putOpt("habits", habits?.let { JSONArray(it) }).putOpt("memoId", memoId)
+        .putOpt("marketHidden", marketHidden?.let { JSONArray(it) }).put("marketLimit", marketLimit)
 
     companion object {
         const val MIN_OPACITY = 40
+        /** Choices for 최대 표시 개수 in the settings screen (0 = 전체). */
+        val MARKET_LIMITS = listOf(0, 1, 3, 5)
         fun fromJson(json: JSONObject) = WidgetConfig(
             WidgetTheme.byId(json.optString("theme")),
             json.optInt("opacity", 100).coerceIn(MIN_OPACITY, 100),
             json.optJSONArray("habits")?.strings(),
             json.optString("memoId").ifEmpty { null },
+            json.optJSONArray("marketHidden")?.strings(),
+            json.optInt("marketLimit", 0).takeIf { it in MARKET_LIMITS } ?: 0,
         )
     }
 }
@@ -104,13 +113,18 @@ class WidgetStore(context: Context) {
      * Records the dashboard account. On a change every cached value, queued write and account-specific selection is
      * removed so another account's data never shows. Returns true when the account changed.
      */
-    fun setOwner(uid: String?): Boolean {
+    fun setOwner(uid: String?): Boolean = synchronized(LOCK) {
         val legacy = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE)
-        if (legacy.getString("uid", null) == uid && legacy.contains("uid") == (uid != null)) return false
-        legacy.edit().clear().apply { if (uid != null) putString("uid", uid) }.commit()
+        if (legacy.getString("uid", null) == uid && legacy.contains("uid") == (uid != null)) return@synchronized false
+        // Every sign-in gets a new session, also for the same account after a sign-out: work started in the earlier
+        // session can then never store into this one.
+        legacy.edit().clear().apply { if (uid != null) putString("uid", uid).putString(SESSION, newId()) }.commit()
         clearAccountData()
-        return true
+        true
     }
+
+    /** This sign-in's session ID (null for an account confirmed before sessions existed). Capture it with the uid. */
+    fun session(): String? = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE).getString(SESSION, null)
 
     fun clearAccountData() {
         synchronized(LOCK) {
@@ -119,7 +133,7 @@ class WidgetStore(context: Context) {
             val edit = config.edit()
             for ((key, value) in config.all) {
                 if (value !is String) continue
-                val cleaned = runCatching { WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null) }.getOrNull()
+                val cleaned = runCatching { WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null, marketHidden = null) }.getOrNull()
                 if (cleaned == null) edit.remove(key) else edit.putString(key, cleaned.toJson().toString())
             }
             edit.commit()
@@ -138,10 +152,50 @@ class WidgetStore(context: Context) {
         cache.edit().putString("cache.$scope", entry.toJson().toString()).commit()
     }
 
-    /** Keeps the last good payload and marks it offline or failed. */
-    fun markFailure(scope: String, uid: String, offline: Boolean, error: String?) {
-        val previous = entry(scope, uid)
-        putEntry(scope, CacheEntry(uid, previous?.fetchedAt ?: 0, offline, error, previous?.payload))
+    /**
+     * Keeps the last good payload and marks it offline or failed. A late failure of another account's read never
+     * touches the cache: only the account the dashboard confirmed, and only over its own (or no) entry.
+     */
+    fun markFailure(scope: String, uid: String, session: String?, offline: Boolean, error: String?) = synchronized(LOCK) {
+        val raw = cache.getString("cache.$scope", null)?.let { runCatching { CacheEntry.fromJson(JSONObject(it)) }.getOrNull() }
+        if ((raw != null && raw.uid != uid) || !active(uid, session)) return@synchronized
+        putEntry(scope, CacheEntry(uid, raw?.fetchedAt ?: 0, offline, error, raw?.payload))
+    }
+
+    /**
+     * Stores a read result only if [entry]'s account is still the active one, checked under the same lock that
+     * clears the cache on sign-out, so a read that ends just after a sign-out cannot write into the emptied cache.
+     */
+    fun putIfActive(scope: String, entry: CacheEntry, session: String?): Boolean = synchronized(LOCK) {
+        if (!active(entry.uid, session)) return@synchronized false
+        putEntry(scope, entry)
+        true
+    }
+
+    /**
+     * True when work that started for [uid] in sign-in [session] may still store: the widgets' account is that uid
+     * ([WidgetGraph.account]) and no sign-out or new sign-in happened since. Always called under [LOCK], the lock
+     * [setOwner] holds while it switches the owner and clears the cache.
+     */
+    private fun active(uid: String, session: String?): Boolean = WidgetGraph.uid(app) == uid && session() == session
+
+    /**
+     * Read-modify-write of the 관심 종목 snapshot against the value stored at this moment, so a dashboard publish and a
+     * list read that overlap never drop each other's quotes or list. Ignored unless [uid] is the confirmed account.
+     */
+    fun updateMarket(uid: String, session: String?, now: Long, offline: Boolean = false, change: (MarketSnapshot?) -> MarketSnapshot?): Boolean =
+        synchronized(LOCK) {
+            if (owner() != uid || !active(uid, session)) return@synchronized false
+            val next = change(marketSnapshot(uid)) ?: return@synchronized false
+            putEntry("market", CacheEntry(uid, now, offline, null, next.toJson()))
+            true
+        }
+
+    /** The next 관심 종목 list-read start number (see [MarketSnapshot.readTicket]); cleared with the account's cache. */
+    fun nextMarketTicket(): Long = synchronized(LOCK) {
+        val next = cache.getLong(MARKET_TICKET, 0) + 1
+        cache.edit().putLong(MARKET_TICKET, next).commit()
+        next
     }
 
     /** A short message (for example 저장하지 못했어요) shown on the widget for ten minutes. */
@@ -165,6 +219,10 @@ class WidgetStore(context: Context) {
 
     fun memos(uid: String?): List<MemoNote>? =
         entry("memo", uid)?.payload?.optJSONArray("notes")?.objects()?.map(MemoNote::fromJson)
+
+    /** The 관심 종목 snapshot: the account's watch list and the quotes the dashboard last received. */
+    fun marketSnapshot(uid: String?): MarketSnapshot? =
+        entry("market", uid)?.payload?.let { runCatching { MarketSnapshot.fromJson(it) }.getOrNull() }
 
     fun weather(uid: String?): Weather? = entry("weather", uid)?.payload?.let { runCatching { Weather.fromJson(it) }.getOrNull() }
 
@@ -248,6 +306,8 @@ class WidgetStore(context: Context) {
         private const val QUEUE = "geuttun-widget-queue"
         /** The 1.1 `TodayWidget` storage. Its `uid` key is the dashboard account and stays where it was. */
         const val LEGACY_TODAY = "dashboard-today"
+        private const val SESSION = "session"
+        private const val MARKET_TICKET = "market.ticket"
         private val LOCK = Any()
         private const val NOTICE_MS = 10 * 60_000L
 

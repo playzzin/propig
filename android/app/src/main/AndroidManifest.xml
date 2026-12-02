@@ -45,6 +45,11 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/clock_widget" />
         </receiver>
+        <!-- 관심 종목 shows quotes the dashboard received; the widget itself never calls a market API. -->
+        <receiver android:name=".widget.ui.MarketWidgetReceiver" android:exported="false" android:label="@string/widget_market_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/market_widget" />
+        </receiver>
         <!-- Re-computes 오늘 after a clock or time zone change and re-registers after an app update. -->
         <receiver android:name=".widget.WidgetSystemReceiver" android:exported="false">
             <intent-filter>

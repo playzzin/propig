@@ -1,12 +1,16 @@
 package com.propig.app;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
 import com.google.firebase.auth.FirebaseAuth;
 
 public class MainActivity extends BridgeActivity {
     public static final String OPEN_DASHBOARD = "com.propig.app.OPEN_DASHBOARD";
+    /** 관심 종목 widget: the market screen, which fetches quotes even when 국내 증시 is not on the dashboard. */
+    public static final String OPEN_MARKET = "com.propig.app.OPEN_MARKET";
+    public static final String MARKET_PATH = "/propig/market";
     private final FirebaseAuth.AuthStateListener habitAccountChanged = ignored -> com.propig.app.widget.GeuttunWidgets.nativeAuthChanged(this);
 
     @Override public void onStart() {
@@ -22,12 +26,27 @@ public class MainActivity extends BridgeActivity {
     @Override protected void onCreate(Bundle state) {
         registerPlugin(DashboardWidgetPlugin.class);
         super.onCreate(state);
+        // A cold start from the 관심 종목 widget goes to the market screen instead of the start page.
+        if (state == null) open(getIntent());
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (OPEN_DASHBOARD.equals(intent.getAction()) && bridge != null) {
             bridge.getWebView().loadUrl(bridge.getAppUrl());
+        } else {
+            open(intent);
         }
+    }
+
+    private void open(Intent intent) {
+        if (intent != null && OPEN_MARKET.equals(intent.getAction()) && bridge != null) {
+            bridge.getWebView().loadUrl(marketUrl(bridge.getAppUrl()));
+        }
+    }
+
+    /** The market screen on the app's own web origin (never another host). */
+    public static String marketUrl(String appUrl) {
+        return Uri.parse(appUrl).buildUpon().encodedPath(MARKET_PATH).clearQuery().fragment(null).build().toString();
     }
 }

@@ -10,7 +10,8 @@ enum class WidgetKind(val id: String, val scope: String, val title: String) {
     HABIT("habit", "habit", "오늘 습관"),
     MEMO("memo", "memo", "고정 메모"),
     SUMMARY("summary", "summary", "오늘 요약"),
-    CLOCK("clock", "weather", "시계·날씨");
+    CLOCK("clock", "weather", "시계·날씨"),
+    MARKET("market", "market", "관심 종목");
 
     /** Data scopes this widget reads. The summary is computed from the to-do and habit data. */
     val dataScopes: Set<String>
@@ -25,10 +26,13 @@ enum class WidgetKind(val id: String, val scope: String, val title: String) {
     }
 }
 
-/** Scopes a refresh push may name. `market` is accepted and ignored: 관심 종목 is not built (see docs). */
+/**
+ * Scopes a refresh push may name. `market` re-reads only the account's watch list (`propigStore/marketView`);
+ * quotes come from the app's dashboard, never from the widget (see docs/geuttun-android-widgets.md).
+ */
 object RefreshScopes {
     val KNOWN = setOf("todo", "habit", "memo", "summary", "weather", "market")
-    val ALL_DATA = setOf("todo", "habit", "memo", "weather")
+    val ALL_DATA = setOf("todo", "habit", "memo", "weather", "market")
 
     /** Parses `todo,habit` into the data scopes to read. Unknown names are dropped; an empty result means nothing. */
     fun parse(raw: String?): Set<String> {

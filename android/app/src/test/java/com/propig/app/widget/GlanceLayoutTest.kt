@@ -8,11 +8,20 @@ import androidx.glance.testing.unit.hasText
 import androidx.glance.testing.unit.hasTextEqualTo
 import com.propig.app.widget.ui.ClockContent
 import com.propig.app.widget.ui.HabitContent
+import com.propig.app.widget.ui.LONG_DATE
+import com.propig.app.widget.ui.MarketContent
+import com.propig.app.widget.ui.SQUARE_DATE_12H
+import com.propig.app.widget.ui.SQUARE_DATE_24H
+import com.propig.app.widget.ui.clockViews
 import com.propig.app.widget.ui.MemoContent
 import com.propig.app.widget.ui.SummaryContent
 import com.propig.app.widget.ui.TodoContent
 import com.propig.app.widget.ui.WidgetPalettes
 import com.propig.app.widget.ui.WidgetSize
+import android.widget.FrameLayout
+import android.widget.TextClock
+import com.propig.app.R
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -165,6 +174,105 @@ class GlanceLayoutTest {
         render(WidgetSize.SQUARE_SIZE, { ClockContent(context, palette(), WidgetSize.SQUARE, WidgetState.SignedOut, TestGraph.NOW) }) {
             onNode(hasTextEqualTo("로그인하면 날씨를 보여 드려요")).assertExists()
         }
+    }
+
+    private fun marketRows(count: Int = 6) = listOf(
+        MarketRow(WatchItem("005930", "삼성전자", "stock"), MarketQuote("005930", 71200.0, 1.71, "2026-12-01", TestGraph.NOW)),
+        MarketRow(WatchItem("KOSPI", "코스피", "index"), MarketQuote("KOSPI", 2512.34, -0.52, "2026-12-01", TestGraph.NOW)),
+        MarketRow(WatchItem("KOSDAQ", "코스닥", "index"), MarketQuote("KOSDAQ", 700.0, 0.0, "2026-12-01", TestGraph.NOW)),
+    ) + (4..6).map { MarketRow(WatchItem("00000$it", "종목$it", "stock"), MarketQuote("00000$it", 1000.0 * it, 0.1, "2026-12-01", TestGraph.NOW)) }
+        .take((count - 3).coerceAtLeast(0))
+
+    private fun market(rows: List<MarketRow> = marketRows(), stale: Boolean = false, failed: Boolean = false, open: Boolean = true, offline: Boolean = false) =
+        WidgetState.Ready(MarketView(rows, rows.mapNotNull { it.quote?.quotedAt }.minOrNull(), stale, failed, open, offline), offline, TestGraph.NOW)
+
+    @Test fun marketSizes() {
+        render(WidgetSize.SMALL_SIZE, { MarketContent(context, palette(), WidgetSize.SMALL, market(), TestGraph.NOW) }) {
+            onNode(hasTextEqualTo("삼성전자")).assertExists()
+            onNode(hasTextEqualTo("71,200")).assertExists()
+            onNode(hasTextEqualTo("▲1.71%")).assertExists()
+            onAllNodes(hasTextEqualTo("코스피")).assertCountEquals(0)
+        }
+        render(WidgetSize.SQUARE_SIZE, { MarketContent(context, palette(), WidgetSize.SQUARE, market(), TestGraph.NOW) }) {
+            onNode(hasTextEqualTo("코스닥")).assertExists()
+            onNode(hasTextEqualTo("▼0.52%")).assertExists()
+            onAllNodes(hasTextEqualTo("종목4")).assertCountEquals(0)
+            onNode(hasText("기준")).assertExists()
+        }
+        render(WidgetSize.WIDE_SIZE, { MarketContent(context, palette(), WidgetSize.WIDE, market(), TestGraph.NOW) }) {
+            onNode(hasTextEqualTo("관심 종목")).assertExists()
+            onNode(hasTextEqualTo("종목5")).assertExists()
+            onAllNodes(hasTextEqualTo("종목6")).assertCountEquals(0)
+            onNode(hasTextEqualTo("2,512.34")).assertExists()
+        }
+        render(WidgetSize.LARGE_SIZE, { MarketContent(context, palette(), WidgetSize.LARGE, market(), TestGraph.NOW) }) {
+            onNode(hasTextEqualTo("종목6")).assertExists()
+            onNode(hasTextEqualTo("71,200원")).assertExists()
+            onNode(hasTextEqualTo("005930 · 12/1 종가")).assertExists()
+            onNode(hasContentDescriptionEqualTo("삼성전자 71,200원, 1.71% 상승. 그뚠앱 열기")).assertExists()
+            onNode(hasContentDescriptionEqualTo("코스피 2,512.34포인트, 0.52% 하락. 그뚠앱 열기")).assertExists()
+            onNode(hasContentDescriptionEqualTo("그뚠앱을 열어 시세 새로 받기")).assertExists()
+            onNode(hasText("기준")).assertExists()
+        }
+    }
+
+    @Test fun marketStatesAtEverySize() {
+        val noQuotes = marketRows(3).map { it.copy(quote = null) }
+        val states: List<Pair<WidgetState<MarketView>, String>> = listOf(
+            WidgetState.SignedOut to "로그인이 필요해요",
+            WidgetState.Loading to "불러오는 중",
+            WidgetState.Failed("불러오지 못했어요") to "불러오지 못했어요",
+            market(noQuotes) to "아직 시세가 없어요",
+            market(noQuotes, failed = true) to "시세를 받지 못했어요",
+            market(emptyList()) to "표시할 종목이 없어요",
+        )
+        for ((kind, size) in sizes) for ((state, text) in states) {
+            render(size, { MarketContent(context, palette(), kind, state, TestGraph.NOW) }) {
+                onNode(hasText(text)).assertExists()
+            }
+        }
+        for ((kind, size) in sizes - WidgetSize.SMALL) {
+            render(size, { MarketContent(context, palette(), kind, market(stale = true, open = false), TestGraph.NOW) }) {
+                onNode(hasText("오래된 시세")).assertExists()
+                onNode(hasText("장 마감")).assertExists()
+            }
+            render(size, { MarketContent(context, palette(), kind, market(failed = true), TestGraph.NOW) }) {
+                onNode(hasText(if (kind == WidgetSize.LARGE) "새 시세를 받지 못했어요" else "새 시세 실패")).assertExists()
+                onAllNodes(hasText("장 마감")).assertCountEquals(0)
+            }
+        }
+        // Review 5: kept quotes with an offline list read and a failed refresh still say so.
+        for ((kind, size) in sizes - WidgetSize.SMALL) {
+            render(size, { MarketContent(context, palette(), kind, market(offline = true, failed = true), TestGraph.NOW) }) {
+                onNode(hasText("오프라인")).assertExists()
+                onNode(hasTextEqualTo("코스피")).assertExists()
+            }
+        }
+        // Two flags on 4×2: the second one and the time are compact so 장 마감 still fits.
+        render(WidgetSize.WIDE_SIZE, { MarketContent(context, palette(), WidgetSize.WIDE, market(failed = true, stale = true, open = false), TestGraph.NOW) }) {
+            onNode(hasTextEqualTo("새 시세 실패")).assertExists()
+            onNode(hasText("오래됨 · ")).assertExists()
+            onNode(hasText("장 마감")).assertExists()
+            onAllNodes(hasText("기준")).assertCountEquals(0)
+        }
+        // 2×1 keeps the quote; its description carries the time and the market state.
+        render(WidgetSize.SMALL_SIZE, { MarketContent(context, palette(), WidgetSize.SMALL, market(stale = true, open = false), TestGraph.NOW) }) {
+            onNode(hasTextEqualTo("71,200")).assertExists()
+        }
+    }
+
+    /** 2×2 clock: the date line uses the short weekday in 12- and 24-hour formats (a long English weekday was squeezed). */
+    @Test fun clockDateFormatsForEveryHourFormat() {
+        for ((size, formats) in mapOf(
+            WidgetSize.SQUARE to (SQUARE_DATE_12H to SQUARE_DATE_24H),
+            WidgetSize.WIDE to (LONG_DATE to LONG_DATE), WidgetSize.LARGE to (LONG_DATE to LONG_DATE),
+        )) {
+            val root = clockViews(context, palette(), 28f, size).apply(context, FrameLayout(context))
+            val date = root.findViewById<TextClock>(R.id.widget_clock_date)
+            assertEquals("12h $size", formats.first, date.format12Hour.toString())
+            assertEquals("24h $size", formats.second, date.format24Hour.toString())
+        }
+        assertEquals("M/d E", SQUARE_DATE_24H)
     }
 
     @Test fun materialYouThemeRendersToo() {
