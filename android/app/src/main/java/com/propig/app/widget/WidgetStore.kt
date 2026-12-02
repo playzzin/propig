@@ -42,7 +42,7 @@ data class PendingAction(
     }
 }
 
-/** Cached data for one scope (`todo`, `habit`, `memo`, `weather`) and the account it belongs to. */
+/** Cached data for one scope (`todo`, `habit`, `memo`, `weather`, `market`) and the account it belongs to. */
 data class CacheEntry(val uid: String, val fetchedAt: Long, val offline: Boolean, val error: String?, val payload: JSONObject?) {
     fun toJson(): JSONObject = JSONObject().put("uid", uid).put("fetchedAt", fetchedAt).put("offline", offline)
         .putOpt("error", error).putOpt("payload", payload)
@@ -65,25 +65,34 @@ enum class WidgetTheme(val id: String, val label: String) {
 }
 
 /**
- * Settings for one placed widget. [habits] and [memoId] belong to the signed-in account and are cleared when it
- * changes. A widget placed before 1.2.0 has no entry and uses the defaults, so it keeps working after the update.
+ * Settings for one placed widget. [habits], [memoId] and [marketHidden] belong to the signed-in account and are
+ * cleared when it changes. A widget placed before 1.2.0 has no entry and uses the defaults, so it keeps working
+ * after the update. [marketHidden] lists the watch-list codes this 관심 종목 widget leaves out (so an item added
+ * later shows by default) and [marketLimit] caps how many it shows (0 = as many as the size allows).
  */
 data class WidgetConfig(
     val theme: WidgetTheme = WidgetTheme.TOKEN,
     val opacity: Int = 100,
     val habits: List<String>? = null,
     val memoId: String? = null,
+    val marketHidden: List<String>? = null,
+    val marketLimit: Int = 0,
 ) {
     fun toJson(): JSONObject = JSONObject().put("theme", theme.id).put("opacity", opacity)
         .putOpt("habits", habits?.let { JSONArray(it) }).putOpt("memoId", memoId)
+        .putOpt("marketHidden", marketHidden?.let { JSONArray(it) }).put("marketLimit", marketLimit)
 
     companion object {
         const val MIN_OPACITY = 40
+        /** Choices for 최대 표시 개수 in the settings screen (0 = 전체). */
+        val MARKET_LIMITS = listOf(0, 1, 3, 5)
         fun fromJson(json: JSONObject) = WidgetConfig(
             WidgetTheme.byId(json.optString("theme")),
             json.optInt("opacity", 100).coerceIn(MIN_OPACITY, 100),
             json.optJSONArray("habits")?.strings(),
             json.optString("memoId").ifEmpty { null },
+            json.optJSONArray("marketHidden")?.strings(),
+            json.optInt("marketLimit", 0).takeIf { it in MARKET_LIMITS } ?: 0,
         )
     }
 }
@@ -119,7 +128,7 @@ class WidgetStore(context: Context) {
             val edit = config.edit()
             for ((key, value) in config.all) {
                 if (value !is String) continue
-                val cleaned = runCatching { WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null) }.getOrNull()
+                val cleaned = runCatching { WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null, marketHidden = null) }.getOrNull()
                 if (cleaned == null) edit.remove(key) else edit.putString(key, cleaned.toJson().toString())
             }
             edit.commit()
@@ -165,6 +174,10 @@ class WidgetStore(context: Context) {
 
     fun memos(uid: String?): List<MemoNote>? =
         entry("memo", uid)?.payload?.optJSONArray("notes")?.objects()?.map(MemoNote::fromJson)
+
+    /** The 관심 종목 snapshot: the account's watch list and the quotes the dashboard last received. */
+    fun marketSnapshot(uid: String?): MarketSnapshot? =
+        entry("market", uid)?.payload?.let { runCatching { MarketSnapshot.fromJson(it) }.getOrNull() }
 
     fun weather(uid: String?): Weather? = entry("weather", uid)?.payload?.let { runCatching { Weather.fromJson(it) }.getOrNull() }
 

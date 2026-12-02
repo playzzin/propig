@@ -1,0 +1,19 @@
+'use client';
+
+import { useEffect } from 'react';
+import { indices, type Instrument } from '../market/marketData';
+import { getDashboardPlatform, publishMobileMarket } from './mobileDashboardWidget';
+import { buildMobileMarketSnapshot, type QuoteResult } from './mobileMarketSnapshot';
+
+/**
+ * Android: after the market dashboard receives quotes, or its watch list changes, sends a key-free snapshot to the
+ * 관심 종목 home widget (docs/geuttun-android-widgets.md). Does nothing on the web, iOS, Windows or for guests.
+ */
+export function useMobileMarketSnapshot(uid: string | null, selected: Instrument,
+  chosen: QuoteResult, kospi: QuoteResult, kosdaq: QuoteResult) {
+  useEffect(() => {
+    if (!uid || getDashboardPlatform() !== 'android') return;
+    const snapshot = buildMobileMarketSnapshot([selected, ...indices], [chosen, kospi, kosdaq], Date.now());
+    if (snapshot) void publishMobileMarket(uid, snapshot);
+  }, [uid, selected, chosen, kospi, kosdaq]);
+}

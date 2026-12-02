@@ -22,7 +22,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.propig.app.widget.CacheEntry
 import com.propig.app.widget.Fetched
 import com.propig.app.widget.HabitDay
+import com.propig.app.widget.GeuttunWidgets
 import com.propig.app.widget.HabitDef
+import com.propig.app.widget.MarketLogic
+import com.propig.app.widget.MarketSnapshot
+import com.propig.app.widget.WatchItem
 import com.propig.app.widget.MemoNote
 import com.propig.app.widget.TodoTask
 import com.propig.app.widget.Weather
@@ -49,7 +53,7 @@ import java.io.File
 import java.util.Collections
 
 /**
- * Binds the five Glance widgets in a real AppWidgetHost on a disposable emulator with fixture data (no network, no
+ * Binds the six Glance widgets in a real AppWidgetHost on a disposable emulator with fixture data (no network, no
  * Firebase account), checks the 1.1 provider names, a tap on a to-do, opening the dashboard, and saves a screenshot
  * of every widget at 2×1, 2×2, 4×2 and 4×4. scripts/check-android-dashboard-widget.sh runs it in light and dark mode.
  */
@@ -79,7 +83,10 @@ class GeuttunWidgetHostTest {
         }
     }
 
+    private val realClock = WidgetGraph.clock
+
     @After fun tearDown() {
+        WidgetGraph.clock = realClock
         instrumentation.runOnMainSync {
             host.stopListening()
             host.deleteHost()
@@ -167,7 +174,23 @@ class GeuttunWidgetHostTest {
                 val amPm = java.text.DateFormatSymbols.getInstance().amPmStrings.filter { it.isNotBlank() }
                 markers = texts(view).filter { tv -> amPm.any { tv.text.contains(it) } && whole(tv) }.map { it.text.toString() }
             }
+            var date = ""
+            var dateWhole = true
+            instrumentation.runOnMainSync {
+                val line = view.findViewById<TextView>(R.id.widget_clock_date)
+                date = line?.text?.toString().orEmpty()
+                val rect = android.graphics.Rect()
+                dateWhole = line == null || !line.isShown || (line.getGlobalVisibleRect(rect) && rect.width() == line.width &&
+                    line.lineCount == 1 && line.paint.measureText(date) <= line.width - line.totalPaddingLeft - line.totalPaddingRight + 1)
+            }
             capture(view, File(out, "$hours" + "h-clock-$label.png"))
+            if (label == "2x2") {
+                // Regression: the 24-hour 2x2 date kept the full weekday ("Wednesday") and was squeezed.
+                val symbols = java.text.DateFormatSymbols.getInstance()
+                val long = (1..7).map { symbols.weekdays[it] to symbols.shortWeekdays[it] }.filter { it.first != it.second }.map { it.first }
+                assertTrue("$hours-hour 2x2 date uses the short weekday: '$date'", date.isNotEmpty() && long.none { date.contains(it) })
+                assertTrue("$hours-hour 2x2 date is drawn whole: '$date'", dateWhole)
+            }
             assertTrue("$hours-hour clock at $label shows hour and minute digits, was '$time'", digits.matches(time))
             assertTrue("$hours-hour clock at $label is drawn whole: '$time'", fits)
             // 12-hour mode shows AM/PM whole at 2x2 and larger (2x1 leaves it out to keep the digits); 24-hour never.
@@ -184,12 +207,12 @@ class GeuttunWidgetHostTest {
         val sizes = linkedMapOf("2x1" to (110 to 48), "2x2" to (110 to 110), "4x2" to (250 to 110), "4x4" to (250 to 250))
         val expected = mapOf(
             WidgetKind.TODO to "할 일 ·", WidgetKind.HABIT to "습관", WidgetKind.MEMO to "장보기 목록",
-            WidgetKind.SUMMARY to "습관", WidgetKind.CLOCK to "°",
+            WidgetKind.SUMMARY to "습관", WidgetKind.CLOCK to "°", WidgetKind.MARKET to "코스피",
         )
         for (kind in WidgetKind.entries) for ((label, size) in sizes) {
             val view = bind(kind, size.first, size.second)
             // 2×1 shows a number instead of the list.
-            val small = mapOf(WidgetKind.TODO to "남은 할 일", WidgetKind.HABIT to "오늘 습관")
+            val small = mapOf(WidgetKind.TODO to "남은 할 일", WidgetKind.HABIT to "오늘 습관", WidgetKind.MARKET to "삼성전자")
             waitForText(view, if (label == "2x1") small[kind] ?: expected.getValue(kind) else expected.getValue(kind))
             SystemClock.sleep(300)
             val file = File(out, "$theme-${kind.id}-$label.png")
@@ -200,6 +223,74 @@ class GeuttunWidgetHostTest {
         }
     }
 
+    /**
+     * 관심 종목 with mock quotes. A `market` push re-reads only the watch list (the new stock has no quote until the app
+     * fetches one); then the states are captured at 4x2: no quote yet, failed, stale on a closed market, a failed
+     * refresh over earlier quotes, and signed out. The widget clock is a fixed Saturday so 장 마감 is deterministic.
+     */
+    @Test fun marketShowsSnapshotStatesAndPush() {
+        val theme = InstrumentationRegistry.getArguments().getString("theme", "light")
+        val out = File(context.filesDir, "widget-shots").apply { mkdirs() }
+        val saturday = java.time.OffsetDateTime.parse("2026-12-05T11:00:00+09:00").toInstant().toEpochMilli()
+        WidgetGraph.clock = { saturday }
+        val store = WidgetStore(context)
+        val list = MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock"))
+        fun put(snapshot: MarketSnapshot) = store.putEntry("market", CacheEntry("widget-qa", saturday, false, null, snapshot.toJson()))
+
+        assertTrue(GeuttunWidgets.storeMarket(context, "widget-qa", marketJson(saturday - 3_600_000L), saturday))
+        val large = bind(WidgetKind.MARKET, 250, 250)
+        waitForText(large, "삼성전자")
+        waitForText(large, "장 마감")
+        fixture.watchlist = MarketLogic.watchlist(WatchItem("000660", "SK하이닉스", "stock"))
+        val scheduled = com.propig.app.widget.GeuttunMessagingService.handle(context,
+            mapOf("kind" to "geuttun-widget-refresh", "scopes" to "market", "at" to System.currentTimeMillis().toString()))
+        assertEquals(setOf("market"), scheduled)
+        waitForText(large, "SK하이닉스")
+        waitForText(large, "시세 없음")
+        waitForText(large, "2,512.34") // 코스피 keeps the quote the dashboard sent
+        assertTrue("the push read the watch list", fixture.watchlistReads > 0)
+        SystemClock.sleep(300)
+        capture(large, File(out, "$theme-market-push-4x4.png"))
+        instrumentation.runOnMainSync { mount.removeView(large) }
+        host.deleteAppWidgetId(large.appWidgetId)
+
+        val failedRefresh = JSONObject(marketJson(saturday)).put("quotes", JSONArray()).put("failed", true).toString()
+        val states = linkedMapOf<String, Pair<() -> Unit, String>>(
+            "no-quotes" to ({ put(MarketSnapshot(list, emptyList(), false)) } to "아직 시세가 없어요"),
+            "failed" to ({ put(MarketSnapshot(list, emptyList(), true)) } to "시세를 받지 못했어요"),
+            "stale-closed" to ({
+                put(MarketSnapshot(list, emptyList(), false))
+                GeuttunWidgets.storeMarket(context, "widget-qa", marketJson(saturday - 20 * 3_600_000L), saturday)
+            } to "오래된 시세"),
+            "refresh-failed" to ({ GeuttunWidgets.storeMarket(context, "widget-qa", failedRefresh, saturday) } to "새 시세를 받지 못했어요"),
+            "signed-out" to ({ WidgetGraph.account = { null } } to "로그인이 필요해요"),
+        )
+        try {
+            for ((name, step) in states) {
+                step.first()
+                val view = bind(WidgetKind.MARKET, 250, 110)
+                waitForText(view, step.second)
+                SystemClock.sleep(300)
+                capture(view, File(out, "$theme-market-$name-4x2.png"))
+                instrumentation.runOnMainSync { mount.removeView(view) }
+                host.deleteAppWidgetId(view.appWidgetId)
+            }
+        } finally {
+            WidgetGraph.account = { "widget-qa" }
+        }
+    }
+
+    /** What the dashboard would send for 삼성전자, 코스피 and 코스닥 (mock values, no key). */
+    private fun marketJson(at: Long): String {
+        fun item(code: String, name: String, kind: String) = JSONObject().put("code", code).put("name", name).put("kind", kind)
+        fun quote(code: String, close: Double, change: Double) =
+            JSONObject().put("code", code).put("close", close).put("change", change).put("date", "2026-12-04")
+        return JSONObject()
+            .put("watchlist", JSONArray(listOf(item("005930", "삼성전자", "stock"), item("KOSPI", "코스피", "index"), item("KOSDAQ", "코스닥", "index"))))
+            .put("quotes", JSONArray(listOf(quote("005930", 71200.0, 1.71), quote("KOSPI", 2512.34, -0.52), quote("KOSDAQ", 702.15, 0.0))))
+            .put("quotedAt", at).put("failed", false).toString()
+    }
+
     private fun seed(store: WidgetStore) {
         val now = System.currentTimeMillis()
         fixture = Fixture.create(today, now)
@@ -207,6 +298,7 @@ class GeuttunWidgetHostTest {
         store.putEntry("habit", CacheEntry("widget-qa", now, false, null, fixture.habits.toJson()))
         store.putEntry("memo", CacheEntry("widget-qa", now, false, null, JSONObject().put("notes", JSONArray(fixture.memos.map { it.toJson() }))))
         store.putEntry("weather", CacheEntry("widget-qa", now, false, null, fixture.weather.toJson()))
+        assertTrue(GeuttunWidgets.storeMarket(context, "widget-qa", marketJson(now), now))
         WidgetGraph.source = { FixtureSource(fixture, writes) }
     }
 
@@ -280,6 +372,10 @@ class GeuttunWidgetHostTest {
     }
 
     private class Fixture(var tasks: List<TodoTask>, var habits: HabitDay, var memos: List<MemoNote>, val weather: Weather) {
+        /** The account's 관심 종목 list. The data source has no quote call at all: quotes only come from the dashboard. */
+        var watchlist: List<WatchItem> = MarketLogic.watchlist(WatchItem("005930", "삼성전자", "stock"))
+        var watchlistReads = 0
+
         companion object {
             fun create(today: String, now: Long) = Fixture(
                 listOf(
@@ -306,6 +402,7 @@ class GeuttunWidgetHostTest {
         override suspend fun habits(uid: String, date: String) = Fetched(data.habits, false)
         override suspend fun memos(uid: String) = Fetched(data.memos, false)
         override suspend fun weather(uid: String, now: Long) = Fetched(data.weather, false)
+        override suspend fun marketWatchlist(uid: String) = Fetched(data.watchlist, false).also { data.watchlistReads++ }
         override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) {
             writes += "todo:$taskId:$dateKey:$done"
             data.tasks = data.tasks.map { if (it.id == taskId) it.copy(completed = if (done) it.completed + dateKey else it.completed - dateKey) else it }

@@ -14,6 +14,9 @@ class FakeSource : WidgetDataSource {
     var habitDay = HabitDay("", emptyList(), emptySet(), emptySet())
     var memos = mutableListOf<MemoNote>()
     var weather = Weather("47108", "서울", emptyList())
+    /** The account's 관심 종목 list (`propigStore/marketView`). There is deliberately no quote call to fake. */
+    var watchlist = MarketLogic.watchlist(null)
+    var watchlistReads = 0
     val writes = mutableListOf<String>()
     val missing = mutableSetOf<String>()
     /** Memo appends already applied, keyed by queue action ID (the server's receipt documents). */
@@ -39,6 +42,7 @@ class FakeSource : WidgetDataSource {
     override suspend fun habits(uid: String, date: String) = network().let { Fetched(habitDay.copy(date = date), false) }
     override suspend fun memos(uid: String) = network().let { Fetched(memos.toList(), false) }
     override suspend fun weather(uid: String, now: Long) = network().let { Fetched(weather, false) }
+    override suspend fun marketWatchlist(uid: String) = network().let { watchlistReads++; Fetched(watchlist, false) }
 
     override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) {
         network()
@@ -84,6 +88,7 @@ object TestGraph {
         source.tasks.clear(); source.memos.clear(); source.writes.clear(); source.missing.clear(); source.receipts.clear()
         source.loseNextReply = false; source.writeDelay = 0
         source.habitDay = HabitDay("", emptyList(), emptySet(), emptySet())
+        source.watchlist = MarketLogic.watchlist(null); source.watchlistReads = 0
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }
         WidgetGraph.clock = { NOW }

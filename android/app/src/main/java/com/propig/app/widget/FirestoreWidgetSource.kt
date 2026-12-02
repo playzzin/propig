@@ -86,6 +86,13 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
         return Fetched(weather, false)
     }
 
+    override suspend fun marketWatchlist(uid: String): Fetched<List<WatchItem>> {
+        // The same document and rules as the web's useMarketView; only the chosen instrument is read.
+        val doc = timed(READ_TIMEOUT) { user(uid).collection("propigStore").document("marketView").get().await() }
+        val selected = MarketLogic.instrument(doc.get("instrument") as? Map<*, *>) ?: MarketLogic.INDICES[0]
+        return Fetched(MarketLogic.watchlist(selected), doc.metadata.isFromCache)
+    }
+
     override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) = write {
         user(uid).collection("todoListTasks").document(taskId).update(
             "completedDates", if (done) FieldValue.arrayUnion(dateKey) else FieldValue.arrayRemove(dateKey),

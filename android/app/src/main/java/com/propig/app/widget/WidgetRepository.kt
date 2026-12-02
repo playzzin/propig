@@ -45,6 +45,10 @@ object WidgetRepository {
                         "habit" -> source.habits(uid, today).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
                         "memo" -> source.memos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("notes", JSONArray(it.value.map(MemoNote::toJson)))) }
                         "weather" -> source.weather(uid, now).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
+                        // Only the list is read; the quotes the dashboard sent stay for the items still listed.
+                        "market" -> source.marketWatchlist(uid).let {
+                            CacheEntry(uid, now, it.fromCache, null, MarketLogic.reconcile(store.marketSnapshot(uid), it.value).toJson())
+                        }
                         else -> null
                     }
                     // The account may have changed while reading; the entry is keyed by uid and would be ignored anyway.
@@ -132,6 +136,16 @@ object WidgetRepository {
 
     fun weatherState(context: Context): WidgetState<Weather> =
         state(context, "weather") { uid, _ -> WidgetStore(context).weather(uid) ?: Weather("", "", emptyList()) }
+
+    /** 관심 종목: the stored snapshot through this widget's settings. No quote is requested here. */
+    fun marketState(context: Context, appWidgetId: Int): WidgetState<MarketView> {
+        val store = WidgetStore(context)
+        val config = store.config(appWidgetId)
+        return state(context, "market") { uid, _ ->
+            val snapshot = store.marketSnapshot(uid) ?: MarketSnapshot(emptyList(), emptyList(), false)
+            MarketLogic.view(snapshot, config.marketHidden.orEmpty(), config.marketLimit, WidgetGraph.clock())
+        }
+    }
 
     /** The 1.1 habit selection made in HabitsActivity, used by widgets without their own selection. */
     fun legacySelection(context: Context): List<String>? {

@@ -191,7 +191,8 @@ class WidgetSyncTest {
         val infos = manager.getWorkInfosForUniqueWork("geuttun-widgets-refresh-habit-todo").get()
         assertEquals(1, infos.size)
         assertEquals(WorkInfo.State.SUCCEEDED, infos.single().state)
-        assertEquals(emptySet<String>(), GeuttunMessagingService.handle(context, mapOf("kind" to "geuttun-widget-refresh", "scopes" to "market")))
+        // market: only the watch list is re-read (MarketWidgetTest); quotes are never requested.
+        assertEquals(setOf("market"), GeuttunMessagingService.handle(context, mapOf("kind" to "geuttun-widget-refresh", "scopes" to "market")))
     }
 
     @Test fun anEchoedPushWithUnchangedDataDoesNotRedraw() = runTest {

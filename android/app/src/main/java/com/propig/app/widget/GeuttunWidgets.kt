@@ -37,6 +37,26 @@ object GeuttunWidgets {
         scope.launch { WidgetUpdater.update(app, setOf(WidgetKind.SUMMARY)) }
     }
 
+    /**
+     * Quotes the dashboard received for 관심 종목 (`DashboardWidget.publishMarket`). Only the allow-listed fields of
+     * [MarketLogic.sanitize] are kept; nothing is requested from a market API here.
+     */
+    @JvmStatic
+    fun publishMarket(context: Context, uid: String?, json: String) {
+        val app = context.applicationContext
+        if (storeMarket(app, uid, json, WidgetGraph.clock())) scope.launch { WidgetUpdater.update(app, setOf(WidgetKind.MARKET)) }
+    }
+
+    /** Stores a dashboard snapshot for the confirmed account. Returns false when it is ignored. */
+    fun storeMarket(context: Context, uid: String?, json: String, now: Long): Boolean {
+        val store = WidgetStore(context)
+        if (uid == null || store.owner() != uid) return false
+        val next = runCatching { MarketLogic.sanitize(org.json.JSONObject(json), now) }.getOrNull() ?: return false
+        val merged = MarketLogic.merge(store.marketSnapshot(uid), next)
+        store.putEntry("market", CacheEntry(uid, now, false, null, merged.toJson()))
+        return true
+    }
+
     /** Device ID (adopting the dashboard's earlier WebView ID once) plus the native version for the device entry. */
     @JvmStatic
     fun deviceInfo(context: Context, uid: String, suggestedId: String?): Map<String, String> = mapOf(
