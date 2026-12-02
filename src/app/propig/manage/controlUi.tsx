@@ -3,15 +3,22 @@
 import { db } from '@/firebase/config';
 import {
   ChangeRequestBusyError,
-  isChangeRequestExpired,
-  submitChangeRequest,
   type ChangeRequestRecord,
   type ChangeRequestStatus,
   type DeviceChanges,
   type WidgetChanges,
 } from '@/lib/geuttunChangeRequests';
 import { PresetConflictError } from '@/lib/geuttunPresets';
-import { REQUEST_STATUS_LABELS, displayStatus, requestReasonText, statusTone } from '@/lib/geuttunControl';
+import {
+  NoChangeError,
+  REQUEST_STATUS_LABELS,
+  displayStatus,
+  requestReasonText,
+  statusTone,
+  submitControlRequest,
+  type ControlRequestResult,
+} from '@/lib/geuttunControl';
+import type { DeviceRecord, DeviceWidgetRecord } from '@/lib/geuttunDevices';
 import styles from './Control.module.css';
 
 export function StatusBadge({ status }: { status: ChangeRequestStatus }) {
@@ -38,7 +45,7 @@ export function formatTime(date: Date | null): string {
 
 /** Korean message for a failed request, preset save or delete. */
 export function submitErrorText(error: unknown): string {
-  if (error instanceof ChangeRequestBusyError || error instanceof PresetConflictError) return error.message;
+  if (error instanceof ChangeRequestBusyError || error instanceof PresetConflictError || error instanceof NoChangeError) return error.message;
   const code = (error as { code?: string })?.code;
   if (code === 'permission-denied') {
     return '요청이 거부되었습니다. 기기가 목록에서 빠졌거나, 보내려던 조합이 방금 바뀌었을 수 있습니다. 화면이 새로 고쳐지면 다시 시도해 주세요.';
@@ -50,43 +57,40 @@ export function submitErrorText(error: unknown): string {
   return '요청을 보내지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
 }
 
+/** The copy's values at its version, what a widget request is compared with. */
+export function widgetOriginal(widget: DeviceWidgetRecord): Record<string, unknown> {
+  return {
+    monitor: widget.monitor, x: widget.x, y: widget.y, width: widget.width, height: widget.height, layer: widget.layer,
+    locked: widget.locked, opacity: widget.opacity, scale: widget.scale, items: widget.items, themeOverride: widget.themeOverride,
+  };
+}
+
+/** The device settings at settingsVersion, what a device request is compared with. */
+export function deviceOriginal(device: DeviceRecord): Record<string, unknown> {
+  return {
+    theme: device.theme.theme ?? null,
+    accent: device.theme.accent ?? null,
+    presetId: device.preset?.id ?? null,
+    presetGeneration: device.preset?.generation ?? null,
+    presetVersion: device.preset?.version ?? null,
+  };
+}
+
 /**
- * Sending a request replaces this target's pending request, so the pending request's other changes
- * are carried into the new one (a newer value for the same field wins).
+ * Sends only what the user changed. The merge with the pending request happens inside the slot
+ * transaction (submitControlRequest), so a request another tab sent meanwhile is not lost.
  */
-function mergeWithPending<T extends object>(open: ChangeRequestRecord | null, changes: T): T {
-  if (!open || open.status !== 'pending' || isChangeRequestExpired(open)) return changes;
-  return { ...(open.changes as T), ...changes };
+export function sendWidgetRequest(uid: string, deviceId: string, widget: DeviceWidgetRecord, edits: WidgetChanges): Promise<ControlRequestResult> {
+  return submitControlRequest(db, uid, deviceId, { target: 'widget', widgetId: widget.id, baseVersion: widget.version },
+    edits as Record<string, unknown>, widgetOriginal(widget));
 }
 
-export async function sendWidgetRequest(
-  uid: string,
-  deviceId: string,
-  widget: { id: string; version: number },
-  changes: WidgetChanges,
-  open: ChangeRequestRecord | null,
-) {
-  return submitChangeRequest(db, uid, deviceId, {
-    target: 'widget',
-    widgetId: widget.id,
-    baseVersion: widget.version,
-    changes: mergeWithPending(open, changes),
-  });
+export function sendDeviceRequest(uid: string, device: DeviceRecord, edits: DeviceChanges): Promise<ControlRequestResult> {
+  return submitControlRequest(db, uid, device.id, { target: 'device', baseVersion: device.settingsVersion },
+    edits as Record<string, unknown>, deviceOriginal(device));
 }
 
-export async function sendDeviceRequest(
-  uid: string,
-  deviceId: string,
-  settingsVersion: number,
-  changes: DeviceChanges,
-  open: ChangeRequestRecord | null,
-) {
-  return submitChangeRequest(db, uid, deviceId, {
-    target: 'device',
-    baseVersion: settingsVersion,
-    changes: mergeWithPending(open, changes),
-  });
-}
+export const STALE_PRESET_NOTE = ' 대기 중이던 조합 요청은 그 뒤 조합이 바뀌어 뺐습니다. 조합을 보내려면 ‘조합 보내기’에서 다시 골라 주세요.';
 
 export function isOpen(request: ChangeRequestRecord | null | undefined, now: number): request is ChangeRequestRecord {
   if (!request) return false;

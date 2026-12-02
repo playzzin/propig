@@ -77,17 +77,18 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
   const effective = (entry: (typeof entries)[number]) => entry.asked ?? placementOf(entry.widget);
 
   async function send(entry: (typeof entries)[number], placement: WidgetPlacement) {
-    const changes = placementChanges(placementOf(entry.widget), placement);
-    if (Object.keys(changes).length === 0 && !entry.asked) {
+    // Edits are what changed from the placement shown when editing started (the pending request's
+    // placement if any). The transaction merges them with the real pending request and drops any
+    // field that is back at the copy's value, so a partial revert reaches the device.
+    const edits = placementChanges(effective(entry), placement);
+    if (Object.keys(edits).length === 0) {
       setMessage({ text: '바뀐 위치나 크기가 없습니다.', error: false });
       return;
     }
-    // Moving back onto the copy still replaces the pending request with the copy's own values.
-    const full = Object.keys(changes).length ? changes : { x: entry.widget.x, y: entry.widget.y };
     setSending(entry.widget.id);
     setMessage(null);
     try {
-      const result = await sendWidgetRequest(uid, deviceId, entry.widget, full, entry.open);
+      const result = await sendWidgetRequest(uid, deviceId, entry.widget, edits);
       setDraft(null);
       setMessage({
         text: `${entry.name} 위치·크기 요청을 보냈습니다. 기기가 적용하면 '적용됨'으로 바뀝니다.${result.replacedRequestId ? ' 이전 대기 요청은 새 요청으로 바뀌었습니다.' : ''}`,

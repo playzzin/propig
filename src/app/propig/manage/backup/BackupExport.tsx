@@ -54,7 +54,10 @@ export default function BackupExport() {
     <div className={control.optionsForm}>
       <p className={control.note}>
         기기 정보, 위젯 사본, 화면 정보, 조합, 계정 기본 테마를 JSON 파일 하나로 내려받습니다. 변경 요청 기록은 넣지 않습니다.
-        인증 토큰·파일 경로·URL은 처음부터 저장하지 않으며, 내보낼 때도 한 번 더 걸러 냅니다. 글꼴은 기기마다 따로 정하는 설정이라 들어가지 않습니다.
+        각 문서는 정해진 설정 필드만 넣습니다. 인증 토큰·파일 경로·URL은 처음부터 저장하지 않으며, 내보낼 때도 한 번 더 걸러 냅니다. 글꼴은 기기마다 따로 정하는 설정이라 들어가지 않습니다.
+      </p>
+      <p className={control.note}>
+        기기 이름·조합 이름처럼 직접 입력한 글자는 그대로 들어갑니다. 그 안의 주소(URL)·파일 경로·홈 폴더 경로·이메일·전화번호처럼 보이는 부분은 ‘[제외됨]’으로 가립니다.
       </p>
       <p className={control.note}>가져오기(복원)는 아직 지원하지 않습니다.</p>
       <div className={control.actions}>

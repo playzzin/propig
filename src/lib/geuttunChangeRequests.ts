@@ -287,32 +287,50 @@ export interface SubmittedChangeRequest {
  * ChangeRequestBusyError. If the device starts the old request while this runs, the transaction is
  * retried and then sees `applying`.
  */
+/**
+ * Optional web-side merge, run inside the slot transaction with the request the slot points at
+ * (null when there is none). It returns the changes to store; the request format and the rules are
+ * unchanged. The control tower uses it to carry a pending request's other fields into the new one.
+ */
+export type ChangeRequestMerge = (context: {
+  previous: ChangeRequestRecord | null;
+  transaction: Transaction;
+}) => Promise<Record<string, unknown>> | Record<string, unknown>;
+
 export async function submitChangeRequest(
   db: Firestore,
   uid: string,
   deviceId: string,
   input: ChangeRequestInput,
-): Promise<SubmittedChangeRequest> {
+  merge?: ChangeRequestMerge,
+): Promise<SubmittedChangeRequest & { changes: Record<string, unknown> }> {
   const problem = changeRequestInputProblem(input);
   if (problem) throw new Error(`요청 형식이 올바르지 않습니다: ${problem}`);
   const slotId = changeSlotId(input);
   const slotRef = changeSlotRef(db, uid, deviceId, slotId);
   const requestRef = doc(collection(db, ...devicePath(uid, deviceId), 'changeRequests'));
-  const changes = Object.fromEntries(Object.entries(input.changes).filter(([, value]) => value !== undefined));
+  const defined = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
 
   return retryAfterRace(() => runTransaction(db, async transaction => {
     let replacedRequestId: string | null = null;
+    let previousRecord: ChangeRequestRecord | null = null;
     const slot = await transaction.get(slotRef);
     const previousId = slot.exists() ? slot.data().requestId : null;
+    let previousRef: DocumentReference | null = null;
     if (typeof previousId === 'string' && REQUEST_ID.test(previousId)) {
-      const previousRef = changeRequestRef(db, uid, deviceId, previousId);
+      previousRef = changeRequestRef(db, uid, deviceId, previousId);
       const previous = await transaction.get(previousRef);
       const status = previous.exists() ? previous.data().status : null;
       if (status === 'applying') throw new ChangeRequestBusyError(previousId);
-      if (status === 'pending') {
-        transaction.update(previousRef, { status: 'replaced', resolvedAt: serverTimestamp(), replacedBy: requestRef.id });
-        replacedRequestId = previousId;
-      }
+      if (previous.exists()) previousRecord = readChangeRequest(previous.id, previous.data());
+    }
+    // Reads for the merge happen before any write in this transaction.
+    const changes = defined(merge ? await merge({ previous: previousRecord, transaction }) : input.changes as Record<string, unknown>);
+    const mergedProblem = changeRequestInputProblem({ ...input, changes } as ChangeRequestInput);
+    if (mergedProblem) throw new Error(`요청 형식이 올바르지 않습니다: ${mergedProblem}`);
+    if (previousRef && previousRecord?.status === 'pending') {
+      transaction.update(previousRef, { status: 'replaced', resolvedAt: serverTimestamp(), replacedBy: requestRef.id });
+      replacedRequestId = previousRecord.id;
     }
     transaction.set(requestRef, {
       schemaVersion: CHANGE_REQUEST_SCHEMA_VERSION,
@@ -330,7 +348,7 @@ export async function submitChangeRequest(
       requestId: requestRef.id,
       updatedAt: serverTimestamp(),
     });
-    return { requestId: requestRef.id, replacedRequestId };
+    return { requestId: requestRef.id, replacedRequestId, changes };
   }));
 }
 

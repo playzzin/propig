@@ -7,6 +7,8 @@ import {
   CHANGE_REQUEST_TTL_MS,
   changeRequestExpiresAt,
   isChangeRequestExpired,
+  submitChangeRequest,
+  type ChangeRequestInput,
   type ChangeRequestReason,
   type ChangeRequestRecord,
   type ChangeRequestStatus,
@@ -113,6 +115,124 @@ export function describeChanges(changes: Record<string, unknown>): string {
 function themeChoiceText(choice: Record<string, unknown>): string {
   const parts = ['theme', 'accent'].filter(key => key in choice).map(key => `${key === 'theme' ? '테마' : '강조색'} ${choice[key] ?? '상속'}`);
   return parts.join(' · ') || '상속';
+}
+
+// --- Merging with the pending request ---------------------------------------------------
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value != null && typeof value === 'object' && !Array.isArray(value);
+
+/** Field equality where a missing value and null both mean "not set / inherit". */
+export function sameFieldValue(a: unknown, b: unknown): boolean {
+  if (a == null || b == null) return a == null && b == null;
+  if (Array.isArray(a) || Array.isArray(b)) return JSON.stringify(a) === JSON.stringify(b);
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    return [...keys].every(key => sameFieldValue(a[key], b[key]));
+  }
+  return a === b;
+}
+
+const PRESET_KEYS = ['presetId', 'presetGeneration', 'presetVersion'] as const;
+
+/**
+ * Merges a new edit into the pending request of the same target.
+ * - `pending`: the changes of the request the slot points at, only when it is still pending,
+ *   not expired and asked against the same baseVersion (the caller checks; pass null otherwise).
+ * - `edits`: only the fields the user changed on screen, with their new values (null = inherit).
+ * - `original`: the target's values at baseVersion (the copy or the device settings).
+ * Fields only in the pending request are kept; a field in both takes the new value. A
+ * `themeOverride` merges by its inner keys. A field that ends equal to the original is dropped, so
+ * reverting part of a pending change reaches the device. When everything returns to the original,
+ * the edits are sent as they are, which replaces the pending request with the original values.
+ */
+export function mergePendingChanges(
+  pending: Record<string, unknown> | null,
+  edits: Record<string, unknown>,
+  original: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...(pending ?? {}) };
+  for (const [key, value] of Object.entries(edits)) {
+    if (value === undefined) continue;
+    if (key === 'themeOverride' && isPlainObject(value) && isPlainObject(merged.themeOverride)) {
+      merged.themeOverride = { ...merged.themeOverride, ...value };
+    } else {
+      merged[key] = value;
+    }
+  }
+  // The preset pin travels as one unit: keep it only if presetId differs from the original pin.
+  const presetSame = PRESET_KEYS.every(key => sameFieldValue(merged[key], original[key]));
+  for (const key of Object.keys(merged)) {
+    if (key === 'themeOverride' && merged.themeOverride === null) {
+      // Clearing an override that is already empty changes nothing.
+      if (!isPlainObject(original.themeOverride) || Object.keys(original.themeOverride).length === 0) delete merged.themeOverride;
+      continue;
+    }
+    if (key === 'themeOverride' && isPlainObject(merged.themeOverride)) {
+      const base = isPlainObject(original.themeOverride) ? original.themeOverride : {};
+      const inner = Object.fromEntries(Object.entries(merged.themeOverride).filter(([name, entry]) => !sameFieldValue(entry, base[name])));
+      if (Object.keys(inner).length === 0) delete merged.themeOverride;
+      else merged.themeOverride = inner;
+      continue;
+    }
+    if ((PRESET_KEYS as readonly string[]).includes(key)) {
+      if (presetSame) delete merged[key];
+      continue;
+    }
+    if (sameFieldValue(merged[key], original[key])) delete merged[key];
+  }
+  if (Object.keys(merged).length > 0) return merged;
+  return Object.fromEntries(Object.entries(edits).filter(([, value]) => value !== undefined));
+}
+
+export class NoChangeError extends Error {
+  constructor() {
+    super('기기 사본이나 대기 중인 요청과 달라진 값이 없습니다.');
+    this.name = 'NoChangeError';
+  }
+}
+
+export interface ControlRequestResult {
+  requestId: string;
+  replacedRequestId: string | null;
+  changes: Record<string, unknown>;
+  /** A pending preset pin was left out because the preset changed (or was deleted) since. */
+  droppedStalePreset: boolean;
+}
+
+/**
+ * Web: sends an edit as a change request, merged inside the slot transaction with the pending
+ * request it replaces (the real pending request, not what the screen remembered). A pending preset
+ * pin that no longer matches the preset's generation and version is dropped instead of making the
+ * whole request fail; the result says so, and the screen asks to choose the preset again.
+ */
+export async function submitControlRequest(
+  db: Firestore,
+  uid: string,
+  deviceId: string,
+  input: { target: 'widget'; widgetId: string; baseVersion: number } | { target: 'device'; baseVersion: number },
+  edits: Record<string, unknown>,
+  original: Record<string, unknown>,
+): Promise<ControlRequestResult> {
+  const definedEdits = Object.fromEntries(Object.entries(edits).filter(([, value]) => value !== undefined));
+  if (Object.keys(definedEdits).length === 0) throw new NoChangeError();
+  let droppedStalePreset = false;
+  const result = await submitChangeRequest(db, uid, deviceId, { ...input, changes: definedEdits } as ChangeRequestInput, async ({ previous, transaction }) => {
+    droppedStalePreset = false;
+    const usable = previous && previous.status === 'pending' && !isChangeRequestExpired(previous) &&
+      previous.schemaVersion === 2 && previous.baseVersion === input.baseVersion;
+    const pending = usable ? { ...previous.changes } : null;
+    if (pending && typeof pending.presetId === 'string' && !('presetId' in definedEdits)) {
+      const preset = await transaction.get(doc(db, 'users', uid, 'geuttunPresets', pending.presetId));
+      const data = preset.exists() ? preset.data() : null;
+      if (!data || data.generation !== pending.presetGeneration || data.version !== pending.presetVersion) {
+        PRESET_KEYS.forEach(key => delete pending[key]);
+        droppedStalePreset = true;
+      }
+    }
+    return mergePendingChanges(pending, definedEdits, original);
+  });
+  return { ...result, droppedStalePreset };
 }
 
 // --- Minimap geometry -------------------------------------------------------------------
@@ -317,8 +437,18 @@ export function deviceHealth(lastSeenAt: Date | null, now = Date.now()): DeviceH
 export interface RequestCounts {
   pending: number;
   applying: number;
-  /** Rejected or expired within the last 7 days. */
+  /** Rejected or expired within the last 7 days (by the time it failed). Older ones are listed in diagnostics. */
   failed: number;
+}
+
+/**
+ * When a request failed: the device's resolvedAt, or for a pending request the web shows as
+ * expired, the moment it expired (requestedAt + 7 days). Null when unknown.
+ */
+export function failedAt(request: Pick<ChangeRequestRecord, 'status' | 'requestedAt' | 'resolvedAt'>): number | null {
+  if (request.resolvedAt) return request.resolvedAt.getTime();
+  if (request.status === 'pending' && request.requestedAt) return changeRequestExpiresAt(request.requestedAt).getTime();
+  return null;
 }
 
 export function countRequests(requests: readonly ChangeRequestRecord[], now = Date.now()): RequestCounts {
@@ -328,8 +458,8 @@ export function countRequests(requests: readonly ChangeRequestRecord[], now = Da
     if (status === 'pending') counts.pending += 1;
     else if (status === 'applying') counts.applying += 1;
     else if (status === 'rejected' || status === 'expired') {
-      const at = (request.resolvedAt ?? request.requestedAt)?.getTime() ?? now;
-      if (now - at <= CHANGE_REQUEST_TTL_MS || (request.status === 'pending')) counts.failed += 1;
+      const at = failedAt(request);
+      if (at != null && now - at <= CHANGE_REQUEST_TTL_MS) counts.failed += 1;
     }
   }
   return counts;
@@ -377,19 +507,35 @@ export function widgetCopyIssues(
 export const BACKUP_FORMAT = 'geuttun-settings-backup';
 export const BACKUP_VERSION = 1;
 
-const UNSAFE_TEXT = /[A-Za-z][A-Za-z0-9+.-]*:\/\/|[A-Za-z]:[\\/]|\\\\|^\/(?:Users|home|var|etc|tmp|mnt|data)\//;
-const UNSAFE_KEY = /token|secret|password|passwd|credential|cookie|session|path|url|uri|serial|apikey|api_key|email/i;
+// Text that must never leave in a backup: URLs, drive/UNC paths, home and system paths, e-mail
+// addresses and phone numbers. Matching parts of a user-entered name are masked, not dropped.
+const REDACT_PATTERNS: RegExp[] = [
+  /[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*/g,
+  /\b[A-Za-z]:[\\/]\S*/g,
+  /\\\\\S*/g,
+  /(?:~|%[A-Za-z]+%|\$HOME)[\\/]\S*/g,
+  /\/(?:Users|home|root|var|etc|tmp|mnt|data|opt|private|Volumes)\/\S*/g,
+  /[^\s@]+@[^\s@]+\.[^\s@]+/g,
+  /\+?\d{2,4}[\s-]\d{3,4}[\s-]\d{4}\b/g,
+  /\b0\d{9,10}\b/g,
+];
+export const BACKUP_REDACTED = '[제외됨]';
+const UNSAFE_KEY = /token|secret|password|passwd|credential|cookie|session|path|url|uri|serial|apikey|api_key|email|phone/i;
+
+/** Masks URLs, paths, e-mail addresses and phone numbers inside a string. */
+export function redactBackupText(value: string): string {
+  return REDACT_PATTERNS.reduce((text, pattern) => text.replace(pattern, BACKUP_REDACTED), value);
+}
 
 /**
- * Removes anything that must never leave the account in a backup: keys that look like secrets,
- * paths or URLs, and string values that contain a URL, a drive path, a UNC path or a home path.
- * These are never stored in the first place; the export filters again so a damaged document
- * cannot leak one. Dates become ISO strings.
+ * Cleans a value for the backup: drops keys that look like secrets, paths or URLs, masks unsafe
+ * text inside strings and turns timestamps into ISO strings. These are never stored in the first
+ * place; the export checks again so a damaged document cannot leak one.
  */
 export function scrubBackupValue(value: unknown): unknown {
   if (value === null || value === undefined) return value ?? null;
   if (value instanceof Date) return value.toISOString();
-  if (typeof value === 'string') return UNSAFE_TEXT.test(value) ? undefined : value;
+  if (typeof value === 'string') return redactBackupText(value);
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (Array.isArray(value)) return value.map(scrubBackupValue).filter(entry => entry !== undefined);
   if (typeof value === 'object') {
@@ -405,6 +551,23 @@ export function scrubBackupValue(value: unknown): unknown {
   return undefined;
 }
 
+/** Fields each backed-up document may carry (the contract's allow-lists). Anything else is left out. */
+export const BACKUP_FIELDS = {
+  device: ['schemaVersion', 'kind', 'reportedName', 'displayName', 'appVersion', 'osVersion', 'lastSeenAt', 'createdAt', 'capabilities',
+    'widgetCount', 'settingsVersion', 'theme', 'accent', 'presetId', 'presetGeneration', 'presetVersion', 'displayCount', 'widgetSyncAt'],
+  widget: ['schemaVersion', 'kind', 'monitor', 'x', 'y', 'width', 'height', 'layer', 'locked', 'opacity', 'scale', 'items', 'themeOverride', 'version', 'updatedAt'],
+  display: ['schemaVersion', 'name', 'primary', 'bounds', 'workArea', 'scale', 'updatedAt'],
+  preset: ['name', 'kind', 'generation', 'version', 'widgetCount', 'updatedAt'],
+  presetWidget: ['type', 'monitorSlot', 'rect', 'options', 'presetVersion'],
+  accountTheme: ['theme', 'accent', 'updatedAt'],
+} as const;
+
+function pickBackupFields(data: unknown, fields: readonly string[]): Record<string, unknown> {
+  if (!isPlainObject(data)) return {};
+  const picked = Object.fromEntries(fields.filter(field => field in data).map(field => [field, data[field]]));
+  return scrubBackupValue(picked) as Record<string, unknown>;
+}
+
 export interface GeuttunBackupInput {
   exportedAt: Date;
   accountTheme: unknown;
@@ -412,20 +575,29 @@ export interface GeuttunBackupInput {
   presets: Array<{ id: string; data: unknown; widgets: Array<{ id: string; data: unknown }> }>;
 }
 
+/**
+ * The backup keeps only each document's contract fields. User-entered names (device display name,
+ * preset name) are included as typed, with URLs, paths, e-mail addresses and phone numbers masked.
+ */
 export function buildGeuttunBackup(input: GeuttunBackupInput) {
-  const entries = (list: Array<{ id: string; data: unknown }>) => list.map(entry => ({ id: entry.id, ...(scrubBackupValue(entry.data) as object) }));
+  const entries = (list: Array<{ id: string; data: unknown }>, fields: readonly string[]) =>
+    list.map(entry => ({ id: redactBackupText(entry.id), ...pickBackupFields(entry.data, fields) }));
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     exportedAt: input.exportedAt.toISOString(),
-    accountTheme: input.accountTheme == null ? null : scrubBackupValue(input.accountTheme),
+    accountTheme: input.accountTheme == null ? null : pickBackupFields(input.accountTheme, BACKUP_FIELDS.accountTheme),
     devices: input.devices.map(device => ({
       id: device.id,
-      ...(scrubBackupValue(device.data) as object),
-      widgets: entries(device.widgets),
-      displays: entries(device.displays),
+      ...pickBackupFields(device.data, BACKUP_FIELDS.device),
+      widgets: entries(device.widgets, BACKUP_FIELDS.widget),
+      displays: entries(device.displays, BACKUP_FIELDS.display),
     })),
-    presets: input.presets.map(preset => ({ id: preset.id, ...(scrubBackupValue(preset.data) as object), widgets: entries(preset.widgets) })),
+    presets: input.presets.map(preset => ({
+      id: preset.id,
+      ...pickBackupFields(preset.data, BACKUP_FIELDS.preset),
+      widgets: entries(preset.widgets, BACKUP_FIELDS.presetWidget),
+    })),
   };
 }
 

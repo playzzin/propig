@@ -330,6 +330,28 @@ try {
         await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText(/60, 40 · 320 × 190/).waitFor();
       });
 
+      await check('review 4: minimap partial revert of a pending change is sent as shown', async () => {
+        const pendingFor = async (widgetId) => (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', widgetId)))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        const clock = page.locator('svg[role="group"] g[aria-label^="시계·날씨"]');
+        // The copy is now 60, 40 · 320 × 190. Ask for height 200 first.
+        await clock.focus();
+        await page.keyboard.press('Shift+ArrowDown');
+        await page.keyboard.press('Enter');
+        await page.getByText(/시계·날씨 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        assert.deepEqual((await pendingFor('clock')).changes, { height: 200 });
+        // Back to the copy height and one step right: only x may remain.
+        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('기기 대기 중').waitFor();
+        await clock.focus();
+        await page.keyboard.press('Shift+ArrowUp');
+        await page.keyboard.press('ArrowRight');
+        await page.getByText(/초안: DISPLAY1 · 70, 40 · 320 × 190/).first().waitFor();
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.body.innerText.includes('위치·크기 요청을 보냈습니다'));
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        assert.deepEqual((await pendingFor('clock')).changes, { x: 70 }, 'the reverted height is not sent');
+      });
+
       await check('drag moves a widget to another screen (request with monitor)', async () => {
         const rect = page.locator('svg[role="group"] g[aria-label^="시스템 정보"] rect').first();
         const box = await rect.boundingBox();
@@ -392,6 +414,35 @@ try {
       await contrast(page, 'android detail');
       await shot(page, `device-android-${tag}.png`);
     });
+
+    if (tag === '1440') {
+      await check('review 2: theme-only change keeps a compatible pending accent', async () => {
+        const pendingDevice = async () => (await getDocs(query(collection(owner, 'users', uid, 'devices', phoneId, 'changeRequests'), where('target', '==', 'device')))).docs
+          .map(entry => entry.data()).find(entry => entry.status === 'pending');
+        await page.goto(detail(phoneId), { waitUntil: 'domcontentloaded' });
+        const section = page.locator('section', { has: page.getByRole('heading', { name: '기기 테마' }) });
+        await section.getByRole('combobox', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+        await section.getByRole('combobox', { name: '기기 테마' }).selectOption('calm');
+        await section.getByRole('combobox', { name: '강조색' }).selectOption('sky');
+        await section.getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await page.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        assert.deepEqual((await pendingDevice()).changes, { theme: 'calm', accent: 'sky' });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await section.getByRole('combobox', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+        assert.equal(await section.getByRole('combobox', { name: '강조색' }).inputValue(), 'sky', 'the form starts from the pending request');
+        await section.getByRole('combobox', { name: '기기 테마' }).selectOption('minimal');
+        assert.equal(await section.getByRole('combobox', { name: '강조색' }).inputValue(), 'sky', 'minimal allows sky, so it stays selected');
+        await section.getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await page.getByText(/기기 테마 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.deepEqual((await pendingDevice()).changes, { theme: 'minimal', accent: 'sky' }, 'the accent is not reset');
+        await section.getByRole('combobox', { name: '기기 테마' }).selectOption('paper');
+        await section.getByText(/강조색은 종이 테마에서 쓸 수 없어 상속으로 바꿨습니다/).waitFor();
+        await section.getByRole('button', { name: '기기 테마 요청 보내기' }).click();
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        assert.deepEqual((await pendingDevice()).changes, { theme: 'paper' }, 'an accent paper does not allow returns to inherit');
+      });
+    }
 
     await check(`${tag} themes: account default with live preview`, async () => {
       await page.goto(`${baseUrl}/propig/manage/themes`, { waitUntil: 'domcontentloaded' });

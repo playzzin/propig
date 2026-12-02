@@ -11,7 +11,7 @@ import {
   type GeuttunThemeChoice,
   type GeuttunThemeId,
 } from '@/lib/geuttunTheme';
-import { RequestStatus, isOpen, sendDeviceRequest, submitErrorText } from '../../controlUi';
+import { RequestStatus, STALE_PRESET_NOTE, isOpen, sendDeviceRequest, submitErrorText } from '../../controlUi';
 import { accentLabels, themeLabels } from './WidgetOptions';
 import styles from '../../Control.module.css';
 
@@ -35,8 +35,12 @@ interface Props {
 export function DeviceThemeForm({ uid, device, request, slotRequest, accountTheme, now }: Props) {
   const open = isOpen(slotRequest, now) ? slotRequest : null;
   const pending = (open?.changes ?? {}) as DeviceChanges;
-  const [theme, setTheme] = useState<string>(('theme' in pending ? pending.theme : device.theme.theme) ?? '');
-  const [accent, setAccent] = useState<string>(('accent' in pending ? pending.accent : device.theme.accent) ?? '');
+  // Start values: the pending request over the device settings, as the form shows them.
+  const startTheme = ('theme' in pending ? pending.theme : device.theme.theme) ?? '';
+  const startAccent = ('accent' in pending ? pending.accent : device.theme.accent) ?? '';
+  const [theme, setTheme] = useState<string>(startTheme);
+  const [accent, setAccent] = useState<string>(startAccent);
+  const [accentNote, setAccentNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
@@ -45,22 +49,34 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
   const allowed = accentsForTheme(chosen.theme);
   const accountName = accountTheme?.theme ? themeLabels[accountTheme.theme] : `${themeLabels[current.theme]}(그뚠 기본)`;
 
+  /** Changing the theme keeps the accent when the new theme allows it; otherwise it returns to inherit. */
+  function chooseTheme(next: string) {
+    setTheme(next);
+    const nextTheme = resolveGeuttunTheme({ device: { theme: (next || null) as GeuttunThemeId | null }, account: accountTheme }).theme;
+    if (accent && !accentsForTheme(nextTheme).includes(accent)) {
+      setAccent('');
+      setAccentNote(`${accentLabels[accent] ?? accent} 강조색은 ${themeLabels[nextTheme]} 테마에서 쓸 수 없어 상속으로 바꿨습니다.`);
+    } else {
+      setAccentNote(null);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const changes: DeviceChanges = {};
-    const nextTheme = (theme || null) as GeuttunThemeId | null;
-    const nextAccent = accent && allowed.includes(accent) ? accent : null;
-    if (nextTheme !== (device.theme.theme ?? null) || 'theme' in pending) changes.theme = nextTheme;
-    if (nextAccent !== (device.theme.accent ?? null) || 'accent' in pending) changes.accent = nextAccent;
-    if (Object.keys(changes).length === 0) {
-      setMessage({ text: '지금 기기 설정과 같습니다.', error: false });
+    // Only what the user changed from the values the form started with.
+    const edits: DeviceChanges = {};
+    const nextAccent = accent && allowed.includes(accent) ? accent : '';
+    if (theme !== startTheme) edits.theme = (theme || null) as GeuttunThemeId | null;
+    if (nextAccent !== startAccent) edits.accent = nextAccent || null;
+    if (Object.keys(edits).length === 0) {
+      setMessage({ text: '지금 기기 설정이나 대기 중인 요청과 같습니다.', error: false });
       return;
     }
     setSending(true);
     setMessage(null);
     try {
-      await sendDeviceRequest(uid, device.id, device.settingsVersion, changes, open);
-      setMessage({ text: '기기 테마 요청을 보냈습니다. 기기가 적용하면 ‘적용됨’으로 바뀝니다.', error: false });
+      const result = await sendDeviceRequest(uid, device, edits);
+      setMessage({ text: `기기 테마 요청을 보냈습니다. 기기가 적용하면 ‘적용됨’으로 바뀝니다.${result.droppedStalePreset ? STALE_PRESET_NOTE : ''}`, error: false });
     } catch (error) {
       setMessage({ text: submitErrorText(error), error: true });
     } finally {
@@ -78,19 +94,20 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
       <div className={styles.selectRow}>
         <label className={styles.field}>
           기기 테마
-          <select className={styles.input} value={theme} onChange={event => { setTheme(event.target.value); setAccent(''); }}>
+          <select className={styles.input} value={theme} onChange={event => chooseTheme(event.target.value)}>
             <option value="">상속 — 계정 기본값({accountName})</option>
             {GEUTTUN_THEME_IDS.map(id => <option key={id} value={id}>{themeLabels[id]}</option>)}
           </select>
         </label>
         <label className={styles.field}>
           강조색
-          <select className={styles.input} value={allowed.includes(accent) ? accent : ''} onChange={event => setAccent(event.target.value)}>
+          <select className={styles.input} value={allowed.includes(accent) ? accent : ''} onChange={event => { setAccent(event.target.value); setAccentNote(null); }}>
             <option value="">상속</option>
             {allowed.map(id => <option key={id} value={id}>{accentLabels[id] ?? id}</option>)}
           </select>
         </label>
       </div>
+      {accentNote ? <p className={styles.note} role="status">{accentNote}</p> : null}
       <p className={styles.note}>‘상속’은 요청에서 null로 보내며, 기기는 덮어쓰기를 지우고 계정 기본값을 따릅니다.</p>
       <div className={styles.actions}>
         <button type="submit" className={`${styles.button} ${styles.primary}`} disabled={sending || open?.status === 'applying'}>{sending ? '보내는 중…' : '기기 테마 요청 보내기'}</button>
@@ -116,6 +133,11 @@ export function PresetDeployForm({ uid, device, request, slotRequest, presets, n
   const appliedSummary = applied ? presets?.find(preset => preset.id === applied.id) ?? null : null;
   const appliedOutdated = applied && appliedSummary && (appliedSummary.generation !== applied.generation || appliedSummary.version !== applied.version);
   const requestedPresetId = request && typeof request.changes.presetId === 'string' ? request.changes.presetId : null;
+  // A pending preset pin whose preset changed since cannot be sent again as it is.
+  const pendingPin = open?.status === 'pending' && typeof open.changes.presetId === 'string' ? open.changes : null;
+  const pendingPreset = pendingPin ? presets?.find(preset => preset.id === pendingPin.presetId) ?? null : null;
+  const stalePin = pendingPin != null && presets != null &&
+    (!pendingPreset || pendingPreset.generation !== pendingPin.presetGeneration || pendingPreset.version !== pendingPin.presetVersion);
   const rejectedPreset = request?.status === 'rejected' && request.reason === 'conflict' && requestedPresetId
     ? presets?.find(preset => preset.id === requestedPresetId) ?? null : null;
 
@@ -123,8 +145,8 @@ export function PresetDeployForm({ uid, device, request, slotRequest, presets, n
     setSending(true);
     setMessage(null);
     try {
-      await sendDeviceRequest(uid, device.id, device.settingsVersion, changes, open);
-      setMessage({ text: `${label} 요청을 보냈습니다. 그뚠뎃이 받아 적용하면 ‘적용됨’으로 바뀝니다.`, error: false });
+      const result = await sendDeviceRequest(uid, device, changes);
+      setMessage({ text: `${label} 요청을 보냈습니다. 그뚠뎃이 받아 적용하면 ‘적용됨’으로 바뀝니다.${result.droppedStalePreset ? STALE_PRESET_NOTE : ''}`, error: false });
     } catch (error) {
       setMessage({ text: submitErrorText(error), error: true });
     } finally {
@@ -168,6 +190,12 @@ export function PresetDeployForm({ uid, device, request, slotRequest, presets, n
         ) : null}
         {request && 'presetId' in request.changes ? <RequestStatus request={request} now={now} /> : null}
       </div>
+      {stalePin ? (
+        <div className={styles.callout} role="note">
+          <p>대기 중인 조합 요청은 보낸 뒤 조합이 {pendingPreset ? `v${pendingPreset.version}으로 바뀌어` : '지워져'} 기기가 거절합니다. {pendingPreset ? '최신 버전으로 다시 보내거나, ' : ''}조합 없이 테마만 보내면 대기 조합은 빠집니다.</p>
+          {pendingPreset ? <button type="button" className={styles.button} disabled={sending} onClick={() => void deploy(pendingPreset)}>최신 버전으로 다시 보내기</button> : null}
+        </div>
+      ) : null}
       {rejectedPreset ? (
         <div className={styles.callout} role="note">
           <p>보낸 조합이 그 뒤 바뀌어 기기가 거절했습니다. 최신 버전(v{rejectedPreset.version})으로 다시 보낼 수 있습니다.</p>

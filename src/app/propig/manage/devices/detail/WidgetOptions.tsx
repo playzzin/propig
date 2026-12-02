@@ -70,55 +70,53 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
   const allowedAccents = accentsForTheme(effectiveTheme);
   const itemProblem = newItem && !ITEM.test(newItem.trim()) ? '영문 소문자·숫자·.-_만 쓸 수 있습니다.' : null;
 
-  function buildChanges(): WidgetChanges {
-    const changes: WidgetChanges = {};
-    if (opacity !== widget.opacity) changes.opacity = opacity;
+  /**
+   * Only what the user changed from the values the form started with (the pending request over
+   * the copy). The transaction merges these with the real pending request and drops fields that
+   * end up equal to the copy.
+   */
+  function buildEdits(): WidgetChanges {
+    const edits: WidgetChanges = {};
+    if (opacity !== initial.opacity) edits.opacity = opacity;
     if (!android) {
-      if (topmost !== (widget.layer === 'topmost')) changes.layer = topmost ? 'topmost' : 'desktop';
-      if (locked !== widget.locked) changes.locked = locked;
+      if (topmost !== initial.topmost) edits.layer = topmost ? 'topmost' : 'desktop';
+      if (locked !== initial.locked) edits.locked = locked;
     }
-    if (items.join('\n') !== widget.items.join('\n')) changes.items = items;
+    if (items.join('\n') !== initial.items.join('\n')) edits.items = items;
     if (themeAllowed) {
-      const nextTheme = (theme || null) as GeuttunThemeId | null;
-      const nextAccent = accent && allowedAccents.includes(accent) ? accent : null;
-      const currentTheme = widget.themeOverride.theme ?? null;
-      const currentAccent = widget.themeOverride.accent ?? null;
-      if (nextTheme !== currentTheme || nextAccent !== currentAccent) {
-        changes.themeOverride = !nextTheme && !nextAccent ? null : { theme: nextTheme, accent: nextAccent };
-      }
+      const override: { theme?: GeuttunThemeId | null; accent?: string | null } = {};
+      if (theme !== initial.theme) override.theme = (theme || null) as GeuttunThemeId | null;
+      const nextAccent = accent && allowedAccents.includes(accent) ? accent : '';
+      if (nextAccent !== initial.accent) override.accent = nextAccent || null;
+      if (Object.keys(override).length) edits.themeOverride = override;
     }
-    // A field the pending request changed but the form now leaves at the copy's value must be sent
-    // explicitly, or the merge with the pending request would bring the old value back.
-    const pending = (open?.status === 'pending' ? open.changes : {}) as WidgetChanges;
-    if ('opacity' in pending && !('opacity' in changes)) changes.opacity = widget.opacity;
-    if (!android && 'layer' in pending && !('layer' in changes)) changes.layer = widget.layer;
-    if (!android && 'locked' in pending && !('locked' in changes)) changes.locked = widget.locked;
-    if ('items' in pending && !('items' in changes)) changes.items = widget.items;
-    if (themeAllowed && 'themeOverride' in pending && !('themeOverride' in changes)) {
-      changes.themeOverride = Object.keys(widget.themeOverride).length ? { theme: widget.themeOverride.theme ?? null, accent: widget.themeOverride.accent ?? null } : null;
-    }
-    return changes;
+    return edits;
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const changes = buildChanges();
-    const pendingKeys = open?.status === 'pending' ? Object.keys(open.changes) : [];
-    if (Object.keys(changes).length === 0 || Object.keys(changes).every(key => pendingKeys.includes(key) && JSON.stringify(open!.changes[key]) === JSON.stringify(changes[key as keyof WidgetChanges]))) {
+    const edits = buildEdits();
+    if (Object.keys(edits).length === 0) {
       setMessage({ text: '기기 사본이나 대기 중인 요청과 달라진 옵션이 없습니다.', error: false });
       return;
     }
     setSending(true);
     setMessage(null);
     try {
-      // Options replace the pending request; carried placement fields stay (Android never has any).
-      await sendWidgetRequest(uid, device.id, widget, changes, open);
+      await sendWidgetRequest(uid, device.id, widget, edits);
       setMessage({ text: `${name} 옵션 요청을 보냈습니다. 기기가 적용하면 '적용됨'으로 바뀝니다.`, error: false });
     } catch (error) {
       setMessage({ text: submitErrorText(error), error: true });
     } finally {
       setSending(false);
     }
+  }
+
+  /** Changing the theme keeps the accent when the new theme allows it. */
+  function chooseTheme(next: string) {
+    setTheme(next);
+    const nextTheme = resolveGeuttunTheme({ widget: next ? { theme: next as GeuttunThemeId } : null, device: device.theme, account: accountTheme }).theme;
+    if (accent && !accentsForTheme(nextTheme).includes(accent)) setAccent('');
   }
 
   function addItem() {
@@ -179,7 +177,7 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
         <div className={styles.selectRow}>
           <label className={styles.field}>
             테마
-            <select className={styles.input} value={theme} onChange={event => { setTheme(event.target.value); setAccent(''); }}>
+            <select className={styles.input} value={theme} onChange={event => chooseTheme(event.target.value)}>
               <option value="">상속 (기기·계정 설정 따름)</option>
               {GEUTTUN_THEME_IDS.map(id => <option key={id} value={id}>{themeLabels[id]}</option>)}
             </select>

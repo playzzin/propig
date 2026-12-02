@@ -428,9 +428,117 @@ try {
   const json = JSON.stringify(backup);
   assert.doesNotMatch(json, /changeRequests|:\/\/|[A-Za-z]:\\\\/, 'no requests, URLs or drive paths in the backup');
   const scrubbed = control.scrubBackupValue({ name: 'ok', refreshToken: 'x', iconPath: 'C:\\a.png', link: 'https://x.test', nested: [{ note: '\\\\server\\share', keep: 1 }] });
-  assert.deepEqual(scrubbed, { name: 'ok', nested: [{ keep: 1 }] }, 'secret-like keys and unsafe values are filtered on export');
+  assert.deepEqual(scrubbed, { name: 'ok', link: control.BACKUP_REDACTED, nested: [{ note: control.BACKUP_REDACTED, keep: 1 }] }, 'secret-like keys dropped, unsafe text masked on export');
   assert.equal(control.backupFileName(new Date(2026, 11, 2, 9, 5)), 'geuttun-backup-20261202-0905.json');
   console.log('PASS backup: devices, copies, screens, presets, account theme; tokens/paths/URLs filtered');
+
+  // --- 11. Codex review regressions (PR #153) ------------------------------------------------
+  // The merge with the pending request happens in the slot transaction, from the real pending
+  // request and its baseVersion, not from what a screen remembered.
+  const pc2Id = hexId();
+  const pc2 = new FakeDevice(pcDb, pc2Id, 'windows');
+  await setDoc(pc2.ref, deviceDoc('windows', { theme: 'calm', accent: 'mint', settingsVersion: 0 }));
+  await setDoc(doc(pc2.ref, 'widgets', 'clock'), widgetDoc());
+  const pc2Device = async () => devices.readDevice(pc2Id, (await getDoc(doc(web, 'users', uid, 'devices', pc2Id))).data());
+  const deviceOriginal = (record) => ({
+    theme: record.theme.theme ?? null, accent: record.theme.accent ?? null,
+    presetId: record.preset?.id ?? null, presetGeneration: record.preset?.generation ?? null, presetVersion: record.preset?.version ?? null,
+  });
+  const latestOpen = async (deviceId, target) => (await readRequests(web, deviceId)).find(request => request.target === target && request.status === 'pending');
+  const presetB = doc(collection(web, 'users', uid, 'geuttunPresets')).id;
+  const presetBv1 = await presets.savePreset(web, uid, presetB, { name: '저녁', widgets: built.widgets.slice(0, 1) }, null);
+  const pin = { presetId: presetB, presetGeneration: presetBv1.generation, presetVersion: presetBv1.version };
+
+  // 1. Two screens from the same state: theme+accent on one, preset on the other. Both orders and at once.
+  for (const order of ['theme-first', 'preset-first', 'concurrent']) {
+    const before = await pc2Device();
+    const sendTheme = () => control.submitControlRequest(web, uid, pc2Id, { target: 'device', baseVersion: before.settingsVersion },
+      { theme: 'minimal', accent: 'sky' }, deviceOriginal(before));
+    const sendPreset = () => control.submitControlRequest(web2, uid, pc2Id, { target: 'device', baseVersion: before.settingsVersion },
+      pin, deviceOriginal(before));
+    if (order === 'theme-first') { await sendTheme(); await sendPreset(); }
+    else if (order === 'preset-first') { await sendPreset(); await sendTheme(); }
+    else await Promise.all([sendTheme(), sendPreset()]);
+    const open = await latestOpen(pc2Id, 'device');
+    assert.deepEqual(open.changes, { theme: 'minimal', accent: 'sky', ...pin }, `${order}: both screens' fields survive`);
+    assert.equal((await readRequests(web, pc2Id)).filter(request => request.status === 'pending').length, 1);
+  }
+  assert.equal(await pc2.apply((await latestOpen(pc2Id, 'device')).id), 'applied', 'the merged request applies in one result');
+  let pc2Now = await pc2Device();
+  assert.deepEqual([pc2Now.theme, pc2Now.preset?.version, pc2Now.settingsVersion], [{ theme: 'minimal', accent: 'sky' }, 1, 1]);
+  console.log('PASS review 1: concurrent device submits keep theme, accent and preset pin (both orders and at once)');
+
+  // 2. Theme-only change keeps a pending accent the new theme allows.
+  await control.submitControlRequest(web, uid, pc2Id, { target: 'device', baseVersion: 1 }, { theme: 'calm', accent: 'amber' }, deviceOriginal(pc2Now));
+  await control.submitControlRequest(web2, uid, pc2Id, { target: 'device', baseVersion: 1 }, { theme: 'minimal' }, deviceOriginal(pc2Now));
+  assert.deepEqual((await latestOpen(pc2Id, 'device')).changes, { accent: 'amber' },
+    'theme back to the current minimal drops the theme field; the pending amber accent is kept');
+  await control.submitControlRequest(web, uid, pc2Id, { target: 'device', baseVersion: 1 }, { theme: 'calm' }, deviceOriginal(pc2Now));
+  assert.deepEqual((await latestOpen(pc2Id, 'device')).changes, { accent: 'amber', theme: 'calm' }, 'calm allows amber, so it stays');
+  console.log('PASS review 2: a theme-only edit keeps the compatible pending accent');
+
+  // 3. A pending pin made stale by a later preset save does not block a theme-only request.
+  await control.submitControlRequest(web, uid, pc2Id, { target: 'device', baseVersion: 1 },
+    { presetId: presetB, presetGeneration: presetBv1.generation, presetVersion: 1 }, deviceOriginal(pc2Now));
+  assert.equal((await latestOpen(pc2Id, 'device')).changes.presetId, undefined, 'the pin equal to the applied preset is not a change');
+  const presetBv1Full = await presets.loadPreset(web, uid, presetB, presetBv1);
+  const presetBv2 = await presets.savePreset(web, uid, presetB, { name: '저녁 2', widgets: presetBv1Full.widgets }, presetBv1);
+  // A fresh pin to v2 is pending, then the preset moves on to v3 before the theme edit.
+  await control.submitControlRequest(web, uid, pc2Id, { target: 'device', baseVersion: 1 },
+    { presetId: presetB, presetGeneration: presetBv2.generation, presetVersion: 2 }, deviceOriginal(pc2Now));
+  await presets.savePreset(web, uid, presetB, { name: '저녁 3', widgets: presetBv1Full.widgets }, presetBv2);
+  const themeOnly = await control.submitControlRequest(web2, uid, pc2Id, { target: 'device', baseVersion: 1 }, { theme: 'paper', accent: null }, deviceOriginal(pc2Now));
+  assert.equal(themeOnly.droppedStalePreset, true, 'the stale pin is reported');
+  assert.deepEqual(themeOnly.changes, { theme: 'paper', accent: null }, 'the theme request goes through without the stale pin');
+  assert.equal(await pc2.apply(themeOnly.requestId), 'applied');
+  pc2Now = await pc2Device();
+  assert.deepEqual([pc2Now.theme, pc2Now.preset?.version], [{ theme: 'paper' }, 1]);
+  console.log('PASS review 3: a stale pending preset pin is dropped (and reported) instead of blocking a theme request');
+
+  // 4. Minimap: reverting part of a pending change reaches the device.
+  const clock2 = await readWidget(web, pc2Id, 'clock');
+  const minimapEdit = async (edits) => control.submitControlRequest(web, uid, pc2Id, { target: 'widget', widgetId: 'clock', baseVersion: clock2.version },
+    edits, { monitor: clock2.monitor, x: clock2.x, y: clock2.y, width: clock2.width, height: clock2.height, layer: clock2.layer, locked: clock2.locked,
+      opacity: clock2.opacity, scale: clock2.scale, items: clock2.items, themeOverride: clock2.themeOverride });
+  await minimapEdit({ x: 60, height: 190 });
+  // The screen shows the pending placement (x 60, height 190); the user shrinks back to 180 and moves right.
+  const shown = control.requestedPlacement(clock2, (await latestOpen(pc2Id, 'widget')).changes);
+  const moved2 = control.nudgePlacement(control.nudgePlacement(shown, 'ArrowUp', true, 10), 'ArrowRight', false, 10);
+  const partial = await minimapEdit(control.placementChanges(shown, moved2));
+  assert.deepEqual(partial.changes, { x: 70 }, 'height back at the copy value is dropped; the move stays');
+  const back = await minimapEdit({ x: clock2.x });
+  assert.deepEqual(back.changes, { x: clock2.x }, 'a full revert still replaces the pending request with the copy values');
+  assert.equal(await pc2.apply(back.requestId), 'applied');
+  assert.deepEqual(control.mergePendingChanges({ themeOverride: { accent: 'sky' }, opacity: 50 }, { themeOverride: { theme: 'calm' } }, { themeOverride: {}, opacity: 90 }),
+    { themeOverride: { accent: 'sky', theme: 'calm' }, opacity: 50 }, 'widget theme override merges by inner key');
+  console.log('PASS review 4: minimap partial revert is sent as shown');
+
+  // 5. Backup: names keep what the user typed, minus paths, URLs, e-mail and phone numbers; only contract fields.
+  await updateDoc(doc(web, 'users', uid, 'devices', pc2Id), { displayName: '작업실 /Users/kim/secret' });
+  const backup2 = control.buildGeuttunBackup(await control.collectGeuttunBackup(web, uid, exportedAt));
+  const pc2Backup = backup2.devices.find(entry => entry.id === pc2Id);
+  assert.equal(pc2Backup.displayName, '작업실 ' + control.BACKUP_REDACTED);
+  assert.doesNotMatch(JSON.stringify(backup2), /\/Users\/|\/home\/|:\/\/|[A-Za-z]:\\\\/);
+  const fixture = control.buildGeuttunBackup({
+    exportedAt, accountTheme: { theme: 'calm', updatedAt: new Date(0), note: 'x' },
+    devices: [{ id: 'a', data: { kind: 'windows', reportedName: 'PC ~/docs kim@example.com 010-1234-5678 C:\\Users\\kim \\\\srv\\share https://x.test', refreshToken: 'tok', extra: 'y', osVersion: 'Windows 10.0.26100' },
+      widgets: [{ id: 'clock', data: { kind: 'clock', iconPath: 'C:\\a.png', x: 1 } }], displays: [] }],
+    presets: [],
+  });
+  assert.deepEqual(fixture.devices[0], { id: 'a', kind: 'windows', reportedName: 'PC [제외됨] [제외됨] [제외됨] [제외됨] [제외됨] [제외됨]', osVersion: 'Windows 10.0.26100',
+    widgets: [{ id: 'clock', kind: 'clock', x: 1 }], displays: [] }, 'allow-listed fields only, unsafe text masked, versions kept');
+  assert.deepEqual(fixture.accountTheme, { theme: 'calm', updatedAt: '1970-01-01T00:00:00.000Z' });
+  console.log('PASS review 5: backup keeps contract fields only and masks paths, URLs, e-mail and phone numbers in names');
+
+  // 6. "Last 7 days" failures use when the request failed.
+  const at = (days) => new Date(Date.now() - days * DAY);
+  const rec = (status, requested, resolved = null) => ({ status, requestedAt: at(requested), resolvedAt: resolved == null ? null : at(resolved) });
+  assert.equal(control.countRequests([rec('pending', 30)]).failed, 0, 'a pending request submitted 30 days ago expired 23 days ago');
+  assert.equal(control.countRequests([rec('pending', 8)]).failed, 1, 'one that expired a day ago counts');
+  assert.equal(control.countRequests([rec('rejected', 12, 10)]).failed, 0, 'rejected 10 days ago does not count');
+  assert.equal(control.countRequests([rec('rejected', 12, 2)]).failed, 1);
+  assert.equal(control.countRequests([rec('expired', 20, 1)]).failed, 1, 'marked expired yesterday counts');
+  console.log('PASS review 6: the 7-day failure count uses the failure time');
 
   // Change summaries used by the history list.
   assert.equal(control.describeChanges({ monitor: 'DISPLAY3', x: 1, width: 2 }), '위치·크기');
