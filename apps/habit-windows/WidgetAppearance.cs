@@ -30,18 +30,25 @@ internal static class WidgetAppearance
     private sealed record AccentMix(string Target, string Base, double Weight);
     private sealed record AccentTokens(Dictionary<string, WidgetAccent> Catalog, Dictionary<string, string[]> Allowed, AccentMix[] Mix);
     private static readonly Lazy<AccentTokens> Tokens = new(ReadAccentTokens);
+    private static readonly Lazy<Dictionary<string, FontFamily>> SystemFamilies = new(() => System.Windows.Media.Fonts.SystemFontFamilies
+        .Where(family => !family.Source.Contains(',') && !family.Source.StartsWith('@'))
+        .DistinctBy(family => family.Source, StringComparer.OrdinalIgnoreCase)
+        .ToDictionary(family => family.Source, StringComparer.OrdinalIgnoreCase));
     private static readonly Lazy<WidgetFont[]> FontsOnDevice = new(ReadFonts);
 
     internal static IReadOnlyList<WidgetFont> Fonts => FontsOnDevice.Value;
 
     internal static FontFamily Font(FontFamily fallback, string? name) =>
-        name != null && Fonts.FirstOrDefault(font => string.Equals(font.Name, name, StringComparison.OrdinalIgnoreCase)) is { } installed
-            ? new FontFamily(installed.Name + ", " + fallback.Source) : fallback;
+        name != null && SystemFamilies.Value.TryGetValue(name, out var installed) &&
+            (FontsOnDevice.IsValueCreated ? Fonts.Any(font => font.Name == installed.Source) : SupportsWidgetText(installed))
+            ? new FontFamily(installed.Source + ", " + fallback.Source) : fallback;
+
+    internal static IReadOnlyList<string> CommonAccentIds(WidgetTheme theme) => Tokens.Value.Allowed[WidgetThemes.Id(theme)];
 
     internal static WidgetAccentVariant[] AccentOptions(WidgetTheme theme, ResourceDictionary palette)
     {
         var tokens = Tokens.Value;
-        return tokens.Allowed[WidgetThemes.Id(theme)]
+        return CommonAccentIds(theme)
             .Select(id => Variant(tokens.Catalog[id], tokens.Mix, palette)).OfType<WidgetAccentVariant>().ToArray();
     }
 
@@ -56,10 +63,11 @@ internal static class WidgetAppearance
 
         Color Read(string role) => colors.TryGetValue(role, out var color) ? color : (Color)palette["GeuttunColor" + role];
         // Include the WPF surfaces used by its status text, working tabs, titlebar icons and separate focus outlines.
-        string[] text = ["Background", "Surface", "SurfaceRaised", "SurfaceSunken", "ChromeRowSelected", "ChromeWeekdayActive"];
+        string[] text = ["Background", "Surface", "SurfaceRaised", "SurfaceSunken", "ChromeWeekdayActive"];
         string[] controls = ["ChromeControlFill", "ChromeChoiceSelected", "ChromeRowHover", "ChromeTitleBar",
-            "ChromeTitleBarActive", "ChromeTitleBarEditing", "ChromeCheckFill", "ChromeScrollTrack"];
+            "ChromeTitleBarActive", "ChromeTitleBarEditing", "ChromeCheckFill", "ChromeScrollTrack", "ChromeRowSelected"];
         return Contrast(preset.Color, preset.Ink) >= 4.5 && text.All(role => Contrast(preset.Color, Read(role)) >= 4.5) &&
+            Contrast(Read("TextSecondary"), Read("ChromeRowSelected")) >= 4.5 &&
             controls.All(role => Contrast(preset.Color, Read(role)) >= 3) &&
             Enumerable.Range(0, 3).All(stop => Contrast(preset.Color, (Color)palette["GeuttunGlassSurface" + stop]) >= 3)
             ? new(preset, colors) : null;
@@ -108,10 +116,12 @@ internal static class WidgetAppearance
     private static WidgetFont[] ReadFonts()
     {
         var language = XmlLanguage.GetLanguage(CultureInfo.CurrentUICulture.IetfLanguageTag);
-        return System.Windows.Media.Fonts.SystemFontFamilies.Where(family => !family.Source.Contains(',') && !family.Source.StartsWith('@') &&
-                new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal).TryGetGlyphTypeface(out var face) &&
-                !face.Symbol && "Aa0".All(letter => face.CharacterToGlyphMap.TryGetValue(letter, out var glyph) && glyph != 0))
+        return SystemFamilies.Value.Values.Where(SupportsWidgetText)
             .Select(family => new WidgetFont(family.Source, family.FamilyNames.TryGetValue(language, out var label) ? label : family.Source))
-            .DistinctBy(font => font.Name, StringComparer.OrdinalIgnoreCase).OrderBy(font => font.Label, StringComparer.CurrentCultureIgnoreCase).ToArray();
+            .OrderBy(font => font.Label, StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
+
+    private static bool SupportsWidgetText(FontFamily family) =>
+        new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal).TryGetGlyphTypeface(out var face) &&
+        !face.Symbol && "가각한힣 Aa0".All(letter => face.CharacterToGlyphMap.TryGetValue(letter, out var glyph) && glyph != 0);
 }

@@ -152,7 +152,7 @@ internal static partial class WidgetThemeChecks
             Check(inherit.IsChecked == true && (string)clock.FindResource("GeuttunThemeId") == "neon-glass" &&
                 new[] { "Theme", "Accent", "FontFamily" }.All(key => !SavedPreferences(profile).ContainsKey(key)),
                 "Returning to product defaults must clear the explicit values.");
-            Console.WriteLine("PASS saved Paper, Plum accent, font and placements restored in a fresh offline Windows process.");
+            Console.WriteLine($"PASS saved Paper, Plum accent, {FixtureFont} and placements restored in a fresh offline Windows process.");
             return;
         }
         if (phase == "restore-default")

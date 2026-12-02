@@ -9,7 +9,8 @@ using ProPig.Habits;
 
 internal static partial class WidgetThemeChecks
 {
-    private const string FixtureFont = "Consolas";
+    internal static string FixtureFont => WidgetAppearance.Fonts.OrderBy(font => font.Name switch
+        { "Gulim" => 0, "Batang" => 1, "Malgun Gothic" => 2, _ => 3 }).First().Name;
 
     private static (ComboBox Accent, ComboBox Font) OpenAppearance(Window window)
     {
@@ -38,6 +39,8 @@ internal static partial class WidgetThemeChecks
         Check(accent.SelectedIndex == 0 && font.SelectedIndex == 0 &&
             new[] { "Accent", "FontFamily" }.All(key => !SavedPreferences(profile).ContainsKey(key)),
             "A legacy install must display and store the product defaults as inherited values.");
+        Check(font.Items.OfType<ComboBoxItem>().All(item => item.Tag as string != "Consolas"),
+            "The font picker must exclude Latin-only families.");
         var handles = new[] { Handle(clock), Handle(system), Handle(settings), Handle(mira), Handle(manager) };
         var bounds = (clock.WidgetBounds, system.WidgetBounds);
 
@@ -50,21 +53,38 @@ internal static partial class WidgetThemeChecks
         Check(Part<Popup>(font, "PART_Popup") is { IsOpen: true, Child.IsVisible: true }, "The focused font picker must expose its native popup.");
         font.IsDropDownOpen = false;
         if (capture) Capture(manager, profile, "appearance-default");
+        Focus(manager, accent);
+        var source = PresentationSource.FromVisual(accent)!;
+        for (var step = 0; step < 2; step++)
+            accent.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Down) { RoutedEvent = Keyboard.KeyDownEvent });
+        Check(accent.SelectedIndex == 2 && !SavedPreferences(profile).ContainsKey("Accent"),
+            "Two WPF arrow actions must navigate the closed picker without an intermediate save.");
+        await WaitForAppearanceSave(profile, "Accent", (string)((ComboBoxItem)accent.SelectedItem).Tag);
+        font.IsDropDownOpen = true;
         font.SelectedItem = Option(font, FixtureFont);
-        await Idle();
+        await Task.Delay(300);
+        Check(!SavedPreferences(profile).ContainsKey("FontFamily") && clock.FontFamily.Source == defaultFont,
+            "Browsing the open font list must not save or update the live windows.");
+        font.IsDropDownOpen = false;
+        await WaitForAppearanceSave(profile, "FontFamily", FixtureFont);
         Check(clock.FontFamily.Source == FixtureFont + ", " + defaultFont && title.FontFamily.Source == clock.FontFamily.Source &&
             settings.FontFamily.Source == clock.FontFamily.Source && skin.FontFamily.Source == deviceFont,
             "Installed typography must update existing WPF content and keep the dedicated device font.");
         var glyphs = Glyphs(VisualTreeHelper.GetDrawing(title)).ToArray();
         Check(glyphs.Any(run => run.GlyphTypeface.CharacterToGlyphMap.ContainsKey('시') && run.GlyphIndices.All(index => index != 0)),
-            "Korean text rendered with a Latin-only selection needs real glyphs from the fallback family.");
+            "The selected Korean-capable font must render real Korean glyphs in the widget title.");
+        var selectedRow = Visuals<ListBoxItem>(manager).Single(row => row.Tag is WidgetEntry { Id: "system" });
+        var rowStatus = Visuals<TextBlock>(selectedRow).Single(text => text.Text == "열림");
 
         foreach (var (label, themeId) in new[] { ("네온 글래스", "neon-glass"), ("차분", "calm"), ("미니멀", "minimal"), ("페이퍼", "paper") })
         {
             Click(ThemeChoice(manager, label));
             await Idle();
             var options = controller.ThemeResources.AccentOptions;
-            Check(options.Count >= 2 && accent.Items.Count == options.Count + 1, "Each theme must expose its safe shared presets.");
+            var theme = WidgetThemes.Parse(themeId)!.Value;
+            Check(options.Count >= 2 && accent.Items.Count == options.Count + 1 &&
+                options.Select(variant => variant.Preset.Id).SequenceEqual(WidgetAppearance.CommonAccentIds(theme)),
+                "The native choices must match the shared manifest after checking actual WPF contrast.");
             foreach (var variant in options)
             {
                 var preset = variant.Preset;
@@ -72,7 +92,7 @@ internal static partial class WidgetThemeChecks
                 var order = WindowOrder(handles);
                 var active = GetActiveWindow();
                 accent.SelectedItem = Option(accent, preset.Id);
-                await Idle();
+                await WaitForAppearanceSave(profile, "Accent", preset.Id);
                 Check(ColorOf(done.Background) == preset.Color && done.IsKeyboardFocused &&
                     WidgetAppearance.Contrast(preset.Color, ColorOf(done.Foreground)) >= 4.5 &&
                     ColorOf(Part<Border>(done, "FocusRing").BorderBrush) == preset.Color &&
@@ -85,6 +105,8 @@ internal static partial class WidgetThemeChecks
                     WidgetAppearance.Contrast(preset.Color, variant.Colors["ChromeTitleBarEditing"]) >= 3 &&
                     ColorOf(skin.Foreground) == deviceColor && WidgetAppearance.Contrast(deviceColor, mira.ChromeAppearance.DeviceCanvas) >= 4.5,
                     "Edit titlebar icons and the MiraBox skin must remain legible.");
+                Check(WidgetAppearance.Contrast(ColorOf(rowStatus.Foreground), ColorOf(Part<Border>(selectedRow, "Row").Background)) >= 4.5,
+                    "The selected row's secondary label must remain readable on the shared accent tint.");
                 Check(order.SequenceEqual(WindowOrder(handles)) && active == GetActiveWindow() &&
                     bounds == (clock.WidgetBounds, system.WidgetBounds) && nativeBody.LayoutTransform.Value == scale &&
                     system.Topmost && system.WindowState == WindowState.Normal && clock.IsEditingLayout &&
@@ -101,6 +123,7 @@ internal static partial class WidgetThemeChecks
         }
 
         accent.SelectedItem = Option(accent, "plum");
+        await WaitForAppearanceSave(profile, "Accent", "plum");
         Click(ThemeChoice(manager, "네온 글래스"));
         await Idle();
         Check(controller.ThemeResources.EffectiveAccent == null && SavedPreferences(profile)["Accent"]!.GetValue<string>() == "plum" &&
@@ -122,7 +145,10 @@ internal static partial class WidgetThemeChecks
         controller.ThemeResources.Apply(WidgetTheme.Paper, "future-accent", "Unavailable Widget Font Fixture");
         Check(clock.FontFamily.Source == defaultFont && controller.ThemeResources.EffectiveAccent == null,
             "An unavailable font and an unknown accent must use the current theme defaults.");
-        Console.WriteLine($"PASS live accent presets, keyboard pickers, Korean fallback glyphs, unavailable fonts, high contrast and retained 85% scale at {VisualTreeHelper.GetDpi(clock).PixelsPerInchX:0} DPI.");
+        controller.ThemeResources.Apply(WidgetTheme.Paper, null, "Consolas");
+        Check(clock.FontFamily.Source == defaultFont && title.FontFamily.Source == defaultFont,
+            "A saved Latin-only font must resolve to the full default font stack for Korean and Latin text.");
+        Console.WriteLine($"PASS shared accent presets, keyboard pickers, Korean glyphs, unsupported and missing font fallback, high contrast and retained 85% scale at {VisualTreeHelper.GetDpi(clock).PixelsPerInchX:0} DPI.");
 
         async Task Idle() => await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
 
@@ -132,5 +158,14 @@ internal static partial class WidgetThemeChecks
             DrawingGroup group => group.Children.SelectMany(Glyphs),
             _ => []
         };
+    }
+
+    private static async Task WaitForAppearanceSave(string profile, string key, string value)
+    {
+        for (var remaining = 80; SavedPreferences(profile)[key]?.GetValue<string>() != value; remaining--)
+        {
+            Check(remaining > 0, $"The appearance picker did not save {key}={value}.");
+            await Task.Delay(25);
+        }
     }
 }

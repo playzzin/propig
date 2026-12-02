@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
@@ -13,8 +14,9 @@ internal sealed partial class HabitApp
     private readonly ComboBox accentOptions = new(), fontOptions = new();
     private readonly TextBlock accentNotice = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     private readonly Button clearUnusedAccent = new(), clearMissingFont = new();
+    private readonly DispatcherTimer saveAppearance = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private IReadOnlyList<WidgetAccentVariant>? displayedAccents;
-    private bool updatingAppearance;
+    private bool updatingAppearance, fontListLoaded, pendingAccent, pendingFont;
 
     private FrameworkElement MakeThemePicker()
     {
@@ -55,25 +57,31 @@ internal sealed partial class HabitApp
         var accent = MakeAppearanceField("강조색", accentOptions, swatch);
         var font = MakeAppearanceField("글꼴", fontOptions);
         AddOption(fontOptions, "제품 기본값", null);
-        foreach (var family in WidgetAppearance.Fonts) AddOption(fontOptions, family.Label, family.Name);
-        accentOptions.SelectionChanged += (_, _) =>
-        {
-            if (!updatingAppearance && accentOptions.SelectedItem is ComboBoxItem item)
-                SaveAppearance(settings => settings.AccentId = item.Tag as string);
-        };
-        fontOptions.SelectionChanged += (_, _) =>
-        {
-            if (!updatingAppearance && fontOptions.SelectedItem is ComboBoxItem item)
-                SaveAppearance(settings => settings.FontName = item.Tag as string);
-        };
+        accentOptions.SelectionChanged += (_, _) => QueueAppearanceSave(accentChanged: true);
+        fontOptions.SelectionChanged += (_, _) => QueueAppearanceSave(accentChanged: false);
+        accentOptions.DropDownOpened += (_, _) => saveAppearance.Stop();
+        fontOptions.DropDownOpened += (_, _) => saveAppearance.Stop();
+        accentOptions.DropDownClosed += (_, _) => SaveAppearance();
+        fontOptions.DropDownClosed += (_, _) => SaveAppearance();
+        saveAppearance.Tick += (_, _) => SaveAppearance();
+        main.Closing += (_, _) => SaveAppearance();
         accentNotice.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
         ResetButton(clearUnusedAccent, "저장한 강조색 지우기", settings => settings.AccentId = null);
-        ResetButton(clearMissingFont, "설치되지 않은 글꼴 선택 지우기", settings => settings.FontName = null);
+        ResetButton(clearMissingFont, "사용할 수 없는 글꼴 선택 지우기", settings => settings.FontName = null);
         var fields = new WrapPanel { Children = { accent, font } };
         var resets = new WrapPanel { Children = { clearUnusedAccent, clearMissingFont } };
-        var content = new StackPanel { Margin = new Thickness(8, 4, 0, 4), Children = { fields, accentNotice, resets } };
+        var scope = Text("네이티브 위젯과 Windows 창 장식에 적용됩니다.", 11, Muted);
+        scope.Margin = new Thickness(0, 0, 0, 4);
+        var content = new StackPanel { Margin = new Thickness(8, 4, 0, 4), Children = { scope, fields, accentNotice, resets } };
         var group = new Expander { Header = "강조색·글꼴", Content = content, Margin = new Thickness(0, 2, 0, 0) };
         group.SetResourceReference(Control.ForegroundProperty, "HabitText");
+        group.Expanded += (_, _) =>
+        {
+            if (fontListLoaded) return;
+            foreach (var family in WidgetAppearance.Fonts) AddOption(fontOptions, family.Label, family.Name);
+            fontListLoaded = true;
+            SelectCurrentAppearance();
+        };
         return group;
 
         void ResetButton(Button button, string title, Action<Choices> reset)
@@ -103,17 +111,46 @@ internal sealed partial class HabitApp
     private static void AddOption(ComboBox picker, string label, string? value) =>
         picker.Items.Add(new ComboBoxItem { Content = label, Tag = value });
 
-    private void SaveAppearance(Action<Choices> change)
+    private void QueueAppearanceSave(bool accentChanged)
     {
-        try { SaveChoices(change); }
+        var picker = accentChanged ? accentOptions : fontOptions;
+        if (updatingAppearance || picker.SelectedItem is not ComboBoxItem) return;
+        if (accentChanged) pendingAccent = true;
+        else pendingFont = true;
+        saveAppearance.Stop();
+        if (!accentOptions.IsDropDownOpen && !fontOptions.IsDropDownOpen) saveAppearance.Start();
+    }
+
+    private void SaveAppearance(Action<Choices>? change = null, bool refreshUi = true)
+    {
+        saveAppearance.Stop();
+        var accent = (accentOptions.SelectedItem as ComboBoxItem)?.Tag as string;
+        var font = (fontOptions.SelectedItem as ComboBoxItem)?.Tag as string;
+        var saveAccent = pendingAccent && accent != ThemeResources.EffectiveAccent;
+        var saveFont = pendingFont && !string.Equals(font, choices.FontName, StringComparison.OrdinalIgnoreCase);
+        pendingAccent = pendingFont = false;
+        if (!saveAccent && !saveFont && change == null) return;
+        try
+        {
+            SaveChoices(settings =>
+            {
+                if (saveAccent) settings.AccentId = accent;
+                if (saveFont) settings.FontName = font;
+                change?.Invoke(settings);
+            });
+        }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
-            SelectCurrentAppearance();
-            MessageBox.Show(main, "모양 설정을 저장할 수 없습니다. 잠시 후 다시 선택해 주세요.", "그뚠뎃 · 위젯 테마",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (refreshUi)
+            {
+                SelectCurrentAppearance();
+                MessageBox.Show(main, "모양 설정을 저장할 수 없습니다. 잠시 후 다시 선택해 주세요.", "그뚠뎃 · 위젯 테마",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            else System.Diagnostics.Trace.TraceWarning("Could not save widget appearance: {0}", error.Message);
             return;
         }
-        ApplyWidgetTheme();
+        if (refreshUi) ApplyWidgetTheme();
     }
 
     private void ApplyWidgetTheme()
@@ -142,7 +179,7 @@ internal sealed partial class HabitApp
                 ? "이 테마에서는 기본 강조색으로 표시됩니다." : "";
             accentNotice.Visibility = accentNotice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             clearUnusedAccent.Visibility = accentNotice.Visibility;
-            clearMissingFont.Visibility = choices.StoredFontFamily != null && fontOptions.SelectedIndex == 0
+            clearMissingFont.Visibility = fontListLoaded && choices.StoredFontFamily != null && fontOptions.SelectedIndex == 0
                 ? Visibility.Visible : Visibility.Collapsed;
         }
         finally { updatingAppearance = false; }

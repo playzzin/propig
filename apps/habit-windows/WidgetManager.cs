@@ -276,7 +276,7 @@ internal sealed class WidgetManager : DockPanel
     {
         var name = new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("HabitText"),
             FontSize = 14, FontWeight = FontWeights.SemiBold };
-        var status = new TextBlock { FontSize = 11, Margin = new Thickness(0, 2, 0, 0) };
+        var status = new TextBlock { FontSize = 11, Margin = new Thickness(0, 2, 0, 0), Style = (Style)FindResource("WidgetStatusText") };
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, status } };
         var recovery = new Button { Style = (Style)FindResource("HabitButton"), HorizontalAlignment = HorizontalAlignment.Left,
             Visibility = Visibility.Collapsed, ToolTip = "이 메모의 저장 문제 확인" };
@@ -377,7 +377,7 @@ internal sealed class WidgetManager : DockPanel
                 !listing && opened == 0 && starter ? StarterGroup : entry.Category].Add(row.Item);
             row.Item.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             row.Status.Text = folded ? "접힘" : active ? "열림" : allowed ? "닫힘" : "로그인 필요";
-            row.Status.Foreground = (Brush)FindResource(active ? "HabitMint" : "HabitMuted");
+            row.Status.Tag = active;
             row.Action.Content = active ? "창 찾기" : allowed ? "열기" : "로그인 후 열기";
             row.Close.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
             row.Expand.Visibility = folded ? Visibility.Visible : Visibility.Collapsed;

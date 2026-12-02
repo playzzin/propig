@@ -228,9 +228,9 @@ internal static class WidgetInteractionChecks
         const string computedAppearance = "[getComputedStyle(document.body).fontFamily, getComputedStyle(document.body).color, getComputedStyle(document.body).backgroundColor, document.documentElement.dataset.geuttunAccent ?? null]";
         var beforeAppearance = await core.ExecuteScriptAsync(computedAppearance);
         var handle = Handle(memo);
-        controller.ThemeResources.Apply(WidgetTheme.NeonGlass, "sky", "Consolas");
+        controller.ThemeResources.Apply(WidgetTheme.NeonGlass, "sky", WidgetThemeChecks.FixtureFont);
         await Idle(app);
-        Check(memo.FontFamily.Source.StartsWith("Consolas,", StringComparison.OrdinalIgnoreCase) &&
+        Check(memo.FontFamily.Source.StartsWith(WidgetThemeChecks.FixtureFont + ",", StringComparison.OrdinalIgnoreCase) &&
             controller.ThemeResources.EffectiveAccent == "sky" &&
             await core.ExecuteScriptAsync(computedAppearance) == beforeAppearance &&
             Handle(memo) == handle && Alpha(memo) == 166 && PassesClicks(memo),
@@ -380,7 +380,7 @@ internal static class WidgetInteractionChecks
         tracker.UpdateAt(client);
         Check(Alpha(clock) == 140 && GetAncestor(NativeHit(client), 2) == behind.Handle,
             "Hover must dim relative to saved opacity while click-through remains active.");
-        controller.ThemeResources.Apply(WidgetTheme.Calm, "sky", "Consolas");
+        controller.ThemeResources.Apply(WidgetTheme.Calm, "sky", WidgetThemeChecks.FixtureFont);
         await Idle(app);
         Check(controller.ThemeResources.EffectiveAccent == "sky" && Alpha(clock) == 140 && PassesClicks(clock) &&
             GetAncestor(NativeHit(client), 2) == behind.Handle && clock.Topmost,
@@ -428,7 +428,7 @@ internal static class WidgetInteractionChecks
         system.WindowState = WindowState.Minimized;
         await Idle(app);
         var storedBounds = clock.WidgetBounds;
-        controller.ThemeResources.Apply(WidgetTheme.NeonGlass, "rose", "Segoe UI");
+        controller.ThemeResources.Apply(WidgetTheme.NeonGlass, "rose", WidgetThemeChecks.FixtureFont);
         await Idle(app);
         Check(clock.IsWidgetCollapsed && clock.WidgetBounds == storedBounds && clock.Topmost && PassesClicks(clock) &&
             system.WindowState == WindowState.Minimized && controller.ThemeResources.EffectiveAccent == "rose",
