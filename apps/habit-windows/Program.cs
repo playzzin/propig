@@ -57,6 +57,10 @@ internal sealed class Choices : WidgetSelection
 
 internal sealed class DesktopWidgetPlacement
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ControlTheme? ControlTheme { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ControlAbsolute? ControlAbsolute { get; set; }
     public WidgetWindowOptions Window { get; set; } = new();
     public int ScalePercent { get; set; } = 100;
     public HashSet<string> HiddenParts { get; set; } = new();
@@ -182,9 +186,14 @@ internal sealed partial class HabitApp
     internal HabitApp(string dataDirectory, Func<string, CancellationToken, Task<string>>? createWidgetSession = null,
         Action<string>? copyMemoText = null, Func<string, Action, MemoFirestore>? openMemoFirestore = null,
         Func<string, Action, TodoFirestore>? openTodoFirestore = null,
-        Func<string, Action, BucketFirestore>? openBucketFirestore = null)
+        Func<string, Action, BucketFirestore>? openBucketFirestore = null,
+        Func<string, Action, Func<WindowsControlRest, Task>, CancellationToken, Task>? runWindowsControls = null,
+        Func<string, CancellationToken, Task<HttpResponseMessage>>? refreshResponse = null,
+        Func<IReadOnlyList<WidgetMonitor>>? readControlMonitors = null)
     {
-        firebase = new FirebaseHabits(dataDirectory);
+        firebase = new FirebaseHabits(dataDirectory, refreshResponse);
+        this.runWindowsControls = runWindowsControls ?? firebase.RunWindowsControls;
+        this.readControlMonitors = readControlMonitors ?? (() => ProPigWindow.WidgetMonitors(identifyDisplays: true));
         this.copyMemoText = copyMemoText;
         this.openMemoFirestore = openMemoFirestore ?? firebase.OpenMemoFirestore;
         this.openTodoFirestore = openTodoFirestore ?? firebase.OpenTodoFirestore;
@@ -194,7 +203,7 @@ internal sealed partial class HabitApp
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, UpdateDevice, ActivatePanel, lifetime.Token);
         manager = new WidgetManager(() => SessionRestored ? WidgetEntry.All.Concat(managedNotes.Keys) : [], IsWidgetOpen,
             entry => entry.CanOpen(firebase.Uid), FindOrOpen, CloseManagedWidget,
-            entry => savedLayout.Placements.GetValueOrDefault(entry.Id)?.Window.AlwaysOnTop == true,
+            entry => savedLayout.FindPlacement(entry.Id)?.Window.AlwaysOnTop == true,
             entry => SetWindowOptions(ManagerTarget(entry), options => options with { AlwaysOnTop = !options.AlwaysOnTop }),
             entry => ShowWidgetSettings(ManagerTarget(entry), main),
             entry => WidgetWindow(entry) is ProPigWindow { IsWidgetCollapsed: true },

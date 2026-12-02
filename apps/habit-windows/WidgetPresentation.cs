@@ -13,7 +13,7 @@ internal static class WidgetPresentation
     internal const string CustomSystemView = "내 설정";
     internal const string FullSystemView = "전체 정보";
     internal static readonly int[] Scales = [85, 100, 115, 125];
-    internal static int ValidScale(int value) => Scales.Contains(value) ? value : 100;
+    internal static int ValidScale(int value) => value is >= 25 and <= 400 ? value : 100;
 
     internal static Grid WithInputFocusOutline(TextBox input)
     {

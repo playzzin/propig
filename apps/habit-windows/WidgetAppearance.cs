@@ -28,7 +28,8 @@ internal sealed record WidgetFont(string Name, string Label);
 internal static class WidgetAppearance
 {
     private sealed record AccentMix(string Target, string Base, double Weight);
-    private sealed record AccentTokens(Dictionary<string, WidgetAccent> Catalog, Dictionary<string, string[]> Allowed, AccentMix[] Mix);
+    private sealed record AccentTokens(Dictionary<string, WidgetAccent> Catalog, Dictionary<string, string[]> Allowed,
+        AccentMix[] Mix, WidgetTheme DefaultTheme);
     private static readonly Lazy<AccentTokens> Tokens = new(ReadAccentTokens);
     private static readonly Lazy<Dictionary<string, FontFamily>> SystemFamilies = new(() => System.Windows.Media.Fonts.SystemFontFamilies
         .Where(family => !family.Source.Contains(',') && !family.Source.StartsWith('@'))
@@ -44,6 +45,9 @@ internal static class WidgetAppearance
             ? new FontFamily(installed.Source + ", " + fallback.Source) : fallback;
 
     internal static IReadOnlyList<string> CommonAccentIds(WidgetTheme theme) => Tokens.Value.Allowed[WidgetThemes.Id(theme)];
+
+    internal static bool IsKnownAccent(string id) => Tokens.Value.Catalog.ContainsKey(id);
+    internal static WidgetTheme DefaultTheme => Tokens.Value.DefaultTheme;
 
     internal static WidgetAccentVariant[] AccentOptions(WidgetTheme theme, ResourceDictionary palette)
     {
@@ -100,7 +104,7 @@ internal static class WidgetAppearance
         var mix = source.RootElement.GetProperty("accentMix").EnumerateObject().Where(item => item.Value.ValueKind == JsonValueKind.Object)
             .Select(item => new AccentMix(Role(item.Name), Role(item.Value.GetProperty("with").GetString()!),
                 item.Value.GetProperty("weight").GetDouble())).ToArray();
-        return new(choices, allowed, mix);
+        return new(choices, allowed, mix, WidgetThemes.Parse(root.GetProperty("defaultTheme").GetString()) ?? WidgetTheme.NeonGlass);
 
         static string Role(string path) => string.Concat(path.Split('.').Select(part => char.ToUpperInvariant(part[0]) + part[1..]));
         static Color ParseColor(JsonElement value) => (Color)ColorConverter.ConvertFromString(value.GetString()!)!;

@@ -64,7 +64,7 @@ internal sealed class WidgetThemeResources
     private string? selectedAccent, selectedFont;
     private WidgetSystemColors? systemColors;
 
-    internal WidgetThemeResources(Application app)
+    internal WidgetThemeResources(Application app, Window? window = null)
     {
         this.app = app;
         foreach (var (alias, _) in HabitBrushes)
@@ -79,14 +79,17 @@ internal sealed class WidgetThemeResources
             resources.Add(alias, brush);
         }
         Apply(WidgetTheme.NeonGlass);
-        app.Resources.MergedDictionaries.Add(resources);
+        (window?.Resources ?? app.Resources).MergedDictionaries.Add(resources);
         SystemParameters.StaticPropertyChanged += SystemParametersChanged;
         SystemEvents.UserPreferenceChanged += UserPreferenceChanged;
-        app.Exit += (_, _) =>
+        if (window == null) app.Exit += (_, _) => Unsubscribe();
+        else window.Closed += (_, _) => Unsubscribe();
+
+        void Unsubscribe()
         {
             SystemParameters.StaticPropertyChanged -= SystemParametersChanged;
             SystemEvents.UserPreferenceChanged -= UserPreferenceChanged;
-        };
+        }
     }
 
     internal IReadOnlyList<WidgetAccentVariant> AccentOptions => accents[selected];

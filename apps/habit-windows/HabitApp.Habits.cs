@@ -141,9 +141,9 @@ internal sealed partial class HabitApp
             stack.Children.Add(new WrapPanel { Children = { input, add } });
         }
 
-        if (available && rows.Count == 0 && uid != null) stack.Children.Add(Text(compact
+        if (available && rows.Count == 0 && uid != null) stack.Children.Add(HabitLabel(compact
             ? "앱에서 위젯에 표시할 체크형 습관을 선택하세요."
-            : "웹에서 체크형 습관을 추가하면 여기에 표시됩니다.", 13, Muted));
+            : "웹에서 체크형 습관을 추가하면 여기에 표시됩니다.", 13, "HabitMuted"));
         if (!compact && available && rows.Count > 0) stack.Children.Add(Text("위젯에는 다섯 개까지 표시할 수 있습니다.", 12, Muted));
 
         if (compact && choices.WeeklyHabits && rows.Count > 0)
@@ -155,7 +155,7 @@ internal sealed partial class HabitApp
 
         var onlyRemaining = compact && available && !savedLayout.Placement("habit").IsVisible("habit-completed");
         if (onlyRemaining && rows.Count > 0 && completed == rows.Count)
-            stack.Children.Add(Text("표시 중인 습관을 모두 완료했습니다.", 13, Mint));
+            stack.Children.Add(HabitLabel("표시 중인 습관을 모두 완료했습니다.", 13, "HabitMint"));
         foreach (var row in onlyRemaining ? rows.Where(row => !row.Checked) : rows)
         {
             var check = RecordCheck(uid, day, row, compact ? "HabitWidgetCheck" : "HabitRecord", compact);
@@ -304,7 +304,9 @@ internal sealed partial class HabitApp
             calendar.Children.Add(element);
         }
 
-        Cell(new TextBlock { Text = "습관", Foreground = Muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center }, 0, 0);
+        var columnHeading = HabitLabel("습관", 11, "HabitMuted");
+        columnHeading.VerticalAlignment = VerticalAlignment.Center;
+        Cell(columnHeading, 0, 0);
         for (var row = 0; row < rows.Count; row++)
         {
             var habit = rows[row];
@@ -338,7 +340,7 @@ internal sealed partial class HabitApp
             {
                 var habit = entries.GetValueOrDefault(rows[row].Id) ?? rows[row] with { Checked = false };
                 var check = RecordCheck(uid, day, habit, "HabitWeeklyCheck", fromWidget: true);
-                if (day == SelectedWidgetDate) check.BorderBrush = FrameLine;
+                if (day == SelectedWidgetDate) check.SetResourceReference(Control.BorderBrushProperty, "HabitLine");
                 Cell(check, row + 1, column);
             }
             column++;
@@ -406,7 +408,7 @@ internal sealed partial class HabitApp
 
     private StackPanel DailySummary(bool compact, DateOnly day, int? completed, int total)
     {
-        var statusLabel = Text(busy ? "연결·저장 중" : status, 12, !busy && status == "동기화됨" ? Mint : Muted);
+        var statusLabel = HabitLabel(busy ? "연결·저장 중" : status, 12, !busy && status == "동기화됨" ? "HabitMint" : "HabitMuted");
         statusLabel.Margin = new Thickness(0);
         var info = new WrapPanel();
         if (!compact)
@@ -428,12 +430,15 @@ internal sealed partial class HabitApp
         var heading = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         if (completed is int count)
         {
+            var label = HabitLabel($"{count}/{total} 완료", 12, "HabitMint");
+            label.FontWeight = FontWeights.SemiBold;
             var badge = new Border
             {
-                Background = Panel, CornerRadius = new CornerRadius(7), Padding = new Thickness(8, 4, 8, 5),
+                CornerRadius = new CornerRadius(7), Padding = new Thickness(8, 4, 8, 5),
                 Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = $"{count}/{total} 완료", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Mint }
+                Child = label
             };
+            badge.SetResourceReference(Border.BackgroundProperty, "HabitWidgetSurface");
             DockPanel.SetDock(badge, Dock.Right);
             heading.Children.Add(badge);
         }
@@ -448,8 +453,17 @@ internal sealed partial class HabitApp
     private static Brush HabitAccent(Habit habit) =>
         new SolidColorBrush(Color.FromRgb((byte)(habit.Color >> 16), (byte)(habit.Color >> 8), (byte)habit.Color));
 
+    private static TextBlock HabitLabel(string text, double size, string foreground)
+    {
+        var label = Text(text, size);
+        label.SetResourceReference(TextBlock.ForegroundProperty, foreground);
+        return label;
+    }
+
     private static Border WidgetHabitRow(Habit habit, CheckBox check)
     {
+        var category = HabitLabel(habit.Category, 11, "HabitMuted");
+        category.TextTrimming = TextTrimming.CharacterEllipsis;
         var details = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
@@ -457,8 +471,7 @@ internal sealed partial class HabitApp
             {
                 new TextBlock { Text = habit.Name, FontSize = 13, FontWeight = FontWeights.SemiBold,
                     TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = habit.Name },
-                new TextBlock { Text = habit.Category, FontSize = 11, Foreground = Muted,
-                    TextTrimming = TextTrimming.CharacterEllipsis }
+                category
             }
         };
         var row = new DockPanel { Margin = new Thickness(9, 6, 8, 6) };
@@ -466,11 +479,13 @@ internal sealed partial class HabitApp
         DockPanel.SetDock(check, Dock.Right);
         row.Children.Add(check);
         row.Children.Add(details);
-        return new Border
+        var frame = new Border
         {
-            Background = Panel, BorderBrush = HabitAccent(habit), BorderThickness = new Thickness(2, 0, 0, 0),
+            BorderBrush = HabitAccent(habit), BorderThickness = new Thickness(2, 0, 0, 0),
             CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 4, 6), Child = row
         };
+        frame.SetResourceReference(Border.BackgroundProperty, "HabitWidgetSurface");
+        return frame;
     }
 
     private static Border HabitCard(Habit habit, CheckBox check)

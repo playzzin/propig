@@ -78,6 +78,7 @@ internal sealed partial class HabitApp
                 {
                     if (exiting) return;
                     restoring = firebase.Uid;
+                    RestoreWindowsControlScope();
                     foreach (var entry in WidgetEntry.ToRestore(savedLayout, restoring)
                         .Where(entry => entry.Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Usage or DesktopSurface.Bucket ||
                             LocalPcWidgetView.Supports(entry.Surface)))
@@ -245,6 +246,7 @@ internal sealed partial class HabitApp
     private void RestoreWidgets()
     {
         var uid = firebase.Uid;
+        RestoreWindowsControlScope();
         if (uid != null)
         {
             AccountMemos(uid).Start();
@@ -576,6 +578,7 @@ internal sealed partial class HabitApp
             () => { RememberBounds(window); FlushPlacement(); });
         window.IsEditingLayout = editingLayout;
         window.ApplyPresentation(initial);
+        ApplyWindowControlTheme(window, initial);
         window.IsVisibleChanged += (_, _) => { if (window.IsVisible) groupHiddenWidgets.Remove(window); };
         window.LocationChanged += PlacementChanged;
         window.DpiChanged += (_, e) => PlacementChanged(window, e);
@@ -640,6 +643,7 @@ internal sealed partial class HabitApp
                 placement.Width = bounds.Width;
                 placement.Height = bounds.Height;
                 placement.MonitorAnchor = monitor;
+                placement.ControlAbsolute = null;
             }
             foreach (var ((entry, uid), open) in changedActive) entry.SetOpen(layout, uid, open);
             foreach (var ((uid, id), operation) in changedMemos) layout.ChangeMemo(uid, id, operation);
@@ -647,6 +651,7 @@ internal sealed partial class HabitApp
             {
                 layout.Placement(id).Width = size.Width;
                 layout.Placement(id).Height = size.Height;
+                layout.Placement(id).ControlAbsolute = null;
             }
             foreach (var (id, percent) in changedScales) layout.Placement(id).ScalePercent = percent;
             foreach (var ((id, part), visible) in changedParts) layout.Placement(id).SetVisible(part, visible);
