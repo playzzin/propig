@@ -29,7 +29,7 @@ internal static class WidgetOfflinePageChecks
     {
         if (args is [Child, var phase, var key])
         {
-            if (phase is not ("seed" or "write" or "reopen") || !Guid.TryParseExact(key, "N", out var id))
+            if (phase is not ("seed" or "write" or "reopen" or "verify-source") || !Guid.TryParseExact(key, "N", out var id))
                 throw new ArgumentException("Expected an internally generated guest page phase and profile ID.");
             var profile = Fixture(id);
             if (!Directory.Exists(profile) || File.GetAttributes(profile).HasFlag(FileAttributes.ReparsePoint) ||
@@ -59,8 +59,10 @@ internal static class WidgetOfflinePageChecks
             if (first.HostId == second.HostId || first.BrowserId == second.BrowserId && first.BrowserStarted == second.BrowserStarted)
                 throw new InvalidOperationException("Expected a fresh application and WebView2 browser.");
             await WaitForBrowserExit(second);
+            await RunChild("verify-source", owner);
+            await WaitForBrowserExit(ReadEvidence(root, "verify-source"));
             await DeleteFixture(root, owner);
-            Console.WriteLine("PASS packaged Next memo upgrade and Todo: legacy guest browser migration, native memo close and cold persistence offline.");
+            Console.WriteLine("PASS packaged memo upgrade and Todo offline: mixed legacy rows, native close, cold persistence and preserved WebView2 source.");
         }
         catch
         {
@@ -162,7 +164,7 @@ internal static class WidgetOfflinePageChecks
                 {
                     try
                     {
-                        if (phase == "seed") await SeedLegacyMemo(profile, id);
+                        if (phase is "seed" or "verify-source") await CheckLegacyMemo(phase, profile, id);
                         else await Exercise(app, controller, phase, profile, id);
                     }
                     catch (Exception error) { failure = error; }
@@ -253,9 +255,10 @@ internal static class WidgetOfflinePageChecks
     private const string LegacyBody = "\n이전 WebView2에 저장된 본문";
     private const string UpdatedBody = "\n인터넷 없이 저장한 두 번째 줄";
 
-    private static async Task SeedLegacyMemo(string profile, Guid id)
+    private static async Task CheckLegacyMemo(string phase, string profile, Guid id)
     {
-        var target = new MemoWindowTarget(id.ToString("N"), true);
+        bool seeding = phase == "seed";
+        var target = new MemoWindowTarget(id.ToString("N"), seeding);
         var webWindow = new ProPigWindow("그뚠뎃 메모 마이그레이션 테스트", 330, 410, "이전 메모") { ShowActivated = false };
         using var legacy = new DesktopWorkspace(new FirebaseHabits(profile), null, DesktopSurface.Memo,
             () => { }, () => Task.CompletedTask, memo: target);
@@ -263,27 +266,70 @@ internal static class WidgetOfflinePageChecks
         webWindow.Show();
         var core = await Ready(webWindow, profile, "Memo", "!!document.querySelector('textarea[data-memo-editor]')");
         const string selector = "textarea[data-memo-editor]";
-        await InsertText(core, selector, Label(id) + LegacyBody);
-        var key = JsonSerializer.Serialize(GuestMemoStore.LegacyKeyPrefix + target.Id);
-        await Until(async () => await core.ExecuteScriptAsync($"!!localStorage.getItem({key})") == "true",
-            "The previous packaged editor must create the actual guest journal record.");
-        await core.ExecuteScriptAsync($$"""
-            (() => {
-              const key = {{key}};
-              const row = JSON.parse(localStorage.getItem(key));
-              row.note.color = 'sky';
-              row.note.isPinned = true;
-              row.note.tags = ['마이그레이션 태그'];
-              localStorage.setItem(key, JSON.stringify(row));
-              localStorage.setItem('geuttun-local-memo:v1:account:other:' + row.note.id,
-                JSON.stringify({...row, note: {...row.note, content: 'other-profile-fixture'} }));
-            })()
-            """);
+        const string prefix = GuestMemoStore.LegacyKeyPrefix;
+        var validKey = prefix + target.Id;
+        var accountKey = "geuttun-local-memo:v1:account:other:" + target.Id;
+        string[] keys = [validKey, prefix + "broken-json", prefix + "bad-schema", prefix + "bad-row", accountKey];
+        if (seeding)
+        {
+            await InsertText(core, selector, Label(id) + LegacyBody);
+            var key = JsonSerializer.Serialize(validKey);
+            await Until(async () => await core.ExecuteScriptAsync($"!!localStorage.getItem({key})") == "true",
+                "The previous packaged editor must create the actual guest journal record.");
+            await core.ExecuteScriptAsync($$"""
+                (([key, brokenJson, badSchema, badRow, accountKey]) => {
+                  const row = JSON.parse(localStorage.getItem(key));
+                  row.note.color = 'sky';
+                  row.note.isPinned = true;
+                  row.note.tags = ['마이그레이션 태그'];
+                  row.note.updatedAt += 0.5;
+                  localStorage.setItem(key, JSON.stringify(row));
+                  localStorage.setItem(brokenJson, '{broken');
+                  localStorage.setItem(badSchema, JSON.stringify({...row, note: {...row.note, id:'bad-schema', color: 'unknown'} }));
+                  localStorage.setItem(badRow, JSON.stringify({...row, note: {...row.note, id:'bad-row'}, pending:'true'}));
+                  localStorage.setItem(accountKey, JSON.stringify({...row, note: {...row.note, content: 'other-profile-fixture'} }));
+                })({{JsonSerializer.Serialize(keys)}})
+                """);
+        }
+        var raw = await core.ExecuteScriptAsync(
+            $"Object.fromEntries({JsonSerializer.Serialize(keys)}.map(key => [key, localStorage.getItem(key)]))");
+        var actual = JsonSerializer.Deserialize<Dictionary<string, string>>(raw)!;
+        if (actual.Count != keys.Length || actual.Values.Any(value => value == null))
+            throw new InvalidOperationException("The disposable legacy profile must still contain every seeded record.");
+        var sourceFile = Path.Combine(profile, "legacy-source.json");
+        if (seeding)
+        {
+            File.WriteAllText(sourceFile, JsonSerializer.Serialize(actual));
+            VerifyMismatchedMemoId(profile, validKey, actual[validKey]);
+        }
+        else
+        {
+            var expected = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(sourceFile))!;
+            if (expected.Count != actual.Count || expected.Any(pair => actual.GetValueOrDefault(pair.Key) != pair.Value))
+                throw new InvalidOperationException("The write and reopen phases must retain the original WebView2 rows byte for byte.");
+        }
         using var browser = Process.GetProcessById(checked((int)core.BrowserProcessId));
         var evidence = new Evidence(target.Id, Environment.ProcessId, browser.Id, browser.StartTime.ToUniversalTime().Ticks);
-        File.WriteAllText(Path.Combine(profile, "seed.json"), JsonSerializer.Serialize(evidence));
+        File.WriteAllText(Path.Combine(profile, phase + ".json"), JsonSerializer.Serialize(evidence));
         webWindow.Close();
-        Console.WriteLine($"PASS legacy packaged memo seeded through WebView2 PID {evidence.BrowserId}.");
+        Console.WriteLine(seeding
+            ? $"PASS actual mixed guest journal seeded in WebView2 PID {evidence.BrowserId}."
+            : $"PASS all original WebView2 rows retained byte for byte in fresh browser PID {evidence.BrowserId}.");
+    }
+
+    private static void VerifyMismatchedMemoId(string profile, string key, string raw)
+    {
+        var store = new GuestMemoStore(Path.Combine(profile, "mismatch-fixture"));
+        try
+        {
+            store.Initialize(new() { [key] = raw, [GuestMemoStore.LegacyKeyPrefix + "different-id"] = raw });
+        }
+        catch (InvalidDataException) when (!store.Exists)
+        {
+            Console.WriteLine("PASS a valid legacy row under a different ID blocks the entire migration without writing a new journal.");
+            return;
+        }
+        throw new InvalidOperationException("A valid legacy note under a different ID must block migration atomically.");
     }
 
     private static async Task InsertText(CoreWebView2 core, string selector, string text)
@@ -309,9 +355,9 @@ internal static class WidgetOfflinePageChecks
         await Until(() => Task.FromResult(Children<NativeGuestMemo>(list).Single().IsReady), "The offline native memo was not ready.");
         list.UpdateLayout();
         var rows = new GuestMemoStore(profile).Read();
-        if (rows.Count != 1 || !rows[id.ToString("N")].IsPinned || rows[id.ToString("N")].Color != "sky" ||
-            !rows[id.ToString("N")].ExtraItems("tags").Any(tag => tag.GetString() == "마이그레이션 태그"))
-            throw new InvalidOperationException("The migration must preserve the guest-only note, color, pin, and tags.");
+        if (rows.Count != 1 || !rows.TryGetValue(id.ToString("N"), out var imported) || !imported.IsPinned || imported.Color != "sky" ||
+            !imported.ExtraItems("tags").Any(tag => tag.GetString() == "마이그레이션 태그") || first && imported.UpdatedAt % 1 != 0.5)
+            throw new InvalidOperationException("The migration must retain the valid guest note's color, pin, tags and timestamp and skip invalid rows.");
         Click(Children<Button>(list).Single(button => AutomationProperties.GetName(button) == label + " 열기"));
         var note = await WindowFor(app, w => w.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal));
         note.UpdateLayout();

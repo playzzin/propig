@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
-internal sealed record GuestMemo(string Id, string Content, string Color, bool IsPinned, bool IsArchived, long UpdatedAt)
+internal sealed record GuestMemo(string Id, string Content, string Color, bool IsPinned, bool IsArchived, double UpdatedAt)
 {
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? OtherFields { get; init; }
@@ -24,6 +24,11 @@ internal sealed class GuestMemoStore(string directory)
     internal const int MaxContentLength = 4000;
     internal const string LegacyKeyPrefix = "geuttun-local-memo:v1:guest:";
     private static readonly JsonSerializerOptions LegacyJson = new(JsonSerializerDefaults.Web);
+    private static readonly HashSet<string> LegacyNoteFields =
+    [
+        "id", "content", "color", "isPinned", "isArchived", "x", "y", "w", "h", "zIndex", "tags", "createdAt", "updatedAt",
+        "memoType", "checklistItems", "priority", "reminderAt", "reminderAcknowledgedAt"
+    ];
     private readonly WidgetSettingsFile<Journal> file = new(Path.Combine(directory, "guest-memos.json"));
     internal readonly SemaphoreSlim MigrationGate = new(1);
     internal bool Exists => file.Exists;
@@ -55,18 +60,78 @@ internal sealed class GuestMemoStore(string directory)
             {
                 var id = key.StartsWith(LegacyKeyPrefix, StringComparison.Ordinal) ? key[LegacyKeyPrefix.Length..] : "";
                 if (!MemoWindowTarget.IsValidId(id)) throw new InvalidDataException("잘못된 메모 주소입니다.");
-                using var row = JsonDocument.Parse(value);
-                if (row.RootElement.ValueKind != JsonValueKind.Object ||
-                    !row.RootElement.TryGetProperty("note", out var item))
-                    throw new InvalidDataException("이전 메모의 형식을 확인하지 못했어요.");
-                var note = item.Deserialize<GuestMemo>(LegacyJson);
-                if (note?.Id != id) throw new InvalidDataException("이전 메모의 주소를 확인하지 못했어요.");
-                var review = row.RootElement.TryGetProperty("conflict", out var conflict) && conflict.ValueKind == JsonValueKind.True;
-                journal.Notes.Add(id, note with { NeedsReview = review });
+                var note = ReadLegacyNote(value);
+                if (note == null) continue;
+                if (note.Id != id) throw new InvalidDataException("이전 메모의 주소를 확인하지 못했어요.");
+                journal.Notes.Add(id, note);
             }
             return journal;
         }, inspect: Validate, persistNew: true);
     }
+
+    // Match desktopMemoJournal's row and sticky note schemas here. JSON and schema errors apply
+    // to a single row; a valid row under a different ID is still a journal error.
+    private static GuestMemo? ReadLegacyNote(string? raw)
+    {
+        if (raw == null) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            var row = document.RootElement;
+            if (row.ValueKind != JsonValueKind.Object ||
+                !row.TryGetProperty("note", out var note) || !ValidLegacyNote(note) ||
+                !row.TryGetProperty("base", out var basis) || (basis.ValueKind != JsonValueKind.Null && !ValidMemoState(basis)) ||
+                !Text(row, "revision") || !Boolean(row, "pending") || !Boolean(row, "conflict") ||
+                !OptionalBoolean(row, "recovery") || !OptionalBoolean(row, "awaitingPresence"))
+                return null;
+            return note.Deserialize<GuestMemo>(LegacyJson)! with { NeedsReview = row.GetProperty("conflict").GetBoolean() };
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static bool ValidLegacyNote(JsonElement note) =>
+        ValidMemoState(note) && Text(note, "id", minimum: 1) &&
+        note.EnumerateObject().All(field => LegacyNoteFields.Contains(field.Name)) &&
+        Number(note, "x") && Number(note, "y") && Number(note, "w") && Number(note, "h") && Number(note, "zIndex") &&
+        Number(note, "createdAt") && Number(note, "updatedAt") &&
+        note.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Array &&
+        tags.EnumerateArray().All(tag => tag.ValueKind == JsonValueKind.String) &&
+        (!note.TryGetProperty("memoType", out var type) || type.ValueKind == JsonValueKind.String && type.GetString() is "text" or "checklist") &&
+        (!note.TryGetProperty("priority", out var priority) || priority.ValueKind == JsonValueKind.String && priority.GetString() is "low" or "medium" or "high") &&
+        (!note.TryGetProperty("reminderAt", out var reminder) || reminder.ValueKind == JsonValueKind.Null || FiniteNumber(reminder)) &&
+        (!note.TryGetProperty("reminderAcknowledgedAt", out var acknowledged) || FiniteNumber(acknowledged)) &&
+        (!note.TryGetProperty("checklistItems", out var checklist) ||
+            checklist.ValueKind == JsonValueKind.Array && checklist.EnumerateArray().All(ValidChecklistItem));
+
+    private static bool ValidMemoState(JsonElement state) =>
+        state.ValueKind == JsonValueKind.Object &&
+        Text(state, "content") &&
+        state.TryGetProperty("color", out var color) && color.ValueKind == JsonValueKind.String &&
+        NativeGuestMemo.Colors.ContainsKey(color.GetString()!) &&
+        Boolean(state, "isPinned") && Boolean(state, "isArchived");
+
+    private static bool ValidChecklistItem(JsonElement item) =>
+        item.ValueKind == JsonValueKind.Object && Text(item, "id", minimum: 1) && Text(item, "text", maximum: 4000) &&
+        Boolean(item, "isChecked") && (!item.TryGetProperty("comments", out var comments) ||
+            comments.ValueKind == JsonValueKind.Array && comments.EnumerateArray().All(comment =>
+                comment.ValueKind == JsonValueKind.Object && Text(comment, "id", minimum: 1) &&
+                Text(comment, "text", maximum: 1000) && Number(comment, "createdAt")));
+
+    private static bool Text(JsonElement item, string name, int minimum = 0, int maximum = int.MaxValue) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
+        value.GetString() is { Length: var length } && length >= minimum && length <= maximum;
+
+    private static bool Boolean(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False;
+
+    private static bool OptionalBoolean(JsonElement item, string name) =>
+        !item.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.True or JsonValueKind.False;
+
+    private static bool Number(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && FiniteNumber(value);
+
+    private static bool FiniteNumber(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) && double.IsFinite(number);
 
     internal GuestMemo Save(GuestMemo previous, GuestMemo next, bool creating)
     {
