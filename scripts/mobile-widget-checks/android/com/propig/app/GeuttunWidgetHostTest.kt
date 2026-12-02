@@ -255,7 +255,7 @@ class GeuttunWidgetHostTest {
         host.deleteAppWidgetId(large.appWidgetId)
 
         val failedRefresh = JSONObject(marketJson(saturday)).put("quotes", JSONArray()).put("failed", true).toString()
-        val states = linkedMapOf<String, Pair<() -> Unit, String>>(
+        val states = linkedMapOf<String, Pair<() -> Any, String>>(
             "no-quotes" to ({ put(MarketSnapshot(list, emptyList(), false)) } to "아직 시세가 없어요"),
             "failed" to ({ put(MarketSnapshot(list, emptyList(), true)) } to "시세를 받지 못했어요"),
             "stale-closed" to ({
