@@ -43,7 +43,10 @@ internal sealed class NativeMarketSnapshot
 
     internal void Merge(NativeMarketSnapshot update, bool guest, DateTimeOffset now)
     {
-        if (update.Watchlist.Length != 0 && (Watchlist.Length == 0 || guest || update.ListRevision > ListRevision))
+        // Legacy clients can merge a new instrument without incrementing the document revision.
+        // The current browser publishes -1 until the account list is confirmed by the server.
+        if (update.Watchlist.Length != 0 &&
+            (Watchlist.Length == 0 || guest || update.ListRevision >= 0 && update.ListRevision >= ListRevision))
         {
             Watchlist = update.Watchlist;
             ListRevision = update.ListRevision;

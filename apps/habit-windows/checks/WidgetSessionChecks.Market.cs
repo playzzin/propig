@@ -94,6 +94,14 @@ internal static partial class WidgetSessionChecks
         active = false;
         Accept(MarketWire(id, "9999"));
         Check(received.Count == 1, "A late message from a retired renderer must not reach the cache.");
+        var oneShotReceived = new List<NativeMarketSnapshot>();
+        var oneShot = new MarketWidgetBridge(true, () => true, oneShotReceived.Add);
+        var shot = MarketWire(oneShot.Script.Split('"')[3]);
+        Check(oneShot.AllowNavigation(3), "The one-shot renderer binds to its own document.");
+        oneShot.Receive(entry, entry.AbsoluteUri, entry.AbsoluteUri, shot);
+        oneShot.Receive(entry, entry.AbsoluteUri, entry.AbsoluteUri, shot.Replace("1234.5", "9999"));
+        Check(oneShotReceived.Count == 1 && oneShotReceived[0].Quotes.Single().Close == 1234.5,
+            "A completed one-shot document must not deliver a late second snapshot.");
         var stored = new NativeMarketSnapshot();
         var now = DateTimeOffset.FromUnixTimeMilliseconds(FixtureQuoteTime).AddDays(5);
         stored.Merge(received.Single(), false, now);
@@ -104,7 +112,7 @@ internal static partial class WidgetSessionChecks
         stored.Merge(older, false, now);
         Check(stored.ListRevision == 12 && stored.Quotes.Single().QuotedAt == FixtureQuoteTime && stored.Watchlist[0].Code == "KOSPI",
             "Older account preferences cannot replace the list or renew an old receipt timestamp.");
-        Console.WriteLine("PASS market message trust and allow-list, immutable quote receipt and confirmed watchlist revision.");
+        Console.WriteLine("PASS market message trust and allow-list, immutable quote receipt and lower watchlist revision protection.");
     }
 
     private static string MarketWire(string id, string close = "1234.5", string status = "ready") => $$"""
@@ -140,7 +148,8 @@ internal static partial class WidgetSessionChecks
             "The narrow WPF window must honor saved size and section options without launching WebView2.");
         if (restore)
         {
-            Check(Displays(expected) && Displays("오래된 시세") && !Displays(other) && !window.IsActive,
+            Check(Displays(expected) && Displays("오래된 시세") && !Displays(other) && !window.IsActive &&
+                (!account || Displays("000660")),
                 "A new offline process must show only the owner's stale quote without taking focus.");
             Check(WidgetEntry.ToRestore(new WidgetLayoutStore(directory, null).ReadOrUpdate(), uid)
                 .Any(entry => entry.Id == "market"), "The original market ID remains in the owner's layout.");
@@ -159,16 +168,15 @@ internal static partial class WidgetSessionChecks
         pages.Outcome = "failed";
         ClickButton(refresh);
         await WaitFor(() => !BrowserOpen() && Displays("시세를 확인하지 못했습니다"), "A failed lookup must be explained while releasing the lookup WebView.");
-        Check(Displays(expected), "A failed lookup must leave the cached close visible.");
-        if (!account)
+        Check(Displays(expected) && Displays("저장된 시세를 표시합니다") && Displays("저장된 값"),
+            "A failed lookup must label the retained quote as the last saved value.");
+        foreach (var (value, notice) in new[] { ("unconnected", "시세 연결이 필요"), ("empty", "조회된 시세가 없"), ("offline", "오프라인") })
         {
-            foreach (var (value, notice) in new[] { ("unconnected", "시세 연결이 필요"), ("empty", "조회된 시세가 없"), ("offline", "오프라인") })
-            {
-                pages.Outcome = value;
-                ClickButton(refresh);
-                await WaitFor(() => !BrowserOpen() && Displays(notice), "A finished lookup must show its specific status.");
-                Check(Displays(expected), "A status-only lookup must preserve the last quote.");
-            }
+            pages.Outcome = value;
+            ClickButton(refresh);
+            await WaitFor(() => !BrowserOpen() && Displays(notice), "A finished lookup must show its specific status.");
+            Check(Displays(expected) && Displays("저장된 시세를 표시합니다") && Displays("저장된 값"),
+                "An empty, unconnected or offline lookup must label the retained quote as saved.");
         }
         SetCalendarFocus(new WindowInteropHelper(window).Handle);
         Keyboard.Focus(refresh);
@@ -204,17 +212,56 @@ internal static partial class WidgetSessionChecks
         await Task.Delay(120);
         Check(WidgetWebHost.IsEntry(new Uri(MarketRoute + (account ? "?account=1" : "")), core.Source),
             "The market WebView must reject an untrusted top-level document.");
+        await core.ExecuteScriptAsync("publishPartialMarket()");
+        await WaitFor(() => Displays("일부 시세") && Displays("일부 종목은 저장된 시세") && Displays("코스닥"),
+            "A partial lookup must distinguish its new quote from the retained saved index.");
+        Check(Displays(expected) && Displays("저장된 값") && Displays("877.5"),
+            "The successful row and the retained row must both be shown with their own results.");
         if (account)
         {
+            await core.ExecuteScriptAsync("publishMarket(54321, 'ready', '005930', 65)");
+            await WaitFor(() => Displays("005930") && Displays("54,321"), "The detail view must show a confirmed selected stock.");
+            await core.ExecuteScriptAsync("publishMarket(112233, 'ready', '035420', 65)");
+            await WaitFor(() => Displays("035420") && Displays("112,233") && !Displays("005930"),
+                "The first confirmed instrument change at equal revision must reach the live details.");
+            await core.ExecuteScriptAsync("publishMarket(2345.5, 'ready', '000660', 65)");
+            await WaitFor(() => Displays("000660") && Displays(expected) && !Displays("035420"),
+                "The second confirmed instrument change at equal revision must replace the earlier stock and its quote.");
+            await core.ExecuteScriptAsync("publishMarket(9876.5, 'partial', '005930', -1)");
+            await WaitFor(() => Displays("일부 시세"), "An unconfirmed list can still update the attempt status.");
+            Check(Displays("000660") && !Displays("005930"), "An unconfirmed list from the active document must not revert the stock.");
+            await core.ExecuteScriptAsync("publishMarket(9876.5, 'ready', '005930', 64)");
+            await WaitFor(() => Displays("현재 종목의 새 시세가 없습니다"), "A lower revision must identify a retained quote.");
+            Check(Displays("000660") && !Displays("005930") && Displays("저장된 값"), "A lower revision must not revert the stock.");
+
+            details.Close();
+            pages.Symbol = "005930";
+            pages.ListRevision = 65;
+            ClickButton(refresh);
+            await WaitFor(() => !BrowserOpen() && Displays("005930"), "An explicitly reopened reader must accept the current equal-revision list.");
+            pages.Symbol = "000660";
+            ClickButton(refresh);
+            await WaitFor(() => !BrowserOpen() && Displays("000660") && Displays(expected) && !Displays("005930"),
+                "A second one-shot lookup must replace the equally revised old selection and release the WebView.");
+            var current = cache.ReadOrUpdate(() => new());
+            Check(current.ListRevision == 65 && current.Quotes.Single().QuotedAt == FixtureQuoteTime,
+                "Confirmed list replacement preserves the receive time.");
+            ClickButton(NamedButton(market, "시세 연결 설정"));
+            details = app.Windows.OfType<ProPigWindow>().Single(pane => pane.Title == MarketDetailTitle);
+            web = Visuals<WebView2>(details).Single();
+            await WaitFor(() => web.CoreWebView2 != null && web.IsVisible, "The previous account detail connects before the session changes.");
+            core = web.CoreWebView2;
             var firebase = (FirebaseHabits)typeof(HabitApp).GetFields(BindingFlags.NonPublic | BindingFlags.Instance)
                 .Single(field => field.FieldType == typeof(FirebaseHabits)).GetValue(controller)!;
             try { await firebase.RestoreAsync(); }
             catch (HttpRequestException) { }
             Check(firebase.Uid == FixtureUid, "The replacement session deliberately uses the same account.");
-            await core.ExecuteScriptAsync("publishMarket(9876.5, 'ready')");
+            await core.ExecuteScriptAsync("publishMarket(9876.5, 'ready', '005930', 66)");
             await Task.Delay(300);
-            Check(Displays(expected) && !Displays("9,876.5") && cache.ReadOrUpdate(() => new()).Quotes.Single() == saved.Quotes.Single(),
+            Check(Displays(expected) && Displays("000660") && !Displays("005930") &&
+                cache.ReadOrUpdate(() => new()).Quotes.Single() == current.Quotes.Single(),
                 "The retired same-UID session must not update the cache or the WPF window.");
+            Console.WriteLine("PASS confirmed equal-revision legacy stock changes through details and two one-shot lookups.");
         }
         details.Close();
         Check(!BrowserOpen() && app.Windows.OfType<ProPigWindow>().All(pane => pane.Title != MarketDetailTitle),
@@ -239,6 +286,8 @@ internal static partial class WidgetSessionChecks
         private readonly string route;
         private readonly string profile;
         internal string Outcome { get; set; } = "ready";
+        internal string Symbol { get; set; } = "KOSPI";
+        internal long ListRevision { get; set; } = 12;
         internal int Loads { get; private set; }
         internal int ProfileMatches { get; private set; }
         private string PreviousFolder => Path.Combine(directory, "MarketWebView");
@@ -322,7 +371,8 @@ internal static partial class WidgetSessionChecks
                   window.fixtureRead = new TextDecoder().decode(value) === expected;
                 }
                 db.close();
-                const update = () => publishMarket({{{(account ? "2345.5" : "1234.5")}}}, window.fixtureRead ? '{{{Outcome}}}' : 'failed');
+                const update = () => publishMarket({{{(account ? "2345.5" : "1234.5")}}}, window.fixtureRead ? '{{{Outcome}}}' : 'failed',
+                  '{{{Symbol}}}', {{{ListRevision}}});
                 if (!{{{(account ? "true" : "false")}}}) { update(); return; }
                 const requestId = crypto.randomUUID();
                 chrome.webview.addEventListener('message', ({data}) => {
@@ -333,12 +383,22 @@ internal static partial class WidgetSessionChecks
                 chrome.webview.postMessage({type:'workspace-ready', version:1, requestId});
               };
             };
-            function publishMarket(close, status) {
+            function publishMarket(close, status, code = 'KOSPI', listRevision = 12) {
               const id = window.__geuttunNativeMarket?.id;
               if (!id) return;
+              const item = code === 'KOSPI' ? {code,name:'코스피',kind:'index'} :
+                {code,name:({'005930':'삼성전자','000660':'SK하이닉스','035420':'NAVER'})[code],kind:'stock'};
               chrome.webview.postMessage({type:'market-snapshot',version:1,id,snapshot:{
-                watchlist:[{code:'KOSPI',name:'코스피',kind:'index'}], listRevision:12, status,
-                quotes:status==='ready'?[{code:'KOSPI',close,change:1.2,date:'2024-01-04',quotedAt:{{{FixtureQuoteTime}}}}]:[]
+                watchlist:[item], listRevision, status,
+                quotes:status==='ready'||status==='partial'?[{code,close,change:1.2,date:'2024-01-04',quotedAt:{{{FixtureQuoteTime}}}}]:[]
+              }});
+            }
+            function publishPartialMarket() {
+              const id = window.__geuttunNativeMarket.id;
+              chrome.webview.postMessage({type:'market-snapshot',version:1,id,snapshot:{
+                watchlist:[{code:'KOSPI',name:'코스피',kind:'index'},{code:'KOSDAQ',name:'코스닥',kind:'index'}],
+                listRevision:12, status:'partial',
+                quotes:[{code:'KOSDAQ',close:877.5,change:null,date:'2024-01-04',quotedAt:{{{FixtureQuoteTime}}}}]
               }});
             }
             </script>

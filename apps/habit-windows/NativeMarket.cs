@@ -27,6 +27,7 @@ internal sealed class NativeMarket : Grid, IDisposable
     private readonly DispatcherTimer deadline = new() { Interval = TimeSpan.FromSeconds(35) };
     private readonly DispatcherTimer age = new(DispatcherPriority.Background);
     private readonly Button search, chart;
+    private readonly HashSet<string> receivedCodes = new(StringComparer.Ordinal);
     private IDisposable? refreshRenderer, detailsRenderer;
     private ProPigWindow? details;
     private NativeMarketSnapshot snapshot = new();
@@ -118,6 +119,7 @@ internal sealed class NativeMarket : Grid, IDisposable
             MarketCommand("refresh");
             return;
         }
+        receivedCodes.Clear();
         if (!NetworkInterface.GetIsNetworkAvailable())
         {
             result = "offline";
@@ -212,9 +214,9 @@ internal sealed class NativeMarket : Grid, IDisposable
     {
         updates++;
         result = update.Status;
+        var now = DateTimeOffset.UtcNow;
         if (update.Watchlist.Length != 0)
         {
-            var now = DateTimeOffset.UtcNow;
             snapshot.Merge(update, uid == null, now);
             try
             {
@@ -235,6 +237,13 @@ internal sealed class NativeMarket : Grid, IDisposable
                 storageFailed = true;
             }
         }
+        receivedCodes.Clear();
+        var arrived = now.ToUnixTimeMilliseconds();
+        foreach (var quote in update.Quotes)
+        {
+            if (quote.QuotedAt <= arrived + 300_000 && snapshot.Quotes.Contains(quote with { QuotedAt = Math.Min(quote.QuotedAt, arrived) }))
+                receivedCodes.Add(quote.Code);
+        }
         Paint();
     }
 
@@ -254,10 +263,11 @@ internal sealed class NativeMarket : Grid, IDisposable
         indexRows.Children.Clear();
         stockRows.Children.Clear();
         var hasQuotes = snapshot.Quotes.Length != 0;
+        var hasSavedQuotes = snapshot.Quotes.Any(quote => !receivedCodes.Contains(quote.Code));
         var stale = snapshot.Quotes.Any(quote => now - DateTimeOffset.FromUnixTimeMilliseconds(quote.QuotedAt) >= NativeMarketSnapshot.StaleAfter);
         var text = refreshing ? "시세를 확인하는 중이에요." : result switch
         {
-            "ready" => "최근 조회 시세",
+            "ready" => receivedCodes.Count != 0 ? "최근 조회 시세" : "현재 종목의 새 시세가 없습니다.",
             "partial" => "일부 시세를 가져오지 못했습니다.",
             "empty" => "조회된 시세가 없습니다.",
             "unconnected" => "시세 연결이 필요합니다.",
@@ -268,7 +278,8 @@ internal sealed class NativeMarket : Grid, IDisposable
             _ when !hasQuotes => "저장된 시세가 없습니다.",
             _ => "마지막으로 저장한 시세"
         };
-        if (hasQuotes && result is not ("ready" or null)) text += " 저장된 값이 표시될 수 있습니다.";
+        if (hasSavedQuotes && result != null)
+            text += receivedCodes.Count == 0 ? " 저장된 시세를 표시합니다." : " 일부 종목은 저장된 시세입니다.";
         if (stale) text += " 오래된 시세가 있습니다.";
         if (storageFailed) text += " 이 PC의 시세 저장소를 확인할 수 없습니다.";
         status.Text = text;
@@ -284,7 +295,8 @@ internal sealed class NativeMarket : Grid, IDisposable
                 if (quote.Change is double change) price += "  " + change.ToString("+0.##;-0.##;0", Korean) + "%";
                 row.Children.Add(Label(price));
                 var received = DateTimeOffset.FromUnixTimeMilliseconds(quote.QuotedAt).ToOffset(TimeSpan.FromHours(9));
-                var date = Label($"기준 {quote.Date} · 수신 {received:MM-dd HH:mm} KST");
+                var source = receivedCodes.Contains(quote.Code) ? "" : "저장된 값 · ";
+                var date = Label($"{source}기준 {quote.Date} · 수신 {received:MM-dd HH:mm} KST");
                 date.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
                 row.Children.Add(date);
             }
