@@ -91,7 +91,7 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | 그뚠뎃 로그인 세션 파일(DPAPI로 암호화한 갱신 토큰) | 로그인 | 로그아웃(`FirebaseHabits.SignOut`)이 이 파일만 지운다. Auth 삭제 뒤에는 다음 갱신이 거부되어 연결 확인 안내가 뜬다 |
 | 그뚠뎃 게스트 기록, 계정별 습관 장부, 메모·할 일 저널(대기 편집, 충돌·복구 사본, `UnreadableLegacyUtf16` 원문), `widget-state.json`(배치), `WidgetPresets/`(조합) | 오프라인 편집, 배치 | 로그아웃해도 남는다(다시 로그인하면 이어짐). 계정 삭제 때 이 PC의 계정별 파일을 지울지는 앱 쪽 작업(오너 결정) |
 | 그뚠뎃 이전 버전 WebView2 프로필(이관 원본) | 이관 전 메모·할 일 원본 | 이관 뒤에도 키와 값을 그대로 둔다(`docs/geuttun-windows-resident-widget-handoff.md`). 정리 시점은 오너 결정 |
-| (#161이 출시 범위에 들어오면) 그뚠뎃 국내 증시 프로필별 시세 캐시 | 종목·종가·수신 시각. 인증키 없음 | 게스트·UID별로 분리. 계정 삭제 때 함께 지울지 결정 |
+| 그뚠뎃 국내 증시 시세 캐시 `%LOCALAPPDATA%\ProPig\Habits\market-native-v1\<guest 또는 uid SHA-256 앞 16바이트 hex>.json`(#161, MSIX에서는 패키지 전용 위치로 가상화될 수 있음) | `NativeMarketSnapshot`: `Watchlist`(최대 3개, `Code`·`Name`·`Kind`), `Quotes`(`Code`·`Close`·`Change`·`Date`·`QuotedAt`), `ListRevision`, `Status`. 인증키·토큰·원본 응답 없음(`IsValid`가 허용 필드와 값 범위만 통과) | 로그아웃·계정 전환 때 **지우지 않는다**. 계정마다 파일이 달라 다른 계정이 읽지 않는다. 계정 삭제 때 이 PC의 해당 파일을 지울지 결정(오너 결정 대기) |
 | 그뚠앱 위젯 캐시·대기열·`geuttun-device`, WebView 저장소 | 위젯 표시값, 대기 쓰기 | 로그아웃(`DashboardWidget.signOut`)·계정 변경 때 지운다. 삭제 흐름은 마지막에 로그아웃을 부르게 한다 |
 | 웹 브라우저 사이트 데이터: localStorage·IndexedDB(`geuttun-market` 암호화 시세 키 등), 분석 쿠키 | 화면 설정, 시세 키, 분석 ID | 삭제 화면에서 로그아웃과 함께 지운다. 브라우저 사이트 데이터는 Windows·Android 앱 데이터와 저장 위치가 다르다 |
 

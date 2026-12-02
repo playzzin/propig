@@ -1,0 +1,97 @@
+name: Account data inventory
+
+# Runs the existing emulator checks and a service exercise as synthetic users on isolated Firebase
+# emulators, dumps every document they leave (paths and field names only, no values), and compares the
+# user-linked paths with a static scan of the code. Feeds docs/account-data-inventory.md.
+# Manual only: it needs no secrets and touches no Firebase project.
+on:
+  workflow_dispatch:
+  # TEMPORARY: removed before the PR so the workflow stays manual-only.
+  push:
+    branches: [codex/9950x-account-data-inventory]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: account-data-inventory-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inventory:
+    name: Emulator path inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix functions
+          npm run build --prefix functions
+          npm install --global firebase-tools@15.37.0
+
+      - name: Run checks on emulators and dump what they wrote
+        env:
+          OUT: ${{ runner.temp }}/inventory
+        run: |
+          mkdir -p "$OUT/dumps"
+          : > "$OUT/runs.tsv"
+          run() {
+            local label="$1" project="$2" port="$3" script="$4"
+            local config="$RUNNER_TEMP/firebase-$label.json"
+            cat > "$config" <<JSON
+          {
+            "firestore": { "database": "pppp", "rules": "$GITHUB_WORKSPACE/firestore.rules" },
+            "emulators": {
+              "firestore": { "host": "127.0.0.1", "port": $port },
+              "hub": { "host": "127.0.0.1", "port": 4410 },
+              "logging": { "host": "127.0.0.1", "port": 4510 },
+              "ui": { "enabled": false },
+              "singleProjectMode": true
+            }
+          }
+          JSON
+            local command="node $script; status=\$?; node scripts/inventory/dump-emulator.mjs --project $project --firestore 127.0.0.1:$port --label $label --out $OUT/dumps/$label.json; echo \$status > $OUT/$label.status"
+            echo "::group::$label ($script)"
+            firebase emulators:exec --only firestore --project "$project" --config "$config" "bash -c '$command'" || true
+            echo "::endgroup::"
+            printf '%s\t%s\t%s\n' "$label" "$(cat "$OUT/$label.status" 2>/dev/null || echo none)" "$script" >> "$OUT/runs.tsv"
+          }
+          run device-registry demo-propig-devices 8191 scripts/verify-device-registry-emulator.mjs
+          run habit-store-sync demo-propig-habit 8191 scripts/verify-habit-store-sync-emulator.mjs
+          run windows-sync demo-propig-desktop 8191 scripts/verify-propig-windows-sync-emulator.mjs
+          run registry-concurrency demo-propig-memo 8191 scripts/verify-registry-concurrency-emulator.mjs
+          run memo-reminders demo-propig-memo 8191 scripts/verify-memo-reminders.mjs
+          run widget-push demo-propig-push 8193 scripts/verify-geuttun-widget-push-emulator.mjs
+          run android-widgets demo-propig-android-widgets 8194 scripts/verify-geuttun-android-widgets-emulator.mjs
+          run change-requests demo-propig-control 8194 scripts/verify-geuttun-change-requests-emulator.mjs
+          run control-tower demo-propig-console 8196 scripts/verify-geuttun-control-tower-emulator.mjs
+          run admin-continuity demo-propig-rules 8189 scripts/verify-admin-continuity-emulator.mjs
+          run services demo-propig-inventory 8197 "scripts/inventory/exercise-services.mjs inventory-user-5f3c9a2e"
+          cat "$OUT/runs.tsv"
+
+      - name: Compare with the static scan
+        env:
+          OUT: ${{ runner.temp }}/inventory
+        run: |
+          node scripts/inventory/static-paths.mjs > "$OUT/static.json"
+          node scripts/inventory/compare.mjs "$OUT/dumps" "$OUT/static.json" "$OUT/runs.tsv" > "$OUT/report.md"
+          cat "$OUT/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: account-data-inventory
+          path: ${{ runner.temp }}/inventory
+          retention-days: 14
