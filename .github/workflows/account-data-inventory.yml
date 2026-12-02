@@ -3,12 +3,10 @@ name: Account data inventory
 # Runs the existing emulator checks and a service exercise as synthetic users on isolated Firebase
 # emulators, dumps every document they leave (paths and field names only, no values), and compares the
 # user-linked paths with a static scan of the code. Feeds docs/account-data-inventory.md.
-# Manual only: it needs no secrets and touches no Firebase project.
+# Manual only: it needs no secrets and touches no Firebase project. GitHub runs workflow_dispatch only for
+# workflows on the default branch; before that, add a temporary `push` trigger for a work branch to run it.
 on:
   workflow_dispatch:
-  # TEMPORARY: removed before the PR so the workflow stays manual-only.
-  push:
-    branches: [codex/9950x-account-data-inventory]
 
 permissions:
   contents: read
