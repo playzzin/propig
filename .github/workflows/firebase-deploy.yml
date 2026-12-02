@@ -92,6 +92,11 @@ jobs:
       - name: Verify functions
         run: npm run build --prefix functions
 
+      # Every targeted name below must be an exported Cloud Function, and every 그뚠 widget push export must be
+      # listed. Runs before any deploy so a missing or renamed function cannot leave a half-deployed release.
+      - name: Verify targeted function list
+        run: node scripts/verify-firebase-deploy-functions.mjs --built
+
       - name: Install Firebase CLI
         run: npm install --global firebase-tools@15
 
@@ -131,6 +136,16 @@ jobs:
           check_callable redeemHabitDesktopLogin 403 PERMISSION_DENIED
           check_callable createHabitDesktopWorkspaceSession 401 UNAUTHENTICATED
           check_callable accountMarket 401 UNAUTHENTICATED
+
+      # 그뚠앱 widget refresh push (docs/geuttun-widget-push.md). Firestore triggers on the pppp database (data and
+      # control-tower change requests) and a one-minute schedule in asia-northeast3. Needs the Firestore rules for pushTargets deployed first and the
+      # Firebase Cloud Messaging API (V1) enabled (docs/geuttun-release-checklist.md).
+      - name: Deploy 그뚠 widget push functions
+        run: |
+          firebase deploy \
+            --project "$FIREBASE_PROJECT_ID" \
+            --only functions:geuttunWidgetPushHabit,functions:geuttunWidgetPushTodo,functions:geuttunWidgetPushMemo,functions:geuttunWidgetPushMarket,functions:geuttunWidgetPushWeather,functions:geuttunWidgetPushSettings,functions:flushGeuttunWidgetPush \
+            --non-interactive
 
       - name: Deploy Firebase Hosting
         run: |
