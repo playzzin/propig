@@ -531,6 +531,11 @@ if (args is ["--widget-native-market"])
     WidgetSessionChecks.CheckNativeMarketWindows();
     return;
 }
+if (args is ["--widget-native-usage"])
+{
+    WidgetSessionChecks.CheckNativeUsageWindows();
+    return;
+}
 if (args is ["--widget-todo-phase", var todoPhase, var todoProfile])
 {
     WidgetSessionChecks.RunNativeTodoPhase(todoPhase, todoProfile);
@@ -587,6 +592,7 @@ if (args.Length == 0)
     WidgetSessionChecks.CheckNativeTodoWindows();
     WidgetSessionChecks.CheckNativeCalendarWindows();
     WidgetSessionChecks.CheckNativeMarketWindows();
+    WidgetSessionChecks.CheckNativeUsageWindows();
 }
 WidgetSessionChecks.CheckPreferences();
 await WidgetLocalFirstChecks.Run();

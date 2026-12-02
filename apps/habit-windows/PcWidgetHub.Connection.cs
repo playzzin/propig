@@ -32,10 +32,10 @@ internal sealed partial class PcWidgetHub
         var system = Option("시스템 정보 공유");
         var usage = Option("AI 사용량 공유");
         var deck = Option("MiraBox 상태 공유");
-        var alias = new TextBox { MaxLength = 32, Margin = new Thickness(0, 2, 0, 3) };
+        var alias = new TextBox { MaxLength = 32, Margin = new Thickness(0, 2, 0, 3), Padding = new Thickness(5, 2, 5, 2) };
         System.Windows.Automation.AutomationProperties.SetName(alias, "웹에 표시할 PC 별칭");
         panel.Children.Add(new TextBlock { Text = "웹에 표시할 PC 별칭" });
-        panel.Children.Add(alias);
+        panel.Children.Add(WidgetPresentation.WithInputFocusOutline(alias));
         var saveAlias = Button("별칭 저장");
         var aliasDirty = false;
         var refreshing = false;
@@ -88,7 +88,7 @@ internal sealed partial class PcWidgetHub
         });
         void Update(string changed)
         {
-            if (changed != uid) return;
+            if (changed != uid || activeAccount() != uid || !current()) return;
             var link = devices().GetValueOrDefault(uid);
             var items = link?.ShareItems ?? PcShareItems.All;
             refreshing = true;

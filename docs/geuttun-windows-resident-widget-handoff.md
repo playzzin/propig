@@ -26,7 +26,7 @@ Windows 2단계에서 게스트와 로그인 계정의 **빠른 메모 목록과
 | 빠른 할 일 | WebView2 | 게스트와 로그인 계정 모두 WPF로 날짜별 일정, 미정 할 일, 시간·분류, 검색 및 반복 할 일의 날짜별 완료를 지원한다. 오프라인 생성과 완료, 기존 저널 이관, 계정 동기화와 충돌 복구를 지원한다. |
 | 달력 | WebView2 | 게스트와 로그인 계정의 상주 창은 WPF로 연다. 한국 표준시의 월 달력, 이전·다음·오늘, 주말 및 인접 월 날짜 표시를 지원한다. 계정 창도 토큰 갱신을 기다리지 않고 로컬 세션에서 복원한다. PC 연결 설정은 시계·시스템 정보·바로가기 독 메뉴에서 연다. 달력의 위젯 설정, 창 동작과 앱 열기 메뉴는 유지한다. 공개 달력과 PC 위젯의 기존 웹 경로도 사용할 수 있다. |
 | 국내 증시 | WebView2 | 게스트와 계정의 상주 창을 WPF로 열고, 마지막 조회 시세를 프로필별로 표시한다. 새로고침은 기존 전용 WebView2 프로필로 한 번 조회한다. 시세 연결 설정, 종목 검색, 전체 차트는 같은 프로필의 별도 상세 창에서 연다. |
-| AI 사용량 | WebView2, 계정 전용 | Windows 수집기를 브리지에서 호출한다. 사용량 화면과 계정 관련 동작은 웹 코드에 있다. |
+| AI 사용량 | WebView2, 계정 전용 | 로그인 계정의 상주 창을 WPF로 연다. 기존 Windows 수집기에서 한도와 토큰 기록을 읽는다. 웹 사용량 화면과 기존 공유 계약은 계속 사용할 수 있다. |
 | 버킷리스트 | WebView2, 계정 전용 | 카탈로그에서 상주 기록 도구로 열며 편집기는 계정 웹 메뉴 페이지다. |
 | 할 일 일정표 전체 보기, 메모장 전체 보기, 스티커 메모, 습관 기록·통계·관리·사용 설명서, 계산기, 스마트 북마크, 대시보드, 상점, 기기별 위젯 안내 | WebView2, 계정 전용 | 카탈로그의 전체 화면 도구다. 일부는 계정별 영구 브라우저 저장소를 사용한다. 앱 본문의 대시보드와 웹 메뉴도 WebView2다. |
 
@@ -42,6 +42,7 @@ dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c
 dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-todo
 dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-calendar
 dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-market
+dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-usage
 ```
 
 전환하지 않은 Win32 데스크톱에서 이전 계정 WebView2 화면이 초기화되지 않는 PC에서는 `PROPIG_WIDGET_CHECKS_INTERACTIVE_WEBVIEW=1`을 현재 테스트 셸에 설정하면 그 검사를 일반 데스크톱에서 실행한다. 계정과 디스크는 동일한 임시 fixture를 쓰고 Windows와 WebView2 HTTP 요청은 수신하지 않는 루프백 프록시로 차단한다. 게스트 네이티브 작성·복원 검사는 항상 전환하지 않은 데스크톱에서 실행한다.
@@ -78,6 +79,10 @@ node apps/habit-windows/checks/Verify-TodoEmulator.mjs <dotnet.exe> <ProPig.Widg
 
 국내 증시 집중 검사는 실제 WebView2의 두 이전 영구 프로필에 합성 암호화 IndexedDB 항목을 기록해, 전용 프로필 재사용과 설정 열기를 확인한다. 실제 WPF 카탈로그·복원과 합성 계정 연결, 잘못된 출처·필드·이전 세대 거부, 빈 값과 실패 뒤 오프라인 캐시 복원, 좁은 창·네 테마·한글 글꼴·포커스를 검증한다. 기존 웹 옵션과 스냅샷 발행은 `npm run verify:pc-widgets`의 합성 공급자로 확인한다. 운영 로그인, 실제 인증키·시세 조회, 설치된 Store 앱은 실기 범위다.
 
+AI 사용량은 계정 전용 카탈로그·트레이·AI 패널의 같은 배치로 연다. 표시된 창은 4초마다 공용 Windows 수집기의 결과를 확인한다. 접힘·숨김·최소화와 계정 종료 시 창의 확인을 멈춘다. CLI와 상태줄을 읽는 속도 제한은 공용 수집기가 관리한다. Codex와 Claude Code의 7일 토큰, Codex 초기화권, 잔여량·초기화 시각과 이전 측정 안내를 표시한다. Antigravity는 최신 CLI 한도를 우선하고 계정별 직접 기록을 보관한다.
+
+기존 PC 연결 메뉴에서 공유 선택, Claude Code·Antigravity 상태줄 연결과 해제, 작업 폴더 설정을 연다. Claude Code의 상태줄 안내는 수집 대기, 기존 상태줄과 함께 연결하는 방법, 로그아웃을 구분한다. 명령은 기존 Windows 허용 경로를 호출하고 공유 데이터는 기존 선택과 스냅샷 필드를 사용한다. 새 로그인 세대가 이전 창의 수집과 늦은 응답을 폐기한다. 집중 검사는 실제 로그인과 사용자 CLI 대신 DPAPI 합성 세션, 합성 수집기·상태줄 명령·공유 수신기를 사용한다. 서로 다른 두 오프라인 프로세스의 복원, 로그아웃과 같은 계정 재실행, 조회 수명, 명령·상태·공유 경계, 네 테마·한글 글꼴·좁은 창과 입력란의 키보드 포커스 및 고대비 색을 확인한다.
+
 ## 상주 성능 재현
 
 동일한 `desktop-pages` 디렉터리, .NET SDK, Windows 세션과 화면 배치에서 실행한다. 비교할 두 SHA의 Windows 파일만 임시 디렉터리로 추출하고 동일한 계측 코드를 빌드한다. 비어 있는 테스트 프로필 하나당 창 10개를 제품의 배치 복원 경로로 열고, 원래 프로필에서 프로세스를 다시 시작한다.
@@ -93,5 +98,5 @@ node apps/habit-windows/checks/Verify-TodoEmulator.mjs <dotnet.exe> <ProPig.Widg
 
 ## 후속 범위
 
-- AI 사용량은 Windows 브리지와 계정 기능, 버킷리스트는 기존 계정 편집을 보존하는 별도 전환이 남아 있다.
+- 버킷리스트는 기존 계정 편집을 보존하는 별도 전환이 남아 있다.
 - 실제 Microsoft 한국어 IME 입력, 설치된 MSIX를 통한 이전 버전의 프로필 이관, 운영 연결은 별도의 기기 검수에 해당한다.

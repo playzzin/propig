@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
 
 namespace ProPig.Habits;
 
@@ -12,6 +14,23 @@ internal static class WidgetPresentation
     internal const string FullSystemView = "전체 정보";
     internal static readonly int[] Scales = [85, 100, 115, 125];
     internal static int ValidScale(int value) => Scales.Contains(value) ? value : 100;
+
+    internal static Grid WithInputFocusOutline(TextBox input)
+    {
+        var frame = new Grid { Margin = input.Margin };
+        input.Margin = new Thickness(0);
+        input.SetResourceReference(Control.ForegroundProperty, "HabitText");
+        input.SetResourceReference(Control.BackgroundProperty, "GeuttunBrushChromeControlFill");
+        input.SetResourceReference(Control.BorderBrushProperty, "HabitControlLine");
+        input.SetResourceReference(TextBox.CaretBrushProperty, "HabitText");
+        var outline = new Border { Margin = new Thickness(0), CornerRadius = new CornerRadius(2) };
+        outline.SetResourceReference(FrameworkElement.StyleProperty, "WidgetFocusOutline");
+        outline.SetBinding(UIElement.VisibilityProperty, new Binding(nameof(UIElement.IsKeyboardFocused))
+            { Source = input, Converter = new BooleanToVisibilityConverter() });
+        frame.Children.Add(input);
+        frame.Children.Add(outline);
+        return frame;
+    }
 
     internal static Size DefaultSize(WidgetEntry entry) => entry.Id switch
     {
