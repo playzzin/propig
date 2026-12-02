@@ -127,15 +127,17 @@ internal static class WidgetOfflinePageChecks
         if (child.ExitCode != 0) throw new InvalidOperationException($"Guest page {phase} process exited with code {child.ExitCode}.");
     }
 
-    private static async Task WaitForBrowserExit(Evidence saved)
+    private static Task WaitForBrowserExit(Evidence saved) => WaitForBrowserExit(saved.BrowserId, saved.BrowserStarted);
+
+    internal static async Task WaitForBrowserExit(int browserId, long browserStarted)
     {
         Process browser;
-        try { browser = Process.GetProcessById(saved.BrowserId); }
+        try { browser = Process.GetProcessById(browserId); }
         catch (ArgumentException) { return; }
         using (browser)
         {
             // PIDs can be reused after a clean browser exit.
-            try { if (browser.StartTime.ToUniversalTime().Ticks != saved.BrowserStarted) return; }
+            try { if (browser.StartTime.ToUniversalTime().Ticks != browserStarted) return; }
             catch (InvalidOperationException) { return; }
             await browser.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
         }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -17,6 +18,7 @@ using ProPig.Habits;
 internal static partial class WidgetSessionChecks
 {
     private sealed record MemoFixture(string Uid, string? Origin, string? Project, string? Token);
+    private sealed record BrowserProof(int Id, long Started);
     private const string AccountCommand = "--widget-account-memo-phase";
     private const string WebNote = "web-note_2026";
     private const string OpenWebNote = "watched-web-note";
@@ -37,10 +39,15 @@ internal static partial class WidgetSessionChecks
         try
         {
             Run("profile-seed", usesWebView: true);
+            var seeded = ReadBrowserProof(directory.FullName, seed: true);
+            WidgetOfflinePageChecks.WaitForBrowserExit(seeded.Id, seeded.Started).GetAwaiter().GetResult();
             Run("profile-import", usesWebView: true);
             Run("profile-cold");
             Run("profile-session-guard");
             Run("profile-verify", usesWebView: true);
+            var verified = ReadBrowserProof(directory.FullName, seed: false);
+            Check(seeded != verified, "The post-upgrade source check must start a fresh browser.");
+            WidgetOfflinePageChecks.WaitForBrowserExit(verified.Id, verified.Started).GetAwaiter().GetResult();
         }
         finally
         {
@@ -48,9 +55,20 @@ internal static partial class WidgetSessionChecks
             {
                 try { directory.Delete(recursive: true); break; }
                 catch (IOException) when (attempt < 50) { Thread.Sleep(100); }
+                catch (IOException)
+                {
+                    Console.WriteLine("Temporary synthetic memo profile retained while browser files are held: " + directory.FullName);
+                    break;
+                }
             }
         }
     }
+
+    private static string BrowserProofPath(string profile, bool seed) =>
+        Path.Combine(profile, seed ? "seed-browser.json" : "verify-browser.json");
+
+    private static BrowserProof ReadBrowserProof(string profile, bool seed) =>
+        JsonSerializer.Deserialize<BrowserProof>(File.ReadAllText(BrowserProofPath(profile, seed)))!;
 
     internal static void RunAccountMemoOnIsolatedDesktop(string phase, string profile) =>
         DesktopLayerChecks.RunOnFixtureDesktop($"{AccountCommand} {phase} \"{profile}\"", timeout: 90_000);
@@ -76,7 +94,9 @@ internal static partial class WidgetSessionChecks
         blocked.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         var proxy = "http://" + blocked.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
-        Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(profile, "WidgetBrowser"));
+        Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            $"--disable-background-networking --disable-quic --proxy-bypass-list=<-loopback> --proxy-server={proxy}");
         if (phase is not ("profile-seed" or "profile-verify"))
         {
             var session = JsonSerializer.SerializeToUtf8Bytes(new Session(fixture.Uid, "synthetic-unusable-refresh-token"));
@@ -229,6 +249,13 @@ internal static partial class WidgetSessionChecks
         options.ProfileName = name;
         await web.EnsureCoreWebView2Async(environment, options);
         var core = web.CoreWebView2;
+        var expectedPath = Path.Combine(profile, "WidgetBrowser", "EBWebView", "WV2Profile_" + name);
+        Check(!core.Profile.IsInPrivateModeEnabled &&
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(core.Profile.ProfilePath)).Equals(expectedPath, StringComparison.OrdinalIgnoreCase),
+            "Synthetic source writes require the isolated account WebView2 profile.");
+        using var browserProcess = Process.GetProcessById(checked((int)core.BrowserProcessId));
+        File.WriteAllText(BrowserProofPath(profile, seed),
+            JsonSerializer.Serialize(new BrowserProof(browserProcess.Id, browserProcess.StartTime.ToUniversalTime().Ticks)));
         var address = FirebaseHabits.WebOrigin + "/propig/desktop/memo?fixture-account-profile";
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += (_, args) => args.Response = args.Request.Uri == address
