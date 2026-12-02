@@ -23,6 +23,11 @@ if (args is ["--widget-placement-isolated"])
     DesktopLayerChecks.RunOnFixtureDesktop("--widget-placement-live");
     return;
 }
+if (args is ["--widget-layout-presets"])
+{
+    WidgetSessionChecks.CheckSavedLayouts();
+    return;
+}
 
 if (args is ["--widget-theme-isolated", var themePhase, var themeProfile])
 {
@@ -524,6 +529,7 @@ if (args is ["--mirabox-special-live"])
 StartupChecks.Run();
 if (args.Length == 0) WidgetThemeChecks.Run();
 if (args.Length == 0) WidgetInteractionChecks.Run();
+if (args.Length == 0) WidgetSessionChecks.CheckSavedLayouts();
 WidgetSessionChecks.CheckPreferences();
 await WidgetLocalFirstChecks.Run();
 WidgetPlacementChecks.Run();

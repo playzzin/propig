@@ -37,6 +37,29 @@ internal static class WidgetPlacementChecks
         Check(WidgetMonitor.Restore(ambiguous, [primary]) == null && WidgetMonitor.Restore(legacy, [primary]) == null,
             "A disconnected monitor must return to normal on-screen placement, even with overlapping legacy coordinates.");
 
+        var layout = new DesktopLayout();
+        var stored = new WidgetLayoutPreset("mixed DPI", new()
+        {
+            ["clock"] = new(1350, 100, 480, 360, new(right.Device, 70, 100), 115)
+        });
+        WidgetLayoutPreset.Write(layout, null, [stored]);
+        var preset = WidgetLayoutPreset.Read(layout, null).Single();
+        var live = new DesktopWidgetPlacement { Window = new(DimOnHover: true), HiddenParts = ["date"] };
+        preset.Windows["clock"].ApplyTo(live);
+        Check(preset.CanApply(null) && live.ScalePercent == 115 && live.Window.DimOnHover && !live.IsVisible("date") &&
+            WidgetMonitor.Restore(live, [primary, right]) == (right, new Point(1350, 100)) &&
+            WidgetMonitor.Restore(live, [primary, moved]) == (moved, new Point(-1978, -60)) &&
+            WidgetMonitor.Restore(live, [primary]) == null && preset.Windows["clock"].MonitorAnchor?.Device == right.Device,
+            "A saved preset must keep its target across mixed DPI changes and disconnection without changing window options or widget parts.");
+        layout.GuestWidgets.Add("clock");
+        layout.SavedLayouts = JsonSerializer.Deserialize<JsonElement>(
+            """{"guest":[{"Name":"partial","Windows":{"clock":{"Width":480}}},{"Name":"overflow","Windows":{"clock":{"Left":1e999,"Top":0,"Width":480,"Height":360}}}]}""");
+        Check(WidgetLayoutPreset.Read(layout, null).Count == 0 && layout.GuestWidgets.SetEquals(["clock"]),
+            "Partial and overflowing presets must be ignored independently from the active layout.");
+        layout.SavedLayouts = JsonSerializer.SerializeToElement("damaged envelope");
+        Check(WidgetLayoutPreset.Read(layout, null).Count == 0 && layout.GuestWidgets.SetEquals(["clock"]),
+            "An unreadable preset envelope must not affect the active layout.");
+
         var partial = JsonSerializer.Deserialize<DesktopWidgetPlacement>("""{"Left":-1500,"Width":480,"MonitorAnchor":{"Device":"left","X":10}}""")!;
         Check(WidgetMonitor.Restore(partial, [primary, left]) == null && partial.Width == 480,
             "Partial position data must use default placement while keeping a saved size.");

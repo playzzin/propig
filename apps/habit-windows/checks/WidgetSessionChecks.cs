@@ -289,7 +289,7 @@ internal static partial class WidgetSessionChecks
         var proxy = "http://" + offline.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
-        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare")
+        if (account && phase is "manage" or "offline-manage" or "memo-close" or "memo-prepare" or "layout-account")
         {
             var fixture = JsonSerializer.SerializeToUtf8Bytes(new Session(FixtureUid, "unused-fixture"));
             using var session = new FileStream(Path.Combine(directory, "session.bin"), FileMode.CreateNew);
@@ -351,7 +351,7 @@ internal static partial class WidgetSessionChecks
                 var memoFixture = account && (memoRestart || phase is "manage" or "memo-close" or "teardown" or "restore" or "empty");
                 if (memoFixture || phase is "manage" or "presets") ServeWidgetFixture(account);
                 var controller = new HabitApp(directory, memoFixture ? (_, _) => Task.FromResult("fixture-session") : null);
-                controller.Attach(app, startup: phase is not ("manage" or "offline-manage"));
+                controller.Attach(app, startup: phase is not ("manage" or "offline-manage") && !phase.StartsWith("layout-", StringComparison.Ordinal));
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
                     try
@@ -361,7 +361,12 @@ internal static partial class WidgetSessionChecks
                             while (!controller.SessionRestored) await Task.Delay(20);
                         }
                         await WaitForSession().WaitAsync(TimeSpan.FromSeconds(20));
-                        if (memoRestart) await CheckMemoRestart(app, controller, phase, directory);
+                        if (phase.StartsWith("layout-", StringComparison.Ordinal))
+                        {
+                            await CheckLayoutPhase(app, controller, phase, directory);
+                            app.Shutdown();
+                        }
+                        else if (memoRestart) await CheckMemoRestart(app, controller, phase, directory);
                         else if (phase == "mira-n4-live")
                         {
                             await CheckInstalledMiraWindows(app, controller, directory);

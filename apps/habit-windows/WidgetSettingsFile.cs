@@ -7,6 +7,8 @@ namespace ProPig.Habits;
 
 internal sealed class WidgetSettingsFile<T>(string path) where T : class
 {
+    internal bool Exists => File.Exists(path);
+
     // Keep the existing layout mutex name so older local builds can finish their saves safely.
     private readonly string mutexName = "ProPig.WidgetLayout." + Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));

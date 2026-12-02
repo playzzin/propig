@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows;
 
 namespace ProPig.Habits;
@@ -62,6 +63,10 @@ internal enum MemoWindowChange { OpenNew, OpenExisting, ConfirmAccountCopy, Clos
 internal sealed class DesktopLayout : WidgetSelection
 {
     public Dictionary<string, DesktopWidgetPlacement> Placements { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OfferStarterLayout { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? SavedLayouts { get; set; }
     // Account profile -> note ID -> whether this editor still needs the new-note route.
     public Dictionary<string, Dictionary<string, bool>> OpenMemos { get; set; } = new();
 
@@ -141,7 +146,13 @@ internal sealed class WidgetLayoutStore
         previousLayout = new(Path.Combine(dataDirectory, "WidgetLayouts", identity + ".json"));
     }
 
-    private DesktopWidgetState Import() => new() { Preferences = previousChoices.ReadOrUpdate(() => new(), replaceInvalid: true) };
+    private DesktopWidgetState Import()
+    {
+        var fresh = !previousChoices.Exists && !previousLayout.Exists;
+        var document = new DesktopWidgetState { Preferences = previousChoices.ReadOrUpdate(() => new(), replaceInvalid: true) };
+        if (fresh) document.Layouts[identity] = new() { OfferStarterLayout = true };
+        return document;
+    }
 
     private static void CheckVersion(DesktopWidgetState document)
     {
@@ -180,6 +191,8 @@ internal sealed class WidgetLayoutStore
             if (!value.Layouts.TryGetValue(identity, out var layout))
                 value.Layouts[identity] = layout = previousLayout.ReadOrUpdate(() => DesktopLayout.FromLegacy(value.Preferences), replaceInvalid: true);
             change?.Invoke(layout);
+            if (layout.OfferStarterLayout && (layout.GuestWidgets.Count != 0 || layout.OpenWidgets.Count != 0 || layout.OpenMemos.Count != 0))
+                layout.OfferStarterLayout = false;
         });
         return document.Layouts[identity];
     }

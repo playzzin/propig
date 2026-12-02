@@ -91,6 +91,8 @@ internal sealed partial class HabitApp
             actions.Children.Add(Button("로그아웃", SignOut));
         }
         header.Children.Add(actions);
+        if (SessionRestored) actions.Children.Add(LayoutButton("저장한 배치…", ShowSavedLayouts));
+        if (MakeStarterLayout() is { } starter) header.Children.Add(starter);
         if (shortcutNotice != null) header.Children.Add(ShortcutNotice());
         catalogToolbar.Content = header;
         manager.Refresh();
