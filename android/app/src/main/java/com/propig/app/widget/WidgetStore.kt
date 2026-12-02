@@ -77,10 +77,31 @@ data class WidgetConfig(
     val memoId: String? = null,
     val marketHidden: List<String>? = null,
     val marketLimit: Int = 0,
+    /** Widget theme override set from the web control tower (stage 4). Empty inherits the device and account. */
+    val themeOverride: ThemeChoice = ThemeChoice(),
+    /** Shown sections ([AndroidWidgetContract.items]); null shows all of them. */
+    val items: List<String>? = null,
+    /**
+     * The account whose request set [themeOverride]. [WidgetStore.config] shows the override only to that account, so
+     * signing in again to the same account keeps it while another account never sees it.
+     */
+    val overrideUid: String? = null,
 ) {
+    /** The sections this widget shows, in vocabulary order. */
+    fun sections(kind: WidgetKind): List<String> {
+        val vocabulary = AndroidWidgetContract.items(kind)
+        val chosen = items ?: return vocabulary
+        return vocabulary.filter { it in chosen }
+    }
+
+    fun shows(kind: WidgetKind, section: String): Boolean = section in sections(kind)
+
     fun toJson(): JSONObject = JSONObject().put("theme", theme.id).put("opacity", opacity)
         .putOpt("habits", habits?.let { JSONArray(it) }).putOpt("memoId", memoId)
         .putOpt("marketHidden", marketHidden?.let { JSONArray(it) }).put("marketLimit", marketLimit)
+        .putOpt("themeOverride", themeOverride.takeUnless { it.isEmpty }?.toJson())
+        .putOpt("items", items?.let { JSONArray(it) })
+        .putOpt("overrideUid", overrideUid)
 
     companion object {
         const val MIN_OPACITY = 40
@@ -93,6 +114,9 @@ data class WidgetConfig(
             json.optString("memoId").ifEmpty { null },
             json.optJSONArray("marketHidden")?.strings(),
             json.optInt("marketLimit", 0).takeIf { it in MARKET_LIMITS } ?: 0,
+            ThemeChoice.fromJson(json.optJSONObject("themeOverride")),
+            json.optJSONArray("items")?.strings(),
+            json.optString("overrideUid").ifEmpty { null },
         )
     }
 }
@@ -131,10 +155,103 @@ class WidgetStore(context: Context) {
             cache.edit().clear().commit()
             queue.edit().clear().commit()
             val edit = config.edit()
+            // Saved request results (`journal.*`) stay: they belong to their account and device, and that account settles
+            // them before any copy upload when it signs in again (a result may already be applied on the server).
             for ((key, value) in config.all) {
-                if (value !is String) continue
-                val cleaned = runCatching { WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null, marketHidden = null) }.getOrNull()
+                if (key.startsWith(REMOTE)) { edit.remove(key); continue }
+                if (!key.startsWith("w") || value !is String) continue
+                // Opacity, sections, the local theme and the web override stay. The override belongs to the account that
+                // set it ([WidgetConfig.overrideUid]) and is shown only to that account (see [config]).
+                val cleaned = runCatching {
+                    WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null, marketHidden = null)
+                }.getOrNull()
                 if (cleaned == null) edit.remove(key) else edit.putString(key, cleaned.toJson().toString())
+            }
+            edit.commit()
+        }
+    }
+
+    // ---- stage 4 remote settings ------------------------------------------------------------------------------
+
+    /** The device document's theme layer and settingsVersion as last read from (or committed to) the server. */
+    fun deviceSettings(uid: String?): DeviceSettings? {
+        if (uid == null) return null
+        return config.getString("$REMOTE.device.$uid", null)?.let { runCatching { DeviceSettings.fromJson(JSONObject(it)) }.getOrNull() }
+    }
+
+    /** The account default theme (`geuttunSettings/theme`) as last read. */
+    fun accountTheme(uid: String?): ThemeChoice? {
+        if (uid == null) return null
+        return config.getString("$REMOTE.account.$uid", null)?.let { runCatching { ThemeChoice.fromJson(JSONObject(it)) }.getOrNull() }
+    }
+
+    /**
+     * Stores what the server says about the device layer and the account theme, only for the active sign-in. A
+     * device layer with an unconfirmed local change ([journal]) is left alone. Returns true when either changed.
+     */
+    fun putRemoteMirror(uid: String, session: String?, device: DeviceSettings?, account: ThemeChoice?): Boolean = synchronized(LOCK) {
+        if (!active(uid, session)) return@synchronized false
+        val edit = config.edit()
+        var changed = false
+        val deviceBusy = journal(uid).any { it.appWidgetId == null }
+        if (device != null && !deviceBusy && device != deviceSettings(uid)) {
+            edit.putString("$REMOTE.device.$uid", device.toJson().toString())
+            changed = true
+        }
+        val accountChoice = account ?: ThemeChoice()
+        if (accountChoice != (accountTheme(uid) ?: ThemeChoice())) {
+            edit.putString("$REMOTE.account.$uid", accountChoice.toJson().toString())
+            changed = true
+        }
+        edit.commit()
+        changed
+    }
+
+    /** Local changes applied for requests whose result has not reached the server yet. */
+    fun journal(uid: String?): List<AppliedChange> = config.all.entries
+        .filter { it.key.startsWith(JOURNAL) && it.value is String }
+        .mapNotNull { runCatching { AppliedChange.fromJson(JSONObject(it.value as String)) }.getOrNull() }
+        .filter { it.uid == uid }
+
+    fun journalFor(requestId: String): AppliedChange? =
+        config.getString(JOURNAL + requestId, null)?.let { runCatching { AppliedChange.fromJson(JSONObject(it)) }.getOrNull() }
+
+    /**
+     * Applies [entry] locally and records it under its request ID in one commit of the same file, so a restart sees
+     * both or neither. Only for the sign-in the work started in.
+     */
+    fun applyLocally(entry: AppliedChange, session: String?): Boolean = synchronized(LOCK) {
+        if (!active(entry.uid, session)) return@synchronized false
+        val edit = config.edit().putString(JOURNAL + entry.requestId, entry.toJson().toString())
+        if (entry.appWidgetId != null) edit.putString("w${entry.appWidgetId}", entry.next.toString())
+        else edit.putString("$REMOTE.device.${entry.uid}", entry.next.toString())
+        edit.commit()
+    }
+
+    /**
+     * The server has the result: keep the local change and forget the entry. Like every local write of a run, only for
+     * the sign-in that ran it: a late answer to an earlier session leaves the entry to the current one, which settles it
+     * from the server's latest state. Returns false when nothing was done.
+     */
+    fun confirm(entry: AppliedChange, session: String?): Boolean = synchronized(LOCK) {
+        if (!active(entry.uid, session)) return@synchronized false
+        config.edit().remove(JOURNAL + entry.requestId).commit()
+    }
+
+    /**
+     * The result was refused (`conflict`) or will not be reported: undo what this request changed and forget the entry.
+     * Only fields that still hold the request's value go back; an edit made on the phone after the request was applied
+     * (while the result was being sent, or offline) is newer and stays.
+     */
+    fun revert(entry: AppliedChange, session: String?) {
+        synchronized(LOCK) {
+            // Checked under the lock that switches accounts: an earlier session never writes into the current one.
+            if (!active(entry.uid, session) || !config.contains(JOURNAL + entry.requestId)) return
+            val edit = config.edit().remove(JOURNAL + entry.requestId)
+            if (entry.previous != null) {
+                val key = if (entry.appWidgetId != null) "w${entry.appWidgetId}" else "$REMOTE.device.${entry.uid}"
+                val current = config.getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                edit.putString(key, undoChange(current, entry.previous, entry.next).toString())
             }
             edit.commit()
         }
@@ -251,9 +368,13 @@ class WidgetStore(context: Context) {
 
     // ---- per-widget settings ---------------------------------------------------------------------------------
 
-    fun config(appWidgetId: Int): WidgetConfig =
-        config.getString("w$appWidgetId", null)?.let { runCatching { WidgetConfig.fromJson(JSONObject(it)) }.getOrNull() }
-            ?: WidgetConfig()
+    fun config(appWidgetId: Int): WidgetConfig {
+        val stored = config.getString("w$appWidgetId", null)?.let { runCatching { WidgetConfig.fromJson(JSONObject(it)) }.getOrNull() }
+            ?: return WidgetConfig()
+        // Another account's web override is neither drawn nor reported.
+        return if (stored.themeOverride.isEmpty || stored.overrideUid == owner()) stored
+        else stored.copy(themeOverride = ThemeChoice(), overrideUid = null)
+    }
 
     fun hasConfig(appWidgetId: Int) = config.contains("w$appWidgetId")
 
@@ -308,9 +429,23 @@ class WidgetStore(context: Context) {
         const val LEGACY_TODAY = "dashboard-today"
         private const val SESSION = "session"
         private const val MARKET_TICKET = "market.ticket"
+        private const val JOURNAL = "journal."
+        private const val REMOTE = "remote"
         private val LOCK = Any()
         private const val NOTICE_MS = 10 * 60_000L
 
         fun newId(): String = UUID.randomUUID().toString().replace("-", "")
+
+        /** [current] with each field that went from [previous] to [next] set back, unless it changed again since. */
+        internal fun undoChange(current: JSONObject?, previous: JSONObject, next: JSONObject): JSONObject {
+            val result = JSONObject((current ?: next).toString())
+            val keys = (previous.keys().asSequence() + next.keys().asSequence()).toSet()
+            for (key in keys) {
+                val after = next.opt(key)?.toString()
+                if (previous.opt(key)?.toString() == after || result.opt(key)?.toString() != after) continue
+                if (previous.has(key)) result.put(key, previous.get(key)) else result.remove(key)
+            }
+            return result
+        }
     }
 }

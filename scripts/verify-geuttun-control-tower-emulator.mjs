@@ -108,8 +108,11 @@ class FakeDevice {
       const current = await getDoc(widgetRef);
       if (!current.exists()) return reject('invalid', '없는 위젯');
       const widget = current.data();
-      if (this.kind === 'android' && requests.unsupportedOnAndroid(request.changes).length) return reject('unsupported');
+      // Android (4단계-C, same order as 그뚠앱): unsupported fields, then the version, then the vocabulary and opacity.
+      const androidProblem = this.kind === 'android' ? requests.androidWidgetChangeProblem(widget.kind, request.changes) : null;
+      if (androidProblem?.reason === 'unsupported') return reject('unsupported');
       if (widget.version !== request.baseVersion) return reject('conflict');
+      if (androidProblem) return reject('invalid', androidProblem.field === 'opacity' ? requests.ANDROID_OPACITY_REJECT_DETAIL : undefined);
       const placement = ['monitor', 'x', 'y', 'width', 'height'].some(key => key in request.changes);
       if (this.editing || (widget.locked && placement && request.changes.locked !== false)) return reject('locked');
       const changes = { ...request.changes };
@@ -374,14 +377,23 @@ try {
   const androidMove = await requests.submitChangeRequest(web, uid, phoneId, { target: 'widget', widgetId: 'todo', baseVersion: todo.version, changes: { x: 20, opacity: 80 } });
   assert.equal(await phone.apply(androidMove.requestId), 'rejected:unsupported');
   assert.match(control.requestReasonText(await readRequest(web, phoneId, androidMove.requestId)), /Android/);
+  // Android items come from a fixed vocabulary per kind (오늘 할 일 has none) and opacity starts at 40.
+  assert.deepEqual(requests.androidWidgetItems('todo'), []);
+  assert.deepEqual(requests.androidWidgetChangeProblem('todo', { items: ['today'] }), { reason: 'invalid', field: 'items' });
+  assert.deepEqual(requests.androidWidgetChangeProblem('clock', { items: ['date', 'forecast'], opacity: 40 }), null);
+  const androidItems = await requests.submitChangeRequest(web, uid, phoneId, { target: 'widget', widgetId: 'todo', baseVersion: todo.version, changes: { items: ['today'] } });
+  assert.equal(await phone.apply(androidItems.requestId), 'rejected:invalid');
+  const androidFaint = await requests.submitChangeRequest(web, uid, phoneId, { target: 'widget', widgetId: 'todo', baseVersion: todo.version, changes: { opacity: 20 } });
+  assert.equal(await phone.apply(androidFaint.requestId), 'rejected:invalid');
+  assert.equal((await readRequest(web, phoneId, androidFaint.requestId)).reasonDetail, 'Android 위젯은 40~100%');
   const androidOptions = await requests.submitChangeRequest(web, uid, phoneId, { target: 'widget', widgetId: 'todo', baseVersion: todo.version,
-    changes: { opacity: 80, items: ['today', 'overdue'], themeOverride: { theme: 'paper', accent: 'ocean' } } });
+    changes: { opacity: 80, items: [], themeOverride: { theme: 'paper', accent: 'ocean' } } });
   assert.equal(await phone.apply(androidOptions.requestId), 'applied');
   const todoAfter = await readWidget(web, phoneId, 'todo');
-  assert.deepEqual([todoAfter.opacity, todoAfter.items, todoAfter.themeOverride], [80, ['today', 'overdue'], { theme: 'paper', accent: 'ocean' }]);
+  assert.deepEqual([todoAfter.opacity, todoAfter.items, todoAfter.themeOverride], [80, [], { theme: 'paper', accent: 'ocean' }]);
   const androidPreset = await requests.submitChangeRequest(web, uid, phoneId, { target: 'device', baseVersion: 0, changes: { theme: 'calm' } });
   assert.equal(await phone.apply(androidPreset.requestId), 'applied', 'an Android device takes a device theme');
-  console.log('PASS Android: placement unsupported, items/theme/opacity applied');
+  console.log('PASS Android: placement unsupported, items outside the vocabulary and opacity below 40 invalid, items/theme/opacity applied');
 
   // --- 8. Widget theme capability, device theme inherit ---------------------------------------
   assert.equal(requests.canRequestWidgetTheme(['widget-layout']), false, 'stage-1 그뚠뎃 gets no widget theme requests');

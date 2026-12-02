@@ -1,4 +1,4 @@
-import type { DocumentData, Firestore, Precondition } from 'firebase-admin/firestore';
+import type { DocumentData, DocumentSnapshot, Firestore, Precondition } from 'firebase-admin/firestore';
 
 // 그뚠앱 home-widget refresh push (stage 3-B). See docs/geuttun-widget-push.md.
 // Data-only FCM messages tell the user's Android devices which widget data to re-read.
@@ -11,7 +11,13 @@ export const WIDGET_PUSH_TTL_MS = 6 * 3_600_000;
 export const WIDGET_PUSH_MAX_TARGETS = 20;
 // Failed deliveries are retried after 30s, 60s and 120s, then dropped.
 export const WIDGET_PUSH_MAX_RETRIES = 3;
-export const WIDGET_SCOPES = ['todo', 'habit', 'memo', 'summary', 'weather', 'market'] as const;
+// `settings` (stage 4) asks one device to apply its open change requests. Unlike the data scopes it
+// goes only to the devices named in the queue's `settingsDevices`, not to every device of the user.
+export const WIDGET_SCOPES = ['todo', 'habit', 'memo', 'summary', 'weather', 'market', 'settings'] as const;
+export const SETTINGS_SCOPE = 'settings';
+/** Devices one queue entry can name for `settings` (the user's push targets are capped the same way). */
+export const WIDGET_PUSH_MAX_SETTINGS_DEVICES = WIDGET_PUSH_MAX_TARGETS;
+const DEVICE_ID = /^[a-f0-9]{32}$/;
 export type WidgetScope = typeof WIDGET_SCOPES[number];
 export type WidgetSource = 'habit' | 'todo' | 'memo' | 'market' | 'weather';
 
@@ -40,7 +46,7 @@ export type WidgetPushSender = {
   sendEach(messages: WidgetPushMessage[]): Promise<{ responses: { success: boolean; error?: { code?: string } }[] }>;
 };
 
-type QueueState = { lastSentAt?: number; pendingScopes?: string[]; dueAt?: number; attempts?: number };
+type QueueState = { lastSentAt?: number; pendingScopes?: string[]; dueAt?: number; attempts?: number; settingsDevices?: string[] };
 export type Clock = () => number;
 
 export function normalizeScopes(values: readonly unknown[]): WidgetScope[] {
@@ -67,6 +73,29 @@ const queueRef = (db: Firestore, uid: string) => db.collection(WIDGET_PUSH_QUEUE
 const int = (value: unknown, fallback: number) => Number.isSafeInteger(value) ? Number(value) : fallback;
 const scopesOf = (state: QueueState) => normalizeScopes(Array.isArray(state.pendingScopes) ? state.pendingScopes : []);
 
+/** Distinct valid device IDs, keeping the newest {@link WIDGET_PUSH_MAX_SETTINGS_DEVICES}. */
+export function normalizeSettingsDevices(values: readonly unknown[]): string[] {
+  const ids = values.filter((value): value is string => typeof value === 'string' && DEVICE_ID.test(value));
+  return [...new Set(ids)].slice(-WIDGET_PUSH_MAX_SETTINGS_DEVICES);
+}
+const devicesOf = (state: QueueState) => normalizeSettingsDevices(Array.isArray(state.settingsDevices) ? state.settingsDevices : []);
+
+/** What to deliver: data scopes for every device, plus `settings` for the named devices only. */
+export type WidgetRefresh = { scopes: WidgetScope[]; settingsDevices: string[] };
+
+export function widgetRefresh(scopes: readonly unknown[], devices: readonly unknown[] = []): WidgetRefresh {
+  const settingsDevices = normalizeSettingsDevices(devices);
+  const data = normalizeScopes(scopes).filter(scope => scope !== SETTINGS_SCOPE);
+  return { scopes: settingsDevices.length ? normalizeScopes([...data, SETTINGS_SCOPE]) : data, settingsDevices };
+}
+
+function queued(state: QueueState, extra?: WidgetRefresh): WidgetRefresh {
+  return widgetRefresh([...scopesOf(state), ...(extra?.scopes ?? [])], [...devicesOf(state), ...(extra?.settingsDevices ?? [])]);
+}
+
+const asRefresh = (value: readonly WidgetScope[] | WidgetRefresh): WidgetRefresh =>
+  Array.isArray(value) ? widgetRefresh(value) : value as WidgetRefresh;
+
 /** Delay before retry number `attempt` (1-based): 30s, 60s, 120s. */
 export const retryDelayMs = (attempt: number) => WIDGET_PUSH_WINDOW_MS * 2 ** (attempt - 1);
 
@@ -76,20 +105,23 @@ export const retryDelayMs = (attempt: number) => WIDGET_PUSH_WINDOW_MS * 2 ** (a
  * {@link flushDueWidgetRefreshes} when the window ends. A user gets at most one push per
  * window.
  */
-export async function queueWidgetRefresh(db: Firestore, uid: string, scopes: readonly WidgetScope[], now: number): Promise<WidgetScope[] | null> {
-  const wanted = normalizeScopes(scopes);
-  if (!wanted.length) return null;
+export async function queueWidgetRefresh(
+  db: Firestore, uid: string, scopes: readonly WidgetScope[], now: number, settingsDevices: readonly string[] = [],
+): Promise<WidgetRefresh | null> {
+  const wanted = widgetRefresh(scopes, settingsDevices);
+  if (!wanted.scopes.length) return null;
   const ref = queueRef(db, uid);
   return db.runTransaction(async tx => {
     const state = ((await tx.get(ref)).data() ?? {}) as QueueState;
     const lastSentAt = int(state.lastSentAt, 0);
     const pending = scopesOf(state);
     if (!pending.length && now - lastSentAt >= WIDGET_PUSH_WINDOW_MS) {
-      tx.set(ref, { lastSentAt: now, pendingScopes: [], attempts: 0 });
+      tx.set(ref, { lastSentAt: now, pendingScopes: [], settingsDevices: [], attempts: 0 });
       return wanted;
     }
+    const merged = queued(state, wanted);
     const dueAt = int(state.dueAt, Math.max(now, lastSentAt + WIDGET_PUSH_WINDOW_MS));
-    tx.set(ref, { lastSentAt, pendingScopes: normalizeScopes([...pending, ...wanted]), dueAt, attempts: int(state.attempts, 0) });
+    tx.set(ref, { lastSentAt, pendingScopes: merged.scopes, settingsDevices: merged.settingsDevices, dueAt, attempts: int(state.attempts, 0) });
     return null;
   });
 }
@@ -101,21 +133,27 @@ export async function queueWidgetRefresh(db: Firestore, uid: string, scopes: rea
  * queued). Retries keep the 30-second window after the last push.
  */
 export async function rescheduleWidgetRefresh(
-  db: Firestore, uid: string, failed: readonly WidgetScope[], attempt: number, now: number,
+  db: Firestore, uid: string, failed: readonly WidgetScope[] | WidgetRefresh, attempt: number, now: number,
 ): Promise<'retry' | 'dropped'> {
   const ref = queueRef(db, uid);
   return db.runTransaction(async tx => {
     const state = ((await tx.get(ref)).data() ?? {}) as QueueState;
     const lastSentAt = int(state.lastSentAt, 0);
-    const pending = scopesOf(state);
+    const pending = queued(state);
     const next = attempt + 1;
     if (next > WIDGET_PUSH_MAX_RETRIES) {
-      if (pending.length) tx.set(ref, { lastSentAt, pendingScopes: pending, dueAt: int(state.dueAt, lastSentAt + WIDGET_PUSH_WINDOW_MS), attempts: 0 });
+      if (pending.scopes.length) {
+        tx.set(ref, {
+          lastSentAt, pendingScopes: pending.scopes, settingsDevices: pending.settingsDevices,
+          dueAt: int(state.dueAt, lastSentAt + WIDGET_PUSH_WINDOW_MS), attempts: 0,
+        });
+      }
       return 'dropped';
     }
     const retryAt = Math.max(now + retryDelayMs(next), lastSentAt + WIDGET_PUSH_WINDOW_MS);
-    const dueAt = pending.length ? Math.min(int(state.dueAt, retryAt), retryAt) : retryAt;
-    tx.set(ref, { lastSentAt, pendingScopes: normalizeScopes([...pending, ...failed]), dueAt, attempts: next });
+    const dueAt = pending.scopes.length ? Math.min(int(state.dueAt, retryAt), retryAt) : retryAt;
+    const merged = queued(state, asRefresh(failed));
+    tx.set(ref, { lastSentAt, pendingScopes: merged.scopes, settingsDevices: merged.settingsDevices, dueAt, attempts: next });
     return 'retry';
   });
 }
@@ -126,13 +164,14 @@ export async function rescheduleWidgetRefresh(
  * cleanup are unaffected; a retry reaches every device again, which only re-reads data.
  */
 export async function sendWidgetRefresh(
-  db: Firestore, sender: WidgetPushSender, uid: string, scopes: readonly WidgetScope[], attempt: number, clock: Clock,
+  db: Firestore, sender: WidgetPushSender, uid: string, refresh: readonly WidgetScope[] | WidgetRefresh, attempt: number, clock: Clock,
 ): Promise<'sent' | 'retry' | 'dropped'> {
+  const wanted = asRefresh(refresh);
   let retry: boolean;
-  try { retry = (await deliverWidgetRefresh(db, sender, uid, scopes, clock())).transient > 0; }
+  try { retry = (await deliverWidgetRefresh(db, sender, uid, wanted.scopes, clock(), wanted.settingsDevices)).transient > 0; }
   catch { retry = true; }
   if (!retry) return 'sent';
-  return rescheduleWidgetRefresh(db, uid, normalizeScopes(scopes), attempt, clock());
+  return rescheduleWidgetRefresh(db, uid, wanted, attempt, clock());
 }
 
 /**
@@ -151,12 +190,12 @@ export async function flushDueWidgetRefreshes(
       const now = clock();
       const state = ((await tx.get(entry.ref)).data() ?? {}) as QueueState;
       if (!Number.isSafeInteger(state.dueAt) || Number(state.dueAt) > now) return null;
-      tx.set(entry.ref, { lastSentAt: now, pendingScopes: [], attempts: 0 });
-      return { scopes: scopesOf(state), attempts: int(state.attempts, 0) };
+      tx.set(entry.ref, { lastSentAt: now, pendingScopes: [], settingsDevices: [], attempts: 0 });
+      return { refresh: queued(state), attempts: int(state.attempts, 0) };
     });
-    if (!claim?.scopes.length) continue;
+    if (!claim?.refresh.scopes.length) continue;
     result.claimed++;
-    const outcome = await sendWidgetRefresh(db, sender, entry.id, claim.scopes, claim.attempts, clock);
+    const outcome = await sendWidgetRefresh(db, sender, entry.id, claim.refresh, claim.attempts, clock);
     if (outcome === 'sent') result.sent++;
     else if (outcome === 'retry') result.retried++;
     else result.dropped++;
@@ -172,20 +211,31 @@ export async function flushDueWidgetRefreshes(
  */
 export async function deliverWidgetRefresh(
   db: Firestore, sender: WidgetPushSender, uid: string, scopes: readonly WidgetScope[], now: number,
+  settingsDevices: readonly string[] = [],
 ): Promise<{ targets: number; sent: number; removed: number; transient: number }> {
-  const encoded = encodeScopes(scopes);
-  if (!encoded) return { targets: 0, sent: 0, removed: 0, transient: 0 };
-  const snapshot = await db.collection(`users/${uid}/pushTargets`).orderBy('updatedAt', 'desc').limit(WIDGET_PUSH_MAX_TARGETS).get();
-  const targets = snapshot.docs.filter(target => {
+  const devices = new Set(normalizeSettingsDevices(settingsDevices));
+  const dataScopes = normalizeScopes(scopes).filter(scope => scope !== SETTINGS_SCOPE);
+  const settings = normalizeScopes(scopes).includes(SETTINGS_SCOPE) && devices.size > 0;
+  if (!dataScopes.length && !settings) return { targets: 0, sent: 0, removed: 0, transient: 0 };
+  const collection = db.collection(`users/${uid}/pushTargets`);
+  const usable = (target: DocumentSnapshot) => {
     const data = target.data();
-    return data.platform === 'android' && typeof data.token === 'string' && data.token.length > 0;
-  });
+    return target.exists && data?.platform === 'android' && typeof data.token === 'string' && data.token.length > 0;
+  };
+  // Data scopes reach the user's newest devices; `settings` reaches each requested device by ID.
+  const listed = dataScopes.length ? (await collection.orderBy('updatedAt', 'desc').limit(WIDGET_PUSH_MAX_TARGETS).get()).docs : [];
+  const missing = settings ? [...devices].filter(id => !listed.some(target => target.id === id)) : [];
+  const extra = await Promise.all(missing.map(id => collection.doc(id).get()));
+  const messages = [...listed, ...extra].filter(usable).map(target => ({
+    target, scopes: encodeScopes([...dataScopes, ...(settings && devices.has(target.id) ? [SETTINGS_SCOPE] : [])]),
+  })).filter(entry => entry.scopes.length > 0);
+  const targets = messages.map(entry => entry.target);
   let sent = 0, removed = 0, transient = 0;
-  for (let index = 0; index < targets.length; index += FCM_BATCH) {
+  for (let index = 0; index < messages.length; index += FCM_BATCH) {
     const batch = targets.slice(index, index + FCM_BATCH);
-    const result = await sender.sendEach(batch.map(target => ({
-      token: target.get('token') as string,
-      data: { kind: WIDGET_PUSH_KIND, scopes: encoded, at: String(now) },
+    const result = await sender.sendEach(messages.slice(index, index + FCM_BATCH).map(entry => ({
+      token: entry.target.get('token') as string,
+      data: { kind: WIDGET_PUSH_KIND, scopes: entry.scopes, at: String(now) },
       android: { priority: 'normal', ttl: WIDGET_PUSH_TTL_MS },
     })));
     await Promise.all(result.responses.map(async (response, position) => {
@@ -208,6 +258,25 @@ export async function handleWidgetSourceWrite(
   const scopes = scopesForChange(source, before, after);
   if (!scopes.length) return 'ignored';
   const sendNow = await queueWidgetRefresh(db, uid, scopes, clock());
+  if (!sendNow) return 'queued';
+  return sendWidgetRefresh(db, sender, uid, sendNow, 0, clock);
+}
+
+/**
+ * A change request is waiting for an Android device (stage 4): asks that device, and only that
+ * device, to apply its open requests. Fires when a request becomes `pending` (the web always
+ * creates requests pending; a merged edit is a new request). Windows devices check on their own
+ * heartbeat and have no push target. The message carries only the `settings` scope, never the
+ * request or its changes.
+ */
+export async function handleChangeRequestWrite(
+  db: Firestore, sender: WidgetPushSender, uid: string, deviceId: string,
+  before: DocumentData | undefined, after: DocumentData | undefined, clock: Clock,
+): Promise<'ignored' | 'queued' | 'sent' | 'retry' | 'dropped'> {
+  if (after?.status !== 'pending' || before?.status === 'pending' || !DEVICE_ID.test(deviceId)) return 'ignored';
+  const device = await db.doc(`users/${uid}/devices/${deviceId}`).get();
+  if (device.get('kind') !== 'android') return 'ignored';
+  const sendNow = await queueWidgetRefresh(db, uid, [SETTINGS_SCOPE], clock(), [deviceId]);
   if (!sendNow) return 'queued';
   return sendWidgetRefresh(db, sender, uid, sendNow, 0, clock);
 }

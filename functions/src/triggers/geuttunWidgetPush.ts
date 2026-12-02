@@ -4,7 +4,7 @@ import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { db, FIRESTORE_DATABASE_ID } from '../firestore';
 import {
-  WIDGET_SOURCE_DOCUMENTS, flushDueWidgetRefreshes, handleWidgetSourceWrite,
+  WIDGET_SOURCE_DOCUMENTS, flushDueWidgetRefreshes, handleChangeRequestWrite, handleWidgetSourceWrite,
   type WidgetPushSender, type WidgetSource,
 } from '../geuttunWidgetPush';
 
@@ -31,6 +31,19 @@ export const geuttunWidgetPushTodo = watch('todo');
 export const geuttunWidgetPushMemo = watch('memo');
 export const geuttunWidgetPushMarket = watch('market');
 export const geuttunWidgetPushWeather = watch('weather');
+
+// Stage 4: a change request waiting for an Android device pushes `settings` to that device only.
+export const geuttunWidgetPushSettings = onDocumentWritten({
+  document: 'users/{uid}/devices/{deviceId}/changeRequests/{requestId}', database: FIRESTORE_DATABASE_ID, region,
+  memory: '256MiB', timeoutSeconds: 60, maxInstances: 10, retry: false,
+}, async event => {
+  const { uid, deviceId } = event.params;
+  try {
+    await handleChangeRequestWrite(db, sender, uid, deviceId, event.data?.before.data(), event.data?.after.data(), Date.now);
+  } catch (error) {
+    logger.error('Settings push failed.', { code: (error as { code?: unknown }).code ?? null });
+  }
+});
 
 export const flushGeuttunWidgetPush = onSchedule({
   schedule: 'every 1 minutes', timeZone: 'Asia/Seoul', region,

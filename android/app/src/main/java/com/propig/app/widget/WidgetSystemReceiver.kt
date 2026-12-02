@@ -11,6 +11,7 @@ class WidgetSystemReceiver : BroadcastReceiver() {
         if (WidgetUpdater.installedKinds(app).isEmpty()) return
         WidgetWork.schedule(app)
         WidgetWork.refresh(app, RefreshScopes.ALL_DATA)
+        WidgetWork.settings(app)
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) WidgetWork.account(app)
     }
 }

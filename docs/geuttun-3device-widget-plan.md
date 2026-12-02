@@ -90,7 +90,7 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 
 `changes`:
 
-- **widget**: `monitor`, `x`, `y`, `width`, `height`, `layer`, `locked`, `opacity`, `scale`, `items`, `themeOverride`. 값 범위는 위젯 사본과 같다. `themeOverride`는 `{ theme?, accent? }`이고 `null`이면 덮어쓰기를 없애며, 안쪽 키가 `null`이면 그 키만 상속으로 돌아간다. Android는 런처가 위치·크기를 정하므로 `items`, `themeOverride`, `opacity`만 받고, 나머지가 들어 있으면 `unsupported`로 거절한다.
+- **widget**: `monitor`, `x`, `y`, `width`, `height`, `layer`, `locked`, `opacity`, `scale`, `items`, `themeOverride`. 값 범위는 위젯 사본과 같다. `themeOverride`는 `{ theme?, accent? }`이고 `null`이면 덮어쓰기를 없애며, 안쪽 키가 `null`이면 그 키만 상속으로 돌아간다. Android는 런처가 위치·크기를 정하므로 `items`, `themeOverride`, `opacity`만 받고, 나머지가 들어 있으면 `unsupported`로 거절한다. Android의 `items` 어휘와 불투명도 범위는 아래 ‘그뚠앱(Android, 4단계-C)’이다.
 - **device**: `theme`, `accent`, `presetId` + `presetGeneration` + `presetVersion`. 생략은 그대로, `null`은 상속(조합은 셋 다 `null`이면 해제). 조합 세 필드는 함께 온다. 조합은 Windows 기기에만 요청할 수 있고, 규칙이 요청 시점에 `geuttunPresets/{presetId}`의 `generation`과 `version`이 요청과 같은지 확인한다.
 
 **상태 전이** (규칙이 강제):
@@ -148,10 +148,20 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 - 테마를 아는 그뚠뎃은 위젯 사본을 `schemaVersion: 2`로 쓰고 `themeOverride`를 그대로 싣는다. 위젯을 닫아 사본을 지우는 commit에는 기기 문서 `widgetSyncAt`을 서버 시각(`REQUEST_TIME` 변환)으로 함께 쓴다. 화면은 아래 화면 문서로 올린다.
 - 조합은 대상 모니터의 현재 작업 영역과 배율로 비율 좌표를 복원한다. `monitorSlot`에 해당하는 모니터가 없으면 주 모니터(슬롯 0)에 놓고, 작업 영역 밖으로 나가면 안쪽으로 당긴다.
 
-그뚠앱(Android):
+그뚠앱(Android, 4단계-C):
 
-- 푸시 `settings` 범위로 바로 받고, WorkManager 주기 작업으로 보완한다.
-- 위치·크기 요청은 `unsupported`로 거절한다.
+- **깨어나는 때**: 푸시 `settings` 범위(서버가 그 기기에만 보냄, `docs/geuttun-widget-push.md`), 15분 WorkManager 주기 갱신, 앱·위젯 시작(대시보드 `setAccount`, 위젯 `onEnabled`, 앱 업데이트·시간대 변경), 로그인·재연결(네트워크 조건이 있는 작업). 모두 `WidgetWork.settings` 하나로 모이고, 실행 중에 또 깨우면 끝난 뒤 한 번 더 돈다.
+- **순서**: 기기 문서·계정 테마를 서버에서 읽어 거울로 두고, 올리지 않은 로컬 위젯 편집을 먼저 올린 뒤(그래야 오래된 요청이 진짜 `conflict`가 된다), `pending`·`applying` 요청을 `requestedAt` 순서로 처리한다. `status in [...]` 한 필드 조건이라 복합 색인이 필요 없다.
+- **받는 것**: widget은 `items`·`themeOverride`·`opacity`, device는 `theme`·`accent`. 위치·크기·층·잠금·배율은 `unsupported`, 조합(`presetId` 등)도 `unsupported`(규칙이 Android 기기에는 조합 요청 생성을 막는다).
+- **`items` 어휘**(정본: `src/lib/geuttunChangeRequests.ts`의 `ANDROID_WIDGET_ITEMS`, Android `AndroidWidgetContract`): 위젯에 보이는 구역이다. `summary`: `todo`, `habit` / `clock`: `date`, `weather`, `forecast` / 나머지 종류는 빈 목록만. 어휘 밖 토큰이나 중복은 `invalid`. 시각 자체는 항상 보인다.
+- **불투명도**: 기기 종류별 범위(`WIDGET_OPACITY_RANGE`)는 Windows 10~100, Android 40~100이다. Android에 10~39를 보내면 `invalid`이고 `reasonDetail`은 `Android 위젯은 40~100%`다. 관제탑 폼도 Android 위젯은 40부터만 고르게 한다.
+- **테마**: 위젯 덮어쓰기 → 기기 → 계정 → 기본 순서와 `null` 상속을 지킨다. **Android의 기본 테마는 시스템 낮·밤을 따른다**: 어느 층도 테마를 정하지 않으면 낮 paper, 밤 neon-glass이고, 강조색은 낮·밤 테마마다 따로 manifest 허용 목록에서 고른다. 어느 층이든 테마를 정하면 그 테마로 고정한다. 같은 층에서 테마가 허용하지 않는 강조색(예: paper + mint)은 `invalid`.
+- **휴대폰 배경색**: 웹에서 위젯 덮어쓰기 `theme`가 오면 로컬의 동적 색 선택을 그뚠 테마로 바꾼다(마지막에 명시한 선택이 이긴다). 위젯 설정 화면에서 다시 휴대폰 배경색을 고르면 그 위젯의 웹 덮어쓰기를 지운다.
+- **적용**: `applying`으로 잡은 뒤 위젯 사본(`baseVersion` 확인) 또는 기기 `settingsVersion`을 비교해 다르면 `conflict`. 적용할 결과는 요청 ID와 함께 위젯 설정과 같은 SharedPreferences commit에 저장하고(`journal.<requestId>`), 바로 다시 그린 다음, 트랜잭션 하나로 사본(`baseVersion + 1`, `schemaVersion: 2`) 또는 기기 문서(`settingsVersion + 1`, `theme`·`accent`, `lastSeenAt`)와 `applied`를 쓴다.
+- **재시작·단절**: 저장한 결과가 있는 `applying` 요청은 결과 전송부터 잇는다. 응답만 잃어 이미 `applied`인 요청은 저장한 결과를 확정만 하고(두 번 적용하지 않음), 그 사이 대상이 바뀌었으면 `conflict`로 끝내고 그 요청이 바꾼 필드 중 아직 요청 값인 것만 되돌린다(결과를 보내는 중이나 오프라인에서 사용자가 저장한 값은 남는다). 저장한 결과가 없는 `applying`은 처음부터 다시 적용한다. 결과가 갈 때까지 그 위젯은 일반 사본 동기화에서 빠진다. 저장한 결과는 사본 업로드보다 먼저 정리한다(실행 첫 단계, 로그인 직후 `AccountWorker`의 강제 등록 전).
+- **아직 올라가지 않은 로컬 편집**: 요청을 보기 전에 로컬 위젯 편집을 먼저 올린다. 업로드가 실패하면 요청을 건드리지 않고(`pending` 유지) 다시 시도하며, 업로드가 되면 그 이전 버전 기준의 요청은 `conflict`가 된다.
+- **계정·세션**: 모든 로컬 저장은 실행을 시작한 UID와 로그인 세션(#151의 세션 ID)이 같을 때만 한다. 로그아웃·계정 변경은 기기·계정 테마 거울을 지운다(불투명도·표시 구역·로컬 테마는 남는다). 저장한 결과(`journal.*`)는 계정·기기에 묶여 남고, 그 계정이 다시 로그인하면 사본 업로드 전에 정리한다(응답만 잃고 이미 적용된 결과도 지켜진다). 다른 계정은 그 결과를 보지도 보내지도 않는다. 결과의 확정·복구도 저장 잠금 안에서 그 실행의 UID·세션이 아직 활성일 때만 하고, 지난 세션의 늦은 응답은 결과를 현재 세션에 남긴다. 저장한 결과를 정리한 뒤와 실행 끝에는 기기 문서의 `settingsVersion`·테마·강조색을 서버에서 다시 읽어 거울에 둔다(로그아웃으로 비었거나 거절된 결과가 남은 거울로 기기 요청을 비교하지 않는다). 웹 위젯 덮어쓰기는 그것을 적용한 계정에 묶여 그 계정에만 보이고 보고된다. 같은 계정으로 다시 로그인하면 그대로 쓰고, 다른 계정에는 보이지 않는다. 같은 UID로 다시 로그인하면 이전 세션이 시작한 `applying` 요청을 새 세션이 처음부터 적용한다.
+- **사본**: `schemaVersion: 2`, `items`는 보이는 구역, `themeOverride`는 웹 덮어쓰기, capabilities에 `widget-theme`. v2 사본을 지우는 commit은 기기 문서 `widgetSyncAt`을 같이 쓴다. 대시보드 하트비트는 네이티브가 만든 기기 문서의 `capabilities`를 다시 쓰지 않는다.
 
 ### 기기 설정과 화면 (4단계)
 
@@ -280,7 +290,7 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 - **개요**: 연결된 기기 수, 대기·적용 중 요청 수, 최근 7일 실패(거절·만료) 요청 수, 3일 넘게 연결되지 않은 기기. 실패 시점은 기기의 `resolvedAt`, 기기가 아직 표시하지 않은 만료는 `requestedAt + 7일`이다. 그보다 오래된 미정리 요청은 진단에서 본다.
 - **미니맵**(Windows 상세): 화면 문서의 `bounds`를 실제 비율로 그리고(번호는 조합 화면 순서), 위젯은 `widgetRectInPixels`로 놓는다. 화면 문서가 없으면 위젯 DIP 좌표로 대신 그린다. 끌기·크기 조절은 놓는 순간, 키보드(화살표 10 DIP 이동, Alt는 1 DIP, Shift+화살표 크기)는 Enter로 widget 요청을 만든다. 놓은 사각형의 중심이 있는 화면이 `monitor`가 되고 그 화면 작업 영역 기준 DIP로 바뀐다. 잠긴 위젯, 기기가 더 이상 보고하지 않는 화면의 위젯, 적용 중 요청이 있는 위젯은 옮길 수 없다. 대기 요청의 위치는 점선으로 함께 그린다.
 - **요청 합치기**: 폼과 미니맵은 편집을 시작한 대상 버전과 사용자가 바꾼 필드만 기록해 보낸다. 편집 중 다른 탭에서 온 값은 보내지 않는다. 미니맵의 키보드·끌기는 지금 화면에 보이는 배치(최신 대기 위치 위에 내가 바꾼 축)에서 시작하고, 사본 값으로 되돌린 축도 바꾼 필드로 보낸다. 테마를 바꿔 강조색 선택지가 상속으로 보이는 것은 화면 표시일 뿐 사용자의 선택이 아니어서 보내지 않는다. 제출이 성공하면 폼의 표시값과 다음 편집 기준을 트랜잭션이 실제로 남긴 대기 변경값(다른 탭 값 포함)으로 바꾼다. `submitChangeRequest`의 선택 `merge`(요청 형식·규칙은 그대로)로 `submitControlRequest`가 슬롯 트랜잭션 안에서 처리한다: (1) 대상(위젯 사본 `version`, 기기 `settingsVersion`)을 읽어 제출의 `baseVersion`이 현재가 아니면, 또는 대기 요청의 `baseVersion`보다 오래됐으면 `StaleEditError`로 멈추고 대기 요청은 그대로 둔다. (2) 같은 `baseVersion`의 대기 요청과 합칠 때 제출에 든 필드만 바꾸고 나머지는 둔다. 테마만 보낸 제출은 강조색을 지우지 않는다. `themeOverride`는 키별로 합치며, 전체 초기화(`null`)는 테마·강조색 둘 다 상속으로 바꾼 것으로 다뤄서 뒤이은 부분 변경이 이전 값을 되살리지 않게 한다. (3) 합친 뒤 사본·기기 설정과 같아진 필드는 빼서, 일부를 되돌린 것도 기기에 간다. (4) 강조색 호환성은 트랜잭션에서 읽은 최신 강조색(대기 또는 저장)으로 판단한다. 사용자가 보낸 강조색을 테마가 허용하지 않으면 `IncompatibleAccentError`로 멈추고, 사용자가 보내지 않은 강조색은 새 테마가 허용하지 않을 때만 상속으로 돌린다. 호환되는 강조색은 그대로 둔다. (5) 대기 조합 고정값이 그 뒤 조합 저장·삭제로 맞지 않으면 그 세 필드만 빼고 알린다. 폼이 보여 주는 위젯 테마 시작값은 기기와 같은 방식(`applyGeuttunThemeChange`)으로 계산한다.
-- **위젯 옵션**: 불투명도, 항상 위, 위치 잠금, 표시 항목, 위젯 테마 덮어쓰기(`widget-theme` capability가 있는 기기만). Android는 표시 항목·테마·불투명도만 보낸다.
+- **위젯 옵션**: 불투명도, 항상 위, 위치 잠금, 표시 항목, 위젯 테마 덮어쓰기(`widget-theme` capability가 있는 기기만). Android는 표시 항목·테마·불투명도만 보낸다. Android 위젯의 표시 항목은 그 종류의 어휘(`androidWidgetItems`)만 체크 상자로 보여 주고, 불투명도는 40%부터 고른다.
 - **테마**: 계정 기본 테마를 1단계 미리보기 카드로 바로 보여 주고 저장한다. 강조색은 manifest 허용 목록만 고른다. 기기 덮어쓰기는 device 요청이며 ‘상속’은 `null`로 보낸다.
 - **조합**: Windows 기기의 현재 배치를 화면 문서로 비율 좌표(`presetWidgetsFromLayout`)로 바꿔 만들고, 이름 바꾸기(불러온 세대·버전으로 저장)와 삭제를 한다. 기기로 보낼 때 presetId·generation·version을 고정하며, 조합이 그 뒤 바뀌어 `conflict`로 거절되면 상세에서 최신 버전으로 다시 보낼 수 있다.
 - **진단**: 하트비트가 늦거나 3일 넘게 없는 기기, 보고한 위젯 수와 사본 수가 다르거나 없는 화면을 가리키는 사본, 24시간 안에 7일 만료가 되는 대기 요청과 이미 만료된 대기 요청, 기기별 요청 기록.
@@ -298,6 +308,10 @@ FIRESTORE_EMULATOR_HOST=127.0.0.1:8191 GEUTTUN_DEVICE_WINDOWS_PAYLOAD=<임시 �
 
 # 4단계-B 관제탑 왕복(가짜 기기가 계약대로 적용: 적용됨·replaced·conflict·locked·7일 만료·조합 고정·Android unsupported·백업)
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8196 node scripts/verify-geuttun-control-tower-emulator.mjs
+
+# 4단계-C 그뚠앱 적용 왕복(CI Android 작업: Android 에뮬레이터 + Auth 9198·Firestore 8198 에뮬레이터, 프로젝트 demo-propig-android-apply)
+# 웹 공용 코드로 요청 → 앱 적용 → applied, 사유별 거절, 웹 교체·기기 시작 경합, 응답 유실·단절 뒤 재시작, 같은 UID 재로그인, 다시 그리기
+firebase emulators:exec --only auth,firestore --project demo-propig-android-apply --config <설정> \n  "bash scripts/check-android-settings-apply.sh <app-debug.apk> <app-debug-androidTest.apk>"
 
 # 4단계-B 브라우저(1440px·390px, 미니맵 키보드·끌기, 테마, 조합, 진단, 백업, 넘침·대비·포커스·동작 줄이기)
 # Auth·Firestore 에뮬레이터(demo-propig-local)와 NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS=true 개발 서버가 필요하다. 파일 머리말 참고

@@ -13,6 +13,7 @@ const out = {
   web: join(root, 'src/styles/geuttun'),
   windows: join(root, 'apps/habit-windows/Themes'),
   android: join(root, 'android/app/src/main/res'),
+  androidKotlin: join(root, 'android/app/src/main/java/com/propig/app/widget/ui'),
 };
 const HEADER = '그뚠 디자인 토큰에서 생성됨. 직접 고치지 말고 design/tokens/geuttun.tokens.json을 고친 뒤 npm run build:tokens를 실행한다.';
 
@@ -354,6 +355,28 @@ function androidAliases(themeId, mode) {
   return l.join('\n') + '\n';
 }
 
+// 그뚠앱 위젯이 원격 테마(4단계)를 그릴 때 쓰는 표. 테마마다 위젯이 쓰는 색과, 대비 검사를 통과한
+// 강조색만의 파생 값(accentVariant와 같은 식)을 담는다. Kotlin은 이 표만 보고 manifest 허용 목록을 따른다.
+const ANDROID_WIDGET_COLORS = ['surface', 'surfaceRaised', 'text', 'textSecondary', 'accent', 'onAccent', 'accentSoft', 'borderStrong', 'danger', 'warning', 'info'];
+function androidKotlinTokens(allowedAccents) {
+  const hex = (value) => `0x${argb(value).slice(1)}.toInt()`;
+  const colors = (color) => ANDROID_WIDGET_COLORS.map((k) => `${k} = ${hex(color[k])}`).join(', ');
+  const l = [`// ${HEADER}`, 'package com.propig.app.widget.ui', '', '/** Colours a widget draws for one 그뚠 theme (ARGB). */',
+    'data class GeuttunThemeColors(',
+    ...ANDROID_WIDGET_COLORS.map((k) => `    val ${k}: Int,`), ')', '',
+    '/** One theme: its colours, and each allowed accent preset already mixed into them. */',
+    'data class GeuttunThemeTokens(val id: String, val dark: Boolean, val colors: GeuttunThemeColors, val accents: Map<String, GeuttunThemeColors>)', '',
+    'object GeuttunTokens {', `    const val DEFAULT_THEME = "${source.defaultTheme}"`, '', '    val themes: Map<String, GeuttunThemeTokens> = mapOf('];
+  for (const theme of Object.values(resolved)) {
+    l.push(`        "${theme.id}" to GeuttunThemeTokens("${theme.id}", ${theme.colorScheme === 'dark'}, GeuttunThemeColors(${colors(theme.color)}), mapOf(`);
+    for (const name of allowedAccents[theme.id]) l.push(`            "${name}" to GeuttunThemeColors(${colors(accentVariant(theme, accents[name]).color)}),`);
+    l.push('        )),');
+  }
+  l.push('    )', '', '    /** Every accent preset ID the manifest knows (allowed by at least one theme or not). */',
+    `    val accentIds: Set<String> = setOf(${Object.keys(accents).map((a) => `"${a}"`).join(', ')})`, '}');
+  return l.join('\n') + '\n';
+}
+
 // ---------- 실행 ----------
 
 const contrastResult = checkContrast();
@@ -366,6 +389,7 @@ for (const t of Object.values(resolved)) files.set(join(out.windows, `Geuttun.${
 files.set(join(out.android, 'values/geuttun_tokens.xml'), androidTokens());
 files.set(join(out.android, 'values/geuttun_colors.xml'), androidAliases('paper', '낮'));
 files.set(join(out.android, 'values-night/geuttun_colors.xml'), androidAliases(source.defaultTheme, '밤'));
+files.set(join(out.androidKotlin, 'GeuttunTokens.kt'), androidKotlinTokens(contrastResult.allowedAccents));
 
 const check = process.argv.includes('--check');
 const rel = (p) => relative(root, p).replace(/\\/g, '/');
