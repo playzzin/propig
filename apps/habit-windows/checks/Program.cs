@@ -587,6 +587,21 @@ if (args is ["--device-registry-emulator", var emulatorHost, var emulatorProject
     await DeviceRegistryChecks.RunEmulator(emulatorHost, emulatorProject);
     return;
 }
+if (args is ["--windows-control-fixture", var controlRoot])
+{
+    DesktopLayerChecks.RunOnFixtureDesktop($"--windows-control-fixture-live \"{controlRoot}\"", timeout: 180000);
+    return;
+}
+if (args is ["--windows-control-fixture-live", var controlLiveRoot])
+{
+    WindowsControlChecks.Run(controlLiveRoot);
+    return;
+}
+if (args is ["--windows-control-planning"])
+{
+    WindowsControlChecks.RunPlanning();
+    return;
+}
 if (args is ["--device-registry-payload", var devicePayload])
 {
     DeviceRegistryChecks.WritePayload(devicePayload);

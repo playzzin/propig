@@ -14,6 +14,7 @@ internal sealed class WidgetSettings
     internal ProPigWindow Window { get; }
     private readonly TextBlock dimensions = new();
     private readonly TextBlock appearanceSummary = new();
+    private readonly TextBlock customScale = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(6, 4, 0, 0) };
     private readonly TextBlock? memoryHelp;
     private readonly Button showWidget;
     private readonly TabControl tabs = new();
@@ -116,6 +117,8 @@ internal sealed class WidgetSettings
             scales.Add(percent, option);
             scaleOptions.Children.Add(option);
         }
+        customScale.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+        scaleOptions.Children.Add(customScale);
         appearance.Children.Add(scaleOptions);
 
         appearance.Children.Add(Section("창 모양"));
@@ -212,15 +215,18 @@ internal sealed class WidgetSettings
             matchesPreset |= selected;
         }
         dimensions.Text = $"{(matchesPreset ? "현재 크기" : "사용자 지정")}   {currentSize.Width:0} × {currentSize.Height:0}";
-        scales[WidgetPresentation.ValidScale(placement.ScalePercent)].IsChecked = true;
+        var scale = WidgetPresentation.ValidScale(placement.ScalePercent);
+        foreach (var (percent, choice) in scales) choice.IsChecked = percent == scale;
+        customScale.Visibility = scales.ContainsKey(scale) ? Visibility.Collapsed : Visibility.Visible;
+        customScale.Text = $"현재 {scale}%";
         var options = placement.Window;
         alwaysOnTop.IsChecked = options.AlwaysOnTop;
         hideTaskbar.IsChecked = options.HideFromTaskbar;
         lockPosition.IsChecked = options.LockPosition;
         clickThrough.IsChecked = options.ClickThrough;
         dimOnHover.IsChecked = options.DimOnHover;
-        var opacity = opacities.ContainsKey(options.OpacityPercent) ? options.OpacityPercent : 100;
-        opacities[opacity].IsChecked = true;
+        var opacity = Math.Clamp(options.OpacityPercent, 10, 100);
+        foreach (var (percent, choice) in opacities) choice.IsChecked = percent == opacity;
         var materialsSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
         var activeBackdrop = opacity == 100 && materialsSupported ? options.Backdrop : WidgetBackdrop.Solid;
         var background = backdrops.GetValueOrDefault(activeBackdrop, backdrops[WidgetBackdrop.Solid]);

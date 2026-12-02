@@ -61,7 +61,7 @@ internal sealed partial class ProPigWindow
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == 0) return;
         var highContrast = HighContrast;
-        var baseOpacity = !highContrast && options.OpacityPercent is 70 or 85 ? options.OpacityPercent : 100;
+        var baseOpacity = highContrast ? 100 : Math.Clamp(options.OpacityPercent, 10, 100);
         var opacity = hoverDimmed ? baseOpacity * 65 / 100 : baseOpacity;
         var clickThrough = PassesPointerInput;
         var layered = clickThrough || opacity < 100;

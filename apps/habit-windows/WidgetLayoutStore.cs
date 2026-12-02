@@ -64,6 +64,11 @@ internal enum MemoWindowChange { OpenNew, OpenExisting, ConfirmAccountCopy, Clos
 internal sealed class DesktopLayout : WidgetSelection
 {
     public Dictionary<string, DesktopWidgetPlacement> Placements { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, Dictionary<string, DesktopWidgetPlacement>>? RemotePlacements { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, WindowsControlState>? RemoteControls { get; set; }
+    internal string? PlacementOwner { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OfferStarterLayout { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -107,9 +112,33 @@ internal sealed class DesktopLayout : WidgetSelection
 
     internal DesktopWidgetPlacement Placement(string id)
     {
-        if (!Placements.TryGetValue(id, out var placement))
+        var placement = FindPlacement(id);
+        if (placement == null)
             Placements[id] = placement = new();
         return placement;
+    }
+
+    internal DesktopWidgetPlacement? FindPlacement(string id) => FindPlacement(PlacementOwner, id);
+
+    internal DesktopWidgetPlacement? FindPlacement(string? uid, string id) =>
+        (uid == null ? null : RemotePlacements?.GetValueOrDefault(PublicWidgetView.AccountProfileName(uid))?.GetValueOrDefault(id))
+        ?? Placements.GetValueOrDefault(id);
+
+    internal void SetRemotePlacement(string uid, string id, DesktopWidgetPlacement placement)
+    {
+        RemotePlacements ??= new();
+        var profile = PublicWidgetView.AccountProfileName(uid);
+        if (!RemotePlacements.TryGetValue(profile, out var owned)) RemotePlacements[profile] = owned = new();
+        owned[id] = placement;
+    }
+
+    internal WindowsControlState? ControlState(string uid, bool create = false)
+    {
+        var profile = PublicWidgetView.AccountProfileName(uid);
+        var controls = RemoteControls?.GetValueOrDefault(profile);
+        if (controls != null || !create) return controls;
+        RemoteControls ??= new();
+        return RemoteControls[profile] = new();
     }
 
     internal static DesktopLayout FromLegacy(Choices old)
@@ -137,6 +166,7 @@ internal sealed class DesktopWidgetState
 
 internal sealed partial class WidgetLayoutStore
 {
+    internal string? PlacementOwner { get; set; }
     private readonly WidgetSettingsFile<DesktopWidgetState> state;
     private readonly WidgetSettingsFile<DesktopLayout> previousLayout;
     private readonly WidgetSettingsFile<Choices> previousChoices;
@@ -188,13 +218,18 @@ internal sealed partial class WidgetLayoutStore
         {
             var existing = state.ReadOrUpdate(Import);
             CheckVersion(existing);
-            if (existing.Layouts.TryGetValue(identity, out var stored)) return stored;
+            if (existing.Layouts.TryGetValue(identity, out var stored))
+            {
+                stored.PlacementOwner = PlacementOwner;
+                return stored;
+            }
         }
         var document = state.ReadOrUpdate(Import, value =>
         {
             CheckVersion(value);
             if (!value.Layouts.TryGetValue(identity, out var layout))
                 value.Layouts[identity] = layout = previousLayout.ReadOrUpdate(() => DesktopLayout.FromLegacy(value.Preferences), replaceInvalid: true);
+            layout.PlacementOwner = PlacementOwner;
             change?.Invoke(layout);
             if (layout.OfferStarterLayout && (layout.GuestWidgets.Count != 0 || layout.OpenWidgets.Count != 0 || layout.OpenMemos.Count != 0))
                 layout.OfferStarterLayout = false;

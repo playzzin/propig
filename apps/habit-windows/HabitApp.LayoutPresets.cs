@@ -212,7 +212,7 @@ internal sealed partial class HabitApp
             foreach (var entry in WidgetEntry.All.Where(entry => entry.CanOpen(uid)))
             {
                 var window = WidgetWindow(entry) as ProPigWindow;
-                var locked = window?.IsLayoutLocked ?? layout.Placements.GetValueOrDefault(entry.Id)?.Window?.LockPosition == true;
+                var locked = window?.IsLayoutLocked ?? layout.FindPlacement(entry.Id)?.Window?.LockPosition == true;
                 var hasPosition = preset.Windows.TryGetValue(entry.Id, out var placement);
                 if ((locked && window != null) || hasPosition) keepOpen.Add(entry.Id);
                 if (!locked && hasPosition) placement!.ApplyTo(layout.Placement(entry.Id), ordered);

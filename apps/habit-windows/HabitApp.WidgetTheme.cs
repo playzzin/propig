@@ -48,7 +48,7 @@ internal sealed partial class HabitApp
 
     private void SetWidgetTheme(WidgetTheme? theme)
     {
-        if (theme == choices.Theme && (theme != null || choices.StoredTheme == null)) return;
+        if (theme == SelectedControlTheme && (WindowsThemeState != null || theme != null || choices.StoredTheme == null)) return;
         SaveAppearance(settings => settings.Theme = theme);
     }
 
@@ -131,13 +131,37 @@ internal sealed partial class HabitApp
         var accent = accentItem?.Tag as string;
         var font = (fontOptions.SelectedItem as ComboBoxItem)?.Tag as string;
         var saveAccent = pendingAccent && accentItem is { IsEnabled: true } &&
-            (accent == null ? choices.StoredAccent != null : accent != choices.AccentId);
+            (WindowsThemeState != null ? accent != SelectedControlAccent :
+                accent == null ? choices.StoredAccent != null : accent != choices.AccentId);
         var saveFont = pendingFont && !string.Equals(font, choices.FontName, StringComparison.OrdinalIgnoreCase);
         pendingAccent = pendingFont = false;
         if (!saveAccent && !saveFont && change == null) return;
         try
         {
-            SaveChoices(settings =>
+            if (firebase.Uid is { } uid && uid == layoutStore.PlacementOwner && SessionRestored)
+            {
+                var selected = new Choices { Theme = SelectedControlTheme, AccentId = SelectedControlAccent, FontName = choices.FontName };
+                if (saveAccent) selected.AccentId = accent;
+                if (saveFont) selected.FontName = font;
+                change?.Invoke(selected);
+                var selectedAccent = selected.AccentId;
+                if (selected.Theme is { } explicitTheme && selectedAccent != null &&
+                    !WidgetAppearance.CommonAccentIds(explicitTheme).Contains(selectedAccent))
+                    selectedAccent = null;
+                var next = new ControlTheme(selected.Theme is { } theme ? WidgetThemes.Id(theme) : null, selectedAccent);
+                if (next != new ControlTheme(SelectedControlTheme is { } previous ? WidgetThemes.Id(previous) : null, SelectedControlAccent))
+                {
+                    var guard = firebase.MemoSessionGuard(uid);
+                    savedLayout = layoutStore.ReadOrUpdate(layout =>
+                    {
+                        guard();
+                        layout.ControlState(uid, true)!.PendingDeviceTheme = next;
+                    });
+                    NotifyDeviceLayoutChanged();
+                }
+                if (selected.FontName != choices.FontName) SaveChoices(settings => settings.FontName = selected.FontName);
+            }
+            else SaveChoices(settings =>
             {
                 if (saveAccent) settings.AccentId = accent;
                 if (saveFont) settings.FontName = font;
@@ -160,13 +184,35 @@ internal sealed partial class HabitApp
 
     private void ApplyWidgetTheme()
     {
-        ThemeResources.Apply(WidgetThemes.Resolve(choices.Theme), choices.AccentId, choices.FontName);
+        if (WindowsThemeState is { } remote)
+        {
+            var (theme, accent) = ControlTheme.Resolve(remote.PendingDeviceTheme ?? remote.DeviceTheme, remote.AccountTheme);
+            ThemeResources.Apply(theme, accent, choices.FontName);
+        }
+        else ThemeResources.Apply(WidgetThemes.Resolve(choices.Theme), choices.AccentId, choices.FontName);
+        foreach (var (window, placement) in trackedPlacements)
+            ApplyWindowControlTheme(window, savedLayout.Placement(placement.Id));
         SelectCurrentAppearance();
+    }
+
+    private WindowsControlState? WindowsThemeState => firebase.Uid is { } uid && layoutStore.PlacementOwner == uid
+        ? savedLayout.ControlState(uid) : null;
+    private ControlTheme? ExplicitControlTheme => WindowsThemeState?.PendingDeviceTheme ?? WindowsThemeState?.DeviceTheme;
+    private WidgetTheme? SelectedControlTheme => WindowsThemeState != null ? WidgetThemes.Parse(ExplicitControlTheme?.Theme) : choices.Theme;
+    private string? SelectedControlAccent => WindowsThemeState != null ? ExplicitControlTheme?.Accent : choices.AccentId;
+
+    private void ApplyWindowControlTheme(ProPigWindow window, DesktopWidgetPlacement placement)
+    {
+        if (WindowsThemeState is { } remote)
+        {
+            var (theme, accent) = ControlTheme.Resolve(placement.ControlTheme, remote.PendingDeviceTheme ?? remote.DeviceTheme, remote.AccountTheme);
+            window.ApplyControlTheme(theme, accent, choices.FontName);
+        }
     }
 
     private void SelectCurrentAppearance()
     {
-        foreach (var (theme, option) in themeOptions) option.IsChecked = theme == choices.Theme;
+        foreach (var (theme, option) in themeOptions) option.IsChecked = theme == SelectedControlTheme;
         updatingAppearance = true;
         try
         {
@@ -178,7 +224,9 @@ internal sealed partial class HabitApp
                 foreach (var option in available) AddOption(accentOptions, option.Preset.Label, option.Preset.Id);
                 displayedAccents = available;
             }
-            var accentUnavailable = choices.StoredAccent != null && ThemeResources.EffectiveAccent == null;
+            var accentUnavailable = WindowsThemeState == null
+                ? choices.StoredAccent != null && ThemeResources.EffectiveAccent == null
+                : SelectedControlAccent != null && ThemeResources.EffectiveAccent != SelectedControlAccent;
             if (accentUnavailable)
             {
                 if (!accentOptions.Items.Contains(unavailableAccent)) accentOptions.Items.Add(unavailableAccent);
@@ -187,7 +235,7 @@ internal sealed partial class HabitApp
             else
             {
                 accentOptions.Items.Remove(unavailableAccent);
-                SelectOption(accentOptions, ThemeResources.EffectiveAccent);
+                SelectOption(accentOptions, WindowsThemeState == null ? ThemeResources.EffectiveAccent : SelectedControlAccent);
             }
             SelectOption(fontOptions, choices.FontName);
             accentNotice.Visibility = accentUnavailable ? Visibility.Visible : Visibility.Collapsed;

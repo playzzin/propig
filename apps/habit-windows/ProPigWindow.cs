@@ -21,6 +21,8 @@ internal sealed partial class ProPigWindow : Window
     public static Thickness ResizeContentInset { get; } = new(ResizeBorder, 0, ResizeBorder, BottomResizeInset);
     public static CornerRadius WidgetCorners { get; } = new(9);
     private const uint MonitorDefaultToNearest = 2;
+    private WidgetThemeResources? controlPalette;
+    private (WidgetTheme Theme, string? Accent, string? Font)? controlTheme;
     internal static readonly Uri IconResource = new("pack://application:,,,/ProPig.Habits;component/Assets/ProPig.ico");
     private static readonly BitmapFrame AppIcon = BitmapFrame.Create(IconResource);
 
@@ -238,6 +240,15 @@ internal sealed partial class ProPigWindow : Window
         if (widgetWeb is { } web) ApplyWebPresentation(web);
     }
 
+    internal void ApplyControlTheme(WidgetTheme theme, string? accent, string? font)
+    {
+        if (controlTheme == (theme, accent, font)) return;
+        controlTheme = (theme, accent, font);
+        controlPalette ??= new WidgetThemeResources(Application.Current, this);
+        controlPalette.Apply(theme, accent, font);
+        if (widgetWeb is { } web) ApplyWebPresentation(web);
+    }
+
     internal static void PrepareWebWidgetSurface(WebView2 view)
     {
         if (GetWindow(view) is ProPigWindow { IsDesktopWidget: true } window)
@@ -264,7 +275,22 @@ internal sealed partial class ProPigWindow : Window
             PrepareWebWidgetSurface(web);
             var zoom = WidgetPresentation.ValidScale(presentation.ScalePercent) / 100d;
             if (Math.Abs(web.ZoomFactor - zoom) > 0.0001) web.ZoomFactor = zoom;
-            await core.ExecuteScriptAsync(WidgetPresentation.WebScript(widgetEntry, presentation, WidgetBackdropBrush != null));
+            var script = WidgetPresentation.WebScript(widgetEntry, presentation, WidgetBackdropBrush != null);
+            if (controlTheme is { } theme)
+            {
+                var id = WidgetThemes.Id(theme.Theme);
+                var accent = System.Text.Json.JsonSerializer.Serialize(theme.Accent);
+                script += $$"""
+                    ;(() => {
+                      const root = document.documentElement;
+                      root.dataset.geuttunTheme = '{{id}}';
+                      const accent = {{accent}};
+                      if (accent === null) delete root.dataset.geuttunAccent;
+                      else root.dataset.geuttunAccent = accent;
+                    })();
+                    """;
+            }
+            await core.ExecuteScriptAsync(script);
         }
         catch (Exception error) when (error is InvalidOperationException or COMException)
         {

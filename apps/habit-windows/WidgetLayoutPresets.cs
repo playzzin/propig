@@ -52,6 +52,7 @@ internal sealed record WidgetPresetPlacement(
 
     internal void ApplyTo(DesktopWidgetPlacement placement, WidgetMonitor[]? ordered = null)
     {
+        placement.ControlAbsolute = null;
         placement.Left = Left;
         placement.Top = Top;
         placement.Width = Width;

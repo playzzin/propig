@@ -14,7 +14,7 @@ namespace ProPig.Habits;
 internal sealed record DeviceReport(string Name, string AppVersion, string OsVersion, string[] Capabilities);
 
 internal sealed record DeviceWidgetCopy(string Id, string Kind, string? Monitor, double X, double Y, double Width, double Height,
-    bool Topmost, bool Locked, int Opacity, int Scale, string[] Items)
+    bool Topmost, bool Locked, int Opacity, int Scale, string[] Items, ControlTheme? Theme = null)
 {
     // Compared against the remote copy so unchanged widgets are not rewritten and their version stays put.
     internal string Fingerprint => string.Join('|', Kind, Monitor ?? "", Round(X), Round(Y), Round(Width), Round(Height),
@@ -50,11 +50,12 @@ internal sealed class DeviceRegistry
     private readonly HashSet<string> layoutChanged = [];
     private readonly object sync = new();
     private ITimer? debounce;
-    private (string Account, DateTimeOffset At)? lastSent;
+    private (string Account, int Generation, DateTimeOffset At)? lastSent;
+    private readonly Func<int> generation;
 
     internal DeviceRegistry(Func<string?> account, Func<string, string> deviceId, Func<string, DeviceReport> report,
         Func<string, IReadOnlyList<DeviceWidgetCopy>> widgets, Func<DeviceUpload, CancellationToken, Task> upload,
-        CancellationToken lifetime, TimeProvider? clock = null, Action<Action>? post = null)
+        CancellationToken lifetime, TimeProvider? clock = null, Action<Action>? post = null, Func<int>? generation = null)
     {
         this.account = account;
         this.deviceId = deviceId;
@@ -64,6 +65,7 @@ internal sealed class DeviceRegistry
         this.lifetime = lifetime;
         this.clock = clock ?? TimeProvider.System;
         this.post = post ?? (action => action());
+        this.generation = generation ?? (() => 0);
     }
 
     internal string? LastError { get; private set; }
@@ -93,7 +95,8 @@ internal sealed class DeviceRegistry
         if (current == null || DebouncePending) return Task.CompletedTask;
         bool pendingLayout;
         lock (sync) pendingLayout = layoutChanged.Contains(current);
-        if (!pendingLayout && lastSent is { } sent && sent.Account == current && clock.GetUtcNow() - sent.At < Heartbeat)
+        if (!pendingLayout && lastSent is { } sent && sent.Account == current && sent.Generation == generation() &&
+            clock.GetUtcNow() - sent.At < Heartbeat)
             return Task.CompletedTask;
         return FlushAsync();
     }
@@ -106,11 +109,13 @@ internal sealed class DeviceRegistry
         {
             var current = account();
             if (current == null) return;
+            var epoch = generation();
+            bool Current() => account() == current && generation() == epoch;
             bool includeWidgets;
             lock (sync)
             {
                 // The first report after start or an account switch also refreshes the widget copies.
-                includeWidgets = layoutChanged.Remove(current) || lastSent?.Account != current;
+                includeWidgets = layoutChanged.Remove(current) || lastSent?.Account != current || lastSent?.Generation != epoch;
             }
             DeviceUpload job;
             try
@@ -126,15 +131,21 @@ internal sealed class DeviceRegistry
             try
             {
                 await upload(job, lifetime);
-                if (account() == current) lastSent = (current, clock.GetUtcNow());
-                LastError = null;
+                if (Current())
+                {
+                    lastSent = (current, epoch, clock.GetUtcNow());
+                    LastError = null;
+                }
             }
             catch (Exception error) when (!lifetime.IsCancellationRequested && error is HttpRequestException or IOException or
                 InvalidOperationException or InvalidDataException or UnauthorizedAccessException or JsonException or OperationCanceledException)
             {
                 // Offline or signed out mid-request. Keep the layout pending; the next tick retries.
-                if (includeWidgets) lock (sync) layoutChanged.Add(current);
-                LastError = "웹에 기기 정보를 보내지 못했습니다. 다시 연결되면 보냅니다.";
+                if (Current())
+                {
+                    if (includeWidgets) lock (sync) layoutChanged.Add(current);
+                    LastError = "웹에 기기 정보를 보내지 못했습니다. 다시 연결되면 보냅니다.";
+                }
             }
         }
         finally { gate.Release(); }
@@ -144,22 +155,23 @@ internal sealed class DeviceRegistry
 
     internal static IReadOnlyList<DeviceWidgetCopy> ReadWidgets(DesktopLayout layout, string uid) =>
         WidgetEntry.ToRestore(layout, uid)
-            .Select(entry => (Entry: entry, Placement: layout.Placements.GetValueOrDefault(entry.Id)))
+            .Select(entry => (Entry: entry, Placement: layout.FindPlacement(uid, entry.Id)))
             .Where(row => row.Placement is { Width: > 0, Height: > 0 } && ValidId(row.Entry.Id))
             .Select(row => Copy(row.Entry.Id, row.Placement!))
             .ToArray();
 
     internal static DeviceWidgetCopy Copy(string id, DesktopWidgetPlacement placement)
     {
-        var anchored = placement.MonitorAnchor is { IsValid: true } anchor;
+        var absolute = placement.ControlAbsolute;
+        var anchored = absolute == null && placement.MonitorAnchor is { IsValid: true };
         var options = placement.Window ?? new();
         return new DeviceWidgetCopy(id, id,
             anchored ? MonitorId(placement.MonitorAnchor!.Device) : null,
-            DeviceWidgetCopy.Round(anchored ? placement.MonitorAnchor!.X!.Value : placement.Left ?? 0),
-            DeviceWidgetCopy.Round(anchored ? placement.MonitorAnchor!.Y!.Value : placement.Top ?? 0),
-            DeviceWidgetCopy.Round(placement.Width!.Value), DeviceWidgetCopy.Round(placement.Height!.Value),
-            options.AlwaysOnTop, options.LockPosition, Math.Clamp(options.OpacityPercent, 10, 100), Math.Clamp(placement.ScalePercent, 25, 400),
-            WidgetPresentation.Parts(id).Where(part => placement.IsVisible(part.Key)).Select(part => part.Key).Where(ValidToken).ToArray());
+            DeviceWidgetCopy.Round(absolute?.X ?? (anchored ? placement.MonitorAnchor!.X!.Value : placement.Left ?? 0)),
+            DeviceWidgetCopy.Round(absolute?.Y ?? (anchored ? placement.MonitorAnchor!.Y!.Value : placement.Top ?? 0)),
+            DeviceWidgetCopy.Round(absolute?.Width ?? placement.Width!.Value), DeviceWidgetCopy.Round(absolute?.Height ?? placement.Height!.Value),
+            options.AlwaysOnTop, options.LockPosition, Math.Clamp(options.OpacityPercent, 10, 100), WidgetPresentation.ValidScale(placement.ScalePercent),
+            WidgetPresentation.Parts(id).Where(part => placement.IsVisible(part.Key)).Select(part => part.Key).Where(ValidToken).ToArray(), placement.ControlTheme);
     }
 
     /// <summary>Windows reports monitors as \\.\DISPLAY1. Only the display name leaves the PC.</summary>

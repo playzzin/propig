@@ -52,7 +52,7 @@ internal sealed partial class HabitApp
     private IEnumerable<NativeMemo> MemoViews() => desktopWidgets.Values.Concat(memoWindows.Values)
         .Select(window => (window.Content as ContentControl)?.Content).OfType<NativeMemo>();
 
-    internal bool SaveMemoViews()
+    internal bool SaveMemoViews(bool reveal = true)
     {
         NativeMemo? blocked = null;
         foreach (var view in MemoViews())
@@ -64,13 +64,16 @@ internal sealed partial class HabitApp
             if (desktopWidgets.GetValueOrDefault(DesktopSurface.Todo) is ProPigWindow todoWindow &&
                 todoWindow.Content is ContentControl { Content: NativeTodo todo } && !todo.SaveBeforeClose())
             {
-                todoWindow.RevealWidget();
+                if (reveal) todoWindow.RevealWidget();
                 return false;
             }
             return true;
         }
-        if (!blocked.InputInProgress && Window.GetWindow(blocked) is ProPigWindow window) window.RevealWidget();
-        blocked.OpenMemoRecovery();
+        if (reveal)
+        {
+            if (!blocked.InputInProgress && Window.GetWindow(blocked) is ProPigWindow window) window.RevealWidget();
+            blocked.OpenMemoRecovery();
+        }
         return false;
     }
 
