@@ -7,7 +7,12 @@
 //      저장소 firestore.rules). WPF 검사기가 이 두 포트만 허용하므로 포트는 고정이다.
 //   2. 개발 서버: NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS=true NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-propig-local
 //      NEXT_PUBLIC_FIREBASE_API_KEY=demo-key next dev -H 127.0.0.1 -p <port>
-//      (브라우저 안에서 기본 에뮬레이터 포트 19099/18080 요청을 19174/8191로 옮긴다. 기본 포트로 가는 요청이 보이면 멈춘다.)
+//      (브라우저 안에서 기본 에뮬레이터 포트 19099/18080 요청을 19174/8191로 옮긴다.)
+// 경계: 브라우저를 열기 전에 Node가 개발 서버의 HTML과 정적 청크만 받아 demo-propig-local과 에뮬레이터 스위치·
+//   호스트·포트가 컴파일돼 있는지 확인하고, 아니면 계정도 만들지 않고 멈춘다. 브라우저는 개발 서버와 19174·8191만
+//   허용하고, 그 밖의 주소(루프백이 아닌 모든 주소, 18080·19099)는 보내기 전에 끊는다. 레이아웃의 CDN 스타일시트
+//   두 개만 끊긴 채 기록하고, 그 밖에 끊긴 요청이 있으면 실패한다. 닫힌 루프백 프록시가 리디렉션·소켓도 막는다.
+//   실패 스크린샷도 PC·사용자 이름 점검을 통과한 화면만 남긴다.
 //   3. dotnet build apps/habit-windows/checks/WidgetChecks.csproj -c Release
 //   4. GEUTTUN_QA_BASE_URL=http://127.0.0.1:<port> GEUTTUN_WINDOWS_FIXTURE_DLL=<ProPig.WidgetChecks.dll>
 //      GEUTTUN_QA_OUT=<빈 폴더> node scripts/verify-geuttun-browser-windows-roundtrip.mjs
@@ -39,6 +44,36 @@ const projectId = 'demo-propig-local';
 const authPort = 19174;
 const firestorePort = 8191;
 const alias = 'QA Windows PC';
+const webOrigin = new URL(baseUrl).origin;
+
+// Preflight, before the browser opens anything: the dev server's client bundles must carry the demo project
+// and the local emulator switch. This only downloads HTML and static chunks from Node, so no client code runs.
+// A server started without the emulator variables (or for another project) stops the run here.
+async function preflight() {
+  const page = await fetch(`${baseUrl}/propig/manage`, { redirect: 'error' });
+  assert.equal(page.status, 200, `preflight: /propig/manage returned ${page.status}`);
+  const html = await page.text();
+  const chunks = [...new Set(html.match(/\/_next\/static\/chunks\/[^"'\s<>]+\.js/g) ?? [])];
+  assert.ok(chunks.length > 0, 'preflight: no client chunks');
+  const projects = new Set();
+  let emulatorSwitch = false;
+  let emulatorPorts = false;
+  for (const path of chunks) {
+    const response = await fetch(webOrigin + path, { redirect: 'error' });
+    if (!response.ok) continue;
+    const source = await response.text();
+    for (const [, value] of source.matchAll(/projectId:\s*\("TURBOPACK compile-time value",\s*"([^"]*)"\)/g)) projects.add(value);
+    for (const [, value] of source.matchAll(/projectId:\s*"([^"]*)"\s*,\s*\n?\s*storageBucket/g)) projects.add(value);
+    if (/const localFirebase = (\("TURBOPACK compile-time truthy", 1\)|"true" === 'true') \?/.test(source)) emulatorSwitch = true;
+    if (/host: '127\.0\.0\.1',\s*authPort: 19099,\s*firestorePort: 18080/.test(source)) emulatorPorts = true;
+  }
+  assert.deepEqual([...projects], [projectId], `preflight: the dev server must use only ${projectId} (found ${JSON.stringify([...projects])})`);
+  assert.ok(emulatorSwitch, 'preflight: NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS=true is not compiled into the client');
+  assert.ok(emulatorPorts, 'preflight: the client does not target the local emulator host and ports');
+  return { chunks: chunks.length, projects: [...projects] };
+}
+const preflightResult = await preflight();
+console.log('PASS preflight: dev server uses', projectId, 'with local emulators');
 await mkdir(out, { recursive: true });
 const temporary = await mkdtemp(join(out, 'wpf-'));
 
@@ -49,12 +84,12 @@ const password = 'Fixture-only-' + randomUUID().slice(0, 8);
 const deviceId = randomUUID().replaceAll('-', '');
 const authUrl = `http://127.0.0.1:${authPort}/identitytoolkit.googleapis.com/v1`;
 const signUp = await fetch(`${authUrl}/accounts:signUp?key=demo-key`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }),
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }), redirect: 'error',
 });
 assert.equal(signUp.status, 200, 'auth emulator sign-up');
 const { localId: uid, refreshToken } = await signUp.json();
 const session = await (await fetch(`${authUrl}/accounts:signInWithPassword?key=demo-key`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }),
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }), redirect: 'error',
 })).json();
 assert.ok(session.idToken, 'auth emulator sign-in');
 
@@ -67,7 +102,7 @@ const requestRef = (id) => doc(deviceRef, 'changeRequests', id);
 const slotRef = (id) => doc(deviceRef, 'changeSlots', id);
 const evidence = {
   projectId, databaseId: 'pppp', ports: { auth: authPort, firestore: firestorePort, web: Number(new URL(baseUrl).port) },
-  syntheticUid: uid, deviceId, cases: {},
+  syntheticUid: uid, deviceId, preflight: preflightResult, cases: {},
 };
 const secrets = [hostname(), userInfo().username].filter(value => value && value.length >= 3);
 
@@ -133,7 +168,10 @@ const summary = (record) => ({
 });
 
 // --- Browser ------------------------------------------------------------------------------------
-const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+const browser = await chromium.launch({
+  executablePath: chromePath, headless: true,
+  proxy: { server: 'http://127.0.0.1:1', bypass: '127.0.0.1,localhost' },
+});
 evidence.browser = { name: 'chromium', version: browser.version() };
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, locale: 'ko-KR' });
 // The dev server's emulator defaults (19099/18080) are moved to the fixture ports inside the page.
@@ -154,10 +192,35 @@ await context.addInitScript(({ auth, store }) => {
     return nativeFetch(swap(String(input)), init);
   };
 }, { auth: authPort, store: firestorePort });
-let strayRequest = null;
-context.on('request', request => {
-  if (/127\.0\.0\.1:(19099|18080)\//.test(request.url())) strayRequest ??= request.url();
+// Network boundary: only the dev server and the two fixture emulators, decided before each request is sent.
+// Everything else (any non-loopback address, and the default emulator ports 18080/19099 that another
+// workspace may own) is aborted unsent. The browser's proxy (a closed loopback port, loopback bypassed) also
+// stops redirects and sockets to any non-loopback address that the route handler does not see.
+const allowedOrigins = new Set([webOrigin, `http://127.0.0.1:${authPort}`, `http://127.0.0.1:${firestorePort}`]);
+// The root layout links two CDN stylesheets (icon font, Pretendard). They are aborted like everything else;
+// only these stylesheet loads are recorded instead of failing the run.
+const cdnStylesheetHosts = new Set(['cdnjs.cloudflare.com', 'cdn.jsdelivr.net']);
+const blocked = [];
+const blockedStylesheets = new Set();
+const allowedUrl = (raw) => {
+  if (raw.startsWith('data:') || raw.startsWith('blob:')) return true;
+  const url = new URL(raw);
+  if (url.port === '18080' || url.port === '19099') return false;
+  return allowedOrigins.has(url.origin.replace(/^ws(s?):/, 'http$1:'));
+};
+await context.route('**/*', route => {
+  const url = route.request().url();
+  if (allowedUrl(url)) return route.fallback();
+  if (route.request().resourceType() === 'stylesheet' && cdnStylesheetHosts.has(new URL(url).host)) blockedStylesheets.add(url.slice(0, 200));
+  else blocked.push(url.slice(0, 200));
+  return route.abort('blockedbyclient');
 });
+await context.routeWebSocket(/.*/, socket => {
+  if (allowedUrl(socket.url())) { socket.connectToServer(); return; }
+  blocked.push(socket.url().slice(0, 200));
+  socket.close();
+});
+const assertNoBlocked = (label) => assert.deepEqual(blocked, [], `${label}: blocked requests outside the loopback allowlist`);
 const page = await context.newPage();
 const pageErrors = [];
 page.on('pageerror', error => pageErrors.push(error.message));
@@ -190,6 +253,7 @@ async function shot(name, focus) {
   await page.waitForTimeout(200);
   const text = await page.locator('body').innerText();
   for (const secret of secrets) assert.ok(!text.toLowerCase().includes(secret.toLowerCase()), `${name}: page shows a local machine or user name`);
+  assertNoBlocked(name);
   const path = join(out, name);
   await page.screenshot({ path, fullPage: false });
   (evidence.screenshots ??= []).push(name);
@@ -201,6 +265,12 @@ const calendarForm = () => page.locator('form', { has: page.getByRole('heading',
 
 try {
   await signIn();
+  // Prove the boundary on this page: both probes must be aborted before they are sent.
+  await page.evaluate(() => Promise.all(['http://127.0.0.1:18080/qa-boundary-probe.png', 'https://firestore.googleapis.com/qa-boundary-probe.png']
+    .map(src => new Promise(done => { const image = new Image(); image.onload = image.onerror = done; image.src = src; }))));
+  assert.deepEqual(blocked.map(url => new URL(url).host).sort(), ['127.0.0.1:18080', 'firestore.googleapis.com'], 'boundary probes');
+  evidence.boundaryProbes = blocked.splice(0);
+  console.log('PASS browser boundary: default emulator port and external address aborted before sending');
   // Compile the dev routes before the WPF fixture's two-minute command window starts.
   await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' });
   await page.getByText('연결된 기기').first().waitFor({ timeout: 180_000 });
@@ -299,13 +369,20 @@ try {
   console.log(`PASS web calendar options ${rejectId}: local WPF edit first → 거절됨 (conflict) with the reason shown`);
   await stopWindows();
 
-  assert.equal(strayRequest, null, 'request to a default emulator port: ' + strayRequest);
+  assertNoBlocked('round trip');
+  evidence.blockedCdnStylesheets = [...blockedStylesheets];
   assert.deepEqual(pageErrors, [], 'page errors');
   await writeFile(join(out, 'roundtrip.json'), JSON.stringify(evidence, null, 2) + '\n');
   console.log('PASS browser → Firestore → real Windows WPF → Firestore → browser (applied and rejected)');
 } catch (error) {
-  await page.screenshot({ path: join(out, 'failure.png') }).catch(() => {});
-  let text = await page.locator('body').innerText().catch(() => '');
+  let text = await page.locator('body').innerText().catch(() => null);
+  // A failure screenshot is kept only when the page passes the same local-name check as the evidence shots.
+  if (text != null && !secrets.some(secret => text.toLowerCase().includes(secret.toLowerCase()))) {
+    await page.screenshot({ path: join(out, 'failure.png') }).catch(() => {});
+  } else {
+    console.error('failure.png skipped: the page text was unreadable or showed a local machine or user name');
+  }
+  text ??= '';
   for (const secret of secrets) text = text.replaceAll(secret, '<redacted>');
   console.error('Page at failure:', page.url());
   console.error(text.slice(0, 3000));
