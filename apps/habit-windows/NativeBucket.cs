@@ -195,7 +195,7 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
     private void UpdateProgressVisibility() => progressLabel.Visibility = progress.Visibility =
         showProgress && snapshot != null ? Visibility.Visible : Visibility.Collapsed;
 
-    private static bool DiskError(Exception error) => error is IOException or UnauthorizedAccessException or JsonException;
+    private static bool DiskError(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException;
     private static bool RequiresSignIn(Exception error) => error is FirebaseRefreshException { RequiresSignIn: true } ||
         error is not FirebaseRefreshException && error is (RpcException { StatusCode: StatusCode.PermissionDenied or StatusCode.Unauthenticated } or
             HttpRequestException { StatusCode: HttpStatusCode.Forbidden });

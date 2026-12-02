@@ -48,7 +48,7 @@ internal static partial class WidgetSessionChecks
         File.WriteAllText(Path.Combine(profile.FullName, BucketFixtureMarker), profile.Name);
         try
         {
-            foreach (var phase in new[] { "open", "restore", "guest" }) RunBucketOnDesktop(phase, profile.FullName);
+            foreach (var phase in new[] { "open", "restore", "guest", "corrupt" }) RunBucketOnDesktop(phase, profile.FullName);
         }
         finally { profile.Delete(recursive: true); }
     }
@@ -63,12 +63,12 @@ internal static partial class WidgetSessionChecks
             path.Name.StartsWith("propig-bucket-check-", StringComparison.Ordinal) && !path.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
             File.ReadAllText(Path.Combine(path.FullName, BucketFixtureMarker)) == path.Name,
             "Bucket checks require their own temporary profile on an unswitched desktop.");
-        var emulator = phase is "cloud" or "offline" or "other";
+        var emulator = phase is "cloud" or "offline" or "other" or "denied";
         var fixture = emulator ? JsonSerializer.Deserialize<BucketFixture>(File.ReadAllText(Path.Combine(profile, "bucket-fixture.json"))) : null;
         Check(emulator ? fixture is { Token.Length: > 0 } && TodoFirestore.ValidId(fixture.Uid) &&
             Uri.TryCreate(fixture.Origin, UriKind.Absolute, out var uri) && uri is
                 { Host: "127.0.0.1", Scheme: "http", AbsolutePath: "/", Query: "", UserInfo: "", Fragment: "" }
-            : phase is "open" or "restore" or "guest", "Only an isolated fixture or dedicated loopback emulator is allowed.");
+            : phase is "open" or "restore" or "guest" or "corrupt", "Only an isolated fixture or dedicated loopback emulator is allowed.");
         var uid = fixture?.Uid ?? FixtureUid;
         var layout = new WidgetLayoutStore(profile, null);
         var entry = WidgetEntry.ForSurface(DesktopSurface.Bucket);
@@ -89,7 +89,12 @@ internal static partial class WidgetSessionChecks
                 placement.ScalePercent = 125;
             });
         }
-        if (phase is "open" or "cloud" or "other")
+        if (phase == "corrupt")
+        {
+            var cache = Path.Combine(profile, "bucket-native-v1", PublicWidgetView.AccountProfileName(uid) + ".json");
+            File.WriteAllText(cache, "{\"Owner\":\"other-uid\",\"Snapshot\":null}");
+        }
+        if (phase is "open" or "cloud" or "other" or "corrupt" or "denied")
             File.WriteAllBytes(Path.Combine(profile, "session.bin"), ProtectedData.Protect(
                 JsonSerializer.SerializeToUtf8Bytes(new Session(uid, "synthetic-bucket-refresh")), null, DataProtectionScope.CurrentUser));
         using var offline = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
@@ -109,7 +114,7 @@ internal static partial class WidgetSessionChecks
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 app.Resources.MergedDictionaries.Add(new() { Source = new("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
                 if (phase == "open") ServeBucketEditor(uid);
-                using var transport = new MemoTestTransport { Offline = phase is not ("cloud" or "other") };
+                using var transport = new MemoTestTransport { Offline = phase is not ("cloud" or "other" or "denied") };
                 TaskCompletionSource<string>? heldToken = null;
                 var requestedOldToken = false;
                 var opens = 0;
@@ -153,6 +158,19 @@ internal static partial class WidgetSessionChecks
                         var view = BucketView(opened);
                         Check(!Visuals<WebView2>(opened).Any(), "The resident bucket window must use WPF.");
                         if (phase is "open" or "restore") await CheckOfflineBucket(app, controller, opened, view, profile, uid, phase);
+                        if (phase == "corrupt")
+                        {
+                            Check(BucketText(view, "이 PC에 저장된 목록을 읽지 못했어요") && !BucketText(view, BucketSampleTitle),
+                                "A cache with a different owner must open the disconnected notice without displaying its data.");
+                            Console.WriteLine("PASS mismatched bucket cache owner produces a recoverable offline notice.");
+                        }
+                        if (phase == "denied")
+                        {
+                            await WaitFor(() => BucketText(view, "계정 연결을 다시 확인해 주세요"), "The server's permission refusal must reach the window.");
+                            Check(!BucketText(view, "웹 재연결 목표") && new BucketCache(profile, uid).Read() == null,
+                                "An authenticated denial must remove visible and cached records for the denied account.");
+                            Console.WriteLine("PASS actual demo permission denial hides the old view and atomically clears its cached records.");
+                        }
                         if (phase == "offline")
                         {
                             Check(!opened.IsActive && BucketText(view, "웹 재연결 목표") && !BucketText(view, "처음 웹 목표") &&

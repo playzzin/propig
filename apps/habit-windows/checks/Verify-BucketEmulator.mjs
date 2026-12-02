@@ -29,9 +29,9 @@ async function account(label) {
     categories: collection(db, 'users', user.uid, 'bucketListCategories') };
 }
 
-async function windows(phase, user, interact) {
+async function windows(phase, user, interact, sender = user) {
   await writeFile(join(profile, 'bucket-fixture.json'), JSON.stringify({
-    Uid: user.uid, Origin: `http://127.0.0.1:${firestorePort}`, Token: await user.getIdToken(),
+    Uid: user.uid, Origin: `http://127.0.0.1:${firestorePort}`, Token: await sender.getIdToken(),
   }));
   const child = spawn(dotnet, [resolve(dll), '--widget-bucket-on-desktop', phase, profile], { stdio: 'inherit', windowsHide: true });
   const exited = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); });
@@ -81,6 +81,7 @@ try {
   });
   await windows('offline', first.user);
   await windows('other', other.user);
+  await windows('denied', first.user, null, other.user);
   assert.deepEqual((await getDocsFromServer(first.items)).docs.map(doc => doc.id), ['after-reconnect']);
   assert.deepEqual((await getDocFromServer(final)).data().extraWebField, originalFields);
   assert.equal((await getDocFromServer(category)).data().label, '바뀐 웹 분류');

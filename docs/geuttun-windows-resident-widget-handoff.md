@@ -92,7 +92,7 @@ AI 사용량은 계정 전용 카탈로그·트레이·AI 패널의 같은 배�
 node apps/habit-windows/checks/Verify-BucketEmulator.mjs <dotnet.exe> <ProPig.WidgetChecks.dll> <auth-port> <firestore-port>
 ```
 
-이 검사는 `demo-propig-bucket`과 기존 소유자 규칙을 적용한 `pppp` 데이터베이스에서 실제 Firebase 웹 SDK가 기록한 항목·분류가 열린 WPF 창에 반영되는지 확인한다. 웹 수정·삭제와 연결 중단·재개, 새 프로세스의 오프라인 복원, 두 계정의 캐시 분리와 같은 UID의 이전 토큰 응답 폐기를 검증한다. 웹 SDK로 다시 읽어 기존 필드와 문서 ID도 확인한다.
+이 검사는 `demo-propig-bucket`과 기존 소유자 규칙을 적용한 `pppp` 데이터베이스에서 실제 Firebase 웹 SDK가 기록한 항목·분류가 열린 WPF 창에 반영되는지 확인한다. 웹 수정·삭제와 연결 중단·재개, 새 프로세스의 오프라인 복원, 두 계정의 캐시 분리와 같은 UID의 이전 토큰 응답 폐기를 검증한다. 권한을 거부당하면 표시와 캐시가 비워지고, 소유자가 일치하지 않는 로컬 파일을 만나면 목록 없이 다시 연결할 수 있다. 웹 SDK로 다시 읽어 기존 필드와 문서 ID도 확인한다.
 
 ## 상주 성능 재현
 
