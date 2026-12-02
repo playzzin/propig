@@ -17,7 +17,7 @@ internal static class WindowsControlChecks
 {
     private const string Firestore = "http://127.0.0.1:8191";
     private const string Auth = "http://127.0.0.1:19174";
-    private const string Database = "projects/demo-propig-devices/databases/pppp";
+    private const string DefaultProject = "demo-propig-devices";
 
     internal static void Run(string root)
     {
@@ -48,6 +48,11 @@ internal static class WindowsControlChecks
         var uid = (string)settings["uid"]!;
         var refresh = (string)settings["refresh"]!;
         var id = Guid.ParseExact((string)settings["device"]!, "N");
+        // The browser round trip shares the web app's local demo project; only demo-* projects are accepted.
+        var project = (string?)settings["project"] ?? DefaultProject;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(project, "^demo-[a-z0-9-]{1,40}$"))
+            throw new InvalidOperationException("Fixture project must be a demo-* emulator project.");
+        var database = "projects/" + project + "/databases/pppp";
         var profile = Path.Combine(root, "profile");
         Directory.CreateDirectory(profile);
         using var wire = new Wire();
@@ -61,7 +66,7 @@ internal static class WindowsControlChecks
             runWindowsControls: async (_, guard, run, ct) =>
             {
                 var token = await Get<FirebaseHabits>(controller!, "firebase").WidgetTokenAsync(null, guard, ct);
-                try { await run(new WindowsControlRest(http, Firestore, Database, token, guard, ct)); }
+                try { await run(new WindowsControlRest(http, Firestore, database, token, guard, ct)); }
                 catch (Exception error) { Console.Error.WriteLine(error); throw; }
             },
             refreshResponse: (token, ct) => http.PostAsync(Auth + "/securetoken.googleapis.com/v1/token?key=demo-key",
@@ -77,7 +82,7 @@ internal static class WindowsControlChecks
         var first = !File.Exists(Path.Combine(profile, "widget-state.json"));
         Set(controller, "choices", store.Preferences(choices =>
         {
-            choices.PcDevices[uid] = new PcDeviceLink { Id = id };
+            choices.PcDevices[uid] = new PcDeviceLink { Id = id, Alias = (string?)settings["alias"] };
             if (first) { choices.Theme = WidgetTheme.Minimal; choices.AccentId = "rose"; }
         }));
         if (first) store.ReadOrUpdate(layout => layout.SetOpen("calendar", uid, true));
