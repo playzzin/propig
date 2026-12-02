@@ -30,6 +30,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.propig.app.R
+import com.propig.app.widget.AndroidWidgetContract
 import com.propig.app.widget.SummaryView
 import com.propig.app.widget.WidgetGraph
 import com.propig.app.widget.WidgetKind
@@ -44,12 +45,18 @@ class SummaryGlanceWidget : GeuttunWidget(WidgetKind.SUMMARY) {
     override fun Content(context: Context, appWidgetId: Int, size: WidgetSize, revision: Long) {
         val config = WidgetStore(context).config(appWidgetId)
         SummaryContent(context, WidgetPalettes.of(context, config), size, WidgetRepository.summaryState(context),
-            WidgetLogic.today(WidgetGraph.clock()))
+            WidgetLogic.today(WidgetGraph.clock()), config.sections(WidgetKind.SUMMARY))
     }
 }
 
 @Composable
-fun SummaryContent(context: Context, palette: WidgetPalette, size: WidgetSize, state: WidgetState<SummaryView>, today: String) {
+fun SummaryContent(
+    context: Context, palette: WidgetPalette, size: WidgetSize, state: WidgetState<SummaryView>, today: String,
+    sections: List<String> = AndroidWidgetContract.items(WidgetKind.SUMMARY),
+) {
+    // Sections chosen on the web control tower (`items`): to-dos, habits, or neither.
+    val showTodo = "todo" in sections
+    val showHabit = "habit" in sections
     val open = WidgetActions.openApp(context)
     val retry = WidgetActions.refresh(setOf("todo", "habit"))
     val ready = state as? WidgetState.Ready<SummaryView>
@@ -57,12 +64,17 @@ fun SummaryContent(context: Context, palette: WidgetPalette, size: WidgetSize, s
     WidgetFrame(palette, "오늘 요약 위젯") {
         if (size == WidgetSize.SMALL) {
             if (counts != null) {
+                val spoken = listOfNotNull(
+                    "오늘 할 일 ${counts.todoDone}/${counts.todoTotal}".takeIf { showTodo },
+                    "습관 ${counts.habitDone}/${counts.habitTotal}".takeIf { showHabit },
+                ).joinToString(", ").ifEmpty { "표시할 항목 없음" }
                 Row(modifier = GlanceModifier.fillMaxSize().clickable(open)
-                    .semantics { contentDescription = "오늘 할 일 ${counts.todoDone}/${counts.todoTotal}, 습관 ${counts.habitDone}/${counts.habitTotal} 완료" },
+                    .semantics { contentDescription = "오늘 요약 $spoken" },
                     verticalAlignment = Alignment.CenterVertically) {
-                    MiniStat(palette, "할 일", "${counts.todoDone}/${counts.todoTotal}")
-                    Spacer(GlanceModifier.width(12.dp))
-                    MiniStat(palette, "습관", "${counts.habitDone}/${counts.habitTotal}")
+                    if (showTodo) MiniStat(palette, "할 일", "${counts.todoDone}/${counts.todoTotal}")
+                    if (showTodo && showHabit) Spacer(GlanceModifier.width(12.dp))
+                    if (showHabit) MiniStat(palette, "습관", "${counts.habitDone}/${counts.habitTotal}")
+                    if (!showTodo && !showHabit) Text("표시할 항목 없음", maxLines = 1, style = TextStyle(color = palette.textSecondary, fontSize = 12.sp))
                 }
             } else StateScreen(palette, state, compact = true, open = open, retry = retry)
             return@WidgetFrame
@@ -73,18 +85,24 @@ fun SummaryContent(context: Context, palette: WidgetPalette, size: WidgetSize, s
         val view = ready!!.data
         // Frame padding 8dp each side, block padding 4dp each side.
         val full = LocalSize.current.width - 24.dp
-        if (size == WidgetSize.WIDE) {
+        if (!showTodo && !showHabit) {
+            EmptyMessage(palette, "표시할 항목이 없어요")
+        } else if (size == WidgetSize.WIDE) {
+            val both = showTodo && showHabit
+            val bar = if (both) (full - 16.dp) / 2 else full
             Row(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
-                StatBlock(palette, "할 일", view.counts.todoDone, view.counts.todoTotal, open, GlanceModifier.defaultWeight(), (full - 16.dp) / 2)
-                Spacer(GlanceModifier.width(8.dp))
-                StatBlock(palette, "습관", view.counts.habitDone, view.counts.habitTotal, open, GlanceModifier.defaultWeight(), (full - 16.dp) / 2)
+                if (showTodo) StatBlock(palette, "할 일", view.counts.todoDone, view.counts.todoTotal, open, GlanceModifier.defaultWeight(), bar)
+                if (both) Spacer(GlanceModifier.width(8.dp))
+                if (showHabit) StatBlock(palette, "습관", view.counts.habitDone, view.counts.habitTotal, open, GlanceModifier.defaultWeight(), bar)
             }
         } else {
-            StatBlock(palette, "할 일", view.counts.todoDone, view.counts.todoTotal, open, GlanceModifier.fillMaxWidth(), full)
-            StatBlock(palette, "습관", view.counts.habitDone, view.counts.habitTotal, open, GlanceModifier.fillMaxWidth(), full)
+            if (showTodo) StatBlock(palette, "할 일", view.counts.todoDone, view.counts.todoTotal, open, GlanceModifier.fillMaxWidth(), full)
+            if (showHabit) StatBlock(palette, "습관", view.counts.habitDone, view.counts.habitTotal, open, GlanceModifier.fillMaxWidth(), full)
             if (size == WidgetSize.LARGE) {
-                val rows = view.openTodos.take(4).map { Triple("t" + it.taskId + it.dateKey, it.title, WidgetActions.toggleTodo(it.taskId, it.dateKey, true)) } +
-                    view.openHabits.take(4).map { Triple("h" + it.id, it.name, WidgetActions.toggleHabit(it.id, today, true)) }
+                val todoRows = if (showTodo) view.openTodos.take(4) else emptyList()
+                val habitRows = if (showHabit) view.openHabits.take(4) else emptyList()
+                val rows = todoRows.map { Triple("t" + it.taskId + it.dateKey, it.title, WidgetActions.toggleTodo(it.taskId, it.dateKey, true)) } +
+                    habitRows.map { Triple("h" + it.id, it.name, WidgetActions.toggleHabit(it.id, today, true)) }
                 if (rows.isEmpty()) {
                     EmptyMessage(palette, "오늘 남은 일이 없어요")
                 } else {

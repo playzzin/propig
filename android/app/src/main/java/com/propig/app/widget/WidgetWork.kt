@@ -20,6 +20,7 @@ object WidgetWork {
     const val MIDNIGHT = "geuttun-widgets-midnight"
     const val FLUSH = "geuttun-widgets-flush"
     const val ACCOUNT = "geuttun-widgets-account"
+    const val SETTINGS = "geuttun-widgets-settings"
     private const val REFRESH = "geuttun-widgets-refresh-"
     const val KEY_SCOPES = "scopes"
 
@@ -55,6 +56,19 @@ object WidgetWork {
         WorkManager.getInstance(context).enqueueUniqueWork(ACCOUNT, ExistingWorkPolicy.REPLACE, request)
     }
 
+    /**
+     * Applies the web control tower's open change requests for this device (stage 4): a `settings` push, the periodic
+     * refresh, app and widget start, sign-in. Waits for a network, so it also runs on reconnect. A run already going
+     * is followed by another one, so a request created meanwhile is not missed.
+     */
+    fun settings(context: Context) {
+        val request = OneTimeWorkRequestBuilder<SettingsWorker>()
+            .setConstraints(online)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(SETTINGS, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
     /** The 15-minute fallback refresh and the midnight roll-over, while at least one widget is placed. */
     fun schedule(context: Context) {
         val manager = WorkManager.getInstance(context)
@@ -87,6 +101,8 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         if (WidgetStore(applicationContext).allPending().isNotEmpty()) WidgetWork.flush(applicationContext)
         val retry = WidgetRepository.refresh(applicationContext, scopes)
         DeviceRegistry.syncIfDue(applicationContext)
+        // The periodic run (all scopes) also picks up change requests a missed push left waiting.
+        if (scopes.containsAll(RefreshScopes.ALL_DATA)) WidgetWork.settings(applicationContext)
         return if (retry && runAttemptCount < 3) Result.retry() else Result.success()
     }
 }
@@ -108,8 +124,20 @@ class MidnightWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
 class AccountWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        // Results saved before a sign-out or a lost reply are settled first; the forced upload then cannot replace an
+        // applied result with older local values (widgets with an unsettled result are skipped by the upload).
+        ChangeApplier.run(applicationContext)
         val synced = DeviceRegistry.sync(applicationContext, force = true)
         val registered = PushRegistration.register(applicationContext)
+        if (synced) WidgetWork.settings(applicationContext)
         return if ((!synced || !registered) && runAttemptCount < 5) Result.retry() else Result.success()
+    }
+}
+
+/** Applies open change requests ([ChangeApplier]); retried with backoff after a network error. */
+class SettingsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val report = ChangeApplier.run(applicationContext)
+        return if (report.retry && runAttemptCount < 5) Result.retry() else Result.success()
     }
 }

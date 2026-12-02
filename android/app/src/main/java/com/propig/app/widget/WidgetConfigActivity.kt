@@ -239,13 +239,18 @@ class WidgetConfigActivity : AppCompatActivity() {
     }
 
     private fun save() {
-        val saved = WidgetConfig(
+        val stored = store.config(appWidgetId)
+        // Picking 휴대폰 배경색 here is the newest explicit choice: it drops the web's widget theme override, which
+        // the phone's colours would not show anyway. The web's sections (items) stay.
+        val override = if (theme == WidgetTheme.DEVICE && stored.theme != WidgetTheme.DEVICE) ThemeChoice() else stored.themeOverride
+        val saved = stored.copy(
             theme = theme,
             opacity = opacity,
             habits = if (kind == WidgetKind.HABIT) habits?.toList() else null,
             memoId = if (kind == WidgetKind.MEMO) memoId else null,
             marketHidden = if (kind == WidgetKind.MARKET) marketHidden?.toList() else null,
             marketLimit = if (kind == WidgetKind.MARKET) marketLimit else 0,
+            themeOverride = override,
         )
         store.putConfig(appWidgetId, saved)
         setResult(Activity.RESULT_OK, resultIntent())

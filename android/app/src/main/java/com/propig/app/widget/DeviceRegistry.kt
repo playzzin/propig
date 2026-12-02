@@ -2,13 +2,12 @@ package com.propig.app.widget
 
 import android.content.Context
 import android.os.Build
-import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.google.firebase.messaging.FirebaseMessaging
 import com.propig.app.BuildConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,9 +52,18 @@ data class WidgetInstance(val kind: WidgetKind, val appWidgetId: Int, val widthD
             return "size-${columns}x$rows"
         }
 
-    /** Fields allowed by `validDeviceWidget` in firestore.rules. */
-    fun fields(version: Long): Map<String, Any?> = mapOf(
-        "schemaVersion" to 1,
+    /** Shown sections ([AndroidWidgetContract.items]); the launcher size and the local colours are not reported. */
+    val items: List<String> get() = config.sections(kind)
+
+    /**
+     * Fields allowed by `validDeviceWidget` in firestore.rules. schemaVersion 2: this app keeps the web's theme
+     * override, so a stage-1 writer can never replace the copy with an empty one.
+     */
+    fun fields(version: Long): Map<String, Any?> = content() + mapOf("version" to version, "updatedAt" to FieldValue.serverTimestamp())
+
+    /** The copy without its version and time, to compare with what the server has. */
+    fun content(): Map<String, Any?> = mapOf(
+        "schemaVersion" to AndroidWidgetContract.COPY_SCHEMA,
         "kind" to kind.id,
         "monitor" to null,
         "x" to 0, "y" to 0,
@@ -64,20 +72,18 @@ data class WidgetInstance(val kind: WidgetKind, val appWidgetId: Int, val widthD
         "locked" to false,
         "opacity" to config.opacity.coerceIn(10, 100),
         "scale" to 100,
-        "items" to listOf(sizeToken, "theme-" + config.theme.id),
-        "themeOverride" to emptyMap<String, Any>(),
-        "version" to version,
-        "updatedAt" to FieldValue.serverTimestamp(),
+        "items" to items,
+        "themeOverride" to config.themeOverride.toMap(),
     )
 
     fun signature(): JSONObject = JSONObject().put("id", documentId).put("kind", kind.id).put("w", widthDp).put("h", heightDp)
-        .put("opacity", config.opacity).put("theme", config.theme.id)
+        .put("opacity", config.opacity).put("items", JSONArray(items)).put("override", config.themeOverride.toJson())
 }
 
 /** Registers this install under the account and mirrors the placed widgets (see docs/geuttun-android-widgets.md). */
 object DeviceRegistry {
     private const val RESYNC_MS = 6 * 3_600_000L
-    private val CAPABILITIES = listOf("dashboard", "home-widgets", "push")
+    private val CAPABILITIES = listOf("dashboard", "home-widgets", "push", AndroidWidgetContract.WIDGET_THEME_CAPABILITY)
 
     fun appVersion(): String = BuildConfig.VERSION_NAME.filter { it.isLetterOrDigit() || it in ".+-" }.take(32).ifEmpty { "0" }
 
@@ -103,11 +109,16 @@ object DeviceRegistry {
     suspend fun syncIfDue(context: Context): Boolean = sync(context, force = false)
 
     /** Uploads the device entry and widget copies. Returns false when it should be retried. */
-    suspend fun sync(context: Context, force: Boolean): Boolean {
+    suspend fun sync(context: Context, force: Boolean): Boolean = RemoteSync.mutex.withLock { syncLocked(context, force) }
+
+    /** [sync] for a caller that already holds [RemoteSync.mutex] (the settings apply loop). */
+    internal suspend fun syncLocked(context: Context, force: Boolean): Boolean {
         val app = context.applicationContext
         val uid = WidgetGraph.uid(app) ?: return true
         val deviceId = DeviceIdentity.get(app, uid)
-        val instances = WidgetUpdater.instances(app).take(64)
+        val instances = WidgetGraph.instances(app).take(64)
+        // A widget whose request result is still on its way is uploaded only by that result's commit.
+        val pendingResults = WidgetStore(app).journal(uid).mapNotNull { it.widgetId }.toSet()
         val signature = JSONObject().put("device", deviceId).put("app", appVersion())
             .put("widgets", JSONArray(instances.map { it.signature() })).toString()
         val prefs = DeviceIdentity.prefs(app)
@@ -115,7 +126,7 @@ object DeviceRegistry {
         val now = System.currentTimeMillis()
         if (!force && last?.optString("sig") == signature && now - last.optLong("at") < RESYNC_MS) return true
         return try {
-            timed(30_000) { upload(uid, deviceId, instances) }
+            timed(30_000) { upload(uid, deviceId, instances, pendingResults) }
             prefs.edit().putString("sync.$uid", JSONObject().put("sig", signature).put("at", now).toString()).apply()
             true
         } catch (error: CancellationException) {
@@ -125,27 +136,36 @@ object DeviceRegistry {
         }
     }
 
-    private suspend fun upload(uid: String, deviceId: String, instances: List<WidgetInstance>) {
-        val db = FirebaseFirestore.getInstance(FirebaseApp.getInstance(), FirestoreWidgetSource.DATABASE)
+    private suspend fun upload(uid: String, deviceId: String, instances: List<WidgetInstance>, pendingResults: Set<String>) {
+        val db = WidgetGraph.firestore()
         val device = db.collection("users").document(uid).collection("devices").document(deviceId)
         val exists = device.get(Source.SERVER).await().exists()
         val existing = if (exists) device.collection("widgets").get(Source.SERVER).await().documents.associateBy { it.id } else emptyMap()
         val batch = db.batch()
-        val fields = documentFields(instances.size)
+        val current = instances.map { it.documentId }.toSet()
+        val removed = existing.keys - current - pendingResults
+        // schemaVersion 2 copies may only be removed in a commit that stamps widgetSyncAt (firestore.rules).
+        val fields = documentFields(instances.size) + (if (removed.isNotEmpty()) mapOf("widgetSyncAt" to FieldValue.serverTimestamp()) else emptyMap())
         if (exists) batch.update(device, fields) else batch.set(device, fields + ("createdAt" to FieldValue.serverTimestamp()))
         for (instance in instances) {
+            if (instance.documentId in pendingResults) continue
             val previous = existing[instance.documentId]
             val version = previous?.getLong("version") ?: 0
-            val unchanged = previous != null && previous.getString("kind") == instance.kind.id &&
-                previous.getLong("width")?.toInt() == instance.widthDp.coerceIn(1, 20_000) &&
-                previous.getLong("height")?.toInt() == instance.heightDp.coerceIn(1, 20_000) &&
-                previous.getLong("opacity")?.toInt() == instance.config.opacity &&
-                previous.get("items") == listOf(instance.sizeToken, "theme-" + instance.config.theme.id)
-            if (!unchanged) batch.set(device.collection("widgets").document(instance.documentId), instance.fields(version + 1))
+            if (previous == null || !sameCopy(previous.data.orEmpty(), instance.content())) {
+                batch.set(device.collection("widgets").document(instance.documentId), instance.fields(version + 1))
+            }
         }
-        val current = instances.map { it.documentId }.toSet()
-        for (id in existing.keys - current) batch.delete(device.collection("widgets").document(id))
+        for (id in removed) batch.delete(device.collection("widgets").document(id))
         batch.commit().await()
+    }
+
+    /** True when the stored copy already has [content] (numbers compared by value: Firestore returns Long). */
+    internal fun sameCopy(stored: Map<String, Any?>, content: Map<String, Any?>): Boolean = content.all { (key, value) ->
+        val other = stored[key]
+        when {
+            value is Number && other is Number -> value.toDouble() == other.toDouble()
+            else -> value == other
+        }
     }
 }
 
@@ -166,6 +186,7 @@ object PushRegistration {
     suspend fun register(context: Context): Boolean {
         val app = context.applicationContext
         val uid = WidgetGraph.uid(app) ?: return true
+        if (!WidgetGraph.pushEnabled) return true
         return try {
             val token = timed(20_000) { FirebaseMessaging.getInstance().token.await() }
             val deviceId = DeviceIdentity.get(app, uid)
@@ -174,8 +195,7 @@ object PushRegistration {
             val now = System.currentTimeMillis()
             if (saved?.optString("token") == token && saved.optString("device") == deviceId && now - saved.optLong("at") < RESEND_MS) return true
             timed(20_000) {
-                FirebaseFirestore.getInstance(FirebaseApp.getInstance(), FirestoreWidgetSource.DATABASE)
-                    .collection("users").document(uid).collection("pushTargets").document(deviceId).set(fields(token)).await()
+                WidgetGraph.firestore().collection("users").document(uid).collection("pushTargets").document(deviceId).set(fields(token)).await()
             }
             prefs.edit().putString("push.$uid", JSONObject().put("token", token).put("device", deviceId).put("at", now).toString()).apply()
             true
@@ -193,7 +213,7 @@ object PushRegistration {
         if (deviceId != null) {
             runCatching {
                 timed(5_000) {
-                    FirebaseFirestore.getInstance(FirebaseApp.getInstance(), FirestoreWidgetSource.DATABASE)
+                    WidgetGraph.firestore()
                         .collection("users").document(uid).collection("pushTargets").document(deviceId).delete().await()
                 }
             }

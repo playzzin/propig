@@ -34,6 +34,11 @@ object RefreshScopes {
     val KNOWN = setOf("todo", "habit", "memo", "summary", "weather", "market")
     val ALL_DATA = setOf("todo", "habit", "memo", "weather", "market")
 
+    /** `settings`: apply this device's open change requests (not a data scope). */
+    const val SETTINGS = "settings"
+
+    fun settings(raw: String?): Boolean = raw?.split(',')?.any { it.trim() == SETTINGS } == true
+
     /** Parses `todo,habit` into the data scopes to read. Unknown names are dropped; an empty result means nothing. */
     fun parse(raw: String?): Set<String> {
         if (raw.isNullOrBlank()) return emptySet()

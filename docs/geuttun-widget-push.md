@@ -25,7 +25,8 @@
 ```
 
 - `notification`은 보내지 않는다. 사용자 내용(할 일 제목, 메모 본문, 지역 이름, 종목)과 uid는 넣지 않는다.
-- `scopes`는 `todo,habit,memo,summary,weather,market` 중 일부를 이 순서로, 쉼표로 이어 보낸다. 앱은 모르는 값을 무시한다.
+- `scopes`는 `todo,habit,memo,summary,weather,market,settings` 중 일부를 이 순서로, 쉼표로 이어 보낸다. 앱은 모르는 값을 무시한다(구버전 앱은 `settings`를 무시한다).
+- `settings`(4단계-C)는 데이터 범위가 아니라 ‘이 기기의 열린 변경 요청을 적용하라’는 뜻이다. 요청 대상 기기의 `pushTargets/{deviceId}`에만 간다. 같은 사용자의 다른 기기는 같은 묶음에 데이터 범위가 있을 때만 그 범위를 받는다. 요청 ID·변경 내용은 싣지 않는다.
 - `at`은 서버가 보낸 시각(epoch ms, 문자열)이다. FCM data 값은 모두 문자열이다.
 - 우선순위는 `normal`, 보관 기간은 6시간이다. 기기가 꺼져 있어도 메시지가 쌓이지 않도록 서버 쪽에서 묶어 보낸다. `collapseKey`는 쓰지 않는다(묶인 메시지의 범위가 사라지지 않게).
 
@@ -38,13 +39,14 @@
 | `users/{uid}/stickyNotes/{noteId}` — 변경 전이나 후가 고정 메모(`isPinned: true`)일 때만 | `memo` |
 | `users/{uid}/propigStore/marketView` (관심 종목·차트 설정) | `market` |
 | `users/{uid}/pcWidgetSettings/weather` (날씨 지역) | `weather` |
+| `users/{uid}/devices/{deviceId}/changeRequests/{id}` — 요청이 새로 `pending`이 되고 기기 문서 `kind`가 `android`일 때만 | `settings` (그 기기에만) |
 
 생성·수정·삭제가 모두 해당한다. 고정하지 않은 메모를 고칠 때는 함수는 실행되지만 푸시는 보내지 않는다.
 
 ## 묶음 전송과 정리
 
 - 함수: `functions/src/geuttunWidgetPush.ts`(로직), `functions/src/triggers/geuttunWidgetPush.ts`(배포 단위).
-- 사용자별 상태는 서버 전용 컬렉션 `geuttunWidgetPushQueue/{uid}`(`lastSentAt`, `pendingScopes`, `dueAt`, `attempts`)에 둔다. 규칙상 사용자·관리자 모두 읽기·쓰기 불가이며 Admin SDK만 쓴다.
+- 사용자별 상태는 서버 전용 컬렉션 `geuttunWidgetPushQueue/{uid}`(`lastSentAt`, `pendingScopes`, `settingsDevices`, `dueAt`, `attempts`)에 둔다. `settingsDevices`는 `settings`를 받을 기기 ID 목록(최대 20개)이고, 묶음·재시도 때 범위와 함께 합쳐진다. 규칙상 사용자·관리자 모두 읽기·쓰기 불가이며 Admin SDK만 쓴다.
 - 30초 창: 조용하던 사용자의 첫 변경은 **즉시** 보낸다. 그 뒤 30초 안의 변경은 범위를 합쳐 두었다가, 창이 끝나면 1분마다 도는 `flushGeuttunWidgetPush`가 **한 번** 보낸다. 따라서 한 사용자에게는 30초에 최대 한 번, 몰아친 변경의 마지막 반영은 늦어도 약 90초 안에 간다.
 - 상태 갱신은 트랜잭션이라 동시에 들어온 변경이나 겹친 스케줄 실행도 한 번만 보낸다.
 - 스케줄 실행은 시작 시각으로 대상을 찾되, 각 사용자를 실제로 처리하는 시각을 `lastSentAt`으로 기록한다. 앞 사용자의 전송이 오래 걸려도 다음 사용자의 30초 간격이 유지된다.
@@ -70,7 +72,7 @@ firebase emulators:exec --only firestore --project demo-propig-push --config <�
   "node scripts/verify-geuttun-widget-push-emulator.mjs"     # 저장소 루트에서 실행
 ```
 
-검사 항목: 본인 읽기·쓰기·삭제 허용, 다른 계정 거부, 관리자 읽기·목록·쓰기·삭제 거부, 금지 필드·형식(플랫폼, 토큰, 앱 버전, 서버 시각, deviceId) 거부, 큐 서버 전용, scopes 계산(고정 메모만), 첫 변경 즉시 전송, 30초 안 변경 묶음, 동시 스케줄 실행 1회 처리, 등록 해제 토큰 삭제, 새로 쓴 토큰·일시 오류 토큰 유지, 즉시 전송 예외·예약 전송 예외·기기별 일시 오류의 재예약과 다음 실행 처리, 재시도 간격(30·60·120초)과 상한 뒤 폐기, 45초 걸린 스케줄 실행 뒤에도 사용자별 30초 간격 유지, 메시지가 data 전용이고 사용자 내용이 없음, 기기 수 상한.
+검사 항목: 본인 읽기·쓰기·삭제 허용, 다른 계정 거부, 관리자 읽기·목록·쓰기·삭제 거부, 금지 필드·형식(플랫폼, 토큰, 앱 버전, 서버 시각, deviceId) 거부, 큐 서버 전용, scopes 계산(고정 메모만), 첫 변경 즉시 전송, 30초 안 변경 묶음, 동시 스케줄 실행 1회 처리, 등록 해제 토큰 삭제, 새로 쓴 토큰·일시 오류 토큰 유지, 즉시 전송 예외·예약 전송 예외·기기별 일시 오류의 재예약과 다음 실행 처리, 재시도 간격(30·60·120초)과 상한 뒤 폐기, 45초 걸린 스케줄 실행 뒤에도 사용자별 30초 간격 유지, 메시지가 data 전용이고 사용자 내용이 없음, 기기 수 상한. 4단계-C `settings`: 새 `pending` 요청은 그 Android 기기에만 `settings`를 보냄, 다른 전이·Windows 기기·잘못된 기기 ID는 무시, 창 안에서 데이터 범위와 합쳐도 `settings`는 요청 기기에만, 일시 오류 재시도가 기기 목록을 유지, 등록 해제 토큰 삭제, 대상 없는 기기는 보내지 않음, 요청 내용 없음.
 
 ## 운영 배포 때 필요한 것
 
@@ -79,7 +81,7 @@ firebase emulators:exec --only firestore --project demo-propig-push --config <�
 1. **Firestore 규칙**: `firebase deploy --only firestore:rules`. 앱이 토큰을 쓰기 전에 먼저 배포해야 한다. 이전 규칙에서는 `pushTargets`가 사용자 하위 데이터 일반 규칙을 타서 형식 검사 없이 쓰이고 운영 관리자도 토큰을 읽을 수 있다.
 2. **Functions**: 이름을 지정해 배포한다(`docs/release-safety-boundaries.md`).
    ```bash
-   firebase deploy --only functions:geuttunWidgetPushHabit,functions:geuttunWidgetPushTodo,functions:geuttunWidgetPushMemo,functions:geuttunWidgetPushMarket,functions:geuttunWidgetPushWeather,functions:flushGeuttunWidgetPush
+   firebase deploy --only functions:geuttunWidgetPushHabit,functions:geuttunWidgetPushTodo,functions:geuttunWidgetPushMemo,functions:geuttunWidgetPushMarket,functions:geuttunWidgetPushWeather,functions:geuttunWidgetPushSettings,functions:flushGeuttunWidgetPush
    ```
    - 트리거는 `pppp` 데이터베이스, `asia-northeast3` 지역(기존 Video Studio 트리거와 같다)이다. Firestore 트리거와 스케줄 함수에는 Eventarc·Cloud Scheduler API와 서비스 에이전트 권한이 필요하다. 같은 종류인 `onVideoStudioJobQueued`·`dispatchMemoReminders`가 운영에 배포되어 있다면 이미 갖춰져 있지만, 처음 배포할 때 콘솔에서 확인한다.
    - `.github/workflows/firebase-deploy.yml`은 지정한 함수만 배포하므로, 자동 배포에 넣으려면 위 이름을 그 목록에 더하는 별도 변경이 필요하다.

@@ -1,4 +1,4 @@
-# 그뚠앱 Android 홈 위젯 (3단계-A, 3단계-C)
+# 그뚠앱 Android 홈 위젯 (3단계-A, 3단계-C, 4단계-C)
 
 그뚠앱(`android/app`, 패키지 `com.propig.app`)의 홈 화면 위젯을 Jetpack Glance로 다시 만들었다. 원칙은 **보기는 어디서나, 실행은 그 기기에서**다. 앱을 열지 않고 홈 화면에서 보고, 한 번 눌러 기록한다.
 
@@ -30,6 +30,17 @@
 - **화면**: 2×1은 대표 종목 1개(이름·가격·등락), 2×2는 3개(이름·등락), 4×2는 5개(이름·가격·등락)와 조회 시각, 4×4는 전체 목록(종목별 거래일)과 조회 시각이다. 상승은 빨강(`danger`)과 `▲`, 하락은 파랑(`info`)과 `▼`, 보합은 보조 글자색으로 색만으로 구분하지 않는다. 두 색은 `npm run verify:tokens`가 표면 위 AA를 검사하는 쌍이다.
 - **상태**: 로그인 필요, 아직 시세 없음(앱을 열어 주세요), 받지 못함, 표시할 종목 없음, 오래된 시세(받은 지 12시간 초과, 경고색 굵게 `오래된 시세 · 12/4 오후 3:12 기준`), 새 시세 실패, 오프라인. 마지막 시세를 보여 주면서 오프라인·새 시세 실패·오래된 시세를 함께 표시한다(4×2는 첫 표시가 제목 자리에 온다). 평일 09:00~15:30(서울) 밖이면 `장 마감`을 붙인다. 거래소 휴장일은 알 수 없어 평일 휴장일에는 표시하지 않는다. 시세 자체는 금융위원회 일별 종가라 장중에도 실시간이 아니다.
 - **설정**: 표시할 종목(체크 해제한 종목만 숨김으로 저장해 나중에 생긴 종목은 보인다), 최대 표시 개수(크기에 맞게·1·3·5), 테마, 투명도.
+
+## 관제탑 요청 적용 (4단계-C)
+
+그뚠웹 관제탑(`/propig/manage`)이 이 기기·위젯에 보낸 변경 요청을 앱이 적용하고 ‘적용됨’ 또는 사유가 있는 거절을 돌려준다. 계약은 `docs/geuttun-3device-widget-plan.md`의 ‘그뚠앱(Android, 4단계-C)’이 정본이다.
+
+- **받는 것**: 위젯은 표시 항목(`items`)·테마 덮어쓰기(`themeOverride`)·불투명도, 기기는 테마·강조색. 위치·크기와 조합은 `unsupported`, 어휘 밖 항목·40% 미만 불투명도(`Android 위젯은 40~100%`)·테마가 허용하지 않는 강조색은 `invalid`, 버전이 다르면 `conflict`, 7일 지난 대기 요청은 `expired`.
+- **표시 항목**: 오늘 요약 `todo`·`habit`(할 일·습관 블록과 4×4 남은 일), 시계·날씨 `date`·`weather`·`forecast`(날짜 줄, 날씨 줄, 4×4 시간별 예보). 시각은 항상 보인다. 2×2에서 날짜를 숨기면 12시간제의 오전·오후만 날짜 줄에 남는다. 다른 위젯은 고를 항목이 없다.
+- **테마**: 위젯 덮어쓰기 → 기기 → 계정(`geuttunSettings/theme`) 순서. 아무 층도 테마를 정하지 않으면 지금처럼 낮 paper·밤 neon-glass다. 색은 `npm run build:tokens`가 만드는 `ui/GeuttunTokens.kt`(테마별 색과 대비 검사를 통과한 강조색만의 파생 값)에서 읽는다. 웹이 테마를 정하면 ‘휴대폰 배경색’이 그뚠 테마로 바뀌고, 설정 화면에서 다시 휴대폰 배경색을 고르면 그 위젯의 웹 덮어쓰기를 지운다.
+- **흐름**: `ChangeApplier`(`widget/ChangeRequests.kt`)가 `RemoteSync` 잠금 안에서 로컬 편집을 먼저 올리고, 열린 요청을 `requestedAt` 순으로 `applying` → 로컬 적용(요청 ID와 한 commit) → 다시 그리기 → 사본·`applied` 한 트랜잭션으로 처리한다. 재시작·단절 뒤에는 저장한 결과부터 보낸다. 깨우는 곳은 푸시 `settings`, 15분 주기, 앱·위젯 시작, 로그인·재연결(`WidgetWork.settings`).
+- **사본**: `schemaVersion: 2`, `items`는 보이는 구역, `themeOverride`, capabilities에 `widget-theme`. 이전의 `size-*`·`theme-*` 보고 토큰은 뺐다(크기는 `width`/`height`).
+- **계정**: 로컬 저장은 같은 UID·세션일 때만. 저장한 결과는 계정·기기에 묶여 로그아웃 뒤에도 남고, 그 계정이 다시 로그인하면 사본 업로드 전에 정리한다. 로컬 편집이 올라가지 않으면 요청은 대기로 남고, 올라간 뒤 이전 버전 요청은 `conflict`다. 충돌로 되돌릴 때는 그 요청이 바꾼 필드만 되돌려 그 뒤의 사용자 편집을 지킨다. 웹 덮어쓰기는 적용한 계정(`overrideUid`)에만 보이므로 같은 계정 재로그인 뒤에도 남고, 다른 계정에는 보이지 않는다.
 
 ## 크기와 화면
 
@@ -108,7 +119,12 @@ bash scripts/check-android-dashboard-widget.sh android/app/build/outputs/apk/deb
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8194 node scripts/verify-geuttun-android-widgets-emulator.mjs
 # 관심 종목 스냅샷(모의 시세): 순서, 목록 변경, 실패, 키·토큰 없는 전달 값
 node scripts/verify-mobile-market-snapshot.mjs
+# 4단계-C 왕복(Android 에뮬레이터 + Auth 9198·Firestore 8198 에뮬레이터, demo-propig-android-apply). CI Android 작업이 실행한다
+firebase emulators:exec --only auth,firestore --project demo-propig-android-apply --config <설정> \n  "bash scripts/check-android-settings-apply.sh <app-debug.apk> <app-debug-androidTest.apk>"
 ```
+
+- 4단계-C 단위 검사(`ChangeApplierTest`, 규칙과 같은 전이를 따르는 가짜 백엔드): 사본과 한 commit 적용, `requestedAt` 순서, 기기 테마와 `settingsVersion`, 사유별 거절 전부, 올리지 않은 로컬 편집 뒤 `conflict`, 웹 교체·기기 시작 경합, 응답 유실 뒤 두 번 적용하지 않음, 단절 뒤 재시작(7일이 지나도), 대상이 바뀐 저장 결과의 되돌림, 저장 결과 없는 `applying`, 같은 UID 재로그인, 다른 계정 차단, 테마 순서·상속, 팔레트(테마·강조색·투명도), 구역별 다시 그리기, v2 사본, `settings` 푸시, 계정 변경 정리.
+- 왕복(`GeuttunSettingsApplyTest` + `scripts/verify-geuttun-android-apply-emulator.mjs`): 기기 단계마다 별도 프로세스(=앱 재시작). 실제 AppWidgetHost에서 적용한 테마·투명도의 배경색과 날씨 구역 표시를 확인하고 `settings-applied-clock-*.png`를 남긴다. 위젯 데이터 읽기와 FCM 등록은 끄고 `demo-` 프로젝트 에뮬레이터만 쓴다. 디버그 빌드에만 `10.0.2.2` 평문 연결을 허용한다(`src/debug`).
 
 - 시계 검사(`clockShowsTheTimeInEveryHourFormat`): 기기를 12시간제와 24시간제로 바꿔 네 크기마다 시·분 숫자가 잘리지 않고 그려지는지, 오전·오후가 12시간제(2×2 이상)에서만 온전히 보이는지, 2×2 날짜 줄이 짧은 요일로 잘리지 않고 그려지는지 확인하고 `12h-clock-*`, `24h-clock-*` 캡처를 남긴다.
 - 관심 종목 검사(`marketShowsSnapshotStatesAndPush`): 모의 시세 스냅샷을 넣고, `market` 푸시가 목록만 다시 읽어 새 종목은 `시세 없음`, 남은 종목은 시세를 유지하는지 확인한다. 시계를 토요일로 고정해 `장 마감`을 확인하고, 시세 없음·받지 못함·오래된 시세·새 시세 실패·오프라인·로그아웃 4×2 화면과 푸시 뒤 4×4를 라이트/다크로 캡처하고, 위젯을 누르면 `OPEN_MARKET`으로 앱이 열리는지 확인한다(`*-market-*`). 산출물 `geuttun-android-widget-checks`에 모두 70장(위젯 6종 × 4크기 × 라이트/다크 48, 12·24시간제 시계 8, 관심 종목 상태 14).

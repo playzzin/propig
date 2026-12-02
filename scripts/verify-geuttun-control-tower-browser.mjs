@@ -529,6 +529,13 @@ try {
       await page.getByText(/런처가 정하므로 여기서 바꿀 수 없습니다/).waitFor({ timeout: 30_000 });
       assert.equal(await page.locator('svg[role="group"]').count(), 0);
       assert.match(await page.locator('#content-area').innerText(), /지원하지 않는 변경/);
+      // 4단계-C: an Android widget offers only its kind's sections (오늘 요약: 할 일·습관) and opacity from 40%.
+      const summaryOptions = page.locator('form').filter({ has: page.getByRole('heading', { name: '오늘 요약 옵션' }) });
+      await summaryOptions.waitFor();
+      assert.equal(await summaryOptions.getByRole('checkbox', { name: '할 일' }).isChecked(), true);
+      assert.equal(await summaryOptions.getByRole('checkbox', { name: '습관' }).isChecked(), true);
+      assert.equal(await summaryOptions.getByLabel('추가할 항목 키').count(), 0, 'no free-text item keys for Android');
+      assert.equal(await summaryOptions.locator('input[type="range"]').getAttribute('min'), '40');
       await noOverflow(page, 'android detail');
       await contrast(page, 'android detail');
       await shot(page, `device-android-${tag}.png`);

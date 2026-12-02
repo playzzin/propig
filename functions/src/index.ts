@@ -33,5 +33,6 @@ export {
     geuttunWidgetPushMemo,
     geuttunWidgetPushMarket,
     geuttunWidgetPushWeather,
+    geuttunWidgetPushSettings,
     flushGeuttunWidgetPush,
 } from './triggers/geuttunWidgetPush';

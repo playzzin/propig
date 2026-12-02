@@ -125,7 +125,9 @@ class WidgetLogicTest {
             .fields(1)
         assertEquals(setOf("schemaVersion", "kind", "monitor", "x", "y", "width", "height", "layer", "locked", "opacity",
             "scale", "items", "themeOverride", "version", "updatedAt"), fields.keys)
-        assertEquals(listOf("size-4x2", "theme-geuttun"), fields["items"])
+        // Stage 4: items are the shown sections (none for a memo widget); size and local colours are not reported.
+        assertEquals(emptyList<String>(), fields["items"])
+        assertEquals(2, fields["schemaVersion"])
         assertFalse(fields.values.any { it.toString().contains("secret-note") || it.toString().contains("h1") })
         assertEquals("android-12", WidgetInstance(WidgetKind.MEMO, 12, 1, 1, WidgetConfig()).documentId)
     }

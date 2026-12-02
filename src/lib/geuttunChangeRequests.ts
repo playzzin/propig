@@ -51,6 +51,62 @@ export interface WidgetChanges {
 export const ANDROID_WIDGET_CHANGE_KEYS: readonly (keyof WidgetChanges)[] = ['items', 'themeOverride', 'opacity'];
 
 /**
+ * Android widget `items`: the sections a widget shows, from a fixed vocabulary per widget kind.
+ * Kinds not listed have no optional sections and accept only an empty list. 그뚠앱 reports and
+ * applies exactly these tokens (`AndroidWidgetContract` in android/…/widget/RemoteSettings.kt);
+ * any other token is rejected as `invalid`.
+ */
+export const ANDROID_WIDGET_ITEMS: Readonly<Record<string, readonly string[]>> = {
+  summary: ['todo', 'habit'],
+  clock: ['date', 'weather', 'forecast'],
+};
+
+/** Labels for the Android section tokens shown by the control tower. */
+export const ANDROID_WIDGET_ITEM_LABELS: Readonly<Record<string, string>> = {
+  todo: '할 일',
+  habit: '습관',
+  date: '날짜',
+  weather: '날씨',
+  forecast: '시간별 예보',
+};
+
+export function androidWidgetItems(kind: string): readonly string[] {
+  return ANDROID_WIDGET_ITEMS[kind] ?? [];
+}
+
+/** Widget opacity each device kind can draw. The contract range is 10–100; Android widgets start at 40. */
+export const WIDGET_OPACITY_RANGE: Readonly<Record<'windows' | 'android', { min: number; max: number }>> = {
+  windows: { min: 10, max: 100 },
+  android: { min: 40, max: 100 },
+};
+
+/** reasonDetail 그뚠앱 writes when it rejects an opacity below its range. */
+export const ANDROID_OPACITY_REJECT_DETAIL = 'Android 위젯은 40~100%';
+
+/**
+ * Why 그뚠앱 would reject these widget changes, or null when it can apply them. Mirrors the app's
+ * checks so the control tower and the checks agree: position and size are `unsupported`; an item
+ * outside the kind's vocabulary or an opacity below 40 is `invalid`.
+ */
+export function androidWidgetChangeProblem(
+  kind: string,
+  changes: WidgetChanges,
+): { reason: 'unsupported' | 'invalid'; field: string } | null {
+  const unsupported = unsupportedOnAndroid(changes);
+  if (unsupported.length) return { reason: 'unsupported', field: unsupported[0] };
+  if (changes.items !== undefined) {
+    const allowed = androidWidgetItems(kind);
+    if (!changes.items.every(item => allowed.includes(item)) || new Set(changes.items).size !== changes.items.length) {
+      return { reason: 'invalid', field: 'items' };
+    }
+  }
+  if (changes.opacity !== undefined && (changes.opacity < WIDGET_OPACITY_RANGE.android.min || changes.opacity > WIDGET_OPACITY_RANGE.android.max)) {
+    return { reason: 'invalid', field: 'opacity' };
+  }
+  return null;
+}
+
+/**
  * Capability a device reports once it stores widget theme overrides (schemaVersion 2 copies).
  * Stage-1 그뚠뎃 rewrites whole widget copies with an empty override, so the web sends
  * `themeOverride` requests only to devices that report this.
