@@ -9,7 +9,7 @@ internal static class DeviceRegistryChecks
 {
     private const string Database = "projects/demo-propig-devices/databases/pppp";
 
-    private sealed class ManualClock : TimeProvider
+    internal sealed class ManualClock : TimeProvider
     {
         private readonly List<ManualTimer> timers = [];
         internal DateTimeOffset Now = new(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);

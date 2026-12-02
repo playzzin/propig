@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -54,7 +55,7 @@ internal static class WindowsControlChecks
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var cancel = deadline.Token;
 
-        string? detached = null;
+        string? detached = null, replacement = null;
         HabitApp? controller = null;
         controller = new HabitApp(profile,
             runWindowsControls: async (_, guard, run, ct) =>
@@ -66,7 +67,11 @@ internal static class WindowsControlChecks
             refreshResponse: (token, ct) => http.PostAsync(Auth + "/securetoken.googleapis.com/v1/token?key=demo-key",
                 new FormUrlEncodedContent(new Dictionary<string, string> { ["grant_type"] = "refresh_token", ["refresh_token"] = token }), ct),
             readControlMonitors: () => ProPigWindow.WidgetMonitors(identifyDisplays: true)
-                .Where(screen => detached != DeviceRegistry.MonitorId(screen.Device)).ToArray());
+                .Where(screen => detached != DeviceRegistry.MonitorId(screen.Device))
+                .Select(screen => replacement == DeviceRegistry.MonitorId(screen.Device)
+                    ? screen with { StableId = "fixture-replacement-monitor" } : screen).ToArray(),
+            // The script triggers each flush, so timer callbacks must not mix in additional reads.
+            deviceRegistryClock: new DeviceRegistryChecks.ManualClock());
         var firebase = Get<FirebaseHabits>(controller, "firebase");
         var store = Get<WidgetLayoutStore>(controller, "layoutStore");
         var first = !File.Exists(Path.Combine(profile, "widget-state.json"));
@@ -101,6 +106,15 @@ internal static class WindowsControlChecks
             wire.DropBeforeResult = mode == "before-commit";
             wire.AfterResult = mode == "relogin" ? SignIn : null;
             detached = (string?)command["detached"];
+            replacement = (string?)command["replacement"];
+            wire.ReadCalls = wire.WidgetLists = wire.DisplayLists = 0;
+            if (mode == "repair-drift")
+            {
+                var report = Get<WindowsControlReport>(controller, "lastWindowsControlReport");
+                // Backdate the full report without changing the emulator's request timestamps.
+                var elapsed = 30 * 60 * Stopwatch.Frequency;
+                Set(controller, "lastWindowsControlReport", report with { ReconciledAt = report.ReconciledAt - elapsed });
+            }
             if (mode == "edit")
             {
                 var window = Find("calendar")!;
@@ -150,6 +164,7 @@ internal static class WindowsControlChecks
             return new
             {
                 controller = registry.LastError,
+                reads = new { calls = wire.ReadCalls, widgetLists = wire.WidgetLists, displayLists = wire.DisplayLists },
                 pending = layout.ControlState(uid)?.Pending?.RequestId,
                 deviceTheme = layout.ControlState(uid)?.DeviceTheme,
                 accountTheme = layout.ControlState(uid)?.AccountTheme,
@@ -232,14 +247,24 @@ internal static class WindowsControlChecks
     private sealed class Wire() : DelegatingHandler(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
     {
         internal bool Offline, LoseResult, DropBeforeResult;
+        internal int ReadCalls, WidgetLists, DisplayLists;
         internal Func<Task>? AfterResult;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             if (request.RequestUri is not { Scheme: "http", Host: "127.0.0.1", Port: 8191 or 19174 })
                 throw new InvalidOperationException("Only isolated fixture endpoints are allowed.");
+            var path = request.RequestUri.AbsolutePath;
+            if (request.Method == HttpMethod.Get)
+            {
+                ReadCalls++;
+                if (path.EndsWith("/widgets", StringComparison.Ordinal)) WidgetLists++;
+                if (path.EndsWith("/displays", StringComparison.Ordinal)) DisplayLists++;
+            }
+            else if (path.EndsWith(":runQuery", StringComparison.Ordinal) || path.EndsWith(":batchGet", StringComparison.Ordinal))
+                ReadCalls++;
             if (Offline) throw new HttpRequestException("fixture offline");
-            var apply = request.RequestUri.AbsolutePath.EndsWith(":commit", StringComparison.Ordinal) && request.Content != null &&
+            var apply = path.EndsWith(":commit", StringComparison.Ordinal) && request.Content != null &&
                 (await request.Content.ReadAsStringAsync(cancel)).Contains("\"stringValue\":\"applied\"", StringComparison.Ordinal);
             if (apply && DropBeforeResult) throw new HttpRequestException("fixture broke the connection before committing");
             var result = await base.SendAsync(request, cancel);

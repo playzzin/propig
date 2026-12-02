@@ -189,10 +189,11 @@ internal sealed partial class HabitApp
         Func<string, Action, BucketFirestore>? openBucketFirestore = null,
         Func<string, Action, Func<WindowsControlRest, Task>, CancellationToken, Task>? runWindowsControls = null,
         Func<string, CancellationToken, Task<HttpResponseMessage>>? refreshResponse = null,
-        Func<IReadOnlyList<WidgetMonitor>>? readControlMonitors = null)
+        Func<IReadOnlyList<WidgetMonitor>>? readControlMonitors = null, TimeProvider? deviceRegistryClock = null)
     {
         firebase = new FirebaseHabits(dataDirectory, refreshResponse);
         this.runWindowsControls = runWindowsControls ?? firebase.RunWindowsControls;
+        this.deviceRegistryClock = deviceRegistryClock;
         this.readControlMonitors = readControlMonitors ?? (() => ProPigWindow.WidgetMonitors(identifyDisplays: true));
         this.copyMemoText = copyMemoText;
         this.openMemoFirestore = openMemoFirestore ?? firebase.OpenMemoFirestore;

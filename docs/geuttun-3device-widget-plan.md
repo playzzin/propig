@@ -143,6 +143,7 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 그뚠뎃(Windows, Codex 담당):
 
 - 60초 heartbeat와 로그인·재연결 때 열린 요청을 확인한다.
+- 열린 요청과 로컬 변경이 없는 heartbeat는 기기·계정 테마·열린 요청만 읽고 기기 확인 시각을 갱신한다. 원격 사본만 사라지는 경우를 복구하기 위해 마지막 전체 동기화에서 30분이 지난 뒤 첫 heartbeat에 위젯·화면 사본을 다시 대조한다.
 - 아직 서버에 올라가지 않은 로컬 편집까지 비교해 충돌을 판단한다. 편집 중인 배치나 잠긴 위젯은 덮어쓰지 않는다.
 - 기기 설정(`theme`·`accent`·`presetId`·`presetGeneration`·`presetVersion`)을 바꾸는 commit은 `settingsVersion`을 1 올린다. 기기 문서는 지금처럼 `updateMask`로 써서 자기가 쓰지 않는 필드를 지우지 않는다.
 - 테마를 아는 그뚠뎃은 위젯 사본을 `schemaVersion: 2`로 쓰고 `themeOverride`를 그대로 싣는다. 위젯을 닫아 사본을 지우는 commit에는 기기 문서 `widgetSyncAt`을 서버 시각(`REQUEST_TIME` 변환)으로 함께 쓴다. 화면은 아래 화면 문서로 올린다.

@@ -7,8 +7,10 @@ namespace ProPig.Habits;
 internal sealed partial class HabitApp
 {
     private DeviceRegistry? deviceRegistry;
+    private WindowsControlReport? lastWindowsControlReport;
     private readonly Func<string, Action, Func<WindowsControlRest, Task>, CancellationToken, Task> runWindowsControls;
     private readonly Func<IReadOnlyList<WidgetMonitor>> readControlMonitors;
+    private readonly TimeProvider? deviceRegistryClock;
 
     // Signed-in accounts only. The device ID is the PC share ID kept per account in widget-state.json.
     private DeviceRegistry Devices => deviceRegistry ??= new DeviceRegistry(
@@ -17,7 +19,7 @@ internal sealed partial class HabitApp
         uid => DeviceRegistry.ReadReport(choices.PcDevices.GetValueOrDefault(uid)),
         uid => DeviceRegistry.ReadWidgets(savedLayout, uid),
         SyncWindowsControls,
-        lifetime.Token,
+        lifetime.Token, clock: deviceRegistryClock,
         post: action => Application.Current?.Dispatcher.BeginInvoke(action), generation: () => firebase.DeviceSessionGeneration);
 
     private void NotifyDeviceLayoutChanged()
@@ -52,11 +54,17 @@ internal sealed partial class HabitApp
         if (choices.Theme is { } explicitTheme && legacyAccent != null &&
             !WidgetAppearance.CommonAccentIds(explicitTheme).Contains(legacyAccent)) legacyAccent = null;
         var legacy = legacyTheme == null && legacyAccent == null ? null : new ControlTheme(legacyTheme, legacyAccent);
-        return runWindowsControls(job.Account, guard, rest => new WindowsControls(rest, job, Read, Save,
-            () => ControlDisplay.Collect(job.DeviceId, readControlMonitors()),
-            () => editingLayout || applyingSavedLayout || suspendingWidgets || memoTransition,
-            () => groupHiddenWidgets.Count == 0 && SaveMemoViews(reveal: false),
-            ShowWindowsControlResult, legacy).Run(), cancel);
+        return runWindowsControls(job.Account, guard, async rest =>
+        {
+            var controls = new WindowsControls(rest, job, Read, Save,
+                () => ControlDisplay.Collect(job.DeviceId, readControlMonitors()),
+                () => editingLayout || applyingSavedLayout || suspendingWidgets || memoTransition,
+                () => groupHiddenWidgets.Count == 0 && SaveMemoViews(reveal: false),
+                ShowWindowsControlResult, legacy, lastWindowsControlReport);
+            var report = await controls.Run();
+            rest.CheckSession();
+            lastWindowsControlReport = report;
+        }, cancel);
     }
 
     private void RestoreWindowsControlScope()
