@@ -68,7 +68,8 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
         panel.Children.Add(credits);
 
         var note = new StackPanel { Children = { Label("Antigravity IDE에서 확인한 값을 기록할 수 있습니다. 최신 CLI 한도가 있으면 그 값을 표시합니다.", muted: true),
-            Label("5시간 잔여 (%)"), shortInput, Label("주간 잔여 (%)"), weeklyInput } };
+            Label("5시간 잔여 (%)"), WidgetPresentation.WithInputFocusOutline(shortInput),
+            Label("주간 잔여 (%)"), WidgetPresentation.WithInputFocusOutline(weeklyInput) } };
         var noteButtons = new WrapPanel();
         save = AddButton(noteButtons, "잔여량 저장", SaveNote);
         clear = AddButton(noteButtons, "기록 비우기", () => Run("note/antigravity/-/-"));
@@ -260,9 +261,6 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
     private static TextBox Input(string title)
     {
         var box = new TextBox { MaxLength = 18, Margin = new Thickness(0, 2, 0, 4), Padding = new Thickness(5, 2, 5, 2) };
-        box.SetResourceReference(ForegroundProperty, "HabitText");
-        box.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeControlFill");
-        box.SetResourceReference(BorderBrushProperty, "HabitControlLine");
         AutomationProperties.SetName(box, title);
         return box;
     }
@@ -312,7 +310,7 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
         internal string Id { get; }
         internal StackPanel Body { get; } = new() { Margin = new Thickness(0, 8, 0, 0) };
         private readonly TextBlock state = Label("", muted: true), auth = Label("", muted: true), guide = Label("", muted: true);
-        private readonly TextBlock stamp = Label("", muted: true), pace = Label("", muted: true);
+        private readonly TextBlock stamp = Label("", muted: true), pace = Label("", muted: true), source = Label("", muted: true);
         private readonly LimitCard shortQuota = new("5시간 잔여");
         private readonly LimitCard weeklyQuota;
 
@@ -322,7 +320,7 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
             AutomationProperties.SetAutomationId(Body, "usage-" + id);
             weeklyQuota = new(id == "claude" ? "7일 잔여" : "주간 잔여");
             Body.Children.Add(Heading(name + " · " + note));
-            foreach (var row in new UIElement[] { state, shortQuota.Body, weeklyQuota.Body, auth, pace, guide, stamp })
+            foreach (var row in new UIElement[] { state, shortQuota.Body, weeklyQuota.Body, auth, source, pace, guide, stamp })
                 Body.Children.Add(row);
         }
 
@@ -335,6 +333,8 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
             weeklyQuota.Show(available, provider?.Weekly, provider?.WeeklyReset, now);
             Text(guide, NativeUsageModel.Guidance(Id, provider));
             Text(auth, Id == "claude" ? NativeUsageModel.ClaudeAuth(provider?.AuthStatus) : "");
+            Text(source, Id == "claude" && available
+                ? "Claude Code 상태줄에서 수집" + (provider?.MeasuredAt == null ? " · 측정 시각 미제공" : "") : "");
             Text(pace, available ? NativeUsageModel.Pace(provider!, updated, now) : "");
             Text(stamp, NativeUsageModel.Stamp(provider?.MeasuredAt, now));
         }

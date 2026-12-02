@@ -38,6 +38,19 @@ internal static class NativeUsageModel
 
     internal static string Guidance(string id, PcProvider? provider)
     {
+        if (id == "claude" && provider != null)
+        {
+            var guidance = provider switch
+            {
+                { AuthStatus: "signed-out", Status: not "OK" } => "측정할 PC의 Claude Code에 로그인한 뒤 작업을 실행해 주세요.",
+                { Status: "WAIT" } => "Claude Code의 다음 응답이 끝나면 상태줄에서 계정 한도를 받습니다.",
+                { Status: "SETUP" } => "이 PC 연결 설정에서 Claude Code 상태줄을 연결해 주세요. 기존 상태줄을 사용 중이면 연결 버튼에서 함께 사용하는 방법을 확인할 수 있습니다.",
+                { Status: "STALE" } => "새 한도를 받으려면 연결한 Claude Code에서 작업을 실행해 주세요.",
+                { Status: "NONE" } => "Claude Code 상태줄에서 제공한 계정 한도가 없습니다.",
+                _ => null
+            };
+            if (guidance != null) return guidance;
+        }
         var cli = id switch { "codex" => "Codex CLI", "claude" => "Claude Code", _ => "Antigravity CLI" };
         return provider?.Status switch
         {

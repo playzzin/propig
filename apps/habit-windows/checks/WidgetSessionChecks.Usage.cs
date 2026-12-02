@@ -77,7 +77,17 @@ internal static partial class WidgetSessionChecks
         Check(NativeUsageModel.Current(quota with { MeasuredAt = now.AddMinutes(2).ToUnixTimeMilliseconds() }, now)
             is { Status: "STALE", MeasuredAt: null } && NativeUsageModel.State("codex", new("codex", "INSTALL", null, null, null, null)) == "CLI 설치 필요",
             "Future stamps are discarded and missing tools have a distinct state.");
-        Console.WriteLine("PASS AI quota projection, remaining windows, reset, stale and signed-out labels.");
+        var guidance = new (PcProvider Provider, string Message)[]
+        {
+            (quota with { Status = "SETUP" }, "기존 상태줄을 사용 중이면"),
+            (quota with { Status = "WAIT" }, "다음 응답이 끝나면"),
+            (quota with { Status = "STALE" }, "새 한도를 받으려면"),
+            (quota with { Status = "NONE" }, "상태줄에서 제공한 계정 한도가 없습니다"),
+            (quota with { Status = "WAIT", AuthStatus = "signed-out" }, "로그인한 뒤 작업을 실행")
+        };
+        Check(guidance.All(item => NativeUsageModel.Guidance("claude", NativeUsageModel.Current(item.Provider, now)).Contains(item.Message)),
+            "Claude's login, coexistence and status-line refresh instructions follow the web states.");
+        Console.WriteLine("PASS AI quota projection, remaining windows, reset, stale and Claude status-line guidance.");
     }
 
     private sealed class UsageFixture
@@ -180,6 +190,7 @@ internal static partial class WidgetSessionChecks
         Check(Math.Abs(window.ActualWidth - 240) < 2 && Math.Abs(window.ActualHeight - 326) < 2 &&
             ((FrameworkElement)usage.Content).LayoutTransform is ScaleTransform { ScaleX: 1.25 } &&
             !Visuals<WebView2>(window).Any() && Text(usage, "주간 잔여 42%") && Text(usage, "Claude Code 최근 7일 토큰") &&
+            Text(usage, "Claude Code 상태줄에서 수집") &&
             !Section(usage, "Codex 초기화권").IsVisible && !Text(usage, "주간 잔여 98%"),
             "Narrow account usage must render native quotas, history, scope and saved presentation settings.");
         if (phase != "usage-open")
@@ -213,6 +224,10 @@ internal static partial class WidgetSessionChecks
         window.UpdateLayout();
         var shortInput = Visuals<TextBox>(notes).Single(input => AutomationProperties.GetName(input) == "Antigravity 5시간 잔여 (%)");
         var weeklyInput = Visuals<TextBox>(notes).Single(input => AutomationProperties.GetName(input) == "Antigravity 주간 잔여 (%)");
+        static Border Outline(TextBox input) => ((Grid)VisualTreeHelper.GetParent(input)).Children.OfType<Border>().Single();
+        static Color ColorOf(Brush brush) => ((SolidColorBrush)brush).Color;
+        static bool HasOutline(TextBox input) => Outline(input) is { IsVisible: true, IsHitTestVisible: false } outline &&
+            outline.BorderThickness.Left == 2 && ColorOf(outline.BorderBrush) == ColorOf((Brush)input.FindResource("GeuttunBrushChromeFocusRing"));
         shortInput.BringIntoView();
         SetCalendarFocus(new WindowInteropHelper(window).Handle);
         Keyboard.Focus(shortInput);
@@ -225,10 +240,15 @@ internal static partial class WidgetSessionChecks
         {
             controller.ThemeResources.Apply(theme, theme == WidgetTheme.Paper ? "plum" : "sky", WidgetThemeChecks.FixtureFont);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Check(Text(usage, "주간 잔여 42%") && shortInput.IsKeyboardFocused &&
+            Check(Text(usage, "주간 잔여 42%") && shortInput.IsKeyboardFocused && HasOutline(shortInput) &&
                 shortInput.FontFamily.Source.StartsWith(WidgetThemeChecks.FixtureFont, StringComparison.OrdinalIgnoreCase) &&
                 shortInput.Text == "18.5", "Theme and Korean font changes retain focus and typed notes.");
+            if (theme == WidgetTheme.Paper)
+                Check(ColorOf(shortInput.BorderBrush) == ColorOf((Brush)shortInput.FindResource("HabitControlLine")) &&
+                    ColorOf(shortInput.BorderBrush) != ColorOf(shortInput.Background), "Paper retains the themed input boundary.");
         }
+        Check(shortInput.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)) && weeklyInput.IsKeyboardFocused &&
+            HasOutline(weeklyInput) && !Outline(shortInput).IsVisible, "Tab moves the focus outline to the next usage input.");
         await Task.Delay(NativeUsageModel.PollInterval + TimeSpan.FromMilliseconds(150));
         Check(shortInput.Text == "18.5", "The visible sampler must not overwrite the focused draft.");
         ClickButton(NamedButton(notes, "잔여량 저장"));
@@ -272,6 +292,24 @@ internal static partial class WidgetSessionChecks
         Check(settings.IsExpanded, "The existing caption entry must open native PC connection settings.");
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         window.UpdateLayout();
+        var alias = Visuals<TextBox>(settings).Single(input => AutomationProperties.GetName(input) == "웹에 표시할 PC 별칭");
+        alias.BringIntoView();
+        SetCalendarFocus(new WindowInteropHelper(window).Handle);
+        Keyboard.Focus(alias);
+        foreach (var colors in new WidgetSystemColors[]
+        {
+            new(Colors.Black, Colors.White, Colors.Black, Colors.Yellow, Colors.Black),
+            new(Colors.White, Colors.Black, Colors.White, Colors.Navy, Colors.White)
+        })
+        {
+            controller.ThemeResources.UpdateSystemColors(colors);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(alias.IsKeyboardFocused && HasOutline(alias) && ColorOf(Outline(alias).BorderBrush) == colors.WindowText &&
+                ColorOf(alias.Background) == colors.Control &&
+                ColorOf(alias.CaretBrush) == colors.WindowText, "The keyboard outline and caret follow dark and light high-contrast resources.");
+        }
+        controller.ThemeResources.UpdateSystemColors(null);
+        Console.WriteLine("PASS native AI usage inputs keep their themed keyboard outline, Paper boundary and high-contrast caret.");
         var actions = new[] { "Claude Code 연결", "Claude Code 연결 해제", "Antigravity CLI 연결", "Antigravity CLI 연결 해제" };
         for (var index = 0; index < actions.Length; index++)
         {
