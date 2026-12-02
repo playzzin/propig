@@ -62,9 +62,11 @@ try {
   const goal = doc(first.items, 'web-item');
   const category = doc(first.categories, 'web-category');
   const final = doc(first.items, 'after-reconnect');
+  const untitled = doc(first.items, 'legacy-untitled');
   const originalFields = { previousClient: true, text: '웹에서만 사용하는 필드' };
   await setDoc(category, { label: '웹 분류', color: '#0891b2', createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   await setDoc(goal, item('처음 웹 목표', { extraWebField: originalFields }));
+  await setDoc(untitled, item('  ', { status: 'planned' }));
   await setDoc(doc(other.items, 'other-item'), item('두 번째 계정 목표', { createdAt: '2024-02-29T12:00:00Z' }));
   await assert.rejects(getDocFromServer(doc(other.db, goal.path)), { code: 'permission-denied' });
   await windows('cloud', first.user, async stage => {
@@ -76,6 +78,7 @@ try {
     await stage('disconnected');
     assert.deepEqual((await getDocFromServer(goal)).data().extraWebField, originalFields);
     await deleteDoc(goal);
+    await deleteDoc(untitled);
     await setDoc(final, item('웹 재연결 목표', { extraWebField: originalFields, status: 'planned' }));
     await writeFile(join(profile, 'bucket-continue'), 'ready');
   });

@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Grpc.Core;
 
@@ -45,16 +46,18 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
         editor = Button("전체 편집 및 분류 관리", openEditor);
         reconnect = Button("계정 연결 확인", async () => { if (Current()) await reconnectAccount(); });
         reconnect.Visibility = Visibility.Collapsed;
-        previous = Button("이전 목록", () => { page--; Paint(); });
-        next = Button("다음 목록", () => { page++; Paint(); });
+        previous = Button("이전", () => MovePage(-1));
+        next = Button("다음", () => MovePage(1));
+        AutomationProperties.SetName(previous, "이전 목록");
+        AutomationProperties.SetName(next, "다음 목록");
         panel.Children.Add(editor);
+        panel.Children.Add(new WrapPanel { Children = { previous, pageLabel, next } });
         panel.Children.Add(state);
         panel.Children.Add(reconnect);
         panel.Children.Add(summary);
         panel.Children.Add(progressLabel);
         panel.Children.Add(progress);
         panel.Children.Add(rows);
-        panel.Children.Add(new WrapPanel { Children = { previous, pageLabel, next } });
         Loaded += Start;
     }
 
@@ -146,6 +149,16 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
         : cacheFailed ? "이 PC에 저장된 목록을 읽지 못했어요. 연결을 기다리고 있어요."
         : "연결을 기다리고 있어요. 이 PC에 저장된 목록이 없어요.";
 
+    private void MovePage(int step)
+    {
+        var source = step > 0 ? next : previous;
+        var hadFocus = source.IsKeyboardFocused;
+        page += step;
+        Paint();
+        if (hadFocus && !source.IsEnabled) Keyboard.Focus(step > 0 ? previous : next);
+        ScrollToTop();
+    }
+
     private void Paint()
     {
         var items = snapshot?.Items ?? [];
@@ -173,7 +186,7 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
             var category = categories.GetValueOrDefault(item.Category);
             var status = item.Status switch { "done" => "달성", "progress" => "진행", _ => "계획" };
             var priority = item.Priority switch { "high" => "높음", "low" => "낮음", _ => "보통" };
-            var heading = Label(item.Title);
+            var heading = Label(string.IsNullOrWhiteSpace(item.Title) ? "제목 없는 버킷리스트" : item.Title);
             heading.FontWeight = FontWeights.SemiBold;
             var metadata = Label($"{status} · {category?.Label ?? BucketFirestore.DefaultCategoryLabel(item.Category)} · 우선순위 {priority}");
             metadata.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
@@ -197,7 +210,7 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
 
     private static bool DiskError(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException;
     private static bool RequiresSignIn(Exception error) => error is FirebaseRefreshException { RequiresSignIn: true } ||
-        error is not FirebaseRefreshException && error is (RpcException { StatusCode: StatusCode.PermissionDenied or StatusCode.Unauthenticated } or
+        error is not FirebaseRefreshException && error is (RpcException { StatusCode: StatusCode.PermissionDenied } or
             HttpRequestException { StatusCode: HttpStatusCode.Forbidden });
 
     private static TextBlock Label(string text)

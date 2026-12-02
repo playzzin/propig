@@ -61,12 +61,12 @@ internal sealed class BucketFirestore(string origin, string database, string uid
 
     internal static BucketItem? ReadItem(string id, Document document, DateTimeOffset at)
     {
-        if (Text(document, "title")?.Trim() is not { Length: > 0 } title ||
+        if (Text(document, "title") is not { } title ||
             !OptionalText(document, "note", out var note) || !OptionalText(document, "category", out var category) ||
             !OptionalText(document, "status", out var status) || !OptionalText(document, "priority", out var priority) ||
             !OptionalText(document, "targetDate", out var target) || status is not (null or "planned" or "progress" or "done") ||
             priority is not (null or "low" or "medium" or "high")) return null;
-        return new(id, title, note?.Trim() ?? "", category?.Trim() ?? "", status ?? "planned", priority ?? "medium", target ?? "",
+        return new(id, title.Trim(), note?.Trim() ?? "", category?.Trim() ?? "", status ?? "planned", priority ?? "medium", target ?? "",
             Date(document, "createdAt") ?? at, Date(document, "completedAt"));
     }
 
@@ -137,7 +137,7 @@ internal sealed class BucketCache(string directory, string uid)
     {
         if (state.Owner != uid || state.Snapshot is { } snapshot && (snapshot.ReadAt == default ||
             snapshot.Items is null || snapshot.Categories is null ||
-            snapshot.Items.Any(item => item is null || !TodoFirestore.ValidId(item.Id) || string.IsNullOrWhiteSpace(item.Title) ||
+            snapshot.Items.Any(item => item is null || !TodoFirestore.ValidId(item.Id) || item.Title == null ||
                 item.Note == null || item.Category == null || item.TargetDate == null ||
                 item.Status is not ("planned" or "progress" or "done") || item.Priority is not ("low" or "medium" or "high")) ||
             snapshot.Categories.Any(category => category is null || !TodoFirestore.ValidId(category.Id) ||
