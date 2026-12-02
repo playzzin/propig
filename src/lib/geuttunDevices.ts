@@ -1,4 +1,5 @@
-// Account device registry: users/{uid}/devices/{deviceId} with widget copies and stage-4 change requests.
+// Account device registry: users/{uid}/devices/{deviceId} with widget copies and stage-4 change requests
+// (requests and their slots: src/lib/geuttunChangeRequests.ts).
 // The device is the source of truth for its layout. The web reads copies, renames entries and removes them.
 // Schema and rules: docs/geuttun-3device-widget-plan.md, firestore.rules (match /devices/{deviceId}).
 import {
@@ -15,6 +16,7 @@ import {
   type Firestore,
   type Timestamp,
 } from 'firebase/firestore';
+import { readGeuttunThemeChoice, type GeuttunThemeChoice } from './geuttunTheme';
 
 export type DeviceKind = 'windows' | 'android';
 
@@ -29,6 +31,28 @@ export interface DeviceRecord {
   createdAt: Date | null;
   capabilities: string[];
   widgetCount: number | null;
+  /** Compared with device-level change requests. Missing means 0. */
+  settingsVersion: number;
+  /** Device theme override (stage 4). Empty when the device inherits the account default. */
+  theme: GeuttunThemeChoice;
+  preset: { id: string; version: number } | null;
+  /** Windows monitors in DIP for the web minimap. Empty until the device reports them. */
+  displays: DeviceDisplay[];
+}
+
+export interface DeviceRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DeviceDisplay {
+  id: string;
+  bounds: DeviceRect;
+  workArea: DeviceRect;
+  /** DPI scale as a ratio (1.25 = 125%). */
+  scale: number;
 }
 
 export type DeviceWidgetLayer = 'desktop' | 'topmost';
@@ -46,22 +70,9 @@ export interface DeviceWidgetRecord {
   opacity: number;
   scale: number;
   items: string[];
+  themeOverride: GeuttunThemeChoice;
   version: number;
   updatedAt: Date | null;
-}
-
-/** Stage 4 only. Devices apply requests and mark them applied or rejected. */
-export interface DeviceChangeRequest {
-  schemaVersion: 1;
-  widgetId: string;
-  baseVersion: number;
-  changes: Partial<Pick<DeviceWidgetRecord, 'monitor' | 'x' | 'y' | 'width' | 'height' | 'layer' | 'locked' | 'opacity' | 'scale' | 'items'>> & {
-    themeOverride?: Record<string, never>;
-  };
-  status: 'pending' | 'applied' | 'rejected';
-  requestedAt: Timestamp;
-  resolvedAt?: Timestamp;
-  reason?: string;
 }
 
 export const DEVICE_CONNECTED_WINDOW_MS = 2 * 60 * 1000;
@@ -108,6 +119,22 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
+function readRect(value: unknown): DeviceRect | null {
+  if (!value || typeof value !== 'object') return null;
+  const rect = value as Record<string, unknown>;
+  const [x, y, width, height] = [rect.x, rect.y, rect.width, rect.height].map(entry => number(entry, Number.NaN));
+  return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
+function readDisplay(value: unknown): DeviceDisplay | null {
+  if (!value || typeof value !== 'object') return null;
+  const display = value as Record<string, unknown>;
+  const bounds = readRect(display.bounds);
+  const workArea = readRect(display.workArea);
+  if (typeof display.id !== 'string' || !bounds || !workArea) return null;
+  return { id: display.id, bounds, workArea, scale: number(display.scale, 1) };
+}
+
 export function readDevice(id: string, data: DocumentData): DeviceRecord | null {
   if (data.kind !== 'windows' && data.kind !== 'android') return null;
   return {
@@ -121,6 +148,12 @@ export function readDevice(id: string, data: DocumentData): DeviceRecord | null 
     createdAt: toDate(data.createdAt),
     capabilities: strings(data.capabilities),
     widgetCount: typeof data.widgetCount === 'number' ? data.widgetCount : null,
+    settingsVersion: Number.isInteger(data.settingsVersion) ? data.settingsVersion : 0,
+    theme: readGeuttunThemeChoice(data),
+    preset: typeof data.presetId === 'string' && Number.isInteger(data.presetVersion)
+      ? { id: data.presetId, version: data.presetVersion }
+      : null,
+    displays: Array.isArray(data.displays) ? data.displays.map(readDisplay).filter((entry): entry is DeviceDisplay => entry != null) : [],
   };
 }
 
@@ -138,6 +171,7 @@ export function readDeviceWidget(id: string, data: DocumentData): DeviceWidgetRe
     opacity: number(data.opacity, 100),
     scale: number(data.scale, 100),
     items: strings(data.items),
+    themeOverride: readGeuttunThemeChoice(data.themeOverride),
     version: number(data.version, 1),
     updatedAt: toDate(data.updatedAt),
   };
@@ -211,18 +245,19 @@ export async function renameDevice(db: Firestore, uid: string, deviceId: string,
 }
 
 /**
- * Removes the device entry with its widget copies and change requests in one batch.
+ * Removes the device entry with its widget copies, change requests and request slots in one batch.
  * Firestore keeps subcollections when a parent is deleted, so the children go explicitly.
  * The device creates the entry again the next time it connects with this account and then
  * uploads only the widgets it currently has.
  */
 export async function removeDevice(db: Firestore, uid: string, deviceId: string): Promise<void> {
   const device = doc(db, ...devicesPath(uid), deviceId);
-  const [widgets, requests] = await Promise.all([
+  const [widgets, requests, slots] = await Promise.all([
     getDocs(collection(device, 'widgets')),
     getDocs(collection(device, 'changeRequests')),
+    getDocs(collection(device, 'changeSlots')),
   ]);
-  const refs = [...widgets.docs, ...requests.docs].map(entry => entry.ref);
+  const refs = [...widgets.docs, ...requests.docs, ...slots.docs].map(entry => entry.ref);
   // A device uploads a few dozen widget copies at most, so this is one batch in practice.
   // Larger request histories fall back to child-first chunks with the device deleted last.
   const LIMIT = 499;

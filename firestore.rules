@@ -197,10 +197,77 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
+    // 그뚠 themes and accent presets: src/styles/geuttun/manifest.json. Accent ids are checked
+    // against the theme by the device, which rejects an unknown pairing as `invalid`.
+    function validGeuttunThemeId(value) {
+      return value in ['neon-glass', 'calm', 'paper', 'minimal'];
+    }
+
+    function validGeuttunAccentId(value) {
+      return value is string && value.matches('^[a-z][a-z0-9-]{0,23}$');
+    }
+
+    function validGeuttunPresetId(value) {
+      return value is string && value.matches('^[A-Za-z0-9_-]{1,64}$');
+    }
+
+    // A missing key or null means "inherit".
+    function validOptionalTheme(data) {
+      return data.get('theme', null) == null || validGeuttunThemeId(data.theme);
+    }
+
+    function validOptionalAccent(data) {
+      return data.get('accent', null) == null || validGeuttunAccentId(data.accent);
+    }
+
+    // Monitor rectangles in DIP, as the device reports them for the web minimap. Kept short:
+    // rules stop at 1000 evaluated expressions per request. Comparing a non-number errors (denied).
+    function validDipRect(value) {
+      let rect = value;
+      return rect.keys().hasOnly(['x', 'y', 'width', 'height']) &&
+        rect.x is number && rect.y is number && rect.width > 0 && rect.height > 0;
+    }
+
+    // Preset rectangles as 0..1 ratios of the target monitor's work area.
+    function validRatioRect(rect) {
+      return rect is map && rect.keys().hasOnly(['x', 'y', 'width', 'height']) &&
+        rect.x is number && rect.x >= 0 && rect.x <= 1 &&
+        rect.y is number && rect.y >= 0 && rect.y <= 1 &&
+        rect.width is number && rect.width > 0 && rect.width <= 1 &&
+        rect.height is number && rect.height > 0 && rect.height <= 1;
+    }
+
+    function validDeviceDisplay(value) {
+      let display = value;
+      return display.keys().hasOnly(['id', 'bounds', 'workArea', 'scale']) &&
+        display.id.matches('^[A-Za-z0-9_.-]{1,64}$') &&
+        validDipRect(display.bounds) && validDipRect(display.workArea) &&
+        display.scale >= 0.5 && display.scale <= 8;
+    }
+
+    // Rules have no loops, so each entry is checked by index. Every reference to the incoming
+    // document counts its whole contents toward the 1000-expression limit, which caps the list at 4.
+    function validDeviceDisplays(value) {
+      let displays = value;
+      return displays is list && displays.size() <= 4 &&
+        (displays.size() < 1 || validDeviceDisplay(displays[0])) &&
+        (displays.size() < 2 || validDeviceDisplay(displays[1])) &&
+        (displays.size() < 3 || validDeviceDisplay(displays[2])) &&
+        (displays.size() < 4 || validDeviceDisplay(displays[3]));
+    }
+
+    // The applied preset of a Windows device. Both null or both missing means none.
+    function validDevicePreset(data) {
+      return (data.get('presetId', null) == null && data.get('presetVersion', null) == null) ||
+        (data.kind == 'windows' && validGeuttunPresetId(data.get('presetId', null)) &&
+          data.get('presetVersion', null) is int && data.presetVersion >= 1);
+    }
+
     function validDevice(data) {
       return data.keys().hasOnly([
           'schemaVersion', 'kind', 'reportedName', 'displayName', 'appVersion', 'osVersion',
-          'lastSeenAt', 'capabilities', 'widgetCount', 'createdAt'
+          'lastSeenAt', 'capabilities', 'widgetCount', 'createdAt',
+          'settingsVersion', 'theme', 'accent', 'presetId', 'presetVersion', 'displays'
         ]) &&
         data.keys().hasAll(['schemaVersion', 'kind', 'reportedName', 'appVersion', 'osVersion',
           'lastSeenAt', 'capabilities', 'createdAt']) &&
@@ -212,9 +279,44 @@ service cloud.firestore {
         validDeviceText(data.osVersion, 64) &&
         data.lastSeenAt is timestamp && data.createdAt is timestamp &&
         validDeviceTokens(data.capabilities, 16) &&
-        (!('widgetCount' in data) || (data.widgetCount is int && data.widgetCount >= 0 && data.widgetCount <= 64));
+        (!('widgetCount' in data) || (data.widgetCount is int && data.widgetCount >= 0 && data.widgetCount <= 64)) &&
+        (!('settingsVersion' in data) || (data.settingsVersion is int && data.settingsVersion >= 0)) &&
+        validOptionalTheme(data) && validOptionalAccent(data) && validDevicePreset(data) &&
+        (!('displays' in data) || data.kind == 'windows');
     }
 
+    // Checked on create and whenever the list changes, not on every heartbeat.
+    function validDeviceDisplaysField(data) {
+      return !('displays' in data) || validDeviceDisplays(data.displays);
+    }
+
+    // settingsVersion is what device change requests compare against (missing = 0). It moves by
+    // exactly one, and must move whenever the device-level theme, accent or preset changes.
+    function deviceSettingsVersion(data) {
+      return data.get('settingsVersion', 0);
+    }
+
+    function validDeviceSettingsVersionStep() {
+      return deviceSettingsVersion(request.resource.data) == deviceSettingsVersion(resource.data) + 1 ||
+        (deviceSettingsVersion(request.resource.data) == deviceSettingsVersion(resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['theme', 'accent', 'presetId', 'presetVersion']));
+    }
+
+    // Stored widget theme override: a missing key inherits.
+    function validThemeOverride(value) {
+      return value is map && value.keys().hasOnly(['theme', 'accent']) &&
+        (!('theme' in value) || validGeuttunThemeId(value.theme)) &&
+        (!('accent' in value) || validGeuttunAccentId(value.accent));
+    }
+
+    // Requested override: null clears it, a null key returns that key to the inherited value.
+    function validThemeOverrideChange(value) {
+      return value == null ||
+        (value is map && value.size() > 0 && value.keys().hasOnly(['theme', 'accent']) &&
+          validOptionalTheme(value) && validOptionalAccent(value));
+    }
+
+    // Placement and option fields shared by widget copies and widget change requests.
     function validDeviceLayout(data) {
       return (!('monitor' in data) || data.monitor == null ||
           (data.monitor is string && data.monitor.matches('^[A-Za-z0-9_.-]{1,64}$'))) &&
@@ -222,13 +324,15 @@ service cloud.firestore {
         (!('y' in data) || (data.y is number && data.y >= -100000 && data.y <= 100000)) &&
         (!('width' in data) || (data.width is number && data.width > 0 && data.width <= 20000)) &&
         (!('height' in data) || (data.height is number && data.height > 0 && data.height <= 20000)) &&
-        (!('layer' in data) || data.layer in ['desktop', 'topmost']) &&
+        validDeviceWidgetOptions(data);
+    }
+
+    function validDeviceWidgetOptions(data) {
+      return (!('layer' in data) || data.layer in ['desktop', 'topmost']) &&
         (!('locked' in data) || data.locked is bool) &&
         (!('opacity' in data) || (data.opacity is int && data.opacity >= 10 && data.opacity <= 100)) &&
         (!('scale' in data) || (data.scale is int && data.scale >= 25 && data.scale <= 400)) &&
-        (!('items' in data) || validDeviceTokens(data.items, 32)) &&
-        // Theme overrides arrive in stage 2 (accent colour and font only).
-        (!('themeOverride' in data) || (data.themeOverride is map && data.themeOverride.size() == 0));
+        (!('items' in data) || validDeviceTokens(data.items, 32));
     }
 
     function validDeviceWidget(data) {
@@ -241,22 +345,184 @@ service cloud.firestore {
         data.schemaVersion == 1 &&
         data.kind is string && data.kind.matches('^[a-z0-9][a-z0-9-]{0,47}$') &&
         validDeviceLayout(data) &&
+        (!('themeOverride' in data) || validThemeOverride(data.themeOverride)) &&
         data.version is int && data.version >= 1 &&
         data.updatedAt == request.time;
     }
 
-    function validDeviceChangeRequest(data) {
-      return data.keys().hasOnly([
-          'schemaVersion', 'widgetId', 'baseVersion', 'changes', 'status', 'requestedAt', 'resolvedAt', 'reason'
-        ]) &&
-        data.keys().hasAll(['schemaVersion', 'widgetId', 'baseVersion', 'changes', 'status', 'requestedAt']) &&
-        data.schemaVersion == 1 &&
-        data.widgetId is string && validDeviceWidgetId(data.widgetId) &&
+    // --- Stage 4 change requests (schemaVersion 2) ------------------------------------
+    // See docs/geuttun-3device-widget-plan.md. Each target (the device, or one widget) has a
+    // slot document naming its newest request, so a target never has two open requests.
+    function devicePath(userId, deviceId) {
+      return /databases/$(database)/documents/users/$(userId)/devices/$(deviceId);
+    }
+
+    function changeRequestPath(userId, deviceId, requestId) {
+      return /databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/changeRequests/$(requestId);
+    }
+
+    function changeSlotPath(userId, deviceId, slotId) {
+      return /databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/changeSlots/$(slotId);
+    }
+
+    function changeSlotIdOf(data) {
+      return data.target == 'device' ? 'device' : 'widget-' + data.widgetId;
+    }
+
+    function validChangeRequestId(requestId) {
+      return requestId is string && requestId.matches('^[A-Za-z0-9_-]{1,64}$');
+    }
+
+    // A request stops holding its slot once it is deleted or finished.
+    function changeRequestReleasedAfter(userId, deviceId, requestId) {
+      return !existsAfter(changeRequestPath(userId, deviceId, requestId)) ||
+        !(getAfter(changeRequestPath(userId, deviceId, requestId)).data.status in ['pending', 'applying']);
+    }
+
+    function validWidgetChanges(changes) {
+      return changes.keys().hasOnly(['monitor', 'x', 'y', 'width', 'height', 'layer', 'locked',
+          'opacity', 'scale', 'items', 'themeOverride']) &&
+        validDeviceLayout(changes) &&
+        (!('themeOverride' in changes) || validThemeOverrideChange(changes.themeOverride));
+    }
+
+    // A preset request pins the preset version the web showed; a null pair clears the preset.
+    function validDeviceChanges(userId, deviceId, changes) {
+      return changes.keys().hasOnly(['theme', 'accent', 'presetId', 'presetVersion']) &&
+        validOptionalTheme(changes) && validOptionalAccent(changes) &&
+        (('presetId' in changes) == ('presetVersion' in changes)) &&
+        (
+          !('presetId' in changes) ||
+          (changes.presetId == null && changes.presetVersion == null) ||
+          (
+            validGeuttunPresetId(changes.presetId) && changes.presetVersion is int &&
+            get(devicePath(userId, deviceId)).data.kind == 'windows' &&
+            exists(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(changes.presetId)) &&
+            get(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(changes.presetId)).data.version == changes.presetVersion
+          )
+        );
+    }
+
+    function validNewChangeRequest(userId, deviceId, requestId, data) {
+      let slot = changeSlotPath(userId, deviceId, changeSlotIdOf(data));
+      return data.keys().hasOnly(['schemaVersion', 'target', 'widgetId', 'baseVersion', 'changes', 'status', 'requestedAt']) &&
+        data.keys().hasAll(['schemaVersion', 'target', 'baseVersion', 'changes', 'status', 'requestedAt']) &&
+        data.schemaVersion == 2 &&
+        data.status == 'pending' &&
+        data.requestedAt == request.time &&
         data.baseVersion is int && data.baseVersion >= 0 &&
         data.changes is map && data.changes.size() > 0 &&
-        data.changes.keys().hasOnly(['monitor', 'x', 'y', 'width', 'height', 'layer', 'locked',
-          'opacity', 'scale', 'items', 'themeOverride']) &&
-        validDeviceLayout(data.changes);
+        (
+          (data.target == 'widget' && data.get('widgetId', null) is string && validDeviceWidgetId(data.widgetId) &&
+            validWidgetChanges(data.changes)) ||
+          (data.target == 'device' && !('widgetId' in data) && validDeviceChanges(userId, deviceId, data.changes))
+        ) &&
+        exists(devicePath(userId, deviceId)) &&
+        existsAfter(slot) && getAfter(slot).data.requestId == requestId &&
+        (!exists(slot) || changeRequestReleasedAfter(userId, deviceId, get(slot).data.requestId));
+    }
+
+    function changeRequestExpiresAt(data) {
+      return data.requestedAt + duration.value(7, 'd');
+    }
+
+    // The applied status and the applied copy go in one commit. The target's server timestamp
+    // proves it was written by that commit, and its version is the reported appliedVersion.
+    function appliedTargetMatches(userId, deviceId, before, appliedVersion) {
+      return before.target == 'widget'
+        ? getAfter(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/widgets/$(before.widgetId)).data.version == appliedVersion &&
+          getAfter(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/widgets/$(before.widgetId)).data.updatedAt == request.time
+        : deviceSettingsVersion(getAfter(devicePath(userId, deviceId)).data) == appliedVersion &&
+          getAfter(devicePath(userId, deviceId)).data.lastSeenAt == request.time;
+    }
+
+    // pending -> applying -> applied | rejected | expired
+    // pending -> rejected | replaced | expired   (pending never jumps to applied)
+    function validChangeRequestTransition(userId, deviceId, requestId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let changed = after.diff(before).affectedKeys();
+      return before.schemaVersion == 2 && (
+        (
+          before.status == 'pending' && after.status == 'applying' &&
+          changed.hasOnly(['status', 'startedAt']) && after.startedAt == request.time &&
+          request.time < changeRequestExpiresAt(before)
+        ) || (
+          before.status == 'pending' && after.status == 'replaced' &&
+          changed.hasOnly(['status', 'resolvedAt', 'replacedBy']) && after.resolvedAt == request.time &&
+          validChangeRequestId(after.replacedBy) && after.replacedBy != requestId &&
+          getAfter(changeSlotPath(userId, deviceId, changeSlotIdOf(before))).data.requestId == after.replacedBy
+        ) || (
+          before.status in ['pending', 'applying'] && after.status == 'expired' &&
+          changed.hasOnly(['status', 'resolvedAt', 'reason']) && after.resolvedAt == request.time &&
+          after.reason == 'expired' && request.time >= changeRequestExpiresAt(before)
+        ) || (
+          before.status in ['pending', 'applying'] && after.status == 'rejected' &&
+          changed.hasOnly(['status', 'resolvedAt', 'reason', 'reasonDetail']) && after.resolvedAt == request.time &&
+          after.reason in ['conflict', 'locked', 'unsupported', 'invalid'] &&
+          (!('reasonDetail' in after) || validDeviceText(after.reasonDetail, 200))
+        ) || (
+          before.status == 'applying' && after.status == 'applied' &&
+          changed.hasOnly(['status', 'resolvedAt', 'appliedVersion']) && after.resolvedAt == request.time &&
+          after.appliedVersion is int && after.appliedVersion > before.baseVersion &&
+          appliedTargetMatches(userId, deviceId, before, after.appliedVersion)
+        )
+      );
+    }
+
+    // The slot names the newest request of its target and moves only in the commit creating it.
+    function validChangeSlot(userId, deviceId, slotId, data) {
+      return data.keys().hasOnly(['schemaVersion', 'target', 'widgetId', 'requestId', 'updatedAt']) &&
+        data.keys().hasAll(['schemaVersion', 'target', 'requestId', 'updatedAt']) &&
+        data.schemaVersion == 1 &&
+        (
+          (slotId == 'device' && data.target == 'device' && !('widgetId' in data)) ||
+          (data.target == 'widget' && data.get('widgetId', null) is string && validDeviceWidgetId(data.widgetId) &&
+            slotId == 'widget-' + data.widgetId)
+        ) &&
+        validChangeRequestId(data.requestId) &&
+        data.updatedAt == request.time &&
+        existsAfter(changeRequestPath(userId, deviceId, data.requestId)) &&
+        getAfter(changeRequestPath(userId, deviceId, data.requestId)).data.status == 'pending' &&
+        getAfter(changeRequestPath(userId, deviceId, data.requestId)).data.requestedAt == request.time;
+    }
+
+    // --- Account theme default and Windows presets ------------------------------------
+    function validGeuttunThemeSettings(data) {
+      return data.keys().hasOnly(['theme', 'accent', 'updatedAt']) &&
+        data.keys().hasAll(['theme', 'updatedAt']) &&
+        validGeuttunThemeId(data.theme) && validOptionalAccent(data) &&
+        data.updatedAt == request.time;
+    }
+
+    // Preset widgets live in geuttunPresets/{presetId}/widgets/{index}: one small document each,
+    // because a list of maps in one document exceeds the rules' 1000-expression limit after a
+    // couple of entries. A save writes the preset and every widget in one commit.
+    function validPresetWidget(data) {
+      return data.keys().hasOnly(['type', 'monitorSlot', 'rect', 'options', 'presetVersion']) &&
+        data.keys().hasAll(['type', 'monitorSlot', 'rect', 'presetVersion']) &&
+        data.type is string && data.type.matches('^[a-z0-9][a-z0-9-]{0,47}$') &&
+        data.monitorSlot is int && data.monitorSlot >= 0 && data.monitorSlot <= 7 &&
+        validRatioRect(data.rect) &&
+        (
+          !('options' in data) ||
+          (
+            data.options is map &&
+            data.options.keys().hasOnly(['layer', 'locked', 'opacity', 'scale', 'items', 'themeOverride']) &&
+            validDeviceWidgetOptions(data.options) &&
+            (!('themeOverride' in data.options) || validThemeOverride(data.options.themeOverride))
+          )
+        );
+    }
+
+    function validGeuttunPreset(data) {
+      return data.keys().hasOnly(['name', 'kind', 'version', 'widgetCount', 'updatedAt']) &&
+        data.keys().hasAll(['name', 'kind', 'version', 'widgetCount', 'updatedAt']) &&
+        validDeviceText(data.name, 40) &&
+        data.kind == 'windows' &&
+        data.version is int && data.version >= 1 &&
+        data.widgetCount is int && data.widgetCount >= 0 && data.widgetCount <= 32 &&
+        data.updatedAt == request.time;
     }
 
     function isRetiredServerProgramCollection(collection) {
@@ -404,14 +670,17 @@ service cloud.firestore {
       match /devices/{deviceId} {
         allow read: if isOwner(userId) || isAdmin();
         allow create: if isOwner(userId) && validDeviceId(deviceId) &&
-          validDevice(request.resource.data) &&
+          validDevice(request.resource.data) && validDeviceDisplaysField(request.resource.data) &&
           request.resource.data.createdAt == request.time &&
           request.resource.data.lastSeenAt == request.time;
         allow update: if isOwner(userId) && validDevice(request.resource.data) &&
           request.resource.data.kind == resource.data.kind &&
           request.resource.data.createdAt == resource.data.createdAt &&
           (request.resource.data.lastSeenAt == request.time ||
-            request.resource.data.lastSeenAt == resource.data.lastSeenAt);
+            request.resource.data.lastSeenAt == resource.data.lastSeenAt) &&
+          validDeviceSettingsVersionStep() &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['displays']) ||
+            validDeviceDisplaysField(request.resource.data));
         allow delete: if isOwner(userId) || isAdmin();
 
         match /widgets/{widgetId} {
@@ -423,21 +692,57 @@ service cloud.firestore {
           allow delete: if isOwner(userId) || isAdmin();
         }
 
-        // Stage 4 (web control tower) writes these. The schema is fixed now so
-        // devices and the web agree on it before any UI exists.
+        // Stage 4 web control tower: the web requests, the device applies and reports.
+        // Only schemaVersion 2 is created; stage 1 (v1) documents stay readable and deletable.
+        // Contract: docs/geuttun-3device-widget-plan.md, client: src/lib/geuttunChangeRequests.ts.
         match /changeRequests/{requestId} {
           allow read: if isOwner(userId) || isAdmin();
-          allow create: if isOwner(userId) && requestId.matches('^[A-Za-z0-9_-]{1,64}$') &&
-            validDeviceChangeRequest(request.resource.data) &&
-            request.resource.data.status == 'pending' &&
-            request.resource.data.requestedAt == request.time &&
-            !('resolvedAt' in request.resource.data) && !('reason' in request.resource.data);
-          allow update: if isOwner(userId) && resource.data.status == 'pending' &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolvedAt', 'reason']) &&
-            request.resource.data.status in ['applied', 'rejected'] &&
-            request.resource.data.resolvedAt == request.time &&
-            (!('reason' in request.resource.data) || validDeviceText(request.resource.data.reason, 200));
+          allow create: if isOwner(userId) && validChangeRequestId(requestId) &&
+            validNewChangeRequest(userId, deviceId, requestId, request.resource.data);
+          allow update: if isOwner(userId) && validChangeRequestTransition(userId, deviceId, requestId);
           allow delete: if isOwner(userId) || isAdmin();
+        }
+
+        // One slot per target: `device` or `widget-<widgetId>`.
+        match /changeSlots/{slotId} {
+          allow read: if isOwner(userId) || isAdmin();
+          allow create, update: if isOwner(userId) &&
+            validChangeSlot(userId, deviceId, slotId, request.resource.data) &&
+            (resource == null || (
+              request.resource.data.requestId != resource.data.requestId &&
+              changeRequestReleasedAfter(userId, deviceId, resource.data.requestId)
+            ));
+          allow delete: if isOwner(userId) || isAdmin();
+        }
+      }
+
+      // Account theme default for 그뚠 widgets. Only the `theme` document exists.
+      match /geuttunSettings/{settingId} {
+        allow read, delete: if isOwner(userId) || isAdmin();
+        allow create, update: if isOwner(userId) && settingId == 'theme' &&
+          validGeuttunThemeSettings(request.resource.data);
+      }
+
+      // Windows widget presets the web can deploy through device change requests.
+      match /geuttunPresets/{presetId} {
+        allow read, delete: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && validGeuttunPresetId(presetId) &&
+          validGeuttunPreset(request.resource.data) && request.resource.data.version == 1;
+        allow update: if isOwner(userId) && validGeuttunPreset(request.resource.data) &&
+          request.resource.data.version == resource.data.version + 1;
+
+        // Widget {index} (0-based, below widgetCount) of the preset version written in this commit.
+        match /widgets/{index} {
+          allow read: if isOwner(userId) || isAdmin();
+          allow create, update: if isOwner(userId) && index.matches('^(0|[1-9][0-9]?)$') &&
+            validPresetWidget(request.resource.data) &&
+            getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.updatedAt == request.time &&
+            request.resource.data.presetVersion == getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.version &&
+            int(index) < getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.widgetCount;
+          // Owners drop widgets beyond the new widgetCount, or all of them with the preset.
+          allow delete: if isAdmin() || (isOwner(userId) && (
+            !existsAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)) ||
+            int(index) >= getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.widgetCount));
         }
       }
 
@@ -454,6 +759,7 @@ service cloud.firestore {
         allow read, write: if (isOwner(userId) || isAdmin()) &&
           !isRetiredUserProgramCollection(collectionId) &&
           collectionId != 'marketAccount' && collectionId != 'devices' && collectionId != 'pushTargets' &&
+          collectionId != 'geuttunSettings' && collectionId != 'geuttunPresets' &&
           collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications';
       }
     }

@@ -26,13 +26,28 @@ const claimsFor = (sub) => ({ sub, admin: false, role: 'user' });
 firestore.setLogLevel('silent');
 const { serverTimestamp, doc, setDoc, updateDoc, getDoc, deleteDoc, collection, addDoc, getDocs } = firestore;
 
-async function loadModule(path, modules) {
-  const source = await readFile(new URL(path, import.meta.url), 'utf8');
+// Transpiles a src/lib module; relative imports (.ts and .json) load the same way.
+async function loadModule(path, modules, loaded = new Map()) {
+  const url = new URL(path, import.meta.url);
+  if (loaded.has(url.href)) return loaded.get(url.href);
+  const source = await readFile(url, 'utf8');
+  if (url.pathname.endsWith('.json')) {
+    const value = JSON.parse(source);
+    loaded.set(url.href, value);
+    return value;
+  }
   const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   });
+  const local = {};
+  for (const [, name] of outputText.matchAll(/require\("(\.{1,2}\/[^"]+)"\)/g)) {
+    const target = new URL(name.endsWith('.json') ? name : name + '.ts', url);
+    local[name] = await loadModule(target.href, modules, loaded);
+  }
   const exports = {};
+  loaded.set(url.href, exports);
   new Function('require', 'exports', outputText)((name) => {
+    if (name in local) return local[name];
     if (name in modules) return modules[name];
     throw new Error('Unexpected import ' + name);
   }, exports);
@@ -142,7 +157,8 @@ try {
   await denied(setDoc(widgetRef, widget({ items: ['https://example.com'] })), 'URL as display item');
   await denied(setDoc(widgetRef, widget({ items: ['C:\\notes'] })), 'path as display item');
   await denied(setDoc(widgetRef, widget({ monitor: '\\\\.\\DISPLAY1' })), 'raw device path as monitor');
-  await denied(setDoc(widgetRef, widget({ themeOverride: { accent: '#ff0000' } })), 'theme override is reserved');
+  await denied(setDoc(widgetRef, widget({ themeOverride: { accent: '#ff0000' } })), 'theme override accent must be a preset id');
+  await denied(setDoc(widgetRef, widget({ themeOverride: { font: 'Gulim' } })), 'theme override keys are allow-listed');
   await denied(setDoc(widgetRef, widget({ version: 2 })), 'new widget starts at version 1');
   await denied(setDoc(widgetRef, widget({ opacity: 5 })), 'opacity range');
   await denied(setDoc(widgetRef, widget({ layer: 'bottom' })), 'layer values');
@@ -165,18 +181,19 @@ try {
   assert.equal(widgetRows?.length, 2, 'subscribeDeviceWidgets returns both copies');
   assert.ok(owned.some((rows) => rows[0]?.id === deviceId && devices.isDeviceConnected(rows[0].lastSeenAt)), 'device is connected after heartbeat');
 
-  // --- Change requests (stage 4 schema) ------------------------------------
+  // --- Change requests: stage 1 (v1) documents are no longer created -------
+  // The v2 contract is covered by scripts/verify-geuttun-change-requests-emulator.mjs.
   const requests = collection(deviceRef, 'changeRequests');
+  const changeRequests = await loadModule('../src/lib/geuttunChangeRequests.ts', { 'firebase/firestore': firestore });
   const request = { schemaVersion: 1, widgetId: 'clock', baseVersion: 2, changes: { x: 40, locked: true }, status: 'pending', requestedAt: serverTimestamp() };
-  await denied(addDoc(requests, { ...request, status: 'applied' }), 'request starts pending');
-  await denied(addDoc(requests, { ...request, changes: { url: 'https://x' } }), 'unknown change key');
-  await denied(addDoc(requests, { ...request, changes: {} }), 'empty change');
-  await denied(addDoc(collection(other, 'users', uid, 'devices', deviceId, 'changeRequests'), request), 'another account requests');
-  const created = await addDoc(requests, request);
+  await denied(addDoc(requests, request), 'v1 requests can no longer be created');
+  const widgetRequest = { target: 'widget', widgetId: 'clock', baseVersion: 2, changes: { x: 40, locked: true } };
+  await denied(changeRequests.submitChangeRequest(other, uid, deviceId, widgetRequest), 'another account requests');
+  const { requestId: createdId } = await changeRequests.submitChangeRequest(owner, uid, deviceId, widgetRequest);
+  const created = doc(requests, createdId);
   await denied(updateDoc(created, { changes: { x: 1 } }), 'request body is immutable');
-  await denied(updateDoc(created, { status: 'pending', resolvedAt: serverTimestamp() }), 'resolution needs applied or rejected');
-  await allowed(updateDoc(created, { status: 'rejected', resolvedAt: serverTimestamp(), reason: '위치가 화면 밖입니다.' }), 'device rejects');
-  await denied(updateDoc(created, { status: 'applied', resolvedAt: serverTimestamp() }), 'resolved requests are final');
+  await allowed(changeRequests.rejectChangeRequest(owner, uid, deviceId, createdId, 'invalid', '위치가 화면 밖입니다.'), 'device rejects');
+  await denied(updateDoc(created, { status: 'applying', startedAt: serverTimestamp() }), 'resolved requests are final');
 
   // --- Android registration (그뚠앱 web code) -------------------------------
   const android = await loadModule('../src/lib/geuttunAndroidDevice.ts', {
@@ -226,11 +243,12 @@ try {
     await denied(deleteDoc(doc(other, 'users', uid, 'devices', payload.deviceId, 'widgets', payload.expectedWidgets[0])), 'another account deletes a widget copy');
     await denied(devices.removeDevice(other, uid, payload.deviceId), 'another account removes the device');
     assert.equal((await getDocs(collection(windowsRef, 'widgets'))).size, payload.expectedWidgets.length);
-    await addDoc(collection(windowsRef, 'changeRequests'), { ...request, widgetId: payload.expectedWidgets[0] });
+    await changeRequests.submitChangeRequest(owner, uid, payload.deviceId, { ...widgetRequest, widgetId: payload.expectedWidgets[0] });
     await allowed(devices.removeDevice(owner, uid, payload.deviceId), 'owner removes the Windows device');
     assert.equal((await getDoc(windowsRef)).exists(), false);
     assert.equal((await getDocs(collection(windowsRef, 'widgets'))).size, 0, 'no widget copies remain after removal');
     assert.equal((await getDocs(collection(windowsRef, 'changeRequests'))).size, 0, 'no change requests remain after removal');
+    assert.equal((await getDocs(collection(windowsRef, 'changeSlots'))).size, 0, 'no request slots remain after removal');
     const again = await send(uid, payload.reregister);
     assert.equal(again.status, 200, 'Windows re-registers after removal: ' + await again.text());
     const current = await getDocs(collection(windowsRef, 'widgets'));
@@ -260,7 +278,7 @@ try {
   const adminDeviceRef = doc(owner, 'users', uid, 'devices', adminDevice);
   await allowed(setDoc(adminDeviceRef, device()), 'owner creates a device for the admin checks');
   await allowed(setDoc(doc(adminDeviceRef, 'widgets', 'clock'), widget()), 'owner creates a widget for the admin checks');
-  const pendingRequest = await addDoc(collection(adminDeviceRef, 'changeRequests'), request);
+  const pendingRequest = { id: (await changeRequests.submitChangeRequest(owner, uid, adminDevice, widgetRequest)).requestId };
   const asAdmin = (...path) => doc(admin, 'users', uid, 'devices', adminDevice, ...path);
   await allowed(getDoc(asAdmin()), 'admin reads a device');
   await allowed(getDocs(collection(admin, 'users', uid, 'devices')), 'admin lists devices');
@@ -271,8 +289,9 @@ try {
   await denied(updateDoc(asAdmin(), { lastSeenAt: serverTimestamp() }), 'admin cannot refresh a device');
   await denied(setDoc(asAdmin('widgets', 'system'), widget({ kind: 'system' })), 'admin cannot create a widget copy');
   await denied(setDoc(asAdmin('widgets', 'clock'), widget({ x: 99, version: 2 })), 'admin cannot update a widget copy');
-  await denied(addDoc(collection(asAdmin(), 'changeRequests'), request), 'admin cannot create a change request');
-  await denied(updateDoc(asAdmin('changeRequests', pendingRequest.id), { status: 'applied', resolvedAt: serverTimestamp() }), 'admin cannot resolve a change request');
+  await denied(changeRequests.submitChangeRequest(admin, uid, adminDevice, widgetRequest), 'admin cannot create a change request');
+  await denied(updateDoc(asAdmin('changeRequests', pendingRequest.id), { status: 'applying', startedAt: serverTimestamp() }), 'admin cannot start a change request');
+  await allowed(getDocs(collection(asAdmin(), 'changeSlots')), 'admin lists request slots');
   await denied(getDocs(collection(other, 'users', uid, 'devices', adminDevice, 'changeRequests')), 'another account lists change requests');
   await denied(deleteDoc(doc(other, 'users', uid, 'devices', adminDevice, 'changeRequests', pendingRequest.id)), 'another account deletes a change request');
   await allowed(devices.removeDevice(admin, uid, adminDevice), 'admin removes a device with its children');
