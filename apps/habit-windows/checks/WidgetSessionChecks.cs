@@ -283,6 +283,15 @@ internal static partial class WidgetSessionChecks
     // Run each phase in a fresh process against the same temporary directory.
     internal static void RunWindowsPhase(string phase, string directory, bool account)
     {
+        // Keep the caption-close scenario off the runner's input desktop.
+        if (phase == "memo-close" && !DesktopLayerChecks.OnFixtureDesktop())
+        {
+            var profile = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            var arguments = $"--widget-session-live memo-close \"{profile}\"" + (account ? " --account" : "");
+            DesktopLayerChecks.RunOnFixtureDesktop(arguments);
+            return;
+        }
+
         var recoveryListFixture = phase is "native-memo-orphans-seed" or "native-memo-orphans-defer" or "native-memo-orphans-list";
         var nativeMemoFixture = recoveryListFixture ||
             phase is "native-memo-prepare" or "native-memo-restore" or "native-memo-compose" or "native-memo-compose-restore";
