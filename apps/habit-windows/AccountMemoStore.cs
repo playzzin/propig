@@ -17,7 +17,7 @@ internal sealed record MemoFields(string Content, string Color, bool IsPinned, b
 
 internal sealed record AccountMemoRevision(MemoFields? Base, string Revision, bool Pending, bool Conflict,
     bool Recovery = false, bool AwaitingPresence = false, LocalMemo? Attempt = null,
-    LocalMemo? ObservedConflict = null, bool ObservedDeletion = false);
+    LocalMemo? ObservedConflict = null, bool ObservedDeletion = false, DateTimeOffset? CloudVersion = null);
 
 internal sealed class AccountMemoStore(string directory, string uid)
     : LocalMemoStore(Path.Combine(directory, "account-memos", PublicWidgetView.AccountProfileName(uid) + ".json"))
@@ -147,7 +147,7 @@ internal sealed class AccountMemoStore(string directory, string uid)
             Put(journal, copy, new(null, NewId(), true, false, AwaitingPresence: true));
             if (copyId == id) return;
             if (row.ObservedConflict is { } observed)
-                Put(journal, observed, new(MemoFields.From(observed), NewId(), false, false));
+                Put(journal, observed, new(MemoFields.From(observed), NewId(), false, false, CloudVersion: row.CloudVersion));
             else if (!row.ObservedDeletion && row.Base != null)
                 Put(journal, row.Base.ApplyTo(current), new(row.Base, NewId(), false, false));
             else
@@ -197,7 +197,7 @@ internal sealed class AccountMemoStore(string directory, string uid)
             var current = journal.Notes[id];
             if (outcome.Conflict)
                 Put(journal, current, row with { Conflict = true, Attempt = null, ObservedConflict = outcome.Remote,
-                    ObservedDeletion = outcome.Deleted });
+                    ObservedDeletion = outcome.Deleted, CloudVersion = outcome.Version ?? row.CloudVersion });
             else
             {
                 var remote = outcome.Remote!;
@@ -210,35 +210,38 @@ internal sealed class AccountMemoStore(string directory, string uid)
                     IsArchived = current.IsArchived == sent.IsArchived ? remote.IsArchived : current.IsArchived
                 };
                 Put(journal, merged, row with { Base = committed, Pending = IsPending(merged, committed),
-                    Conflict = false, AwaitingPresence = false, Attempt = null, ObservedConflict = null, ObservedDeletion = false });
+                    Conflict = false, AwaitingPresence = false, Attempt = null, ObservedConflict = null, ObservedDeletion = false,
+                    CloudVersion = outcome.Version ?? row.CloudVersion });
             }
             changed = true;
         }, () => changed);
         if (changed) NotifyChanged();
     }
 
-    internal void CacheRemote(IReadOnlyDictionary<string, LocalMemo?> remote, Action checkAccount)
+    internal void CacheRemote(IReadOnlyDictionary<string, LocalMemo?> remote, Action checkAccount, DateTimeOffset? readTime = null)
     {
         var changed = false;
         ChangeJournal(journal =>
         {
             checkAccount();
             var revisions = journal.AccountRevisions!;
+            bool Protected(AccountMemoRevision row) => row.Pending || row.Conflict || row.Recovery ||
+                readTime.HasValue && row.CloudVersion > readTime;
             foreach (var (id, row) in revisions.ToArray())
             {
-                if (row.Pending || row.Recovery || row.Conflict || row.AwaitingPresence || remote.ContainsKey(id)) continue;
+                if (Protected(row) || row.AwaitingPresence || remote.ContainsKey(id)) continue;
                 revisions.Remove(id);
                 journal.Notes.Remove(id);
                 changed = true;
             }
             foreach (var (id, note) in remote)
             {
-                if (note == null || revisions.GetValueOrDefault(id) is { } row && (row.Pending || row.Conflict || row.Recovery)) continue;
+                if (note == null || revisions.GetValueOrDefault(id) is { } row && Protected(row)) continue;
                 if (journal.Notes.TryGetValue(id, out var existing) &&
                     MemoFields.From(existing) == MemoFields.From(note) && existing.UpdatedAt == note.UpdatedAt &&
                     JsonSerializer.Serialize(existing.Fields) == JsonSerializer.Serialize(note.Fields) &&
                     !revisions[id].AwaitingPresence) continue;
-                Put(journal, note, new(MemoFields.From(note), NewId(), false, false));
+                Put(journal, note, new(MemoFields.From(note), NewId(), false, false, CloudVersion: readTime));
                 changed = true;
             }
         }, () => changed);

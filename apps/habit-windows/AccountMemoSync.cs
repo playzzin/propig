@@ -3,20 +3,23 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows.Threading;
+using Grpc.Core;
 
 namespace ProPig.Habits;
 
-// One worker per native account session. A closed editor leaves its durable queue with this worker.
+// One watch and one durable write queue per Windows account session.
 internal sealed class AccountMemoSync : IDisposable
 {
     private readonly MemoFirestore remote;
     private readonly Action checkSession;
     private readonly CancellationTokenSource lifetime = new();
     private readonly DispatcherTimer timer = new();
-    private readonly DispatcherTimer poll = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(30) };
     private readonly HashSet<ProPigWindow> visibleWindows = [];
-    private DateTimeOffset lastRefresh;
-    private bool disposed, running, refresh, queued, refreshFailed;
+    private readonly MemoFirestore.Cursor cursor = new();
+    private CancellationTokenSource? watchCancellation;
+    private Task watchTask = Task.CompletedTask;
+    private Task writeTask = Task.CompletedTask;
+    private bool disposed, running, queued;
     private string? retryId;
 
     internal AccountMemoStore Store { get; }
@@ -34,11 +37,7 @@ internal sealed class AccountMemoSync : IDisposable
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            _ = RunAsync();
-        };
-        poll.Tick += (_, _) =>
-        {
-            if (!NeedsReconnect && !running && !refreshFailed) Refresh();
+            writeTask = FlushAsync();
         };
     }
 
@@ -50,9 +49,7 @@ internal sealed class AccountMemoSync : IDisposable
 
     internal void Start()
     {
-        if (!Store.Exists) return;
-        // Only fetch account documents when a memo view requests them.
-        Schedule(TimeSpan.FromMilliseconds(450));
+        if (Store.Exists) Schedule(TimeSpan.FromMilliseconds(450));
     }
 
     internal void SetVisible(ProPigWindow window, bool visible)
@@ -60,24 +57,68 @@ internal sealed class AccountMemoSync : IDisposable
         if (disposed) return;
         if (visible)
         {
-            if (!visibleWindows.Add(window) || visibleWindows.Count != 1) return;
-            poll.Start();
-            Refresh();
+            if (visibleWindows.Add(window)) EnsureWatch();
         }
-        else if (visibleWindows.Remove(window) && visibleWindows.Count == 0)
-        {
-            poll.Stop();
-            refresh = refreshFailed = false;
-        }
+        else if (visibleWindows.Remove(window) && visibleWindows.Count == 0) watchCancellation?.Cancel();
     }
 
     internal void Refresh(bool force = false, string? retry = null)
     {
-        if (!Store.Exists || disposed ||
-            !force && (refresh || DateTimeOffset.UtcNow - lastRefresh < TimeSpan.FromSeconds(10))) return;
-        refresh = queued = true;
+        if (!Store.Exists || disposed) return;
+        if (force) watchCancellation?.Cancel();
+        EnsureWatch();
         if (retry != null) retryId = retry;
-        Schedule(TimeSpan.FromMilliseconds(75));
+        queued = true;
+        if (force || !timer.IsEnabled) Schedule(TimeSpan.FromMilliseconds(75));
+    }
+
+    private void EnsureWatch()
+    {
+        if (disposed || visibleWindows.Count == 0 || watchCancellation != null) return;
+        var connection = watchCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        watchTask = WatchAsync(connection);
+    }
+
+    private async Task WatchAsync(CancellationTokenSource connection)
+    {
+        var cancel = connection.Token;
+        var delay = 1;
+        try
+        {
+            await Task.Yield();
+            while (!cancel.IsCancellationRequested)
+            {
+                try
+                {
+                    await remote.ListenAsync(cursor, (notes, readTime) =>
+                    {
+                        CheckAccount();
+                        cancel.ThrowIfCancellationRequested();
+                        if (notes != null) Store.CacheRemote(notes, CheckAccount, readTime);
+                        delay = 1;
+                        SetStatus("계정 메모 연결됨");
+                    }, cancel);
+                }
+                catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return; }
+                catch (RpcException) when (cancel.IsCancellationRequested) { return; }
+                catch (OperationCanceledException error) when (error is not TaskCanceledException) { return; }
+                catch (Exception error) when (IsSyncError(error) || error is RpcException)
+                {
+                    if (cursor.ReadTime != null && error is RpcException { StatusCode: StatusCode.InvalidArgument or StatusCode.FailedPrecondition })
+                        cursor.Reset();
+                    ReportError(error);
+                }
+                await Task.Delay(TimeSpan.FromSeconds(delay), cancel);
+                delay = Math.Min(delay * 2, 30);
+            }
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        finally
+        {
+            watchCancellation = null;
+            connection.Dispose();
+            if (cancel.IsCancellationRequested) EnsureWatch();
+        }
     }
 
     private void OnChanged()
@@ -94,14 +135,12 @@ internal sealed class AccountMemoSync : IDisposable
         timer.Start();
     }
 
-    private async Task RunAsync()
+    private async Task FlushAsync()
     {
         if (disposed || running) return;
         running = true;
         queued = false;
         var cancel = lifetime.Token;
-        var pull = refresh || refreshFailed;
-        refresh = refreshFailed = false;
         var retry = retryId;
         retryId = null;
         var retryConnection = false;
@@ -114,24 +153,18 @@ internal sealed class AccountMemoSync : IDisposable
                 if (Store.TakeAttempt(id, retry, CheckAccount) is not { } attempt) continue;
                 var outcome = await remote.TryApplyAsync(attempt.Note, attempt.Revision.Base, cancel);
                 Store.FinishAttempt(id, attempt.Note, outcome, CheckAccount);
+                // A watch update can arrive while this row is still pending and protected from cache writes.
+                // Reconcile it after settling the write. The journal compares the consistent read time to the commit.
+                if (!outcome.Conflict && cursor.ReadTime is { } readTime)
+                    Store.CacheRemote(cursor.Notes, CheckAccount, new DateTimeOffset(readTime.ToDateTime()));
             }
-            if (pull)
-            {
-                var notes = await remote.ListAsync(cancel);
-                Store.CacheRemote(notes, CheckAccount);
-                lastRefresh = DateTimeOffset.UtcNow;
-            }
-            if (pull || pending.Length != 0) SetStatus("계정 메모 연결됨");
+            if (pending.Length != 0) SetStatus("계정 메모 연결됨");
         }
         catch (OperationCanceledException error) when (error is not TaskCanceledException || disposed || cancel.IsCancellationRequested) { }
-        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or
-            IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or InvalidDataException)
+        catch (Exception error) when (IsSyncError(error))
         {
-            var auth = error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden };
-            retryConnection = !auth;
-            refreshFailed = pull && !auth && visibleWindows.Count != 0;
-            SetStatus(auth ? "계정 연결을 확인해 주세요. 변경은 이 PC에 저장됩니다." :
-                "계정 동기화를 기다리고 있어요. 변경은 이 PC에 저장됩니다.", auth);
+            retryConnection = !IsAuthError(error);
+            ReportError(error);
         }
         finally
         {
@@ -139,6 +172,20 @@ internal sealed class AccountMemoSync : IDisposable
             if (retryConnection) Schedule(TimeSpan.FromSeconds(30));
             else if (queued) Schedule(TimeSpan.FromMilliseconds(450));
         }
+    }
+
+    private static bool IsSyncError(Exception error) => error is HttpRequestException or TaskCanceledException or
+        IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or InvalidDataException;
+
+    private static bool IsAuthError(Exception error) =>
+        error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } or
+            RpcException { StatusCode: StatusCode.Unauthenticated or StatusCode.PermissionDenied };
+
+    private void ReportError(Exception error)
+    {
+        var auth = IsAuthError(error);
+        SetStatus(auth ? "계정 연결을 확인해 주세요. 변경은 이 PC에 저장됩니다." :
+            "계정 동기화를 기다리고 있어요. 변경은 이 PC에 저장됩니다.", auth);
     }
 
     private void SetStatus(string status, bool needsReconnect = false)
@@ -149,11 +196,17 @@ internal sealed class AccountMemoSync : IDisposable
         StatusChanged?.Invoke();
     }
 
+    internal Task StopAsync()
+    {
+        Dispose();
+        return Task.WhenAll(watchTask, writeTask);
+    }
+
     public void Dispose()
     {
+        if (disposed) return;
         disposed = true;
         timer.Stop();
-        poll.Stop();
         visibleWindows.Clear();
         Store.Changed -= OnChanged;
         lifetime.Cancel();

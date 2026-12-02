@@ -38,6 +38,7 @@ internal static partial class WidgetSessionChecks
         }
         try
         {
+            CheckWatchWriteOrdering(directory.FullName);
             Run("profile-seed", usesWebView: true);
             var seeded = ReadBrowserProof(directory.FullName, seed: true);
             WidgetOfflinePageChecks.WaitForBrowserExit(seeded.Id, seeded.Started).GetAwaiter().GetResult();
@@ -70,6 +71,33 @@ internal static partial class WidgetSessionChecks
     private static BrowserProof ReadBrowserProof(string profile, bool seed) =>
         JsonSerializer.Deserialize<BrowserProof>(File.ReadAllText(BrowserProofPath(profile, seed)))!;
 
+    private static void CheckWatchWriteOrdering(string directory)
+    {
+        var store = new AccountMemoStore(Path.Combine(directory, "ordering"), FixtureUid);
+        static void Current() { }
+        store.Initialize([], Current);
+        var note = LocalMemo.New("watch-write-order") with { Content = "first" };
+        var first = DateTimeOffset.UnixEpoch;
+        var committed = first.AddSeconds(1);
+        var newer = committed.AddSeconds(1);
+        Dictionary<string, LocalMemo?> Snapshot(LocalMemo item) => new() { [note.Id] = item };
+        store.CacheRemote(Snapshot(note), Current, first);
+        var saved = store.Save(note, note with { Content = "native edit" }, creating: false);
+        Check(store.TakeAttempt(note.Id, null, Current) != null, "The local write needs an attempt before acknowledging it.");
+        var changed = note with { Content = "later web edit" };
+        store.CacheRemote(Snapshot(changed), Current, newer);
+        Check(store.Read()[note.Id].Content == saved.Content, "A pending local edit is protected from the watch.");
+        store.FinishAttempt(note.Id, saved, new(saved, false, Version: committed), Current);
+        store.CacheRemote(Snapshot(note), Current, first);
+        Check(store.Read()[note.Id].Content == saved.Content, "A delayed older snapshot must not revert an acknowledged write.");
+        store.CacheRemote(Snapshot(changed), Current, newer);
+        store.CacheRemote(new Dictionary<string, LocalMemo?>(), Current, first);
+        Check(store.Read()[note.Id].Content == changed.Content, "An older absence cannot delete the new snapshot.");
+        store.CacheRemote(new Dictionary<string, LocalMemo?>(), Current, newer.AddSeconds(1));
+        Check(store.Read().Count == 0, "A newer confirmed deletion removes a clean cached note.");
+        Console.WriteLine("PASS watch and write acknowledgments converge in server read-time order.");
+    }
+
     internal static void RunAccountMemoOnIsolatedDesktop(string phase, string profile) =>
         DesktopLayerChecks.RunOnFixtureDesktop($"{AccountCommand} {phase} \"{profile}\"", timeout: 90_000);
 
@@ -83,7 +111,8 @@ internal static partial class WidgetSessionChecks
         var fixture = JsonSerializer.Deserialize<MemoFixture>(File.ReadAllText(Path.Combine(profile, "memo-fixture.json")))!;
         if (fixture.Origin != null)
         {
-            Check(phase is "online" or "offline" or "reconnect" or "other-account" or "watch-web" && DesktopLayerChecks.OnFixtureDesktop() &&
+            Check(phase is "online" or "offline" or "reconnect" or "other-account" or "watch-web" or "watch-generation" &&
+                DesktopLayerChecks.OnFixtureDesktop() &&
                 Uri.TryCreate(fixture.Origin, UriKind.Absolute, out var uri) && uri is { Scheme: "http", Host: "127.0.0.1",
                     AbsolutePath: "/", Query: "", Fragment: "", UserInfo: "" } &&
                 fixture.Project?.StartsWith("demo-", StringComparison.Ordinal) == true && fixture.Project.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') &&
@@ -127,6 +156,17 @@ internal static partial class WidgetSessionChecks
                     app.Run();
                     return;
                 }
+                if (phase == "watch-generation")
+                {
+                    app.Startup += async (_, _) =>
+                    {
+                        try { await CheckWatchSessionGeneration(profile, fixture); }
+                        catch (Exception failure) { error = failure; }
+                        finally { app.Shutdown(); }
+                    };
+                    app.Run();
+                    return;
+                }
                 if (phase is "profile-seed" or "profile-verify")
                 {
                     app.Startup += async (_, _) =>
@@ -142,7 +182,7 @@ internal static partial class WidgetSessionChecks
                 using var client = new HttpClient(transport) { Timeout = TimeSpan.FromSeconds(4) };
                 var controller = new HabitApp(profile, openMemoFirestore: (uid, guard) => new(client,
                     fixture.Origin ?? "http://127.0.0.1:1", $"projects/{fixture.Project ?? "demo-offline"}/databases/pppp", uid,
-                    _ => Task.FromResult(fixture.Token ?? "offline"), guard));
+                    _ => Task.FromResult(fixture.Token ?? "offline"), guard, transport.NewWatchHandler));
                 controller.Attach(app, startup: true);
                 app.Startup += async (_, _) =>
                 {
@@ -213,19 +253,93 @@ internal static partial class WidgetSessionChecks
         Console.WriteLine("PASS late Firestore read and commit response rejected after reloading the same synthetic UID.");
     }
 
+    private static async Task CheckWatchSessionGeneration(string profile, MemoFixture fixture)
+    {
+        var firebase = new FirebaseHabits(profile);
+        async Task Restore()
+        {
+            try { await firebase.RestoreAsync(); }
+            catch (HttpRequestException) { /* The real authentication endpoint is blocked. */ }
+            Check(firebase.Uid == fixture.Uid, "Only the same synthetic owner may be loaded.");
+        }
+        using var transport = new MemoTestTransport();
+        using var client = new HttpClient(transport);
+        MemoFirestore NewWatch() => new(client, fixture.Origin!, $"projects/{fixture.Project}/databases/pppp", fixture.Uid,
+            _ => Task.FromResult(fixture.Token!), firebase.MemoSessionGuard(fixture.Uid), transport.NewWatchHandler);
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await Restore();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var staleApplied = false;
+        var old = NewWatch().ListenAsync(new(), (notes, _) =>
+        {
+            staleApplied |= notes?.ContainsKey("new-generation-doc") == true;
+            ready.TrySetResult();
+        }, cancel.Token);
+        await ready.Task.WaitAsync(cancel.Token);
+        await Restore();
+        File.WriteAllText(Path.Combine(profile, "watch-generation-replaced"), "");
+        try
+        {
+            await old;
+            throw new InvalidOperationException("The retired account watch was allowed to consume another snapshot.");
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { }
+        Check(!staleApplied, "The previous generation's late stream event must not be applied.");
+        var renewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replacement = NewWatch().ListenAsync(new(), (notes, _) =>
+        {
+            if (notes?.ContainsKey("new-generation-doc") == true) renewed.TrySetResult();
+        }, cancel.Token);
+        await renewed.Task.WaitAsync(cancel.Token);
+        cancel.Cancel();
+        try { await replacement; }
+        catch (Exception error) when (error is OperationCanceledException or Grpc.Core.RpcException && cancel.IsCancellationRequested) { }
+        Console.WriteLine("PASS a retired Firestore stream discards a late same-UID snapshot and only the new generation applies it.");
+    }
+
     private sealed class MemoTestTransport : DelegatingHandler
     {
-        internal bool Offline, LoseNextCommit;
-        internal int LostCommits, SuccessfulCommits, SuccessfulQueries;
+        internal volatile bool Offline, WatchOffline;
+        internal bool LoseNextCommit;
+        internal int LostCommits, SuccessfulCommits, CollectionQueries, WatchConnections;
+        private readonly List<Socket> watchSockets = [];
 
         internal MemoTestTransport() : base(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { }
 
+        internal HttpMessageHandler NewWatchHandler() => new SocketsHttpHandler
+        {
+            UseProxy = false,
+            AllowAutoRedirect = false,
+            ConnectCallback = async (context, cancel) =>
+            {
+                if (Offline || WatchOffline) throw new HttpRequestException("Synthetic watch offline boundary.");
+                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+                try
+                {
+                    await socket.ConnectAsync(context.DnsEndPoint, cancel);
+                    lock (watchSockets) watchSockets.Add(socket);
+                    Interlocked.Increment(ref WatchConnections);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch { socket.Dispose(); throw; }
+            }
+        };
+
+        internal void DisconnectWatch()
+        {
+            WatchOffline = true;
+            lock (watchSockets)
+            {
+                foreach (var socket in watchSockets) socket.Dispose();
+                watchSockets.Clear();
+            }
+        }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
+            if (request.RequestUri!.AbsolutePath.EndsWith(":runQuery", StringComparison.Ordinal)) CollectionQueries++;
             if (Offline) throw new HttpRequestException("Synthetic offline boundary.");
             var response = await base.SendAsync(request, cancel);
-            if (response.IsSuccessStatusCode && request.RequestUri!.AbsolutePath.EndsWith(":runQuery", StringComparison.Ordinal))
-                SuccessfulQueries++;
             if (!response.IsSuccessStatusCode || !request.RequestUri!.AbsolutePath.EndsWith(":commit", StringComparison.Ordinal)) return response;
             SuccessfulCommits++;
             if (!LoseNextCommit) return response;
@@ -402,6 +516,8 @@ internal static partial class WidgetSessionChecks
                 await WaitFor(() => store.Read().Values.Any(note => note.Id != WebNote &&
                     note.Content == "Offline changed existing memo" && Synced(note.Id)), "An explicit recovery copy must reach Firestore.");
                 Check(HasBody(WebNote, "Web changed while Windows was offline"), "The web edit must be retained at the original ID.");
+                var copiedId = store.Read().Values.Single(note => note.Content == "Offline changed existing memo").Id;
+                await Close(Find(copiedId)!);
                 Console.WriteLine("PASS reopened account queues, independent offline creation and explicit conflict copy on reconnect.");
                 return;
             case "other-account":
@@ -420,6 +536,8 @@ internal static partial class WidgetSessionChecks
             case "watch-web":
                 await WaitFor(() => HasBody(OpenWebNote, "Before web edit"), "The watched web memo must be cached.");
                 var watched = await Open(OpenWebNote);
+                Check(app.Windows.OfType<ProPigWindow>().Count(w => w.IsVisible &&
+                    w.Content is ContentControl { Content: NativeMemo }) == 2, "Only the subscribed list and watched editor should be open.");
                 var watchedInput = MemoText(watched);
                 var active = watched.IsActive;
                 var listActive = list.IsActive;
@@ -434,8 +552,31 @@ internal static partial class WidgetSessionChecks
                     "Both WPF views must reflect web deletion without a refresh or focus change.", seconds: 36);
                 Check(watched.IsActive == active && list.IsActive == listActive,
                     "Neither operation may need focus changes to reconcile.");
-                Check(transport.SuccessfulQueries == 3, "The two open Windows must share the initial refresh and the two automatic polls.");
-                Console.WriteLine("PASS web edit and delete reached both open WPF windows without manual refresh or focus changes.");
+                await Task.Delay(TimeSpan.FromSeconds(31));
+                Check(transport.WatchConnections == 1 && transport.CollectionQueries == 0,
+                    "The open windows must share one stream and issue no RunQuery requests during idle or remote edits.");
+                transport.DisconnectWatch();
+                File.WriteAllText(Path.Combine(profile, "watch-disconnected"), "");
+                await Task.Delay(TimeSpan.FromSeconds(3));
+                Check(!store.Read().ContainsKey("while-watch-offline"), "The disconnected watch must keep only previously observed data.");
+                transport.WatchOffline = false;
+                await WaitFor(() => HasBody("while-watch-offline", "Saved while watch was offline"), "The watch must reconnect automatically.");
+                Check(transport.WatchConnections == 2 && transport.CollectionQueries == 0, "The account stream reconnects once with no collection queries.");
+
+                var writing = await Open(WebNote);
+                MemoText(writing).Text = "Writes survive the last view";
+                await Close(writing);
+                await Close(watched);
+                await Close(list);
+                var connectionsAtClose = transport.WatchConnections;
+                File.WriteAllText(Path.Combine(profile, "watch-closed"), "");
+                await WaitFor(() => Synced(WebNote) && HasBody(WebNote, "Writes survive the last view"),
+                    "Closing the last window must leave the durable write queue active.");
+                await Task.Delay(TimeSpan.FromSeconds(3));
+                Check(!store.Read().ContainsKey("after-last-close"), "A remote change after the last window closed reached the retired listener.");
+                Check(transport.WatchConnections == connectionsAtClose && transport.CollectionQueries == 0,
+                    $"The closed account view started another reader ({connectionsAtClose} to {transport.WatchConnections}).");
+                Console.WriteLine("PASS one shared Firestore watch, idle without queries, same-time web edit and deletion, reconnect and last-close write drain.");
                 return;
             default: throw new ArgumentException("Unknown account fixture phase.");
         }

@@ -46,16 +46,14 @@ async function windows(phase, user) {
   assert.equal(result.status, 0, 'Windows failed phase ' + phase);
 }
 
-async function watchWebEdits(owner) {
-  const watched = doc(owner.notes, 'watched-web-note');
-  await setDoc(watched, { content: 'Before web edit', updatedAt: serverTimestamp() });
-  const child = spawn(dotnet, await windowsArguments('watch-web', owner.user), { stdio: 'inherit', windowsHide: true });
+async function runWatch(phase, owner, exercise) {
+  const child = spawn(dotnet, await windowsArguments(phase, owner.user), { stdio: 'inherit', windowsHide: true });
   const exited = new Promise((resolveExit, reject) => {
     child.once('error', reject);
     child.once('exit', resolveExit);
   });
-  async function stage(name) {
-    const deadline = Date.now() + 38_000;
+  async function stage(name, seconds = 12) {
+    const deadline = Date.now() + seconds * 1000;
     while (Date.now() < deadline && child.exitCode === null) {
       try { await access(join(profile, name)); return; }
       catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -64,14 +62,27 @@ async function watchWebEdits(owner) {
     throw new Error('Windows did not complete ' + name);
   }
   try {
-    await stage('watch-ready');
-    await updateDoc(watched, { content: 'Changed from web', updatedAt: serverTimestamp() });
-    await stage('watch-updated');
-    await deleteDoc(watched);
-    assert.equal(await exited, 0, 'Windows failed the live web memo check');
+    await exercise(stage);
+    assert.equal(await exited, 0, 'Windows failed phase ' + phase);
   } finally {
     if (child.exitCode === null) await exited;
   }
+}
+
+async function watchWebEdits(owner) {
+  const watched = doc(owner.notes, 'watched-web-note');
+  await setDoc(watched, { content: 'Before web edit', updatedAt: 1000 });
+  await runWatch('watch-web', owner, async stage => {
+    await stage('watch-ready');
+    await updateDoc(watched, { content: 'Changed from web', updatedAt: 1000 });
+    await stage('watch-updated');
+    await deleteDoc(watched);
+    await stage('watch-disconnected', 48);
+    await setDoc(doc(owner.notes, 'while-watch-offline'), { content: 'Saved while watch was offline', updatedAt: serverTimestamp() });
+    await stage('watch-closed', 24);
+    await setDoc(doc(owner.notes, 'after-last-close'), { content: 'Saved after last close', updatedAt: serverTimestamp() });
+  });
+  assert.equal((await getDocFromServer(doc(owner.notes, 'web-note_2026'))).data().content, 'Writes survive the last view');
 }
 
 try {
@@ -115,6 +126,10 @@ try {
   assert.notEqual(recovery[0].id, memo.id);
   await windows('other-account', other.user);
   await watchWebEdits(first);
+  await runWatch('watch-generation', first, async stage => {
+    await stage('watch-generation-replaced');
+    await setDoc(doc(first.notes, 'new-generation-doc'), { content: 'Only for the new connection', updatedAt: serverTimestamp() });
+  });
   console.log('PASS Firebase web SDK round trip across fresh WPF processes, field isolation, permissions and conflict copy.');
 } finally {
   for (const { app, db } of applications) {

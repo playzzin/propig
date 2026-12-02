@@ -353,7 +353,7 @@ internal sealed partial class HabitApp
 
     private void Stop()
     {
-        PrepareToExit();
+        _ = PrepareToExit();
         refresh.Stop();
         workspaceRefresh.Stop();
         lifetime.Cancel();

@@ -261,7 +261,7 @@ internal sealed partial class HabitApp
 
     private void SuspendAccountWidgets()
     {
-        StopAccountMemos();
+        _ = StopAccountMemos();
         foldedTogether.Clear();
         manager.ShowHome();
         ForgetClosedWidget();
@@ -667,20 +667,23 @@ internal sealed partial class HabitApp
         }
     }
 
-    private void PrepareToExit()
+    private Task PrepareToExit()
     {
         SaveAppearance(refreshUi: false);
         ForgetClosedWidget();
         FinishLayoutEdit(false);
         exiting = true;
-        StopAccountMemos();
+        var memoStop = StopAccountMemos();
         FlushPlacement();
+        return memoStop;
     }
 
-    private void ExitApp()
+    private async void ExitApp()
     {
-        if (!SaveMemoViews()) return;
-        PrepareToExit();
+        if (exiting || !SaveMemoViews()) return;
+        SetMemoTransition(true);
+        try { await PrepareToExit().WaitAsync(TimeSpan.FromSeconds(3)); }
+        catch (TimeoutException) { /* The durable queue resumes on the next launch. */ }
         Application.Current.Shutdown();
     }
 }

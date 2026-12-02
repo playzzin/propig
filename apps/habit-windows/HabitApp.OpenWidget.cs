@@ -21,14 +21,15 @@ internal sealed partial class HabitApp
     private AccountMemoSync AccountMemos(string uid)
     {
         if (accountMemoSync is { } current && current.Store.Uid == uid) return current;
-        StopAccountMemos();
+        _ = StopAccountMemos();
         return accountMemoSync = new(new(firebase.DataDirectory, uid), firebase.MemoSessionGuard(uid), openMemoFirestore);
     }
 
-    private void StopAccountMemos()
+    private Task StopAccountMemos()
     {
-        accountMemoSync?.Dispose();
+        var account = accountMemoSync;
         accountMemoSync = null;
+        return account?.StopAsync() ?? Task.CompletedTask;
     }
 
     private IEnumerable<NativeMemo> MemoViews() => desktopWidgets.Values.Concat(memoWindows.Values)

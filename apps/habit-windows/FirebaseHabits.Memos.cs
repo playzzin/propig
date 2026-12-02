@@ -23,30 +23,15 @@ internal sealed partial class FirebaseHabits
         new(Http, "https://firestore.googleapis.com", DatabasePath, uid, TokenAsync, checkAccount);
 }
 
-internal sealed class MemoFirestore(HttpClient http, string origin, string database, string uid,
-    Func<CancellationToken, Task<string>> token, Action checkAccount)
+internal sealed partial class MemoFirestore(HttpClient http, string origin, string database, string uid,
+    Func<CancellationToken, Task<string>> token, Action checkAccount, Func<HttpMessageHandler>? listenHandler = null)
 {
-    private string CollectionName => $"{database}/documents/users/{uid}/stickyNotes/";
+    private string UserName => $"{database}/documents/users/{uid}";
+    private string CollectionName => $"{UserName}/stickyNotes/";
     private string UserUrl => $"{origin}/v1/{database}/documents/users/{Uri.EscapeDataString(uid)}";
     private string CommitUrl => $"{origin}/v1/{database}/documents:commit";
 
-    internal async Task<IReadOnlyDictionary<string, LocalMemo?>> ListAsync(CancellationToken cancel)
-    {
-        using var response = await RequestAsync(HttpMethod.Post, UserUrl + ":runQuery",
-            new { structuredQuery = new { from = new[] { new { collectionId = "stickyNotes" } } } }, cancel);
-        response.EnsureSuccessStatusCode();
-        var results = await ReadAsync(response, cancel);
-        var notes = new Dictionary<string, LocalMemo?>(StringComparer.Ordinal);
-        foreach (var result in results.EnumerateArray())
-        {
-            if (!result.TryGetProperty("document", out var document)) continue;
-            var id = ReadId(document);
-            if (MemoWindowTarget.IsValidId(id)) notes.Add(id, ParseNote(document, id));
-        }
-        return notes;
-    }
-
-    internal sealed record Outcome(LocalMemo? Remote, bool Conflict, bool Deleted = false);
+    internal sealed record Outcome(LocalMemo? Remote, bool Conflict, bool Deleted = false, DateTimeOffset? Version = null);
 
     internal async Task<Outcome> TryApplyAsync(LocalMemo desired, MemoFields? basis, CancellationToken cancel)
     {
@@ -66,7 +51,7 @@ internal sealed class MemoFirestore(HttpClient http, string origin, string datab
             {
                 if (note == null) return new(null, true);
                 var observed = MemoFields.From(note);
-                if (basis == null) return !note.IsChecklist && observed == wanted ? new(note, false) : new(note, true);
+                if (basis == null) return new(note, note.IsChecklist || observed != wanted, Version: ParseTime(remote.Version));
                 // Match the previous web journal's field-wise compare, including archive and checklist guards.
                 bool Changed<T>(T before, T after, T current) where T : IEquatable<T> =>
                     !before.Equals(after) && !current.Equals(after);
@@ -79,12 +64,12 @@ internal sealed class MemoFirestore(HttpClient http, string origin, string datab
                     archived && (basis.IsArchived != observed.IsArchived || observed.Content != basis.Content ||
                         note.IsChecklist && wanted.IsArchived) ||
                     (content || color) && (note.IsArchived || note.IsChecklist))
-                    return new(note, true);
+                    return new(note, true, Version: ParseTime(remote.Version));
                 if (content) patch.Add("content", new { stringValue = wanted.Content });
                 if (color) patch.Add("color", new { stringValue = wanted.Color });
                 if (pinned) patch.Add("isPinned", new { booleanValue = wanted.IsPinned });
                 if (archived) patch.Add("isArchived", new { booleanValue = wanted.IsArchived });
-                if (patch.Count == 0) return new(note, false);
+                if (patch.Count == 0) return new(note, false, Version: ParseTime(remote.Version));
                 wanted = new(content ? wanted.Content : observed.Content, color ? wanted.Color : observed.Color,
                     pinned ? wanted.IsPinned : observed.IsPinned, archived ? wanted.IsArchived : observed.IsArchived);
             }
@@ -101,9 +86,10 @@ internal sealed class MemoFirestore(HttpClient http, string origin, string datab
             if (await VersionChangedAsync(response, cancel)) continue;
             response.EnsureSuccessStatusCode();
             var result = await ReadAsync(response, cancel);
-            var time = ReadTimestamp(result.GetProperty("commitTime").GetString());
-            var committed = wanted.ApplyTo(note ?? desired) with { UpdatedAt = time };
-            return new(committed, false);
+            var time = ParseTime(result.GetProperty("commitTime").GetString())
+                ?? throw new InvalidDataException("Missing memo commit time.");
+            var committed = wanted.ApplyTo(note ?? desired) with { UpdatedAt = time.ToUnixTimeMilliseconds() };
+            return new(committed, false, Version: time);
         }
         throw new HttpRequestException("The memo document changed while saving.");
     }
@@ -116,14 +102,13 @@ internal sealed class MemoFirestore(HttpClient http, string origin, string datab
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
         var document = await ReadAsync(response, cancel);
-        if (ReadId(document) != id || document.GetProperty("updateTime").GetString() is not { Length: > 0 } version)
+        if (ReadId(document.GetProperty("name").GetString()) != id || document.GetProperty("updateTime").GetString() is not { Length: > 0 } version)
             throw new InvalidDataException("Invalid memo document version.");
         return new(ParseNote(document, id), version);
     }
 
-    private string ReadId(JsonElement document)
+    private string ReadId(string? name)
     {
-        var name = document.GetProperty("name").GetString();
         if (name == null || !name.StartsWith(CollectionName, StringComparison.Ordinal))
             throw new InvalidDataException("Invalid memo document path.");
         return name[CollectionName.Length..];
@@ -188,8 +173,8 @@ internal sealed class MemoFirestore(HttpClient http, string origin, string datab
         return note with { RemoteFields = fields };
     }
 
-    private static double ReadTimestamp(string? value) => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
-        DateTimeStyles.AssumeUniversal, out var parsed) ? parsed.ToUnixTimeMilliseconds() : 0;
+    private static DateTimeOffset? ParseTime(string? value) => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+        DateTimeStyles.AssumeUniversal, out var parsed) ? parsed : null;
 
     private static object? DecodeValue(JsonElement value)
     {
@@ -200,7 +185,7 @@ internal sealed class MemoFirestore(HttpClient http, string origin, string datab
             "booleanValue" => entry.Value.GetBoolean(),
             "integerValue" when long.TryParse(entry.Value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) => number,
             "doubleValue" when entry.Value.ValueKind == JsonValueKind.Number => entry.Value.GetDouble(),
-            "timestampValue" => ReadTimestamp(entry.Value.GetString()),
+            "timestampValue" => ParseTime(entry.Value.GetString())?.ToUnixTimeMilliseconds() ?? 0,
             "arrayValue" => entry.Value.TryGetProperty("values", out var array) ? array.EnumerateArray().Select(DecodeValue).ToArray() : [],
             "mapValue" => entry.Value.TryGetProperty("fields", out var map)
                 ? map.EnumerateObject().ToDictionary(field => field.Name, field => DecodeValue(field.Value)) : new Dictionary<string, object?>(),
