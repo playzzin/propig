@@ -13,6 +13,11 @@ if (args is ["--widget-interactions"])
     WidgetInteractionChecks.Run();
     return;
 }
+if (args is ["--widget-interaction-webview"])
+{
+    WidgetInteractionChecks.RunWebViewProbe();
+    return;
+}
 if (args is ["--widget-placement-isolated"])
 {
     DesktopLayerChecks.RunOnFixtureDesktop("--widget-placement-live");

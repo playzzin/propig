@@ -11,6 +11,7 @@ internal sealed partial class HabitApp
     internal (string Label, bool Enabled) GroupVisibilityAction()
     {
         var label = groupHiddenWidgets.Count != 0 ? "숨긴 위젯 모두 표시" : "열린 위젯 모두 숨기기";
+        if (editingLayout) return ($"{label} (배치 편집 중)", false);
         var shortcut = widgetVisibilityHotkey?.RegistrationError switch
         {
             1409 => $"{WidgetVisibilityHotkey.Shortcut} 사용 중",
@@ -23,7 +24,7 @@ internal sealed partial class HabitApp
 
     internal void ToggleWidgetVisibility()
     {
-        if (exiting || !SessionRestored) return;
+        if (exiting || !SessionRestored || editingLayout) return;
         if (groupHiddenWidgets.Count != 0) RestoreGroupVisibility();
         else
         {

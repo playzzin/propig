@@ -13,11 +13,17 @@ internal sealed class WidgetHoverTracker : IDisposable
     private ProPigWindow? hovered;
     internal bool IsSampling => timer.IsEnabled;
 
-    internal WidgetHoverTracker() => timer.Tick += (_, _) =>
+    internal WidgetHoverTracker(Func<Point?>? cursor = null)
     {
-        if (GetCursorPos(out var point)) UpdateAt(new Point(point.X, point.Y));
-        else ClearHover();
-    };
+        cursor ??= ReadCursor;
+        timer.Tick += (_, _) =>
+        {
+            if (cursor() is { } point) UpdateAt(point);
+            else ClearHover();
+        };
+    }
+
+    private static Point? ReadCursor() => GetCursorPos(out var point) ? new Point(point.X, point.Y) : null;
 
     internal void Track(ProPigWindow window)
     {

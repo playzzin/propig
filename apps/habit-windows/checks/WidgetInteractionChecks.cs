@@ -10,7 +10,10 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 using ProPig.Habits;
 
 internal static class WidgetInteractionChecks
@@ -31,6 +34,28 @@ internal static class WidgetInteractionChecks
                 DesktopLayerChecks.RunOnFixtureDesktop($"--widget-interactions-isolated {phase} \"{profile.FullName}\"");
         }
         finally { profile.Delete(recursive: true); }
+    }
+
+    // Requires the package's desktop-pages artifact under WidgetWeb next to this executable.
+    internal static void RunWebViewProbe()
+    {
+        var memo = Path.Combine(AppContext.BaseDirectory, "WidgetWeb", "propig", "desktop", "memo");
+        Check(File.Exists(memo + ".html") || File.Exists(Path.Combine(memo, "index.html")),
+            "Stage the package's desktop-pages artifact under WidgetWeb next to WidgetChecks.");
+        var profile = Directory.CreateTempSubdirectory("propig-webview-input-check-");
+        try
+        {
+            DesktopLayerChecks.RunOnFixtureDesktop($"--widget-interactions-isolated webview \"{profile.FullName}\"");
+        }
+        finally
+        {
+            // The WebView2 browser can release its profile handles after the host has exited.
+            for (var attempt = 0; ; attempt++)
+            {
+                try { profile.Delete(recursive: true); break; }
+                catch (IOException) when (attempt < 50) { Thread.Sleep(100); }
+            }
+        }
     }
 
     private static async Task CheckHostedInputAndFullscreen(Application app)
@@ -103,12 +128,13 @@ internal static class WidgetInteractionChecks
 
     internal static void RunIsolated(string phase, string profile)
     {
-        Check(DesktopLayerChecks.OnFixtureDesktop() && phase is "exercise" or "restore", "Run the fixture on an isolated desktop.");
+        Check(DesktopLayerChecks.OnFixtureDesktop() && phase is "exercise" or "restore" or "webview", "Run the fixture on an isolated desktop.");
         using var offline = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         offline.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         var proxy = "http://" + offline.LocalEndPoint;
         HttpClient.DefaultProxy = new WebProxy(proxy);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --proxy-server=" + proxy);
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(profile, "WidgetBrowser"));
 
         Exception? failure = null;
         var ui = new Thread(() =>
@@ -120,10 +146,14 @@ internal static class WidgetInteractionChecks
                 app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
                 using var blocker = phase == "restore" ? new WidgetVisibilityHotkey(() => { }) : null;
                 var controller = new HabitApp(profile);
-                controller.Attach(app, startup: phase == "restore");
+                controller.Attach(app, startup: phase != "exercise");
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
-                    try { await CheckSession(app, controller, phase, profile); }
+                    try
+                    {
+                        if (phase == "webview") await CheckWebView(app, controller);
+                        else await CheckSession(app, controller, phase, profile);
+                    }
                     catch (Exception error) { failure = error; }
                     finally { app.Shutdown(); }
                 }, DispatcherPriority.ApplicationIdle);
@@ -135,6 +165,140 @@ internal static class WidgetInteractionChecks
         ui.Start();
         ui.Join();
         if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static async Task CheckWebView(Application app, HabitApp controller)
+    {
+        for (var attempt = 0; !controller.SessionRestored && attempt < 100; attempt++) await Task.Delay(50);
+        Check(controller.SessionRestored, "The offline probe session must start.");
+        controller.ActivatePanel("memo");
+        var memo = Widget(app, "memo");
+        WebView2? view = null;
+        CoreWebView2? core = null;
+        for (var attempt = 0; attempt < 160; attempt++)
+        {
+            memo.UpdateLayout();
+            view = Visuals<WebView2>(memo).SingleOrDefault();
+            core = view?.CoreWebView2;
+            if (core != null && await core.ExecuteScriptAsync("document.body?.innerText.includes('이 PC의 게스트 메모')") == "true") break;
+            await Task.Delay(100);
+        }
+        Check(core != null && view is { IsVisible: true } && new Uri(core.Source).AbsolutePath == "/propig/desktop/memo" &&
+            await core.ExecuteScriptAsync("document.body.innerText.includes('이 PC의 게스트 메모')") == "true",
+            "The real packaged memo UI must load offline.");
+
+        var widget = new DesktopWidgetPlacement { Window = new(AlwaysOnTop: true, Backdrop: WidgetBackdrop.Mica, DimOnHover: true) };
+        memo.ApplyPresentation(widget);
+        var mica = memo.HasWidgetBackdrop;
+        if (mica) Check(MicaActive(), "The baseline native Mica attribute and WebView background must agree.");
+        var content = await core!.ExecuteScriptAsync("""
+            (() => {
+                const button = Array.from(document.querySelectorAll('button')).find(item => item.textContent.trim() === '새 메모');
+                const bounds = button.getBoundingClientRect();
+                window.fixturePointerDown = 0;
+                button.addEventListener('pointerdown', () => window.fixturePointerDown++, true);
+                button.addEventListener('click', event => { event.preventDefault(); event.stopImmediatePropagation(); }, true);
+                return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, scale: window.devicePixelRatio };
+            })()
+            """);
+        using var payload = JsonDocument.Parse(content);
+        var position = payload.RootElement;
+        var scale = position.GetProperty("scale").GetDouble() / VisualTreeHelper.GetDpi(view!).DpiScaleX;
+        var point = view!.PointToScreen(new Point(position.GetProperty("x").GetDouble() * scale, position.GetProperty("y").GetDouble() * scale));
+        var bounds = ProPigWindow.WidgetScreenBounds(memo);
+        var webPixels = new Rect(view.PointToScreen(new Point()), view.PointToScreen(new Point(view.ActualWidth, view.ActualHeight)));
+        using var behind = new HwndSource(new("Memo underlying fixture")
+        {
+            WindowStyle = unchecked((int)0x90000000), PositionX = (int)bounds.X, PositionY = (int)bounds.Y,
+            Width = (int)bounds.Width, Height = (int)bounds.Height
+        });
+        Check(SetWindowPos(behind.Handle, 0, 0, 0, 0, 0, 0x13), "Could not position the window behind the real memo.");
+        var baselineCompositeColors = 0;
+        Point? cursor = null;
+        using var tracker = new WidgetHoverTracker(() => cursor);
+        tracker.Track(memo);
+        await Rendered("baseline");
+        widget.Window = widget.Window with { ClickThrough = true };
+        memo.ApplyPresentation(widget);
+        Check(GetAncestor(NativeHit(point), 2) == behind.Handle && PassesClicks(memo), "The real WebView2 area must pass hits to the lower HWND.");
+        await Rendered("click-through");
+        cursor = point;
+        tracker.UpdateAt(point);
+        Check(Alpha(memo) == 166 && !memo.HasWidgetBackdrop, "Hover must dim the web widget's native window.");
+        await Rendered("hover");
+        Check(Alpha(memo) == 166, "The native dim must remain active during the WebView frame capture.");
+        widget.Window = widget.Window with { ClickThrough = false };
+        memo.ApplyPresentation(widget);
+        // Sample outside when hovering ends. Cached material must follow the saved option again.
+        cursor = new Point(bounds.Left - 20, bounds.Top - 20);
+        tracker.UpdateAt(cursor.Value);
+        Check(Alpha(memo) == 255 && memo.HasWidgetBackdrop == mica && (!mica || MicaActive()),
+            "Leaving hover must restore the original opacity, native Mica and the transparent WebView background.");
+        var transitionColors = new List<int>();
+        for (var sample = 0; sample < 6; sample++)
+        {
+            transitionColors.Add(WindowFrameColors());
+            await Task.Delay(16);
+        }
+        if (baselineCompositeColors > 10) Check(transitionColors.All(colors => colors > 10), "Hover restoration produced a blank native window sample.");
+        Console.WriteLine($"Native WebView-area color counts during hover restoration: {string.Join(", ", transitionColors)}.");
+        await Rendered("restored");
+
+        widget.Window = widget.Window with { ClickThrough = true };
+        memo.ApplyPresentation(widget);
+        controller.EditWidgetsFromTray();
+        await Idle(app);
+        var target = NativeHit(point);
+        Check(memo.IsEditingLayout && !PassesClicks(memo) && target != Handle(memo) && GetAncestor(target, 2) == Handle(memo),
+            "Editing must restore native hit testing to the actual browser child.");
+        var mouse = new NativePoint((int)point.X, (int)point.Y);
+        Check(ScreenToClient(target, ref mouse), "Could not translate the browser input point.");
+        var coordinates = (nint)((mouse.X & 0xffff) | (mouse.Y << 16));
+        Check(PostMessage(target, 0x0200, 0, coordinates) && PostMessage(target, 0x0201, 1, coordinates) && PostMessage(target, 0x0202, 0, coordinates),
+            "Could not post mouse messages to the actual browser child.");
+        for (var attempt = 0; attempt < 20 && await core.ExecuteScriptAsync("window.fixturePointerDown") == "0"; attempt++)
+            await Task.Delay(50);
+        Check(await core.ExecuteScriptAsync("window.fixturePointerDown") != "0", "The native mouse message must reach the browser DOM while editing.");
+        app.MainWindow.Close();
+        Check(!memo.IsEditingLayout && PassesClicks(memo), "Canceling edit must restore click-through on the actual web widget.");
+        Console.WriteLine($"PASS real WebView2 memo frame captures and native clicks reached the DOM during edit. Mica available/restored: {mica}.");
+
+        bool MicaActive() => DwmGetWindowAttribute(Handle(memo), 38, out var value, sizeof(int)) == 0 && value == 2 &&
+            view!.DefaultBackgroundColor == System.Drawing.Color.Transparent;
+
+        async Task Rendered(string phase)
+        {
+            Check(view.IsVisible && memo.IsVisible && await core.ExecuteScriptAsync("document.body.innerText.includes('이 PC의 게스트 메모')") == "true",
+                "The packaged memo must remain exposed in the visible WebView: " + phase);
+            using var preview = new MemoryStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, preview);
+            preview.Position = 0;
+            var bitmap = new FormatConvertedBitmap(BitmapFrame.Create(preview, BitmapCreateOptions.None, BitmapCacheOption.OnLoad), PixelFormats.Bgra32, null, 0);
+            var pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
+            bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
+            var colors = new HashSet<int>();
+            for (var i = 0; i < pixels.Length; i += 4 * 23)
+                colors.Add(pixels[i] | pixels[i + 1] << 8 | pixels[i + 2] << 16);
+            Check(bitmap.PixelWidth > 100 && bitmap.PixelHeight > 100 && colors.Count > 10, "The renderer returned a blank memo frame: " + phase);
+            var composite = WindowFrameColors();
+            if (phase == "baseline") baselineCompositeColors = composite;
+            if (baselineCompositeColors > 10) Check(composite > 10, "The full-window capture lost the browser pixels: " + phase);
+            Console.WriteLine($"PASS WebView2 {phase}: {bitmap.PixelWidth}x{bitmap.PixelHeight}, {colors.Count} sampled RGB colors, {composite} WebView-area colors in the full-window sample.");
+        }
+
+        int WindowFrameColors()
+        {
+            using var frame = new System.Drawing.Bitmap((int)bounds.Width, (int)bounds.Height);
+            using var graphics = System.Drawing.Graphics.FromImage(frame);
+            var dc = graphics.GetHdc();
+            try { if (!PrintWindow(Handle(memo), dc, 2)) return 0; } // PW_RENDERFULLCONTENT
+            finally { graphics.ReleaseHdc(dc); }
+            var colors = new HashSet<int>();
+            for (var y = Math.Max(0, (int)(webPixels.Top - bounds.Top) + 6); y < Math.Min(frame.Height, webPixels.Bottom - bounds.Top); y += 7)
+                for (var x = Math.Max(0, (int)(webPixels.Left - bounds.Left) + 6); x < Math.Min(frame.Width, webPixels.Right - bounds.Left); x += 7)
+                    colors.Add(frame.GetPixel(x, y).ToArgb());
+            return colors.Count;
+        }
     }
 
     private static async Task CheckSession(Application app, HabitApp controller, string phase, string profile)
@@ -217,7 +381,20 @@ internal static class WidgetInteractionChecks
             !PassesClicks(system) && !PassesClicks(dock) && GetAncestor(NativeHit(client), 2) == Handle(clock),
             "Management edit must recover native pointer input even if all widgets pass clicks through.");
         var original = clock.WidgetBounds;
-        clock.Left += 25;
+        var receiver = FindWindowEx(-3, 0, null, "ProPig.WidgetVisibilityHotkey");
+        Check(receiver != 0, "The shortcut receiver must exist during layout editing.");
+        var clockHandle = Handle(clock);
+        SetCapture(clockHandle);
+        try
+        {
+            Check(GetCapture() == clockHandle, "The fixture must hold a native widget capture while moving the draft.");
+            clock.Left += 25;
+            SendMessage(receiver, 0x0312, 1, 0);
+            Check(clock.IsVisible && system.IsVisible && dock.IsVisible && clock.IsEditingLayout && GetCapture() == clockHandle,
+                "The group shortcut must leave the edited windows and drag capture in place.");
+            Check(!controller.GroupVisibilityAction().Enabled, "The corresponding tray action must be disabled during editing.");
+        }
+        finally { ReleaseCapture(); }
         manager.Close();
         Check(clock.WidgetBounds == original && !clock.IsEditingLayout && PassesClicks(clock) && PassesClicks(system) && PassesClicks(dock),
             "Closing the manager must cancel the draft and restore every click-through preference.");
@@ -233,8 +410,7 @@ internal static class WidgetInteractionChecks
         var storedBounds = clock.WidgetBounds;
         var foreground = GetFocus();
         var login = Visuals<Button>(manager).Single(button => Equals(button.Content, "ProPig Google 로그인"));
-        var receiver = FindWindowEx(-3, 0, null, "ProPig.WidgetVisibilityHotkey");
-        Check(receiver != 0 && controller.GroupVisibilityAction().Label.Contains(WidgetVisibilityHotkey.Shortcut) &&
+        Check(controller.GroupVisibilityAction().Enabled && controller.GroupVisibilityAction().Label.Contains(WidgetVisibilityHotkey.Shortcut) &&
             !controller.GroupVisibilityAction().Label.Contains("사용 중"), "The default shortcut must register and appear in the tray label.");
         SendMessage(receiver, 0x0312, 1, 0);
         Check(!clock.IsVisible && !system.IsVisible && !dock.IsVisible && manager.IsVisible && login.IsVisible && ownedSettings.IsVisible && !tracker.IsSampling,
@@ -308,6 +484,9 @@ internal static class WidgetInteractionChecks
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(NativePoint point);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32.dll")] private static extern nint GetFocus();
+    [DllImport("user32.dll")] private static extern nint GetCapture();
+    [DllImport("user32.dll")] private static extern nint SetCapture(nint window);
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint hwnd, int index);
     [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(nint hwnd, out uint color, out byte alpha, out uint flags);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
@@ -316,4 +495,8 @@ internal static class WidgetInteractionChecks
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint CreateWindowEx(int extendedStyle, string className,
         string text, int style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint data);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(nint window, ref NativePoint point);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool PostMessage(nint window, uint message, nint w, nint l);
+    [DllImport("user32.dll")] private static extern bool PrintWindow(nint window, nint dc, uint flags);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
 }
