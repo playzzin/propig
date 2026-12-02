@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -68,7 +69,9 @@ internal static class WindowsControlChecks
             readControlMonitors: () => ProPigWindow.WidgetMonitors(identifyDisplays: true)
                 .Where(screen => detached != DeviceRegistry.MonitorId(screen.Device))
                 .Select(screen => replacement == DeviceRegistry.MonitorId(screen.Device)
-                    ? screen with { StableId = "fixture-replacement-monitor" } : screen).ToArray());
+                    ? screen with { StableId = "fixture-replacement-monitor" } : screen).ToArray(),
+            // The script triggers each flush, so timer callbacks must not mix in additional reads.
+            deviceRegistryClock: new DeviceRegistryChecks.ManualClock());
         var firebase = Get<FirebaseHabits>(controller, "firebase");
         var store = Get<WidgetLayoutStore>(controller, "layoutStore");
         var first = !File.Exists(Path.Combine(profile, "widget-state.json"));
@@ -105,6 +108,13 @@ internal static class WindowsControlChecks
             detached = (string?)command["detached"];
             replacement = (string?)command["replacement"];
             wire.ReadCalls = wire.WidgetLists = wire.DisplayLists = 0;
+            if (mode == "repair-drift")
+            {
+                var report = Get<WindowsControlReport>(controller, "lastWindowsControlReport");
+                // Backdate the full report without changing the emulator's request timestamps.
+                var elapsed = 30 * 60 * Stopwatch.Frequency;
+                Set(controller, "lastWindowsControlReport", report with { ReconciledAt = report.ReconciledAt - elapsed });
+            }
             if (mode == "edit")
             {
                 var window = Find("calendar")!;

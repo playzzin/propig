@@ -10,6 +10,7 @@ internal sealed partial class HabitApp
     private WindowsControlReport? lastWindowsControlReport;
     private readonly Func<string, Action, Func<WindowsControlRest, Task>, CancellationToken, Task> runWindowsControls;
     private readonly Func<IReadOnlyList<WidgetMonitor>> readControlMonitors;
+    private readonly TimeProvider? deviceRegistryClock;
 
     // Signed-in accounts only. The device ID is the PC share ID kept per account in widget-state.json.
     private DeviceRegistry Devices => deviceRegistry ??= new DeviceRegistry(
@@ -18,7 +19,7 @@ internal sealed partial class HabitApp
         uid => DeviceRegistry.ReadReport(choices.PcDevices.GetValueOrDefault(uid)),
         uid => DeviceRegistry.ReadWidgets(savedLayout, uid),
         SyncWindowsControls,
-        lifetime.Token,
+        lifetime.Token, clock: deviceRegistryClock,
         post: action => Application.Current?.Dispatcher.BeginInvoke(action), generation: () => firebase.DeviceSessionGeneration);
 
     private void NotifyDeviceLayoutChanged()

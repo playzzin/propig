@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
@@ -5,8 +6,10 @@ using System.Text.Json.Nodes;
 
 namespace ProPig.Habits;
 
-internal sealed record WindowsControlReport(string Account, string DeviceId, string? CreatedAt,
+internal sealed record WindowsControlSnapshot(string Account, string DeviceId, string? CreatedAt,
     string WidgetSignature, string DisplaySignature);
+
+internal sealed record WindowsControlReport(WindowsControlSnapshot Snapshot, long ReconciledAt);
 
 /// <summary>Shares the registration scheduler. A device never publishes an ordinary copy over its saved result.</summary>
 internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job, Func<DesktopLayout> layout,
@@ -19,6 +22,7 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
     private const string Displays = "/displays";
     private const string Requests = "/changeRequests/";
     private const string Slots = "/changeSlots/";
+    private static readonly TimeSpan ReconcileInterval = TimeSpan.FromMinutes(30);
 
     private WindowsControlState? Local => layout().ControlState(job.Account);
     private WindowsControlReport? lastReport = previousReport;
@@ -99,13 +103,16 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
 
     private async Task<bool> TryHeartbeat(ControlDocument device, IReadOnlyList<ControlDocument> requests)
     {
-        if (lastReport == null || job.WidgetsChanged || requests.Count != 0) return false;
+        var report = lastReport;
+        // Cloud copies can disappear without a corresponding change to the device's counts.
+        if (report == null || job.WidgetsChanged || requests.Count != 0 ||
+            Stopwatch.GetElapsedTime(report.ReconciledAt) >= ReconcileInterval) return false;
         var current = layout();
         if (current.ControlState(job.Account)?.PendingDeviceTheme != null) return false;
         var widgets = LocalWidgets(current);
         var displays = screens();
         if (device.Number("widgetCount") != widgets.Length || device.Number("displayCount") != displays.Length ||
-            lastReport != ReportSignature(device, widgets, displays)) return false;
+            report.Snapshot != ReportSignature(device, widgets, displays)) return false;
 
         var fields = DeviceFields();
         await rest.Commit([WindowsControlRest.Write(Device, fields, device, ["lastSeenAt"], fields.Select(row => row.Key).ToArray())]);
@@ -122,7 +129,7 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
     private DeviceWidgetCopy[] LocalWidgets(DesktopLayout current) =>
         DeviceRegistry.ReadWidgets(current, job.Account).Take(64).ToArray();
 
-    private WindowsControlReport ReportSignature(ControlDocument device, DeviceWidgetCopy[] widgets, ControlDisplay[] displays) => new(
+    private WindowsControlSnapshot ReportSignature(ControlDocument device, DeviceWidgetCopy[] widgets, ControlDisplay[] displays) => new(
         job.Account, job.DeviceId, device.Text("createdAt"),
         string.Join('\n', widgets.OrderBy(widget => widget.Id, StringComparer.Ordinal)
             .Select(widget => widget.Id + ":" + WindowsControlPlanning.CopyFields(widget, 0).ToJsonString())),
@@ -181,7 +188,9 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
         if (writes.Count > 500) throw new InvalidDataException("Too many device changes to report together.");
         await rest.Commit(writes);
         // A request can defer writes. Reconcile the copies on the first idle pass after it resolves.
-        lastReport = device != null && requests.Count == 0 ? ReportSignature(device, live, screensNow) : null;
+        lastReport = device != null && requests.Count == 0
+            ? new(ReportSignature(device, live, screensNow), Stopwatch.GetTimestamp())
+            : null;
         if (localTheme != null)
         {
             Store(state =>

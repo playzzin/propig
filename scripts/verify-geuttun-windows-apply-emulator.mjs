@@ -25,7 +25,7 @@ const databaseId = 'pppp';
 const auth = 'http://127.0.0.1:19174';
 const deviceId = randomUUID().replaceAll('-', '');
 const dotnet = process.env.GEUTTUN_WINDOWS_DOTNET || 'dotnet';
-const { doc, getDocFromServer, getDocsFromServer, collection, setDoc, serverTimestamp } = firestore;
+const { doc, getDocFromServer, getDocsFromServer, collection, deleteDoc, setDoc, serverTimestamp } = firestore;
 const response = await fetch(auth + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key', {
   method: 'POST',
   headers: {'content-type': 'application/json'},
@@ -103,6 +103,23 @@ try {
   assert.equal((await read(widget)).version, initial.version);
   evidence.cases.idleHeartbeat = { idle: idle.reads, replacement: replacedDisplay.reads, resumed: resumedIdle.reads };
   console.log('PASS idle heartbeat uses three reads and no snapshot lists; same-count display replacement reconciles');
+
+  const displayCollection = collection(device, 'displays');
+  await Promise.all(restoredDisplays.docs.map(row => deleteDoc(row.ref)));
+  assert.equal((await getDocsFromServer(displayCollection)).size, 0);
+  assert.equal((await read(device)).displayCount, screens.length);
+  assert.deepEqual((await step()).reads, idle.reads);
+  assert.equal((await getDocsFromServer(displayCollection)).size, 0);
+
+  const repaired = await step('repair-drift');
+  assert.equal(repaired.reads.widgetLists, 1);
+  assert.equal(repaired.reads.displayLists, 1);
+  const repairedDisplays = await getDocsFromServer(displayCollection);
+  assert.deepEqual(repairedDisplays.docs.map(row => row.id).sort(), screens.map(screen => screen.id).sort());
+  assert.deepEqual((await step()).reads, idle.reads);
+  assert.equal((await read(widget)).version, initial.version);
+  evidence.cases.periodicReconciliation = { reads: repaired.reads, restoredDisplays: repairedDisplays.size };
+  console.log('PASS periodic reconciliation restores deleted displays with an unchanged device count');
   await setDoc(doc(db, 'users', uid, 'geuttunSettings', 'theme'), { theme: 'calm', accent: 'sky', updatedAt: serverTimestamp() });
   const draft = await sendWidget({ opacity: 25, scale: 120, items: ['weekends'], themeOverride: { theme: 'paper', accent: 'ocean' } });
   const combined = await sendWidget({ monitor: destination.name, x: 52, y: 58, width: 350, layer: 'topmost' });
