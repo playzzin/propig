@@ -262,6 +262,7 @@ export default function WidgetGuide({ desktop = false }: { desktop?: boolean }) 
               </ul>
             </div>
           </div>
+          <p className={styles.muted}>그뚠웹과 그뚠앱은 어떤 화면을 얼마나 쓰는지 Firebase Analytics로 집계합니다. 계정과 연결하지 않은 무작위 ID를 쓰며, 메모·할 일 내용은 보내지 않습니다.</p>
           <p className={styles.muted}>관제탑 <Link className={styles.textLink} href="/propig/manage/backup" prefetch={false}>백업</Link>에서 계정에 올라간 그뚠 설정을 JSON으로 내려받을 수 있습니다.</p>
         </section>
 

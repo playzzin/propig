@@ -14,7 +14,7 @@
 | 앱/게임 | 앱 · 카테고리 **생산성** | |
 | 무료/유료 | 무료, 광고 없음, 인앱 결제 없음 | 광고·결제 SDK 없음(`android/app/build.gradle` 의존성) |
 | 연락처 이메일 | (오너가 Play Console에 입력) | 개인 주소를 이 문서에 쓰지 않는다 |
-| 개인정보처리방침 URL | **필요 — 아직 없음.** 공개 페이지 주소를 정해야 한다 | Play 필수 항목. 아래 5절 참고 |
+| 개인정보처리방침 URL | `https://propig-63524.web.app/propig/privacy` (초안, 공개 전 오너 검토 필요) | Play 필수 항목. 초안은 별도 PR에서 만든다(점검표 A13) |
 
 ### 짧은 설명 (80자 이하)
 
@@ -122,11 +122,23 @@ Play 요구: 휴대폰 스크린샷 2~8장(각 변 320~3840px, 긴 변이 짧은
 | 앱 활동 › 기타 사용자 제작 콘텐츠 | 예 | 아니요 | 앱 기능 | 필수(사용하는 기능만) | 할 일 `users/{uid}/todoListTasks`, 습관 `habitTracker/workspace`, 메모 `stickyNotes`, 관심 종목 목록 `propigStore/marketView`, 날씨 도시 `pcWidgetSettings/weather`, 위젯 쓰기 중복 방지 기록 `geuttunWidgetReceipts`(종류·시각만) |
 | 기기 또는 기타 ID | 예 | 아니요 | 앱 기능(기기 등록·위젯 새로 고침 푸시) | 필수(로그인 시) | 계정별 무작위 `deviceId`(32자리 16진수), FCM 토큰 `users/{uid}/pushTargets/{deviceId}` `{ platform, token, appVersion, updatedAt }`(`docs/geuttun-widget-push.md`) |
 | 앱 정보 및 성능 › 기타 | 예 | 아니요 | 앱 기능(관제탑 기기 목록·진단) | 필수(로그인 시) | `users/{uid}/devices/{deviceId}`의 `reportedName`(모델 이름), `osVersion`, `appVersion`, `capabilities`, `widgetCount`, `lastSeenAt`, 위젯 사본 `kind`·`width`·`height`·`opacity`·`items`(`docs/geuttun-android-widgets.md` ‘기기 등록’) |
-| 앱 활동 › 앱 상호작용 | **오너 확인** | 아니요 | 분석 | — | 앱은 웹 대시보드를 WebView로 연다. 운영 빌드에 `NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID`가 있으면 Firebase Analytics가 켜진다(`src/firebase/analytics.ts`, 5초 뒤 초기화). 운영 GitHub Secret에 값이 있으면 ‘예’, 없으면 ‘아니요’ |
+| 앱 활동 › 앱 상호작용 | **예** | 아니요 | 분석 | 필수(끌 수 있는 설정 없음) | Firebase Analytics(웹 SDK). 아래 ‘Firebase Analytics’ 참고 |
+| 기기 또는 기타 ID › 분석용 클라이언트 ID | **예** | 아니요 | 분석 | 필수 | Analytics가 WebView 저장소에 두는 무작위 클라이언트 ID(`_ga` 쿠키 등). 계정 `uid`와 연결하지 않는다 |
 | 앱 정보 및 성능 › 비정상 종료 로그·진단 | 아니요 | 아니요 | — | — | Android에 Crashlytics 없음. 운영 배포 워크플로가 `DISABLE_SENTRY=true`로 Sentry를 끈다(`.github/workflows/firebase-deploy.yml`) |
 | 위치 | 아니요 | 아니요 | — | — | 위치 권한 없음. 날씨는 사용자가 고른 도시(없으면 서울)만 쓴다 |
 | 금융 정보 | 아니요 | 아니요 | — | — | 관심 종목 목록은 사용자 콘텐츠로 본다. 시세 인증키는 위젯이 받지 않는다(`MarketLogic.sanitize`) — **오너 확인**: 웹에서 ‘계정 시세 연결’을 쓰면 인증키가 서버에 암호화 보관된다(`functions` `accountMarket`). 앱 WebView에서 그 화면을 쓸 수 있으므로 ‘기타 사용자 제작 콘텐츠’에 포함해 신고할지 결정한다 |
 | 연락처, 사진·동영상, 오디오, 파일, 캘린더, 건강 | 아니요 | 아니요 | — | — | 해당 권한·코드 없음 |
+
+### Firebase Analytics
+
+운영 빌드는 `NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID`가 있으면 Firebase Analytics 웹 SDK를 켠다. 운영 배포 워크플로가 이 값을 GitHub Secret에서 넘기므로 **사용한다고 신고한다**. 그뚠앱은 웹 대시보드를 WebView로 열기 때문에 앱 안에서도 같은 코드가 돈다.
+
+- 코드: `src/app/providers.tsx`(운영 빌드에서 첫 화면 5초 뒤 초기화) → `src/firebase/analytics.ts`(`getAnalytics(app)`만 호출). 로컬호스트·개발 빌드·값이 없을 때는 켜지 않는다.
+- **직접 보내는 이벤트·식별자: 없음.** 저장소 전체에 `logEvent`, `setUserId`, `setUserProperties` 호출이 없다. 계정 `uid`·이메일을 Analytics에 넘기지 않는다.
+- **자동 수집**(Firebase Analytics 웹 기본): `page_view`(페이지 주소·제목·이전 페이지), `first_visit`, `session_start`, `user_engagement`. 식별자는 기기 브라우저 저장소의 무작위 클라이언트 ID다. 브라우저·OS·화면 크기·언어, 그리고 Google이 IP로 추정한 대략적인 지역(국가·도시)이 함께 집계된다.
+- 페이지 주소에는 쿼리가 들어간다. 관제탑 기기 상세(`/propig/manage/devices/detail?id=…`)의 `id`는 계정별 무작위 기기 ID라 개인을 식별하지 않지만, 주소에서 빼려면 별도 작업이 필요하다.
+- 공유: 아니요(Google은 서비스 제공자). 목적: 분석. 사용자가 끌 수 있는 설정은 지금 없다.
+- 대략적인 위치: 앱이 위치를 수집하지는 않지만 Analytics가 IP로 지역을 추정한다. Google의 Play 데이터 보안 안내(Firebase 항목)를 따라 ‘대략적인 위치 › 분석’ 신고 여부를 제출 때 최종 확인한다.
 
 외부 전송: 날씨는 Bright Sky(DWD) 공개 API에 **도시 좌표만** 보낸다(사용자 ID 없음). Firebase(Google)는 서비스 제공자로 처리하므로 ‘공유’에 해당하지 않는다.
 
@@ -156,7 +168,7 @@ Play 요구: 휴대폰 스크린샷 2~8장(각 변 320~3840px, 긴 변이 짧은
 | `INTERNET`, `ACCESS_NETWORK_STATE` | 앱, Firebase, WorkManager | 없음 | 동기화·오프라인 판단 |
 | `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED`, `FOREGROUND_SERVICE` | WorkManager, FCM | 없음 | 15분 보조 갱신과 대기열 재시도. 앱은 포그라운드 서비스를 직접 시작하지 않는다. Play Console이 포그라운드 서비스 유형 신고를 요구하면 ‘사용 안 함’으로 답할 수 있는지 병합 매니페스트의 `foregroundServiceType`을 확인한다 |
 | `com.google.android.c2dm.permission.RECEIVE` | Firebase Messaging | 없음 | 위젯 새로 고침 data 메시지 |
-| `POST_NOTIFICATIONS` | Firebase Messaging | Android 13+ 런타임 권한 | 앱은 알림을 띄우지 않고 요청하지도 않는다(data 메시지만). **결정 필요**: `tools:node="remove"`로 빼면 권한 화면이 깔끔해진다(`android/**` 작업) |
+| `POST_NOTIFICATIONS` | Firebase Messaging이 매니페스트에 추가 | **요청하지 않음** | 앱은 알림을 띄우지 않고 런타임에 이 권한을 요청하지 않는다. 위젯 갱신 푸시는 알림이 없는 data 메시지라 권한 없이 동작한다. 앱 매니페스트에서 `tools:node="remove"`로 병합 선언도 뺀다(오너 승인, 별도 PR) |
 
 위치·카메라·연락처·저장소 권한은 없다.
 
@@ -212,7 +224,7 @@ Play는 새 앱과 업데이트에 ‘출시 시점의 최신 Android 버전 −
 
 ## 7. 내부 테스트 트랙 절차
 
-1. **준비(승인 필요 없음)**: 이 문서의 1~5절을 Play Console에 입력할 초안으로 확정한다. 개인정보처리방침 URL과 계정 삭제 경로를 정한다.
+1. **준비(승인 필요 없음)**: 이 문서의 1~5절을 Play Console에 입력할 초안으로 확정한다. 개인정보처리방침 초안(`/propig/privacy`)의 오너 검토와 계정 삭제 경로를 끝낸다.
 2. **오너 승인**: 점검표 A8(Play 내부 테스트 업로드)을 승인받는다.
 3. 업로드 키를 만든다(오너 PC, `keytool -genkeypair -v -keystore <파일> -alias <별칭> -keyalg RSA -keysize 4096 -validity 10000`). 파일과 비밀번호는 비밀 저장소에만 보관한다.
 4. Play Console → 앱 만들기(또는 기존 `com.propig.app` 선택) → **Play 앱 서명** 사용 동의.
