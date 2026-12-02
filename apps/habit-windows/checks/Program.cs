@@ -521,6 +521,11 @@ if (args is ["--widget-native-todo"])
     WidgetSessionChecks.CheckNativeTodoWindows();
     return;
 }
+if (args is ["--widget-native-calendar"])
+{
+    WidgetSessionChecks.CheckNativeCalendarWindows();
+    return;
+}
 if (args is ["--widget-todo-phase", var todoPhase, var todoProfile])
 {
     WidgetSessionChecks.RunNativeTodoPhase(todoPhase, todoProfile);
@@ -575,6 +580,7 @@ if (args.Length == 0)
     WidgetSessionChecks.CheckSavedLayouts();
     WidgetSessionChecks.CheckAccountMemoWindows();
     WidgetSessionChecks.CheckNativeTodoWindows();
+    WidgetSessionChecks.CheckNativeCalendarWindows();
 }
 WidgetSessionChecks.CheckPreferences();
 await WidgetLocalFirstChecks.Run();
