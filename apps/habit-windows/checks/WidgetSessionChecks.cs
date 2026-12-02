@@ -283,10 +283,14 @@ internal static partial class WidgetSessionChecks
     // Run each phase in a fresh process against the same temporary directory.
     internal static void RunWindowsPhase(string phase, string directory, bool account)
     {
+        var nativeMemoFixture = phase is "native-memo-prepare" or "native-memo-restore";
         var layoutFixture = phase.StartsWith("layout-", StringComparison.Ordinal);
-        var hostedMemoFixture = phase == "layout-memos" && DesktopLayerChecks.OnGitHubHostedRunner;
-        if (layoutFixture && !hostedMemoFixture)
+        var interactiveMemoFixture = phase == "layout-memos" && DesktopLayerChecks.CanUseInteractiveWebViewFixture;
+        if (layoutFixture && !interactiveMemoFixture)
             Check(DesktopLayerChecks.OnFixtureDesktop(), "Layout UI checks must run on the unswitched desktop.");
+        if (nativeMemoFixture)
+            Check(!account && DesktopLayerChecks.OnFixtureDesktop() && !File.Exists(Path.Combine(directory, "session.bin")),
+                "The native guest memo check requires an unswitched desktop and a disposable guest profile.");
         // Reserve a non-listening loopback port: neither the HTTP client nor WebView2 can reach a real account.
         using var offline = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         offline.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -368,6 +372,11 @@ internal static partial class WidgetSessionChecks
                         if (layoutFixture)
                         {
                             await CheckLayoutPhase(app, controller, phase, directory);
+                            app.Shutdown();
+                        }
+                        else if (nativeMemoFixture)
+                        {
+                            await CheckNativeGuestMemos(app, controller, phase, directory);
                             app.Shutdown();
                         }
                         else if (memoRestart) await CheckMemoRestart(app, controller, phase, directory);
@@ -1463,6 +1472,12 @@ internal static partial class WidgetSessionChecks
                     Check(!Visuals<WebView2>(window).Any() && window.Content is ScrollViewer, "Guest habits remain a local WPF view.");
                     continue;
                 }
+                if (entry == "memo")
+                {
+                    await WaitFor(() => Visuals<NativeGuestMemo>(window).Single().IsReady, "The native guest launcher must start offline.");
+                    Check(!Visuals<WebView2>(window).Any(), "The guest memo launcher must not host a WebView.");
+                    continue;
+                }
                 var view = Visuals<WebView2>(window).Single();
                 async Task LocalReady()
                 {
@@ -1477,7 +1492,7 @@ internal static partial class WidgetSessionChecks
                 }
                 await LocalReady();
                 var browser = view.CoreWebView2;
-                Check(browser.Profile.ProfileName == (entry == "memo" ? "MemoWebView-guest" : "TodoWebView-guest") &&
+                Check(browser.Profile.ProfileName == "TodoWebView-guest" &&
                     !browser.Profile.IsInPrivateModeEnabled, "Guest records use a persistent, widget-specific isolated profile.");
                 await browser.ExecuteScriptAsync("const input = document.querySelector('textarea'); input.value = 'guest ' + location.pathname; input.dispatchEvent(new Event('input'));");
                 browser.Reload();
@@ -1487,7 +1502,7 @@ internal static partial class WidgetSessionChecks
             }
             finally { window.RequestClose(); }
         }
-        Console.WriteLine("PASS guest memo and Todo local documents, persistent scoped profiles, and local habits without account access.");
+        Console.WriteLine("PASS offline native guest memo and habits, and Todo's persistent scoped WebView profile.");
     }
 
     private static async Task Exercise(Application app, HabitApp controller, string phase, string directory, bool account)

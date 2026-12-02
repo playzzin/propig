@@ -39,13 +39,16 @@ internal static class WidgetInteractionChecks
     // Requires the package's desktop-pages artifact under WidgetWeb next to this executable.
     internal static void RunWebViewProbe()
     {
-        var memo = Path.Combine(AppContext.BaseDirectory, "WidgetWeb", "propig", "desktop", "memo");
-        Check(File.Exists(memo + ".html") || File.Exists(Path.Combine(memo, "index.html")),
+        var todo = Path.Combine(AppContext.BaseDirectory, "WidgetWeb", "propig", "desktop", "todo");
+        Check(File.Exists(todo + ".html") || File.Exists(Path.Combine(todo, "index.html")),
             "Stage the package's desktop-pages artifact under WidgetWeb next to WidgetChecks.");
         var profile = Directory.CreateTempSubdirectory("propig-webview-input-check-");
         try
         {
-            DesktopLayerChecks.RunOnFixtureDesktop($"--widget-interactions-isolated webview \"{profile.FullName}\"");
+            var arguments = $"--widget-interactions-isolated webview \"{profile.FullName}\"";
+            if (DesktopLayerChecks.CanUseInteractiveWebViewFixture)
+                DesktopLayerChecks.RunOnInteractiveFixtureDesktop(arguments);
+            else DesktopLayerChecks.RunOnFixtureDesktop(arguments);
         }
         finally
         {
@@ -171,29 +174,29 @@ internal static class WidgetInteractionChecks
     {
         for (var attempt = 0; !controller.SessionRestored && attempt < 100; attempt++) await Task.Delay(50);
         Check(controller.SessionRestored, "The offline probe session must start.");
-        controller.ActivatePanel("memo");
-        var memo = Widget(app, "memo");
+        controller.ActivatePanel("todo");
+        var todo = Widget(app, "todo");
         WebView2? view = null;
         CoreWebView2? core = null;
         for (var attempt = 0; attempt < 160; attempt++)
         {
-            memo.UpdateLayout();
-            view = Visuals<WebView2>(memo).SingleOrDefault();
+            todo.UpdateLayout();
+            view = Visuals<WebView2>(todo).SingleOrDefault();
             core = view?.CoreWebView2;
-            if (core != null && await core.ExecuteScriptAsync("document.body?.innerText.includes('이 PC의 게스트 메모')") == "true") break;
+            if (core != null && await core.ExecuteScriptAsync("document.body?.innerText.includes('게스트 · 이 PC에 저장')") == "true") break;
             await Task.Delay(100);
         }
-        Check(core != null && view is { IsVisible: true } && new Uri(core.Source).AbsolutePath == "/propig/desktop/memo" &&
-            await core.ExecuteScriptAsync("document.body.innerText.includes('이 PC의 게스트 메모')") == "true",
-            "The real packaged memo UI must load offline.");
+        Check(core != null && view is { IsVisible: true } && new Uri(core.Source).AbsolutePath == "/propig/desktop/todo" &&
+            await core.ExecuteScriptAsync("document.body.innerText.includes('게스트 · 이 PC에 저장')") == "true",
+            "The real packaged Todo UI must load offline.");
 
         var widget = new DesktopWidgetPlacement { Window = new(AlwaysOnTop: true, Backdrop: WidgetBackdrop.Mica, DimOnHover: true) };
-        memo.ApplyPresentation(widget);
-        var mica = memo.HasWidgetBackdrop;
+        todo.ApplyPresentation(widget);
+        var mica = todo.HasWidgetBackdrop;
         if (mica) Check(MicaActive(), "The baseline native Mica attribute and WebView background must agree.");
         var content = await core!.ExecuteScriptAsync("""
             (() => {
-                const button = Array.from(document.querySelectorAll('button')).find(item => item.textContent.trim() === '새 메모');
+                const button = document.querySelector('input[aria-label="할 일 제목"]');
                 const bounds = button.getBoundingClientRect();
                 window.fixturePointerDown = 0;
                 button.addEventListener('pointerdown', () => window.fixturePointerDown++, true);
@@ -205,45 +208,45 @@ internal static class WidgetInteractionChecks
         var position = payload.RootElement;
         var scale = position.GetProperty("scale").GetDouble() / VisualTreeHelper.GetDpi(view!).DpiScaleX;
         var point = view!.PointToScreen(new Point(position.GetProperty("x").GetDouble() * scale, position.GetProperty("y").GetDouble() * scale));
-        var bounds = ProPigWindow.WidgetScreenBounds(memo);
+        var bounds = ProPigWindow.WidgetScreenBounds(todo);
         var webPixels = new Rect(view.PointToScreen(new Point()), view.PointToScreen(new Point(view.ActualWidth, view.ActualHeight)));
-        using var behind = new HwndSource(new("Memo underlying fixture")
+        using var behind = new HwndSource(new("Todo underlying fixture")
         {
             WindowStyle = unchecked((int)0x90000000), PositionX = (int)bounds.X, PositionY = (int)bounds.Y,
             Width = (int)bounds.Width, Height = (int)bounds.Height
         });
-        Check(SetWindowPos(behind.Handle, 0, 0, 0, 0, 0, 0x13), "Could not position the window behind the real memo.");
+        Check(SetWindowPos(behind.Handle, 0, 0, 0, 0, 0, 0x13), "Could not position the window behind the real Todo.");
         var baselineCompositeColors = 0;
         Point? cursor = null;
         using var tracker = new WidgetHoverTracker(() => cursor);
-        tracker.Track(memo);
+        tracker.Track(todo);
         await Rendered("baseline");
         widget.Window = widget.Window with { ClickThrough = true };
-        memo.ApplyPresentation(widget);
-        Check(GetAncestor(NativeHit(point), 2) == behind.Handle && PassesClicks(memo), "The real WebView2 area must pass hits to the lower HWND.");
+        todo.ApplyPresentation(widget);
+        Check(GetAncestor(NativeHit(point), 2) == behind.Handle && PassesClicks(todo), "The real WebView2 area must pass hits to the lower HWND.");
         await Rendered("click-through");
         cursor = point;
         tracker.UpdateAt(point);
-        Check(Alpha(memo) == 166 && !memo.HasWidgetBackdrop, "Hover must dim the web widget's native window.");
+        Check(Alpha(todo) == 166 && !todo.HasWidgetBackdrop, "Hover must dim the web widget's native window.");
         const string computedAppearance = "[getComputedStyle(document.body).fontFamily, getComputedStyle(document.body).color, getComputedStyle(document.body).backgroundColor, document.documentElement.dataset.geuttunAccent ?? null]";
         var beforeAppearance = await core.ExecuteScriptAsync(computedAppearance);
-        var handle = Handle(memo);
+        var handle = Handle(todo);
         controller.ThemeResources.Apply(WidgetTheme.NeonGlass, "sky", WidgetThemeChecks.FixtureFont);
         await Idle(app);
-        Check(memo.FontFamily.Source.StartsWith(WidgetThemeChecks.FixtureFont + ",", StringComparison.OrdinalIgnoreCase) &&
+        Check(todo.FontFamily.Source.StartsWith(WidgetThemeChecks.FixtureFont + ",", StringComparison.OrdinalIgnoreCase) &&
             controller.ThemeResources.EffectiveAccent == "sky" &&
             await core.ExecuteScriptAsync(computedAppearance) == beforeAppearance &&
-            Handle(memo) == handle && Alpha(memo) == 166 && PassesClicks(memo),
+            Handle(todo) == handle && Alpha(todo) == 166 && PassesClicks(todo),
             "Live Windows appearance must update the WebView host chrome and preserve web CSS and layered hit testing.");
         Console.WriteLine("PASS packaged WebView2 changes host appearance while keeping the document's computed font and colors.");
         await Rendered("hover");
-        Check(Alpha(memo) == 166, "The native dim must remain active during the WebView frame capture.");
+        Check(Alpha(todo) == 166, "The native dim must remain active during the WebView frame capture.");
         widget.Window = widget.Window with { ClickThrough = false };
-        memo.ApplyPresentation(widget);
+        todo.ApplyPresentation(widget);
         // Sample outside when hovering ends. Cached material must follow the saved option again.
         cursor = new Point(bounds.Left - 20, bounds.Top - 20);
         tracker.UpdateAt(cursor.Value);
-        Check(Alpha(memo) == 255 && memo.HasWidgetBackdrop == mica && (!mica || MicaActive()),
+        Check(Alpha(todo) == 255 && todo.HasWidgetBackdrop == mica && (!mica || MicaActive()),
             "Leaving hover must restore the original opacity, native Mica and the transparent WebView background.");
         var transitionColors = new List<int>();
         for (var sample = 0; sample < 6; sample++)
@@ -256,11 +259,11 @@ internal static class WidgetInteractionChecks
         await Rendered("restored");
 
         widget.Window = widget.Window with { ClickThrough = true };
-        memo.ApplyPresentation(widget);
+        todo.ApplyPresentation(widget);
         controller.EditWidgetsFromTray();
         await Idle(app);
         var target = NativeHit(point);
-        Check(memo.IsEditingLayout && !PassesClicks(memo) && target != Handle(memo) && GetAncestor(target, 2) == Handle(memo),
+        Check(todo.IsEditingLayout && !PassesClicks(todo) && target != Handle(todo) && GetAncestor(target, 2) == Handle(todo),
             "Editing must restore native hit testing to the actual browser child.");
         var mouse = new NativePoint((int)point.X, (int)point.Y);
         Check(ScreenToClient(target, ref mouse), "Could not translate the browser input point.");
@@ -271,16 +274,16 @@ internal static class WidgetInteractionChecks
             await Task.Delay(50);
         Check(await core.ExecuteScriptAsync("window.fixturePointerDown") != "0", "The native mouse message must reach the browser DOM while editing.");
         app.MainWindow.Close();
-        Check(!memo.IsEditingLayout && PassesClicks(memo), "Canceling edit must restore click-through on the actual web widget.");
-        Console.WriteLine($"PASS real WebView2 memo frame captures and native clicks reached the DOM during edit. Mica available/restored: {mica}.");
+        Check(!todo.IsEditingLayout && PassesClicks(todo), "Canceling edit must restore click-through on the actual web widget.");
+        Console.WriteLine($"PASS real WebView2 Todo frame captures and native clicks reached the DOM during edit. Mica available/restored: {mica}.");
 
-        bool MicaActive() => DwmGetWindowAttribute(Handle(memo), 38, out var value, sizeof(int)) == 0 && value == 2 &&
+        bool MicaActive() => DwmGetWindowAttribute(Handle(todo), 38, out var value, sizeof(int)) == 0 && value == 2 &&
             view!.DefaultBackgroundColor == System.Drawing.Color.Transparent;
 
         async Task Rendered(string phase)
         {
-            Check(view.IsVisible && memo.IsVisible && await core.ExecuteScriptAsync("document.body.innerText.includes('이 PC의 게스트 메모')") == "true",
-                "The packaged memo must remain exposed in the visible WebView: " + phase);
+            Check(view.IsVisible && todo.IsVisible && await core.ExecuteScriptAsync("document.body.innerText.includes('게스트 · 이 PC에 저장')") == "true",
+                "The packaged Todo must remain exposed in the visible WebView: " + phase);
             using var preview = new MemoryStream();
             await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, preview);
             preview.Position = 0;
@@ -290,7 +293,7 @@ internal static class WidgetInteractionChecks
             var colors = new HashSet<int>();
             for (var i = 0; i < pixels.Length; i += 4 * 23)
                 colors.Add(pixels[i] | pixels[i + 1] << 8 | pixels[i + 2] << 16);
-            Check(bitmap.PixelWidth > 100 && bitmap.PixelHeight > 100 && colors.Count > 10, "The renderer returned a blank memo frame: " + phase);
+            Check(bitmap.PixelWidth > 100 && bitmap.PixelHeight > 100 && colors.Count > 10, "The renderer returned a blank Todo frame: " + phase);
             var composite = WindowFrameColors();
             if (phase == "baseline") baselineCompositeColors = composite;
             if (baselineCompositeColors > 10) Check(composite > 10, "The full-window capture lost the browser pixels: " + phase);
@@ -302,7 +305,7 @@ internal static class WidgetInteractionChecks
             using var frame = new System.Drawing.Bitmap((int)bounds.Width, (int)bounds.Height);
             using var graphics = System.Drawing.Graphics.FromImage(frame);
             var dc = graphics.GetHdc();
-            try { if (!PrintWindow(Handle(memo), dc, 2)) return 0; } // PW_RENDERFULLCONTENT
+            try { if (!PrintWindow(Handle(todo), dc, 2)) return 0; } // PW_RENDERFULLCONTENT
             finally { graphics.ReleaseHdc(dc); }
             var colors = new HashSet<int>();
             for (var y = Math.Max(0, (int)(webPixels.Top - bounds.Top) + 6); y < Math.Min(frame.Height, webPixels.Bottom - bounds.Top); y += 7)

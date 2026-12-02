@@ -174,7 +174,11 @@ internal sealed partial class HabitApp
     {
         app.MainWindow = main;
         app.Startup += async (_, _) => await StartAsync(startup);
-        app.SessionEnding += (_, _) => PrepareToExit();
+        app.SessionEnding += (_, args) =>
+        {
+            if (SaveGuestMemoViews()) PrepareToExit();
+            else args.Cancel = true;
+        };
         app.Exit += (_, _) => Stop();
     }
 

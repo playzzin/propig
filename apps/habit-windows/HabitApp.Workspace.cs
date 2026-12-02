@@ -168,16 +168,18 @@ internal sealed partial class HabitApp
 
     private Task ConnectAccount()
     {
-        if (busy) return Task.CompletedTask;
+        if (busy || !SaveGuestMemoViews()) return Task.CompletedTask;
         connection = AccountConnection.Waiting;
         return Run(async () =>
         {
+            SetGuestMemoTransition(true);
             try { await firebase.ConnectAsync(lifetime.Token); }
             catch
             {
                 connection = AccountConnection.Failed;
                 throw;
             }
+            finally { SetGuestMemoTransition(false); }
             connection = AccountConnection.Connected;
             var guestWindows = AvailableWidgets().Where(entry => entry.CanOpen(null) && IsWidgetOpen(entry)).ToArray();
             SuspendAccountWidgets();

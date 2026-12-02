@@ -13,8 +13,31 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace ProPig.Habits;
 
-internal sealed partial class DesktopWorkspace
+internal interface IMemoWindowEditor
 {
+    MemoEditorState MemoState { get; }
+    event Action? MemoStateChanged;
+    event Action? CloseMemoWithoutSaving;
+    Task<bool> FlushMemoAsync();
+    void OpenMemoRecovery();
+}
+
+internal sealed partial class DesktopWorkspace : IMemoWindowEditor
+{
+    MemoEditorState IMemoWindowEditor.MemoState => MemoState;
+    event Action? IMemoWindowEditor.MemoStateChanged
+    {
+        add => MemoStateChanged += value;
+        remove => MemoStateChanged -= value;
+    }
+    event Action? IMemoWindowEditor.CloseMemoWithoutSaving
+    {
+        add => CloseMemoWithoutSaving += value;
+        remove => CloseMemoWithoutSaving -= value;
+    }
+    Task<bool> IMemoWindowEditor.FlushMemoAsync() => FlushMemoAsync();
+    void IMemoWindowEditor.OpenMemoRecovery() => OpenMemoRecovery();
+
     internal async Task<bool> FlushMemoAsync()
     {
         if (!memoWasConnected) return true;

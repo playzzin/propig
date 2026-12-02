@@ -16,7 +16,7 @@ internal sealed class WidgetBrowserEnvironment : IDisposable
         Environment = CoreWebView2Environment.CreateAsync(userDataFolder: path);
     }
 
-    internal static WidgetBrowserEnvironment Acquire(string root, string folder, string? profile, out string? browserProfile)
+    internal static (string Path, string? Profile) StoragePath(string root, string folder, string? profile)
     {
         var legacy = Path.GetFullPath(Path.Combine(root, folder));
         // Preserve installed IndexedDB, drafts and profile settings in place. New profiles share one browser process.
@@ -24,8 +24,13 @@ internal sealed class WidgetBrowserEnvironment : IDisposable
         var sharedProfile = folder + "-" + profile;
         var sharedExists = Directory.Exists(Path.Combine(shared, "EBWebView", "WV2Profile_" + sharedProfile));
         var keep = profile != null && !sharedExists && Directory.Exists(Path.Combine(legacy, "EBWebView", "WV2Profile_" + profile));
-        var path = keep ? legacy : shared;
-        browserProfile = keep || profile == null ? profile : sharedProfile;
+        return (keep ? legacy : shared, keep || profile == null ? profile : sharedProfile);
+    }
+
+    internal static WidgetBrowserEnvironment Acquire(string root, string folder, string? profile, out string? browserProfile)
+    {
+        var (path, name) = StoragePath(root, folder, profile);
+        browserProfile = name;
         lock (Active)
         {
             if (!Active.TryGetValue(path, out var browser) || browser.Environment.IsFaulted || browser.Environment.IsCanceled)

@@ -51,9 +51,12 @@ internal static class DesktopLayerChecks
         Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
         Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted";
 
-    internal static void RunOnHostedFixtureDesktop(string arguments)
+    internal static bool CanUseInteractiveWebViewFixture => OnGitHubHostedRunner ||
+        Environment.GetEnvironmentVariable("PROPIG_WIDGET_CHECKS_INTERACTIVE_WEBVIEW") == "1";
+
+    internal static void RunOnInteractiveFixtureDesktop(string arguments)
     {
-        if (!OnGitHubHostedRunner) throw new InvalidOperationException("The runner desktop is reserved for GitHub's disposable VM.");
+        if (!CanUseInteractiveWebViewFixture) throw new InvalidOperationException("Interactive WebView fixture was not requested.");
         RunFixtureProcess(arguments, null);
     }
 
