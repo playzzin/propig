@@ -699,13 +699,81 @@ try {
   await allowed(deleteDoc(doc(admin, 'users', uid, 'geuttunPresets', 'evening')), 'admin deletes a preset');
   await allowed(deleteDoc(doc(admin, 'users', uid, 'geuttunSettings', 'theme')), 'admin deletes the theme');
 
+  // --- Large removals: requests/slots/screens first, every widget copy with the device last ----
+  // Seeded with the Admin SDK so the fixture is not limited by the rules; removal runs as a client.
+  const seedLargeDevice = async ({ requestCount, slotCount, displayCount, widgetCount }) => {
+    const id = hexId();
+    const base = `users/${uid}/devices/${id}`;
+    const now = AdminTimestamp.now();
+    const writes = [[base, {
+      schemaVersion: 1, kind: 'windows', reportedName: 'DESKTOP-LARGE', appVersion: '1.6.0.0', osVersion: 'Windows 10.0.26100',
+      capabilities: ['widget-layout', 'widget-theme'], widgetCount: Math.min(widgetCount, 64), lastSeenAt: now, createdAt: now,
+    }]];
+    for (let index = 0; index < requestCount; index += 1) {
+      writes.push([`${base}/changeRequests/req-${index}`, {
+        schemaVersion: 2, target: 'widget', widgetId: 'w-' + (index % 12), baseVersion: 1, changes: { opacity: 50 }, status: 'rejected',
+        reason: 'conflict', requestedAt: now, resolvedAt: now,
+      }]);
+    }
+    for (let index = 0; index < slotCount; index += 1) {
+      writes.push([`${base}/changeSlots/widget-w-${index}`, { schemaVersion: 1, target: 'widget', widgetId: 'w-' + index, requestId: 'req-' + index, updatedAt: now }]);
+    }
+    for (let index = 0; index < displayCount; index += 1) {
+      const { id: screenId, ...screen } = screens[index % screens.length];
+      writes.push([`${base}/displays/${screenId}-${index}`, { schemaVersion: 1, ...screen, updatedAt: now }]);
+    }
+    for (let index = 0; index < widgetCount; index += 1) {
+      writes.push([`${base}/widgets/w-${index}`, {
+        schemaVersion: 2, kind: 'clock', monitor: 'DISPLAY1', x: 10, y: 10, width: 200, height: 100, layer: 'desktop', locked: false,
+        opacity: 90, scale: 100, items: ['date'], themeOverride: { theme: 'calm' }, version: 1, updatedAt: now,
+      }]);
+    }
+    for (let start = 0; start < writes.length; start += 500) {
+      const batch = adminDb.batch();
+      writes.slice(start, start + 500).forEach(([path, data]) => batch.set(adminDb.doc(path), data));
+      await batch.commit();
+    }
+    return id;
+  };
+  const remaining = async (db, id) => {
+    const ref = doc(db, 'users', uid, 'devices', id);
+    const sizes = await Promise.all(['widgets', 'changeRequests', 'changeSlots', 'displays'].map(async (name) => (await getDocs(collection(ref, name))).size));
+    return { device: (await getDoc(ref)).exists(), widgets: sizes[0], changeRequests: sizes[1], changeSlots: sizes[2], displays: sizes[3] };
+  };
+  const nothingLeft = { device: false, widgets: 0, changeRequests: 0, changeSlots: 0, displays: 0 };
+
+  // The case from review: 486 requests + 12 slots fill the first 498 places of a 499 chunk.
+  const reviewCase = await seedLargeDevice({ requestCount: 486, slotCount: 12, displayCount: 0, widgetCount: 12 });
+  await denied((() => {
+    const batch = writeBatch(owner);
+    const ref = doc(owner, 'users', uid, 'devices', reviewCase);
+    for (let index = 0; index < 486; index += 1) batch.delete(doc(ref, 'changeRequests', 'req-' + index));
+    for (let index = 0; index < 12; index += 1) batch.delete(doc(ref, 'changeSlots', 'widget-w-' + index));
+    batch.delete(doc(ref, 'widgets', 'w-0'));
+    return batch.commit();
+  })(), 'a chunk that carries a schemaVersion 2 copy without the device is refused');
+  await allowed(devices.removeDevice(owner, uid, reviewCase), 'owner removes a device with 486 requests, 12 slots and 12 themed copies');
+  assert.deepEqual(await remaining(owner, reviewCase), nothingLeft, 'nothing remains after the large removal');
+
+  const adminCase = await seedLargeDevice({ requestCount: 486, slotCount: 12, displayCount: 5, widgetCount: 12 });
+  await allowed(devices.removeDevice(admin, uid, adminCase), 'admin removes the same large device');
+  assert.deepEqual(await remaining(owner, adminCase), nothingLeft);
+
+  // More copies than fit next to the device delete: the overflow goes first with a widgetSyncAt stamp.
+  const overflowCase = await seedLargeDevice({ requestCount: 520, slotCount: 3, displayCount: 2, widgetCount: 510 });
+  await allowed(devices.removeDevice(owner, uid, overflowCase), 'owner removes a device with 510 themed copies');
+  assert.deepEqual(await remaining(owner, overflowCase), nothingLeft);
+  const adminOverflow = await seedLargeDevice({ requestCount: 0, slotCount: 0, displayCount: 0, widgetCount: 510 });
+  await allowed(devices.removeDevice(admin, uid, adminOverflow), 'admin removes a device with 510 themed copies without the stamp');
+  assert.deepEqual(await remaining(owner, adminOverflow), nothingLeft);
+
   // --- Removal clears requests, slots and screens -----------------------------------------------
   await allowed(devices.removeDevice(owner, uid, deviceId), 'owner removes the device');
   assert.equal((await getDocs(requestsRef)).size, 0);
   assert.equal((await getDocs(collection(deviceRef, 'changeSlots'))).size, 0);
   assert.equal((await getDocs(displaysRef)).size, 0, 'screen documents are removed with the device');
 
-  console.log(`PASS Firestore emulator: change requests v2 (creation checks, every transition, slots, applied bound to baseVersion, pending-only expiry, restart recovery, v1 read-only), race web replace vs device start (${outcomes.started} started, ${outcomes.replaced} replaced), concurrent web tabs, 5 and 16 screens with detach, device settings/settingsVersion, stage-1 Windows boundary, account theme, presets (concurrent editors, shrink, delete, pinned versions, id reuse gets a new generation), stage-1 prune cannot delete schemaVersion 2 copies, admin read/delete only, cross-account denial, forbidden fields`);
+  console.log(`PASS Firestore emulator: change requests v2 (creation checks, every transition, slots, applied bound to baseVersion, pending-only expiry, restart recovery, v1 read-only), race web replace vs device start (${outcomes.started} started, ${outcomes.replaced} replaced), concurrent web tabs, 5 and 16 screens with detach, device settings/settingsVersion, stage-1 Windows boundary, account theme, presets (concurrent editors, shrink, delete, pinned versions, id reuse gets a new generation), stage-1 prune cannot delete schemaVersion 2 copies, large removals (486 requests + 12 slots + 12 themed copies, 510-copy overflow, owner and admin), admin read/delete only, cross-account denial, forbidden fields`);
 } finally {
   await Promise.all(apps.map(async ({ app, db }) => {
     await firestore.terminate(db);

@@ -10,6 +10,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
   updateDoc,
   writeBatch,
   type DocumentData,
@@ -314,9 +315,26 @@ export async function renameDevice(db: Firestore, uid: string, deviceId: string,
   await updateDoc(doc(db, ...devicesPath(uid), deviceId), { displayName: name ? name : deleteField() });
 }
 
+/** Firestore's limit on writes in one batch. */
+const BATCH_WRITE_LIMIT = 500;
+
+function isPermissionDenied(error: unknown): boolean {
+  return (error as { code?: string }).code === 'permission-denied';
+}
+
 /**
- * Removes the device entry with its widget copies, change requests, request slots and screens in one batch.
+ * Removes the device entry with its widget copies, change requests, request slots and screens.
  * Firestore keeps subcollections when a parent is deleted, so the children go explicitly.
+ *
+ * Batch order (the rules let a schemaVersion 2 widget copy go only together with the device, in a
+ * commit that stamps the device's widgetSyncAt, or by an admin):
+ * 1. Requests, slots and screens in batches of up to 500. These never contain a widget copy.
+ * 2. Widget copies together with the device delete in one final batch (up to 499 copies).
+ * 3. Only if there are more copies than fit (devices report at most 64, so this is a damaged
+ *    account): the overflow goes first in batches of 499 deletes plus a widgetSyncAt stamp on the
+ *    device. An admin cannot write the device, so for an admin the stamp is dropped; admin
+ *    deletes are allowed without it.
+ * A failure part-way leaves the device and its remaining copies; running it again finishes.
  * The device creates the entry again the next time it connects with this account and then
  * uploads only the widgets it currently has.
  */
@@ -328,21 +346,34 @@ export async function removeDevice(db: Firestore, uid: string, deviceId: string)
     getDocs(collection(device, 'changeSlots')),
     getDocs(collection(device, 'displays')),
   ]);
-  // Widget copies go last so they land in the final batch with the device delete: the rules let
-  // schemaVersion 2 copies go only with the device (or in a theme-aware device's own commit).
-  const refs = [...requests.docs, ...slots.docs, ...displays.docs, ...widgets.docs].map(entry => entry.ref);
-  // A device uploads a few dozen widget copies at most, so this is one batch in practice.
-  // Larger request histories fall back to child-first chunks with the device deleted last.
-  const LIMIT = 499;
-  let pending = refs;
-  while (pending.length > LIMIT) {
-    const chunk = writeBatch(db);
-    pending.slice(0, LIMIT).forEach(ref => chunk.delete(ref));
-    await chunk.commit();
-    pending = pending.slice(LIMIT);
+
+  const others = [...requests.docs, ...slots.docs, ...displays.docs].map(entry => entry.ref);
+  for (let start = 0; start < others.length; start += BATCH_WRITE_LIMIT) {
+    const batch = writeBatch(db);
+    others.slice(start, start + BATCH_WRITE_LIMIT).forEach(ref => batch.delete(ref));
+    await batch.commit();
   }
+
+  const copies = widgets.docs.map(entry => entry.ref);
+  const finalCopies = BATCH_WRITE_LIMIT - 1;
+  const overflow = copies.slice(0, Math.max(0, copies.length - finalCopies));
+  for (let start = 0; start < overflow.length; start += BATCH_WRITE_LIMIT - 1) {
+    const chunk = overflow.slice(start, start + BATCH_WRITE_LIMIT - 1);
+    const stamped = writeBatch(db);
+    chunk.forEach(ref => stamped.delete(ref));
+    stamped.update(device, { widgetSyncAt: serverTimestamp() });
+    try {
+      await stamped.commit();
+    } catch (error) {
+      if (!isPermissionDenied(error)) throw error;
+      const plain = writeBatch(db);
+      chunk.forEach(ref => plain.delete(ref));
+      await plain.commit();
+    }
+  }
+
   const batch = writeBatch(db);
-  pending.forEach(ref => batch.delete(ref));
+  copies.slice(overflow.length).forEach(ref => batch.delete(ref));
   batch.delete(device);
   await batch.commit();
 }
