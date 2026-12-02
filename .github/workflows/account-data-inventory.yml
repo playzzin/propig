@@ -3,10 +3,24 @@ name: Account data inventory
 # Runs the existing emulator checks and a service exercise as synthetic users on isolated Firebase
 # emulators, dumps every document they leave (paths and field names only, no values), and compares the
 # user-linked paths with a static scan of the code. Feeds docs/account-data-inventory.md.
-# Manual only: it needs no secrets and touches no Firebase project. GitHub runs workflow_dispatch only for
-# workflows on the default branch; before that, add a temporary `push` trigger for a work branch to run it.
+# Manual only: it needs no secrets and touches no Firebase project (demo-* projects on 127.0.0.1).
+# GitHub runs workflow_dispatch only for workflows on the default branch; before that, add a temporary
+# `push` trigger for a work branch to run it.
+#
+# Fails closed: a failing check, dump or emulator start, a dump with an HTTP error or an empty required
+# database, or a run-time path the static scan cannot match fails the job. The report and dumps are
+# uploaded either way. `inject` deliberately breaks one run to prove that.
 on:
   workflow_dispatch:
+    inputs:
+      inject:
+        description: Deliberate failure to prove the job fails closed
+        type: choice
+        default: none
+        options: [none, dump-port, service-throw]
+  # TEMPORARY for the proof runs; removed before review.
+  push:
+    branches: [codex/9950x-account-data-inventory, 'inventory-probe/**']
 
 permissions:
   contents: read
@@ -14,6 +28,9 @@ permissions:
 concurrency:
   group: account-data-inventory-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  INVENTORY_INJECT: ${{ inputs.inject || 'none' }}
 
 jobs:
   inventory:
@@ -46,9 +63,12 @@ jobs:
         run: |
           mkdir -p "$OUT/dumps"
           : > "$OUT/runs.tsv"
+          echo "Injected failure: $INVENTORY_INJECT"
           run() {
-            local label="$1" project="$2" port="$3" script="$4"
-            local config="$RUNNER_TEMP/firebase-$label.json"
+            local label="$1" project="$2" port="$3" require="$4" script="$5"
+            local config="$RUNNER_TEMP/firebase-$label.json" dump_port="$port"
+            # Deliberate failure: point one dump at a port where no emulator listens.
+            if [ "$INVENTORY_INJECT" = dump-port ] && [ "$label" = habit-store-sync ]; then dump_port=9; fi
             cat > "$config" <<JSON
           {
             "firestore": { "database": "pppp", "rules": "$GITHUB_WORKSPACE/firestore.rules" },
@@ -61,34 +81,45 @@ jobs:
             }
           }
           JSON
-            local command="node $script; status=\$?; node scripts/inventory/dump-emulator.mjs --project $project --firestore 127.0.0.1:$port --label $label --out $OUT/dumps/$label.json; echo \$status > $OUT/$label.status"
+            rm -f "$OUT/$label.check" "$OUT/$label.dump"
+            local command="node $script; echo \$? > $OUT/$label.check; node scripts/inventory/dump-emulator.mjs --project $project --firestore 127.0.0.1:$dump_port --require $require --label $label --out $OUT/dumps/$label.json; echo \$? > $OUT/$label.dump"
             echo "::group::$label ($script)"
-            firebase emulators:exec --only firestore --project "$project" --config "$config" "bash -c '$command'" || true
+            set +e
+            firebase emulators:exec --only firestore --project "$project" --config "$config" "bash -c '$command'"
+            local exec_status=$?
+            set -e
             echo "::endgroup::"
-            printf '%s\t%s\t%s\n' "$label" "$(cat "$OUT/$label.status" 2>/dev/null || echo none)" "$script" >> "$OUT/runs.tsv"
+            printf '%s\t%s\t%s\t%s\t%s\n' "$label" "$(cat "$OUT/$label.check" 2>/dev/null || echo missing)" \
+              "$(cat "$OUT/$label.dump" 2>/dev/null || echo missing)" "$exec_status" "$script" >> "$OUT/runs.tsv"
           }
-          run device-registry demo-propig-devices 8191 scripts/verify-device-registry-emulator.mjs
-          run habit-store-sync demo-propig-habit 8191 scripts/verify-habit-store-sync-emulator.mjs
-          run windows-sync demo-propig-desktop 8191 scripts/verify-propig-windows-sync-emulator.mjs
-          run registry-concurrency demo-propig-memo 8191 scripts/verify-registry-concurrency-emulator.mjs
-          run memo-reminders demo-propig-memo 8191 scripts/verify-memo-reminders.mjs
-          run widget-push demo-propig-push 8193 scripts/verify-geuttun-widget-push-emulator.mjs
-          run android-widgets demo-propig-android-widgets 8194 scripts/verify-geuttun-android-widgets-emulator.mjs
-          run change-requests demo-propig-control 8194 scripts/verify-geuttun-change-requests-emulator.mjs
-          run control-tower demo-propig-console 8196 scripts/verify-geuttun-control-tower-emulator.mjs
-          run admin-continuity demo-propig-rules 8189 scripts/verify-admin-continuity-emulator.mjs
-          run services demo-propig-inventory 8197 "scripts/inventory/exercise-services.mjs inventory-user-5f3c9a2e"
+          run device-registry demo-propig-devices 8191 pppp scripts/verify-device-registry-emulator.mjs
+          run habit-store-sync demo-propig-habit 8191 pppp scripts/verify-habit-store-sync-emulator.mjs
+          run windows-sync demo-propig-desktop 8191 pppp scripts/verify-propig-windows-sync-emulator.mjs
+          run registry-concurrency demo-propig-memo 8191 pppp scripts/verify-registry-concurrency-emulator.mjs
+          run memo-reminders demo-propig-memo 8191 pppp scripts/verify-memo-reminders.mjs
+          run widget-push demo-propig-push 8193 pppp scripts/verify-geuttun-widget-push-emulator.mjs
+          run android-widgets demo-propig-android-widgets 8194 pppp scripts/verify-geuttun-android-widgets-emulator.mjs
+          run change-requests demo-propig-control 8194 pppp scripts/verify-geuttun-change-requests-emulator.mjs
+          run control-tower demo-propig-console 8196 pppp scripts/verify-geuttun-control-tower-emulator.mjs
+          run admin-continuity demo-propig-rules 8189 default scripts/verify-admin-continuity-emulator.mjs
+          run services demo-propig-inventory 8197 pppp "scripts/inventory/exercise-services.mjs inventory-user-5f3c9a2e"
           cat "$OUT/runs.tsv"
 
-      - name: Compare with the static scan
+      - name: Compare with the static scan (fails on any failed run, dump problem or unmatched path)
+        if: always()
         env:
           OUT: ${{ runner.temp }}/inventory
         run: |
           node scripts/inventory/static-paths.mjs > "$OUT/static.json"
+          set +e
           node scripts/inventory/compare.mjs "$OUT/dumps" "$OUT/static.json" "$OUT/runs.tsv" > "$OUT/report.md"
+          status=$?
+          set -e
           cat "$OUT/report.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $status
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: account-data-inventory
           path: ${{ runner.temp }}/inventory

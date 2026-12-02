@@ -4,7 +4,10 @@
 // document paths, field names and which fields hold a user id. Output: one JSON file per run.
 //
 //   node scripts/inventory/dump-emulator.mjs --project <id> --firestore 127.0.0.1:<port> \
-//     [--auth 127.0.0.1:<port>] [--storage 127.0.0.1:<port> --bucket <name>] --label <run> --out <file.json>
+//     [--require <database> ...] [--auth 127.0.0.1:<port>] [--storage 127.0.0.1:<port> --bucket <name>] //     --label <run> --out <file.json>
+//
+// Fails closed: an HTTP error from either database, an Auth/Storage error, or a required database
+// (default `pppp`) with no documents exits non-zero after writing the report.
 //
 // A "user id" is any document id directly under `users/`, any Auth emulator account, and any value
 // passed with --uid. Every document whose path or fields contain one of them is reported.
@@ -16,6 +19,10 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, inde
   return pairs;
 }, []));
 const extraUids = process.argv.slice(2).flatMap((value, index, all) => (value === '--uid' ? [all[index + 1]] : []));
+const requiredArgs = process.argv.slice(2).flatMap((value, index, all) => (value === '--require' ? [all[index + 1]] : []));
+// `default` stands for the `(default)` database so the name survives shell quoting.
+const required = (requiredArgs.length ? requiredArgs : ['pppp']).map(name => (name === 'default' ? '(default)' : name));
+const problems = [];
 const local = host => typeof host === 'string' && /^(127\.0\.0\.1|localhost):\d+$/.test(host);
 for (const key of ['firestore', 'auth', 'storage']) {
   if (args[key] && !local(args[key])) throw new Error(`--${key} must be a local emulator host`);
@@ -121,7 +128,10 @@ async function storageObjects() {
   return names;
 }
 
-const accounts = await authAccounts();
+const accounts = await authAccounts().catch(error => {
+  problems.push(`auth: ${error.message}`);
+  return [];
+});
 const documents = [];
 const perDatabase = {};
 if (args.firestore) {
@@ -133,13 +143,19 @@ if (args.firestore) {
       await walk(base, root, root, found);
     } catch (error) {
       perDatabase[database] = `error: ${error.message}`;
+      problems.push(`${database}: ${error.message}`);
       continue;
     }
     perDatabase[database] = found.length;
+    if (required.includes(database) && found.length === 0) problems.push(`${database}: required database has no documents`);
     documents.push(...found.map(item => ({ ...item, database })));
   }
 }
-const objects = await storageObjects();
+const objects = await storageObjects().catch(error => {
+  problems.push(`storage: ${error.message}`);
+  return [];
+});
+if (!args.firestore) problems.push('no --firestore host given');
 
 const uids = new Set([...extraUids, ...accounts.map(account => account.uid)]);
 for (const { path } of documents) {
@@ -188,8 +204,14 @@ const report = {
   allTemplates: [...new Set(documents.map(item => `${item.database}:${template(item.path)}`))].sort(),
   storageObjects: objects.length,
   storageLinked: [...new Set(storageLinked)].sort(),
+  required,
+  problems,
 };
 await mkdir(dirname(args.out), { recursive: true });
 await writeFile(args.out, JSON.stringify(report, null, 1));
 console.log(`[${args.label}] ${documents.length} documents (${JSON.stringify(perDatabase)}), ${ids.length} user ids, ` +
   `${linked.length} user-linked documents, ${objects.length} storage objects, ${accounts.length} auth accounts`);
+if (problems.length) {
+  for (const problem of problems) console.error(`[${args.label}] FAIL ${problem}`);
+  process.exitCode = 1;
+}

@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { traceWindowsPaths } from './windows-paths.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const roots = ['src', 'functions/src', 'apps/habit-windows', 'android/app/src/main', 'android/habit-store/src'];
@@ -144,4 +145,5 @@ for (const match of rules.matchAll(/match\s+\/([^\s{][^\s]*)\s*\{/g)) {
 }
 
 const out = map => [...map].map(([template, set]) => ({ template, files: [...set].sort() })).sort((a, b) => a.template.localeCompare(b.template));
-console.log(JSON.stringify({ firestore: out(firestore), storage: out(storage) }, null, 1));
+// 그뚠뎃 builds REST names that the patterns above miss; windows-paths.mjs traces them with file:line.
+console.log(JSON.stringify({ firestore: out(firestore), storage: out(storage), windows: traceWindowsPaths(root) }, null, 1));

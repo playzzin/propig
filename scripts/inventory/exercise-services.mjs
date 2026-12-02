@@ -4,6 +4,9 @@
 //
 //   FIRESTORE_EMULATOR_HOST=127.0.0.1:8197 node scripts/inventory/exercise-services.mjs <uid>
 //
+// Any failed step makes the script exit non-zero. INVENTORY_INJECT=service-throw forces one step to throw
+// (used to prove the workflow fails closed).
+//
 // The user signs in with a mock token that also carries the admin claim, so admin-only shared content
 // (corpProjectBoards) records the same uid and its author fields show up in the dump.
 import assert from 'node:assert/strict';
@@ -67,6 +70,14 @@ await step('todo: create and complete', async () => {
   });
 });
 await step('todo: custom category', () => todoListService.createCategory(uid, 'inventory', '#2563eb'));
+// The same users/{uid}/todoWidgetSync/{client} receipt path the 그뚠뎃 REST replay writes (FirebaseHabits.Todos.cs).
+await step('todo: desktop change replay receipt', async () => {
+  const result = await todoListService.replayDesktopChange(uid, 'inventoryclient01', 1, {
+    type: 'category',
+    category: { id: 'inventory-replay', label: 'inventory replay', color: '#2563eb', createdAt: new Date().toISOString() },
+  }, () => true);
+  assert.equal(result, 'applied');
+});
 
 const { bucketListService } = load('src/services/bucketListService.ts');
 await step('bucket: default categories', () => bucketListService.ensureDefaultCategories(uid));
@@ -75,6 +86,9 @@ await step('bucket: create', () => bucketListService.create(uid, {
 }));
 
 const { projectBoardService } = load('src/services/projectBoardService.ts');
+if (process.env.INVENTORY_INJECT === 'service-throw') {
+  await step('injected failure', async () => { throw new Error('INVENTORY_INJECT=service-throw'); });
+}
 await step('corp project board (admin shared content)', () => projectBoardService.saveBoard('project', {
   categories: [], items: [],
 }, { uid, email: `${uid}@example.test` }));
@@ -82,3 +96,8 @@ await step('corp project board (admin shared content)', () => projectBoardServic
 await firestore.terminate(db);
 await deleteApp(app);
 for (const line of ran) console.log(line);
+const failed = ran.filter(line => line.startsWith('fail'));
+if (failed.length) {
+  console.error(`${failed.length} service step(s) failed`);
+  process.exitCode = 1;
+}

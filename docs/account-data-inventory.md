@@ -58,12 +58,12 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | 하위 컬렉션 | 제품 | 근거 | 제안 |
 | --- | --- | --- | --- |
 | (문서 자체) `users/{uid}` | 공통 | `hostingAdminUsers.ts`(이메일·이름·사진·역할·사용 중지) | **삭제** |
-| `todoListTasks`, `todoListCategories`, `todoWidgetSync` ✔ | 할 일 | `src/services`, 그뚠앱 위젯 | **삭제** |
+| `todoListTasks`, `todoListCategories`, `todoWidgetSync` ✔ | 할 일 | 웹 `src/services/todoListService.ts`(서비스 실행으로 확인. `todoWidgetSync`는 `replayDesktopChange`), 그뚠앱 위젯. 그뚠뎃 REST 쓰기는 코드로만 확인(`apps/habit-windows/FirebaseHabits.Todos.cs:93-103`) | **삭제** |
 | `habitTracker` ✔ | 습관 | 웹·그뚠뎃·그뚠앱. 문서 안에 `userId` 필드도 있다(실행 확인) | **삭제** |
 | `stickyNotes`, `memoNotifications` ✔ | 메모 | 웹·그뚠뎃·`memoReminders` | **삭제** |
 | `bucketListItems`, `bucketListCategories` ✔ | 버킷리스트 | `bucketListService.ts` | **삭제** |
 | `propigStore` ✔(앱 등록·`marketView`), `propigCalculator` | 그뚠웹 | `dashboardPreferences.ts`, `PropigCalculator` | **삭제** |
-| `pcWidgetSettings`, `pcWidgetDevices` | PC 위젯·PC 공유 | 그뚠뎃 REST | **삭제** |
+| `pcWidgetSettings`(`weather`), `pcWidgetDevices/{기기 ID}` | PC 위젯·PC 공유 | 그뚠뎃 REST — 코드로만 확인(`apps/habit-windows/FirebaseHabits.Weather.cs:25`, `apps/habit-windows/FirebaseHabits.cs:227`). 웹 `PcWidgetBoard.tsx`·`WeatherPanel` 쓰기도 실행하지 않음 | **삭제** |
 | `devices/{id}` + `widgets`·`displays`·`changeRequests`·`changeSlots` ✔ | 그뚠 관제탑 | `firestore.rules` `match /devices` | **삭제** — 기존 `removeDevice` 순서(요청·슬롯·화면 → 위젯+기기 마지막 batch)를 그대로 쓴다. 규칙 우회가 필요 없으면 Admin SDK `recursiveDelete` |
 | `geuttunSettings`, `geuttunPresets/{id}/widgets` ✔ | 그뚠 테마·조합 | 규칙 | **삭제** |
 | `pushTargets` ✔ | 그뚠앱 FCM 토큰 | 규칙(관리자도 읽기 불가) | **삭제** |
@@ -147,7 +147,10 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | 위치 | 내용 | 처리 |
 | --- | --- | --- |
 | 그뚠뎃 로그인 세션 파일(DPAPI로 암호화한 갱신 토큰) | 로그인 | 로그아웃(`FirebaseHabits.SignOut`)이 이 파일만 지운다. Auth 삭제 뒤에는 다음 갱신이 거부되어 연결 확인 안내가 뜬다 |
-| 그뚠뎃 게스트 기록, 계정별 습관 장부, 메모·할 일 저널(대기 편집, 충돌·복구 사본, `UnreadableLegacyUtf16` 원문), `widget-state.json`(배치), `WidgetPresets/`(조합) | 오프라인 편집, 배치 | 로그아웃해도 남는다(다시 로그인하면 이어짐). 계정 삭제 때 이 PC의 계정별 파일을 지울지는 앱 쪽 작업(오너 결정) |
+| 그뚠뎃 게스트 기록, 계정별 습관 장부, 메모·할 일 저널(대기 편집, 충돌·복구 사본, `UnreadableLegacyUtf16` 원문), `WidgetPresets/`(조합) | 오프라인 편집, 배치 | 계정마다 **파일이 따로** 있다. 로그아웃해도 남고 같은 계정으로 다시 로그인하면 이어진다. 계정 삭제 때 이 PC의 계정별 파일을 지울지는 앱 쪽 작업(오너 결정 대기) |
+| 그뚠뎃 `widget-state.json`(한 파일) | 앱 공통 설정·창 위치·위젯 배치와 함께, **같은 파일 안에 계정별 레코드**가 있다: `PcDevices[uid]`(기기 ID = 관제탑·PC 공유의 `deviceId`, PC 공유 켜짐, 별칭, 공유 범위, 신뢰한 보기, 목록에서 빼기 진행 상태), 계정별 표시 습관 선택(`Habits`). 키가 계정 uid다(`apps/habit-windows/Program.cs:47-55`, `PcWidgetHub.cs:9-17`) | 계정 전환은 다른 키의 레코드를 쓰므로 이전 계정의 기기 레코드가 파일에 **남는다**. 계정 삭제 때 해당 uid 키만 지울지 결정(오너 결정 대기) |
+| 그뚠뎃 날씨 `weather-native-v1/city-<guest 또는 account-uid SHA-256>.json`, `weather-<관측소>.json` | 도시 설정(`Station`, `Client`, `Revision`)과 **보내지 못한 변경 표시**(`Pending`), 관측소별 예보 캐시(계정 정보 없음) (`apps/habit-windows/NativeWeatherForecast.cs:19-28, 55-70, 123`) | 계정마다 도시 파일이 따로 있고 로그아웃해도 남는다. 대기 중 변경은 다음 로그인 때 계정의 `pcWidgetSettings/weather`로 보낸다 |
+| 그뚠뎃 국내 증시 WebView2 프로필(`MarketWebView` 또는 공용 `WidgetBrowser` 아래 `MarketWebView-<계정 해시>`) | 웹 화면의 `geuttun-market` IndexedDB: 시세 인증키를 **AES-GCM으로 암호화한 값과 추출 불가 키**(`src/app/propig/market/marketConnection.ts:64-82`), 화면 설정. 기존 프로필이 있으면 그 위치를 그대로 쓴다(`apps/habit-windows/WidgetBrowserEnvironment.cs:19-40`, `DesktopWorkspace.cs:95`) | 계정·게스트마다 프로필이 따로다. 로그아웃해도 남는다. 사용자가 웹 화면에서 ‘연결 해제’로 지울 수 있다. 계정 삭제 때 지울지 결정(오너 결정 대기) |
 | 그뚠뎃 이전 버전 WebView2 프로필(이관 원본) | 이관 전 메모·할 일 원본 | 이관 뒤에도 키와 값을 그대로 둔다(`docs/geuttun-windows-resident-widget-handoff.md`). 정리 시점은 오너 결정 |
 | 그뚠뎃 국내 증시 시세 캐시 `%LOCALAPPDATA%\ProPig\Habits\market-native-v1\<guest 또는 uid SHA-256 앞 16바이트 hex>.json`(#161, MSIX에서는 패키지 전용 위치로 가상화될 수 있음) | `NativeMarketSnapshot`: `Watchlist`(최대 3개, `Code`·`Name`·`Kind`), `Quotes`(`Code`·`Close`·`Change`·`Date`·`QuotedAt`), `ListRevision`, `Status`. 인증키·토큰·원본 응답 없음(`IsValid`가 허용 필드와 값 범위만 통과) | 로그아웃·계정 전환 때 **지우지 않는다**. 계정마다 파일이 달라 다른 계정이 읽지 않는다. 계정 삭제 때 이 PC의 해당 파일을 지울지 결정(오너 결정 대기) |
 | 그뚠앱 위젯 캐시·대기열·`geuttun-device`, WebView 저장소 | 위젯 표시값, 대기 쓰기 | 로그아웃(`DashboardWidget.signOut`)·계정 변경 때 지운다. 삭제 흐름은 마지막에 로그아웃을 부르게 한다 |
