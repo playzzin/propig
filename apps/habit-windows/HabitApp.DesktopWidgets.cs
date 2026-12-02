@@ -241,6 +241,7 @@ internal sealed partial class HabitApp
     private void RestoreWidgets()
     {
         var uid = firebase.Uid;
+        if (uid != null) AccountMemos(uid).Start();
         var days = RecordDates(FirebaseHabits.Today).Distinct().ToArray();
         try { PaintLocalHabits(uid, new HabitLedger(firebase.DataDirectory, uid).Read(), days); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
@@ -260,6 +261,7 @@ internal sealed partial class HabitApp
 
     private void SuspendAccountWidgets()
     {
+        _ = StopAccountMemos();
         foldedTogether.Clear();
         manager.ShowHome();
         ForgetClosedWidget();
@@ -665,19 +667,23 @@ internal sealed partial class HabitApp
         }
     }
 
-    private void PrepareToExit()
+    private Task PrepareToExit()
     {
         SaveAppearance(refreshUi: false);
         ForgetClosedWidget();
         FinishLayoutEdit(false);
         exiting = true;
+        var memoStop = StopAccountMemos();
         FlushPlacement();
+        return memoStop;
     }
 
-    private void ExitApp()
+    private async void ExitApp()
     {
-        if (!SaveGuestMemoViews()) return;
-        PrepareToExit();
+        if (exiting || !SaveMemoViews()) return;
+        SetMemoTransition(true);
+        try { await PrepareToExit().WaitAsync(TimeSpan.FromSeconds(3)); }
+        catch (TimeoutException) { /* The durable queue resumes on the next launch. */ }
         Application.Current.Shutdown();
     }
 }

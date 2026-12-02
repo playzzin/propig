@@ -60,17 +60,17 @@ internal static class DesktopLayerChecks
         RunFixtureProcess(arguments, null);
     }
 
-    internal static void RunOnFixtureDesktop(string arguments)
+    internal static void RunOnFixtureDesktop(string arguments, uint timeout = 45000)
     {
         // Start the child on the unswitched desktop before COM creates any STA HWNDs.
         var name = FixtureDesktopPrefix + Guid.NewGuid().ToString("N");
         var desktop = CreateDesktop(name, null, 0, 0, 0xcf, 0);
         if (desktop == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        try { RunFixtureProcess(arguments, name); }
+        try { RunFixtureProcess(arguments, name, timeout); }
         finally { CloseDesktop(desktop); }
     }
 
-    private static void RunFixtureProcess(string arguments, string? desktop)
+    private static void RunFixtureProcess(string arguments, string? desktop, uint timeout = 45000)
     {
         var executable = Environment.ProcessPath ?? throw new InvalidOperationException("The fixture executable path is unavailable.");
         var assembly = System.IO.Path.GetExtension(Environment.GetCommandLineArgs()[0]) == ".dll" &&
@@ -87,10 +87,10 @@ internal static class DesktopLayerChecks
         CloseHandle(child.Thread);
         try
         {
-            if (WaitForSingleObject(child.Process, 45000) != 0)
+            if (WaitForSingleObject(child.Process, timeout) != 0)
             {
                 TerminateProcess(child.Process, 1);
-                throw new InvalidOperationException("The desktop fixture did not finish within 45 seconds.");
+                throw new InvalidOperationException($"The desktop fixture did not finish within {timeout / 1000} seconds.");
             }
             if (!GetExitCodeProcess(child.Process, out var exitCode) || exitCode != 0)
                 throw new InvalidOperationException($"The desktop fixture exited with code {exitCode}.");

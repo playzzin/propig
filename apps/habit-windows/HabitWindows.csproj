@@ -23,5 +23,6 @@
     <EmbeddedResource Include="../../design/tokens/geuttun.tokens.json" LogicalName="Geuttun.Tokens.json" />
     <EmbeddedResource Include="../../src/styles/geuttun/manifest.json" LogicalName="Geuttun.Manifest.json" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="Google.Cloud.Firestore.V1" Version="4.7.0" />
   </ItemGroup>
 </Project>

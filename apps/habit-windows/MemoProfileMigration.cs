@@ -6,31 +6,37 @@ using Microsoft.Web.WebView2.Core;
 
 namespace ProPig.Habits;
 
-internal static class GuestMemoMigration
+internal static class MemoProfileMigration
 {
-    internal static async Task ImportAsync(string directory, GuestMemoStore store, ProPigWindow parent, CancellationToken cancel)
+    internal static async Task ImportAsync(string directory, LocalMemoStore store, ProPigWindow parent,
+        CancellationToken cancel, Action? checkAccount = null)
     {
         if (store.Exists) return;
         await store.MigrationGate.WaitAsync(cancel);
         try
         {
-            if (!store.Exists) await ImportProfileAsync(directory, store, parent, cancel);
+            if (!store.Exists)
+            {
+                var account = store as AccountMemoStore;
+                string[] prefixes = account == null ? [GuestMemoStore.LegacyKeyPrefix] : [account.JournalPrefix, account.DraftPrefix];
+                var rows = await ReadProfileAsync(directory, account?.Uid, parent, prefixes, cancel);
+                cancel.ThrowIfCancellationRequested();
+                if (account != null) account.Initialize(rows, checkAccount ?? throw new InvalidOperationException("Account required."));
+                else ((GuestMemoStore)store).Initialize(rows);
+            }
         }
         finally { store.MigrationGate.Release(); }
     }
 
-    private static async Task ImportProfileAsync(string directory, GuestMemoStore store, ProPigWindow parent, CancellationToken cancel)
+    private static async Task<Dictionary<string, string?>> ReadProfileAsync(string directory, string? uid,
+        ProPigWindow parent, string[] prefixes, CancellationToken cancel)
     {
-        var (folder, profile) = DesktopWorkspace.StorageFor(DesktopSurface.Memo, null);
+        var (folder, profile) = DesktopWorkspace.StorageFor(DesktopSurface.Memo, uid);
         var (root, name, profileExists) = WidgetBrowserEnvironment.StoragePath(directory, folder, profile, checkAccess: true);
         var profilePath = Path.Combine(root, "EBWebView", "WV2Profile_" + name);
-        if (!profileExists)
-        {
-            store.Initialize([]);
-            return;
-        }
+        if (!profileExists) return [];
 
-        // Read the exact prior guest profile at its original origin. The controller renders no window
+        // Read the exact prior profile at its original origin. The controller renders no window
         // content and loads a local response with no app scripts, network resources or host objects.
         var handle = new WindowInteropHelper(parent).Handle;
         using var browser = WidgetBrowserEnvironment.Acquire(directory, folder, profile, out var selected);
@@ -47,7 +53,7 @@ internal static class GuestMemoMigration
             if (core.Profile.IsInPrivateModeEnabled ||
                 !Path.TrimEndingDirectorySeparator(Path.GetFullPath(core.Profile.ProfilePath))
                     .Equals(profilePath, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("이전 게스트 메모 프로필을 확인하지 못했어요.");
+                throw new InvalidDataException("이전 메모 프로필을 확인하지 못했어요.");
 
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
@@ -72,15 +78,15 @@ internal static class GuestMemoMigration
             if (!await loaded.Task.WaitAsync(TimeSpan.FromSeconds(12), cancel))
                 throw new InvalidDataException("이전 메모의 저장소를 열지 못했어요.");
 
-            const string prefix = GuestMemoStore.LegacyKeyPrefix;
+            var serializedPrefixes = JsonSerializer.Serialize(prefixes);
             var script = $$"""
                 (() => {
                   if (location.href !== '{{address}}' || document.title !== '{{marker}}') return null;
                   const result = Object.create(null);
                   for (let i = 0; i < localStorage.length; i++) {
                     const key = localStorage.key(i);
-                    if (!key?.startsWith('{{prefix}}') ||
-                        !/^[A-Za-z0-9_-]{1,128}$/.test(key.slice({{prefix.Length}}))) continue;
+                    const prefix = {{serializedPrefixes}}.find(item => key?.startsWith(item));
+                    if (!prefix || !/^[A-Za-z0-9_-]{1,128}$/.test(key.slice(prefix.length))) continue;
                     const value = localStorage.getItem(key);
                     if (value === null) continue;
                     // Transfer the exact UTF-16 code units, including unpaired surrogates in damaged rows.
@@ -95,10 +101,8 @@ internal static class GuestMemoMigration
                 })()
                 """;
             var exported = await core.ExecuteScriptAsync(script).WaitAsync(TimeSpan.FromSeconds(6), cancel);
-            var rows = JsonSerializer.Deserialize<Dictionary<string, string?>>(exported)
+            return JsonSerializer.Deserialize<Dictionary<string, string?>>(exported)
                 ?? throw new InvalidDataException("이전 메모를 읽지 못했어요.");
-            cancel.ThrowIfCancellationRequested();
-            store.Initialize(rows);
         }
         finally { controller.Close(); }
     }

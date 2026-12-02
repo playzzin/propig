@@ -136,6 +136,7 @@ internal sealed partial class HabitApp
 
     private Task ReconnectWorkspace() => Run(async () =>
     {
+        if (!SaveMemoViews()) return;
         ShowMain();
         CloseWorkspace();
         SuspendAccountWidgets();
@@ -156,6 +157,7 @@ internal sealed partial class HabitApp
 
     private Task SignOut() => Run(() =>
     {
+        if (!SaveMemoViews()) return Task.CompletedTask;
         CloseWorkspace();
         SuspendAccountWidgets();
         configureWidget = false;
@@ -168,18 +170,18 @@ internal sealed partial class HabitApp
 
     private Task ConnectAccount()
     {
-        if (busy || !SaveGuestMemoViews()) return Task.CompletedTask;
+        if (busy || !SaveMemoViews()) return Task.CompletedTask;
         connection = AccountConnection.Waiting;
         return Run(async () =>
         {
-            SetGuestMemoTransition(true);
+            SetMemoTransition(true);
             try { await firebase.ConnectAsync(lifetime.Token); }
             catch
             {
                 connection = AccountConnection.Failed;
                 throw;
             }
-            finally { SetGuestMemoTransition(false); }
+            finally { SetMemoTransition(false); }
             connection = AccountConnection.Connected;
             var guestWindows = AvailableWidgets().Where(entry => entry.CanOpen(null) && IsWidgetOpen(entry)).ToArray();
             SuspendAccountWidgets();

@@ -47,9 +47,9 @@ internal static partial class WidgetSessionChecks
         var layout = new WidgetLayoutStore(directory, null);
         var evidenceFile = Path.Combine(directory, "note.json");
         ProPigWindow[] Notes() => app.Windows.OfType<ProPigWindow>().Where(window =>
-            window.IsVisible && window.Content is ContentControl { Content: NativeGuestMemo { NoteId: not null } }).ToArray();
+            window.IsVisible && window.Content is ContentControl { Content: NativeMemo { NoteId: not null } }).ToArray();
         TextBox Editor(ProPigWindow window) => Visuals<TextBox>(window).Single(box => AutomationProperties.GetName(box) == "메모 내용");
-        NativeGuestMemo Memo(ProPigWindow window) => Visuals<NativeGuestMemo>(window).Single();
+        NativeMemo Memo(ProPigWindow window) => Visuals<NativeMemo>(window).Single();
         static int[] Bounds(Window window)
         {
             Check(GetWindowRect(new WindowInteropHelper(window).Handle, out var rect), "An actual HWND must be present.");
@@ -142,8 +142,8 @@ internal static partial class WidgetSessionChecks
         var target = new MemoWindowTarget(id, true);
         if (phase == "native-memo-compose") controller.OpenMemoWindow(target);
         var note = app.Windows.OfType<ProPigWindow>().Single(window =>
-            window.Content is ContentControl { Content: NativeGuestMemo { NoteId: id } });
-        var memo = Visuals<NativeGuestMemo>(note).Single();
+            window.Content is ContentControl { Content: NativeMemo { NoteId: id } });
+        var memo = Visuals<NativeMemo>(note).Single();
         note.UpdateLayout();
         var editor = Visuals<TextBox>(note).Single(input => AutomationProperties.GetName(input) == "메모 내용");
         void Click(string label) => Visuals<Button>(note).Single(button => Equals(button.Content, label))
@@ -151,7 +151,7 @@ internal static partial class WidgetSessionChecks
         static bool HasState(GuestMemoStore.Journal journal, string noteId, string confirmed, string? provisional) =>
             journal.Notes.GetValueOrDefault(noteId)?.Content == confirmed &&
             (provisional == null ? !journal.CompositionDrafts.ContainsKey(noteId) :
-                journal.CompositionDrafts.GetValueOrDefault(noteId) == new GuestMemoComposition(confirmed, provisional));
+                journal.CompositionDrafts.GetValueOrDefault(noteId) == new MemoComposition(confirmed, provisional));
         bool Stored(string confirmed, string? provisional = null) => HasState(store.ReadJournal(), id, confirmed, provisional);
         void Start(string text)
         {
@@ -183,7 +183,7 @@ internal static partial class WidgetSessionChecks
         using (var blocker = File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             editor.Text = revisedInterim;
-            Check(!controller.SaveGuestMemoViews() && memo.MemoState.Status == MemoSaveStatus.Attention,
+            Check(!controller.SaveMemoViews() && memo.MemoState.Status == MemoSaveStatus.Attention,
                 "The login and exit guard must report a failed checkpoint and block the transition.");
             note.RequestClose();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -191,7 +191,7 @@ internal static partial class WidgetSessionChecks
                 "Caption close after a failed checkpoint must preserve the live editor and the last durable copy.");
         }
         Click("다시 저장");
-        Check(editor.Text == revisedInterim && memo.InputInProgress && Stored(committed, revisedInterim) && !controller.SaveGuestMemoViews(),
+        Check(editor.Text == revisedInterim && memo.InputInProgress && Stored(committed, revisedInterim) && !controller.SaveMemoViews(),
             "Retry must checkpoint an active composition and leave closure blocked until the IME resolves it.");
 
         editor.Text = committed;
@@ -220,7 +220,7 @@ internal static partial class WidgetSessionChecks
         await CheckSelectedMemoCancellation(app, controller, store);
         Start(interrupted);
         await WaitFor(() => Stored(continued, interrupted), "Leave a separate checkpoint for the next real process.");
-        Check(!controller.SaveGuestMemoViews() && editor.Text == interrupted && Stored(continued, interrupted),
+        Check(!controller.SaveMemoViews() && editor.Text == interrupted && Stored(continued, interrupted),
             "Transitions during ongoing input keep both durable copies without forcing a commit.");
         Console.WriteLine("PASS synthetic WPF composition debounce, write failure and retry, cancel, successive completion, focus loss and transition guard.");
     }
@@ -234,7 +234,7 @@ internal static partial class WidgetSessionChecks
         const string ordinary = prefix + "xyz";
         controller.OpenMemoWindow(new(id, true));
         var note = FindGuestMemoWindow(app, id)!;
-        var memo = (NativeGuestMemo)((ContentControl)note.Content).Content;
+        var memo = (NativeMemo)((ContentControl)note.Content).Content;
         var editor = GuestMemoEditor(note);
         // Leave the pre-composition edit pending when selection replacement starts.
         editor.Text = initial;
@@ -245,7 +245,7 @@ internal static partial class WidgetSessionChecks
         {
             var journal = store.ReadJournal();
             return journal.Notes.GetValueOrDefault(id)?.Content == initial &&
-                journal.CompositionDrafts.GetValueOrDefault(id) == new GuestMemoComposition(initial, interim);
+                journal.CompositionDrafts.GetValueOrDefault(id) == new MemoComposition(initial, interim);
         }, "Selection replacement must checkpoint the existing edit separately from the in-progress input.");
         RaiseMemoComposition(editor, TextCompositionManager.PreviewTextInputUpdateEvent);
         // Apply the deletion after the preview route, the same ordering used by the TextBox.
@@ -262,7 +262,7 @@ internal static partial class WidgetSessionChecks
 
     private static ProPigWindow? FindGuestMemoWindow(Application app, string id) =>
         app.Windows.OfType<ProPigWindow>().SingleOrDefault(window =>
-            window.Content is ContentControl { Content: NativeGuestMemo memo } && memo.NoteId == id);
+            window.Content is ContentControl { Content: NativeMemo memo } && memo.NoteId == id);
 
     private static TextBox GuestMemoEditor(ProPigWindow window)
     {
@@ -288,9 +288,9 @@ internal static partial class WidgetSessionChecks
             var journal = store.ReadJournal();
             return journal.Notes.Count == 1 && journal.Notes.GetValueOrDefault(existing)?.Content == existingBody &&
                 journal.CompositionDrafts.Count == 3 &&
-                journal.CompositionDrafts.GetValueOrDefault(recover) == new GuestMemoComposition("", recoverText) &&
-                journal.CompositionDrafts.GetValueOrDefault(discard) == new GuestMemoComposition("", discardText) &&
-                journal.CompositionDrafts.GetValueOrDefault(existing) == new GuestMemoComposition(existingBody, existingInterim);
+                journal.CompositionDrafts.GetValueOrDefault(recover) == new MemoComposition("", recoverText) &&
+                journal.CompositionDrafts.GetValueOrDefault(discard) == new MemoComposition("", discardText) &&
+                journal.CompositionDrafts.GetValueOrDefault(existing) == new MemoComposition(existingBody, existingInterim);
         }
         if (phase == "native-memo-orphans-defer")
         {

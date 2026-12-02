@@ -6,27 +6,61 @@ using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
-internal sealed record GuestMemo(string Id, string Content, string Color, bool IsPinned, bool IsArchived, double UpdatedAt)
+internal sealed record LocalMemo(string Id, string Content, string Color, bool IsPinned, bool IsArchived, double UpdatedAt)
 {
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? OtherFields { get; init; }
+    // A Firestore field name can equal one of this record's JSON properties.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, JsonElement>? RemoteFields { get; init; }
     public bool NeedsReview { get; init; }
 
-    internal bool IsChecklist => OtherFields?.GetValueOrDefault("memoType") is { ValueKind: JsonValueKind.String } type &&
+    internal Dictionary<string, JsonElement>? Fields => RemoteFields ?? OtherFields;
+    internal bool IsChecklist => Fields?.GetValueOrDefault("memoType") is { ValueKind: JsonValueKind.String } type &&
         type.GetString() == "checklist";
     internal IEnumerable<JsonElement> ExtraItems(string key) =>
-        OtherFields?.GetValueOrDefault(key) is { ValueKind: JsonValueKind.Array } value ? value.EnumerateArray() : [];
+        Fields?.GetValueOrDefault(key) is { ValueKind: JsonValueKind.Array } value ? value.EnumerateArray() : [];
 
-    internal static GuestMemo New(string id) => new(id, "", "sun", false, false, 0);
+    internal static LocalMemo New(string id) => new(id, "", "sun", false, false, 0);
 }
 
-internal sealed record GuestMemoComposition(string BaseContent, string Content);
+internal sealed record MemoComposition(string BaseContent, string Content);
 
-// Guest records have no synchronization contract. Account journals stay in their existing profiles.
-internal sealed class GuestMemoStore(string directory)
+internal sealed class GuestMemoStore(string directory) : LocalMemoStore(Path.Combine(directory, "guest-memos.json"))
+{
+    internal const string LegacyKeyPrefix = "geuttun-local-memo:v1:guest:";
+
+    protected override void ValidateJournal(Journal journal)
+    {
+        base.ValidateJournal(journal);
+        if (journal.Owner != null || journal.AccountRevisions != null)
+            throw new InvalidDataException("게스트 메모 저장소에서 계정 기록을 열 수 없어요.");
+    }
+
+    internal void Initialize(Dictionary<string, string?> legacyUtf16)
+    {
+        InitializeJournal(journal =>
+        {
+            foreach (var (key, encoded) in legacyUtf16)
+            {
+                var id = LegacyId(key, LegacyKeyPrefix);
+                if (encoded == null) continue;
+                var row = ReadLegacyRow(encoded);
+                if (row == null)
+                {
+                    journal.UnreadableLegacyUtf16.Add(key, encoded);
+                    continue;
+                }
+                if (row.Note.Id != id) throw new InvalidDataException("이전 메모의 주소를 확인하지 못했어요.");
+                journal.Notes.Add(id, row.Note with { NeedsReview = row.Conflict });
+            }
+        });
+    }
+}
+
+internal abstract class LocalMemoStore(string path)
 {
     internal const int MaxContentLength = 4000;
-    internal const string LegacyKeyPrefix = "geuttun-local-memo:v1:guest:";
     private static readonly JsonSerializerOptions LegacyJson = new(JsonSerializerDefaults.Web);
     private static readonly UnicodeEncoding StrictUnicode = new(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
     private static readonly HashSet<string> LegacyNoteFields =
@@ -34,8 +68,8 @@ internal sealed class GuestMemoStore(string directory)
         "id", "content", "color", "isPinned", "isArchived", "x", "y", "w", "h", "zIndex", "tags", "createdAt", "updatedAt",
         "memoType", "checklistItems", "priority", "reminderAt", "reminderAcknowledgedAt"
     ];
-    private readonly WidgetSettingsFile<Journal> file = new(Path.Combine(directory, "guest-memos.json"));
-    internal string FilePath { get; } = Path.Combine(directory, "guest-memos.json");
+    private readonly WidgetSettingsFile<Journal> file = new(path);
+    internal string FilePath { get; } = path;
     internal readonly SemaphoreSlim MigrationGate = new(1);
     internal bool Exists => file.Exists;
     internal event Action? Changed;
@@ -43,9 +77,13 @@ internal sealed class GuestMemoStore(string directory)
     internal sealed class Journal
     {
         public int Version { get; set; } = 1;
-        public Dictionary<string, GuestMemo> Notes { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, LocalMemo> Notes { get; set; } = new(StringComparer.Ordinal);
         public Dictionary<string, string> UnreadableLegacyUtf16 { get; set; } = new(StringComparer.Ordinal);
-        public Dictionary<string, GuestMemoComposition> CompositionDrafts { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, MemoComposition> CompositionDrafts { get; set; } = new(StringComparer.Ordinal);
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Owner { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, AccountMemoRevision>? AccountRevisions { get; set; }
     }
 
     private static void Validate(Journal journal)
@@ -55,39 +93,39 @@ internal sealed class GuestMemoStore(string directory)
                 !MemoWindowTarget.IsValidId(pair.Key) || pair.Value?.BaseContent == null || pair.Value.Content == null) ||
             journal.Notes.Any(pair =>
             !MemoWindowTarget.IsValidId(pair.Key) || pair.Value?.Id != pair.Key ||
-            pair.Value.Content == null || !NativeGuestMemo.Colors.ContainsKey(pair.Value.Color ?? "")))
+            pair.Value.Content == null || !NativeMemo.Colors.ContainsKey(pair.Value.Color ?? "")))
             throw new InvalidDataException("이 PC의 메모 저장 형식을 확인하지 못했어요.");
     }
 
     internal Journal ReadJournal() =>
-        file.ReadOrUpdate(() => throw new FileNotFoundException("Guest memo migration has not finished."), inspect: Validate);
+        file.ReadOrUpdate(Missing, inspect: ValidateJournal);
 
-    internal IReadOnlyDictionary<string, GuestMemo> Read() => ReadJournal().Notes;
+    internal IReadOnlyDictionary<string, LocalMemo> Read() => ReadJournal().Notes;
 
-    internal void Initialize(Dictionary<string, string?> legacyUtf16)
+    protected void InitializeJournal(Action<Journal> import)
     {
         file.ReadOrUpdate(() =>
         {
             var journal = new Journal();
-            foreach (var (key, encoded) in legacyUtf16)
-            {
-                var id = key.StartsWith(LegacyKeyPrefix, StringComparison.Ordinal) ? key[LegacyKeyPrefix.Length..] : "";
-                if (!MemoWindowTarget.IsValidId(id)) throw new InvalidDataException("잘못된 메모 주소입니다.");
-                if (encoded == null) continue;
-                var note = ReadLegacyNote(DecodeLegacyRow(encoded));
-                if (note == null)
-                {
-                    journal.UnreadableLegacyUtf16.Add(key, encoded);
-                    continue;
-                }
-                if (note.Id != id) throw new InvalidDataException("이전 메모의 주소를 확인하지 못했어요.");
-                journal.Notes.Add(id, note);
-            }
+            import(journal);
             return journal;
-        }, inspect: Validate, persistNew: true);
+        }, inspect: ValidateJournal, persistNew: true);
     }
 
-    private static string DecodeLegacyRow(string encoded)
+    protected void ChangeJournal(Action<Journal> change, Func<bool>? shouldWrite = null) =>
+        file.ReadOrUpdate(Missing, change, inspect: ValidateJournal, shouldWrite: shouldWrite);
+
+    private static Journal Missing() => throw new FileNotFoundException("Memo migration has not finished.");
+    protected virtual void ValidateJournal(Journal journal) => Validate(journal);
+    protected void NotifyChanged() => Changed?.Invoke();
+
+    protected static string LegacyId(string key, string prefix)
+    {
+        var id = key.StartsWith(prefix, StringComparison.Ordinal) ? key[prefix.Length..] : "";
+        return MemoWindowTarget.IsValidId(id) ? id : throw new InvalidDataException("잘못된 메모 주소입니다.");
+    }
+
+    protected static string DecodeLegacyRow(string encoded)
     {
         byte[] units;
         try { units = Convert.FromBase64String(encoded); }
@@ -102,8 +140,12 @@ internal sealed class GuestMemoStore(string directory)
 
     // Match desktopMemoJournal's row and sticky note schemas here. JSON and schema errors apply
     // to a single row; a valid row under a different ID is still a journal error.
-    private static GuestMemo? ReadLegacyNote(string raw)
+    protected sealed record LegacyMemoRow(LocalMemo Note, MemoFields? Base, string Revision,
+        bool Pending, bool Conflict, bool Recovery, bool AwaitingPresence);
+
+    protected static LegacyMemoRow? ReadLegacyRow(string encoded)
     {
+        var raw = DecodeLegacyRow(encoded);
         try
         {
             _ = StrictUnicode.GetByteCount(raw);
@@ -115,7 +157,10 @@ internal sealed class GuestMemoStore(string directory)
                 !Text(row, "revision") || !Boolean(row, "pending") || !Boolean(row, "conflict") ||
                 !OptionalBoolean(row, "recovery") || !OptionalBoolean(row, "awaitingPresence"))
                 return null;
-            return note.Deserialize<GuestMemo>(LegacyJson)! with { NeedsReview = row.GetProperty("conflict").GetBoolean() };
+            return new(note.Deserialize<LocalMemo>(LegacyJson)!, basis.Deserialize<MemoFields>(LegacyJson),
+                row.GetProperty("revision").GetString()!, row.GetProperty("pending").GetBoolean(),
+                row.GetProperty("conflict").GetBoolean(), row.TryGetProperty("recovery", out var recovery) && recovery.GetBoolean(),
+                row.TryGetProperty("awaitingPresence", out var awaiting) && awaiting.GetBoolean());
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException) { return null; }
     }
@@ -138,7 +183,7 @@ internal sealed class GuestMemoStore(string directory)
         state.ValueKind == JsonValueKind.Object &&
         Text(state, "content") &&
         state.TryGetProperty("color", out var color) && color.ValueKind == JsonValueKind.String &&
-        NativeGuestMemo.Colors.ContainsKey(color.GetString()!) &&
+        NativeMemo.Colors.ContainsKey(color.GetString()!) &&
         Boolean(state, "isPinned") && Boolean(state, "isArchived");
 
     private static bool ValidChecklistItem(JsonElement item) =>
@@ -148,7 +193,7 @@ internal sealed class GuestMemoStore(string directory)
                 comment.ValueKind == JsonValueKind.Object && Text(comment, "id", minimum: 1) &&
                 Text(comment, "text", maximum: 1000) && Number(comment, "createdAt")));
 
-    private static bool Text(JsonElement item, string name, int minimum = 0, int maximum = int.MaxValue) =>
+    protected static bool Text(JsonElement item, string name, int minimum = 0, int maximum = int.MaxValue) =>
         item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
         value.GetString() is { Length: var length } && length >= minimum && length <= maximum;
 
@@ -164,22 +209,22 @@ internal sealed class GuestMemoStore(string directory)
     private static bool FiniteNumber(JsonElement value) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) && double.IsFinite(number);
 
-    internal GuestMemo Save(GuestMemo previous, GuestMemo next, bool creating) =>
+    internal LocalMemo Save(LocalMemo previous, LocalMemo next, bool creating) =>
         Update(previous, next, creating, saveNote: true, composition: null);
 
-    internal GuestMemo SaveEditor(GuestMemo previous, GuestMemo next, bool creating, bool saveNote,
-        GuestMemoComposition? previousComposition, GuestMemoComposition? nextComposition) =>
+    internal LocalMemo SaveEditor(LocalMemo previous, LocalMemo next, bool creating, bool saveNote,
+        MemoComposition? previousComposition, MemoComposition? nextComposition) =>
         Update(previous, next, creating, saveNote, (previousComposition, nextComposition));
 
-    private GuestMemo Update(GuestMemo previous, GuestMemo next, bool creating, bool saveNote,
-        (GuestMemoComposition? Before, GuestMemoComposition? After)? composition)
+    private LocalMemo Update(LocalMemo previous, LocalMemo next, bool creating, bool saveNote,
+        (MemoComposition? Before, MemoComposition? After)? composition)
     {
         if (next.Id != previous.Id || !MemoWindowTarget.IsValidId(next.Id) ||
             next.Content.Length > Math.Max(MaxContentLength, previous.Content.Length))
             throw new InvalidDataException("메모 주소 또는 글자 수를 확인해 주세요.");
         var saved = previous;
         var listChanged = saveNote;
-        file.ReadOrUpdate(() => throw new FileNotFoundException("Guest memo migration has not finished."), journal =>
+        ChangeJournal(journal =>
         {
             var current = journal.Notes.GetValueOrDefault(next.Id);
             const string conflict = "다른 창에서 메모가 바뀌었어요. 내용을 새 메모로 저장하거나 복사해 주세요.";
@@ -196,10 +241,11 @@ internal sealed class GuestMemoStore(string directory)
             bool Overlaps<T>(T before, T after, T observed) where T : IEquatable<T> =>
                 !before.Equals(after) && !before.Equals(observed) && !after.Equals(observed);
 
-            if (current == null ? !creating : creating ||
+            if ((current == null ? !creating : creating ||
                 Overlaps(previous.Content, next.Content, current.Content) || Overlaps(previous.Color, next.Color, current.Color) ||
                 next.IsArchived && !previous.IsArchived && current.Content != previous.Content ||
-                current.IsArchived && (next.Content != previous.Content || next.Color != previous.Color))
+                (current.IsArchived || current.IsChecklist) && (next.Content != previous.Content || next.Color != previous.Color))
+                || current?.IsChecklist == true && next.IsArchived && !previous.IsArchived)
                 throw new InvalidDataException(conflict);
 
             var basis = current ?? previous;
@@ -212,9 +258,11 @@ internal sealed class GuestMemoStore(string directory)
                 NeedsReview = previous.NeedsReview != next.NeedsReview ? next.NeedsReview : basis.NeedsReview,
                 UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
             };
-            journal.Notes[next.Id] = saved;
-        }, inspect: Validate);
-        if (listChanged) Changed?.Invoke();
+            journal.Notes[next.Id] = saved = RecordEdit(journal, saved, current);
+        });
+        if (listChanged) NotifyChanged();
         return saved;
     }
+
+    protected virtual LocalMemo RecordEdit(Journal journal, LocalMemo saved, LocalMemo? current) => saved;
 }
