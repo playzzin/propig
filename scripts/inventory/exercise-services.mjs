@@ -61,7 +61,9 @@ async function step(name, action) {
 }
 
 const today = new Date().toISOString().slice(0, 10);
-const { todoListService } = load('src/services/todoListService.ts');
+// The todo replay reads the 그뚠 reset marker in its transaction (src/app/propig/_lib/geuttunResetGuard.ts).
+const resetGuard = load('src/app/propig/_lib/geuttunResetGuard.ts', { './geuttunLocalData': load('src/app/propig/_lib/geuttunLocalData.ts') });
+const { todoListService } = load('src/services/todoListService.ts', { '@/app/propig/_lib/geuttunResetGuard': resetGuard });
 await step('todo: default categories', () => todoListService.ensureDefaultCategories(uid));
 await step('todo: create and complete', async () => {
   await todoListService.create(uid, {
