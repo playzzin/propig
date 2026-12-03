@@ -26,12 +26,12 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
     Func<string, Action<PcDeviceLink>, PcDeviceLink> updateDevice, Action<string> openPanel, CancellationToken lifetime,
     TimeProvider? clock = null, Func<Window?, int, string, bool>? confirmMiraKey = null,
     Func<string, Action>? accountSession = null, Func<PcUsage>? sampleUsage = null,
-    Func<string, bool, string>? configureStatusLine = null) : IDisposable
+    Func<string, bool, string>? configureStatusLine = null, Func<string, bool>? canPublish = null) : IDisposable
 {
     internal PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<string, PcDeviceLink>> devices,
         Func<string, Action<PcDeviceLink>, PcDeviceLink> updateDevice, Action<string> openPanel, CancellationToken lifetime)
         : this(() => firebase.Uid, firebase.WritePcSnapshotAsync, devices, updateDevice, openPanel, lifetime,
-            accountSession: firebase.MemoSessionGuard) { }
+            accountSession: firebase.MemoSessionGuard, canPublish: firebase.CanRegister) { }
 
     private readonly Lazy<PcWidgetSampler> sampler = new(() => new PcWidgetSampler());
     private readonly SemaphoreSlim transfer = new(1, 1);
@@ -205,11 +205,11 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
 
     private async Task RefreshAccount(string? account, bool force)
     {
-        if (account == null) return;
+        if (account == null || canPublish?.Invoke(account) == false) return;
         var session = accountSession?.Invoke(account);
         bool SameSession()
         {
-            if (activeAccount() != account) return false;
+            if (activeAccount() != account || canPublish?.Invoke(account) == false) return false;
             try { session?.Invoke(); return true; }
             catch (OperationCanceledException) { return false; }
         }

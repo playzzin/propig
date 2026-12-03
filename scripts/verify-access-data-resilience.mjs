@@ -58,8 +58,13 @@ assert.match(systemSettingsPage, /if \(access\.role !== 'admin'\)/);
 assert.match(systemSettingsPage, /<AccessCard role="status" aria-live="polite">/);
 assert.match(
   sidebar,
-  /\{hasSub && !usesCollapsedBehavior && isOpen && \(/,
-  'Collapsed or closed submenu links must not remain in the keyboard tab order.',
+  /\{hasSub && !usesPopover && isOpen && \(/,
+  'Only an expanded inline submenu may add links to the keyboard tab order.',
+);
+assert.match(
+  sidebar,
+  /\{isDesktopTop && isPopoverOpen && menuPopover\}/,
+  'Only the open top submenu may add links to the keyboard tab order.',
 );
 
 for (const source of [generateVideo, generateProjectBoard]) {

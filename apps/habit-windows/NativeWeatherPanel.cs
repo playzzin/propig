@@ -152,7 +152,7 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
 
     private void SaveSelection(NativeWeatherForecast.City next)
     {
-        unsavedSelection = !source.SaveCity(account, next);
+        unsavedSelection = !source.SaveCity(account, next, weatherAccount?.ResetGeneration(account));
         preferenceNotice = unsavedSelection ? "이 위젯에서만 지역을 변경했습니다." :
             weatherAccount == null ? "" : "이 PC에 저장됨 · 지역 동기화 대기";
         preferenceDue = DateTimeOffset.UtcNow.AddSeconds(1);

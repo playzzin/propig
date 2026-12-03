@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace ProPig.Habits;
 
@@ -22,12 +23,23 @@ internal sealed partial class FirebaseHabits
         CheckSession();
         var bearer = await TokenAsync(cancel);
         CheckSession();
-        var url = $"https://firestore.googleapis.com/v1/projects/{Project}/databases/pppp/documents/users/{Uri.EscapeDataString(account)}/pcWidgetSettings/weather";
-        return await ExchangeWeatherStationAsync(Http, url, bearer, local, CheckSession, stillSelected, cancel);
+        var path = $"{services.Database}/documents/users/{account}/pcWidgetSettings/weather";
+        var url = $"{services.Firestore}/v1/{services.Database}/documents/users/{Uri.EscapeDataString(account)}/pcWidgetSettings/weather";
+        var rest = ForAccount(account, bearer, CheckSession, cancel, local.Pending ? local.ResetGeneration : ResetGeneration(account));
+        await rest.CheckReset();
+        return await ExchangeWeatherStationAsync(Http, url, bearer, local, CheckSession, stillSelected, cancel,
+            (fields, updateTime, mask) => rest.Commit([new JsonObject
+            {
+                ["update"] = new JsonObject { ["name"] = path, ["fields"] = fields },
+                ["updateMask"] = new JsonObject { ["fieldPaths"] = WindowsControlRest.Strings(mask) },
+                ["currentDocument"] = updateTime == null ? new JsonObject { ["exists"] = false } :
+                    new JsonObject { ["updateTime"] = updateTime },
+            }]));
     }
 
     internal static async Task<string?> ExchangeWeatherStationAsync(HttpClient http, string url, string bearer,
-        NativeWeatherForecast.Preference local, Action checkSession, Func<bool> stillSelected, CancellationToken cancel)
+        NativeWeatherForecast.Preference local, Action checkSession, Func<bool> stillSelected, CancellationToken cancel,
+        Func<JsonObject, string?, string[], Task>? commit = null)
     {
         string? member = null, nonce = null;
         if (local.Pending)
@@ -64,12 +76,18 @@ internal sealed partial class FirebaseHabits
         if (member == null || receipt == nonce || station == local.Station) return station;
         if (!await Task.Run(stillSelected, cancel)) return station;
         checkSession();
+        var ownReceipt = new Dictionary<string, object> { [member] = new { stringValue = nonce } };
+        var fieldsToWrite = new { station = new { stringValue = local.Station }, windowsSelections = Map(ownReceipt) };
+        if (commit != null)
+        {
+            await commit(JsonSerializer.SerializeToNode(fieldsToWrite)!.AsObject(), updateTime, ["station", receiptPath]);
+            return local.Station;
+        }
         var condition = updateTime == null ? "currentDocument.exists=false" : "currentDocument.updateTime=" + Uri.EscapeDataString(updateTime);
         using var write = new HttpRequestMessage(HttpMethod.Patch,
             url + "?updateMask.fieldPaths=station&updateMask.fieldPaths=" + receiptPath + "&mask.fieldPaths=station&" + condition);
         write.Headers.Authorization = new("Bearer", bearer);
-        var ownReceipt = new Dictionary<string, object> { [member] = new { stringValue = nonce } };
-        write.Content = JsonContent.Create(new { fields = new { station = new { stringValue = local.Station }, windowsSelections = Map(ownReceipt) } });
+        write.Content = JsonContent.Create(new { fields = fieldsToWrite });
         using var committed = await http.SendAsync(write, cancel);
         checkSession();
         committed.EnsureSuccessStatusCode();
