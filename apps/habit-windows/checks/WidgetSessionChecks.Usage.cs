@@ -360,10 +360,16 @@ internal static partial class WidgetSessionChecks
 
     private static void OpenUsageFromTray(HabitApp controller)
     {
+        var menu = WidgetTrayMenu(controller);
+        var widgets = menu.Items.OfType<Forms.ToolStripMenuItem>().Single(item => item.Text == "위젯");
+        widgets.DropDownItems.OfType<Forms.ToolStripMenuItem>().Single(item => item.Text == "AI 사용량 · 열기").PerformClick();
+    }
+
+    private static Forms.ContextMenuStrip WidgetTrayMenu(HabitApp controller)
+    {
         var tray = (WidgetTray)typeof(HabitApp).GetField("tray", UsageFixtureMembers)!.GetValue(controller)!;
         var menu = (Forms.ContextMenuStrip)typeof(WidgetTray).GetField("menu", UsageFixtureMembers)!.GetValue(tray)!;
         typeof(Forms.ToolStripDropDown).GetMethod("OnOpening", UsageFixtureMembers)!.Invoke(menu, [new CancelEventArgs()]);
-        var widgets = menu.Items.OfType<Forms.ToolStripMenuItem>().Single(item => item.Text == "위젯");
-        widgets.DropDownItems.OfType<Forms.ToolStripMenuItem>().Single(item => item.Text == "AI 사용량 · 열기").PerformClick();
+        return menu;
     }
 }

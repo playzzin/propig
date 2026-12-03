@@ -58,11 +58,12 @@ internal class WidgetSelection
         else saved.Remove(key);
     }
 
-    // An open stats, manage or manual window becomes the one habit tracker window.
+    // Older habit IDs restore through the single habit tracker window.
     internal void MergeLegacyHabitWindows()
     {
-        foreach (var saved in (OpenWidgets?.Values ?? Enumerable.Empty<HashSet<string>>()).Append(GuestWidgets))
+        foreach (var saved in OpenWidgets?.Values ?? Enumerable.Empty<HashSet<string>>())
             if (saved?.RemoveWhere(WidgetEntry.IsLegacyHabitId) > 0) saved.Add(WidgetEntry.HabitTracker.Id);
+        if (GuestWidgets?.Remove(WidgetEntry.LegacyTodayHabitId) == true) GuestWidgets.Add(WidgetEntry.HabitTracker.Id);
     }
 }
 
@@ -117,14 +118,20 @@ internal sealed class DesktopLayout : WidgetSelection
         notes[id] = change == MemoWindowChange.OpenNew && !wasExisting && notes.GetValueOrDefault(id, true);
     }
 
-    // Separate habit stats/manage/manual windows from earlier builds restore as the one habit tracker window. Options and
-    // position move separately (see WidgetEntry.MergeLegacyHabitPlacements); the habit window's own values win.
     internal void MergeLegacyHabitLayout()
     {
         MergeLegacyHabitWindows();
+        var trackerId = WidgetEntry.HabitTracker.Id;
+        var hasSharedTracker = WidgetEntry.HasConfiguredHabitPlacement(Placements.GetValueOrDefault(trackerId));
+        // A legacy account row must not create an override for the shared tracker. An existing override can fill its
+        // own missing geometry without changing which scope wins.
+        if (RemotePlacements != null)
+        {
+            foreach (var owned in RemotePlacements.Values)
+                if (!hasSharedTracker || WidgetEntry.HasConfiguredHabitPlacement(owned.GetValueOrDefault(trackerId)))
+                    WidgetEntry.MergeLegacyHabitPlacements(owned);
+        }
         WidgetEntry.MergeLegacyHabitPlacements(Placements);
-        foreach (var owned in RemotePlacements?.Values ?? Enumerable.Empty<Dictionary<string, DesktopWidgetPlacement>>())
-            WidgetEntry.MergeLegacyHabitPlacements(owned);
     }
 
     internal DesktopWidgetPlacement Placement(string id)
@@ -161,7 +168,7 @@ internal sealed class DesktopLayout : WidgetSelection
     internal static DesktopLayout FromLegacy(Choices old)
     {
         var layout = new DesktopLayout { GuestWidgets = old.GuestWidgets ?? new(), OpenWidgets = old.OpenWidgets ?? new() };
-        layout.Placements["habit"] = new()
+        layout.Placements[WidgetEntry.LegacyTodayHabitId] = new()
         {
             Left = old.Left, Top = old.Top, Width = old.Width, Height = old.Height
         };

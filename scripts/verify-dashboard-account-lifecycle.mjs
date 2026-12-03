@@ -25,11 +25,11 @@ await act(async()=>listeners.A({data:()=>record('A')}));assert.equal(out.sortedH
 await act(async()=>listeners.B({data:()=>record('B')}));
 await act(async()=>out.toggleHabit(record('B').habits[0]));assert.equal(writes.length,1);assert.equal(writes[0].habitId,'B-habit');assert.equal(writes[0].patch.checked,true);checks++;
 await act(async()=>root.unmount());
-for(const name of ['useBucketWidget','useTodoWidget']) {
+for(const name of ['useTodoWidget']) {
  const pending=[],subs=[];auth.currentUser={uid:'A'};
  const service={ensureDefaultCategories:()=>new Promise(r=>pending.push(r)),subscribe:(uid,cb)=>{const s={uid,closed:false};subs.push(s);if(uid==='A')cb([{id:uid+'-item',recurrence:{mode:'once'},completedDates:[]}]);return()=>{s.closed=true;};},subscribeCategories:(uid,cb)=>{const s={uid,closed:false};subs.push(s);if(uid==='A')cb([{id:uid+'-cat'}]);return()=>{s.closed=true;};}};
  service.subscribeTasks=service.subscribe;
- const c={...React,auth,bucketListService:service,todoListService:service,ensureFirestorePersistence:async()=>{},toast:{error(){}},getOccurrencesForDate:()=>[],TODO_ANYTIME_COMPLETION_KEY:'__anytime__'};
+ const c={...React,auth,todoListService:service,ensureFirestorePersistence:async()=>{},toast:{error(){}},getOccurrencesForDate:()=>[],TODO_ANYTIME_COMPLETION_KEY:'__anytime__'};
  const useWidget=compile(name,c);
  function App({uid}){out=useWidget(uid,'2026-09-08');return null;}
  await act(async()=>{root=create(React.createElement(App,{uid:'A'}));});

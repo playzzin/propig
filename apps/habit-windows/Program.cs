@@ -103,8 +103,7 @@ internal sealed partial class HabitApp
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer workspaceRefresh = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780, closeButtonLabel: "트레이로 숨기기");
-    private readonly ScrollViewer mainList = NewScrollViewer();
-    private readonly DockPanel catalogPanel = new();
+    private readonly DockPanel catalogPanel = new() { MaxWidth = 840 };
     private readonly ContentControl catalogToolbar = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly WidgetManager manager;
     private readonly DockPanel workspacePanel = new() { Visibility = Visibility.Collapsed };
@@ -136,7 +135,6 @@ internal sealed partial class HabitApp
     private enum AccountConnection { Idle, Waiting, Connected, Failed }
     private AccountConnection connection;
     private bool loaded;
-    private bool configureWidget;
     private bool showDashboard;
     private Task<bool>? desktopShortcutOperation;
     private string? shortcutNotice;
@@ -186,7 +184,6 @@ internal sealed partial class HabitApp
     internal HabitApp(string dataDirectory, Func<string, CancellationToken, Task<string>>? createWidgetSession = null,
         Action<string>? copyMemoText = null, Func<string, Action, MemoFirestore>? openMemoFirestore = null,
         Func<string, Action, TodoFirestore>? openTodoFirestore = null,
-        Func<string, Action, BucketFirestore>? openBucketFirestore = null,
         Func<string, Action, Func<WindowsControlRest, Task>, CancellationToken, Task>? runWindowsControls = null,
         Func<string, CancellationToken, Task<HttpResponseMessage>>? refreshResponse = null,
         Func<IReadOnlyList<WidgetMonitor>>? readControlMonitors = null, TimeProvider? deviceRegistryClock = null)
@@ -198,11 +195,10 @@ internal sealed partial class HabitApp
         this.copyMemoText = copyMemoText;
         this.openMemoFirestore = openMemoFirestore ?? firebase.OpenMemoFirestore;
         this.openTodoFirestore = openTodoFirestore ?? firebase.OpenTodoFirestore;
-        this.openBucketFirestore = openBucketFirestore ?? firebase.OpenBucketFirestore;
         this.createWidgetSession = createWidgetSession ?? firebase.CreateWorkspaceSessionAsync;
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, UpdateDevice, ActivatePanel, lifetime.Token);
-        manager = new WidgetManager(() => SessionRestored ? WidgetEntry.All.Concat(managedNotes.Keys) : [], IsWidgetOpen,
+        manager = new WidgetManager(() => SessionRestored ? WidgetEntry.All.Concat(managedNotes.Keys) : [], IsWidgetOpen, IsWidgetHidden,
             entry => entry.CanOpen(firebase.Uid), FindOrOpen, CloseManagedWidget,
             entry => savedLayout.FindPlacement(entry.Id)?.Window.AlwaysOnTop == true,
             entry => SetWindowOptions(ManagerTarget(entry), options => options with { AlwaysOnTop = !options.AlwaysOnTop }),
@@ -210,7 +206,8 @@ internal sealed partial class HabitApp
             entry => WidgetWindow(entry) is ProPigWindow { IsWidgetCollapsed: true },
             entry => { if (WidgetWindow(entry) is ProPigWindow window) { window.SetWidgetCollapsed(false); FindOrOpen(entry); } },
             BeginLayoutEdit, FinishLayoutEdit, entry => managedNotes.GetValueOrDefault(entry)?.DetachedWindow?.SurfaceName ?? entry.Label,
-            entry => ManagedMemoEditor(entry)?.MemoState.Warning, OpenManagedMemoRecovery, GroupFoldAction, ToggleGroupFold, ApplyWidgetPreset);
+            entry => ManagedMemoEditor(entry)?.MemoState.Warning, OpenManagedMemoRecovery, GroupFoldAction, ToggleGroupFold,
+            GroupVisibilityAction, ToggleWidgetVisibility, ShowSavedLayouts, ApplyWidgetPreset);
         manager.IsVisibleChanged += (_, _) => { if (!manager.IsVisible) FinishLayoutEdit(false); };
         main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);
@@ -228,7 +225,7 @@ internal sealed partial class HabitApp
         DockPanel.SetDock(themePicker, Dock.Top);
         catalogPanel.Children.Add(themePicker);
         catalogPanel.Children.Add(manager);
-        main.Content = new Grid { Children = { mainList, workspacePanel, catalogPanel } };
+        main.Content = new Grid { Children = { workspacePanel, catalogPanel } };
 
         main.Closing += (_, eventArgs) =>
         {
@@ -381,17 +378,6 @@ internal sealed partial class HabitApp
 
     private void SaveChoices(Action<Choices> change) => choices = layoutStore.Preferences(change);
 
-    private bool TrySaveHabitChoices(Action<Choices> change)
-    {
-        try { SaveChoices(change); return true; }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
-        {
-            status = "위젯 설정을 저장하지 못했습니다. 파일 권한과 앱 버전을 확인해 주세요.";
-            Paint();
-            return false;
-        }
-    }
-
     private PcDeviceLink UpdateDevice(string account, Action<PcDeviceLink> change)
     {
         SaveChoices(state =>
@@ -435,7 +421,7 @@ internal sealed partial class HabitApp
     private void Paint()
     {
         if (!lifetime.IsCancellationRequested && main.IsVisible) PaintMain();
-        if (widget != null) PaintWindow(compact: true);
+        if (widget != null) PaintGuestHabitTracker();
     }
 
     private static TextBlock Text(string message, double fontSize, Brush? color = null) => new()

@@ -92,7 +92,7 @@ internal sealed partial class HabitApp
             var active = plan.Open?.ToHashSet();
             foreach (var id in plan.LocalBefore.Keys)
             {
-                var entry = WidgetEntry.ById(id)!;
+                if (WidgetEntry.ById(id) is not { } entry || entry.Id != id) continue;
                 if (active != null && !active.Contains(id))
                 {
                     CloseManagedWidget(entry);
@@ -113,7 +113,6 @@ internal sealed partial class HabitApp
                 }
                 window.ApplyPresentation(placement);
                 ApplyWindowControlTheme(window, placement);
-                if (entry == WidgetEntry.Habit) PaintWindow(compact: true);
                 if (trackedPlacements.TryGetValue(window, out var track)) track.Observed = WidgetGeometry.Read(window);
                 RefreshSettings(entry);
             }

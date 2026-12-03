@@ -127,6 +127,7 @@ internal sealed partial class HabitApp
     {
         if (starterLayout != null && !CanShowStarterLayout) starterLayout.Visibility = Visibility.Collapsed;
         manager.ShowLayoutActions(editingLayout, trackedPlacements.Count != 0);
+        manager.Refresh();
         if (settingsTarget != null) RefreshSettings(settingsTarget);
     }
 }

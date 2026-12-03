@@ -1117,8 +1117,8 @@ async function checkAccountAndBridge() {
     assert.equal(messages.length, 0, 'a normal page cannot send native requests');
     const everyday = view.root.findByProps({ 'aria-labelledby': 'everyday-widgets-title' });
     assert.deepEqual(everyday.findAllByType('a').map(link => link.props.href), [
-      'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:bucket', 'propig-widgets:memo',
-      'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit', 'propig-widgets:habit-daily',
+      'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:memo',
+      'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit-daily',
     ], 'the PC widget page launches each independent everyday widget');
     const settingsLink = label => view.root.findByProps({ 'aria-label': `${label} Windows 위젯 설정` });
     assert.equal(settingsLink('시스템 정보').props.href, 'propig-widgets:settings/system');
@@ -1605,7 +1605,7 @@ async function checkMenuWidgets(store) {
   const screenModules = {
     dashboard: '@/components/propig/PropigDashboard', store: '@/components/propig/PropigStore',
     'memo-workspace': '../../memos/page', 'todo-planner': '@/components/todo-list/TodoListApp',
-    bucket: '@/app/bucket-list/page', bookmarks: '@/app/bookmarks/page',
+    bookmarks: '@/app/bookmarks/page',
     'sticky-notes': '@/app/sticky-notes/page', guide: '../../about/WidgetGuide', habit: '@/components/habits/HabitTrackerApp',
   };
   const screens = Object.fromEntries(Object.entries(screenModules).map(([id, file]) => [
@@ -1650,12 +1650,12 @@ async function checkMenuWidgets(store) {
     assert.match(renderedText(view.root), /Windows 앱에서 열어/);
     window.crypto = require('node:crypto').webcrypto;
     window.chrome = { webview: bridge };
-    for (const id of ['', 'unknown', '__proto__', 'dock/share-on']) {
+    for (const id of ['', 'unknown', '__proto__', 'dock/share-on', 'bucket']) {
       await open(id);
       assert.equal(view.root.findAllByType('output').length, 0);
       assert.equal(messages.length, 0, 'unregistered screen IDs cannot start an authenticated session');
     }
-    const ids = [...Object.keys(screenModules).filter(id => id !== 'habit'), 'calculator',
+    const ids = [...Object.keys(screenModules).filter(id => id !== 'habit'), 'calculator', 'habit',
       ...['daily', 'stats', 'manage', 'manual'].map(view => 'habit-' + view)];
     for (const id of ids) {
       await open(id);
@@ -1672,7 +1672,7 @@ async function checkMenuWidgets(store) {
         continue;
       }
       const screen = view.root.findByType('output').props;
-      assert.equal(screen['data-screen'], id);
+      assert.equal(screen['data-screen'], id === 'habit' ? 'habit-daily' : id);
       if (id === 'store') {
         screen.onOpenDashboard();
         assert.equal(messages.at(-1).target, '/propig');
@@ -1694,8 +1694,8 @@ async function checkMenuWidgets(store) {
         view.root.findByType('output').props.onWorkspaceWrite();
         assert.equal(messages.at(-1).type, 'workspace-records-changed');
       } else if (id === 'dashboard') {
-        screen.onOpenRoute('/bucket-list');
-        assert.equal(messages.at(-1).target, '/bucket-list');
+        screen.onOpenRoute('/habit-tracker');
+        assert.equal(messages.at(-1).target, '/habit-tracker');
       }
     }
   } finally {
@@ -1715,7 +1715,9 @@ async function main() {
   assert(store.PROPIG_STORE_MENU_ITEMS.some(item => item.id === 'shop-market' && item.propigAppId === 'market'));
   // 그뚠웹 retired 국내 증시; the registration, widget id and route stay for 그뚠뎃 and 그뚠앱.
   assert.equal(store.isPropigStoreAppOnWeb('market'), false);
-  assert(['memos', 'habit', 'bucket', 'todo', 'calculator', 'pc-widgets'].every(store.isPropigStoreAppOnWeb));
+  assert(['memos', 'habit', 'todo', 'calculator', 'pc-widgets'].every(store.isPropigStoreAppOnWeb));
+  assert.equal(store.isPropigStoreAppOnWeb('bucket'), false);
+  assert.equal(store.PROPIG_WIDGET_IDS.includes('bucket'), false);
   const originalNow = Date.now;
   const originalClearInterval = globalThis.clearInterval;
   Date.now = () => now;

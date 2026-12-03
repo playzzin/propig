@@ -131,6 +131,9 @@ internal static class WindowsControlPlanning
 
         if (request.Text("target") == "widget")
         {
+            // The request slot and version belong to the retired copy. Firestore acknowledges only that ID.
+            if (WidgetEntry.IsLegacyHabitId(widgetId)) throw new ControlRejected("conflict");
+            if (widgetId == WidgetEntry.RetiredBucketId) throw new ControlRejected("unsupported");
             if (widgetId == null || WidgetEntry.ById(widgetId) is not { } entry ||
                 !copies.TryGetValue(widgetId, out var copy) ||
                 layout.OpenWidgets.GetValueOrDefault(uid)?.Contains(widgetId) != true ||
@@ -165,11 +168,16 @@ internal static class WindowsControlPlanning
                 if (!canReplace) throw new ControlRejected("locked");
                 if (displays.Count == 0) throw new ControlRejected("invalid");
                 displaySignature = DisplaySignature(displays);
-                // Older presets can name the former habit stats/manage/manual windows. They place the one habit
-                // tracker window unless the preset also names that window itself.
-                foreach (var row in presetRows.OrderBy(row => WidgetEntry.IsLegacyHabitId(row.Text("type"))))
+                // Prefer the canonical tracker, then today's habit, then other former tracker windows.
+                foreach (var row in presetRows.OrderBy(row => row.Text("type") switch
+                {
+                    WidgetEntry.LegacyTodayHabitId => 1,
+                    var type when WidgetEntry.IsLegacyHabitId(type) => 2,
+                    _ => 0,
+                }))
                 {
                     var type = row.Text("type");
+                    if (type == WidgetEntry.RetiredBucketId) continue;
                     if (type == null || WidgetEntry.ById(type) is not { } entry || !entry.CanOpen(uid))
                         throw new ControlRejected("unsupported");
                     var id = entry.Id;
@@ -186,6 +194,12 @@ internal static class WindowsControlPlanning
                     Keys(opts, Options);
                     // A saved preset holds a complete override, unlike the patch in a widget request.
                     if (opts.ContainsKey("themeOverride")) next.ControlTheme = null;
+                    if (type == WidgetEntry.LegacyTodayHabitId && opts.ContainsKey("items"))
+                    {
+                        // The compact widget's controls have no matching display parts in the tracker.
+                        opts = (JsonObject)opts.DeepClone();
+                        opts.Remove("items");
+                    }
                     ApplyWidgetOptions(id, next, opts);
                     var slot = row.Number("monitorSlot");
                     if (slot is < 0 or >= 8) throw new ControlRejected("invalid");
@@ -200,6 +214,12 @@ internal static class WindowsControlPlanning
                     Add(id, next);
                 }
 
+                if (placements.Count == 0 && presetRows.Count > 0)
+                    throw new ControlRejected("unsupported");
+
+                // A pending preset can resume before the next ordinary device report.
+                foreach (var id in copies.Keys.Where(id => id == WidgetEntry.RetiredBucketId || WidgetEntry.IsLegacyHabitId(id)))
+                    Track(id);
                 open = placements.Keys.ToArray();
                 foreach (var old in WidgetEntry.ToRestore(layout, uid).Where(entry => !placements.ContainsKey(entry.Id)))
                 {
@@ -207,13 +227,17 @@ internal static class WindowsControlPlanning
                     Track(old.Id);
                 }
                 foreach (var id in before.Keys)
-                    if (layout.OpenWidgets.GetValueOrDefault(uid)?.Contains(id) == true &&
-                        (!copies.TryGetValue(id, out var copy) || layout.FindPlacement(uid, id) is not { } placement || !SameLocalCopy(copy, placement, id)))
+                    if (WidgetEntry.ById(id)?.Id == id && layout.OpenWidgets.GetValueOrDefault(uid)?.Contains(id) == true &&
+                        !MatchesLocalCopy(id))
                         throw new ControlRejected("conflict");
             }
         }
         return new(request.Id, createdAt, widgetId, baseVersion, placements, before, versions, open, theme,
             setsPreset, preset, displaySignature);
+
+        bool MatchesLocalCopy(string id) =>
+            copies.TryGetValue(id, out var copy) && layout.FindPlacement(uid, id) is { } placement &&
+            SameLocalCopy(copy, placement, id);
 
         void Track(string id)
         {
@@ -356,7 +380,7 @@ internal static class WindowsControlPlanning
         Rect raw, bool absolute, double primaryScale)
     {
         var work = target.Monitor.Work;
-        var minimum = entry == WidgetEntry.Habit ? new Size(260, 250) : new Size(240, 230);
+        var minimum = new Size(240, 230);
         var size = WidgetPresentation.FitSize(entry, new Size(Math.Max(minimum.Width, raw.Width), Math.Max(minimum.Height, raw.Height)), work.Size);
         if (size.Width < minimum.Width || size.Height < minimum.Height) throw new ControlRejected("invalid");
         var fitted = WidgetMonitor.Fit(work, new Rect(raw.Location, size));

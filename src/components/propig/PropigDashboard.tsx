@@ -35,7 +35,6 @@ import {
   ClipboardList,
   Eye,
   EyeOff,
-  Flag,
   GripVertical,
   Loader2,
   LogIn,
@@ -68,12 +67,6 @@ import { usePlainWebHost } from '@/hooks/usePlainWebHost';
 import { usePropigAppRegistry } from '@/hooks/usePropigAppRegistry';
 import { useStickyNotes } from '@/hooks/useStickyNotes';
 import {
-  bucketListService,
-  type BucketCategoryOption,
-  type BucketListItem,
-  type BucketStatus,
-} from '@/services/bucketListService';
-import {
   TODO_ANYTIME_COMPLETION_KEY,
   todoListService,
   type TodoCategoryOption,
@@ -86,8 +79,7 @@ import { TAG_COLOR_ORDER, type StickyNoteColor } from '@/types/stickyNote';
 type WidgetId = PropigWidgetId;
 const MobileLoginModal = dynamic(() => import('@/components/LoginModal').then(module => module.LoginModal));
 type WidgetState = 'idle' | 'loading' | 'ready' | 'error';
-type DdayTone = 'none' | 'overdue' | 'today' | 'upcoming' | 'done';
-type MetricTone = 'memo' | 'habit' | 'todo' | 'bucket';
+type MetricTone = 'memo' | 'habit' | 'todo';
 type RecordMode =
   | 'check'
   | 'cardio'
@@ -185,7 +177,6 @@ const MarketDashboard = dynamic(() => import('@/app/propig/market/MarketDashboar
 const WIDGET_LABELS: Record<WidgetId, string> = {
   memo: '메모장',
   habit: '습관 트래커',
-  bucket: '버킷리스트',
   todo: '할일 일정표',
   market: '국내 증시',
 };
@@ -194,12 +185,6 @@ const EMPTY_HABIT_WORKSPACE: HabitWorkspace = {
   categories: [],
   habits: [],
   records: {},
-};
-
-const BUCKET_STATUS_LABELS: Record<BucketStatus, string> = {
-  planned: '계획',
-  progress: '진행',
-  done: '완료',
 };
 
 const TODO_RECURRENCE_LABELS: Record<TodoRecurrenceMode, string> = {
@@ -325,30 +310,6 @@ function getDateKeyDayDiff(dateKey: string, fromDateKey: string): number | null 
   return Math.round((targetUtc - fromUtc) / 86_400_000);
 }
 
-function formatBucketDday(targetDate: string, todayKey: string): string {
-  const diff = getDateKeyDayDiff(targetDate, todayKey);
-  if (diff === null) return '날짜 없음';
-  if (diff === 0) return 'D-day';
-  if (diff > 0) return `D-${diff}`;
-  return `D+${Math.abs(diff)}`;
-}
-
-function getBucketDdayTone(item: BucketListItem, todayKey: string): DdayTone {
-  if (item.status === 'done') return 'done';
-  const diff = getDateKeyDayDiff(item.targetDate, todayKey);
-  if (diff === null) return 'none';
-  if (diff < 0) return 'overdue';
-  if (diff === 0) return 'today';
-  return 'upcoming';
-}
-
-function getBucketDateSortScore(item: BucketListItem, todayKey: string): number {
-  const diff = getDateKeyDayDiff(item.targetDate, todayKey);
-  if (diff === null) return Number.MAX_SAFE_INTEGER;
-  if (diff < 0) return -10_000 + Math.abs(diff);
-  return diff;
-}
-
 function readNumber(value: string): number | undefined {
   if (value.trim() === '') return undefined;
   const next = Number(value);
@@ -431,12 +392,6 @@ function createTodoDraft(title: string, categoryId: string, dateKey: string, tim
     monthDays: [date.getDate()],
     dates: [dateKey],
   };
-}
-
-function cycleBucketStatus(status: BucketStatus): BucketStatus {
-  if (status === 'planned') return 'progress';
-  if (status === 'progress') return 'done';
-  return 'planned';
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -618,137 +573,6 @@ function getWidgetStatusText(state: WidgetState, currentUser: unknown): string {
   if (state === 'loading') return '동기화 중';
   if (state === 'error') return '연결 오류';
   return '바로 사용 가능';
-}
-
-function useBucketWidget(uid: string | undefined) {
-  const [items, setItems] = useState<BucketListItem[]>([]);
-  const [categories, setCategories] = useState<BucketCategoryOption[]>([]);
-  const [ownerUid, setOwnerUid] = useState<string | undefined>();
-  const [state, setState] = useState<WidgetState>('idle');
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!uid) {
-      return;
-    }
-
-    let unsubscribeItems: (() => void) | undefined;
-    let unsubscribeCategories: (() => void) | undefined;
-    let didCancel = false;
-    let listReady = false;
-    let categoriesReady = false;
-    let defaultsReady = false;
-    let connectionError: string | null = null;
-    const publishStatus = () => {
-      if (didCancel || auth.currentUser?.uid !== uid) return;
-      setOwnerUid(uid);
-      setError(connectionError);
-      setState(connectionError ? 'error' : listReady && categoriesReady && defaultsReady ? 'ready' : 'loading');
-    };
-
-    const connect = async () => {
-      try {
-        setState('loading');
-        setItems([]); setCategories([]);
-        await ensureFirestorePersistence();
-        if (didCancel || auth.currentUser?.uid !== uid) return;
-
-        unsubscribeItems = bucketListService.subscribe(
-          uid,
-          (nextItems) => {
-            if (didCancel || auth.currentUser?.uid !== uid) return;
-            setItems(nextItems);
-            setOwnerUid(uid);
-            listReady = true;
-            publishStatus();
-          },
-          (nextError) => {
-            if (didCancel || auth.currentUser?.uid !== uid) return;
-            connectionError = nextError.message;
-            publishStatus();
-          },
-        );
-
-        unsubscribeCategories = bucketListService.subscribeCategories(
-          uid,
-          (nextCategories) => {
-            if (didCancel || auth.currentUser?.uid !== uid) return;
-            setCategories(nextCategories);
-            setOwnerUid(uid);
-            categoriesReady = true;
-            publishStatus();
-          },
-          (nextError) => {
-            if (didCancel || auth.currentUser?.uid !== uid) return;
-            connectionError = nextError.message;
-            publishStatus();
-          },
-        );
-        // Start both listeners before the independent default-category bootstrap.
-        await bucketListService.ensureDefaultCategories(uid);
-        if (didCancel || auth.currentUser?.uid !== uid) return;
-        defaultsReady = true;
-        publishStatus();
-      } catch (nextError) {
-        if (didCancel || auth.currentUser?.uid !== uid) return;
-        connectionError = nextError instanceof Error ? nextError.message : String(nextError);
-        publishStatus();
-      }
-    };
-
-    void connect();
-
-    return () => {
-      didCancel = true;
-      unsubscribeItems?.();
-      unsubscribeCategories?.();
-    };
-  }, [uid]);
-
-  const createItem = useCallback(
-    async (title: string) => {
-      if (!uid || ownerUid !== uid || state !== 'ready' || auth.currentUser?.uid !== uid) throw new Error('목록과 분류를 불러온 뒤 다시 시도해주세요.');
-      const category = categories[0]?.id;
-      if (!category) {
-        throw new Error('버킷리스트 분류를 불러온 뒤 다시 시도해주세요.');
-      }
-
-      await bucketListService.create(uid, {
-        title,
-        note: '',
-        category,
-        priority: 'medium',
-        targetDate: '',
-      });
-    },
-    [categories, uid, ownerUid, state],
-  );
-
-  const updateStatus = useCallback(
-    async (item: BucketListItem) => {
-      if (!uid || ownerUid !== uid || state !== 'ready' || auth.currentUser?.uid !== uid) throw new Error('목록과 분류를 불러온 뒤 다시 시도해주세요.');
-      await bucketListService.update(uid, item.id, { status: cycleBucketStatus(item.status) });
-    },
-    [uid, ownerUid, state],
-  );
-
-  const removeItem = useCallback(
-    async (itemId: string) => {
-      if (!uid || ownerUid !== uid || state !== 'ready' || auth.currentUser?.uid !== uid) throw new Error('목록과 분류를 불러온 뒤 다시 시도해주세요.');
-      await bucketListService.remove(uid, itemId);
-    },
-    [uid, ownerUid, state],
-  );
-
-  return {
-    items: uid && ownerUid === uid ? items : [],
-    categories: uid && ownerUid === uid ? categories : [],
-    state: uid ? (ownerUid === uid ? state : state === 'error' ? 'error' : 'loading') : 'idle',
-    error: uid && ownerUid === uid ? error : null,
-    createItem,
-    updateStatus,
-    removeItem,
-  };
 }
 
 function useTodoWidget(uid: string | undefined, todayKey: string) {
@@ -1100,14 +924,12 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
   const [memoColorFilter, setMemoColorFilter] = useState<MemoColorFilter>(MEMO_ALL_COLORS);
   const [habitCategoryFilter, setHabitCategoryFilter] = useState<string>(HABIT_ALL_CATEGORY);
   const [habitDraft, setHabitDraft] = useState('');
-  const [bucketDraft, setBucketDraft] = useState('');
   const [todoDraft, setTodoDraft] = useState('');
   const [todoTime, setTodoTime] = useState('');
   const [habitDateKey, setHabitDateKey] = useState(() => getTodayKey());
   const [todoDateKey, setTodoDateKey] = useState(() => getTodayKey());
   const [openHabitRecordIds, setOpenHabitRecordIds] = useState<string[]>([]);
   const [openMemoIds, setOpenMemoIds] = useState<string[]>([]);
-  const [openBucketIds, setOpenBucketIds] = useState<string[]>([]);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [todayKey, setTodayKey] = useState(getTodayKey);
@@ -1161,7 +983,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
   );
 
   const { notes, storageError, createNote, updateNote, deleteNote } = useStickyNotes();
-  const bucket = useBucketWidget(uid);
   const todo = useTodoWidget(uid, todoDateKey);
   const habit = useHabitWidget(uid, habitDateKey);
 
@@ -1187,10 +1008,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
 
   const toggleMemoAccordion = useCallback((noteId: string) => {
     setOpenMemoIds((current) => (current.includes(noteId) ? current.filter((id) => id !== noteId) : [...current, noteId]));
-  }, []);
-
-  const toggleBucketAccordion = useCallback((bucketId: string) => {
-    setOpenBucketIds((current) => (current.includes(bucketId) ? current.filter((id) => id !== bucketId) : [...current, bucketId]));
   }, []);
 
   const memoBaseNotes = useMemo(() => notes.filter((note) => !note.isArchived), [notes]);
@@ -1245,14 +1062,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
     });
   }, [memoBaseNotes]);
 
-  useEffect(() => {
-    const bucketIds = new Set(bucket.items.map((item) => item.id));
-    setOpenBucketIds((current) => {
-      const next = current.filter((id) => bucketIds.has(id));
-      return next.length === current.length ? current : next;
-    });
-  }, [bucket.items]);
-
   const activeNotes = useMemo(
     () =>
       memoBaseNotes
@@ -1293,24 +1102,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
     [activeHabitCategoryFilter, habit.sortedHabits],
   );
 
-  const visibleBuckets = useMemo(
-    () =>
-      [...bucket.items]
-        .sort((a, b) => {
-          const statusRank: Record<BucketStatus, number> = { progress: 0, planned: 1, done: 2 };
-          const doneCompare = (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0);
-          if (doneCompare !== 0) return doneCompare;
-
-          const dateCompare = getBucketDateSortScore(a, todayKey) - getBucketDateSortScore(b, todayKey);
-          if (dateCompare !== 0) return dateCompare;
-
-          if (a.status !== b.status) return statusRank[a.status] - statusRank[b.status];
-          return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-        })
-        .slice(0, 5),
-    [bucket.items, todayKey],
-  );
-
   const memoCount = memoBaseNotes.length;
   const habitTotalCount = habit.sortedHabits.length;
   const habitDoneCount = habit.sortedHabits.filter((item) => isHabitRecordDone(habit.selectedRecords[item.id])).length;
@@ -1319,12 +1110,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
     todo.todayOccurrences.filter((item) => item.completed).length +
     todo.anytimeTasks.filter((task) => task.completedDates.includes(TODO_ANYTIME_COMPLETION_KEY)).length;
   const todoOpenCount = Math.max(0, todoTodayTotal - todoDoneCount);
-  const bucketOpenCount = bucket.items.filter((item) => item.status !== 'done').length;
-  const bucketStatusCounts: Record<BucketStatus, number> = { planned: 0, progress: 0, done: 0 };
-  bucket.items.forEach((item) => {
-    bucketStatusCounts[item.status] += 1;
-  });
-  const bucketDoneCount = bucketStatusCounts.done;
   const dailyTotalCount = (installedWidgetIds.has('habit') ? habitTotalCount : 0) + (installedWidgetIds.has('todo') ? todoTodayTotal : 0);
   const dailyDoneCount = (installedWidgetIds.has('habit') ? habitDoneCount : 0) + (installedWidgetIds.has('todo') ? todoDoneCount : 0);
   const dailyProgress = dailyTotalCount > 0 ? Math.round((dailyDoneCount / dailyTotalCount) * 100) : 0;
@@ -1412,23 +1197,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
       toast.success('습관을 추가했습니다.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '습관 저장에 실패했습니다.');
-    } finally {
-      setSavingKey(null);
-    }
-  };
-
-  const handleBucketSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const title = bucketDraft.trim();
-    if (!uid || !title) return;
-
-    try {
-      setSavingKey('bucket:create');
-      await bucket.createItem(title);
-      setBucketDraft('');
-      toast.success('버킷리스트에 추가했습니다.');
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '버킷 저장에 실패했습니다.');
     } finally {
       setSavingKey(null);
     }
@@ -2098,150 +1866,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
       );
     }
 
-    if (id === 'bucket') {
-      return (
-        <WidgetPanel $accent="#f59e0b">
-          <WidgetHeader>
-            {chrome.renderTitle(<Flag size={20} />)}
-            <WidgetHeaderActions>
-              <WidgetLink href="/bucket-list" aria-label="버킷리스트 전체 보기">
-                <ArrowUpRight size={17} />
-              </WidgetLink>
-              {chrome.actions}
-            </WidgetHeaderActions>
-          </WidgetHeader>
-
-          <WidgetRouteBar aria-label="버킷리스트 보기 옵션">
-            <WidgetRoutePill href="/bucket-list">
-              <Flag size={14} />
-              전체 버킷
-            </WidgetRoutePill>
-          </WidgetRouteBar>
-
-          <QuickForm onSubmit={(event) => void handleBucketSubmit(event)}>
-            <TextInput
-              value={bucketDraft}
-              onChange={(event) => setBucketDraft(event.target.value)}
-              placeholder="하고 싶은 일"
-              disabled={isDataLocked}
-            />
-            <PrimaryButton type="submit" disabled={isDataLocked || bucket.state !== 'ready' || !bucketDraft.trim() || savingKey === 'bucket:create'}>
-              {savingKey === 'bucket:create' ? <SpinningLoader size={16} /> : <Plus size={16} />}
-              추가
-            </PrimaryButton>
-          </QuickForm>
-
-          <StatusText>{bucket.error ?? getWidgetStatusText(bucket.state, currentUser)}</StatusText>
-          {bucket.items.length > 0 ? (
-            <BucketProgress aria-label={`버킷 ${bucket.items.length}개 중 ${bucketDoneCount}개 달성`}>
-              <BucketProgressBar aria-hidden="true">
-                {(['done', 'progress', 'planned'] as const).map((status) =>
-                  bucketStatusCounts[status] > 0 ? (
-                    <BucketProgressSegment key={status} $status={status} style={{ flexGrow: bucketStatusCounts[status] }} />
-                  ) : null,
-                )}
-              </BucketProgressBar>
-              <span>
-                달성 <strong>{bucketDoneCount}</strong>/{bucket.items.length}
-              </span>
-            </BucketProgress>
-          ) : null}
-          <RowList>
-            {visibleBuckets.length > 0 ? (
-              visibleBuckets.map((item) => {
-                const category = bucket.categories.find((nextCategory) => nextCategory.id === item.category);
-                const accent = category?.color ?? '#f59e0b';
-                const open = openBucketIds.includes(item.id);
-                const panelId = `propig-bucket-panel-${item.id}`;
-
-                return (
-                  <BucketAccordionItem key={item.id}>
-                    <DataRow
-                      $done={item.status === 'done'}
-                      $accent={accent}
-                      role="button"
-                      tabIndex={0}
-                      title={open ? '버킷 내용 닫기' : '버킷 내용 보기'}
-                      aria-expanded={open}
-                      aria-controls={panelId}
-                      onClick={() => toggleBucketAccordion(item.id)}
-                      onKeyDown={(event) => {
-                        if (event.key !== 'Enter' && event.key !== ' ') return;
-                        event.preventDefault();
-                        toggleBucketAccordion(item.id);
-                      }}
-                    >
-                      <StatusPill
-                        type="button"
-                        $status={item.status}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void bucket.updateStatus(item);
-                        }}
-                      >
-                        {BUCKET_STATUS_LABELS[item.status]}
-                      </StatusPill>
-                      <RowMain>
-                        <RowTitle>{item.title}</RowTitle>
-                        <RowMeta>
-                          <BucketCategoryDot $color={accent} aria-hidden="true" />
-                          <span>{category?.label ?? '기본'}</span>
-                          <DdayPill $tone={getBucketDdayTone(item, todayKey)}>{formatBucketDday(item.targetDate, todayKey)}</DdayPill>
-                          {item.targetDate ? <span>{item.targetDate}</span> : null}
-                        </RowMeta>
-                      </RowMain>
-                      <AccordionState $open={open}>{open ? '열림' : '보기'}</AccordionState>
-                      <IconButton
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setOpenBucketIds((current) => current.filter((id) => id !== item.id));
-                          void bucket.removeItem(item.id);
-                        }}
-                        aria-label="버킷 삭제"
-                        title="삭제"
-                      >
-                        <Trash2 size={16} />
-                      </IconButton>
-                    </DataRow>
-                    {open ? (
-                      <BucketInlinePanel id={panelId} role="region" aria-label={`${item.title} 내용`} $accent={accent}>
-                        <BucketInlineNote>
-                          {item.note || '메모가 없습니다. 버킷리스트 전체 보기에서 이유와 첫 행동을 적어보세요.'}
-                        </BucketInlineNote>
-                        <BucketInlineMeta>
-                          <BucketInlineMetaItem>
-                            <span>분류</span>
-                            <strong>{category?.label ?? '기본'}</strong>
-                          </BucketInlineMetaItem>
-                          <BucketInlineMetaItem>
-                            <span>목표일</span>
-                            <strong>{item.targetDate || '날짜 없음'}</strong>
-                          </BucketInlineMetaItem>
-                          <BucketInlineMetaItem>
-                            <span>상태</span>
-                            <strong>{BUCKET_STATUS_LABELS[item.status]}</strong>
-                          </BucketInlineMetaItem>
-                        </BucketInlineMeta>
-                        <BucketPanelActions>
-                          <SecondaryInlineButton type="button" onClick={() => openRoute('/bucket-list')}>
-                            <ArrowUpRight size={14} />
-                            전체 보기
-                          </SecondaryInlineButton>
-                        </BucketPanelActions>
-                      </BucketInlinePanel>
-                    ) : null}
-                  </BucketAccordionItem>
-                );
-              })
-            ) : (
-              <EmptyState>{currentUser ? '첫 버킷을 추가하세요.' : '로그인하면 버킷리스트를 쓸 수 있습니다.'}</EmptyState>
-            )}
-          </RowList>
-        </WidgetPanel>
-      );
-    }
-
     return (
       <WidgetPanel $accent="#60a5fa">
         <WidgetHeader>
@@ -2392,15 +2016,6 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
               <MetricCopy>
                 <strong>{todoOpenCount}</strong>
                 <span>할일</span>
-              </MetricCopy>
-            </MetricTile>
-          ) : null}
-          {installedWidgetIds.has('bucket') ? (
-            <MetricTile $tone="bucket">
-              <Flag size={17} />
-              <MetricCopy>
-                <strong>{bucketOpenCount}</strong>
-                <span>버킷</span>
               </MetricCopy>
             </MetricTile>
           ) : null}
@@ -2760,7 +2375,6 @@ const metricToneColor: Record<MetricTone, string> = {
   memo: '#2dd4bf',
   habit: '#42d392',
   todo: '#60a5fa',
-  bucket: '#f59e0b',
 };
 
 const MetricTile = styled.div<{ $tone: MetricTone }>`
@@ -3331,11 +2945,6 @@ const MemoRowList = styled(RowList)`
 `;
 
 const MemoAccordionItem = styled.div`
-  display: grid;
-  gap: 6px;
-`;
-
-const BucketAccordionItem = styled.div`
   display: grid;
   gap: 6px;
 `;
@@ -3972,87 +3581,6 @@ const MemoInlineSwatches = styled.div`
   gap: 7px;
 `;
 
-const BucketInlinePanel = styled.div<{ $accent: string }>`
-  animation: ${accordionReveal} 0.16s ease;
-  background:
-    linear-gradient(180deg, rgba(9, 18, 15, 0.98), rgba(7, 14, 12, 0.98)),
-    ${({ $accent }) => `linear-gradient(135deg, ${$accent}22, transparent 48%)`};
-  border: 1px solid ${({ $accent }) => `${$accent}55`};
-  border-radius: 8px;
-  display: grid;
-  gap: 10px;
-  padding: 10px;
-`;
-
-const BucketInlineNote = styled.p`
-  color: var(--text);
-  font-size: 0.84rem;
-  font-weight: 800;
-  line-height: 1.45;
-  margin: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-`;
-
-const BucketInlineMeta = styled.div`
-  display: grid;
-  gap: 8px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-
-  @media (max-width: 560px) {
-    grid-template-columns: 1fr;
-  }
-`;
-
-const BucketInlineMetaItem = styled.div`
-  background: var(--surface-soft);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  padding: 8px 9px;
-
-  span {
-    color: var(--muted);
-    font-size: 0.72rem;
-    font-weight: 900;
-  }
-
-  strong {
-    color: #dff8e8;
-    font-size: 0.82rem;
-    font-weight: 900;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-`;
-
-const BucketPanelActions = styled.div`
-  display: flex;
-  justify-content: flex-end;
-`;
-
-const SecondaryInlineButton = styled.button`
-  align-items: center;
-  background: var(--surface-soft);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: var(--text);
-  cursor: pointer;
-  display: inline-flex;
-  font-size: 0.78rem;
-  font-weight: 900;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 10px;
-
-  &:hover {
-    background: var(--surface-hover);
-    border-color: var(--accent-border);
-  }
-`;
-
 const RowMain = styled.div`
   flex: 1;
   min-width: 0;
@@ -4166,114 +3694,6 @@ const AccordionState = styled.span<{ $open: boolean }>`
   body[data-propig-design='codeit'] & {
     color: ${({ $open }) => ($open ? 'var(--codeit-primary)' : 'var(--codeit-muted)')};
   }
-`;
-
-// 버킷 상태 색은 /bucket-list와 그뚠뎃 위젯과 같은 의미로 맞춘다: 계획=회색, 진행=파랑, 달성=초록.
-const StatusPill = styled.button<{ $status: BucketStatus }>`
-  background: ${({ $status }) =>
-    $status === 'done' ? 'var(--accent-soft)' : $status === 'progress' ? 'rgba(143, 184, 255, 0.14)' : 'rgba(255, 255, 255, 0.06)'};
-  border: 1px solid
-    ${({ $status }) =>
-      $status === 'done' ? 'var(--accent-border)' : $status === 'progress' ? 'rgba(143, 184, 255, 0.42)' : 'var(--border)'};
-  border-radius: 999px;
-  color: ${({ $status }) => ($status === 'done' ? '#baf5d0' : $status === 'progress' ? 'var(--blue)' : 'var(--muted)')};
-  cursor: pointer;
-  font-size: 0.75rem;
-  font-weight: 900;
-  height: 30px;
-  min-width: 48px;
-  padding: 0 10px;
-  white-space: nowrap;
-
-  body[data-propig-design='codeit'] & {
-    color: ${({ $status }) => ($status === 'done' ? 'var(--codeit-primary)' : $status === 'progress' ? 'var(--warning)' : 'var(--blue)')};
-  }
-`;
-
-const BucketProgress = styled.div`
-  align-items: center;
-  color: var(--muted);
-  display: flex;
-  font-size: 0.76rem;
-  font-weight: 800;
-  gap: 10px;
-  margin: -4px 0 10px;
-
-  strong {
-    color: var(--text);
-    font-variant-numeric: tabular-nums;
-  }
-
-  span {
-    flex: 0 0 auto;
-  }
-`;
-
-const BucketProgressBar = styled.div`
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 999px;
-  display: flex;
-  flex: 1 1 auto;
-  gap: 2px;
-  height: 6px;
-  overflow: hidden;
-`;
-
-const BucketProgressSegment = styled.span<{ $status: BucketStatus }>`
-  background: ${({ $status }) => ($status === 'done' ? 'var(--accent)' : $status === 'progress' ? 'var(--blue)' : 'rgba(175, 189, 202, 0.45)')};
-  flex-basis: 0;
-  min-width: 4px;
-`;
-
-const BucketCategoryDot = styled.i<{ $color: string }>`
-  background: ${({ $color }) => $color};
-  border-radius: 999px;
-  display: inline-block;
-  flex: 0 0 auto;
-  height: 8px;
-  width: 8px;
-`;
-
-const DdayPill = styled.span<{ $tone: DdayTone }>`
-  align-items: center;
-  background: ${({ $tone }) =>
-    $tone === 'done'
-      ? 'rgba(255, 255, 255, 0.06)'
-      : $tone === 'overdue'
-        ? 'var(--danger-soft)'
-        : $tone === 'today'
-          ? 'var(--accent)'
-          : $tone === 'upcoming'
-            ? 'rgba(143, 184, 255, 0.14)'
-            : 'rgba(255, 255, 255, 0.06)'};
-  border: 1px solid
-    ${({ $tone }) =>
-      $tone === 'done'
-        ? 'var(--border)'
-        : $tone === 'overdue'
-          ? 'rgba(255, 143, 143, 0.38)'
-          : $tone === 'today'
-            ? 'var(--accent)'
-            : $tone === 'upcoming'
-              ? 'rgba(143, 184, 255, 0.42)'
-              : 'var(--border)'};
-  border-radius: 999px;
-  color: ${({ $tone }) =>
-    $tone === 'done'
-      ? 'var(--muted)'
-      : $tone === 'overdue'
-        ? 'var(--danger)'
-        : $tone === 'today'
-          ? '#06110d'
-          : $tone === 'upcoming'
-            ? 'var(--blue)'
-            : 'var(--muted)'};
-  display: inline-flex;
-  font-size: 0.72rem;
-  font-weight: 900;
-  height: 22px;
-  padding: 0 8px;
-  white-space: nowrap;
 `;
 
 const EmptyState = styled.div`

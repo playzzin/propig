@@ -248,16 +248,44 @@ internal static class WindowsControlChecks
                     ["presetId"] = "preset-1", ["presetGeneration"] = "generation-0001", ["presetVersion"] = 1,
                 },
             }), device, copies, layout, owner, displays, false, true, rows);
-        var legacyHabit = ApplyPreset(Row("habit-stats", 0.1), Row("habit-manual", 0.5));
+        var today = Row("habit", 0.1);
+        today.Fields["options"] = new JsonObject { ["items"] = new JsonArray("progress", "habit-completed"),
+            ["locked"] = true, ["opacity"] = 75 };
+        var legacyHabit = ApplyPreset(Row("habit-stats", 0.5), today);
         Check(legacyHabit.Open is ["habit-daily"] && legacyHabit.Placements.Keys.Single() == "habit-daily" &&
-            legacyHabit.Placements["habit-daily"].Width == ApplyPreset(Row("habit-daily", 0.1)).Placements["habit-daily"].Width,
+            legacyHabit.Placements["habit-daily"].Left == ApplyPreset(Row("habit-daily", 0.1)).Placements["habit-daily"].Left &&
+            legacyHabit.Placements["habit-daily"].Window is { LockPosition: true, OpacityPercent: 75 } &&
+            legacyHabit.Placements["habit-daily"].IsVisible("metadata"),
             "A preset with former habit windows places the habit tracker once.");
-        var ownHabit = ApplyPreset(Row("habit-manage", 0.5), Row("habit-daily", 0.1));
+        var ownHabit = ApplyPreset(today, Row("habit-daily", 0.5));
         Check(ownHabit.Open is ["habit-daily"] &&
-            ownHabit.Placements["habit-daily"].Left == ApplyPreset(Row("habit-daily", 0.1)).Placements["habit-daily"].Left,
+            ownHabit.Placements["habit-daily"].Left == ApplyPreset(Row("habit-daily", 0.5)).Placements["habit-daily"].Left &&
+            !ownHabit.Placements["habit-daily"].Window.LockPosition,
             "The habit tracker's own preset row wins over a former habit window.");
         Reject(() => ApplyPreset(Row("habit-daily", 0.1), Row("habit-daily", 0.5)), "invalid");
-        Console.WriteLine("PASS Windows mixed DPI, absolute coordinates, removed display and combined validation.");
+
+        var habitPlacement = new DesktopWidgetPlacement { Width = 400, Height = 500 };
+        layout.SetOpen("habit-daily", owner, true);
+        layout.SetRemotePlacement(owner, "habit-daily", habitPlacement);
+        foreach (var id in new[] { "habit", "habit-daily" })
+            copies[id] = new(id, "", "", WindowsControlPlanning.CopyFields(DeviceRegistry.Copy(id, habitPlacement), 1));
+        WindowsControlPlan WidgetPlan(string id) => WindowsControlPlanning.Build(new("id", "", "", new()
+        {
+            ["target"] = "widget", ["widgetId"] = id, ["baseVersion"] = 1, ["changes"] = new JsonObject { ["opacity"] = 75 },
+        }), device, copies, layout, owner, displays, false, true);
+        Reject(() => WidgetPlan("habit"), "conflict");
+        Reject(() => WidgetPlan("bucket"), "unsupported");
+        Check(WidgetPlan("habit-daily").Placements["habit-daily"].Window.OpacityPercent == 75 &&
+            habitPlacement.Window.OpacityPercent == 100, "An obsolete copy cannot modify the current tracker at the same version.");
+        var retiredCopy = DeviceRegistry.Copy("bucket", habitPlacement);
+        copies["bucket"] = new("bucket", "", "", WindowsControlPlanning.CopyFields(retiredCopy, 4));
+        var retiredPreset = ApplyPreset(Row("bucket", 0.1), Row("habit-daily", 0.5), Row("clock", 0.2));
+        Check(retiredPreset.Open!.ToHashSet().SetEquals(["clock", "habit-daily"]) &&
+            !retiredPreset.Placements.ContainsKey("bucket") && retiredPreset.Versions["bucket"] == 4 &&
+            retiredPreset.Versions["habit"] == 1,
+            "A mixed preset keeps its current widgets and atomically removes versioned old copies.");
+        Reject(() => ApplyPreset(Row("bucket", 0.1)), "unsupported");
+        Console.WriteLine("PASS Windows mixed DPI, absolute coordinates, removed display, retired widget requests and legacy presets.");
     }
 
     private static void Reject(Action action, string reason)

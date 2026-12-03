@@ -30,13 +30,13 @@ internal sealed class WidgetSettings
     internal WidgetSettings(WidgetEntry entry, Action<Size> resize, Action<int> scale,
         Action<string, bool> setPart, Action<string>? selectSystemView, Action resetDisplay,
         Action<Func<WidgetWindowOptions, WidgetWindowOptions>> setWindow,
-        Action show, Action? chooseHabits)
+        Action show)
     {
         Entry = entry;
         Window = new ProPigWindow(entry.Label + " · 위젯 설정", 400, 550, "위젯 설정")
             { MinWidth = 305, MinHeight = 275 };
         var muted = (Brush)Window.FindResource("HabitMuted");
-        var title = new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, FontSize = 23, FontWeight = FontWeights.Bold };
+        var title = new TextBlock { Text = entry.Label, TextWrapping = TextWrapping.Wrap, FontSize = 22, FontWeight = FontWeights.SemiBold };
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         showWidget = new Button { Style = (Style)Window.FindResource("HabitButton"), VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 0, 0) };
@@ -44,7 +44,7 @@ internal sealed class WidgetSettings
         DockPanel.SetDock(showWidget, Dock.Right);
         var heading = new DockPanel { Children = { showWidget, title } };
         saveHint = Hint("변경 즉시 적용 · 자동 저장");
-        var header = new StackPanel { Margin = new Thickness(18, 12, 18, 8), Children = { heading, saveHint } };
+        var header = new StackPanel { Margin = new Thickness(18, 14, 18, 10), Children = { heading, saveHint } };
         DockPanel.SetDock(header, Dock.Top);
         tabs.Style = (Style)Window.FindResource("WidgetSettingsTabs");
         var display = AddTab("표시 항목");
@@ -73,13 +73,6 @@ internal sealed class WidgetSettings
             memoryHelp.Margin = new Thickness(24, 0, 0, 6);
         }
         foreach (var part in WidgetPresentation.Parts(entry.Id)) AddPart(display, part);
-        if (chooseHabits != null)
-        {
-            var select = new Button { Content = "표시할 습관 선택…", HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 5, 0, 0), Style = (Style)Window.FindResource("HabitButton") };
-            select.Click += (_, _) => { Window.Close(); chooseHabits(); };
-            display.Children.Add(select);
-        }
 
         alwaysOnTop = Check("항상 위", value => setWindow(options => options with { AlwaysOnTop = value }));
         lockPosition = Check("이동·크기 잠금", value => setWindow(options => options with { LockPosition = value }));
@@ -91,7 +84,7 @@ internal sealed class WidgetSettings
         behavior.Children.Add(hideTaskbar);
         behavior.Children.Add(clickThrough);
         behavior.Children.Add(dimOnHover);
-        behavior.Children.Add(Hint("클릭을 뒤쪽 창으로 보냅니다. 트레이의 ‘위젯 편집…’에서 위젯을 다시 조작할 수 있습니다."));
+        behavior.Children.Add(Hint("클릭을 뒤쪽 창으로 보냅니다. 위젯 관리의 ‘배치 편집’에서 위젯을 다시 조작할 수 있습니다."));
         AddPart(behavior, new(WidgetPresentation.Toolbar, "위젯 도구 모음"));
 
         behavior.Children.Add(Section("창 크기"));
@@ -201,11 +194,12 @@ internal sealed class WidgetSettings
 
     internal void SelectTab(WidgetSettingsTab tab) => tabs.SelectedIndex = (int)tab;
 
-    internal void Refresh(DesktopWidgetPlacement placement, Size currentSize, bool isOpen, bool editingLayout = false)
+    internal void Refresh(DesktopWidgetPlacement placement, Size currentSize, bool isOpen, bool editingLayout = false, bool hidden = false)
     {
         saveHint.Text = editingLayout ? isOpen ? "위치와 창 크기는 배치 완료를 누르면 저장됩니다."
             : "창 크기를 배치하려면 먼저 위젯을 여세요." : "변경 즉시 적용 · 자동 저장";
-        showWidget.Content = isOpen ? "창 찾기" : "위젯 열기";
+        showWidget.Content = hidden ? "다시 표시" : isOpen ? "창 찾기" : "위젯 열기";
+        AutomationProperties.SetName(showWidget, $"{Entry.Label} {showWidget.Content}");
         bool matchesPreset = false;
         foreach (var (size, option) in sizes)
         {

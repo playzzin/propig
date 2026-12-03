@@ -27,7 +27,6 @@ import { useDashboardBrand } from '@/app/propig/_lib/dashboardBrand';
 const WIDGET_LABELS: Record<PropigWidgetId, string> = {
   memo: '메모 위젯',
   habit: '습관 위젯',
-  bucket: '버킷 위젯',
   todo: '할일 위젯',
   market: '주식 위젯',
 };
@@ -419,7 +418,7 @@ function renderStoreCard(
         {installed && app.path && onOpenApp ? (
           <StoreOpenButton type="button" onClick={() => onOpenApp(app.id)}>
             <ArrowUpRight size={14} />
-            {app.id === 'bucket' || app.id === 'calculator' ? '웹에서 열기' : '열기'}
+            {app.id === 'calculator' ? '웹에서 열기' : '열기'}
           </StoreOpenButton>
         ) : installed && app.path ? (
           <StoreOpenLink href={app.path}>
