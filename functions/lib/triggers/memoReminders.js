@@ -7,7 +7,6 @@ const https_1 = require("firebase-functions/v2/https");
 const scheduler_1 = require("firebase-functions/v2/scheduler");
 const firestore_1 = require("../firestore");
 const security_1 = require("../api/security");
-const accountDeletionCallable_1 = require("../accountDeletionCallable");
 const memoReminders_1 = require("../memoReminders");
 async function accountIsActive(uid) {
     try {
@@ -25,7 +24,6 @@ exports.setMemoReminder = (0, https_1.onCall)({ region: 'asia-northeast3', timeo
     const uid = request.auth.uid;
     if (!await accountIsActive(uid))
         throw new https_1.HttpsError('permission-denied', '활성 계정이 필요합니다.');
-    await (0, accountDeletionCallable_1.refuseDeletingAccount)(uid, { geuttun: true });
     const rate = await (0, security_1.enforceUserRateLimit)({ uid, namespace: 'memo-reminders', maxRequests: 30, windowMs: 60000 });
     if (!rate.allowed)
         throw new https_1.HttpsError('resource-exhausted', '알림 설정을 너무 자주 변경했습니다. 잠시 뒤 다시 시도해주세요.');

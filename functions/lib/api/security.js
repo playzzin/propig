@@ -20,7 +20,6 @@ const node_https_1 = require("node:https");
 const node_net_1 = require("node:net");
 const node_stream_1 = require("node:stream");
 const firestore_1 = require("../firestore");
-const accountDeletionLock_1 = require("../accountDeletionLock");
 if (!admin.apps.length) {
     admin.initializeApp();
 }
@@ -38,10 +37,6 @@ async function requireAuthenticatedUser(req) {
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token.trim());
-        // An account being deleted (accountDeletionLocks) cannot start work.
-        if (await (0, accountDeletionLock_1.readDeletionLock)(firestore_1.db, decoded.uid) === 'account') {
-            return { ok: false, status: 423, message: '계정 삭제가 진행 중입니다.' };
-        }
         return { ok: true, uid: decoded.uid };
     }
     catch (_a) {

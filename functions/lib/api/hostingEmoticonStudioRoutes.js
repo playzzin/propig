@@ -5,8 +5,6 @@ const node_crypto_1 = require("node:crypto");
 const admin = require("firebase-admin");
 const zod_1 = require("zod");
 const hostingCommon_1 = require("./hostingCommon");
-const accountDeletionLock_1 = require("../accountDeletionLock");
-const aiCostLedger_1 = require("../aiCostLedger");
 const security_1 = require("./security");
 const hostingAiRuntime_1 = require("./hostingAiRuntime");
 const imageBudgetOperations_1 = require("./imageBudgetOperations");
@@ -152,9 +150,6 @@ async function reserve(uid, operationId, requestFingerprint) {
     const ref = operationRef(uid, operationId);
     return hostingCommon_1.db.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(ref);
-        // Same transaction as the account deletion lock: no new reservation once the deletion has started.
-        if (await (0, accountDeletionLock_1.readDeletionLock)(hostingCommon_1.db, uid, transaction) === 'account')
-            throw new hostingCommon_1.ApiError(423, '계정 삭제가 진행 중입니다.');
         const data = snapshot.data() || {};
         if (snapshot.exists && (data.uid !== uid || data.operation !== 'emoticon-animation-plan' || data.operationId !== operationId))
             throw new hostingCommon_1.ApiError(409, '기획 작업의 소유 정보를 확인할 수 없습니다.');
@@ -184,22 +179,7 @@ async function reserve(uid, operationId, requestFingerprint) {
     });
 }
 async function finish(uid, operationId, status, result, metadata) {
-    const ref = operationRef(uid, operationId);
-    await hostingCommon_1.db.runTransaction(async (transaction) => {
-        const snapshot = await transaction.get(ref);
-        if (!snapshot.exists) {
-            // The account deletion moved this reservation to the cost ledger: settle the moved entry once.
-            const ledgerRef = hostingCommon_1.db.collection('aiCostLedger').doc((0, aiCostLedger_1.aiCostLedgerId)(ref.path));
-            const entry = await transaction.get(ledgerRef);
-            if (entry.exists && entry.get('budgetSettled') !== true && entry.get('costUsd') === undefined) {
-                transaction.update(ledgerRef, Object.assign(Object.assign(Object.assign({ status }, (typeof (metadata === null || metadata === void 0 ? void 0 : metadata.costUsd) === 'number' ? { costUsd: metadata.costUsd } : {})), ((metadata === null || metadata === void 0 ? void 0 : metadata.modelUsed) ? { modelUsed: metadata.modelUsed } : {})), { lateSettledAt: new Date() }));
-            }
-            return;
-        }
-        // While the account is being deleted only the cost and status are recorded, never the generated plan.
-        const keepResult = result && await (0, accountDeletionLock_1.readDeletionLock)(hostingCommon_1.db, uid, transaction) !== 'account';
-        transaction.set(ref, Object.assign(Object.assign(Object.assign({ status }, (keepResult ? { result } : {})), (metadata || {})), { updatedAt: admin.firestore.FieldValue.serverTimestamp() }), { merge: true });
-    });
+    await operationRef(uid, operationId).set(Object.assign(Object.assign(Object.assign({ status }, (result ? { result } : {})), (metadata || {})), { updatedAt: admin.firestore.FieldValue.serverTimestamp() }), { merge: true });
 }
 async function handleEmoticonAnimationPlan(req, res) {
     var _a, _b;

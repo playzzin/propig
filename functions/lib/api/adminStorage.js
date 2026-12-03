@@ -4,7 +4,6 @@ exports.adminStorage = void 0;
 const https_1 = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
 const logger = require("firebase-functions/logger");
-const accountDeletionLock_1 = require("../accountDeletionLock");
 const firestore_1 = require("../firestore");
 if (!admin.apps.length) {
     admin.initializeApp();
@@ -48,9 +47,6 @@ async function requireAdmin(req) {
     }
     try {
         const decoded = await admin.auth().verifyIdToken(token);
-        if (await (0, accountDeletionLock_1.readDeletionLock)(firestore_1.db, decoded.uid) === 'account') {
-            return { ok: false, status: 423, message: '계정 삭제가 진행 중입니다.' };
-        }
         const allowList = parseAdminUidAllowList();
         const hasAdminClaim = decoded.admin === true || decoded.role === 'admin';
         const isAllowedByUid = allowList.length > 0 && allowList.includes(decoded.uid);

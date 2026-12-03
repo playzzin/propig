@@ -9,7 +9,6 @@ const ffmpeg_1 = require("./ffmpeg");
 const request_1 = require("./request");
 const outputDurability_1 = require("./outputDurability");
 const firestore_1 = require("../firestore");
-const accountDeletionLock_1 = require("../accountDeletionLock");
 const FUNCTION_VIDEO_PROVIDER_POLL_WINDOW_MS = 4 * 60 * 1000;
 if (!admin.apps.length) {
     admin.initializeApp();
@@ -174,9 +173,7 @@ async function updateJob(jobId, data) {
         if (!snapshot.exists)
             throw new VideoStudioWorkerError(404, 'The selected job no longer exists.');
         const current = snapshot.data();
-        // An account deletion stops the job like a cancel request (accountDeletionLocks, read in this transaction).
-        const deleting = await (0, accountDeletionLock_1.readDeletionLock)(firestore_1.db, current.userId, transaction) === 'account';
-        if (current.status === 'canceled' || current.cancelRequestedAt || deleting) {
+        if (current.status === 'canceled' || current.cancelRequestedAt) {
             if (current.status !== 'canceled')
                 transaction.update(jobRef, canceledJobUpdate());
             return true;
@@ -376,10 +373,6 @@ async function claimJob(jobId) {
         if (job.cancelRequestedAt) {
             throw new VideoStudioWorkerError(409, 'Cancellation has already been requested for this job.');
         }
-        // Same transaction as the deletion lock: a job cannot start once its account's deletion has begun.
-        if (await (0, accountDeletionLock_1.readDeletionLock)(firestore_1.db, job.userId, transaction) === 'account') {
-            throw new VideoStudioWorkerError(409, '계정 삭제가 진행 중이라 작업을 시작하지 않습니다.');
-        }
         const projectSnapshot = await transaction.get(firestore_1.db.collection('video_studio_projects').doc(job.projectId));
         if (!projectSnapshot.exists) {
             throw new VideoStudioWorkerError(404, 'The selected project no longer exists.');
@@ -497,9 +490,6 @@ async function createClipRecord(params) {
         const project = projectDoc.data();
         if (project.userId !== params.userId) {
             throw new VideoStudioWorkerError(403, 'You do not have permission to add clips to this project.');
-        }
-        if (await (0, accountDeletionLock_1.readDeletionLock)(firestore_1.db, params.userId, transaction) === 'account') {
-            throw new VideoStudioWorkerError(409, '계정 삭제가 진행 중이라 결과를 저장하지 않습니다.');
         }
         const existingClip = existingClipDoc.exists ? existingClipDoc.data() : null;
         if (existingClip

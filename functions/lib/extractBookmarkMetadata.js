@@ -6,7 +6,6 @@ const zod_1 = require("zod");
 const security_1 = require("./api/security");
 const openrouter_1 = require("./openrouter");
 const secrets_1 = require("./secrets");
-const accountDeletionCallable_1 = require("./accountDeletionCallable");
 const getOpenRouterEnv = () => (0, openrouter_1.getOpenRouterRuntimeConfig)();
 const createOpenRouterTextModel = () => {
     const env = getOpenRouterEnv();
@@ -189,7 +188,6 @@ exports.extractBookmarkMetadata = v2_1.https.onCall({ secrets: [secrets_1.openRo
     catch (_j) {
         throw new v2_1.https.HttpsError('invalid-argument', 'Invalid URL');
     }
-    await (0, accountDeletionCallable_1.refuseDeletingAccount)(request.auth.uid);
     const rateLimit = await (0, security_1.enforceUserRateLimit)(Object.assign({ namespace: 'bookmark-metadata-analysis', uid: request.auth.uid }, BOOKMARK_METADATA_RATE_LIMIT));
     if (!rateLimit.allowed) {
         throw new v2_1.https.HttpsError('resource-exhausted', 'Too many bookmark analysis requests. Please try again shortly.');
@@ -368,7 +366,6 @@ exports.extractBatchMetadata = v2_1.https.onCall({ secrets: [secrets_1.openRoute
     if (urls.length > 10 || urls.some((url) => typeof url !== 'string' || url.length > MAX_BOOKMARK_URL_LENGTH)) {
         throw new v2_1.https.HttpsError('invalid-argument', 'Maximum 10 URLs per batch');
     }
-    await (0, accountDeletionCallable_1.refuseDeletingAccount)(request.auth.uid);
     const rateLimit = await (0, security_1.enforceUserRateLimit)(Object.assign({ namespace: 'bookmark-metadata-batch-analysis', uid: request.auth.uid }, BOOKMARK_BATCH_RATE_LIMIT));
     if (!rateLimit.allowed) {
         throw new v2_1.https.HttpsError('resource-exhausted', 'Too many bookmark batch analysis requests. Please try again shortly.');
