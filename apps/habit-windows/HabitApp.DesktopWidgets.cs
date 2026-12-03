@@ -62,7 +62,8 @@ internal sealed partial class HabitApp
         }
         savePlacement.Tick += (_, _) => FlushPlacement();
         widgetVisibilityHotkey = new WidgetVisibilityHotkey(ToggleWidgetVisibility);
-        tray = new WidgetTray(ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys), IsWidgetOpen, IsWidgetHidden, FindOrOpen,
+        tray = new WidgetTray(main.Title, ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys),
+            IsWidgetOpen, IsWidgetHidden, FindOrOpen,
             GroupFoldAction, ToggleGroupFold, GroupVisibilityAction, ToggleWidgetVisibility, EditWidgetsFromTray, ExitApp);
         if (!startup) ShowMain();
         var createShortcut = CreateDesktopShortcut(showResult: false, preserveMissing: choices.DesktopShortcutCreated);
@@ -589,7 +590,6 @@ internal sealed partial class HabitApp
             groupHiddenWidgets.Remove(window);
             foldedTogether.Remove(window);
             if (noteRow != null) managedNotes.Remove(noteRow);
-            manager.Refresh();
             RefreshLayoutControls();
             if (window.UnloadRequested && !exiting && !suspendingWidgets)
             {
@@ -608,7 +608,6 @@ internal sealed partial class HabitApp
         if (lastClosedWidget is { } closed && closed.Account == uid && closed.Key == placementId)
             ForgetClosedWidget();
         if (!restore || track.Observed != stored) FlushPlacement();
-        manager.Refresh();
         RefreshSettings(target);
     }
 

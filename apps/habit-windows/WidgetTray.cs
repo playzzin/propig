@@ -10,7 +10,7 @@ internal sealed class WidgetTray : IDisposable
     private readonly Icon icon;
     private readonly Forms.NotifyIcon notification;
 
-    internal WidgetTray(Action dashboard, Action manage, Func<IEnumerable<WidgetEntry>> available,
+    internal WidgetTray(string title, Action dashboard, Action manage, Func<IEnumerable<WidgetEntry>> available,
         Func<WidgetEntry, bool> isOpen, Func<WidgetEntry, bool> isHidden, Action<WidgetEntry> findOrOpen,
         Func<(string Label, bool Enabled)> groupFoldAction,
         Action toggleGroupFold, Func<(string Label, bool Enabled)> groupVisibilityAction, Action toggleVisibility,
@@ -42,7 +42,7 @@ internal sealed class WidgetTray : IDisposable
             }
             widgets.Enabled = widgets.DropDownItems.Count != 0;
         };
-        notification = new Forms.NotifyIcon { Icon = icon, Text = "그뚠뎃 · 위젯 관리", ContextMenuStrip = menu, Visible = true };
+        notification = new Forms.NotifyIcon { Icon = icon, Text = title + " · 위젯 관리", ContextMenuStrip = menu, Visible = true };
         void OpenManager(object? sender, Forms.MouseEventArgs e)
         {
             if (e.Button == Forms.MouseButtons.Left) manage();

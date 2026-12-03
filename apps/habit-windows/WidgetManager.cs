@@ -200,7 +200,7 @@ internal sealed class WidgetManager : DockPanel
         list.ItemContainerStyle = (Style)FindResource("WidgetManagerRow");
         list.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), FindResource("HabitScrollBar"));
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
-        list.Margin = new Thickness(6, 0, 6, 8);
+        list.Margin = new Thickness(16, 0, 16, 8);
         list.MouseDoubleClick += (_, e) =>
         {
             if (e.ChangedButton != MouseButton.Left || e.OriginalSource is not DependencyObject source ||
@@ -253,7 +253,7 @@ internal sealed class WidgetManager : DockPanel
             Children = { editLayout, finishLayout, cancelLayout, savedLayouts, presets, groupVisibility, groupFold } };
         foreach (Button button in actions.Children)
         {
-            button.Style = (Style)FindResource(button == finishLayout ? "HabitPrimaryButton" : "HabitButton");
+            button.Style = (Style)FindResource(button == finishLayout || button == editLayout ? "HabitPrimaryButton" : "HabitButton");
             button.Margin = new Thickness(0, 0, 6, 3);
         }
         editLayout.Click += (_, _) =>
@@ -368,6 +368,7 @@ internal sealed class WidgetManager : DockPanel
         var closeButton = new Button { Content = "닫기", Style = action.Style, Margin = new Thickness(4, 0, 0, 3) };
         closeButton.Click += (_, _) =>
         {
+            if (!rows.TryGetValue(entry, out var current) || current.Close != closeButton) return;
             var hadFocus = closeButton.IsKeyboardFocused;
             close(entry);
             if (!hadFocus || isOpen(entry)) return;
@@ -431,7 +432,6 @@ internal sealed class WidgetManager : DockPanel
         savedLayouts.IsEnabled = presets.IsEnabled = entries.Length > 0 && !editingLayout;
         (groupFold.Content, groupFold.IsEnabled) = groupFoldAction();
         groupFold.Visibility = opened > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var tools = 0;
         var visible = 0;
         var groups = headings.Keys.ToDictionary(category => category, _ => new List<ListBoxItem>());
         foreach (var (entry, row) in rows)
@@ -443,7 +443,6 @@ internal sealed class WidgetManager : DockPanel
             var pinned = allowed && isPinned(entry);
             var label = displayName(entry);
             row.Name.Text = label;
-            if (allowed && !entry.IsMemoInstance) tools++;
             var warning = entry.IsMemoInstance ? storageWarning(entry) : null;
             if (entry.IsMemoInstance)
             {
@@ -497,8 +496,8 @@ internal sealed class WidgetManager : DockPanel
             list.SelectedItem = selected;
         }
         var onlyOpen = browse && openOnly.IsChecked == true;
-        count.Text = query.Length > 0 ? $"검색 결과 {visible}개" : onlyOpen ? $"열린 창 {visible}개" :
-            browse ? $"표시 {visible}개" : $"사용 가능한 도구 {tools}개 · 열린 창 {opened}개";
+        count.Text = query.Length > 0 ? $"검색 결과 {visible}개" : onlyOpen ? $"열린 창 {visible}개" : $"표시 {visible}개";
+        count.Visibility = listing ? Visibility.Visible : Visibility.Collapsed;
         empty.Text = onlyOpen ? "조건에 맞는 열린 위젯이 없습니다."
             : entries.Length == 0 ? "사용할 위젯을 불러오는 중입니다." : "조건에 맞는 도구가 없습니다.";
         empty.Visibility = visible == 0 ? Visibility.Visible : Visibility.Collapsed;

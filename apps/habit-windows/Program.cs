@@ -103,7 +103,7 @@ internal sealed partial class HabitApp
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer workspaceRefresh = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780, closeButtonLabel: "트레이로 숨기기");
-    private readonly DockPanel catalogPanel = new();
+    private readonly DockPanel catalogPanel = new() { MaxWidth = 840 };
     private readonly ContentControl catalogToolbar = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly WidgetManager manager;
     private readonly DockPanel workspacePanel = new() { Visibility = Visibility.Collapsed };
