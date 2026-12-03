@@ -183,7 +183,7 @@ class WidgetStore(context: Context) {
             }
             val edit = config.edit()
             for ((key, value) in config.all) {
-                if (key == "$REMOTE.device.$uid" || key == "$REMOTE.account.$uid") {
+                if (key == "$REMOTE.device.$uid" || key == "$REMOTE.account.$uid" || key == RESET_SEEN + uid) {
                     edit.remove(key)
                 } else if (key.startsWith(JOURNAL) && value is String) {
                     val entry = runCatching { AppliedChange.fromJson(JSONObject(value)) }.getOrNull()
@@ -198,6 +198,35 @@ class WidgetStore(context: Context) {
             edit.commit()
             writeQueue(readQueue().filterNot { it.uid == uid })
         }
+    }
+
+    /**
+     * 그뚠 reset generation (docs/account-deletion-device-contract.md 2.2). [resetAt] is the server's (null = never
+     * reset). When it is newer than the last one this install applied, [uid]'s queued writes, request journal, caches and
+     * remote mirror are dropped (they predate the reset) and the generation is recorded; returns true then. An install
+     * that never saw a generation cannot tell old work from new, so it drops queued work rather than restoring deleted
+     * data; with nothing queued it only records the generation.
+     */
+    fun applyGeuttunReset(uid: String, resetAt: Long?): Boolean = synchronized(LOCK) {
+        if (resetAt == null) return@synchronized false
+        val key = RESET_SEEN + uid
+        val seen = config.getLong(key, 0L).takeIf { it > 0 }
+        if (seen != null && seen >= resetAt) return@synchronized false
+        val queued = pending(uid).isNotEmpty() || journal(uid).isNotEmpty()
+        if (seen == null && !queued) {
+            config.edit().putLong(key, resetAt).commit()
+            return@synchronized false
+        }
+        writeQueue(readQueue().filterNot { it.uid == uid })
+        if (owner() == uid) cache.edit().clear().commit()
+        val edit = config.edit()
+        for ((name, value) in config.all) {
+            if (name == "$REMOTE.device.$uid" || name == "$REMOTE.account.$uid") edit.remove(name)
+            else if (name.startsWith(JOURNAL) && value is String &&
+                runCatching { AppliedChange.fromJson(JSONObject(value)) }.getOrNull()?.uid == uid) edit.remove(name)
+        }
+        edit.putLong(key, resetAt).commit()
+        true
     }
 
     // ---- stage 4 remote settings ------------------------------------------------------------------------------
@@ -460,6 +489,7 @@ class WidgetStore(context: Context) {
         private const val MARKET_TICKET = "market.ticket"
         private const val JOURNAL = "journal."
         private const val REMOTE = "remote"
+        private const val RESET_SEEN = "geuttunResetSeen."
         private val LOCK = Any()
         private const val NOTICE_MS = 10 * 60_000L
 

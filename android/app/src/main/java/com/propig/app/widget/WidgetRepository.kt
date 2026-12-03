@@ -202,6 +202,23 @@ object WidgetRepository {
         val source by lazy { WidgetGraph.source(app) }
         val touched = mutableSetOf<String>()
         var retry = false
+        // 그뚠 reset (그뚠 데이터만 지우기): work queued before it is never sent. Unreadable generation: wait, never send blind.
+        if (uid != null && store.pending(uid).isNotEmpty()) {
+            val resetAt = try {
+                source.geuttunResetAt(uid)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                // Counts as the first write's failed attempt, like a send that could not reach the server.
+                store.pending(uid).firstOrNull()?.let { store.replace(it.copy(attempts = it.attempts + 1)) }
+                WidgetUpdater.update(app, WidgetKind.entries.toSet())
+                return true
+            }
+            if (store.applyGeuttunReset(uid, resetAt)) {
+                WidgetUpdater.update(app, WidgetKind.entries.toSet())
+                return false
+            }
+        }
         for (action in store.allPending()) {
             if (action.uid != uid) {
                 store.remove(action.id)

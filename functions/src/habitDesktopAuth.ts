@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { getAuth } from 'firebase-admin/auth';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 import { db } from './firestore';
+import { refuseDeletingAccount } from './accountDeletionCallable';
 
 const LOGIN_TIMEOUT_MS = 3 * 60_000;
 const ISSUE_WINDOW_MS = 60_000;
@@ -44,6 +45,8 @@ async function verifiedSession(request: CallableRequest<unknown>) {
     if (session.uid !== request.auth.uid || !Number.isInteger(session.auth_time)) {
         throw new HttpsError('unauthenticated', '다시 로그인한 뒤 Windows 앱을 연결해 주세요.');
     }
+    // Desktop sign-in records are 그뚠 data: refused during either kind of deletion.
+    await refuseDeletingAccount(session.uid, { geuttun: true });
     return session;
 }
 

@@ -84,6 +84,9 @@ export const ACCOUNT_TOP_LEVEL_DELETE = [
   { collection: 'serverRateLimits', field: 'uid' },
 ] as const;
 
+/** Anonymized AI cost entries rewritten from the reservations, daily budgets and budget policy of a deleted account. */
+export const AI_COST_LEDGER = 'aiCostLedger';
+
 /** Storage folders a whole-account deletion removes. */
 export const ACCOUNT_STORAGE_PREFIXES = ['users/{uid}/', 'drive/{uid}/', 'ai_generations/{uid}/', 'video_studio/{uid}/'] as const;
 
@@ -109,6 +112,7 @@ export const GEUTTUN_DELETES: CatalogItem[] = [
 /** 그뚠 데이터만 지우기: what stays. */
 export const GEUTTUN_KEEPS: CatalogItem[] = [
   { title: 'ProPig 계정', detail: '로그인, 이메일, 다른 ProPig 사이트(기업·블로그·관리자·스토리보드·영상 등)의 기록은 그대로입니다.' },
+  { title: '삭제 표시', detail: '그뚠 데이터를 지운 시각과 요청 번호. 다른 기기가 지우기 전의 사본을 다시 올리지 않도록 계정이 있는 동안 남깁니다.' },
 ];
 
 /** 계정 전체 삭제: removed in addition to [GEUTTUN_DELETES]. */
@@ -123,8 +127,8 @@ export const ACCOUNT_DELETES: CatalogItem[] = [
 
 /** 계정 전체 삭제: kept after removing anything that points to the person. */
 export const ACCOUNT_KEEPS_ANONYMIZED: KeptItem[] = [
-  { title: '활동 로그', detail: '관리 작업 기록. 계정 ID는 deleted-user로 바꾸고 이메일·브라우저 정보는 지웁니다(보안·운영 감사용).', retention: 'activityLog' },
-  { title: 'AI 비용 장부', detail: '일별 AI 사용 금액, AI 작업 예약·정산 기록, 사용 한도 정책. 계정 ID는 deleted-user로 바꾸고 생성 결과는 지웁니다(회계 자료).', retention: 'aiCostLedger' },
+  { title: '활동 로그', detail: '이 계정이 한 관리 작업과, 관리자가 이 계정에 한 작업(권한 변경 등)의 기록. 작업 종류·대상 종류·시각과 역할만 다시 써서 남기고 계정 ID는 deleted-user로 바꿉니다. 이메일, 요약 문장, 세부 내용, 경로, 브라우저 정보는 지웁니다(보안·운영 감사용).', retention: 'activityLog' },
+  { title: 'AI 비용 장부', detail: '일별 AI 사용 금액, AI 작업별 예약·청구 금액과 모델·상태·날짜, 사용 한도와 그 변경 기록. 새 장부 항목으로 옮겨 적고 원래 기록(작업 번호·요청 지문·계정에서 만든 키·생성 결과와 결과 파일)은 지웁니다(회계 자료).', retention: 'aiCostLedger' },
   { title: '삭제 처리 기록', detail: '계정 ID를 되돌릴 수 없게 바꾼 값(해시)과 요청·완료 시각만 남깁니다(분쟁 대응).', retention: 'deletionRecord' },
   { title: '관리자로 만든 공용 콘텐츠', detail: '회사 프로젝트 보드, 관리 문서, 메뉴·AI 설정, 다른 사용자 권한 변경, 보낸 초대의 작성자 표시. 콘텐츠는 남고 작성자는 deleted-user, 이메일·이름은 비웁니다.', retention: null },
 ];
@@ -133,13 +137,15 @@ export const ACCOUNT_KEEPS_ANONYMIZED: KeptItem[] = [
 export const ACCOUNT_IMPACT: string[] = [
   'ProPig의 모든 사이트(기업·블로그·생활·관리자·ERP·스토리보드·영상)와 그뚠웹·그뚠뎃·그뚠앱이 같은 계정을 씁니다. 모두에서 로그인이 끝나고 되돌릴 수 없습니다.',
   '같은 이메일로 다시 가입하면 새 계정이 되며 지운 기록은 돌아오지 않습니다.',
-  '그뚠뎃·그뚠앱은 다음 로그인 확인 때 계정이 없어진 것을 알고, 그 기기에 남은 이 계정의 데이터를 지울지 묻습니다.',
+  '삭제를 시작하면 끝날 때까지 이 계정으로 새 기록을 저장할 수 없습니다.',
 ];
 
 /** Shown for both scopes: local copies on devices are not reachable from the server. */
 export const DEVICE_NOTICE: string[] = [
-  '그뚠뎃(Windows)·그뚠앱(Android)·브라우저에 남은 사본은 서버에서 지울 수 없습니다. 삭제가 끝나면 이 기기에서 지울지 묻고, 다른 기기는 그 기기에서 확인한 뒤 지웁니다.',
-  '‘그뚠 데이터만 지우기’ 전에는 다른 기기의 그뚠뎃·그뚠앱에서 로그아웃해 두세요. 로그인된 기기는 남아 있던 사본을 다시 올릴 수 있습니다.',
+  '기기와 브라우저에 남은 사본은 서버에서 지울 수 없습니다. 삭제가 끝나면 지금 쓰는 이 브라우저와, 그뚠앱(Android)에서 삭제했다면 이 휴대폰의 사본을 지울지 묻습니다.',
+  '다른 휴대폰의 그뚠앱은 로그인이 끝나면 위젯 캐시와 보내지 못한 작업을 지웁니다. 그 휴대폰의 기기 번호 같은 나머지는 앱 설정의 데이터 삭제로 지울 수 있습니다.',
+  '그뚠뎃(Windows)이 삭제를 알아채고 묻는 기능은 준비 중입니다. 그 전까지는 그뚠뎃에서 로그아웃한 뒤 Windows 앱 설정에서 앱 데이터를 지워 주세요.',
+  '‘그뚠 데이터만 지우기’ 뒤에는 이 브라우저와 그뚠앱이 지우기 전에 쌓아 둔 작업을 다시 올리지 않습니다. 다른 기기의 그뚠뎃은 지우기 전에 로그아웃해 두세요.',
 ];
 
 /** Processing time shown to the user (Google Play asks for it). */

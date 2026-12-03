@@ -1,14 +1,20 @@
 name: Account deletion emulator
 
 # Account deletion (docs/account-deletion.md) on isolated Auth, Firestore, Storage and Functions emulators with
-# synthetic users: both scopes, refusal without a recent re-authentication, a failure in the middle and the rerun,
-# duplicate requests, anonymized records and their retention fields, other users untouched, admin content authors,
-# the post-deletion sweep and the retention purge, and the Firestore rules. No secrets, no Firebase project
+# synthetic users: both scopes, refusal without a recent re-authentication, account binding, the write lock, claim
+# versus drain, late AI results, a failure in the middle and the rerun, Auth deleted before the last save, lease
+# ownership, duplicate requests, allow-listed retained records, other users untouched, admin content authors, the
+# full post-deletion sweep, the retention purge and the Firestore rules. No secrets, no Firebase project
 # (demo-propig-account-deletion on 127.0.0.1).
 on:
   pull_request:
     paths:
       - 'functions/src/accountDeletion*.ts'
+      - 'functions/src/videoStudio/processor.ts'
+      - 'functions/src/api/hostingGenerationRoutes.ts'
+      - 'src/app/propig/_lib/geuttunLocalData.ts'
+      - 'src/app/propig/_lib/geuttunResetGuard.ts'
+      - 'scripts/verify-geuttun-local-cleanup.mjs'
       - 'functions/src/shared/accountDeletionCatalog.ts'
       - 'functions/src/firestore.ts'
       - 'functions/package-lock.json'
@@ -50,5 +56,7 @@ jobs:
           npm ci --prefix functions
           npm run build --prefix functions
           npm install --global firebase-tools@15.37.0
+      - name: Browser-side cleanup scope and reset generation
+        run: node scripts/verify-geuttun-local-cleanup.mjs
       - name: Deletion checks on emulators
         run: node scripts/run-account-deletion-emulator.mjs

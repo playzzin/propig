@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Entry points for the Java `DashboardWidgetPlugin` and `MainActivity`. */
@@ -102,8 +103,10 @@ object GeuttunWidgets {
         }
         scope.launch {
             forgetAccountNow(app, uid)
-            // Drops this install's FCM token; the request runs on its own and its result is not needed.
-            if (WidgetGraph.pushEnabled) runCatching { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken() }
+            // Drops this install's FCM token and waits for the answer (bounded); the next sign-in registers a new one.
+            if (WidgetGraph.pushEnabled) withTimeoutOrNull(5_000) {
+                runCatching { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken().await() }
+            }
             WidgetUpdater.update(app, WidgetKind.entries.toSet())
             done(true)
         }

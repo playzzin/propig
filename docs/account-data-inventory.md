@@ -120,10 +120,10 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | `onboardingInvitations/habitDesktopAuth/accounts/{sha256(uid)}`, `…/grants/{codeHash}`(`uid`) | uid 해시, uid | `habitDesktopAuth.ts` | **삭제**(grant는 수명이 짧지만 남은 것을 함께 지운다) |
 | `onboardingInvitations/{id}` | `email`, 받은 uid | `onboardingInvitations.ts` | 이 사람에게 보낸 초대는 **삭제**, 이 사람이 보낸 초대의 보낸 사람 표시는 **익명화** |
 | `admins/{uid}`, `userAccess/{uid}` | 문서 ID | 규칙 | **삭제** |
-| `activityLogs` | `actor.uid`, `actor.email`, `userAgent`, 대상 `target.id` | `hostingCommon.ts` 활동 기록 | **익명화** 1년(`actor.uid` → `deleted-user`, 이메일·브라우저 정보 비움, `expireAt`). 이 사람이 대상인 기록은 `target.id/label/path`를 익명화 |
+| `activityLogs` | `actor.uid`, `actor.email`, `userAgent`, 대상 `target.id`, 자유 형식 `summary`·`metadata`·`route`(관리자 사용자 변경 로그의 요약에 이메일이 들어감: `hostingAdminUsers.ts`) | `hostingCommon.ts` 활동 기록 | **허용 필드만으로 다시 쓰기** 1년: `action`, 시각, 역할, 대상 종류만 남기고 `actor.uid`·본인인 `target.id` → `deleted-user`, 요약·세부·경로·브라우저 정보 제거. 관리자가 이 사람에게 한 작업의 로그도 같은 방식으로 다시 쓰고 1년 만료를 붙인다 |
 | `openrouter_usage` | 없음(확인: `openrouterUsage.ts`·`src/lib/server/openrouter-usage.ts`는 사용자 식별자를 저장하지 않는다) | `openrouterUsage.ts` | 해당 없음 |
-| `aiDailyBudgets`, `aiOperationReservations`(+`resultChunks`), `aiBudgetPolicies`, 그 `audit` | 필드 `uid`, 문서 키는 uid 해시(`imageBudgetKey(uid, …)`) | `imageBudgetOperations.ts`, 규칙 주석 “Financial policy and accounting” | **익명화** 5년(회계 장부, `uid` → `deleted-user`, 금액 유지, `expireAt`). 생성 결과(`result`, `resultChunks`, 결과 파일)는 **삭제** |
-| `serverRateLimits`, `rateLimits` | `serverRateLimits`는 대부분 키가 `base64url(namespace:uid)`(되돌릴 수 있음)이고 필드 `uid`가 있다. 일부는 uid 해시 키 | `security.ts`, `hostingGenerationRoutes.ts` 등 | **삭제**(`uid` 필드가 본인인 문서와 `admin-user-update-`·`image_budget_admin_` 해시 키). `rateLimits`는 `src/agents` 전용(3-2절) |
+| `aiDailyBudgets`, `aiOperationReservations`(+`resultChunks`), `aiBudgetPolicies`, 그 `audit` | 필드 `uid`, 문서 키는 uid 해시(`imageBudgetKey(uid, …)`), `operationId`, `requestFingerprint`, `resultSha256`, 수동 정산 메모 | `imageBudgetOperations.ts`, 규칙 주석 “Financial policy and accounting” | **새 장부 `aiCostLedger`로 옮겨 적기** 5년(금액·모델·상태·날짜만, `uid: deleted-user`). 원래 문서와 결과 조각·결과 파일은 **삭제** |
+| `serverRateLimits`, `rateLimits` | `serverRateLimits`는 대부분 키가 `base64url(namespace:uid)`(되돌릴 수 있음)이고 필드 `uid`가 있다. 일부는 uid 해시 키(`admin-user-update-`, `image_budget_admin_`, `onboarding_<create·reissue·accept>_`) | `security.ts`, `hostingGenerationRoutes.ts`, `onboardingInvitations.ts` 등 | **삭제**(`uid` 필드가 본인인 문서와 위 해시 키 전부). `rateLimits`는 `src/agents` 전용(3-2절) |
 | `userPreferences`, `sessions`, `files`, `apiKeys`, `agentMetrics`(+`systemMetrics`, `slowQueries`) | `userId` 등 | `src/agents/**` | **배포된 코드는 쓰지 않는다**(3-2절). 데이터가 남아 있으면 `userId`가 일치하는 문서를 **삭제**, 지표 컬렉션은 **익명화** |
 | `agent_jobs`, `sub_agent_jobs` | 작업 문서(3-2절) | `functions/src/agentRunner.ts` 트리거 | 앱에서 만드는 곳이 없다. 남아 있으면 관리자가 만든 실험 기록이므로 처리 방식은 오너 결정 대기 |
 | 관리자 공용 콘텐츠 | 작성·수정한 관리자의 uid·이메일·이름 | 3-1절 | 콘텐츠는 **유지**, 작성자 필드만 **익명화** |
@@ -212,7 +212,7 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 6. Firebase Auth 사용자 삭제(마지막. 앞 단계가 실패하면 다시 실행할 수 있게 남겨 둔다).
 7. 처리 기록: 삭제 요청 시각과 완료 시각만, uid 해시로 남긴다(분쟁 대응). 3년 보관.
 
-구현은 위 1~6을 `drain` → `documents`(2·3·4·5) → `storage`(3) → `auth`(6) 네 단계로 묶고, 단계마다 `accountDeletions/{uid 해시}`에 기록해 실패하면 같은 요청으로 이어서 끝낸다.
+구현은 요청 접수와 함께 **쓰기 잠금**(`accountDeletionLocks/{uid}`, 규칙과 서버 경로가 확인)을 건 뒤 위 1~6을 `drain` → `documents`(2·3·4·5) → `storage`(3) → `auth`(6) 네 단계로 묶고(Auth 삭제 전에 서버가 이어받을 상태를 기록), 단계마다 `accountDeletions/{uid 해시}`에 기록해 실패하면 같은 요청으로 이어서 끝낸다.
 
 ## 오너 결정 대기와 남은 확인
 

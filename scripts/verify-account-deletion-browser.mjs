@@ -53,6 +53,21 @@ const app = initializeApp({ projectId: 'demo-propig-local' }, 'account-deletion-
 const auth = getAuth(app);
 const db = getFirestore(app, 'pppp');
 
+/** Starts a whole-account request outside the browser and stops it at the storage stage (emulator fault switch). */
+async function pendingDeletion(user) {
+  const signIn = await fetch(`http://127.0.0.1:${ports.auth}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-key`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: user.email, password: user.password, returnSecureToken: true }),
+  }).then(response => response.json());
+  const uidHash = createHash('sha256').update('propig-account-deletion:v1\0' + user.uid).digest('hex');
+  await db.collection('accountDeletionTestFaults').doc(uidHash).set({ stage: 'storage' });
+  const started = await fetch(`http://127.0.0.1:${ports.functions}/demo-propig-local/asia-northeast3/accountDeletion`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${signIn.idToken}` },
+    body: JSON.stringify({ data: { op: 'start', scope: 'account', requestId: randomUUID().replaceAll('-', ''), confirmation: '삭제', expectedUid: user.uid } }),
+  }).then(response => response.json());
+  assert.equal(started.result?.status, 'failed', JSON.stringify(started));
+  await db.collection('accountDeletionTestFaults').doc(uidHash).delete();
+}
+
 async function syntheticUser(label) {
   const email = `${label}-${randomUUID().slice(0, 8)}@example.test`;
   const password = 'Synthetic-' + randomUUID().slice(0, 12);
@@ -171,6 +186,25 @@ try {
     assert.ok(await page.getByText('모든 ProPig 사이트에 미치는 영향').isVisible());
     await audit(page, 'signed-in-account-1440');
     await page.getByLabel('그뚠 데이터만 지우기').check();
+    // Local copies: this account's 그뚠 keys and market record, plus things the cleanup must leave alone.
+    const enc = encodeURIComponent;
+    const mine = [`propig:installed-apps:v1:user:${enc(geuttun.uid)}`, `sticky_notes:v1:${geuttun.uid}`, `geuttun-todo:v1:${enc(geuttun.uid)}:tasks`];
+    const keep = ['propig:semi-auto-emoticon-studio:v1', 'propig:emoticon-projects:v1', 'propig-career-application-draft-v2',
+      `propig:storyboard-planning-presets:v1:${enc(geuttun.uid)}`, 'sticky_notes:v1:someone-else', 'propig.pc-widgets.weather.station.v1'];
+    await page.evaluate(async ({ keys, uid }) => {
+      for (const key of keys) localStorage.setItem(key, 'synthetic');
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.open('geuttun-market', 1);
+        request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains('connections')) request.result.createObjectStore('connections'); };
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const tx = request.result.transaction('connections', 'readwrite');
+          tx.objectStore('connections').put('synthetic', 'user:' + uid);
+          tx.objectStore('connections').put('synthetic', 'user:someone-else');
+          tx.oncomplete = () => { request.result.close(); resolve(); };
+        };
+      });
+    }, { keys: [...mine, ...keep], uid: geuttun.uid });
     const submit = page.getByRole('button', { name: '그뚠 데이터 지우기' });
     assert.ok(await submit.isDisabled(), 'disabled until the confirmation is typed');
     await page.getByLabel(/의 비밀번호$/).fill(geuttun.password);
@@ -180,6 +214,19 @@ try {
     await audit(page, 'done-geuttun-1440');
     await page.getByRole('button', { name: '이 기기에서 지우기' }).click();
     await page.getByText('이 기기의 데이터를 지웠습니다.').waitFor({ timeout: 30_000 });
+    const left = await page.evaluate(async ({ keys }) => {
+      const present = keys.filter(key => localStorage.getItem(key) !== null);
+      const records = await new Promise(resolve => {
+        const request = indexedDB.open('geuttun-market');
+        request.onsuccess = () => {
+          const get = request.result.transaction('connections').objectStore('connections').getAllKeys();
+          get.onsuccess = () => { request.result.close(); resolve(get.result); };
+        };
+      });
+      return { present, records };
+    }, { keys: [...mine, ...keep] });
+    assert.deepEqual(left.present.sort(), [...keep].sort(), 'only this account\'s 그뚠 keys are removed');
+    assert.deepEqual(left.records, ['user:someone-else'], 'only this account\'s market record is removed');
     const user = db.collection('users').doc(geuttun.uid);
     assert.equal((await user.collection('stickyNotes').count().get()).data().count, 0);
     assert.equal((await user.collection('habitTracker').count().get()).data().count, 0);
@@ -188,7 +235,29 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS 그뚠 only at 1440px: signed-in form for both scopes axe clean, re-auth with password + typed confirmation, completed, local cleanup, server data checked');
+  console.log('PASS 그뚠 only at 1440px: signed-in form for both scopes axe clean, re-auth with password + typed confirmation, completed, local cleanup removed only this account\'s 그뚠 keys and record (emoticon, storyboard, career drafts and other accounts kept), server data checked');
+
+  // Account switch, 1440px: an open request of account A is never shown to or continued by account B.
+  const first = await syntheticUser('browser-switch-a');
+  const second = await syntheticUser('browser-switch-b');
+  await pendingDeletion(first);
+  {
+    const { context, page, errors } = await newPage(1440, 900);
+    await open(page);
+    await signIn(page, first);
+    await page.getByRole('button', { name: '이어서 진행' }).waitFor({ timeout: 60_000 });
+    await page.locator('.auth-profile-btn').click();
+    await page.getByRole('menuitem', { name: '로그아웃' }).click();
+    await page.locator('#content-area').getByRole('button', { name: '로그인', exact: true }).waitFor({ timeout: 60_000 });
+    await signIn(page, second);
+    await page.waitForTimeout(3000); // the status call for the new account has answered
+    assert.equal(await page.getByRole('button', { name: '이어서 진행' }).count(), 0, 'B never sees A\'s request');
+    assert.ok(await auth.getUser(second.uid), 'B untouched');
+    assert.equal((await db.collection('users').doc(second.uid).collection('stickyNotes').count().get()).data().count, 1);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log('PASS account switch at 1440px: after signing out of A and into B the open request of A is gone from the screen and B is untouched');
 
   // Whole account, 390px
   const whole = await syntheticUser('browser-whole');

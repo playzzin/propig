@@ -35,8 +35,25 @@
 - 필드: `resetAt`(Timestamp, 서버가 삭제를 끝낸 시각), `requestId`(32자리 소문자 16진수)
 - 규칙: 계정 소유자만 읽을 수 있고 아무도 쓰거나 지울 수 없다(서버 함수만 쓴다). 문서가 없으면(404) 지운 적이 없다.
 - 그뚠뎃 REST: `GET https://firestore.googleapis.com/v1/projects/<프로젝트>/databases/pppp/documents/users/{uid}/accountState/geuttunReset` (ID 토큰 Bearer). `fields.resetAt.timestampValue`, `fields.requestId.stringValue`.
-- **확인 시점**: 로그인 직후, 앱 시작 때 세션을 복원한 직후, 그리고 **오프라인 저널(메모·할 일·습관 대기 편집)을 올리기 직전과 기기 등록(`devices/{id}`)·PC 공유 업로드 직전**. 15분에 한 번 이상 다시 읽지 않아도 된다(업로드 직전 확인이 핵심이다).
-- 기기는 계정별로 마지막으로 처리한 값(`lastGeuttunResetAt`, 없으면 null)을 저장한다. `resetAt`이 그보다 새로우면 3절 ‘그뚠 데이터 지움’ 처리를 한다.
+- **확인 시점**: 로그인 직후, 앱 시작 때 세션을 복원한 직후, 그리고 **오프라인 저널(메모·할 일·습관 대기 편집)을 올리기 직전과 기기 등록(`devices/{id}`)·PC 공유 업로드 직전**. 업로드 직전 확인이 핵심이며, 1분 안에 다시 읽지 않아도 된다(웹 구현은 1분 캐시).
+- 기기는 계정별로 마지막으로 적용한 세대(`lastGeuttunResetAt`, 없으면 null)를 저장한다. 판단은 웹(`src/app/propig/_lib/geuttunResetGuard.ts` `resetDecision`)·Android(`WidgetStore.applyGeuttunReset`)와 같다:
+
+  | 서버 `resetAt` | 저장한 세대 | 이 계정의 대기 작업 | 할 일 |
+  | --- | --- | --- | --- |
+  | 없음 | — | — | 평소대로 |
+  | 있음 | 같거나 더 새로움 | — | 평소대로 |
+  | 있음 | 더 오래됨 | 있거나 없음 | **대기 작업은 올리지 않고 버린다**(3절), 세대 기록 |
+  | 있음 | 없음(처음 봄) | 없음 | 세대만 기록 |
+  | 있음 | 없음(처음 봄) | 있음 | 리셋 전후를 구별할 수 없으므로 **버린다**, 세대 기록 |
+- 문서를 **읽지 못하면 아무것도 올리지 않고** 다음에 다시 시도한다(모르는 채로 올리지 않는다).
+
+### 2.3 삭제가 진행 중일 때
+
+삭제 요청을 접수하면 서버가 `accountDeletionLocks/{uid}`를 쓴다(`functions/src/accountDeletionLock.ts`). 그동안:
+
+- Firestore 쓰기: 전체 삭제는 그 계정의 모든 쓰기, 그뚠만 지우기는 그뚠 경로 쓰기가 `PERMISSION_DENIED`로 거부된다. 기기는 이 오류를 일반 쓰기 실패처럼 **재시도 대기**로 두고 데이터를 버리지 않는다(뒤이어 2.1·2.2 신호가 온다).
+- 그뚠 서버 경로(`accountMarket`, `setMemoReminder`, 그뚠뎃 로그인 연결): `failed-precondition`(`details.reason: 'account-deletion'`). 호스팅 API는 HTTP 423.
+- 그뚠만 지우기는 완료와 함께 잠금이 풀린다. 전체 삭제는 계정이 없어지므로 2.1 신호가 이어진다.
 
 ## 3. 알아챈 뒤 할 일
 
@@ -67,7 +84,8 @@
 | --- | --- | --- |
 | 이 휴대폰에서 삭제(앱 안 웹 화면 `/propig/account-deletion`) | 삭제가 끝나면 화면이 “이 휴대폰의 위젯 캐시, 보내지 못한 작업, 기기 ID, 앱 화면 저장 데이터를 지울까요?”를 묻는다. [지우기]면 `DashboardWidget.forgetAccount({uid})` → `GeuttunWidgets.forgetAccount`가 4.1 목록을 지우고 위젯을 다시 그린 뒤, 웹 저장소도 지운다. 계정 삭제면 이어서 네이티브·웹 로그아웃 | `src/app/propig/account-deletion/AccountDeletion.tsx`, `android/.../GeuttunWidgets.kt`, `WidgetStore.forgetAccount`, `DeviceIdentity.forget` |
 | 앱 안 진입점 | 계정 메뉴의 ‘계정 삭제’, 앱 아이콘을 길게 누르면 나오는 ‘계정 삭제’ 바로가기(`MainActivity.OPEN_ACCOUNT_DELETION`) | `ProfileButton.tsx`, `res/xml/shortcuts.xml` |
-| 다른 Android 휴대폰 | 다음 토큰 갱신 때 웹 세션이 끝나고 기존 로그아웃 처리(`setAccount(null)`)가 위젯 캐시·대기열·위젯별 선택을 지운다(확인 없이, 로그아웃과 같은 동작). 그 휴대폰의 기기 ID·요청 기록은 남는다 | 후속: 다른 휴대폰에서도 2.1·2.2 신호로 묻고 `forgetAccount`를 부르기 |
+| 다른 Android 휴대폰(전체 삭제) | 다음 토큰 갱신 때 웹 세션이 끝나고 기존 로그아웃 처리(`setAccount(null)`)가 위젯 캐시·대기열·위젯별 선택을 지운다(확인 없이, 로그아웃과 같은 동작). 그 휴대폰의 기기 ID·요청 기록은 남는다(앱 설정의 데이터 삭제로 지움) | 후속: 2.1 신호로 묻고 `forgetAccount`를 부르기 |
+| 다른 Android 휴대폰(그뚠만) | 대기 쓰기를 보내기 직전 2.2 세대를 읽는다. 리셋 전 대기 쓰기·요청 기록·캐시·원격 설정 사본은 보내지 않고 버린다. 세대를 못 읽으면 보내지 않고 재시도 | `WidgetRepository.flush`, `WidgetStore.applyGeuttunReset`, `FirestoreWidgetSource.geuttunResetAt` |
 | 이전 앱 버전 | `forgetAccount`가 없어 호출이 거부된다. 화면은 “이 앱 버전은 위젯 데이터 정리를 지원하지 않습니다”를 보여 주고, 로그아웃이 위젯 캐시를 지운다 | `forgetMobileAccountData` |
 
 ### 4.1 Android에서 지우는 것 (`GeuttunWidgets.forgetAccount`)
@@ -75,7 +93,7 @@
 - `dashboard-today`의 확인된 계정·세션(그 계정이 현재 계정일 때) → 이어서 위젯 캐시(`geuttun-widget-cache`), 대기열(`geuttun-widget-queue`), 위젯별 계정 선택(습관·메모·관심 종목 숨김)
 - `geuttun-widget-config`의 그 계정 요청 기록(`journal.*`), 원격 설정 사본(`remote.device.<uid>`, `remote.account.<uid>`), 그 계정이 웹에서 정한 위젯 테마 덮어쓰기
 - `geuttun-device`의 기기 ID(`id.<uid>`), 푸시·동기화 기록(`push.<uid>`, `sync.<uid>`)
-- FCM 등록 토큰(`deleteToken`)
+- FCM 등록 토큰(`deleteToken`, 응답을 최대 5초 기다린다. 토큰은 설치 단위라 다음 로그인 때 새로 등록된다)
 - 남기는 것: 위젯의 불투명도·표시 항목·로컬 테마(계정 데이터가 아님), 다른 계정의 기록
 
 ## 5. 그뚠뎃(Windows) — 확인 뒤 지울 로컬 데이터 목록
@@ -88,9 +106,9 @@
 | 계정별 습관 장부 | 계정별 파일 | ✔ | ✔ | |
 | 메모·할 일 저널(대기 편집, 충돌·복구 사본, `UnreadableLegacyUtf16` 원문) | 계정별 파일 | ✔ | ✔ | [남겨 두기]여도 `resetAt` 이전 항목은 업로드하지 않는다 |
 | 위젯 조합 | `WidgetPresets/`의 계정별 항목 | ✔ | ✔ | |
-| `widget-state.json`의 계정 레코드 | `PcDevices[uid]`(기기 ID, PC 공유 켜짐·별칭·범위·신뢰한 보기, 목록에서 빼기 진행 상태, 바로가기 독 숨김·순서·사용자 추가 항목, AI 사용량 직접 기록 `ManualGemini`), `Habits[uid]`(표시 습관 선택) | ✔ 그 uid 키만 | ✔ 그 uid 키만 | 앱 공통 설정·창 위치·위젯 배치와 다른 uid 키는 남긴다 |
+| `widget-state.json`의 계정 레코드 | `PcDevices[uid]`(기기 ID, PC 공유 켜짐·별칭·범위·신뢰한 보기, 목록에서 빼기 진행 상태, 바로가기 독 숨김·순서·사용자 추가 항목, AI 사용량 직접 기록 `ManualGemini`), `Habits[uid]`(표시 습관 선택), **`OpenWidgets[uid]`(이 계정으로 연 위젯), `OpenMemos[uid]`(열어 둔 메모 창), `RemotePlacements[uid]`(관제탑이 보낸 배치), `RemoteControls[uid]`(관제탑 요청 처리 상태)** (`WidgetLayoutStore.cs:47–77, 140–154, 192–198`) | ✔ 그 uid 키만 | ✔ 그 uid 키만 | 앱 공통 설정·창 위치·게스트 배치와 다른 uid 키는 남긴다 |
 | 날씨 도시 설정 | `weather-native-v1/city-<account-uid SHA-256>.json`(`Station`, `Client`, `Revision`, `Pending`) | ✔ | ✔ | 관측소 예보 캐시 `weather-<관측소>.json`은 계정 정보가 없어 남긴다 |
-| 버킷리스트 사본 | `bucket-native-v1/<uid SHA-256 앞 16바이트 hex>.json` | ✔ | ✔ | 버킷리스트 위젯을 빼더라도(#173) 파일은 남아 있을 수 있다 |
+| 버킷리스트 사본(기존 캐시) | `bucket-native-v1/<uid SHA-256 앞 16바이트 hex>.json`(`BucketFirestore.cs:109`) | ✔ | ✔ | #173에서 버킷리스트 위젯을 뺀 뒤에도 이전 버전이 만든 파일이 남아 있을 수 있다. 코드에서 쓰지 않더라도 이 목록대로 지운다 |
 | 국내 증시 시세 캐시 | `market-native-v1/<uid SHA-256 앞 16바이트 hex>.json` | ✔ | ✔ | |
 | 국내 증시 WebView2 프로필 | `MarketWebView-<계정 해시>`(또는 공용 `WidgetBrowser` 아래) — IndexedDB `geuttun-market`의 암호화한 시세 인증키·추출 불가 키, 화면 설정 | ✔ 폴더 삭제 | ✔ 폴더 삭제 | 기존 위치를 그대로 쓰는 프로필이면 그 폴더 |
 | 이전 버전 WebView2 프로필(이관 원본) | 계정 구분이 없는 한 프로필 | △ | △ | 이 PC에 다른 계정 기록이 없을 때만 지운다. 있으면 남기고 “이전 버전 저장소에 다른 기록이 있어 남겼습니다”를 안내 |

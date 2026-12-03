@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { enforceUserRateLimit, fetchExternalHttpUrl, normalizeExternalHttpUrl, readCappedTextResponse } from './api/security';
 import { createOpenRouterModel, getOpenRouterRuntimeConfig } from './openrouter';
 import { openRouterApiKey } from './secrets';
+import { refuseDeletingAccount } from './accountDeletionCallable';
 
 type OpenRouterEnv = {
   apiKey: string;
@@ -221,6 +222,7 @@ export const extractBookmarkMetadata = https.onCall({ secrets: [openRouterApiKey
     throw new https.HttpsError('invalid-argument', 'Invalid URL');
   }
 
+  await refuseDeletingAccount(request.auth.uid);
   const rateLimit = await enforceUserRateLimit({
     namespace: 'bookmark-metadata-analysis',
     uid: request.auth.uid,
@@ -428,6 +430,7 @@ export const extractBatchMetadata = https.onCall({ secrets: [openRouterApiKey] }
     throw new https.HttpsError('invalid-argument', 'Maximum 10 URLs per batch');
   }
 
+  await refuseDeletingAccount(request.auth.uid);
   const rateLimit = await enforceUserRateLimit({
     namespace: 'bookmark-metadata-batch-analysis',
     uid: request.auth.uid,

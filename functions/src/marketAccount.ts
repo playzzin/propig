@@ -5,6 +5,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { z } from 'zod';
 import { enforceUserRateLimit } from './api/security';
 import { db } from './firestore';
+import { refuseDeletingAccount } from './accountDeletionCallable';
 import { getPriceHistory, indices, normalizeServiceKey, searchStocks } from './shared/koreanMarket';
 
 const encryptionSecret = defineSecret('MARKET_ACCOUNT_ENCRYPTION_KEY');
@@ -102,6 +103,8 @@ export const accountMarket = onCall({
   if (!parsed.success) throw new HttpsError('invalid-argument', '시세 요청의 입력값을 확인해 주세요.');
   const data = parsed.data;
   if (data.expectedUid !== uid) throw new HttpsError('failed-precondition', '로그인 계정이 변경되었습니다. 다시 시도해 주세요.');
+  // The market connection is 그뚠 data: no connect or key use while either kind of deletion runs.
+  await refuseDeletingAccount(uid, { geuttun: true });
 
   try {
     const quota = await enforceUserRateLimit({

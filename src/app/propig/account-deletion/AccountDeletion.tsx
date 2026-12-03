@@ -10,7 +10,7 @@ import {
 } from './accountDeletionCatalog';
 import { forgetMobileAccountData, getDashboardPlatform } from '../_lib/mobileDashboardWidget';
 import {
-  AccountDeletionError, clearBrowserData, loadDeletionJob, newRequestId, reauthenticate, reauthMethods, runDeletion,
+  AccountDeletionError, clearLocalAccountData, loadDeletionJob, newRequestId, reauthenticate, reauthMethods, runDeletion,
   type DeletionJob, type ReauthMethod,
 } from './accountDeletionClient';
 import styles from './AccountDeletion.module.css';
@@ -22,11 +22,12 @@ const SCOPES: Array<{ id: DeletionScope; title: string; summary: string }> = [
   { id: 'account', title: '계정 전체 삭제', summary: '모든 ProPig 사이트가 함께 쓰는 로그인 계정과 사용자 데이터를 지웁니다. 되돌릴 수 없습니다.' },
 ];
 
+/** Every phase after the form is bound to [uid], the account that re-authenticated for it. */
 type Phase =
   | { kind: 'form' }
-  | { kind: 'working'; job: DeletionJob | null; scope: DeletionScope }
-  | { kind: 'failed'; job: DeletionJob | null; scope: DeletionScope; requestId: string; message: string; needsReauth: boolean }
-  | { kind: 'done'; scope: DeletionScope; uid: string; cleanup: 'ask' | 'clearing' | 'cleared' | 'kept'; phoneCleared: boolean | null };
+  | { kind: 'working'; uid: string; job: DeletionJob | null; scope: DeletionScope }
+  | { kind: 'failed'; uid: string; job: DeletionJob | null; scope: DeletionScope; requestId: string; message: string; needsReauth: boolean }
+  | { kind: 'done'; uid: string; scope: DeletionScope; cleanup: 'ask' | 'clearing' | 'cleared' | 'kept'; phoneCleared: boolean | null; failed: string[] };
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -111,11 +112,23 @@ export default function AccountDeletion() {
 
   // Continue an open request after a reload (the server keeps its stage).
   useEffect(() => {
+    setPendingJob(null);
     if (!uid) return;
     let cancelled = false;
-    loadDeletionJob().then(job => { if (!cancelled) setPendingJob(job); }, () => undefined);
+    loadDeletionJob(uid).then(job => { if (!cancelled) setPendingJob(job); }, () => undefined);
     return () => { cancelled = true; };
   }, [uid]);
+
+  // Another account signed in (here or in another tab): drop everything bound to the previous one. A finished
+  // whole-account deletion signs out on purpose and keeps its result.
+  useEffect(() => {
+    if (phase.kind === 'form' || phase.uid === uid) return;
+    if (phase.kind === 'done' && phase.scope === 'account' && uid === null) return;
+    setPhase({ kind: 'form' });
+    setPassword('');
+    setConfirmation('');
+    setFormError(uid ? '로그인한 계정이 바뀌어 진행 상태를 지웠습니다. 지울 계정으로 다시 확인해 주세요.' : '');
+  }, [phase, uid]);
 
   useEffect(() => {
     if (phase.kind !== 'form') statusRef.current?.focus();
@@ -123,34 +136,39 @@ export default function AccountDeletion() {
 
   const drive = useCallback(async (runScope: DeletionScope, requestId: string, deletingUid: string) => {
     let job: DeletionJob | null = null;
-    setPhase({ kind: 'working', job, scope: runScope });
+    setPhase({ kind: 'working', uid: deletingUid, job, scope: runScope });
     try {
       for (;;) {
-        job = await runDeletion(runScope, requestId);
+        job = await runDeletion(deletingUid, runScope, requestId);
         if (job.status === 'completed') {
           setPendingJob(null);
-          setPhase({ kind: 'done', scope: runScope, uid: deletingUid, cleanup: 'ask', phoneCleared: null });
+          setPhase({ kind: 'done', uid: deletingUid, scope: runScope, cleanup: 'ask', phoneCleared: null, failed: [] });
           return;
         }
         if (job.status === 'failed') {
-          setPhase({ kind: 'failed', job, scope: runScope, requestId, needsReauth: false,
+          setPhase({ kind: 'failed', uid: deletingUid, job, scope: runScope, requestId, needsReauth: false,
             message: `‘${job.stage ? STAGE_LABELS[job.stage] : '삭제'}’ 단계에서 멈췄습니다. 이미 끝난 단계는 다시 하지 않고 이어서 진행합니다.` });
           return;
         }
-        setPhase({ kind: 'working', job, scope: runScope });
+        setPhase({ kind: 'working', uid: deletingUid, job, scope: runScope });
         await wait(Math.min(30, Math.max(1, job.retryAfterSeconds ?? 5)) * 1000);
       }
     } catch (error) {
       const reason = error instanceof AccountDeletionError ? error.reason : 'unavailable';
-      setPhase({ kind: 'failed', job, scope: runScope, requestId, needsReauth: reason === 'reauth-required',
+      setPhase({ kind: 'failed', uid: deletingUid, job, scope: runScope, requestId, needsReauth: reason === 'reauth-required',
         message: error instanceof Error ? error.message : '삭제를 진행하지 못했습니다.' });
     }
   }, []);
 
-  const confirmIdentity = async () => {
+  /** Re-authenticates the signed-in account and returns its uid, the account the request is bound to. */
+  const confirmIdentity = async (expectedUid?: string) => {
     if (!currentUser || !activeMethod) throw new AccountDeletionError('reauth-required', '이 기기에서 본인을 확인할 로그인 수단이 없습니다.');
+    if (expectedUid && currentUser.uid !== expectedUid) {
+      throw new AccountDeletionError('account-changed', '삭제를 시작한 계정과 지금 로그인한 계정이 다릅니다. 화면을 새로 고쳐 주세요.');
+    }
     await reauthenticate(currentUser, activeMethod, password);
     setPassword('');
+    return currentUser.uid;
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -163,8 +181,8 @@ export default function AccountDeletion() {
     }
     setBusy(true);
     try {
-      await confirmIdentity();
-      await drive(scope, newRequestId(), currentUser.uid);
+      const confirmed = await confirmIdentity();
+      await drive(scope, newRequestId(), confirmed);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : '본인 확인에 실패했습니다.');
     } finally {
@@ -176,8 +194,8 @@ export default function AccountDeletion() {
     if (phase.kind !== 'failed' || !currentUser || busy) return;
     setBusy(true);
     try {
-      if (phase.needsReauth) await confirmIdentity();
-      await drive(phase.scope, phase.requestId, currentUser.uid);
+      if (phase.needsReauth) await confirmIdentity(phase.uid);
+      await drive(phase.scope, phase.requestId, phase.uid);
     } catch (error) {
       setPhase({ ...phase, message: error instanceof Error ? error.message : '본인 확인에 실패했습니다.' });
     } finally {
@@ -197,13 +215,19 @@ export default function AccountDeletion() {
 
   const finishCleanup = async (clear: boolean) => {
     if (phase.kind !== 'done') return;
+    // 그뚠 only keeps the session: clear only while the same account is still signed in here.
+    if (phase.scope === 'geuttun' && uid !== phase.uid) {
+      setPhase({ kind: 'form' });
+      setFormError('로그인한 계정이 바뀌어 이 기기 정리를 하지 않았습니다.');
+      return;
+    }
     setPhase({ ...phase, cleanup: 'clearing' });
     let phoneCleared: boolean | null = null;
     if (clear && android) phoneCleared = await forgetMobileAccountData(phase.uid);
     // The account is gone: end the session first (also the Android app's native session), then clear storage.
     if (phase.scope === 'account') await logout().catch(() => undefined);
-    if (clear) await clearBrowserData(phase.scope, phase.uid);
-    setPhase({ ...phase, cleanup: clear ? 'cleared' : 'kept', phoneCleared });
+    const failed = clear ? (await clearLocalAccountData(phase.scope, phase.uid)).failed : [];
+    setPhase({ ...phase, cleanup: clear ? 'cleared' : 'kept', phoneCleared, failed });
   };
 
   const reauthFields = (
@@ -251,9 +275,10 @@ export default function AccountDeletion() {
           <div className={styles.cleanup}>
             <h3>이 기기에 남은 데이터</h3>
             <p>{android
-              ? '이 휴대폰의 위젯 캐시, 보내지 못한 작업, 기기 ID, 이 앱 화면의 저장 데이터가 남아 있습니다. 지울까요?'
-              : '이 브라우저에 남은 화면 설정, 오프라인 대기열, 시세 키 저장소 같은 사이트 데이터가 있습니다. 지울까요?'}
-            {' '}다른 기기(그뚠뎃·그뚠앱)는 그 기기에서 확인한 뒤 지웁니다.</p>
+              ? '이 휴대폰에 이 계정의 위젯 캐시, 보내지 못한 작업, 기기 번호와 이 앱 화면에 저장한 이 계정의 그뚠 기록이 남아 있습니다. 지울까요?'
+              : '이 브라우저에 이 계정의 그뚠 기록 사본(메모·할 일 대기열, 대시보드 앱 목록, 계산기·낙서장, 시세 키 저장소)이 남아 있습니다. 지울까요?'}
+            {phase.scope === 'account' ? ' 다른 사이트에서 이 계정으로 저장한 이 브라우저의 기록도 함께 지웁니다.' : ''}
+            {' '}다른 계정, 게스트 기록과 화면 설정은 그대로 둡니다. 다른 기기의 사본은 그 기기에서 지웁니다(그뚠뎃의 확인 기능은 준비 중).</p>
             <div className={styles.actions}>
               <button type="button" className={styles.danger} onClick={() => void finishCleanup(true)}>이 기기에서 지우기</button>
               <button type="button" className={styles.secondary} onClick={() => void finishCleanup(false)}>남겨 두기</button>
@@ -263,8 +288,10 @@ export default function AccountDeletion() {
           <p className={styles.hint}>이 기기의 데이터를 정리하는 중입니다.</p>
         ) : (
           <p className={styles.hint}>
-            {phase.cleanup === 'cleared' ? '이 기기의 데이터를 지웠습니다.' : '이 기기의 데이터는 남겨 두었습니다. 브라우저·앱 설정에서 언제든 지울 수 있습니다.'}
-            {phone === false ? ' 이 앱 버전은 위젯 데이터 정리를 지원하지 않습니다. 앱을 업데이트하거나 로그아웃하면 위젯 캐시가 지워집니다.' : ''}
+            {phase.cleanup === 'kept' ? '이 기기의 데이터는 남겨 두었습니다. 브라우저·앱 설정에서 언제든 지울 수 있습니다.'
+              : phase.failed.length ? `이 기기의 데이터 일부를 지우지 못했습니다(${phase.failed.join(', ')}). 브라우저 설정의 사이트 데이터 삭제로 지울 수 있습니다.`
+                : '이 기기의 데이터를 지웠습니다.'}
+            {phone === false ? ' 이 휴대폰의 위젯 데이터는 지우지 못했습니다(이전 앱 버전이거나 정리에 실패). 앱을 업데이트한 뒤 앱 설정의 데이터 삭제로 지울 수 있습니다.' : ''}
           </p>
         )}
         <p><Link className={styles.link} href="/propig" prefetch={false}>그뚠웹으로</Link></p>

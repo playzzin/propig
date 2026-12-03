@@ -16,6 +16,7 @@ import {
     requireMethod,
     requireUser,
 } from './hostingCommon';
+import { readDeletionLock } from '../accountDeletionLock';
 import { enforceUserRateLimit, fetchExternalHttpUrl, normalizeExternalHttpUrl } from './security';
 import { getHostingAiRuntime, runOpenRouterText } from './hostingAiRuntime';
 import { db } from '../firestore';
@@ -311,7 +312,12 @@ async function reserveImageOperation(uid: string, payload: z.infer<typeof Genera
     return { key, cached: durableCached };
 }
 
-async function finishImageOperation(key: string, status: 'completed' | 'failed' | 'uncertain', response?: ImageGenerationResponse) {
+async function finishImageOperation(key: string, status: 'completed' | 'failed' | 'uncertain', generated?: ImageGenerationResponse) {
+    // A late result for an account being deleted (or a reservation the deletion already moved to the cost ledger)
+    // settles the cost only: no result, chunks, file or memory cache (docs/account-deletion.md).
+    const reservation = await db.collection('aiOperationReservations').doc(key).get();
+    if (!reservation.exists) return;
+    const response = await readDeletionLock(db, reservation.get('uid')) === 'account' ? undefined : generated;
     const serializedResponse = response ? Buffer.from(JSON.stringify(response), 'utf8') : null;
     const responseBytes = serializedResponse?.byteLength || 0;
     const durableResult = status === 'completed' && response && responseBytes <= IMAGE_DURABLE_RESULT_MAX_BYTES ? response : undefined;
@@ -347,9 +353,13 @@ async function finishImageOperation(key: string, status: 'completed' | 'failed' 
     const operationReference = db.collection('aiOperationReservations').doc(key);
     await db.runTransaction(async (transaction) => {
         const operationSnapshot = await transaction.get(operationReference);
+        if (!operationSnapshot.exists) return;
         const operation = operationSnapshot.data() || {};
         // An old finisher may arrive after manual review; never overwrite that terminal fence.
         if (operation.status === 'reconciled' || operation.costReconciliation) return;
+        if (response && await readDeletionLock(db, operation.uid, transaction) === 'account') {
+            throw new ApiError(409, '계정 삭제가 진행 중이라 결과를 저장하지 않습니다.');
+        }
         if (operation.budgetSettled) {
             transaction.set(operationReference, { status, ...(durableResult ? { result: durableResult } : {}), ...(resultChunkCount ? { resultChunkCount, resultSha256 } : {}), ...(resultStoragePath ? { resultStoragePath, resultSha256 } : {}), ...(resultChunkCount || resultStoragePath ? { resultExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) } : {}), updatedAt: new Date() }, { merge: true });
             return;
@@ -360,8 +370,8 @@ async function finishImageOperation(key: string, status: 'completed' | 'failed' 
         const budgetReference = db.collection('aiDailyBudgets').doc(imageBudgetKey(uid, budgetDate));
         const budgetSnapshot = await transaction.get(budgetReference);
         const budget = budgetSnapshot.data() || {};
-        const metadata = response?.metadata && typeof response.metadata === 'object'
-            ? response.metadata as Record<string, unknown>
+        const metadata = generated?.metadata && typeof generated.metadata === 'object'
+            ? generated.metadata as Record<string, unknown>
             : {};
         const reportedCost = Number(metadata.costUsd);
         const chargedUsd = status === 'failed'
@@ -1492,3 +1502,6 @@ export async function handleGenerateProjectBoardContent(req: Request, res: Respo
         content: { [responseKey]: html },
     });
 }
+
+/** For scripts/verify-account-deletion-emulator.mjs: late results while an account is being deleted. */
+export const accountDeletionTestHooks = { finishImageOperation };

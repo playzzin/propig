@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
 import { StickyNoteColorSchema, StickyNoteSchema, type StickyNote } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH } from '@/utils/smartMemo';
+import { applyGeuttunReset } from '../../_lib/geuttunResetGuard';
 
 export const memoJournalChanged = 'geuttun-local-memos-changed';
 const fields = ['content', 'color', 'isArchived', 'isPinned'] as const;
@@ -217,6 +218,9 @@ async function send(uid: string, row: MemoRow, authorized: () => boolean): Promi
 
 export async function syncLocalMemos(uid: string, authorized: () => boolean, retryId?: string): Promise<void> {
   if (!uid || !authorized() || !navigator.locks) return;
+  // Memos queued before a 그뚠 reset (그뚠 데이터만 지우기) are never uploaded; an unreadable generation means no upload now.
+  const reset = await applyGeuttunReset(uid, () => readLocalMemos(uid).some(row => row.pending)).catch(() => null);
+  if (reset !== false) return;
   await navigator.locks.request(prefix(uid) + 'sync', { ifAvailable: true }, async lock => {
     if (!lock || !authorized()) return;
     const pending = readLocalMemos(uid).filter(row => row.pending && (!row.conflict || retryId === row.note.id));

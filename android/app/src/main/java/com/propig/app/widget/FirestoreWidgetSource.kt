@@ -127,6 +127,13 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
         ).await()
     }
 
+    override suspend fun geuttunResetAt(uid: String): Long? {
+        val snapshot = timed(READ_TIMEOUT) {
+            user(uid).collection("accountState").document("geuttunReset").get(com.google.firebase.firestore.Source.SERVER).await()
+        }
+        return snapshot.getTimestamp("resetAt")?.toDate()?.time
+    }
+
     override suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String) = write {
         val ref = user(uid).collection("stickyNotes").document(memoId)
         // A receipt per queue entry, committed with the memo, makes a retry after a lost reply a no-op while a

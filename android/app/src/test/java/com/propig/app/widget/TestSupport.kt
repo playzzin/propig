@@ -88,6 +88,10 @@ class FakeSource : WidgetDataSource {
         receipts += actionId
         reply()
     }
+
+    /** `accountState/geuttunReset.resetAt`; null until a test resets 그뚠 data. */
+    var resetAt: Long? = null
+    override suspend fun geuttunResetAt(uid: String): Long? = network().let { resetAt }
 }
 
 object TestGraph {
@@ -113,6 +117,7 @@ object TestGraph {
         source.watchlist = MarketLogic.watchlist(null); source.watchlistReads = 0; source.duringWatchlistRead = null
         source.watchlistRevision = 0; source.watchlistFromCache = false
         source.listForRead = null; source.readGate = null
+        source.resetAt = null
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }
         WidgetGraph.clock = { NOW }

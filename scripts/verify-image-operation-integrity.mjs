@@ -25,17 +25,20 @@ for (const file of files) {
   function fixture() {
     const docs = new Map(), blobs = new Map();
     const stats = { writes: 0, providerAdmissions: 0 };
-    const ref = key => ({ key, collection: name => collection(`${key}/${name}`), get: async () => ({ data: () => docs.get(key) }) });
+    const ref = key => ({ key, collection: name => collection(`${key}/${name}`), get: async () => ({ exists: docs.has(key), data: () => docs.get(key), get: field => docs.get(key)?.[field] }) });
     const collection = name => ({ doc: id => ref(`${name}/${id}`) });
     const db = { collection, runTransaction: async callback => {
       const staged = [];
-      const result = await callback({ get: async r => ({ exists: docs.has(r.key), data: () => docs.get(r.key) }), set: (r, data, opts) => staged.push([r.key, data, opts]) });
+      const result = await callback({ get: async r => ({ exists: docs.has(r.key), data: () => docs.get(r.key), get: field => docs.get(r.key)?.[field] }), set: (r, data, opts) => staged.push([r.key, data, opts]) });
       for (const [key, data, opts] of staged) { docs.set(key, opts?.merge ? { ...docs.get(key), ...data } : data); stats.writes++; }
       return result;
     }, batch: () => { const staged = []; return { set: (r, data) => staged.push([r.key, data]), commit: async () => { for (const [key, data] of staged) { docs.set(key, data); stats.writes++; } } }; } };
     const admin = { storage: () => ({ bucket: () => ({ file: p => ({ save: async b => blobs.set(p, b), download: async () => { assert(blobs.has(p)); return [blobs.get(p)]; } }) }) }) };
     class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } }
-    const context = vm.createContext({ readImageBudgetLimit: budgetModule.exports.readImageBudgetLimit, createHash, gzipSync, gunzipSync, Buffer, Date, process: { env: {} }, db, adminDb: db, admin, firebaseAdmin: admin, ApiError });
+    // Account deletion lock (functions/src/accountDeletionLock.ts): 'account' while fixture.lock is set.
+    const lock = { scope: null };
+    const readDeletionLock = async () => lock.scope;
+    const context = vm.createContext({ readImageBudgetLimit: budgetModule.exports.readImageBudgetLimit, readDeletionLock, createHash, gzipSync, gunzipSync, Buffer, Date, process: { env: {} }, db, adminDb: db, admin, firebaseAdmin: admin, ApiError });
     vm.runInContext(js + '\nglobalThis.api = { reserveImageOperation, finishImageOperation, imageOperationKey, imageRequestFingerprint, imageBudgetDate, imageBudgetKey, completedImageResults };', context);
     const api = context.api, uid = 'fixture-user';
     const payload = { operationId: '11111111-1111-4111-8111-111111111111', prompt: 'A', numberOfImages: 1 };
@@ -52,9 +55,13 @@ for (const file of files) {
       assert.equal(JSON.stringify([...docs]), before); assert.equal(stats.writes, writes); assert.equal(stats.providerAdmissions, admissions);
     };
     const policy = dailyLimitUsd => docs.set(`aiBudgetPolicies/${budgetModule.exports.imageBudgetPolicyKey(uid)}`, { uid, dailyLimitUsd, revision: 'a'.repeat(64), updatedAt: new Date(), updatedBy: 'fixture-admin' });
-    return { ...api, docs, stats, payload, key, opPath, budgetPath, seed, reserve, conflict, policy };
+    return { ...api, docs, stats, payload, key, opPath, budgetPath, seed, reserve, conflict, policy, lock };
   }
   const cases = [
+    ...(file.startsWith('functions/') ? [
+      ['account being deleted: the result is not stored, the cost is settled', async f => { await f.reserve(); f.lock.scope = 'account'; await f.finishImageOperation(f.key, 'completed', { success: true, images: [{ url: 'x' }], metadata: { costUsd: 0.5 } }); const op = f.docs.get(f.opPath); assert.equal(op.status, 'completed'); assert.equal(op.result, undefined); assert.equal(op.chargedUsd, 0.5); assert.equal(f.completedImageResults.size, 0); }],
+      ['reservation already removed by the deletion: a late finisher writes nothing', async f => { await f.reserve(); f.docs.delete(f.opPath); const writes = f.stats.writes; await f.finishImageOperation(f.key, 'completed', { success: true }); assert.equal(f.docs.has(f.opPath), false); assert.equal(f.stats.writes, writes); }],
+    ] : []),
     ['zero policy blocks paid admission', async f => { f.policy(0); await assert.rejects(f.reserve); assert.equal(f.stats.writes, 0); assert.equal(f.stats.providerAdmissions, 0); }],
     ['custom policy below reservation blocks admission', async f => { f.policy(0.5); await assert.rejects(f.reserve); assert.equal(f.stats.writes, 0); assert.equal(f.stats.providerAdmissions, 0); }],
     ['malformed policy fails closed', async f => { f.policy('bad'); await assert.rejects(f.reserve); assert.equal(f.stats.writes, 0); assert.equal(f.stats.providerAdmissions, 0); }],

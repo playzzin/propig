@@ -33,6 +33,7 @@ import {
     type StoredVideoRenderMetadata,
 } from './outputDurability';
 import { db } from '../firestore';
+import { readDeletionLock } from '../accountDeletionLock';
 
 const FUNCTION_VIDEO_PROVIDER_POLL_WINDOW_MS = 4 * 60 * 1000;
 
@@ -301,7 +302,9 @@ async function updateJob(jobId: string, data: Partial<VideoStudioJobDoc> & Recor
         const snapshot = await transaction.get(jobRef);
         if (!snapshot.exists) throw new VideoStudioWorkerError(404, 'The selected job no longer exists.');
         const current = snapshot.data() as VideoStudioJobDoc;
-        if (current.status === 'canceled' || current.cancelRequestedAt) {
+        // An account deletion stops the job like a cancel request (accountDeletionLocks, read in this transaction).
+        const deleting = await readDeletionLock(db, current.userId, transaction) === 'account';
+        if (current.status === 'canceled' || current.cancelRequestedAt || deleting) {
             if (current.status !== 'canceled') transaction.update(jobRef, canceledJobUpdate());
             return true;
         }
@@ -532,6 +535,10 @@ async function claimJob(jobId: string): Promise<{ id: string; data: VideoStudioJ
         if (job.cancelRequestedAt) {
             throw new VideoStudioWorkerError(409, 'Cancellation has already been requested for this job.');
         }
+        // Same transaction as the deletion lock: a job cannot start once its account's deletion has begun.
+        if (await readDeletionLock(db, job.userId, transaction) === 'account') {
+            throw new VideoStudioWorkerError(409, '계정 삭제가 진행 중이라 작업을 시작하지 않습니다.');
+        }
 
         const projectSnapshot = await transaction.get(db.collection('video_studio_projects').doc(job.projectId));
         if (!projectSnapshot.exists) {
@@ -695,6 +702,9 @@ async function createClipRecord(params: {
         const project = projectDoc.data() as VideoStudioProjectDoc;
         if (project.userId !== params.userId) {
             throw new VideoStudioWorkerError(403, 'You do not have permission to add clips to this project.');
+        }
+        if (await readDeletionLock(db, params.userId, transaction) === 'account') {
+            throw new VideoStudioWorkerError(409, '계정 삭제가 진행 중이라 결과를 저장하지 않습니다.');
         }
 
         const existingClip = existingClipDoc.exists ? existingClipDoc.data() as VideoStudioClipDoc : null;

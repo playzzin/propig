@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SnapshotMetadata } from 'firebase/firestore';
 import { auth, ensureFirestorePersistence } from '@/firebase/config';
+import { applyGeuttunReset } from '../../_lib/geuttunResetGuard';
 import {
   readTodoWidgetCache, setTodoWidgetCacheRevoked, todoWidgetCacheRevoked, todoListService,
   type DesktopTodoChange, type DesktopTodoResult, type TodoCategoryOption, type TodoTask,
@@ -257,6 +258,8 @@ function startSync(uid: string, signal: AbortSignal, report: (connection: Connec
         const next = state.pending[0];
         if (!active() || state.revoked) break;
         if (!next) continue;
+        // Changes queued before a 그뚠 reset (그뚠 데이터만 지우기) are never replayed (geuttunResetGuard).
+        if (await applyGeuttunReset(uid, () => state.pending.length > 0)) break;
         report('sending');
         const result = await todoListService.replayDesktopChange(uid, state.clientId, next.sequence, next.change, active);
         if (!active()) break;

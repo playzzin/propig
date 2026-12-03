@@ -17,7 +17,7 @@ export type DeletionJob = {
 };
 
 export type DeletionErrorReason =
-  | 'reauth-required' | 'another-request' | 'scope-mismatch' | 'account-not-found' | 'signed-out' | 'unavailable';
+  | 'reauth-required' | 'another-request' | 'scope-mismatch' | 'account-not-found' | 'account-changed' | 'signed-out' | 'unavailable';
 
 export class AccountDeletionError extends Error {
   constructor(public readonly reason: DeletionErrorReason, message: string) {
@@ -89,26 +89,34 @@ function deletionError(error: unknown): AccountDeletionError {
   if (reason === 'another-request') return new AccountDeletionError(reason, '이미 진행 중인 삭제 요청이 있습니다. 화면을 새로 고쳐 이어서 진행해 주세요.');
   if (reason === 'scope-mismatch') return new AccountDeletionError(reason, '진행 중인 요청과 삭제 방식이 다릅니다. 화면을 새로 고쳐 주세요.');
   if (reason === 'account-not-found') return new AccountDeletionError(reason, '이미 삭제된 계정입니다.');
+  if (reason === 'account-changed') return new AccountDeletionError(reason, '삭제를 확인한 계정과 지금 로그인한 계정이 다릅니다. 화면을 새로 고쳐 주세요.');
   if (code === 'functions/unauthenticated') return new AccountDeletionError('signed-out', '로그인이 필요합니다.');
   return new AccountDeletionError('unavailable', '삭제 서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
 }
 
-async function callDeletion<T>(data: Record<string, unknown>): Promise<T> {
-  const [{ asiaNortheastFunctions }, { httpsCallable }] = await Promise.all([
-    import('@/firebase/functions'), import('firebase/functions'),
+/**
+ * Every call names the account the screen confirmed ([expectedUid]); the server refuses a different signed-in
+ * account, and this side refuses before sending when the session already changed (another tab).
+ */
+async function callDeletion<T>(expectedUid: string, data: Record<string, unknown>): Promise<T> {
+  const [{ asiaNortheastFunctions }, { httpsCallable }, { auth }] = await Promise.all([
+    import('@/firebase/functions'), import('firebase/functions'), import('@/firebase/config'),
   ]);
+  if (auth.currentUser?.uid !== expectedUid) {
+    throw new AccountDeletionError('account-changed', '삭제를 확인한 계정과 지금 로그인한 계정이 다릅니다. 화면을 새로 고쳐 주세요.');
+  }
   // The function may work for up to nine minutes before it hands back `running`.
   const call = httpsCallable<Record<string, unknown>, T>(asiaNortheastFunctions, 'accountDeletion', { timeout: 570_000 });
   try {
-    return (await call(data)).data;
+    return (await call({ ...data, expectedUid })).data;
   } catch (error) {
     throw deletionError(error);
   }
 }
 
 /** The signed-in account's open request (to continue it after a reload), or null. */
-export async function loadDeletionJob(): Promise<DeletionJob | null> {
-  const result = await callDeletion<{ job: DeletionJob | null }>({ op: 'status' });
+export async function loadDeletionJob(uid: string): Promise<DeletionJob | null> {
+  const result = await callDeletion<{ job: DeletionJob | null }>(uid, { op: 'status' });
   return result?.job ?? null;
 }
 
@@ -118,55 +126,8 @@ export function newRequestId(): string {
 }
 
 /** One call: starts or continues the request. The caller repeats while the result is running or waiting. */
-export function runDeletion(scope: DeletionScope, requestId: string): Promise<DeletionJob> {
-  return callDeletion<DeletionJob>({ op: 'start', scope, requestId, confirmation: DELETION_CONFIRMATION });
+export function runDeletion(uid: string, scope: DeletionScope, requestId: string): Promise<DeletionJob> {
+  return callDeletion<DeletionJob>(uid, { op: 'start', scope, requestId, confirmation: DELETION_CONFIRMATION });
 }
 
-/** localStorage keys of 그뚠 (dashboard, memo, habit, todo, bucket list, market, PC widgets). */
-const GEUTTUN_KEY = /^(propig|geuttun|dashboard|habit|todo|memo|sticky|bucket|market|pc-?widget)/i;
-
-function deleteDatabase(name: string): Promise<void> {
-  return new Promise(resolve => {
-    try {
-      const request = indexedDB.deleteDatabase(name);
-      const done = () => resolve();
-      request.onsuccess = done;
-      request.onerror = done;
-      // An open connection (for example Firestore's cache in another tab) blocks the delete; do not wait for it.
-      request.onblocked = done;
-      setTimeout(done, 3000);
-    } catch {
-      resolve();
-    }
-  });
-}
-
-/**
- * Removes what this browser keeps for the account. Whole account: every site storage of this origin (after the
- * sign-out). 그뚠 only: 그뚠 keys, keys holding the uid and the market key store.
- */
-export async function clearBrowserData(scope: DeletionScope, uid: string): Promise<void> {
-  const remove = (storage: Storage, all: boolean) => {
-    try {
-      if (all) {
-        storage.clear();
-        return;
-      }
-      const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index)).filter((key): key is string => Boolean(key));
-      for (const key of keys) if (GEUTTUN_KEY.test(key) || key.includes(uid)) storage.removeItem(key);
-    } catch {
-      // Storage can be unavailable (private mode); nothing to clear then.
-    }
-  };
-  remove(localStorage, scope === 'account');
-  remove(sessionStorage, scope === 'account');
-  if (typeof indexedDB === 'undefined') return;
-  if (scope === 'geuttun') {
-    await deleteDatabase('geuttun-market');
-    return;
-  }
-  const names = typeof indexedDB.databases === 'function'
-    ? (await indexedDB.databases().catch(() => [])).map(database => database.name).filter((name): name is string => Boolean(name))
-    : ['geuttun-market', 'firebaseLocalStorageDb'];
-  await Promise.all(names.map(deleteDatabase));
-}
+export { clearLocalAccountData, type LocalCleanup } from '../_lib/geuttunLocalData';

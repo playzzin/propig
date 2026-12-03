@@ -23,6 +23,13 @@ interface WidgetDataSource {
     suspend fun setHabitChecked(uid: String, date: String, habitId: String, checked: Boolean)
     /** [actionId] is the queue entry's ID: a retry of the same entry must not add the line twice. */
     suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String)
+
+    /**
+     * `users/{uid}/accountState/geuttunReset.resetAt` (ms) read from the server, or null when 그뚠 data was never
+     * reset (docs/account-deletion-device-contract.md 2.2). Throws when it cannot be read. Test sources that do not model
+     * resets keep the default.
+     */
+    suspend fun geuttunResetAt(uid: String): Long? = null
 }
 
 /** One of our own deadlines passed. Unlike a cancelled job this is retried later like any network error. */

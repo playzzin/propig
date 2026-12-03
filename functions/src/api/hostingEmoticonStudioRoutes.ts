@@ -4,6 +4,7 @@ import type { Request } from 'firebase-functions/v2/https';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { ApiError, db, parseJson, requireAccess, requireMethod } from './hostingCommon';
+import { readDeletionLock } from '../accountDeletionLock';
 import { enforceUserRateLimit } from './security';
 import { getHostingAiRuntime, runOpenRouterText } from './hostingAiRuntime';
 import { defaultImageBudgetLimit, imageDailyBudgetKey, readImageBudgetLimit } from './imageBudgetOperations';
@@ -176,7 +177,15 @@ async function reserve(uid: string, operationId: string, requestFingerprint: str
 }
 
 async function finish(uid: string, operationId: string, status: 'completed' | 'failed' | 'uncertain', result?: Preset, metadata?: { costUsd: number | null; modelUsed: string }) {
-    await operationRef(uid, operationId).set({ status, ...(result ? { result } : {}), ...(metadata || {}), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    const ref = operationRef(uid, operationId);
+    await db.runTransaction(async (transaction) => {
+        const snapshot = await transaction.get(ref);
+        // The account deletion moved this reservation to the cost ledger: nothing to update.
+        if (!snapshot.exists) return;
+        // While the account is being deleted only the cost and status are recorded, never the generated plan.
+        const keepResult = result && await readDeletionLock(db, uid, transaction) !== 'account';
+        transaction.set(ref, { status, ...(keepResult ? { result } : {}), ...(metadata || {}), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    });
 }
 
 export async function handleEmoticonAnimationPlan(req: Request, res: Response): Promise<void> {

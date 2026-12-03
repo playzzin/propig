@@ -1,11 +1,17 @@
 // Account deletion (Google Play policy, release checklist A7). Scope and retention:
 // docs/account-data-inventory.md, owner decision 2026-12-03, shared list in ./shared/accountDeletionCatalog.
 //
-// Order: drain in-flight work → delete/anonymize documents → delete Storage files → delete the Auth user
-// (whole account only). The job document `accountDeletions/{uidHash}` records the stage; every step queries by
-// the uid again, so running the same request again continues where it stopped. A finished request leaves
-// `accountDeletionRecords/{sha256(uidHash:requestId)}` with the uid hash and times only, so the same request sent
-// twice answers "completed" without doing anything.
+// Order: lock writes → drain in-flight work → delete/anonymize documents → delete Storage files → record that the
+// server will finish → delete the Auth user (whole account only) → completion record.
+// - The job document `accountDeletions/{uidHash}` records the stage and the run that owns it (`runId`, lease).
+//   Every write of a run checks it still owns the job, so a replaced run never overwrites the newer one.
+// - Every step queries by the uid again, so running the same request again continues where it stopped.
+// - Before the Auth user is deleted the job switches to `phase: 'finishing'` with the uid; if the call dies after
+//   that, the hourly maintenance finishes it (the signed-in user cannot come back once Auth is gone).
+// - `accountDeletionLocks/{uid}` (./accountDeletionLock) blocks client and server writes from the claim on. A whole
+//   account stays locked until the post-deletion sweep has run the full deletion list once more.
+// - A finished request leaves `accountDeletionRecords/{sha256(uidHash:scope:requestId)}` with the uid hash and times
+//   only, so the same request (same scope) sent twice answers "completed" without doing anything.
 //
 // This module takes its Firestore, Storage and Auth handles as arguments so the emulator checks can run it.
 import { createHash, randomUUID } from 'node:crypto';
@@ -14,15 +20,18 @@ import {
     type CollectionReference, type DocumentData, type DocumentReference, type Firestore, type Query,
     type QueryDocumentSnapshot, type WriteBatch,
 } from 'firebase-admin/firestore';
+import { DELETION_LOCKS, deletionLockRef } from './accountDeletionLock';
 import {
-    ACCOUNT_STORAGE_PREFIXES, ACCOUNT_TOP_LEVEL_DELETE, CONTINUE_WINDOW_SECONDS, DELETED_USER, GEUTTUN_USER_COLLECTIONS,
-    REAUTH_MAX_AGE_SECONDS, RETENTION, stagesFor, type DeletionScope, type DeletionStage, type RetentionKind,
+    ACCOUNT_STORAGE_PREFIXES, ACCOUNT_TOP_LEVEL_DELETE, AI_COST_LEDGER, CONTINUE_WINDOW_SECONDS, DELETED_USER,
+    GEUTTUN_USER_COLLECTIONS, REAUTH_MAX_AGE_SECONDS, RETENTION, stagesFor,
+    type DeletionScope, type DeletionStage, type RetentionKind,
 } from './shared/accountDeletionCatalog';
 
 export const DELETION_JOBS = 'accountDeletions';
 export const DELETION_RECORDS = 'accountDeletionRecords';
 /** Emulator-only fault injection (see `functions/src/accountDeletionFunctions.ts`). */
 export const DELETION_TEST_FAULTS = 'accountDeletionTestFaults';
+export { DELETION_LOCKS };
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -38,8 +47,6 @@ const WAIT_SECONDS = 15;
 const PAGE = 300;
 const TERMINAL_VIDEO_STATUSES = new Set(['completed', 'failed', 'canceled']);
 const ACTIVE_VIDEO_STATUSES = new Set(['running', 'uploading']);
-/** Fields of an AI operation reservation that hold generated content or request text (cost fields stay). */
-const RESERVATION_CONTENT_FIELDS = ['result', 'resultChunkCount', 'prompt', 'request', 'input', 'output', 'plan', 'payload'];
 
 export type DeletionStatus = 'completed' | 'running' | 'waiting' | 'failed';
 export type DeletionResult = {
@@ -59,6 +66,8 @@ export type DeletionAuth = {
     getUser(uid: string): Promise<{ uid: string; email?: string | null }>;
     deleteUser(uid: string): Promise<void>;
 };
+/** Fault points for the emulator checks: a stage, or `complete` (after the Auth user is deleted). */
+export type DeletionFaultPoint = DeletionStage | 'complete';
 export type DeletionDeps = {
     db: Firestore;
     bucket: () => DeletionBucket;
@@ -66,13 +75,13 @@ export type DeletionDeps = {
     now?: () => number;
     /** Wall time one call may spend before it hands back `running` (the client calls again). */
     budgetMs?: number;
-    /** Emulator checks only: throws to simulate a failure at the start of [stage]. */
-    fault?: (uidHash: string, stage: DeletionStage) => Promise<void>;
+    /** Emulator checks only: throws to simulate a failure at [point]. */
+    fault?: (uidHash: string, point: DeletionFaultPoint) => Promise<void>;
 };
 
 export class DeletionRequestError extends Error {
     constructor(
-        public readonly reason: 'reauth-required' | 'scope-mismatch' | 'another-request' | 'account-not-found',
+        public readonly reason: 'reauth-required' | 'scope-mismatch' | 'another-request' | 'account-not-found' | 'account-changed',
         message: string,
     ) {
         super(message);
@@ -82,15 +91,25 @@ export class DeletionRequestError extends Error {
 
 /** Not an error: the time budget of this call ran out between two idempotent steps. */
 class Continue extends Error {}
+/** Another run claimed the job (this one's lease ran out): stop without writing. */
+class LeaseLost extends Error {}
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 /** The irreversible uid value kept in deletion jobs and records. */
 export const deletionUidHash = (uid: string) => sha256('propig-account-deletion:v1\0' + uid);
-export const deletionRecordId = (uidHash: string, requestId: string) => sha256(uidHash + ':' + requestId);
+/** The record of one request in one scope; the same request ID in the other scope is a different record. */
+export const deletionRecordId = (uidHash: string, requestId: string, scope: DeletionScope) =>
+    sha256(uidHash + ':' + scope + ':' + requestId);
 /** Same digest as functions/src/habitDesktopAuth.ts `digest`. */
 const desktopAccountKey = (uid: string) => createHash('sha256').update(uid).digest('base64url');
 /** Same key as functions/src/api/imageBudgetOperations.ts `imageBudgetPolicyKey`. */
 const budgetPolicyKey = (uid: string) => sha256(uid);
+/** Same path as functions/src/api/hostingGenerationRoutes.ts `finishImageOperation`. */
+const operationResultPath = (operationKey: string) => `ai-operation-results/${sha256(operationKey)}.json.gz`;
+/** Ledger entries get an ID that no longer leads back to the reservation key, budget key or uid. */
+const ledgerId = (sourcePath: string) => sha256('propig-ai-cost-ledger:v1\0' + sourcePath);
+/** Same key as functions/src/api/onboardingInvitations.ts `rateLimit`. */
+const ONBOARDING_OPERATIONS = ['create', 'reissue', 'accept'];
 
 export const retentionExpiry = (kind: RetentionKind, from: number) => Timestamp.fromMillis(from + RETENTION[kind].days * DAY);
 
@@ -121,10 +140,22 @@ function asJob(data: DocumentData | undefined): Job | null {
     };
 }
 
+const millis = (value: unknown) =>
+    value instanceof Timestamp ? value.toMillis() : value instanceof Date ? value.getTime() : typeof value === 'number' ? value : 0;
+const pick = (data: DocumentData, fields: Record<string, 'string' | 'number' | 'boolean' | 'time'>) => {
+    const out: DocumentData = {};
+    for (const [field, type] of Object.entries(fields)) {
+        const value = data[field];
+        if (type === 'time' ? (value instanceof Timestamp || value instanceof Date) : typeof value === type) out[field] = value;
+    }
+    return out;
+};
+
 export function createAccountDeletion(deps: DeletionDeps) {
     const { db } = deps;
     const now = deps.now ?? Date.now;
     const budgetMs = deps.budgetMs ?? 7 * MINUTE;
+    const unlimited = () => undefined;
 
     async function commitInBatches(docs: QueryDocumentSnapshot[], apply: (batch: WriteBatch, doc: QueryDocumentSnapshot) => void) {
         for (let index = 0; index < docs.length; index += PAGE) {
@@ -154,17 +185,16 @@ export function createAccountDeletion(deps: DeletionDeps) {
     const updateWhere = (query: Query, values: DocumentData, check: () => void) =>
         drainQuery(query, docs => commitInBatches(docs, (batch, doc) => batch.update(doc.ref, values)), check);
 
-    /** `devices` keeps the control tower's removeDevice order: requests, slots and displays before the widgets and the device. */
+    /**
+     * `devices` keeps the control tower's removeDevice order: requests, slots and displays before the widgets and the
+     * device. `listDocuments` also returns device IDs whose parent document is gone but whose widgets remain.
+     */
     async function deleteDevices(uid: string, check: () => void) {
         const devices = db.collection('users').doc(uid).collection('devices');
-        for (;;) {
-            const snapshot = await devices.limit(50).get();
-            if (snapshot.empty) return;
-            for (const device of snapshot.docs) {
-                for (const child of ['changeRequests', 'changeSlots', 'displays']) await db.recursiveDelete(device.ref.collection(child));
-                await db.recursiveDelete(device.ref);
-                check();
-            }
+        for (const device of await devices.listDocuments()) {
+            for (const child of ['changeRequests', 'changeSlots', 'displays']) await db.recursiveDelete(device.collection(child));
+            await db.recursiveDelete(device);
+            check();
         }
     }
 
@@ -199,7 +229,8 @@ export function createAccountDeletion(deps: DeletionDeps) {
             await updateWhere(db.collection(name).where('updatedBy.uid', '==', uid), { updatedBy: anonymousActor }, check);
             await updateWhere(db.collection(name).where('createdBy.uid', '==', uid), { createdBy: anonymousActor }, check);
         }
-        // The earlier settings screen stored a name or email string in system_settings/ai.updatedBy.
+        // The earlier settings screen stored the current email string in system_settings/ai.updatedBy. A display name
+        // stored there by older versions is not matched: it is not proof of who wrote it (docs/account-deletion.md).
         for (const name of ['menuSettings', 'system_settings', 'userAccess', 'aiBudgetPolicies']) {
             await updateWhere(db.collection(name).where('updatedBy', 'in', identities), { updatedBy: DELETED_USER }, check);
         }
@@ -211,103 +242,172 @@ export function createAccountDeletion(deps: DeletionDeps) {
         await updateWhere(db.collection('onboardingInvitations').where('createdBy', '==', uid), { createdBy: DELETED_USER }, check);
     }
 
-    /** Kept records (owner decision 2026-12-03): activity log 1 year, AI cost ledger 5 years. */
-    async function anonymizeKeptRecords(uid: string, uidHash: string, at: number, check: () => void) {
+    /**
+     * Kept records (owner decision 2026-12-03). Each is rewritten from an allow-list instead of patched, so free-form
+     * fields (log summaries and metadata, AI results, request fingerprints, keys derived from the uid) do not survive.
+     * - Activity logs written by this person, and logs of admin actions on this person: 1 year.
+     * - AI cost ledger (`aiCostLedger`): new entries with amounts, model, operation and dates only; the reservations,
+     *   daily budgets and budget policy (+audit) they come from are deleted with their result chunks and files: 5 years.
+     */
+    async function anonymizeKeptRecords(uid: string, at: number, check: () => void) {
         const anonymizedAt = Timestamp.fromMillis(at);
-        await updateWhere(db.collection('activityLogs').where('actor.uid', '==', uid), {
-            'actor.uid': DELETED_USER, 'actor.email': null, userAgent: null,
-            anonymizedAt, expireAt: retentionExpiry('activityLog', at),
-        }, check);
-        // Logs of admin actions on this person (for example a role change) name them as the target.
-        await updateWhere(db.collection('activityLogs').where('target.id', '==', uid),
-            { 'target.id': DELETED_USER, 'target.label': null, 'target.path': null }, check);
+        const logExpiry = retentionExpiry('activityLog', at);
+        const logBase = (data: DocumentData) => ({
+            action: typeof data.action === 'string' ? data.action : 'unknown',
+            ...(data.createdAt instanceof Timestamp ? { createdAt: data.createdAt } : {}),
+            summary: null, metadata: {}, route: null, anonymizedAt, expireAt: logExpiry,
+        });
+        await drainQuery(db.collection('activityLogs').where('actor.uid', '==', uid), docs => commitInBatches(docs, (batch, doc) => {
+            const data = doc.data();
+            const target = (data.target && typeof data.target === 'object' ? data.target : {}) as DocumentData;
+            batch.set(doc.ref, {
+                ...logBase(data),
+                actor: { uid: DELETED_USER, email: null, role: typeof data.actor?.role === 'string' ? data.actor.role : null, isAdmin: data.actor?.isAdmin === true },
+                target: { type: typeof target.type === 'string' ? target.type : 'unknown', id: target.id === uid ? DELETED_USER : null, path: null, label: null },
+                userAgent: null,
+            });
+        }), check);
+        // Logs of admin actions on this person (for example a role change): the summary names them, so it goes too.
+        await drainQuery(db.collection('activityLogs').where('target.id', '==', uid), docs => commitInBatches(docs, (batch, doc) => {
+            const data = doc.data();
+            const actor = (data.actor && typeof data.actor === 'object' ? data.actor : {}) as DocumentData;
+            const target = (data.target && typeof data.target === 'object' ? data.target : {}) as DocumentData;
+            batch.set(doc.ref, {
+                ...logBase(data),
+                actor: pick(actor, { uid: 'string', email: 'string', role: 'string', isAdmin: 'boolean' }),
+                target: { type: typeof target.type === 'string' ? target.type : 'unknown', id: DELETED_USER, path: null, label: null },
+                userAgent: typeof data.userAgent === 'string' ? data.userAgent : null,
+            });
+        }), check);
 
-        const ledger = { uid: DELETED_USER, anonymizedAt, expireAt: retentionExpiry('aiCostLedger', at) };
-        await updateWhere(db.collection('aiDailyBudgets').where('uid', '==', uid), ledger, check);
+        const ledger = (source: string, values: DocumentData) => ({
+            source, uid: DELETED_USER, ...values, anonymizedAt, expireAt: retentionExpiry('aiCostLedger', at),
+        });
+        const ledgerRef = (path: string) => db.collection(AI_COST_LEDGER).doc(ledgerId(path));
+        await drainQuery(db.collection('aiDailyBudgets').where('uid', '==', uid), docs => commitInBatches(docs, (batch, doc) => {
+            batch.set(ledgerRef(doc.ref.path), ledger('aiDailyBudget', {
+                ...pick(doc.data(), { spentUsd: 'number', reservedUsd: 'number', limitUsd: 'number', updatedAt: 'time' }),
+                ...(typeof doc.get('date') === 'string' ? { date: doc.get('date') } : {}),
+            }));
+            batch.delete(doc.ref);
+        }), check);
         await drainQuery(db.collection('aiOperationReservations').where('uid', '==', uid), async docs => {
+            const bucket = deps.bucket();
             for (const doc of docs) {
+                const data = doc.data();
+                const reconciliation = data.costReconciliation && typeof data.costReconciliation === 'object'
+                    ? pick(data.costReconciliation, { decision: 'string', actualCostUsd: 'number', previousAccounted: 'number', at: 'time' })
+                    : null;
+                // Generated content first: chunks, the stored result file (its path follows from the key), a recorded path.
                 await db.recursiveDelete(doc.ref.collection('resultChunks'));
-                const content = Object.fromEntries(RESERVATION_CONTENT_FIELDS.map(field => [field, FieldValue.delete()]));
-                // The stored result file is removed in the storage stage; the marker finds it again after a rerun.
-                const file = typeof doc.get('resultStoragePath') === 'string' ? { accountDeletionFiles: uidHash } : {};
-                await doc.ref.update({ ...ledger, ...content, ...file });
+                const paths = new Set([operationResultPath(doc.id)]);
+                if (typeof data.resultStoragePath === 'string' && data.resultStoragePath.startsWith('ai-operation-results/')) paths.add(data.resultStoragePath);
+                for (const path of paths) await bucket.file(path).delete({ ignoreNotFound: true });
+                const batch = db.batch();
+                batch.set(ledgerRef(doc.ref.path), ledger('aiOperationReservation', {
+                    ...pick(data, {
+                        operation: 'string', status: 'string', model: 'string', modelUsed: 'string', provider: 'string',
+                        budgetDate: 'string', reservedUsd: 'number', estimatedCostUsd: 'number', chargedUsd: 'number',
+                        costUsd: 'number', budgetSettled: 'boolean', createdAt: 'time', updatedAt: 'time',
+                    }),
+                    ...(reconciliation ? { reconciliation } : {}),
+                }));
+                batch.delete(doc.ref);
+                await batch.commit();
             }
         }, check);
         const policy = db.collection('aiBudgetPolicies').doc(budgetPolicyKey(uid));
-        await updateWhere(policy.collection('audit').where('uid', '==', uid), ledger, check);
-        const snapshot = await policy.get();
-        if (snapshot.exists && snapshot.get('uid') === uid) await policy.update(ledger);
+        const policySnapshot = await policy.get();
+        const audits = await policy.collection('audit').get();
+        if (policySnapshot.get('uid') === uid || audits.docs.some(doc => doc.get('uid') === uid)) {
+            const batch = db.batch();
+            if (policySnapshot.exists) {
+                batch.set(ledgerRef(policy.path), ledger('aiBudgetPolicy', pick(policySnapshot.data() ?? {}, { dailyLimitUsd: 'number', updatedAt: 'time' })));
+            }
+            for (const audit of audits.docs) {
+                batch.set(ledgerRef(audit.ref.path), ledger('aiBudgetPolicyAudit', pick(audit.data(), {
+                    operation: 'string', at: 'time', previousDailyLimitUsd: 'number', dailyLimitUsd: 'number',
+                })));
+            }
+            await batch.commit();
+            await db.recursiveDelete(policy);
+        }
     }
 
+    /** Every top-level document and key a whole-account deletion removes (first pass and post-deletion sweep). */
     async function deleteAccountDocuments(uid: string, email: string | null, check: () => void) {
         for (const { collection, field } of ACCOUNT_TOP_LEVEL_DELETE) {
             await deleteWhere(db.collection(collection).where(field, '==', uid), check);
         }
-        const hashedLimits = [`admin-user-update-${sha256(uid)}`, `image_budget_admin_${sha256(uid)}`];
         const invitations = db.collection('onboardingInvitations');
         await deleteWhere(invitations.where('acceptedBy', '==', uid), check);
         if (email) await deleteWhere(invitations.where('email', '==', email.toLowerCase()), check);
         const batch = db.batch();
         batch.delete(db.collection('admins').doc(uid));
         batch.delete(db.collection('userAccess').doc(uid));
-        for (const id of hashedLimits) batch.delete(db.collection('serverRateLimits').doc(id));
+        // Rate limit documents keyed by a digest of the uid (the others carry a `uid` field, deleted above).
+        for (const id of [
+            `admin-user-update-${sha256(uid)}`, `image_budget_admin_${sha256(uid)}`,
+            ...ONBOARDING_OPERATIONS.map(operation => `onboarding_${operation}_${sha256(uid)}`),
+        ]) batch.delete(db.collection('serverRateLimits').doc(id));
         await batch.commit();
         await db.recursiveDelete(db.collection('users').doc(uid));
     }
 
-    async function drain(uid: string, scope: DeletionScope): Promise<number> {
-        if (scope !== 'account') return 0;
-        const at = now();
-        let active = 0;
-        const jobs = await db.collection('video_studio_jobs').where('userId', '==', uid).get();
-        for (const job of jobs.docs) {
-            const status = String(job.get('status') || '');
-            if (TERMINAL_VIDEO_STATUSES.has(status)) continue;
-            const lease = job.get('leaseExpiresAt');
-            const leaseMs = lease instanceof Timestamp ? lease.toMillis() : typeof lease === 'number' ? lease : 0;
-            if (ACTIVE_VIDEO_STATUSES.has(status) && leaseMs > at) {
-                // Same request as the studio's cancel button; the worker stops at its next safe checkpoint.
-                if (!job.get('cancelRequestedAt')) {
-                    await job.ref.update({
-                        cancelRequestedAt: FieldValue.serverTimestamp(),
-                        message: 'Cancellation requested. Processing will stop at the next safe checkpoint.',
-                    });
-                }
-                active += 1;
-                continue;
-            }
-            await job.ref.update({
-                status: 'canceled', message: 'Job canceled before processing.',
-                cancelRequestedAt: FieldValue.serverTimestamp(), canceledAt: FieldValue.serverTimestamp(),
-                leaseExpiresAt: null, nextAttemptAt: null, finishedAt: FieldValue.serverTimestamp(),
-            });
-        }
-        const reservations = await db.collection('aiOperationReservations').where('uid', '==', uid).get();
-        for (const reservation of reservations.docs) {
-            if (reservation.get('status') !== 'pending') continue;
-            const updated = reservation.get('updatedAt');
-            const updatedMs = updated instanceof Timestamp ? updated.toMillis() : typeof updated === 'number' ? updated : 0;
-            if (at - updatedMs < IN_FLIGHT_MS) active += 1;
-        }
-        return active;
-    }
-
-    async function deleteStorage(uid: string, uidHash: string, scope: DeletionScope, check: () => void) {
-        if (scope !== 'account') return;
+    async function deleteAccountFiles(uid: string, check: () => void) {
         const bucket = deps.bucket();
         for (const prefix of ACCOUNT_STORAGE_PREFIXES) {
             await bucket.deleteFiles({ prefix: prefix.replace('{uid}', uid), force: true });
             check();
         }
-        await drainQuery(db.collection('aiOperationReservations').where('accountDeletionFiles', '==', uidHash), async docs => {
-            for (const doc of docs) {
-                const path = doc.get('resultStoragePath');
-                if (typeof path === 'string' && path) await bucket.file(path).delete({ ignoreNotFound: true });
-                await doc.ref.update({
-                    resultStoragePath: FieldValue.delete(), resultSha256: FieldValue.delete(), accountDeletionFiles: FieldValue.delete(),
+    }
+
+    /** The whole-account deletion list, documents then files. The post-deletion sweep runs it again in full. */
+    async function deleteWholeAccount(uid: string, email: string | null, check: () => void) {
+        await deleteGeuttunDocuments(uid, check);
+        await anonymizeAuthorFields(uid, email, check);
+        await anonymizeKeptRecords(uid, now(), check);
+        await deleteAccountDocuments(uid, email, check);
+    }
+
+    /**
+     * Video jobs are canceled or asked to stop inside a transaction on the job, and the worker's claim refuses a
+     * locked account (videoStudio/processor.ts `claimJob`), so a job cannot start between this check and the lock.
+     */
+    async function drain(uid: string, scope: DeletionScope): Promise<number> {
+        if (scope !== 'account') return 0;
+        const at = now();
+        let active = 0;
+        const jobs = await db.collection('video_studio_jobs').where('userId', '==', uid).select().get();
+        for (const { ref } of jobs.docs) {
+            const stillActive = await db.runTransaction(async transaction => {
+                const job = await transaction.get(ref);
+                const status = String(job.get('status') || '');
+                if (!job.exists || TERMINAL_VIDEO_STATUSES.has(status)) return false;
+                if (ACTIVE_VIDEO_STATUSES.has(status) && millis(job.get('leaseExpiresAt')) > at) {
+                    // Same request as the studio's cancel button; the worker stops at its next safe checkpoint.
+                    if (!job.get('cancelRequestedAt')) {
+                        transaction.update(ref, {
+                            cancelRequestedAt: FieldValue.serverTimestamp(),
+                            message: 'Cancellation requested. Processing will stop at the next safe checkpoint.',
+                        });
+                    }
+                    return true;
+                }
+                transaction.update(ref, {
+                    status: 'canceled', message: 'Job canceled before processing.',
+                    cancelRequestedAt: FieldValue.serverTimestamp(), canceledAt: FieldValue.serverTimestamp(),
+                    leaseExpiresAt: null, nextAttemptAt: null, finishedAt: FieldValue.serverTimestamp(),
                 });
-            }
-        }, check);
+                return false;
+            });
+            if (stillActive) active += 1;
+        }
+        const reservations = await db.collection('aiOperationReservations').where('uid', '==', uid).get();
+        for (const reservation of reservations.docs) {
+            if (reservation.get('status') === 'pending' && at - millis(reservation.get('updatedAt')) < IN_FLIGHT_MS) active += 1;
+        }
+        return active;
     }
 
     async function deleteAuthUser(uid: string) {
@@ -331,14 +431,23 @@ export function createAccountDeletion(deps: DeletionDeps) {
         return { status, scope: job.scope, requestId: job.requestId, stage, stagesDone: job.stagesDone, ...(retryAfterSeconds ? { retryAfterSeconds } : {}) };
     }
 
+    const lockValues = (scope: DeletionScope, uidHash: string, requestId: string, at: number, expiresIn = JOB_IDLE_MS) => ({
+        scope, uidHash, requestId, lockedAt: Timestamp.fromMillis(at), expireAt: Timestamp.fromMillis(at + expiresIn),
+    });
+
     /**
      * Starts or continues a deletion. [authTime] is the caller's ID token `auth_time` (seconds). A new request needs
-     * a sign-in within REAUTH_MAX_AGE_SECONDS; continuing needs the same sign-in (or a newer one).
+     * a sign-in within REAUTH_MAX_AGE_SECONDS; continuing needs the same sign-in (or a newer one). [expectedUid] is
+     * the account the screen confirmed; a different signed-in account is refused.
      */
-    async function start(uid: string, input: { scope: DeletionScope; requestId: string; authTime: number }): Promise<DeletionResult> {
+    async function start(uid: string, input: { scope: DeletionScope; requestId: string; authTime: number; expectedUid: string }): Promise<DeletionResult> {
+        if (input.expectedUid !== uid) {
+            throw new DeletionRequestError('account-changed', '삭제를 확인한 계정과 지금 로그인한 계정이 다릅니다.');
+        }
         const uidHash = deletionUidHash(uid);
         const jobRef = db.collection(DELETION_JOBS).doc(uidHash);
-        const recordRef = db.collection(DELETION_RECORDS).doc(deletionRecordId(uidHash, input.requestId));
+        const recordRef = db.collection(DELETION_RECORDS).doc(deletionRecordId(uidHash, input.requestId, input.scope));
+        const lockRef = deletionLockRef(db, uid);
         const runId = randomUUID();
         const startedAt = now();
         const seconds = startedAt / 1000;
@@ -363,12 +472,16 @@ export function createAccountDeletion(deps: DeletionDeps) {
                 transaction.create(jobRef, {
                     ...created, uidHash, attempts: 1, updatedAt: startedAt, expireAt: Timestamp.fromMillis(startedAt + JOB_IDLE_MS),
                 });
+                // From here on rules and server paths refuse this account's writes (./accountDeletionLock).
+                transaction.set(lockRef, lockValues(input.scope, uidHash, input.requestId, startedAt));
                 return { kind: 'run' as const, job: created };
             }
             if (job.requestId !== input.requestId) {
                 throw new DeletionRequestError('another-request', '진행 중인 삭제 요청이 있습니다. 그 요청을 이어서 진행해 주세요.');
             }
             if (job.scope !== input.scope) throw new DeletionRequestError('scope-mismatch', '진행 중인 요청과 삭제 범위가 다릅니다.');
+            // The server finishes a request whose Auth user is already gone (maintenance); report progress only.
+            if (stored?.phase === 'finishing') return { kind: 'busy' as const, job };
             const sameSignIn = input.authTime >= job.authTime && startedAt - job.requestedAt <= CONTINUE_WINDOW_SECONDS * 1000;
             if (!freshSignIn && !sameSignIn) throw new DeletionRequestError('reauth-required', '이어서 진행하려면 다시 로그인해 본인을 확인해 주세요.');
             if (job.leaseUntil > startedAt) return { kind: 'busy' as const, job };
@@ -377,6 +490,7 @@ export function createAccountDeletion(deps: DeletionDeps) {
                 authTime: Math.max(job.authTime, input.authTime), updatedAt: startedAt,
                 expireAt: Timestamp.fromMillis(startedAt + JOB_IDLE_MS), failedStage: FieldValue.delete(),
             });
+            transaction.set(lockRef, lockValues(job.scope, uidHash, job.requestId, startedAt));
             return { kind: 'run' as const, job: { ...job, runId } };
         });
 
@@ -387,12 +501,21 @@ export function createAccountDeletion(deps: DeletionDeps) {
         return run(uid, uidHash, jobRef, recordRef, claim.job, startedAt);
     }
 
+    /** Updates the job only while [runId] still owns it. */
+    async function ownedUpdate(jobRef: DocumentReference, runId: string, values: DocumentData) {
+        await db.runTransaction(async transaction => {
+            const snapshot = await transaction.get(jobRef);
+            if (!snapshot.exists || snapshot.get('runId') !== runId) throw new LeaseLost();
+            transaction.update(jobRef, { ...values, updatedAt: now() });
+        });
+    }
+
     async function run(uid: string, uidHash: string, jobRef: DocumentReference, recordRef: DocumentReference, job: Job, startedAt: number): Promise<DeletionResult> {
         const stages = stagesFor(job.scope);
         const done = new Set(job.stagesDone);
         const check = () => { if (now() - startedAt > budgetMs) throw new Continue(); };
         let stage: DeletionStage = job.stage;
-        const progress = (values: DocumentData) => jobRef.update({ ...values, updatedAt: now() });
+        const progress = (values: DocumentData) => ownedUpdate(jobRef, job.runId, values);
         try {
             for (let index = Math.max(0, stages.indexOf(job.stage)); index < stages.length; index += 1) {
                 stage = stages[index];
@@ -405,16 +528,14 @@ export function createAccountDeletion(deps: DeletionDeps) {
                         return result({ ...job, stagesDone: [...done] }, 'waiting', stage, WAIT_SECONDS);
                     }
                 } else if (stage === 'documents') {
-                    await deleteGeuttunDocuments(uid, check);
-                    if (job.scope === 'account') {
-                        const email = await lookupEmail(uid);
-                        await anonymizeAuthorFields(uid, email, check);
-                        await anonymizeKeptRecords(uid, uidHash, now(), check);
-                        await deleteAccountDocuments(uid, email, check);
-                    }
+                    if (job.scope === 'account') await deleteWholeAccount(uid, await lookupEmail(uid), check);
+                    else await deleteGeuttunDocuments(uid, check);
                 } else if (stage === 'storage') {
-                    await deleteStorage(uid, uidHash, job.scope, check);
+                    if (job.scope === 'account') await deleteAccountFiles(uid, check);
                 } else if (stage === 'auth') {
+                    // Durable hand-over first: once Auth is gone the user cannot sign in to continue, so the hourly
+                    // maintenance finishes a job left in this phase (`finishPendingDeletions`).
+                    await progress({ phase: 'finishing', finishUid: uid, finishAfter: now() + LEASE_MS, leaseUntil: now() + LEASE_MS });
                     await deleteAuthUser(uid);
                 }
                 done.add(stage);
@@ -422,11 +543,13 @@ export function createAccountDeletion(deps: DeletionDeps) {
                 await progress({ stage: next, stagesDone: FieldValue.arrayUnion(stage), leaseUntil: now() + LEASE_MS });
                 if (index + 1 < stages.length) check();
             }
-            await complete(uid, uidHash, jobRef, recordRef, job);
+            await deps.fault?.(uidHash, 'complete');
+            await complete(uid, uidHash, jobRef, recordRef, job.runId);
             return result({ ...job, stagesDone: [...done] }, 'completed', null);
         } catch (error) {
+            if (error instanceof LeaseLost) return result({ ...job, stagesDone: [...done] }, 'running', stage, 5);
             if (error instanceof Continue) {
-                await progress({ status: 'running', stage, leaseUntil: 0 });
+                await progress({ status: 'running', stage, leaseUntil: 0 }).catch(() => undefined);
                 return result({ ...job, stagesDone: [...done] }, 'running', stage, 1);
             }
             console.error('[accountDeletion] stage failed', { uidHash, stage, code: (error as { code?: unknown })?.code ?? null });
@@ -435,81 +558,140 @@ export function createAccountDeletion(deps: DeletionDeps) {
         }
     }
 
-    async function complete(uid: string, uidHash: string, jobRef: DocumentReference, recordRef: DocumentReference, job: Job) {
-        const at = now();
-        const batch = db.batch();
-        // Owner decision 2026-12-03: the uid hash and times only.
-        batch.set(recordRef, {
-            uidHash, requestedAt: Timestamp.fromMillis(job.requestedAt), completedAt: Timestamp.fromMillis(at),
-            expireAt: retentionExpiry('deletionRecord', at),
+    /** Completion record, job and lock in one transaction owned by [runId]. */
+    async function complete(uid: string, uidHash: string, jobRef: DocumentReference, recordRef: DocumentReference, runId: string) {
+        await db.runTransaction(async transaction => {
+            const snapshot = await transaction.get(jobRef);
+            const job = asJob(snapshot.data());
+            if (!job || snapshot.get('runId') !== runId) throw new LeaseLost();
+            const at = now();
+            // Owner decision 2026-12-03: the uid hash and times only.
+            transaction.set(recordRef, {
+                uidHash, requestedAt: Timestamp.fromMillis(job.requestedAt), completedAt: Timestamp.fromMillis(at),
+                expireAt: retentionExpiry('deletionRecord', at),
+            });
+            const lockRef = deletionLockRef(db, uid);
+            if (job.scope === 'account') {
+                // Devices can write with an ID token issued before the deletion for up to an hour. The lock stays and the
+                // hourly maintenance runs the whole deletion list once more, then forgets the uid (`sweepDeletedAccounts`).
+                transaction.set(jobRef, {
+                    phase: 'sweep', uid, uidHash, requestId: job.requestId, scope: job.scope, status: 'completed',
+                    sweepAfter: at + SWEEP_DELAY_MS, completedAt: at, expireAt: Timestamp.fromMillis(at + SWEEP_EXPIRY_MS),
+                });
+                transaction.set(lockRef, lockValues('account', uidHash, job.requestId, at, SWEEP_EXPIRY_MS));
+            } else {
+                transaction.delete(jobRef);
+                transaction.delete(lockRef);
+                // Devices compare this generation with the last one they applied (docs/account-deletion-device-contract.md)
+                // and never upload work queued before it.
+                transaction.set(db.collection('users').doc(uid).collection('accountState').doc('geuttunReset'), {
+                    resetAt: Timestamp.fromMillis(at), requestId: job.requestId,
+                });
+            }
         });
-        if (job.scope === 'account') {
-            // Devices can write with an ID token issued before the deletion for up to an hour. The hourly
-            // maintenance removes those writes once, then forgets the uid (`sweepDeletedAccounts`).
-            batch.set(jobRef, {
-                phase: 'sweep', uid, uidHash, requestId: job.requestId, scope: job.scope, status: 'completed',
-                sweepAfter: at + SWEEP_DELAY_MS, completedAt: at, expireAt: Timestamp.fromMillis(at + SWEEP_EXPIRY_MS),
-            });
-        } else {
-            batch.delete(jobRef);
-            // Devices see this marker (docs/account-deletion-device-contract.md) and ask before clearing local copies.
-            batch.set(db.collection('users').doc(uid).collection('accountState').doc('geuttunReset'), {
-                resetAt: Timestamp.fromMillis(at), requestId: job.requestId,
-            });
-        }
-        await batch.commit();
     }
 
     /** The owner's current request, so the screen can continue it after a reload. */
-    async function status(uid: string): Promise<DeletionResult | null> {
+    async function status(uid: string, expectedUid: string): Promise<DeletionResult | null> {
+        if (expectedUid !== uid) throw new DeletionRequestError('account-changed', '삭제를 확인한 계정과 지금 로그인한 계정이 다릅니다.');
         const snapshot = await db.collection(DELETION_JOBS).doc(deletionUidHash(uid)).get();
         if (snapshot.get('phase') === 'sweep') return null;
         const job = asJob(snapshot.data());
         if (!job) return null;
-        const state: DeletionStatus = job.status === 'waiting' || job.status === 'failed' ? job.status : 'running';
+        const state: DeletionStatus = snapshot.get('phase') === 'finishing' ? 'running'
+            : job.status === 'waiting' || job.status === 'failed' ? job.status : 'running';
         return result(job, state, job.stage, state === 'running' ? 5 : state === 'waiting' ? WAIT_SECONDS : undefined);
     }
 
-    /** Hourly: removes what devices wrote after a whole-account deletion, then drops the uid from the job. */
-    async function sweepDeletedAccounts(): Promise<number> {
+    /**
+     * Hourly: finishes whole-account deletions whose call ended after the hand-over to `finishing` (the Auth user may
+     * already be gone). Each job is claimed like a call would, so only one runner finishes it.
+     */
+    async function finishPendingDeletions(): Promise<{ finished: number; failed: number }> {
         const at = now();
-        const due = await db.collection(DELETION_JOBS).where('phase', '==', 'sweep').limit(50).get();
+        const due = await db.collection(DELETION_JOBS).where('finishAfter', '<=', at).orderBy('finishAfter').limit(20).get();
+        let finished = 0;
+        let failed = 0;
+        for (const doc of due.docs) {
+            try {
+                const runId = randomUUID();
+                const claimed = await db.runTransaction(async transaction => {
+                    const snapshot = await transaction.get(doc.ref);
+                    if (snapshot.get('phase') !== 'finishing' || Number(snapshot.get('leaseUntil')) > now()) return null;
+                    transaction.update(doc.ref, { runId, leaseUntil: now() + LEASE_MS, updatedAt: now() });
+                    return { uid: String(snapshot.get('finishUid')), job: asJob(snapshot.data()) };
+                });
+                if (!claimed?.job || !claimed.uid) continue;
+                await deleteAuthUser(claimed.uid);
+                const uidHash = deletionUidHash(claimed.uid);
+                await complete(claimed.uid, uidHash, doc.ref,
+                    db.collection(DELETION_RECORDS).doc(deletionRecordId(uidHash, claimed.job.requestId, claimed.job.scope)), runId);
+                finished += 1;
+            } catch (error) {
+                failed += 1;
+                console.error('[accountDeletion] finishing failed', { job: doc.id, code: (error as { code?: unknown })?.code ?? null });
+            }
+        }
+        return { finished, failed };
+    }
+
+    /**
+     * Hourly: after the token window, runs the whole deletion list (documents, kept-record rewrites, files) once more for
+     * every finished whole-account deletion, then removes the lock and the job holding the uid. A job that fails stays
+     * for the next hour; the others continue.
+     */
+    async function sweepDeletedAccounts(): Promise<{ swept: number; failed: number }> {
+        const at = now();
+        const due = await db.collection(DELETION_JOBS).where('sweepAfter', '<=', at).orderBy('sweepAfter').limit(20).get();
         let swept = 0;
-        const unlimited = () => undefined;
+        let failed = 0;
         for (const job of due.docs) {
             const uid = job.get('uid');
-            if (typeof uid !== 'string' || Number(job.get('sweepAfter')) > at) continue;
-            await deleteGeuttunDocuments(uid, unlimited);
-            await deleteWhere(db.collection('serverRateLimits').where('uid', '==', uid), unlimited);
-            await db.recursiveDelete(db.collection('users').doc(uid));
-            await job.ref.delete();
-            swept += 1;
+            if (job.get('phase') !== 'sweep' || typeof uid !== 'string') continue;
+            try {
+                await deleteWholeAccount(uid, null, unlimited);
+                await deleteAccountFiles(uid, unlimited);
+                const batch = db.batch();
+                batch.delete(deletionLockRef(db, uid));
+                batch.delete(job.ref);
+                await batch.commit();
+                swept += 1;
+            } catch (error) {
+                failed += 1;
+                console.error('[accountDeletion] sweep failed', { job: job.id, code: (error as { code?: unknown })?.code ?? null });
+            }
         }
-        return swept;
+        return { swept, failed };
     }
 
     /** Deletes kept records whose retention ended (backstop for the Firestore TTL policy on `expireAt`). */
-    async function purgeExpired(): Promise<Record<string, number>> {
+    async function purgeExpired(): Promise<Record<string, number | string>> {
         const cutoff = Timestamp.fromMillis(now());
-        const counts: Record<string, number> = {};
+        const counts: Record<string, number | string> = {};
         const collections: Array<[string, boolean]> = [
-            ['activityLogs', false], ['aiDailyBudgets', false], ['aiOperationReservations', true],
-            ['aiBudgetPolicies', true], [DELETION_RECORDS, false], [DELETION_JOBS, false],
+            ['activityLogs', false], [AI_COST_LEDGER, false], ['aiDailyBudgets', false], ['aiOperationReservations', true],
+            ['aiBudgetPolicies', true], [DELETION_RECORDS, false], [DELETION_JOBS, false], [DELETION_LOCKS, false],
         ];
         for (const [name, recursive] of collections) {
-            counts[name] = 0;
-            const reference: CollectionReference = db.collection(name);
-            for (let round = 0; round < 20; round += 1) {
-                const snapshot = await reference.where('expireAt', '<=', cutoff).limit(PAGE).get();
-                if (snapshot.empty) break;
-                if (recursive) for (const doc of snapshot.docs) await db.recursiveDelete(doc.ref);
-                else await commitInBatches(snapshot.docs, (batch, doc) => batch.delete(doc.ref));
-                counts[name] += snapshot.size;
-                if (snapshot.size < PAGE) break;
+            let count = 0;
+            try {
+                const reference: CollectionReference = db.collection(name);
+                for (let round = 0; round < 20; round += 1) {
+                    const snapshot = await reference.where('expireAt', '<=', cutoff).limit(PAGE).get();
+                    if (snapshot.empty) break;
+                    if (recursive) for (const doc of snapshot.docs) await db.recursiveDelete(doc.ref);
+                    else await commitInBatches(snapshot.docs, (batch, doc) => batch.delete(doc.ref));
+                    count += snapshot.size;
+                    if (snapshot.size < PAGE) break;
+                }
+                counts[name] = count;
+            } catch (error) {
+                counts[name] = 'failed';
+                console.error('[accountDeletion] purge failed', { collection: name, code: (error as { code?: unknown })?.code ?? null });
             }
         }
         return counts;
     }
 
-    return { start, status, sweepDeletedAccounts, purgeExpired };
+    return { start, status, finishPendingDeletions, sweepDeletedAccounts, purgeExpired };
 }
