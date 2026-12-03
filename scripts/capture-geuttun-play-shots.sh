@@ -6,7 +6,8 @@
 # Network: the emulator is cut off (Wi-Fi and mobile data off) before the app is installed, and the
 # capture stops unless that is verified: no active network and no outside connection. The check is proven first:
 # while the network is still on it must fail (stop), otherwise the script exits. The capture build also carries a
-# demo Firebase project only (scripts/use-demo-android-firebase.mjs), so even an open network reaches no production.
+# demo Firebase project and a local WebView only (scripts/use-demo-android-config.mjs), so even an open network
+# reaches no production.
 # Usage: capture-geuttun-play-shots.sh <app-debug.apk> <app-debug-androidTest.apk> <out-dir>
 set -euo pipefail
 
@@ -55,39 +56,64 @@ fi
 # scripts/test-capture-geuttun-play-network.sh runs this part against a fake adb (fewer, shorter waits).
 net_tries=${GEUTTUN_PLAY_NET_TRIES:-15}
 net_sleep=${GEUTTUN_PLAY_NET_SLEEP:-2}
-# True when the device can open a TCP connection to a public address (Google and Cloudflare DNS, no app involved).
-reaches_outside() {
-  local target
-  for target in '8.8.8.8 53' '1.1.1.1 443'; do
-    if "${device[@]}" shell "toybox nc -w 5 $target </dev/null >/dev/null 2>&1"; then return 0; fi
-  done
-  return 1
-}
-# Succeeds only when the device has no active network and cannot reach outside.
-offline() {
-  local active
-  active=$(shell dumpsys connectivity | grep -m1 'Active default network:' || true)
-  if [[ "$active" != *'Active default network: none'* ]]; then
-    echo "network check: $active" >&2
-    return 1
+# One TCP probe to a public address (Google and Cloudflare DNS, no app involved). Prints one word:
+#   reachable    the connection opened
+#   unreachable  the device answered that it could not connect (no route, unreachable, refused, timeout)
+#   unknown      the probe itself failed (adb error, no nc, any other message), so nothing can be concluded
+probe() {
+  local out rc
+  out=$("${device[@]}" shell "toybox nc -w 5 $1 </dev/null 2>&1 >/dev/null; echo rc=\$?" 2>&1 | tr -d '\r') || { echo unknown; return; }
+  rc=$(grep -o 'rc=[0-9]*' <<< "$out" | tail -1 | cut -d= -f2)
+  if [[ -z $rc ]]; then echo unknown
+  elif [[ $rc == 0 ]]; then echo reachable
+  elif [[ $rc != 126 && $rc != 127 ]] && grep -qiE 'connect|unreachable|refused|no route|timeout|timed out' <<< "$out"; then echo unreachable
+  else echo unknown
   fi
-  if reaches_outside; then
-    echo 'network check: an outside address answered' >&2
-    return 1
+}
+# The device's view of its default network: active, none, or unknown (dumpsys failed or has no such line).
+default_network() {
+  local line
+  line=$(shell dumpsys connectivity 2>/dev/null | grep -m1 'Active default network:' || true)
+  if [[ -z $line ]]; then echo unknown
+  elif [[ $line == *'Active default network: none'* ]]; then echo none
+  else echo active
+  fi
+}
+# offline only when the device reports no default network and every probe is refused by the device; online when
+# any probe connects or a default network is active; unknown otherwise (a failed check never counts as offline).
+network_state() {
+  local network result target seen_unknown=0
+  network=$(default_network)
+  for target in '8.8.8.8 53' '1.1.1.1 443'; do
+    result=$(probe "$target")
+    [[ $result == reachable ]] && { echo online; return; }
+    [[ $result == unknown ]] && seen_unknown=1
+  done
+  if [[ $network == active ]]; then echo online
+  elif [[ $network == none && $seen_unknown == 0 ]]; then echo offline
+  else echo unknown
   fi
 }
 require_offline() {
-  local _
-  for _ in $(seq 1 "$net_tries"); do offline 2>/dev/null && { echo "network check ($1): offline"; return 0; }; sleep "$net_sleep"; done
-  offline || true
-  echo "Stopping: the emulator is not verifiably offline ($1)." >&2
+  local _ state
+  for _ in $(seq 1 "$net_tries"); do
+    state=$(network_state)
+    [[ $state == offline ]] && { echo "network check ($1): offline"; return 0; }
+    sleep "$net_sleep"
+  done
+  echo "Stopping: the emulator is not verifiably offline ($1): the last check said $state." >&2
   exit 1
 }
 
-# Prove the check first: with the network still on, it must report online, or it could not catch a leak.
-for _ in $(seq 1 "$((net_tries * 2))"); do reaches_outside && break; sleep "$net_sleep"; done
-if offline 2>/dev/null; then
-  echo 'Stopping: the offline check passes while the network is on, so it cannot be trusted.' >&2
+# Control first: the check must see a working connection before blocking, or it could not catch a leak. Only a
+# TCP connection that actually opened counts; a probe that errors is not evidence of anything.
+control=unknown
+for _ in $(seq 1 "$((net_tries * 2))"); do
+  if [[ $(probe '8.8.8.8 53') == reachable || $(probe '1.1.1.1 443') == reachable ]]; then control=reachable; break; fi
+  sleep "$net_sleep"
+done
+if [[ $control != reachable || $(network_state) != online ]]; then
+  echo 'Stopping: before blocking, the check could not confirm a working connection, so it cannot be trusted.' >&2
   exit 1
 fi
 echo 'network check (control): online before blocking, as expected'

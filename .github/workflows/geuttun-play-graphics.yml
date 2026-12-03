@@ -12,7 +12,9 @@ on:
       - 'scripts/capture-geuttun-play-shots.sh'
       - 'scripts/geuttun-play-graphics.mjs'
       - 'scripts/check-geuttun-play-graphics.mjs'
-      - 'scripts/use-demo-android-firebase.mjs'
+      - 'scripts/use-demo-android-config.mjs'
+      - 'scripts/test-use-demo-android-config.sh'
+      - 'capacitor.config.ts'
       - 'scripts/test-capture-geuttun-play-network.sh'
       - 'scripts/mobile-widget-checks/android/com/propig/app/GeuttunPlayShotsTest.kt'
       - '.github/workflows/geuttun-play-graphics.yml'
@@ -36,6 +38,8 @@ jobs:
       - run: node scripts/check-geuttun-play-graphics.mjs docs/store/play
       - name: The capture stops unless the emulator is verifiably offline (fake adb)
         run: bash scripts/test-capture-geuttun-play-network.sh
+      - name: The package check rejects production values in a capture APK (fake APKs)
+        run: bash scripts/test-use-demo-android-config.sh
 
   capture:
     name: Capture Play screenshots on an emulator
@@ -60,10 +64,12 @@ jobs:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
           log-accepted-android-sdk-licenses: false
       - name: Use a demo Firebase project for the capture build (no production values in the APK)
-        run: node scripts/use-demo-android-firebase.mjs
+        run: node scripts/use-demo-android-config.mjs firebase
       - name: Build the app and the instrumented screenshot test
         run: |
           npx --no-install cap sync android
+          # Local WebView (no server.url) and a local auth domain in the packaged Capacitor config.
+          node scripts/use-demo-android-config.mjs capacitor
           cat > "$RUNNER_TEMP/mobile-central.gradle" <<'GRADLE'
           beforeProject { project ->
               [project.buildscript.repositories, project.repositories].each { repositories ->
@@ -72,7 +78,7 @@ jobs:
           }
           GRADLE
           bash android/gradlew -p android --no-daemon -I "$RUNNER_TEMP/mobile-central.gradle" :app:assembleDebug :app:assembleDebugAndroidTest
-          node scripts/use-demo-android-firebase.mjs --verify
+          node scripts/use-demo-android-config.mjs verify android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - name: Capture the scenes

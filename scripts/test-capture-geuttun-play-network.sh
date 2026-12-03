@@ -3,6 +3,9 @@
 #   1. blocking works          → the script reports offline, then installs the app (installed after blocking)
 #   2. blocking does not work   → the script stops before installing anything
 #   3. the check cannot see the network (offline even before blocking) → the script stops before installing
+#   4. the check commands themselves fail from the start (dumpsys prints nothing, nc errors) → unknown, not
+#      "online": the control step must not pass, and the script stops before installing
+#   5. blocking works but the probe errors afterwards → unknown, not "offline": the script stops before installing
 # The fake install fails on purpose so case 1 ends right after the network stage.
 set -euo pipefail
 
@@ -14,7 +17,8 @@ touch "$work/app.apk" "$work/test.apk"
 
 cat > "$work/bin/adb" <<'FAKE'
 #!/usr/bin/env bash
-# Fake adb for the network guard test. State: $FAKE_DIR/net (online|offline), calls in $FAKE_DIR/log.
+# Fake adb for the network guard test. State: $FAKE_DIR/net (online|offline|broken), calls in $FAKE_DIR/log.
+# broken: dumpsys prints nothing and the nc probe fails as a command (no device answer about the connection).
 [[ $1 == -e || $1 == -s ]] && shift
 [[ $1 == emulator-* ]] && shift
 echo "$*" >> "$FAKE_DIR/log"
@@ -31,10 +35,21 @@ case "$command" in
   'getprop persist.sys.locale') echo ko-KR ;;
   'getprop persist.sys.timezone') echo Asia/Seoul ;;
   'dumpsys connectivity')
-    if [[ $net == online ]]; then echo 'Active default network: 100'; else echo 'Active default network: none'; fi ;;
-  'toybox nc '*) [[ $net == online ]] ;;
+    case $net in
+      online) echo 'Active default network: 100' ;;
+      offline) echo 'Active default network: none' ;;
+      broken) exit 1 ;;
+    esac ;;
+  'toybox nc '*)
+    case $net in
+      online) echo 'rc=0' ;;
+      offline) echo 'nc: connect: Network is unreachable'; echo 'rc=1' ;;
+      broken) echo 'error: closed' >&2; exit 1 ;;
+    esac ;;
   'svc wifi disable'|'svc data disable')
-    [[ $FAKE_BLOCK == works ]] && echo offline > "$FAKE_DIR/net"; exit 0 ;;
+    [[ $FAKE_BLOCK == works ]] && echo offline > "$FAKE_DIR/net"
+    [[ $FAKE_BLOCK == breaks ]] && echo broken > "$FAKE_DIR/net"
+    exit 0 ;;
   *) exit 0 ;;
 esac
 FAKE
@@ -72,3 +87,16 @@ run_case blind offline works
 ! grep -q '^install' "$work/blind/log" || fail 'blind check: the app was installed anyway' "$work/blind"
 grep -q 'cannot be trusted' "$work/blind/output" || fail 'blind check: wrong reason' "$work/blind"
 echo 'PASS blind check: stopped before install'
+
+run_case tools-broken broken works
+(( status != 0 )) || fail 'broken check commands: the script did not stop' "$work/tools-broken"
+! grep -q '^install' "$work/tools-broken/log" || fail 'broken check commands: the app was installed anyway' "$work/tools-broken"
+! grep -q 'online before blocking' "$work/tools-broken/output" || fail 'broken check commands: reported online' "$work/tools-broken"
+grep -q 'could not confirm a working connection' "$work/tools-broken/output" || fail 'broken check commands: wrong reason' "$work/tools-broken"
+echo 'PASS broken check commands: not counted as online, stopped before install'
+
+run_case unknown-after online breaks
+(( status != 0 )) || fail 'unknown after blocking: the script did not stop' "$work/unknown-after"
+! grep -q '^install' "$work/unknown-after/log" || fail 'unknown after blocking: the app was installed anyway' "$work/unknown-after"
+grep -q 'not verifiably offline (before install): the last check said unknown' "$work/unknown-after/output" || fail 'unknown after blocking: wrong reason' "$work/unknown-after"
+echo 'PASS unknown after blocking: not counted as offline, stopped before install'
