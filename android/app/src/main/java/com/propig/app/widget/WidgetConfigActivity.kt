@@ -22,8 +22,8 @@ import com.propig.app.R
 import kotlinx.coroutines.launch
 
 /**
- * Shown when a widget is added (and from 위젯 설정 on Android 12+). Saves the theme, opacity and the habits or memo
- * for this one widget. Habit and memo choices come from the device cache; the memo text never leaves the device.
+ * Shown when a widget is added (and from 위젯 설정 on Android 12+). Saves the theme, opacity and the memo or 관심 종목
+ * choices for this one widget. Memo choices come from the device cache; the memo text never leaves the device.
  */
 class WidgetConfigActivity : AppCompatActivity() {
     private var appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
@@ -32,7 +32,6 @@ class WidgetConfigActivity : AppCompatActivity() {
     private lateinit var body: LinearLayout
     private var theme = WidgetTheme.TOKEN
     private var opacity = 100
-    private var habits: MutableList<String>? = null
     private var memoId: String? = null
     private var marketHidden: MutableList<String>? = null
     private var marketLimit = 0
@@ -53,7 +52,6 @@ class WidgetConfigActivity : AppCompatActivity() {
         val saved = store.config(appWidgetId)
         theme = saved.theme
         opacity = saved.opacity
-        habits = saved.habits?.toMutableList()
         memoId = saved.memoId
         marketHidden = saved.marketHidden?.toMutableList()
         marketLimit = saved.marketLimit
@@ -70,7 +68,6 @@ class WidgetConfigActivity : AppCompatActivity() {
 
     private fun loadChoicesIfNeeded() {
         val scope = when (kind) {
-            WidgetKind.HABIT -> "habit"
             WidgetKind.MEMO -> "memo"
             WidgetKind.MARKET -> "market"
             else -> return
@@ -90,7 +87,6 @@ class WidgetConfigActivity : AppCompatActivity() {
         body.removeAllViews()
         heading("${kind.title} 위젯 설정", 20f)
         when (kind) {
-            WidgetKind.HABIT -> habitSection()
             WidgetKind.MEMO -> memoSection()
             WidgetKind.MARKET -> marketSection()
             else -> Unit
@@ -103,35 +99,6 @@ class WidgetConfigActivity : AppCompatActivity() {
             minHeight = dp(48)
             setOnClickListener { save() }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) })
-    }
-
-    private fun habitSection() {
-        heading("표시할 습관", 16f)
-        val uid = WidgetGraph.uid(this)
-        val day = store.habitDay(uid)
-        val choices = day?.habits?.filter { it.checkable }?.sortedBy { it.order }.orEmpty()
-        when {
-            uid == null -> note("그뚠앱에서 로그인하면 습관을 고를 수 있어요.")
-            loading -> note("습관을 불러오는 중…")
-            choices.isEmpty() -> note("체크형 습관이 없어요. 앱에서 추가한 뒤 다시 설정하세요.")
-            else -> {
-                val selected = habits ?: WidgetRepository.legacySelection(this)?.toMutableList() ?: choices.take(5).map { it.id }.toMutableList()
-                habits = selected.toMutableList()
-                for (habit in choices) {
-                    body.addView(CheckBox(this).apply {
-                        text = habit.name
-                        minHeight = dp(48)
-                        isChecked = habit.id in selected
-                        tag = "habit:" + habit.id
-                        setOnCheckedChangeListener { _, checked ->
-                            val list = habits ?: mutableListOf()
-                            if (checked) list += habit.id else list -= habit.id
-                            habits = list
-                        }
-                    })
-                }
-            }
-        }
     }
 
     private fun memoSection() {
@@ -246,7 +213,6 @@ class WidgetConfigActivity : AppCompatActivity() {
         val saved = stored.copy(
             theme = theme,
             opacity = opacity,
-            habits = if (kind == WidgetKind.HABIT) habits?.toList() else null,
             memoId = if (kind == WidgetKind.MEMO) memoId else null,
             marketHidden = if (kind == WidgetKind.MARKET) marketHidden?.toList() else null,
             marketLimit = if (kind == WidgetKind.MARKET) marketLimit else 0,

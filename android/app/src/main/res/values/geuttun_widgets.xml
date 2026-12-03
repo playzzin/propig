@@ -2,7 +2,7 @@
 <resources>
     <string name="widget_todo_name">오늘 할 일</string>
     <string name="widget_todo_description">오늘 할 일을 보고 바로 체크하거나 추가합니다</string>
-    <string name="widget_habit_description">고른 체크형 습관을 홈 화면에서 바로 기록합니다</string>
+    <string name="widget_habit_description">더 이상 제공되지 않는 위젯입니다. 습관은 ‘오늘 요약’ 위젯에서 볼 수 있어요</string>
     <string name="widget_memo_name">고정 메모</string>
     <string name="widget_memo_description">고정한 메모를 보고 한 줄을 덧붙입니다</string>
     <string name="widget_summary_description">오늘 할 일과 습관의 완료 수를 보여 줍니다</string>

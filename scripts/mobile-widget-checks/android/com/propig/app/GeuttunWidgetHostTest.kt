@@ -29,6 +29,7 @@ import com.propig.app.widget.MarketLogic
 import com.propig.app.widget.MarketSnapshot
 import com.propig.app.widget.WatchItem
 import com.propig.app.widget.MemoNote
+import com.propig.app.widget.RetiredWidgets
 import com.propig.app.widget.TodoTask
 import com.propig.app.widget.Weather
 import com.propig.app.widget.WeatherHour
@@ -39,6 +40,8 @@ import com.propig.app.widget.WidgetKind
 import com.propig.app.widget.WidgetLogic
 import com.propig.app.widget.WidgetStore
 import com.propig.app.widget.WidgetUpdater
+import com.propig.app.widget.ui.RetiredHabitGlanceWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -55,9 +58,11 @@ import java.io.File
 import java.util.Collections
 
 /**
- * Binds the six Glance widgets in a real AppWidgetHost on a disposable emulator with fixture data (no network, no
+ * Binds the five Glance widgets in a real AppWidgetHost on a disposable emulator with fixture data (no network, no
  * Firebase account), checks the 1.1 provider names, a tap on a to-do, opening the dashboard, and saves a screenshot
- * of every widget at 2×1, 2×2, 4×2 and 4×4. scripts/check-android-dashboard-widget.sh runs it in light and dark mode.
+ * of every widget at 2×1, 2×2, 4×2 and 4×4. The retired 오늘 습관 provider is bound like a copy placed before the
+ * update: it must show its notice and open the habit tracker. scripts/check-android-dashboard-widget.sh runs it in
+ * light and dark mode.
  */
 @RunWith(AndroidJUnit4::class)
 class GeuttunWidgetHostTest {
@@ -98,9 +103,8 @@ class GeuttunWidgetHostTest {
     }
 
     @Test fun keepsLegacyProvidersAndHandlesTaps() {
-        for ((kind, name) in mapOf(WidgetKind.SUMMARY to "com.propig.app.TodayWidget", WidgetKind.HABIT to "com.propig.app.HabitWidget")) {
-            assertEquals("1.1 provider name kept for $kind", name, WidgetUpdater.receivers.getValue(kind).name)
-        }
+        assertEquals("1.1 provider name kept for 오늘 요약", "com.propig.app.TodayWidget", WidgetUpdater.receivers.getValue(WidgetKind.SUMMARY).name)
+        assertEquals("1.1 provider name kept for the retired 오늘 습관", "com.propig.app.HabitWidget", RetiredWidgets.HABIT_RECEIVER.name)
         val todo = bind(WidgetKind.TODO, 250, 250)
         waitForText(todo, "보고서 보내기")
 
@@ -154,6 +158,34 @@ class GeuttunWidgetHostTest {
         instrumentation.runOnMainSync { memoText = texts(memo).joinToString { it.text } }
         assertTrue("memo was not in the push scopes", "우유" in memoText && "푸시 전에는 없던 줄" !in memoText)
         assertTrue("a push for another kind is ignored", com.propig.app.widget.GeuttunMessagingService.handle(context, mapOf("kind" to "other")).isEmpty())
+    }
+
+    /**
+     * 오늘 습관 is retired. Its provider is still registered (so copies placed before the update keep drawing), hidden
+     * from the picker on Android 9+, has no configuration screen, and a placed copy shows the notice; a tap opens the
+     * app's habit tracker (`OPEN_HABITS`).
+     */
+    @Test fun retiredHabitWidgetShowsTheNoticeAndOpensTheTracker() {
+        val provider = ComponentName(context, RetiredWidgets.HABIT_RECEIVER)
+        val info = manager.installedProviders.firstOrNull { it.provider == provider } ?: error("Android still registers $provider")
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            assertTrue("hidden from the widget picker", (info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_HIDE_FROM_PICKER) != 0)
+        }
+        assertEquals("no configuration screen", null, info.configure)
+        val view = bindRetiredHabit(250, 110)
+        waitForText(view, RetiredWidgets.HABIT_TITLE)
+        waitForText(view, "오늘 요약")
+        assertTrue("the notice is the only content: ${shownTexts(view)}", !showsText(view, "체크형 습관", 500))
+        val monitor = instrumentation.addMonitor("com.propig.app.MainActivity", null, false)
+        try {
+            click(view, RetiredWidgets.HABIT_ACTION)
+            val opened = instrumentation.waitForMonitorWithTimeout(monitor, 15_000)
+            assertNotNull("Tapping the notice opens the app", opened)
+            assertEquals("the habit tracker", MainActivity.OPEN_HABITS, opened.intent.action)
+            opened.finish()
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
     }
 
     /**
@@ -221,16 +253,27 @@ class GeuttunWidgetHostTest {
         val out = File(context.filesDir, "widget-shots").apply { mkdirs() }
         val sizes = linkedMapOf("2x1" to (110 to 48), "2x2" to (110 to 110), "4x2" to (250 to 110), "4x4" to (250 to 250))
         val expected = mapOf(
-            WidgetKind.TODO to "할 일 ·", WidgetKind.HABIT to "습관", WidgetKind.MEMO to "장보기 목록",
+            WidgetKind.TODO to "할 일 ·", WidgetKind.MEMO to "장보기 목록",
             WidgetKind.SUMMARY to "습관", WidgetKind.CLOCK to "°", WidgetKind.MARKET to "코스피",
         )
         for (kind in WidgetKind.entries) for ((label, size) in sizes) {
             val view = bind(kind, size.first, size.second)
             // 2×1 shows a number instead of the list.
-            val small = mapOf(WidgetKind.TODO to "남은 할 일", WidgetKind.HABIT to "오늘 습관", WidgetKind.MARKET to "삼성전자")
+            val small = mapOf(WidgetKind.TODO to "남은 할 일", WidgetKind.MARKET to "삼성전자")
             waitForText(view, if (label == "2x1") small[kind] ?: expected.getValue(kind) else expected.getValue(kind))
             SystemClock.sleep(300)
             val file = File(out, "$theme-${kind.id}-$label.png")
+            capture(view, file)
+            assertTrue("saved ${file.name}", file.length() > 0)
+            instrumentation.runOnMainSync { mount.removeView(view) }
+            host.deleteAppWidgetId(view.appWidgetId)
+        }
+        // The retired 오늘 습관 notice, as a copy placed before the update shows it (habit-retired-*).
+        for ((label, size) in sizes) {
+            val view = bindRetiredHabit(size.first, size.second)
+            waitForText(view, if (label == "2x1") RetiredWidgets.HABIT_SHORT_TITLE else RetiredWidgets.HABIT_TITLE)
+            SystemClock.sleep(300)
+            val file = File(out, "$theme-habit-retired-$label.png")
             capture(view, file)
             assertTrue("saved ${file.name}", file.length() > 0)
             instrumentation.runOnMainSync { mount.removeView(view) }
@@ -343,10 +386,26 @@ class GeuttunWidgetHostTest {
 
     private fun bind(kind: WidgetKind, widthDp: Int, heightDp: Int): AppWidgetHostView {
         val provider = ComponentName(context, WidgetUpdater.receivers.getValue(kind))
+        val view = bindProvider(provider, widthDp, heightDp) { info -> assertNotNull("configuration screen for $kind", info.configure) }
+        runBlocking { WidgetUpdater.update(context, setOf(kind)) }
+        return view
+    }
+
+    /** A 오늘 습관 copy as if placed before the update retired it. */
+    private fun bindRetiredHabit(widthDp: Int, heightDp: Int): AppWidgetHostView {
+        val view = bindProvider(ComponentName(context, RetiredWidgets.HABIT_RECEIVER), widthDp, heightDp) {}
+        runBlocking {
+            val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(view.appWidgetId)
+            RetiredHabitGlanceWidget().update(context, glanceId)
+        }
+        return view
+    }
+
+    private fun bindProvider(provider: ComponentName, widthDp: Int, heightDp: Int, check: (AppWidgetProviderInfo) -> Unit): AppWidgetHostView {
         val info: AppWidgetProviderInfo = manager.installedProviders.firstOrNull { it.provider == provider }
             ?: error("Android registered $provider")
         assertTrue((info.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0)
-        assertNotNull("configuration screen for $kind", info.configure)
+        check(info)
         val id = host.allocateAppWidgetId()
         assertTrue("bound $provider", manager.bindAppWidgetIdIfAllowed(id, provider))
         WidgetStore(context).putConfig(id, WidgetConfig())
@@ -364,7 +423,6 @@ class GeuttunWidgetHostTest {
                 mount.addView(it, LinearLayout.LayoutParams(((widthDp + padW) * density).toInt(), ((heightDp + padH) * density).toInt()))
             }
         }
-        runBlocking { WidgetUpdater.update(context, setOf(kind)) }
         return view!!
     }
 

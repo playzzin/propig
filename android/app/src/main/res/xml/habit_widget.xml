@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Jetpack Glance draws this widget. 2x1, 2x2, 4x2 and 4x4 each have a layout (SizeMode.Responsive). -->
+<!-- 오늘 습관 is retired (docs/geuttun-android-widgets.md, "은퇴한 위젯"). The provider stays so widgets placed earlier
+     keep drawing: Jetpack Glance shows a notice that opens the habit tracker (2x1 to 4x4, SizeMode.Responsive).
+     hide_from_picker keeps it out of the widget picker on Android 9+ (API 28). Android 7.0-8.1 ignore the flag and
+     still list it, labelled "(제공 종료)"; a copy placed there shows the same notice. No configuration screen. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="110dp"
     android:minHeight="40dp"
@@ -13,8 +16,6 @@
     android:widgetCategory="home_screen"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/glance_default_loading_layout"
-    android:previewLayout="@layout/widget_preview_habit"
     android:previewImage="@drawable/widget_preview_habit"
     android:description="@string/widget_habit_description"
-    android:configure="com.propig.app.widget.WidgetConfigActivity"
-    android:widgetFeatures="reconfigurable|configuration_optional" />
+    android:widgetFeatures="hide_from_picker" />

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Widget picker image before Android 12: the widget card with a mark. -->
+<!-- Widget picker image before Android 12. Only Android 7.0-8.1 still list the retired 오늘 습관 (no hide_from_picker). -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@drawable/widget_preview_background" android:width="180dp" android:height="110dp" />
     <item android:drawable="@drawable/ic_widget_checked" android:width="40dp" android:height="40dp" android:gravity="center" />

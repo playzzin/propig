@@ -7,7 +7,6 @@ import androidx.glance.testing.unit.hasContentDescriptionEqualTo
 import androidx.glance.testing.unit.hasText
 import androidx.glance.testing.unit.hasTextEqualTo
 import com.propig.app.widget.ui.ClockContent
-import com.propig.app.widget.ui.HabitContent
 import com.propig.app.widget.ui.LONG_DATE
 import com.propig.app.widget.ui.MarketContent
 import com.propig.app.widget.ui.SQUARE_DATE_12H
@@ -93,26 +92,6 @@ class GlanceLayoutTest {
         render(WidgetSize.WIDE_SIZE, { TodoContent(context, palette(), WidgetSize.WIDE, offline, 1) }) {
             onNode(hasText("오프라인 ·")).assertExists()
             onNode(hasText("기준")).assertExists()
-        }
-    }
-
-    @Test fun habitSizesAndPending() {
-        val rows = (1..6).map { HabitRow("h$it", "습관 $it", checked = it == 1, pending = it == 1) }
-        val ready = WidgetState.Ready(rows, false, TestGraph.NOW)
-        render(WidgetSize.SMALL_SIZE, { HabitContent(context, palette(), WidgetSize.SMALL, ready, today) }) {
-            onNode(hasTextEqualTo("1/6")).assertExists()
-        }
-        render(WidgetSize.SQUARE_SIZE, { HabitContent(context, palette(), WidgetSize.SQUARE, ready, today) }) {
-            onNode(hasTextEqualTo("습관 3")).assertExists()
-            onAllNodes(hasTextEqualTo("습관 4")).assertCountEquals(0)
-            onNode(hasTextEqualTo("저장 대기")).assertExists()
-        }
-        render(WidgetSize.LARGE_SIZE, { HabitContent(context, palette(), WidgetSize.LARGE, ready, today) }) {
-            onNode(hasTextEqualTo("습관 6")).assertExists()
-            onNode(hasContentDescriptionEqualTo("새로고침")).assertExists()
-        }
-        render(WidgetSize.SQUARE_SIZE, { HabitContent(context, palette(), WidgetSize.SQUARE, WidgetState.Ready(emptyList(), false, 1), today) }) {
-            onNode(hasText("체크형 습관이 없어요")).assertExists()
         }
     }
 

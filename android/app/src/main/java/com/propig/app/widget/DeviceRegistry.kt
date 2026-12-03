@@ -116,6 +116,8 @@ object DeviceRegistry {
         val app = context.applicationContext
         val uid = WidgetGraph.uid(app) ?: return true
         val deviceId = DeviceIdentity.get(app, uid)
+        // Only [WidgetKind]s: a retired widget (오늘 습관, [RetiredWidgets]) is not reported, so its earlier copy is
+        // removed below and widgetCount leaves it out.
         val instances = WidgetGraph.instances(app).take(64)
         // A widget whose request result is still on its way is uploaded only by that result's commit.
         val pendingResults = WidgetStore(app).journal(uid).mapNotNull { it.widgetId }.toSet()
