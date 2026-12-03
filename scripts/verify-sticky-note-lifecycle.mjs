@@ -17,12 +17,12 @@ const storage = new Map();
 const localWrites = [];
 let timers = new Map(), nextTimer = 0;
 globalThis.window = { localStorage: {getItem:k=>storage.get(k)??null,setItem:(k,v)=>{localWrites.push(k);storage.set(k,v)}}, setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id)};
-let user = {uid:'A'}, calls=[], records=new Map(), hold=null, persistenceHold=null, deleteFailure=false, writeFailure=false;
+let user = {uid:'A'}, calls=[], records=new Map(), hold=null, persistenceHold=null, deleteFailure=false, writeFailure=false, serverEmpty=false;
 globalThis.__stickyMock = {
  auth:{get currentUser(){return user;}}, useAuth:()=>({currentUser:user}), db:{},
  ensureFirestorePersistence:()=>persistenceHold?.promise ?? Promise.resolve(),
  collection:(_, ...p)=>p.join('/'),doc:(_, ...p)=>p.join('/'),query:x=>x,
- serverTimestamp:()=>123, onSnapshot:()=>()=>{}, getDocs:async()=>({docs:[]}),writeBatch:()=>({delete(){},commit:async()=>{}}),
+ serverTimestamp:()=>123, onSnapshot:(target,next)=>{if(serverEmpty&&target==='users/A/stickyNotes')next({empty:true,forEach(){}});return ()=>{};},getDocs:async()=>({docs:[]}),writeBatch:()=>({delete(){},commit:async()=>{}}),
  runTransaction:async()=>{throw new Error('Desktop writer is covered by the Firestore emulator fixture.');},
  setDoc:async(path,data)=>{calls.push(['set',path,data]);if(writeFailure)throw new Error('permission-denied');if(hold){const h=hold;hold=null;await h.promise;}records.set(path,{...records.get(path),...data});},
  deleteDoc:async(path)=>{calls.push(['delete',path]);if(deleteFailure)throw new Error('permission-denied');records.delete(path);}
@@ -120,6 +120,32 @@ await mount();await act(async()=>api.createNote());
 assert.equal(storage.get('sticky_notes:v1:A'),'{broken');assert.equal(api.notes.length,0);
 assert(api.storageError.includes('원본'));await unmount();window.localStorage.setItem=normalSetItem;
 console.log('PASS failed recovery backup preserves corrupt original and blocks subsequent local mutation');
-console.log('12 lifecycle regressions PASS; real React hook + esbuild, mocked Firebase/browser storage, no remote access.');
+// 그뚠 reset generation (docs/account-deletion-device-contract.md 4.2): a delete carries no generation, so a memo written
+// again from a copy after a reset (undo, import) must not reuse an ID from before it, or a delete queued before the reset
+// would remove it. Before any reset the ID stays.
+Object.defineProperty(globalThis,'localStorage',{value:window.localStorage,configurable:true,writable:true});
+const RESET=1_800_000_000_000;
+await reset(); id=await add(); await tick();
+const beforeReset=structuredClone(api.notes[0]);
+storage.set('geuttun-reset-seen:v1:A',String(RESET));
+await act(async()=>{api.deleteNote(id);await drain();});
+let restoredId; await act(async()=>{restoredId=api.restoreNote(beforeReset);}); await tick();
+assert.equal(restoredId,`${id}~r${RESET}`,'undo after a reset writes a new ID');
+assert.deepEqual(api.notes.map(note=>note.id),[restoredId]);
+assert.ok(records.has(`users/A/stickyNotes/${restoredId}`)&&!records.has(`users/A/stickyNotes/${id}`),'nothing is written under the old ID');
+await act(async()=>{api.deleteNote(restoredId);await drain();});
+await act(async()=>{assert.equal(api.restoreNote(api.notes[0]??{...beforeReset,id:restoredId}),restoredId,'the same generation keeps that ID');});
+await unmount(); console.log('PASS undo after a 그뚠 reset restores the memo under an ID from its generation, never the old one');
+for(const [seen,expected] of [[null,(noteId)=>noteId],[RESET,(noteId)=>`${noteId}~r${RESET}`]]){
+  await reset(); id=await add(); await tick(); await unmount();
+  records.clear(); calls=[]; serverEmpty=true;
+  if(seen)storage.set('geuttun-reset-seen:v1:A',String(seen));
+  await mount(); await act(async()=>{await drain();});
+  serverEmpty=false;
+  assert.deepEqual([...records.keys()],[`users/A/stickyNotes/${expected(id)}`],`import ${seen?'after a reset':'before any reset'}`);
+  await unmount();
+}
+console.log('PASS import into an empty server: the same IDs before any reset, IDs of the new generation after one');
+console.log('14 lifecycle regressions PASS; real React hook + esbuild, mocked Firebase/browser storage, no remote access.');
 
 fs.rmSync(tempDir,{recursive:true,force:true});

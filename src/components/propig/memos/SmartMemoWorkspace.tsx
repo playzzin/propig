@@ -158,7 +158,7 @@ function MemoSession({ owner }: { owner: string }) {
       <S.Button $danger type="button" onClick={() => remove(selectedNotes)}><Trash2 size={15} />선택 삭제</S.Button>
       <S.Button type="button" onClick={() => setSelected(new Set())}>선택 해제</S.Button>
     </S.Notice>}
-    {undo.length > 0 && <S.Notice role="status"><span>{undo.length}개 메모를 삭제했습니다.</span><S.Button type="button" onClick={() => { undo.forEach(restoreNote); selectNote(undo[0].id); resetFilters(); setUndo([]); }}><RotateCcw size={15} />삭제 되돌리기</S.Button><S.Button type="button" aria-label="삭제 안내 닫기" onClick={() => setUndo([])}><X size={15} /></S.Button></S.Notice>}
+    {undo.length > 0 && <S.Notice role="status"><span>{undo.length}개 메모를 삭제했습니다.</span><S.Button type="button" onClick={() => { const restored = undo.map(note => restoreNote(note)); selectNote(restored[0]); resetFilters(); setUndo([]); }}><RotateCcw size={15} />삭제 되돌리기</S.Button><S.Button type="button" aria-label="삭제 안내 닫기" onClick={() => setUndo([])}><X size={15} /></S.Button></S.Notice>}
     {storageError && <S.Notice role="alert"><span>{storageError}</span></S.Notice>}
     {due.length > 0 && <S.Notice role="status"><Bell size={16} /><span>확인할 메모 알림 {due.length}개 · {splitMemo(due[0].content).title || '제목 없는 메모'}</span><S.Button type="button" onClick={() => { resetFilters(); selectNote(due[0].id); }}>메모 확인</S.Button><S.Button type="button" onClick={() => due.forEach(note => updateNote(note.id, { reminderAcknowledgedAt: Math.max(Date.now(), note.reminderAt ?? 0) }))}>알림 모두 확인</S.Button></S.Notice>}
     <S.Body $editing={mobileEditing && !!activeNote}>

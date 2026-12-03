@@ -137,6 +137,20 @@ export function writeGeneration(uid: string): number {
 }
 
 /**
+ * The ID a document of [uid] gets when this page writes it again from a copy (a memo's undo or import). A delete carries
+ * no generation (contract 4.2 '서버의 세대 확인'), so a delete queued before a reset would remove a document that is
+ * written again under its old ID after the reset. Under a reset generation G > 0 the ID therefore ends with `~r<G>`: it
+ * can never be an ID from before that reset. The same copy written again in the same generation keeps one ID (two tabs
+ * importing the same copy write one document). Before any reset the ID stays as it is.
+ */
+export function rewriteId(uid: string, id: string): string {
+  const generation = writeGeneration(uid);
+  if (!(generation > 0)) return id;
+  const suffix = `~r${generation}`;
+  return id.endsWith(suffix) ? id : id + suffix;
+}
+
+/**
  * The account a write to [path] (a document or collection path) is 그뚠 data of, or null. A write to the `users/{uid}`
  * document counts only when [data] sets a 그뚠 field.
  */

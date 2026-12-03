@@ -130,6 +130,8 @@ object TestGraph {
         WidgetGraph.accountCheck = { _, _ -> AccountStatus.ACTIVE }
         DeletedAccounts.all(context).forEach { DeletedAccounts.clear(context, it.uid) }
         rechecks = 0
+        reregistered = 0
+        WidgetGraph.reregister = { reregistered++ }
         WidgetGraph.marketRecheck = { rechecks++ }
         settings = FakeSettingsBackend()
         placed.clear()
@@ -162,6 +164,8 @@ object TestGraph {
      */
     /** Server re-reads of the 관심 종목 list that were requested (WidgetGraph.marketRecheck). */
     var rechecks = 0
+    /** Calls of [WidgetGraph.reregister] (device entry and push target written again after a 그뚠 reset). */
+    var reregistered = 0
 
     val NOW: Long = java.time.Instant.parse("2026-12-02T00:00:00Z").toEpochMilli()
     const val WRITE_TIMEOUT_FOR_TESTS = 20_000L

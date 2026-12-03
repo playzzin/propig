@@ -6,7 +6,7 @@ import {
   collection,
   deleteField,
   doc,
-  getDocs,
+  getDocsFromServer,
   onSnapshot,
   orderBy,
   query,
@@ -337,14 +337,17 @@ function isPermissionDenied(error: unknown): boolean {
  * A failure part-way leaves the device and its remaining copies; running it again finishes.
  * The device creates the entry again the next time it connects with this account and then
  * uploads only the widgets it currently has.
+ * The lists are read from the server, so a removal never waits in the SDK's offline queue: a removal queued before
+ * a 그뚠 reset would otherwise remove the entry the device wrote again after it (a delete carries no reset generation,
+ * docs/account-deletion-device-contract.md 4.2). Offline, it fails and nothing is removed.
  */
 export async function removeDevice(db: Firestore, uid: string, deviceId: string): Promise<void> {
   const device = doc(db, ...devicesPath(uid), deviceId);
   const [widgets, requests, slots, displays] = await Promise.all([
-    getDocs(collection(device, 'widgets')),
-    getDocs(collection(device, 'changeRequests')),
-    getDocs(collection(device, 'changeSlots')),
-    getDocs(collection(device, 'displays')),
+    getDocsFromServer(collection(device, 'widgets')),
+    getDocsFromServer(collection(device, 'changeRequests')),
+    getDocsFromServer(collection(device, 'changeSlots')),
+    getDocsFromServer(collection(device, 'displays')),
   ]);
 
   const others = [...requests.docs, ...slots.docs, ...displays.docs].map(entry => entry.ref);

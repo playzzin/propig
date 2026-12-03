@@ -302,3 +302,39 @@ const caught = await stampedWrites(R1 + 5);
 wrapped = saved;
 assert.ok(caught.length >= 15, 'a wrapper that drops the fields fails this check: ' + caught.length);
 console.log(`PASS behaviour generation: setDoc (merge, mergeFields, converter), updateDoc (object, field list), addDoc, batches, transactions, the theme, presets and the tag colours carry geuttunGen + geuttunGenAt; profile, devices, push tokens, notifications and deletes do not; an unstamped wrapper is caught (${caught.length} writes)`);
+
+// A device removal (src/lib/geuttunDevices.ts removeDevice) deletes fixed IDs with SDK batches, and a delete carries no
+// reset generation: it reads its lists from the server, so offline it fails before anything is queued (a removal queued
+// before a 그뚠 reset would remove the entry the device wrote again after it). Online it removes everything.
+{
+  const deviceWrites = [];
+  let online = false;
+  const deviceRef = (pathText) => ({ path: pathText, id: pathText.split('/').at(-1) });
+  const cached = (pathText) => ({ docs: ['a', 'b'].map((id) => ({ id, ref: deviceRef(`${pathText}/${id}`) })) });
+  const deviceSdk = {
+    collection: (parent, ...parts) => deviceRef([parent.path, ...parts].join('/')),
+    doc: (_db, ...parts) => deviceRef(parts.join('/')),
+    getDocs: async (ref) => cached(ref.path),
+    getDocsFromServer: async (ref) => {
+      if (!online) throw Object.assign(new Error('offline'), { code: 'unavailable' });
+      return cached(ref.path);
+    },
+    serverTimestamp: () => SERVER_TIME,
+    writeBatch: () => {
+      const batch = {
+        delete(ref) { deviceWrites.push('delete ' + ref.path); return batch; },
+        update(ref) { deviceWrites.push('update ' + ref.path); return batch; },
+        commit: async () => { deviceWrites.push('commit'); },
+      };
+      return batch;
+    },
+    deleteField: () => ({}), onSnapshot: () => () => {}, orderBy: () => ({}), query: (ref) => ref, updateDoc: async () => {},
+  };
+  const devices = await load('src/lib/geuttunDevices.ts', { 'firebase/firestore': deviceSdk, './geuttunTheme': { readGeuttunThemeChoice: () => null } });
+  await assert.rejects(devices.removeDevice('db', genUid, 'device1'), (error) => error.code === 'unavailable', 'offline removal fails');
+  assert.deepEqual(deviceWrites, [], 'an offline removal queues nothing');
+  online = true;
+  await devices.removeDevice('db', genUid, 'device1');
+  assert.ok(deviceWrites.includes(`delete users/${genUid}/devices/device1`) && deviceWrites.includes('commit'), 'online it removes the device');
+  console.log('PASS device removal reads from the server: offline nothing is queued for after a reset, online the device and its documents go');
+}
