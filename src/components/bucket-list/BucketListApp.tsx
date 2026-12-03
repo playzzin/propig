@@ -14,11 +14,13 @@ import {
   Edit3,
   Flag,
   HeartPulse,
+  Hourglass,
   Loader2,
   LogIn,
   Map,
   Mountain,
   Palette,
+  PartyPopper,
   PiggyBank,
   Plus,
   RefreshCcw,
@@ -27,6 +29,7 @@ import {
   Target,
   Trash2,
   TrendingUp,
+  Trophy,
   Users,
   X,
   type LucideIcon,
@@ -73,6 +76,33 @@ const STATUS_META: Record<BucketStatus, StatusMeta> = {
   planned: { label: '계획', hint: '언젠가 현실로 만들 일', icon: Circle },
   progress: { label: '진행', hint: '지금 움직이는 목표', icon: Compass },
   done: { label: '달성', hint: '기록으로 남긴 순간', icon: Check },
+};
+
+interface ResolvedCategoryMeta extends CategoryMeta {
+  ink: string;
+}
+
+interface Tone {
+  dot: string;
+  ink: string;
+  soft: string;
+  border: string;
+}
+
+/** 상태 색: 웹 카드와 그뚠뎃 위젯(NativeBucket.cs)이 같은 의미로 쓴다. 계획=회색, 진행=하늘, 달성=초록. */
+const STATUS_TONE: Record<BucketStatus, Tone> = {
+  planned: { dot: '#94a3b8', ink: '#cbd5e1', soft: 'rgba(148, 163, 184, 0.14)', border: 'rgba(148, 163, 184, 0.38)' },
+  progress: { dot: '#38bdf8', ink: '#7dd3fc', soft: 'rgba(56, 189, 248, 0.15)', border: 'rgba(56, 189, 248, 0.45)' },
+  done: { dot: '#22c55e', ink: '#86efac', soft: 'rgba(34, 197, 94, 0.15)', border: 'rgba(34, 197, 94, 0.45)' },
+};
+
+const STATUS_FLOW: BucketStatus[] = ['planned', 'progress', 'done'];
+const STATUS_BAR_ORDER: BucketStatus[] = ['done', 'progress', 'planned'];
+const STATUS_GROUP_ORDER: BucketStatus[] = ['progress', 'planned', 'done'];
+const STATUS_GROUP_TITLE: Record<BucketStatus, string> = {
+  progress: '진행 중',
+  planned: '계획',
+  done: '이룬 목표',
 };
 
 const FILTERS: { key: FilterKey; label: string }[] = [
@@ -128,6 +158,21 @@ function hslToRgb(hue: number, saturation: number, lightness: number): { r: numb
 }
 
 function strengthenCategoryColor(color: string): string {
+  return toneCategoryColor(color, (saturation, lightness) => ({
+    saturation: Math.max(saturation, 0.76),
+    lightness: Math.min(Math.max(clamp01(lightness), 0.34), 0.46),
+  }));
+}
+
+/** 어두운 카드 위 글자로 읽히도록 같은 색상을 밝게 만든다. */
+function lightenCategoryColor(color: string): string {
+  return toneCategoryColor(color, (saturation) => ({ saturation: Math.max(saturation, 0.7), lightness: 0.76 }));
+}
+
+function toneCategoryColor(
+  color: string,
+  adjust: (saturation: number, lightness: number) => { saturation: number; lightness: number },
+): string {
   const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
   if (!match) return color;
 
@@ -156,9 +201,8 @@ function strengthenCategoryColor(color: string): string {
   }
   if (hue < 0) hue += 360;
 
-  const strongSaturation = Math.max(saturation, 0.76);
-  const strongLightness = Math.min(Math.max(clamp01(lightness), 0.34), 0.46);
-  const { r: nextR, g: nextG, b: nextB } = hslToRgb(hue, strongSaturation, strongLightness);
+  const next = adjust(saturation, lightness);
+  const { r: nextR, g: nextG, b: nextB } = hslToRgb(hue, next.saturation, next.lightness);
 
   return `#${toHexChannel(nextR)}${toHexChannel(nextG)}${toHexChannel(nextB)}`;
 }
@@ -211,6 +255,14 @@ function createEmptyDraft(category: BucketCategory = ''): BucketListDraft {
 const emptyDraft: BucketListDraft = createEmptyDraft();
 
 type DDayTone = 'none' | 'upcoming' | 'today' | 'overdue' | 'done';
+
+const DDAY_TONE: Record<DDayTone, Omit<Tone, 'dot'>> = {
+  none: { ink: 'rgba(203, 213, 225, 0.8)', soft: 'rgba(255, 255, 255, 0.05)', border: 'rgba(255, 255, 255, 0.14)' },
+  upcoming: { ink: '#7dd3fc', soft: 'rgba(56, 189, 248, 0.14)', border: 'rgba(56, 189, 248, 0.42)' },
+  today: { ink: '#fef3c7', soft: 'rgba(250, 204, 21, 0.2)', border: 'rgba(250, 204, 21, 0.6)' },
+  overdue: { ink: '#fda4af', soft: 'rgba(251, 113, 133, 0.15)', border: 'rgba(251, 113, 133, 0.52)' },
+  done: { ink: '#86efac', soft: 'rgba(52, 211, 153, 0.14)', border: 'rgba(52, 211, 153, 0.42)' },
+};
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 function formatDate(value: string): string {
@@ -648,13 +700,14 @@ function BucketListAccount() {
     }
   };
 
-  const getCategoryMeta = (categoryId: string): CategoryMeta => {
+  const getCategoryMeta = (categoryId: string): ResolvedCategoryMeta => {
     const customCategory = categories.find((category) => category.id === categoryId);
     const defaultMeta = CATEGORY_META[categoryId];
     const color = customCategory?.color ?? defaultMeta?.color ?? CATEGORY_COLORS[0];
     return {
       label: customCategory?.label ?? defaultMeta?.label ?? '분류 없음',
       color: strengthenCategoryColor(color),
+      ink: lightenCategoryColor(color),
       icon: defaultMeta?.icon ?? Sparkles,
     };
   };
@@ -662,9 +715,165 @@ function BucketListAccount() {
   const activeCategoryMeta = categoryFilter === 'all' ? null : getCategoryMeta(categoryFilter);
   const boardHint = categoryFilter === 'all'
     ? filter === 'all'
-      ? '전체 목표를 분류와 상태로 빠르게 훑어봅니다.'
+      ? '진행 중인 목표부터 보여드려요.'
       : STATUS_META[filter].hint
-    : `${activeCategoryMeta?.label ?? '선택한 분류'} 목표만 보고 있습니다.`;
+    : `${activeCategoryMeta?.label ?? '선택한 분류'} 목표만 보고 있어요.`;
+  const statusCounts: Record<FilterKey, number> = {
+    all: items.length,
+    planned: stats.planned,
+    progress: stats.progress,
+    done: stats.done,
+  };
+  const nextGoal = items
+    .filter((item) => item.status !== 'done' && parseDateOnly(item.targetDate))
+    .map((item) => ({ item, dDay: getDDayInfo(item.targetDate, item.status) }))
+    .filter(({ dDay }) => dDay.tone === 'upcoming' || dDay.tone === 'today')
+    .sort((a, b) => a.item.targetDate.localeCompare(b.item.targetDate))[0];
+  const cardGroups: { key: BucketStatus | 'all'; items: BucketListItem[] }[] = filter === 'all'
+    ? STATUS_GROUP_ORDER.map((status) => ({ key: status, items: filteredItems.filter((item) => item.status === status) })).filter((group) => group.items.length > 0)
+    : [{ key: 'all', items: filteredItems }];
+
+  const renderCard = (item: BucketListItem, index: number) => {
+    const category = getCategoryMeta(item.category);
+    const CategoryIcon = category.icon;
+    const isEditing = editingId === item.id;
+    const dDayInfo = getDDayInfo(item.targetDate, item.status);
+    const completedLabel = item.status === 'done' && item.completedAt ? formatDate(item.completedAt.slice(0, 10)) : '';
+
+    return (
+      <BucketCard
+        key={item.id}
+        $status={item.status}
+        $accent={category.color}
+        style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}
+      >
+        <CardHeader>
+          <CategoryChip $accent={category.color} $ink={category.ink}>
+            <CategoryIcon size={13} />
+            <span>{category.label}</span>
+          </CategoryChip>
+          {item.priority === 'high' && item.status !== 'done' ? (
+            <PriorityMark title="우선순위 높음">
+              <Flag size={12} />
+              중요
+            </PriorityMark>
+          ) : null}
+          {item.status === 'done' ? (
+            <DoneStamp aria-label={completedLabel ? `${completedLabel} 달성` : '달성'}>
+              <PartyPopper size={13} />
+              {completedLabel ? `${completedLabel} 달성` : '달성'}
+            </DoneStamp>
+          ) : null}
+        </CardHeader>
+
+        {isEditing ? (
+          <EditForm>
+            <TitleInput
+              value={editDraft.title}
+              aria-label="목표 제목 수정"
+              onChange={(event) => setEditDraft((prev) => ({ ...prev, title: event.target.value }))}
+              maxLength={70}
+            />
+            <NoteInput
+              value={editDraft.note}
+              aria-label="목표 메모 수정"
+              onChange={(event) => setEditDraft((prev) => ({ ...prev, note: event.target.value }))}
+              rows={3}
+              maxLength={180}
+            />
+            <FieldRow>
+              <FieldGroup>
+                <FieldLabel>분류</FieldLabel>
+                <Select
+                  value={editDraft.category}
+                  aria-label="목표 분류 수정"
+                  onChange={(event) => setEditDraft((prev) => ({ ...prev, category: event.target.value as BucketCategory }))}
+                >
+                  {categories.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+              </FieldGroup>
+              <FieldGroup>
+                <FieldLabel>목표일</FieldLabel>
+                <DateInput
+                  type="date"
+                  aria-label="목표일 수정"
+                  value={editDraft.targetDate}
+                  onChange={(event) => setEditDraft((prev) => ({ ...prev, targetDate: event.target.value }))}
+                />
+                <DateHint>{getDDayInfo(editDraft.targetDate, item.status).label}</DateHint>
+              </FieldGroup>
+            </FieldRow>
+          </EditForm>
+        ) : (
+          <CardBody>
+            <h3>
+              {item.status === 'done' ? <Check size={17} aria-hidden="true" /> : null}
+              <span>{item.title}</span>
+            </h3>
+            <p data-empty={item.note ? undefined : 'true'}>{item.note || '메모가 비어 있어요. 이유와 첫 행동을 적어 보세요.'}</p>
+          </CardBody>
+        )}
+
+        <DateMeta data-widget-part="dates">
+          <DDayBadge $tone={dDayInfo.tone} aria-label={dDayInfo.ariaLabel}>
+            {dDayInfo.tone === 'none' ? '날짜 미정' : dDayInfo.label}
+          </DDayBadge>
+          {dDayInfo.tone !== 'none' ? (
+            <MetaText>
+              <CalendarDays size={14} />
+              {formatDate(item.targetDate)}
+            </MetaText>
+          ) : null}
+        </DateMeta>
+
+        <CardFooter>
+          <StatusStepper role="group" aria-label={`${item.title} 상태`}>
+            {STATUS_FLOW.map((status) => {
+              const StatusIcon = STATUS_META[status].icon;
+              const active = item.status === status;
+              return (
+                <StatusStep
+                  key={status}
+                  type="button"
+                  $status={status}
+                  $active={active}
+                  aria-pressed={active}
+                  title={`${STATUS_META[status].label}(으)로 바꾸기`}
+                  onClick={() => void updateStatus(item, status)}
+                >
+                  <StatusIcon size={13} />
+                  <span>{STATUS_META[status].label}</span>
+                </StatusStep>
+              );
+            })}
+          </StatusStepper>
+          <CardActions>
+            {isEditing ? (
+              <>
+                <TextAction type="button" onClick={() => void saveEdit(item)}>
+                  저장
+                </TextAction>
+                <IconButton type="button" onClick={() => setEditingId(null)} title="취소" aria-label="수정 취소">
+                  <X size={16} />
+                </IconButton>
+              </>
+            ) : (
+              <IconButton type="button" onClick={() => startEdit(item)} title="수정" aria-label={`${item.title} 수정`}>
+                <Edit3 size={16} />
+              </IconButton>
+            )}
+            <IconButton type="button" $danger onClick={() => void removeItem(item)} title="삭제" aria-label={`${item.title} 삭제`}>
+              <Trash2 size={16} />
+            </IconButton>
+          </CardActions>
+        </CardFooter>
+      </BucketCard>
+    );
+  };
 
   if (authLoading) {
     return (
@@ -683,7 +892,7 @@ function BucketListAccount() {
           <span />
         </GateVisual>
         <h1>나만의 버킷리스트를 시작하세요</h1>
-        <p>로그인하면 Cloud Firestore에 목표가 저장되고, 모바일 앱과 웹에서 같은 목록을 이어서 볼 수 있습니다.</p>
+        <p>로그인하면 목표가 계정에 저장되고, 웹과 그뚠뎃 위젯에서 같은 목록을 이어서 볼 수 있어요.</p>
         <GateButton type="button" disabled={!isConfigured} onClick={() => void loginWithGoogle()}>
           <LogIn size={18} />
           Google로 시작하기
@@ -698,10 +907,10 @@ function BucketListAccount() {
         <HeroCopy>
           <Eyebrow>
             <Target size={15} />
-            Life Atlas
+            Bucket List
           </Eyebrow>
-          <h1>하고 싶은 일을 흘려보내지 않는 버킷리스트</h1>
-          <p>목표를 작게 기록하고, 진행 중인 항목을 앞으로 당기며, 달성한 순간을 한 화면에 남깁니다.</p>
+          <h1>하고 싶은 일, 하나씩 이루기</h1>
+          <p>적어 두고, 진행 중인 목표를 앞으로 당기고, 이룬 순간을 남겨요.</p>
           <HeroActions>
             <ManageToggleButton
               type="button"
@@ -715,32 +924,54 @@ function BucketListAccount() {
             </ManageToggleButton>
           </HeroActions>
         </HeroCopy>
-        <ProgressPanel>
-          <ProgressHeader>
-            <span>달성률</span>
-            <strong>{stats.progressRate}%</strong>
-          </ProgressHeader>
-          <ProgressTrack data-widget-part="progress" aria-label={`달성률 ${stats.progressRate}%`}>
-            <ProgressFill $value={stats.progressRate} />
+        <ProgressPanel aria-label="버킷리스트 진행 현황">
+          <ProgressTop>
+            <ProgressRing data-widget-part="progress" $value={stats.progressRate} aria-hidden="true">
+              <svg className="bucket-ring" viewBox="0 0 64 64">
+                <circle cx="32" cy="32" r="27" />
+                <circle cx="32" cy="32" r="27" pathLength={100} strokeDasharray={`${stats.progressRate} 100`} />
+              </svg>
+              <Trophy size={20} />
+            </ProgressRing>
+            <ProgressHeader>
+              <span>달성률</span>
+              <strong>{stats.progressRate}%</strong>
+              <small>{items.length === 0 ? '첫 목표를 적어 보세요' : `${items.length}개 중 ${stats.done}개 이뤘어요`}</small>
+            </ProgressHeader>
+          </ProgressTop>
+          <ProgressTrack data-widget-part="progress" role="img" aria-label={`계획 ${stats.planned}개, 진행 ${stats.progress}개, 달성 ${stats.done}개`}>
+            {STATUS_BAR_ORDER.map((status) =>
+              statusCounts[status] > 0 ? <ProgressSegment key={status} $status={status} style={{ flexGrow: statusCounts[status] }} /> : null,
+            )}
           </ProgressTrack>
           <StatGrid>
-            <StatItem>
-              <strong>{items.length}</strong>
-              <span>전체</span>
-            </StatItem>
-            <StatItem>
-              <strong>{stats.progress}</strong>
-              <span>진행</span>
-            </StatItem>
-            <StatItem>
-              <strong>{stats.done}</strong>
-              <span>달성</span>
-            </StatItem>
-            <StatItem>
-              <strong>{stats.planned}</strong>
-              <span>계획</span>
-            </StatItem>
+            {STATUS_FLOW.map((status) => (
+              <StatItem
+                key={status}
+                type="button"
+                $status={status}
+                $active={filter === status}
+                aria-pressed={filter === status}
+                onClick={() => setFilter((prev) => (prev === status ? 'all' : status))}
+              >
+                <span>
+                  <StatusDot $status={status} />
+                  {STATUS_META[status].label}
+                </span>
+                <strong>{statusCounts[status]}</strong>
+              </StatItem>
+            ))}
           </StatGrid>
+          {nextGoal ? (
+            <NextGoal>
+              <Hourglass size={14} />
+              <span>다가오는 목표</span>
+              <strong>{nextGoal.item.title}</strong>
+              <DDayBadge $tone={nextGoal.dDay.tone} aria-label={nextGoal.dDay.ariaLabel}>
+                {nextGoal.dDay.label}
+              </DDayBadge>
+            </NextGoal>
+          ) : null}
         </ProgressPanel>
       </Hero>
 
@@ -900,6 +1131,7 @@ function BucketListAccount() {
                         type="button"
                         $active={isSelected}
                         $accent={categoryMeta.color}
+                        $ink={categoryMeta.ink}
                         aria-pressed={isSelected}
                         onClick={() => setDraft((prev) => ({ ...prev, category: category.id }))}
                       >
@@ -932,18 +1164,21 @@ function BucketListAccount() {
         <Board>
           <BoardToolbar>
             <div>
-              <h2>{activeCategoryMeta ? `${activeCategoryMeta.label} 목표` : '목록'}</h2>
+              <h2>{activeCategoryMeta ? `${activeCategoryMeta.label} 목표` : '나의 목표'}</h2>
               <p>{boardHint}</p>
             </div>
-            <FilterRail>
+            <FilterRail aria-label="상태 필터">
               {FILTERS.map((item) => (
                 <FilterButton
                   key={item.key}
                   type="button"
                   $active={filter === item.key}
+                  aria-pressed={filter === item.key}
                   onClick={() => setFilter(item.key)}
                 >
+                  {item.key === 'all' ? null : <StatusDot $status={item.key} />}
                   {item.label}
+                  <small>{statusCounts[item.key]}</small>
                 </FilterButton>
               ))}
             </FilterRail>
@@ -951,7 +1186,7 @@ function BucketListAccount() {
 
           <CategoryFilterSection>
             <CategoryFilterHeader>
-              <span>분류별 보기</span>
+              <span>분류</span>
               <strong>{filteredItems.length}개 표시</strong>
             </CategoryFilterHeader>
             <CategoryFilterRail aria-label="분류 필터">
@@ -959,6 +1194,7 @@ function BucketListAccount() {
                 type="button"
                 $active={categoryFilter === 'all'}
                 $accent="#facc15"
+                $ink="#fde68a"
                 aria-pressed={categoryFilter === 'all'}
                 onClick={() => setCategoryFilter('all')}
               >
@@ -975,6 +1211,7 @@ function BucketListAccount() {
                     type="button"
                     $active={isActive}
                     $accent={categoryMeta.color}
+                    $ink={categoryMeta.ink}
                     aria-pressed={isActive}
                     onClick={() => setCategoryFilter(category.id)}
                   >
@@ -990,133 +1227,37 @@ function BucketListAccount() {
           {isLoading ? (
             <EmptyState>
               <Loader2 className="spin" size={24} />
-              <strong>Firestore에서 목록을 불러오는 중입니다.</strong>
+              <strong>목록을 불러오는 중이에요.</strong>
             </EmptyState>
           ) : error ? (
             <EmptyState>
               <Flag size={26} />
-              <strong>데이터를 불러오지 못했습니다.</strong>
+              <strong>데이터를 불러오지 못했어요.</strong>
               <span>{error}</span>
             </EmptyState>
           ) : filteredItems.length === 0 ? (
             <EmptyState>
-              <Compass size={28} />
-              <strong>아직 표시할 항목이 없습니다.</strong>
-              <span>{categoryFilter === 'all' ? '왼쪽 입력 영역에서 첫 번째 목표를 추가해 보세요.' : '다른 분류를 보거나 새 목표의 분류를 바꿔 추가해 보세요.'}</span>
+              <EmptyIcon>
+                <Compass size={26} />
+              </EmptyIcon>
+              <strong>{items.length === 0 ? '아직 적어 둔 목표가 없어요.' : '이 조건에 맞는 목표가 없어요.'}</strong>
+              <span>{items.length === 0 ? '새 목표 칸에 하고 싶은 일을 하나 적어 보세요.' : '다른 상태나 분류를 골라 보세요.'}</span>
             </EmptyState>
           ) : (
-            <CardGrid>
-              {filteredItems.map((item) => {
-                const category = getCategoryMeta(item.category);
-                const CategoryIcon = category.icon;
-                const StatusIcon = STATUS_META[item.status].icon;
-                const isEditing = editingId === item.id;
-                const dDayInfo = getDDayInfo(item.targetDate, item.status);
-
-                return (
-                  <BucketCard key={item.id} $status={item.status} $accent={category.color}>
-                    <CategoryBand $accent={category.color}>
-                      <span>
-                        <CategoryIcon size={15} />
-                        {category.label}
-                      </span>
-                    </CategoryBand>
-
-                    {isEditing ? (
-                      <EditForm>
-                        <TitleInput
-                          value={editDraft.title}
-                          onChange={(event) => setEditDraft((prev) => ({ ...prev, title: event.target.value }))}
-                          maxLength={70}
-                        />
-                        <NoteInput
-                          value={editDraft.note}
-                          onChange={(event) => setEditDraft((prev) => ({ ...prev, note: event.target.value }))}
-                          rows={3}
-                          maxLength={180}
-                        />
-                        <FieldRow>
-                          <FieldGroup>
-                            <FieldLabel>분류</FieldLabel>
-                            <Select
-                              value={editDraft.category}
-                              onChange={(event) => setEditDraft((prev) => ({ ...prev, category: event.target.value as BucketCategory }))}
-                            >
-                              {categories.map((category) => (
-                                <option key={category.id} value={category.id}>
-                                  {category.label}
-                                </option>
-                              ))}
-                            </Select>
-                          </FieldGroup>
-                          <FieldGroup>
-                            <FieldLabel>목표일</FieldLabel>
-                            <DateInput
-                              type="date"
-                              value={editDraft.targetDate}
-                              onChange={(event) => setEditDraft((prev) => ({ ...prev, targetDate: event.target.value }))}
-                            />
-                            <DateHint>{getDDayInfo(editDraft.targetDate, item.status).label}</DateHint>
-                          </FieldGroup>
-                        </FieldRow>
-                      </EditForm>
-                    ) : (
-                      <>
-                        <h3>{item.title}</h3>
-                        <p>{item.note || '메모가 없습니다. 수정 버튼으로 이유와 첫 행동을 남겨보세요.'}</p>
-                      </>
-                    )}
-
-                    <CardMeta>
-                      <DateMeta data-widget-part="dates">
-                        <MetaText>
-                          <CalendarDays size={15} />
-                          {formatDate(item.targetDate)}
-                        </MetaText>
-                        <DDayBadge $tone={dDayInfo.tone} aria-label={dDayInfo.ariaLabel}>
-                          {dDayInfo.label}
-                        </DDayBadge>
-                      </DateMeta>
-                      <StatusChip $status={item.status} htmlFor={`bucket-status-${item.id}`}>
-                        <StatusIcon size={14} />
-                        <StatusSelect
-                          id={`bucket-status-${item.id}`}
-                          value={item.status}
-                          aria-label={`${item.title} 상태 변경`}
-                          onChange={(event) => void updateStatus(item, event.target.value as BucketStatus)}
-                        >
-                          {FILTERS.filter((status) => status.key !== 'all').map((status) => (
-                            <option key={status.key} value={status.key}>
-                              {status.label}
-                            </option>
-                          ))}
-                        </StatusSelect>
-                      </StatusChip>
-                    </CardMeta>
-
-                    <CardActions>
-                      {isEditing ? (
-                        <>
-                          <TextAction type="button" onClick={() => void saveEdit(item)}>
-                            저장
-                          </TextAction>
-                          <IconButton type="button" onClick={() => setEditingId(null)} title="취소">
-                            <X size={16} />
-                          </IconButton>
-                        </>
-                      ) : (
-                        <IconButton type="button" onClick={() => startEdit(item)} title="수정">
-                          <Edit3 size={16} />
-                        </IconButton>
-                      )}
-                      <IconButton type="button" onClick={() => void removeItem(item)} title="삭제">
-                        <Trash2 size={16} />
-                      </IconButton>
-                    </CardActions>
-                  </BucketCard>
-                );
-              })}
-            </CardGrid>
+            <GroupStack>
+              {cardGroups.map((group) => (
+                <section key={group.key} aria-label={group.key === 'all' ? '목표 목록' : `${STATUS_META[group.key].label} 목표`}>
+                  {group.key === 'all' ? null : (
+                    <GroupHeader $status={group.key}>
+                      <StatusDot $status={group.key} />
+                      <h3>{STATUS_GROUP_TITLE[group.key]}</h3>
+                      <span>{group.items.length}</span>
+                    </GroupHeader>
+                  )}
+                  <CardGrid>{group.items.map((item, index) => renderCard(item, index))}</CardGrid>
+                </section>
+              ))}
+            </GroupStack>
           )}
         </Board>
       </Content>
@@ -1161,10 +1302,10 @@ const Shell = styled.main`
 
 const Hero = styled.section`
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 430px);
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
   align-items: end;
   gap: 22px;
-  padding: 30px 32px 22px;
+  padding: 28px 32px 20px;
   animation: riseIn 0.62s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 
   @keyframes riseIn {
@@ -1180,6 +1321,7 @@ const Hero = styled.section`
 
   @media (max-width: 900px) {
     grid-template-columns: 1fr;
+    gap: 16px;
     padding: 20px 16px 14px;
   }
 `;
@@ -1188,26 +1330,27 @@ const HeroCopy = styled.div`
   min-width: 0;
 
   h1 {
-    max-width: 780px;
-    margin: 10px 0;
+    max-width: 720px;
+    margin: 10px 0 8px;
     color: var(--text-bright);
-    font-size: clamp(2rem, 3.6vw, 3.85rem);
-    line-height: 1.04;
+    font-size: clamp(1.9rem, 3.4vw, 3.25rem);
+    line-height: 1.08;
     letter-spacing: 0;
+    word-break: keep-all;
     text-wrap: balance;
   }
 
   body[data-propig-design='codeit'] & h1 {
     color: var(--codeit-text);
-    font-size: clamp(2.25rem, 4.6vw, 4.35rem);
   }
 
   p {
-    max-width: 640px;
+    max-width: 560px;
     margin: 0;
     color: rgba(230, 237, 243, 0.76);
     font-size: 1rem;
-    line-height: 1.7;
+    line-height: 1.65;
+    word-break: keep-all;
   }
 
   body[data-propig-design='codeit'] & p {
@@ -1247,7 +1390,7 @@ const ManageToggleButton = styled.button<{ $active: boolean }>`
   }
 
   &:focus-visible {
-    outline: 3px solid rgba(250, 204, 21, 0.24);
+    outline: 2px solid #facc15;
     outline-offset: 2px;
   }
 
@@ -1256,12 +1399,6 @@ const ManageToggleButton = styled.button<{ $active: boolean }>`
     background: ${({ $active }) => ($active ? 'var(--codeit-primary)' : 'var(--codeit-primary-soft)')};
     color: ${({ $active }) => ($active ? '#ffffff' : 'var(--codeit-primary)')};
   }
-
-  body[data-propig-design='codeit'] &:hover {
-    border-color: ${({ $active }) => ($active ? 'transparent' : 'var(--codeit-primary-border)')};
-    background: ${({ $active }) => ($active ? 'var(--codeit-primary-hover)' : 'rgba(52, 81, 209, 0.13)')};
-    color: ${({ $active }) => ($active ? '#ffffff' : 'var(--codeit-primary-hover)')};
-  }
 `;
 
 const Eyebrow = styled.div`
@@ -1269,8 +1406,9 @@ const Eyebrow = styled.div`
   align-items: center;
   gap: 8px;
   color: #facc15;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 900;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 
   body[data-propig-design='codeit'] & {
@@ -1281,11 +1419,15 @@ const Eyebrow = styled.div`
 const ProgressPanel = styled.aside`
   position: relative;
   align-self: end;
+  display: grid;
+  gap: 14px;
   overflow: hidden;
-  padding: 20px;
+  padding: 18px;
   border: 1px solid rgba(255, 226, 157, 0.17);
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.72);
+  border-radius: 12px;
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(250, 204, 21, 0.1), transparent 60%),
+    rgba(15, 23, 42, 0.78);
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(18px);
 
@@ -1298,95 +1440,184 @@ const ProgressPanel = styled.aside`
   }
 `;
 
-const ProgressHeader = styled.div`
-  position: relative;
+const ProgressTop = styled.div`
   display: flex;
-  align-items: end;
-  justify-content: space-between;
-  margin-bottom: 12px;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+`;
+
+const ProgressRing = styled.div<{ $value: number }>`
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  color: ${({ $value }) => ($value >= 100 ? '#facc15' : '#86efac')};
+
+  .bucket-ring {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+  }
+
+  .bucket-ring circle {
+    fill: none;
+    stroke-width: 7;
+  }
+
+  .bucket-ring circle:first-child {
+    stroke: rgba(255, 255, 255, 0.1);
+  }
+
+  .bucket-ring circle:last-child {
+    stroke: #22c55e;
+    stroke-linecap: round;
+    transition: stroke-dasharray 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+`;
+
+const ProgressHeader = styled.div`
+  display: grid;
+  min-width: 0;
+  gap: 2px;
 
   span {
     color: var(--text-muted);
-    font-size: 0.88rem;
+    font-size: 0.82rem;
+    font-weight: 800;
   }
 
   strong {
     color: var(--text-bright);
-    font-size: 2.5rem;
-    line-height: 0.9;
+    font-size: 2.3rem;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  small {
+    color: rgba(203, 213, 225, 0.78);
+    font-size: 0.8rem;
   }
 `;
 
 const ProgressTrack = styled.div`
-  position: relative;
+  display: flex;
+  gap: 3px;
   width: 100%;
   height: 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
+`;
 
-  body[data-propig-design='codeit'] & {
-    background: var(--codeit-primary-soft);
+const ProgressSegment = styled.span<{ $status: BucketStatus }>`
+  flex-basis: 0;
+  min-width: 6px;
+  height: 100%;
+  background: ${({ $status }) => STATUS_TONE[$status].dot};
+  transition: flex-grow 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  &:first-child {
+    border-radius: 999px 0 0 999px;
+  }
+
+  &:last-child {
+    border-radius: 0 999px 999px 0;
+  }
+
+  &:only-child {
+    border-radius: 999px;
   }
 `;
 
-const ProgressFill = styled.div<{ $value: number }>`
-  width: ${({ $value }) => $value}%;
-  height: 100%;
-  border-radius: inherit;
-  background: #22c55e;
-  box-shadow: 0 0 18px rgba(34, 197, 94, 0.34);
-  transition: width 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
-
-  body[data-propig-design='codeit'] & {
-    background: var(--codeit-primary);
-    box-shadow: none;
-    animation: none;
-  }
+const StatusDot = styled.i<{ $status: BucketStatus }>`
+  flex: 0 0 auto;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: ${({ $status }) => STATUS_TONE[$status].dot};
+  box-shadow: 0 0 0 3px ${({ $status }) => STATUS_TONE[$status].soft};
 `;
 
 const StatGrid = styled.div`
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 16px;
 `;
 
-const StatItem = styled.div`
+const StatItem = styled.button<{ $status: BucketStatus; $active: boolean }>`
   min-width: 0;
-  padding: 12px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.22);
-  text-align: center;
+  display: grid;
+  gap: 4px;
+  padding: 10px 11px;
+  border: 1px solid ${({ $status, $active }) => ($active ? STATUS_TONE[$status].border : 'rgba(255, 255, 255, 0.08)')};
+  border-radius: 10px;
+  background: ${({ $status, $active }) => ($active ? STATUS_TONE[$status].soft : 'rgba(0, 0, 0, 0.22)')};
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    transform 0.18s ease;
 
-  strong,
   span {
-    display: block;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: ${({ $status }) => STATUS_TONE[$status].ink};
+    font-size: 0.78rem;
+    font-weight: 900;
   }
 
   strong {
     color: var(--text-bright);
-    font-size: 1.2rem;
+    font-size: 1.35rem;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
   }
 
-  span {
-    margin-top: 3px;
-    color: var(--text-muted);
-    font-size: 0.78rem;
+  &:hover {
+    transform: translateY(-1px);
+    border-color: ${({ $status }) => STATUS_TONE[$status].border};
   }
 
-  body[data-propig-design='codeit'] & {
-    background: var(--codeit-surface-soft);
-    border-color: var(--codeit-border);
+  &:focus-visible {
+    outline: 2px solid ${({ $status }) => STATUS_TONE[$status].dot};
+    outline-offset: 2px;
+  }
+`;
+
+const NextGoal = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px dashed rgba(125, 211, 252, 0.3);
+  border-radius: 10px;
+  color: #7dd3fc;
+  font-size: 0.8rem;
+
+  > span {
+    flex: 0 0 auto;
+    font-weight: 800;
   }
 
-  body[data-propig-design='codeit'] & strong {
-    color: var(--codeit-text);
-  }
-
-  body[data-propig-design='codeit'] & span {
-    color: var(--codeit-muted);
+  strong {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-bright);
+    font-weight: 800;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 `;
 
@@ -1645,7 +1876,7 @@ const CategoryChoiceGrid = styled.div`
   }
 `;
 
-const CategoryChoiceButton = styled.button<{ $active: boolean; $accent: string }>`
+const CategoryChoiceButton = styled.button<{ $active: boolean; $accent: string; $ink: string }>`
   min-width: 0;
   min-height: 42px;
   padding: 0 11px;
@@ -1656,7 +1887,7 @@ const CategoryChoiceButton = styled.button<{ $active: boolean; $accent: string }
   justify-content: flex-start;
   gap: 8px;
   background: ${({ $active, $accent }) => ($active ? `${$accent}24` : 'rgba(4, 10, 17, 0.56)')};
-  color: ${({ $active, $accent }) => ($active ? '#fffdf5' : `${$accent}`)};
+  color: ${({ $active, $ink }) => ($active ? '#fffdf5' : $ink)};
   font-size: 0.82rem;
   font-weight: 950;
   cursor: pointer;
@@ -1685,7 +1916,7 @@ const CategoryChoiceButton = styled.button<{ $active: boolean; $accent: string }
   }
 
   &:focus-visible {
-    outline: 3px solid ${({ $accent }) => `${$accent}3d`};
+    outline: 2px solid ${({ $ink }) => $ink};
     outline-offset: 2px;
   }
 
@@ -2138,20 +2369,20 @@ const CategoryFilterRail = styled.div`
   overflow-x: auto;
 `;
 
-const CategoryFilterButton = styled.button<{ $active: boolean; $accent: string }>`
+const CategoryFilterButton = styled.button<{ $active: boolean; $accent: string; $ink: string }>`
   flex: 0 0 auto;
   min-height: 36px;
   max-width: 190px;
-  padding: 0 10px;
-  border: 1px solid ${({ $active, $accent }) => ($active ? `${$accent}8a` : 'rgba(255, 255, 255, 0.12)')};
+  padding: 0 6px 0 10px;
+  border: 1px solid ${({ $active, $accent }) => ($active ? `${$accent}a8` : 'rgba(255, 255, 255, 0.12)')};
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  background: ${({ $active, $accent }) => ($active ? `${$accent}22` : 'rgba(255, 255, 255, 0.035)')};
-  color: ${({ $active }) => ($active ? '#fffdf5' : 'rgba(203, 213, 225, 0.76)')};
+  background: ${({ $active, $accent }) => ($active ? `${$accent}33` : 'rgba(255, 255, 255, 0.035)')};
+  color: ${({ $active }) => ($active ? '#fffdf5' : 'rgba(203, 213, 225, 0.82)')};
   font-size: 0.78rem;
-  font-weight: 950;
+  font-weight: 900;
   cursor: pointer;
   transition:
     transform 0.18s ease,
@@ -2168,56 +2399,37 @@ const CategoryFilterButton = styled.button<{ $active: boolean; $accent: string }
 
   strong {
     min-width: 24px;
-    height: 22px;
+    height: 24px;
     padding: 0 7px;
     border-radius: 999px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: rgba(3, 7, 18, 0.38);
-    color: ${({ $accent }) => $accent};
+    background: rgba(3, 7, 18, 0.42);
+    color: ${({ $ink }) => $ink};
     font-size: 0.72rem;
     font-variant-numeric: tabular-nums;
   }
 
   &:hover {
     transform: translateY(-1px);
-    border-color: ${({ $accent }) => `${$accent}80`};
+    border-color: ${({ $accent }) => `${$accent}a0`};
     color: #fffdf5;
   }
 
   &:focus-visible {
-    outline: 3px solid ${({ $accent }) => `${$accent}38`};
+    outline: 2px solid ${({ $ink }) => $ink};
     outline-offset: 2px;
-  }
-
-  body[data-propig-design='codeit'] & {
-    border-color: ${({ $active, $accent }) => ($active ? `${$accent}70` : 'var(--codeit-border)')};
-    background: ${({ $active, $accent }) => ($active ? `${$accent}18` : '#ffffff')};
-    color: ${({ $active }) => ($active ? 'var(--codeit-text)' : 'var(--codeit-muted)')};
-  }
-
-  body[data-propig-design='codeit'] & strong {
-    background: var(--codeit-surface-soft);
-  }
-
-  body[data-propig-design='codeit'] &:hover {
-    color: var(--codeit-text);
   }
 `;
 
 const FilterRail = styled.div`
   display: flex;
-  gap: 6px;
+  gap: 4px;
   padding: 4px;
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
-
-  body[data-propig-design='codeit'] & {
-    border-color: var(--codeit-border);
-    background: var(--codeit-surface-soft);
-  }
 
   @media (max-width: 720px) {
     width: 100%;
@@ -2226,38 +2438,86 @@ const FilterRail = styled.div`
 `;
 
 const FilterButton = styled.button<{ $active: boolean }>`
-  min-width: 58px;
+  flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 64px;
   height: 34px;
+  padding: 0 10px;
   border: 0;
   border-radius: 7px;
   background: ${({ $active }) => ($active ? 'rgba(250, 204, 21, 0.18)' : 'transparent')};
-  color: ${({ $active }) => ($active ? '#fef3c7' : 'rgba(203, 213, 225, 0.74)')};
+  color: ${({ $active }) => ($active ? '#fef3c7' : 'rgba(203, 213, 225, 0.8)')};
   font-weight: 900;
   cursor: pointer;
   transition:
     color 0.18s ease,
-    background 0.18s ease,
-    transform 0.18s ease;
+    background 0.18s ease;
+
+  small {
+    color: ${({ $active }) => ($active ? '#fde68a' : 'rgba(148, 163, 184, 0.9)')};
+    font-size: 0.74rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
 
   &:hover {
-    transform: translateY(-1px);
     color: #f8fafc;
+    background: ${({ $active }) => ($active ? 'rgba(250, 204, 21, 0.22)' : 'rgba(255, 255, 255, 0.06)')};
   }
 
-  body[data-propig-design='codeit'] & {
-    background: ${({ $active }) => ($active ? 'var(--codeit-primary)' : 'transparent')};
-    color: ${({ $active }) => ($active ? '#ffffff' : 'var(--codeit-muted)')};
+  &:focus-visible {
+    outline: 2px solid #facc15;
+    outline-offset: 1px;
+  }
+`;
+
+const GroupStack = styled.div`
+  display: grid;
+  gap: 22px;
+`;
+
+const GroupHeader = styled.div<{ $status: BucketStatus }>`
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 2px 10px;
+
+  h3 {
+    margin: 0;
+    color: ${({ $status }) => STATUS_TONE[$status].ink};
+    font-size: 0.86rem;
+    font-weight: 900;
   }
 
-  body[data-propig-design='codeit'] &:hover {
-    color: ${({ $active }) => ($active ? '#ffffff' : 'var(--codeit-text)')};
-    background: ${({ $active }) => ($active ? 'var(--codeit-primary-hover)' : 'var(--codeit-primary-soft)')};
+  span {
+    min-width: 22px;
+    height: 20px;
+    padding: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: ${({ $status }) => STATUS_TONE[$status].soft};
+    color: ${({ $status }) => STATUS_TONE[$status].ink};
+    font-size: 0.72rem;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &::after {
+    content: '';
+    flex: 1 1 auto;
+    height: 1px;
+    background: linear-gradient(90deg, ${({ $status }) => STATUS_TONE[$status].border}, transparent);
   }
 `;
 
 const CardGrid = styled.div`
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
   gap: 12px;
 
   @media (max-width: 520px) {
@@ -2270,218 +2530,248 @@ const BucketCard = styled.article<{ $status: BucketStatus; $accent: string }>`
   min-width: 0;
   display: flex;
   flex-direction: column;
-  min-height: 238px;
-  padding: 16px;
-  border: 1px solid ${({ $accent }) => `${$accent}48`};
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.052);
-  opacity: ${({ $status }) => ($status === 'done' ? 0.78 : 1)};
+  gap: 12px;
+  min-height: 228px;
+  padding: 16px 16px 14px 18px;
+  border: 1px solid ${({ $status, $accent }) => ($status === 'done' ? STATUS_TONE.done.border : `${$accent}55`)};
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, ${({ $accent }) => `${$accent}1f`}, transparent 92px),
+    ${({ $status }) => ($status === 'done' ? 'rgba(20, 83, 45, 0.16)' : 'rgba(255, 255, 255, 0.045)')};
   overflow: hidden;
-  transform: translateY(0);
-  animation: cardIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: cardIn 0.46s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   transition:
     transform 0.22s ease,
     border-color 0.22s ease,
-    background-color 0.22s ease,
     box-shadow 0.22s ease;
 
-  body[data-propig-design='codeit'] & {
-    background: var(--codeit-surface);
-    border-color: var(--codeit-border);
-    border-radius: var(--codeit-radius);
-    box-shadow: var(--codeit-shadow-sm);
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 4px;
+    background: ${({ $accent }) => $accent};
   }
 
   &:hover {
-    transform: translateY(-4px);
-    border-color: ${({ $accent }) => `${$accent}88`};
-    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.28);
+    transform: translateY(-3px);
+    border-color: ${({ $accent }) => `${$accent}99`};
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.3);
   }
 
-  body[data-propig-design='codeit'] &:hover {
-    border-color: ${({ $accent }) => `${$accent}55`};
-    box-shadow: var(--codeit-shadow-md);
-  }
-
-  h3 {
-    position: relative;
-    margin: 0 0 8px;
-    color: var(--text-bright);
-    font-size: 1.12rem;
-    line-height: 1.35;
-    overflow-wrap: anywhere;
-  }
-
-  body[data-propig-design='codeit'] & h3 {
-    color: var(--codeit-text);
-  }
-
-  p {
-    position: relative;
-    margin: 0;
-    color: rgba(230, 237, 243, 0.7);
-    font-size: 0.9rem;
-    line-height: 1.58;
-    overflow-wrap: anywhere;
-  }
-
-  body[data-propig-design='codeit'] & p {
-    color: var(--codeit-muted);
+  &:focus-within {
+    border-color: ${({ $accent }) => `${$accent}aa`};
   }
 
   @keyframes cardIn {
     from {
       opacity: 0;
-      transform: translateY(14px) scale(0.985);
+      transform: translateY(12px);
     }
     to {
-      opacity: ${({ $status }) => ($status === 'done' ? 0.78 : 1)};
-      transform: translateY(0) scale(1);
+      opacity: 1;
+      transform: translateY(0);
     }
   }
 `;
 
-const CategoryBand = styled.div<{ $accent: string }>`
-  position: relative;
+const CardHeader = styled.div`
   display: flex;
   align-items: center;
-  min-height: 42px;
-  margin: -16px -16px 16px;
-  padding: 0 16px;
-  background: ${({ $accent }) => $accent};
-  color: #ffffff;
-  box-shadow: inset 0 -1px 0 rgba(2, 6, 23, 0.24);
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+`;
 
-  span {
-    min-width: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 0.84rem;
-    font-weight: 950;
-    text-shadow: 0 1px 1px rgba(2, 6, 23, 0.28);
-  }
+const CategoryChip = styled.span<{ $accent: string; $ink: string }>`
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border: 1px solid ${({ $accent }) => `${$accent}80`};
+  border-radius: 999px;
+  background: ${({ $accent }) => `${$accent}2e`};
+  color: ${({ $ink }) => $ink};
+  font-size: 0.76rem;
+  font-weight: 900;
 
   svg {
     flex: 0 0 auto;
   }
+
+  span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 `;
 
-const CardMeta = styled.div`
-  position: relative;
-  display: flex;
+const PriorityMark = styled.span`
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 16px;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(251, 146, 60, 0.16);
+  color: #fdba74;
+  font-size: 0.74rem;
+  font-weight: 900;
+`;
+
+const DoneStamp = styled.span`
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.2);
+  color: #bbf7d0;
+  font-size: 0.74rem;
+  font-weight: 900;
+  white-space: nowrap;
+`;
+
+const CardBody = styled.div`
+  min-width: 0;
+
+  h3 {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 0 0 6px;
+    color: var(--text-bright);
+    font-size: 1.1rem;
+    line-height: 1.38;
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+  }
+
+  h3 svg {
+    flex: 0 0 auto;
+    margin-top: 4px;
+    color: #4ade80;
+  }
+
+  p {
+    display: -webkit-box;
+    margin: 0;
+    overflow: hidden;
+    color: rgba(226, 232, 240, 0.74);
+    font-size: 0.88rem;
+    line-height: 1.58;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+
+  p[data-empty='true'] {
+    color: rgba(148, 163, 184, 0.82);
+    font-style: italic;
+  }
 `;
 
 const MetaText = styled.span`
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  color: var(--text-muted);
-  font-size: 0.82rem;
+  color: rgba(203, 213, 225, 0.8);
+  font-size: 0.8rem;
 `;
 
 const DateMeta = styled.div`
-  display: inline-flex;
+  display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
+  margin-top: auto;
 `;
 
 const DDayBadge = styled.span<{ $tone: DDayTone }>`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 28px;
+  flex: 0 0 auto;
+  min-height: 26px;
   padding: 0 10px;
-  border: 1px solid
-    ${({ $tone }) =>
-      $tone === 'today'
-        ? 'rgba(250, 204, 21, 0.58)'
-        : $tone === 'overdue'
-          ? 'rgba(251, 113, 133, 0.52)'
-          : $tone === 'done'
-            ? 'rgba(52, 211, 153, 0.42)'
-            : $tone === 'upcoming'
-              ? 'rgba(56, 189, 248, 0.42)'
-              : 'rgba(255, 255, 255, 0.12)'};
+  border: 1px solid ${({ $tone }) => DDAY_TONE[$tone].border};
   border-radius: 999px;
-  background: ${({ $tone }) =>
-    $tone === 'today'
-      ? 'rgba(250, 204, 21, 0.18)'
-      : $tone === 'overdue'
-        ? 'rgba(251, 113, 133, 0.15)'
-        : $tone === 'done'
-          ? 'rgba(52, 211, 153, 0.14)'
-          : $tone === 'upcoming'
-            ? 'rgba(56, 189, 248, 0.14)'
-            : 'rgba(255, 255, 255, 0.06)'};
-  color:
-    ${({ $tone }) =>
-      $tone === 'today'
-        ? '#fef3c7'
-        : $tone === 'overdue'
-          ? '#fda4af'
-          : $tone === 'done'
-            ? '#86efac'
-            : $tone === 'upcoming'
-              ? '#7dd3fc'
-              : 'rgba(203, 213, 225, 0.72)'};
-  font-size: 0.8rem;
+  background: ${({ $tone }) => DDAY_TONE[$tone].soft};
+  color: ${({ $tone }) => DDAY_TONE[$tone].ink};
+  font-size: 0.78rem;
   font-weight: 950;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 `;
 
-const StatusChip = styled.label<{ $status: BucketStatus }>`
-  display: inline-flex;
+const CardFooter = styled.div`
+  display: flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 5px 0 9px;
-  border-radius: 999px;
-  background: ${({ $status }) =>
-    $status === 'done' ? 'rgba(52, 211, 153, 0.16)' : $status === 'progress' ? 'rgba(56, 189, 248, 0.16)' : 'rgba(255, 255, 255, 0.09)'};
-  color: ${({ $status }) => ($status === 'done' ? '#86efac' : $status === 'progress' ? '#7dd3fc' : 'var(--text-muted)')};
-  font-size: 0.8rem;
-  font-weight: 900;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
 `;
 
-const StatusSelect = styled.select`
-  min-width: 58px;
-  height: 24px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  outline: none;
-  color-scheme: dark;
+const StatusStepper = styled.div`
+  display: inline-flex;
+  min-width: 0;
+  padding: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 9px;
+  background: rgba(2, 6, 23, 0.36);
+`;
 
-  option {
-    background: #101820;
-    color: #f8fafc;
+const StatusStep = styled.button<{ $status: BucketStatus; $active: boolean }>`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: ${({ $status, $active }) => ($active ? STATUS_TONE[$status].soft : 'transparent')};
+  box-shadow: ${({ $status, $active }) => ($active ? `inset 0 0 0 1px ${STATUS_TONE[$status].border}` : 'none')};
+  color: ${({ $status, $active }) => ($active ? STATUS_TONE[$status].ink : 'rgba(148, 163, 184, 0.92)')};
+  font-size: 0.76rem;
+  font-weight: 900;
+  cursor: pointer;
+  transition:
+    color 0.18s ease,
+    background-color 0.18s ease;
+
+  &:hover {
+    color: ${({ $status }) => STATUS_TONE[$status].ink};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ $status }) => STATUS_TONE[$status].dot};
+    outline-offset: 1px;
+  }
+
+  @media (max-width: 360px) {
+    span {
+      display: none;
+    }
   }
 `;
 
 const CardActions = styled.div`
-  position: relative;
   display: flex;
+  flex: 0 0 auto;
   justify-content: flex-end;
   gap: 6px;
-  margin-top: 14px;
 `;
 
-const IconButton = styled.button`
+const IconButton = styled.button<{ $danger?: boolean }>`
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2501,9 +2791,14 @@ const IconButton = styled.button`
 
   &:hover {
     transform: translateY(-1px);
-    border-color: rgba(34, 197, 94, 0.42);
-    background: rgba(34, 197, 94, 0.14);
+    border-color: ${({ $danger }) => ($danger ? 'rgba(251, 113, 133, 0.5)' : 'rgba(34, 197, 94, 0.42)')};
+    background: ${({ $danger }) => ($danger ? 'rgba(251, 113, 133, 0.14)' : 'rgba(34, 197, 94, 0.14)')};
     color: #ffffff;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #facc15;
+    outline-offset: 2px;
   }
 
   &:disabled {
@@ -2522,11 +2817,15 @@ const TextAction = styled.button`
   color: #a7f3d0;
   font-weight: 900;
   cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid #34d399;
+    outline-offset: 2px;
+  }
 `;
 
 const EditForm = styled.div`
   position: relative;
-  margin-top: 12px;
 `;
 
 const EmptyState = styled.div`
@@ -2538,13 +2837,25 @@ const EmptyState = styled.div`
   gap: 8px;
   padding: 26px;
   border: 1px dashed rgba(255, 255, 255, 0.16);
-  border-radius: 8px;
+  border-radius: 12px;
   color: var(--text-muted);
   text-align: center;
+  word-break: keep-all;
 
   strong {
     color: var(--text-main);
   }
+`;
+
+const EmptyIcon = styled.span`
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 4px;
+  border-radius: 16px;
+  background: rgba(250, 204, 21, 0.12);
+  color: #facc15;
 `;
 
 const CenteredPanel = styled.div`

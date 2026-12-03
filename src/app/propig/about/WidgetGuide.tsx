@@ -14,14 +14,13 @@ const features = [
   { icon: NotebookPen, title: '메모와 할 일', detail: '메모, 할 일, 습관 중 자주 쓰는 위젯을 고르고 순서를 바꿔 보세요.' },
   { icon: Cpu, title: '시스템 정보', detail: 'Windows PC의 CPU, 메모리, 디스크 사용량을 확인하고 같은 계정의 웹에서도 보세요.' },
   { icon: CloudSun, title: '시계와 날씨', detail: '한국 시간과 선택한 도시의 날씨를 웹과 바탕화면 위젯에서 확인하세요.' },
-  { icon: BarChart3, title: '국내 증시', detail: '공공데이터포털 키를 연결해 코스피·코스닥 지수와 원하는 종목의 일별 시세를 보세요.' },
+  { icon: BarChart3, title: '국내 증시', detail: '그뚠뎃 바탕화면 위젯과 그뚠앱 관심 종목 위젯에서 공공데이터포털 키를 연결해 코스피·코스닥 지수와 원하는 종목의 일별 시세를 보세요.' },
   { icon: Grid3X3, title: 'MiraBox 하드웨어 연동', detail: '연결된 Stream Dock의 프로필과 키를 확인하고, 지원되는 동작을 Windows에서 확인 후 실행하세요.' },
 ];
 
 const androidShots = [
   { src: '/images/geuttun-guide/android-light-todo-4x2.webp', alt: '오늘 할 일 위젯 4×2, 밝은 테마. 제목 옆에 추가와 새로고침 버튼, 아래에 체크할 수 있는 할 일 목록.' },
   { src: '/images/geuttun-guide/android-dark-summary-4x2.webp', alt: '오늘 요약 위젯 4×2, 어두운 테마. 할 일 1/6, 습관 1/4 진행 막대.' },
-  { src: '/images/geuttun-guide/android-dark-habit-4x2.webp', alt: '오늘 습관 위젯 4×2, 어두운 테마. 체크된 습관 “물 2L 마시기”.' },
   { src: '/images/geuttun-guide/android-light-memo-4x2.webp', alt: '고정 메모 위젯 4×2, 밝은 테마. 메모 제목 “장보기 목록”과 본문 줄, 한 줄 추가 버튼.' },
 ];
 
@@ -139,8 +138,9 @@ export default function WidgetGuide({ desktop = false }: { desktop?: boolean }) 
                   <h4>Android · 그뚠앱</h4>
                   <ul className={styles.bullets}>
                     <li>홈 화면의 빈 곳을 길게 누르고 <strong>위젯</strong>에서 그뚠앱을 고르세요.</li>
-                    <li>오늘 할 일, 오늘 습관, 고정 메모, 오늘 요약, 시계·날씨, 관심 종목 6종이 있고, 2×1부터 4×4까지 크기를 바꿀 수 있습니다.</li>
-                    <li>놓으면 설정 화면에서 테마, 배경 불투명도, 표시할 습관·메모·종목을 고릅니다. 나중에 바꾸려면 위젯을 길게 누르세요.</li>
+                    <li>오늘 할 일, 고정 메모, 오늘 요약, 시계·날씨, 관심 종목 5종이 있고, 2×1부터 4×4까지 크기를 바꿀 수 있습니다. 습관은 ‘오늘 요약’에서 보고, 4×4에서는 남은 습관을 바로 체크합니다.</li>
+                    <li>놓으면 설정 화면에서 테마, 배경 불투명도, 표시할 메모·종목을 고릅니다. 나중에 바꾸려면 위젯을 길게 누르세요.</li>
+                    <li>‘오늘 습관’ 위젯은 더 이상 제공되지 않습니다. 이미 놓아 둔 위젯은 안내를 보여 주고, 누르면 습관 트래커가 열립니다.</li>
                   </ul>
                 </div>
               </div>

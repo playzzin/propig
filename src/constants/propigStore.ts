@@ -17,6 +17,11 @@ export interface PropigStoreApp {
   badge: string;
   status: PropigStoreAppStatus;
   widgetId?: PropigWidgetId;
+  /**
+   * 그뚠웹(일반 브라우저)에서는 더 이상 제공하지 않는 프로그램. 그뚠뎃(Windows)과 그뚠앱(Android)은 같은 화면을
+   * 계속 쓰므로 목록·등록 정보·위젯 배치에서는 빼지 않고, 일반 브라우저 화면에서만 숨긴다(usePlainWebHost).
+   */
+  retiredOnWeb?: boolean;
 }
 
 export const PROPIG_STORE_APPS: PropigStoreApp[] = [
@@ -94,7 +99,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     title: 'PC 위젯',
     shortTitle: 'PC 위젯',
     summary: 'PC 상태, 날씨, AI 사용량과 MiraBox를 확인합니다.',
-    description: '시계와 달력을 열고, Windows 앱에서 공유한 PC별 측정값을 확인합니다.',
+    description: '시계와 날씨를 보고, Windows 앱에서 공유한 PC별 측정값을 확인합니다.',
     path: '/propig/pc-widgets',
     menuItemId: 'shop-pc-widgets',
     icon: 'desktop',
@@ -115,6 +120,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'KRX',
     status: 'available',
     widgetId: 'market',
+    retiredOnWeb: true,
   },
   {
     id: 'finance',
@@ -167,6 +173,11 @@ export function isAvailablePropigStoreAppId(value: unknown): value is PropigStor
 
 export function getPropigStoreAppById(appId: PropigStoreAppId): PropigStoreApp | undefined {
   return PROPIG_STORE_APPS.find((app) => app.id === appId);
+}
+
+/** False for a program that 그뚠웹 no longer offers in an ordinary browser (see `retiredOnWeb`). Unknown ids are false. */
+export function isPropigStoreAppOnWeb(appId: unknown): boolean {
+  return PROPIG_STORE_APPS.some((app) => app.id === appId && !app.retiredOnWeb);
 }
 
 export function getPropigStoreAppForWidget(widgetId: PropigWidgetId): PropigStoreApp | undefined {

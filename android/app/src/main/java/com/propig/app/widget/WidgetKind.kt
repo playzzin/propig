@@ -2,12 +2,14 @@ package com.propig.app.widget
 
 /**
  * The 그뚠앱 home screen widgets. [id] is the widget kind reported to `users/{uid}/devices/{deviceId}/widgets`
- * and matches the 그뚠뎃 IDs where both exist (`todo`, `habit`, `memo`, `clock`).
+ * and matches the 그뚠뎃 IDs where both exist (`todo`, `memo`, `clock`).
  * [scope] is the refresh scope used by the `geuttun-widget-refresh` push message.
+ *
+ * 오늘 습관 (`habit`) is retired: placed copies keep their provider and show a notice ([RetiredWidgets]), are not a
+ * kind here, and are not reported. The `habit` data scope stays for 오늘 요약.
  */
 enum class WidgetKind(val id: String, val scope: String, val title: String) {
     TODO("todo", "todo", "오늘 할 일"),
-    HABIT("habit", "habit", "오늘 습관"),
     MEMO("memo", "memo", "고정 메모"),
     SUMMARY("summary", "summary", "오늘 요약"),
     CLOCK("clock", "weather", "시계·날씨"),

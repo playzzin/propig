@@ -147,6 +147,7 @@ function workstationReadings(fields) {
 function checkDecoder() {
   const { readPcSnapshot, isPcPanel, pcPanels } = contract;
   assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'calendar', 'usage', 'mirabox', 'mirabox-n4', 'dock', 'market']);
+  assert.deepEqual(contract.webPcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'mirabox', 'mirabox-n4']);
   assert(pcPanels.every(({ id }) => isPcPanel(id)));
   assert.equal(isPcPanel('unknown'), false);
   for (const invalid of [null, {}, [], '{', ' '.repeat(32769), { ...fixture, version: 2 }, { ...fixture, system: {} }]) {
@@ -1184,21 +1185,10 @@ async function checkAccountAndBridge() {
     await act(async () => choosePanel('시계·날씨').props.onClick());
     assert.match(renderedText(view.root), /독립 예보/);
     assert.doesNotMatch(renderedText(view.root), /로그인하면|PC가 없습니다/);
-    await act(async () => choosePanel('달력').props.onClick());
-    assert.match(renderedText(view.root), /2024년/);
-    await act(async () => choosePanel('국내 증시').props.onClick());
-    assert.match(renderedText(view.root), /시세 데이터 연결/);
-    assert.doesNotMatch(renderedText(view.root), /로그인하면|PC 목록을/);
-    assert(!view.root.findAllByType('a').some(link => link.props.href === 'propig-widgets:market'));
-    await act(async () => view.root.findByProps({type: 'password'}).props.onChange({target: {value: 'public-data-test-fixture'}}));
-    await act(async () => view.root.findByType('form').props.onSubmit({preventDefault() {}}));
-    assert.match(renderedText(view.root), /코스피/);
-    assert.match(renderedText(view.root), /1,234.5/);
-    assert(view.root.findAllByType('polyline').length > 0);
-    host.isWindowsDashboard = true;
-    await act(async () => view.update(element(Board)));
-    assert.notEqual(window.location.href, 'propig-widgets:market');
-    assert(view.root.findAllByType('a').some(link => link.props.href === 'propig-widgets:market' && renderedText(link) === '바탕화면에 띄우기'));
+    const tabLabels = () => view.root.findByType('nav').findAllByType('button').map(renderedText);
+    assert.deepEqual(tabLabels(), contract.webPcPanels.map(({ label }) => label));
+    for (const retired of ['달력', '바로가기 독', '국내 증시'])
+      assert(!tabLabels().includes(retired), `그뚠웹 no longer offers the ${retired} panel`);
     const previousLocation = window.location;
     window.location = new URL('https://widget.example/propig/pc-widgets?panel=market&keep=1#pc');
     const activeHistory = {
@@ -1210,6 +1200,9 @@ async function checkAccountAndBridge() {
     };
     window.history = activeHistory;
     try {
+      host.isWindowsDashboard = true;
+      await act(async () => view.update(element(Board)));
+      assert.deepEqual(tabLabels(), contract.pcPanels.map(({ label }) => label), 'the 그뚠뎃 dashboard keeps every panel');
       for (const { id, label } of contract.pcPanels) {
         await act(async () => choosePanel(label).props.onClick());
         assert.equal(settingsLink(label).props.href, `propig-widgets:settings/${id}`);
@@ -1219,9 +1212,24 @@ async function checkAccountAndBridge() {
         assert.equal(window.location.hash, '#pc');
         assert.equal(activeHistory.state.nextRoute, 'pc-widgets');
       }
-      host.isWindowsDashboard = false;
-      const beforeWebSelection = window.location.href;
       await act(async () => choosePanel('달력').props.onClick());
+      assert.match(renderedText(view.root), /2024년/);
+      await act(async () => choosePanel('국내 증시').props.onClick());
+      assert.match(renderedText(view.root), /시세 데이터 연결/);
+      assert.doesNotMatch(renderedText(view.root), /로그인하면|PC 목록을/);
+      await act(async () => view.root.findByProps({type: 'password'}).props.onChange({target: {value: 'public-data-test-fixture'}}));
+      await act(async () => view.root.findByType('form').props.onSubmit({preventDefault() {}}));
+      assert.match(renderedText(view.root), /코스피/);
+      assert.match(renderedText(view.root), /1,234.5/);
+      assert(view.root.findAllByType('polyline').length > 0);
+      assert(view.root.findAllByType('a').some(link => link.props.href === 'propig-widgets:market' && renderedText(link) === '바탕화면에 띄우기'));
+      host.isWindowsDashboard = false;
+      await act(async () => view.update(element(Board)));
+      const current = () => renderedText(view.root.findByType('nav').findByProps({ 'aria-current': 'page' }));
+      assert.equal(current(), '시스템 정보', 'a Windows-only panel falls back to the system panel on 그뚠웹');
+      assert.doesNotMatch(renderedText(view.root), /시세 데이터 연결|코스피/);
+      const beforeWebSelection = window.location.href;
+      await act(async () => choosePanel('시계·날씨').props.onClick());
       assert.equal(window.location.href, beforeWebSelection, 'ordinary web panel selection keeps its existing URL');
     } finally {
       window.location = previousLocation;
@@ -1673,9 +1681,17 @@ async function checkMenuWidgets(store) {
           assert.deepEqual(messages.at(-1), { version: 1, requestId: ready.requestId, type: 'workspace-open', target: app.path });
         }
       } else if (id === 'habit-daily') {
-        screen.onViewChange('stats');
-        assert.equal(messages.at(-1).target, '/habit-tracker/stats');
-        screen.onWorkspaceWrite();
+        // 기록·통계·관리·설명서 switch inside this one window instead of asking Windows for another window.
+        const sent = messages.length;
+        await act(async () => screen.onViewChange('stats'));
+        assert.equal(view.root.findByType('output').props['data-screen'], 'habit-stats');
+        assert.equal(messages.length, sent, 'a habit view tab does not open another window');
+        await act(async () => window.dispatchEvent(new CustomEvent('geuttun-habit-view', { detail: 'manual' })));
+        assert.equal(view.root.findByType('output').props['data-screen'], 'habit-manual', 'Windows switches the open habit window');
+        await act(async () => window.dispatchEvent(new CustomEvent('geuttun-habit-view', { detail: 'unknown' })));
+        assert.equal(view.root.findByType('output').props['data-screen'], 'habit-manual');
+        assert.equal(messages.length, sent);
+        view.root.findByType('output').props.onWorkspaceWrite();
         assert.equal(messages.at(-1).type, 'workspace-records-changed');
       } else if (id === 'dashboard') {
         screen.onOpenRoute('/bucket-list');
@@ -1697,6 +1713,9 @@ async function main() {
   assert(store.PROPIG_WIDGET_IDS.includes('market'));
   assert.equal(store.getPropigStoreAppForWidget('market').path, '/propig/market');
   assert(store.PROPIG_STORE_MENU_ITEMS.some(item => item.id === 'shop-market' && item.propigAppId === 'market'));
+  // 그뚠웹 retired 국내 증시; the registration, widget id and route stay for 그뚠뎃 and 그뚠앱.
+  assert.equal(store.isPropigStoreAppOnWeb('market'), false);
+  assert(['memos', 'habit', 'bucket', 'todo', 'calculator', 'pc-widgets'].every(store.isPropigStoreAppOnWeb));
   const originalNow = Date.now;
   const originalClearInterval = globalThis.clearInterval;
   Date.now = () => now;

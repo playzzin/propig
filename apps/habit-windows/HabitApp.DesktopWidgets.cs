@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -160,15 +158,6 @@ internal sealed partial class HabitApp
         }
     }
 
-    private static void OpenWebApp(string path)
-    {
-        try { Process.Start(new ProcessStartInfo(FirebaseHabits.WebOrigin + path) { UseShellExecute = true }); }
-        catch (Win32Exception)
-        {
-            MessageBox.Show("기본 브라우저를 열지 못했습니다.", "그뚠뎃", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-    }
-
     private void CloseDesktopWidgets()
     {
         suspendingWidgets = true;
@@ -231,11 +220,16 @@ internal sealed partial class HabitApp
 
     private void OpenManagedWidget(WidgetEntry entry, bool restore = false, bool activate = false)
     {
+        // Habit stats, manage and manual open (or find) the one habit tracker window and switch it to that view.
+        var habitView = entry.HabitView;
+        entry = entry.Canonical;
         if (exiting || !SessionRestored || !entry.CanOpen(firebase.Uid)) return;
         // The sign-in flow reopens public windows; guest-only local selections belong to the guest layout.
         if (!restore && !activate && entry.Surface is DesktopSurface.System or DesktopSurface.Dock or DesktopSurface.MiraBox or DesktopSurface.MiraBoxN4) return;
         if (entry.Surface is DesktopSurface surface) OpenDesktopWidget(surface, entry.Label, activate, restore);
         else OpenHabitWidget(activate, restore);
+        if (habitView != null && desktopWidgets.GetValueOrDefault(DesktopSurface.HabitDaily)?.Content is ContentControl { Content: DesktopWorkspace habits })
+            habits.ShowHabitView(habitView);
     }
 
     private void CloseManagedWidget(WidgetEntry entry)

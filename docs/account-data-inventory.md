@@ -91,7 +91,7 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | `todoListTasks`, `todoListCategories`, `todoWidgetSync` ✔ | 할 일 | 웹 `src/services/todoListService.ts`(서비스 실행으로 확인. `todoWidgetSync`는 `replayDesktopChange`), 그뚠앱 위젯. 그뚠뎃 REST 쓰기는 코드로만 확인(`apps/habit-windows/FirebaseHabits.Todos.cs:93-103`) | **삭제** |
 | `habitTracker` ✔ | 습관 | 웹·그뚠뎃·그뚠앱. 문서 안에 `userId` 필드도 있다(실행 확인) | **삭제** |
 | `stickyNotes`, `memoNotifications` ✔ | 메모 | 웹·그뚠뎃·`memoReminders` | **삭제** |
-| `bucketListItems`, `bucketListCategories` ✔ | 버킷리스트 | `bucketListService.ts`. **화면은 #173에서 제거**했지만 저장된 데이터는 남아 있다 | **삭제**(두 방식 모두) |
+| `bucketListItems`, `bucketListCategories` ✔ | 버킷리스트 | `bucketListService.ts`. 화면을 빼더라도(#173) 저장된 데이터는 남으므로 삭제 대상이다 | **삭제**(두 방식 모두) |
 | `propigStore` ✔(앱 등록·`marketView`), `propigCalculator` | 그뚠웹 | `dashboardPreferences.ts`, `PropigCalculator` | **삭제** |
 | `pcWidgetSettings`(`weather`), `pcWidgetDevices/{기기 ID}` | PC 위젯·PC 공유 | 그뚠뎃 REST — 코드로만 확인(`apps/habit-windows/FirebaseHabits.Weather.cs:25`, `apps/habit-windows/FirebaseHabits.cs:227`). 웹 `PcWidgetBoard.tsx`·`WeatherPanel` 쓰기도 실행하지 않음 | **삭제** |
 | `devices/{id}` + `widgets`·`displays`·`changeRequests`·`changeSlots` ✔ | 그뚠 관제탑 | `firestore.rules` `match /devices` | **삭제** — 기존 `removeDevice` 순서(요청·슬롯·화면 → 위젯+기기 마지막 batch)를 그대로 쓴다. 규칙 우회가 필요 없으면 Admin SDK `recursiveDelete` |

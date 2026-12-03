@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
     isAvailablePropigStoreAppId,
+    isPropigStoreAppOnWeb,
     PROPIG_STORE_MENU_ITEMS,
     PROPIG_STORE_PAGE_MENU_ITEM,
     type PropigStoreAppId,
@@ -14,6 +15,7 @@ import { DEFAULT_SITE_HOME_MENU_ITEMS, getSiteHomePath } from '@/constants/siteH
 import { useMenuContext } from '@/contexts/MenuContext';
 import { useSystem } from '@/contexts/SystemContext';
 import { useBrandImageFallback } from '@/hooks/useBrandImageFallback';
+import { usePlainWebHost } from '@/hooks/usePlainWebHost';
 import { usePropigAppRegistry } from '@/hooks/usePropigAppRegistry';
 import { MenuItem } from '@/types/menu';
 import { isDocumentMenuRoute } from '@/lib/menu-navigation';
@@ -289,6 +291,13 @@ export default function Sidebar({
     const pathname = usePathname();
     const { currentSite, filteredMenu, siteData } = useMenuContext();
     const appRegistry = usePropigAppRegistry();
+    const plainWeb = usePlainWebHost();
+    // 그뚠웹(일반 브라우저)에서 내린 프로그램은 등록돼 있어도 메뉴에 보이지 않는다.
+    const isInstalledApp = appRegistry.isInstalled;
+    const isListedApp = useCallback(
+        (appId: PropigStoreAppId) => isInstalledApp(appId) && (!plainWeb || isPropigStoreAppOnWeb(appId)),
+        [isInstalledApp, plainWeb],
+    );
     const [openItems, setOpenItems] = useState<string[]>([]);
     const [storedPopover, setPopover] = useState<PopoverState | null>(null);
     const usesCollapsedBehavior = isCollapsed && !isMobileOpen;
@@ -299,9 +308,9 @@ export default function Sidebar({
     const visibleMenu = useMemo(
         () =>
             shouldFilterPropigStoreApps
-                ? organizePropigSidebarMenu(menuSource, appRegistry.isInstalled, appRegistry.installedAppIds)
+                ? organizePropigSidebarMenu(menuSource, isListedApp, appRegistry.installedAppIds)
                 : menuSource,
-        [appRegistry.installedAppIds, appRegistry.isInstalled, menuSource, shouldFilterPropigStoreApps],
+        [appRegistry.installedAppIds, isListedApp, menuSource, shouldFilterPropigStoreApps],
     );
     const renderedMenu = useMemo(
         () => (currentEnv === 'corp' ? consolidateStandaloneCompanyItems(visibleMenu) : visibleMenu),

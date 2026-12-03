@@ -36,7 +36,7 @@ internal sealed partial class HabitApp
         });
         configureMenuWidget = Button("위젯 설정", () =>
         {
-            if (desktopWorkspace?.CurrentMenu is { } entry) ShowWidgetSettings(entry, main);
+            if (desktopWorkspace?.CurrentMenu is { } entry) ShowWidgetSettings(entry.Canonical, main);
             return Task.CompletedTask;
         });
         UpdateMenuWidgetButtons();

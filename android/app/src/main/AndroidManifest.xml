@@ -27,7 +27,9 @@
 
         <activity android:name=".HabitsActivity" android:exported="false" />
         <!-- Home screen widgets (Jetpack Glance). HabitWidget and TodayWidget keep their 1.1 component names so
-             widgets already on home screens survive the update. See docs/geuttun-android-widgets.md. -->
+             widgets already on home screens survive the update. See docs/geuttun-android-widgets.md.
+             HabitWidget (오늘 습관) is retired: kept only so placed copies show a notice. res/xml/habit_widget.xml asks
+             launchers to hide it from the picker (hide_from_picker, a hint). Removing it would break placed copies. -->
         <receiver android:name=".HabitWidget" android:exported="false" android:label="@string/habit_widget_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/habit_widget" />

@@ -65,7 +65,7 @@ enum class WidgetTheme(val id: String, val label: String) {
 }
 
 /**
- * Settings for one placed widget. [habits], [memoId] and [marketHidden] belong to the signed-in account and are
+ * Settings for one placed widget. [memoId] and [marketHidden] belong to the signed-in account and are
  * cleared when it changes. A widget placed before 1.2.0 has no entry and uses the defaults, so it keeps working
  * after the update. [marketHidden] lists the watch-list codes this 관심 종목 widget leaves out (so an item added
  * later shows by default) and [marketLimit] caps how many it shows (0 = as many as the size allows).
@@ -73,7 +73,6 @@ enum class WidgetTheme(val id: String, val label: String) {
 data class WidgetConfig(
     val theme: WidgetTheme = WidgetTheme.TOKEN,
     val opacity: Int = 100,
-    val habits: List<String>? = null,
     val memoId: String? = null,
     val marketHidden: List<String>? = null,
     val marketLimit: Int = 0,
@@ -97,7 +96,7 @@ data class WidgetConfig(
     fun shows(kind: WidgetKind, section: String): Boolean = section in sections(kind)
 
     fun toJson(): JSONObject = JSONObject().put("theme", theme.id).put("opacity", opacity)
-        .putOpt("habits", habits?.let { JSONArray(it) }).putOpt("memoId", memoId)
+        .putOpt("memoId", memoId)
         .putOpt("marketHidden", marketHidden?.let { JSONArray(it) }).put("marketLimit", marketLimit)
         .putOpt("themeOverride", themeOverride.takeUnless { it.isEmpty }?.toJson())
         .putOpt("items", items?.let { JSONArray(it) })
@@ -110,7 +109,6 @@ data class WidgetConfig(
         fun fromJson(json: JSONObject) = WidgetConfig(
             WidgetTheme.byId(json.optString("theme")),
             json.optInt("opacity", 100).coerceIn(MIN_OPACITY, 100),
-            json.optJSONArray("habits")?.strings(),
             json.optString("memoId").ifEmpty { null },
             json.optJSONArray("marketHidden")?.strings(),
             json.optInt("marketLimit", 0).takeIf { it in MARKET_LIMITS } ?: 0,
@@ -163,7 +161,7 @@ class WidgetStore(context: Context) {
                 // Opacity, sections, the local theme and the web override stay. The override belongs to the account that
                 // set it ([WidgetConfig.overrideUid]) and is shown only to that account (see [config]).
                 val cleaned = runCatching {
-                    WidgetConfig.fromJson(JSONObject(value)).copy(habits = null, memoId = null, marketHidden = null)
+                    WidgetConfig.fromJson(JSONObject(value)).copy(memoId = null, marketHidden = null)
                 }.getOrNull()
                 if (cleaned == null) edit.remove(key) else edit.putString(key, cleaned.toJson().toString())
             }

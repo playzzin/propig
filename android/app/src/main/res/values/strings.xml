@@ -3,7 +3,7 @@
     <string name="app_name">그뚠앱</string>
     <string name="title_activity_main">그뚠앱</string>
     <string name="today_widget_name">오늘 요약</string>
-    <string name="habit_widget_name">오늘 습관</string>
+    <string name="habit_widget_name">오늘 습관 (제공 종료)</string>
     <string name="widget_config_title">위젯 설정</string>
     <string name="package_name">com.propig.app</string>
     <string name="custom_url_scheme">com.propig.app</string>

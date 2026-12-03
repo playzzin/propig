@@ -90,7 +90,7 @@
 | 위젯 조합 | `WidgetPresets/`의 계정별 항목 | ✔ | ✔ | |
 | `widget-state.json`의 계정 레코드 | `PcDevices[uid]`(기기 ID, PC 공유 켜짐·별칭·범위·신뢰한 보기, 목록에서 빼기 진행 상태, 바로가기 독 숨김·순서·사용자 추가 항목, AI 사용량 직접 기록 `ManualGemini`), `Habits[uid]`(표시 습관 선택) | ✔ 그 uid 키만 | ✔ 그 uid 키만 | 앱 공통 설정·창 위치·위젯 배치와 다른 uid 키는 남긴다 |
 | 날씨 도시 설정 | `weather-native-v1/city-<account-uid SHA-256>.json`(`Station`, `Client`, `Revision`, `Pending`) | ✔ | ✔ | 관측소 예보 캐시 `weather-<관측소>.json`은 계정 정보가 없어 남긴다 |
-| 버킷리스트 사본 | `bucket-native-v1/<uid SHA-256 앞 16바이트 hex>.json` | ✔ | ✔ | 화면은 #173에서 빠졌지만 파일은 남아 있을 수 있다 |
+| 버킷리스트 사본 | `bucket-native-v1/<uid SHA-256 앞 16바이트 hex>.json` | ✔ | ✔ | 버킷리스트 위젯을 빼더라도(#173) 파일은 남아 있을 수 있다 |
 | 국내 증시 시세 캐시 | `market-native-v1/<uid SHA-256 앞 16바이트 hex>.json` | ✔ | ✔ | |
 | 국내 증시 WebView2 프로필 | `MarketWebView-<계정 해시>`(또는 공용 `WidgetBrowser` 아래) — IndexedDB `geuttun-market`의 암호화한 시세 인증키·추출 불가 키, 화면 설정 | ✔ 폴더 삭제 | ✔ 폴더 삭제 | 기존 위치를 그대로 쓰는 프로필이면 그 폴더 |
 | 이전 버전 WebView2 프로필(이관 원본) | 계정 구분이 없는 한 프로필 | △ | △ | 이 PC에 다른 계정 기록이 없을 때만 지운다. 있으면 남기고 “이전 버전 저장소에 다른 기록이 있어 남겼습니다”를 안내 |

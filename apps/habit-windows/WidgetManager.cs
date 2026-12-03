@@ -7,9 +7,24 @@ using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
-internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surface, string? MenuPath = null)
+internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surface, string? MenuPath = null, string? HabitView = null)
 {
     internal static readonly WidgetEntry Habit = new("habit", "오늘 습관", null);
+    // 기록·통계·관리·설명서는 습관 트래커 창 하나 안의 보기다. 창과 배치 키는 habit-daily 하나다.
+    internal static readonly WidgetEntry HabitTracker = new("habit-daily", "습관 트래커", DesktopSurface.HabitDaily, "/habit-tracker");
+    // Former separate habit windows. Deep links, saved layouts, presets and older device requests can still name these
+    // IDs and paths; they resolve to the one habit window on that view. Views match HabitView in HabitTrackerApp.tsx.
+    internal static readonly (string Id, string View, string Path)[] HabitViews =
+    [
+        ("habit-stats", "stats", "/habit-tracker/stats"),
+        ("habit-manage", "manage", "/habit-tracker/manage"),
+        ("habit-manual", "manual", "/habit-tracker/manual"),
+    ];
+    internal static bool IsLegacyHabitId(string? id) => HabitViews.Any(view => view.Id == id);
+    internal static bool IsHabitView(string? view) => view == "daily" || HabitViews.Any(item => item.View == view);
+    internal WidgetEntry Canonical => HabitView == null ? this : this with { HabitView = null };
+    private static WidgetEntry? LegacyHabit(Func<(string Id, string View, string Path), bool> match) =>
+        HabitViews.Where(match).Select(view => HabitTracker with { HabitView = view.View }).FirstOrDefault();
     internal static readonly WidgetEntry DetachedMemo = new("memo-note", "개별 메모", DesktopSurface.Memo);
     internal bool IsMemoInstance => Id.StartsWith("memo/", StringComparison.Ordinal);
     internal string OpenActionLabel(bool open) => Label + (open ? " · 창 찾기" : " · 열기");
@@ -21,10 +36,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         new("todo-planner", "할 일 일정표 전체 보기", DesktopSurface.TodoPlanner, "/todo-list"),
         new("memo-workspace", "메모장 전체 보기", DesktopSurface.MemoWorkspace, "/propig/memos"),
         new("sticky-notes", "스티커 메모", DesktopSurface.StickyNotes, "/sticky-notes"),
-        new("habit-daily", "습관 기록", DesktopSurface.HabitDaily, "/habit-tracker"),
-        new("habit-stats", "습관 통계", DesktopSurface.HabitStats, "/habit-tracker/stats"),
-        new("habit-manage", "습관 관리", DesktopSurface.HabitManage, "/habit-tracker/manage"),
-        new("habit-manual", "습관 사용 설명서", DesktopSurface.HabitManual, "/habit-tracker/manual"),
+        HabitTracker,
         .. PcWidgetWindows.Panels.Select(panel => new WidgetEntry(panel.Id, panel.Label, panel.Surface,
             panel.Surface == DesktopSurface.Market ? "/propig/market" : null)),
         new("calculator", "계산기", DesktopSurface.Calculator, "/propig/calculator"),
@@ -49,10 +61,11 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             "mirabox-n4" => ["미라박스N4", "미라박스엔포"],
             "memo" => ["메모장"],
             "todo" => ["할일일정표"],
+            "habit-daily" => ["습관기록", "습관통계", "습관관리", "습관사용설명서"],
             _ => []
         }).Any(alias => alias.Contains(query, StringComparison.OrdinalIgnoreCase));
 
-    internal static WidgetEntry? ById(string? id) => All.FirstOrDefault(entry => entry.Id == id);
+    internal static WidgetEntry? ById(string? id) => All.FirstOrDefault(entry => entry.Id == id) ?? LegacyHabit(view => view.Id == id);
     internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) ||
         this == Habit || Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
@@ -66,7 +79,80 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             return ForSurface(panel.Id == null ? DesktopSurface.System : panel.Surface);
         }
         if (path == "/shop") path = "/propig";
-        return All.FirstOrDefault(entry => entry.MenuPath == path);
+        return All.FirstOrDefault(entry => entry.MenuPath == path) ?? LegacyHabit(view => view.Path == path);
+    }
+
+    // An explicit link from a menu page asks for that page. The habit tracker path names the 기록 view, so it switches
+    // an open habit window back from 통계/관리/설명서; finding the window from the tray or the widget list (ById) keeps
+    // whatever view it shows.
+    internal static WidgetEntry? ForMenuLink(string path) =>
+        ForMenu(path) is { } entry && entry == HabitTracker ? entry with { HabitView = "daily" } : ForMenu(path);
+
+    // Copies the first usable legacy habit window value to the single habit window when it has none. Legacy keys stay
+    // so an older build that shares the file still reads its own windows.
+    internal static bool MergeLegacyHabitWindows<T>(Dictionary<string, T>? values, Func<T, bool> usable) where T : class
+    {
+        if (values == null || values.GetValueOrDefault(HabitTracker.Id) is { } current && usable(current)) return false;
+        var legacy = LegacyHabitValues(values).FirstOrDefault(usable);
+        if (legacy == null) return false;
+        // A copy, so later changes to the habit window do not move the legacy entry with it.
+        values[HabitTracker.Id] = System.Text.Json.JsonSerializer.Deserialize<T>(System.Text.Json.JsonSerializer.Serialize(legacy))!;
+        return true;
+    }
+
+    private static IEnumerable<T> LegacyHabitValues<T>(Dictionary<string, T> values) where T : class =>
+        HabitViews.Select(view => values.GetValueOrDefault(view.Id)).OfType<T>();
+
+    internal static bool HasConfiguredHabitPlacement(DesktopWidgetPlacement? placement) =>
+        placement != null &&
+        (placement.Left != null || placement.Top != null || placement.Width != null || placement.Height != null ||
+         placement.MonitorAnchor != null || placement.ControlAbsolute != null || placement.ControlTheme != null ||
+         placement.ScalePercent != 100 || placement.HiddenParts?.Count > 0 ||
+         placement.Window != null && placement.Window != new WidgetWindowOptions());
+
+    // Options can be set before a window is opened. Keep the tracker's own settings and fill missing geometry
+    // independently: each saved axis of the habit window (position, width, height) is kept, and only a missing axis
+    // comes from a former window. A former window that has the whole rectangle is preferred, so the filled axes come
+    // from one saved rectangle where possible (restore still fits the result into the work area). Legacy entries stay
+    // available to older builds.
+    internal static bool MergeLegacyHabitPlacements(Dictionary<string, DesktopWidgetPlacement>? values)
+    {
+        if (values == null) return false;
+        var legacy = LegacyHabitValues(values).Where(HasConfiguredHabitPlacement).ToArray();
+        if (legacy.Length == 0) return false;
+        var changed = false;
+        if (values.GetValueOrDefault(HabitTracker.Id) is not { } current || !HasConfiguredHabitPlacement(current))
+        {
+            // A copy, so later changes to the habit window do not move the legacy entry with it.
+            current = System.Text.Json.JsonSerializer.Deserialize<DesktopWidgetPlacement>(
+                System.Text.Json.JsonSerializer.Serialize(legacy[0]))!;
+            current.Left = current.Top = current.Width = current.Height = null;
+            current.MonitorAnchor = null;
+            current.ControlAbsolute = null;
+            values[HabitTracker.Id] = current;
+            changed = true;
+        }
+        static bool Positioned(DesktopWidgetPlacement placement) => placement.MonitorAnchor is { IsValid: true } ||
+            placement.Left is double x && double.IsFinite(x) && placement.Top is double y && double.IsFinite(y);
+        static bool ValidDimension(double? dimension) => dimension is double length && length > 0 && double.IsFinite(length);
+        static bool Complete(DesktopWidgetPlacement placement) =>
+            Positioned(placement) && ValidDimension(placement.Width) && ValidDimension(placement.Height);
+        // Former windows with a whole rectangle first, then the rest in their saved order.
+        var donors = legacy.Where(Complete).Concat(legacy.Where(placement => !Complete(placement))).ToArray();
+        var positionDonor = Positioned(current) ? null : donors.FirstOrDefault(Positioned);
+        var widthDonor = ValidDimension(current.Width) ? null : donors.FirstOrDefault(placement => ValidDimension(placement.Width));
+        var heightDonor = ValidDimension(current.Height) ? null : donors.FirstOrDefault(placement => ValidDimension(placement.Height));
+        if (positionDonor != null)
+        {
+            (current.Left, current.Top) = (positionDonor.Left, positionDonor.Top);
+            current.MonitorAnchor = positionDonor.MonitorAnchor;
+        }
+        if (widthDonor != null) current.Width = widthDonor.Width;
+        if (heightDonor != null) current.Height = heightDonor.Height;
+        if (positionDonor == null && widthDonor == null && heightDonor == null) return changed;
+        // An absolute control rectangle is valid only for the full geometry it was saved with.
+        current.ControlAbsolute = positionDonor == widthDonor && positionDonor == heightDonor ? positionDonor?.ControlAbsolute : null;
+        return true;
     }
 
     internal static WidgetEntry? FromDashboardUrl(string? source)

@@ -128,7 +128,11 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
                 if (item.Deserialize<WidgetLayoutPreset>() is { } preset &&
                     preset.Windows?.Values.Any(window => window is { HasFiniteNumbers: false }) != true &&
                     ValidName(preset.Name) && names.Add(preset.Name))
+                {
+                    // Presets saved with separate habit stats/manage/manual windows open the one habit tracker window.
+                    WidgetEntry.MergeLegacyHabitWindows(preset.Windows, _ => true);
                     presets.Add(preset);
+                }
             }
             catch (JsonException) { /* An unreadable entry cannot be applied. */ }
         }

@@ -141,13 +141,13 @@ class WidgetSyncTest {
         WidgetRepository.refresh(context, setOf("todo"), onlyInstalled = false)
         WidgetRepository.toggleTodo(context, "t1", today, true)
         val store = WidgetStore(context)
-        store.putConfig(5, WidgetConfig(WidgetTheme.DEVICE, 70, listOf("h1"), "m1"))
+        store.putConfig(5, WidgetConfig(WidgetTheme.DEVICE, 70, memoId = "m1", marketHidden = listOf("005930")))
 
         assertTrue(store.setOwner("uid-b"))
         TestGraph.uid = "uid-b"
         assertEquals(WidgetState.Loading, WidgetRepository.todoState(context))
         assertTrue(store.allPending().isEmpty())
-        assertEquals(WidgetConfig(WidgetTheme.DEVICE, 70, null, null), store.config(5))
+        assertEquals(WidgetConfig(WidgetTheme.DEVICE, 70), store.config(5))
         assertFalse("same account is not a change", store.setOwner("uid-b"))
     }
 

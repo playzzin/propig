@@ -57,6 +57,13 @@ internal class WidgetSelection
         if (open) saved.Add(key);
         else saved.Remove(key);
     }
+
+    // An open stats, manage or manual window becomes the one habit tracker window.
+    internal void MergeLegacyHabitWindows()
+    {
+        foreach (var saved in (OpenWidgets?.Values ?? Enumerable.Empty<HashSet<string>>()).Append(GuestWidgets))
+            if (saved?.RemoveWhere(WidgetEntry.IsLegacyHabitId) > 0) saved.Add(WidgetEntry.HabitTracker.Id);
+    }
 }
 
 internal enum MemoWindowChange { OpenNew, OpenExisting, ConfirmAccountCopy, Close }
@@ -108,6 +115,16 @@ internal sealed class DesktopLayout : WidgetSelection
             return; // A different session already closed this window.
         if (notes == null) OpenMemos[profile] = notes = new();
         notes[id] = change == MemoWindowChange.OpenNew && !wasExisting && notes.GetValueOrDefault(id, true);
+    }
+
+    // Separate habit stats/manage/manual windows from earlier builds restore as the one habit tracker window. Options and
+    // position move separately (see WidgetEntry.MergeLegacyHabitPlacements); the habit window's own values win.
+    internal void MergeLegacyHabitLayout()
+    {
+        MergeLegacyHabitWindows();
+        WidgetEntry.MergeLegacyHabitPlacements(Placements);
+        foreach (var owned in RemotePlacements?.Values ?? Enumerable.Empty<Dictionary<string, DesktopWidgetPlacement>>())
+            WidgetEntry.MergeLegacyHabitPlacements(owned);
     }
 
     internal DesktopWidgetPlacement Placement(string id)
@@ -221,6 +238,7 @@ internal sealed partial class WidgetLayoutStore
             if (existing.Layouts.TryGetValue(identity, out var stored))
             {
                 stored.PlacementOwner = PlacementOwner;
+                stored.MergeLegacyHabitLayout();
                 return stored;
             }
         }
@@ -230,6 +248,7 @@ internal sealed partial class WidgetLayoutStore
             if (!value.Layouts.TryGetValue(identity, out var layout))
                 value.Layouts[identity] = layout = previousLayout.ReadOrUpdate(() => DesktopLayout.FromLegacy(value.Preferences), replaceInvalid: true);
             layout.PlacementOwner = PlacementOwner;
+            layout.MergeLegacyHabitLayout();
             change?.Invoke(layout);
             if (layout.OfferStarterLayout && (layout.GuestWidgets.Count != 0 || layout.OpenWidgets.Count != 0 || layout.OpenMemos.Count != 0))
                 layout.OfferStarterLayout = false;
