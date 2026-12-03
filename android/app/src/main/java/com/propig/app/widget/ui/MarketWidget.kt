@@ -104,7 +104,7 @@ fun MarketContent(context: Context, palette: WidgetPalette, size: WidgetSize, st
                 modifier = GlanceModifier.fillMaxSize().clickable(open)
                     .semantics { contentDescription = MarketText.describe(view.rows.take(5), status) + ". 그뚠앱 열기" },
             ) {
-                // One line for both: a stale or failed flag takes the title's place so the time and 장 마감 still fit.
+                // One line for both: a stale or failed flag takes the title's place so the time and 장 마감 (or 휴장) still fit.
                 Row(modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(status.flags.firstOrNull()?.let(MarketText::short) ?: "관심 종목", maxLines = 1,
                         style = TextStyle(color = if (status.flags.isNotEmpty()) tone else palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold))
@@ -118,7 +118,9 @@ fun MarketContent(context: Context, palette: WidgetPalette, size: WidgetSize, st
                 LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                     items(view.rows, itemId = { it.item.code.hashCode().toLong() }) { row -> LargeRow(palette, row, open) }
                 }
-                Text(status.joined, maxLines = 1, modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                // 4×4 has no whole-widget description (each row has its own), so the status line carries the spoken form.
+                Text(status.joined, maxLines = 1, modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)
+                    .semantics { contentDescription = status.spoken },
                     style = TextStyle(color = tone, fontSize = 12.sp, fontWeight = emphasis))
             }
         }
@@ -144,12 +146,18 @@ private fun SmallQuote(palette: WidgetPalette, row: MarketRow, status: MarketTex
             .semantics { contentDescription = MarketText.describe(listOf(row), status) + ". 그뚠앱 열기" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // About 94dp wide: the change sits beside the name and the price has its own line, so neither is cut.
+        // About 94dp wide: the change sits beside the name and the price has its own line, so neither is cut. 2×1 has no
+        // status line, so on a weekday closure 휴장 takes the change's place (the change stays in the description).
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(row.item.name, maxLines = 1, modifier = GlanceModifier.defaultWeight(),
                 style = TextStyle(color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.Medium))
-            Text(MarketLogic.change(quote.change), maxLines = 1, modifier = GlanceModifier.padding(start = 4.dp),
-                style = TextStyle(color = palette.trend(quote.change), fontSize = 11.sp, fontWeight = FontWeight.Medium))
+            if (status.holiday) {
+                Text(MarketText.HOLIDAY, maxLines = 1, modifier = GlanceModifier.padding(start = 4.dp),
+                    style = TextStyle(color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold))
+            } else {
+                Text(MarketLogic.change(quote.change), maxLines = 1, modifier = GlanceModifier.padding(start = 4.dp),
+                    style = TextStyle(color = palette.trend(quote.change), fontSize = 11.sp, fontWeight = FontWeight.Medium))
+            }
         }
         Text(MarketLogic.price(quote.close), maxLines = 1, style = TextStyle(color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Bold))
     }
@@ -202,21 +210,33 @@ private fun WidgetPalette.trend(change: Double?): ColorProvider = when {
 /** Texts of the 관심 종목 widget, kept apart from the layout for the unit tests. */
 object MarketText {
     /**
-     * [flags] (오프라인, 새 시세를 받지 못했어요, 오래된 시세), the receive [time] and 장 마감. [lines] for the narrow
-     * 2×2 layout, [joined] for one line, and for 4×2 the first flag in the title's place with [rest] beside it.
+     * [flags] (오프라인, 새 시세를 받지 못했어요, 오래된 시세), the receive [time] and the market state: 휴장 on a weekday
+     * closure ([holiday]), otherwise 장 마감 outside the session ([closed]). [lines] for the narrow 2×2 layout, [joined]
+     * for one line, and for 4×2 the first flag in the title's place with [rest] beside it.
      */
-    data class Status(val flags: List<String>, val time: String?, val closed: Boolean) {
-        private val tail get() = listOfNotNull(time, if (closed) "장 마감" else null)
+    data class Status(val flags: List<String>, val time: String?, val closed: Boolean, val holiday: Boolean = false) {
+        /** 휴장 is shorter than 장 마감, so it fits wherever 장 마감 did. */
+        val market: String? get() = when {
+            holiday -> HOLIDAY
+            closed -> CLOSED
+            else -> null
+        }
+        private val tail get() = listOfNotNull(time, market)
         val lines get() = listOfNotNull(flags.joinToString(" · ", transform = MarketText::short).ifEmpty { null }) + tail
         val joined get() = (flags + tail).joinToString(" · ")
+        /** What TalkBack reads: 휴장 alone is easy to mishear, so the description says it is a closed day. */
+        val spoken get() = (flags + listOfNotNull(time, if (holiday) HOLIDAY_SPOKEN else market)).joinToString(" · ")
         // With a second flag beside the title, the flag and time get their compact forms so 장 마감 still fits on 4×2.
         val rest get() = if (flags.size < 2) tail.joinToString(" · ")
-            else (flags.drop(1).map(MarketText::compact) + listOfNotNull(time?.removeSuffix(" 기준"), if (closed) "장 마감" else null)).joinToString(" · ")
+            else (flags.drop(1).map(MarketText::compact) + listOfNotNull(time?.removeSuffix(" 기준"), market)).joinToString(" · ")
     }
 
     const val FAILED = "새 시세를 받지 못했어요"
     const val STALE = "오래된 시세"
     const val OFFLINE = "오프라인"
+    const val CLOSED = "장 마감"
+    const val HOLIDAY = "휴장"
+    const val HOLIDAY_SPOKEN = "오늘은 증시 휴장일"
 
     /** The short form of a flag for narrow places. */
     fun short(flag: String) = if (flag == FAILED) "새 시세 실패" else flag
@@ -224,7 +244,7 @@ object MarketText {
     /** The shortest form, for a second flag on the 4×2 status line. */
     fun compact(flag: String) = if (flag == STALE) "오래됨" else short(flag)
 
-    /** `오후 3:12 기준` (another day: `12/1 오후 3:12 기준`), with 오래된 시세, 새 시세 실패 and 장 마감 when they apply. */
+    /** `오후 3:12 기준` (another day: `12/1 오후 3:12 기준`), with 오래된 시세, 새 시세 실패 and 휴장 or 장 마감 when they apply. */
     fun status(context: Context, view: MarketView, now: Long): Status {
         val time = view.quotedAt?.let { "${received(context, it, now)} 기준" }
         val flags = listOfNotNull(
@@ -232,7 +252,7 @@ object MarketText {
             if (view.failed) FAILED else null,
             if (view.stale) STALE else null,
         )
-        return Status(flags, time, !view.open)
+        return Status(flags, time, !view.open, view.holiday)
     }
 
     fun received(context: Context, time: Long, now: Long): String {
@@ -255,5 +275,5 @@ object MarketText {
     }
 
     fun describe(rows: List<MarketRow>, status: Status): String =
-        (listOf("관심 종목") + rows.map(::row) + status.joined).joinToString(". ")
+        (listOf("관심 종목") + rows.map(::row) + status.spoken).joinToString(". ")
 }

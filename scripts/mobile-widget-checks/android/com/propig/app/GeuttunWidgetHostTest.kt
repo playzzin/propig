@@ -49,6 +49,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -406,6 +407,49 @@ class GeuttunWidgetHostTest {
             opened.finish()
         } finally {
             instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    /**
+     * 관심 종목 on a weekday KRX closure (Q13): the widget clock is fixed at 추석 2026-09-25 11:00 (Friday) and the quotes
+     * were received an hour earlier. Every size shows 휴장 (never 장 마감) drawn whole on one line: in the change's place
+     * at 2x1, on the status line at the others. Every size reads 오늘은 증시 휴장일: the whole-widget description at 2x1,
+     * 2x2 and 4x2, the status line's description at 4x4 (market-holiday-*).
+     */
+    @Test fun marketShowsHolidayAtEverySize() {
+        val theme = InstrumentationRegistry.getArguments().getString("theme", "light")
+        val out = File(context.filesDir, "widget-shots").apply { mkdirs() }
+        val holiday = java.time.OffsetDateTime.parse("2026-09-25T11:00:00+09:00").toInstant().toEpochMilli()
+        WidgetGraph.clock = { holiday }
+        assertTrue(GeuttunWidgets.storeMarket(context, "widget-qa", marketJson(holiday - 3_600_000L), holiday))
+        val sizes = linkedMapOf("2x1" to (110 to 48), "2x2" to (110 to 110), "4x2" to (250 to 110), "4x4" to (250 to 250))
+        for ((label, size) in sizes) {
+            val view = bind(WidgetKind.MARKET, size.first, size.second)
+            waitForText(view, "삼성전자")
+            waitForText(view, "휴장")
+            SystemClock.sleep(300)
+            var shown = ""
+            var whole = true
+            var spoken = false
+            instrumentation.runOnMainSync {
+                val all = texts(view).filter { it.isShown }
+                shown = all.joinToString(" | ") { it.text.toString() }
+                for (line in all.filter { it.text.contains("휴장") }) {
+                    val rect = android.graphics.Rect()
+                    whole = whole && line.getGlobalVisibleRect(rect) && rect.width() == line.width && line.lineCount == 1 &&
+                        line.paint.measureText(line.text.toString()) <= line.width - line.totalPaddingLeft - line.totalPaddingRight + 1
+                }
+                fun described(v: View): Boolean = v.contentDescription?.contains("오늘은 증시 휴장일") == true ||
+                    (v is ViewGroup && (0 until v.childCount).any { described(v.getChildAt(it)) })
+                spoken = described(view)
+            }
+            capture(view, File(out, "$theme-market-holiday-$label.png"))
+            assertFalse("no 장 마감 on a holiday at $label: $shown", shown.contains("장 마감"))
+            assertTrue("휴장 drawn whole on one line at $label: $shown", whole)
+            assertTrue("the $label description reads 오늘은 증시 휴장일", spoken)
+            if (label == "2x1") assertFalse("2x1 shows 휴장 in the change's place: $shown", shown.contains("▲1.71%"))
+            instrumentation.runOnMainSync { mount.removeView(view) }
+            host.deleteAppWidgetId(view.appWidgetId)
         }
     }
 

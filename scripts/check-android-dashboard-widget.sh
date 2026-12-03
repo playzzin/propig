@@ -65,6 +65,8 @@ for theme in light dark; do
   run_test capturesEveryWidgetAtEverySize "$theme" 'OK (1 test)'
   # 관심 종목 with mock quotes: push `market` re-reads the list only, then its state screens (market-*).
   run_test marketShowsSnapshotStatesAndPush "$theme" 'OK (1 test)'
+  # 관심 종목 on a weekday KRX closure (추석): 휴장 instead of 장 마감 at every size (market-holiday-*).
+  run_test marketShowsHolidayAtEverySize "$theme" 'OK (1 test)'
   # 그뚠 공통 규칙의 상태: 메모 저장 대기(반영 중), 할 일·요약 오프라인(확인 필요) at 2x1 and 4x2 (status-*).
   run_test capturesStatusAtSmallAndWide "$theme" 'OK (1 test)'
 done
@@ -82,5 +84,6 @@ done
 count=$(find "$shots" -name '*.png' | wc -l)
 echo "Captured $count widget screenshots in $shots"
 # 5 widgets x 4 sizes x light/dark (40), the retired 오늘 습관 notice x 4 sizes x light/dark (8),
-# the clock x 4 sizes in 12/24-hour (8), 7 관심 종목 states x light/dark (14), 3 status states x 2 sizes x light/dark (12).
-[[ $count -ge 82 ]]
+# the clock x 4 sizes in 12/24-hour (8), 7 관심 종목 states x light/dark (14), 3 status states x 2 sizes x light/dark (12),
+# 관심 종목 휴장 x 4 sizes x light/dark (8).
+[[ $count -ge 90 ]]
