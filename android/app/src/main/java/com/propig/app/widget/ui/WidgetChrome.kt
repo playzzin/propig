@@ -100,25 +100,55 @@ fun CheckRow(palette: WidgetPalette, label: String, detail: String?, checked: Bo
         }
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(label, maxLines = 1, style = TextStyle(color = if (checked) palette.textSecondary else palette.text, fontSize = 14.sp))
-            if (detail != null || pending) {
-                Text(listOfNotNull(detail, if (pending) "저장 대기" else null).joinToString(" · "), maxLines = 1,
-                    style = TextStyle(color = palette.textSecondary, fontSize = 11.sp))
+            if (detail != null || pending) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (detail != null) Text(detail + if (pending) " · " else "", maxLines = 1, style = TextStyle(color = palette.textSecondary, fontSize = 11.sp))
+                // 반영 중(저장 대기)은 상태 색과 아이콘으로 표시한다 (docs/geuttun-design-rules.md).
+                if (pending) StatusMark(palette, WidgetStatus(WidgetStatus.Kind.PENDING, "저장 대기", "저장 대기"), compact = true)
             }
         }
     }
 }
 
-/** Small line under the content: offline with the last update time, or a notice such as 저장하지 못했어요. */
-@Composable
-fun StatusLine(palette: WidgetPalette, offline: Boolean, updatedAt: Long, notice: String?) {
-    val context = LocalContext.current
-    val text = when {
-        notice != null -> notice
-        offline -> "오프라인 · ${clock(context, updatedAt)} 기준"
-        else -> return
+/**
+ * One widget status in the 그뚠 common rules (docs/geuttun-design-rules.md): 오류 for a notice such as 저장하지 못했어요,
+ * 확인 필요 when offline, 반영 중 while a change waits to be saved. Each is drawn with its icon, its words and its colour.
+ * [short] is the 2×1 wording.
+ */
+data class WidgetStatus(val kind: Kind, val text: String, val short: String) {
+    enum class Kind { ERROR, ATTENTION, PENDING }
+
+    companion object {
+        fun of(context: Context, offline: Boolean, updatedAt: Long, notice: String?, pending: Boolean = false): WidgetStatus? = when {
+            notice != null -> WidgetStatus(Kind.ERROR, notice, "실패")
+            offline -> WidgetStatus(Kind.ATTENTION, "오프라인 · ${clock(context, updatedAt)} 기준", "오프라인")
+            pending -> WidgetStatus(Kind.PENDING, "저장 대기", "저장 대기")
+            else -> null
+        }
     }
-    Text(text, maxLines = 1, modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-        style = TextStyle(color = if (notice != null) palette.danger else palette.warning, fontSize = 11.sp, fontWeight = FontWeight.Medium))
+}
+
+/** Icon and words of one status, in its status colour. Call inside a Row. */
+@Composable
+fun StatusMark(palette: WidgetPalette, status: WidgetStatus, compact: Boolean = false) {
+    val (color, icon) = when (status.kind) {
+        WidgetStatus.Kind.ERROR -> palette.danger to R.drawable.ic_widget_status_error
+        WidgetStatus.Kind.ATTENTION -> palette.warning to R.drawable.ic_widget_status_attention
+        WidgetStatus.Kind.PENDING -> palette.pending to R.drawable.ic_widget_refresh
+    }
+    Image(ImageProvider(icon), contentDescription = null, modifier = GlanceModifier.size(12.dp), colorFilter = ColorFilter.tint(color))
+    Spacer(GlanceModifier.width(3.dp))
+    Text(if (compact) status.short else status.text, maxLines = 1,
+        style = TextStyle(color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium))
+}
+
+/** Small line under the content: offline with the last update time, a pending save, or a notice such as 저장하지 못했어요. */
+@Composable
+fun StatusLine(palette: WidgetPalette, offline: Boolean, updatedAt: Long, notice: String?, pending: Boolean = false, compact: Boolean = false) {
+    val status = WidgetStatus.of(LocalContext.current, offline, updatedAt, notice, pending) ?: return
+    Row(modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = if (compact) 0.dp else 2.dp)
+        .semantics { contentDescription = status.text }, verticalAlignment = Alignment.CenterVertically) {
+        StatusMark(palette, status, compact)
+    }
 }
 
 /**
@@ -136,18 +166,27 @@ fun StateScreen(palette: WidgetPalette, state: WidgetState<*>, compact: Boolean,
                 Text("불러오는 중", style = TextStyle(color = palette.textSecondary, fontSize = 13.sp))
             }
         }
-        is WidgetState.Failed -> Message(palette, state.message, if (compact) null else "눌러서 다시 시도", retry, "다시 시도")
+        is WidgetState.Failed -> Message(palette, state.message, if (compact) null else "눌러서 다시 시도", retry, "다시 시도", failed = true)
     }
     return true
 }
 
 @Composable
-fun Message(palette: WidgetPalette, title: String, detail: String?, action: Action, actionLabel: String) {
+fun Message(palette: WidgetPalette, title: String, detail: String?, action: Action, actionLabel: String, failed: Boolean = false) {
     Column(
         modifier = GlanceModifier.fillMaxSize().clickable(action).semantics { contentDescription = "$title. $actionLabel" },
         verticalAlignment = Alignment.CenterVertically, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, maxLines = 2, style = TextStyle(color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+        // 오류 (docs/geuttun-design-rules.md): a failed read carries the × icon in statusError; the words stay in the
+        // body text colour so they keep their contrast.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (failed) {
+                Image(ImageProvider(R.drawable.ic_widget_status_error), contentDescription = null, modifier = GlanceModifier.size(16.dp),
+                    colorFilter = ColorFilter.tint(palette.danger))
+                Spacer(GlanceModifier.width(4.dp))
+            }
+            Text(title, maxLines = 2, style = TextStyle(color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+        }
         if (detail != null) {
             Spacer(GlanceModifier.height(4.dp))
             Text(detail, maxLines = 2, style = TextStyle(color = palette.textSecondary, fontSize = 12.sp))
@@ -164,14 +203,19 @@ fun ColumnScope.EmptyMessage(palette: WidgetPalette, text: String) {
 
 /** Big number for the 2×1 layout. */
 @Composable
-fun BigCount(palette: WidgetPalette, value: String, label: String, open: Action) {
-    Row(
-        modifier = GlanceModifier.fillMaxSize().clickable(open).semantics { contentDescription = "$label $value" },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(value, maxLines = 1, style = TextStyle(color = palette.accent, fontSize = 22.sp, fontWeight = FontWeight.Bold),
-            modifier = GlanceModifier.padding(start = 4.dp, end = 8.dp))
-        Text(label, maxLines = 1, style = TextStyle(color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium))
+fun BigCount(palette: WidgetPalette, value: String, label: String, open: Action, status: WidgetStatus? = null) {
+    // 2×1 with a status: the count shrinks one step so the status line (icon + short words) fits under it.
+    Column(modifier = GlanceModifier.fillMaxSize().clickable(open)
+        .semantics { contentDescription = listOfNotNull("$label $value", status?.text).joinToString(", ") },
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, maxLines = 1, style = TextStyle(color = palette.accent, fontSize = if (status == null) 22.sp else 18.sp, fontWeight = FontWeight.Bold),
+                modifier = GlanceModifier.padding(start = 4.dp, end = 8.dp))
+            Text(label, maxLines = 1, style = TextStyle(color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium))
+        }
+        if (status != null) Row(modifier = GlanceModifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusMark(palette, status, compact = true)
+        }
     }
 }
 

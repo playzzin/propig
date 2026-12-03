@@ -143,7 +143,7 @@ internal static partial class WidgetThemeChecks
                 system.FontFamily.Source.StartsWith(FixtureFont + ",", StringComparison.OrdinalIgnoreCase),
                 "Paper, the accent and the selected installed font must be active at offline startup.");
             controller.ActivatePanel("main");
-            var (accent, font) = OpenAppearance(app.MainWindow);
+            var (accent, font) = await OpenAppearance(app.MainWindow);
             Check(((ComboBoxItem)accent.SelectedItem).Tag as string == "plum" && ((ComboBoxItem)font.SelectedItem).Tag as string == FixtureFont,
                 "The reopened manager must display the restored appearance.");
             Console.WriteLine($"PASS saved Paper, Plum accent, {FixtureFont} and placements restored in a fresh offline Windows process.");
@@ -157,7 +157,7 @@ internal static partial class WidgetThemeChecks
                 system.FontFamily.Source.StartsWith(FixtureFont + ",", StringComparison.OrdinalIgnoreCase),
                 "An explicit default accent must survive an offline restart in the original compatible theme.");
             controller.ActivatePanel("main");
-            var (accent, font) = OpenAppearance(app.MainWindow);
+            var (accent, font) = await OpenAppearance(app.MainWindow);
             Check(accent.SelectedIndex == 0 && ((ComboBoxItem)font.SelectedItem).Tag as string == FixtureFont,
                 "The reopened manager must display the default accent and keep the selected font.");
             font.SelectedIndex = 0;
@@ -180,9 +180,11 @@ internal static partial class WidgetThemeChecks
         }
 
         var manager = app.MainWindow;
+        await OpenThemeSettings(manager);
         Check((string)manager.FindResource("GeuttunThemeId") == "neon-glass" && ThemeChoice(manager, "기본값 따르기").IsChecked == true &&
             store.Preferences(value => value.Left = 24).Theme == null && !SavedPreferences(profile).ContainsKey("Theme"),
             "A legacy offline launch must render Neon Glass without saving an explicit theme.");
+        CloseThemeSettings(manager);
         controller.ActivatePanel("settings/clock");
         var settings = app.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == "위젯 설정");
         var skin = new MiraBoxSkin();
@@ -213,6 +215,8 @@ internal static partial class WidgetThemeChecks
         Focus(settings, done);
         foreach (var (label, id) in new[] { ("차분", "calm"), ("미니멀", "minimal"), ("네온 글래스", "neon-glass"), ("페이퍼", "paper") })
         {
+            await OpenThemeSettings(manager);
+            Focus(settings, done);
             var choice = ThemeChoice(manager, label);
             var order = WindowOrder(instances);
             var active = GetActiveWindow();
@@ -263,6 +267,19 @@ internal static partial class WidgetThemeChecks
                 Click(finish);
                 clock.UpdateLayout();
                 Capture(clock, profile, id + "-clock");
+                if (id is "neon-glass" or "calm" or "paper")
+                {
+                    var size = (manager.Width, manager.Height);
+                    manager.Width = manager.MinWidth;
+                    manager.Height = 470;
+                    Focus(manager, search);
+                    Capture(manager, profile, "manager-compact-" + id);
+                    manager.Height = manager.MinHeight;
+                    var find = Visuals<Button>(row).Single(button => Equals(button.Content, "창 찾기"));
+                    Focus(manager, find);
+                    Capture(manager, profile, "manager-minimum-" + id);
+                    (manager.Width, manager.Height) = size;
+                }
                 Click(edit);
             }
         }
@@ -274,8 +291,8 @@ internal static partial class WidgetThemeChecks
             "The themed forecast picker must still expose native ComboBox items.");
         cities.IsDropDownOpen = false;
 
-        var darkContrast = new WidgetSystemColors(Colors.Black, Colors.White, Colors.Black, Colors.Yellow, Colors.Black);
-        var lightContrast = new WidgetSystemColors(Colors.White, Colors.Black, Colors.White, Colors.Navy, Colors.White);
+        var darkContrast = new WidgetSystemColors(Colors.Black, Colors.White, Color.FromRgb(32, 32, 32), Colors.Yellow, Colors.Black);
+        var lightContrast = new WidgetSystemColors(Colors.White, Colors.Black, Color.FromRgb(232, 232, 232), Colors.Navy, Colors.White);
         foreach (var (colors, name) in new[] { (darkContrast, "high-contrast-dark"), (lightContrast, "high-contrast-light") })
         {
             controller.ThemeResources.UpdateSystemColors(colors);
@@ -288,15 +305,21 @@ internal static partial class WidgetThemeChecks
             controller.ThemeResources.UpdateSystemColors(colors with { });
             Check(ReferenceEquals(clock.ChromeAppearance, appearance), "Unrelated notifications must not recreate the same palette.");
             CheckWeatherIconContrast(clock, colors.Window, name);
+            await VerifyHighContrastRows(colors, name);
+            await OpenThemeSettings(manager);
             VerifyFocusStates(ThemeChoice(manager, "페이퍼"), name);
         }
         controller.ThemeResources.UpdateSystemColors(null);
+        manager.UpdateLayout();
         Check((string)clock.FindResource("GeuttunThemeId") == "paper" && Part<Border>(clock, "Frame").Background is LinearGradientBrush,
             "Disabling the high-contrast overlay must return to the selected theme.");
+        Check(row.IsSelected && Part<Border>(row, "SelectionMarker").ActualWidth == 0 &&
+            ColorOf(Part<Border>(row, "Row").Background) != ColorOf(manager.Background),
+            "Ordinary theme selection must return to a tinted row without a marker gutter.");
         await CheckAppearance(app, controller, clock, system, settings, mira, skin, done, profile, capture);
 
         Console.WriteLine("PASS all four themes update the same resident WPF widgets, manager, settings and MiraBox chrome while preserving geometry, pinning, z-order, focus and placement editing.");
-        Console.WriteLine("PASS selected radio, row, tab and checkbox focus outlines, Paper input boundaries, and dark-to-light high-contrast refresh in real WPF controls.");
+        Console.WriteLine("PASS independent high-contrast selection and 2 DIP focus outlines, minimum-size Tab/Enter and scrolling, and Paper input boundaries.");
         Console.WriteLine("PASS rendered forecast uses cloudy and rainy icons that meet the 3:1 pixel contrast check in all four themes and high contrast.");
 
         void VerifyFocusStates(RadioButton choice, string id)
@@ -309,7 +332,8 @@ internal static partial class WidgetThemeChecks
             };
             foreach (var (window, control, selectionPart, label) in outlines)
             {
-                Focus(manager, search);
+                if (label == "radio") Focus(settings, done);
+                else Focus(manager, search);
                 var ring = Part<Border>(control, "FocusRing");
                 var selection = Part<Border>(control, selectionPart);
                 var border = ColorOf(selection.BorderBrush);
@@ -320,10 +344,97 @@ internal static partial class WidgetThemeChecks
                     Contrast(ColorOf(ring.BorderBrush), ColorOf(window.Background)) >= 3 && ColorOf(selection.BorderBrush) == border,
                     $"The focused {label} must add a separate outline in {id} and preserve its selection border.");
                 if (capture) Capture(window, profile, id + "-" + label + "-focus");
+                if (label == "radio") CloseThemeSettings(manager);
             }
             Check(choice.IsChecked == true && row.IsSelected && tab.IsSelected && check.IsChecked == true,
                 "Focusing a selected control must preserve the selection.");
         }
+
+        async Task VerifyHighContrastRows(WidgetSystemColors colors, string name)
+        {
+            var list = Visuals<ListBox>(manager).Single(box => box.IsVisible);
+            var other = list.Items.OfType<ListBoxItem>().Single(item => item.IsVisible && item.Tag is WidgetEntry { Id: "clock" });
+            var marker = Part<Border>(row, "SelectionMarker");
+            var rowRing = Part<Border>(row, "FocusRing");
+            foreach (var item in new[] { row, other })
+            {
+                var entry = (WidgetEntry)item.Tag;
+                var labels = Visuals<TextBlock>(item).ToArray();
+                var state = labels.Single(text => text.Text == "✓\u00a0열림");
+                var chip = (Border)state.Parent;
+                var location = labels.Single(text => text.Text.StartsWith("주 화면", StringComparison.Ordinal) ||
+                    text.Text.StartsWith("보조 모니터", StringComparison.Ordinal));
+                Check(ColorOf(Part<Border>(item, "Row").Background) == colors.Window &&
+                    ColorOf(labels.Single(text => text.Text == entry.Label).Foreground) == colors.WindowText &&
+                    ColorOf(location.Foreground) == colors.WindowText && ColorOf(chip.Background) == colors.Window &&
+                    ColorOf(chip.BorderBrush) == colors.WindowText && chip.BorderThickness == new Thickness(1) &&
+                    ColorOf(state.Foreground) == colors.WindowText,
+                    "Each high-contrast row and its chip must use Window and WindowText.");
+            }
+
+            Focus(manager, other);
+            row.IsSelected = true;
+            manager.UpdateLayout();
+            Check(other.IsKeyboardFocused && !other.IsSelected && row.IsSelected && !rowRing.IsVisible &&
+                marker.IsVisible && !Part<Border>(other, "SelectionMarker").IsVisible,
+                "Focusing an unselected row must allow the selection marker and focus ring to stay on separate rows.");
+            CheckRowRing(Part<Border>(other, "FocusRing"));
+            if (capture) Capture(manager, profile, name + "-separate-focus");
+            Focus(manager, row);
+            CheckRowRing(rowRing);
+            var mark = BoundsIn(marker, row);
+            var content = BoundsIn(Part<ContentPresenter>(row, "RowContent"), row);
+            var outline = BoundsIn(rowRing, row);
+            Check(ColorOf(marker.Background) == colors.Highlight && !marker.IsHitTestVisible && mark.Width == 4 &&
+                mark.Right < content.Left && outline.Left + 2 <= mark.Left && outline.Top + 2 <= mark.Top &&
+                mark.Bottom <= outline.Bottom - 2,
+                "The selection mark must fit in its own gutter clear of the row content and focus outline.");
+
+            var size = (manager.Width, manager.Height);
+            manager.Width = manager.MinWidth;
+            manager.Height = manager.MinHeight;
+            manager.UpdateLayout();
+            var last = list.Items.OfType<ListBoxItem>().Last(item => item.IsVisible && item.Tag is WidgetEntry);
+            var target = FindWidget(app, ((WidgetEntry)last.Tag).Id);
+            target.WindowState = WindowState.Minimized;
+            list.ScrollIntoView(last);
+            manager.UpdateLayout();
+            var find = Visuals<Button>(last).Single(button => Equals(button.Content, "창 찾기"));
+            var close = Visuals<Button>(last).Single(button => Equals(button.Content, "닫기"));
+            var viewport = Visuals<ScrollContentPresenter>(list).First();
+            Focus(manager, find);
+            Check(Visuals<ScrollViewer>(list).First().VerticalOffset > 0, "A short manager must scroll to the lower row.");
+            CheckButtonFocus(find);
+            Check(find.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)), "Tab must move within the visible row.");
+            CheckButtonFocus(close);
+            Check(close.MoveFocus(new TraversalRequest(FocusNavigationDirection.Previous)), "Shift+Tab must return to Find Window.");
+            CheckButtonFocus(find);
+            if (capture) Capture(manager, profile, name + "-minimum-find-focus");
+            find.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(find)!, 0, Key.Enter)
+                { RoutedEvent = Keyboard.KeyDownEvent });
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(target.WindowState == WindowState.Normal, "Enter on Find Window must restore the minimized widget window.");
+            (manager.Width, manager.Height) = size;
+            row.IsSelected = true;
+            list.ScrollIntoView(row);
+            manager.UpdateLayout();
+
+            void CheckRowRing(Border ring) => Check(ring.IsVisible && ring.BorderThickness == new Thickness(2) &&
+                ColorOf(ring.BorderBrush) == colors.WindowText, "Every focused row must use a 2 DIP WindowText outline.");
+
+            void CheckButtonFocus(Button button)
+            {
+                manager.UpdateLayout();
+                var position = BoundsIn(button, viewport);
+                Check(button.IsKeyboardFocused && position.Top >= -1 && position.Bottom <= viewport.ActualHeight + 1 &&
+                    position.Left >= -1 && position.Right <= viewport.ActualWidth + 1,
+                    "The focused action and its outline must be inside the minimum-size list viewport.");
+                CheckRowRing(Part<Border>(button, "FocusRing"));
+            }
+        }
+
+        static Rect BoundsIn(FrameworkElement element, Visual ancestor) =>
+            element.TransformToAncestor(ancestor).TransformBounds(new Rect(element.RenderSize));
     }
 
     private static JsonObject SavedPreferences(string profile) =>

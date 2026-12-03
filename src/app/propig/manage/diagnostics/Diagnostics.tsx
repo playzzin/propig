@@ -4,10 +4,11 @@ import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { isChangeRequestExpired } from '@/lib/geuttunChangeRequests';
-import { describeChanges, deviceHealth, requestsNearExpiry, widgetCopyIssues, type WidgetCopyIssue } from '@/lib/geuttunControl';
+import { describeChanges, deviceHealth, requestsNearExpiry, type WidgetCopyIssue } from '@/lib/geuttunControl';
 import { deviceName, type DeviceRecord } from '@/lib/geuttunDevices';
 import { formatTime } from '../controlUi';
 import RequestHistory from '../RequestHistory';
+import { copyIntegrityIssues, requestWidgetKinds, shownRequests } from '../retiredWidgets';
 import { CachedNote, LoadingList, OfflinePanel, SignedOut, StatePanel, kindLabels, lastSeenText, loadErrorText, useNow, useServerTimeout, widgetLabels } from '../devices/deviceUi';
 import { useDeviceBundles, useDevices } from '../useManageData';
 import control from '../Control.module.css';
@@ -15,7 +16,7 @@ import styles from '../ManageShell.module.css';
 
 const detailHref = (device: DeviceRecord) => `/propig/manage/devices/detail?id=${device.id}`;
 
-function issueText(issue: WidgetCopyIssue, kinds: Record<string, string>): string {
+export function issueText(issue: WidgetCopyIssue, kinds: Record<string, string>): string {
   switch (issue.kind) {
     case 'device-stale': return `기기가 3일 넘게 연결되지 않아 위젯 사본 ${issue.count}개가 실제와 다를 수 있습니다.`;
     case 'count-mismatch': return `기기가 보고한 위젯 수(${issue.reported})와 올라온 사본 수(${issue.copies})가 다릅니다. 다음 동기화 때 맞춰집니다.`;
@@ -71,11 +72,11 @@ export default function Diagnostics() {
   const copyIssues = list.flatMap(device => {
     const bundle = bundles[device.id];
     if (!bundle?.widgets) return [];
-    const kinds = Object.fromEntries(bundle.widgets.map(widget => [widget.id, widget.kind]));
-    return widgetCopyIssues(device, bundle.widgets, bundle.displays, now).map((issue, index) => ({ device, issue, kinds, key: `${device.id}-${index}` }));
+    const kinds = requestWidgetKinds(device.kind, bundle.widgets);
+    return copyIntegrityIssues(device, bundle.widgets, bundle.displays, now).map((issue, index) => ({ device, issue, kinds, key: `${device.id}-${index}` }));
   });
   const expiring = list.flatMap(device => {
-    const requests = bundles[device.id]?.requests ?? [];
+    const requests = shownRequests(device.kind, bundles[device.id]?.requests ?? [], bundles[device.id]?.widgets ?? null);
     const soon = requestsNearExpiry(requests, now).map(entry => ({ device, request: entry.request, expiresAt: entry.expiresAt, expired: false }));
     const lapsed = requests.filter(request => request.status === 'pending' && isChangeRequestExpired(request, now))
       .map(request => ({ device, request, expiresAt: null, expired: true }));
@@ -136,11 +137,12 @@ export default function Diagnostics() {
       <Section id="diag-history" title="기기별 요청 기록" count={null}>
         {list.map(device => {
           const bundle = bundles[device.id];
-          const kinds = Object.fromEntries((bundle?.widgets ?? []).map(widget => [widget.id, widget.kind]));
+          const kinds = requestWidgetKinds(device.kind, bundle?.widgets ?? []);
+          const requests = bundle?.requests && bundle.widgets ? shownRequests(device.kind, bundle.requests, bundle.widgets) : null;
           return (
             <details key={device.id} className={control.details}>
-              <summary>{deviceName(device)} — 요청 {bundle?.requests ? `${bundle.requests.length}건` : '불러오는 중'}</summary>
-              {bundle?.requests ? <RequestHistory requests={bundle.requests} widgetKinds={kinds} now={now} /> : <LoadingList count={1} />}
+              <summary>{deviceName(device)} — 요청 {requests ? `${requests.length}건` : '불러오는 중'}</summary>
+              {requests ? <RequestHistory requests={requests} widgetKinds={kinds} now={now} /> : <LoadingList count={1} />}
             </details>
           );
         })}

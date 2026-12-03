@@ -126,6 +126,14 @@
         "danger": "#FF8F8F",
         "dangerSoft": "#632E3A",
         "info": "#7CC4FF",
+        "statusApplied": "#79F0B2",
+        "statusAppliedSoft": "#22443C",
+        "statusPending": "#7CC4FF",
+        "statusPendingSoft": "#223D49",
+        "statusAttention": "#FFAD6B",
+        "statusAttentionSoft": "#373931",
+        "statusError": "#FF8F8F",
+        "statusErrorSoft": "#373437",
         "chart": ["#79F0B2", "#7CC4FF", "#F7C76D", "#C49BFF", "#FF8F8F", "#5EE0D9"]
       },
       "glass": {
@@ -205,6 +213,14 @@
         "danger": "#FF8F8F",
         "dangerSoft": "#FF68681F",
         "info": "#8FB8FF",
+        "statusApplied": "#42D392",
+        "statusAppliedSoft": "#1B3A3A",
+        "statusPending": "#8FB8FF",
+        "statusPendingSoft": "#27364B",
+        "statusAttention": "#FFAD6B",
+        "statusAttentionSoft": "#393434",
+        "statusError": "#FF8F8F",
+        "statusErrorSoft": "#392F39",
         "chart": ["#42D392", "#60A5FA", "#F7C76D", "#2DD4BF", "#C4A1FF", "#FF8F8F"]
       },
       "glass": {
@@ -251,6 +267,14 @@
         "danger": "#B4282E",
         "dangerSoft": "#FBE3E4",
         "info": "#1F5FB8",
+        "statusApplied": "#157A4C",
+        "statusAppliedSoft": "#E8F2ED",
+        "statusPending": "#1F5FB8",
+        "statusPendingSoft": "#E9EFF8",
+        "statusAttention": "#A44A00",
+        "statusAttentionSoft": "#F6EDE6",
+        "statusError": "#B4282E",
+        "statusErrorSoft": "#F8EAEA",
         "chart": ["#0F7A55", "#1F5FB8", "#B26800", "#7A4FC9", "#B4282E", "#0E7F86"]
       },
       "glass": {
@@ -304,6 +328,14 @@
         "danger": "#F08C8C",
         "dangerSoft": "#3A1E1E",
         "info": "#9EC2F0",
+        "statusApplied": "#86D4A2",
+        "statusAppliedSoft": "#27342C",
+        "statusPending": "#9EC2F0",
+        "statusPendingSoft": "#2B3138",
+        "statusAttention": "#F0AE78",
+        "statusAttentionSoft": "#382D25",
+        "statusError": "#F08C8C",
+        "statusErrorSoft": "#382828",
         "chart": ["#F0F0F0", "#9EC2F0", "#E3BF6E", "#86D4A2", "#C9A8F0", "#F08C8C"]
       },
       "glass": {
@@ -337,6 +369,11 @@
       ["textMuted", "background"], ["textMuted", "surface"],
       ["onAccent", "accent"], ["accent", "surface"], ["accent", "accentSoft"],
       ["success", "surface"], ["warning", "surface"], ["danger", "surface"], ["info", "surface"],
+      ["textMuted", "surfaceRaised"], ["textSecondary", "surfaceSunken"], ["textMuted", "surfaceSunken"],
+      ["statusApplied", "surface"], ["statusApplied", "surfaceRaised"], ["statusApplied", "statusAppliedSoft"], ["text", "statusAppliedSoft"],
+      ["statusPending", "surface"], ["statusPending", "surfaceRaised"], ["statusPending", "statusPendingSoft"], ["text", "statusPendingSoft"],
+      ["statusAttention", "surface"], ["statusAttention", "surfaceRaised"], ["statusAttention", "statusAttentionSoft"], ["text", "statusAttentionSoft"],
+      ["statusError", "surface"], ["statusError", "surfaceRaised"], ["statusError", "statusErrorSoft"], ["text", "statusErrorSoft"],
       ["chrome.widgetTitle", "chrome.titleBar"], ["chrome.widgetTitle", "chrome.titleBarActive"],
       ["chrome.captionGlyph", "chrome.titleBar"], ["chrome.closeGlyph", "chrome.closeHover"]
     ],

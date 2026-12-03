@@ -13,7 +13,7 @@ internal sealed partial class HabitApp
 
     private FrameworkElement? starterLayout;
     private bool applyingSavedLayout;
-    private const string ShowHiddenBeforeApplying = "숨겨진 위젯이 있습니다. 위젯 관리의 ‘숨긴 위젯 모두 표시’를 선택한 뒤 배치를 적용해 주세요.";
+    private const string ShowHiddenBeforeApplying = "숨긴 위젯이 있습니다. ‘모두 다시 표시’를 선택한 뒤 배치를 적용해 주세요.";
 
     private bool CanShowStarterLayout =>
         SessionRestored && savedLayout.OfferStarterLayout && trackedPlacements.Count == 0;
@@ -21,8 +21,6 @@ internal sealed partial class HabitApp
     private FrameworkElement? MakeStarterLayout()
     {
         if (!CanShowStarterLayout) return starterLayout = null;
-        var heading = Text("예시 배치로 시작하기", 15);
-        heading.FontWeight = FontWeights.SemiBold;
         var notice = Text("", 12, Muted);
         notice.Visibility = Visibility.Collapsed;
         AutomationProperties.SetLiveSetting(notice, AutomationLiveSetting.Polite);
@@ -54,15 +52,11 @@ internal sealed partial class HabitApp
         {
             Padding = new Thickness(10, 4, 10, 4),
             Background = Panel,
-            BorderBrush = FrameLine,
-            BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Child = new StackPanel
             {
                 Children =
                 {
-                    heading,
-                    Text("예시를 선택하면 이 화면에 위젯을 엽니다. 건너뛰면 목록에서 원하는 위젯을 열어 직접 배치할 수 있어요.", 13, Muted),
                     actions, notice
                 }
             }

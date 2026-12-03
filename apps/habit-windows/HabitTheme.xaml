@@ -45,18 +45,29 @@
         <Setter Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeFocusRing}" />
     </Style>
 
+    <Style x:Key="HabitButtonFocusOutline" TargetType="Border" BasedOn="{StaticResource WidgetFocusOutline}" />
+
     <Style x:Key="WidgetManagerRow" TargetType="ListBoxItem">
-        <Setter Property="Padding" Value="12,8" />
-        <Setter Property="Margin" Value="0,0,0,3" />
+        <Setter Property="Padding" Value="8,5" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Grid>
-                        <Border x:Name="Row" Padding="{TemplateBinding Padding}" CornerRadius="7"
-                                Background="{DynamicResource HabitWidgetSurface}" BorderBrush="{DynamicResource HabitLine}" BorderThickness="1">
-                            <ContentPresenter />
+                        <Border x:Name="Row" Padding="{TemplateBinding Padding}"
+                                Background="{DynamicResource WidgetManagerRowBackground}"
+                                BorderBrush="{DynamicResource HabitLine}" BorderThickness="0,0,0,1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="{DynamicResource WidgetManagerSelectionGutter}" />
+                                    <ColumnDefinition />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="SelectionMarker" Height="14" Margin="0,0,6,0"
+                                        VerticalAlignment="Center" CornerRadius="1" Visibility="Hidden" IsHitTestVisible="False"
+                                        Background="{DynamicResource WidgetManagerSelectionMarker}" />
+                                <ContentPresenter x:Name="RowContent" Grid.Column="1" />
+                            </Grid>
                         </Border>
                         <Border x:Name="FocusRing" Style="{StaticResource WidgetFocusOutline}" Margin="3" CornerRadius="5" />
                     </Grid>
@@ -69,8 +80,8 @@
                             <Setter TargetName="Row" Property="Background" Value="{DynamicResource GeuttunBrushChromeRowHover}" />
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource GeuttunBrushChromeRowSelected}" />
-                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
+                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource WidgetManagerSelection}" />
+                            <Setter TargetName="SelectionMarker" Property="Visibility" Value="Visible" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
@@ -81,17 +92,12 @@
         </Setter>
     </Style>
 
-    <Style x:Key="WidgetStatusText" TargetType="TextBlock">
+    <Style x:Key="WidgetManagerRowName" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+    </Style>
+
+    <Style x:Key="WidgetManagerRowMetadata" TargetType="TextBlock">
         <Setter Property="Foreground" Value="{DynamicResource HabitMuted}" />
-        <Style.Triggers>
-            <MultiDataTrigger>
-                <MultiDataTrigger.Conditions>
-                    <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True" />
-                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="False" />
-                </MultiDataTrigger.Conditions>
-                <Setter Property="Foreground" Value="{DynamicResource HabitMint}" />
-            </MultiDataTrigger>
-        </Style.Triggers>
     </Style>
 
     <Style x:Key="ProPigToolbar" TargetType="Border">
@@ -121,7 +127,7 @@
                             <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center"
                                               VerticalAlignment="Center" RecognizesAccessKey="True" />
                         </Border>
-                        <Border x:Name="FocusRing" Style="{StaticResource WidgetFocusOutline}" />
+                        <Border x:Name="FocusRing" Style="{DynamicResource HabitButtonFocusOutline}" />
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -146,6 +152,61 @@
         <Setter Property="Background" Value="{DynamicResource HabitMint}" />
         <Setter Property="BorderBrush" Value="{DynamicResource HabitMint}" />
         <Setter Property="Foreground" Value="{DynamicResource HabitInk}" />
+    </Style>
+
+    <Style x:Key="WidgetManagerButton" TargetType="Button" BasedOn="{StaticResource HabitButton}">
+        <Style.Resources>
+            <Style x:Key="HabitButtonFocusOutline" TargetType="Border" BasedOn="{StaticResource WidgetFocusOutline}">
+                <Setter Property="Margin" Value="2" />
+                <Setter Property="CornerRadius" Value="6" />
+            </Style>
+        </Style.Resources>
+        <Setter Property="Background" Value="{DynamicResource WidgetManagerControlFill}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HabitLine}" />
+        <Setter Property="Padding" Value="7,3" />
+        <Setter Property="MinHeight" Value="28" />
+    </Style>
+
+    <Style x:Key="WidgetManagerWarningButton" TargetType="Button" BasedOn="{StaticResource WidgetManagerButton}">
+        <Setter Property="Background" Value="{DynamicResource WidgetManagerAttentionFill}" />
+        <Setter Property="Foreground" Value="{DynamicResource WidgetManagerAttentionText}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource WidgetManagerStatusOutline}" />
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <TextBlock TextWrapping="Wrap"><Run Text="⚠ " /><Run Text="{Binding Mode=OneWay}" /></TextBlock>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WidgetManagerSearch" TargetType="TextBox">
+        <Setter Property="Padding" Value="7,4" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+        <Setter Property="Background" Value="{DynamicResource HabitWidgetSurface}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HabitControlLine}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Grid>
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" />
+                        </Border>
+                        <Border x:Name="SearchFocus" Style="{StaticResource WidgetFocusOutline}" Margin="0" CornerRadius="6" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="SearchFocus" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <Style x:Key="WidgetWeatherCities" TargetType="ComboBox">
@@ -403,7 +464,7 @@
                                     <StackPanel Grid.Column="2" Orientation="Horizontal">
                                         <Button x:Name="UnlockButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
                                                 Content="{StaticResource ProPigLockGlyph}" Command="{x:Static local:ProPigWindow.ToggleLayoutLockCommand}"
-                                                Foreground="{DynamicResource HabitMint}" ToolTip="이동·크기 잠금 해제" AutomationProperties.Name="이동·크기 잠금 해제" />
+                                                Foreground="{DynamicResource HabitMint}" ToolTip="잠금 풀기" AutomationProperties.Name="잠금 풀기" />
                                         <Button x:Name="WidgetActionButton" Style="{StaticResource ProPigCaptionButton}"
                                                 Content="{StaticResource ProPigOptionsGlyph}" Command="{x:Static local:ProPigWindow.WidgetActionCommand}"
                                                 ToolTip="{TemplateBinding WidgetActionLabel}" AutomationProperties.Name="{TemplateBinding WidgetActionLabel}" />
@@ -706,6 +767,11 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <Style x:Key="WidgetManagerFilter" TargetType="CheckBox" BasedOn="{StaticResource HabitOption}">
+        <Setter Property="MinHeight" Value="27" />
+        <Setter Property="Margin" Value="0,0,8,0" />
     </Style>
 
     <Style x:Key="HabitRecord" TargetType="CheckBox" BasedOn="{StaticResource HabitOption}">

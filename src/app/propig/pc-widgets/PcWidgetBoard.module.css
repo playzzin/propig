@@ -1,27 +1,51 @@
-.board { --line: #354542; width: min(100%, 820px); margin: 0 auto; padding: clamp(16px, 4vw, 40px); color: #e5f2ef; background: #131e20; border-radius: 16px; font-family: var(--font-sans, system-ui), sans-serif; color-scheme: dark; }
+/* 그뚠 공통 규칙(docs/geuttun-design-rules.md). 웹 페이지는 data-geuttun-theme으로 토큰을 받고, Windows 위젯 창은 같은 값의 대체값을 쓴다. */
+.board { --line: var(--gt-color-border-subtle, #2d494b); --button-line: var(--gt-color-border-strong, #63877d); --focus: var(--gt-chrome-focus-ring, #f2f7f4); --muted: var(--gt-color-text-secondary, #acc4bc); width: min(100%, 820px); margin: 0 auto; padding: clamp(16px, 4vw, 40px); color: #e5f2ef; background: #131e20; border-radius: 16px; font-family: var(--font-sans, system-ui), sans-serif; color-scheme: dark; }
 .board[data-compact] { width: 100%; max-width: none; min-width: 0; height: 100dvh; min-height: 0; overflow: auto; scrollbar-width: thin; border-radius: 0; padding: clamp(6px, 3vw, 16px); overflow-wrap: anywhere; }
 :global(html[data-widget-chrome='glass']) .board[data-compact] { --line: var(--border-medium); padding: var(--widget-gutter); background: transparent; }
 :global(html[data-widget-chrome='glass'][data-desktop-widget='clock']) .board[data-compact] { padding-block: 3px; }
 .heading, .title, .option, .status, .actions { display: flex; align-items: center; gap: 8px; }
 .heading { justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .heading .actions { flex-wrap: wrap; }
-.title { color: #8adfc4; }
+.title { color: var(--muted); }
 .title h1 { margin: 0; color: #eff8f4; font-size: 1.35rem; letter-spacing: -.04em; font-weight: 700; }
-.option, .settings button, .status select { display: inline-flex; align-items: center; border: 1px solid #465955; background: #20342f; padding: 7px 11px; border-radius: 8px; color: #e3f6ec; font-size: .82rem; text-decoration: none; cursor: pointer; }
+.option, .settings button, .status select, .connection select { display: inline-flex; align-items: center; border: 1px solid var(--button-line); background: transparent; padding: 7px 11px; border-radius: 8px; color: var(--gt-color-text, #f2f7f4); font-size: .82rem; text-decoration: none; cursor: pointer; }
+.option:hover, .settings button:hover:not(:disabled), .secondary:hover { background: var(--gt-color-surface-hover, #254145); }
+.launch { display: grid; gap: 10px; margin: 6px 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--gt-color-surface, #112326); }
+.connection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.connection p { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 2px 8px; margin: 0; min-width: 0; font-size: .85rem; color: var(--gt-color-text, #f2f7f4); }
+.connection p svg { margin-top: 2px; color: var(--muted); }
+.connectionText { font-weight: 650; }
+.connectionDetail { grid-column: 2; color: var(--muted); font-size: .78rem; }
+.connection[data-tone='applied'] p svg { color: var(--gt-color-status-applied, #79f0b2); }
+.connection[data-tone='pending'] p svg { color: var(--gt-color-status-pending, #7cc4ff); }
+.connection[data-tone='attention'] p svg { color: var(--gt-color-status-attention, #ffad6b); }
+.connection[data-tone='error'] p svg { color: var(--gt-color-status-error, #ff8f8f); }
+.connection[data-tone] p { padding: 4px 10px 4px 8px; border-radius: 8px; }
+.connection[data-tone='applied'] p { background: var(--gt-color-status-applied-soft, #22443c); }
+.connection[data-tone='pending'] p { background: var(--gt-color-status-pending-soft, #223d49); }
+.connection[data-tone='attention'] p { background: var(--gt-color-status-attention-soft, #373931); }
+.connection[data-tone='error'] p { background: var(--gt-color-status-error-soft, #373437); }
+.launchActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.primary, .secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 14px; border-radius: 8px; font-size: .88rem; text-decoration: none; cursor: pointer; }
+.primary { border: 1px solid transparent; background: var(--gt-color-accent, #79f0b2); color: var(--gt-color-on-accent, #092219); font-weight: 700; }
+.primary:hover { filter: brightness(1.06); }
+.secondary { border: 1px solid var(--button-line); background: transparent; color: var(--gt-color-text, #f2f7f4); font-weight: 500; }
+.launchHint { margin: 0; color: var(--muted); font-size: .78rem; }
+@media (max-width: 520px) { .launchActions { display: grid; } .primary, .secondary { width: 100%; } }
 .everyday { margin-block: 24px 20px; }
 .everyday h2 { margin: 0; font-size: 1.1rem; }
-.everyday p { margin: 5px 0 12px; color: #b7c8c2; font-size: .83rem; }
+.everyday p { margin: 5px 0 12px; color: var(--muted); font-size: .83rem; }
 .everydayGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 8px; }
 .everydayGroup { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
-.everydayGroup h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 9px; color: #cceee2; font-size: .9rem; }
-.everydayGroup h3 svg { flex: none; color: #8adfc4; }
+.everydayGroup h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 9px; color: var(--gt-color-text, #f2f7f4); font-size: .9rem; font-weight: 700; }
+.everydayGroup h3 svg { flex: none; color: var(--muted); }
 .everydayGroup .actions { flex-wrap: wrap; }
-.everydayGroup .option:hover { background: #2c4941; }
 .tabs { margin: 18px 0 6px; display: flex; gap: 5px; flex-wrap: wrap; }
-.tabs button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; padding: 8px 11px; border-radius: 8px; color: #c2d0cc; background: transparent; cursor: pointer; }
-.tabs button[aria-current] { background: #243d35; color: #a5f4cd; border-color: #416854; }
-.board :is(button, a, select):focus-visible { outline: 2px solid #96e7c9; outline-offset: 2px; }
-.status { color: #b7c8c2; font-size: .77rem; margin: 15px 0; flex-wrap: wrap; }
+.tabs button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; padding: 8px 11px; border-radius: 8px; color: var(--muted); background: transparent; cursor: pointer; }
+.tabs button:hover { color: var(--gt-color-text, #f2f7f4); background: var(--gt-color-surface-hover, #254145); }
+.tabs button[aria-current] { background: var(--gt-color-accent-soft, #224b40); color: var(--gt-color-text, #f2f7f4); font-weight: 650; }
+.board :is(button, a, select, input, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.status { color: var(--muted); font-size: .77rem; margin: 15px 0; flex-wrap: wrap; }
 .dot { background: #89958e; width: 7px; height: 7px; flex: none; border-radius: 50%; }
 .dot[data-live] { background: #75deb4; }
 .settings, .help { margin: 12px 0; color: #c3d5ce; font-size: .85rem; line-height: 1.6; }
@@ -77,4 +101,12 @@
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
+}
+@media (forced-colors: active) {
+  .connection[data-tone] p { border: 1px solid CanvasText; }
+  /* Forced colours keep an SVG's own colour, so the status icon follows the system text colour explicitly. */
+  .connection[data-tone] p svg, .connection p svg { color: CanvasText; }
+  .primary { border: 2px solid ButtonText; }
+  .tabs button[aria-current] { background: Canvas; color: CanvasText; border-bottom: 3px solid Highlight; }
+  .board :is(button, a, select, input, summary):focus-visible { outline-color: CanvasText; }
 }

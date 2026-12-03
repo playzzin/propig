@@ -2,6 +2,8 @@
 
 그뚠웹·그뚠앱·그뚠뎃은 같은 디자인 값을 쓴다. 원본은 `design/tokens/geuttun.tokens.json` 한 파일이고, 나머지는 생성물이다. 생성물은 직접 고치지 않는다.
 
+상태 색·강조색·선택·포커스·테두리·글자 위계와 용어를 어디에 쓰는지는 [그뚠 공통 디자인 규칙](geuttun-design-rules.md)이 정한다.
+
 ## 구조
 
 | 묶음 | 내용 |
@@ -10,7 +12,7 @@
 | `base.space`, `base.radius` | 간격과 모서리 |
 | `base.motion` | 시간(ms)·곡선, 그리고 동작 줄이기일 때의 시간(`reduced`) |
 | `base.widget` | 위젯 머리·본문·바닥의 여백과 높이, 모서리, 최소 크기 |
-| `themes.<id>.color` | 배경·표면·테두리·글자(기본·보조·흐림)·강조·성공·경고·위험·정보, 차트 6색 |
+| `themes.<id>.color` | 배경·표면·테두리·글자(기본·보조·흐림)·강조·성공·경고·위험·정보, 상태 넷(`statusApplied`·`statusPending`·`statusAttention`·`statusError`와 각 `*Soft` 칩 배경), 차트 6색 |
 | `themes.<id>.glass` | 유리 흐림(px)·불투명도, 표면·테두리 그라데이션 |
 | `themes.<id>.shadow` | `sm`·`md`·`lg`·`glow` 그림자 층 |
 | `themes.<id>.chrome` | 위젯 창 장식(제목줄, 캡션 버튼, 선택 행, 스크롤 등). 비우면 `chromeDefaults`의 참조(`{surface}` 등)를 쓴다 |
@@ -35,6 +37,7 @@
 ```bash
 npm run build:tokens   # 원본에서 생성물을 다시 만든다
 npm run verify:tokens  # 생성물이 원본과 같은지, 대비가 AA(글자 4.5:1, UI 3:1)인지 검사한다
+node scripts/geuttun-tokens.mjs --markdown  # 규칙 문서의 대비 표(테마·강조색별)를 출력한다
 ```
 
 CI의 `Web build` 작업이 `verify:tokens`를 실행한다. 생성물이 다르거나, 원본에 없는 테마 생성물이 남아 있거나, 대비가 부족하면 실패한다. 생성기는 `scripts/geuttun-tokens.mjs`이고 node 기본 모듈만 쓴다.

@@ -52,10 +52,10 @@ internal sealed partial class ProPigWindow
             sizes.Items.Add(Item("크기 키우기 (+10%p)", () => Step(10)));
             sizes.Items.Add(Item("크기 줄이기 (−10%p)", () => Step(-10)));
         }
-        var layoutLock = Item("이동·크기 잠금", toggleLock);
+        var layoutLock = Item("위치 잠금", toggleLock);
         var alwaysOnTop = Item("항상 위", pin);
         var collapse = Item("창 접기", () => SetWidgetCollapsed(!IsWidgetCollapsed));
-        layoutLock.IsCheckable = alwaysOnTop.IsCheckable = true;
+        alwaysOnTop.IsCheckable = true;
         context.Items.Add(sizes);
         context.Items.Add(layoutLock);
         context.Items.Add(alwaysOnTop);
@@ -70,7 +70,7 @@ internal sealed partial class ProPigWindow
         context.Opened += (_, _) =>
         {
             sizes.IsEnabled = !IsLayoutLocked;
-            layoutLock.IsChecked = IsLayoutLocked;
+            layoutLock.Header = IsLayoutLocked ? "잠금 풀기" : "위치 잠금";
             alwaysOnTop.IsChecked = Topmost;
             collapse.Header = IsWidgetCollapsed ? "창 펼치기" : "창 접기";
         };
