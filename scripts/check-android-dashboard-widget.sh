@@ -46,31 +46,6 @@ run_test() {
   grep -Fxq "$expected" <<< "$result"
 }
 
-# TEMPORARY (remove before merge): measure the push refresh test in the order CI runs it (after the two tap tests),
-# alternating the keyboard mode the emulator boots in (touch=false, the old host) and touch mode (the fix).
-rounds=${PUSH_REFRESH_ROUNDS:-30}
-declare -A runs=([false]=0 [true]=0) failed=([false]=0 [true]=0)
-for ((i = 1; i <= rounds; i++)); do
-  for touch in false true; do
-    for method in keepsLegacyProvidersAndHandlesTaps retiredHabitWidgetShowsTheNoticeAndOpensTheTracker pushRefreshesOnlyTheNamedScopes; do
-      out=$("${device[@]}" shell am instrument -w -e theme light -e touch "$touch" \
-        -e class "$package.GeuttunWidgetHostTest#$method" \
-        "$package.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r')
-      grep -F 'lock screen' <<< "$out" || true
-      if [[ $method == pushRefreshesOnlyTheNamedScopes ]]; then runs[$touch]=$((runs[$touch] + 1)); fi
-      if ! grep -Fxq 'OK (1 test)' <<< "$out"; then
-        if [[ $method == pushRefreshesOnlyTheNamedScopes ]]; then failed[$touch]=$((failed[$touch] + 1)); fi
-        echo "round $i touch=$touch $method: FAIL"
-        grep -m1 'AssertionError' <<< "$out" || true
-      fi
-    done
-  done
-  echo "round $i/$rounds done"
-done
-echo "PUSH_REFRESH_SEQUENCE_RESULT touch=false runs=${runs[false]} failed=${failed[false]}"
-echo "PUSH_REFRESH_SEQUENCE_RESULT touch=true runs=${runs[true]} failed=${failed[true]}"
-exit 0
-
 # Five Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
 run_test keepsLegacyProvidersAndHandlesTaps light 'OK (1 test)'
 # The retired 오늘 습관: still registered, hidden from the picker, a placed copy shows the notice and opens the tracker.

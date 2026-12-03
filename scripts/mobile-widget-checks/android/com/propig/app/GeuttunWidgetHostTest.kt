@@ -88,9 +88,7 @@ class GeuttunWidgetHostTest {
         // the device in keyboard mode: a Glance list (a ListView on API 30) then selects its first row and, when the
         // data changes, keeps that row's stable id at the top. A to-do that a push adds above it is laid out
         // off-screen, so the header shows the new count while the rows still start at the old first row.
-        // TEMPORARY measurement switch (removed before merge): touch=false keeps the keyboard mode the emulator boots in.
-        val touch = InstrumentationRegistry.getArguments().getString("touch", "true") != "false"
-        instrumentation.setInTouchMode(touch)
+        instrumentation.setInTouchMode(true)
         activity = instrumentation.startActivitySync(Intent().setClassName(context, "com.propig.app.HabitsActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         mount = LinearLayout(activity)
         instrumentation.runOnMainSync {
@@ -98,12 +96,13 @@ class GeuttunWidgetHostTest {
             activity.setContentView(mount)
             host.startListening()
         }
-        var touchMode = !touch
+        var touchMode = false
         instrumentation.runOnMainSync { touchMode = mount.isInTouchMode }
-        assertEquals("the widget host runs in touch mode like a launcher", touch, touchMode)
-        // The first test after a cold boot can start while the lock screen is still up. The host activity is then
-        // stopped behind it: the widgets draw (the header has the right count) but nothing is shown and the list lays
-        // out no rows. Dismiss the (insecure) lock screen and wait until the host is on screen, as on a launcher.
+        assertTrue("the widget host runs in touch mode like a launcher", touchMode)
+        // The first test after a cold boot sometimes found its host activity not on screen: the widgets drew (the
+        // header had the right count) but nothing was shown and the list laid out no rows. A lock screen still up
+        // after boot would do that, so dismiss an insecure one, then wait until the host is shown, as on a launcher;
+        // if it never is, the failure names the window focus and keyguard state.
         val keyguard = context.getSystemService(KeyguardManager::class.java)
         if (keyguard.isKeyguardLocked) {
             instrumentation.sendStatus(7, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "widget host: lock screen was up; dismissing it\n") })
