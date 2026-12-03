@@ -46,6 +46,23 @@ run_test() {
   grep -Fxq "$expected" <<< "$result"
 }
 
+# TEMPORARY (remove before merge): repeat the push refresh test to measure its failure rate.
+repeat_runs=${PUSH_REFRESH_REPEAT:-80}
+repeat_failed=0
+for ((i = 1; i <= repeat_runs; i++)); do
+  out=$("${device[@]}" shell am instrument -w -e theme light \
+    -e class "$package.GeuttunWidgetHostTest#pushRefreshesOnlyTheNamedScopes" \
+    "$package.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r')
+  if grep -Fxq 'OK (1 test)' <<< "$out"; then
+    echo "push-refresh repeat $i/$repeat_runs: pass"
+  else
+    repeat_failed=$((repeat_failed + 1))
+    echo "push-refresh repeat $i/$repeat_runs: FAIL"
+    grep -m1 'AssertionError' <<< "$out" || true
+  fi
+done
+echo "PUSH_REFRESH_REPEAT_RESULT runs=$repeat_runs failed=$repeat_failed"
+
 # Five Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
 run_test keepsLegacyProvidersAndHandlesTaps light 'OK (1 test)'
 # The retired 오늘 습관: still registered, hidden from the picker, a placed copy shows the notice and opens the tracker.
