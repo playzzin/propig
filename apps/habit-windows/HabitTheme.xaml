@@ -45,6 +45,8 @@
         <Setter Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeFocusRing}" />
     </Style>
 
+    <Style x:Key="HabitButtonFocusOutline" TargetType="Border" BasedOn="{StaticResource WidgetFocusOutline}" />
+
     <Style x:Key="WidgetManagerRow" TargetType="ListBoxItem">
         <Setter Property="Padding" Value="8,5" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -57,8 +59,6 @@
                                 Background="Transparent" BorderBrush="{DynamicResource HabitLine}" BorderThickness="0,0,0,1">
                             <ContentPresenter />
                         </Border>
-                        <Border x:Name="SelectedMarker" HorizontalAlignment="Left" Width="2" IsHitTestVisible="False"
-                                Background="{DynamicResource WidgetManagerSelectionMarker}" Visibility="Collapsed" />
                         <Border x:Name="FocusRing" Style="{StaticResource WidgetFocusOutline}" Margin="3" CornerRadius="5" />
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -71,7 +71,7 @@
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Row" Property="Background" Value="{DynamicResource WidgetManagerSelection}" />
-                            <Setter TargetName="SelectedMarker" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource WidgetManagerSelectedFocus}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
@@ -80,6 +80,24 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <Style x:Key="WidgetManagerRowName" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource WidgetManagerSelectedName}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="WidgetManagerRowMetadata" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource HabitMuted}" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource WidgetManagerSelectedMetadata}" />
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="ProPigToolbar" TargetType="Border">
@@ -109,7 +127,7 @@
                             <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center"
                                               VerticalAlignment="Center" RecognizesAccessKey="True" />
                         </Border>
-                        <Border x:Name="FocusRing" Style="{StaticResource WidgetFocusOutline}" />
+                        <Border x:Name="FocusRing" Style="{DynamicResource HabitButtonFocusOutline}" />
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -137,18 +155,22 @@
     </Style>
 
     <Style x:Key="WidgetManagerButton" TargetType="Button" BasedOn="{StaticResource HabitButton}">
-        <Setter Property="Background" Value="Transparent" />
+        <Style.Resources>
+            <Style x:Key="HabitButtonFocusOutline" TargetType="Border" BasedOn="{StaticResource WidgetFocusOutline}">
+                <Setter Property="Margin" Value="2" />
+                <Setter Property="CornerRadius" Value="6" />
+            </Style>
+        </Style.Resources>
+        <Setter Property="Background" Value="{DynamicResource WidgetManagerControlFill}" />
         <Setter Property="BorderBrush" Value="{DynamicResource HabitLine}" />
         <Setter Property="Padding" Value="7,3" />
         <Setter Property="MinHeight" Value="28" />
     </Style>
 
-    <Style x:Key="WidgetManagerTextButton" TargetType="Button" BasedOn="{StaticResource WidgetManagerButton}">
-        <Setter Property="BorderBrush" Value="Transparent" />
-    </Style>
-
-    <Style x:Key="WidgetManagerWarningButton" TargetType="Button" BasedOn="{StaticResource WidgetManagerTextButton}">
-        <Setter Property="Foreground" Value="{DynamicResource WidgetManagerCheckText}" />
+    <Style x:Key="WidgetManagerWarningButton" TargetType="Button" BasedOn="{StaticResource WidgetManagerButton}">
+        <Setter Property="Background" Value="{DynamicResource WidgetManagerAttentionFill}" />
+        <Setter Property="Foreground" Value="{DynamicResource WidgetManagerAttentionText}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource WidgetManagerStatusOutline}" />
         <Setter Property="ContentTemplate">
             <Setter.Value>
                 <DataTemplate>

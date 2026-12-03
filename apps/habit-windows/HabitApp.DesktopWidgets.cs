@@ -405,23 +405,37 @@ internal sealed partial class HabitApp
     private Menu CreateWidgetsMenu()
     {
         var menu = new Menu { Background = Brushes.Transparent };
-        var widgets = new MenuItem { Header = "위젯", Foreground = Foreground };
-        menu.Items.Add(widgets);
+        menu.Items.Add(CreateWidgetActions("위젯", Foreground));
+        return menu;
+    }
+
+    private MenuItem CreateWidgetActions(string label, Brush? foreground = null)
+    {
+        var widgets = new MenuItem { Header = label };
+        if (foreground == null) widgets.SetResourceReference(Control.ForegroundProperty, SystemColors.MenuTextBrushKey);
+        else widgets.Foreground = foreground;
+        MenuItem MenuOption(string name)
+        {
+            var item = new MenuItem { Header = name };
+            item.SetResourceReference(Control.ForegroundProperty, SystemColors.MenuTextBrushKey);
+            return item;
+        }
         void AddAction(string name, Action action)
         {
-            var item = new MenuItem { Header = name, Foreground = SystemColors.MenuTextBrush };
+            var item = MenuOption(name);
             item.Click += (_, _) => action();
             widgets.Items.Add(item);
         }
         AddAction("위젯 관리…", ShowManager);
-        var collapse = new MenuItem { Foreground = SystemColors.MenuTextBrush };
+        var collapse = MenuOption("열린 위젯 모두 접기");
         collapse.Click += (_, _) => ToggleGroupFold();
         widgets.Items.Add(collapse);
         widgets.Items.Add(new Separator());
         var entries = new List<(WidgetEntry Entry, MenuItem Item)>();
         foreach (var entry in AvailableWidgets())
         {
-            var item = new MenuItem { Tag = entry, Foreground = SystemColors.MenuTextBrush };
+            var item = MenuOption(entry.Label);
+            item.Tag = entry;
             item.Click += (_, _) => FindOrOpen(entry);
             widgets.Items.Add(item);
             entries.Add((entry, item));
@@ -443,7 +457,7 @@ internal sealed partial class HabitApp
             RefreshActions();
             await WidgetStartup.RefreshAsync(startup, applicationId != null);
         };
-        return menu;
+        return widgets;
     }
 
     private IEnumerable<Window> WidgetWindows() =>

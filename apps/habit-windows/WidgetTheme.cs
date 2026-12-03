@@ -145,24 +145,41 @@ internal sealed class WidgetThemeResources
     private static void AddManagerBrushes(ResourceDictionary palette, WidgetSystemColors? system)
     {
         Color ColorOf(string role) => ((SolidColorBrush)palette["GeuttunBrush" + role]).Color;
+        Color? Shared(string role) => (palette["GeuttunBrushStatus" + role] as SolidColorBrush)?.Color;
+        void Add(string name, Color color) => palette.Add("WidgetManager" + name, new SolidColorBrush(color));
+        static Color Mix(Color foreground, Color background, double weight)
+        {
+            byte Blend(byte first, byte second) => (byte)Math.Round(first * weight + second * (1 - weight));
+            return Color.FromRgb(Blend(foreground.R, background.R), Blend(foreground.G, background.G), Blend(foreground.B, background.B));
+        }
+
         var canvas = ColorOf("ChromeFrameBackground");
         var selected = ColorOf("ChromeRowSelected");
-        if (selected.A < 255)
+        if (selected.A < 255) selected = Mix(selected, canvas, selected.A / 255d);
+        var surface = ColorOf("Surface");
+        var text = ColorOf("Text");
+        var secondary = ColorOf("TextSecondary");
+        var dark = (bool)palette["GeuttunThemeIsDark"];
+        void Chip(string role, Color fallback, bool neutral = false)
         {
-            byte Over(byte foreground, byte background) => (byte)((foreground * selected.A + background * (255 - selected.A) + 127) / 255);
-            selected = Color.FromRgb(Over(selected.R, canvas.R), Over(selected.G, canvas.G), Over(selected.B, canvas.B));
+            var foreground = system?.WindowText ?? Shared(role) ?? fallback;
+            var background = system?.Window ?? Shared(role + "Soft") ?? (neutral ? surface : Mix(fallback, surface, dark ? .16 : .10));
+            if (background.A < 255) background = Mix(background, surface, background.A / 255d);
+            Add(role + "Text", WidgetAppearance.Contrast(foreground, background) >= 4.5 ? foreground : text);
+            Add(role + "Fill", background);
         }
-        var backgrounds = new[] { canvas, ColorOf("ChromeRowHover"), selected };
-        SolidColorBrush Status(string role)
-        {
-            var color = ColorOf(role);
-            return new SolidColorBrush(system?.WindowText ??
-                (backgrounds.All(surface => WidgetAppearance.Contrast(color, surface) >= 4.5) ? color : ColorOf("Text")));
-        }
-        palette.Add("WidgetManagerOpenText", Status("Success"));
-        palette.Add("WidgetManagerCheckText", Status("Warning"));
-        palette.Add("WidgetManagerSelection", new SolidColorBrush(system?.Control ?? selected));
-        palette.Add("WidgetManagerSelectionMarker", new SolidColorBrush(system?.Highlight ?? Colors.Transparent));
+
+        Chip("Applied", ColorOf("Success"));
+        Chip("Pending", ColorOf("Info"));
+        // The legacy dark warning can be the user's amber accent. Keep attention distinct on that palette too.
+        Chip("Attention", dark ? Color.FromRgb(255, 173, 107) : ColorOf("Warning"));
+        Chip("Neutral", secondary, neutral: true);
+        Add("StatusOutline", system?.WindowText ?? Colors.Transparent);
+        Add("ControlFill", system?.Window ?? Colors.Transparent);
+        Add("Selection", system?.Highlight ?? selected);
+        Add("SelectedName", system?.HighlightText ?? text);
+        Add("SelectedMetadata", system?.HighlightText ?? secondary);
+        Add("SelectedFocus", system?.HighlightText ?? ColorOf("ChromeFocusRing"));
     }
 
     private static LinearGradientBrush Glass(ResourceDictionary palette, string part, Point end,

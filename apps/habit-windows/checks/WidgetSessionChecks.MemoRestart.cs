@@ -31,8 +31,7 @@ internal static partial class WidgetSessionChecks
         {
             controller.ActivatePanel("main");
             app.MainWindow.UpdateLayout();
-            var menu = Visuals<Menu>(app.MainWindow).Single(control => control.IsVisible);
-            var exit = ((MenuItem)menu.Items[0]).Items.OfType<MenuItem>().Single(item => Equals(item.Header, "그뚠뎃 종료"));
+            var exit = WidgetActions(app.MainWindow).Items.OfType<MenuItem>().Single(item => Equals(item.Header, "그뚠뎃 종료"));
             exit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, exit));
         }
         if (phase == "memo-prepare")

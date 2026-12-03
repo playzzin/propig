@@ -5,7 +5,6 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -95,8 +94,8 @@ internal static partial class WidgetThemeChecks
         Check(glyphs.Any(run => run.GlyphTypeface.CharacterToGlyphMap.ContainsKey('시') && run.GlyphIndices.All(index => index != 0)),
             "The selected Korean-capable font must render real Korean glyphs in the widget title.");
         var selectedRow = Visuals<ListBoxItem>(manager).Single(row => row.Tag is WidgetEntry { Id: "system" });
-        var rowStatus = Visuals<TextBlock>(selectedRow).SelectMany(text => text.Inlines.OfType<Run>())
-            .Single(run => run.Text == "✓\u00a0열림");
+        var rowStatus = Visuals<TextBlock>(selectedRow).Single(text => text.Text == "✓\u00a0열림");
+        var chip = (Border)rowStatus.Parent;
 
         foreach (var (label, themeId) in new[] { ("네온 글래스", "neon-glass"), ("차분", "calm"), ("미니멀", "minimal"), ("페이퍼", "paper") })
         {
@@ -132,17 +131,35 @@ internal static partial class WidgetThemeChecks
                     ColorOf(skin.Foreground) == deviceColor && WidgetAppearance.Contrast(deviceColor, mira.ChromeAppearance.DeviceCanvas) >= 4.5,
                     "Edit titlebar icons and the MiraBox skin must remain legible.");
                 var rowBackground = ColorOf(Part<Border>(selectedRow, "Row").Background);
+                var chipBackground = ColorOf(chip.Background);
+                var applied = ColorOf(rowStatus.Foreground);
+                var attention = ColorOf((Brush)manager.FindResource("WidgetManagerAttentionText"));
                 var location = Visuals<TextBlock>(selectedRow).Single(text => text.Text.StartsWith("주 화면", StringComparison.Ordinal) ||
                     text.Text.StartsWith("보조 모니터", StringComparison.Ordinal));
                 Check(WidgetAppearance.Contrast(preset.Color, rowBackground) >= 4.5 &&
-                    WidgetAppearance.Contrast(ColorOf(rowStatus.Foreground), rowBackground) >= 4.5 &&
+                    chipBackground.A == byte.MaxValue && WidgetAppearance.Contrast(applied, chipBackground) >= 4.5 &&
                     WidgetAppearance.Contrast(ColorOf(location.Foreground), rowBackground) >= 4.5,
                     "The selected row must keep the shared accent, open-state and location contrast.");
+                Check((manager.TryFindResource("GeuttunBrushStatusApplied") is not Brush shared || ColorOf(shared) == applied) &&
+                    (manager.TryFindResource("GeuttunBrushStatusAppliedSoft") is not Brush sharedSoft || ColorOf(sharedSoft) == chipBackground) &&
+                    (manager.TryFindResource("GeuttunBrushStatusAttention") is not Brush sharedAttention || ColorOf(sharedAttention) == attention) &&
+                    (manager.TryFindResource("GeuttunBrushStatusAttentionSoft") is not Brush sharedAttentionSoft ||
+                        ColorOf(sharedAttentionSoft) == ColorOf((Brush)manager.FindResource("WidgetManagerAttentionFill"))) &&
+                    WidgetAppearance.Contrast(attention, ColorOf((Brush)manager.FindResource("WidgetManagerAttentionFill"))) >= 4.5 &&
+                    applied.G > applied.R && (preset.Id != "amber" || attention != preset.Color),
+                    "Generated chips must use fixed semantic colors, including Paper open and attention beside the amber accent.");
                 Check(order.SequenceEqual(WindowOrder(handles)) && active == GetActiveWindow() &&
                     bounds == (clock.WidgetBounds, system.WidgetBounds) && nativeBody.LayoutTransform.Value == scale &&
                     system.Topmost && system.WindowState == WindowState.Normal && clock.IsEditingLayout &&
                     handles.SequenceEqual(new[] { Handle(clock), Handle(system), Handle(settings), Handle(mira), Handle(manager) }),
                     "Live appearance must preserve the handles, position, pin, editing, focus and content scale.");
+                if (capture && themeId == "paper")
+                {
+                    CloseThemeSettings(manager);
+                    Focus(manager, selectedRow);
+                    Capture(manager, profile, "paper-" + preset.Id + "-selected-chip");
+                    await OpenThemeSettings(manager);
+                }
             }
             if (capture)
             {

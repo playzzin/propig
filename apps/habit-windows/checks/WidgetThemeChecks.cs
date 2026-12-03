@@ -274,6 +274,10 @@ internal static partial class WidgetThemeChecks
                     manager.Height = 470;
                     Focus(manager, search);
                     Capture(manager, profile, "manager-compact-" + id);
+                    manager.Height = manager.MinHeight;
+                    var find = Visuals<Button>(row).Single(button => Equals(button.Content, "창 찾기"));
+                    Focus(manager, find);
+                    Capture(manager, profile, "manager-minimum-" + id);
                     (manager.Width, manager.Height) = size;
                 }
                 Click(edit);
@@ -301,6 +305,12 @@ internal static partial class WidgetThemeChecks
             controller.ThemeResources.UpdateSystemColors(colors with { });
             Check(ReferenceEquals(clock.ChromeAppearance, appearance), "Unrelated notifications must not recreate the same palette.");
             CheckWeatherIconContrast(clock, colors.Window, name);
+            var state = Visuals<TextBlock>(row).Single(text => text.Text == "✓\u00a0열림");
+            var chip = (Border)state.Parent;
+            Check(ColorOf(Part<Border>(row, "Row").Background) == colors.Highlight &&
+                ColorOf(chip.Background) == colors.Window && ColorOf(chip.BorderBrush) == colors.WindowText &&
+                ColorOf(state.Foreground) == colors.WindowText,
+                "High contrast must keep the selected row, semantic chip and its outline independently readable.");
             await OpenThemeSettings(manager);
             VerifyFocusStates(ThemeChoice(manager, "페이퍼"), name);
         }
@@ -330,9 +340,12 @@ internal static partial class WidgetThemeChecks
                 var border = ColorOf(selection.BorderBrush);
                 Check(!ring.IsVisible, "An unfocused control must not draw a focus ring.");
                 Focus(window, control);
+                var expected = label == "row" && id.StartsWith("high-contrast", StringComparison.Ordinal)
+                    ? "WidgetManagerSelectedFocus" : "GeuttunBrushChromeFocusRing";
+                var surface = expected == "WidgetManagerSelectedFocus" ? ColorOf(selection.Background) : ColorOf(window.Background);
                 Check(control.IsKeyboardFocused && ring.IsVisible && ring.BorderThickness.Left >= 2 &&
-                    ring.Margin.Left != 0 && ColorOf(ring.BorderBrush) == ColorOf((Brush)window.FindResource("GeuttunBrushChromeFocusRing")) &&
-                    Contrast(ColorOf(ring.BorderBrush), ColorOf(window.Background)) >= 3 && ColorOf(selection.BorderBrush) == border,
+                    ring.Margin.Left != 0 && ColorOf(ring.BorderBrush) == ColorOf((Brush)window.FindResource(expected)) &&
+                    Contrast(ColorOf(ring.BorderBrush), surface) >= 3 && ColorOf(selection.BorderBrush) == border,
                     $"The focused {label} must add a separate outline in {id} and preserve its selection border.");
                 if (capture) Capture(window, profile, id + "-" + label + "-focus");
                 if (label == "radio") CloseThemeSettings(manager);
