@@ -7,6 +7,9 @@
 // 따르는지, 진단 무결성은 원본 사본 수로 보고 사본이 지워진 버킷리스트 요청도 계속 숨기는지 본다.
 // review 175-13~14: 오른쪽 끝 위젯의 너비만 키보드나 모서리 손잡이로 늘리는 동안 다른 작성자가 x를 보내도, 사용자가 바꾼
 // 너비만 보내고 최신 x를 지키는지 본다.
+// review 175-15~19: 손잡이를 가로로만 끌면 높이를, 몸통을 가로로만 끌면 y를 기록하지 않아 다른 작성자의 값이 남는다.
+// 대기 중인 이동을 사본 위치로 되돌리면 명시적 되돌리기 요청이 된다. 혼합 배율에서 손잡이는 원래 화면 배율로 읽고
+// 미리보기와 저장 값이 같다. 보내는 사이 화면 보고가 사라지면 '연결돼 있지 않음'을 알리고 슬롯을 바꾸지 않는다.
 // review 175-12: 다른 작성자의 높이가 격자에 맞춰 보인 뒤, 제출값 계산과 트랜잭션 사이에 그 작성자가 높이를 다시 바꿔도
 // 사용자가 바꾼 축만 보내고 보정은 최신 대기 요청과 합친 결과에서 하는지 본다.
 // review 175-10~11: 화면 이름 없는 절대 배치도 같은 보정을 따르는지, 다른 작성자의 대기 폭이 들어오면 초안과
@@ -40,7 +43,7 @@ assert.ok(chromePath, 'Chrome or Chromium is required (CHROME_PATH)');
 await mkdir(out, { recursive: true });
 
 firestore.setLogLevel('silent');
-const { doc, setDoc, getDoc, getDocs, updateDoc, collection, writeBatch, serverTimestamp, query, where } = firestore;
+const { doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, collection, writeBatch, serverTimestamp, query, where } = firestore;
 const hexId = () => randomUUID().replaceAll('-', '');
 const DAY = 24 * 60 * 60 * 1000;
 const email = `qa-${randomUUID().slice(0, 8)}@example.test`;
@@ -1106,6 +1109,135 @@ try {
       assert.match(await card.innerText(), /기기 대기 1건/, 'only the clock request waits; the bucket-copy request is not counted');
       await openDetail();
       assert.ok(!(await page.locator('#activity').innerText()).includes('닫힌 위젯'), 'no closed-widget entry for the retired copy');
+    });
+
+    // PR #175 review (3f4943c): pointer axes, an explicit revert, mixed DPI and screens that vanish.
+    // QA-MIX-PC: DISPLAY1 at 125% (work area 1200 × 768 DIP) and DISPLAY2 at 150% to its right (1000 × 700 DIP).
+    const mixId = hexId();
+    const mixRef = doc(reviewer, 'users', reviewUid, 'devices', mixId);
+    {
+      const mix = writeBatch(reviewer);
+      mix.set(mixRef, device('windows', { reportedName: 'QA-MIX-PC', widgetCount: 5, displayCount: 2 }));
+      mix.set(doc(mixRef, 'displays', 'scr-mix-125-0001'), {
+        schemaVersion: 1, name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 1500, height: 1000 },
+        workArea: { x: 0, y: 0, width: 1500, height: 960 }, scale: 1.25, updatedAt: serverTimestamp(),
+      });
+      mix.set(doc(mixRef, 'displays', 'scr-mix-150-0002'), {
+        schemaVersion: 1, name: 'DISPLAY2', primary: false, bounds: { x: 1500, y: 0, width: 1500, height: 1050 },
+        workArea: { x: 1500, y: 0, width: 1500, height: 1050 }, scale: 1.5, updatedAt: serverTimestamp(),
+      });
+      mix.set(doc(mixRef, 'widgets', 'clock'), widget({ x: 100, y: 60, width: 320, height: 240 }));
+      mix.set(doc(mixRef, 'widgets', 'todo'), widget({ kind: 'todo', x: 100, y: 420, width: 300, height: 300, items: [] }));
+      mix.set(doc(mixRef, 'widgets', 'market'), widget({ kind: 'market', x: 600, y: 60, width: 320, height: 240, items: [] }));
+      // At the right edge of DISPLAY1, so a wide handle drag reaches over the 150% DISPLAY2.
+      mix.set(doc(mixRef, 'widgets', 'calculator'), widget({ kind: 'calculator', x: 880, y: 420, width: 320, height: 240, items: [] }));
+      mix.set(doc(mixRef, 'widgets', 'dock'), widget({ kind: 'dock', monitor: 'DISPLAY2', x: 100, y: 100, width: 320, height: 240, items: [] }));
+      await mix.commit();
+    }
+    // The market's pending move to 609.6 (one step right on the 125% grid); the dock's pending opacity.
+    await submitChangeRequest(reviewer, reviewUid, mixId, { target: 'widget', widgetId: 'market', baseVersion: 1, changes: { x: 609.6 } });
+    await submitChangeRequest(reviewer, reviewUid, mixId, { target: 'widget', widgetId: 'dock', baseVersion: 1, changes: { opacity: 80 } });
+    const mixPending = async (widgetId) => (await getDocs(query(collection(mixRef, 'changeRequests'), where('widgetId', '==', widgetId))))
+      .docs.map(entry => entry.data()).find(entry => entry.status === 'pending');
+    const openMix = async () => {
+      await page.goto(detail(mixId), { waitUntil: 'domcontentloaded' });
+      await page.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
+    };
+    const mixShape = (name) => page.locator(`svg[role="group"] g[aria-label^="${name}"]`);
+    // Presses at the centre of `target` and moves by (dx, 0) in CSS pixels; the transaction is held from
+    // the release until another writer's change lands.
+    const horizontalRace = async (target, dx, widgetId, label, other) => {
+      await target.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      const box = await target.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 6 });
+      await page.evaluate(() => { window.__holdTxn = true; });
+      await page.mouse.up();
+      await page.waitForFunction(() => window.__held > 0, null, { timeout: 10_000 });
+      await submitChangeRequest(reviewer, reviewUid, mixId, { target: 'widget', widgetId, baseVersion: 1, changes: other });
+      await page.evaluate(() => window.__releaseTxn());
+      await page.getByText(new RegExp(`${label} 위치·크기 요청을 보냈습니다`)).waitFor({ timeout: 15_000 });
+      return (await mixPending(widgetId)).changes;
+    };
+
+    await check('review 175-15: a horizontal handle drag sends only the width; another writer\'s height stays', async () => {
+      await openMix();
+      const clock = mixShape('시계');
+      await clock.focus();
+      const handle = clock.locator('rect[aria-hidden="true"]');
+      const width = (await clock.locator('rect').first().boundingBox()).width;
+      const changes = await horizontalRace(handle, Math.round(width * 0.25), 'clock', '시계·날씨', { height: 500 });
+      assert.equal(changes.height, 500, `the other writer's height 500 stays (${JSON.stringify(changes)})`);
+      assert.ok(changes.width > 320, `the user's wider width is sent (${changes.width})`);
+      assert.equal(changes.x, undefined, 'x was not changed');
+      assert.equal(changes.y, undefined, 'y was not changed');
+    });
+
+    await check('review 175-16: a horizontal body drag sends only x; another writer\'s y stays', async () => {
+      await openMix();
+      const todo = mixShape('빠른 할 일');
+      await todo.focus();
+      const body = todo.locator('rect').first();
+      const changes = await horizontalRace(body, 40, 'todo', '빠른 할 일', { y: 300 });
+      assert.equal(changes.y, 300, `the other writer's y 300 stays (${JSON.stringify(changes)})`);
+      assert.ok(changes.x > 100, `the user's x is sent (${changes.x})`);
+      assert.equal(changes.width, undefined, 'the width was not changed');
+      assert.equal(changes.height, undefined, 'the height was not changed');
+    });
+
+    await check('review 175-17: moving a pending move back to the copy sends an explicit revert', async () => {
+      await openMix();
+      const market = mixShape('국내 증시');
+      await market.focus();
+      await page.keyboard.press('ArrowLeft');
+      await page.getByText(/국내 증시 초안: DISPLAY1 · 600, 60 · 320 × 240/).first().waitFor({ timeout: 15_000 });
+      await market.focus();
+      await page.keyboard.press('Enter');
+      await page.getByText(/국내 증시 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+      assert.deepEqual((await mixPending('market')).changes, { x: 600 }, 'the pending x 609.6 is replaced by the copy\'s 600');
+    });
+
+    await check('review 175-18: a handle drag over a 150% screen keeps the 125% screen; preview = stored, height kept', async () => {
+      await openMix();
+      const calculator = mixShape('계산기');
+      await calculator.focus();
+      const handle = calculator.locator('rect[aria-hidden="true"]');
+      await handle.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      const width = (await calculator.locator('rect').first().boundingBox()).width;
+      const box = await handle.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      // 1.2 × the widget's width: the rectangle's centre ends over DISPLAY2.
+      await page.mouse.move(box.x + box.width / 2 + width * 1.2, box.y + box.height / 2, { steps: 8 });
+      const preview = calculator.locator('rect[data-kind="draft"]');
+      const shown = { width: Number(await preview.getAttribute('width')), height: Number(await preview.getAttribute('height')) };
+      await page.mouse.up();
+      await page.getByText(/계산기 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+      const changes = (await mixPending('calculator')).changes;
+      assert.equal(changes.monitor, undefined, `the widget stays on DISPLAY1 (${JSON.stringify(changes)})`);
+      assert.equal(changes.height, undefined, 'the height (240) was not changed');
+      assert.equal(shown.height, 300, 'the preview keeps 240 DIP at 125% (300 px)');
+      assert.ok(Math.abs(changes.width * 1.25 - shown.width) < 0.01, `stored width ${changes.width} DIP at 125% = preview ${shown.width} px`);
+      assert.ok(changes.width > 600, `the width is read at the original 125% scale (${changes.width})`);
+    });
+
+    await check('review 175-19: screens that vanish while sending leave the slot unchanged and say so', async () => {
+      await openMix();
+      const dock = mixShape('바로가기 독');
+      await dock.focus();
+      await page.keyboard.press('ArrowRight');
+      await page.getByText(/바로가기 독 초안: DISPLAY2 · 110, 100/).first().waitFor({ timeout: 15_000 });
+      await page.evaluate(() => { window.__holdTxn = true; });
+      await dock.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => window.__held > 0, null, { timeout: 10_000 });
+      await deleteDoc(doc(mixRef, 'displays', 'scr-mix-125-0001'));
+      await deleteDoc(doc(mixRef, 'displays', 'scr-mix-150-0002'));
+      await page.locator('svg[role="group"] rect[class*="workArea"]').first().waitFor({ state: 'detached', timeout: 15_000 });
+      await page.evaluate(() => window.__releaseTxn());
+      await page.getByText(/바로가기 독 위젯을 놓을 화면이 기기에 연결돼 있지 않아/).first().waitFor({ timeout: 15_000 });
+      assert.deepEqual((await mixPending('dock')).changes, { opacity: 80 }, 'the pending slot is unchanged');
     });
 
     await check('review 175 no page errors', async () => {

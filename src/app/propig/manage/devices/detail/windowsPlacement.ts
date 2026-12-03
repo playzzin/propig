@@ -158,6 +158,12 @@ export function fitMergedPlacement(merged: Record<string, unknown>, copy: Window
     if (axis in next && Math.abs(fitted[axis] - copy[axis]) <= 1e-6) delete next[axis];
   }
   if ('monitor' in next && next.monitor === copy.monitor) delete next.monitor;
+  // Like mergePendingChanges: when everything is back at the copy, the edit is an explicit revert that
+  // replaces the pending request, so the placement axes stay at the copy's values.
+  if (Object.keys(next).length === 0) {
+    return Object.fromEntries(Object.keys(merged).filter(key => key === 'monitor' || (AXES as readonly string[]).includes(key))
+      .map(key => [key, key === 'monitor' ? copy.monitor : fitted[key as (typeof AXES)[number]]]));
+  }
   return next;
 }
 

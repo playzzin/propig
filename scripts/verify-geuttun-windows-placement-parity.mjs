@@ -156,7 +156,9 @@ check('a width-only edit at the 125% right edge: x comes from the latest request
   const copy = { monitor: 'DISPLAY1', x: 880, y: 40, width: 320, height: 240 };
   assert.deepEqual(web.fitMergedPlacement({ width: 330 }, copy, 'usage', screens), { width: 329.6, x: 870.4 }, 'alone: the PC pulls it left');
   assert.deepEqual(web.fitMergedPlacement({ x: 600, width: 330 }, copy, 'usage', screens), { x: 600, width: 329.6 }, 'with another writer\'s x 600: x 600 stays');
-  assert.deepEqual(web.fitMergedPlacement({ x: 880.2, width: 320 }, copy, 'usage', screens), {}, 'axes that fit back to the copy are not changes');
+  assert.deepEqual(web.fitMergedPlacement({ x: 880.2, width: 320 }, copy, 'usage', screens), { x: 880, width: 320 },
+    'everything back at the copy: an explicit revert at the copy values (like mergePendingChanges), never an empty request');
+  assert.deepEqual(web.fitMergedPlacement({ x: 600, y: 320, width: 330 }, copy, 'usage', screens), { x: 600, y: 320, width: 329.6 }, 'axes that stay changed are kept');
 });
 
 check('a merge with a newer pending height is fitted once (x only from the user; height 500 from the other writer stays)', () => {

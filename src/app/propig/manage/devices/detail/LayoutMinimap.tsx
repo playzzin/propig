@@ -7,17 +7,16 @@ import {
   REQUEST_STATUS_LABELS,
   buildMinimapLayout,
   displayStatus,
-  nudgePlacement,
   placementChanges,
   placementOf,
   placementRect,
-  rectToPlacement,
   requestedPlacement,
   type WidgetPlacement,
 } from '@/lib/geuttunControl';
 import type { DeviceDisplay, DeviceRect, DeviceWidgetRecord } from '@/lib/geuttunDevices';
 import { isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
 import { widgetLabels } from '../deviceUi';
+import { keyEdit, moveEdit, resizeEdit } from './minimapEdits';
 import { placementText } from './widgetUi';
 import { fitMergedPlacement, fitWindowsPlacement, windowsMinimum, type WindowsPlacement } from './windowsPlacement';
 import styles from '../../Control.module.css';
@@ -31,18 +30,6 @@ import styles from '../../Control.module.css';
 type Session = { version: number; values: WidgetChanges };
 type Drag = Session & { id: string; mode: 'move' | 'resize'; pointerId: number; start: { x: number; y: number }; origin: DeviceRect; rect: DeviceRect; free: DeviceRect; startPlacement: WidgetPlacement; moved: boolean };
 
-/**
- * The axes an input sets: a move sets the position (and a drag the screen), a resize sets the size.
- * Only these go into the edit; the other axes the screen shows come from fitting (the work area, the
- * pixel grid) and are left to the transaction, which fits the merge with the latest pending request.
- */
-const MOVE_AXES = ['monitor', 'x', 'y'] as const;
-const SIZE_AXES = ['width', 'height'] as const;
-function keyAxis(key: string, shift: boolean): keyof WidgetPlacement | null {
-  if (key === 'ArrowLeft' || key === 'ArrowRight') return shift ? 'width' : 'x';
-  if (key === 'ArrowUp' || key === 'ArrowDown') return shift ? 'height' : 'y';
-  return null;
-}
 type Draft = Session & { id: string };
 
 const DRAG_THRESHOLD_PX = 4;
@@ -117,6 +104,10 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
 
   // Screens the PC places on: every reported screen, for named and absolute (monitor-less) placements.
   const screens = layout.mode === 'displays' ? displays : null;
+  // A request is fitted inside its transaction, possibly after newer screen reports arrived; it reads
+  // the screens of the latest render, never the ones from when the user pressed Enter or let go.
+  const latestScreens = useRef(screens);
+  latestScreens.current = screens;
   /**
    * What the PC applies for a placement of this widget (windowsPlacement.ts mirrors
    * WindowsControlPlan.ApplyGeometry and Place), or null when the PC would reject it as invalid.
@@ -124,8 +115,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
   const fit = (entry: (typeof entries)[number], placement: WidgetPlacement): WidgetPlacement | null =>
     fitWindowsPlacement(placement, entry.widget.kind, screens);
   /** Why the PC would reject a placement: no such screen connected, or a size it cannot fit. */
-  const rejectedText = (entry: (typeof entries)[number], monitor: string | null | undefined) =>
-    layout.mode !== 'displays' || (monitor != null && !knownMonitors.has(monitor))
+  const rejectedText = (entry: (typeof entries)[number], monitor: string | null | undefined, current = latestScreens.current) =>
+    !current?.length || (monitor != null && !current.some(screen => screen.name === monitor))
       ? `${entry.name} 위젯을 놓을 화면이 기기에 연결돼 있지 않아 그뚠뎃이 이 배치를 받지 않습니다.`
       : `그뚠뎃은 ${entry.name} 위젯을 이 크기로 놓을 수 없습니다(화면에 맞추면 최소 크기보다 작아집니다). 다른 크기로 조절해 주세요.`;
 
@@ -171,8 +162,9 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       // baseVersion is the version the edit started from; a newer copy makes it a StaleEditError.
       // Inside the transaction the merge with the latest pending request is fitted once more.
       const adjust = (merged: Record<string, unknown>, original: Record<string, unknown>) => {
-        const fitted = fitMergedPlacement(merged, original as unknown as WindowsPlacement, entry.widget.kind, screens);
-        if (!fitted) throw new Error(rejectedText(entry, ('monitor' in merged ? merged.monitor : original.monitor) as string | null));
+        const now = latestScreens.current;
+        const fitted = fitMergedPlacement(merged, original as unknown as WindowsPlacement, entry.widget.kind, now);
+        if (!fitted) throw new Error(rejectedText(entry, ('monitor' in merged ? merged.monitor : original.monitor) as string | null, now));
         return fitted;
       };
       const result = await sendWidgetRequest(uid, deviceId, { ...entry.widget, version: session.version }, edits, adjust);
@@ -227,7 +219,9 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       : { ...drag.origin, width: Math.max(unit, drag.origin.width + dx), height: Math.max(unit, drag.origin.height + dy) };
     // The preview is where the PC will put it: inside the work area, on its pixel grid, no smaller than its minimum.
     const entry = entries.find(item => item.widget.id === drag.id);
-    const fitted = entry ? fit(entry, rectToPlacement(free, drag.startPlacement, layout)) : null;
+    const edit = drag.mode === 'move' ? moveEdit(drag.startPlacement, drag.origin, free, layout) : resizeEdit(drag.startPlacement, drag.origin, free, layout);
+    // The preview is the same values the request will carry, fitted as the PC applies them.
+    const fitted = entry ? fit(entry, { ...effective(entry), ...(drag.values as Partial<WidgetPlacement>), ...edit }) : null;
     // A size the PC would reject keeps the last valid preview.
     const rect = fitted ? placementRect(fitted, layout) : entry ? drag.rect : free;
     setDrag({ ...drag, rect, free, moved });
@@ -238,12 +232,12 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const entry = entries.find(item => item.widget.id === drag.id);
     setDrag(null);
     if (!entry || !drag.moved) return;
-    // Where the pointer let go, before fitting: the position for a move, the size for a resize.
-    const raw = rectToPlacement(drag.free, drag.startPlacement, layout);
-    const axes: readonly (keyof WidgetPlacement)[] = drag.mode === 'move' ? MOVE_AXES : SIZE_AXES;
-    const values = { ...drag.values, ...Object.fromEntries(axes.map(axis => [axis, raw[axis]])) } as WidgetChanges;
+    // Only the axes the pointer moved, before fitting (moveEdit/resizeEdit in minimapEdits.ts).
+    const edit = drag.mode === 'move' ? moveEdit(drag.startPlacement, drag.origin, drag.free, layout) : resizeEdit(drag.startPlacement, drag.origin, drag.free, layout);
+    if (Object.keys(edit).length === 0) return;
+    const values = { ...drag.values, ...edit } as WidgetChanges;
     if (!fit(entry, { ...effective(entry), ...(values as Partial<WidgetPlacement>) })) {
-      setMessage({ text: rejectedText(entry, raw.monitor), error: false });
+      setMessage({ text: rejectedText(entry, ('monitor' in edit ? edit.monitor : drag.startPlacement.monitor) ?? null), error: false });
       return;
     }
     void send(entry, { version: drag.version, values });
@@ -270,11 +264,10 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const session: Session = activeDraft?.id === entry.widget.id ? activeDraft : { version: entry.widget.version, values: {} };
     // Each step starts from what is shown now, including values another tab sent meanwhile.
     const shown = shownDraft(entry, session);
-    const stepped = nudgePlacement(shown, key, shift, step);
-    const axis = keyAxis(key, shift);
-    if (!stepped || !axis) return false;
     // The step sets one axis from what is shown; the draft keeps only the axes the user set.
-    const values = { ...session.values, [axis]: stepped[axis] } as WidgetChanges;
+    const edit = keyEdit(shown, key, shift, step);
+    if (!edit) return false;
+    const values = { ...session.values, ...edit } as WidgetChanges;
     const next = fit(entry, { ...effective(entry), ...(values as Partial<WidgetPlacement>) });
     onSelect(entry.widget.id);
     if (!entry.editable) {
