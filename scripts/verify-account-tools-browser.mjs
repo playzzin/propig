@@ -37,7 +37,7 @@ try {
  }
  for(const width of [1440,390]) {
   await page.setViewportSize({width,height:900});
-  for(const route of ['/propig','/habit-tracker','/bucket-list']) {
+  for(const route of ['/propig','/habit-tracker']) {
    const response=await page.goto(base+route,{waitUntil:'domcontentloaded'});assert.equal(response.status(),200);
    await page.getByRole('heading').first().waitFor();
    assert.ok(!(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1)),`${route} overflow`);

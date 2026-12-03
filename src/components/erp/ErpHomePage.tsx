@@ -270,7 +270,7 @@ const businessModules: ModuleItem[] = [
   },
   {
     title: 'propig 대시보드',
-    summary: '메모, 습관, 버킷리스트, 할 일을 개인 업무 흐름으로 연결합니다.',
+    summary: '메모, 습관, 할 일을 개인 업무 흐름으로 연결합니다.',
     href: '/propig',
     status: '업무',
     domain: 'workflow',

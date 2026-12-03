@@ -188,11 +188,6 @@ function getRouteViewState(pathname: string | null, menuTitle: string | null): V
         title: '할일 일정표',
         description: '반복 일정과 특정 날짜 할일을 캘린더와 일정표로 관리합니다.',
       };
-    case '/bucket-list':
-      return {
-        title: '버킷리스트',
-        description: 'Cloud Firestore에 저장되는 개인 목표와 달성 기록을 관리합니다.',
-      };
     case '/habit-tracker/stats':
       return {
         title: '습관 통계',

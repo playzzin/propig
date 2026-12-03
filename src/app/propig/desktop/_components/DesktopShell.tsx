@@ -22,7 +22,7 @@ const StickyNotesBoard = dynamic(() => import('@/components/StickyNotesBoard'), 
 const MarketDashboard = dynamic(() => import('@/app/propig/market/MarketDashboard'), { loading: LoadingScreen });
 
 type DesktopApp = 'habit' | 'memos' | 'todo' | 'market';
-type WebApp = 'bucket' | 'calculator' | 'pc-widgets';
+type WebApp = 'calculator' | 'pc-widgets';
 type DesktopWidget = 'habit' | 'memo' | 'todo' | 'market';
 type View = 'home' | 'store' | DesktopApp;
 
@@ -40,7 +40,7 @@ const WIDGET_LABELS: Record<DesktopWidget, string> = {
 };
 
 function isWebApp(appId: PropigStoreAppId): appId is WebApp {
-  return appId === 'bucket' || appId === 'calculator' || appId === 'pc-widgets';
+  return appId === 'calculator' || appId === 'pc-widgets';
 }
 
 function desktopWidgetFor(app: PropigStoreApp | undefined): DesktopWidget | undefined {

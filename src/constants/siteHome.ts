@@ -63,7 +63,7 @@ function findFirstMenuPath(items: MenuItem[]): string | null {
   return null;
 }
 
-const SHARED_APP_PATHS = ['/habit-tracker', '/todo-list', '/bucket-list', '/bookmarks', '/sticky-notes'];
+const SHARED_APP_PATHS = ['/habit-tracker', '/todo-list', '/bookmarks', '/sticky-notes'];
 
 function matchesPath(pathname: string, root: string): boolean {
   return pathname === root || (root !== '/' && pathname.startsWith(`${root}/`));

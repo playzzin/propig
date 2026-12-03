@@ -128,7 +128,7 @@ export const CORP_HOME_CONTENT: SiteHomePageProps = {
 export const PROPIG_HOME_CONTENT: SiteHomePageProps = {
   eyebrow: 'PROPIG SELF MANAGEMENT',
   title: 'propig 자기관리 대시보드',
-  description: '목표 설계, 습관 기록, 일정 관리, 메모장, 버킷리스트를 한 화면에서 이어가는 개인 성장 워크스페이스입니다.',
+  description: '목표 설계, 습관 기록, 일정 관리, 메모장을 한 화면에서 이어가는 개인 성장 워크스페이스입니다.',
   accent: '#22c55e',
   accentAlt: '#38bdf8',
   icon: 'bullseye',
@@ -160,12 +160,6 @@ export const PROPIG_HOME_CONTENT: SiteHomePageProps = {
           path: '/todo-list',
           icon: 'list',
           description: '반복 일정과 특정 날짜 할 일을 캘린더로 관리합니다.',
-        },
-        {
-          label: '버킷리스트',
-          path: '/bucket-list',
-          icon: 'star',
-          description: '장기 목표와 달성 기록을 한 곳에 모아봅니다.',
         },
       ],
     },

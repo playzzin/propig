@@ -167,8 +167,6 @@ internal sealed partial class DesktopWorkspace
                     var destination = target.StartsWith('/') ? WidgetEntry.ForMenu(target) :
                         WidgetEntry.ById(target == "pc-widgets" ? "system" : target);
                     if (destination != null) openWidget(destination);
-                    else if (target == "/bucket-list" && surface is DesktopSurface.Workspace or DesktopSurface.Dashboard or DesktopSurface.Store)
-                        OpenWebLink(new Uri(FirebaseHabits.WebOrigin + "/bucket-list"));
                     break;
                 case "pc-widget-read" when connected && pcWidgetWindow?.IsWidgetCollapsed != true && pcWidgets != null:
                     PostPcReply(id!, navigation);

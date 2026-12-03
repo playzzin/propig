@@ -10,14 +10,14 @@ const source=fs.readFileSync(path.join(root,'src/components/propig/PropigDashboa
 const ast=ts.createSourceFile('dashboard.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject};};
 let passed=0;
-for(const [name,key,createKey] of [['useBucketWidget','items','createItem'],['useTodoWidget','tasks','createTask']]){
+for(const [name,key,createKey] of [['useTodoWidget','tasks','createTask']]){
  const node=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name.text===name);assert(node);
  const js=ts.transpileModule(node.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
  async function setup(){
   let uid='A',out,renderer;const auth={currentUser:{uid}};const gate=deferred(),subs=[],writes=[];
   const subscribe=(owner,ok,error)=>{const s={owner,ok,error,closed:false};subs.push(s);return()=>{s.closed=true;};};
   const service={ensureDefaultCategories:()=>gate.promise,subscribe,subscribeTasks:subscribe,subscribeCategories:subscribe,create:async(...args)=>writes.push(args),update:async()=>{},remove:async()=>{},setOccurrenceCompleted:async()=>{}};
-  const hook=new Function('React','auth','service',`const {useState,useEffect,useMemo,useCallback}=React;const ensureFirestorePersistence=async()=>{};const bucketListService=service,todoListService=service;const toast={error(){}};const getOccurrencesForDate=()=>[];const TODO_ANYTIME_COMPLETION_KEY='anytime';const createTodoDraft=(title,categoryId)=>({title,categoryId});const cycleBucketStatus=()=> 'done';${js};return ${name};`)(React,auth,service);
+  const hook=new Function('React','auth','service',`const {useState,useEffect,useMemo,useCallback}=React;const ensureFirestorePersistence=async()=>{};const todoListService=service;const toast={error(){}};const getOccurrencesForDate=()=>[];const TODO_ANYTIME_COMPLETION_KEY='anytime';const createTodoDraft=(title,categoryId)=>({title,categoryId});${js};return ${name};`)(React,auth,service);
   function Harness(){out=hook(uid,'2026-09-15');return null;}
   await act(async()=>{renderer=create(React.createElement(Harness));});
   return {get out(){return out},auth,gate,subs,writes,async run(fn){await act(fn)},async switch(){uid='B';auth.currentUser={uid};await act(async()=>renderer.update(React.createElement(Harness)))},async close(){await act(async()=>renderer.unmount())}};

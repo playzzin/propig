@@ -10,7 +10,7 @@ export default function PropigDesktopPage() {
         <DesktopShell
           onHabitWrite={notifyHabitWrite}
           onOpenWidget={widget => openTarget(widget === 'habit' ? 'habit-daily' : widget)}
-          onOpenWebApp={app => openTarget(app === 'bucket' ? '/bucket-list' : app)}
+          onOpenWebApp={openTarget}
         />
       )}
     </DesktopSession>

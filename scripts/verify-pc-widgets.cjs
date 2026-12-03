@@ -1694,8 +1694,8 @@ async function checkMenuWidgets(store) {
         view.root.findByType('output').props.onWorkspaceWrite();
         assert.equal(messages.at(-1).type, 'workspace-records-changed');
       } else if (id === 'dashboard') {
-        screen.onOpenRoute('/bucket-list');
-        assert.equal(messages.at(-1).target, '/bucket-list');
+        screen.onOpenRoute('/habit-tracker');
+        assert.equal(messages.at(-1).target, '/habit-tracker');
       }
     }
   } finally {
@@ -1715,7 +1715,9 @@ async function main() {
   assert(store.PROPIG_STORE_MENU_ITEMS.some(item => item.id === 'shop-market' && item.propigAppId === 'market'));
   // 그뚠웹 retired 국내 증시; the registration, widget id and route stay for 그뚠뎃 and 그뚠앱.
   assert.equal(store.isPropigStoreAppOnWeb('market'), false);
-  assert(['memos', 'habit', 'bucket', 'todo', 'calculator', 'pc-widgets'].every(store.isPropigStoreAppOnWeb));
+  assert(['memos', 'habit', 'todo', 'calculator', 'pc-widgets'].every(store.isPropigStoreAppOnWeb));
+  assert.equal(store.isPropigStoreAppOnWeb('bucket'), false);
+  assert.equal(store.PROPIG_WIDGET_IDS.includes('bucket'), false);
   const originalNow = Date.now;
   const originalClearInterval = globalThis.clearInterval;
   Date.now = () => now;
