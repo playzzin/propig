@@ -39,11 +39,11 @@ internal static partial class WidgetSessionChecks
         {
             controller.ActivatePanel("main");
             var manager = Visuals<WidgetManager>(app.MainWindow).Single(view => view.IsVisible);
-            string Counter() => Visuals<TextBlock>(manager).Single(block => block.Text.StartsWith("사용 가능한 도구 ")).Text;
-            var before = Counter();
-            var toolCount = WidgetEntry.All.Count(entry => entry.CanOpen(FixtureUid));
+            string Counter() => Visuals<TextBlock>(manager).Single(block => block.Text.StartsWith("열린 위젯 ", StringComparison.Ordinal) &&
+                (block.Text == "열린 위젯 없음" || block.Text.EndsWith("숨김 없음", StringComparison.Ordinal))).Text;
             var initialWindows = app.Windows.OfType<ProPigWindow>().Count(window => window != app.MainWindow && window.IsVisible);
-            Check(before == $"사용 가능한 도구 {toolCount}개 · 열린 창 {initialWindows}개", "The manager must distinguish tool types from open windows.");
+            Check(Counter() == (initialWindows == 0 ? "열린 위젯 없음" : $"열린 위젯 {initialWindows}개 · 숨김 없음"),
+                "The manager must show the actual number of open windows.");
             controller.OpenMemoWindow(closed);
             controller.OpenMemoWindow(kept);
             await WaitFor(() => Find(closed) != null && Find(kept) != null, "Both native memo editors must open.");
@@ -58,7 +58,7 @@ internal static partial class WidgetSessionChecks
             Check(!firstBounds.SequenceEqual(keptBounds), "The two notes should have distinct screen rectangles.");
             var editor = MemoText(first);
             controller.ActivatePanel("main");
-            Check(Counter() == $"사용 가능한 도구 {toolCount}개 · 열린 창 {initialWindows + 2}개", "Two note instances must add two windows without changing the tool count.");
+            Check(Counter() == $"열린 위젯 {initialWindows + 2}개 · 숨김 없음", "Two note instances must add two open windows.");
             editor.Text = "장보기 목록";
             await WaitFor(() => Visuals<Button>(manager).Count(b => b.IsVisible && Equals(b.Content, "이 PC에만 저장됨")) == 1,
                 "Only the affected note should offer recovery.");

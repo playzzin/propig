@@ -33,11 +33,13 @@ internal sealed partial class HabitApp
                 groupHiddenWidgets.Add(window);
                 window.Hide();
             }
+            RefreshWidgetVisibility();
         }
     }
 
     private void RestoreGroupVisibility()
     {
+        if (groupHiddenWidgets.Count == 0) return;
         foreach (var window in groupHiddenWidgets.ToArray())
         {
             groupHiddenWidgets.Remove(window);
@@ -46,6 +48,13 @@ internal sealed partial class HabitApp
             try { window.Show(); }
             finally { window.ShowActivated = activate; }
         }
+        RefreshWidgetVisibility();
+    }
+
+    private void RefreshWidgetVisibility()
+    {
+        manager.Refresh();
+        if (settingsTarget is { } target) RefreshSettings(target);
     }
 
     internal void EditWidgetsFromTray()

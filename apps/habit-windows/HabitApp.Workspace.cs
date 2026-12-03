@@ -53,8 +53,9 @@ internal sealed partial class HabitApp
 
     private void PaintWidgetCatalog(string? uid)
     {
-        var title = Text("바탕화면 위젯", 24);
+        var title = Text("위젯 관리", 24);
         title.FontWeight = FontWeights.SemiBold;
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         var actions = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
         actions.Children.Add(CreateWidgetsMenu());
         var header = new StackPanel { Margin = new Thickness(16, 12, 16, 0), Children = { title } };
@@ -84,7 +85,6 @@ internal sealed partial class HabitApp
             actions.Children.Add(Button("로그아웃", SignOut));
         }
         header.Children.Add(actions);
-        if (SessionRestored) actions.Children.Add(LayoutButton("저장한 배치…", ShowSavedLayouts));
         if (MakeStarterLayout() is { } starter) header.Children.Add(starter);
         if (shortcutNotice != null) header.Children.Add(ShortcutNotice());
         catalogToolbar.Content = header;
