@@ -37,7 +37,7 @@ const everydayWidgets = [
   { label: '할 일', icon: ListTodo, entries: [{ id: 'todo', label: '빠른 할 일' }, { id: 'todo-planner', label: '전체 일정표' }] },
   { label: '버킷리스트', icon: Target, entries: [{ id: 'bucket', label: '버킷리스트 열기' }] },
   { label: '메모', icon: NotebookPen, entries: [{ id: 'memo', label: '빠른 메모' }, { id: 'memo-workspace', label: '메모장 전체 보기' }, { id: 'sticky-notes', label: '스티커 메모' }] },
-  { label: '습관', icon: ListChecks, entries: [{ id: 'habit', label: '오늘 습관' }, { id: 'habit-daily', label: '습관 기록' }] },
+  { label: '습관', icon: ListChecks, entries: [{ id: 'habit-daily', label: '습관 트래커' }] },
 ];
 const subscribeRoute = () => () => {};
 const initialPanel = (): PcPanel => { const p = new URLSearchParams(window.location.search).get('panel'); return isPcPanel(p) ? p : 'system'; };

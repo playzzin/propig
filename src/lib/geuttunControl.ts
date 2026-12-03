@@ -33,6 +33,28 @@ import {
   type GeuttunThemeId,
 } from './geuttunTheme';
 
+const LEGACY_WINDOWS_HABIT_IDS = ['habit', 'habit-stats', 'habit-manage', 'habit-manual'];
+const HABIT_TRACKER_ID = 'habit-daily';
+
+export function isLegacyWindowsHabitWidget(widget: Pick<DeviceWidgetRecord, 'id' | 'kind'>): boolean {
+  return LEGACY_WINDOWS_HABIT_IDS.includes(widget.id) || LEGACY_WINDOWS_HABIT_IDS.includes(widget.kind);
+}
+
+function compareHabitCopies(a: DeviceWidgetRecord, b: DeviceWidgetRecord) {
+  const rank = (widget: DeviceWidgetRecord) => LEGACY_WINDOWS_HABIT_IDS.indexOf(widget.kind);
+  return rank(a) - rank(b);
+}
+
+/** An older device can still report today's habit alongside the tracker. */
+export function windowsWidgetCopies(widgets: readonly DeviceWidgetRecord[]): DeviceWidgetRecord[] {
+  const current = widgets.filter(widget => !isLegacyWindowsHabitWidget(widget));
+  if (!current.some(widget => widget.kind === HABIT_TRACKER_ID)) {
+    const legacy = widgets.filter(isLegacyWindowsHabitWidget).sort(compareHabitCopies)[0];
+    if (legacy) current.push(legacy);
+  }
+  return current;
+}
+
 // --- Request status ---------------------------------------------------------------------
 
 export const REQUEST_STATUS_LABELS: Record<ChangeRequestStatus, string> = {
@@ -487,8 +509,9 @@ export function presetWidgetsFromLayout(
   const ordered = orderDisplaysForPresetSlots([...displays]);
   if (ordered.length === 0) return { widgets: [], skipped: widgets.length };
   const result: PresetWidget[] = [];
-  let skipped = 0;
-  for (const widget of widgets) {
+  const selected = windowsWidgetCopies(widgets);
+  let skipped = widgets.length - selected.length;
+  for (const widget of selected) {
     if (result.length >= PRESET_WIDGETS_MAX || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(widget.kind)) { skipped += 1; continue; }
     let slot = widget.monitor ? ordered.findIndex(display => display.name === widget.monitor) : -1;
     if (slot < 0 || slot >= PRESET_MONITOR_SLOTS) slot = 0;
@@ -509,7 +532,9 @@ export function presetWidgetsFromLayout(
       items: widget.items.filter(item => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(item)).slice(0, 32),
       ...(Object.keys(widget.themeOverride).length ? { themeOverride: widget.themeOverride } : {}),
     };
-    result.push({ type: widget.kind, monitorSlot: slot, rect: { x: round4(x), y: round4(y), width: round4(Math.max(0.0001, width)), height: round4(Math.max(0.0001, height)) }, options });
+    const legacyHabit = isLegacyWindowsHabitWidget(widget);
+    if (legacyHabit) delete options.items;
+    result.push({ type: legacyHabit ? HABIT_TRACKER_ID : widget.kind, monitorSlot: slot, rect: { x: round4(x), y: round4(y), width: round4(Math.max(0.0001, width)), height: round4(Math.max(0.0001, height)) }, options });
   }
   return { widgets: result, skipped };
 }

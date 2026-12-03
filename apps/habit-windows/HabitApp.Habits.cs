@@ -38,7 +38,7 @@ internal sealed partial class HabitApp
         else Paint();
     }
 
-    private void OpenHabitWidget(bool activate = true, bool restore = false)
+    private void OpenGuestHabitTracker(bool activate = true, bool restore = false)
     {
         if (widget != null)
         {
@@ -51,9 +51,9 @@ internal sealed partial class HabitApp
 
         const double minWidth = 260;
         const double minHeight = 250;
-        var placement = savedLayout.Placement("habit");
-        var initialSize = WidgetPresentation.DefaultSize(WidgetEntry.Habit);
-        var window = new ProPigWindow("그뚠뎃 오늘 습관 위젯", initialSize.Width, initialSize.Height, "오늘 습관");
+        var placement = savedLayout.Placement(WidgetEntry.HabitTracker.Id);
+        var initialSize = new Size(320, 478);
+        var window = new ProPigWindow("그뚠뎃 습관 트래커 위젯", initialSize.Width, initialSize.Height, WidgetEntry.HabitTracker.Label);
         window.MinWidth = minWidth;
         window.MinHeight = minHeight;
         window.ShowActivated = activate;
@@ -61,7 +61,7 @@ internal sealed partial class HabitApp
         window.AddWidgetAction("새로고침", () => _ = Run(Read, "기록을 불러오지 못했습니다."));
         widgetLayout = CreateWidgetLayout(window);
         window.Content = widgetLayout.Root;
-        RestoreWidgetPosition(window, WidgetEntry.Habit, placement);
+        RestoreWidgetPosition(window, WidgetEntry.HabitTracker, placement);
         window.Closed += (_, _) =>
         {
             widgetLayout?.Motion.Dismiss();
@@ -72,7 +72,7 @@ internal sealed partial class HabitApp
             manager.Refresh();
         };
         widget = window;
-        ShowWidget(window, WidgetEntry.Habit, restore);
+        ShowWidget(window, WidgetEntry.HabitTracker, restore);
         Paint();
         _ = ChangeWidgetView();
     }
@@ -81,55 +81,35 @@ internal sealed partial class HabitApp
         ? saved.Where(id => Habits.Any(habit => habit.Id == id)).ToHashSet(StringComparer.Ordinal)
         : Habits.Take(5).Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
 
-    private void PaintWindow(bool compact)
+    private void PaintGuestHabitTracker()
     {
-        var layout = compact ? widgetLayout : null;
-        var scroller = layout?.List ?? mainList;
+        if (widgetLayout is not { } layout || firebase.Uid != null) return;
+        var scroller = layout.List;
         var oldOffset = scroller.VerticalOffset;
-        var stack = new StackPanel { Margin = compact ? new Thickness(14, 8, 0, 1) : new Thickness(22, 22, 6, 22) };
+        var stack = new StackPanel { Margin = new Thickness(14, 8, 0, 1) };
         scroller.Content = stack;
-        var uid = firebase.Uid;
-        var selected = Chosen(uid);
-        var day = compact ? SelectedWidgetDate : date;
-        var rows = compact ? SelectedRows(day, selected) : Habits;
+        var day = SelectedWidgetDate;
+        var rows = SelectedRows(day, Chosen(null));
         var available = loaded && records.ContainsKey(day);
         var completed = available ? rows.Count(row => row.Checked) : (int?)null;
-        var summary = DailySummary(compact, day, completed, rows.Count);
-        if (layout != null)
+        var summary = DailySummary(day, completed, rows.Count);
+        var placement = savedLayout.Placement(WidgetEntry.HabitTracker.Id);
+        if (!choices.WeeklyHabits && (completed > 0 || !placement.IsVisible("habit-completed")))
         {
-            var appearance = savedLayout.Placement("habit");
-            if (uid != null && appearance.IsVisible("navigation")) summary.Children.Add(WidgetNavigation());
-            if (!choices.WeeklyHabits && (completed > 0 || !appearance.IsVisible("habit-completed")))
+            var hide = Option("완료 숨기기", !placement.IsVisible("habit-completed"));
+            hide.Margin = new Thickness(2, 4, 0, 0);
+            hide.Click += (_, _) =>
             {
-                var hide = Option("완료 숨기기", !appearance.IsVisible("habit-completed"));
-                hide.Margin = new Thickness(2, 4, 0, 0);
-                hide.Click += (_, _) =>
-                {
-                    changedParts[("habit", "habit-completed")] = hide.IsChecked != true;
-                    FlushPlacement();
-                    PaintWindow(compact: true);
-                };
-                summary.Children.Add(hide);
-            }
-            layout.Summary.Content = summary;
-            layout.Motion.UpdateProgress(day, completed, rows.Count);
+                changedParts[(WidgetEntry.HabitTracker.Id, "habit-completed")] = hide.IsChecked != true;
+                FlushPlacement();
+                PaintGuestHabitTracker();
+            };
+            summary.Children.Add(hide);
         }
-        else stack.Children.Add(summary);
+        layout.Summary.Content = summary;
+        layout.Motion.UpdateProgress(day, completed, rows.Count);
 
-        if (!compact)
-        {
-            var actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
-            if (uid != null)
-            {
-                actions.Children.Add(Button("PC 위젯으로 돌아가기", () => { ShowManager(); return Task.CompletedTask; }, primary: true));
-                actions.Children.Add(Button("새로고침", async () => await Run(Read, "기록을 불러오지 못했습니다.")));
-            }
-            actions.Children.Add(CreateWidgetsMenu());
-            stack.Children.Add(actions);
-            if (shortcutNotice != null) stack.Children.Add(ShortcutNotice());
-        }
-
-        if (uid == null && compact && Habits.Count < 5)
+        if (Habits.Count < 5)
         {
             var input = new TextBox { MaxLength = 80, MinWidth = 110, Margin = new Thickness(0, 4, 4, 4) };
             AutomationProperties.SetName(input, "이 PC에 추가할 습관 이름");
@@ -141,40 +121,15 @@ internal sealed partial class HabitApp
             stack.Children.Add(new WrapPanel { Children = { input, add } });
         }
 
-        if (available && rows.Count == 0 && uid != null) stack.Children.Add(HabitLabel(compact
-            ? "앱에서 위젯에 표시할 체크형 습관을 선택하세요."
-            : "웹에서 체크형 습관을 추가하면 여기에 표시됩니다.", 13, "HabitMuted"));
-        if (!compact && available && rows.Count > 0) stack.Children.Add(Text("위젯에는 다섯 개까지 표시할 수 있습니다.", 12, Muted));
-
-        if (compact && choices.WeeklyHabits && rows.Count > 0)
+        if (choices.WeeklyHabits && rows.Count > 0)
+            stack.Children.Add(WeeklyRecords(null, rows));
+        else
         {
-            stack.Children.Add(WeeklyRecords(uid, rows));
-            scroller.ScrollToVerticalOffset(oldOffset);
-            return;
-        }
-
-        var onlyRemaining = compact && available && !savedLayout.Placement("habit").IsVisible("habit-completed");
-        if (onlyRemaining && rows.Count > 0 && completed == rows.Count)
-            stack.Children.Add(HabitLabel("표시 중인 습관을 모두 완료했습니다.", 13, "HabitMint"));
-        foreach (var row in onlyRemaining ? rows.Where(row => !row.Checked) : rows)
-        {
-            var check = RecordCheck(uid, day, row, compact ? "HabitWidgetCheck" : "HabitRecord", compact);
-            stack.Children.Add(compact ? WidgetHabitRow(row, check) : HabitCard(row, check));
-            if (compact || uid == null) continue;
-
-            var pick = Option("위젯에 표시", selected.Contains(row.Id));
-            pick.Margin = new Thickness(8, -2, 0, 8);
-            AutomationProperties.SetName(pick, row.Name + " · 위젯에 표시");
-            pick.IsEnabled = !busy;
-            pick.Click += (_, _) =>
-            {
-                if (pick.IsChecked == true && selected.Count >= 5) { pick.IsChecked = false; return; }
-                if (pick.IsChecked == true) selected.Add(row.Id);
-                else selected.Remove(row.Id);
-                if (!TrySaveHabitChoices(state => state.Habits[uid] = selected.ToArray())) return;
-                if (widget != null) PaintWindow(compact: true);
-            };
-            stack.Children.Add(pick);
+            var onlyRemaining = available && !placement.IsVisible("habit-completed");
+            if (onlyRemaining && rows.Count > 0 && completed == rows.Count)
+                stack.Children.Add(HabitLabel("표시 중인 습관을 모두 완료했습니다.", 13, "HabitMint"));
+            foreach (var row in onlyRemaining ? rows.Where(row => !row.Checked) : rows)
+                stack.Children.Add(WidgetHabitRow(row, RecordCheck(null, day, row, "HabitWidgetCheck", true)));
         }
         scroller.ScrollToVerticalOffset(oldOffset);
     }
@@ -237,56 +192,6 @@ internal sealed partial class HabitApp
             uid == firebase.Uid && day == FirebaseHabits.Today && day == SelectedWidgetDate &&
             currentRows.Count > 0 && currentRows.All(row => row.Checked))
             currentWidget?.Motion.Celebrate();
-    }
-
-    private StackPanel WidgetNavigation()
-    {
-        var weekly = choices.WeeklyHabits;
-        var anchor = weekly ? WeekEnd : SelectedWidgetDate;
-        var today = FirebaseHabits.Today;
-        async Task SetMode(bool weekMode)
-        {
-            if (weekMode == choices.WeeklyHabits) return;
-            if (weekMode && (SelectedWidgetDate > WeekEnd || SelectedWidgetDate < WeekEnd.AddDays(-6)))
-                widgetWeekEnd = widgetDate;
-            if (!TrySaveHabitChoices(state => state.WeeklyHabits = weekMode)) return;
-            await ChangeWidgetView();
-        }
-        var modes = new UniformGrid { Columns = 2, Margin = new Thickness(0, 10, 0, 5) };
-        modes.Children.Add(Button("하루 보기", () => SetMode(false), primary: !weekly));
-        modes.Children.Add(Button("주간 보기", () => SetMode(true), primary: weekly));
-        foreach (Button mode in modes.Children) mode.Margin = new Thickness(2, 0, 2, 0);
-
-        async Task GoTo(DateOnly target)
-        {
-            if (target > today) target = today;
-            widgetDate = target == today ? null : target;
-            if (weekly || target == today) widgetWeekEnd = widgetDate;
-            await ChangeWidgetView();
-        }
-
-        var previous = Button("‹", () => GoTo(anchor.AddDays(weekly ? -7 : -1)));
-        var next = Button("›", () => GoTo(anchor.AddDays(weekly ? 7 : 1)));
-        var now = Button("오늘", () => GoTo(today));
-        AutomationProperties.SetName(previous, weekly ? "이전 주" : "이전 날짜");
-        AutomationProperties.SetName(next, weekly ? "다음 주" : "다음 날짜");
-        next.IsEnabled = !busy && anchor < today;
-        foreach (var item in new[] { previous, next, now }) item.Margin = new Thickness(2, 0, 2, 0);
-        var label = new TextBlock
-        {
-            Text = weekly ? $"{WeekEnd.AddDays(-6):M.d} – {WeekEnd:M.d}" : anchor.ToString("M월 d일 ddd", Korean),
-            VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center, FontSize = 12,
-            TextWrapping = TextWrapping.Wrap
-        };
-        var dates = new DockPanel();
-        DockPanel.SetDock(previous, Dock.Left);
-        DockPanel.SetDock(next, Dock.Right);
-        DockPanel.SetDock(now, Dock.Right);
-        dates.Children.Add(previous);
-        dates.Children.Add(now);
-        dates.Children.Add(next);
-        dates.Children.Add(label);
-        return new StackPanel { Children = { modes, dates } };
     }
 
     private Grid WeeklyRecords(string? uid, IReadOnlyList<Habit> rows)
@@ -406,26 +311,16 @@ internal sealed partial class HabitApp
         Style = (Style)Application.Current.FindResource("HabitScrollViewer")
     };
 
-    private StackPanel DailySummary(bool compact, DateOnly day, int? completed, int total)
+    private StackPanel DailySummary(DateOnly day, int? completed, int total) => new()
     {
-        var statusLabel = HabitLabel(busy ? "연결·저장 중" : status, 12, !busy && status == "동기화됨" ? "HabitMint" : "HabitMuted");
-        statusLabel.Margin = new Thickness(0);
-        var info = new WrapPanel();
-        if (!compact)
+        Children =
         {
-            var dateLabel = Text(day.ToString("M월 d일 ddd", Korean), 12, Muted);
-            dateLabel.Margin = new Thickness(0, 0, 10, 0);
-            info.Children.Add(dateLabel);
+            DailyHeading(day, completed, total),
+            HabitLabel(busy ? "연결·저장 중" : status, 12, "HabitMuted")
         }
-        info.Children.Add(statusLabel);
-        return new StackPanel
-        {
-            Margin = new Thickness(0, 0, 0, compact ? 0 : 10),
-            Children = { DailyHeading(compact, day, completed, total), info }
-        };
-    }
+    };
 
-    private static DockPanel DailyHeading(bool compact, DateOnly day, int? completed, int total)
+    private static DockPanel DailyHeading(DateOnly day, int? completed, int total)
     {
         var heading = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         if (completed is int count)
@@ -445,7 +340,7 @@ internal sealed partial class HabitApp
         heading.Children.Add(new TextBlock
         {
             Text = day == FirebaseHabits.Today ? "오늘의 습관" : $"{day:M월 d일} 습관",
-            FontSize = compact ? 21 : 29, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis
+            FontSize = 21, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis
         });
         return heading;
     }
@@ -486,48 +381,5 @@ internal sealed partial class HabitApp
         };
         frame.SetResourceReference(Border.BackgroundProperty, "HabitWidgetSurface");
         return frame;
-    }
-
-    private static Border HabitCard(Habit habit, CheckBox check)
-    {
-        var accent = HabitAccent(habit);
-        var banner = new DockPanel { Margin = new Thickness(8, 2, 8, 3) };
-        var position = new TextBlock { Text = $"항목 #{habit.Position}", FontSize = 10, Margin = new Thickness(8, 0, 0, 0) };
-        DockPanel.SetDock(position, Dock.Right);
-        banner.Children.Add(position);
-        banner.Children.Add(new TextBlock
-        {
-            Text = habit.Category, FontSize = 11, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis
-        });
-
-        var progress = new ProgressBar { Height = 3, Value = habit.Checked ? 100 : 0, Foreground = accent };
-        AutomationProperties.SetName(progress, $"{habit.Name} 진행률");
-        var details = new StackPanel
-        {
-            VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                new TextBlock { Text = habit.Name, FontSize = 16, FontWeight = FontWeights.SemiBold,
-                    TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = habit.Name },
-                new TextBlock { Text = $"체크만 하기 · {(habit.Checked ? 100 : 0)}%", FontSize = 11, Foreground = Muted }
-            }
-        };
-        var control = new DockPanel { Margin = new Thickness(10, 8, 10, 9) };
-        details.Margin = new Thickness(0, 0, 0, 7);
-        DockPanel.SetDock(details, Dock.Top);
-        control.Children.Add(details);
-        control.Children.Add(check);
-
-        var band = new Border
-        {
-            BorderBrush = accent, BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(7, 7, 0, 0),
-            Child = banner
-        };
-        band.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceRaised");
-        return new Border
-        {
-            Background = Panel, BorderBrush = FrameLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
-            Margin = new Thickness(0, 0, 0, 7), Child = new StackPanel { Children = { band, progress, control } }
-        };
     }
 }

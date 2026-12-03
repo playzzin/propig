@@ -328,7 +328,8 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
             var request = await Current(plan.RequestId, tx);
             if (device?.Text("createdAt") != plan.CreatedAt || request?.Text("status") != "applying")
                 throw new ControlRejected("conflict");
-            if (request.Number("baseVersion") != plan.BaseVersion)
+            if (request.Number("baseVersion") != plan.BaseVersion ||
+                plan.Versions.Keys.Any(WidgetEntry.IsLegacyHabitId))
                 throw new ControlRejected("conflict");
             if (plan.WidgetId == null && device.Number("settingsVersion") != plan.BaseVersion)
                 throw new ControlRejected("conflict");
@@ -438,6 +439,7 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
             var state = current.ControlState(job.Account, true)!;
             if (state.Pending?.RequestId != plan.RequestId) return;
             var matching = plan.LocalBefore.Where(row =>
+                WidgetEntry.ById(row.Key)?.Id == row.Key &&
                 row.Value == WindowsControlPlanning.LocalFingerprint(current, job.Account, row.Key)).Select(row => row.Key).ToHashSet();
             var changed = plan.Placements.Where(row => matching.Contains(row.Key)).ToDictionary();
             foreach (var (id, placement) in changed) current.SetRemotePlacement(job.Account, id, placement);

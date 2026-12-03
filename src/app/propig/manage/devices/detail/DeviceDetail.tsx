@@ -6,7 +6,7 @@ import { useState, type FormEvent } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
 import type { ChangeRequestRecord } from '@/lib/geuttunChangeRequests';
-import { latestRequestByWidget } from '@/lib/geuttunControl';
+import { isLegacyWindowsHabitWidget, latestRequestByWidget, windowsWidgetCopies } from '@/lib/geuttunControl';
 import {
   DEVICE_DISPLAY_NAME_MAX,
   deviceName,
@@ -49,7 +49,7 @@ function WidgetTable({ widgets, kind }: { widgets: DeviceWidgetRecord[]; kind: D
   }
   const rows = widgets.map(widget => ({
     widget,
-    name: widgetLabels[widget.kind] ?? widget.kind,
+    name: kind === 'windows' && isLegacyWindowsHabitWidget(widget) ? widgetLabels['habit-daily'] : widgetLabels[widget.kind] ?? widget.kind,
     layer: widget.layer === 'topmost' ? '항상 위' : '바탕화면',
   }));
   return (
@@ -237,14 +237,18 @@ export default function DeviceDetail() {
     return <StatePanel title="목록에 없는 기기입니다" actions={backToList}>목록에서 뺀 기기는 같은 계정으로 다시 연결되면 다시 나타납니다.</StatePanel>;
   }
 
-  const widgetList = widgets.state === 'ready' && !(widgets.fromCache && widgets.value.length === 0) ? widgets.value : null;
+  const rawWidgets = widgets.state === 'ready' && !(widgets.fromCache && widgets.value.length === 0) ? widgets.value : null;
+  const reportedWidgets = rawWidgets && record.kind === 'windows' ? windowsWidgetCopies(rawWidgets) : rawWidgets;
+  const widgetList = record.kind === 'windows' ? reportedWidgets?.filter(widget => !isLegacyWindowsHabitWidget(widget)) ?? null : reportedWidgets;
   const requestList = requests.state === 'ready' ? requests.value : null;
   const displayList = displays.state === 'ready' ? displays.value : null;
   const latest = latestRequestByWidget(requestList ?? []);
   const theme = accountTheme.state === 'ready' ? accountTheme.value : null;
   const selectedWidget = widgetList?.find(widget => widget.id === selected) ?? widgetList?.[0] ?? null;
   const selectedRequest = selectedWidget ? latest.get(selectedWidget.id) ?? null : null;
-  const widgetKinds = Object.fromEntries((widgetList ?? []).map(widget => [widget.id, widget.kind]));
+  const widgetKinds = Object.fromEntries((rawWidgets ?? []).map(widget => [
+    widget.id, record.kind === 'windows' && isLegacyWindowsHabitWidget(widget) ? 'habit-daily' : widget.kind,
+  ]));
   // The device slot is shared by theme and preset requests; each form shows the newest of its own kind
   // and merges with the slot's newest request.
   const slotRequest = requestList?.find(request => request.target === 'device') ?? null;
@@ -278,7 +282,7 @@ export default function DeviceDetail() {
         <h3 id="layout-title" className={styles.sectionTitle}>위젯 배치{widgetList ? ` ${widgetList.length}개` : ''}</h3>
         {widgets.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">{loadErrorText(widgets.error)}</p>
           : !layoutReady ? <LoadingList count={1} />
-          : widgetList.length === 0 ? <WidgetTable widgets={widgetList} kind={record.kind} />
+          : widgetList.length === 0 ? <WidgetTable widgets={reportedWidgets ?? []} kind={record.kind} />
           : record.kind === 'windows'
             ? <LayoutMinimap uid={uid} deviceId={record.id} widgets={widgetList} displays={displayList ?? []} latest={latest}
                 selectedId={selectedWidget?.id ?? null} onSelect={setSelected} now={now} />
@@ -297,10 +301,10 @@ export default function DeviceDetail() {
         </section>
       ) : null}
 
-      {widgetList && widgetList.length > 0 ? (
+      {widgetList?.length && reportedWidgets?.length ? (
         <details className={control.details}>
           <summary>위젯 사본 표 보기 (읽기 전용)</summary>
-          <WidgetTable widgets={widgetList} kind={record.kind} />
+          <WidgetTable widgets={reportedWidgets} kind={record.kind} />
         </details>
       ) : null}
 

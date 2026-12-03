@@ -10,16 +10,9 @@ internal sealed partial class HabitApp
     {
         var uid = firebase.Uid;
         if (desktopWorkspace != null && desktopWorkspace.AccountUid != uid) CloseWorkspace();
-        var habitSettings = uid != null && configureWidget;
-        var dashboard = uid != null && showDashboard && !habitSettings;
-        mainList.Visibility = habitSettings ? Visibility.Visible : Visibility.Collapsed;
+        var dashboard = uid != null && showDashboard;
         workspacePanel.Visibility = dashboard ? Visibility.Visible : Visibility.Collapsed;
-        catalogPanel.Visibility = dashboard || habitSettings ? Visibility.Collapsed : Visibility.Visible;
-        if (habitSettings)
-        {
-            PaintWindow(compact: false);
-            return;
-        }
+        catalogPanel.Visibility = dashboard ? Visibility.Collapsed : Visibility.Visible;
         if (!dashboard || uid == null)
         {
             PaintWidgetCatalog(uid);
@@ -160,7 +153,6 @@ internal sealed partial class HabitApp
         if (!SaveMemoViews()) return Task.CompletedTask;
         CloseWorkspace();
         SuspendAccountWidgets();
-        configureWidget = false;
         showDashboard = false;
         firebase.SignOut();
         connection = AccountConnection.Idle;

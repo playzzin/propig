@@ -109,7 +109,7 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
     internal static bool ValidName(string? name) => name is { Length: > 0 and <= MaxNameLength } &&
         name == name.Trim() && !name.Any(char.IsControl);
 
-    internal bool CanApply(string? uid) => Windows != null && (Windows.Count > 0 || Name == PreviousName) && Windows.All(pair =>
+    internal bool CanApply(string? uid) => Windows != null && (Windows.Count > 0 || Name == PreviousName) && Windows.Where(pair => !WidgetEntry.IsLegacyHabitId(pair.Key)).All(pair =>
         WidgetEntry.ById(pair.Key)?.CanOpen(uid) == true && pair.Value is { IsValid: true });
 
     // Keep the optional payload separate from active placement deserialization.
@@ -129,8 +129,8 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
                     preset.Windows?.Values.Any(window => window is { HasFiniteNumbers: false }) != true &&
                     ValidName(preset.Name) && names.Add(preset.Name))
                 {
-                    // Presets saved with separate habit stats/manage/manual windows open the one habit tracker window.
-                    WidgetEntry.MergeLegacyHabitWindows(preset.Windows, _ => true);
+                    // Preserve the old keys for older builds. Only the canonical tracker is applied.
+                    WidgetEntry.MergeLegacyHabitWindows(preset.Windows, window => window.IsValid);
                     presets.Add(preset);
                 }
             }

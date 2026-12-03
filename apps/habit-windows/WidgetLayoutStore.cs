@@ -58,7 +58,7 @@ internal class WidgetSelection
         else saved.Remove(key);
     }
 
-    // An open stats, manage or manual window becomes the one habit tracker window.
+    // Older habit IDs restore through the single habit tracker window.
     internal void MergeLegacyHabitWindows()
     {
         foreach (var saved in (OpenWidgets?.Values ?? Enumerable.Empty<HashSet<string>>()).Append(GuestWidgets))
@@ -117,15 +117,19 @@ internal sealed class DesktopLayout : WidgetSelection
         notes[id] = change == MemoWindowChange.OpenNew && !wasExisting && notes.GetValueOrDefault(id, true);
     }
 
-    // Separate habit stats/manage/manual windows from earlier builds restore as the one habit tracker window,
-    // at the first saved legacy position when that window has none of its own.
+    // Migrate each placement scope independently, using a legacy placement only when the tracker has no settings.
     internal void MergeLegacyHabitLayout()
     {
         MergeLegacyHabitWindows();
-        static bool Sized(DesktopWidgetPlacement placement) => placement.Width is > 0 && placement.Height is > 0;
-        WidgetEntry.MergeLegacyHabitWindows(Placements, Sized);
+        static bool Configured(DesktopWidgetPlacement placement) =>
+            placement.Left != null || placement.Top != null || placement.Width != null || placement.Height != null ||
+            placement.MonitorAnchor != null || placement.ControlAbsolute != null || placement.ControlTheme != null ||
+            placement.ScalePercent != 100 || placement.HiddenParts?.Count > 0 ||
+            placement.Window != null && placement.Window != new WidgetWindowOptions();
+
+        WidgetEntry.MergeLegacyHabitWindows(Placements, Configured);
         foreach (var owned in RemotePlacements?.Values ?? Enumerable.Empty<Dictionary<string, DesktopWidgetPlacement>>())
-            WidgetEntry.MergeLegacyHabitWindows(owned, Sized);
+            WidgetEntry.MergeLegacyHabitWindows(owned, Configured);
     }
 
     internal DesktopWidgetPlacement Placement(string id)
@@ -162,7 +166,7 @@ internal sealed class DesktopLayout : WidgetSelection
     internal static DesktopLayout FromLegacy(Choices old)
     {
         var layout = new DesktopLayout { GuestWidgets = old.GuestWidgets ?? new(), OpenWidgets = old.OpenWidgets ?? new() };
-        layout.Placements["habit"] = new()
+        layout.Placements[WidgetEntry.LegacyTodayHabitId] = new()
         {
             Left = old.Left, Top = old.Top, Width = old.Width, Height = old.Height
         };

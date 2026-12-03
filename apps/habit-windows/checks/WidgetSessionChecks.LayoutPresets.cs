@@ -128,7 +128,7 @@ internal static partial class WidgetSessionChecks
                 return;
             case "layout-offline-restart":
                 var active = store.ReadOrUpdate();
-                Check(!StarterVisible() && active.GuestWidgets.SetEquals(["clock", "habit", "system"]) && Widgets().Count() == 3,
+                Check(!StarterVisible() && active.GuestWidgets.SetEquals(["clock", "habit-daily", "system"]) && Widgets().Count() == 3,
                     "Cold offline restart must restore the last active set, including the preserved locked widget.");
                 var clock = Find("clock")!;
                 Check(Find("system") is { IsLayoutLocked: true } && clock.MonitorWorkArea().Contains(clock.WidgetBounds) &&
@@ -137,7 +137,7 @@ internal static partial class WidgetSessionChecks
                     store.ReadPresets(null).Any(item => item.Name == WidgetLayoutPreset.PreviousName) && active.PresetSwitchId == null,
                     "Cold start after a v1 rewrite must use live geometry and retain sidecar presets including the previous layout.");
                 Apply(WidgetLayoutPreset.PreviousName);
-                Check(Find("dock") != null && Find("habit") == null, "The previous layout must actually apply after a v1 rewrite and cold start.");
+                Check(Find("dock") != null && Find("habit-daily") == null, "The previous layout must actually apply after a v1 rewrite and cold start.");
                 Console.WriteLine("PASS isolated cold offline relaunch after a pre-preset v1 rewrite, named presets, original anchor and previous layout.");
                 return;
             case "layout-account":
@@ -208,7 +208,7 @@ internal static partial class WidgetSessionChecks
         Save(MonitorLayout);
         Find("system")!.RequestClose();
         Find("dock")!.RequestClose();
-        Open("habit");
+        Open("habit-daily");
         var work = existingClock.MonitorWorkArea();
         var moved = new Rect(work.Left + 22, work.Top + 60, 370, 263);
         existingClock.RestoreWidgetGeometry(moved, null, work, false);
@@ -230,23 +230,23 @@ internal static partial class WidgetSessionChecks
             list.SelectedItem = Pick(list, MonitorLayout);
             using var denied = File.Open(Path.Combine(directory, "widget-state.json"), FileMode.Open, FileAccess.Read, FileShare.None);
             Press(dialog, "선택한 배치 적용");
-            Check(dialog.IsVisible && Find("habit") != null && existingClock.WidgetBounds == movedActual &&
+            Check(dialog.IsVisible && Find("habit-daily") != null && existingClock.WidgetBounds == movedActual &&
                 Visuals<TextBlock>(dialog).Any(text => text.Text.Contains("저장하지 못했습니다", StringComparison.Ordinal)),
                 "A failed settings write must leave live windows in their old geometry.");
         });
         controller.ToggleWidgetVisibility();
         Apply(MonitorLayout, "숨긴 위젯 모두 표시");
-        Check(Widgets().All(window => !window.IsVisible) && Find("habit") != null && Find("dock") == null &&
+        Check(Widgets().All(window => !window.IsVisible) && Find("habit-daily") != null && Find("dock") == null &&
             controller.GroupVisibilityAction().Label.Contains("숨긴 위젯 모두 표시"),
             "Applying a preset must keep the complete hidden group and avoid opening new windows.");
         controller.ToggleWidgetVisibility();
         Check(Widgets().All(window => window.IsVisible), "Showing the group must restore the entire previous layout.");
         Apply(MonitorLayout);
-        Check(ReferenceEquals(existingClock, Find("clock")) && existingClock.WidgetBounds == original && Find("habit") == null &&
+        Check(ReferenceEquals(existingClock, Find("clock")) && existingClock.WidgetBounds == original && Find("habit-daily") == null &&
             Find("system") != null && Find("dock") != null && store.ReadOrUpdate().Placement("clock").ScalePercent == 100,
             "Applying the first layout must restore the existing clock and change the membership and scale.");
         Apply(WidgetLayoutPreset.PreviousName);
-        Check(Find("habit") != null && Find("dock") == null && existingClock.WidgetBounds == movedActual,
+        Check(Find("habit-daily") != null && Find("dock") == null && existingClock.WidgetBounds == movedActual,
             "The automatic pre-switch layout must restore the prior live windows and geometry.");
         Apply(MonitorLayout);
         var locked = Find("system")!;
@@ -273,7 +273,7 @@ internal static partial class WidgetSessionChecks
         });
         Apply(DailyLayout);
         Check(Find("system") == locked && locked.IsLayoutLocked && locked.WidgetBounds == lockedBounds && Find("dock") == null &&
-            Find("habit") != null && existingClock.MonitorWorkArea().Contains(existingClock.WidgetBounds),
+            Find("habit-daily") != null && existingClock.MonitorWorkArea().Contains(existingClock.WidgetBounds),
             "Disconnected preset targets must land on screen without moving or closing a locked window.");
         var fallback = ProPigWindow.WidgetScreenBounds(existingClock);
         var monitors = WidgetPresetDisplay.Order(ProPigWindow.WidgetMonitors());
@@ -281,7 +281,7 @@ internal static partial class WidgetSessionChecks
         var other = monitors.Last();
         main.Left = other.Work.Left + 14;
         main.Top = other.Work.Top + 13;
-        var habit = Find("habit")!;
+        var habit = Find("habit-daily")!;
         habit.Left = existingClock.Left;
         habit.Top = existingClock.Top;
         Apply(DailyLayout);
@@ -372,7 +372,7 @@ internal static partial class WidgetSessionChecks
         var cold = new WidgetLayoutStore(directory, null);
         cold.MigratePresets(cold.ReadOrUpdate());
         RewriteLayoutWithV1Writer(directory, layout => layout.Placements["habit"] = new() { Width = 325 });
-        Check(cold.ReadOrUpdate().PresetSwitchId == null && cold.ReadOrUpdate().GuestWidgets.SetEquals(["habit"]) &&
+        Check(cold.ReadOrUpdate().PresetSwitchId == null && cold.ReadOrUpdate().GuestWidgets.SetEquals(["habit-daily"]) &&
             cold.ReadPresets(null).Any(item => item.Name == oldPreset.Name) &&
             cold.ReadPresets(null).Single(item => item.Name == replace.Name).Windows.ContainsKey("habit"),
             "Restart must publish the matching staged recovery before the next v1 rewrite strips the receipt.");

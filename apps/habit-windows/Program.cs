@@ -103,7 +103,6 @@ internal sealed partial class HabitApp
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer workspaceRefresh = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780, closeButtonLabel: "트레이로 숨기기");
-    private readonly ScrollViewer mainList = NewScrollViewer();
     private readonly DockPanel catalogPanel = new();
     private readonly ContentControl catalogToolbar = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly WidgetManager manager;
@@ -136,7 +135,6 @@ internal sealed partial class HabitApp
     private enum AccountConnection { Idle, Waiting, Connected, Failed }
     private AccountConnection connection;
     private bool loaded;
-    private bool configureWidget;
     private bool showDashboard;
     private Task<bool>? desktopShortcutOperation;
     private string? shortcutNotice;
@@ -228,7 +226,7 @@ internal sealed partial class HabitApp
         DockPanel.SetDock(themePicker, Dock.Top);
         catalogPanel.Children.Add(themePicker);
         catalogPanel.Children.Add(manager);
-        main.Content = new Grid { Children = { mainList, workspacePanel, catalogPanel } };
+        main.Content = new Grid { Children = { workspacePanel, catalogPanel } };
 
         main.Closing += (_, eventArgs) =>
         {
@@ -381,17 +379,6 @@ internal sealed partial class HabitApp
 
     private void SaveChoices(Action<Choices> change) => choices = layoutStore.Preferences(change);
 
-    private bool TrySaveHabitChoices(Action<Choices> change)
-    {
-        try { SaveChoices(change); return true; }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
-        {
-            status = "위젯 설정을 저장하지 못했습니다. 파일 권한과 앱 버전을 확인해 주세요.";
-            Paint();
-            return false;
-        }
-    }
-
     private PcDeviceLink UpdateDevice(string account, Action<PcDeviceLink> change)
     {
         SaveChoices(state =>
@@ -435,7 +422,7 @@ internal sealed partial class HabitApp
     private void Paint()
     {
         if (!lifetime.IsCancellationRequested && main.IsVisible) PaintMain();
-        if (widget != null) PaintWindow(compact: true);
+        if (widget != null) PaintGuestHabitTracker();
     }
 
     private static TextBlock Text(string message, double fontSize, Brush? color = null) => new()

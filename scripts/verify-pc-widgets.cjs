@@ -1118,7 +1118,7 @@ async function checkAccountAndBridge() {
     const everyday = view.root.findByProps({ 'aria-labelledby': 'everyday-widgets-title' });
     assert.deepEqual(everyday.findAllByType('a').map(link => link.props.href), [
       'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:bucket', 'propig-widgets:memo',
-      'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit', 'propig-widgets:habit-daily',
+      'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit-daily',
     ], 'the PC widget page launches each independent everyday widget');
     const settingsLink = label => view.root.findByProps({ 'aria-label': `${label} Windows 위젯 설정` });
     assert.equal(settingsLink('시스템 정보').props.href, 'propig-widgets:settings/system');
@@ -1655,7 +1655,7 @@ async function checkMenuWidgets(store) {
       assert.equal(view.root.findAllByType('output').length, 0);
       assert.equal(messages.length, 0, 'unregistered screen IDs cannot start an authenticated session');
     }
-    const ids = [...Object.keys(screenModules).filter(id => id !== 'habit'), 'calculator',
+    const ids = [...Object.keys(screenModules).filter(id => id !== 'habit'), 'calculator', 'habit',
       ...['daily', 'stats', 'manage', 'manual'].map(view => 'habit-' + view)];
     for (const id of ids) {
       await open(id);
@@ -1672,7 +1672,7 @@ async function checkMenuWidgets(store) {
         continue;
       }
       const screen = view.root.findByType('output').props;
-      assert.equal(screen['data-screen'], id);
+      assert.equal(screen['data-screen'], id === 'habit' ? 'habit-daily' : id);
       if (id === 'store') {
         screen.onOpenDashboard();
         assert.equal(messages.at(-1).target, '/propig');
