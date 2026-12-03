@@ -287,7 +287,7 @@ export default function AccountDeletion() {
             {phase.scope === 'account' ? ' 다른 사이트에서 이 계정으로 저장한 이 브라우저의 기록도 함께 지웁니다.' : ''}
             {' '}다른 계정, 게스트 기록과 화면 설정은 그대로 둡니다. {phase.scope === 'account'
               ? '다른 브라우저와 그뚠앱 휴대폰은 다음에 열 때 삭제를 알아채고 그 기기의 사본을 지울지 묻습니다'
-              : '다른 브라우저와 그뚠앱 휴대폰은 다음에 열 때 지우기 전의 그뚠 사본을 지웁니다'}(그뚠뎃의 확인 기능은 준비 중).</p>
+              : '다른 브라우저와 그뚠앱 휴대폰은 다음에 열 때 서버 사본을 새로 받고, 그 기기에만 있던 기록은 올리지 않고 보관한 뒤 지울지 묻습니다'}(그뚠뎃도 다음에 계정을 확인할 때 묻습니다).</p>
             <div className={styles.actions}>
               <button type="button" className={styles.danger} onClick={() => void finishCleanup(true)}>이 기기에서 지우기</button>
               <button type="button" className={styles.secondary} onClick={() => void finishCleanup(false)}>남겨 두기</button>
