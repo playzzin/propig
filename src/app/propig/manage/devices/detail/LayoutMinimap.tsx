@@ -380,11 +380,28 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
             const selected = entry.widget.id === selectedId;
             const status = entry.request ? displayStatus(entry.request, now) : null;
             const handle = unit * 2.2;
-            // One screen at a time: widgets on the other screens are not drawn, so they are not in the
-            // keyboard order and cannot take focus behind the picture.
-            if (focusScreen && screenAt(actual)?.display.id !== focusScreen.display.id) return null;
+            // One screen at a time: a widget whose copy is on another screen is not a control here (out of
+            // the keyboard order, no focus behind the picture), but a request moving it onto this screen
+            // still shows where it was sent.
+            const onShown = (rect: DeviceRect) => !focusScreen || screenAt(rect)?.display.id === focusScreen.display.id;
+            const copyShown = onShown(actual);
+            const targetShown = target != null && onShown(target);
+            const targetKind = isDragging || drafted ? 'draft' : status ? statusToneOf(status) : 'pending';
+            if (!copyShown) {
+              return targetShown && target ? (
+                <g key={entry.widget.id} data-arriving-id={entry.widget.id} aria-hidden="true">
+                  <rect className={styles.targetRect} data-kind={targetKind}
+                    x={target.x} y={target.y} width={target.width} height={target.height} rx={unit * 0.4} strokeWidth={unit * 0.35} />
+                  <text className={styles.widgetLabel} x={target.x + unit * 0.6} y={target.y + Math.min(unit * 2.2, target.height * 0.45)}
+                    fontSize={Math.min(unit * 1.8, target.height * 0.32, target.width / 5)}>
+                    {entry.name}
+                  </text>
+                </g>
+              ) : null;
+            }
+            // What the user works on, as drawn here: the target when it is on this screen, else the copy.
+            const shownRect = target && targetShown ? target : actual;
             const ring = unit * 0.7;
-            const shownRect = target ?? actual;
             return (
               <g
                 key={entry.widget.id}
@@ -417,7 +434,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                 {target ? (
                   <rect
                     className={styles.targetRect}
-                    data-kind={isDragging || drafted ? 'draft' : status ? statusToneOf(status) : 'pending'}
+                    data-kind={targetKind}
                     x={target.x} y={target.y} width={target.width} height={target.height} rx={unit * 0.4}
                     strokeWidth={unit * 0.35}
                     onPointerDown={event => onPointerDown(event, entry, 'move')}
@@ -427,8 +444,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                   <circle className={styles.statusDot} data-tone={statusToneOf(status)} aria-hidden="true"
                     cx={actual.x + actual.width} cy={actual.y} r={unit * 0.9} />
                 ) : null}
-                {selected && entry.editable ? (() => {
-                  const base = target ?? actual;
+                {selected && entry.editable && (!target || targetShown) ? (() => {
+                  const base = shownRect;
                   return (
                     <rect
                       className={styles.handle}

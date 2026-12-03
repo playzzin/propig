@@ -1504,9 +1504,9 @@ try {
           await card.locator('svg').first().waitFor();
           assert.match(await card.innerText(), /마지막 연결/);
           assert.match(await card.innerText(), /네온 글래스|차분|종이|미니멀/, 'theme name');
-          await card.locator('p[class*="requestSummary"] span[class*="summaryChip"]').first().waitFor({ timeout: 15_000 });
+          await card.locator('p[class*="requestSummary"] span[class*="summaryChip"]', { hasNotText: '확인 중' }).first().waitFor({ timeout: 30_000 });
         }
-        assert.match(await phoneCard.innerText(), /처리 중인 요청 없음/);
+        await phoneCard.getByText('처리 중인 요청 없음').waitFor({ timeout: 30_000 });
         await noOverflow(page, 'device list');
         await contrast(page, 'device list');
         await shot(page, `design-device-list-${tag}.png`);
@@ -1554,6 +1554,24 @@ try {
     const refusedMove = await submitChangeRequest(owner3, rUid, rId, { target: 'widget', widgetId: 'calendar', baseVersion: 1, changes: { x: 10 } });
     await startChangeRequest(owner3, rUid, rId, refusedMove.requestId);
     await rejectChangeRequest(owner3, rUid, rId, refusedMove.requestId, 'conflict');
+    // A move to another screen, not yet applied (review 181-5).
+    await submitChangeRequest(owner3, rUid, rId, { target: 'widget', widgetId: 'memo', baseVersion: 1, changes: { monitor: 'DISPLAY1', x: 500, y: 300 } });
+    // Codex's portrait-caption setup: left DISPLAY2 100%, centre DISPLAY1 2560×1440 at 125%, right portrait
+    // DISPLAY3 at (2560, -200) 1080×1920 100%; work areas 1040, 1392 and 1872 px high.
+    const capId = hexId();
+    const capRef = doc(owner3, 'users', rUid, 'devices', capId);
+    {
+      const cap = writeBatch(owner3);
+      cap.set(capRef, device('windows', { reportedName: 'QA-CAPTION-PC', widgetCount: 1, displayCount: 3 }));
+      const screen = (id, name, primary, x, y, width, height, workHeight, scale) => cap.set(doc(capRef, 'displays', id), {
+        schemaVersion: 1, name, primary, bounds: { x, y, width, height }, workArea: { x, y, width, height: workHeight }, scale, updatedAt: serverTimestamp(),
+      });
+      screen('scr-cap-left-01', 'DISPLAY2', false, -1920, 0, 1920, 1080, 1040, 1);
+      screen('scr-cap-main-02', 'DISPLAY1', true, 0, 0, 2560, 1440, 1392, 1.25);
+      screen('scr-cap-tall-03', 'DISPLAY3', false, 2560, -200, 1080, 1920, 1872, 1);
+      cap.set(doc(capRef, 'widgets', 'clock'), widget({ x: 40, y: 40, width: 320, height: 240 }));
+      await cap.commit();
+    }
     const rRequests = async (widgetId) => (await getDocs(query(collection(rRef, 'changeRequests'), where('widgetId', '==', widgetId)))).docs.map(entry => entry.data());
     const cardButton = (page, name) => page.locator('ul[aria-label="위젯과 요청 상태"] button[aria-pressed]', { hasText: name }).first();
     const activeInfo = (page) => page.evaluate(() => {
@@ -1594,6 +1612,37 @@ try {
         await screens.nth(3).click();
         await page.locator('svg[role="group"]').evaluate(element => element.scrollIntoView({ block: 'center' }));
         await shot(page, 'r181-portrait-390.png');
+      });
+
+      await check('review 181-5: a pending move shows on the screen it goes to; focus rings stay on the shown screen', async () => {
+        await open();
+        await page.getByRole('button', { name: '배치 편집' }).click();
+        const picker = page.getByRole('group', { name: '화면 고르기' });
+        await picker.waitFor();
+        const screens = picker.getByRole('button');
+        const svg = page.locator('svg[role="group"]');
+        // DISPLAY1 (first): the memo's request outline is there; its copy (DISPLAY2) is not a control here.
+        await screens.nth(0).click();
+        const arriving = svg.locator('g[data-arriving-id="memo"] rect');
+        await arriving.waitFor({ timeout: 10_000 });
+        assert.equal(await svg.locator('g[data-widget-id="memo"]').count(), 0, 'the copy on DISPLAY2 is not in the keyboard order');
+        const frame = await svg.boundingBox();
+        const outline = await arriving.boundingBox();
+        assert.ok(outline.x >= frame.x - 1 && outline.x + outline.width <= frame.x + frame.width + 1, 'the 요청 보낸 위치 outline is inside the minimap');
+        assert.equal(await arriving.getAttribute('data-kind'), 'pending');
+        // DISPLAY2: keyboard focus on the memo's copy draws its ring around the copy, inside the minimap.
+        await screens.nth(1).click();
+        await svg.locator('g[data-widget-id="memo"]').waitFor();
+        for (let step = 0; step < 12 && (await activeInfo(page)).widget !== 'memo'; step++) await page.keyboard.press('Tab');
+        const memo = svg.locator('g[data-widget-id="memo"]');
+        assert.equal((await activeInfo(page)).widget, 'memo', 'Tab reaches the memo');
+        assert.equal(await memo.evaluate(element => element.matches(':focus-visible')), true);
+        const ring = memo.locator('rect[class*="focusRing"]');
+        assert.notEqual(await ring.evaluate(element => getComputedStyle(element).display), 'none');
+        const shown = await svg.boundingBox();
+        const ringBox = await ring.boundingBox();
+        assert.ok(ringBox.x >= shown.x - 1 && ringBox.x + ringBox.width <= shown.x + shown.width + 1,
+          `the ring (${Math.round(ringBox.x)}–${Math.round(ringBox.x + ringBox.width)}) is inside the minimap (${Math.round(shown.x)}–${Math.round(shown.x + shown.width)})`);
       });
 
       await check('review 181-2: the options sheet keeps keyboard focus inside and returns it to the card or the ⋯ button', async () => {
@@ -1698,6 +1747,22 @@ try {
         }));
         assert.equal(fits.length, 4);
         for (const entry of fits) assert.ok(entry.right <= entry.edge, `${entry.text}: ends at ${Math.round(entry.right)}, the screen at ${entry.edge}`);
+      });
+
+      await check('review 181-6: the portrait screen caption ends inside its screen (Codex: 1440×1000, calm, sidebar open)', async () => {
+        await page.goto(detail(capId), { waitUntil: 'domcontentloaded' }); await settled(page);
+        await page.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
+        assert.equal(await page.locator('div[data-geuttun-theme]').first().getAttribute('data-geuttun-theme'), 'calm');
+        assert.equal(await page.locator('details', { has: page.locator('summary', { hasText: '정밀 조절' }) }).getAttribute('open'), null, '정밀 조절 closed');
+        const fits = await page.evaluate(() => [...document.querySelectorAll('svg[role="group"] text[class*="screenLabel"]')].map(text => {
+          const screen = text.parentElement.querySelector('rect[class*="screen"]').getBoundingClientRect();
+          const label = text.getBoundingClientRect();
+          // The caption keeps the same inset on the right as on the left, whatever font the browser has.
+          return { text: text.textContent, margin: Math.round((screen.right - label.right) * 100) / 100, inset: Math.round((label.left - screen.left) * 100) / 100 };
+        }));
+        assert.equal(fits.length, 3);
+        console.log('  caption margins (CSS px):', fits.map(entry => `${entry.text} ${entry.margin} (inset ${entry.inset})`).join(', '));
+        for (const entry of fits) assert.ok(entry.margin >= entry.inset - 0.5, `${entry.text}: ends ${entry.margin}px before its screen's right edge, less than the ${entry.inset}px left inset`);
       });
 
       await check('review 181-1: 다시 보내기 checks the latest screens; a vanished screen leaves the slot and says so', async () => {
