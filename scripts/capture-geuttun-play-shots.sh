@@ -74,6 +74,8 @@ demo battery -e level 100 -e plugged false
 demo network -e wifi show -e level 4 -e fully true
 demo network -e mobile show -e datatype none -e level 4 -e fully true
 demo notifications -e visible false
+# SystemUI hides the system notifications (USB debugging, no network) a moment after the command.
+sleep 5
 
 restore() {
   demo exit || true
