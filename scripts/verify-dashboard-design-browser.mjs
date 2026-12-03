@@ -13,9 +13,10 @@ try{
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base+'/propig',{waitUntil:'domcontentloaded'});
   const shell=page.locator('[data-dashboard-design="calm"]:visible');await shell.waitFor();
-  await shell.getByRole('button',{name:'메모장 숨기기',exact:true}).waitFor();
   for (const name of ['메모장 숨기기','습관 트래커 숨기기','할일 일정표 숨기기']) {
-    assert.equal(await shell.getByRole('button',{name,exact:true}).count(),1);
+    const hideButton = shell.getByRole('button',{name,exact:true});
+    await hideButton.waitFor();
+    assert.equal(await hideButton.count(),1);
   }
   assert.equal(await shell.getByText('버킷리스트',{exact:true}).count(),0);
   await page.waitForFunction(()=>document.querySelector('[data-dashboard-design="calm"]')?.getAnimations({subtree:true}).every(a=>a.effect?.getTiming().iterations===Infinity||a.playState==='finished'));
