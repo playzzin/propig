@@ -161,8 +161,8 @@ class GeuttunWidgetHostTest {
     }
 
     /**
-     * 오늘 습관 is retired. Its provider is still registered (so copies placed before the update keep drawing), hidden
-     * from the picker on Android 9+, has no configuration screen, and a placed copy shows the notice; a tap opens the
+     * 오늘 습관 is retired. Its provider is still registered (so copies placed before the update keep drawing), carries
+     * the hide_from_picker hint on Android 9+ (the launcher decides whether to follow it), has no configuration screen, and a placed copy shows the notice; a tap opens the
      * app's habit tracker (`OPEN_HABITS`).
      */
     @Test fun retiredHabitWidgetShowsTheNoticeAndOpensTheTracker() {

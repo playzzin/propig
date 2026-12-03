@@ -35,8 +35,8 @@
 
 오너 결정(2026-12): 습관 트래커가 있으므로 ‘오늘 습관’을 없앤다. 그뚠뎃·웹 PC 위젯은 PR #173에서 습관 기록(`habit-daily`) 하나로 정리했고, Android는 이 문서의 방식으로 정리한다. 습관 데이터(`habit` 범위)는 오늘 요약이 계속 읽는다.
 
-- **새로 놓지 못하게**: provider XML(`res/xml/habit_widget.xml`)에 `android:widgetFeatures="hide_from_picker"`를 둔다. Android 9(API 28) 이상의 위젯 선택기에서 빠진다. 설정 화면(`android:configure`)과 Android 12 미리보기 레이아웃도 뺐다.
-- **Android 7.0~8.1**: 이 플래그를 모른다. receiver를 끄면(`setComponentEnabledSetting`) provider가 사라져 이미 놓인 위젯이 지워지거나 ‘위젯을 불러올 수 없음’이 되고, `widgetCategory`를 바꾸면 런처가 home_screen provider 목록에서 못 찾아 같은 일이 생길 수 있다. 그래서 선택기에는 남기되 이름을 ‘오늘 습관 (제공 종료)’로 바꾸고, 놓으면 설정 화면 없이 아래 안내를 바로 보여 준다. 해가 되는 동작은 없다.
+- **새로 놓지 못하게**: provider XML(`res/xml/habit_widget.xml`)에 `android:widgetFeatures="hide_from_picker"`를 둔다. 이 값은 API 28부터 런처가 따를 수 있는 **표시 힌트**다([`WIDGET_FEATURE_HIDE_FROM_PICKER`](https://developer.android.com/reference/android/appwidget/AppWidgetProviderInfo#WIDGET_FEATURE_HIDE_FROM_PICKER)). 힌트를 따르는 런처(검사한 API 30 에뮬레이터의 provider 정보에 플래그가 실린 것까지 확인)에서는 위젯 선택기에서 빠지지만, Android 9 이상이어도 런처가 무시하면 목록에 남을 수 있다. 앱은 이를 강제할 수 없으므로 아래처럼 남아 보여도 안전하게 만든다. 설정 화면(`android:configure`)과 Android 12 미리보기 레이아웃도 뺐다.
+- **Android 7.0~8.1 또는 힌트를 무시하는 런처**: 7.0~8.1은 이 플래그를 모른다. receiver를 끄면(`setComponentEnabledSetting`) provider가 사라져 이미 놓인 위젯이 지워지거나 ‘위젯을 불러올 수 없음’이 되고, `widgetCategory`를 바꾸면 런처가 home_screen provider 목록에서 못 찾아 같은 일이 생길 수 있다. 그래서 목록에 남는 경우에 대비해 이름을 ‘오늘 습관 (제공 종료)’로 바꾸고, 놓으면 설정 화면 없이 아래 안내를 바로 보여 준다. 해가 되는 동작은 없다. Android 12 이상에서 목록에 남으면 미리보기 레이아웃이 없으므로 `widget_preview_habit` 그림을 쓴다. 실제 런처에서의 모습은 점검표 Q10에서 실기로 판정한다.
 - **이미 놓인 위젯**: 1.1부터 쓰던 receiver `com.propig.app.HabitWidget`과 provider XML 이름을 그대로 둔다. receiver는 데이터를 읽지 않는 `RetiredHabitGlanceWidget`을 그린다. 4×2 이상은 “이 위젯은 더 이상 제공되지 않아요 / ‘오늘 요약’ 위젯에서 습관을 볼 수 있어요 / 습관 트래커 열기 ›”, 2×2는 “제공 종료 / ‘오늘 요약’에서 습관을 볼 수 있어요 / 습관 트래커 ›”, 2×1은 “제공 종료 / 습관 트래커 ›”. 위젯 어디를 눌러도 앱의 습관 트래커(`/habit-tracker`, `MainActivity.OPEN_HABITS`)가 열린다. 테마·불투명도는 그 위젯의 기존 설정을 따른다. 사용자가 지우기 전까지 그대로 두고, 앱이 자동으로 지우지 않는다(Android에는 앱이 놓인 위젯을 지우는 API가 없다).
 - **코드에서 뺀 것**: `WidgetKind.HABIT`, 습관 위젯 화면(`HabitContent`), 위젯별 습관 선택(`WidgetConfig.habits`, 설정 화면의 ‘표시할 습관’, 1.1 `HabitsActivity`의 ‘위젯 표시’·‘홈 화면 위젯 추가’). 그래서 갱신 작업(15분 주기·자정·푸시)은 은퇴한 위젯을 다시 그리지 않고, 은퇴한 위젯만 놓인 기기에서는 업데이트 뒤 주기 작업을 끈다(`HabitWidget.onUpdate`). 푸시 `habit`·`summary`와 15분 갱신은 습관 데이터를 계속 읽어 오늘 요약만 다시 그린다. 은퇴 정보는 `widget/RetiredWidgets.kt`에 모았다.
 - **관제탑 보고**: 은퇴한 위젯은 기기 보고에 넣지 않는다. 업데이트 뒤 첫 동기화(앱 열기·로그인, 앱 업데이트 뒤 이 receiver의 `onUpdate`가 예약하는 `AccountWorker`)에서 예전 `widgets/android-<id>` 사본(`kind: habit`)을 지우고 `widgetCount`에서 뺀다. 관제탑(#173·#175 `retiredWidgets.ts`)은 Android 기기의 사본을 보고한 그대로 보여 주므로 웹은 바꿀 필요가 없다. 사본이 지워지기 전에 온 요청은 ‘이 기기에 없는 위젯입니다’로 거절된다. 업데이트하지 않은 이전 앱은 계속 `habit` 사본을 보고하고, 관제탑은 ‘오늘 습관’으로 이름을 보여 준다.
@@ -67,7 +67,7 @@
 
 디자인은 1단계 토큰(`res/values/geuttun_*.xml`)을 쓴다. 그뚠 테마는 낮에 paper, 밤에 neon-glass이고, 글자·강조색 쌍은 `npm run verify:tokens`의 AA 검사 대상 쌍만 쓴다. 휴대폰 배경색 테마는 Android 12 이상의 동적 색(system_neutral/accent)이며 그보다 낮으면 그뚠 테마로 그린다. 누르는 곳은 모두 48dp 이상이고 내용 설명을 단다. 시계는 RemoteViews `TextClock`이라 앱을 깨우지 않고 간다. 숫자(`h:mm`/`HH:mm`)는 줄바꿈 없는 한 줄로 두고 오전·오후는 따로 그린다. 2×1은 숫자와 기온만, 2×2는 오전·오후를 날짜 줄 앞에 두고 날짜 줄은 12·24시간제 모두 짧은 요일(`a M/d E`, `M/d E`)이다. 24시간제 2×2가 `M월 d일 EEEE`를 그대로 써서 영문 요일(`Wednesday`)이 줄어들던 문제를 고쳤다. 크기를 바꿔도 이전 형식이 남지 않게 모든 크기에서 형식을 다시 지정한다. 하나의 `a h:mm`에 `maxLines`만 주면 좁은 위젯에서 공백에서 줄이 바뀌어 `AM`만 보였다.
 
-위젯 선택기 미리보기는 Android 12 이상에서 `widget_preview_*` 레이아웃, 그 아래에서 `widget_preview_*` 그림을 쓴다. 설명은 `widget_*_description`이다. 은퇴한 오늘 습관은 Android 9 이상의 선택기에 나오지 않아 레이아웃 미리보기가 없고, 7.0~8.1용 그림만 남겼다.
+위젯 선택기 미리보기는 Android 12 이상에서 `widget_preview_*` 레이아웃, 그 아래에서 `widget_preview_*` 그림을 쓴다. 설명은 `widget_*_description`이다. 은퇴한 오늘 습관은 레이아웃 미리보기를 없애고 그림 하나만 남겼다. 선택기에 남는 경우(7.0~8.1, 힌트를 무시하는 런처)에만 보인다.
 
 ## 설정
 

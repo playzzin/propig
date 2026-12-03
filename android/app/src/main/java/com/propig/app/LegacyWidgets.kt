@@ -23,8 +23,8 @@ class TodayWidget : GeuttunWidgetReceiver() {
 
 /**
  * 오늘 습관 (1.1 `HabitWidget`), retired. Kept so placed copies show a notice that opens the habit tracker instead of
- * "위젯을 불러올 수 없음"; hidden from the picker on Android 9+ (res/xml/habit_widget.xml). It reads no data and starts
- * no refresh schedule.
+ * "위젯을 불러올 수 없음"; launchers are asked to hide it from the picker (`hide_from_picker`, a hint the launcher may
+ * ignore; res/xml/habit_widget.xml). It reads no data and starts no refresh schedule.
  */
 class HabitWidget : GlanceAppWidgetReceiver() {
     override val glanceAppWidget = RetiredHabitGlanceWidget()

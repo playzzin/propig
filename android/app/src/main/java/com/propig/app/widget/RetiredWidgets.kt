@@ -8,7 +8,7 @@ import com.propig.app.HabitWidget
 /**
  * Widgets 그뚠앱 no longer offers. Their providers stay registered under the 1.1 component names: removing a provider
  * would leave placed copies as "위젯을 불러올 수 없음" on the home screen. They are hidden from the widget picker
- * (Android 9+, `hide_from_picker`), draw a notice instead of data, and are left out of [WidgetKind], the refresh work
+ * where the launcher follows `hide_from_picker` (API 28+, a hint, not a guarantee), draw a notice instead of data, and are left out of [WidgetKind], the refresh work
  * and the device report (see docs/geuttun-android-widgets.md, "은퇴한 위젯").
  */
 object RetiredWidgets {

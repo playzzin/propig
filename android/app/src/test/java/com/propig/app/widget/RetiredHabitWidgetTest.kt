@@ -53,7 +53,7 @@ class RetiredHabitWidgetTest {
         do { /* skip to the root element */ } while (parser.next() != XmlPullParser.START_TAG)
         assertEquals("appwidget-provider", parser.name)
         val android = "http://schemas.android.com/apk/res/android"
-        // Android 9+ leaves it out of the picker; no other feature flag (no reconfigure).
+        // Asks the launcher to leave it out of the picker (API 28+, a hint); no other feature flag (no reconfigure).
         assertEquals(AppWidgetProviderInfo.WIDGET_FEATURE_HIDE_FROM_PICKER, parser.getAttributeIntValue(android, "widgetFeatures", 0))
         // Android 7.0-8.1 still list it: no configuration screen, placing it shows the notice at once.
         assertNull(parser.getAttributeValue(android, "configure"))

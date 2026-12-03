@@ -100,6 +100,10 @@ jobs:
       - name: Release and security contracts
         run: npm run verify:release-static
 
+      # Release checklist A-step: the 그뚠 start guide must match the shipped widgets (no network, server render).
+      - name: 그뚠 start guide structure
+        run: node scripts/verify-geuttun-guide.mjs
+
       - name: Build static web app
         run: npm run build
 
