@@ -355,7 +355,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const closeMobileSidebar = () => setIsMobileSidebarOpen(false);
 
   return (
-    <div className="app-wrapper" data-menu-placement={menuPlacement} style={{ display: 'flex', width: '100vw', height: '100vh' }}>
+    <div className="app-wrapper" data-menu-placement={menuPlacement}>
       <DynamicFavicon />
 
       {isMobileSidebarOpen ? (
@@ -379,30 +379,19 @@ export function AppLayout({ children }: AppLayoutProps) {
         toggleSidebar={toggleSidebar}
       />
 
+      <Header
+        siteName={siteName}
+        isMobileSidebarOpen={isMobileSidebarOpen}
+        toggleMobileSidebar={toggleMobileSidebar}
+        title={viewState.title}
+        description={viewState.description}
+      />
+
       <div
         className="main-view"
         aria-hidden={isMobileViewport && isMobileSidebarOpen ? true : undefined}
         inert={isMobileViewport && isMobileSidebarOpen ? true : undefined}
-        style={{
-          flex: 1,
-          minWidth: 0,
-          minHeight: 0,
-          width: '100%',
-          maxWidth: '100vw',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          position: 'relative',
-        }}
       >
-        <Header
-          siteName={siteName}
-          isMobileSidebarOpen={isMobileSidebarOpen}
-          toggleMobileSidebar={toggleMobileSidebar}
-          title={viewState.title}
-          description={viewState.description}
-        />
-
         {children}
       </div>
     </div>

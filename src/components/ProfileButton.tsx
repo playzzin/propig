@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../contexts/AuthContext';
 import { ACCOUNT_MENU_SITE_ID } from '@/constants/accountMenu';
@@ -8,6 +9,7 @@ import { useMenuContext } from '@/contexts/MenuContext';
 import { MenuItem } from '@/types/menu';
 import type { ManagedUserPermissionKey } from '@/types/userAccess';
 import { filterMenuItemsForAccess } from '@/utils/menuAccess';
+import MemoNotificationInbox, { useMemoNotificationInbox } from './propig/memos/MemoNotificationInbox';
 
 type AccountMenuRenderItem = {
   item: MenuItem;
@@ -60,15 +62,29 @@ function flattenAccountMenu(items: MenuItem[], depth = 0): AccountMenuRenderItem
   });
 }
 
-export const ProfileButton: React.FC<{ onOpenSiteSelection: () => void; siteName?: string }> = ({ onOpenSiteSelection, siteName }) => {
+type ProfileButtonProps = { onOpenSiteSelection: () => void; siteName?: string };
+
+export function ProfileButton(props: ProfileButtonProps) {
   const { currentUser, logout } = useAuth();
+  if (!currentUser) return null;
+
+  return <SignedInProfileButton {...props} key={currentUser.uid} currentUser={currentUser} logout={logout} />;
+}
+
+function SignedInProfileButton({ onOpenSiteSelection, siteName, currentUser, logout }: ProfileButtonProps & {
+  currentUser: User;
+  logout: () => Promise<void>;
+}) {
   const { currentSite, siteData, userRole, currentPosition, menuAccess, permissions } = useMenuContext();
   const router = useRouter();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const notificationButtonRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [showInbox, setShowInbox] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [error, setError] = useState('');
+  const notifications = useMemoNotificationInbox(currentUser.uid);
 
   const accountMenu = useMemo(
     () =>
@@ -100,6 +116,7 @@ export const ProfileButton: React.FC<{ onOpenSiteSelection: () => void; siteName
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setIsMenuOpen(false);
+        buttonRef.current?.focus();
       }
     };
 
@@ -111,10 +128,6 @@ export const ProfileButton: React.FC<{ onOpenSiteSelection: () => void; siteName
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isMenuOpen]);
-
-  if (!currentUser) {
-    return null;
-  }
 
   const displayName = currentUser.displayName ?? '사용자';
   const displayEmail = currentUser.email ?? '이메일 없음';
@@ -168,14 +181,13 @@ export const ProfileButton: React.FC<{ onOpenSiteSelection: () => void; siteName
 
   const renderAvatar = () =>
     currentUser.photoURL ? (
-      <div className="auth-avatar">
-        { }
-        <img src={currentUser.photoURL} alt="Profile" />
-      </div>
+      <span className="auth-avatar" aria-hidden="true">
+        <img src={currentUser.photoURL} alt="" />
+      </span>
     ) : (
-      <div className="auth-avatar auth-avatar-fallback">
+      <span className="auth-avatar auth-avatar-fallback" aria-hidden="true">
         <span>{currentUser.displayName?.[0] || currentUser.email?.[0] || 'U'}</span>
-      </div>
+      </span>
     );
 
   return (
@@ -185,19 +197,41 @@ export const ProfileButton: React.FC<{ onOpenSiteSelection: () => void; siteName
         type="button"
         onClick={() => {
           setError('');
-          setIsMenuOpen((prev) => !prev);
+          setShowInbox(false);
+          setIsMenuOpen((previous) => !previous);
         }}
         className={`auth-profile-btn ${isMenuOpen ? 'active' : ''}`}
+        aria-label={notifications.unread ? `${profileLabel}, 읽지 않은 메모 알림 ${notifications.unread}개` : profileLabel}
         aria-haspopup="menu"
         aria-expanded={isMenuOpen}
       >
-        {renderAvatar()}
+        <span className="auth-profile-avatar">
+          {renderAvatar()}
+          {notifications.unread > 0 && (
+            <span className="auth-profile-notification-badge" aria-hidden="true">
+              {notifications.unread > 9 ? '9+' : notifications.unread}
+            </span>
+          )}
+        </span>
         <span className="auth-profile-name">{profileLabel}</span>
         <span className={`auth-profile-role is-${userRole}`}>{roleLabel}</span>
         <i className="fa-solid fa-chevron-down auth-profile-caret" aria-hidden="true" />
       </button>
 
-      {isMenuOpen ? (
+      {isMenuOpen && showInbox ? (
+        <div className="auth-account-overlay">
+          <section ref={panelRef} className="auth-account-card" aria-label="메모 알림함">
+            <MemoNotificationInbox
+              inbox={notifications}
+              onBack={() => {
+                setShowInbox(false);
+                window.requestAnimationFrame(() => (notificationButtonRef.current ?? buttonRef.current)?.focus());
+              }}
+              onOpenMemo={() => setIsMenuOpen(false)}
+            />
+          </section>
+        </div>
+      ) : isMenuOpen ? (
         <div className="auth-account-overlay">
           <section ref={panelRef} className="auth-account-card" role="menu" aria-label="계정 및 작업 환경">
             <div className="auth-account-head">
@@ -211,6 +245,25 @@ export const ProfileButton: React.FC<{ onOpenSiteSelection: () => void; siteName
                 </div>
               </div>
             </div>
+
+            {(notifications.items.length > 0 || notifications.error) && (
+              <div className="auth-account-section">
+                <button
+                  ref={notificationButtonRef}
+                  type="button"
+                  className="auth-account-action"
+                  role="menuitem"
+                  onClick={() => setShowInbox(true)}
+                >
+                  <span className="auth-account-action-icon" aria-hidden="true"><i className="fa-solid fa-bell" /></span>
+                  <span className="auth-account-action-copy">
+                    <strong>메모 알림</strong>
+                    <span>{notifications.unread > 0 ? `읽지 않은 알림 ${notifications.unread}개` : notifications.items.length > 0 ? '알림 내역' : '알림 불러오기'}</span>
+                  </span>
+                  <i className="fa-solid fa-chevron-right auth-account-action-caret" aria-hidden="true" />
+                </button>
+              </div>
+            )}
 
             <div className="auth-account-section">
               <div className="auth-account-section-title">권한</div>
@@ -350,4 +403,4 @@ export const ProfileButton: React.FC<{ onOpenSiteSelection: () => void; siteName
       ) : null}
     </div>
   );
-};
+}
