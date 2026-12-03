@@ -4,7 +4,6 @@ import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
-import android.widget.CheckBox
 import android.widget.RadioButton
 import android.widget.SeekBar
 import androidx.test.core.app.ActivityScenario
@@ -26,8 +25,6 @@ class WidgetConfigActivityTest {
 
     @Before fun setUp() {
         context = TestGraph.install()
-        val day = HabitDay(TestGraph.TODAY, listOf(HabitDef("h1", "물 마시기", 0, "check"), HabitDef("h2", "스트레칭", 1, "check")), emptySet(), emptySet())
-        WidgetStore(context).putEntry("habit", CacheEntry("uid-a", 1, false, null, day.toJson()))
         WidgetStore(context).putEntry("memo", CacheEntry("uid-a", 1, false, null, JSONObject().put("notes", JSONArray(listOf(
             MemoNote("m1", "오래된 메모", false, false, 1).toJson(), MemoNote("m2", "고정 메모", true, false, 2).toJson(),
         )))))
@@ -39,11 +36,10 @@ class WidgetConfigActivityTest {
             .putExtra(WidgetConfigActivity.EXTRA_KIND, kind.id),
     )
 
-    @Test fun savesHabitsThemeAndOpacityForThisWidgetOnly() {
-        val scenario = launch(WidgetKind.HABIT, 41)
+    @Test fun savesThemeAndOpacityForThisWidgetOnly() {
+        val scenario = launch(WidgetKind.CLOCK, 41)
         scenario.onActivity { activity ->
             val root = activity.window.decorView
-            (root.findViewWithTag<CheckBox>("habit:h2")).performClick() // h1 and h2 preselected → h1 only
             root.findViewWithTag<RadioButton>("theme:device").performClick()
             activity.findViewById<SeekBar>(R.id.widget_config_opacity).progress = 4 // 80%
             activity.findViewById<android.widget.Button>(R.id.widget_config_save).performClick()
@@ -51,7 +47,6 @@ class WidgetConfigActivityTest {
         assertEquals(Activity.RESULT_OK, scenario.result.resultCode)
         assertEquals(41, scenario.result.resultData.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1))
         val saved = WidgetStore(context).config(41)
-        assertEquals(listOf("h1"), saved.habits)
         assertEquals(WidgetTheme.DEVICE, saved.theme)
         assertEquals(80, saved.opacity)
         assertEquals(WidgetConfig(), WidgetStore(context).config(42))

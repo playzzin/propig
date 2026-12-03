@@ -334,14 +334,14 @@ class ChangeApplierTest {
     // ---- copies, push, account change -----------------------------------------------------------------------------
 
     @Test fun copyIsSchemaVersion2WithSectionsAndOverrideOnly() {
-        val config = WidgetConfig(opacity = 80, items = listOf("weather", "bogus"), themeOverride = ThemeChoice("paper", "plum"), habits = listOf("h1"))
+        val config = WidgetConfig(opacity = 80, items = listOf("weather", "bogus"), themeOverride = ThemeChoice("paper", "plum"), memoId = "m1")
         val copy = WidgetInstance(WidgetKind.CLOCK, 7, 250, 110, config).fields(4)
         assertEquals(2, copy["schemaVersion"])
         assertEquals(listOf("weather"), copy["items"])
         assertEquals(mapOf("theme" to "paper", "accent" to "plum"), copy["themeOverride"])
         assertEquals(emptyList<String>(), WidgetInstance(WidgetKind.MEMO, 8, 250, 110, WidgetConfig()).fields(1)["items"])
         assertTrue(DeviceRegistry.documentFields(1).getValue("capabilities").toString().contains("widget-theme"))
-        assertFalse("no habit IDs in the copy", copy.toString().contains("h1"))
+        assertFalse("no memo IDs in the copy", copy.toString().contains("m1"))
     }
 
     @Test fun settingsPushStartsTheApplyLoopOnly() {

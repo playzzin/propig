@@ -111,13 +111,27 @@ check('그뚠뎃 display parts mobile/features are kept', () => {
   for (const part of parts) assert.match(html, new RegExp(`data-widget-part="${part}"`), part);
 });
 
+// The same three captures as scripts/verify-geuttun-guide-browser.mjs. 오늘 습관 is retired on Android
+// (docs/geuttun-android-widgets.md), so its capture and the six-widget list are gone.
 check('example screenshots exist and have alt text', () => {
   const images = [...html.matchAll(/<img src="([^"]+)" alt="([^"]+)"/g)];
-  assert.equal(images.length, 4);
-  for (const [, src, alt] of images) {
+  const expected = [
+    ['/images/geuttun-guide/android-light-todo-4x2.webp', '오늘 할 일 위젯'],
+    ['/images/geuttun-guide/android-dark-summary-4x2.webp', '오늘 요약 위젯'],
+    ['/images/geuttun-guide/android-light-memo-4x2.webp', '고정 메모 위젯'],
+  ];
+  assert.deepEqual(images.map(([, src]) => src), expected.map(([src]) => src));
+  images.forEach(([, src, alt], index) => {
     readFileSync(path.join(root, 'public', src));
-    assert.ok(alt.length > 10);
-  }
+    assert.ok(alt.length > 10 && alt.startsWith(expected[index][1]), `${src} alt: ${alt}`);
+  });
+  assert.ok(!html.includes('android-dark-habit'), 'no 오늘 습관 capture');
+});
+
+check('Android widget list matches the five widgets', () => {
+  assert.ok(text.includes('오늘 할 일, 고정 메모, 오늘 요약, 시계·날씨, 관심 종목 5종'), 'five Android widgets');
+  assert.ok(text.includes('‘오늘 습관’ 위젯은 더 이상 제공되지 않습니다'), 'retired 오늘 습관 note');
+  assert.ok(!text.includes('6종'), 'no six-widget count');
 });
 
 // --- Control tower overview empty state -----------------------------------------------------------

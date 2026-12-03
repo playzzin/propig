@@ -46,12 +46,14 @@ run_test() {
   grep -Fxq "$expected" <<< "$result"
 }
 
-# Six Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
+# Five Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
 run_test keepsLegacyProvidersAndHandlesTaps light 'OK (1 test)'
+# The retired 오늘 습관: still registered, hidden from the picker, a placed copy shows the notice and opens the tracker.
+run_test retiredHabitWidgetShowsTheNoticeAndOpensTheTracker light 'OK (1 test)'
 # A widget refresh push (data message) re-reads only the scopes it names.
 run_test pushRefreshesOnlyTheNamedScopes light 'OK (1 test)'
 
-# Every widget at 2x1, 2x2, 4x2 and 4x4 in light and dark mode. Screenshots go to $shots.
+# Every widget at 2x1, 2x2, 4x2 and 4x4 in light and dark mode, plus the retired 오늘 습관 notice. Screenshots go to $shots.
 shots=${ANDROID_WIDGET_SHOTS:-android/app/build/outputs/widget-shots}
 # Saved in the debuggable test build's private files; read back with run-as (Android 11 hides Android/data).
 mkdir -p "$shots"
@@ -77,5 +79,6 @@ done
 "${device[@]}" exec-out run-as "$package" tar -cf - -C files widget-shots | tar -xf - -C "$shots" --strip-components=1
 count=$(find "$shots" -name '*.png' | wc -l)
 echo "Captured $count widget screenshots in $shots"
-# 6 widgets x 4 sizes x light/dark (48), the clock x 4 sizes in 12/24-hour (8), 7 관심 종목 states x light/dark (14).
+# 5 widgets x 4 sizes x light/dark (40), the retired 오늘 습관 notice x 4 sizes x light/dark (8),
+# the clock x 4 sizes in 12/24-hour (8), 7 관심 종목 states x light/dark (14).
 [[ $count -ge 70 ]]

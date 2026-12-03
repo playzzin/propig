@@ -11,6 +11,9 @@ public class MainActivity extends BridgeActivity {
     /** 관심 종목 widget: the market screen, which fetches quotes even when 국내 증시 is not on the dashboard. */
     public static final String OPEN_MARKET = "com.propig.app.OPEN_MARKET";
     public static final String MARKET_PATH = "/propig/market";
+    /** The retired 오늘 습관 widget's notice: the habit tracker. */
+    public static final String OPEN_HABITS = "com.propig.app.OPEN_HABITS";
+    public static final String HABITS_PATH = "/habit-tracker";
     private final FirebaseAuth.AuthStateListener habitAccountChanged = ignored -> com.propig.app.widget.GeuttunWidgets.nativeAuthChanged(this);
 
     @Override public void onStart() {
@@ -26,7 +29,7 @@ public class MainActivity extends BridgeActivity {
     @Override protected void onCreate(Bundle state) {
         registerPlugin(DashboardWidgetPlugin.class);
         super.onCreate(state);
-        // A cold start from the 관심 종목 widget goes to the market screen instead of the start page.
+        // A cold start from the 관심 종목 widget (or the retired 오늘 습관 notice) goes to its screen instead of the start page.
         if (state == null) open(getIntent());
     }
 
@@ -40,13 +43,22 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void open(Intent intent) {
-        if (intent != null && OPEN_MARKET.equals(intent.getAction()) && bridge != null) {
-            bridge.getWebView().loadUrl(marketUrl(bridge.getAppUrl()));
-        }
+        if (intent == null || bridge == null) return;
+        if (OPEN_MARKET.equals(intent.getAction())) bridge.getWebView().loadUrl(marketUrl(bridge.getAppUrl()));
+        else if (OPEN_HABITS.equals(intent.getAction())) bridge.getWebView().loadUrl(habitsUrl(bridge.getAppUrl()));
     }
 
     /** The market screen on the app's own web origin (never another host). */
     public static String marketUrl(String appUrl) {
-        return Uri.parse(appUrl).buildUpon().encodedPath(MARKET_PATH).clearQuery().fragment(null).build().toString();
+        return appPath(appUrl, MARKET_PATH);
+    }
+
+    /** The habit tracker on the app's own web origin (never another host). */
+    public static String habitsUrl(String appUrl) {
+        return appPath(appUrl, HABITS_PATH);
+    }
+
+    private static String appPath(String appUrl, String path) {
+        return Uri.parse(appUrl).buildUpon().encodedPath(path).clearQuery().fragment(null).build().toString();
     }
 }

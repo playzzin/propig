@@ -76,7 +76,7 @@ async function run(width, height, reducedMotion) {
     await Promise.all(list.map(img => img.decode().catch(() => null)));
     return list.map(img => ({ src: img.getAttribute('src'), ok: img.naturalWidth > 0 }));
   });
-  assert.equal(images.length, 4);
+  assert.equal(images.length, 3); // 그뚠앱 4×2: 할 일, 오늘 요약, 고정 메모 (오늘 습관은 은퇴)
   for (const image of images) assert.ok(image.ok, `${label}: image ${image.src} decodes`);
 
   // Keyboard: Tab through the guide. Every interactive element is reachable and shows a visible focus outline.
