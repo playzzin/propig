@@ -18,7 +18,8 @@ import {
 import type { DeviceDisplay, DeviceRect, DeviceWidgetRecord } from '@/lib/geuttunDevices';
 import { isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
 import { widgetLabels } from '../deviceUi';
-import { WINDOWS_MIN_SIZE, placementText, withWindowsMinimum } from './widgetUi';
+import { placementText } from './widgetUi';
+import { fitWindowsPlacement, windowsMinimum } from './windowsPlacement';
 import styles from '../../Control.module.css';
 
 /**
@@ -56,8 +57,6 @@ export interface LayoutMinimapProps {
  * physical pixels); without screens the widget DIP coordinates are drawn as they are. Dragging
  * or resizing a widget, or Enter after arrow-key edits, sends a widget change request.
  */
-const sizeOnly = (rect: DeviceRect) => ({ width: rect.width, height: rect.height });
-
 export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now }: LayoutMinimapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -77,16 +76,32 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const open = isOpen(request, now) ? request : null;
     const asked = open ? requestedPlacement(widget, open.changes) : null;
     const orphan = layout.mode === 'displays' && widget.monitor != null && !knownMonitors.has(widget.monitor);
-    const editable = !widget.locked && !orphan && open?.status !== 'applying';
-    return { widget, request, open, asked, orphan, editable, name: widgetLabels[widget.kind] ?? widget.kind };
+    // A lock waiting in the pending request blocks placement edits like an applied one: sending a
+    // move now would replace that request with one that locks and moves at once.
+    const pendingLock = (open?.changes as WidgetChanges | undefined)?.locked === true;
+    const editable = !widget.locked && !pendingLock && !orphan && open?.status !== 'applying';
+    return { widget, request, open, asked, orphan, pendingLock, editable, name: widgetLabels[widget.kind] ?? widget.kind };
   });
 
-  // A draft only counts while its widget can still be edited and its copy is still the version the
-  // draft started from. A lock, a local edit on the PC or an applied request ends it: the controls,
-  // the send button and Enter follow at once instead of failing on submit with StaleEditError.
+  // A draft lives only while its widget is the selected one, can still be edited (no applied or
+  // pending lock) and its copy is still the version the draft started from. Anything else ends it at
+  // once, so the send button, Enter and send never write a request for another or a locked widget.
   const draftOwner = draft ? entries.find(entry => entry.widget.id === draft.id) ?? null : null;
-  const activeDraft = draft && draftOwner && draftOwner.editable && draftOwner.widget.version === draft.version ? draft : null;
-  const droppedDraft = draft != null && activeDraft == null ? draftOwner : null;
+  if (draft && (!draftOwner || draft.id !== selectedId || !draftOwner.editable || draftOwner.widget.version !== draft.version)) {
+    const name = draftOwner?.name ?? '위젯';
+    setDraft(null);
+    setMessage({
+      text: draftOwner && draft.id !== selectedId
+        ? `다른 위젯을 골라 ${name} 초안을 지웠습니다.`
+        : `${name} 위젯이 잠겼거나 기기에서 바뀌어 편집 중이던 초안을 지웠습니다.`,
+      error: false,
+    });
+  }
+  const activeDraft = draft && draftOwner && draft.id === selectedId && draftOwner.editable && draftOwner.widget.version === draft.version ? draft : null;
+
+  /** What the PC applies for a placement of this widget (windowsPlacement.ts mirrors WindowsControlPlan.Place). */
+  const fit = (entry: (typeof entries)[number], placement: WidgetPlacement): WidgetPlacement => fitWindowsPlacement(
+    placement, entry.widget.kind, layout.mode === 'displays' ? displays.find(display => display.name === placement.monitor) ?? null : null);
 
   /** Where editing starts: the pending request's placement if there is one, otherwise the copy. */
   const effective = (entry: (typeof entries)[number]) => entry.asked ?? placementOf(entry.widget);
@@ -106,7 +121,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
    */
   async function send(entry: (typeof entries)[number], session: Session) {
     const edits = session.values;
-    if (!entry.editable || entry.widget.version !== session.version) {
+    if (!entry.editable || entry.widget.version !== session.version || entry.widget.id !== selectedId) {
       setDraft(null);
       setMessage({ text: `${entry.name} 위젯이 잠겼거나 기기에서 바뀌어 이 초안은 보낼 수 없습니다. 지금 위치에서 다시 조절해 주세요.`, error: false });
       return;
@@ -134,6 +149,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
 
   function blockedText(entry: (typeof entries)[number]) {
     if (entry.widget.locked) return `${entry.name} 위젯은 잠겨 있어 옮길 수 없습니다. 아래 옵션에서 잠금 해제를 요청할 수 있습니다.`;
+    if (entry.pendingLock) return `${entry.name} 위젯은 잠금 요청이 기기에서 대기 중이라 옮길 수 없습니다. 기기가 적용하거나 잠금 요청을 바꾼 뒤 다시 조절해 주세요.`;
     if (entry.orphan) return `${entry.name} 위젯이 놓인 화면(${entry.widget.monitor})을 기기가 더 이상 보고하지 않아 여기서 옮길 수 없습니다.`;
     return `${entry.name} 위젯은 기기가 이전 요청을 적용하는 중입니다. 끝난 뒤 다시 바꿔 주세요.`;
   }
@@ -166,9 +182,9 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const free = drag.mode === 'move'
       ? { ...drag.origin, x: drag.origin.x + dx, y: drag.origin.y + dy }
       : { ...drag.origin, width: Math.max(unit, drag.origin.width + dx), height: Math.max(unit, drag.origin.height + dy) };
-    // A resize previews no smaller than 그뚠뎃 can place (WINDOWS_MIN_SIZE).
-    const rect = drag.mode === 'move' ? free
-      : { ...free, ...sizeOnly(placementRect(withWindowsMinimum(drag.startPlacement, rectToPlacement(free, drag.startPlacement, layout)), layout)) };
+    // The preview is where the PC will put it: inside the work area, on its pixel grid, no smaller than its minimum.
+    const entry = entries.find(item => item.widget.id === drag.id);
+    const rect = entry ? placementRect(fit(entry, rectToPlacement(free, drag.startPlacement, layout)), layout) : free;
     setDrag({ ...drag, rect, moved });
   }
 
@@ -177,7 +193,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const entry = entries.find(item => item.widget.id === drag.id);
     setDrag(null);
     if (!entry || !drag.moved) return;
-    const dropped = withWindowsMinimum(drag.startPlacement, rectToPlacement(drag.rect, drag.startPlacement, layout));
+    const dropped = fit(entry, rectToPlacement(drag.rect, drag.startPlacement, layout));
     void send(entry, { version: drag.version, values: { ...drag.values, ...changedAxes(drag.startPlacement, dropped) } });
   }
 
@@ -204,14 +220,20 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const shown = shownDraft(entry, session);
     const stepped = nudgePlacement(shown, key, shift, step);
     if (!stepped) return false;
-    const next = withWindowsMinimum(shown, stepped);
+    const next = fit(entry, stepped);
     onSelect(entry.widget.id);
     if (!entry.editable) {
       setMessage({ text: blockedText(entry), error: false });
       return true;
     }
-    if (shift && next.width === shown.width && next.height === shown.height) {
-      setMessage({ text: `그뚠뎃 위젯은 ${WINDOWS_MIN_SIZE.width} × ${WINDOWS_MIN_SIZE.height}보다 작게 만들 수 없습니다.`, error: false });
+    if (Object.keys(changedAxes(shown, next)).length === 0) {
+      const minimum = windowsMinimum(entry.widget.kind);
+      setMessage({
+        text: shift
+          ? `${entry.name} 위젯은 ${minimum.width} × ${minimum.height}보다 작게 만들 수 없고, 화면 작업 영역보다 크게 만들 수 없습니다.`
+          : `${entry.name} 위젯이 화면 작업 영역 끝에 있어 더 옮길 수 없습니다.`,
+        error: false,
+      });
       return true;
     }
     setDraft({ id: entry.widget.id, version: session.version, values: { ...session.values, ...changedAxes(shown, next) } });
@@ -321,9 +343,6 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
         <span><b data-status="pending" /> 기기 대기</span>
         <span><b data-status="rejected" /> 확인 필요</span>
       </p>
-      {droppedDraft ? (
-        <p className={styles.note} role="status">{droppedDraft.name} 위젯이 잠겼거나 기기에서 바뀌어 편집 중이던 초안을 지웠습니다.</p>
-      ) : null}
       {draftEntry && activeDraft ? (
         <div className={styles.draftBar}>
           <span>{draftEntry.name} 초안: {placementText(shownDraft(draftEntry, activeDraft))}</span>
@@ -367,7 +386,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
             </div>
           ) : null}
           <p className={styles.note}>
-            숫자는 화면 배율을 적용하기 전 크기(DIP)입니다. 150% 화면에서는 실제 픽셀이 1.5배입니다. 그뚠뎃 위젯은 {WINDOWS_MIN_SIZE.width} × {WINDOWS_MIN_SIZE.height}보다 작아지지 않습니다.
+            숫자는 화면 배율을 적용하기 전 크기(DIP)입니다. 150% 화면에서는 실제 픽셀이 1.5배입니다. 미리보기와 보내는 값은 그뚠뎃이 적용하는 값(작업 영역 안, 화면 픽셀 단위, 위젯별 최소 크기 {windowsMinimum(selectedEntry.widget.kind).width} × {windowsMinimum(selectedEntry.widget.kind).height})으로 맞춥니다.
           </p>
           <p className={styles.keys}>
             키보드: 미니맵의 위젯을 고른 뒤 <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 10씩 이동 · <kbd>Alt</kbd>와 함께 1씩 ·{' '}

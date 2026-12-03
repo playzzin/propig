@@ -34,18 +34,3 @@ export function WidgetIcon({ kind, size = 18 }: { kind: string; size?: number })
 /** "DISPLAY1 · 40, 40 · 320 × 180": the screen, the top-left corner and the size, in device pixels. */
 export const placementText = (placement: WidgetPlacement) =>
   `${placement.monitor ?? '가상 데스크톱'} · ${Math.round(placement.x)}, ${Math.round(placement.y)} · ${Math.round(placement.width)} × ${Math.round(placement.height)}`;
-
-/**
- * The smallest widget 그뚠뎃 places (WindowsControlPlan.Place: 240 × 230 DIP). A request below it
- * would be applied larger than the minimap showed, so size edits stop here.
- */
-export const WINDOWS_MIN_SIZE = { width: 240, height: 230 } as const;
-
-/** `after` with a changed width or height raised to the 그뚠뎃 minimum; unchanged axes stay as they are. */
-export function withWindowsMinimum(before: WidgetPlacement, after: WidgetPlacement): WidgetPlacement {
-  return {
-    ...after,
-    width: after.width === before.width ? after.width : Math.max(WINDOWS_MIN_SIZE.width, after.width),
-    height: after.height === before.height ? after.height : Math.max(WINDOWS_MIN_SIZE.height, after.height),
-  };
-}

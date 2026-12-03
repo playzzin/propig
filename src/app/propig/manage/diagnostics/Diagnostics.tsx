@@ -4,11 +4,11 @@ import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { isChangeRequestExpired } from '@/lib/geuttunChangeRequests';
-import { describeChanges, deviceHealth, requestsNearExpiry, widgetCopyIssues, type WidgetCopyIssue } from '@/lib/geuttunControl';
+import { describeChanges, deviceHealth, requestsNearExpiry, type WidgetCopyIssue } from '@/lib/geuttunControl';
 import { deviceName, type DeviceRecord } from '@/lib/geuttunDevices';
 import { formatTime } from '../controlUi';
 import RequestHistory from '../RequestHistory';
-import { requestWidgetKinds, shownCopies, shownRequests } from '../retiredWidgets';
+import { copyIntegrityIssues, requestWidgetKinds, shownRequests } from '../retiredWidgets';
 import { CachedNote, LoadingList, OfflinePanel, SignedOut, StatePanel, kindLabels, lastSeenText, loadErrorText, useNow, useServerTimeout, widgetLabels } from '../devices/deviceUi';
 import { useDeviceBundles, useDevices } from '../useManageData';
 import control from '../Control.module.css';
@@ -73,7 +73,7 @@ export default function Diagnostics() {
     const bundle = bundles[device.id];
     if (!bundle?.widgets) return [];
     const kinds = requestWidgetKinds(device.kind, bundle.widgets);
-    return widgetCopyIssues(device, shownCopies(device.kind, bundle.widgets), bundle.displays, now).map((issue, index) => ({ device, issue, kinds, key: `${device.id}-${index}` }));
+    return copyIntegrityIssues(device, bundle.widgets, bundle.displays, now).map((issue, index) => ({ device, issue, kinds, key: `${device.id}-${index}` }));
   });
   const expiring = list.flatMap(device => {
     const requests = shownRequests(device.kind, bundles[device.id]?.requests ?? [], bundles[device.id]?.widgets ?? null);

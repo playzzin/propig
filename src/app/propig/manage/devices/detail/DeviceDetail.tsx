@@ -14,7 +14,6 @@ import {
   isLegacyWindowsHabitWidget,
   latestRequestByWidget,
   requestsNearExpiry,
-  widgetCopyIssues,
 } from '@/lib/geuttunControl';
 import {
   DEVICE_DISPLAY_NAME_MAX,
@@ -30,7 +29,7 @@ import {
 import { formatTime } from '../../controlUi';
 import { issueText } from '../../diagnostics/Diagnostics';
 import RequestHistory from '../../RequestHistory';
-import { copyCountText, editableCopies, requestWidgetKinds, shownCopies, shownRequests } from '../../retiredWidgets';
+import { copyCountText, copyIntegrityIssues, editableCopies, requestWidgetKinds, shownCopies, shownRequests } from '../../retiredWidgets';
 import { useAccountTheme, useChangeRequests, useDevice, useDeviceDisplays, useDeviceWidgets, usePresets } from '../../useManageData';
 import { DeviceThemeForm, PresetDeployForm } from './DeviceSettings';
 import LayoutMinimap from './LayoutMinimap';
@@ -243,9 +242,10 @@ function DeviceIssues({ record, widgets, displays, requests, now }: {
   now: number;
 }) {
   if (!widgets || !requests) return <LoadingList count={1} />;
-  const kinds = Object.fromEntries(widgets.map(widget => [widget.id, widget.kind]));
+  const kinds = requestWidgetKinds(record.kind, widgets);
   const health = deviceHealth(record.lastSeenAt, now);
-  const copies = widgetCopyIssues(record, widgets, displays, now);
+  // Integrity against the raw copies (retiredWidgets.copyIntegrityIssues); names use the request kinds.
+  const copies = copyIntegrityIssues(record, widgets, displays, now);
   const expiring = requestsNearExpiry(requests, now);
   const items: Array<{ key: string; text: string; danger?: boolean }> = [
     ...(health === 'connected' ? [] : [{
@@ -454,7 +454,7 @@ export default function DeviceDetail() {
         <div className={control.panelHead}>
           <h3 id="history-title" className={control.panelTitle}>진단과 요청 기록</h3>
         </div>
-        <DeviceIssues record={record} widgets={reportedWidgets} displays={displayList} requests={requestList} now={now} />
+        <DeviceIssues record={record} widgets={rawWidgets} displays={displayList} requests={requestList} now={now} />
         <div className={control.historyHead}>
           <h4 className={control.subHeading}>요청 기록</h4>
           {requestList && requestList.length ? (
