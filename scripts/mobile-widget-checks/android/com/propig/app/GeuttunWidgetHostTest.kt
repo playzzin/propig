@@ -2,6 +2,7 @@ package com.propig.app
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.app.KeyguardManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
@@ -86,6 +87,11 @@ class GeuttunWidgetHostTest {
         store.forgetAccount("widget-qa")
         store.setOwner("widget-qa")
         seed(store)
+        // Host the widgets in touch mode, as a launcher does. The emulator boots with a key event, which leaves
+        // the device in keyboard mode: a Glance list (a ListView on API 30) then selects its first row and, when the
+        // data changes, keeps that row's stable id at the top. A to-do that a push adds above it is laid out
+        // off-screen, so the header shows the new count while the rows still start at the old first row.
+        instrumentation.setInTouchMode(true)
         activity = instrumentation.startActivitySync(Intent().setClassName(context, "com.propig.app.HabitsActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         mount = LinearLayout(activity)
         instrumentation.runOnMainSync {
@@ -93,6 +99,51 @@ class GeuttunWidgetHostTest {
             activity.setContentView(mount)
             host.startListening()
         }
+        var touchMode = false
+        instrumentation.runOnMainSync { touchMode = mount.isInTouchMode }
+        assertTrue("the widget host runs in touch mode like a launcher", touchMode)
+        // The first test after a cold boot sometimes found its host activity not on screen: the widgets drew (the
+        // header had the right count) but nothing was shown and the list laid out no rows. A lock screen still up
+        // after boot does that. Wait until the lock screen is gone (KeyguardManager) and the host window is shown and
+        // has focus, as a launcher on an unlocked phone; an insecure lock screen is dismissed on the way.
+        awaitUnlockedFocusedHost()
+    }
+
+    private fun report(line: String) =
+        instrumentation.sendStatus(7, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "widget host: $line\n") })
+
+    private fun awaitUnlockedFocusedHost() {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        var requests = 0
+        var lastRequest = 0L
+        waitUntil("the widget host is unlocked, shown and focused", {
+            var state = ""
+            instrumentation.runOnMainSync { state = "shown=${mount.isShown} focus=${activity.hasWindowFocus()}" }
+            "$state keyguardLocked=${keyguard.isKeyguardLocked} dismissRequests=$requests"
+        }) {
+            val locked = keyguard.isKeyguardLocked
+            if (locked && SystemClock.elapsedRealtime() - lastRequest > 5_000) {
+                requests++
+                lastRequest = SystemClock.elapsedRealtime()
+                report("lock screen is up; dismissing it (request $requests)")
+                instrumentation.runOnMainSync {
+                    keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
+                        override fun onDismissSucceeded() = report("lock screen dismissal succeeded")
+                        override fun onDismissError() = report("lock screen dismissal failed")
+                        override fun onDismissCancelled() = report("lock screen dismissal cancelled")
+                    })
+                }
+                // If the activity request did not clear it, ask the window manager directly (shell privileges).
+                if (requests > 1) {
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                        instrumentation.uiAutomation.executeShellCommand("wm dismiss-keyguard")).use { it.readBytes() }
+                }
+            }
+            var ready = false
+            instrumentation.runOnMainSync { ready = mount.isShown && activity.hasWindowFocus() }
+            ready && !locked
+        }
+        if (requests > 0) report("lock screen gone after $requests request(s); host shown and focused")
     }
 
     private val realClock = WidgetGraph.clock
@@ -151,12 +202,7 @@ class GeuttunWidgetHostTest {
             "work=" + infos.joinToString { "${it.state}(attempt ${it.runAttemptCount})" } +
                 " cached=" + WidgetStore(context).todos("widget-qa")?.map { it.id }
         }) { WidgetStore(context).todos("widget-qa")?.any { it.id == "t7" } == true }
-        // Then the host. On API 30 a Glance list is a RemoteViews collection whose rows can lag behind the header the
-        // host already redrew; log it and redraw once, as the next update would, before failing.
-        if (!showsText(todo, "푸시로 온 할 일", 10_000)) {
-            android.util.Log.w("GeuttunWidgetHostTest", "Stored t7 but the host list still shows: ${shownTexts(todo)}; redrawing once")
-            runBlocking { WidgetUpdater.update(context, setOf(WidgetKind.TODO)) }
-        }
+        // Then the host: the new to-do sorts first, so it is the list's top row (see the touch mode note in setUp).
         waitForText(todo, "푸시로 온 할 일")
         SystemClock.sleep(1_500)
         var memoText = ""
@@ -523,6 +569,12 @@ class GeuttunWidgetHostTest {
         return into
     }
 
+    private fun lists(view: View, into: MutableList<android.widget.AdapterView<*>> = mutableListOf()): List<android.widget.AdapterView<*>> {
+        if (view is android.widget.AdapterView<*>) into += view
+        else if (view is ViewGroup) for (i in 0 until view.childCount) lists(view.getChildAt(i), into)
+        return into
+    }
+
     private fun shownTexts(view: AppWidgetHostView): String {
         var seen = ""
         instrumentation.runOnMainSync { seen = texts(view).filter { it.isShown }.joinToString(" | ") { it.text } }
@@ -559,7 +611,10 @@ class GeuttunWidgetHostTest {
             SystemClock.sleep(150)
         }
         var seen = ""
-        instrumentation.runOnMainSync { seen = texts(view).joinToString(" | ") { "${it.text}${if (it.isShown) "" else " (hidden)"}" } }
+        instrumentation.runOnMainSync {
+            seen = texts(view).joinToString(" | ") { "${it.text}${if (it.isShown) "" else " (hidden)"}" } +
+                lists(view).joinToString("") { " [list rows ${it.firstVisiblePosition}–${it.lastVisiblePosition} of ${it.count}, touch mode ${it.isInTouchMode}]" }
+        }
         fail("Timed out waiting for '$text' in ${view.appWidgetInfo.provider.shortClassName}; showing: $seen")
     }
 
