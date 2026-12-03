@@ -135,9 +135,26 @@ check('MiraBox keeps its proportions when the work area is smaller', () => {
   assert.equal(fitted.height, 600);
 });
 
-check('no screen: only the minimum is known', () => {
-  assert.deepEqual(web.fitWindowsPlacement({ monitor: null, x: 5000, y: 5000, width: 100, height: 100 }, 'todo', null),
-    { monitor: null, x: 5000, y: 5000, width: 240, height: 230 });
+check('no reported screens or a screen the device no longer reports: rejected like ApplyGeometry', () => {
+  match(plan, /if \(displays\.Count == 0\) throw new ControlRejected\("invalid"\);/, 'ApplyGeometry: no screens is invalid');
+  match(plan, /var target = displays\.FirstOrDefault\(screen => screen\.Name == monitorName\) \?\? throw new ControlRejected\("invalid"\);/, 'ApplyGeometry: an unknown screen is invalid');
+  assert.equal(web.fitWindowsPlacement({ monitor: null, x: 5000, y: 5000, width: 100, height: 100 }, 'todo', null), null);
+  assert.equal(web.fitWindowsPlacement({ monitor: null, x: 40, y: 40, width: 320, height: 240 }, 'todo', []), null);
+  assert.equal(web.fitWindowsPlacement({ monitor: 'GONE', x: 40, y: 40, width: 320, height: 240 }, 'todo', screens), null);
+  assert.equal(web.fitMergedPlacement({ monitor: 'GONE' }, { monitor: 'DISPLAY1', x: 40, y: 40, width: 320, height: 240 }, 'todo', screens), null);
+});
+
+check('habit tracker in a 250 × 240 DIP work area: the window minimum is raised, then FitSize keeps it inside (250 × 240)', () => {
+  const tiny = { name: 'TINY', primary: true, scale: 1, bounds: { x: 0, y: 0, width: 250, height: 240 }, workArea: { x: 0, y: 0, width: 250, height: 240 } };
+  assert.deepEqual(web.fitWindowsPlacement({ monitor: 'TINY', x: 0, y: 0, width: 300, height: 280 }, 'habit-daily', [tiny]),
+    { monitor: 'TINY', x: 0, y: 0, width: 250, height: 240 });
+  assert.deepEqual(web.fitWindowsPlacement({ monitor: 'TINY', x: 0, y: 0, width: 240, height: 230 }, 'habit-daily', [tiny]),
+    { monitor: 'TINY', x: 0, y: 0, width: 250, height: 240 });
+});
+
+check('a merge with a newer pending height is fitted once (x only from the user; height 500 from the other writer stays)', () => {
+  const copy = { monitor: 'DISPLAY1', x: 600, y: 160, width: 320, height: 240 };
+  assert.deepEqual(web.fitMergedPlacement({ width: 800, height: 500, x: 609.6 }, copy, 'market', screens), { width: 800, height: 500, x: 400 });
 });
 
 check('absolute placement (no screen name): x 890 at the 125% right edge is applied at 880', () => {

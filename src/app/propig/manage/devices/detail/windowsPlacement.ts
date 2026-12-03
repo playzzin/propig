@@ -79,7 +79,10 @@ const tidy = (value: number) => Math.round(value * 1e6) / 1e6;
 function place(raw: Rect, kind: string, screen: WindowsScreen): Rect | null {
   const scale = screen.scale;
   const work = { x: screen.workArea.x / scale, y: screen.workArea.y / scale, width: screen.workArea.width / scale, height: screen.workArea.height / scale };
-  const requested = { width: Math.max(WINDOWS_PLAN_MINIMUM.width, raw.width), height: Math.max(WINDOWS_PLAN_MINIMUM.height, raw.height) };
+  // The plan minimum, raised to the widget window's own minimum (the habit tracker's 260 × 250): the
+  // window ends up at least that large, and FitSize still keeps it inside the work area.
+  const minimum = windowsMinimum(kind);
+  const requested = { width: Math.max(minimum.width, raw.width), height: Math.max(minimum.height, raw.height) };
   let size: Size;
   if (WINDOWS_DECK_IDS.includes(kind)) {
     const factor = Math.min(1, Math.min(work.width / requested.width, work.height / requested.height));
@@ -88,9 +91,6 @@ function place(raw: Rect, kind: string, screen: WindowsScreen): Rect | null {
     size = { width: Math.min(requested.width, work.width), height: Math.min(requested.height, work.height) };
   }
   if (size.width < WINDOWS_PLAN_MINIMUM.width || size.height < WINDOWS_PLAN_MINIMUM.height) return null;
-  // The window then keeps its own minimum (MinWidth/MinHeight), e.g. the habit tracker's 260 × 250.
-  const window = windowsMinimum(kind);
-  size = { width: Math.max(size.width, window.width), height: Math.max(size.height, window.height) };
   // WidgetMonitor.Fit on the absolute work area, then PixelDip on every edge.
   const left = Math.min(Math.max(raw.x, work.x), Math.max(work.x, work.x + work.width - size.width));
   const top = Math.min(Math.max(raw.y, work.y), Math.max(work.y, work.y + work.height - size.height));
@@ -106,17 +106,15 @@ function place(raw: Rect, kind: string, screen: WindowsScreen): Rect | null {
  *   physical bounds hold the centre (else the primary one), places it there and reports it back in
  *   primary DIP. ApplyGeometry takes displays[0] as the primary screen; the web uses the screen
  *   marked primary (devices list it first).
- * - Without screens (older devices) or on a screen the device no longer reports, only the minimum
- *   size is known.
+ * - Without screens (older devices) or on a screen the device no longer reports, the PC rejects the
+ *   placement as invalid (ApplyGeometry), so this returns null as well.
  */
 export function fitWindowsPlacement(placement: WindowsPlacement, kind: string, screens: readonly WindowsScreen[] | null): WindowsPlacement | null {
-  const minimum = windowsMinimum(kind);
-  const minimumOnly = { ...placement, width: Math.max(minimum.width, placement.width), height: Math.max(minimum.height, placement.height) };
   const usable = (screens ?? []).filter(screen => screen.scale > 0);
-  if (usable.length === 0) return minimumOnly;
+  if (usable.length === 0) return null;
   if (placement.monitor != null) {
     const screen = usable.find(entry => entry.name === placement.monitor);
-    if (!screen) return minimumOnly;
+    if (!screen) return null;
     const work = { x: screen.workArea.x / screen.scale, y: screen.workArea.y / screen.scale };
     const rect = place({ x: work.x + placement.x, y: work.y + placement.y, width: placement.width, height: placement.height }, kind, screen);
     if (!rect) return null;

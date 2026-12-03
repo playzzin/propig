@@ -5,6 +5,8 @@
 // 목록·개요·상세·진단에서 같은지 본다. 재검토 회귀(review 175-6~9): 원래 값으로 되돌린 옵션이 다시 대기값을 따르는지,
 // 미리보기와 보내는 값이 그뚠뎃 보정(작업 영역, 픽셀 격자, 위젯별 최소 크기)과 같은지, 초안이 선택·대기 잠금을
 // 따르는지, 진단 무결성은 원본 사본 수로 보고 사본이 지워진 버킷리스트 요청도 계속 숨기는지 본다.
+// review 175-12: 다른 작성자의 높이가 격자에 맞춰 보인 뒤, 제출값 계산과 트랜잭션 사이에 그 작성자가 높이를 다시 바꿔도
+// 사용자가 바꾼 축만 보내고 보정은 최신 대기 요청과 합친 결과에서 하는지 본다.
 // review 175-10~11: 화면 이름 없는 절대 배치도 같은 보정을 따르는지, 다른 작성자의 대기 폭이 들어오면 초안과
 // 보내는 x가 다시 보정되는지 본다(대기 잠금과 이동의 트랜잭션 경합은 관제탑 에뮬레이터 검사가 본다).
 // 미니맵 값은 그뚠뎃이 실제로 적용하는 값이다. 125% 화면에서 50 DIP는 62.5px라 짝수로 반올림해 62px(49.6 DIP)가 된다.
@@ -205,6 +207,32 @@ async function newPage(width, height, reducedMotion = 'no-preference') {
       }
     });
   }
+  // Test hook (off unless a check sets window.__holdTxn): holds the page's next Firestore batchGet, the
+  // first read of a transaction, until the check calls window.__releaseTxn(). A check can then change
+  // the data in between the moment the page computes what to send and the moment its transaction reads.
+  await context.addInitScript(() => {
+    window.__held = 0;
+    const gate = () => new Promise(resolve => { window.__releaseTxn = resolve; });
+    const holding = (url) => window.__holdTxn && /batchGet|BatchGetDocuments/.test(String(url));
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = new Proxy(XMLHttpRequest.prototype.open, {
+      apply(target, self, args) { self.__url = args[1]; return Reflect.apply(target, self, args); },
+    });
+    XMLHttpRequest.prototype.send = function (...args) {
+      if (!holding(this.__url)) return send.apply(this, args);
+      window.__holdTxn = false;
+      window.__held += 1;
+      gate().then(() => send.apply(this, args));
+    };
+    const fetchBefore = window.fetch;
+    window.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!holding(url)) return fetchBefore(input, init);
+      window.__holdTxn = false;
+      window.__held += 1;
+      return gate().then(() => fetchBefore(input, init));
+    };
+  });
   const page = await context.newPage();
   currentPage = page;
   const errors = [];
@@ -739,7 +767,7 @@ try {
     seed.set(doc(rpcRef, 'widgets', 'bucket-copy'), widget({ kind: 'bucket', x: 1200, y: 900, items: [] }));
     const edgeId = hexId();
     const edgeRef = doc(reviewer, 'users', reviewUid, 'devices', edgeId);
-    seed.set(edgeRef, device('windows', { reportedName: 'QA-EDGE-PC', widgetCount: 6, displayCount: 2 }));
+    seed.set(edgeRef, device('windows', { reportedName: 'QA-EDGE-PC', widgetCount: 7, displayCount: 2 }));
     seed.set(doc(edgeRef, 'displays', 'scr-edge-125-001'), {
       schemaVersion: 1, name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 1500, height: 1000 },
       workArea: { x: 0, y: 0, width: 1500, height: 960 }, scale: 1.25, updatedAt: serverTimestamp(),
@@ -754,6 +782,7 @@ try {
     // An absolute placement (no screen name) in primary DIP, also at the right edge of DISPLAY1.
     seed.set(doc(edgeRef, 'widgets', 'calendar'), widget({ kind: 'calendar', monitor: null, x: 880, y: 300, width: 320, height: 240, items: [] }));
     seed.set(doc(edgeRef, 'widgets', 'dock'), widget({ kind: 'dock', x: 600, y: 150, width: 320, height: 240, items: [] }));
+    seed.set(doc(edgeRef, 'widgets', 'market'), widget({ kind: 'market', x: 600, y: 160, width: 320, height: 240, items: [] }));
     // DISPLAY2 work area is 1000 × 700 DIP.
     seed.set(doc(edgeRef, 'widgets', 'clock'), widget({ monitor: 'DISPLAY2', x: 0, y: 0, width: 900, height: 300 }));
     seed.set(doc(edgeRef, 'widgets', 'habit-daily'), widget({ kind: 'habit-daily', monitor: 'DISPLAY2', x: 0, y: 400, width: 300, height: 280, items: [] }));
@@ -986,6 +1015,27 @@ try {
       const pending = await edgePending('dock');
       assert.equal(pending.changes.width, 800, 'the other writer\'s width stays');
       assert.equal(pending.changes.x, 400, 'x is what 그뚠뎃 applies with that width (not 609.6)');
+    });
+
+    await check('review 175-12: only the axes the user changed are sent; fitting runs on the latest pending request', async () => {
+      await openEdge();
+      // Writer B's height 300.4 arrives; on the 125% grid the draft shows it as 300.8.
+      await submitChangeRequest(reviewer, reviewUid, edgeId, { target: 'widget', widgetId: 'market', baseVersion: 1, changes: { height: 300.4 } });
+      const market = page.locator('svg[role="group"] g[aria-label^="국내 증시"]');
+      await market.focus();
+      await page.keyboard.press('ArrowRight');
+      await page.getByText(/국내 증시 초안: DISPLAY1 · 610, 160 · 320 × 301/).first().waitFor({ timeout: 15_000 });
+      // Writer A presses Enter; its transaction is held after A computed what to send. Writer B then
+      // sends width 800 and height 500, and A's transaction reads that.
+      await page.evaluate(() => { window.__holdTxn = true; });
+      await market.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => window.__held > 0, null, { timeout: 10_000 });
+      await submitChangeRequest(reviewer, reviewUid, edgeId, { target: 'widget', widgetId: 'market', baseVersion: 1, changes: { width: 800, height: 500 } });
+      await page.evaluate(() => window.__releaseTxn());
+      await page.getByText(/국내 증시 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+      assert.deepEqual((await edgePending('market')).changes, { width: 800, height: 500, x: 400 },
+        'B\'s height 500 stays (not the 300.8 A saw), and x is fitted to the 800 width (1200 − 800)');
     });
 
     await check('review 175-9: copy integrity uses the raw copies; a removed 버킷리스트 copy\'s request stays hidden', async () => {

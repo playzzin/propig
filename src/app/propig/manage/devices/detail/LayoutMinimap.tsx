@@ -79,8 +79,11 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     // A lock waiting in the pending request blocks placement edits like an applied one: sending a
     // move now would replace that request with one that locks and moves at once.
     const pendingLock = (open?.changes as WidgetChanges | undefined)?.locked === true;
-    const editable = !widget.locked && !pendingLock && !orphan && open?.status !== 'applying';
-    return { widget, request, open, asked, orphan, pendingLock, editable, name: widgetLabels[widget.kind] ?? widget.kind };
+    // 그뚠뎃 rejects any placement without reported screens or on a screen it no longer reports, for the
+    // copy and for the pending request alike.
+    const pendingOrphan = layout.mode === 'displays' && asked?.monitor != null && !knownMonitors.has(asked.monitor);
+    const editable = layout.mode === 'displays' && !widget.locked && !pendingLock && !orphan && !pendingOrphan && open?.status !== 'applying';
+    return { widget, request, open, asked, orphan, pendingOrphan, pendingLock, editable, name: widgetLabels[widget.kind] ?? widget.kind };
   });
 
   // A draft lives only while its widget is the selected one, can still be edited (no applied or
@@ -133,12 +136,10 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
    * real pending request and drops any field that is back at the copy's value.
    */
   async function send(entry: (typeof entries)[number], session: Session) {
-    // The user's axes and any axis fitting moves, at the values the PC will apply over the pending request.
-    const shown = shownDraft(entry, session);
-    const edits = Object.keys(session.values).length === 0 ? {} : {
-      ...Object.fromEntries(Object.keys(session.values).map(key => [key, shown[key as keyof WidgetPlacement]])),
-      ...changedAxes(effective(entry), shown),
-    } as WidgetChanges;
+    // Only the axes the user changed. Screen bounds and the pixel grid are applied inside the transaction,
+    // on the merge with the latest pending request (adjust below): a value fitted here from a pending
+    // request another writer replaces meanwhile would overwrite that writer's newer value.
+    const edits = session.values;
     if (!entry.editable || entry.widget.version !== session.version || entry.widget.id !== selectedId) {
       setDraft(null);
       setMessage({ text: `${entry.name} 위젯이 잠겼거나 기기에서 바뀌어 이 초안은 보낼 수 없습니다. 지금 위치에서 다시 조절해 주세요.`, error: false });
@@ -174,6 +175,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
   function blockedText(entry: (typeof entries)[number]) {
     if (entry.widget.locked) return `${entry.name} 위젯은 잠겨 있어 옮길 수 없습니다. 아래 옵션에서 잠금 해제를 요청할 수 있습니다.`;
     if (entry.pendingLock) return `${entry.name} 위젯은 잠금 요청이 기기에서 대기 중이라 옮길 수 없습니다. 기기가 적용하거나 잠금 요청을 바꾼 뒤 다시 조절해 주세요.`;
+    if (layout.mode !== 'displays') return `이 기기가 화면 정보를 보고하지 않아 그뚠뎃이 위치·크기 요청을 받지 않습니다. 그뚠뎃을 업데이트하면 여기서 옮길 수 있습니다.`;
+    if (entry.pendingOrphan) return `${entry.name} 위젯의 대기 요청이 가리키는 화면(${entry.asked?.monitor})을 기기가 더 이상 보고하지 않아 옮길 수 없습니다.`;
     if (entry.orphan) return `${entry.name} 위젯이 놓인 화면(${entry.widget.monitor})을 기기가 더 이상 보고하지 않아 여기서 옮길 수 없습니다.`;
     return `${entry.name} 위젯은 기기가 이전 요청을 적용하는 중입니다. 끝난 뒤 다시 바꿔 주세요.`;
   }
@@ -312,7 +315,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
             const isDragging = drag?.id === entry.widget.id;
             const drafted = activeDraft?.id === entry.widget.id ? shownDraft(entry, activeDraft) : null;
             const actual = placementRect(placementOf(entry.widget), layout);
-            const target = isDragging ? drag.rect : drafted ? placementRect(drafted, layout) : entry.asked ? placementRect(entry.asked, layout) : null;
+            const askedFitted = entry.asked ? fit(entry, entry.asked) ?? entry.asked : null;
+            const target = isDragging ? drag.rect : drafted ? placementRect(drafted, layout) : askedFitted ? placementRect(askedFitted, layout) : null;
             const selected = entry.widget.id === selectedId;
             const status = entry.request ? displayStatus(entry.request, now) : null;
             const handle = unit * 2.2;
