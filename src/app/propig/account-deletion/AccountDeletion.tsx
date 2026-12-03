@@ -285,7 +285,9 @@ export default function AccountDeletion() {
               ? '이 휴대폰에 이 계정의 위젯 캐시, 보내지 못한 작업, 기기 번호와 이 앱 화면에 저장한 이 계정의 그뚠 기록이 남아 있습니다. 지울까요?'
               : '이 브라우저에 이 계정의 그뚠 기록 사본(메모·할 일 대기열, 대시보드 앱 목록, 계산기·낙서장, 시세 키 저장소)이 남아 있습니다. 지울까요?'}
             {phase.scope === 'account' ? ' 다른 사이트에서 이 계정으로 저장한 이 브라우저의 기록도 함께 지웁니다.' : ''}
-            {' '}다른 계정, 게스트 기록과 화면 설정은 그대로 둡니다. 다른 기기의 사본은 그 기기에서 지웁니다(그뚠뎃의 확인 기능은 준비 중).</p>
+            {' '}다른 계정, 게스트 기록과 화면 설정은 그대로 둡니다. {phase.scope === 'account'
+              ? '다른 브라우저와 그뚠앱 휴대폰은 다음에 열 때 삭제를 알아채고 그 기기의 사본을 지울지 묻습니다'
+              : '다른 브라우저와 그뚠앱 휴대폰은 다음에 열 때 지우기 전의 그뚠 사본을 지웁니다'}(그뚠뎃의 확인 기능은 준비 중).</p>
             <div className={styles.actions}>
               <button type="button" className={styles.danger} onClick={() => void finishCleanup(true)}>이 기기에서 지우기</button>
               <button type="button" className={styles.secondary} onClick={() => void finishCleanup(false)}>남겨 두기</button>

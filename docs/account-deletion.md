@@ -6,7 +6,7 @@ Google Play 정책상 앱 안에서 바로 계정을 삭제할 수 있어야 한
 | --- | --- |
 | 익명화해서 남기는 기록: 활동 로그 1년, AI 비용 장부 5년, 삭제 처리 기록 3년(uid 해시와 시각만) | 허용한 필드만으로 다시 쓴 기록에 `expireAt`을 적고, 매시간 예약 함수가 지난 문서를 지운다(Firestore TTL은 선택 승인 A7b) |
 | 두 방식: 계정 전체 삭제, 그뚠 데이터만 지우기 | 호출 함수 `accountDeletion`의 `scope: 'account' \| 'geuttun'` |
-| 기기에 남은 로컬 데이터는 사용자 확인 뒤 지움 | 삭제한 브라우저·Android 휴대폰은 완료 화면에서 묻는다. 다른 기기: `docs/account-deletion-device-contract.md` |
+| 기기에 남은 로컬 데이터는 사용자 확인 뒤 지움 | 삭제한 브라우저·Android 휴대폰은 완료 화면에서 묻는다. 삭제하지 않은 다른 브라우저·Android 휴대폰은 다음에 열 때(휴대폰 위젯은 새로 고치거나 보낼 때) 알아채고 그 계정의 업로드·푸시 등록을 바로 멈춘 뒤 묻는다([남겨 두기]는 30일 뒤 다시). 그뚠만 지운 경우 다른 기기는 묻지 않고 리셋 전 그뚠 사본을 지운다. 그뚠뎃과 자세한 규칙: `docs/account-deletion-device-contract.md` 4.2절 |
 | 개인정보처리방침에 AI 제공자 위탁 | `/propig/privacy` 5절 |
 | 익명화 대체 값: uid는 `deleted-user`, 이메일·이름은 비움 | `DELETED_USER`, `null` |
 
@@ -175,7 +175,14 @@ Chromium 1440px·390px에서 로그아웃·로그인(두 범위)·완료 화면�
 
 Android: `AccountDeletionTest`(다른 계정 보존, 현재 계정 정리, 리셋 전 대기 쓰기 미전송, 세대를 못 읽으면 전송하지 않음, 적용한 세대 뒤 새 작업 전송, **비우는 도중 다른 기기의 리셋이 끝나면 남은 옛 쓰기를 보내지 않음, 로그아웃의 푸시 해제를 기다리는 동안 확인된 다른 계정의 소유·세션·대기 쓰기를 지우지 않음, 네이티브 로그아웃은 그 uid일 때만, 큐 항목의 세대 고정과 세대 없는 항목은 가장 오래됨, 이미 적용된 리셋은 그 세대 이전 항목만 버림**)를 PR CI가 돌린다. 앞의 두 검사는 `c43f3c7` 코드에서 실패한다(검사용 브랜치 `codex/9950x-account-deletion-a7-probe`).
 
-GitHub Actions: `.github/workflows/account-deletion-emulator.yml`이 관련 파일이 바뀐 PR에서 에뮬레이터 검사와 로컬 정리 검사를 돌린다.
+**다른 기기**(계약 4.2절):
+
+- `scripts/verify-account-deletion-other-device.mjs`: 신호 판단(`USER_NOT_FOUND`만 삭제, lookup 확인 단계, 오프라인·5xx·다른 400·사용 중지·만료된 ID 토큰은 삭제 아님), 질문 기록(한 번, 이메일 보강, [남겨 두기] 30일, 깨진 기록), 감지(업로드 중지가 질문보다 먼저, 같은 계정이 다시 로그인하면 기록하지 않음, 동시 확인 한 번, 알 수 없음은 재시도), 정리(그 계정만, 로그인 중이면 거부, 휴대폰 정리 실패 시 다음 시작에서 이어서), 시작 때 그뚠 리셋(처음 보는 리셋도 사본 정리, 리셋 뒤 사본·다른 계정 유지, 못 읽으면 그대로, 기다리던 저널도 버림 결과를 받음).
+- `node scripts/run-account-deletion-emulator.mjs scripts/verify-account-deletion-other-device-emulator.mjs`: 두 기기. 기기 A가 실제 `accountDeletion`으로 지우고 기기 B가 앱 모듈로 Auth·Firestore 에뮬레이터에 묻는다(전체 삭제: 감지·업로드 중지·질문·그 계정만 정리, 오프라인은 삭제 아님. 그뚠만: 로그인 유지, 시작 때 리셋 전 사본 정리, 다른 제품 기록 유지).
+- `scripts/verify-account-deletion-other-device-browser.mjs`: Chromium 두 프로필(위 화면 검사와 같은 개발 서버). 프로필 B가 로그인해 사본을 둔 뒤 다른 곳에서 삭제하고 B를 다시 연다. 전체 삭제는 1440px·390px에서 질문 카드(axe WCAG 2.1 A/AA, 넘침 없음), [남겨 두기]는 다음 시작에 다시 묻지 않음, [지우기]는 그 계정만. 그뚠만은 로그인 유지, 리셋 전 사본 정리와 한 번만 알림.
+- Android: `OtherDeviceDeletionTest`(오류 코드 판단, flush 전 삭제 감지 시 전송 없음·대기열 유지·계정 사용 중지, 일시 오류는 삭제 아님, 새로 고침 전 감지 시 읽기·저장 없음, 다른 계정 flush가 삭제된 계정 대기열을 지우지 않음, 웹 화면의 표시와 정리, 다른 계정은 계속 동작, 처음 보는 리셋이 리셋 전 캐시만 지움, 새로 고침 전 리셋 적용, 리셋을 못 읽으면 그대로).
+
+GitHub Actions: `.github/workflows/account-deletion-emulator.yml`이 관련 파일이 바뀐 PR에서 에뮬레이터 검사, 로컬 정리 검사, 다른 기기 검사(노드·두 기기 에뮬레이터·Chromium 두 프로필)를 돌린다.
 
 ## 운영 전에 승인할 것
 
