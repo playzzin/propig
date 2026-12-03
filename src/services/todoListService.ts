@@ -28,7 +28,6 @@ import {
 } from 'firebase/firestore';
 import { z } from 'zod';
 import { db } from '@/firebase/config';
-import { assertNoNewerReset, geuttunResetPath } from '@/app/propig/_lib/geuttunResetGuard';
 
 export type TodoRecurrenceMode = 'unscheduled' | 'once' | 'daily' | 'weekly' | 'monthly' | 'dates';
 
@@ -568,14 +567,19 @@ class TodoListService {
 
   // The cursor and the change commit together. Reopening after a lost reply cannot
   // recreate a deleted task or reapply a completion another device already changed.
+  /**
+   * [resetCheck]: the 그뚠 reset marker path and a check that throws when the marker read in this transaction is
+   * newer than the reset this device applied (desktopTodoJournal passes geuttunResetGuard's).
+   */
   async replayDesktopChange(uid: string, clientId: string, sequence: number, change: DesktopTodoChange,
-    stillCurrent: () => boolean): Promise<DesktopTodoResult> {
+    stillCurrent: () => boolean,
+    resetCheck?: { path: readonly [string, ...string[]]; assert: (resetAt: unknown) => void }): Promise<DesktopTodoResult> {
     const cursor = doc(db, 'users', uid, 'todoWidgetSync', clientId);
     return runTransaction(db, async transaction => {
       if (!stillCurrent()) throw new Error('할 일 계정 연결이 변경되었습니다.');
       const last = (await transaction.get(cursor)).data();
-      // Write-time 그뚠 reset check: a change queued before a reset this browser has not applied is never replayed.
-      assertNoNewerReset(uid, (await transaction.get(doc(db, ...geuttunResetPath(uid)))).data()?.resetAt);
+      // Write-time 그뚠 reset check: a change queued before a reset this device has not applied is never replayed.
+      if (resetCheck) resetCheck.assert((await transaction.get(doc(db, ...resetCheck.path))).data()?.resetAt);
       if (typeof last?.sequence === 'number' && last.sequence >= sequence) {
         return last.sequence === sequence && last.result === 'conflict' ? 'conflict' : 'already-applied';
       }

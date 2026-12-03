@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SnapshotMetadata } from 'firebase/firestore';
 import { auth, ensureFirestorePersistence } from '@/firebase/config';
-import { applyGeuttunReset, discardForReset, GeuttunResetPending } from '../../_lib/geuttunResetGuard';
+import { applyGeuttunReset, assertNoNewerReset, discardForReset, geuttunResetPath, GeuttunResetPending } from '../../_lib/geuttunResetGuard';
 import {
   readTodoWidgetCache, setTodoWidgetCacheRevoked, todoWidgetCacheRevoked, todoListService,
   type DesktopTodoChange, type DesktopTodoResult, type TodoCategoryOption, type TodoTask,
@@ -267,7 +267,8 @@ function startSync(uid: string, signal: AbortSignal, report: (connection: Connec
         report('sending');
         let result: Awaited<ReturnType<typeof todoListService.replayDesktopChange>>;
         try {
-          result = await todoListService.replayDesktopChange(uid, state.clientId, next.sequence, next.change, active);
+          result = await todoListService.replayDesktopChange(uid, state.clientId, next.sequence, next.change, active,
+            { path: geuttunResetPath(uid), assert: resetAt => assertNoNewerReset(uid, resetAt) });
         } catch (error) {
           if (!(error instanceof GeuttunResetPending)) throw error;
           await discardForReset(uid, error.resetAt);
