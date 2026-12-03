@@ -125,6 +125,9 @@ shell settings put global sysui_demo_allowed 1
 demo enter
 demo battery -e level 100 -e plugged false
 demo network -e wifi show -e level 4 -e fully true
+# The device is in airplane mode; the demo status bar still shows full Wi-Fi and signal (Play asks for full icons).
+demo network -e airplane hide
+demo network -e sims 1
 demo network -e mobile show -e datatype none -e level 4 -e fully true
 demo notifications -e visible false
 # SystemUI hides the system notifications (USB debugging, no network) a moment after the command.
