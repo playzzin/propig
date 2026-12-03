@@ -92,7 +92,12 @@ if offline 2>/dev/null; then
 fi
 echo 'network check (control): online before blocking, as expected'
 
-shell cmd connectivity airplane-mode enable
+# Airplane mode: the connectivity shell command where it works, else the setting and its broadcast (root).
+# Either way the offline check below decides.
+if ! shell cmd connectivity airplane-mode enable; then
+  shell settings put global airplane_mode_on 1
+  shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true >/dev/null
+fi
 shell svc wifi disable
 shell svc data disable
 require_offline 'before install'

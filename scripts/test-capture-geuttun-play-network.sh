@@ -33,7 +33,7 @@ case "$command" in
   'dumpsys connectivity')
     if [[ $net == online ]]; then echo 'Active default network: 100'; else echo 'Active default network: none'; fi ;;
   'toybox nc '*) [[ $net == online ]] ;;
-  'cmd connectivity airplane-mode enable'|'svc wifi disable'|'svc data disable')
+  'cmd connectivity airplane-mode enable'|'settings put global airplane_mode_on 1'|'svc wifi disable'|'svc data disable')
     [[ $FAKE_BLOCK == works ]] && echo offline > "$FAKE_DIR/net"; exit 0 ;;
   *) exit 0 ;;
 esac
