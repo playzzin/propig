@@ -1,5 +1,6 @@
 'use client';
 
+import { CircleCheck, CircleX, Clock3, LoaderCircle, Repeat2, TimerOff, type LucideIcon } from 'lucide-react';
 import { db } from '@/firebase/config';
 import {
   ChangeRequestBusyError,
@@ -21,8 +22,18 @@ import {
 import type { DeviceRecord, DeviceWidgetRecord } from '@/lib/geuttunDevices';
 import styles from './Control.module.css';
 
+const STATUS_ICONS: Record<ChangeRequestStatus, LucideIcon> = {
+  pending: Clock3, applying: LoaderCircle, applied: CircleCheck, rejected: CircleX, expired: TimerOff, replaced: Repeat2,
+};
+
 export function StatusBadge({ status }: { status: ChangeRequestStatus }) {
-  return <span className={styles.badge} data-tone={statusTone(status)}>{REQUEST_STATUS_LABELS[status]}</span>;
+  const Icon = STATUS_ICONS[status];
+  return (
+    <span className={styles.badge} data-tone={statusTone(status)} data-status={status}>
+      <Icon size={14} aria-hidden="true" strokeWidth={2.25} />
+      {REQUEST_STATUS_LABELS[status]}
+    </span>
+  );
 }
 
 /** Status badge with the plain-language reason for rejected and expired requests. */
@@ -32,7 +43,7 @@ export function RequestStatus({ request, now, compact = false }: { request: Chan
   return (
     <span className={styles.statusBlock}>
       <StatusBadge status={status} />
-      {reason && !compact ? <span className={styles.reason}>{reason}{request.reasonDetail ? ` (${request.reasonDetail})` : ''}</span> : null}
+      {reason && !compact ? <span className={styles.reason} data-tone={statusTone(status)}>{reason}{request.reasonDetail ? ` (${request.reasonDetail})` : ''}</span> : null}
     </span>
   );
 }
@@ -80,9 +91,16 @@ export function deviceOriginal(device: DeviceRecord): Record<string, unknown> {
  * Sends only what the user changed. The merge with the pending request happens inside the slot
  * transaction (submitControlRequest), so a request another tab sent meanwhile is not lost.
  */
-export function sendWidgetRequest(uid: string, deviceId: string, widget: DeviceWidgetRecord, edits: WidgetChanges): Promise<ControlRequestResult> {
+export function sendWidgetRequest(
+  uid: string,
+  deviceId: string,
+  widget: DeviceWidgetRecord,
+  edits: WidgetChanges,
+  /** Adjusts the changes after the merge with the pending request, inside the transaction. */
+  adjust?: (merged: Record<string, unknown>, original: Record<string, unknown>) => Record<string, unknown>,
+): Promise<ControlRequestResult> {
   return submitControlRequest(db, uid, deviceId, { target: 'widget', widgetId: widget.id, baseVersion: widget.version },
-    edits as Record<string, unknown>, widgetOriginal(widget));
+    edits as Record<string, unknown>, widgetOriginal(widget), adjust);
 }
 
 export function sendDeviceRequest(uid: string, device: DeviceRecord, edits: DeviceChanges): Promise<ControlRequestResult> {

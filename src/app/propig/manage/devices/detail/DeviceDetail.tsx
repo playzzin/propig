@@ -3,10 +3,18 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { CircleCheck, CircleX, Clock3 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
 import type { ChangeRequestRecord } from '@/lib/geuttunChangeRequests';
-import { isLegacyWindowsHabitWidget, latestRequestByWidget, windowsWidgetCopies } from '@/lib/geuttunControl';
+import {
+  countRequests,
+  describeChanges,
+  deviceHealth,
+  isLegacyWindowsHabitWidget,
+  latestRequestByWidget,
+  requestsNearExpiry,
+} from '@/lib/geuttunControl';
 import {
   DEVICE_DISPLAY_NAME_MAX,
   deviceName,
@@ -14,14 +22,18 @@ import {
   removeDevice,
   renameDevice,
   validateDisplayName,
+  type DeviceDisplay,
   type DeviceRecord,
   type DeviceWidgetRecord,
 } from '@/lib/geuttunDevices';
-import { RequestStatus } from '../../controlUi';
+import { formatTime } from '../../controlUi';
+import { issueText } from '../../diagnostics/Diagnostics';
 import RequestHistory from '../../RequestHistory';
+import { copyCountText, copyIntegrityIssues, editableCopies, requestWidgetKinds, shownCopies, shownRequests } from '../../retiredWidgets';
 import { useAccountTheme, useChangeRequests, useDevice, useDeviceDisplays, useDeviceWidgets, usePresets } from '../../useManageData';
 import { DeviceThemeForm, PresetDeployForm } from './DeviceSettings';
 import LayoutMinimap from './LayoutMinimap';
+import WidgetCards, { type WidgetFilter } from './WidgetCards';
 import WidgetOptions from './WidgetOptions';
 import control from '../../Control.module.css';
 import { CachedNote, ConnectionStatus, DeviceIcon, LoadingList, OfflinePanel, SignedOut, StatePanel, kindLabels, lastSeenText, loadErrorText, useNow, useServerTimeout, widgetLabels } from '../deviceUi';
@@ -169,31 +181,94 @@ function RemoveDevice({ uid, device }: { uid: string; device: DeviceRecord }) {
 }
 
 
-function AndroidWidgetList({ widgets, latest, selectedId, onSelect, now }: {
-  widgets: DeviceWidgetRecord[];
-  latest: Map<string, ChangeRequestRecord>;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
+const SECTIONS = [
+  { id: 'layout', label: '배치', windowsOnly: true },
+  { id: 'widgets', label: '위젯', windowsOnly: false },
+  { id: 'theme', label: '테마', windowsOnly: false },
+  { id: 'presets', label: '조합', windowsOnly: true },
+  { id: 'activity', label: '진단·기록', windowsOnly: false },
+  { id: 'device', label: '기기 관리', windowsOnly: false },
+] as const;
+
+function scrollToSection(id: string) {
+  const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  document.getElementById(id)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+}
+
+/** Sticky section links with a summary of the requests this device has not finished. */
+function DetailNav({ windows, requests, now, onShowFailed }: {
+  windows: boolean;
+  requests: ChangeRequestRecord[] | null;
+  now: number;
+  onShowFailed: () => void;
+}) {
+  const counts = requests ? countRequests(requests, now) : null;
+  const waiting = counts ? counts.pending + counts.applying : 0;
+  return (
+    <div className={control.detailNav}>
+      <nav aria-label="기기 상세 구역" className={control.sectionLinks}>
+        {SECTIONS.filter(section => windows || !section.windowsOnly).map(section => (
+          <a key={section.id} href={`#${section.id}`} onClick={event => { event.preventDefault(); scrollToSection(section.id); }}>{section.label}</a>
+        ))}
+      </nav>
+      <p className={control.requestSummary} aria-label="보낸 요청 요약">
+        {counts == null ? <span>요청 확인 중…</span> : waiting === 0 && counts.failed === 0 ? (
+          <span className={control.summaryCalm}><CircleCheck size={15} aria-hidden="true" /> 처리 중인 요청 없음</span>
+        ) : (
+          <>
+            {waiting ? <span className={control.summaryChip} data-tone="progress"><Clock3 size={14} aria-hidden="true" /> 기기 대기 {waiting}건</span> : null}
+            {counts.failed ? (
+              <button type="button" className={control.summaryChip} data-tone="danger" onClick={onShowFailed}>
+                <CircleX size={14} aria-hidden="true" /> 확인 필요 {counts.failed}건
+              </button>
+            ) : null}
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
+/** Rejected or expired requests that the summary counts as 확인 필요 (failed in the last 7 days). */
+export function needsAttention(request: ChangeRequestRecord, now: number): boolean {
+  return countRequests([request], now).failed === 1;
+}
+
+function DeviceIssues({ record, widgets, displays, requests, now }: {
+  record: DeviceRecord;
+  widgets: DeviceWidgetRecord[] | null;
+  displays: DeviceDisplay[] | null;
+  requests: ChangeRequestRecord[] | null;
   now: number;
 }) {
+  if (!widgets || !requests) return <LoadingList count={1} />;
+  const kinds = requestWidgetKinds(record.kind, widgets);
+  const health = deviceHealth(record.lastSeenAt, now);
+  // Integrity against the raw copies (retiredWidgets.copyIntegrityIssues); names use the request kinds.
+  const copies = copyIntegrityIssues(record, widgets, displays, now);
+  const expiring = requestsNearExpiry(requests, now);
+  const items: Array<{ key: string; text: string; danger?: boolean }> = [
+    ...(health === 'connected' ? [] : [{
+      key: 'health', danger: health === 'stale',
+      text: health === 'stale'
+        ? `3일 넘게 연결되지 않았습니다(마지막 연결 ${lastSeenText(record.lastSeenAt, now)}). 기기에서 앱이 켜져 있고 로그인되어 있는지 확인해 주세요.`
+        : `마지막 연결이 ${lastSeenText(record.lastSeenAt, now)}입니다. 기기가 꺼져 있으면 요청은 켜진 뒤 적용됩니다.`,
+    }]),
+    ...copies.map((issue, index) => ({ key: `copy-${index}`, text: issueText(issue, kinds) })),
+    ...expiring.map(({ request, expiresAt }) => ({
+      key: `expiry-${request.id}`,
+      text: `${request.target === 'device' ? '기기 설정' : '위젯'} 요청(${describeChanges(request.changes)})이 ${formatTime(expiresAt)}에 만료됩니다. 그 전에 기기를 켜 주세요.`,
+    })),
+  ];
+  if (items.length === 0) {
+    return <p className={control.allGood}><CircleCheck size={16} aria-hidden="true" /> 이 기기에서 확인할 문제가 없습니다.</p>;
+  }
   return (
-    <>
-      <p className={control.note}>Android 홈 화면 위젯의 위치와 크기는 런처가 정하므로 여기서 바꿀 수 없습니다. 위젯을 골라 표시 항목·테마·불투명도를 바꿀 수 있습니다.</p>
-      <ul className={control.widgetList} aria-label="위젯과 요청 상태">
-        {widgets.map(widget => {
-          const request = latest.get(widget.id) ?? null;
-          return (
-            <li key={widget.id}>
-              <button type="button" className={control.widgetRow} aria-pressed={widget.id === selectedId} onClick={() => onSelect(widget.id)}>
-                <span className={control.widgetRowName}>{widgetLabels[widget.kind] ?? widget.kind}</span>
-                <span className={control.widgetRowMeta}>불투명도 {widget.opacity}% · 항목 {widget.items.length}개 · 위치·크기 변경 불가</span>
-              </button>
-              {request ? <RequestStatus request={request} now={now} /> : <span className={control.widgetRowMeta}>요청 없음</span>}
-            </li>
-          );
-        })}
-      </ul>
-    </>
+    <ul className={control.issueList}>
+      {items.map(item => (
+        <li key={item.key} className={control.issue} data-tone={item.danger ? 'danger' : undefined}><p>{item.text}</p></li>
+      ))}
+    </ul>
   );
 }
 
@@ -205,6 +280,8 @@ export default function DeviceDetail() {
   const uid = currentUser?.uid ?? null;
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const [filter, setFilter] = useState<WidgetFilter>('all');
+  const [historyFailedOnly, setHistoryFailedOnly] = useState(false);
   const now = useNow();
   const device = useDevice(uid, deviceId, attempt);
   const widgets = useDeviceWidgets(uid, deviceId, attempt);
@@ -237,106 +314,184 @@ export default function DeviceDetail() {
     return <StatePanel title="목록에 없는 기기입니다" actions={backToList}>목록에서 뺀 기기는 같은 계정으로 다시 연결되면 다시 나타납니다.</StatePanel>;
   }
 
+  const windows = record.kind === 'windows';
   const rawWidgets = widgets.state === 'ready' && !(widgets.fromCache && widgets.value.length === 0) ? widgets.value : null;
-  const reportedWidgets = rawWidgets && record.kind === 'windows' ? windowsWidgetCopies(rawWidgets) : rawWidgets;
-  const widgetList = record.kind === 'windows' ? reportedWidgets?.filter(widget => !isLegacyWindowsHabitWidget(widget)) ?? null : reportedWidgets;
-  const requestList = requests.state === 'ready' ? requests.value : null;
+  // One boundary for retired widgets (retiredWidgets.ts), shared with the list, overview and diagnostics.
+  const reportedWidgets = rawWidgets ? shownCopies(record.kind, rawWidgets) : null;
+  const widgetList = rawWidgets ? editableCopies(record.kind, rawWidgets) : null;
+  const requestList = requests.state === 'ready' ? shownRequests(record.kind, requests.value, rawWidgets) : null;
+  const failedRequests = requestList?.filter(request => needsAttention(request, now)) ?? [];
   const displayList = displays.state === 'ready' ? displays.value : null;
   const latest = latestRequestByWidget(requestList ?? []);
   const theme = accountTheme.state === 'ready' ? accountTheme.value : null;
   const selectedWidget = widgetList?.find(widget => widget.id === selected) ?? widgetList?.[0] ?? null;
   const selectedRequest = selectedWidget ? latest.get(selectedWidget.id) ?? null : null;
-  const widgetKinds = Object.fromEntries((rawWidgets ?? []).map(widget => [
-    widget.id, record.kind === 'windows' && isLegacyWindowsHabitWidget(widget) ? 'habit-daily' : widget.kind,
-  ]));
+  const widgetKinds = requestWidgetKinds(record.kind, rawWidgets ?? []);
   // The device slot is shared by theme and preset requests; each form shows the newest of its own kind
   // and merges with the slot's newest request.
   const slotRequest = requestList?.find(request => request.target === 'device') ?? null;
   const presetRequest = requestList?.find(request => request.target === 'device' && 'presetId' in request.changes) ?? null;
   const themeRequest = requestList?.find(request => request.target === 'device' && ('theme' in request.changes || 'accent' in request.changes)) ?? null;
-  const layoutReady = widgetList != null && requestList != null && (record.kind !== 'windows' || displayList != null);
+  const layoutReady = widgetList != null && requestList != null && (!windows || displayList != null);
+  const widgetCount = widgetList ? widgetList.length : null;
+  const countText = rawWidgets ? ` ${copyCountText(record.kind, rawWidgets)}` : '';
+
+  const editWidget = (id: string) => {
+    setSelected(id);
+    // After the options panel has re-rendered for this widget.
+    window.requestAnimationFrame(() => scrollToSection('options'));
+  };
+  const locateWidget = (id: string) => {
+    setSelected(id);
+    window.requestAnimationFrame(() => {
+      const shape = document.querySelector<SVGGElement>(`svg[role="group"] g[data-widget-id="${CSS.escape(id)}"]`);
+      shape?.closest('section')?.scrollIntoView({ block: 'start' });
+      shape?.focus({ preventScroll: true });
+    });
+  };
+  // The summary counts device, preset and widget requests, so it opens the history filtered the same way.
+  const showFailed = () => {
+    setHistoryFailedOnly(true);
+    scrollToSection('activity');
+  };
 
   return (
-    <article aria-labelledby="device-name">
-      <div className={styles.cardHead} style={{ marginBottom: 12 }}>
-        <DeviceIcon kind={record.kind} size={22} />
-        <div style={{ minWidth: 0 }}>
-          <h2 id="device-name" className={styles.name} style={{ fontSize: '1.25rem' }}>{deviceName(record)}</h2>
-          <ConnectionStatus lastSeenAt={record.lastSeenAt} now={now} />
+    <article aria-labelledby="device-name" className={control.detail}>
+      <header className={control.deviceHeader}>
+        <DeviceIcon kind={record.kind} size={24} />
+        <div className={control.deviceTitle}>
+          <h2 id="device-name" className={control.deviceName}>{deviceName(record)}</h2>
+          <p className={control.deviceMeta}>
+            <ConnectionStatus lastSeenAt={record.lastSeenAt} now={now} />
+            <span>{kindLabels[record.kind]}</span>
+            <span>앱 {record.appVersion}</span>
+            {widgetCount != null ? <span>위젯{countText}</span> : null}
+          </p>
         </div>
-      </div>
+        {backToList}
+      </header>
       {device.fromCache ? <CachedNote /> : null}
-      <dl className={styles.facts}>
-        <div><dt>종류</dt><dd>{kindLabels[record.kind]}</dd></div>
-        <div><dt>기기가 보고한 이름</dt><dd>{record.reportedName}</dd></div>
-        <div><dt>앱 버전</dt><dd>{record.appVersion}</dd></div>
-        <div><dt>OS</dt><dd>{record.osVersion}</dd></div>
-        <div><dt>마지막 연결</dt><dd>{lastSeenText(record.lastSeenAt, now)}</dd></div>
-        <div><dt>처음 연결</dt><dd>{record.createdAt ? record.createdAt.toLocaleDateString('ko-KR') : '-'}</dd></div>
-      </dl>
-      <p className={control.note} style={{ marginTop: 12 }}>
-        배치의 원본은 이 기기입니다. 여기서 바꾸면 변경 ‘요청’이 만들어지고, 기기가 받아 적용하면 ‘적용됨’으로 바뀝니다. 기기가 7일 안에 받지 못한 요청은 만료됩니다.
+      <p className={control.lead}>
+        위젯 배치의 원본은 이 기기에 있습니다. 여기서 바꾸면 ‘요청’이 기기로 가고, 기기가 받아 적용하면 ‘적용됨’으로 바뀝니다. 7일 안에 받지 못한 요청은 만료됩니다.
       </p>
 
-      <section className={styles.section} aria-labelledby="layout-title">
-        <h3 id="layout-title" className={styles.sectionTitle}>위젯 배치{reportedWidgets ? ` ${reportedWidgets.length}개` : ''}</h3>
-        {widgets.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">{loadErrorText(widgets.error)}</p>
-          : !layoutReady ? <LoadingList count={1} />
-          : widgetList.length === 0 ? <WidgetTable widgets={reportedWidgets ?? []} kind={record.kind} />
-          : record.kind === 'windows'
-            ? <LayoutMinimap uid={uid} deviceId={record.id} widgets={widgetList} displays={displayList ?? []} latest={latest}
-                selectedId={selectedWidget?.id ?? null} onSelect={setSelected} now={now} />
-            : <AndroidWidgetList widgets={widgetList} latest={latest} selectedId={selectedWidget?.id ?? null} onSelect={setSelected} now={now} />}
-        {requests.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">요청 상태를 불러오지 못했습니다. {loadErrorText(requests.error)}</p> : null}
-        {displays.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">화면 정보를 불러오지 못했습니다. {loadErrorText(displays.error)}</p> : null}
-      </section>
+      <DetailNav windows={windows} requests={requestList} now={now} onShowFailed={showFailed} />
 
-      {selectedWidget && requestList ? (
-        <section className={styles.section} aria-labelledby="options-title">
-          <h3 id="options-title" className={styles.sectionTitle}>위젯 옵션</h3>
-          {/* Keyed by the copy version: an applied request resets the form, a sent one keeps its message. */}
-          <WidgetOptions
-            key={`${selectedWidget.id}/${selectedWidget.version}`}
-            uid={uid} device={record} widget={selectedWidget} request={selectedRequest} accountTheme={theme} now={now} />
+      {windows ? (
+        <section id="layout" className={control.panel} aria-labelledby="layout-title">
+          <div className={control.panelHead}>
+            <h3 id="layout-title" className={control.panelTitle}>위젯 배치{countText}</h3>
+            <p className={control.panelHint}>위젯을 끌어 옮기고 오른쪽 아래 모서리로 크기를 바꿉니다. 아래 버튼으로도 조절할 수 있습니다.</p>
+          </div>
+          {widgets.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">{loadErrorText(widgets.error)}</p>
+            : !layoutReady ? <LoadingList count={1} />
+            : widgetList.length === 0 ? <WidgetTable widgets={reportedWidgets ?? []} kind={record.kind} />
+            : <LayoutMinimap uid={uid} deviceId={record.id} widgets={widgetList} displays={displayList ?? []} latest={latest}
+                selectedId={selectedWidget?.id ?? null} onSelect={setSelected} now={now} />}
+          {displays.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">화면 정보를 불러오지 못했습니다. {loadErrorText(displays.error)}</p> : null}
         </section>
       ) : null}
 
-      {widgetList?.length && reportedWidgets?.length ? (
-        <details className={control.details}>
-          <summary>위젯 사본 표 보기 (읽기 전용)</summary>
-          <WidgetTable widgets={reportedWidgets} kind={record.kind} />
-        </details>
-      ) : null}
+      <section id="widgets" className={control.panel} aria-labelledby="widgets-title">
+        <div className={control.panelHead}>
+          <h3 id="widgets-title" className={control.panelTitle}>위젯{widgetList ? ` ${widgetList.length}개` : ''}</h3>
+          <p className={control.panelHint}>위젯을 고르면 옆에서 불투명도·표시 항목·테마를 바꿀 수 있습니다.</p>
+        </div>
+        {widgets.state === 'error' && !windows ? <p className={`${styles.message} ${styles.error}`} role="alert">{loadErrorText(widgets.error)}</p>
+          : widgetList == null || requestList == null ? (requests.state === 'error' || widgets.state === 'error' ? null : <LoadingList count={1} />)
+          : widgetList.length === 0 ? (windows ? <p className={control.note}>바꿀 수 있는 위젯이 없습니다.</p> : <WidgetTable widgets={reportedWidgets ?? []} kind={record.kind} />)
+          : (
+            <>
+              {!windows ? <p className={control.note}>Android 홈 화면 위젯의 위치와 크기는 런처가 정하므로 여기서 바꿀 수 없습니다. 위젯을 골라 표시 항목·테마·불투명도를 바꿀 수 있습니다.</p> : null}
+              <div className={control.widgetsLayout}>
+                <WidgetCards uid={uid} deviceId={record.id} kind={record.kind} widgets={widgetList} latest={latest}
+                  selectedId={selectedWidget?.id ?? null} onSelect={setSelected} onEdit={editWidget} onLocate={locateWidget}
+                  filter={filter} onFilter={setFilter} now={now} />
+                {selectedWidget ? (
+                  <div id="options" className={control.optionsColumn}>
+                    {/* Keyed by widget only: the form follows the copy and pending request itself and keeps unsent edits. */}
+                    <WidgetOptions
+                      key={selectedWidget.id}
+                      uid={uid} device={record} widget={selectedWidget} request={selectedRequest} accountTheme={theme} now={now} />
+                  </div>
+                ) : null}
+              </div>
+            </>
+          )}
+        {requests.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">요청 상태를 불러오지 못했습니다. {loadErrorText(requests.error)}</p> : null}
+        {widgetList?.length && reportedWidgets?.length ? (
+          <details className={control.details}>
+            <summary>모든 값을 표로 보기</summary>
+            <WidgetTable widgets={reportedWidgets} kind={record.kind} />
+          </details>
+        ) : null}
+      </section>
 
-      <section className={styles.section} aria-labelledby="device-theme-title">
-        <h3 id="device-theme-title" className={styles.sectionTitle}>기기 테마</h3>
+      <section id="theme" className={control.panel} aria-labelledby="device-theme-title">
+        <div className={control.panelHead}>
+          <h3 id="device-theme-title" className={control.panelTitle}>기기 테마</h3>
+          <p className={control.panelHint}>이 기기의 모든 위젯에 쓰는 색입니다. 위젯마다 따로 정할 수도 있습니다.</p>
+        </div>
         {requestList && accountTheme.state !== 'loading' ? (
           <DeviceThemeForm key={record.settingsVersion}
             uid={uid} device={record} request={themeRequest} slotRequest={slotRequest} accountTheme={theme} now={now} />
         ) : <LoadingList count={1} />}
       </section>
 
-      {record.kind === 'windows' ? (
-        <section className={styles.section} aria-labelledby="preset-title">
-          <h3 id="preset-title" className={styles.sectionTitle}>조합 보내기</h3>
+      {windows ? (
+        <section id="presets" className={control.panel} aria-labelledby="preset-title">
+          <div className={control.panelHead}>
+            <h3 id="preset-title" className={control.panelTitle}>조합 보내기</h3>
+            <p className={control.panelHint}>저장해 둔 위젯 배치(조합)를 이 PC로 한 번에 보냅니다.</p>
+          </div>
           {requestList && presets.state !== 'loading' ? (
             <PresetDeployForm uid={uid} device={record} request={presetRequest} slotRequest={slotRequest} presets={presets.state === 'ready' ? presets.value : null} now={now} />
           ) : <LoadingList count={1} />}
         </section>
       ) : null}
 
-      <section className={styles.section} aria-labelledby="history-title">
-        <h3 id="history-title" className={styles.sectionTitle}>요청 기록</h3>
-        {requestList ? <RequestHistory requests={requestList} widgetKinds={widgetKinds} now={now} /> : requests.state === 'error' ? null : <LoadingList count={1} />}
+      <section id="activity" className={control.panel} aria-labelledby="history-title">
+        <div className={control.panelHead}>
+          <h3 id="history-title" className={control.panelTitle}>진단과 요청 기록</h3>
+        </div>
+        <DeviceIssues record={record} widgets={rawWidgets} displays={displayList} requests={requestList} now={now} />
+        <div className={control.historyHead}>
+          <h4 className={control.subHeading}>요청 기록</h4>
+          {requestList && requestList.length ? (
+            <div className={control.filterChips} role="group" aria-label="요청 기록 거르기">
+              <button type="button" className={control.filterChip} aria-pressed={!historyFailedOnly} onClick={() => setHistoryFailedOnly(false)}>
+                전체 <span className={control.count}>{requestList.length}</span>
+              </button>
+              <button type="button" className={control.filterChip} aria-pressed={historyFailedOnly} onClick={() => setHistoryFailedOnly(true)}
+                data-tone={failedRequests.length ? 'danger' : undefined}>
+                확인 필요 <span className={control.count}>{failedRequests.length}</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+        {!requestList ? (requests.state === 'error' ? null : <LoadingList count={1} />)
+          : historyFailedOnly && failedRequests.length === 0 ? <p className={control.note}>최근 7일 안에 거절되거나 만료된 요청이 없습니다.</p>
+          : <RequestHistory key={historyFailedOnly ? 'failed' : 'all'} requests={historyFailedOnly ? failedRequests : requestList} widgetKinds={widgetKinds} now={now} />}
       </section>
 
-      <section className={styles.section} aria-labelledby="rename-title">
-        <h3 id="rename-title" className={styles.sectionTitle}>이름</h3>
+      <section id="device" className={control.panel} aria-labelledby="device-manage-title">
+        <div className={control.panelHead}>
+          <h3 id="device-manage-title" className={control.panelTitle}>기기 관리</h3>
+        </div>
+        <details className={control.details}>
+          <summary>기기 정보 보기</summary>
+          <dl className={styles.facts}>
+            <div><dt>종류</dt><dd>{kindLabels[record.kind]}</dd></div>
+            <div><dt>기기가 보고한 이름</dt><dd>{record.reportedName}</dd></div>
+            <div><dt>앱 버전</dt><dd>{record.appVersion}</dd></div>
+            <div><dt>OS</dt><dd>{record.osVersion}</dd></div>
+            <div><dt>마지막 연결</dt><dd>{lastSeenText(record.lastSeenAt, now)}</dd></div>
+            <div><dt>처음 연결</dt><dd>{record.createdAt ? record.createdAt.toLocaleDateString('ko-KR') : '-'}</dd></div>
+          </dl>
+        </details>
+        <h4 className={control.subHeading}>이름</h4>
         <RenameForm key={record.id} uid={uid} device={record} />
-      </section>
-
-      <section className={styles.section} aria-labelledby="remove-title">
-        <h3 id="remove-title" className={styles.sectionTitle}>목록에서 빼기</h3>
+        <h4 className={control.subHeading}>목록에서 빼기</h4>
         <RemoveDevice uid={uid} device={record} />
       </section>
     </article>
