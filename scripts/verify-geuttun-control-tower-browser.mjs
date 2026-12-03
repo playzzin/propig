@@ -5,6 +5,8 @@
 // 목록·개요·상세·진단에서 같은지 본다. 재검토 회귀(review 175-6~9): 원래 값으로 되돌린 옵션이 다시 대기값을 따르는지,
 // 미리보기와 보내는 값이 그뚠뎃 보정(작업 영역, 픽셀 격자, 위젯별 최소 크기)과 같은지, 초안이 선택·대기 잠금을
 // 따르는지, 진단 무결성은 원본 사본 수로 보고 사본이 지워진 버킷리스트 요청도 계속 숨기는지 본다.
+// review 175-10~11: 화면 이름 없는 절대 배치도 같은 보정을 따르는지, 다른 작성자의 대기 폭이 들어오면 초안과
+// 보내는 x가 다시 보정되는지 본다(대기 잠금과 이동의 트랜잭션 경합은 관제탑 에뮬레이터 검사가 본다).
 // 미니맵 값은 그뚠뎃이 실제로 적용하는 값이다. 125% 화면에서 50 DIP는 62.5px라 짝수로 반올림해 62px(49.6 DIP)가 된다.
 // 로컬 에뮬레이터 전용(운영 데이터 없음). 준비:
 //   1. Auth·Firestore 에뮬레이터(프로젝트 demo-propig-local, DB pppp). 기본 포트는 firebase.local.json(19099/18080).
@@ -737,7 +739,7 @@ try {
     seed.set(doc(rpcRef, 'widgets', 'bucket-copy'), widget({ kind: 'bucket', x: 1200, y: 900, items: [] }));
     const edgeId = hexId();
     const edgeRef = doc(reviewer, 'users', reviewUid, 'devices', edgeId);
-    seed.set(edgeRef, device('windows', { reportedName: 'QA-EDGE-PC', widgetCount: 4, displayCount: 2 }));
+    seed.set(edgeRef, device('windows', { reportedName: 'QA-EDGE-PC', widgetCount: 6, displayCount: 2 }));
     seed.set(doc(edgeRef, 'displays', 'scr-edge-125-001'), {
       schemaVersion: 1, name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 1500, height: 1000 },
       workArea: { x: 0, y: 0, width: 1500, height: 960 }, scale: 1.25, updatedAt: serverTimestamp(),
@@ -749,6 +751,9 @@ try {
     // DISPLAY1 work area is 1200 × 768 DIP; the usage widget touches its right edge.
     seed.set(doc(edgeRef, 'widgets', 'usage'), widget({ kind: 'usage', x: 880, y: 40, width: 320, height: 240, items: [] }));
     seed.set(doc(edgeRef, 'widgets', 'todo'), widget({ kind: 'todo', x: 40, y: 400, width: 300, height: 300, items: [] }));
+    // An absolute placement (no screen name) in primary DIP, also at the right edge of DISPLAY1.
+    seed.set(doc(edgeRef, 'widgets', 'calendar'), widget({ kind: 'calendar', monitor: null, x: 880, y: 300, width: 320, height: 240, items: [] }));
+    seed.set(doc(edgeRef, 'widgets', 'dock'), widget({ kind: 'dock', x: 600, y: 150, width: 320, height: 240, items: [] }));
     // DISPLAY2 work area is 1000 × 700 DIP.
     seed.set(doc(edgeRef, 'widgets', 'clock'), widget({ monitor: 'DISPLAY2', x: 0, y: 0, width: 900, height: 300 }));
     seed.set(doc(edgeRef, 'widgets', 'habit-daily'), widget({ kind: 'habit-daily', monitor: 'DISPLAY2', x: 0, y: 400, width: 300, height: 280, items: [] }));
@@ -954,6 +959,33 @@ try {
       await page.keyboard.press('Enter');
       await new Promise(resolve => setTimeout(resolve, 1000));
       assert.deepEqual((await edgePending('clock')).changes, { width: 1000, locked: true }, 'the pending lock is not replaced by a lock and a move');
+    });
+
+    await check('review 175-10: an absolute placement (no screen name) follows the same 그뚠뎃 fit', async () => {
+      await openEdge();
+      const calendar = page.locator('svg[role="group"] g[aria-label^="달력"]');
+      await calendar.focus();
+      await page.keyboard.press('ArrowRight');
+      await page.getByText(/달력 위젯이 화면 작업 영역 끝에 있어 더 옮길 수 없습니다/).first().waitFor({ timeout: 5_000 });
+      assert.equal(await page.getByText(/달력 초안/).count(), 0, 'no draft at x 890 (그뚠뎃 places it at 880)');
+      assert.equal((await edgeRequests('calendar')).length, 0, 'nothing sent');
+    });
+
+    await check('review 175-11: a pending width from another writer fits the draft and the request again', async () => {
+      await openEdge();
+      const dock = page.locator('svg[role="group"] g[aria-label^="바로가기 독"]');
+      await dock.focus();
+      await page.keyboard.press('ArrowRight');
+      await page.getByText(/바로가기 독 초안: DISPLAY1 · 610, 150 · 320 × 240/).first().waitFor({ timeout: 5_000 });
+      // Another writer widens the dock to 800 before this draft is sent. In the 1200 DIP work area x can be at most 400.
+      await submitChangeRequest(reviewer, reviewUid, edgeId, { target: 'widget', widgetId: 'dock', baseVersion: 1, changes: { width: 800 } });
+      await page.getByText(/바로가기 독 초안: DISPLAY1 · 400, 150 · 800 × 240/).first().waitFor({ timeout: 15_000 });
+      await dock.focus();
+      await page.keyboard.press('Enter');
+      await page.getByText(/바로가기 독 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+      const pending = await edgePending('dock');
+      assert.equal(pending.changes.width, 800, 'the other writer\'s width stays');
+      assert.equal(pending.changes.x, 400, 'x is what 그뚠뎃 applies with that width (not 609.6)');
     });
 
     await check('review 175-9: copy integrity uses the raw copies; a removed 버킷리스트 copy\'s request stays hidden', async () => {

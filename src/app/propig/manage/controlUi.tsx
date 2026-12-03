@@ -91,9 +91,16 @@ export function deviceOriginal(device: DeviceRecord): Record<string, unknown> {
  * Sends only what the user changed. The merge with the pending request happens inside the slot
  * transaction (submitControlRequest), so a request another tab sent meanwhile is not lost.
  */
-export function sendWidgetRequest(uid: string, deviceId: string, widget: DeviceWidgetRecord, edits: WidgetChanges): Promise<ControlRequestResult> {
+export function sendWidgetRequest(
+  uid: string,
+  deviceId: string,
+  widget: DeviceWidgetRecord,
+  edits: WidgetChanges,
+  /** Adjusts the changes after the merge with the pending request, inside the transaction. */
+  adjust?: (merged: Record<string, unknown>, original: Record<string, unknown>) => Record<string, unknown>,
+): Promise<ControlRequestResult> {
   return submitControlRequest(db, uid, deviceId, { target: 'widget', widgetId: widget.id, baseVersion: widget.version },
-    edits as Record<string, unknown>, widgetOriginal(widget));
+    edits as Record<string, unknown>, widgetOriginal(widget), adjust);
 }
 
 export function sendDeviceRequest(uid: string, device: DeviceRecord, edits: DeviceChanges): Promise<ControlRequestResult> {

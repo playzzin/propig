@@ -749,6 +749,31 @@ try {
   assert.equal(control.redactBackupText('PC "ok\\"name" 1.0'), 'PC "ok\\"name" 1.0', 'an escaped quote without a path is left alone');
   console.log('PASS review4 2: a string with a path and an escaped quote is masked whole (real document and download path)');
 
+  // --- 15. PR #175 review (4824d5f): a move does not join a pending lock -------------------
+  // A screen that has not received the lock yet sends x from the same copy version. Merging it would
+  // write {locked:true, x} and let a device that has not locked the window apply both at once.
+  const clockLock = await readWidget(web, pc3Id, 'clock');
+  await widgetSubmit(web, clockLock, { locked: true });
+  const lockPending = await latestOpen(pc3Id, 'widget');
+  assert.equal(lockPending.changes.locked, true, 'the lock is pending');
+  await assert.rejects(widgetSubmit(web2, clockLock, { x: 70 }), (error) => error instanceof control.PendingLockError,
+    'a placement change is refused while the pending request locks the widget');
+  const stillLock = await latestOpen(pc3Id, 'widget');
+  assert.equal(stillLock.id, lockPending.id, 'the pending lock request stays');
+  assert.ok(!('x' in stillLock.changes), 'no move was merged into the lock');
+  await assert.rejects(widgetSubmit(web2, clockLock, { width: 400, monitor: 'DISPLAY1' }), (error) => error instanceof control.PendingLockError);
+  const optionWithLock = await widgetSubmit(web2, clockLock, { opacity: 70 });
+  assert.equal(optionWithLock.changes.locked, true, 'options still merge with the pending lock');
+  const unlockAndMove = await widgetSubmit(web, clockLock, { locked: false, x: 70 });
+  assert.equal(unlockAndMove.changes.x, 70, 'unlocking in the same request may move');
+  assert.notEqual(unlockAndMove.changes.locked, true);
+  // The caller's adjust runs on the merged changes inside the transaction (the minimap fits placement there).
+  const adjusted = await control.submitControlRequest(web, uid, pc3Id, { target: 'widget', widgetId: 'clock', baseVersion: clockLock.version },
+    { y: 33 }, widgetOriginal(clockLock), (merged) => ({ ...merged, x: 64 }));
+  assert.equal(adjusted.changes.x, 64, 'adjust sees and changes the merged changes');
+  assert.equal(adjusted.changes.y, 33);
+  console.log('PASS review 175: a placement change does not merge into a pending lock; adjust runs on the merged changes');
+
   // Change summaries used by the history list.
   assert.equal(control.describeChanges({ monitor: 'DISPLAY3', x: 1, width: 2 }), '위치·크기');
   assert.equal(control.describeChanges({ theme: null }), '테마 상속');

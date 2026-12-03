@@ -19,7 +19,7 @@ import type { DeviceDisplay, DeviceRect, DeviceWidgetRecord } from '@/lib/geuttu
 import { isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
 import { widgetLabels } from '../deviceUi';
 import { placementText } from './widgetUi';
-import { fitWindowsPlacement, windowsMinimum } from './windowsPlacement';
+import { fitMergedPlacement, fitWindowsPlacement, windowsMinimum, type WindowsPlacement } from './windowsPlacement';
 import styles from '../../Control.module.css';
 
 /**
@@ -99,14 +99,27 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
   }
   const activeDraft = draft && draftOwner && draft.id === selectedId && draftOwner.editable && draftOwner.widget.version === draft.version ? draft : null;
 
-  /** What the PC applies for a placement of this widget (windowsPlacement.ts mirrors WindowsControlPlan.Place). */
-  const fit = (entry: (typeof entries)[number], placement: WidgetPlacement): WidgetPlacement => fitWindowsPlacement(
-    placement, entry.widget.kind, layout.mode === 'displays' ? displays.find(display => display.name === placement.monitor) ?? null : null);
+  // Screens the PC places on: every reported screen, for named and absolute (monitor-less) placements.
+  const screens = layout.mode === 'displays' ? displays : null;
+  /**
+   * What the PC applies for a placement of this widget (windowsPlacement.ts mirrors
+   * WindowsControlPlan.ApplyGeometry and Place), or null when the PC would reject it as invalid.
+   */
+  const fit = (entry: (typeof entries)[number], placement: WidgetPlacement): WidgetPlacement | null =>
+    fitWindowsPlacement(placement, entry.widget.kind, screens);
+  const rejectedText = (entry: (typeof entries)[number]) =>
+    `그뚠뎃은 ${entry.name} 위젯을 이 크기로 놓을 수 없습니다(화면에 맞추면 최소 크기보다 작아집니다). 다른 크기로 조절해 주세요.`;
 
   /** Where editing starts: the pending request's placement if there is one, otherwise the copy. */
   const effective = (entry: (typeof entries)[number]) => entry.asked ?? placementOf(entry.widget);
-  /** A draft as shown: the user's changed axes over the latest pending placement. */
-  const shownDraft = (entry: (typeof entries)[number], session: Session): WidgetPlacement => ({ ...effective(entry), ...(session.values as Partial<WidgetPlacement>) });
+  /**
+   * A draft as shown: the user's changed axes over the latest pending placement, fitted again as the
+   * PC would apply the merge (a width another writer sends can move the x the user chose).
+   */
+  const shownDraft = (entry: (typeof entries)[number], session: Session): WidgetPlacement => {
+    const raw = { ...effective(entry), ...(session.values as Partial<WidgetPlacement>) };
+    return fit(entry, raw) ?? raw;
+  };
   /** The axes that differ between two placements, with their new values. */
   const changedAxes = (before: WidgetPlacement, after: WidgetPlacement): WidgetChanges => {
     const changes = placementChanges(before, after);
@@ -120,7 +133,12 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
    * real pending request and drops any field that is back at the copy's value.
    */
   async function send(entry: (typeof entries)[number], session: Session) {
-    const edits = session.values;
+    // The user's axes and any axis fitting moves, at the values the PC will apply over the pending request.
+    const shown = shownDraft(entry, session);
+    const edits = Object.keys(session.values).length === 0 ? {} : {
+      ...Object.fromEntries(Object.keys(session.values).map(key => [key, shown[key as keyof WidgetPlacement]])),
+      ...changedAxes(effective(entry), shown),
+    } as WidgetChanges;
     if (!entry.editable || entry.widget.version !== session.version || entry.widget.id !== selectedId) {
       setDraft(null);
       setMessage({ text: `${entry.name} 위젯이 잠겼거나 기기에서 바뀌어 이 초안은 보낼 수 없습니다. 지금 위치에서 다시 조절해 주세요.`, error: false });
@@ -134,7 +152,13 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     setMessage(null);
     try {
       // baseVersion is the version the edit started from; a newer copy makes it a StaleEditError.
-      const result = await sendWidgetRequest(uid, deviceId, { ...entry.widget, version: session.version }, edits);
+      // Inside the transaction the merge with the latest pending request is fitted once more.
+      const adjust = (merged: Record<string, unknown>, original: Record<string, unknown>) => {
+        const fitted = fitMergedPlacement(merged, original as unknown as WindowsPlacement, entry.widget.kind, screens);
+        if (!fitted) throw new Error(rejectedText(entry));
+        return fitted;
+      };
+      const result = await sendWidgetRequest(uid, deviceId, { ...entry.widget, version: session.version }, edits, adjust);
       setDraft(null);
       setMessage({
         text: `${entry.name} 위치·크기 요청을 보냈습니다. 기기가 적용하면 '적용됨'으로 바뀝니다.${result.replacedRequestId ? ' 이전 대기 요청은 새 요청으로 바뀌었습니다.' : ''}`,
@@ -184,7 +208,9 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       : { ...drag.origin, width: Math.max(unit, drag.origin.width + dx), height: Math.max(unit, drag.origin.height + dy) };
     // The preview is where the PC will put it: inside the work area, on its pixel grid, no smaller than its minimum.
     const entry = entries.find(item => item.widget.id === drag.id);
-    const rect = entry ? placementRect(fit(entry, rectToPlacement(free, drag.startPlacement, layout)), layout) : free;
+    const fitted = entry ? fit(entry, rectToPlacement(free, drag.startPlacement, layout)) : null;
+    // A size the PC would reject keeps the last valid preview.
+    const rect = fitted ? placementRect(fitted, layout) : entry ? drag.rect : free;
     setDrag({ ...drag, rect, moved });
   }
 
@@ -194,6 +220,10 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     setDrag(null);
     if (!entry || !drag.moved) return;
     const dropped = fit(entry, rectToPlacement(drag.rect, drag.startPlacement, layout));
+    if (!dropped) {
+      setMessage({ text: rejectedText(entry), error: false });
+      return;
+    }
     void send(entry, { version: drag.version, values: { ...drag.values, ...changedAxes(drag.startPlacement, dropped) } });
   }
 
@@ -224,6 +254,10 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     onSelect(entry.widget.id);
     if (!entry.editable) {
       setMessage({ text: blockedText(entry), error: false });
+      return true;
+    }
+    if (!next) {
+      setMessage({ text: rejectedText(entry), error: false });
       return true;
     }
     if (Object.keys(changedAxes(shown, next)).length === 0) {

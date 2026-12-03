@@ -41,6 +41,12 @@ export function copyCountText(kind: DeviceKind, widgets: readonly DeviceWidgetRe
  * 버킷리스트 copy, or when no copy has its ID and the ID is not in the 그뚠뎃 catalog: a request has
  * no kind, and once a device's sync removes a retired copy under another ID, the ID alone tells
  * that no Windows device can apply it any more.
+ *
+ * Scope and limit: this also hides requests for any other ID outside the catalog that has no copy,
+ * whether or not it was a retired widget (for example a hand-made "memo-note" or "carry-clock"
+ * failure). 그뚠뎃's device registration only reports catalog IDs, and no path that reported other
+ * IDs was found in its history, so this only affects data written outside the apps; requests for
+ * catalog widgets (memo included) keep their history after the copy is gone.
  */
 export function shownRequests(kind: DeviceKind, requests: readonly ChangeRequestRecord[], widgets: readonly DeviceWidgetRecord[] | null): ChangeRequestRecord[] {
   if (kind !== 'windows') return [...requests];
