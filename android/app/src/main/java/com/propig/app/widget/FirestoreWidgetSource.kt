@@ -1,6 +1,7 @@
 package com.propig.app.widget
 
 import android.content.Context
+import kotlin.coroutines.coroutineContext
 import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldPath
@@ -96,16 +97,25 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
     }
 
     override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) = write {
-        user(uid).collection("todoListTasks").document(taskId).update(
-            "completedDates", if (done) FieldValue.arrayUnion(dateKey) else FieldValue.arrayRemove(dateKey),
-            "updatedAt", FieldValue.serverTimestamp(),
-        ).await()
+        val ref = user(uid).collection("todoListTasks").document(taskId)
+        val pinned = coroutineContext[ResetGuard]
+        db.runTransaction { transaction ->
+            guardReset(transaction, uid, pinned)
+            if (!transaction.get(ref).exists()) throw PermanentWidgetError("할 일이 삭제되었습니다.")
+            transaction.update(ref,
+                "completedDates", if (done) FieldValue.arrayUnion(dateKey) else FieldValue.arrayRemove(dateKey),
+                "updatedAt", FieldValue.serverTimestamp(),
+            )
+            null
+        }.await()
     }
 
     override suspend fun createTodo(uid: String, taskId: String, title: String, date: String) = write {
         val ref = user(uid).collection("todoListTasks").document(taskId)
+        val pinned = coroutineContext[ResetGuard]
         // A retried add after a lost reply must not reset a task another device already changed.
         db.runTransaction { transaction ->
+            guardReset(transaction, uid, pinned)
             if (!transaction.get(ref).exists()) {
                 transaction.set(ref, mapOf(
                     "title" to title, "note" to "", "categoryId" to "", "startDate" to date, "time" to "",
@@ -120,11 +130,25 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
 
     override suspend fun setHabitChecked(uid: String, date: String, habitId: String, checked: Boolean) = write {
         // Same field paths as Habits.save and the web, so concurrent edits of other habits are preserved.
-        workspace(uid).update(
-            FieldPath.of("records", date, habitId, "checked"), checked,
-            FieldPath.of("records", date, habitId, "updatedAt"), isoNow(),
-            FieldPath.of("updatedAt"), FieldValue.serverTimestamp(),
-        ).await()
+        val ref = workspace(uid)
+        val pinned = coroutineContext[ResetGuard]
+        val now = isoNow()
+        db.runTransaction { transaction ->
+            guardReset(transaction, uid, pinned)
+            transaction.update(ref,
+                FieldPath.of("records", date, habitId, "checked"), checked,
+                FieldPath.of("records", date, habitId, "updatedAt"), now,
+                FieldPath.of("updatedAt"), FieldValue.serverTimestamp(),
+            )
+            null
+        }.await()
+    }
+
+    override suspend fun geuttunResetAt(uid: String): Long? {
+        val snapshot = timed(READ_TIMEOUT) {
+            user(uid).collection("accountState").document("geuttunReset").get(com.google.firebase.firestore.Source.SERVER).await()
+        }
+        return snapshot.getTimestamp("resetAt")?.toDate()?.time
     }
 
     override suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String) = write {
@@ -132,7 +156,9 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
         // A receipt per queue entry, committed with the memo, makes a retry after a lost reply a no-op while a
         // second, identical line typed on purpose (another entry) is still added.
         val receipt = user(uid).collection(RECEIPTS).document(actionId)
+        val pinned = coroutineContext[ResetGuard]
         db.runTransaction { transaction ->
+            guardReset(transaction, uid, pinned)
             if (transaction.get(receipt).exists()) return@runTransaction null
             val snapshot = transaction.get(ref)
             if (!snapshot.exists()) throw PermanentWidgetError("메모가 삭제되었습니다.")
@@ -148,12 +174,25 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
 
     private fun workspace(uid: String) = user(uid).collection("habitTracker").document("workspace")
 
+    /**
+     * Inside a write's transaction: refuses the write when the server's 그뚠 reset is newer than the generation pinned on
+     * the queued write ([ResetGuard]); the read joins the transaction, so a reset committed after it aborts the commit.
+     * Writes without a guard (none today) are not checked.
+     */
+    private fun guardReset(transaction: com.google.firebase.firestore.Transaction, uid: String, guard: ResetGuard?) {
+        if (guard == null) return
+        val resetAt = transaction.get(user(uid).collection("accountState").document("geuttunReset"))
+            .getTimestamp("resetAt")?.toDate()?.time
+        if (PendingAction.predates(guard.pinned, resetAt)) throw GeuttunResetPending(resetAt!!)
+    }
+
     private suspend fun write(block: suspend () -> Unit) {
         try {
             timed(WRITE_TIMEOUT) { block() }
         } catch (error: FirebaseFirestoreException) {
-            if (error.code in PERMANENT) throw PermanentWidgetError(error.message ?: error.code.name)
+            (error.cause as? GeuttunResetPending)?.let { throw it }
             (error.cause as? PermanentWidgetError)?.let { throw it }
+            if (error.code in PERMANENT) throw PermanentWidgetError(error.message ?: error.code.name)
             throw error
         }
     }

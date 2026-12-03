@@ -14,6 +14,9 @@ public class MainActivity extends BridgeActivity {
     /** The retired 오늘 습관 widget's notice: the habit tracker. */
     public static final String OPEN_HABITS = "com.propig.app.OPEN_HABITS";
     public static final String HABITS_PATH = "/habit-tracker";
+    /** Account deletion (Play policy): the launcher shortcut opens the deletion screen inside the app. */
+    public static final String OPEN_ACCOUNT_DELETION = "com.propig.app.OPEN_ACCOUNT_DELETION";
+    public static final String ACCOUNT_DELETION_PATH = "/propig/account-deletion";
     private final FirebaseAuth.AuthStateListener habitAccountChanged = ignored -> com.propig.app.widget.GeuttunWidgets.nativeAuthChanged(this);
 
     @Override public void onStart() {
@@ -46,6 +49,7 @@ public class MainActivity extends BridgeActivity {
         if (intent == null || bridge == null) return;
         if (OPEN_MARKET.equals(intent.getAction())) bridge.getWebView().loadUrl(marketUrl(bridge.getAppUrl()));
         else if (OPEN_HABITS.equals(intent.getAction())) bridge.getWebView().loadUrl(habitsUrl(bridge.getAppUrl()));
+        else if (OPEN_ACCOUNT_DELETION.equals(intent.getAction())) bridge.getWebView().loadUrl(appPath(bridge.getAppUrl(), ACCOUNT_DELETION_PATH));
     }
 
     /** The market screen on the app's own web origin (never another host). */
@@ -58,7 +62,8 @@ public class MainActivity extends BridgeActivity {
         return appPath(appUrl, HABITS_PATH);
     }
 
-    private static String appPath(String appUrl, String path) {
+    /** [path] on the app's own web origin (never another host). */
+    public static String appPath(String appUrl, String path) {
         return Uri.parse(appUrl).buildUpon().encodedPath(path).clearQuery().fragment(null).build().toString();
     }
 }

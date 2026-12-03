@@ -1,0 +1,62 @@
+name: Account deletion emulator
+
+# Account deletion (docs/account-deletion.md) on isolated Auth, Firestore, Storage and Functions emulators with
+# synthetic users: both scopes, refusal without a recent re-authentication, account binding, the write lock, claim
+# versus drain, late AI results, a failure in the middle and the rerun, Auth deleted before the last save, lease
+# ownership, duplicate requests, allow-listed retained records, other users untouched, admin content authors, the
+# full post-deletion sweep, the retention purge and the Firestore rules. No secrets, no Firebase project
+# (demo-propig-account-deletion on 127.0.0.1).
+on:
+  pull_request:
+    paths:
+      - 'functions/src/accountDeletion*.ts'
+      - 'functions/src/videoStudio/processor.ts'
+      - 'functions/src/api/hostingGenerationRoutes.ts'
+      - 'src/app/propig/_lib/geuttunLocalData.ts'
+      - 'src/app/propig/_lib/geuttunResetGuard.ts'
+      - 'scripts/verify-geuttun-local-cleanup.mjs'
+      - 'functions/src/shared/accountDeletionCatalog.ts'
+      - 'functions/src/firestore.ts'
+      - 'functions/package-lock.json'
+      - 'firestore.rules'
+      - 'storage.rules'
+      - 'scripts/run-account-deletion-emulator.mjs'
+      - 'scripts/verify-account-deletion-emulator.mjs'
+      - '.github/workflows/account-deletion-emulator.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: account-deletion-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: Account deletion on emulators
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix functions
+          npm run build --prefix functions
+          npm install --global firebase-tools@15.37.0
+      - name: Browser-side cleanup scope and reset generation
+        run: node scripts/verify-geuttun-local-cleanup.mjs
+      - name: Deletion checks on emulators
+        run: node scripts/run-account-deletion-emulator.mjs

@@ -16,6 +16,8 @@ import {
     requireMethod,
     requireUser,
 } from './hostingCommon';
+import { readDeletionLock } from '../accountDeletionLock';
+import { AI_RESULT_CLEANUPS_COLLECTION, aiCostLedgerId, aiResultCleanupId } from '../aiCostLedger';
 import { enforceUserRateLimit, fetchExternalHttpUrl, normalizeExternalHttpUrl } from './security';
 import { getHostingAiRuntime, runOpenRouterText } from './hostingAiRuntime';
 import { db } from '../firestore';
@@ -230,6 +232,8 @@ async function reserveImageOperation(uid: string, payload: z.infer<typeof Genera
     const reservedUsd = (payload.numberOfImages || 1) * IMAGE_RESERVED_USD_PER_OUTPUT;
     const durableCached = await db.runTransaction(async (transaction): Promise<ImageGenerationResponse | { chunkCount: number } | { storagePath: string; sha256: string } | null> => {
         const snapshot = await transaction.get(reference);
+        // Same transaction as the account deletion lock: no new reservation once the deletion has started.
+        if (await readDeletionLock(db, uid, transaction) === 'account') throw new ApiError(423, '계정 삭제가 진행 중입니다.');
         const data = snapshot.data() || {};
         if (data.requestFingerprint && data.requestFingerprint !== fingerprint) {
             throw new ApiError(409, '같은 operationId를 다른 이미지 요청에 사용할 수 없습니다.');
@@ -311,14 +315,36 @@ async function reserveImageOperation(uid: string, payload: z.infer<typeof Genera
     return { key, cached: durableCached };
 }
 
-async function finishImageOperation(key: string, status: 'completed' | 'failed' | 'uncertain', response?: ImageGenerationResponse) {
+/** Checks only: run between the steps of finishImageOperation (a hook that throws stands for a killed process). */
+type FinishTestHooks = { afterPrecheck?: () => Promise<void>; afterContent?: () => Promise<void>; beforeDiscardCleanup?: () => Promise<void> };
+
+async function finishImageOperation(key: string, status: 'completed' | 'failed' | 'uncertain', generated?: ImageGenerationResponse, hooks: FinishTestHooks = {}) {
+    // A late result for an account being deleted (or a reservation the deletion already moved to the cost ledger)
+    // settles the cost only: no result, chunks, file or memory cache (docs/account-deletion.md). The final transaction
+    // decides; content written before it is removed again when the lock or the move happened in between.
+    const reservation = await db.collection('aiOperationReservations').doc(key).get();
+    const response = !reservation.exists || await readDeletionLock(db, reservation.get('uid')) === 'account' ? undefined : generated;
+    await hooks.afterPrecheck?.();
     const serializedResponse = response ? Buffer.from(JSON.stringify(response), 'utf8') : null;
     const responseBytes = serializedResponse?.byteLength || 0;
     const durableResult = status === 'completed' && response && responseBytes <= IMAGE_DURABLE_RESULT_MAX_BYTES ? response : undefined;
     let resultChunkCount = 0;
     let resultStoragePath = '';
     let resultSha256 = '';
-    if (status === 'completed' && response && responseBytes > IMAGE_DURABLE_RESULT_MAX_BYTES && responseBytes <= IMAGE_DURABLE_CHUNKED_MAX_BYTES) {
+    // Content stored outside the final transaction gets a durable clean-up record first (aiResultCleanups), so a
+    // lock or move found by that transaction, or a process killed in between, never leaves chunks or a file behind.
+    const operationPath = db.collection('aiOperationReservations').doc(key).path;
+    const cleanupReference = db.collection(AI_RESULT_CLEANUPS_COLLECTION).doc(aiResultCleanupId(operationPath));
+    const writesChunks = status === 'completed' && !!response && responseBytes > IMAGE_DURABLE_RESULT_MAX_BYTES && responseBytes <= IMAGE_DURABLE_CHUNKED_MAX_BYTES;
+    const writesFile = status === 'completed' && !!serializedResponse && responseBytes > IMAGE_DURABLE_CHUNKED_MAX_BYTES && responseBytes <= IMAGE_DURABLE_STORAGE_MAX_BYTES;
+    if (writesChunks || writesFile) {
+        await cleanupReference.set({
+            reservationPath: operationPath, chunks: writesChunks,
+            storagePath: writesFile ? `ai-operation-results/${createHash('sha256').update(key).digest('hex')}.json.gz` : null,
+            createdAt: new Date(),
+        });
+    }
+    if (writesChunks && response) {
         const encoded = Buffer.from(JSON.stringify(response), 'utf8').toString('base64');
         const chunks = Array.from({ length: Math.ceil(encoded.length / IMAGE_DURABLE_CHUNK_BYTES) }, (_, index) => encoded.slice(index * IMAGE_DURABLE_CHUNK_BYTES, (index + 1) * IMAGE_DURABLE_CHUNK_BYTES));
         const batch = db.batch();
@@ -328,7 +354,7 @@ async function finishImageOperation(key: string, status: 'completed' | 'failed' 
         resultChunkCount = chunks.length;
         resultSha256 = createHash('sha256').update(serializedResponse!).digest('hex');
     }
-    if (status === 'completed' && serializedResponse && responseBytes > IMAGE_DURABLE_CHUNKED_MAX_BYTES && responseBytes <= IMAGE_DURABLE_STORAGE_MAX_BYTES) {
+    if (writesFile && serializedResponse) {
         resultSha256 = createHash('sha256').update(serializedResponse).digest('hex');
         resultStoragePath = `ai-operation-results/${createHash('sha256').update(key).digest('hex')}.json.gz`;
         await admin.storage().bucket().file(resultStoragePath).save(gzipSync(serializedResponse, { level: 6 }), {
@@ -344,34 +370,65 @@ async function finishImageOperation(key: string, status: 'completed' | 'failed' 
         }
         completedImageResults.set(key, { expiresAt: Date.now() + IMAGE_RESULT_CACHE_TTL_MS, response });
     }
+    await hooks.afterContent?.();
     const operationReference = db.collection('aiOperationReservations').doc(key);
-    await db.runTransaction(async (transaction) => {
+    const storedContent = resultChunkCount > 0 || !!resultStoragePath;
+    const metadata = generated?.metadata && typeof generated.metadata === 'object'
+        ? generated.metadata as Record<string, unknown>
+        : {};
+    const outcome = await db.runTransaction(async (transaction): Promise<'keep' | 'discard'> => {
         const operationSnapshot = await transaction.get(operationReference);
+        if (!operationSnapshot.exists) {
+            // Moved to the cost ledger by an account deletion: settle the moved entry once, nothing else.
+            const ledgerReference = db.collection('aiCostLedger').doc(aiCostLedgerId(operationReference.path));
+            const entry = await transaction.get(ledgerReference);
+            const entryData = entry.data() || {};
+            if (entry.exists && entryData.budgetSettled !== true && entryData.status !== 'reconciled') {
+                const reportedCost = Number(metadata.costUsd);
+                const reserved = Math.max(0, Number(entryData.reservedUsd) || 0);
+                transaction.update(ledgerReference, {
+                    status, budgetSettled: true, lateSettledAt: new Date(),
+                    chargedUsd: status === 'failed' ? 0 : Number.isFinite(reportedCost) && reportedCost >= 0 ? reportedCost : reserved,
+                });
+            }
+            return 'discard';
+        }
         const operation = operationSnapshot.data() || {};
         // An old finisher may arrive after manual review; never overwrite that terminal fence.
-        if (operation.status === 'reconciled' || operation.costReconciliation) return;
+        if (operation.status === 'reconciled' || operation.costReconciliation) return 'keep';
+        const deleting = await readDeletionLock(db, operation.uid, transaction) === 'account';
         if (operation.budgetSettled) {
+            if (deleting) {
+                transaction.set(operationReference, { status, updatedAt: new Date() }, { merge: true });
+                return 'discard';
+            }
+            // Kept: the reservation now records the content (its own deletion removes it), so the record goes.
+            if (storedContent) transaction.delete(cleanupReference);
             transaction.set(operationReference, { status, ...(durableResult ? { result: durableResult } : {}), ...(resultChunkCount ? { resultChunkCount, resultSha256 } : {}), ...(resultStoragePath ? { resultStoragePath, resultSha256 } : {}), ...(resultChunkCount || resultStoragePath ? { resultExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) } : {}), updatedAt: new Date() }, { merge: true });
-            return;
+            return 'keep';
         }
         const reservedUsd = Math.max(0, Number(operation.reservedUsd) || 0);
+        const reportedCost = Number(metadata.costUsd);
+        const chargedUsd = status === 'failed'
+            ? 0
+            : Number.isFinite(reportedCost) && reportedCost >= 0 ? reportedCost : reservedUsd;
+        if (deleting) {
+            // The cost stays on the reservation, which the deletion moves to the ledger. The daily budget is left alone:
+            // the deletion may already have moved it, and a merge here would recreate it without its uid.
+            transaction.set(operationReference, { status, budgetSettled: true, chargedUsd, updatedAt: new Date() }, { merge: true });
+            return 'discard';
+        }
         const budgetDate = typeof operation.budgetDate === 'string' ? operation.budgetDate : imageBudgetDate();
         const uid = typeof operation.uid === 'string' ? operation.uid : '';
         const budgetReference = db.collection('aiDailyBudgets').doc(imageBudgetKey(uid, budgetDate));
         const budgetSnapshot = await transaction.get(budgetReference);
         const budget = budgetSnapshot.data() || {};
-        const metadata = response?.metadata && typeof response.metadata === 'object'
-            ? response.metadata as Record<string, unknown>
-            : {};
-        const reportedCost = Number(metadata.costUsd);
-        const chargedUsd = status === 'failed'
-            ? 0
-            : Number.isFinite(reportedCost) && reportedCost >= 0 ? reportedCost : reservedUsd;
         transaction.set(budgetReference, {
             reservedUsd: Math.max(0, (Number(budget.reservedUsd) || 0) - reservedUsd),
             spentUsd: Math.max(0, Number(budget.spentUsd) || 0) + chargedUsd,
             updatedAt: new Date(),
         }, { merge: true });
+        if (storedContent) transaction.delete(cleanupReference);
         transaction.set(operationReference, {
             status,
             ...(durableResult ? { result: durableResult } : {}),
@@ -382,7 +439,19 @@ async function finishImageOperation(key: string, status: 'completed' | 'failed' 
             chargedUsd,
             updatedAt: new Date(),
         }, { merge: true });
+        return 'keep';
     });
+    if (outcome === 'discard') {
+        // Content this call stored before the final check (the lock or the move came in between). The clean-up record
+        // stays until both are gone, so a failure here is finished by the hourly maintenance.
+        completedImageResults.delete(key);
+        if (storedContent) {
+            await hooks.beforeDiscardCleanup?.();
+            if (resultChunkCount) await db.recursiveDelete(operationReference.collection('resultChunks'));
+            if (resultStoragePath) await admin.storage().bucket().file(resultStoragePath).delete({ ignoreNotFound: true });
+            await cleanupReference.delete();
+        }
+    }
 }
 
 async function readReferenceResponse(response: globalThis.Response): Promise<Buffer> {
@@ -1492,3 +1561,6 @@ export async function handleGenerateProjectBoardContent(req: Request, res: Respo
         content: { [responseKey]: html },
     });
 }
+
+/** For scripts/verify-account-deletion-emulator.mjs: late results while an account is being deleted. */
+export const accountDeletionTestHooks = { finishImageOperation, reserveImageOperation };

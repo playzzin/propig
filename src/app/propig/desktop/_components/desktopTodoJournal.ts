@@ -4,12 +4,17 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SnapshotMetadata } from 'firebase/firestore';
 import { auth, ensureFirestorePersistence } from '@/firebase/config';
 import {
+  applyGeuttunReset, assertQueuedGeneration, discardForReset, geuttunResetPath, GeuttunResetPending, predatesReset,
+  queuedResetGeneration,
+} from '../../_lib/geuttunResetGuard';
+import {
   readTodoWidgetCache, setTodoWidgetCacheRevoked, todoWidgetCacheRevoked, todoListService,
   type DesktopTodoChange, type DesktopTodoResult, type TodoCategoryOption, type TodoTask,
 } from '@/services/todoListService';
 
 type Lists = { tasks: TodoTask[]; categories: TodoCategoryOption[] };
-type Entry = { sequence: number; change: DesktopTodoChange };
+// resetGen: the 그뚠 reset generation this browser had applied when the change was queued (geuttunResetGuard).
+type Entry = { sequence: number; change: DesktopTodoChange; resetGen?: number | null };
 type Conflict = Entry & { dependentTasks?: TodoTask[] };
 type Journal = Lists & {
   version: 1; clientId: string; sequence: number; revision: number; verifiedAt: number | null; revoked: boolean;
@@ -131,7 +136,7 @@ function apply(lists: Lists, change: DesktopTodoChange) {
 function append(state: Journal, uid: string | null, change: DesktopTodoChange) {
   if (state.revoked) throw new Error('계정 접근 권한을 확인해 주세요.');
   if (uid === null) apply(state, change);
-  else state.pending.push({ sequence: ++state.sequence, change });
+  else state.pending.push({ sequence: ++state.sequence, change, resetGen: queuedResetGeneration(uid) });
 }
 
 export function storeDesktopTodo(uid: string | null, change: DesktopTodoChange) {
@@ -253,12 +258,32 @@ function startSync(uid: string, signal: AbortSignal, report: (connection: Connec
     try {
       while (requested && active()) {
         requested = false;
+        const queued = await access(uid).catch(error => { diskFailure(); throw error; });
+        if (!active() || queued.revoked) break;
+        if (!queued.pending.length) continue;
+        // Changes queued before a 그뚠 reset (그뚠 데이터만 지우기) are never replayed (geuttunResetGuard). After the
+        // check the journal is read again: what was read before it may already be discarded.
+        if (await applyGeuttunReset(uid, () => queued.pending.length > 0)) break;
         const state = await access(uid).catch(error => { diskFailure(); throw error; });
         const next = state.pending[0];
         if (!active() || state.revoked) break;
         if (!next) continue;
         report('sending');
-        const result = await todoListService.replayDesktopChange(uid, state.clientId, next.sequence, next.change, active);
+        let result: Awaited<ReturnType<typeof todoListService.replayDesktopChange>>;
+        try {
+          result = await todoListService.replayDesktopChange(uid, state.clientId, next.sequence, next.change, active,
+            { path: geuttunResetPath(uid), assert: resetAt => assertQueuedGeneration(uid, resetAt, next.resetGen) });
+        } catch (error) {
+          if (!(error instanceof GeuttunResetPending)) throw error;
+          // Applied already in another window: only changes pinned before the reset go; later ones stay queued.
+          await discardForReset(uid, error.resetAt, resetAt => access(uid, record => {
+            const before = record.pending.length + record.conflicts.length;
+            record.pending = record.pending.filter(entry => !predatesReset(entry.resetGen, resetAt));
+            record.conflicts = record.conflicts.filter(entry => !predatesReset(entry.resetGen, resetAt));
+            return record.pending.length + record.conflicts.length !== before;
+          }).then(() => undefined));
+          break;
+        }
         if (!active()) break;
         await access(uid, record => active() && acknowledge(record, next, result))
           .catch(error => { diskFailure(); throw error; });

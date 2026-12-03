@@ -32,8 +32,16 @@ const stubs = {
   `,
   'firebase/firestore': `
     export const doc = (_db, ...parts) => parts.join('/');
+    // 그뚠 reset generation (users/{uid}/accountState/geuttunReset), read before any upload.
+    // window.markerLandsLater: the reset lands after the pass's check, so only the write transaction sees it.
+    export async function getDocFromServer(key) {
+      if (window.markerLandsLater && key.endsWith('/geuttunReset')) return { exists: () => false, get: () => undefined };
+      return { exists: () => window.cloud.has(key), get: field => window.cloud.get(key)?.[field] };
+    }
     export const serverTimestamp = () => Date.now();
+    // window.beforeTx: runs once before the next transaction (another tab acting after this tab read its queue).
     export async function runTransaction(_db, run) {
+      if (window.beforeTx) { const hook = window.beforeTx; window.beforeTx = null; await hook(); }
       const result = await run({
         get: async key => ({ exists: () => window.cloud.has(key), data: () => window.cloud.get(key) }),
         set(key, value) { window.cloud.set(key, value); window.writes.push([key, value]); },
@@ -250,6 +258,119 @@ async function concurrentEdits(page, peer) {
   assert.deepEqual(final, [true, '이 PC의 변경', '원격 기기의 변경', '이 PC의 변경']);
 }
 
+/** Memos queued before a newer 그뚠 reset are dropped, never uploaded (geuttunResetGuard). */
+async function resetFlow(page) {
+  const result = await page.evaluate(async () => {
+    const j = window.journal;
+    window.account.currentUser = { uid: 'reset-user' };
+    const note = { ...j.newLocalMemo('before-reset'), content: '원본' };
+    await j.cacheRemoteMemos('reset-user', [note], () => true);
+    await j.changeLocalMemo('reset-user', note, { content: '리셋 전 메모' });
+    const queued = j.readLocalMemos('reset-user').filter(row => row.pending).length;
+    window.cloud.set('users/reset-user/accountState/geuttunReset', { resetAt: { toMillis: () => Date.now() } });
+    const before = window.writes.length;
+    await j.syncLocalMemos('reset-user', () => true);
+    return { queued, wrote: window.writes.length - before, left: j.readLocalMemos('reset-user').length };
+  });
+  assert.deepEqual(result, { queued: 1, wrote: 0, left: 0 });
+}
+
+/** A reset that lands after the pass's check is caught inside the write transaction: nothing uploads, the queue goes. */
+async function lateResetFlow(page) {
+  const result = await page.evaluate(async () => {
+    const j = window.journal;
+    window.account.currentUser = { uid: 'late-reset-user' };
+    const note = { ...j.newLocalMemo('late-reset'), content: '원본' };
+    await j.cacheRemoteMemos('late-reset-user', [note], () => true);
+    await j.changeLocalMemo('late-reset-user', note, { content: '검사 뒤 리셋' });
+    const queued = j.readLocalMemos('late-reset-user').filter(row => row.pending).length;
+    window.cloud.set('users/late-reset-user/accountState/geuttunReset', { resetAt: { toMillis: () => Date.now() } });
+    window.markerLandsLater = true;
+    const before = window.writes.length;
+    await j.syncLocalMemos('late-reset-user', () => true);
+    window.markerLandsLater = false;
+    return { queued, wrote: window.writes.length - before, left: j.readLocalMemos('late-reset-user').length };
+  });
+  assert.deepEqual(result, { queued: 1, wrote: 0, left: 0 });
+}
+
+/** Another tab applied the reset after this tab's check but before its write: the old queued row is still refused. */
+/** A row written by an older version (no resetGen) is the oldest generation, whatever another tab applied since. */
+async function legacyRowFlow(page) {
+  const result = await page.evaluate(async () => {
+    const j = window.journal, uid = 'legacy-row-user';
+    window.account.currentUser = { uid };
+    const note = { ...j.newLocalMemo('legacy-row'), content: '원본' };
+    // The memo exists on the server, so an old row that slips through really is uploaded.
+    window.cloud.set('users/' + uid + '/stickyNotes/legacy-row', { content: '원본', color: 'sun', isArchived: false, isPinned: false });
+    await j.cacheRemoteMemos(uid, [note], () => true);
+    await j.changeLocalMemo(uid, note, { content: '이전 버전이 남긴 편집' });
+    const key = 'geuttun-local-memo:v1:account:' + encodeURIComponent(uid) + ':legacy-row';
+    const row = JSON.parse(localStorage.getItem(key));
+    delete row.resetGen; // as an older version stored it
+    localStorage.setItem(key, JSON.stringify(row));
+    const resetAt = Date.now();
+    window.cloud.set('users/' + uid + '/accountState/geuttunReset', { resetAt: { toMillis: () => resetAt } });
+    window.markerLandsLater = true;
+    localStorage.setItem('geuttun-reset-seen:v1:' + encodeURIComponent(uid), String(resetAt)); // another tab applied it
+    const before = window.writes.length;
+    await j.syncLocalMemos(uid, () => true);
+    window.markerLandsLater = false;
+    return { wrote: window.writes.length - before, left: j.readLocalMemos(uid).filter(row => row.pending).length };
+  });
+  assert.deepEqual(result, { wrote: 0, left: 0 });
+}
+
+/** Refusing an old edit after another tab applied the reset keeps the edits that tab queued after it. */
+async function keepNewEditsFlow(page) {
+  const result = await page.evaluate(async () => {
+    const j = window.journal, uid = 'keep-new-user';
+    window.account.currentUser = { uid };
+    const old = { ...j.newLocalMemo('old-edit'), content: '원본' };
+    await j.cacheRemoteMemos(uid, [old], () => true);
+    await j.changeLocalMemo(uid, old, { content: '리셋 전 편집' });
+    const resetAt = Date.now();
+    window.markerLandsLater = true;
+    // After this tab read its queue: the other tab applies the reset (clears, records it) and writes a new memo.
+    window.beforeTx = async () => {
+      window.cloud.set('users/' + uid + '/accountState/geuttunReset', { resetAt: { toMillis: () => resetAt } });
+      localStorage.removeItem('geuttun-local-memo:v1:account:' + encodeURIComponent(uid) + ':old-edit');
+      localStorage.setItem('geuttun-reset-seen:v1:' + encodeURIComponent(uid), String(resetAt));
+      await j.changeLocalMemo(uid, j.newLocalMemo('new-edit'), { content: '리셋 뒤 새 메모' }, { creating: true });
+    };
+    const before = window.writes.length;
+    await j.syncLocalMemos(uid, () => true);
+    const kept = j.readLocalMemos(uid).filter(row => row.pending).map(row => row.note.id);
+    const wroteOld = window.writes.length - before;
+    window.markerLandsLater = false;
+    await j.syncLocalMemos(uid, () => true);
+    return { wroteOld, kept, uploadedNew: window.writes.some(([key]) => key.endsWith('/stickyNotes/new-edit')) };
+  });
+  assert.deepEqual(result, { wroteOld: 0, kept: ['new-edit'], uploadedNew: true });
+}
+
+async function otherTabResetFlow(page) {
+  const result = await page.evaluate(async () => {
+    const j = window.journal;
+    window.account.currentUser = { uid: 'tab-reset-user' };
+    const note = { ...j.newLocalMemo('tab-reset'), content: '원본' };
+    await j.cacheRemoteMemos('tab-reset-user', [note], () => true);
+    await j.changeLocalMemo('tab-reset-user', note, { content: '다른 탭 리셋 전 편집' });
+    const queued = j.readLocalMemos('tab-reset-user').filter(row => row.pending).length;
+    const resetAt = Date.now();
+    window.cloud.set('users/tab-reset-user/accountState/geuttunReset', { resetAt: { toMillis: () => resetAt } });
+    // This tab's pass check ran before the reset (marker not visible to it); the other tab then recorded the new
+    // generation as applied in the shared storage.
+    window.markerLandsLater = true;
+    localStorage.setItem('geuttun-reset-seen:v1:' + encodeURIComponent('tab-reset-user'), String(resetAt));
+    const before = window.writes.length;
+    await j.syncLocalMemos('tab-reset-user', () => true);
+    window.markerLandsLater = false;
+    return { queued, wrote: window.writes.length - before, left: j.readLocalMemos('tab-reset-user').length };
+  });
+  assert.deepEqual(result, { queued: 1, wrote: 0, left: 0 });
+}
+
 async function main() {
   const assets = await bundle();
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'propig-local-memo-'));
@@ -263,8 +384,13 @@ async function main() {
     await offlineClose(await open(context, assets, errors), guest);
     await accountFlow(await open(context, assets, errors), context);
     await concurrentEdits(await open(context, assets, errors), await open(context, assets, errors));
+    await resetFlow(await open(context, assets, errors));
+    await lateResetFlow(await open(context, assets, errors));
+    await otherTabResetFlow(await open(context, assets, errors));
+    await legacyRowFlow(await open(context, assets, errors));
+    await keepNewEditsFlow(await open(context, assets, errors));
     assert.deepEqual(errors, []);
-    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits and protected conflict copies.');
+    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits, protected conflict copies and no upload of memos queued before a 그뚠 reset (also when the reset lands after the pass check, or another tab applied it first: the write transaction compares with the generation pinned on the edit; a row from an older version counts as the oldest; edits another tab queued after the reset stay).');
   } finally {
     if (context) await context.close();
     if (path.dirname(directory) === path.resolve(os.tmpdir()) && path.basename(directory).startsWith('propig-local-memo-')) {

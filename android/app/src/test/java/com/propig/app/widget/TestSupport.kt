@@ -33,6 +33,8 @@ class FakeSource : WidgetDataSource {
     var loseNextReply = false
     /** The next write answers only after this many ms (virtual time under runTest). */
     var writeDelay = 0L
+    /** Runs after each applied todo toggle (another device acting while this queue drains). */
+    var afterWrite: (() -> Unit)? = null
 
     private fun network() { if (offline) throw IOException("offline") }
 
@@ -66,6 +68,7 @@ class FakeSource : WidgetDataSource {
         if (taskId in missing) throw PermanentWidgetError("deleted")
         writes += "todo:$taskId:$dateKey:$done"
         tasks.replaceAll { if (it.id == taskId) it.copy(completed = if (done) it.completed + dateKey else it.completed - dateKey) else it }
+        afterWrite?.invoke()
     }
 
     override suspend fun createTodo(uid: String, taskId: String, title: String, date: String) {
@@ -88,6 +91,10 @@ class FakeSource : WidgetDataSource {
         receipts += actionId
         reply()
     }
+
+    /** `accountState/geuttunReset.resetAt`; null until a test resets 그뚠 data. */
+    var resetAt: Long? = null
+    override suspend fun geuttunResetAt(uid: String): Long? = network().let { resetAt }
 }
 
 object TestGraph {
@@ -113,6 +120,8 @@ object TestGraph {
         source.watchlist = MarketLogic.watchlist(null); source.watchlistReads = 0; source.duringWatchlistRead = null
         source.watchlistRevision = 0; source.watchlistFromCache = false
         source.listForRead = null; source.readGate = null
+        source.resetAt = null
+        source.afterWrite = null
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }
         WidgetGraph.clock = { NOW }

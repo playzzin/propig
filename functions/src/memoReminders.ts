@@ -56,9 +56,12 @@ export async function saveMemoReminder(db: Firestore, uid: string, input: unknow
   }
   const ref = db.collection(MEMO_REMINDER_JOBS).doc(memoReminderId(uid, data.memoId));
   return db.runTransaction(async tx => {
-    const [previous, memo] = await Promise.all([
+    const [previous, memo, lock] = await Promise.all([
       tx.get(ref), tx.get(db.doc(`users/${uid}/stickyNotes/${data.memoId}`)),
+      // Account deletion (accountDeletionLocks, either scope): the reminder is 그뚠 data.
+      tx.get(db.doc(`accountDeletionLocks/${uid}`)),
     ]);
+    if (lock.exists) throw new HttpsError('failed-precondition', '그뚠 데이터 삭제가 진행 중입니다.', { reason: 'account-deletion' });
     const old = previous.data();
     if (old?.mutationId === data.mutationId) return { revision: old.revision as number, nextAt: old.nextAt ?? null, status: old.status as string };
     if (data.remindAt !== null && (data.remindAt <= now || data.remindAt > now + 366 * DAY)) {
@@ -90,6 +93,8 @@ export async function deliverMemoReminder(db: Firestore, jobId: string, now: num
     const job = current.data;
     if (job.userId !== parsed.data.userId || jobId !== memoReminderId(job.userId, job.memoId)) return false;
     const memo = await tx.get(db.doc(`users/${job.userId}/stickyNotes/${job.memoId}`));
+    // An account being deleted gets no new notification; the deletion removes the job.
+    if ((await tx.get(db.doc(`accountDeletionLocks/${job.userId}`))).exists) return false;
     if (!active || !memo.exists || memo.data()?.isArchived === true) {
       tx.update(ref, { status: 'unavailable', nextAt: FieldValue.delete(), updatedAt: now });
       return false;

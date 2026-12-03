@@ -24,6 +24,9 @@ interface DashboardWidgetPlugin {
   // Android 1.2.0+ (Glance widgets). Older native hosts reject these and the callers fall back.
   device?(options: { uid: string; deviceId?: string }): Promise<NativeAndroidDevice>;
   signOut?(options: { uid: string | null }): Promise<void>;
+  // Android hosts with account deletion (docs/account-deletion-device-contract.md). Older hosts reject it.
+  forgetAccount?(options: { uid: string }): Promise<{ cleared: boolean }>;
+  signOutAccount?(options: { uid: string }): Promise<{ signedOut: boolean }>;
   // Android hosts with the 관심 종목 widget. Older hosts reject it.
   publishMarket?(options: MobileMarketSnapshot & { uid: string }): Promise<void>;
 }
@@ -162,4 +165,55 @@ export async function prepareMobileWidgetSignOut(uid: string | null): Promise<vo
   } catch {
     // An older native host has no signOut; setAccount(null) still clears the widgets.
   }
+}
+
+/**
+ * After an account deletion the user agreed to: removes [uid]'s widget caches, queued writes, per-widget selections,
+ * remote-settings journal, device ID and FCM token from this phone (GeuttunWidgets.forgetAccount). Resolves false
+ * when the host is older than the account deletion release (Capacitor proxies accept any method name, so an
+ * older host shows up as a rejected call, not a missing method).
+ */
+export async function forgetMobileAccountData(uid: string): Promise<boolean> {
+  if (getDashboardPlatform() !== 'android' || !uid) return false;
+  try {
+    await loadPlugin();
+    if (!plugin?.forgetAccount) return false;
+    const result = await plugin.forgetAccount({ uid });
+    return result?.cleared === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Account deletion: signs the Android app's native Firebase session out only while it is still [uid]
+ * (GeuttunWidgets.signOutNativeAccount: the check and the sign-out run in one native call). Resolves null on another
+ * platform or an app version without it; the caller then uses its own check.
+ */
+export async function signOutNativeAccount(uid: string): Promise<boolean | null> {
+  if (getDashboardPlatform() !== 'android' || !uid) return null;
+  try {
+    await loadPlugin();
+    if (!plugin?.signOutAccount) return null;
+    return (await plugin.signOutAccount({ uid })).signedOut === true;
+  } catch (error) {
+    // Only an app version without the method falls back to the caller's own lookup (the accepted older-app path).
+    // Any other failure of the new method skips the native sign-out instead: a separate lookup and sign-out could end
+    // a session that changed meanwhile, while the deleted account's native session ends at its next token refresh
+    // anyway (USER_NOT_FOUND).
+    return isMissingNativeMethod(error) ? null : false;
+  }
+}
+
+/**
+ * Capacitor's answer for a method the installed app does not have (an app older than the call). An error code decides
+ * on its own: only `UNIMPLEMENTED` means the method is missing; any other code (`UNAVAILABLE` and the like) is a
+ * failure of a supported method, whatever its message says. Without a code, only wording that clearly says the method
+ * is not implemented counts; "not available" and similar wording can describe a passing outage and does not.
+ */
+export function isMissingNativeMethod(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && code !== '') return code === 'UNIMPLEMENTED';
+  const message = error instanceof Error ? error.message : String((error as { message?: unknown } | null)?.message ?? '');
+  return /\bnot implemented\b|\bunimplemented\b|\bno such method\b/i.test(message);
 }

@@ -3,6 +3,7 @@ import type { Request } from 'firebase-functions/v2/https';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { db } from '../firestore';
+import { AccountDeletionLockedError, assertNotDeleting } from '../accountDeletionLock';
 
 export { db };
 
@@ -93,16 +94,24 @@ function normalizePermissions(role: UserRole, value: unknown, claims: Record<str
 }
 
 export async function requireUser(req: Request): Promise<UserAuth> {
+    let decoded: admin.auth.DecodedIdToken;
     try {
-        const decoded = await admin.auth().verifyIdToken(parseBearerToken(req));
-        return {
-            uid: decoded.uid,
-            email: typeof decoded.email === 'string' ? decoded.email : undefined,
-        };
+        decoded = await admin.auth().verifyIdToken(parseBearerToken(req));
     } catch (error) {
         if (error instanceof ApiError) throw error;
         throw new ApiError(401, 'The provided auth token is invalid.');
     }
+    // An account being deleted (accountDeletionLocks) cannot start work or write through any hosted API route.
+    try {
+        await assertNotDeleting(db, decoded.uid);
+    } catch (error) {
+        if (error instanceof AccountDeletionLockedError) throw new ApiError(423, error.message);
+        throw error;
+    }
+    return {
+        uid: decoded.uid,
+        email: typeof decoded.email === 'string' ? decoded.email : undefined,
+    };
 }
 
 export async function requireAccess(

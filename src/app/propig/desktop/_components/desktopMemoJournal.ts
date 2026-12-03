@@ -3,6 +3,10 @@ import { z } from 'zod';
 import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
 import { StickyNoteColorSchema, StickyNoteSchema, type StickyNote } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH } from '@/utils/smartMemo';
+import {
+  applyGeuttunReset, assertQueuedGeneration, discardForReset, geuttunResetPath, GeuttunResetPending, predatesReset,
+  queuedResetGeneration,
+} from '../../_lib/geuttunResetGuard';
 
 export const memoJournalChanged = 'geuttun-local-memos-changed';
 const fields = ['content', 'color', 'isArchived', 'isPinned'] as const;
@@ -12,6 +16,8 @@ const stateSchema = z.object({ content: z.string(), color: StickyNoteColorSchema
 const rowSchema = z.object({
   note: StickyNoteSchema, base: stateSchema.nullable(), revision: z.string(),
   pending: z.boolean(), conflict: z.boolean(), recovery: z.boolean().optional(), awaitingPresence: z.boolean().optional(),
+  // 그뚠 reset generation pinned when the row first became pending (geuttunResetGuard); kept until it is sent.
+  resetGen: z.number().nullable().optional(),
 });
 export type MemoRow = z.infer<typeof rowSchema>;
 type NoteState = z.infer<typeof stateSchema>;
@@ -49,8 +55,11 @@ export function readLocalMemos(uid: string): MemoRow[] {
   return rows;
 }
 
-function put(uid: string, row: MemoRow) {
-  const key = keyFor(uid, row.note.id);
+function put(uid: string, input: MemoRow) {
+  const key = keyFor(uid, input.note.id);
+  // A pending row keeps the generation it was first queued under; a row that is not pending has none.
+  const row: MemoRow = { ...input, resetGen: input.pending
+    ? (input.resetGen !== undefined ? input.resetGen : queuedResetGeneration(uid)) : undefined };
   const value = JSON.stringify(rowSchema.parse(row));
   localStorage.setItem(key, value);
   if (localStorage.getItem(key) !== value) throw new Error('이 PC에 저장한 메모를 확인하지 못했습니다.');
@@ -118,7 +127,7 @@ export function changeLocalMemo(uid: string, previous: StickyNote, patch: Partia
     }
     const note = { ...(row?.note ?? previous), ...patch, updatedAt: updated.updatedAt };
     const next: MemoRow = { note, base: row?.base ?? null, revision: newRevision(), recovery: row?.recovery,
-      awaitingPresence: row ? row.awaitingPresence : !!uid,
+      awaitingPresence: row ? row.awaitingPresence : !!uid, resetGen: row?.pending ? (row.resetGen ?? null) : undefined, // an old row without a generation stays the oldest
       pending: !!uid && !row?.recovery &&
         (!!row?.pending || (row?.base ? !same(note, row.base) : !!note.content.trim())), conflict: !!row?.recovery };
     put(uid, next);
@@ -184,6 +193,9 @@ async function send(uid: string, row: MemoRow, authorized: () => boolean): Promi
   return runTransaction(db, async tx => {
     check();
     const snapshot = await tx.get(ref);
+    // Write-time generation check against the generation pinned when this edit was queued: a reset applied since
+    // (here or in another tab) aborts this write (GeuttunResetPending).
+    assertQueuedGeneration(uid, (await tx.get(doc(db, ...geuttunResetPath(uid)))).data()?.resetAt, row.resetGen);
     check();
     const desired = stateSchema.parse(row.note);
     if (!snapshot.exists()) {
@@ -215,8 +227,22 @@ async function send(uid: string, row: MemoRow, authorized: () => boolean): Promi
   });
 }
 
+/** Removes [uid]'s queued memo edits pinned before [resetAt]; edits queued after it (another tab) stay. */
+function dropMemosBeforeReset(uid: string, resetAt: number): Promise<void> {
+  return locked(uid, () => {
+    for (const row of readLocalMemos(uid)) {
+      if (!row.pending || !predatesReset(row.resetGen, resetAt)) continue;
+      localStorage.removeItem(keyFor(uid, row.note.id));
+      window.dispatchEvent(new CustomEvent(memoJournalChanged, { detail: uid }));
+    }
+  });
+}
+
 export async function syncLocalMemos(uid: string, authorized: () => boolean, retryId?: string): Promise<void> {
   if (!uid || !authorized() || !navigator.locks) return;
+  // Memos queued before a 그뚠 reset (그뚠 데이터만 지우기) are never uploaded; an unreadable generation means no upload now.
+  const reset = await applyGeuttunReset(uid, () => readLocalMemos(uid).some(row => row.pending)).catch(() => null);
+  if (reset !== false) return;
   await navigator.locks.request(prefix(uid) + 'sync', { ifAvailable: true }, async lock => {
     if (!lock || !authorized()) return;
     const pending = readLocalMemos(uid).filter(row => row.pending && (!row.conflict || retryId === row.note.id));
@@ -230,9 +256,13 @@ export async function syncLocalMemos(uid: string, authorized: () => boolean, ret
           if (!now) return;
           const note = { ...now.note, ...Object.fromEntries(fields.map(field =>
             [field, now.note[field] === row.note[field] ? base[field] : now.note[field]])) };
-          put(uid, { ...now, note, base, pending: !same(note, base), conflict: false });
+          put(uid, { ...now, note, base, pending: !same(note, base), conflict: false, resetGen: now.pending ? (now.resetGen ?? null) : undefined });
         });
       } catch (error) {
+        if (error instanceof GeuttunResetPending) {
+          await discardForReset(uid, error.resetAt, resetAt => dropMemosBeforeReset(uid, resetAt));
+          return;
+        }
         if (!(error instanceof MemoConflict)) throw error;
         await locked(uid, () => {
           if (!authorized()) return;

@@ -58,6 +58,23 @@ public final class DashboardWidgetPlugin extends Plugin {
         GeuttunWidgets.prepareSignOut(getContext(), call.getString("uid"), call::resolve);
     }
 
+    /**
+     * Account deletion: signs the native Firebase session out only while it is still {@code uid} (check and sign-out in
+     * one native call, src/contexts/AuthContext.tsx logoutAccount).
+     */
+    @PluginMethod public void signOutAccount(PluginCall call) {
+        boolean signedOut = GeuttunWidgets.signOutNativeAccount(call.getString("uid"));
+        call.resolve(new JSObject().put("signedOut", signedOut));
+    }
+
+    /** Account deletion, after the user agreed: clears this phone's data for the deleted account. */
+    @PluginMethod public void forgetAccount(PluginCall call) {
+        GeuttunWidgets.forgetAccount(getContext(), call.getString("uid"), cleared -> {
+            call.resolve(new JSObject().put("cleared", cleared.booleanValue()));
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
     private static boolean validCount(Integer done, Integer total) {
         return done != null && total != null && done >= 0 && done <= total;
     }

@@ -34,6 +34,11 @@ object DeviceIdentity {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("id.$uid", null)?.takeIf(HEX32::matches)
 
     internal fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** Account deletion: this install's device ID and push/sync bookkeeping for [uid]. */
+    fun forget(context: Context, uid: String) {
+        prefs(context).edit().remove("id.$uid").remove("push.$uid").remove("sync.$uid").commit()
+    }
 }
 
 /** One placed widget as reported to the account. Only the kind, size and display settings; no item IDs or text. */

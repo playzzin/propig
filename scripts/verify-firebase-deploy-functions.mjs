@@ -3,7 +3,7 @@
 //
 // 1. Every `--only functions:<name>` in the workflow is a function exported by functions/src/index.ts.
 //    A name that is not exported fails `firebase deploy`, after earlier steps may already have deployed.
-// 2. Every export of the modules in REQUIRED_MODULES (그뚠 widget push triggers and the schedule) is deployed.
+// 2. Every export of the modules in REQUIRED_MODULES (그뚠 widget push triggers and the schedule, account deletion) is deployed.
 //    The workflow deploys named functions only (docs/release-safety-boundaries.md), so a new trigger that is
 //    not listed would silently never reach production.
 //
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WORKFLOW = '.github/workflows/firebase-deploy.yml';
 const INDEX = 'functions/src/index.ts';
-const REQUIRED_MODULES = ['./triggers/geuttunWidgetPush'];
+const REQUIRED_MODULES = ['./triggers/geuttunWidgetPush', './accountDeletionFunctions'];
 
 const read = file => readFile(path.join(root, file), 'utf8');
 const failures = [];

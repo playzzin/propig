@@ -17,6 +17,12 @@ data class PendingAction(
     val text: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val attempts: Int = 0,
+    /**
+     * 그뚠 reset generation this install had applied for [uid] when the write was queued ([WidgetStore.enqueue]); null
+     * when none was applied, and for entries queued by a version before this field (both count as the oldest). A
+     * server reset newer than it means the write predates that reset: it is never sent.
+     */
+    val resetGen: Long? = null,
 ) {
     val scope: String
         get() = when (type) {
@@ -27,6 +33,7 @@ data class PendingAction(
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("uid", uid).put("type", type).put("target", target)
         .put("date", date).put("done", done).put("text", text).put("createdAt", createdAt).put("attempts", attempts)
+        .apply { if (resetGen != null) put("resetGen", resetGen) }
 
     companion object {
         const val TODO_TOGGLE = "todo-toggle"
@@ -38,7 +45,11 @@ data class PendingAction(
             json.getString("id"), json.getString("uid"), json.getString("type"), json.getString("target"),
             json.optString("date"), json.optBoolean("done"), json.optString("text"), json.optLong("createdAt"),
             json.optInt("attempts"),
+            if (json.has("resetGen") && !json.isNull("resetGen")) json.getLong("resetGen") else null,
         )
+
+        /** Whether a write pinned to [resetGen] predates the server's [resetAt] (null = never reset). */
+        fun predates(resetGen: Long?, resetAt: Long?): Boolean = resetAt != null && (resetGen == null || resetAt > resetGen)
     }
 }
 
@@ -145,6 +156,16 @@ class WidgetStore(context: Context) {
         true
     }
 
+    /**
+     * Sign-out of [uid]'s session [session] (captured when the sign-out started): forgets the owner and its data only
+     * while that is still the confirmed account and session. Another account (or a new sign-in of the same one) that
+     * was confirmed meanwhile keeps everything. Returns true when the owner was released.
+     */
+    fun releaseOwner(uid: String?, session: String?): Boolean = synchronized(LOCK) {
+        if (uid == null || owner() != uid || session() != session) return@synchronized false
+        setOwner(null)
+    }
+
     /** This sign-in's session ID (null for an account confirmed before sessions existed). Capture it with the uid. */
     fun session(): String? = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE).getString(SESSION, null)
 
@@ -167,6 +188,84 @@ class WidgetStore(context: Context) {
             }
             edit.commit()
         }
+    }
+
+    /**
+     * Account deletion (docs/account-deletion-device-contract.md), after the user agreed: removes everything this
+     * install keeps for [uid] — the confirmed account and its session when it is [uid], cached values, queued writes,
+     * per-widget selections, the remote-settings mirror and request journal, and widget theme overrides that account
+     * set. Opacity, sections and local themes of the placed widgets stay (they are not account data).
+     */
+    fun forgetAccount(uid: String) {
+        synchronized(LOCK) {
+            if (owner() == uid) {
+                app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE).edit().clear().commit()
+                clearAccountData()
+            }
+            val edit = config.edit()
+            for ((key, value) in config.all) {
+                if (key == "$REMOTE.device.$uid" || key == "$REMOTE.account.$uid" || key == RESET_SEEN + uid) {
+                    edit.remove(key)
+                } else if (key.startsWith(JOURNAL) && value is String) {
+                    val entry = runCatching { AppliedChange.fromJson(JSONObject(value)) }.getOrNull()
+                    if (entry?.uid == uid) edit.remove(key)
+                } else if (key.startsWith("w") && value is String) {
+                    val widget = runCatching { WidgetConfig.fromJson(JSONObject(value)) }.getOrNull() ?: continue
+                    if (widget.overrideUid == uid) {
+                        edit.putString(key, widget.copy(themeOverride = ThemeChoice(), overrideUid = null).toJson().toString())
+                    }
+                }
+            }
+            edit.commit()
+            writeQueue(readQueue().filterNot { it.uid == uid })
+        }
+    }
+
+    /**
+     * 그뚠 reset generation (docs/account-deletion-device-contract.md 2.2). [resetAt] is the server's (null = never
+     * reset). When it is newer than the last one this install applied, [uid]'s queued writes, request journal, caches and
+     * remote mirror are dropped (they predate the reset) and the generation is recorded; returns true then. An install
+     * that never saw a generation cannot tell old work from new, so it drops queued work rather than restoring deleted
+     * data; with nothing queued it only records the generation.
+     */
+    /** The 그뚠 reset generation this install applied for [uid] (null = none). Pinned on queued writes. */
+    fun seenReset(uid: String): Long? = config.getLong(RESET_SEEN + uid, 0L).takeIf { it > 0 }
+
+    /**
+     * A write found a server reset [resetAt] newer than its pinned generation. When this install has not applied that
+     * reset yet, this is [applyGeuttunReset]. When it has (another worker applied it meanwhile), only [uid]'s writes
+     * pinned before it are dropped: writes queued after the reset stay. Returns true when anything was dropped.
+     */
+    fun dropBeforeReset(uid: String, resetAt: Long): Boolean = synchronized(LOCK) {
+        val seen = seenReset(uid)
+        if (seen == null || seen < resetAt) return@synchronized applyGeuttunReset(uid, resetAt)
+        val queue = readQueue()
+        val kept = queue.filterNot { it.uid == uid && PendingAction.predates(it.resetGen, resetAt) }
+        if (kept.size == queue.size) return@synchronized false
+        writeQueue(kept)
+        true
+    }
+
+    fun applyGeuttunReset(uid: String, resetAt: Long?): Boolean = synchronized(LOCK) {
+        if (resetAt == null) return@synchronized false
+        val key = RESET_SEEN + uid
+        val seen = config.getLong(key, 0L).takeIf { it > 0 }
+        if (seen != null && seen >= resetAt) return@synchronized false
+        val queued = pending(uid).isNotEmpty() || journal(uid).isNotEmpty()
+        if (seen == null && !queued) {
+            config.edit().putLong(key, resetAt).commit()
+            return@synchronized false
+        }
+        writeQueue(readQueue().filterNot { it.uid == uid })
+        if (owner() == uid) cache.edit().clear().commit()
+        val edit = config.edit()
+        for ((name, value) in config.all) {
+            if (name == "$REMOTE.device.$uid" || name == "$REMOTE.account.$uid") edit.remove(name)
+            else if (name.startsWith(JOURNAL) && value is String &&
+                runCatching { AppliedChange.fromJson(JSONObject(value)) }.getOrNull()?.uid == uid) edit.remove(name)
+        }
+        edit.putLong(key, resetAt).commit()
+        true
     }
 
     // ---- stage 4 remote settings ------------------------------------------------------------------------------
@@ -395,13 +494,15 @@ class WidgetStore(context: Context) {
      */
     fun enqueue(action: PendingAction): PendingAction {
         synchronized(LOCK) {
+            // The generation is pinned when the write is queued (docs/account-deletion-device-contract.md 2.2).
+            val pinned = if (action.resetGen != null) action else action.copy(resetGen = seenReset(action.uid))
             val list = readQueue().filterNot {
-                it.uid == action.uid && it.type == action.type && action.type != PendingAction.TODO_ADD &&
-                    action.type != PendingAction.MEMO_APPEND && it.target == action.target && it.date == action.date
-            } + action
+                it.uid == pinned.uid && it.type == pinned.type && pinned.type != PendingAction.TODO_ADD &&
+                    pinned.type != PendingAction.MEMO_APPEND && it.target == pinned.target && it.date == pinned.date
+            } + pinned
             writeQueue(list)
+            return pinned
         }
-        return action
     }
 
     fun remove(id: String) = synchronized(LOCK) { writeQueue(readQueue().filterNot { it.id == id }) }
@@ -429,6 +530,7 @@ class WidgetStore(context: Context) {
         private const val MARKET_TICKET = "market.ticket"
         private const val JOURNAL = "journal."
         private const val REMOTE = "remote"
+        private const val RESET_SEEN = "geuttunResetSeen."
         private val LOCK = Any()
         private const val NOTICE_MS = 10 * 60_000L
 

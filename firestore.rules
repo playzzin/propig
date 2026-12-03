@@ -22,6 +22,39 @@ service cloud.firestore {
       );
     }
 
+    // Account deletion write lock (functions/src/accountDeletionLock.ts). The deletion function writes
+    // accountDeletionLocks/{uid} before it drains or deletes anything and keeps a whole-account lock until its
+    // post-deletion sweep, so tokens issued before the deletion cannot write the data back.
+    function deletionLock(uid) {
+      return /databases/$(database)/documents/accountDeletionLocks/$(uid);
+    }
+
+    // 그뚠 data: closed during a 그뚠-only or a whole-account deletion.
+    function geuttunWritable(uid) {
+      return !exists(deletionLock(uid));
+    }
+
+    // Everything else of the account: closed during a whole-account deletion.
+    function accountWritable(uid) {
+      return !exists(deletionLock(uid)) || get(deletionLock(uid)).data.scope != 'account';
+    }
+
+    // The owner of an owned top-level document (field [field] of [data], the caller when missing) can be written.
+    // Admin writes check the owner too, so no role can write into an account being deleted.
+    function ownerWritable(data, field) {
+      return accountWritable(data.get(field, request.auth.uid));
+    }
+
+    // 그뚠 fields on users/{uid} itself (GEUTTUN_USER_ROOT_FIELDS in functions/src/shared/accountDeletionCatalog.ts).
+    function geuttunUserFields() {
+      return ['stickyNotesTagColors'];
+    }
+
+    // Same list as GEUTTUN_USER_COLLECTIONS in functions/src/shared/accountDeletionCatalog.ts (wildcard part).
+    function geuttunUserCollections() {
+      return ['habitTracker', 'todoListTasks', 'todoListCategories', 'todoWidgetSync', 'stickyNotes', 'geuttunWidgetReceipts', 'pcWidgetSettings', 'pcWidgetDevices', 'bucketListItems', 'bucketListCategories', 'propigStore', 'propigCalculator'];
+    }
+
     function validManagedArtifactActor(actor) {
       return actor is map &&
         actor.keys().hasAll(['uid', 'email', 'displayName']) &&
@@ -656,7 +689,14 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read, write: if isOwner(userId) || isAdmin();
+      allow read: if isOwner(userId) || isAdmin();
+      // Account deletion: no writes while a whole-account deletion of this user runs (accountDeletionLocks), and
+      // no writes of its 그뚠 fields while a 그뚠-only deletion runs. Other profile fields stay writable then.
+      allow create: if (isOwner(userId) || isAdmin()) && accountWritable(userId) &&
+        (geuttunWritable(userId) || !request.resource.data.keys().hasAny(geuttunUserFields()));
+      allow update: if (isOwner(userId) || isAdmin()) && accountWritable(userId) &&
+        (geuttunWritable(userId) || !request.resource.data.diff(resource.data).affectedKeys().hasAny(geuttunUserFields()));
+      allow delete: if (isOwner(userId) || isAdmin()) && accountWritable(userId) && geuttunWritable(userId);
 
       match /storyboardArtifactCleanupCandidates/{candidateId} {
         allow read: if isOwner(userId) || isAdmin();
@@ -665,10 +705,17 @@ service cloud.firestore {
 
       match /memoNotifications/{notificationId} {
         allow read: if isOwner(userId);
-        allow update: if isOwner(userId) &&
+        allow update: if (isOwner(userId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt']) &&
-          request.resource.data.readAt == request.time;
+          request.resource.data.readAt == request.time) && geuttunWritable(userId);
         allow create, delete: if false;
+      }
+
+      // Account deletion state the server writes (geuttunReset after 그뚠 데이터만 지우기). Devices read it and
+      // ask before clearing local copies (docs/account-deletion-device-contract.md). Only the owner reads it.
+      match /accountState/{stateId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
       }
 
       // The callable writes only the connection flag and its timestamp here.
@@ -682,45 +729,48 @@ service cloud.firestore {
       // never create or update. Allow-listed keys keep tokens, file paths, key
       // URLs, serial numbers and memo text out of these documents.
       // See docs/geuttun-3device-widget-plan.md.
+      // Account deletion: creates and updates in this subtree check the lock (geuttunWritable); deletes do not. A
+      // delete cannot bring data back, and a device removal commits up to 500 deletes in one batch, where a lock
+      // lookup per document made the rules evaluation slow enough to stall the client (change-requests check).
       match /devices/{deviceId} {
         allow read: if isOwner(userId) || isAdmin();
-        allow create: if isOwner(userId) && validDeviceId(deviceId) &&
+        allow create: if (isOwner(userId) && validDeviceId(deviceId) &&
           validDevice(request.resource.data) &&
           request.resource.data.createdAt == request.time &&
           request.resource.data.lastSeenAt == request.time &&
-          request.resource.data.get('widgetSyncAt', request.time) == request.time;
-        allow update: if isOwner(userId) && validDevice(request.resource.data) &&
+          request.resource.data.get('widgetSyncAt', request.time) == request.time) && geuttunWritable(userId);
+        allow update: if (isOwner(userId) && validDevice(request.resource.data) &&
           request.resource.data.kind == resource.data.kind &&
           request.resource.data.createdAt == resource.data.createdAt &&
           (request.resource.data.lastSeenAt == request.time ||
             request.resource.data.lastSeenAt == resource.data.lastSeenAt) &&
           validDeviceSettingsVersionStep() &&
           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['widgetSyncAt']) ||
-            request.resource.data.widgetSyncAt == request.time);
+            request.resource.data.widgetSyncAt == request.time)) && geuttunWritable(userId);
         allow delete: if isOwner(userId) || isAdmin();
 
         match /widgets/{widgetId} {
           allow read: if isOwner(userId) || isAdmin();
-          allow create: if isOwner(userId) && validDeviceWidgetId(widgetId) &&
-            validDeviceWidget(request.resource.data) && request.resource.data.version == 1;
-          allow update: if isOwner(userId) && validDeviceWidget(request.resource.data) &&
+          allow create: if (isOwner(userId) && validDeviceWidgetId(widgetId) &&
+            validDeviceWidget(request.resource.data) && request.resource.data.version == 1) && geuttunWritable(userId);
+          allow update: if (isOwner(userId) && validDeviceWidget(request.resource.data) &&
             request.resource.data.version == resource.data.version + 1 &&
-            (resource.data.schemaVersion == 1 || request.resource.data.schemaVersion == 2);
+            (resource.data.schemaVersion == 1 || request.resource.data.schemaVersion == 2)) && geuttunWritable(userId);
           // Stage-1 그뚠뎃 prunes copies it does not know with plain deletes. A schemaVersion 2 copy
           // may only go together with the device, or in a commit that sets the device's
           // widgetSyncAt to this commit's server time, which only theme-aware clients write.
-          allow delete: if isAdmin() || (isOwner(userId) && (
+          allow delete: if (isAdmin() || (isOwner(userId) && (
             resource == null || resource.data.get('schemaVersion', 1) == 1 ||
             !existsAfter(devicePath(userId, deviceId)) ||
-            getAfter(devicePath(userId, deviceId)).data.get('widgetSyncAt', null) == request.time));
+            getAfter(devicePath(userId, deviceId)).data.get('widgetSyncAt', null) == request.time)));
         }
 
         // Windows screens for the web minimap; the device adds, updates and removes its own.
         match /displays/{displayId} {
           allow read: if isOwner(userId) || isAdmin();
-          allow create, update: if isOwner(userId) && displayId.matches('^[A-Za-z0-9_-]{8,64}$') &&
+          allow create, update: if (isOwner(userId) && displayId.matches('^[A-Za-z0-9_-]{8,64}$') &&
             getAfter(devicePath(userId, deviceId)).data.kind == 'windows' &&
-            validDeviceDisplayDoc(request.resource.data);
+            validDeviceDisplayDoc(request.resource.data)) && geuttunWritable(userId);
           allow delete: if isOwner(userId) || isAdmin();
         }
 
@@ -729,53 +779,55 @@ service cloud.firestore {
         // Contract: docs/geuttun-3device-widget-plan.md, client: src/lib/geuttunChangeRequests.ts.
         match /changeRequests/{requestId} {
           allow read: if isOwner(userId) || isAdmin();
-          allow create: if isOwner(userId) && validChangeRequestId(requestId) &&
-            validNewChangeRequest(userId, deviceId, requestId, request.resource.data);
-          allow update: if isOwner(userId) && validChangeRequestTransition(userId, deviceId, requestId);
+          allow create: if (isOwner(userId) && validChangeRequestId(requestId) &&
+            validNewChangeRequest(userId, deviceId, requestId, request.resource.data)) && geuttunWritable(userId);
+          allow update: if (isOwner(userId) && validChangeRequestTransition(userId, deviceId, requestId)) && geuttunWritable(userId);
           allow delete: if isOwner(userId) || isAdmin();
         }
 
         // One slot per target: `device` or `widget-<widgetId>`.
         match /changeSlots/{slotId} {
           allow read: if isOwner(userId) || isAdmin();
-          allow create, update: if isOwner(userId) &&
+          allow create, update: if (isOwner(userId) &&
             validChangeSlot(userId, deviceId, slotId, request.resource.data) &&
             (resource == null || (
               request.resource.data.requestId != resource.data.requestId &&
               changeRequestReleasedAfter(userId, deviceId, resource.data.requestId)
-            ));
+            ))) && geuttunWritable(userId);
           allow delete: if isOwner(userId) || isAdmin();
         }
       }
 
       // Account theme default for 그뚠 widgets. Only the `theme` document exists.
       match /geuttunSettings/{settingId} {
-        allow read, delete: if isOwner(userId) || isAdmin();
-        allow create, update: if isOwner(userId) && settingId == 'theme' &&
-          validGeuttunThemeSettings(request.resource.data);
+        allow read: if isOwner(userId) || isAdmin();
+        allow delete: if (isOwner(userId) || isAdmin()) && geuttunWritable(userId);
+        allow create, update: if (isOwner(userId) && settingId == 'theme' &&
+          validGeuttunThemeSettings(request.resource.data)) && geuttunWritable(userId);
       }
 
       // Windows widget presets the web can deploy through device change requests.
       match /geuttunPresets/{presetId} {
-        allow read, delete: if isOwner(userId) || isAdmin();
-        allow create: if isOwner(userId) && validGeuttunPresetId(presetId) &&
-          validGeuttunPreset(request.resource.data) && request.resource.data.version == 1;
-        allow update: if isOwner(userId) && validGeuttunPreset(request.resource.data) &&
+        allow read: if isOwner(userId) || isAdmin();
+        allow delete: if (isOwner(userId) || isAdmin()) && geuttunWritable(userId);
+        allow create: if (isOwner(userId) && validGeuttunPresetId(presetId) &&
+          validGeuttunPreset(request.resource.data) && request.resource.data.version == 1) && geuttunWritable(userId);
+        allow update: if (isOwner(userId) && validGeuttunPreset(request.resource.data) &&
           request.resource.data.version == resource.data.version + 1 &&
-          request.resource.data.generation == resource.data.generation;
+          request.resource.data.generation == resource.data.generation) && geuttunWritable(userId);
 
         // Widget {index} (0-based, below widgetCount) of the preset version written in this commit.
         match /widgets/{index} {
           allow read: if isOwner(userId) || isAdmin();
-          allow create, update: if isOwner(userId) && index.matches('^(0|[1-9][0-9]?)$') &&
+          allow create, update: if (isOwner(userId) && index.matches('^(0|[1-9][0-9]?)$') &&
             validPresetWidget(request.resource.data) &&
             getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.updatedAt == request.time &&
             request.resource.data.presetVersion == getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.version &&
-            int(index) < getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.widgetCount;
+            int(index) < getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.widgetCount) && geuttunWritable(userId);
           // Owners drop widgets beyond the new widgetCount, or all of them with the preset.
-          allow delete: if isAdmin() || (isOwner(userId) && (
+          allow delete: if (isAdmin() || (isOwner(userId) && (
             !existsAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)) ||
-            int(index) >= getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.widgetCount));
+            int(index) >= getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.widgetCount))) && geuttunWritable(userId);
         }
       }
 
@@ -783,38 +835,56 @@ service cloud.firestore {
       // can neither read nor delete them. Functions send widget refreshes with the
       // Admin SDK and remove tokens FCM reports as unregistered.
       match /pushTargets/{deviceId} {
-        allow read, delete: if isOwner(userId);
-        allow create, update: if isOwner(userId) && validDeviceId(deviceId) &&
-          validPushTarget(request.resource.data);
+        allow read: if isOwner(userId);
+        allow delete: if (isOwner(userId)) && geuttunWritable(userId);
+        allow create, update: if (isOwner(userId) && validDeviceId(deviceId) &&
+          validPushTarget(request.resource.data)) && geuttunWritable(userId);
       }
 
       match /{collectionId}/{document=**} {
-        allow read, write: if (isOwner(userId) || isAdmin()) &&
+        allow read: if (isOwner(userId) || isAdmin()) &&
           !isRetiredUserProgramCollection(collectionId) &&
           collectionId != 'marketAccount' && collectionId != 'devices' && collectionId != 'pushTargets' &&
           collectionId != 'geuttunSettings' && collectionId != 'geuttunPresets' &&
-          collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications';
+          collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications' &&
+          collectionId != 'accountState';
+        // Account deletion (accountDeletionLocks): 그뚠 collections are closed during either kind of deletion,
+        // the others during a whole-account deletion.
+        allow write: if (isOwner(userId) || isAdmin()) &&
+          !isRetiredUserProgramCollection(collectionId) &&
+          collectionId != 'marketAccount' && collectionId != 'devices' && collectionId != 'pushTargets' &&
+          collectionId != 'geuttunSettings' && collectionId != 'geuttunPresets' &&
+          collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications' &&
+          collectionId != 'accountState' && (
+          (collectionId in geuttunUserCollections() && geuttunWritable(userId)) ||
+          (!(collectionId in geuttunUserCollections()) && accountWritable(userId)));
       }
     }
 
     match /driveItems/{itemId} {
-      allow read, delete: if isAdmin() || (signedIn() && resource.data.ownerId == request.auth.uid);
-      allow update: if isAdmin() || (signedIn() &&
+      allow read: if isAdmin() || (signedIn() && resource.data.ownerId == request.auth.uid);
+      allow delete: if (isAdmin() || (signedIn() && resource.data.ownerId == request.auth.uid)) && ownerWritable(resource.data, 'ownerId');
+      allow update: if (isAdmin() || (signedIn() &&
         resource.data.ownerId == request.auth.uid &&
-        request.resource.data.ownerId == resource.data.ownerId);
-      allow create: if isAdmin() || (signedIn() && request.resource.data.ownerId == request.auth.uid);
+        request.resource.data.ownerId == resource.data.ownerId)) &&
+        ownerWritable(resource.data, 'ownerId') && ownerWritable(request.resource.data, 'ownerId');
+      allow create: if (isAdmin() || (signedIn() && request.resource.data.ownerId == request.auth.uid)) && ownerWritable(request.resource.data, 'ownerId');
     }
 
     match /video_studio_projects/{projectId} {
-      allow read, delete: if isAdmin() || ownsExistingUserId();
-      allow update: if isAdmin() || (ownsExistingUserId() && ownsIncomingUserId());
-      allow create: if isAdmin() || ownsIncomingUserId();
+      allow read: if isAdmin() || ownsExistingUserId();
+      allow delete: if (isAdmin() || ownsExistingUserId()) && ownerWritable(resource.data, 'userId');
+      allow update: if (isAdmin() || (ownsExistingUserId() && ownsIncomingUserId())) &&
+        ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow create: if (isAdmin() || ownsIncomingUserId()) && ownerWritable(request.resource.data, 'userId');
     }
 
     match /video_studio_clips/{clipId} {
-      allow read, delete: if isAdmin() || ownsExistingUserId();
-      allow update: if isAdmin() || (ownsExistingUserId() && ownsIncomingUserId());
-      allow create: if isAdmin() || ownsIncomingUserId();
+      allow read: if isAdmin() || ownsExistingUserId();
+      allow delete: if (isAdmin() || ownsExistingUserId()) && ownerWritable(resource.data, 'userId');
+      allow update: if (isAdmin() || (ownsExistingUserId() && ownsIncomingUserId())) &&
+        ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow create: if (isAdmin() || ownsIncomingUserId()) && ownerWritable(request.resource.data, 'userId');
     }
 
     match /video_studio_jobs/{jobId} {
@@ -822,29 +892,62 @@ service cloud.firestore {
       // Video jobs can spend the shared provider balance. Every write must go
       // through the authenticated server routes, which validate ownership,
       // worker compatibility, pricing, idempotency and recovery invariants.
-      allow create, update, delete: if isAdmin();
+      allow create: if isAdmin() && ownerWritable(request.resource.data, 'userId');
+      allow update: if isAdmin() && ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow delete: if isAdmin() && ownerWritable(resource.data, 'userId');
     }
 
     match /ai_generations/{imageId} {
-      allow read, delete: if isAdmin() || ownsExistingUserId();
-      allow update: if isAdmin() || (ownsExistingUserId() && ownsIncomingUserId());
-      allow create: if isAdmin() || ownsIncomingUserId();
+      allow read: if isAdmin() || ownsExistingUserId();
+      allow delete: if (isAdmin() || ownsExistingUserId()) && ownerWritable(resource.data, 'userId');
+      allow update: if (isAdmin() || (ownsExistingUserId() && ownsIncomingUserId())) &&
+        ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow create: if (isAdmin() || ownsIncomingUserId()) && ownerWritable(request.resource.data, 'userId');
     }
 
     match /bookmarks/{bookmarkId} {
-      allow read, delete: if isAdmin() || ownsExistingUserId();
-      allow update: if isAdmin() || (ownsExistingUserId() && ownsIncomingUserId());
-      allow create: if isAdmin() || ownsIncomingUserId();
+      allow read: if isAdmin() || ownsExistingUserId();
+      allow delete: if (isAdmin() || ownsExistingUserId()) && ownerWritable(resource.data, 'userId');
+      allow update: if (isAdmin() || (ownsExistingUserId() && ownsIncomingUserId())) &&
+        ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow create: if (isAdmin() || ownsIncomingUserId()) && ownerWritable(request.resource.data, 'userId');
     }
 
     match /categories/{categoryId} {
-      allow read, delete: if isAdmin() || ownsExistingUserId();
-      allow update: if isAdmin() || (ownsExistingUserId() && ownsIncomingUserId());
-      allow create: if isAdmin() || ownsIncomingUserId();
+      allow read: if isAdmin() || ownsExistingUserId();
+      allow delete: if (isAdmin() || ownsExistingUserId()) && ownerWritable(resource.data, 'userId');
+      allow update: if (isAdmin() || (ownsExistingUserId() && ownsIncomingUserId())) &&
+        ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow create: if (isAdmin() || ownsIncomingUserId()) && ownerWritable(request.resource.data, 'userId');
     }
 
     // Encrypted service keys are accessed only by the callable's Admin SDK.
     match /marketAccountCredentials/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Account deletion jobs, records (uid hash and times) and emulator-only fault switches. Functions only,
+    // including for admin clients (docs/account-deletion.md).
+    match /accountDeletions/{document=**} {
+      allow read, write: if false;
+    }
+    match /accountDeletionRecords/{document=**} {
+      allow read, write: if false;
+    }
+    match /accountDeletionTestFaults/{document=**} {
+      allow read, write: if false;
+    }
+    match /accountDeletionLocks/{document=**} {
+      allow read, write: if false;
+    }
+    // Anonymized AI cost entries of deleted accounts. Written only by Functions, like the other accounting data.
+    match /aiCostLedger/{document=**} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Clean-up records for generated content (functions/src/aiCostLedger.ts), Functions only.
+    match /aiResultCleanups/{document=**} {
       allow read, write: if false;
     }
 
@@ -856,17 +959,30 @@ service cloud.firestore {
     match /{collection}/{document=**} {
       allow read: if isAdmin() && collection != 'onboardingInvitations' && collection != 'memoReminderJobs' &&
         collection != 'geuttunWidgetPushQueue' &&
-        collection != 'users' && collection != 'marketAccountCredentials';
+        collection != 'users' && collection != 'marketAccountCredentials' &&
+        collection != 'accountDeletions' && collection != 'accountDeletionRecords' &&
+        collection != 'accountDeletionTestFaults' && collection != 'accountDeletionLocks' &&
+        collection != 'aiResultCleanups';
       allow write: if isAdmin() &&
         collection != 'onboardingInvitations' &&
         collection != 'memoReminderJobs' &&
         collection != 'geuttunWidgetPushQueue' &&
         collection != 'marketAccountCredentials' &&
+        collection != 'accountDeletions' &&
+        collection != 'accountDeletionRecords' &&
+        collection != 'accountDeletionTestFaults' &&
+        collection != 'accountDeletionLocks' &&
+        collection != 'aiCostLedger' &&
+        collection != 'aiResultCleanups' &&
         collection != 'aiBudgetPolicies' &&
         collection != 'aiDailyBudgets' &&
         collection != 'aiOperationReservations' &&
         collection != 'users' &&
         collection != 'openrouter_usage' &&
+        // Owned collections: their own rules apply the owner's deletion lock to admins too.
+        collection != 'driveItems' && collection != 'bookmarks' && collection != 'categories' &&
+        collection != 'ai_generations' && collection != 'video_studio_projects' &&
+        collection != 'video_studio_clips' && collection != 'video_studio_jobs' &&
         !isRetiredServerProgramCollection(collection) &&
         collection != 'serverRateLimits' &&
         collection != 'rateLimits' &&

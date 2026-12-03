@@ -1,11 +1,13 @@
 # 사용자에 연결된 데이터 목록과 계정 삭제 시 처리 제안
 
-계정 삭제(Play 정책 필수, 출시 점검표 A7)의 범위를 정하기 위한 목록이다. **운영 데이터는 읽지 않았다.** 코드(`src/**`, `functions/src/**`, `apps/habit-windows/**`, `android/**`), `firestore.rules`, `storage.rules`, `docs/**`만 근거로 했다. 처리 방식은 **제안**이며 오너가 정한다.
+계정 삭제(Play 정책 필수, 출시 점검표 A7)의 범위를 정하기 위한 목록이다. **운영 데이터는 읽지 않았다.** 코드(`src/**`, `functions/src/**`, `apps/habit-windows/**`, `android/**`), `firestore.rules`, `storage.rules`, `docs/**`만 근거로 했다.
+
+**구현 상태(2026-12-03).** 오너 결정(2026-12-03)을 반영해 구현했다: `docs/account-deletion.md`(서버·화면·검증), `docs/account-deletion-device-contract.md`(기기). 삭제·익명화 대상의 정본은 `functions/src/shared/accountDeletionCatalog.ts`와 `functions/src/accountDeletion.ts`이며 아래 표의 ‘제안’ 열은 **구현된 처리**로 읽는다. 결정 요약: 계정 전체 삭제와 그뚠 데이터만 지우기 두 방식, 익명화 대체 값 uid → `deleted-user`·이메일·이름 → 비움, 보관 기간 활동 로그 1년·AI 비용 장부 5년·삭제 처리 기록 3년(uid 해시와 시각만), 기기 로컬 데이터는 사용자 확인 뒤 삭제, AI 제공자 위탁은 개인정보처리방침에 적음.
 
 ProPig의 Firebase 계정은 corp·blog·shop·admin·ERP·스토리보드·영상·그뚠이 함께 쓴다. 그래서 두 가지를 나눠서 정한다.
 
 - **공용 로그인 종료**: Firebase Authentication 사용자를 지우면 모든 ProPig 사이트와 그뚠뎃·그뚠앱의 로그인이 함께 끝난다(1절). 되돌릴 수 없다.
-- **제품별 데이터 제거**: Firestore·Storage의 데이터는 제품마다 경로가 다르다(2~4절). 계정 전체 삭제라면 모두 지우고, 특정 제품만 그만 쓰는 경우라면 로그인은 남기고 그 제품의 경로만 지울 수 있다. 어느 쪽을 제공할지는 오너 결정(31번)이다.
+- **제품별 데이터 제거**: Firestore·Storage의 데이터는 제품마다 경로가 다르다(2~4절). 계정 전체 삭제라면 모두 지우고, 특정 제품만 그만 쓰는 경우라면 로그인은 남기고 그 제품의 경로만 지울 수 있다. 오너가 두 방식을 모두 제공하기로 정했다(2026-12-03). ‘그뚠 데이터만 지우기’의 범위는 2절 표에서 제품이 그뚠(습관·할 일·메모·버킷리스트·그뚠 관제탑·그뚠웹·PC 위젯)인 행과 3절의 `memoReminderJobs`, `marketAccountCredentials`, `geuttunWidgetPushQueue`, 데스크톱 로그인 기록이다(`GEUTTUN_USER_COLLECTIONS`).
 
 Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된다고 안내한다. 그 화면은 요청할 수 있는 범위(계정 전체·데이터만), 처리 기간, 법령·회계 등으로 보관하는 예외를 알려야 한다. [Google Play 계정 삭제 요건](https://support.google.com/googleplay/android-developer/answer/13327111)
 
@@ -89,7 +91,7 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | `todoListTasks`, `todoListCategories`, `todoWidgetSync` ✔ | 할 일 | 웹 `src/services/todoListService.ts`(서비스 실행으로 확인. `todoWidgetSync`는 `replayDesktopChange`), 그뚠앱 위젯. 그뚠뎃 REST 쓰기는 코드로만 확인(`apps/habit-windows/FirebaseHabits.Todos.cs:93-103`) | **삭제** |
 | `habitTracker` ✔ | 습관 | 웹·그뚠뎃·그뚠앱. 문서 안에 `userId` 필드도 있다(실행 확인) | **삭제** |
 | `stickyNotes`, `memoNotifications` ✔ | 메모 | 웹·그뚠뎃·`memoReminders` | **삭제** |
-| `bucketListItems`, `bucketListCategories` ✔ | 버킷리스트 | `bucketListService.ts` | **삭제** |
+| `bucketListItems`, `bucketListCategories` ✔ | 버킷리스트 | `bucketListService.ts`. 화면을 빼더라도(#173) 저장된 데이터는 남으므로 삭제 대상이다 | **삭제**(두 방식 모두) |
 | `propigStore` ✔(앱 등록·`marketView`), `propigCalculator` | 그뚠웹 | `dashboardPreferences.ts`, `PropigCalculator` | **삭제** |
 | `pcWidgetSettings`(`weather`), `pcWidgetDevices/{기기 ID}` | PC 위젯·PC 공유 | 그뚠뎃 REST — 코드로만 확인(`apps/habit-windows/FirebaseHabits.Weather.cs:25`, `apps/habit-windows/FirebaseHabits.cs:227`). 웹 `PcWidgetBoard.tsx`·`WeatherPanel` 쓰기도 실행하지 않음 | **삭제** |
 | `devices/{id}` + `widgets`·`displays`·`changeRequests`·`changeSlots` ✔ | 그뚠 관제탑 | `firestore.rules` `match /devices` | **삭제** — 기존 `removeDevice` 순서(요청·슬롯·화면 → 위젯+기기 마지막 batch)를 그대로 쓴다. 규칙 우회가 필요 없으면 Admin SDK `recursiveDelete` |
@@ -111,17 +113,17 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | `bookmarks`, `categories` | `userId` | 규칙 | **삭제** |
 | `ai_generations` | `userId` | 규칙, `generateImage.ts` | **삭제**(Storage `ai_generations/{uid}/**`와 함께) |
 | `video_studio_projects`, `video_studio_clips` | `userId` | 규칙 | **삭제**(Storage `video_studio/{uid}/**`와 함께) |
-| `video_studio_jobs` | `userId` | 규칙(쓰기는 서버만) | 진행 중 작업은 먼저 취소·드레인한 뒤 **익명화**(비용·제공자 정산 근거), 끝난 작업은 **삭제** — 오너 결정 |
+| `video_studio_jobs` | `userId` | 규칙(쓰기는 서버만) | 진행 중 작업은 먼저 취소·드레인(워커가 잡은 작업은 끝날 때까지 대기)한 뒤 **삭제**. 비용 근거는 AI 비용 장부(`aiOperationReservations`, `aiDailyBudgets`)에 익명화해 남는다 |
 | `memoReminderJobs` ✔ | `userId` | `functions/src/triggers/memoReminders.ts` | **삭제** |
 | `geuttunWidgetPushQueue/{uid}` ✔ | 문서 ID | `functions/src/geuttunWidgetPush.ts` | **삭제** |
 | `marketAccountCredentials/{uid}` | 문서 ID(암호화한 시세 인증키) | `marketAccount.ts` | **삭제** |
 | `onboardingInvitations/habitDesktopAuth/accounts/{sha256(uid)}`, `…/grants/{codeHash}`(`uid`) | uid 해시, uid | `habitDesktopAuth.ts` | **삭제**(grant는 수명이 짧지만 남은 것을 함께 지운다) |
 | `onboardingInvitations/{id}` | `email`, 받은 uid | `onboardingInvitations.ts` | 이 사람에게 보낸 초대는 **삭제**, 이 사람이 보낸 초대의 보낸 사람 표시는 **익명화** |
 | `admins/{uid}`, `userAccess/{uid}` | 문서 ID | 규칙 | **삭제** |
-| `activityLogs` | `userId`, `email`, 경로 | `hostingCommon.ts` 활동 기록 | **익명화**(보안·운영 감사용으로 기간을 정해 보관 후 삭제) — 보관 기간 오너 결정 |
-| `openrouter_usage` | 요청자 uid | `openrouterUsage.ts` | **익명화**(비용 장부) |
-| `aiDailyBudgets`, `aiOperationReservations`(+`resultChunks`), `aiBudgetPolicies`, 그 `audit` | 키에 uid 포함(`imageBudgetKey(uid, …)`) | `imageBudgetOperations.ts`, 규칙 주석 “Financial policy and accounting” | **익명화** 보관(회계 장부). `resultChunks`(생성 결과 조각)는 **삭제** |
-| `serverRateLimits`, `rateLimits` | uid 해시 키 | `security.ts` 등 | **만료**(창이 지나면 의미 없음) 또는 함께 **삭제** |
+| `activityLogs` | `actor.uid`, `actor.email`, `userAgent`, 대상 `target.id`, 자유 형식 `summary`·`metadata`·`route`(관리자 사용자 변경 로그의 요약에 이메일이 들어감: `hostingAdminUsers.ts`) | `hostingCommon.ts` 활동 기록 | **허용 필드만으로 다시 쓰기** 1년: `action`, 시각, 역할, 대상 종류만 남기고 `actor.uid`·본인인 `target.id` → `deleted-user`, 요약·세부·경로·브라우저 정보 제거. 관리자가 이 사람에게 한 작업의 로그도 같은 방식으로 다시 쓰고 1년 만료를 붙인다 |
+| `openrouter_usage` | 없음(확인: `openrouterUsage.ts`·`src/lib/server/openrouter-usage.ts`는 사용자 식별자를 저장하지 않는다) | `openrouterUsage.ts` | 해당 없음 |
+| `aiDailyBudgets`, `aiOperationReservations`(+`resultChunks`), `aiBudgetPolicies`, 그 `audit` | 필드 `uid`, 문서 키는 uid 해시(`imageBudgetKey(uid, …)`), `operationId`, `requestFingerprint`, `resultSha256`, 수동 정산 메모 | `imageBudgetOperations.ts`, 규칙 주석 “Financial policy and accounting” | **새 장부 `aiCostLedger`로 옮겨 적기** 5년(금액·모델·상태·날짜만, `uid: deleted-user`). 원래 문서와 결과 조각·결과 파일은 **삭제** |
+| `serverRateLimits`, `rateLimits` | `serverRateLimits`는 대부분 키가 `base64url(namespace:uid)`(되돌릴 수 있음)이고 필드 `uid`가 있다. 일부는 uid 해시 키(`admin-user-update-`, `image_budget_admin_`, `onboarding_<create·reissue·accept>_`) | `security.ts`, `hostingGenerationRoutes.ts`, `onboardingInvitations.ts` 등 | **삭제**(`uid` 필드가 본인인 문서와 위 해시 키 전부). `rateLimits`는 `src/agents` 전용(3-2절) |
 | `userPreferences`, `sessions`, `files`, `apiKeys`, `agentMetrics`(+`systemMetrics`, `slowQueries`) | `userId` 등 | `src/agents/**` | **배포된 코드는 쓰지 않는다**(3-2절). 데이터가 남아 있으면 `userId`가 일치하는 문서를 **삭제**, 지표 컬렉션은 **익명화** |
 | `agent_jobs`, `sub_agent_jobs` | 작업 문서(3-2절) | `functions/src/agentRunner.ts` 트리거 | 앱에서 만드는 곳이 없다. 남아 있으면 관리자가 만든 실험 기록이므로 처리 방식은 오너 결정 대기 |
 | 관리자 공용 콘텐츠 | 작성·수정한 관리자의 uid·이메일·이름 | 3-1절 | 콘텐츠는 **유지**, 작성자 필드만 **익명화** |
@@ -142,7 +144,7 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | `users/{uid}/preferences/erpHome` | `updatedBy = { uid, email }` | `functions/src/api/hostingCoreRoutes.ts` | 본인 문서라 `users/{uid}`와 함께 삭제 |
 | `corpPages`, `corpPageDrafts`, `corpPageVersions`, `albums` | 코드에서 작성자 필드를 쓰지 않는다(`corpPages*`는 코드에 쓰기 경로가 없고, 사진 앨범은 파일 정보만 쓴다) | 정적 스캔 | 해당 없음. 콘솔에서 직접 넣은 값이 있는지는 오너 확인 |
 
-대체 값(예: `deleted-user`)과 익명화 범위는 **오너 결정 대기**다. 공용 Storage(`drive/shared/**`, `images/albums/**`, `corp/**`)는 코드가 업로드한 사람을 경로나 사용자 지정 메타데이터에 남기지 않는다(사진은 앨범 문서가 경로만 가진다). 콘솔·CLI로 올린 파일의 메타데이터는 코드로 알 수 없다.
+대체 값은 `deleted-user`, 이메일·이름은 `null`로 정했다(오너 결정 2026-12-03). 위 표의 모든 행을 구현했고 에뮬레이터 검사가 확인한다(`docs/account-deletion.md`). 공용 Storage(`drive/shared/**`, `images/albums/**`, `corp/**`)는 코드가 업로드한 사람을 경로나 사용자 지정 메타데이터에 남기지 않는다(사진은 앨범 문서가 경로만 가진다). 콘솔·CLI로 올린 파일의 메타데이터는 코드로 알 수 없다.
 
 ### 3-2. 에이전트 실험용 컬렉션
 
@@ -184,8 +186,10 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | 그뚠뎃 국내 증시 WebView2 프로필(`MarketWebView` 또는 공용 `WidgetBrowser` 아래 `MarketWebView-<계정 해시>`) | 웹 화면의 `geuttun-market` IndexedDB: 시세 인증키를 **AES-GCM으로 암호화한 값과 추출 불가 키**(`src/app/propig/market/marketConnection.ts:64-82`), 화면 설정. 기존 프로필이 있으면 그 위치를 그대로 쓴다(`apps/habit-windows/WidgetBrowserEnvironment.cs:19-40`, `DesktopWorkspace.cs:95`) | 계정·게스트마다 프로필이 따로다. 로그아웃해도 남는다. 사용자가 웹 화면에서 ‘연결 해제’로 지울 수 있다. 계정 삭제 때 지울지 결정(오너 결정 대기) |
 | 그뚠뎃 이전 버전 WebView2 프로필(이관 원본) | 이관 전 메모·할 일 원본 | 이관 뒤에도 키와 값을 그대로 둔다(`docs/geuttun-windows-resident-widget-handoff.md`). 정리 시점은 오너 결정 |
 | 그뚠뎃 국내 증시 시세 캐시 `%LOCALAPPDATA%\ProPig\Habits\market-native-v1\<guest 또는 uid SHA-256 앞 16바이트 hex>.json`(#161, MSIX에서는 패키지 전용 위치로 가상화될 수 있음) | `NativeMarketSnapshot`: `Watchlist`(최대 3개, `Code`·`Name`·`Kind`), `Quotes`(`Code`·`Close`·`Change`·`Date`·`QuotedAt`), `ListRevision`, `Status`. 인증키·토큰·원본 응답 없음(`IsValid`가 허용 필드와 값 범위만 통과) | 로그아웃·계정 전환 때 **지우지 않는다**. 계정마다 파일이 달라 다른 계정이 읽지 않는다. 계정 삭제 때 이 PC의 해당 파일을 지울지 결정(오너 결정 대기) |
-| 그뚠앱 위젯 캐시·대기열·`geuttun-device`, WebView 저장소 | 위젯 표시값, 대기 쓰기 | 로그아웃(`DashboardWidget.signOut`)·계정 변경 때 지운다. 삭제 흐름은 마지막에 로그아웃을 부르게 한다 |
-| 웹 브라우저 사이트 데이터: localStorage·IndexedDB(`geuttun-market` 암호화 시세 키 등), 분석 쿠키 | 화면 설정, 시세 키, 분석 ID | 삭제 화면에서 로그아웃과 함께 지운다. 브라우저 사이트 데이터는 Windows·Android 앱 데이터와 저장 위치가 다르다 |
+| 그뚠앱 위젯 캐시·대기열·`geuttun-device`, WebView 저장소 | 위젯 표시값, 대기 쓰기 | 로그아웃(`DashboardWidget.signOut`)·계정 변경 때 지운다. 계정 삭제 화면은 끝난 뒤 묻고, 동의하면 `DashboardWidget.forgetAccount`가 그 계정의 캐시·대기열·요청 기록·기기 ID·FCM 토큰을 지운다(`docs/account-deletion-device-contract.md` 4절) |
+| 웹 브라우저 사이트 데이터: localStorage·IndexedDB(`geuttun-market` 암호화 시세 키 등), 분석 쿠키 | 화면 설정, 시세 키, 분석 ID | 삭제 화면이 끝난 뒤 묻고, 동의하면 지운다(계정 전체: 로그아웃 뒤 이 사이트의 저장소 전체, 그뚠만: 그뚠 키와 `geuttun-market`). 브라우저 사이트 데이터는 Windows·Android 앱 데이터와 저장 위치가 다르다 |
+
+**그뚠뎃의 계정별 파일은 삭제를 알아챈 뒤 사용자 확인을 받아 지운다**(오너 결정 2026-12-03). 알아채는 방법과 지울 목록은 `docs/account-deletion-device-contract.md` 2·5절이며 구현은 Codex가 한다. AI 사용량 상태줄 파일은 Windows 사용자 프로필에 도구별로 저장하며 그뚠 계정과 독립이라 계정 삭제 대상이 아니다.
 
 **설치 제거 때 무엇이 지워지는지는 아직 확정하지 않았다.** MSIX(Store·직접 설치)와 Play 설치, 사용자 데이터 폴더 위치에 따라 남는 파일이 다를 수 있으므로, 설치 형태별로 제거 후 남는 파일을 실기에서 확인한 뒤 이 표와 개인정보처리방침에 적는다.
 
@@ -196,9 +200,9 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | Google Analytics for Firebase | 무작위 클라이언트 ID 기준 사용 기록. uid와 연결하지 않음 | 계정과 연결할 수 없어 개별 삭제 대상이 아니다. 보존 기간 설정으로 만료(개인정보처리방침에 적음) |
 | Firebase Cloud Messaging | 등록 토큰 | `pushTargets` 삭제와 앱 로그아웃 시 토큰 폐기 |
 | Sentry | 운영 배포에서 꺼져 있음(`DISABLE_SENTRY=true`) | 해당 없음 |
-| OpenRouter 등 AI 제공자 | 생성 요청 내용(제공자 쪽 보관 정책) | 제공자 약관을 따른다. 개인정보처리방침의 위탁 항목에 적을지 오너 결정 |
+| OpenRouter 등 AI 제공자 | 생성 요청 내용(제공자 쪽 보관 정책) | 제공자 약관을 따른다. 개인정보처리방침 5절 위탁 항목에 적었다(오너 결정 2026-12-03) |
 
-## 7. 삭제 순서 제안 (구현할 때)
+## 7. 삭제 순서 (구현됨 — `docs/account-deletion.md`)
 
 1. 진행 중 생성 작업(`video_studio_jobs`, 스토리보드, `aiOperationReservations`) 취소·완료 대기. 비용 장부는 익명화.
 2. 최상위 컬렉션의 소유 문서 삭제·익명화(3절).
@@ -206,12 +210,15 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 4. `users/{uid}` 재귀 삭제(2절). `devices`는 기존 순서를 지킨다.
 5. `marketAccountCredentials/{uid}`, `geuttunWidgetPushQueue/{uid}`, 데스크톱 로그인 기록 삭제.
 6. Firebase Auth 사용자 삭제(마지막. 앞 단계가 실패하면 다시 실행할 수 있게 남겨 둔다).
-7. 처리 기록: 삭제 요청 시각과 완료 시각만, uid 해시로 남긴다(분쟁 대응). 보관 기간 오너 결정.
+7. 처리 기록: 삭제 요청 시각과 완료 시각만, uid 해시로 남긴다(분쟁 대응). 3년 보관.
+
+구현은 요청 접수와 함께 **쓰기 잠금**(`accountDeletionLocks/{uid}`, 규칙과 서버 경로가 확인)을 건 뒤 위 1~6을 `drain` → `documents`(2·3·4·5) → `storage`(3) → `auth`(6) 네 단계로 묶고(Auth 삭제 전에 서버가 이어받을 상태를 기록), 단계마다 `accountDeletions/{uid 해시}`에 기록해 실패하면 같은 요청으로 이어서 끝낸다.
 
 ## 오너 결정 대기와 남은 확인
 
 - ~~`src/agents/**` 컬렉션을 운영에서 쓰는지~~ → 배포 코드는 쓰지 않는다(3-2절). 남은 데이터가 있는지는 3-2절의 콘솔 확인 질문.
-- ~~관리자 공용 콘텐츠에 작성자 uid가 남는지~~ → 3-1절. 대체 값과 익명화 범위는 **오너 결정 대기**.
+- ~~관리자 공용 콘텐츠에 작성자 uid가 남는지~~ → 3-1절. 대체 값 `deleted-user`로 구현.
 - 이모티콘 스튜디오·제작 수신함·ERP 세무 화면이 위 표 밖의 경로를 쓰는지(헬퍼 함수로 경로를 만드는 곳은 이름 검색에 다 잡히지 않았다). 구현 전에 Firestore 에뮬레이터에 전 기능을 한 번씩 돌려 실제 생성 경로를 덤프해 이 표와 대조한다.
-- **오너 결정 대기**: `activityLogs`, `openrouter_usage`, AI 비용 장부의 보관 기간과 익명화 범위, 처리 기록(삭제 요청·완료 시각)의 보관 기간, 끝난 `video_studio_jobs`의 처리, `agent_jobs`·`sub_agent_jobs`의 처리, 기기 로컬 파일(그뚠뎃 저널·시세 캐시)을 계정 삭제 때 지울지.
+- ~~보관 기간·익명화 범위, 처리 기록 보관, 끝난 `video_studio_jobs`, 기기 로컬 파일~~ → 오너 결정(2026-12-03)대로 구현(활동 로그 1년, AI 비용 장부 5년, 처리 기록 3년, 영상 작업은 드레인 뒤 삭제, 기기 파일은 확인 뒤 삭제).
+- **오너 결정 대기**: `agent_jobs`·`sub_agent_jobs`와 `src/agents` 컬렉션의 처리(3-2절 콘솔 확인 뒤). 지금 삭제 범위에 넣지 않았다.
 - 코드로만 확인한 기능(위 ‘경로 대조 결과’)을 실행으로 확인하려면 Functions 에뮬레이터와 AI 제공자 모의 객체로 `hostingApi`를 돌리는 검사가 더 필요하다. 삭제 구현 전에 추가한다.

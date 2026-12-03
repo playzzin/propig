@@ -1,6 +1,7 @@
 import { onRequest } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import * as logger from 'firebase-functions/logger';
+import { readDeletionLock } from '../accountDeletionLock';
 import { db } from '../firestore';
 
 if (!admin.apps.length) {
@@ -69,6 +70,9 @@ async function requireAdmin(req: HeaderReadableRequest) {
 
     try {
         const decoded = await admin.auth().verifyIdToken(token);
+        if (await readDeletionLock(db, decoded.uid) === 'account') {
+            return { ok: false as const, status: 423, message: '계정 삭제가 진행 중입니다.' };
+        }
         const allowList = parseAdminUidAllowList();
         const hasAdminClaim = decoded.admin === true || decoded.role === 'admin';
         const isAllowedByUid = allowList.length > 0 && allowList.includes(decoded.uid);

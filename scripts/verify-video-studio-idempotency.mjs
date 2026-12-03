@@ -117,7 +117,7 @@ assert.ok(
 );
 assert.match(
   rules,
-  /match \/video_studio_jobs\/\{jobId\}[\s\S]*allow create, update, delete: if isAdmin\(\);/,
+  /match \/video_studio_jobs\/\{jobId\}[\s\S]*allow create: if isAdmin\(\) &&[^;]*;\s*allow update: if isAdmin\(\) &&[^;]*;\s*allow delete: if isAdmin\(\) &&[^;]*;/,
   "Browser users must not preclaim or mutate deterministic paid-job documents.",
 );
 

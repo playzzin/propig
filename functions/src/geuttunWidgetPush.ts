@@ -1,4 +1,4 @@
-import type { DocumentData, DocumentSnapshot, Firestore, Precondition } from 'firebase-admin/firestore';
+import type { DocumentData, DocumentSnapshot, Firestore, Precondition, Transaction } from 'firebase-admin/firestore';
 
 // 그뚠앱 home-widget refresh push (stage 3-B). See docs/geuttun-widget-push.md.
 // Data-only FCM messages tell the user's Android devices which widget data to re-read.
@@ -46,7 +46,10 @@ export type WidgetPushSender = {
   sendEach(messages: WidgetPushMessage[]): Promise<{ responses: { success: boolean; error?: { code?: string } }[] }>;
 };
 
-type QueueState = { lastSentAt?: number; pendingScopes?: string[]; dueAt?: number; attempts?: number; settingsDevices?: string[] };
+// resetGen: the 그뚠 reset generation (resetAt ms, 0 = none) read when the queued changes were first recorded.
+type QueueState = {
+  lastSentAt?: number; pendingScopes?: string[]; dueAt?: number; attempts?: number; settingsDevices?: string[]; resetGen?: number;
+};
 export type Clock = () => number;
 
 export function normalizeScopes(values: readonly unknown[]): WidgetScope[] {
@@ -70,7 +73,27 @@ export function scopesForChange(source: WidgetSource, before?: DocumentData, aft
 }
 
 const queueRef = (db: Firestore, uid: string) => db.collection(WIDGET_PUSH_QUEUE).doc(uid);
+
+/**
+ * Account deletion (docs/account-deletion.md), read inside every queue transaction: whether the account is being
+ * deleted (`accountDeletionLocks/{uid}`) and its current 그뚠 reset generation
+ * (`users/{uid}/accountState/geuttunReset.resetAt`, ms, 0 = none). The deletion itself fires these triggers.
+ * - A change made at or before the current reset never queues.
+ * - Each queued entry pins the generation of its first change (`resetGen`). A retry or a scheduled flush whose
+ *   pinned generation is older than the current one is dropped, and new changes never merge into such an entry,
+ *   so nothing from before a reset is sent after it, even when the deletion's own queue removal raced with it.
+ */
+async function deletionState(tx: Transaction, db: Firestore, uid: string) {
+  const [lock, reset] = await Promise.all([
+    tx.get(db.collection('accountDeletionLocks').doc(uid)),
+    tx.get(db.collection('users').doc(uid).collection('accountState').doc('geuttunReset')),
+  ]);
+  const resetAt = reset.get('resetAt') as { toMillis?: () => number } | undefined;
+  return { locked: lock.exists, resetGen: typeof resetAt?.toMillis === 'function' ? resetAt.toMillis() : 0 };
+}
 const int = (value: unknown, fallback: number) => Number.isSafeInteger(value) ? Number(value) : fallback;
+/** The pinned generation of a queue entry (an entry written before generations were pinned counts as 0). */
+const pinnedGen = (state: QueueState) => int(state.resetGen, 0);
 const scopesOf = (state: QueueState) => normalizeScopes(Array.isArray(state.pendingScopes) ? state.pendingScopes : []);
 
 /** Distinct valid device IDs, keeping the newest {@link WIDGET_PUSH_MAX_SETTINGS_DEVICES}. */
@@ -80,8 +103,8 @@ export function normalizeSettingsDevices(values: readonly unknown[]): string[] {
 }
 const devicesOf = (state: QueueState) => normalizeSettingsDevices(Array.isArray(state.settingsDevices) ? state.settingsDevices : []);
 
-/** What to deliver: data scopes for every device, plus `settings` for the named devices only. */
-export type WidgetRefresh = { scopes: WidgetScope[]; settingsDevices: string[] };
+/** What to deliver: data scopes for every device, plus `settings` for the named devices only. [resetGen]: see deletionState. */
+export type WidgetRefresh = { scopes: WidgetScope[]; settingsDevices: string[]; resetGen?: number };
 
 export function widgetRefresh(scopes: readonly unknown[], devices: readonly unknown[] = []): WidgetRefresh {
   const settingsDevices = normalizeSettingsDevices(devices);
@@ -107,21 +130,29 @@ export const retryDelayMs = (attempt: number) => WIDGET_PUSH_WINDOW_MS * 2 ** (a
  */
 export async function queueWidgetRefresh(
   db: Firestore, uid: string, scopes: readonly WidgetScope[], now: number, settingsDevices: readonly string[] = [],
-): Promise<WidgetRefresh | null> {
+  changedAt: number = now,
+): Promise<WidgetRefresh | null | 'skipped'> {
   const wanted = widgetRefresh(scopes, settingsDevices);
   if (!wanted.scopes.length) return null;
   const ref = queueRef(db, uid);
   return db.runTransaction(async tx => {
-    const state = ((await tx.get(ref)).data() ?? {}) as QueueState;
+    const snapshot = await tx.get(ref);
+    const { locked, resetGen } = await deletionState(tx, db, uid);
+    if (locked || (resetGen > 0 && changedAt <= resetGen)) return 'skipped' as const;
+    const stored = (snapshot.data() ?? {}) as QueueState;
+    // An entry pinned to an older generation holds changes from before the reset: never merged, never sent.
+    const state: QueueState = pinnedGen(stored) < resetGen ? { lastSentAt: stored.lastSentAt } : stored;
     const lastSentAt = int(state.lastSentAt, 0);
     const pending = scopesOf(state);
     if (!pending.length && now - lastSentAt >= WIDGET_PUSH_WINDOW_MS) {
-      tx.set(ref, { lastSentAt: now, pendingScopes: [], settingsDevices: [], attempts: 0 });
-      return wanted;
+      tx.set(ref, { lastSentAt: now, pendingScopes: [], settingsDevices: [], attempts: 0, resetGen });
+      return { ...wanted, resetGen };
     }
     const merged = queued(state, wanted);
     const dueAt = int(state.dueAt, Math.max(now, lastSentAt + WIDGET_PUSH_WINDOW_MS));
-    tx.set(ref, { lastSentAt, pendingScopes: merged.scopes, settingsDevices: merged.settingsDevices, dueAt, attempts: int(state.attempts, 0) });
+    tx.set(ref, {
+      lastSentAt, pendingScopes: merged.scopes, settingsDevices: merged.settingsDevices, dueAt, attempts: int(state.attempts, 0), resetGen,
+    });
     return null;
   });
 }
@@ -136,8 +167,15 @@ export async function rescheduleWidgetRefresh(
   db: Firestore, uid: string, failed: readonly WidgetScope[] | WidgetRefresh, attempt: number, now: number,
 ): Promise<'retry' | 'dropped'> {
   const ref = queueRef(db, uid);
+  const failedRefresh = asRefresh(failed);
   return db.runTransaction(async tx => {
-    const state = ((await tx.get(ref)).data() ?? {}) as QueueState;
+    const snapshot = await tx.get(ref);
+    // An account being deleted gets no retry (the deletion removes the queue); a delivery whose first change came
+    // before the current 그뚠 reset is not retried either (generation pinned by queueWidgetRefresh).
+    const { locked, resetGen } = await deletionState(tx, db, uid);
+    if (locked || int(failedRefresh.resetGen, 0) < resetGen) return 'dropped' as const;
+    const stored = (snapshot.data() ?? {}) as QueueState;
+    const state: QueueState = pinnedGen(stored) < resetGen ? { lastSentAt: stored.lastSentAt } : stored;
     const lastSentAt = int(state.lastSentAt, 0);
     const pending = queued(state);
     const next = attempt + 1;
@@ -145,15 +183,15 @@ export async function rescheduleWidgetRefresh(
       if (pending.scopes.length) {
         tx.set(ref, {
           lastSentAt, pendingScopes: pending.scopes, settingsDevices: pending.settingsDevices,
-          dueAt: int(state.dueAt, lastSentAt + WIDGET_PUSH_WINDOW_MS), attempts: 0,
+          dueAt: int(state.dueAt, lastSentAt + WIDGET_PUSH_WINDOW_MS), attempts: 0, resetGen,
         });
       }
       return 'dropped';
     }
     const retryAt = Math.max(now + retryDelayMs(next), lastSentAt + WIDGET_PUSH_WINDOW_MS);
     const dueAt = pending.scopes.length ? Math.min(int(state.dueAt, retryAt), retryAt) : retryAt;
-    const merged = queued(state, asRefresh(failed));
-    tx.set(ref, { lastSentAt, pendingScopes: merged.scopes, settingsDevices: merged.settingsDevices, dueAt, attempts: next });
+    const merged = queued(state, failedRefresh);
+    tx.set(ref, { lastSentAt, pendingScopes: merged.scopes, settingsDevices: merged.settingsDevices, dueAt, attempts: next, resetGen });
     return 'retry';
   });
 }
@@ -190,8 +228,14 @@ export async function flushDueWidgetRefreshes(
       const now = clock();
       const state = ((await tx.get(entry.ref)).data() ?? {}) as QueueState;
       if (!Number.isSafeInteger(state.dueAt) || Number(state.dueAt) > now) return null;
-      tx.set(entry.ref, { lastSentAt: now, pendingScopes: [], settingsDevices: [], attempts: 0 });
-      return { refresh: queued(state), attempts: int(state.attempts, 0) };
+      const { locked, resetGen } = await deletionState(tx, db, entry.id);
+      // Being deleted, or queued before the current 그뚠 reset: drop the entry, send nothing.
+      if (locked || pinnedGen(state) < resetGen) {
+        tx.delete(entry.ref);
+        return null;
+      }
+      tx.set(entry.ref, { lastSentAt: now, pendingScopes: [], settingsDevices: [], attempts: 0, resetGen });
+      return { refresh: { ...queued(state), resetGen: pinnedGen(state) }, attempts: int(state.attempts, 0) };
     });
     if (!claim?.refresh.scopes.length) continue;
     result.claimed++;
@@ -253,11 +297,13 @@ export async function deliverWidgetRefresh(
 /** Trigger body shared by every widget source; returns what happened for logging and checks. */
 export async function handleWidgetSourceWrite(
   db: Firestore, sender: WidgetPushSender, source: WidgetSource, uid: string,
-  before: DocumentData | undefined, after: DocumentData | undefined, clock: Clock,
-): Promise<'ignored' | 'queued' | 'sent' | 'retry' | 'dropped'> {
+  before: DocumentData | undefined, after: DocumentData | undefined, clock: Clock, changedAt?: number,
+): Promise<'ignored' | 'queued' | 'sent' | 'retry' | 'dropped' | 'skipped'> {
   const scopes = scopesForChange(source, before, after);
   if (!scopes.length) return 'ignored';
-  const sendNow = await queueWidgetRefresh(db, uid, scopes, clock());
+  const now = clock();
+  const sendNow = await queueWidgetRefresh(db, uid, scopes, now, [], changedAt ?? now);
+  if (sendNow === 'skipped') return 'skipped';
   if (!sendNow) return 'queued';
   return sendWidgetRefresh(db, sender, uid, sendNow, 0, clock);
 }
@@ -271,12 +317,14 @@ export async function handleWidgetSourceWrite(
  */
 export async function handleChangeRequestWrite(
   db: Firestore, sender: WidgetPushSender, uid: string, deviceId: string,
-  before: DocumentData | undefined, after: DocumentData | undefined, clock: Clock,
-): Promise<'ignored' | 'queued' | 'sent' | 'retry' | 'dropped'> {
+  before: DocumentData | undefined, after: DocumentData | undefined, clock: Clock, changedAt?: number,
+): Promise<'ignored' | 'queued' | 'sent' | 'retry' | 'dropped' | 'skipped'> {
   if (after?.status !== 'pending' || before?.status === 'pending' || !DEVICE_ID.test(deviceId)) return 'ignored';
   const device = await db.doc(`users/${uid}/devices/${deviceId}`).get();
   if (device.get('kind') !== 'android') return 'ignored';
-  const sendNow = await queueWidgetRefresh(db, uid, [SETTINGS_SCOPE], clock(), [deviceId]);
+  const now = clock();
+  const sendNow = await queueWidgetRefresh(db, uid, [SETTINGS_SCOPE], now, [deviceId], changedAt ?? now);
+  if (sendNow === 'skipped') return 'skipped';
   if (!sendNow) return 'queued';
   return sendWidgetRefresh(db, sender, uid, sendNow, 0, clock);
 }

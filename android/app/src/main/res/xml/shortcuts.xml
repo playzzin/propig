@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Static launcher shortcut: opens /propig/account-deletion in the app (MainActivity.OPEN_ACCOUNT_DELETION). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="account_deletion"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_account_deletion_short"
+        android:shortcutLongLabel="@string/shortcut_account_deletion_long">
+        <intent
+            android:action="com.propig.app.OPEN_ACCOUNT_DELETION"
+            android:targetPackage="com.propig.app"
+            android:targetClass="com.propig.app.MainActivity" />
+    </shortcut>
+</shortcuts>

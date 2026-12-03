@@ -5,6 +5,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { z } from 'zod';
 import { enforceUserRateLimit } from './api/security';
 import { db } from './firestore';
+import { refuseDeletingAccount } from './accountDeletionCallable';
 import { getPriceHistory, indices, normalizeServiceKey, searchStocks } from './shared/koreanMarket';
 
 const encryptionSecret = defineSecret('MARKET_ACCOUNT_ENCRYPTION_KEY');
@@ -102,6 +103,8 @@ export const accountMarket = onCall({
   if (!parsed.success) throw new HttpsError('invalid-argument', '시세 요청의 입력값을 확인해 주세요.');
   const data = parsed.data;
   if (data.expectedUid !== uid) throw new HttpsError('failed-precondition', '로그인 계정이 변경되었습니다. 다시 시도해 주세요.');
+  // The market connection is 그뚠 data: no connect or key use while either kind of deletion runs.
+  await refuseDeletingAccount(uid, { geuttun: true });
 
   try {
     const quota = await enforceUserRateLimit({
@@ -114,17 +117,21 @@ export const accountMarket = onCall({
 
     const credential = db.collection('marketAccountCredentials').doc(uid);
     if (data.op === 'connect' || data.op === 'disconnect') {
-      const batch = db.batch();
-      if (data.op === 'connect') {
-        const key = normalizeServiceKey(data.serviceKey);
-        if (!key) throw new HttpsError('invalid-argument', '공공데이터포털 인증키 형식을 확인해 주세요.');
-        batch.set(credential, encryptKey(uid, key));
-        batch.set(status, { connected: true, updatedAt: FieldValue.serverTimestamp() });
-      } else {
-        batch.delete(credential);
-        batch.delete(status);
-      }
-      await batch.commit();
+      const key = data.op === 'connect' ? normalizeServiceKey(data.serviceKey) : null;
+      if (data.op === 'connect' && !key) throw new HttpsError('invalid-argument', '공공데이터포털 인증키 형식을 확인해 주세요.');
+      // The deletion lock is read in the same commit, so a connect never lands after a deletion started.
+      await db.runTransaction(async tx => {
+        if ((await tx.get(db.collection('accountDeletionLocks').doc(uid))).exists) {
+          throw new HttpsError('failed-precondition', '그뚠 데이터 삭제가 진행 중입니다.', { reason: 'account-deletion' });
+        }
+        if (key) {
+          tx.set(credential, encryptKey(uid, key));
+          tx.set(status, { connected: true, updatedAt: FieldValue.serverTimestamp() });
+        } else {
+          tx.delete(credential);
+          tx.delete(status);
+        }
+      });
       return { connected: data.op === 'connect' };
     }
 

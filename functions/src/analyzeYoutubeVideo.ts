@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createOpenRouterModel, getOpenRouterRuntimeConfig } from './openrouter';
 import { openRouterApiKey } from './secrets';
 import { enforceUserRateLimit } from './api/security';
+import { refuseDeletingAccount } from './accountDeletionCallable';
 
 type OpenRouterEnv = {
   apiKey: string;
@@ -407,6 +408,7 @@ export const analyzeYoutubeVideo = https.onCall({ timeoutSeconds: 300, memory: '
   }
 
   const input: AnalyzeYoutubeVideoRequest = parsedRequest.data;
+  await refuseDeletingAccount(request.auth.uid);
   const minuteLimit = await enforceUserRateLimit({
     namespace: 'youtube-analysis-minute',
     uid: request.auth.uid,
