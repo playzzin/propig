@@ -1088,7 +1088,8 @@ async function checkAccountAndBridge() {
     collection: (_db, ...segments) => segments.join('/'),
     limit: size => size,
     query: (source, limit) => ({ source, limit }),
-    onSnapshot: (query, next, error) => {
+    onSnapshot: (query, options, next, error) => {
+      assert.deepEqual(options, { includeMetadataChanges: true }, 'the PC list learns when a cached answer is confirmed');
       const stream = { query, next, error, stopped: false };
       accounts.push(stream);
       return () => { stream.stopped = true; };
@@ -1120,11 +1121,60 @@ async function checkAccountAndBridge() {
       'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:memo',
       'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit-daily',
     ], 'the PC widget page launches each independent everyday widget');
-    const settingsLink = label => view.root.findByProps({ 'aria-label': `${label} Windows 위젯 설정` });
+    // Launch buttons say what opens where (docs/geuttun-design-rules.md): the filled primary opens the widget, the
+    // outlined secondary opens its settings, and the connection status sits beside them.
+    const launchLink = target => view.root.findAllByType('a').find(link => link.props.href === 'propig-widgets:' + target);
+    const settingsLink = label => view.root.findAllByType('a').find(link => renderedText(link) === `${label} 위젯 설정`);
     assert.equal(settingsLink('시스템 정보').props.href, 'propig-widgets:settings/system');
-    assert.equal(renderedText(settingsLink('시스템 정보')), 'Windows 위젯 설정');
+    assert.equal(renderedText(launchLink('system')), '이 PC에서 시스템 정보 열기');
+    assert.match(renderedText(view.root), /그뚠뎃이 설치된 이 PC에서/);
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8), device('a', 'A primary')] }));
     assert.match(renderedText(view.root), /A primary/);
+    // The web only knows the PC's last sample, so the status shows when it was measured and how it was received.
+    const connectionOf = () => {
+      const box = view.root.findAll(node => node.props && Object.hasOwn(node.props, 'data-connection') && typeof node.type === 'string')[0];
+      return { kind: box.props['data-connection'], tone: box.props['data-tone'], source: box.props['data-source'],
+        text: renderedText(box.findByProps({ role: 'status' })) };
+    };
+    assert.deepEqual([connectionOf().kind, connectionOf().tone], ['recent', 'applied']);
+    assert.match(connectionOf().text, /^선택한 PC · 서버에서 받은 측정값, 측정 뒤 1분 이내측정 \S+ \d\d:\d\d · 그때까지 그뚠뎃이 이 PC에서 공유하고 있었습니다$/);
+    assert.doesNotMatch(connectionOf().text, /실행 중/, 'a server sample only proves the PC shared up to its measurement');
+    const single = (extra, metadata) => accounts[0].next({ docs: [device('a', 'A primary', layoutId, extra)], metadata });
+    const minute = 60_000;
+    // Every case names the PC's own measurement time (sampledAt) and, for a cached answer, that the server is still
+    // being checked, so an old cached copy never reads like a server-confirmed one.
+    const stamp = /측정 \S+ \d\d:\d\d/.source;
+    for (const [extra, metadata, kind, tone, source, text] of [
+      [{ sampledAt: sourceTime - 2 * minute }, { fromCache: true }, 'cached', 'pending', 'cache',
+        new RegExp(`^공유한 PC · 이 기기에 저장된 사본, 서버 확인 중${stamp} · 측정 뒤 2분 · 서버에서 새 값을 받으면 바뀝니다$`)],
+      [{ sampledAt: sourceTime - 2 * minute }, { fromCache: false }, 'recent', 'applied', 'server',
+        new RegExp(`^공유한 PC · 서버에서 받은 측정값, 측정 뒤 2분${stamp} · 그때까지 그뚠뎃이 이 PC에서 공유하고 있었습니다$`)],
+      [{ sampledAt: sourceTime - 5 * minute }, { fromCache: false }, 'stale', 'attention', 'server',
+        new RegExp(`^공유한 PC · 측정 뒤 5분 지남, 새 값 없음${stamp} · 그뚠뎃이 꺼져 있거나 공유가 멈췄을 수 있습니다$`)],
+      [{ sampledAt: sourceTime - 5 * minute }, { fromCache: true }, 'stale', 'attention', 'cache',
+        new RegExp(`^공유한 PC · 측정 뒤 5분 지남, 새 값 없음${stamp} · 그뚠뎃이 꺼져 있거나 공유가 멈췄을 수 있습니다 · 이 기기에 저장된 사본, 서버 확인 중$`)],
+      [{ sampledAt: sourceTime + 4 * minute }, { fromCache: false }, 'future', 'attention', 'server',
+        new RegExp(`^공유한 PC · 측정 시각이 이 기기보다 4분 앞섭니다${stamp} · PC와 이 기기의 시계를 확인해 주세요$`)],
+      [{ source: 'legacy' }, { fromCache: false }, 'legacy', 'attention', 'server',
+        new RegExp(`^공유한 PC · 이전 형식의 측정값${stamp} · 그뚠뎃을 업데이트하면 연결 상태가 보입니다$`)],
+      [{ source: 'legacy' }, { fromCache: true }, 'legacy', 'attention', 'cache',
+        new RegExp(`^공유한 PC · 이전 형식의 측정값${stamp} · 그뚠뎃을 업데이트하면 연결 상태가 보입니다 · 이 기기에 저장된 사본, 서버 확인 중$`)],
+    ]) {
+      await act(async () => single(extra, metadata));
+      const shown = connectionOf();
+      assert.deepEqual([shown.kind, shown.tone, shown.source], [kind, tone, source], JSON.stringify(extra) + JSON.stringify(metadata));
+      assert.match(shown.text, text);
+      assert.doesNotMatch(shown.text, /실행 중|연결됨|마지막 수신/);
+    }
+    // An empty list from the cache is not final: it waits for the server instead of saying there is no PC.
+    await act(async () => accounts[0].next({ docs: [], metadata: { fromCache: true } }));
+    assert.deepEqual([connectionOf().kind, connectionOf().tone, connectionOf().source], ['empty-cached', 'pending', 'cache']);
+    assert.equal(connectionOf().text, '이 기기에 저장된 PC 목록이 비어 있습니다 · 서버 확인 중');
+    assert.doesNotMatch(renderedText(view.root), /공유한 PC가 없습니다/);
+    await act(async () => accounts[0].next({ docs: [], metadata: { fromCache: false } }));
+    assert.deepEqual([connectionOf().kind, connectionOf().source], [undefined, 'server']);
+    assert.equal(connectionOf().text, '공유한 PC가 없습니다.', 'the server answer settles the empty list');
+    await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8), device('a', 'A primary')] }));
     assert.doesNotMatch(renderedText(view.root), /Fixture board|DDR5/, 'new hardware details appear only in the native widget');
     const chooser = view.root.findByProps({ 'aria-label': '표시할 PC' });
     await act(async () => chooser.props.onChange({ target: { value: 'b'.repeat(32) } }));
@@ -1206,7 +1256,7 @@ async function checkAccountAndBridge() {
       for (const { id, label } of contract.pcPanels) {
         await act(async () => choosePanel(label).props.onClick());
         assert.equal(settingsLink(label).props.href, `propig-widgets:settings/${id}`);
-        assert.equal(renderedText(settingsLink(label)), '위젯 설정');
+        if (id !== 'market') assert.equal(renderedText(launchLink(id)), `바탕화면에 ${label} 열기`);
         assert.equal(window.location.searchParams.get('panel'), id, `Windows must detach the visible ${id} panel`);
         assert.equal(window.location.searchParams.get('keep'), '1');
         assert.equal(window.location.hash, '#pc');
@@ -1799,6 +1849,13 @@ async function checkResponsiveWidgets() {
       }`,
     'next/dynamic': 'export default function dynamic() { return function UnusedMarket() { return null; } }',
     '../market/MarketDashboard': 'export default function UnusedMarket() { return null; }',
+    // The web PC list for the board's connection status. Tests set window.pcDevices before rendering.
+    'pc-devices': `
+      export const collection = (_, ...segments) => segments.join('/');
+      export const limit = size => size;
+      export const query = source => source;
+      export function onSnapshot(_, __, next) { next(window.pcDevices ?? {docs: [], metadata: {fromCache: false}}); return () => {}; }
+    `,
     'weather-preferences': `
       export const doc = (_, ...segments) => segments.join('/');
       export function onSnapshot(_, next) { next({get: () => undefined}); return () => {}; }
@@ -1828,7 +1885,8 @@ async function checkResponsiveWidgets() {
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'widget-fixtures', setup(build) {
       build.onResolve({ filter: /^firebase\/firestore$/ }, ({ importer }) =>
-        importer.endsWith('WeatherPanel.tsx') ? { path: 'weather-preferences', namespace: 'fixture' } : undefined);
+        importer.endsWith('WeatherPanel.tsx') ? { path: 'weather-preferences', namespace: 'fixture' }
+          : importer.endsWith('PcWidgetBoard.tsx') ? { path: 'pc-devices', namespace: 'fixture' } : undefined);
       build.onResolve({ filter: /^(?:@\/|firebase\/auth$|next\/dynamic$|\.\.\/market\/MarketDashboard$)/ }, ({ path }) =>
         Object.hasOwn(services, path) ? { path, namespace: 'fixture' } : undefined);
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: services[path] }));
@@ -2363,6 +2421,46 @@ async function checkResponsiveWidgets() {
     assert(await publicMira.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth + 1));
     await publicMira.close();
     console.log('PASS Chromium MiraBox XL and N4 windows, N4 LCD and knob geometry, model-scoped controls and public dashboards.');
+
+    // Forced colours (Windows high contrast): the connection status icon must follow the system text colour. Its own
+    // orange (#FFAD6B) is 1.84:1 on a white Canvas, so no orange pixel may remain in the status at 390 or 1440.
+    const forced = await open();
+    // Ten minutes before the page's own clock, so the status is 확인 필요 (orange) in normal colours.
+    await forced.evaluate(base => {
+      const at = Date.now() - 10 * 60_000;
+      const sample = JSON.stringify({ ...base, alias: '데모 PC', sampledAt: at, system: { ...base.system, updatedAt: at } });
+      window.memoAuth.currentUser = { uid: 'widget-fixture' };
+      window.pcDevices = { docs: [{ id: 'a'.repeat(32), get: key => key === 'sample' ? sample : undefined }], metadata: { fromCache: false } };
+      history.replaceState(null, '', '/propig/pc-widgets?panel=system');
+    }, fixture);
+    await render(forced, 'pc-board', false);
+    const status = forced.locator('[data-connection="stale"] p[role="status"]');
+    await status.waitFor();
+    const orangePixels = async () => forced.evaluate(async base64 => {
+      const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + base64)).blob());
+      const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+      context.drawImage(image, 0, 0);
+      const data = context.getImageData(0, 0, image.width, image.height).data;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+        if (r > 200 && g > 120 && g < 200 && b < 150 && r - b > 90) count++;
+      }
+      return count;
+    }, (await status.locator('svg').screenshot()).toString('base64')); // the icon's own box: text edges are excluded
+    for (const width of [390, 1440]) {
+      await forced.setViewportSize({ width, height: 900 });
+      await forced.emulateMedia({ forcedColors: 'none', colorScheme: 'dark' });
+      assert(await orangePixels() > 0, `the attention icon is orange in normal colours at ${width}px`);
+      for (const colorScheme of ['light', 'dark']) {
+        await forced.emulateMedia({ forcedColors: 'active', colorScheme });
+        assert.equal(await orangePixels(), 0, `no orange pixel remains in the forced-colour status (${colorScheme}, ${width}px)`);
+        assert.equal(await status.locator('svg').evaluate(icon => getComputedStyle(icon).color),
+          await status.evaluate(node => getComputedStyle(node).color), 'the icon uses the forced text colour');
+      }
+    }
+    await forced.close();
+    console.log('PASS Chromium PC connection status icon follows the system text colour in forced colours at 390 and 1440.');
 
     const weather = await open();
     await weather.clock.setFixedTime(forecastDate);

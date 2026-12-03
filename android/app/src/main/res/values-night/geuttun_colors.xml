@@ -23,6 +23,14 @@
     <color name="geuttun_color_danger">@color/geuttun_neon_glass_danger</color>
     <color name="geuttun_color_danger_soft">@color/geuttun_neon_glass_danger_soft</color>
     <color name="geuttun_color_info">@color/geuttun_neon_glass_info</color>
+    <color name="geuttun_color_status_applied">@color/geuttun_neon_glass_status_applied</color>
+    <color name="geuttun_color_status_applied_soft">@color/geuttun_neon_glass_status_applied_soft</color>
+    <color name="geuttun_color_status_pending">@color/geuttun_neon_glass_status_pending</color>
+    <color name="geuttun_color_status_pending_soft">@color/geuttun_neon_glass_status_pending_soft</color>
+    <color name="geuttun_color_status_attention">@color/geuttun_neon_glass_status_attention</color>
+    <color name="geuttun_color_status_attention_soft">@color/geuttun_neon_glass_status_attention_soft</color>
+    <color name="geuttun_color_status_error">@color/geuttun_neon_glass_status_error</color>
+    <color name="geuttun_color_status_error_soft">@color/geuttun_neon_glass_status_error_soft</color>
     <color name="geuttun_color_chart_1">@color/geuttun_neon_glass_chart_1</color>
     <color name="geuttun_color_chart_2">@color/geuttun_neon_glass_chart_2</color>
     <color name="geuttun_color_chart_3">@color/geuttun_neon_glass_chart_3</color>

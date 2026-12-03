@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
-import { CalendarDays, ChartCandlestick, Clock3, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, NotebookPen, PanelsTopLeft, Settings2 } from 'lucide-react';
+import { CalendarDays, ChartCandlestick, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, RefreshCw, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, MonitorUp, NotebookPen, PanelsTopLeft, Settings2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
 import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
@@ -15,7 +15,7 @@ import { isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readLocalMiraBox
 import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
-type Cloud = { uid: string; devices: Device[]; failed?: boolean };
+type Cloud = { uid: string; devices: Device[]; failed?: boolean; cached?: boolean };
 const deletionLabels = {
   pending: '공유를 중지했어요. 웹 사본 삭제를 기다리는 중입니다.',
   deleting: '웹에서 이 PC의 측정값을 삭제하는 중입니다.',
@@ -184,14 +184,15 @@ function useCloudDevices(uid: string | undefined) {
     if (!uid) return;
     let active = true;
     const source = query(collection(db, 'users', uid, 'pcWidgetDevices'), limit(50));
-    const unsubscribe = onSnapshot(source, snapshot => {
+    // Metadata changes too, so a cached first answer is followed by the server's confirmation.
+    const unsubscribe = onSnapshot(source, { includeMetadataChanges: true }, snapshot => {
       if (!active) return;
       const devices = snapshot.docs.flatMap(doc => {
         const value = doc.get('sample');
         const sample = typeof value === 'string' && value.length <= 32768 ? readPcSnapshot(value) : null;
         return sample && /^[a-f0-9]{32}$/.test(doc.id) ? [{ id: doc.id, sample }] : [];
       }).sort((a,b) => Number(b.sample.source === 'windows') - Number(a.sample.source === 'windows') || a.id.localeCompare(b.id));
-      setState({uid, devices});
+      setState({uid, devices, cached: snapshot.metadata?.fromCache === true});
     }, () => { if (active) setState({uid, devices: [], failed: true}); });
     return () => { active = false; unsubscribe(); };
   }, [uid]);
@@ -308,6 +309,41 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const status = sample ? ((fresh ? '측정 ' : '마지막 수신 ') + stamp + ' · 한국 시각')
     : desktop ? '이 PC 측정 중' : loading ? '계정 확인 중' : !currentUser ? '로그인하면 공유한 PC가 표시됩니다.'
     : cloud?.failed ? 'PC 목록을 불러오지 못했습니다.' : !cloud ? '공유한 PC 확인 중' : '공유한 PC가 없습니다.';
+  // 그뚠 공통 규칙(docs/geuttun-design-rules.md): 상태는 색·아이콘·말을 함께 쓴다. 웹은 PC가 기록한 측정 시각
+  // (sampledAt)만 알 수 있으므로 '실행 중'이라고 단정하지 않고 측정 시각과 측정 뒤 경과를 보여 준다. 서버에서 확인한
+  // 3분 이내 값만 적용됨, 이 기기의 캐시 사본은 반영 중(서버 확인 대기), 오래된 값·구형 형식·시각 오차는 확인 필요,
+  // 목록 실패만 오류다. 캐시에서 온 값은 어느 경우든 '이 기기에 저장된 사본, 서버 확인 중'을 함께 쓴다.
+  const fromCache = !!cloud?.cached;
+  const emptyCache = !desktop && !sample && fromCache && !!cloud && cloud.devices.length === 0;
+  const pcName = cloud && cloud.devices.length > 1 ? '선택한 PC' : sample?.alias || '공유한 PC';
+  const age = sample && now ? now - sample.sampledAt : null;
+  const minutes = (ms: number) => Math.max(1, Math.round(Math.abs(ms) / 60_000));
+  const link: 'checking' | 'legacy' | 'future' | 'stale' | 'cached' | 'recent' | undefined = !sample ? undefined
+    : age === null ? 'checking' : sample.source === 'legacy' ? 'legacy' : age < -60_000 ? 'future'
+    : age > 180_000 ? 'stale' : cloud?.cached ? 'cached' : 'recent';
+  const tone = link === 'recent' ? 'applied' : link === 'cached' ? 'pending' : link && link !== 'checking' ? 'attention'
+    : !sample && cloud?.failed ? 'error' : emptyCache ? 'pending' : undefined;
+  const ToneIcon = tone === 'applied' ? CircleCheck : tone === 'pending' ? RefreshCw : tone === 'attention' ? CircleAlert
+    : tone === 'error' ? CircleX : CircleDashed;
+  const elapsed = age === null ? '' : age < 60_000 ? '1분 이내' : age < 90 * 60_000 ? `${minutes(age)}분`
+    : age < 36 * 3_600_000 ? `${Math.round(age / 3_600_000)}시간` : `${Math.round(age / 86_400_000)}일`;
+  const cacheNote = '이 기기에 저장된 사본, 서버 확인 중';
+  const connection = !sample ? (emptyCache ? '이 기기에 저장된 PC 목록이 비어 있습니다 · 서버 확인 중' : status) : {
+    checking: `${pcName} · 측정 시각 확인 중`,
+    legacy: `${pcName} · 이전 형식의 측정값`,
+    future: `${pcName} · 측정 시각이 이 기기보다 ${age === null ? 0 : minutes(age)}분 앞섭니다`,
+    stale: `${pcName} · 측정 뒤 ${elapsed} 지남, 새 값 없음`,
+    cached: `${pcName} · ${cacheNote}`,
+    recent: `${pcName} · 서버에서 받은 측정값, 측정 뒤 ${elapsed}`,
+  }[link ?? 'checking'];
+  const connectionDetail = !sample ? null : [`측정 ${stamp}`, {
+    checking: null,
+    legacy: '그뚠뎃을 업데이트하면 연결 상태가 보입니다',
+    future: 'PC와 이 기기의 시계를 확인해 주세요',
+    stale: '그뚠뎃이 꺼져 있거나 공유가 멈췄을 수 있습니다',
+    cached: `측정 뒤 ${elapsed} · 서버에서 새 값을 받으면 바뀝니다`,
+    recent: '그때까지 그뚠뎃이 이 PC에서 공유하고 있었습니다',
+  }[link ?? 'checking'], fromCache && link !== 'cached' ? cacheNote : null].filter(Boolean).join(' · ');
   const launch = (id: string) => {
     if (desktop) action(id);
     else window.location.href = 'propig-widgets:dock/' + (device ? device.id + '/' : '') + id;
@@ -327,17 +363,14 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     </button>
   );
   return <main className={styles.board} data-compact={desktop || undefined} data-compact-system={compactSystem || undefined}
-    data-local-mira={localMiraView || undefined}>
+    data-local-mira={localMiraView || undefined} data-geuttun-theme={desktop ? undefined : 'neon-glass'}>
     {!localMiraView && (!desktop || !nativeSettings) && <header className={styles.heading}>
       <div className={styles.title}><Monitor size={22} aria-hidden="true"/><h1>PC 위젯</h1></div>
-      <div className={styles.actions}>
-        {panel !== 'market' && (desktop ? <button type="button" className={styles.option} aria-expanded={settings} onClick={() => setSettings(!settings)}>
+      {desktop && panel !== 'market' && <div className={styles.actions}>
+        <button type="button" className={styles.option} aria-expanded={settings} onClick={() => setSettings(!settings)}>
           <Settings2 size={16} aria-hidden="true"/>{compactSystem ? 'PC 연결 설정' : '연결 설정'}
-        </button> : <a className={styles.option} href={'propig-widgets:' + panel}><Monitor size={15} aria-hidden="true"/>Windows 위젯 열기</a>)}
-        {!desktop && <a className={styles.option} href={'propig-widgets:settings/' + panel} aria-label={`${panelLabel} Windows 위젯 설정`}>
-          <Settings2 size={16} aria-hidden="true"/>{isWindowsDashboard ? '위젯 설정' : 'Windows 위젯 설정'}
-        </a>}
-      </div>
+        </button>
+      </div>}
     </header>}
     {!desktop && <section className={styles.everyday} aria-labelledby="everyday-widgets-title">
       <h2 id="everyday-widgets-title">생활 위젯</h2>
@@ -357,7 +390,26 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {tabs.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
-    {!localPanel && !localMiraView && (!compactSystem || !fresh) && <div className={styles.status}>
+    {!desktop && <div className={styles.launch} data-dashboard={isWindowsDashboard || undefined}>
+      {!localPanel && <div className={styles.connection} data-tone={tone} data-connection={link ?? (emptyCache ? 'empty-cached' : undefined)}
+        data-source={cloud ? (fromCache ? 'cache' : 'server') : undefined}>
+        <p role="status"><ToneIcon size={16} aria-hidden="true"/><span className={styles.connectionText}>{connection}</span>
+          {connectionDetail && <span className={styles.connectionDetail}>{connectionDetail}</span>}</p>
+        {cloud && cloud.devices.length > 1 && <select aria-label="표시할 PC" value={device?.id ?? ''} onChange={e => chooseDevice(e.target.value)}>
+          {cloud.devices.map(row => <option key={row.id} value={row.id}>{row.sample.alias || 'PC · ' + row.id.slice(-6).toUpperCase()}</option>)}
+        </select>}
+      </div>}
+      <div className={styles.launchActions}>
+        {panel !== 'market' && <a className={styles.primary} href={'propig-widgets:' + panel}>
+          <MonitorUp size={16} aria-hidden="true"/>{isWindowsDashboard ? `바탕화면에 ${panelLabel} 열기` : `이 PC에서 ${panelLabel} 열기`}
+        </a>}
+        <a className={styles.secondary} href={'propig-widgets:settings/' + panel}>
+          <Settings2 size={16} aria-hidden="true"/>{panelLabel} 위젯 설정
+        </a>
+      </div>
+      {!isWindowsDashboard && <p className={styles.launchHint}>그뚠뎃이 설치된 이 PC에서 바탕화면 위젯과 설정 창으로 열립니다.</p>}
+    </div>}
+    {desktop && !localPanel && !localMiraView && (!compactSystem || !fresh) && <div className={styles.status}>
       <span className={styles.dot} data-live={fresh || undefined}/>{status}
       {cloud?.devices.length === 1 && device?.sample.alias && <strong>{device.sample.alias}</strong>}
       {cloud && cloud.devices.length > 1 && <select aria-label="표시할 PC" value={device?.id ?? ''} onChange={e => chooseDevice(e.target.value)}>
@@ -383,10 +435,10 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
         <button type="button" disabled={waiting} onClick={() => action('choose-workspace')}>작업 폴더 선택</button>
       </>}
     </section>}
-    {!localPanel && sample?.source === 'legacy' && <p className={styles.help}>이 PC는 이전 버전으로 연결되어 있습니다. 독립형 위젯을 사용하려면 ProPig Windows 앱을 업데이트해 주세요.</p>}
-    {!localPanel && !desktop && !sample && !loading && <p className={styles.help}>Windows 앱의 <strong>위젯 → 시스템 정보 → 연결 설정</strong>에서 이 PC를 웹에 공유할 수 있습니다.</p>}
+    {!localPanel && sample?.source === 'legacy' && <p className={styles.help}>이 PC는 이전 버전으로 연결되어 있습니다. 독립형 위젯을 사용하려면 그뚠뎃을 업데이트해 주세요.</p>}
+    {!localPanel && !desktop && !sample && !loading && <p className={styles.help}>그뚠뎃의 <strong>위젯 → 시스템 정보 → 연결 설정</strong>에서 이 PC를 웹에 공유할 수 있습니다.</p>}
     {omitted && <p className={styles.help} role="status">이 PC의 웹 공유에서 선택하지 않은 항목입니다.</p>}
-    {!omitted && <section className={styles.panel} aria-label={panelLabel}>
+    {!omitted && <div className={styles.panel}>
       {panel === 'system' && <SystemPanel key={`${systemScope}/${sample?.source ?? ''}`} browserScope={desktop ? undefined : systemScope}
         system={sample?.system ?? null} sensors={sample?.sensors ?? null} desktop={desktop}
         onSensorHelp={desktop || isWindowsDashboard ? () => launch('core-temp-info') : undefined}/>}
@@ -416,7 +468,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop} waiting={waiting} result={result}
         items={native?.personalization?.dock} onEdit={native?.personalization?.dock ? () => action('dock-edit') : undefined}/>}
       {panel === 'market' && <MarketDashboard compact={desktop}/>}
-    </section>}
+    </div>}
     {!localMiraView && native?.result && <p className={styles.help} role="status">{native.result}</p>}
   </main>;
 }
