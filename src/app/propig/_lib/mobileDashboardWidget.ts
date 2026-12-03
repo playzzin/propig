@@ -205,9 +205,15 @@ export async function signOutNativeAccount(uid: string): Promise<boolean | null>
   }
 }
 
-/** Capacitor's answer for a method the installed app does not have (an app older than the call). */
+/**
+ * Capacitor's answer for a method the installed app does not have (an app older than the call). An error code decides
+ * on its own: only `UNIMPLEMENTED` means the method is missing; any other code (`UNAVAILABLE` and the like) is a
+ * failure of a supported method, whatever its message says. Without a code, only wording that clearly says the method
+ * is not implemented counts; "not available" and similar wording can describe a passing outage and does not.
+ */
 export function isMissingNativeMethod(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && code !== '') return code === 'UNIMPLEMENTED';
   const message = error instanceof Error ? error.message : String((error as { message?: unknown } | null)?.message ?? '');
-  return code === 'UNIMPLEMENTED' || /not implemented|unimplemented|no such method|does not exist|not available/i.test(message);
+  return /\bnot implemented\b|\bunimplemented\b|\bno such method\b/i.test(message);
 }

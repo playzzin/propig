@@ -338,5 +338,13 @@ console.log('PASS reset generation: work queued before a newer reset is never up
   assert.equal(bridge.isMissingNativeMethod({ code: 'UNIMPLEMENTED', message: 'x' }), true, 'an app without the method: older-app path');
   assert.equal(bridge.isMissingNativeMethod(new Error('"signOutAccount" not implemented on android')), true);
   assert.equal(bridge.isMissingNativeMethod(new Error('FirebaseAuth internal error')), false, 'a failing new method skips the native sign-out');
+  // Codex recheck of 1b0094c: an error code decides first; code-less wording counts only when it says "not implemented".
+  assert.equal(bridge.isMissingNativeMethod(Object.assign(new Error('Native bridge not available right now'), { code: 'UNAVAILABLE' })), false,
+    'UNAVAILABLE from a supported bridge is an outage, not an older app, whatever the message says');
+  assert.equal(bridge.isMissingNativeMethod(Object.assign(new Error('signOutAccount is not available'), { code: 'UNIMPLEMENTED' })), true,
+    'UNIMPLEMENTED keeps the older-app fallback');
+  assert.equal(bridge.isMissingNativeMethod({ message: 'Method signOutAccount not implemented' }), true, 'code-less "not implemented": older app');
+  assert.equal(bridge.isMissingNativeMethod(new Error('DashboardWidget.signOutAccount() is unimplemented on android')), true);
+  assert.equal(bridge.isMissingNativeMethod(new Error('Firebase Auth is not available')), false, 'code-less "not available" is not proof of a missing method');
   console.log('PASS native sign-out bridge: only a missing method falls back to the older lookup; other failures skip the native sign-out');
 }
