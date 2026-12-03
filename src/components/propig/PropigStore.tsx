@@ -131,13 +131,13 @@ export default function PropigStore({ onOpenDashboard, onOpenApp }: PropigStoreP
 
   const handleMoveApp = useCallback(
     async (app: PropigStoreApp, direction: -1 | 1) => {
-      // Swap with the neighbour shown in this list, keeping hidden (retired-on-web) registrations in place.
+      // Swap with the neighbour shown in this list. The hook swaps the two IDs in its latest list, so registrations
+      // hidden here (retired on 그뚠웹) or added on another device after this render keep their place.
       const shown = installedApps.map((item) => item.id);
       const neighbour = shown[shown.indexOf(app.id) + direction];
       if (!shown.includes(app.id) || !neighbour) return;
       try {
-        await appRegistry.reorderApps(appRegistry.installedAppIds.map((id) =>
-          id === app.id ? neighbour : id === neighbour ? app.id : id));
+        await appRegistry.swapApps(app.id, neighbour);
         toast.success('메뉴 순서를 변경했습니다.');
       } catch {
         toast.error('메뉴 순서를 저장하지 못했습니다. 다시 시도해주세요.');

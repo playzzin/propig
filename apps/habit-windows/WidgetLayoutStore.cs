@@ -117,15 +117,14 @@ internal sealed class DesktopLayout : WidgetSelection
         notes[id] = change == MemoWindowChange.OpenNew && !wasExisting && notes.GetValueOrDefault(id, true);
     }
 
-    // Separate habit stats/manage/manual windows from earlier builds restore as the one habit tracker window,
-    // at the first saved legacy position when that window has none of its own.
+    // Separate habit stats/manage/manual windows from earlier builds restore as the one habit tracker window. Options and
+    // position move separately (see WidgetEntry.MergeLegacyHabitPlacements); the habit window's own values win.
     internal void MergeLegacyHabitLayout()
     {
         MergeLegacyHabitWindows();
-        static bool Sized(DesktopWidgetPlacement placement) => placement.Width is > 0 && placement.Height is > 0;
-        WidgetEntry.MergeLegacyHabitWindows(Placements, Sized);
+        WidgetEntry.MergeLegacyHabitPlacements(Placements);
         foreach (var owned in RemotePlacements?.Values ?? Enumerable.Empty<Dictionary<string, DesktopWidgetPlacement>>())
-            WidgetEntry.MergeLegacyHabitWindows(owned, Sized);
+            WidgetEntry.MergeLegacyHabitPlacements(owned);
     }
 
     internal DesktopWidgetPlacement Placement(string id)

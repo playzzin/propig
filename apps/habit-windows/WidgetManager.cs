@@ -82,6 +82,12 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         return All.FirstOrDefault(entry => entry.MenuPath == path) ?? LegacyHabit(view => view.Path == path);
     }
 
+    // An explicit link from a menu page asks for that page. The habit tracker path names the 기록 view, so it switches
+    // an open habit window back from 통계/관리/설명서; finding the window from the tray or the widget list (ById) keeps
+    // whatever view it shows.
+    internal static WidgetEntry? ForMenuLink(string path) =>
+        ForMenu(path) is { } entry && entry == HabitTracker ? entry with { HabitView = "daily" } : ForMenu(path);
+
     // Copies the first usable legacy habit window value to the single habit window when it has none. Legacy keys stay
     // so an older build that shares the file still reads its own windows.
     internal static bool MergeLegacyHabitWindows<T>(Dictionary<string, T>? values, Func<T, bool> usable) where T : class
@@ -92,6 +98,38 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         // A copy, so later changes to the habit window do not move the legacy entry with it.
         values[HabitTracker.Id] = System.Text.Json.JsonSerializer.Deserialize<T>(System.Text.Json.JsonSerializer.Serialize(legacy))!;
         return true;
+    }
+
+    // Saved placements of the separate legacy habit windows move to the single habit window in two independent parts.
+    // Options (scale, window options, display parts, control theme) can be saved before a window ever opened, so they
+    // move without a size: they come from the first saved legacy record, and only when the habit window has no record
+    // of its own (its own options win). The position and size come from the first sized legacy record, and only when
+    // the habit window has no size yet. Legacy records stay for an older build that shares the file.
+    internal static bool MergeLegacyHabitPlacements(Dictionary<string, DesktopWidgetPlacement>? values)
+    {
+        if (values == null) return false;
+        var legacy = HabitViews.Select(view => values.GetValueOrDefault(view.Id)).OfType<DesktopWidgetPlacement>().ToArray();
+        if (legacy.Length == 0) return false;
+        var changed = false;
+        if (!values.TryGetValue(HabitTracker.Id, out var current))
+        {
+            // A copy, so later changes to the habit window do not move the legacy entry with it.
+            current = System.Text.Json.JsonSerializer.Deserialize<DesktopWidgetPlacement>(System.Text.Json.JsonSerializer.Serialize(legacy[0]))!;
+            current.Left = current.Top = current.Width = current.Height = null;
+            current.MonitorAnchor = null;
+            current.ControlAbsolute = null;
+            values[HabitTracker.Id] = current;
+            changed = true;
+        }
+        static bool Sized(DesktopWidgetPlacement placement) => placement.Width is > 0 && placement.Height is > 0;
+        if (!Sized(current) && legacy.FirstOrDefault(Sized) is { } donor)
+        {
+            (current.Left, current.Top, current.Width, current.Height) = (donor.Left, donor.Top, donor.Width, donor.Height);
+            current.MonitorAnchor = donor.MonitorAnchor; // records: immutable, safe to share
+            current.ControlAbsolute = donor.ControlAbsolute;
+            changed = true;
+        }
+        return changed;
     }
 
     internal static WidgetEntry? FromDashboardUrl(string? source)
