@@ -20,13 +20,18 @@ internal static class AccountDeletionChecks
         if (!condition) throw new InvalidOperationException(message);
     }
 
-    internal static async Task Run(string phase, string root)
+    internal static async Task Run(string phase, string root, string? installedFixture = null)
     {
         var folder = new DirectoryInfo(Path.GetFullPath(root));
-        Check(folder.Parent?.FullName == Path.TrimEndingDirectorySeparator(Path.GetTempPath()) &&
-            folder.Name.StartsWith("propig-win-delete-", StringComparison.Ordinal) &&
-            !folder.Attributes.HasFlag(FileAttributes.ReparsePoint), "A dedicated temporary fixture is required.");
-        var fixture = JsonSerializer.Deserialize<Fixture>(File.ReadAllText(Path.Combine(root, "fixture.json")))!;
+        if (installedFixture == null)
+            Check(folder.Parent?.FullName == Path.TrimEndingDirectorySeparator(Path.GetTempPath()) &&
+                folder.Name.StartsWith("propig-win-delete-", StringComparison.Ordinal) &&
+                !folder.Attributes.HasFlag(FileAttributes.ReparsePoint), "A dedicated temporary fixture is required.");
+        else
+            Check(DesktopShortcut.CurrentApplicationId()?.StartsWith("ProPig.Habits.Development_", StringComparison.Ordinal) == true &&
+                root == FirebaseHabits.AppDirectory && phase is "consent-keep" or "consent-geuttun",
+                "The update fixture must run under the installed development package identity.");
+        var fixture = JsonSerializer.Deserialize<Fixture>(File.ReadAllText(installedFixture ?? Path.Combine(root, "fixture.json")))!;
         Check(fixture.Project == "demo-propig-windows-deletion" && fixture.AuthPort is > 0 and <= 65535 &&
             fixture.FirestorePort is > 0 and <= 65535, "Only the loopback demo emulator is supported.");
         var uid = fixture.Uid;
@@ -36,7 +41,18 @@ internal static class AccountDeletionChecks
             emulatorAuth + "/identitytoolkit.googleapis.com", emulatorAuth + "/securetoken.googleapis.com", "synthetic-emulator");
         if (phase is "consent-geuttun" or "consent-account" or "consent-keep")
         {
-            RunConsentWindow(root, fixture, endpoints, phase == "consent-account", phase == "consent-keep");
+            if (installedFixture != null && phase == "consent-keep")
+            {
+                var token = new Session(fixture.Uid, fixture.Refresh);
+                File.WriteAllBytes(Path.Combine(root, "session.bin"),
+                    ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(token), null, DataProtectionScope.CurrentUser));
+                Check(new AccountMemoStore(root, fixture.Uid).PendingIds(null).Contains("old-memo") &&
+                    new HabitLedger(root, fixture.Uid).Read().Pending.Count == 1 &&
+                    new TodoStore(root, fixture.Uid).Read().Pending.Count == 1,
+                    "The installed baseline's legacy journals were not readable after update.");
+            }
+            RunConsentWindow(root, fixture, endpoints, phase == "consent-account", phase == "consent-keep",
+                installedFixture != null);
             return;
         }
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(58));
@@ -309,9 +325,9 @@ internal static class AccountDeletionChecks
         Console.WriteLine("PASS locked local file, duplicate consent, overlapping scopes and owner-specific resume.");
     }
 
-    private static void RunConsentWindow(string root, Fixture fixture, FirebaseEndpoints endpoints, bool wholeAccount, bool keep)
+    private static void RunConsentWindow(string root, Fixture fixture, FirebaseEndpoints endpoints, bool wholeAccount, bool keep, bool installed)
     {
-        Check(DesktopLayerChecks.OnFixtureDesktop(), "Account consent requires the isolated Windows desktop.");
+        Check(installed || DesktopLayerChecks.OnFixtureDesktop(), "Account consent requires the isolated Windows desktop.");
         var uid = fixture.Uid;
         var profile = PublicWidgetView.AccountProfileName(uid);
         var other = PublicWidgetView.AccountProfileName(fixture.OtherUid);
@@ -319,7 +335,8 @@ internal static class AccountDeletionChecks
         var stateBefore = store.Read(uid);
         var past = stateBefore.Applied;
         var layoutPath = Path.Combine(root, "widget-state.json");
-        var presetPath = Path.Combine(root, "WidgetPresets", "unpackaged.json");
+        var identity = DesktopShortcut.CurrentApplicationId() ?? "unpackaged";
+        var presetPath = Path.Combine(root, "WidgetPresets", identity + ".json");
         var browser = Path.Combine(root, "WidgetBrowser", "EBWebView");
         var oldBrowser = Path.Combine(root, "MemoWebView", "EBWebView");
         var market = Path.Combine(root, "market-native-v1", profile + ".json");
@@ -344,7 +361,7 @@ internal static class AccountDeletionChecks
                     ["Habits"] = Owners(uid, new JsonArray("native-habit"), fixture.OtherUid),
                     ["PcDevices"] = Owners(uid, new JsonObject { ["Id"] = oldDevice }, fixture.OtherUid),
                 },
-                ["Layouts"] = new JsonObject { ["unpackaged"] = new JsonObject
+                ["Layouts"] = new JsonObject { [identity] = new JsonObject
                 {
                     ["OpenWidgets"] = Owners(uid, new JsonArray(), fixture.OtherUid),
                     ["OpenMemos"] = Owners(profile, new JsonObject(), other),
@@ -387,7 +404,8 @@ internal static class AccountDeletionChecks
                             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         }
                         var result = store.Read(uid);
-                        if (pressed && (wholeAccount ? result.Kept == false : result.Applied > past) && result.Cleanup.Count == 0)
+                        var applied = result.Applied is { } now && (past == null || now > past);
+                        if (pressed && (wholeAccount ? result.Kept == false : applied) && result.Cleanup.Count == 0)
                         {
                             timer.Stop();
                             app.Shutdown();
@@ -433,10 +451,10 @@ internal static class AccountDeletionChecks
             layout["Preferences"]?["PcDevices"]?[fixture.OtherUid]?["Id"]?.ToString() == oldDevice,
             "The old device identity must be cleared before normal re-registration, while the other owner keeps theirs.");
         foreach (var key in new[] { "OpenMemos", "RemotePlacements" })
-            Check(layout["Layouts"]?["unpackaged"]?[key]?[profile] == null && layout["Layouts"]?["unpackaged"]?[key]?[other] != null,
+            Check(layout["Layouts"]?[identity]?[key]?[profile] == null && layout["Layouts"]?[identity]?[key]?[other] != null,
                 $"Only the hash's {key} record should be removed.");
-        Check(layout["Layouts"]?["unpackaged"]?["RemoteControls"]?[profile]?["DeviceId"]?.ToString() != "fixture-previous-device" &&
-            layout["Layouts"]?["unpackaged"]?["RemoteControls"]?[other]?["DeviceId"]?.ToString() == "fixture-previous-device",
+        Check(layout["Layouts"]?[identity]?["RemoteControls"]?[profile]?["DeviceId"]?.ToString() != "fixture-previous-device" &&
+            layout["Layouts"]?[identity]?["RemoteControls"]?[other]?["DeviceId"]?.ToString() == "fixture-previous-device",
             "The previous control state was not removed by profile hash.");
         var presets = JsonNode.Parse(File.ReadAllText(presetPath))!;
         Check(presets["Profiles"]?[profile] == null && presets["Profiles"]?[other] != null, "The other account's presets were affected.");

@@ -584,6 +584,11 @@ if (args is ["--windows-account-consent-live", var consentPhase, var consentRoot
     await AccountDeletionChecks.Run(consentPhase, consentRoot);
     return;
 }
+if (args is ["--windows-account-installed", var installedPhase, var installedFixture])
+{
+    await AccountDeletionChecks.Run(installedPhase, FirebaseHabits.AppDirectory, installedFixture);
+    return;
+}
 if (args is ["--windows-control-fixture", var controlRoot])
 {
     DesktopLayerChecks.RunOnFixtureDesktop($"--windows-control-fixture-live \"{controlRoot}\"", timeout: 180000);
