@@ -265,6 +265,26 @@ class GlanceLayoutTest {
         }
     }
 
+    /** Q13: on a weekday KRX closure (추석) every size says 휴장 and none says 장 마감; descriptions say it is a closed day. */
+    @Test fun marketHolidayAtEverySize() {
+        val holiday = java.time.OffsetDateTime.parse("2026-09-25T11:00:00+09:00").toInstant().toEpochMilli()
+        val rows = marketRows()
+        val snapshot = MarketSnapshot(rows.map { it.item }, rows.mapNotNull { it.quote?.copy(quotedAt = holiday - 3_600_000L) }, failed = false)
+        for ((kind, size) in sizes) {
+            val view = MarketLogic.view(snapshot, emptyList(), 0, holiday)
+            val status = com.propig.app.widget.ui.MarketText.status(context, view, holiday)
+            // The rows each layout puts in its description: 2×1 the first quote, 2×2 three, 4×2 five.
+            val shown = view.rows.take(when (kind) { WidgetSize.SMALL -> 1; WidgetSize.SQUARE -> 3; else -> 5 })
+            val description = com.propig.app.widget.ui.MarketText.describe(shown, status) + ". 그뚠앱 열기"
+            render(size, { MarketContent(context, palette(), kind, WidgetState.Ready(view, false, holiday), holiday) }) {
+                onAllNodes(hasText("장 마감")).assertCountEquals(0)
+                if (kind != WidgetSize.SMALL) onNode(hasText("휴장")).assertExists()
+                if (kind != WidgetSize.LARGE) onNode(hasContentDescriptionEqualTo(description)).assertExists()
+            }
+            if (kind != WidgetSize.LARGE) assertEquals(true, description.contains("오늘은 증시 휴장일"))
+        }
+    }
+
     /** 2×2 clock: the date line uses the short weekday in 12- and 24-hour formats (a long English weekday was squeezed). */
     @Test fun clockDateFormatsForEveryHourFormat() {
         for ((size, formats) in mapOf(
