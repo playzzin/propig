@@ -14,13 +14,19 @@ for(const [name,source] of callbacks) for(const failure of [false,true]) {
  const events=[];let closed=false;
  const operation=async()=>{if(failure)throw new Error('fixture denied');};
  const orders=[];
- // A registration hidden from this list (retired on 그뚠웹) keeps its place when the shown apps swap.
- const context={installedApps:[{id:'fixture'},{id:'other'}],appRegistry:{isInstalled:()=>false,installedAppIds:['fixture','market','other'],toggleApp:operation,installApp:operation,reorderApps:async ids=>{orders.push(ids);await operation();}},toast:{success:()=>events.push('success'),error:()=>events.push('error')},setPreviewAppId:()=>{closed=true;}};
+ // Store order race: this render shows [fixture, other] while the registry has since received [fixture, market, other]
+ // (a registration hidden on 그뚠웹, or one added on another device). Moving must name only the two shown IDs and let
+ // the registry swap them in its latest list; a whole array built from this render would drop 'market'.
+ const appRegistry={isInstalled:()=>false,toggleApp:operation,installApp:operation,
+  reorderApps:async ids=>{orders.push(['reorder',...ids]);await operation();},
+  swapApps:async (a,b)=>{orders.push(['swap',a,b]);await operation();}};
+ Object.defineProperty(appRegistry,'installedAppIds',{get(){throw new Error('handleMoveApp read a render-time registry array');}});
+ const context={installedApps:[{id:'fixture'},{id:'other'}],appRegistry,toast:{success:()=>events.push('success'),error:()=>events.push('error')},setPreviewAppId:()=>{closed=true;}};
  const callback=vm.runInNewContext(ts.transpileModule(`(${source})`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
  await callback({id:'fixture',title:'검사 앱',status:'available'},1);
  assert.deepEqual(events,[failure?'error':'success']);
  if(failure)assert.equal(closed,false);
- if(name==='handleMoveApp')assert.deepEqual(orders,[['other','market','fixture']]);
+ if(name==='handleMoveApp')assert.deepEqual(orders,[['swap','fixture','other']]);
  checks++;
 }
-console.log(`PASS store feedback ${checks}: actual callbacks, success only after ACK, caught failure preserves preview`);
+console.log(`PASS store feedback ${checks}: actual callbacks, success only after ACK, caught failure preserves preview, move swaps two IDs in the latest registry list`);

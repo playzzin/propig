@@ -164,7 +164,7 @@ internal sealed partial class DesktopWorkspace
                     openWidget(WidgetEntry.ForSurface(DesktopSurface.Memo));
                     break;
                 case "workspace-open" when connected && openWidget != null && target != null:
-                    var destination = target.StartsWith('/') ? WidgetEntry.ForMenu(target) :
+                    var destination = target.StartsWith('/') ? WidgetEntry.ForMenuLink(target) :
                         WidgetEntry.ById(target == "pc-widgets" ? "system" : target);
                     if (destination != null) openWidget(destination);
                     break;

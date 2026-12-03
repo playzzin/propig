@@ -235,6 +235,18 @@ export function usePropigAppRegistry() {
   const reorderApps = useCallback(async (ids: PropigStoreAppId[]) => {
     await saveInstalledAppIds(() => ids, null);
   }, [saveInstalledAppIds]);
+  // Swap two registrations in the latest known list, not in an array captured by an earlier render: a registration
+  // that arrived from another device (or one hidden on this host, such as market on 그뚠웹) keeps its place.
+  const swapApps = useCallback(async (first: PropigStoreAppId, second: PropigStoreAppId) => {
+    await saveInstalledAppIds(ids => {
+      const a = ids.indexOf(first);
+      const b = ids.indexOf(second);
+      if (a < 0 || b < 0 || a === b) return ids;
+      const next = [...ids];
+      [next[a], next[b]] = [next[b], next[a]];
+      return next;
+    }, null);
+  }, [saveInstalledAppIds]);
   const moveApp = useCallback(async (appId: PropigStoreAppId, direction: -1 | 1) => {
     await saveInstalledAppIds(ids => {
       const index = ids.indexOf(appId);
@@ -247,5 +259,5 @@ export function usePropigAppRegistry() {
   }, [saveInstalledAppIds]);
   const installedAppIdSet = useMemo(() => new Set(state.installedAppIds), [state.installedAppIds]);
   const isInstalled = useCallback((appId: PropigStoreAppId) => installedAppIdSet.has(appId), [installedAppIdSet]);
-  return { ...state, canRetryLoad, retryLoad, installedAppIdSet, isInstalled, installApp, uninstallApp, toggleApp, reorderApps, moveApp };
+  return { ...state, canRetryLoad, retryLoad, installedAppIdSet, isInstalled, installApp, uninstallApp, toggleApp, reorderApps, swapApps, moveApp };
 }
