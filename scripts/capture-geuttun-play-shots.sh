@@ -59,7 +59,8 @@ shell settings put global animator_duration_scale 0
 shell settings delete system time_12_24 >/dev/null || true
 shell svc wifi disable || true
 shell svc data disable || true
-for ime in $(shell ime list -s); do shell ime disable "$ime" >/dev/null || true; done
+for ime in $(shell ime list -a -s); do shell ime disable "$ime" >/dev/null 2>&1 || true; done
+shell settings put secure show_ime_with_hard_keyboard 0
 # Gesture navigation (a thin handle instead of three buttons), when the image has the overlay.
 shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural >/dev/null 2>&1 || true
 
@@ -103,11 +104,14 @@ for line in "${scenes[@]}"; do
   # toybox date: MMDDhhmmCCYY.ss in the device time zone.
   shell date "1205${hh}${mm}2026.00" >/dev/null
   demo clock -e hhmm "${hh}${mm}"
+  demo notifications -e visible false
   result=$(shell am instrument -w -e scene "$scene" -e now "$now" -e clock "$((10#$hh % 12 == 0 ? 12 : 10#$hh % 12)):${mm}" \
     -e class "$package.GeuttunPlayShotsTest#capturesPlayScene" "$package.test/androidx.test.runner.AndroidJUnitRunner")
   echo "$scene: $result"
   # am instrument can return zero even when the test failed or never ran.
   grep -Fxq 'OK (1 test)' <<< "$result"
+  # Anything posted to the shade would show as a status bar icon; list it so a stray icon can be traced.
+  shell dumpsys notification --noredact | grep -E '^ +NotificationRecord' || true
 done
 
 "${device[@]}" exec-out run-as "$package" tar -cf - -C files play-shots | tar -xf - -C "$out" --strip-components=1

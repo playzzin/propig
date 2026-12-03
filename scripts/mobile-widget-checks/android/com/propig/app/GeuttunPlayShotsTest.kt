@@ -18,6 +18,8 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.AbsListView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -121,6 +123,8 @@ class GeuttunPlayShotsTest {
             "memo-input" -> openMemoInput()
             "widget-settings" -> openSettings(views.first { it.first.kind == WidgetKind.MEMO }.second)
         }
+        // Scroll bars fade on a timer, so two runs would differ; a launcher page at rest shows none.
+        instrumentation.runOnMainSync { hideScrollBars(mount) }
         SystemClock.sleep(1_500)
         val screen = instrumentation.uiAutomation.takeScreenshot() ?: error("UiAutomation returned no screenshot")
         File(out, "$name.png").outputStream().use { screen.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -207,6 +211,9 @@ class GeuttunPlayShotsTest {
                     setSelection(text.length)
                     // A blinking cursor would make two runs differ.
                     isCursorVisible = false
+                    // No on-screen keyboard over the home screen (the capture script also turns the keyboards off).
+                    dialog.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+                    (dialog.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(windowToken, 0)
                 }
             }
         } finally {
@@ -264,6 +271,11 @@ class GeuttunPlayShotsTest {
             }
         }
         file.outputStream().use { bitmap!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun hideScrollBars(view: View) {
+        if (view is AbsListView) view.isVerticalScrollBarEnabled = false
+        if (view is ViewGroup) for (i in 0 until view.childCount) hideScrollBars(view.getChildAt(i))
     }
 
     private fun texts(view: View, into: MutableList<TextView> = mutableListOf()): List<TextView> {
@@ -357,7 +369,7 @@ class GeuttunPlayShotsTest {
             "summary" to Scene(false, listOf(Spot(WidgetKind.SUMMARY, 0, 0, 4, 2), Spot(WidgetKind.SUMMARY, 0, 2, 4, 4))),
             "memo-input" to Scene(false, listOf(Spot(WidgetKind.MEMO, 0, 0, 4, 2), Spot(WidgetKind.TODO, 0, 2, 4, 2))),
             "clock" to Scene(false, listOf(Spot(WidgetKind.CLOCK, 0, 0, 4, 4), Spot(WidgetKind.CLOCK, 0, 4, 2, 2), Spot(WidgetKind.CLOCK, 2, 4, 2, 1))),
-            "market" to Scene(false, listOf(Spot(WidgetKind.MARKET, 0, 0, 4, 2), Spot(WidgetKind.MARKET, 0, 2, 4, 4))),
+            "market" to Scene(false, listOf(Spot(WidgetKind.MARKET, 0, 0, 4, 4), Spot(WidgetKind.MARKET, 0, 4, 2, 2), Spot(WidgetKind.MARKET, 2, 4, 2, 1))),
             "widget-settings" to Scene(false, listOf(Spot(WidgetKind.MEMO, 0, 0, 4, 2))),
         )
     }
