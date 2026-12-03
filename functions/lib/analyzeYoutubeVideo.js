@@ -6,6 +6,7 @@ const zod_1 = require("zod");
 const openrouter_1 = require("./openrouter");
 const secrets_1 = require("./secrets");
 const security_1 = require("./api/security");
+const accountDeletionCallable_1 = require("./accountDeletionCallable");
 const getOpenRouterEnv = async () => (0, openrouter_1.getOpenRouterRuntimeConfig)();
 const createOpenRouterTextModel = async () => {
     const env = await getOpenRouterEnv();
@@ -317,6 +318,7 @@ exports.analyzeYoutubeVideo = v2_1.https.onCall({ timeoutSeconds: 300, memory: '
         throw new v2_1.https.HttpsError('invalid-argument', 'Invalid request');
     }
     const input = parsedRequest.data;
+    await (0, accountDeletionCallable_1.refuseDeletingAccount)(request.auth.uid);
     const minuteLimit = await (0, security_1.enforceUserRateLimit)(Object.assign({ namespace: 'youtube-analysis-minute', uid: request.auth.uid }, YOUTUBE_ANALYSIS_MINUTE_LIMIT));
     if (!minuteLimit.allowed) {
         throw new v2_1.https.HttpsError('resource-exhausted', '분당 분석 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.');

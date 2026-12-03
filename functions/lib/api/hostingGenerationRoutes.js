@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.accountDeletionTestHooks = void 0;
 exports.handleGenerateImage = handleGenerateImage;
 exports.handleGenerateVideo = handleGenerateVideo;
 exports.handleGenerateImageStoryboard = handleGenerateImageStoryboard;
@@ -15,6 +16,8 @@ const openrouterUsage_1 = require("../openrouterUsage");
 const openrouter_1 = require("../videoStudio/openrouter");
 const dialogue_1 = require("../videoStudio/dialogue");
 const hostingCommon_1 = require("./hostingCommon");
+const accountDeletionLock_1 = require("../accountDeletionLock");
+const aiCostLedger_1 = require("../aiCostLedger");
 const security_1 = require("./security");
 const hostingAiRuntime_1 = require("./hostingAiRuntime");
 const firestore_1 = require("../firestore");
@@ -199,6 +202,9 @@ async function reserveImageOperation(uid, payload) {
     const reservedUsd = (payload.numberOfImages || 1) * IMAGE_RESERVED_USD_PER_OUTPUT;
     const durableCached = await firestore_1.db.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(reference);
+        // Same transaction as the account deletion lock: no new reservation once the deletion has started.
+        if (await (0, accountDeletionLock_1.readDeletionLock)(firestore_1.db, uid, transaction) === 'account')
+            throw new hostingCommon_1.ApiError(423, '계정 삭제가 진행 중입니다.');
         const data = snapshot.data() || {};
         if (data.requestFingerprint && data.requestFingerprint !== fingerprint) {
             throw new hostingCommon_1.ApiError(409, '같은 operationId를 다른 이미지 요청에 사용할 수 없습니다.');
@@ -286,14 +292,34 @@ async function reserveImageOperation(uid, payload) {
     }
     return { key, cached: durableCached };
 }
-async function finishImageOperation(key, status, response) {
+async function finishImageOperation(key, status, generated, hooks = {}) {
+    var _a, _b, _c;
+    // A late result for an account being deleted (or a reservation the deletion already moved to the cost ledger)
+    // settles the cost only: no result, chunks, file or memory cache (docs/account-deletion.md). The final transaction
+    // decides; content written before it is removed again when the lock or the move happened in between.
+    const reservation = await firestore_1.db.collection('aiOperationReservations').doc(key).get();
+    const response = !reservation.exists || await (0, accountDeletionLock_1.readDeletionLock)(firestore_1.db, reservation.get('uid')) === 'account' ? undefined : generated;
+    await ((_a = hooks.afterPrecheck) === null || _a === void 0 ? void 0 : _a.call(hooks));
     const serializedResponse = response ? Buffer.from(JSON.stringify(response), 'utf8') : null;
     const responseBytes = (serializedResponse === null || serializedResponse === void 0 ? void 0 : serializedResponse.byteLength) || 0;
     const durableResult = status === 'completed' && response && responseBytes <= IMAGE_DURABLE_RESULT_MAX_BYTES ? response : undefined;
     let resultChunkCount = 0;
     let resultStoragePath = '';
     let resultSha256 = '';
-    if (status === 'completed' && response && responseBytes > IMAGE_DURABLE_RESULT_MAX_BYTES && responseBytes <= IMAGE_DURABLE_CHUNKED_MAX_BYTES) {
+    // Content stored outside the final transaction gets a durable clean-up record first (aiResultCleanups), so a
+    // lock or move found by that transaction, or a process killed in between, never leaves chunks or a file behind.
+    const operationPath = firestore_1.db.collection('aiOperationReservations').doc(key).path;
+    const cleanupReference = firestore_1.db.collection(aiCostLedger_1.AI_RESULT_CLEANUPS_COLLECTION).doc((0, aiCostLedger_1.aiResultCleanupId)(operationPath));
+    const writesChunks = status === 'completed' && !!response && responseBytes > IMAGE_DURABLE_RESULT_MAX_BYTES && responseBytes <= IMAGE_DURABLE_CHUNKED_MAX_BYTES;
+    const writesFile = status === 'completed' && !!serializedResponse && responseBytes > IMAGE_DURABLE_CHUNKED_MAX_BYTES && responseBytes <= IMAGE_DURABLE_STORAGE_MAX_BYTES;
+    if (writesChunks || writesFile) {
+        await cleanupReference.set({
+            reservationPath: operationPath, chunks: writesChunks,
+            storagePath: writesFile ? `ai-operation-results/${(0, node_crypto_1.createHash)('sha256').update(key).digest('hex')}.json.gz` : null,
+            createdAt: new Date(),
+        });
+    }
+    if (writesChunks && response) {
         const encoded = Buffer.from(JSON.stringify(response), 'utf8').toString('base64');
         const chunks = Array.from({ length: Math.ceil(encoded.length / IMAGE_DURABLE_CHUNK_BYTES) }, (_, index) => encoded.slice(index * IMAGE_DURABLE_CHUNK_BYTES, (index + 1) * IMAGE_DURABLE_CHUNK_BYTES));
         const batch = firestore_1.db.batch();
@@ -303,7 +329,7 @@ async function finishImageOperation(key, status, response) {
         resultChunkCount = chunks.length;
         resultSha256 = (0, node_crypto_1.createHash)('sha256').update(serializedResponse).digest('hex');
     }
-    if (status === 'completed' && serializedResponse && responseBytes > IMAGE_DURABLE_CHUNKED_MAX_BYTES && responseBytes <= IMAGE_DURABLE_STORAGE_MAX_BYTES) {
+    if (writesFile && serializedResponse) {
         resultSha256 = (0, node_crypto_1.createHash)('sha256').update(serializedResponse).digest('hex');
         resultStoragePath = `ai-operation-results/${(0, node_crypto_1.createHash)('sha256').update(key).digest('hex')}.json.gz`;
         await admin.storage().bucket().file(resultStoragePath).save((0, node_zlib_1.gzipSync)(serializedResponse, { level: 6 }), {
@@ -320,37 +346,84 @@ async function finishImageOperation(key, status, response) {
         }
         completedImageResults.set(key, { expiresAt: Date.now() + IMAGE_RESULT_CACHE_TTL_MS, response });
     }
+    await ((_b = hooks.afterContent) === null || _b === void 0 ? void 0 : _b.call(hooks));
     const operationReference = firestore_1.db.collection('aiOperationReservations').doc(key);
-    await firestore_1.db.runTransaction(async (transaction) => {
+    const storedContent = resultChunkCount > 0 || !!resultStoragePath;
+    const metadata = (generated === null || generated === void 0 ? void 0 : generated.metadata) && typeof generated.metadata === 'object'
+        ? generated.metadata
+        : {};
+    const outcome = await firestore_1.db.runTransaction(async (transaction) => {
         const operationSnapshot = await transaction.get(operationReference);
+        if (!operationSnapshot.exists) {
+            // Moved to the cost ledger by an account deletion: settle the moved entry once, nothing else.
+            const ledgerReference = firestore_1.db.collection('aiCostLedger').doc((0, aiCostLedger_1.aiCostLedgerId)(operationReference.path));
+            const entry = await transaction.get(ledgerReference);
+            const entryData = entry.data() || {};
+            if (entry.exists && entryData.budgetSettled !== true && entryData.status !== 'reconciled') {
+                const reportedCost = Number(metadata.costUsd);
+                const reserved = Math.max(0, Number(entryData.reservedUsd) || 0);
+                transaction.update(ledgerReference, {
+                    status, budgetSettled: true, lateSettledAt: new Date(),
+                    chargedUsd: status === 'failed' ? 0 : Number.isFinite(reportedCost) && reportedCost >= 0 ? reportedCost : reserved,
+                });
+            }
+            return 'discard';
+        }
         const operation = operationSnapshot.data() || {};
         // An old finisher may arrive after manual review; never overwrite that terminal fence.
         if (operation.status === 'reconciled' || operation.costReconciliation)
-            return;
+            return 'keep';
+        const deleting = await (0, accountDeletionLock_1.readDeletionLock)(firestore_1.db, operation.uid, transaction) === 'account';
         if (operation.budgetSettled) {
+            if (deleting) {
+                transaction.set(operationReference, { status, updatedAt: new Date() }, { merge: true });
+                return 'discard';
+            }
+            // Kept: the reservation now records the content (its own deletion removes it), so the record goes.
+            if (storedContent)
+                transaction.delete(cleanupReference);
             transaction.set(operationReference, Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({ status }, (durableResult ? { result: durableResult } : {})), (resultChunkCount ? { resultChunkCount, resultSha256 } : {})), (resultStoragePath ? { resultStoragePath, resultSha256 } : {})), (resultChunkCount || resultStoragePath ? { resultExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) } : {})), { updatedAt: new Date() }), { merge: true });
-            return;
+            return 'keep';
         }
         const reservedUsd = Math.max(0, Number(operation.reservedUsd) || 0);
+        const reportedCost = Number(metadata.costUsd);
+        const chargedUsd = status === 'failed'
+            ? 0
+            : Number.isFinite(reportedCost) && reportedCost >= 0 ? reportedCost : reservedUsd;
+        if (deleting) {
+            // The cost stays on the reservation, which the deletion moves to the ledger. The daily budget is left alone:
+            // the deletion may already have moved it, and a merge here would recreate it without its uid.
+            transaction.set(operationReference, { status, budgetSettled: true, chargedUsd, updatedAt: new Date() }, { merge: true });
+            return 'discard';
+        }
         const budgetDate = typeof operation.budgetDate === 'string' ? operation.budgetDate : imageBudgetDate();
         const uid = typeof operation.uid === 'string' ? operation.uid : '';
         const budgetReference = firestore_1.db.collection('aiDailyBudgets').doc(imageBudgetKey(uid, budgetDate));
         const budgetSnapshot = await transaction.get(budgetReference);
         const budget = budgetSnapshot.data() || {};
-        const metadata = (response === null || response === void 0 ? void 0 : response.metadata) && typeof response.metadata === 'object'
-            ? response.metadata
-            : {};
-        const reportedCost = Number(metadata.costUsd);
-        const chargedUsd = status === 'failed'
-            ? 0
-            : Number.isFinite(reportedCost) && reportedCost >= 0 ? reportedCost : reservedUsd;
         transaction.set(budgetReference, {
             reservedUsd: Math.max(0, (Number(budget.reservedUsd) || 0) - reservedUsd),
             spentUsd: Math.max(0, Number(budget.spentUsd) || 0) + chargedUsd,
             updatedAt: new Date(),
         }, { merge: true });
+        if (storedContent)
+            transaction.delete(cleanupReference);
         transaction.set(operationReference, Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({ status }, (durableResult ? { result: durableResult } : {})), (resultChunkCount ? { resultChunkCount, resultSha256 } : {})), (resultStoragePath ? { resultStoragePath, resultSha256 } : {})), (resultChunkCount || resultStoragePath ? { resultExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) } : {})), { budgetSettled: true, chargedUsd, updatedAt: new Date() }), { merge: true });
+        return 'keep';
     });
+    if (outcome === 'discard') {
+        // Content this call stored before the final check (the lock or the move came in between). The clean-up record
+        // stays until both are gone, so a failure here is finished by the hourly maintenance.
+        completedImageResults.delete(key);
+        if (storedContent) {
+            await ((_c = hooks.beforeDiscardCleanup) === null || _c === void 0 ? void 0 : _c.call(hooks));
+            if (resultChunkCount)
+                await firestore_1.db.recursiveDelete(operationReference.collection('resultChunks'));
+            if (resultStoragePath)
+                await admin.storage().bucket().file(resultStoragePath).delete({ ignoreNotFound: true });
+            await cleanupReference.delete();
+        }
+    }
 }
 async function readReferenceResponse(response) {
     var _a, _b;
@@ -1425,4 +1498,6 @@ async function handleGenerateProjectBoardContent(req, res) {
         content: { [responseKey]: html },
     });
 }
+/** For scripts/verify-account-deletion-emulator.mjs: late results while an account is being deleted. */
+exports.accountDeletionTestHooks = { finishImageOperation, reserveImageOperation };
 //# sourceMappingURL=hostingGenerationRoutes.js.map

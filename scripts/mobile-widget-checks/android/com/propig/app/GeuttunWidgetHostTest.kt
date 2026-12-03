@@ -410,7 +410,7 @@ class GeuttunWidgetHostTest {
     /**
      * 관심 종목 on a weekday KRX closure (Q13): the widget clock is fixed at 추석 2026-09-25 11:00 (Friday) and the quotes
      * were received an hour earlier. Every size says 휴장 (never 장 마감), drawn whole on one line where a status line is
-     * shown (2x2, 4x2, 4x4), and every description reads 오늘은 증시 휴장일 (market-holiday-*).
+     * shown (2x2, 4x2, 4x4), and the 2x1, 2x2 and 4x2 descriptions read 오늘은 증시 휴장일 (market-holiday-*).
      */
     @Test fun marketShowsHolidayAtEverySize() {
         val theme = InstrumentationRegistry.getArguments().getString("theme", "light")
@@ -442,7 +442,8 @@ class GeuttunWidgetHostTest {
             capture(view, File(out, "$theme-market-holiday-$label.png"))
             assertFalse("no 장 마감 on a holiday at $label: $shown", shown.contains("장 마감"))
             assertTrue("휴장 drawn whole on one line at $label: $shown", whole)
-            assertTrue("the $label description reads 오늘은 증시 휴장일", spoken)
+            // 4x4 has no whole-widget description: its status line is read as it is shown (휴장).
+            if (label != "4x4") assertTrue("the $label description reads 오늘은 증시 휴장일", spoken)
             instrumentation.runOnMainSync { mount.removeView(view) }
             host.deleteAppWidgetId(view.appWidgetId)
         }

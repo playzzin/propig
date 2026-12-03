@@ -17,6 +17,7 @@ exports.formatTimestamp = formatTimestamp;
 const admin = require("firebase-admin");
 const firestore_1 = require("../firestore");
 Object.defineProperty(exports, "db", { enumerable: true, get: function () { return firestore_1.db; } });
+const accountDeletionLock_1 = require("../accountDeletionLock");
 exports.USER_PERMISSION_KEYS = [
     'menuManagement',
     'userManagement',
@@ -75,18 +76,28 @@ function normalizePermissions(role, value, claims) {
     }, Object.assign({}, DEFAULT_PERMISSIONS));
 }
 async function requireUser(req) {
+    let decoded;
     try {
-        const decoded = await admin.auth().verifyIdToken(parseBearerToken(req));
-        return {
-            uid: decoded.uid,
-            email: typeof decoded.email === 'string' ? decoded.email : undefined,
-        };
+        decoded = await admin.auth().verifyIdToken(parseBearerToken(req));
     }
     catch (error) {
         if (error instanceof ApiError)
             throw error;
         throw new ApiError(401, 'The provided auth token is invalid.');
     }
+    // An account being deleted (accountDeletionLocks) cannot start work or write through any hosted API route.
+    try {
+        await (0, accountDeletionLock_1.assertNotDeleting)(firestore_1.db, decoded.uid);
+    }
+    catch (error) {
+        if (error instanceof accountDeletionLock_1.AccountDeletionLockedError)
+            throw new ApiError(423, error.message);
+        throw error;
+    }
+    return {
+        uid: decoded.uid,
+        email: typeof decoded.email === 'string' ? decoded.email : undefined,
+    };
 }
 async function requireAccess(req, permission) {
     const access = await requireUserAccess(req);
