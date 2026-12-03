@@ -166,18 +166,27 @@ fun StateScreen(palette: WidgetPalette, state: WidgetState<*>, compact: Boolean,
                 Text("불러오는 중", style = TextStyle(color = palette.textSecondary, fontSize = 13.sp))
             }
         }
-        is WidgetState.Failed -> Message(palette, state.message, if (compact) null else "눌러서 다시 시도", retry, "다시 시도")
+        is WidgetState.Failed -> Message(palette, state.message, if (compact) null else "눌러서 다시 시도", retry, "다시 시도", failed = true)
     }
     return true
 }
 
 @Composable
-fun Message(palette: WidgetPalette, title: String, detail: String?, action: Action, actionLabel: String) {
+fun Message(palette: WidgetPalette, title: String, detail: String?, action: Action, actionLabel: String, failed: Boolean = false) {
     Column(
         modifier = GlanceModifier.fillMaxSize().clickable(action).semantics { contentDescription = "$title. $actionLabel" },
         verticalAlignment = Alignment.CenterVertically, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, maxLines = 2, style = TextStyle(color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+        // 오류 (docs/geuttun-design-rules.md): a failed read carries the × icon in statusError; the words stay in the
+        // body text colour so they keep their contrast.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (failed) {
+                Image(ImageProvider(R.drawable.ic_widget_status_error), contentDescription = null, modifier = GlanceModifier.size(16.dp),
+                    colorFilter = ColorFilter.tint(palette.danger))
+                Spacer(GlanceModifier.width(4.dp))
+            }
+            Text(title, maxLines = 2, style = TextStyle(color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+        }
         if (detail != null) {
             Spacer(GlanceModifier.height(4.dp))
             Text(detail, maxLines = 2, style = TextStyle(color = palette.textSecondary, fontSize = 12.sp))

@@ -104,6 +104,8 @@
 }
 @media (forced-colors: active) {
   .connection[data-tone] p { border: 1px solid CanvasText; }
+  /* Forced colours keep an SVG's own colour, so the status icon follows the system text colour explicitly. */
+  .connection[data-tone] p svg, .connection p svg { color: CanvasText; }
   .primary { border: 2px solid ButtonText; }
   .tabs button[aria-current] { background: Canvas; color: CanvasText; border-bottom: 3px solid Highlight; }
   .board :is(button, a, select, input, summary):focus-visible { outline-color: CanvasText; }

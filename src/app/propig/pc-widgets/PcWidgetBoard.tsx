@@ -309,9 +309,12 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const status = sample ? ((fresh ? '측정 ' : '마지막 수신 ') + stamp + ' · 한국 시각')
     : desktop ? '이 PC 측정 중' : loading ? '계정 확인 중' : !currentUser ? '로그인하면 공유한 PC가 표시됩니다.'
     : cloud?.failed ? 'PC 목록을 불러오지 못했습니다.' : !cloud ? '공유한 PC 확인 중' : '공유한 PC가 없습니다.';
-  // 그뚠 공통 규칙(docs/geuttun-design-rules.md): 상태는 색·아이콘·말을 함께 쓴다. 웹은 PC가 보낸 마지막 측정값만
-  // 알 수 있으므로 '실행 중'이라고 단정하지 않고 마지막 측정 시각을 보여 준다. 서버에서 확인한 3분 이내 값만 적용됨,
-  // 이 기기의 캐시 사본은 반영 중(서버 확인 대기), 오래된 값·구형 형식·시각 오차는 확인 필요, 목록 실패만 오류다.
+  // 그뚠 공통 규칙(docs/geuttun-design-rules.md): 상태는 색·아이콘·말을 함께 쓴다. 웹은 PC가 기록한 측정 시각
+  // (sampledAt)만 알 수 있으므로 '실행 중'이라고 단정하지 않고 측정 시각과 측정 뒤 경과를 보여 준다. 서버에서 확인한
+  // 3분 이내 값만 적용됨, 이 기기의 캐시 사본은 반영 중(서버 확인 대기), 오래된 값·구형 형식·시각 오차는 확인 필요,
+  // 목록 실패만 오류다. 캐시에서 온 값은 어느 경우든 '이 기기에 저장된 사본, 서버 확인 중'을 함께 쓴다.
+  const fromCache = !!cloud?.cached;
+  const emptyCache = !desktop && !sample && fromCache && !!cloud && cloud.devices.length === 0;
   const pcName = cloud && cloud.devices.length > 1 ? '선택한 PC' : sample?.alias || '공유한 PC';
   const age = sample && now ? now - sample.sampledAt : null;
   const minutes = (ms: number) => Math.max(1, Math.round(Math.abs(ms) / 60_000));
@@ -319,27 +322,28 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     : age === null ? 'checking' : sample.source === 'legacy' ? 'legacy' : age < -60_000 ? 'future'
     : age > 180_000 ? 'stale' : cloud?.cached ? 'cached' : 'recent';
   const tone = link === 'recent' ? 'applied' : link === 'cached' ? 'pending' : link && link !== 'checking' ? 'attention'
-    : !sample && cloud?.failed ? 'error' : undefined;
+    : !sample && cloud?.failed ? 'error' : emptyCache ? 'pending' : undefined;
   const ToneIcon = tone === 'applied' ? CircleCheck : tone === 'pending' ? RefreshCw : tone === 'attention' ? CircleAlert
     : tone === 'error' ? CircleX : CircleDashed;
-  const ago = age === null ? '' : age < 60_000 ? '1분 이내' : age < 90 * 60_000 ? `${minutes(age)}분 전`
-    : age < 36 * 3_600_000 ? `${Math.round(age / 3_600_000)}시간 전` : `${Math.round(age / 86_400_000)}일 전`;
-  const connection = !sample ? status : {
+  const elapsed = age === null ? '' : age < 60_000 ? '1분 이내' : age < 90 * 60_000 ? `${minutes(age)}분`
+    : age < 36 * 3_600_000 ? `${Math.round(age / 3_600_000)}시간` : `${Math.round(age / 86_400_000)}일`;
+  const cacheNote = '이 기기에 저장된 사본, 서버 확인 중';
+  const connection = !sample ? (emptyCache ? '이 기기에 저장된 PC 목록이 비어 있습니다 · 서버 확인 중' : status) : {
     checking: `${pcName} · 측정 시각 확인 중`,
     legacy: `${pcName} · 이전 형식의 측정값`,
     future: `${pcName} · 측정 시각이 이 기기보다 ${age === null ? 0 : minutes(age)}분 앞섭니다`,
-    stale: `${pcName} · ${ago} 마지막 측정 이후 새 값 없음`,
-    cached: `${pcName} · 이 기기에 저장된 측정값, 서버 확인 중`,
-    recent: `${pcName} · ${ago} 측정값 받음`,
+    stale: `${pcName} · 측정 뒤 ${elapsed} 지남, 새 값 없음`,
+    cached: `${pcName} · ${cacheNote}`,
+    recent: `${pcName} · 서버에서 받은 측정값, 측정 뒤 ${elapsed}`,
   }[link ?? 'checking'];
-  const connectionDetail = !sample ? null : {
-    checking: `측정 ${stamp}`,
-    legacy: `마지막 수신 ${stamp} · 그뚠뎃을 업데이트하면 연결 상태가 보입니다`,
-    future: `측정 ${stamp} · PC와 이 기기의 시계를 확인해 주세요`,
-    stale: `마지막 측정 ${stamp} · 그뚠뎃이 꺼져 있거나 공유가 멈췄을 수 있습니다`,
-    cached: `마지막 측정 ${stamp} · 서버에서 새 값을 받으면 바뀝니다`,
-    recent: `마지막 측정 ${stamp} · 그때까지 그뚠뎃이 이 PC에서 공유하고 있었습니다`,
-  }[link ?? 'checking'];
+  const connectionDetail = !sample ? null : [`측정 ${stamp}`, {
+    checking: null,
+    legacy: '그뚠뎃을 업데이트하면 연결 상태가 보입니다',
+    future: 'PC와 이 기기의 시계를 확인해 주세요',
+    stale: '그뚠뎃이 꺼져 있거나 공유가 멈췄을 수 있습니다',
+    cached: `측정 뒤 ${elapsed} · 서버에서 새 값을 받으면 바뀝니다`,
+    recent: '그때까지 그뚠뎃이 이 PC에서 공유하고 있었습니다',
+  }[link ?? 'checking'], fromCache && link !== 'cached' ? cacheNote : null].filter(Boolean).join(' · ');
   const launch = (id: string) => {
     if (desktop) action(id);
     else window.location.href = 'propig-widgets:dock/' + (device ? device.id + '/' : '') + id;
@@ -387,7 +391,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
     {!desktop && <div className={styles.launch} data-dashboard={isWindowsDashboard || undefined}>
-      {!localPanel && <div className={styles.connection} data-tone={tone} data-connection={link}>
+      {!localPanel && <div className={styles.connection} data-tone={tone} data-connection={link ?? (emptyCache ? 'empty-cached' : undefined)}
+        data-source={cloud ? (fromCache ? 'cache' : 'server') : undefined}>
         <p role="status"><ToneIcon size={16} aria-hidden="true"/><span className={styles.connectionText}>{connection}</span>
           {connectionDetail && <span className={styles.connectionDetail}>{connectionDetail}</span>}</p>
         {cloud && cloud.devices.length > 1 && <select aria-label="표시할 PC" value={device?.id ?? ''} onChange={e => chooseDevice(e.target.value)}>
