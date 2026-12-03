@@ -33,7 +33,7 @@ case "$command" in
   'dumpsys connectivity')
     if [[ $net == online ]]; then echo 'Active default network: 100'; else echo 'Active default network: none'; fi ;;
   'toybox nc '*) [[ $net == online ]] ;;
-  'cmd connectivity airplane-mode enable'|'settings put global airplane_mode_on 1'|'svc wifi disable'|'svc data disable')
+  'svc wifi disable'|'svc data disable')
     [[ $FAKE_BLOCK == works ]] && echo offline > "$FAKE_DIR/net"; exit 0 ;;
   *) exit 0 ;;
 esac
@@ -57,7 +57,7 @@ run_case blocked online works
 grep -q 'network check (before install): offline' "$work/blocked/output" || fail 'blocking works: no offline confirmation' "$work/blocked"
 grep -q '^install' "$work/blocked/log" || fail 'blocking works: the app was never installed' "$work/blocked"
 first_install=$(grep -n '^install' "$work/blocked/log" | head -1 | cut -d: -f1)
-airplane=$(grep -n 'airplane-mode enable' "$work/blocked/log" | head -1 | cut -d: -f1)
+airplane=$(grep -n 'svc wifi disable' "$work/blocked/log" | head -1 | cut -d: -f1)
 (( airplane < first_install )) || fail 'blocking works: installed before the network was cut' "$work/blocked"
 echo 'PASS blocking works: offline confirmed, then installed'
 

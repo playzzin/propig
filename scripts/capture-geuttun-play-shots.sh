@@ -3,7 +3,7 @@
 # Runs GeuttunPlayShotsTest once per scene on a disposable emulator (Pixel profile, 1080×1920) with fixture data:
 # ko-KR, Asia/Seoul, the clock set to the scene time, SystemUI demo mode (fixed clock, full battery and signal, no
 # notifications), keyboard off. scripts/geuttun-play-graphics.mjs then adds the captions.
-# Network: the emulator is cut off (airplane mode, Wi-Fi and mobile data off) before the app is installed, and the
+# Network: the emulator is cut off (Wi-Fi and mobile data off) before the app is installed, and the
 # capture stops unless that is verified: no active network and no outside connection. The check is proven first:
 # while the network is still on it must fail (stop), otherwise the script exits. The capture build also carries a
 # demo Firebase project only (scripts/use-demo-android-firebase.mjs), so even an open network reaches no production.
@@ -92,12 +92,8 @@ if offline 2>/dev/null; then
 fi
 echo 'network check (control): online before blocking, as expected'
 
-# Airplane mode: the connectivity shell command where it works, else the setting and its broadcast (root).
-# Either way the offline check below decides.
-if ! shell cmd connectivity airplane-mode enable; then
-  shell settings put global airplane_mode_on 1
-  shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true >/dev/null
-fi
+# Wi-Fi and mobile data off (both must succeed); the offline check below decides. Airplane mode is not used: it
+# removes the signal icon the demo status bar must show full.
 shell svc wifi disable
 shell svc data disable
 require_offline 'before install'
@@ -125,9 +121,6 @@ shell settings put global sysui_demo_allowed 1
 demo enter
 demo battery -e level 100 -e plugged false
 demo network -e wifi show -e level 4 -e fully true
-# The device is in airplane mode; the demo status bar still shows full Wi-Fi and signal (Play asks for full icons).
-demo network -e airplane hide
-demo network -e sims 1
 demo network -e mobile show -e datatype none -e level 4 -e fully true
 demo notifications -e visible false
 # SystemUI hides the system notifications (USB debugging, no network) a moment after the command.
