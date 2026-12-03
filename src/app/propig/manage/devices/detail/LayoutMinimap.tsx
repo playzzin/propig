@@ -18,7 +18,7 @@ import { screenNames } from './placementWords';
 import { widgetLabels } from '../deviceUi';
 import { keyEdit, moveEdit, resizeEdit } from './minimapEdits';
 import { placementText } from './widgetUi';
-import { fitMergedPlacement, fitWindowsPlacement, windowsMinimum, type WindowsPlacement } from './windowsPlacement';
+import { fitMergedPlacement, fitWindowsPlacement, placementRejectedText, windowsMinimum, type WindowsPlacement } from './windowsPlacement';
 import styles from '../../Control.module.css';
 
 /**
@@ -52,6 +52,8 @@ export interface LayoutMinimapProps {
   now: number;
   /** Phones: draw one screen at a time, large, with a screen picker. */
   oneScreen?: boolean;
+  /** Bumped by a card's 배치에서 보기: the minimap shows that widget's screen even if another was picked. */
+  locateSeq?: number;
 }
 
 /**
@@ -59,23 +61,39 @@ export interface LayoutMinimapProps {
  * physical pixels); without screens the widget DIP coordinates are drawn as they are. Dragging
  * or resizing a widget, or Enter after arrow-key edits, sends a widget change request.
  */
-export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now, oneScreen = false }: LayoutMinimapProps) {
+export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now, oneScreen = false, locateSeq = 0 }: LayoutMinimapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [fine, setFine] = useState(false);
-  const [screenChoice, setScreenChoice] = useState<string | null>(null);
+  // A screen picked by hand, for the selection it was picked with. Selecting a widget anywhere else (a
+  // card's 배치에서 보기) changes the selection, so the minimap opens that widget's screen instead.
+  const [screenChoice, setScreenChoice] = useState<{ id: string; forSelected: string | null } | null>(null);
+  const [seenLocate, setSeenLocate] = useState(locateSeq);
+  if (seenLocate !== locateSeq) {
+    setSeenLocate(locateSeq);
+    setScreenChoice(null);
+  }
 
   const layout = useMemo(() => buildMinimapLayout(displays, widgets.map(placementOf)), [displays, widgets]);
   const knownMonitors = useMemo(() => new Set(displays.map(display => display.name)), [displays]);
   const names = useMemo(() => screenNames(displays), [displays]);
   // One screen at a time (phones): the chosen screen, else the selected widget's, else the primary one.
   const selectedWidget = widgets.find(widget => widget.id === selectedId) ?? null;
+  /** The screen a rectangle is on: the one holding its centre, else the nearest (like the PC's placement). */
+  const screenAt = (rect: DeviceRect) => {
+    const cx = rect.x + rect.width / 2;
+    const cy = rect.y + rect.height / 2;
+    const distance = (bounds: DeviceRect) => Math.hypot(Math.max(bounds.x - cx, 0, cx - bounds.x - bounds.width), Math.max(bounds.y - cy, 0, cy - bounds.y - bounds.height));
+    return layout.displays.reduce<(typeof layout.displays)[number] | null>((best, entry) =>
+      !best || distance(entry.display.bounds) < distance(best.display.bounds) ? entry : best, null);
+  };
+  const chosen = screenChoice && screenChoice.forSelected === selectedId ? screenChoice.id : null;
   const focusScreen = oneScreen && layout.mode === 'displays' && layout.displays.length > 0
-    ? (layout.displays.find(entry => entry.display.id === screenChoice)
-      ?? layout.displays.find(entry => selectedWidget?.monitor != null && entry.display.name === selectedWidget.monitor)
+    ? (layout.displays.find(entry => entry.display.id === chosen)
+      ?? (selectedWidget ? screenAt(placementRect(placementOf(selectedWidget), layout)) : null)
       ?? layout.displays.find(entry => entry.display.primary) ?? layout.displays[0])
     : null;
   const frame = focusScreen ? focusScreen.display.bounds : layout.world;
@@ -128,9 +146,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     fitWindowsPlacement(placement, entry.widget.kind, screens);
   /** Why the PC would reject a placement: no such screen connected, or a size it cannot fit. */
   const rejectedText = (entry: (typeof entries)[number], monitor: string | null | undefined, current = latestScreens.current) =>
-    !current?.length || (monitor != null && !current.some(screen => screen.name === monitor))
-      ? `${entry.name} 위젯을 놓을 화면이 기기에 연결돼 있지 않아 그뚠뎃이 이 배치를 받지 않습니다.`
-      : `그뚠뎃은 ${entry.name} 위젯을 이 크기로 놓을 수 없습니다(화면에 맞추면 최소 크기보다 작아집니다). 다른 크기로 조절해 주세요.`;
+    placementRejectedText(entry.name, monitor, current);
 
   /** Where editing starts: the pending request's placement if there is one, otherwise the copy. */
   const effective = (entry: (typeof entries)[number]) => entry.asked ?? placementOf(entry.widget);
@@ -319,7 +335,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
         <div className={styles.screenPicker} role="group" aria-label="화면 고르기">
           {layout.displays.map(({ display }) => (
             <button key={display.id} type="button" className={styles.filterChip} aria-pressed={display.id === focusScreen.display.id}
-              onClick={() => setScreenChoice(display.id)}>
+              onClick={() => setScreenChoice({ id: display.id, forSelected: selectedId })}>
               {names.get(display.name) ?? display.name}
             </button>
           ))}
@@ -342,10 +358,17 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
               <rect className={styles.screen} x={display.bounds.x} y={display.bounds.y} width={display.bounds.width} height={display.bounds.height} rx={unit * 0.6} />
               <rect className={styles.workArea} x={display.workArea.x} y={display.workArea.y} width={display.workArea.width} height={display.workArea.height} />
               {/* Bottom-left, away from widgets that usually sit at the top; narrow screens get smaller text. */}
-              <text className={styles.screenLabel} x={display.bounds.x + unit * 1.2} y={display.bounds.y + display.bounds.height - unit * 1.2}
-                fontSize={Math.min(unit * 2.2, display.bounds.width / 15)}>
-                {names.get(display.name) ?? display.name} · {Math.round(display.scale * 100)}% · 조합 화면 {slot}
-              </text>
+              {(() => {
+                const caption = `${names.get(display.name) ?? display.name} · ${Math.round(display.scale * 100)}% · 조합 화면 ${slot}`;
+                // Sized to fit the screen's width (a portrait screen is narrow): Hangul about 1em, the rest about 0.6em.
+                const ems = [...caption].reduce((sum, char) => sum + (/[가-힣]/.test(char) ? 1 : 0.6), 0);
+                const fontSize = Math.min(unit * 2.2, (display.bounds.width - unit * 2.4) / ems);
+                return (
+                  <text className={styles.screenLabel} x={display.bounds.x + unit * 1.2} y={display.bounds.y + display.bounds.height - unit * 1.2} fontSize={fontSize}>
+                    {caption}
+                  </text>
+                );
+              })()}
             </g>
           ))}
           {entries.map(entry => {
@@ -357,6 +380,11 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
             const selected = entry.widget.id === selectedId;
             const status = entry.request ? displayStatus(entry.request, now) : null;
             const handle = unit * 2.2;
+            // One screen at a time: widgets on the other screens are not drawn, so they are not in the
+            // keyboard order and cannot take focus behind the picture.
+            if (focusScreen && screenAt(actual)?.display.id !== focusScreen.display.id) return null;
+            const ring = unit * 0.7;
+            const shownRect = target ?? actual;
             return (
               <g
                 key={entry.widget.id}
@@ -382,6 +410,10 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                   fontSize={Math.min(unit * 1.8, actual.height * 0.32, actual.width / 5)}>
                   {entry.widget.locked ? '🔒 ' : ''}{entry.name}
                 </text>
+                {selected ? (
+                  <path className={styles.selectedMark} aria-hidden="true"
+                    d={`M ${actual.x} ${actual.y} h ${Math.min(unit * 2.4, actual.width / 3)} L ${actual.x} ${actual.y + Math.min(unit * 2.4, actual.height / 3)} Z`} />
+                ) : null}
                 {target ? (
                   <rect
                     className={styles.targetRect}
@@ -406,6 +438,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                     />
                   );
                 })() : null}
+                <rect className={styles.focusRing} rx={unit * 0.8}
+                  x={shownRect.x - ring} y={shownRect.y - ring} width={shownRect.width + ring * 2} height={shownRect.height + ring * 2} />
               </g>
             );
           })}

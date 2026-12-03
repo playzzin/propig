@@ -363,8 +363,14 @@ try {
       if (tag === '390') await page.getByRole('button', { name: '배치 편집' }).click({ timeout: 30_000 });
       await page.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
       const shapes = page.locator('svg[role="group"] g[role="button"]');
-      assert.equal(await shapes.count(), 4);
-      assert.equal(await page.locator('svg[role="group"] g[aria-disabled="true"]').count(), 1, 'the locked memo is not editable');
+      if (tag === '1440') {
+        assert.equal(await shapes.count(), 4);
+        assert.equal(await page.locator('svg[role="group"] g[aria-disabled="true"]').count(), 1, 'the locked memo is not editable');
+      } else {
+        // Phones show one screen at a time and draw only that screen's widgets (review 181-3).
+        const shown = await shapes.count();
+        assert.ok(shown >= 1 && shown < 4, `only the shown screen's widgets (${shown})`);
+      }
       const text = await page.locator('#content-area').innerText();
       assert.match(text, /화면 3대를 실제 비율로/);
       assert.match(text, /적용됨/);
@@ -1403,7 +1409,7 @@ try {
         }
       });
 
-      await check(`design ${tag}: display items are named switches; keys stay under 고급`, async () => {
+      await check(`design ${tag}: display items are named switches; no free-text keys`, async () => {
         await open();
         await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '시계·날씨' }).first().click();
         if (tag === '390') await page.getByRole('dialog', { name: '위젯 옵션' }).waitFor();
@@ -1412,7 +1418,7 @@ try {
         for (const name of ['날짜', '현재 날씨', '7일 예보']) await form.getByRole('checkbox', { name }).waitFor();
         assert.equal(await form.getByRole('checkbox', { name: '날짜' }).isChecked(), true);
         assert.equal(await form.getByRole('checkbox', { name: '7일 예보' }).isChecked(), false);
-        assert.equal(await form.locator('details', { hasText: '고급' }).getAttribute('open'), null, 'typing keys is folded under 고급');
+        assert.equal(await form.getByLabel('추가할 항목 키').count(), 0, 'no free-text keys: 그뚠뎃 rejects a request with a part it does not know');
         assert.doesNotMatch(await form.innerText(), /\bweather\b/, 'no internal keys on screen');
         if (tag === '1440') {
           await form.getByRole('checkbox', { name: '7일 예보' }).check();
@@ -1507,6 +1513,210 @@ try {
       });
 
       await check(`design ${tag} no page errors`, async () => {
+        assert.deepEqual(errors.filter(message => !/ResizeObserver|Failed to fetch|NetworkError/.test(message)), []);
+      });
+      await context.close();
+    }
+  }
+
+  // PR #181 review (9105e2a): 다시 보내기 with screens that vanish, the options sheet's focus, 배치에서 보기
+  // on one screen at a time, selection and focus drawn apart (also in forced colors), and 320px.
+  // QA-R181-PC: three 100% screens side by side, the calendar on DISPLAY3 with a refused move.
+  {
+    const authApi = `http://127.0.0.1:${authPort}/identitytoolkit.googleapis.com/v1`;
+    const post = (path, body) => fetch(`${authApi}/${path}?key=demo-key`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }).then(response => response.json());
+    const rEmail = `qa-${randomUUID().slice(0, 8)}@example.test`;
+    const rPassword = 'qa-password-' + randomUUID().slice(0, 8);
+    const { localId: rUid } = await post('accounts:signUp', { email: rEmail, password: rPassword, returnSecureToken: true });
+    const rSession = await post('accounts:signInWithPassword', { email: rEmail, password: rPassword, returnSecureToken: true });
+    const owner3 = client(rUid);
+    const rId = hexId();
+    const rRef = doc(owner3, 'users', rUid, 'devices', rId);
+    const seed = writeBatch(owner3);
+    seed.set(rRef, device('windows', { reportedName: 'QA-R181-PC', widgetCount: 3, displayCount: 4 }));
+    ['DISPLAY1', 'DISPLAY2', 'DISPLAY3'].forEach((name, index) => {
+      seed.set(doc(rRef, 'displays', `scr-r181-0000${index + 1}`), {
+        schemaVersion: 1, name, primary: index === 0, bounds: { x: 1920 * index, y: 0, width: 1920, height: 1080 },
+        workArea: { x: 1920 * index, y: 0, width: 1920, height: 1040 }, scale: 1, updatedAt: serverTimestamp(),
+      });
+    });
+    // A portrait screen at 150%, to the right: its caption must fit its narrow width.
+    seed.set(doc(rRef, 'displays', 'scr-r181-00004'), {
+      schemaVersion: 1, name: 'DISPLAY4', primary: false, bounds: { x: 5760, y: 0, width: 900, height: 1600 },
+      workArea: { x: 5760, y: 0, width: 900, height: 1560 }, scale: 1.5, updatedAt: serverTimestamp(),
+    });
+    seed.set(doc(rRef, 'widgets', 'clock'), widget({ x: 40, y: 40, width: 320, height: 240 }));
+    seed.set(doc(rRef, 'widgets', 'memo'), widget({ kind: 'memo', monitor: 'DISPLAY2', x: 100, y: 100, width: 360, height: 300, items: [] }));
+    seed.set(doc(rRef, 'widgets', 'calendar'), widget({ kind: 'calendar', monitor: 'DISPLAY3', x: 40, y: 40, width: 320, height: 240, items: [] }));
+    await seed.commit();
+    const refusedMove = await submitChangeRequest(owner3, rUid, rId, { target: 'widget', widgetId: 'calendar', baseVersion: 1, changes: { x: 10 } });
+    await startChangeRequest(owner3, rUid, rId, refusedMove.requestId);
+    await rejectChangeRequest(owner3, rUid, rId, refusedMove.requestId, 'conflict');
+    const rRequests = async (widgetId) => (await getDocs(query(collection(rRef, 'changeRequests'), where('widgetId', '==', widgetId)))).docs.map(entry => entry.data());
+    const cardButton = (page, name) => page.locator('ul[aria-label="위젯과 요청 상태"] button[aria-pressed]', { hasText: name }).first();
+    const activeInfo = (page) => page.evaluate(() => {
+      const active = document.activeElement;
+      return {
+        tag: active?.tagName ?? null, label: active?.getAttribute('aria-label') ?? null, card: active?.getAttribute('data-widget-card') ?? null,
+        widget: active?.getAttribute('data-widget-id') ?? null, inDialog: Boolean(active?.closest('[role="dialog"]')),
+      };
+    });
+
+    {
+      const { context, page, errors } = await newPage(390, 844);
+      await signIn(page, { uid: rUid, email: rEmail, session: rSession });
+      const open = async () => {
+        await page.goto(detail(rId), { waitUntil: 'domcontentloaded' }); await settled(page);
+        await page.getByRole('heading', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+      };
+
+      await check('review 181-3: 배치에서 보기 opens the widget\'s screen; other screens\' widgets are out of the keyboard order', async () => {
+        await open();
+        await page.getByRole('button', { name: '배치 편집' }).click();
+        const picker = page.getByRole('group', { name: '화면 고르기' });
+        await picker.waitFor();
+        const screens = picker.getByRole('button');
+        assert.equal(await screens.count(), 4);
+        await screens.nth(1).click();
+        await page.waitForFunction(() => document.querySelectorAll('svg[role="group"] g[data-widget-id]').length === 1
+          && document.querySelector('svg[role="group"] g[data-widget-id="memo"]'));
+        // The calendar (DISPLAY3) is not drawn while the middle screen is shown, so Tab cannot reach it.
+        assert.equal(await page.locator('svg[role="group"] g[data-widget-id="calendar"]').count(), 0);
+        await page.getByRole('button', { name: '달력 더 보기' }).click();
+        await page.getByRole('menuitem', { name: '배치에서 보기' }).click();
+        await page.waitForFunction(() => document.activeElement?.getAttribute('data-widget-id') === 'calendar', null, { timeout: 5_000 });
+        assert.equal(await screens.nth(2).getAttribute('aria-pressed'), 'true', 'DISPLAY3 is shown');
+        assert.equal(await page.locator('svg[role="group"] g[data-widget-id]').count(), 1, 'only the widgets of the shown screen');
+        const shape = await page.locator('svg[role="group"] g[data-widget-id="calendar"]').boundingBox();
+        assert.ok(shape && shape.width > 20 && shape.y >= 0, 'the focused calendar is visible');
+        await screens.nth(3).click();
+        await page.locator('svg[role="group"]').evaluate(element => element.scrollIntoView({ block: 'center' }));
+        await shot(page, 'r181-portrait-390.png');
+      });
+
+      await check('review 181-2: the options sheet keeps keyboard focus inside and returns it to the card or the ⋯ button', async () => {
+        await open();
+        await cardButton(page, '시계·날씨').click();
+        const sheet = page.getByRole('dialog', { name: '위젯 옵션' });
+        await sheet.waitFor();
+        for (let step = 0; step < 6; step++) {
+          await page.keyboard.press('Shift+Tab');
+          assert.ok((await activeInfo(page)).inDialog, `Shift+Tab ${step + 1} stays in the sheet`);
+        }
+        for (let step = 0; step < 40; step++) {
+          await page.keyboard.press('Tab');
+          assert.ok((await activeInfo(page)).inDialog, `Tab ${step + 1} stays in the sheet`);
+        }
+        await page.keyboard.press('Escape');
+        await sheet.waitFor({ state: 'detached' });
+        assert.equal((await activeInfo(page)).card, 'clock', 'focus returns to the card that opened the sheet');
+        await page.getByRole('button', { name: '빠른 메모 더 보기' }).click();
+        await page.getByRole('menuitem', { name: '옵션·테마' }).click();
+        await sheet.waitFor();
+        await page.keyboard.press('Escape');
+        await sheet.waitFor({ state: 'detached' });
+        assert.equal((await activeInfo(page)).label, '빠른 메모 더 보기', 'focus returns to the ⋯ button that was pressed');
+      });
+
+      await check('review 181 extra: no horizontal overflow at 320px', async () => {
+        await page.setViewportSize({ width: 320, height: 700 });
+        await open();
+        await noOverflow(page, 'device detail 320');
+        // Nothing is cut off on the right either (an ancestor's overflow can hide what noOverflow cannot see).
+        const clipped = async () => page.evaluate(() => [...document.querySelectorAll('#content-area *')].filter(element => {
+          const rect = element.getBoundingClientRect();
+          const parent = element.parentElement?.getBoundingClientRect();
+          return rect.width > 0 && rect.right > window.innerWidth + 0.5 && parent && parent.right <= window.innerWidth + 0.5
+            && getComputedStyle(element).visibility !== 'hidden' && !(element.closest('svg') && element.tagName !== 'svg') && !element.closest('[class*="scrollRow"], [class*="filterChips"], [role="tablist"], nav');
+        }).map(element => element.tagName + '.' + String(element.className.baseVal ?? element.className).replace(/[A-Za-z]+-module__\w+__/g, '').slice(0, 50) + ' right ' + Math.round(element.getBoundingClientRect().right)));
+        assert.deepEqual(await clipped(), [], 'nothing past the right edge at 320px');
+        await page.getByRole('button', { name: '배치 편집' }).click();
+        await page.locator('svg[role="group"]').waitFor();
+        await noOverflow(page, 'layout editing 320');
+        assert.deepEqual(await clipped(), [], 'nothing past the right edge in layout editing at 320px');
+        await shot(page, 'r181-device-320.png');
+        await page.setViewportSize({ width: 390, height: 844 });
+      });
+
+      await check('review 181 (390) no page errors', async () => {
+        assert.deepEqual(errors.filter(message => !/ResizeObserver|Failed to fetch|NetworkError/.test(message)), []);
+      });
+      await context.close();
+    }
+
+    {
+      const { context, page, errors } = await newPage(1440, 1000);
+      await signIn(page, { uid: rUid, email: rEmail, session: rSession });
+      const open = async () => {
+        await page.goto(detail(rId), { waitUntil: 'domcontentloaded' }); await settled(page);
+        await page.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
+      };
+      const strokeOf = (locator) => locator.evaluate(element => ({ stroke: getComputedStyle(element).stroke, width: getComputedStyle(element).strokeWidth, display: getComputedStyle(element).display }));
+      const systemColor = (name) => page.evaluate(color => {
+        const probe = document.createElement('span');
+        probe.style.color = color;
+        document.body.appendChild(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      }, name);
+
+      await check('review 181-4: a selected widget with keyboard focus shows both the selection and a separate focus ring', async () => {
+        await open();
+        const clock = page.locator('svg[role="group"] g[data-widget-id="clock"]');
+        await clock.focus();
+        assert.equal(await clock.evaluate(element => element.matches(':focus-visible')), true);
+        assert.equal(await clock.getAttribute('data-selected'), 'true', 'focus selects the widget');
+        const body = await strokeOf(clock.locator('rect').first());
+        const ring = await strokeOf(clock.locator('rect[class*="focusRing"]'));
+        assert.notEqual(ring.display, 'none', 'the focus ring is drawn');
+        assert.notEqual(ring.stroke, body.stroke, `focus (${ring.stroke}) and selection (${body.stroke}) differ`);
+        await clock.locator('path[class*="selectedMark"]').waitFor();
+        // Focus elsewhere: the selection stays, the ring goes.
+        await page.locator('svg[role="group"] g[data-widget-id="memo"]').focus();
+        assert.equal((await strokeOf(clock.locator('rect[class*="focusRing"]'))).display, 'none', 'no ring without focus');
+        await page.emulateMedia({ forcedColors: 'active' });
+        const memo = page.locator('svg[role="group"] g[data-widget-id="memo"]');
+        const highlight = await systemColor('Highlight');
+        const canvasText = await systemColor('CanvasText');
+        const selected = await strokeOf(memo.locator('rect').first());
+        const focusRing = await strokeOf(memo.locator('rect[class*="focusRing"]'));
+        assert.equal(selected.stroke, highlight, 'forced colors: the selection uses Highlight');
+        assert.equal(focusRing.stroke, canvasText, 'forced colors: the focus ring uses CanvasText');
+        assert.equal(await page.locator('button[class*="primary"]').first().evaluate(element => getComputedStyle(element).borderTopWidth), '2px', 'forced colors: the primary button has a 2px edge');
+        await page.emulateMedia({ forcedColors: 'none' });
+      });
+
+      await check('review 181 extra: every screen caption fits its screen, the portrait one too', async () => {
+        await open();
+        const fits = await page.evaluate(() => [...document.querySelectorAll('svg[role="group"] text[class*="screenLabel"]')].map(text => {
+          const screen = text.parentElement.querySelector('rect[class*="screen"]');
+          const box = text.getBBox();
+          return { text: text.textContent, right: box.x + box.width, edge: screen.x.baseVal.value + screen.width.baseVal.value };
+        }));
+        assert.equal(fits.length, 4);
+        for (const entry of fits) assert.ok(entry.right <= entry.edge, `${entry.text}: ends at ${Math.round(entry.right)}, the screen at ${entry.edge}`);
+      });
+
+      await check('review 181-1: 다시 보내기 checks the latest screens; a vanished screen leaves the slot and says so', async () => {
+        await open();
+        const resend = page.getByRole('button', { name: '달력 다시 보내기' });
+        await resend.waitFor({ timeout: 15_000 });
+        await page.evaluate(() => { window.__holdTxn = true; });
+        await resend.click();
+        await page.waitForFunction(() => window.__held > 0, null, { timeout: 10_000 });
+        await deleteDoc(doc(rRef, 'displays', 'scr-r181-00003'));
+        await page.waitForFunction(() => document.querySelectorAll('svg[role="group"] rect[class*="workArea"]').length === 3, null, { timeout: 15_000 });
+        await page.evaluate(() => window.__releaseTxn());
+        await page.getByText(/달력 위젯을 놓을 화면이 기기에 연결돼 있지 않아/).first().waitFor({ timeout: 15_000 });
+        assert.equal(await page.getByText(/다시 보냈습니다/).count(), 0, 'not reported as sent');
+        const requests = await rRequests('calendar');
+        assert.equal(requests.filter(entry => entry.status === 'pending').length, 0, 'nothing waits in the slot');
+      });
+
+      await check('review 181 (1440) no page errors', async () => {
         assert.deepEqual(errors.filter(message => !/ResizeObserver|Failed to fetch|NetworkError/.test(message)), []);
       });
       await context.close();

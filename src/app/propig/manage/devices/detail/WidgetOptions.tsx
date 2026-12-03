@@ -29,7 +29,6 @@ import styles from '../../Control.module.css';
 export const themeLabels = Object.fromEntries(manifest.themes.map(theme => [theme.id, theme.label])) as Record<GeuttunThemeId, string>;
 export const accentLabels = Object.fromEntries(Object.entries(manifest.accents).map(([id, accent]) => [id, accent.label])) as Record<string, string>;
 
-const ITEM = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 type Field = 'opacity' | 'layer' | 'locked' | 'items' | 'theme' | 'accent';
 
@@ -92,7 +91,6 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
   const [topmost, setTopmost] = useState(initial.topmost);
   const [locked, setLocked] = useState(initial.locked);
   const [items, setItems] = useState<string[]>(initial.items);
-  const [newItem, setNewItem] = useState('');
   const [theme, setTheme] = useState<string>(initial.theme);
   const [accent, setAccent] = useState<string>(initial.accent);
   const [sending, setSending] = useState(false);
@@ -144,7 +142,6 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
   const inherited = resolveGeuttunTheme({ device: device.theme, account: accountTheme });
   const inheritedFrom = inherited.themeSource === 'device' ? '기기 테마' : inherited.themeSource === 'account' ? '계정 기본값' : '그뚠 기본';
   const allowedAccents = accentsForTheme(effectiveTheme);
-  const itemProblem = newItem && !ITEM.test(newItem.trim()) ? '영문 소문자·숫자·.-_만 쓸 수 있습니다.' : null;
 
   /**
    * Only what the user changed from the values the form started with (the pending request over
@@ -228,15 +225,6 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
     mark('items', chosen);
   }
 
-  function addItem() {
-    const value = newItem.trim();
-    if (!value || !ITEM.test(value) || items.includes(value) || items.length >= 32) return;
-    const chosen = [...items, value];
-    setItems(chosen);
-    mark('items', chosen);
-    setNewItem('');
-  }
-
   return (
     <form className={styles.optionsForm} onSubmit={submit} aria-labelledby={`options-${widget.id}`}>
       <div className={styles.optionsHead}>
@@ -294,8 +282,12 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
             ))}
           </ul>
         ) : <p className={styles.note}>이 위젯에는 켜고 끌 표시 항목이 없습니다.</p>}
+        {/* 그뚠뎃 rejects a whole request that names a part it does not know, so the web adds only parts
+            from its list (windowsParts.ts). Keys the device itself reported but the list does not have
+            (a newer 그뚠뎃) are kept as they are and can only be removed. */}
+        {unknownItems.length ? (
         <details className={styles.advanced}>
-          <summary>고급: 항목 키 직접 입력</summary>
+          <summary>고급: 목록에 없는 항목 {unknownItems.length}개</summary>
           {unknownItems.length ? (
             <ul className={styles.itemChips} aria-label="목록에 없는 항목 키">
               {unknownItems.map(item => (
@@ -306,16 +298,9 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
               ))}
             </ul>
           ) : null}
-          <p className={styles.note}>그뚠뎃이 아는 항목은 위 목록에서 켜고 끕니다. 새 버전의 항목처럼 목록에 없는 키만 여기에 넣습니다. 그뚠뎃이 모르는 키는 적용하지 않습니다.</p>
-          <div className={styles.inlineField}>
-            <label className="sr-only" htmlFor={`item-${widget.id}`}>추가할 항목 키</label>
-            <input id={`item-${widget.id}`} className={styles.input} value={newItem} placeholder="항목 키" maxLength={64}
-              onChange={event => setNewItem(event.target.value)} aria-invalid={itemProblem ? true : undefined}
-              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addItem(); } }} />
-            <button type="button" className={styles.button} onClick={addItem} disabled={!newItem.trim() || Boolean(itemProblem)}>추가</button>
-          </div>
-          {itemProblem ? <p className={`${styles.message} ${styles.error}`}>{itemProblem}</p> : null}
+          <p className={styles.note}>기기가 보고한 항목 중 이 화면의 목록에 없는 것입니다(새 버전의 그뚠뎃 항목일 수 있습니다). 그대로 두거나 뺄 수만 있습니다. 그뚠뎃은 모르는 항목이 든 요청을 통째로 받지 않으므로, 여기서 새 항목을 추가하지는 않습니다.</p>
         </details>
+        ) : null}
       </fieldset>
       )}
 

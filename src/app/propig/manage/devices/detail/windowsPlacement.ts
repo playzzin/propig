@@ -167,6 +167,16 @@ export function fitMergedPlacement(merged: Record<string, unknown>, copy: Window
   return next;
 }
 
+/**
+ * Why 그뚠뎃 would reject a placement (fitWindowsPlacement returned null): the screen it names is not
+ * among the screens the device reports now (or none are), or the size cannot fit there.
+ */
+export function placementRejectedText(name: string, monitor: string | null | undefined, screens: readonly WindowsScreen[] | null): string {
+  return !screens?.length || (monitor != null && !screens.some(screen => screen.name === monitor))
+    ? `${name} 위젯을 놓을 화면이 기기에 연결돼 있지 않아 그뚠뎃이 이 배치를 받지 않습니다.`
+    : `그뚠뎃은 ${name} 위젯을 이 크기로 놓을 수 없습니다(화면에 맞추면 최소 크기보다 작아집니다). 다른 크기로 조절해 주세요.`;
+}
+
 /** True when a Windows device can still apply a request to this widget ID (it is in its catalog). */
 export function isWindowsWidgetId(id: string): boolean {
   return WINDOWS_WIDGET_IDS.includes(id) || WINDOWS_LEGACY_HABIT_IDS.includes(id);

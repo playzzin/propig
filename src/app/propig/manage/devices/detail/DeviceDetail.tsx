@@ -353,6 +353,7 @@ export default function DeviceDetail() {
   const narrow = useMedia(NARROW_QUERY);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [layoutOpen, setLayoutOpen] = useState(false);
+  const [locateSeq, setLocateSeq] = useState(0);
   const closeSheet = useCallback(() => setSheetOpen(false), []);
   const now = useNow();
   const device = useDevice(uid, deviceId, attempt);
@@ -422,6 +423,7 @@ export default function DeviceDetail() {
   const locateWidget = (id: string) => {
     setSelected(id);
     setLayoutOpen(true);
+    setLocateSeq(value => value + 1);
     // The minimap may open (phones) and switch to the widget's screen before it can take focus.
     window.setTimeout(() => {
       const shape = document.querySelector<SVGGElement>(`svg[role="group"] g[data-widget-id="${CSS.escape(id)}"]`);
@@ -476,7 +478,8 @@ export default function DeviceDetail() {
                   filter={filter} onFilter={setFilter} now={now} />
                 {!narrow && options ? <div id="options" className={control.optionsColumn}>{options}</div> : null}
               </div>
-              {narrow ? <Sheet title="위젯 옵션" open={sheetOpen && options != null} onClose={closeSheet}>{options}</Sheet> : null}
+              {narrow ? <Sheet title="위젯 옵션" open={sheetOpen && options != null} onClose={closeSheet}
+                returnFocus={() => selectedWidget ? document.querySelector<HTMLElement>(`[data-widget-card="${CSS.escape(selectedWidget.id)}"]`) : null}>{options}</Sheet> : null}
             </>
           )}
         {requests.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">요청 상태를 불러오지 못했습니다. {loadErrorText(requests.error)}</p> : null}
@@ -511,7 +514,7 @@ export default function DeviceDetail() {
                   <button type="button" className={control.closeLayout} aria-expanded onClick={() => setLayoutOpen(false)}>배치 편집 닫기</button>
                 ) : null}
                 <LayoutMinimap uid={uid} deviceId={record.id} widgets={widgetList} displays={displayList ?? []} latest={latest}
-                  selectedId={selectedWidget?.id ?? null} onSelect={setSelected} now={now} oneScreen={narrow} />
+                  selectedId={selectedWidget?.id ?? null} onSelect={setSelected} now={now} oneScreen={narrow} locateSeq={locateSeq} />
               </>
             )}
           {displays.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">화면 정보를 불러오지 못했습니다. {loadErrorText(displays.error)}</p> : null}

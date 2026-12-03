@@ -228,11 +228,6 @@
   stroke-width: 2.5px;
 }
 
-.widgetShape:focus-visible .widgetRect {
-  stroke: var(--gt-color-accent);
-  stroke-width: 3.5px;
-}
-
 .widgetLabel {
   fill: var(--gt-color-text);
   font-family: var(--gt-font-sans);
@@ -307,7 +302,7 @@
 
 .widgetList {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: var(--gt-space-4);
   margin: 0;
   padding: 0;
@@ -577,7 +572,7 @@
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
   gap: var(--gt-space-6);
   margin: 0;
   padding: 0;
@@ -694,7 +689,7 @@
 
 .themeChoices {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
   gap: var(--gt-space-6);
   margin: 0;
   padding: 0;
@@ -808,6 +803,8 @@
 
 .detail {
   display: grid;
+  /* One column that may shrink below its content (long names, selects) instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gt-space-8);
   min-width: 0;
 }
@@ -2010,6 +2007,8 @@ button.summaryChip {
   stroke: var(--gt-color-border);
 }
 
+/* Selection is the widget itself (soft fill, accent edge, bold name, a corner mark); keyboard focus is a
+   separate ring around it in the focus color, so a selected widget with focus shows both. */
 .widgetShape[data-selected] .widgetRect {
   fill: var(--gt-color-accent-soft);
   stroke: var(--gt-color-accent);
@@ -2018,6 +2017,24 @@ button.summaryChip {
 
 .widgetShape[data-selected] .widgetLabel {
   font-weight: var(--gt-font-weight-bold);
+}
+
+.selectedMark {
+  fill: var(--gt-color-accent);
+  pointer-events: none;
+}
+
+.focusRing {
+  display: none;
+  fill: none;
+  stroke: var(--mg-focus);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.widgetShape:focus-visible .focusRing {
+  display: inline;
 }
 
 .handle {
@@ -2065,7 +2082,7 @@ button.summaryChip {
 /* Device list cards: a small layout preview, last connection and theme. */
 .deviceCards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   gap: var(--gt-space-6);
   margin: var(--gt-space-6) 0 0;
   padding: 0;
@@ -2167,6 +2184,61 @@ button.summaryChip {
 
   .switch:checked {
     background: Highlight;
+  }
+
+  .primary {
+    border: 2px solid ButtonText;
+  }
+
+  .button:focus-visible,
+  .primary:focus-visible {
+    outline: 3px solid Highlight;
+  }
+
+  /* The minimap in system colors: outlines, the selected widget in Highlight, focus as its own ring. */
+  .screen,
+  .widgetRect,
+  .previewWidget {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+
+  .workArea {
+    fill: Canvas;
+  }
+
+  .widgetLabel,
+  .screenLabel {
+    fill: CanvasText;
+  }
+
+  .widgetShape[data-selected] .widgetRect {
+    fill: Canvas;
+    stroke: Highlight;
+    stroke-width: 4px;
+  }
+
+  .selectedMark,
+  .handle {
+    fill: Highlight;
+    stroke: Canvas;
+  }
+
+  .focusRing {
+    stroke: CanvasText;
+    stroke-width: 3px;
+    stroke-dasharray: 4 3;
+  }
+
+  .targetRect,
+  .targetRect[data-kind] {
+    fill: none;
+    stroke: LinkText;
+  }
+
+  .statusDot {
+    fill: CanvasText;
+    stroke: Canvas;
   }
 }
 

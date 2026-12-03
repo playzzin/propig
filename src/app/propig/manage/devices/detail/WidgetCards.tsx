@@ -9,7 +9,7 @@ import { RequestStatus, canSendAgain, isOpen, sendWidgetRequest, statusToneOf, s
 import { widgetLabels } from '../deviceUi';
 import { placementWords } from './placementWords';
 import { WidgetIcon, placementText } from './widgetUi';
-import { fitMergedPlacement, type WindowsPlacement } from './windowsPlacement';
+import { fitMergedPlacement, placementRejectedText, type WindowsPlacement } from './windowsPlacement';
 import styles from '../../Control.module.css';
 
 export type WidgetFilter = 'all' | 'open' | 'failed' | 'locked';
@@ -81,7 +81,12 @@ function CardMenu({ name, items }: { name: string; items: Array<{ label: string;
         <div className={styles.menu} role="menu" aria-label={`${name} 동작`} onKeyDown={onMenuKey}>
           {items.map(item => (
             <button key={item.label} type="button" role="menuitem" className={styles.menuItem} disabled={item.disabled}
-              onClick={() => { setOpen(false); item.run(); }}>
+              onClick={() => {
+                // The ⋯ button holds focus while the menu closes, so a sheet the item opens returns focus to it.
+                button.current?.focus();
+                setOpen(false);
+                item.run();
+              }}>
               <item.icon size={16} aria-hidden="true" />{item.label}
             </button>
           ))}
@@ -121,11 +126,18 @@ export default function WidgetCards({ uid, deviceId, kind, widgets, displays, la
 
   const note = (id: string, text: string, error: boolean) => setNotes(previous => ({ ...previous, [id]: { text, error } }));
   const clearNote = (id: string) => setNotes(previous => { const next = { ...previous }; delete next[id]; return next; });
-  // A placement sent again is fitted the way the PC applies it (windowsPlacement.ts), over the pending request.
-  const adjust = (widget: DeviceWidgetRecord) => windows && displays
+  // The transaction fits the merged request when it runs, possibly after newer screen reports arrived,
+  // so it reads the screens of the latest render, never the ones from when the button was pressed.
+  const latestDisplays = useRef(displays);
+  latestDisplays.current = displays;
+  // A placement sent again is fitted the way the PC applies it (windowsPlacement.ts), over the pending
+  // request. With no matching screen connected the PC would reject it, so nothing is written and the
+  // card says why (the pending slot stays as it was).
+  const adjust = (widget: DeviceWidgetRecord) => windows
     ? (merged: Record<string, unknown>, original: Record<string, unknown>) => {
-      const fitted = fitMergedPlacement(merged, original as unknown as WindowsPlacement, widget.kind, displays);
-      if (!fitted) throw new Error(`그뚠뎃은 ${widgetName(widget)} 위젯을 이 크기로 놓을 수 없습니다. 배치에서 다시 조절해 주세요.`);
+      const screens = latestDisplays.current;
+      const fitted = fitMergedPlacement(merged, original as unknown as WindowsPlacement, widget.kind, screens);
+      if (!fitted) throw new Error(placementRejectedText(widgetName(widget), ('monitor' in merged ? merged.monitor : original.monitor) as string | null, screens));
       return fitted;
     }
     : undefined;
@@ -198,7 +210,8 @@ export default function WidgetCards({ uid, deviceId, kind, widgets, displays, la
           const busy = sending === widget.id || open?.status === 'applying';
           return (
             <li key={widget.id} className={styles.widgetCard} data-selected={selected || undefined} data-tone={status ? statusToneOf(status) : undefined}>
-              <button type="button" className={styles.widgetSelect} aria-pressed={selected} onClick={() => onSelect(widget.id)}>
+              <button type="button" className={styles.widgetSelect} aria-pressed={selected} data-widget-card={widget.id}
+                onClick={event => { event.currentTarget.focus(); onSelect(widget.id); }}>
                 <span className={styles.widgetIcon}><WidgetIcon kind={widget.kind} /></span>
                 <span className={styles.widgetText}>
                   <span className={styles.widgetRowName}>
