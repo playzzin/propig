@@ -1067,7 +1067,7 @@ internal static partial class WidgetSessionChecks
         var layout = new WidgetLayoutStore(directory, null);
         foreach (var id in new[] { "memo", "todo", "habit", "system", "clock" })
         {
-            var entry = WidgetEntry.ById(id)!;
+            var entry = WidgetEntry.ById(id)!.Canonical;
             controller.ActivatePanel(id);
             var window = app.Windows.OfType<ProPigWindow>().Single(candidate => candidate.Title == $"그뚠뎃 {entry.Label} 위젯");
             Check(WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "The open widget must be marked for restore: " + id);

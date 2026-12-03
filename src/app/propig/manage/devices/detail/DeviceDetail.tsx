@@ -279,7 +279,7 @@ export default function DeviceDetail() {
       </p>
 
       <section className={styles.section} aria-labelledby="layout-title">
-        <h3 id="layout-title" className={styles.sectionTitle}>위젯 배치{widgetList ? ` ${widgetList.length}개` : ''}</h3>
+        <h3 id="layout-title" className={styles.sectionTitle}>위젯 배치{reportedWidgets ? ` ${reportedWidgets.length}개` : ''}</h3>
         {widgets.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">{loadErrorText(widgets.error)}</p>
           : !layoutReady ? <LoadingList count={1} />
           : widgetList.length === 0 ? <WidgetTable widgets={reportedWidgets ?? []} kind={record.kind} />
