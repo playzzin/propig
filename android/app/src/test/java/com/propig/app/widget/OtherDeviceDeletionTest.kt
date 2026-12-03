@@ -152,7 +152,7 @@ class OtherDeviceDeletionTest {
         store.setOwner("uid-a")
         assertFalse(WidgetRepository.flush(context))
         assertTrue(source.writes.isEmpty())
-        assertTrue(GeuttunWidgets.clearHeldWork(context, "uid-a"))
+        assertTrue(GeuttunWidgets.clearHeldWork(context, "uid-a", TestGraph.NOW))
         assertTrue(store.held("uid-a").isEmpty())
         assertEquals(0, JSONArray(GeuttunWidgets.heldWork(context)).length())
     }

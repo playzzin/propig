@@ -209,11 +209,13 @@ export async function clearDeletedAccountData(options: {
  */
 export async function clearHeldGeuttunData(options: {
   uid: string;
-  clearHeld: (uid: string) => Promise<{ failed: string[] }>;
-  clearMobileHeld: (uid: string) => Promise<boolean>;
+  /** The reset the question showed: only what resets up to it held is cleared (a later reset asks again). */
+  upTo: number;
+  clearHeld: (uid: string, upTo: number) => Promise<{ failed: string[] }>;
+  clearMobileHeld: (uid: string, upTo: number) => Promise<boolean>;
 }): Promise<DeviceCleanupResult> {
-  const phoneCleared = await options.clearMobileHeld(options.uid).catch(() => false);
-  const failed = (await options.clearHeld(options.uid).catch(() => ({ failed: ['localStorage'] }))).failed;
+  const phoneCleared = await options.clearMobileHeld(options.uid, options.upTo).catch(() => false);
+  const failed = (await options.clearHeld(options.uid, options.upTo).catch(() => ({ failed: ['localStorage'] }))).failed;
   return { phoneCleared, failed, signedOut: false, skipped: null };
 }
 

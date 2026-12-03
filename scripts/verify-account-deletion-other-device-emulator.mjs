@@ -73,8 +73,11 @@ function deviceDb() {
 
 const signal = await load('src/app/propig/_lib/accountGoneSignal.ts');
 const records = await load('src/app/propig/_lib/deletedAccounts.ts', { './accountGoneSignal': signal });
-const local = await load('src/app/propig/_lib/geuttunLocalData.ts');
+// The page generation fence (geuttunWriteGuard) is shared by the local data module and the reset guard.
+const writeGuard = await load('src/app/propig/_lib/geuttunWriteGuard.ts');
+const local = await load('src/app/propig/_lib/geuttunLocalData.ts', { './geuttunWriteGuard': writeGuard });
 const guard = await load('src/app/propig/_lib/geuttunResetGuard.ts', {
+  './geuttunWriteGuard': writeGuard,
   './geuttunLocalData': local, './deletedAccounts': records,
   '@/firebase/config': { get db() { return deviceDb(); } },
   'firebase/firestore': { doc: client.doc, getDocFromServer: client.getDocFromServer },
@@ -199,7 +202,7 @@ try {
     for (const key of copiesOf(owner.uid)) assert.equal(deviceB.getItem(key), null, key);
     assert.equal(deviceB.getItem(`geuttun-held:v1:${enc(owner.uid)}:${applied.resetAt}:sticky_notes:v1:${owner.uid}`), 'copy from before', 'held, not deleted');
     assert.deepEqual(records.readDeletedAccounts().map((entry) => [entry.uid, entry.scope]), [[owner.uid, 'geuttun']], 'the 그뚠 question is recorded');
-    const cleared = await deletionClient.clearHeldGeuttunData({ uid: owner.uid, clearHeld: local.clearHeld, clearMobileHeld: async () => true });
+    const cleared = await deletionClient.clearHeldGeuttunData({ uid: owner.uid, upTo: applied.resetAt, clearHeld: local.clearHeld, clearMobileHeld: async () => true });
     assert.deepEqual(cleared.failed, []);
     assert.equal(await local.heldCount(owner.uid), 0, 'after the agreement nothing is held');
     assert.equal(deviceB.getItem(`propig:storyboard-planning-presets:v1:${enc(owner.uid)}`), 'another product');

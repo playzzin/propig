@@ -55,11 +55,14 @@ function add(store: Store | null, next: DeletedAccount) {
   const entries = readDeletedAccounts(store);
   const existing = entries.find(entry => entry.uid === next.uid && entry.scope === next.scope);
   if (!existing) return write(store, [...entries, next]);
-  // Idempotent: the first time and an earlier [남겨 두기] stay; an email or a newer reset learnt later is added.
+  // Idempotent: the first time and an earlier [남겨 두기] stay; an email learnt later is added. A newer reset is a new
+  // question: its copies were never shown, so an earlier [남겨 두기] does not hide it.
   const email = existing.email ?? next.email;
   const resetAt = Math.max(existing.resetAt ?? 0, next.resetAt ?? 0) || null;
-  if (email !== existing.email || resetAt !== existing.resetAt) {
-    write(store, entries.map(entry => (entry === existing ? { ...entry, email, resetAt } : entry)));
+  const newer = resetAt !== existing.resetAt;
+  if (email !== existing.email || newer) {
+    write(store, entries.map(entry => (entry === existing
+      ? { ...entry, email, resetAt, ...(newer ? { keptAt: null, detectedAt: next.detectedAt } : {}) } : entry)));
   }
 }
 
@@ -73,15 +76,32 @@ export function recordGeuttunHeld(uid: string, resetAt: number, now: number, sto
   add(store, { uid, scope: 'geuttun', email: null, detectedAt: now, keptAt: null, resetAt });
 }
 
-/** [남겨 두기]: keep the copies and ask again after ASK_AGAIN_MS. */
-export function keepDeletedAccount(uid: string, now: number, scope: QuestionScope = 'account', store: Store | null = defaultStore()) {
-  write(store, readDeletedAccounts(store).map(entry => (entry.uid === uid && entry.scope === scope ? { ...entry, keptAt: now } : entry)));
+/** Whether [entry] is still the version [shown] (the same reset, detection and answer): answers apply only to it. */
+export const sameQuestion = (entry: DeletedAccount, shown: DeletedAccount) =>
+  entry.uid === shown.uid && entry.scope === shown.scope && entry.resetAt === shown.resetAt &&
+  entry.detectedAt === shown.detectedAt && entry.keptAt === shown.keptAt;
+
+/**
+ * [남겨 두기]: keep the copies and ask again after ASK_AGAIN_MS. With [shown] (the question on screen), only while the
+ * record is still that version: a newer reset recorded meanwhile stays asked.
+ */
+export function keepDeletedAccount(uid: string, now: number, scope: QuestionScope = 'account', store: Store | null = defaultStore(),
+  shown?: DeletedAccount) {
+  write(store, readDeletedAccounts(store).map(entry => (entry.uid === uid && entry.scope === scope && (!shown || sameQuestion(entry, shown))
+    ? { ...entry, keptAt: now } : entry)));
 }
 
-/** The question is answered by a cleanup (the cleanup's own agreement record takes over its retries). A whole-account
- * answer also settles that uid's 그뚠 question. */
-export function forgetDeletedAccount(uid: string, scope: QuestionScope = 'account', store: Store | null = defaultStore()) {
-  write(store, readDeletedAccounts(store).filter(entry => entry.uid !== uid || (scope === 'geuttun' && entry.scope === 'account')));
+/**
+ * The question is answered by a cleanup (the cleanup's own agreement record takes over its retries). A whole-account
+ * answer also settles that uid's 그뚠 question. With [expected], the record is removed only while it is still that
+ * version (compare and delete): a late empty read or an answer to an older question never removes a newer one.
+ */
+export function forgetDeletedAccount(uid: string, scope: QuestionScope = 'account', store: Store | null = defaultStore(),
+  expected?: DeletedAccount) {
+  write(store, readDeletedAccounts(store).filter(entry => {
+    if (entry.uid !== uid || (scope === 'geuttun' && entry.scope === 'account')) return true;
+    return expected !== undefined && entry.scope === expected.scope && !sameQuestion(entry, expected);
+  }));
 }
 
 /** Entries to ask about now: never answered, or kept at least ASK_AGAIN_MS ago. A deleted account's question comes
@@ -110,10 +130,40 @@ export async function pickQuestions(deps: {
     const left = entry.scope === 'account'
       ? (deps.android ? true : await deps.hasData(entry.uid).catch(() => null))
       : await deps.heldCount(entry.uid).then(count => (count === null ? null : count > 0)).catch(() => null);
-    if (left === false) forgetDeletedAccount(entry.uid, entry.scope, store);
+    // Compare and delete: a question recorded or renewed while this read ran stays.
+    if (left === false) forgetDeletedAccount(entry.uid, entry.scope, store, entry);
     else shown.push(entry);
   }
   return shown;
+}
+
+/**
+ * Every start and every return to the app: the questions to show, rebuilt from what is actually held.
+ * 1. [inventory] (held copies in this browser) and [phoneHeld] (held widget writes on the phone) record or renew a 그뚠
+ *    question per account, so a question lost by a failed write or a crash between a move and its record comes back,
+ *    and a newer reset's copies renew it even after an earlier [남겨 두기];
+ * 2. pickQuestions drops only questions known to have nothing left (compare and delete).
+ * A store that cannot be read (null) concludes nothing: its questions stay.
+ */
+export async function settleQuestions(deps: {
+  now: number; android: boolean;
+  inventory: () => Promise<Map<string, { count: number; newest: number }> | null>;
+  phoneHeld: () => Promise<{ uid: string; count: number; resetAt: number }[] | null>;
+  hasData: (uid: string) => Promise<boolean | null>;
+  heldHere: (uid: string) => Promise<number | null>;
+}, store: Store | null = defaultStore()): Promise<DeletedAccount[]> {
+  const inventory = await deps.inventory().catch(() => null);
+  for (const [uid, { newest }] of inventory ?? []) recordGeuttunHeld(uid, newest, deps.now, store);
+  const phone = deps.android ? await deps.phoneHeld().catch(() => null) : [];
+  for (const entry of phone ?? []) recordGeuttunHeld(entry.uid, entry.resetAt, deps.now, store);
+  return pickQuestions({
+    now: deps.now, android: deps.android, hasData: deps.hasData,
+    heldCount: async uid => {
+      const here = await deps.heldHere(uid).catch(() => null);
+      if (here === null || phone === null) return here ? here : null;
+      return here + phone.filter(entry => entry.uid === uid).reduce((sum, entry) => sum + entry.count, 0);
+    },
+  }, store);
 }
 
 // ---- detection ----------------------------------------------------------------------------------------------------

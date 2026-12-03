@@ -22,11 +22,11 @@ export default function DeviceAccountNoticePanel({ notices }: { notices: DeviceN
   const geuttun = question?.scope === 'geuttun';
   const busyKey = question ? `${question.scope}:${question.uid}` : null;
 
-  const answer = async (uid: string, choice: 'clear' | 'keep', scope: 'account' | 'geuttun') => {
-    setBusy(`${scope}:${uid}`);
+  const answer = async (shown: NonNullable<typeof question>, choice: 'clear' | 'keep') => {
+    setBusy(`${shown.scope}:${shown.uid}`);
     setFailed(false);
     try {
-      await answerDeletedAccount(uid, choice, scope);
+      await answerDeletedAccount(shown, choice);
     } catch {
       setFailed(true);
     } finally {
@@ -78,10 +78,10 @@ export default function DeviceAccountNoticePanel({ notices }: { notices: DeviceN
           )}
           {failed ? <p className={styles.error} role="alert"><CircleX size={16} aria-hidden="true" /> 처리하지 못했습니다. 다시 시도해 주세요.</p> : null}
           <div className={styles.actions}>
-            <button type="button" className={styles.danger} disabled={busy !== null} onClick={() => void answer(question.uid, 'clear', question.scope)}>
+            <button type="button" className={styles.danger} disabled={busy !== null} onClick={() => void answer(question, 'clear')}>
               {busy === busyKey ? '지우는 중…' : `${place}에서 지우기`}
             </button>
-            <button type="button" className={styles.secondary} disabled={busy !== null} onClick={() => void answer(question.uid, 'keep', question.scope)}>
+            <button type="button" className={styles.secondary} disabled={busy !== null} onClick={() => void answer(question, 'keep')}>
               남겨 두기
             </button>
           </div>
@@ -101,6 +101,18 @@ export default function DeviceAccountNoticePanel({ notices }: { notices: DeviceN
           )}
           <div className={styles.actions}>
             <button type="button" className={styles.secondary} onClick={dismissCleanupOutcome}>닫기</button>
+          </div>
+        </section>
+      ) : null}
+      {notices.stale && !question && !notices.reset ? (
+        <section className={styles.card} role="status" aria-live="polite">
+          <p className={styles.attention}><CircleAlert size={16} aria-hidden="true" /> 새로 고침 필요</p>
+          <p className={styles.text}>
+            다른 기기에서 이 계정의 그뚠 데이터를 지웠습니다. 이 화면에 열려 있던 기록은 지우기 전의 것이라, 새로 고칠 때까지
+            그뚠 기록을 계정에 저장하지 않고 이 기기에 따로 보관합니다.
+          </p>
+          <div className={styles.actions}>
+            <button type="button" className={styles.secondary} onClick={() => window.location.reload()}>새로 고침</button>
           </div>
         </section>
       ) : null}

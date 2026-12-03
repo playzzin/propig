@@ -4,11 +4,13 @@ import { useDashboardBrand } from '@/app/propig/_lib/dashboardBrand';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator, ClipboardCopy, Copy, Divide, Equal, Loader2, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import styled, { keyframes } from 'styled-components';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { db, ensureFirestorePersistence } from '@/firebase/config';
+import { assertPageGenerationInTx, geuttunResetPath, GeuttunResetPending } from '@/app/propig/_lib/geuttunResetGuard';
+import { setDeviceLocal } from '@/app/propig/_lib/geuttunLocalData';
 
 interface CalculationRecord {
   id: string;
@@ -99,11 +101,15 @@ function readLocalData(storageKey: string): CalculatorData {
   }
 }
 
-function writeLocalData(storageKey: string, data: CalculatorData): void {
+/**
+ * This device's copy. [confirmed] is true only once the same values reached the account (a 그뚠 reset then treats the
+ * copy as a server copy); an unconfirmed or older copy is held at a reset instead (geuttunLocalData.holdForReset).
+ */
+function writeLocalData(uid: string | null, storageKey: string, data: CalculatorData, confirmed = false): void {
   if (typeof window === 'undefined') return;
 
   try {
-    window.localStorage.setItem(storageKey, JSON.stringify(data));
+    setDeviceLocal(uid, storageKey, JSON.stringify({ ...data, geuttunConfirmed: confirmed }));
   } catch {
     toast.error('계산기 저장 공간이 부족합니다.', { duration: 2400 });
   }
@@ -329,6 +335,8 @@ export default function PropigCalculator() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
+  // Bumped when the browser comes back online after a save could not reach the account.
+  const [retryTick, setRetryTick] = useState(0);
 
   const updateCalculatorData = useCallback((updater: (current: CalculatorData) => CalculatorData) => {
     setData((current) => {
@@ -404,33 +412,41 @@ export default function PropigCalculator() {
     if (payload === lastSavedPayloadRef.current) return;
 
     const handle = window.setTimeout(() => {
-      writeLocalData(storageKey, data);
+      writeLocalData(uid ?? null, storageKey, data);
       lastSavedPayloadRef.current = payload;
 
       if (!uid || loadedSourceRef.current !== sourceKey) return;
 
       setIsSaving(true);
       ensureFirestorePersistence()
-        .then(() =>
-          setDoc(
-            createCalculatorRef(uid),
-            {
-              ...data,
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true },
-          ),
-        )
-        .then(() => setStorageError(null))
+        // In one transaction: a 그뚠 reset newer than the data this page loaded refuses the save, so a delayed save
+        // of an open tab never writes deleted records back (geuttunResetGuard.assertPageGenerationInTx).
+        .then(() => runTransaction(db, async (transaction) => {
+          const marker = await transaction.get(doc(db, ...geuttunResetPath(uid)));
+          assertPageGenerationInTx(uid, marker.data()?.resetAt);
+          transaction.set(createCalculatorRef(uid), { ...data, updatedAt: serverTimestamp() }, { merge: true });
+        }))
+        .then(() => {
+          setStorageError(null);
+          // The account has these values: this device's copy is now only a copy of the account's.
+          if (lastSavedPayloadRef.current === payload) writeLocalData(uid, storageKey, data, true);
+        })
         .catch((error) => {
           console.warn('Failed to save calculator workspace:', error);
-          setStorageError('계산기 데이터를 Firestore에 저장하지 못했습니다.');
+          if (error instanceof GeuttunResetPending) {
+            setStorageError('다른 기기에서 그뚠 데이터를 지워 이 화면의 계산 기록을 저장하지 않았습니다. 새로 고침해 주세요.');
+            return;
+          }
+          setStorageError('계산기 데이터를 계정에 저장하지 못했습니다. 이 기기에 보관하고 다시 연결되면 다시 저장합니다.');
+          // Saved on this device only (unconfirmed): try again when the browser is online.
+          lastSavedPayloadRef.current = '';
+          window.addEventListener('online', () => setRetryTick(tick => tick + 1), { once: true });
         })
         .finally(() => setIsSaving(false));
     }, 420);
 
     return () => window.clearTimeout(handle);
-  }, [authLoading, data, sourceKey, storageKey, uid]);
+  }, [authLoading, data, sourceKey, storageKey, uid, retryTick]);
 
   const lastCalculationText = data.lastCalculation ? formatCopyText(data.lastCalculation) : '저장된 계산값 없음';
   const savedTotal = data.savedRecords.length;

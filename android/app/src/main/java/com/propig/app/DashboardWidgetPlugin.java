@@ -101,7 +101,9 @@ public final class DashboardWidgetPlugin extends Plugin {
 
     /** The 그뚠 question's [지우기]: clears the writes held for {@code uid}. */
     @PluginMethod public void clearHeldWork(PluginCall call) {
-        call.resolve(new JSObject().put("cleared", GeuttunWidgets.clearHeldWork(getContext(), call.getString("uid"))));
+        Double upTo = call.getDouble("upTo");
+        call.resolve(new JSObject().put("cleared", GeuttunWidgets.clearHeldWork(getContext(), call.getString("uid"),
+            upTo == null ? null : upTo.longValue())));
     }
 
     private static boolean validCount(Integer done, Integer total) {

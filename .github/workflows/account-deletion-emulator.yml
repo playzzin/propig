@@ -19,6 +19,13 @@ on:
       - 'src/app/propig/_lib/deletedAccounts.ts'
       - 'src/app/propig/account-deletion/accountDeletionClient.ts'
       - 'scripts/verify-account-deletion-other-device.mjs'
+      - 'scripts/verify-geuttun-hold-faults.mjs'
+      - 'scripts/verify-geuttun-write-guard.mjs'
+      - 'src/app/propig/_lib/geuttunWriteGuard.ts'
+      - 'src/lib/geuttunFirestore.ts'
+      - 'next.config.ts'
+      - 'src/components/propig/PropigCalculator.tsx'
+      - 'src/hooks/useStickyNotes.ts'
       - 'scripts/verify-account-deletion-other-device-emulator.mjs'
       - 'functions/src/shared/accountDeletionCatalog.ts'
       - 'functions/src/firestore.ts'
@@ -65,6 +72,10 @@ jobs:
         run: node scripts/verify-geuttun-local-cleanup.mjs
       - name: Deletion made on another device (signals, question, clearing, reset at start)
         run: node scripts/verify-account-deletion-other-device.mjs
+      - name: Every client write to 그뚠 data passes the reset fence
+        run: node scripts/verify-geuttun-write-guard.mjs
+      - name: Holding under storage failures (each write fails once)
+        run: node scripts/verify-geuttun-hold-faults.mjs
       - name: Deletion checks on emulators
         run: node scripts/run-account-deletion-emulator.mjs
       - name: Two devices on emulators (device A deletes, device B finds it)

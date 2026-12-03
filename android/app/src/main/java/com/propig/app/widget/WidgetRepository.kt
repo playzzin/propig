@@ -109,7 +109,9 @@ object WidgetRepository {
         } catch (error: Exception) {
             return
         }
-        if (store.applyGeuttunReset(uid, resetAt)) WidgetUpdater.update(app, WidgetKind.entries.toSet())
+        // A failed save of the held writes changes nothing here; the next flush or refresh tries again.
+        val applied = try { store.applyGeuttunReset(uid, resetAt) } catch (error: WidgetStore.StoreWriteFailed) { false }
+        if (applied) WidgetUpdater.update(app, WidgetKind.entries.toSet())
     }
 
     fun <T> state(context: Context, scope: String, build: (uid: String, entry: CacheEntry) -> T): WidgetState<T> {
@@ -235,7 +237,9 @@ object WidgetRepository {
                 WidgetUpdater.update(app, WidgetKind.entries.toSet())
                 return true
             }
-            if (store.applyGeuttunReset(uid, resetAt)) {
+            // The older writes could not be held (the queue file could not be saved): send nothing, try again later.
+            val applied = try { store.applyGeuttunReset(uid, resetAt) } catch (error: WidgetStore.StoreWriteFailed) { return true }
+            if (applied) {
                 WidgetUpdater.update(app, WidgetKind.entries.toSet())
                 return false
             }
@@ -266,7 +270,8 @@ object WidgetRepository {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: GeuttunResetPending) {
-                store.dropBeforeReset(uid, error.resetAt)
+                // Held, never sent; if that cannot be saved the rest still is not sent and the next flush tries again.
+                try { store.dropBeforeReset(uid, error.resetAt) } catch (failed: WidgetStore.StoreWriteFailed) { return true }
                 WidgetUpdater.update(app, WidgetKind.entries.toSet())
                 return false
             } catch (error: PermanentWidgetError) {

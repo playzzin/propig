@@ -3,16 +3,30 @@
 // Used by the account deletion screen (after the user agrees) and by the 그뚠 reset guard (./geuttunResetGuard).
 // Each entry names the code that writes it.
 
+import { newestKnownReset, pageIsStale } from './geuttunWriteGuard';
+
 type IdbRecord = { database: string; store: string; key: string };
 
 /** localStorage keys held for [uid] after a 그뚠 reset: `geuttun-held:v1:<uid>:<resetAt>:<original key>`. */
 export const heldPrefix = (uid: string) => `geuttun-held:v1:${encodeURIComponent(uid)}:`;
 const heldKey = (uid: string, resetAt: number, key: string) => `${heldPrefix(uid)}${resetAt}:${key}`;
+/** The reset a held localStorage key of [uid] was held under (null: not a held key of [uid]). */
+const heldKeyReset = (uid: string, key: string): number | null => {
+  if (!key.startsWith(heldPrefix(uid))) return null;
+  const value = Number(key.slice(heldPrefix(uid).length).split(':')[0]);
+  return Number.isFinite(value) && value > 0 ? value : null;
+};
 /** IndexedDB records held for one original key: `held:v1:<resetAt>:<original key>` in the same store. */
 const heldRecordPrefix = 'held:v1:';
 export const heldRecordKey = (resetAt: number, key: string) => `${heldRecordPrefix}${resetAt}:${key}`;
 const isHeldRecordOf = (key: string) => (name: IDBValidKey) =>
-  typeof name === 'string' && name.startsWith(heldRecordPrefix) && name.slice(heldRecordPrefix.length).replace(/^\d+:/, '') === key;
+  typeof name === 'string' && name.startsWith(heldRecordPrefix) && name.slice(heldRecordPrefix.length).replace(/^\d+:/, '').replace(/~\d+$/, '') === key;
+/** The reset a held IndexedDB record key was held under, or null. */
+const heldRecordReset = (name: IDBValidKey): number | null => {
+  if (typeof name !== 'string' || !name.startsWith(heldRecordPrefix)) return null;
+  const value = Number(name.slice(heldRecordPrefix.length).split(':')[0]);
+  return Number.isFinite(value) && value > 0 ? value : null;
+};
 
 /** localStorage keys and key prefixes of [uid]'s 그뚠 data in this browser. */
 export function geuttunLocalKeys(uid: string): { exact: string[]; prefixes: string[]; records: IdbRecord[] } {
@@ -161,8 +175,7 @@ export async function clearLocalAccountData(scope: 'account' | 'geuttun', uid: s
 function cacheKeys(uid: string) {
   const encoded = encodeURIComponent(uid);
   return {
-    // The calculator writes its local copy through on every change and reads the server first.
-    exact: [`propig:installed-apps:v1:user:${encoded}`, `sticky_notes:tag_colors:v1:${uid}`, `propig:calculator:${uid}:v1`],
+    exact: [`propig:installed-apps:v1:user:${encoded}`, `sticky_notes:tag_colors:v1:${uid}`],
     prefixes: [`geuttun-todo:v1:${encoded}:`],
   };
 }
@@ -176,6 +189,9 @@ function holdKeys(uid: string) {
     exact: [`sticky_notes:v1:${uid}`, `sticky_notes:v1:${uid}:recovery`],
     prefixes: [`geuttun-memo-draft:v1:${encoded}:`],
     memoRows: `geuttun-local-memo:v1:account:${encoded}:`,
+    // The calculator's own copy: a cache only once the account confirmed the same values (PropigCalculator
+    // writeLocalData); an unconfirmed (offline) or older copy without the flag is held.
+    calculator: `propig:calculator:${uid}:v1`,
   };
 }
 
@@ -194,6 +210,15 @@ function memoStoreIsEmpty(raw: string | null): boolean {
   try {
     const store = JSON.parse(raw ?? 'null') as { notes?: unknown } | null;
     return Array.isArray(store?.notes) && store.notes.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the calculator copy is a confirmed copy of the account's values. */
+function calculatorIsConfirmed(raw: string | null): boolean {
+  try {
+    return (JSON.parse(raw ?? 'null') as { geuttunConfirmed?: unknown } | null)?.geuttunConfirmed === true;
   } catch {
     return false;
   }
@@ -238,9 +263,11 @@ export async function holdForReset(uid: string, resetAt: number): Promise<HoldRe
         continue;
       }
       const memoRow = key.startsWith(hold.memoRows);
-      if (!memoRow && !hold.exact.includes(key) && !hold.prefixes.some(prefix => key.startsWith(prefix))) continue;
+      const calculator = key === hold.calculator;
+      if (!memoRow && !calculator && !hold.exact.includes(key) && !hold.prefixes.some(prefix => key.startsWith(prefix))) continue;
       const value = localStorage.getItem(key);
-      if ((memoRow && !memoRowIsLocal(value)) || (key === hold.exact[0] && memoStoreIsEmpty(value))) {
+      if ((memoRow && !memoRowIsLocal(value)) || (key === hold.exact[0] && memoStoreIsEmpty(value)) ||
+        (calculator && calculatorIsConfirmed(value))) {
         localStorage.removeItem(key);
         result.removed += 1;
         continue;
@@ -265,13 +292,20 @@ export async function holdForReset(uid: string, resetAt: number): Promise<HoldRe
   return result;
 }
 
-/** Holds [keys] (localStorage keys of [uid]) under [resetAt]: copied to their held keys, then removed. */
+/**
+ * Holds [keys] (localStorage keys of [uid]) under [resetAt]: copied to their held keys, checked, then removed. A retry
+ * after a crash between the copy and the removal finds the same value already held and only removes the original (no
+ * duplicate); a different value already held under that key is kept and the new one gets a numbered key (no loss).
+ */
 export function holdStorageKeys(uid: string, resetAt: number, keys: string[]): number {
   let held = 0;
   for (const key of keys) {
     const value = localStorage.getItem(key);
     if (value === null) continue;
-    const target = heldKey(uid, resetAt, key);
+    let target = heldKey(uid, resetAt, key);
+    for (let copy = 2; localStorage.getItem(target) !== null && localStorage.getItem(target) !== value; copy += 1) {
+      target = `${heldKey(uid, resetAt, key)}~${copy}`;
+    }
     localStorage.setItem(target, value);
     if (localStorage.getItem(target) !== value) throw new Error('could not hold ' + key);
     localStorage.removeItem(key);
@@ -325,15 +359,17 @@ export async function heldCount(uid: string): Promise<number | null> {
 }
 
 /**
- * The 그뚠 question's [지우기]: removes only what a reset held for [uid] (held localStorage keys and held IndexedDB
- * records). Copies made after the reset, and things kept in place, stay.
+ * The 그뚠 question's [지우기]: removes only what resets up to [upTo] (the reset the question showed) held for [uid]
+ * (held localStorage keys and held IndexedDB records). Copies held by a later reset, copies made after the reset and
+ * things kept in place stay: the later reset gets its own question.
  */
-export async function clearHeld(uid: string): Promise<LocalCleanup> {
+export async function clearHeld(uid: string, upTo: number): Promise<LocalCleanup> {
   const failed: string[] = [];
   let removedKeys = 0;
   try {
     for (const key of storageKeys(localStorage)) {
-      if (!key.startsWith(heldPrefix(uid))) continue;
+      const reset = heldKeyReset(uid, key);
+      if (reset === null || reset > upTo) continue;
       localStorage.removeItem(key);
       removedKeys += 1;
     }
@@ -344,7 +380,7 @@ export async function clearHeld(uid: string): Promise<LocalCleanup> {
     for (const record of geuttunLocalKeys(uid).records) {
       try {
         removedKeys += await withStore(record.database, record.store, 'readwrite', (objects, done) => recordKeys(objects, record.key, names => {
-          const held = names.filter(isHeldRecordOf(record.key));
+          const held = names.filter(name => isHeldRecordOf(record.key)(name) && (heldRecordReset(name) ?? Infinity) <= upTo);
           for (const name of held) objects.delete(name);
           done(held.length);
         }), 0);
@@ -354,4 +390,55 @@ export async function clearHeld(uid: string): Promise<LocalCleanup> {
     }
   }
   return { removedKeys, failed };
+}
+
+/**
+ * Writes a local copy only this device keeps (the sticky memo store and its recovery copy, the calculator's own copy).
+ * In a page that is stale for [uid] (geuttunWriteGuard: its data predates a reset it now knows) the value goes to its
+ * held key instead: never read by a screen or an uploader, kept for the 그뚠 question. Throws like setItem.
+ */
+export function setDeviceLocal(uid: string | null, key: string, value: string) {
+  const reset = uid ? newestKnownReset(uid) : null;
+  // Its own held key ("stale:"), so it never overwrites the copy the reset itself held.
+  if (uid && reset !== null && pageIsStale(uid)) localStorage.setItem(heldKey(uid, reset, 'stale:' + key), value);
+  else localStorage.setItem(key, value);
+}
+
+export type HeldInventory = Map<string, { count: number; newest: number }>;
+
+/**
+ * Every account with copies held after a reset in this browser: how many and the newest reset they were held under.
+ * Read at start to restore a 그뚠 question that was not recorded (a failed write, a crash between the move and the
+ * record). null when a store could not be read (nothing is concluded then).
+ */
+export async function heldInventory(): Promise<HeldInventory | null> {
+  const inventory: HeldInventory = new Map();
+  const add = (uid: string, reset: number) => {
+    const entry = inventory.get(uid) ?? { count: 0, newest: 0 };
+    inventory.set(uid, { count: entry.count + 1, newest: Math.max(entry.newest, reset) });
+  };
+  try {
+    for (const key of storageKeys(localStorage)) {
+      const match = /^geuttun-held:v1:([^:]+):(\d+):/.exec(key);
+      if (match) add(decodeURIComponent(match[1]), Number(match[2]));
+    }
+  } catch {
+    return null;
+  }
+  if (typeof indexedDB !== 'undefined') {
+    for (const [database, store, prefix] of [['geuttun-desktop-todos', 'owners', 'account:'], ['geuttun-market', 'connections', 'user:']] as const) {
+      const names = await withStore<IDBValidKey[]>(database, store, 'readonly', (objects, done) => {
+        const keys = objects.getAllKeys();
+        keys.onsuccess = () => done(keys.result);
+      }, []).catch(() => null);
+      if (names === null) return null;
+      for (const name of names) {
+        const reset = heldRecordReset(name);
+        if (reset === null || typeof name !== 'string') continue;
+        const original = name.slice(heldRecordPrefix.length).replace(/^\d+:/, '').replace(/~\d+$/, '');
+        if (original.startsWith(prefix)) add(original.slice(prefix.length), reset);
+      }
+    }
+  }
+  return inventory;
 }

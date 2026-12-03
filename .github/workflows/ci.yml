@@ -97,6 +97,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: 그뚠 reset fence covers every client Firestore write
+        run: node scripts/verify-geuttun-write-guard.mjs
+
       - name: Release and security contracts
         run: npm run verify:release-static
 

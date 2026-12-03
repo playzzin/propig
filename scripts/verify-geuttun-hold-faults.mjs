@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+// Failure injection for the browser side of a 그뚠 reset and a deletion found elsewhere (Codex recheck of cfe87bc,
+// docs/account-deletion-device-contract.md 4.2). A clean run of the scenario counts every localStorage and IndexedDB
+// write; then, for each of them, a run fails exactly that write once (a full disk, a blocked database, a tab killed
+// in the middle) and goes on the way the app does: the step is retried by the next start (reset check, question
+// settling). After every step that finished, and at the end, the invariants hold:
+//   1. nothing held, or older than the applied reset, is where a screen or an uploader reads it;
+//   2. nothing only this device has disappears without the user's agreement;
+//   3. while held copies are unanswered, a question for them is shown again after a start;
+//   4. [지우기] applies only to what the reset shown in the question (or an earlier one) held;
+//   5. a retry neither duplicates nor drops anything.
+//   node scripts/verify-geuttun-hold-faults.mjs        (SOURCE_ROOT=<older checkout> to run the same matrix on older code)
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+async function load(file, modules = {}) {
+  const other = process.env.SOURCE_ROOT ? path.join(process.env.SOURCE_ROOT, file) : null;
+  const source = await readFile(other && existsSync(other) ? other : path.join(root, file), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => {
+    if (name in modules) return modules[name];
+    throw new Error('Unexpected import ' + name);
+  }, exports);
+  return exports;
+}
+
+// ---- faults -------------------------------------------------------------------------------------------------------
+
+const fault = { writes: 0, failAt: 0 };
+class InjectedFault extends Error {}
+/** Counts a write; throws on the chosen one. */
+function write(label) {
+  fault.writes += 1;
+  if (fault.writes === fault.failAt) throw new InjectedFault('injected failure at write ' + fault.writes + ' (' + label + ')');
+}
+
+class FaultyStorage {
+  map = new Map();
+  get length() { return this.map.size; }
+  key(index) { return [...this.map.keys()][index] ?? null; }
+  getItem(key) { return this.map.has(key) ? this.map.get(key) : null; }
+  setItem(key, value) { write('localStorage.setItem ' + key); this.map.set(key, String(value)); }
+  removeItem(key) { write('localStorage.removeItem ' + key); this.map.delete(key); }
+}
+
+/** The small part of IndexedDB the app's stores use; a transaction applies all of its writes or none. */
+class FakeIndexedDb {
+  databases = new Map(); // name -> Map(store -> Map(key -> value))
+  open(name, version) {
+    const request = {};
+    queueMicrotask(() => {
+      let data = this.databases.get(name);
+      let aborted = false;
+      if (!data) {
+        data = new Map();
+        const upgrade = { result: this.handle(data), transaction: { abort: () => { aborted = true; } } };
+        request.result = upgrade.result;
+        request.transaction = upgrade.transaction;
+        request.onupgradeneeded?.();
+        if (aborted) { request.onerror?.(); return; }
+        this.databases.set(name, data);
+      }
+      request.result = this.handle(data);
+      request.onsuccess?.();
+    });
+    void version;
+    return request;
+  }
+  handle(data) {
+    return {
+      objectStoreNames: { contains: (store) => data.has(store) },
+      createObjectStore: (store) => { data.set(store, new Map()); },
+      close: () => {},
+      transaction: (store, mode) => {
+        const staged = new Map(data.get(store));
+        const tx = { failed: null };
+        const requestFor = (run) => {
+          const request = {};
+          queueMicrotask(() => {
+            if (tx.failed) return;
+            try {
+              request.result = run();
+              request.onsuccess?.();
+            } catch (error) {
+              tx.failed = error;
+            }
+          });
+          return request;
+        };
+        tx.objectStore = () => ({
+          get: (key) => requestFor(() => staged.get(key)),
+          getAllKeys: () => requestFor(() => [...staged.keys()]),
+          put: (value, key) => requestFor(() => { write('idb.put ' + key); staged.set(key, value); }),
+          delete: (key) => requestFor(() => { write('idb.delete ' + key); staged.delete(key); }),
+        });
+        tx.abort = () => { tx.failed = new Error('aborted'); };
+        // Commit after the requests of this tick (and the ones they start) settle.
+        const settle = (rounds) => setTimeout(() => {
+          if (rounds > 0) return settle(rounds - 1);
+          if (tx.failed) { tx.error = tx.failed; tx.onabort?.(); return; }
+          if (mode === 'readwrite') data.set(store, staged);
+          tx.oncomplete?.();
+        }, 0);
+        settle(3);
+        return tx;
+      },
+    };
+  }
+  /** Every value of every store (for the invariants). */
+  values() {
+    const out = [];
+    for (const [, stores] of this.databases) for (const [, entries] of stores) for (const [key, value] of entries) out.push([key, value]);
+    return out;
+  }
+  seed(name, store, key, value) {
+    if (!this.databases.has(name)) this.databases.set(name, new Map());
+    const stores = this.databases.get(name);
+    if (!stores.has(store)) stores.set(store, new Map());
+    stores.get(store).set(key, value);
+  }
+}
+
+// ---- the app's modules ----------------------------------------------------------------------------------------------
+
+const server = { resetAt: null };
+const timestamp = (ms) => ({ toMillis: () => ms });
+const writeGuard = await load('src/app/propig/_lib/geuttunWriteGuard.ts');
+const local = await load('src/app/propig/_lib/geuttunLocalData.ts', { './geuttunWriteGuard': writeGuard });
+const signal = await load('src/app/propig/_lib/accountGoneSignal.ts');
+const questions = await load('src/app/propig/_lib/deletedAccounts.ts', { './accountGoneSignal': signal });
+const guard = await load('src/app/propig/_lib/geuttunResetGuard.ts', {
+  './geuttunLocalData': local, './deletedAccounts': questions, './geuttunWriteGuard': writeGuard, '@/firebase/config': { db: {} },
+  'firebase/firestore': {
+    doc: (_db, ...parts) => parts.join('/'),
+    async getDocFromServer() {
+      const resetAt = server.resetAt;
+      return { exists: () => resetAt !== null, get: () => (resetAt === null ? undefined : timestamp(resetAt)) };
+    },
+  },
+});
+const client = await load('src/app/propig/account-deletion/accountDeletionClient.ts', {
+  './accountDeletionCatalog': { DELETION_CONFIRMATION: '삭제' }, '../_lib/mobileDashboardWidget': { getDashboardPlatform: () => 'web' },
+  '../_lib/geuttunLocalData': local,
+});
+
+const uid = 'syntheticUidF0123456789abcd';
+const enc = encodeURIComponent(uid);
+const R1 = Date.parse('2026-12-04T00:00:00Z');
+const R2 = R1 + 60_000;
+
+/** One start of the app: the reset check (retried by the next start when it fails) and the question settling. */
+async function start() {
+  try { await guard.applyGeuttunResetOnOpen(uid); } catch { /* the next start tries again */ }
+  return settle();
+}
+
+async function settle() {
+  if (typeof questions.settleQuestions === 'function') {
+    return questions.settleQuestions({
+      now: Date.now(), android: false,
+      inventory: local.heldInventory ?? (async () => new Map()),
+      phoneHeld: async () => [],
+      hasData: local.hasLocalAccountData,
+      heldHere: local.heldCount,
+    }).catch(() => []);
+  }
+  return questions.pickQuestions({ now: Date.now(), android: false, hasData: local.hasLocalAccountData, heldCount: local.heldCount }).catch(() => []);
+}
+
+/** Every stored value, localStorage keys and IndexedDB records. */
+function everything() {
+  const out = [...globalThis.localStorage.map.entries()];
+  for (const [key, value] of globalThis.indexedDB.values()) out.push([String(key), JSON.stringify(value)]);
+  return out;
+}
+const where = (marker) => everything().filter(([, value]) => String(value).includes(marker)).map(([key]) => key);
+const readable = (key) => !key.startsWith('geuttun-held:') && !key.startsWith('held:');
+
+function seed() {
+  fault.writes = 0;
+  fault.failAt = 0;
+  globalThis.localStorage = new FaultyStorage();
+  globalThis.sessionStorage = new FaultyStorage();
+  globalThis.indexedDB = new FakeIndexedDb();
+  writeGuard.resetPageFenceForTests?.();
+  server.resetAt = null;
+  const storage = globalThis.localStorage;
+  storage.map.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [{ id: 'n', content: 'OLD-sticky' }] }));
+  storage.map.set(`geuttun-memo-draft:v1:${enc}:m1`, 'OLD-draft');
+  storage.map.set(`geuttun-local-memo:v1:account:${enc}:m2`, JSON.stringify({ pending: true, resetGen: null, note: 'OLD-memo-edit' }));
+  if (!without.has('OLD-calc')) storage.map.set(`propig:calculator:${uid}:v1`, JSON.stringify({ expression: 'OLD-calc', geuttunConfirmed: false }));
+  storage.map.set(`geuttun-todo:v1:${enc}:tasks`, 'server copy');
+  globalThis.indexedDB.seed('geuttun-desktop-todos', 'owners', `account:${uid}`, { pending: [{ change: 'OLD-todo' }], conflicts: [] });
+  globalThis.indexedDB.seed('geuttun-market', 'connections', `user:${uid}`, { sealed: 'OLD-market-key' });
+}
+
+// FAULTS_WITHOUT=OLD-calc leaves an item out (to see the other failures of older code behind the first one).
+const without = new Set((process.env.FAULTS_WITHOUT ?? '').split(',').filter(Boolean));
+const OLD = ['OLD-sticky', 'OLD-draft', 'OLD-memo-edit', 'OLD-calc', 'OLD-todo', 'OLD-market-key'].filter((marker) => !without.has(marker));
+const NEW = ['NEW-draft'];
+
+/** Runs [step] until it finishes, as the app would by starting again; checks nothing was lost meanwhile. */
+async function retried(label, step, done) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try { await step(); } catch (error) { if (!(error instanceof InjectedFault) && !/injected|aborted|정리하지/.test(String(error?.message))) throw error; }
+    if (await done()) return;
+    await start();
+    if (await done()) return;
+  }
+  assert.fail(`${label} did not finish after the disk recovered`);
+}
+
+function checkKept(label, markers) {
+  for (const marker of markers) {
+    const found = where(marker);
+    assert.ok(found.length >= 1, `${label}: ${marker} was lost (2): ${JSON.stringify(everything().map(([k]) => k))}`);
+    assert.equal(found.length, 1, `${label}: ${marker} is stored ${found.length} times (5): ${JSON.stringify(found)}`);
+  }
+}
+
+function checkUnreadable(label, markers) {
+  for (const marker of markers) {
+    const open = where(marker).filter(readable);
+    assert.deepEqual(open, [], `${label}: ${marker} is still where a screen or an uploader reads it (1)`);
+  }
+}
+
+async function checkAsked(label, resetAt) {
+  const shown = await settle();
+  const question = shown.find((entry) => entry.uid === uid && entry.scope === 'geuttun');
+  assert.ok(question, `${label}: no question for the held copies after a start (3)`);
+  if (resetAt) assert.equal(question.resetAt, resetAt, `${label}: the question shows the newest reset`);
+  return question;
+}
+
+async function scenario(failAt) {
+  seed();
+  fault.failAt = failAt;
+  const tag = `(write ${failAt || 'none'} fails)`;
+
+  // The first reset: found at start.
+  server.resetAt = R1;
+  await retried('first reset ' + tag, () => guard.applyGeuttunResetOnOpen(uid), async () => guard.readSeen(uid) === R1);
+  checkUnreadable('first reset ' + tag, OLD);
+  checkKept('first reset ' + tag, OLD);
+  assert.equal(globalThis.localStorage.getItem(`geuttun-todo:v1:${enc}:tasks`), null, 'the server copy is replaced');
+  const first = await checkAsked('first reset ' + tag, R1);
+
+  // A draft written after the first reset, then a second reset before the user answered the first question.
+  globalThis.localStorage.map.set(`geuttun-memo-draft:v1:${enc}:m9`, 'NEW-draft');
+  server.resetAt = R2;
+  await retried('second reset ' + tag, () => guard.applyGeuttunResetOnOpen(uid), async () => guard.readSeen(uid) === R2);
+  checkUnreadable('second reset ' + tag, [...OLD, ...NEW]);
+  checkKept('second reset ' + tag, [...OLD, ...NEW]);
+  await checkAsked('second reset ' + tag, R2);
+
+  // [지우기] on the question that was on screen (the first reset): only the first reset's copies go.
+  await retried('[지우기] of the first question ' + tag, async () => {
+    const result = await client.clearHeldGeuttunData({
+      uid, upTo: first.resetAt, clearHeld: local.clearHeld, clearMobileHeld: async () => true,
+    });
+    if (result.failed.length) throw new InjectedFault('clear failed');
+    questions.forgetDeletedAccount(uid, 'geuttun', undefined, first);
+  }, async () => OLD.every((marker) => where(marker).length === 0));
+  checkKept('after [지우기] ' + tag, NEW);
+  checkUnreadable('after [지우기] ' + tag, NEW);
+  const left = await checkAsked('after [지우기] ' + tag, R2);
+
+  // [남겨 두기] on the second question: kept, not asked again until 30 days.
+  // A failed save of the answer leaves the question shown (asked again), never lost; the user answers again.
+  let shown = left;
+  await retried('[남겨 두기] ' + tag, async () => {
+    questions.keepDeletedAccount(uid, Date.now(), 'geuttun', undefined, shown);
+  }, async () => {
+    const now = await settle();
+    shown = now.find((entry) => entry.uid === uid && entry.scope === 'geuttun') ?? shown;
+    return !now.some((entry) => entry.uid === uid && entry.scope === 'geuttun');
+  });
+  checkKept('kept ' + tag, NEW);
+}
+
+// Count the writes of a clean run, then fail each one once.
+const results = [];
+try {
+  await scenario(0);
+  results.push([0, 'ok']);
+} catch (error) {
+  results.push([0, error.message.split('\n')[0]]);
+}
+const total = Math.max(fault.writes, 1);
+for (let failAt = 1; failAt <= total; failAt += 1) {
+  try {
+    await scenario(failAt);
+    results.push([failAt, 'ok']);
+  } catch (error) {
+    results.push([failAt, error.message.split('\n')[0]]);
+  }
+}
+const failures = results.filter(([, outcome]) => outcome !== 'ok');
+console.log(`Fault matrix: a clean run and ${total} runs that each fail one write; ${results.length - failures.length} of ${results.length} kept every invariant`);
+for (const [failAt, outcome] of failures) console.error(`FAIL write ${failAt}: ${outcome}`);
+if (failures.length) process.exit(1);
+console.log('PASS 그뚠 hold under failure: held and older copies never readable, nothing lost or duplicated, questions come back, [지우기] limited to the shown reset, [남겨 두기] renewed only by a newer reset');

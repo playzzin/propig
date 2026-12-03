@@ -1,0 +1,129 @@
+// Page generation fence for 그뚠 writes (docs/account-deletion-device-contract.md 2.2 and 4.2, web and the Android app's
+// screens). Everything a page holds in memory for an account was loaded under the reset generation this page had when
+// that account signed in here (the page generation). Once a newer 그뚠 reset is known to this browser (this tab applied
+// it, another tab recorded it in localStorage, or the marker listener saw it), the page is stale for that account:
+// - every write to 그뚠 server data from this page is refused (src/lib/geuttunFirestore.ts checks each write's path);
+// - every edit queued from this page is pinned to the old page generation, so it is never uploaded (journals);
+// - local copies only this device keeps are written to their held keys instead (geuttunLocalData.setDeviceLocal).
+// A reload starts a fresh page that pins the new generation. The fence is on only where the device account watch runs
+// (not the Windows desktop documents, whose journals pin each edit themselves).
+//
+// No imports from the reset guard or the local data module: both import this one.
+
+const seenKey = (uid: string) => `geuttun-reset-seen:v1:${encodeURIComponent(uid)}`;
+
+/** A newer reset than this browser (or this page) applied: the write that found it must not happen. */
+export class GeuttunResetPending extends Error {
+  constructor(public readonly resetAt: number) {
+    super('그뚠 데이터가 지워져 이전 작업을 보내지 않습니다.');
+    this.name = 'GeuttunResetPending';
+  }
+}
+
+/** The reset generation this browser applied for [uid] (localStorage, shared by tabs), or null. */
+export function readSeen(uid: string): number | null {
+  try {
+    const value = Number(localStorage.getItem(seenKey(uid)));
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+let fenceOn = false;
+const pins = new Map<string, number | null>();
+const known = new Map<string, number>();
+const listeners = new Set<(uid: string) => void>();
+
+/** Turns the fence on for this page (deviceAccountWatch, once per page). */
+export function enablePageFence() {
+  fenceOn = true;
+}
+
+export const pageFenceEnabled = () => fenceOn;
+
+/** Pins [uid]'s page generation now, if not pinned yet (at the account's first auth state in this page). */
+export function pinPage(uid: string) {
+  if (!pins.has(uid)) pins.set(uid, readSeen(uid));
+}
+
+/** The generation this page's data of [uid] was loaded under (pinned on first use). */
+export function pageGeneration(uid: string): number | null {
+  pinPage(uid);
+  return pins.get(uid) ?? null;
+}
+
+/** A reset this page learnt about (marker listener, a reset check, a refused write). */
+export function noteKnownReset(uid: string, resetAt: number) {
+  if (!(resetAt > 0) || resetAt <= (known.get(uid) ?? 0)) return;
+  known.set(uid, resetAt);
+  for (const listener of listeners) listener(uid);
+}
+
+export function onKnownReset(listener: (uid: string) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** The newest reset of [uid] this page knows (its own knowledge or what another tab applied), or null. */
+export function newestKnownReset(uid: string): number | null {
+  const newest = Math.max(known.get(uid) ?? 0, readSeen(uid) ?? 0);
+  return newest > 0 ? newest : null;
+}
+
+/** Whether this page's data of [uid] predates a reset it knows about. Always false while the fence is off. */
+export function pageIsStale(uid: string): boolean {
+  if (!fenceOn) return false;
+  const newest = newestKnownReset(uid);
+  const pinned = pageGeneration(uid);
+  return newest !== null && (pinned === null || newest > pinned);
+}
+
+/** Throws GeuttunResetPending when this page is stale for [uid]. */
+export function assertFreshPage(uid: string) {
+  if (pageIsStale(uid)) throw new GeuttunResetPending(newestKnownReset(uid)!);
+}
+
+/**
+ * The 그뚠 collections under `users/{uid}` (functions/src/shared/accountDeletionCatalog.ts GEUTTUN_USER_COLLECTIONS;
+ * scripts/verify-geuttun-write-guard.mjs checks the two lists match).
+ */
+export const GEUTTUN_COLLECTIONS = new Set([
+  'habitTracker', 'todoListTasks', 'todoListCategories', 'todoWidgetSync', 'stickyNotes', 'memoNotifications', 'devices',
+  'geuttunPresets', 'geuttunSettings', 'pushTargets', 'geuttunWidgetReceipts', 'pcWidgetSettings', 'pcWidgetDevices',
+  'bucketListItems', 'bucketListCategories', 'propigStore', 'propigCalculator', 'marketAccount',
+]);
+/** 그뚠 fields on the `users/{uid}` document itself (GEUTTUN_USER_FIELDS). */
+export const GEUTTUN_USER_FIELDS = ['stickyNotesTagColors'];
+
+/**
+ * The account a write to [path] (a document or collection path) is 그뚠 data of, or null. A write to the `users/{uid}`
+ * document counts only when [data] sets a 그뚠 field.
+ */
+export function geuttunPathOwner(path: string, data?: unknown): string | null {
+  const parts = path.split('/');
+  if (parts[0] !== 'users' || !parts[1]) return null;
+  if (parts.length >= 3) return GEUTTUN_COLLECTIONS.has(parts[2]) ? parts[1] : null;
+  if (!data || typeof data !== 'object') return null;
+  return Object.keys(data as object).some(key => GEUTTUN_USER_FIELDS.some(field => key === field || key.startsWith(field + '.')))
+    ? parts[1] : null;
+}
+
+/** Test seam: forgets pins and known resets (a new page). */
+export function resetPageFenceForTests() {
+  pins.clear();
+  known.clear();
+  fenceOn = false;
+}
+
+/**
+ * Inside a transaction: [markerResetAt] is the account's reset marker read in that transaction. A newer reset than this
+ * page's generation refuses the transaction (and is remembered). No-op while the fence is off.
+ */
+export function assertMarkerForPage(uid: string, markerResetAt: unknown) {
+  if (!fenceOn) return;
+  const candidate = markerResetAt as { toMillis?: () => number } | null | undefined;
+  const resetAt = typeof candidate?.toMillis === 'function' ? candidate.toMillis() : NaN;
+  if (Number.isFinite(resetAt) && resetAt > 0) noteKnownReset(uid, resetAt);
+  assertFreshPage(uid);
+}

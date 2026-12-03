@@ -41,7 +41,9 @@ class MemoryStorage {
   keys() { return [...this.#map.keys()].sort(); }
 }
 
-const local = await load('src/app/propig/_lib/geuttunLocalData.ts');
+// The page generation fence (geuttunWriteGuard) is shared by the local data module and the reset guard.
+const writeGuard = await load('src/app/propig/_lib/geuttunWriteGuard.ts');
+const local = await load('src/app/propig/_lib/geuttunLocalData.ts', { './geuttunWriteGuard': writeGuard });
 // The server marker as the guard reads it (getDocFromServer). Counts reads.
 const server = { marker: null, reads: 0 };
 const firestoreStub = {
@@ -58,6 +60,7 @@ const questions = await load('src/app/propig/_lib/deletedAccounts.ts', {
   './accountGoneSignal': await load('src/app/propig/_lib/accountGoneSignal.ts'),
 });
 const guard = await load('src/app/propig/_lib/geuttunResetGuard.ts', {
+  './geuttunWriteGuard': writeGuard,
   './geuttunLocalData': local, './deletedAccounts': questions, '@/firebase/config': { db: {} }, 'firebase/firestore': firestoreStub,
 });
 

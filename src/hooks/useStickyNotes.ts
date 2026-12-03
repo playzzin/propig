@@ -24,6 +24,8 @@ import {
 } from '@/types/stickyNote';
 import { SmartMemoFields } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH, normalizeSmartMemoPatch } from '@/utils/smartMemo';
+import { assertPageGenerationInTx, geuttunResetPath } from '@/app/propig/_lib/geuttunResetGuard';
+import { setDeviceLocal } from '@/app/propig/_lib/geuttunLocalData';
 import {
     createId,
     clamp,
@@ -183,6 +185,9 @@ export async function saveStickyNoteText(uid: string, { id, content, previousCon
     await runTransaction(db, async (transaction) => {
         assertAccount();
         const snapshot = await transaction.get(noteRef);
+        // A 그뚠 reset newer than this page's data refuses the save inside the transaction (geuttunResetGuard).
+        const marker = await transaction.get(doc(db, ...geuttunResetPath(uid)));
+        assertPageGenerationInTx(uid, marker.data()?.resetAt);
         assertAccount();
         if (creation && !snapshot.exists()) {
             transaction.set(noteRef, {
@@ -336,7 +341,8 @@ export function useStickyNotes() {
         // Synchronous persistence also covers edit + unmount in the same batch.
         if (typeof window !== 'undefined') {
             try {
-                window.localStorage.setItem(storageKey, JSON.stringify({ version: 1, notes: next }));
+                // A page stale for this account after a 그뚠 reset keeps the copy held (never imported or shown).
+                setDeviceLocal(auth.currentUser?.uid ?? null, storageKey, JSON.stringify({ version: 1, notes: next }));
                 setStorageError(null);
             } catch {
                 setStorageError('저장 공간 부족으로 로컬 저장 실패');
@@ -359,7 +365,7 @@ export function useStickyNotes() {
                 const parsed = StickyNotesLocalStateV1Schema.safeParse(parsedJson);
 
                 if (!parsed.success) {
-                    window.localStorage.setItem(`${storageKey}:recovery`, raw);
+                    setDeviceLocal(auth.currentUser?.uid ?? null, `${storageKey}:recovery`, raw);
                     const candidates = isPlainRecord(parsedJson) && Array.isArray(parsedJson.notes) ? parsedJson.notes : [];
                     const recovered = candidates.flatMap(value => {
                         const note = StickyNoteSchema.safeParse(value);
@@ -381,7 +387,7 @@ export function useStickyNotes() {
                 setStorageError(null);
             } catch {
                 if (raw) {
-                    try { window.localStorage.setItem(`${storageKey}:recovery`, raw); }
+                    try { setDeviceLocal(auth.currentUser?.uid ?? null, `${storageKey}:recovery`, raw); }
                     catch { recoveryBlockedRef.current = storageKey; }
                 }
                 notesRef.current = [];

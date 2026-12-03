@@ -179,12 +179,14 @@ object GeuttunWidgets {
         org.json.JSONObject().put("uid", uid).put("count", count).put("resetAt", resetAt)
     }).toString()
 
-    /** The 그뚠 question's [지우기]: the held writes of [uid] go; the account, its session and newer writes stay. */
+    /**
+     * The 그뚠 question's [지우기]: the writes resets up to [upTo] (the reset the question showed) held for [uid] go; the
+     * account, its session, newer writes and writes a later reset held stay. False when it could not be saved.
+     */
     @JvmStatic
-    fun clearHeldWork(context: Context, uid: String?): Boolean {
-        if (uid.isNullOrEmpty()) return false
-        WidgetStore(context.applicationContext).clearHeld(uid)
-        return true
+    fun clearHeldWork(context: Context, uid: String?, upTo: Long?): Boolean {
+        if (uid.isNullOrEmpty() || upTo == null || upTo <= 0) return false
+        return WidgetStore(context.applicationContext).clearHeld(uid, upTo) >= 0
     }
 
     /** The native Firebase session changed (MainActivity). Redraw so a mismatched account shows 로그인 필요. */

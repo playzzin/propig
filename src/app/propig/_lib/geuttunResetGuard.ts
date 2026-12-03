@@ -12,29 +12,17 @@
 //    caller holds the old edits with holdForResetGuard.
 import { holdForReset, type HoldResult } from './geuttunLocalData';
 import { recordGeuttunHeld } from './deletedAccounts';
+import {
+  GeuttunResetPending, noteKnownReset, pageFenceEnabled, pageGeneration, readSeen,
+} from './geuttunWriteGuard';
+
+export { GeuttunResetPending, readSeen };
 
 const seenKey = (uid: string) => `geuttun-reset-seen:v1:${encodeURIComponent(uid)}`;
 const inflight = new Map<string, Promise<ResetCheck>>();
 
 /** Path segments of the marker document, for `doc(db, ...geuttunResetPath(uid))` in a transaction. */
 export const geuttunResetPath = (uid: string) => ['users', uid, 'accountState', 'geuttunReset'] as const;
-
-/** A newer reset than this browser applied: the write that found it must not happen. */
-export class GeuttunResetPending extends Error {
-  constructor(public readonly resetAt: number) {
-    super('그뚠 데이터가 지워져 이전 작업을 보내지 않습니다.');
-    this.name = 'GeuttunResetPending';
-  }
-}
-
-export function readSeen(uid: string): number | null {
-  try {
-    const value = Number(localStorage.getItem(seenKey(uid)));
-    return Number.isFinite(value) && value > 0 ? value : null;
-  } catch {
-    return null;
-  }
-}
 
 function writeSeen(uid: string, resetAt: number) {
   try { localStorage.setItem(seenKey(uid), String(resetAt)); } catch { /* the next check reads the server again */ }
@@ -58,8 +46,12 @@ export function resetDecision(resetAt: number | null, seen: number | null, hasQu
   return 'discard';
 }
 
-/** The generation to pin on an edit queued now: the last reset this browser applied (null = none). */
-export const queuedResetGeneration = (uid: string): number | null => readSeen(uid);
+/**
+ * The generation to pin on an edit queued now. With the page fence on (web, Android screens) it is the page generation:
+ * an edit made in a page whose data predates a newer reset is pinned to the old generation and never uploaded. Without
+ * it (Windows desktop documents) it is the last reset this browser applied (null = none).
+ */
+export const queuedResetGeneration = (uid: string): number | null => (pageFenceEnabled() ? pageGeneration(uid) : readSeen(uid));
 
 /**
  * Whether an edit pinned to [queuedGeneration] predates the reset [resetAt]. No pinned value (null: queued before any
@@ -74,9 +66,18 @@ export function predatesReset(queuedGeneration: number | null | undefined, reset
  * Throws GeuttunResetPending when [markerResetAt] (read in the write's transaction) is newer than [queuedGeneration],
  * the generation pinned on the edit when it was queued (see predatesReset).
  */
-export function assertQueuedGeneration(_uid: string, markerResetAt: unknown, queuedGeneration: number | null | undefined) {
+export function assertQueuedGeneration(uid: string, markerResetAt: unknown, queuedGeneration: number | null | undefined) {
   const resetAt = resetAtOf(markerResetAt);
+  if (resetAt !== null) noteKnownReset(uid, resetAt);
   if (resetAt !== null && predatesReset(queuedGeneration, resetAt)) throw new GeuttunResetPending(resetAt);
+}
+
+/**
+ * A live edit of this page (not a queued one): inside the write's transaction, [markerResetAt] must not be newer than the
+ * page generation (geuttunWriteGuard). Used by the calculator and the sticky memo text save.
+ */
+export function assertPageGenerationInTx(uid: string, markerResetAt: unknown) {
+  assertQueuedGeneration(uid, markerResetAt, queuedResetGeneration(uid));
 }
 
 /** The same check against the applied generation (writes that are not queued edits). */
@@ -97,6 +98,7 @@ export function assertNoNewerReset(uid: string, markerResetAt: unknown) {
  * Held copies record the 그뚠 question (deletedAccounts) so the user decides about them.
  */
 export async function holdForResetGuard(uid: string, resetAt: number, holdStale?: (resetAt: number) => Promise<number>): Promise<HoldResult> {
+  noteKnownReset(uid, resetAt);
   const seen = readSeen(uid);
   let result: HoldResult;
   if (holdStale && seen !== null && seen >= resetAt) {
@@ -117,7 +119,10 @@ async function check(uid: string, hasQueuedWork: () => boolean): Promise<ResetCh
   const [{ db }, { doc, getDocFromServer }] = await Promise.all([import('@/firebase/config'), import('firebase/firestore')]);
   const snapshot = await getDocFromServer(doc(db, ...geuttunResetPath(uid)));
   const resetAt = snapshot.exists() ? resetAtOf(snapshot.get('resetAt')) : null;
-  const decision = resetDecision(resetAt, readSeen(uid), hasQueuedWork());
+  // Any newer reset sorts the copies (server caches replaced, device-only copies held): holding never loses anything,
+  // so even a first sight with nothing queued sorts (a retry after a partly failed hold finishes it here).
+  void hasQueuedWork;
+  const decision = resetDecision(resetAt, readSeen(uid), true);
   let sorted: HoldResult = { removed: 0, held: 0, failed: [] };
   if (decision === 'discard' && resetAt !== null) sorted = await holdForResetGuard(uid, resetAt);
   if (decision === 'record' && resetAt !== null) writeSeen(uid, resetAt);

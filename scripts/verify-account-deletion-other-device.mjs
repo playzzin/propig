@@ -45,10 +45,13 @@ globalThis.sessionStorage = new MemoryStorage();
 
 const signal = await load('src/app/propig/_lib/accountGoneSignal.ts');
 const records = await load('src/app/propig/_lib/deletedAccounts.ts', { './accountGoneSignal': signal });
-const local = await load('src/app/propig/_lib/geuttunLocalData.ts');
+// The page generation fence (geuttunWriteGuard) is shared by the local data module and the reset guard.
+const writeGuard = await load('src/app/propig/_lib/geuttunWriteGuard.ts');
+const local = await load('src/app/propig/_lib/geuttunLocalData.ts', { './geuttunWriteGuard': writeGuard });
 const local_ = local;
 const server = { marker: null, fail: false };
 const guard = await load('src/app/propig/_lib/geuttunResetGuard.ts', {
+  './geuttunWriteGuard': writeGuard,
   './geuttunLocalData': local, './deletedAccounts': records, '@/firebase/config': { db: {} },
   'firebase/firestore': {
     doc: (_db, ...parts) => parts.join('/'),
@@ -255,7 +258,9 @@ await group("그뚠 reset at app start", async () => {
   const store = new MemoryStorage();
   globalThis.localStorage = store;
   // Server caches, things only this browser has, things kept in place, and another account.
-  const caches = [`geuttun-todo:v1:${enc(uidA)}:tasks`, `propig:installed-apps:v1:user:${enc(uidA)}`, `sticky_notes:tag_colors:v1:${uidA}`, `propig:calculator:${uidA}:v1`];
+  const caches = [`geuttun-todo:v1:${enc(uidA)}:tasks`, `propig:installed-apps:v1:user:${enc(uidA)}`, `sticky_notes:tag_colors:v1:${uidA}`];
+  // The calculator copy is a cache only once the account confirmed it (Codex recheck of cfe87bc, item 2).
+  const confirmedCalculator = `propig:calculator:${uidA}:v1`;
   const local = {
     [`sticky_notes:v1:${uidA}`]: 'memo store (feeds an import into an empty server)',
     [`sticky_notes:v1:${uidA}:recovery`]: 'recovery copy',
@@ -266,6 +271,7 @@ await group("그뚠 reset at app start", async () => {
   const syncedRow = `geuttun-local-memo:v1:account:${enc(uidA)}:m4`;
   const inPlace = [`propig:doodle-pad:${uidA}:v1`, `propig-smart-memo:v1:${uidA}`, `geuttun.device.android.${uidA}`];
   for (const key of caches) store.setItem(key, 'server copy');
+  store.setItem(confirmedCalculator, JSON.stringify({ expression: '1+1', geuttunConfirmed: true }));
   for (const [key, value] of Object.entries(local)) store.setItem(key, value);
   store.setItem(syncedRow, JSON.stringify({ pending: false, conflict: false }));
   for (const key of inPlace) store.setItem(key, 'device only');
@@ -273,8 +279,8 @@ await group("그뚠 reset at app start", async () => {
   server.marker = { resetAt: timestamp(NOW) };
 
   const applied = await guard.applyGeuttunResetOnOpen(uidA);
-  assert.deepEqual(applied, { resetAt: NOW, removed: caches.length + 1, held: Object.keys(local).length }, 'first sight with nothing queued: caches go, the rest is held');
-  for (const key of [...caches, syncedRow]) assert.equal(store.getItem(key), null, `${key}: a server copy is replaced without asking`);
+  assert.deepEqual(applied, { resetAt: NOW, removed: caches.length + 2, held: Object.keys(local).length }, 'first sight with nothing queued: caches go, the rest is held');
+  for (const key of [...caches, syncedRow, confirmedCalculator]) assert.equal(store.getItem(key), null, `${key}: a server copy is replaced without asking`);
   for (const [key, value] of Object.entries(local)) {
     assert.equal(store.getItem(key), null, `${key}: out of every screen and uploader`);
     assert.equal(store.getItem(held(uidA, NOW, key)), value, `${key}: held, not deleted`);
@@ -302,12 +308,12 @@ await group("그뚠 reset at app start", async () => {
 
   // [지우기] for the 그뚠 question: only held copies go; kept-in-place and new copies stay.
   store.setItem(`geuttun-todo:v1:${enc(uidA)}:tasks`, 'new server copy');
-  const cleared = await client.clearHeldGeuttunData({ uid: uidA, clearHeld: local_.clearHeld, clearMobileHeld: async () => true });
+  const cleared = await client.clearHeldGeuttunData({ uid: uidA, upTo: NOW + 1000, clearHeld: local_.clearHeld, clearMobileHeld: async () => true });
   assert.deepEqual([cleared.failed, cleared.phoneCleared], [[], true]);
   assert.equal(await local_.heldCount(uidA), 0);
   for (const key of inPlace) assert.equal(store.getItem(key), 'device only');
   assert.equal(store.getItem(`geuttun-todo:v1:${enc(uidA)}:tasks`), 'new server copy');
-  const failedPhone = await client.clearHeldGeuttunData({ uid: uidA, clearHeld: local_.clearHeld, clearMobileHeld: async () => false });
+  const failedPhone = await client.clearHeldGeuttunData({ uid: uidA, upTo: NOW + 1000, clearHeld: local_.clearHeld, clearMobileHeld: async () => false });
   assert.equal(failedPhone.phoneCleared, false, 'a phone that could not clear is reported (the question stays)');
   console.log('PASS 그뚠 reset at start: server caches are replaced without asking; unsent edits, conflict and recovery copies, drafts and the memo store are held (never shown or uploaded) and asked about; device-only things, later copies and other accounts stay; [지우기] removes only what was held');
 });
@@ -334,6 +340,57 @@ await group("which questions are shown (Codex recheck of 7996509, item 3)", asyn
   records.forgetDeletedAccount(uidA, 'account', store);
   assert.deepEqual(records.readDeletedAccounts(store).map(({ uid }) => uid), [uidB], 'a whole-account answer also settles the 그뚠 question');
   console.log('PASS questions: kept while data is left or a store cannot be read; forgotten only when nothing is left; a deleted account replaces its 그뚠 question');
+});
+
+await group('question versions and settling (Codex recheck of cfe87bc, items 1 and 4)', async () => {
+  const store = new MemoryStorage();
+  // A late empty read of an older version never removes a question renewed meanwhile (compare and delete).
+  records.recordGeuttunHeld(uidA, NOW, NOW, store);
+  const stale = records.readDeletedAccounts(store)[0];
+  records.recordGeuttunHeld(uidA, NOW + 5_000, NOW + 1, store);
+  records.forgetDeletedAccount(uidA, 'geuttun', store, stale);
+  assert.equal(records.readDeletedAccounts(store)[0]?.resetAt, NOW + 5_000, 'the newer question stays');
+  // [남겨 두기] binds to the shown version; a newer reset renews the question.
+  const shown = records.readDeletedAccounts(store)[0];
+  records.keepDeletedAccount(uidA, NOW + 2, 'geuttun', store, stale);
+  assert.equal(records.readDeletedAccounts(store)[0].keptAt, null, 'an answer to an older version does not apply');
+  records.keepDeletedAccount(uidA, NOW + 2, 'geuttun', store, shown);
+  assert.equal(records.readDeletedAccounts(store)[0].keptAt, NOW + 2);
+  records.recordGeuttunHeld(uidA, NOW + 9_000, NOW + 3, store);
+  assert.equal(records.readDeletedAccounts(store)[0].keptAt, null, 'a newer reset asks again');
+  // Settling restores a lost question from what is held, and keeps questions while the phone cannot be read.
+  const empty = new MemoryStorage();
+  const settled = await records.settleQuestions({
+    now: NOW, android: true,
+    inventory: async () => new Map([[uidB, { count: 2, newest: NOW }]]),
+    phoneHeld: async () => null,
+    hasData: async () => null,
+    heldHere: async () => 0,
+  }, empty);
+  assert.deepEqual(settled.map(({ uid, scope }) => [uid, scope]), [[uidB, 'geuttun']], 'recorded from the inventory, kept although the phone did not answer');
+  const unreadable = await records.settleQuestions({
+    now: NOW, android: false, inventory: async () => null, phoneHeld: async () => [], hasData: async () => null, heldHere: async () => null,
+  }, empty);
+  assert.equal(unreadable.length, 1, 'an unreadable store concludes nothing');
+  console.log('PASS question versions: a late empty read or an older answer never removes or hides a newer question; a newer reset asks again; settling restores a lost question and keeps questions the phone or a store could not answer');
+});
+
+await group('stale page writes (Codex recheck of cfe87bc, item 2)', async () => {
+  globalThis.localStorage = new MemoryStorage();
+  writeGuard.resetPageFenceForTests();
+  writeGuard.enablePageFence();
+  writeGuard.pinPage(uidA); // this page loaded its data before any reset
+  local_.setDeviceLocal(uidA, `propig:calculator:${uidA}:v1`, 'fresh page value');
+  assert.equal(globalThis.localStorage.getItem(`propig:calculator:${uidA}:v1`), 'fresh page value');
+  globalThis.localStorage.setItem(`geuttun-reset-seen:v1:${encodeURIComponent(uidA)}`, String(NOW)); // another tab applied a reset
+  assert.equal(writeGuard.pageIsStale(uidA), true);
+  assert.equal(guard.queuedResetGeneration(uidA), null, 'an edit queued from this page keeps the old generation (never uploaded)');
+  local_.setDeviceLocal(uidA, `propig:calculator:${uidA}:v1`, 'stale page value');
+  assert.equal(globalThis.localStorage.getItem(`propig:calculator:${uidA}:v1`), 'fresh page value', 'not written where a screen reads it');
+  assert.equal(globalThis.localStorage.getItem(`geuttun-held:v1:${encodeURIComponent(uidA)}:${NOW}:stale:propig:calculator:${uidA}:v1`), 'stale page value', 'held instead');
+  assert.equal((await local_.heldInventory()).get(uidA).newest, NOW, 'and found by the question settling');
+  writeGuard.resetPageFenceForTests();
+  console.log('PASS stale page: after another tab applied a reset, this page queues edits under its old generation and writes device-only copies to held keys');
 });
 
 if (failures) {

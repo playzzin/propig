@@ -9,14 +9,18 @@
 import type { User } from 'firebase/auth';
 import { credentialsOf, probeEndpoints } from './accountGoneSignal';
 import {
-  forgetDeletedAccount, keepDeletedAccount, pickQuestions, recordDeletedAccount, recordGeuttunHeld, watchEndedSession,
+  forgetDeletedAccount, keepDeletedAccount, recordDeletedAccount, settleQuestions, watchEndedSession,
   DELETED_ACCOUNTS_KEY, type DeletedAccount, type QuestionScope,
 } from './deletedAccounts';
+import { enablePageFence, noteKnownReset, onKnownReset, pageIsStale, pinPage } from './geuttunWriteGuard';
 
 export type ResetNotice = { uid: string; resetAt: number };
 /** The result of the last [지우기], shown until closed. */
 export type CleanupOutcome = { ok: boolean; phoneFailed: boolean; scope: QuestionScope };
-export type DeviceNotices = { deleted: DeletedAccount[]; reset: ResetNotice | null; outcome: CleanupOutcome | null; android: boolean };
+/** [stale]: this page's 그뚠 data of the signed-in account predates a reset; its 그뚠 writes wait for a reload. */
+export type DeviceNotices = {
+  deleted: DeletedAccount[]; reset: ResetNotice | null; outcome: CleanupOutcome | null; android: boolean; stale: boolean;
+};
 
 const RESET_RECHECK_MS = 10 * 60_000;
 
@@ -32,7 +36,8 @@ let questions: DeletedAccount[] = [];
 let round = 0;
 const listeners = new Set<() => void>();
 const stops = new Map<string, () => void>();
-let notices: DeviceNotices = { deleted: [], reset: null, outcome: null, android: false };
+let notices: DeviceNotices = { deleted: [], reset: null, outcome: null, android: false, stale: false };
+let stopMarker: (() => void) | null = null;
 
 const handledHere = new Set<string>();
 
@@ -45,7 +50,10 @@ export function noteDeletionHandledHere(uid: string) {
 }
 
 function emit() {
-  notices = { deleted: questions, reset, outcome, android: options?.android ?? false };
+  notices = {
+    deleted: questions, reset, outcome, android: options?.android ?? false,
+    stale: currentUid !== null && pageIsStale(currentUid),
+  };
   for (const listener of listeners) listener();
 }
 
@@ -55,16 +63,13 @@ async function publish() {
   const android = options?.android ?? false;
   try {
     const [local, mobile] = await Promise.all([import('./geuttunLocalData'), import('./mobileDashboardWidget')]);
-    const phoneHeld = android ? await mobile.readMobileHeldWork() : [];
-    for (const entry of phoneHeld) recordGeuttunHeld(entry.uid, entry.resetAt, Date.now());
-    const picked = await pickQuestions({
+    // What is actually held decides the 그뚠 questions (deletedAccounts.settleQuestions).
+    const picked = await settleQuestions({
       now: Date.now(), android,
+      inventory: local.heldInventory,
+      phoneHeld: mobile.readMobileHeldWork,
       hasData: local.hasLocalAccountData,
-      heldCount: async uid => {
-        const here = await local.heldCount(uid);
-        const phone = phoneHeld.filter(entry => entry.uid === uid).reduce((sum, entry) => sum + entry.count, 0);
-        return here === null ? (phone > 0 ? phone : null) : here + phone;
-      },
+      heldHere: local.heldCount,
     });
     if (mine !== round) return;
     questions = picked;
@@ -103,6 +108,26 @@ function watchSession(json: unknown) {
   stops.set(credentials.uid, stop);
 }
 
+/** Live 그뚠 reset marker of the signed-in account: a reset elsewhere fences this page at once and sorts its copies. */
+async function watchMarker(uid: string) {
+  stopMarker?.();
+  stopMarker = null;
+  try {
+    const [{ db }, firestore, guard] = await Promise.all([
+      import('@/firebase/config'), import('firebase/firestore'), import('./geuttunResetGuard'),
+    ]);
+    if (currentUid !== uid) return;
+    stopMarker = firestore.onSnapshot(firestore.doc(db, ...guard.geuttunResetPath(uid)), snapshot => {
+      const resetAt = snapshot.exists() ? guard.resetAtOf(snapshot.get('resetAt')) : null;
+      if (resetAt === null || currentUid !== uid) return;
+      noteKnownReset(uid, resetAt);
+      if (guard.readSeen(uid) === null || resetAt > (guard.readSeen(uid) ?? 0)) void checkReset(uid);
+    }, () => undefined);
+  } catch {
+    // The start check and every upload check still read the marker.
+  }
+}
+
 async function checkReset(uid: string) {
   lastResetCheck = Date.now();
   try {
@@ -120,11 +145,17 @@ async function checkReset(uid: string) {
 export function startDeviceAccountWatch(next: Options) {
   if (options || typeof window === 'undefined') return;
   options = next;
+  enablePageFence();
+  onKnownReset(() => emit());
   window.addEventListener('storage', event => {
-    if (event.key === DELETED_ACCOUNTS_KEY || event.key === null) void publish();
+    // Another tab recorded a question or applied a reset (geuttun-reset-seen: this page may be stale now).
+    if (event.key === DELETED_ACCOUNTS_KEY || event.key === null || event.key.startsWith('geuttun-reset-seen:')) void publish();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && currentUid && Date.now() - lastResetCheck >= RESET_RECHECK_MS) void checkReset(currentUid);
+    if (document.visibilityState !== 'visible') return;
+    // A return to the app re-reads the questions (the phone may have held writes meanwhile) and, after a while, the marker.
+    void publish();
+    if (currentUid && Date.now() - lastResetCheck >= RESET_RECHECK_MS) void checkReset(currentUid);
   });
   // Deletions the phone found while the app was closed (a widget refresh or flush), then every question.
   void import('./mobileDashboardWidget').then(async ({ readMobileDeletedAccounts }) => {
@@ -143,9 +174,16 @@ export function noteAuthState(user: User | null) {
     emit();
   }
   if (user) {
-    if (before === undefined || before?.uid !== user.uid) void checkReset(user.uid);
+    // The page generation of this account is the one its data is loaded under from now on (geuttunWriteGuard).
+    pinPage(user.uid);
+    if (before === undefined || before?.uid !== user.uid) {
+      void checkReset(user.uid);
+      void watchMarker(user.uid);
+    }
     return;
   }
+  stopMarker?.();
+  stopMarker = null;
   if (before === undefined) {
     // Start: a session persisted here that the SDK did not restore (it drops a deleted account's record at start).
     void options.persisted.then(value => { if (currentUid === null) watchSession(value); });
@@ -164,10 +202,15 @@ export function dismissCleanupOutcome() {
   emit();
 }
 
-/** The user's answer about one question (a deleted account's copies, or the copies a 그뚠 reset held). */
-export async function answerDeletedAccount(uid: string, answer: 'clear' | 'keep', scope: QuestionScope = 'account') {
+/**
+ * The user's answer about the question on screen ([shown]: a deleted account's copies, or the copies a 그뚠 reset held).
+ * It applies to that version only: [지우기] of a 그뚠 question clears what resets up to the shown one held, and a newer
+ * reset recorded meanwhile keeps its own question.
+ */
+export async function answerDeletedAccount(shown: DeletedAccount, answer: 'clear' | 'keep') {
+  const { uid, scope } = shown;
   if (answer === 'keep') {
-    keepDeletedAccount(uid, Date.now(), scope);
+    keepDeletedAccount(uid, Date.now(), scope, undefined, shown);
     await publish();
     return null;
   }
@@ -179,11 +222,13 @@ export async function answerDeletedAccount(uid: string, answer: 'clear' | 'keep'
       uid, android: options?.android ?? false, currentUid: () => currentUid,
       forgetMobile: mobile.forgetMobileAccountData, clearLocal: local.clearLocalAccountData,
     })
-    : await client.clearHeldGeuttunData({ uid, clearHeld: local.clearHeld, clearMobileHeld: mobile.clearMobileHeldWork });
+    : await client.clearHeldGeuttunData({
+      uid, upTo: shown.resetAt ?? shown.detectedAt, clearHeld: local.clearHeld, clearMobileHeld: mobile.clearMobileHeldWork,
+    });
   const ok = !result.failed.length && result.phoneCleared !== false;
   // Answered: an unfinished whole-account clearing is retried at the next start by its own agreement record; a 그뚠
   // clearing that did not finish keeps its question.
-  if (result.skipped === null && (scope === 'account' || ok)) forgetDeletedAccount(uid, scope);
+  if (result.skipped === null && (scope === 'account' || ok)) forgetDeletedAccount(uid, scope, undefined, scope === 'account' ? undefined : shown);
   outcome = result.skipped === null ? { ok, phoneFailed: result.phoneCleared === false, scope } : null;
   await publish();
   return result;
