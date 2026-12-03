@@ -19,7 +19,8 @@ internal static class MemoProfileMigration
             {
                 var account = store as AccountMemoStore;
                 string[] prefixes = account == null ? [GuestMemoStore.LegacyKeyPrefix] : [account.JournalPrefix, account.DraftPrefix];
-                var rows = await ReadProfileAsync(directory, account?.Uid, parent, prefixes, cancel);
+                var rows = account?.AppliedGeneration != null ? new Dictionary<string, string?>() :
+                    await ReadProfileAsync(directory, account?.Uid, parent, prefixes, cancel);
                 cancel.ThrowIfCancellationRequested();
                 if (account != null) account.Initialize(rows, checkAccount ?? throw new InvalidOperationException("Account required."));
                 else ((GuestMemoStore)store).Initialize(rows);

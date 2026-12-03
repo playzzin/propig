@@ -90,11 +90,15 @@ internal sealed class AccountMemoSync : IDisposable
             {
                 try
                 {
-                    await remote.ListenAsync(cursor, (notes, readTime) =>
+                    await remote.ListenAsync(cursor, async (notes, readTime) =>
                     {
                         CheckAccount();
                         cancel.ThrowIfCancellationRequested();
-                        if (notes != null) Store.CacheRemote(notes, CheckAccount, readTime);
+                        if (notes != null)
+                        {
+                            if (Store.HasRemovedCopies(notes)) await remote.CheckCacheRemovalAsync(cancel);
+                            Store.CacheRemote(notes, CheckAccount, readTime);
+                        }
                         delay = 1;
                         SetStatus("계정 메모 연결됨");
                     }, cancel);
@@ -151,12 +155,20 @@ internal sealed class AccountMemoSync : IDisposable
             foreach (var id in pending)
             {
                 if (Store.TakeAttempt(id, retry, CheckAccount) is not { } attempt) continue;
-                var outcome = await remote.TryApplyAsync(attempt.Note, attempt.Revision.Base, cancel);
-                Store.FinishAttempt(id, attempt.Note, outcome, CheckAccount);
+                try
+                {
+                    var outcome = await remote.TryApplyAsync(attempt.Note, attempt.Revision.Base, cancel, attempt.Revision.ResetGeneration);
+                    Store.FinishAttempt(id, attempt.Note, outcome, CheckAccount);
                 // A watch update can arrive while this row is still pending and protected from cache writes.
                 // Reconcile it after settling the write. The journal compares the consistent read time to the commit.
-                if (!outcome.Conflict && cursor.ReadTime is { } readTime)
-                    Store.CacheRemote(cursor.Notes, CheckAccount, new DateTimeOffset(readTime.ToDateTime()));
+                    if (!outcome.Conflict && cursor.ReadTime is { } readTime)
+                        Store.CacheRemote(cursor.Notes, CheckAccount, new DateTimeOffset(readTime.ToDateTime()));
+                }
+                catch (GeuttunResetException reset) when (Store.AppliedGeneration >= reset.ResetAt)
+                {
+                    CheckAccount();
+                    Store.RetireBefore(reset.ResetAt, includeCopies: false);
+                }
             }
             if (pending.Length != 0) SetStatus("계정 메모 연결됨");
         }
@@ -178,7 +190,7 @@ internal sealed class AccountMemoSync : IDisposable
         IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or InvalidDataException;
 
     private static bool IsAuthError(Exception error) =>
-        error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } or
+        error is FirebaseRefreshException { RequiresSignIn: true } or HttpRequestException { StatusCode: HttpStatusCode.Unauthorized } or
             RpcException { StatusCode: StatusCode.Unauthenticated or StatusCode.PermissionDenied };
 
     private void ReportError(Exception error)

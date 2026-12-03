@@ -179,7 +179,7 @@ internal sealed partial class HabitApp
         await Run(() =>
         {
             if (uid != firebase.Uid) return Task.CompletedTask;
-            var ledger = new HabitLedger(firebase.DataDirectory, uid);
+            var ledger = new HabitLedger(firebase.DataDirectory, uid, () => firebase.ResetGeneration(uid));
             var book = ledger.Set(day, habit, desired);
             PaintLocalHabits(uid, book, RecordDates(FirebaseHabits.Today).Distinct().ToArray());
             saved = true;

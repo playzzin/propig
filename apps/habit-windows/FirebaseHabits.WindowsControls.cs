@@ -15,18 +15,30 @@ internal sealed partial class FirebaseHabits
     internal async Task RunWindowsControls(string uid, Action guard, Func<WindowsControlRest, Task> run, CancellationToken cancel)
     {
         guard();
+        var expected = ResetGeneration(uid);
         var bearer = await WidgetTokenAsync(null, guard, cancel);
         try
         {
-            await run(new WindowsControlRest(Http, "https://firestore.googleapis.com", DatabasePath, bearer, guard, cancel));
+            var rest = ForAccount(uid, bearer, guard, cancel, expected);
+            await rest.CheckReset();
+            await run(rest);
         }
         catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.Unauthorized)
         {
             bearer = await WidgetTokenAsync(bearer, guard, cancel);
-            await run(new WindowsControlRest(Http, "https://firestore.googleapis.com", DatabasePath, bearer, guard, cancel));
+            var rest = ForAccount(uid, bearer, guard, cancel, expected);
+            await rest.CheckReset();
+            await run(rest);
         }
     }
+
+    private WindowsControlRest ForAccount(string uid, string bearer, Action guard, CancellationToken cancel,
+        DateTimeOffset? expected) => new(Http, services.Firestore, services.Database, bearer, guard, cancel,
+            new(uid, expected, ResetWriteGuard(uid), observed => ObserveReset(uid, observed), () => CheckAfterDeniedWrite(uid)));
 }
+
+internal sealed record AccountWriteBoundary(string Uid, DateTimeOffset? Expected, Action<DateTimeOffset?> CheckLocal,
+    Action<DateTimeOffset?> Observed, Action Denied);
 
 internal sealed record ControlDocument(string Id, string Path, string UpdateTime, JsonObject Fields)
 {
@@ -35,7 +47,7 @@ internal sealed record ControlDocument(string Id, string Path, string UpdateTime
 }
 
 internal sealed class WindowsControlRest(HttpClient http, string origin, string database, string bearer,
-    Action guard, CancellationToken cancel)
+    Action guard, CancellationToken cancel, AccountWriteBoundary? boundary = null)
 {
     internal void CheckSession()
     {
@@ -115,14 +127,76 @@ internal sealed class WindowsControlRest(HttpClient http, string origin, string 
 
     internal async Task Rollback(string transaction)
     {
-        await Send(HttpMethod.Post, Documents + ":rollback", new JsonObject { ["transaction"] = transaction });
+        // Roll back the captured transaction even after its owner changes. This only releases its server locks.
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{origin}/v1/{Documents}:rollback");
+        request.Headers.Authorization = new("Bearer", bearer);
+        request.Content = new StringContent(new JsonObject { ["transaction"] = transaction }.ToJsonString(),
+            Encoding.UTF8, "application/json");
+        using var response = await http.SendAsync(request, limit.Token);
+        response.EnsureSuccessStatusCode();
     }
 
-    internal async Task Commit(IEnumerable<JsonObject> writes, string? transaction = null)
+    internal Task Commit(IEnumerable<JsonObject> writes, string? transaction = null) =>
+        CommitBody(new JsonObject { ["writes"] = new JsonArray(writes.Cast<JsonNode>().ToArray()) }, transaction);
+
+    internal async Task<DateTimeOffset?> ReadReset(string uid, string? transaction = null)
     {
-        var payload = new JsonObject { ["writes"] = new JsonArray(writes.Cast<JsonNode>().ToArray()) };
-        if (transaction != null) payload["transaction"] = transaction;
-        await Send(HttpMethod.Post, Documents + ":commit", payload);
+        var path = $"{Documents}/users/{uid}/accountState/geuttunReset";
+        if (transaction == null) return FirebaseHabits.ParseReset(await Read(User(uid) + "/accountState/geuttunReset"));
+        var rows = (await Exchange(HttpMethod.Post, Documents + ":batchGet", new JsonObject
+        {
+            ["documents"] = Strings([path]), ["transaction"] = transaction,
+        }))?.AsArray();
+        if (rows is not { Count: 1 }) throw new InvalidDataException("Missing account reset result.");
+        var row = rows[0];
+        if (GetText(row?["missing"]) == path) return null;
+        if (row?["found"] is JsonObject doc && GetText(doc["name"]) == path)
+            return FirebaseHabits.ParseReset(Document(doc));
+        throw new InvalidDataException("Unexpected account reset result.");
+    }
+
+    internal async Task CheckReset(string? transaction = null)
+    {
+        if (boundary == null) return;
+        var observed = await ReadReset(boundary.Uid, transaction);
+        CheckSession();
+        boundary.Observed(observed);
+        if (observed is { } reset && (boundary.Expected == null || reset > boundary.Expected))
+            throw new GeuttunResetException(reset);
+        if (observed == null && boundary.Expected != null)
+            throw new InvalidDataException("The previously observed account reset marker is missing.");
+        boundary.CheckLocal(boundary.Expected);
+    }
+
+    internal async Task<JsonObject?> CommitBody(JsonObject payload, string? transaction = null)
+    {
+        var ownsTransaction = transaction == null && boundary != null;
+        if (ownsTransaction) transaction = await Begin();
+        var committed = false;
+        try
+        {
+            if (transaction != null)
+            {
+                await CheckReset(transaction);
+                payload["transaction"] = transaction;
+            }
+            var result = await Send(HttpMethod.Post, Documents + ":commit", payload);
+            committed = true;
+            return result;
+        }
+        finally
+        {
+            if (ownsTransaction && !committed) await TryRollback(transaction!);
+        }
+    }
+
+    internal void WriteDenied() => boundary?.Denied();
+
+    internal async Task TryRollback(string transaction)
+    {
+        try { await Rollback(transaction); }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or JsonException) { }
     }
 
     internal static JsonObject Write(string path, JsonObject fields, ControlDocument? previous, string[] clocks,
@@ -177,6 +251,7 @@ internal sealed class WindowsControlRest(HttpClient http, string origin, string 
         CheckSession();
         if (!response.IsSuccessStatusCode)
         {
+            if (path == Documents + ":commit" && response.StatusCode == HttpStatusCode.Forbidden) WriteDenied();
             var code = JsonNode.Parse(text)?["error"]?["status"]?.GetValue<string>();
             throw new ControlRequestException(response.StatusCode, code);
         }
@@ -229,6 +304,8 @@ internal sealed class WindowsControlRest(HttpClient http, string origin, string 
 
 internal sealed class ControlRequestException(HttpStatusCode status, string? code) : HttpRequestException(code ?? status.ToString(), null, status)
 {
+    internal bool IsVersionRace => status is HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed
+        || code is "ABORTED" or "FAILED_PRECONDITION";
     internal bool MayBeRace => status is HttpStatusCode.Conflict or HttpStatusCode.Forbidden or HttpStatusCode.NotFound
         || code is "ABORTED" or "FAILED_PRECONDITION";
 }

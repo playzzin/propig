@@ -13,12 +13,16 @@ namespace ProPig.Habits;
 internal sealed partial class FirebaseHabits
 {
     internal TodoFirestore OpenTodoFirestore(string uid, Action checkAccount) =>
-        new(Http, "https://firestore.googleapis.com", DatabasePath, uid,
-            (rejected, cancel) => WidgetTokenAsync(rejected, checkAccount, cancel), checkAccount);
+        new(Http, services.Firestore, services.Database, uid,
+            (rejected, cancel) => WidgetTokenAsync(rejected, checkAccount, cancel), checkAccount,
+            writeBoundary: (bearer, cancel, expected) => ForAccount(uid, bearer, checkAccount, cancel, expected),
+            checkCacheRemoval: cancel => CheckCacheRemovalAsync(uid, cancel));
 }
 
 internal sealed partial class TodoFirestore(HttpClient http, string origin, string database, string uid,
-    Func<string?, CancellationToken, Task<string>> token, Action checkAccount, Func<HttpMessageHandler>? listenHandler = null)
+    Func<string?, CancellationToken, Task<string>> token, Action checkAccount, Func<HttpMessageHandler>? listenHandler = null,
+    Func<string, CancellationToken, DateTimeOffset?, WindowsControlRest>? writeBoundary = null,
+    Func<CancellationToken, Task>? checkCacheRemoval = null)
 {
     internal const string Tasks = "todoListTasks";
     internal const string Categories = "todoListCategories";
@@ -28,6 +32,7 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
 
     internal sealed record Outcome(string Result, TodoChange? Applied = null, DateTimeOffset? Time = null);
     internal sealed record Receipt(long Sequence, string? Result);
+    internal Task CheckCacheRemovalAsync(CancellationToken cancel) => checkCacheRemoval?.Invoke(cancel) ?? Task.CompletedTask;
     private sealed record Remote(JsonElement Fields, string Version);
 
     internal static bool ValidId(string? id) => id is { Length: > 0 } && id is not ("." or "..") &&
@@ -95,11 +100,13 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
         var target = $"{UserName}/{collection}/{id}";
         for (var attempt = 0; attempt < 3; attempt++)
         {
+            var guarded = writeBoundary?.Invoke(bearer, cancel, operation.ResetGeneration);
             var begin = await CallAsync(DocumentsUrl + ":beginTransaction", new { }, bearer, cancel);
             var transaction = begin.GetProperty("transaction").GetString()!;
             var finished = false;
             try
             {
+                if (guarded != null) await guarded.CheckReset(transaction);
                 var last = await GetAsync(Receipts, client, transaction, bearer, cancel);
                 var previous = ReadReceipt(last);
                 if (previous.Sequence >= operation.Sequence)
@@ -150,10 +157,16 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
                 var time = DateTimeOffset.Parse(committed.GetProperty("commitTime").GetString()!, CultureInfo.InvariantCulture);
                 return new(result, applied, time);
             }
+            catch (HttpRequestException denied) when (denied.StatusCode == HttpStatusCode.Forbidden)
+            {
+                guarded?.WriteDenied();
+                throw;
+            }
             catch (HttpRequestException error) when (attempt < 2 && error.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed) { }
             finally
             {
-                if (!finished && !cancel.IsCancellationRequested)
+                if (!finished && guarded != null) await guarded.TryRollback(transaction);
+                else if (!finished && !cancel.IsCancellationRequested)
                 {
                     try { await CallAsync(DocumentsUrl + ":rollback", new { transaction }, bearer, cancel); }
                     catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or IOException) { }

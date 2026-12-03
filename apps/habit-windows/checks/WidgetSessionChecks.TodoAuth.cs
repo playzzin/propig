@@ -79,8 +79,9 @@ internal static partial class WidgetSessionChecks
             transport.ListenErrors.Enqueue(16);
             sync.Retry();
             await WaitFor(() => sync.Denied, "Server-confirmed disabled account did not show the reconnect status.");
-            Check(sync.Store.Read() is { Revoked: true, Tasks.Count: 0, Pending.Count: 1 },
-                "A disabled account must hide its confirmed rows while durable pending edits stay available.");
+            Check(firebase.Uid == null && new TodoStore(directory, uid).Read() is { Revoked: false, Tasks.Count: > 0, Pending.Count: 1 } &&
+                firebase.Deletion.Read(uid).DeletedAt == null,
+                "A disabled account must sign out while keeping its local copy and pending edit.");
         }
         finally
         {
@@ -89,10 +90,12 @@ internal static partial class WidgetSessionChecks
         }
 
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        WriteSession("before-switch-fixture-session");
+        Check(await firebase.RestoreAsync(), "The account must reconnect before exercising concurrent refresh.");
         var previous = firebase.MemoSessionGuard(uid);
         var blocker = new TodoRefreshPause();
         refresh.Pause = blocker;
-        var retired = firebase.WidgetTokenAsync(transport.LatestListenToken, previous, limit.Token);
+        var retired = firebase.WidgetTokenAsync(refresh.LatestId, previous, limit.Token);
         await blocker.Entered.Task.WaitAsync(limit.Token);
         firebase.SignOut();
         WriteSession("next-fixture-session");

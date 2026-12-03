@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace ProPig.Habits;
 
@@ -16,17 +17,18 @@ internal sealed partial class FirebaseHabits
     /// </summary>
     internal async Task WriteDeviceAsync(DeviceUpload job, CancellationToken cancel)
     {
-        if (Uid != job.Account) throw new InvalidOperationException("Account changed.");
-        var revision = sessionRevision;
-        var bearer = await TokenAsync(cancel);
-        if (Uid != job.Account || revision != sessionRevision) throw new InvalidOperationException("Account changed.");
-        await WriteDeviceAsync(Http, "https://firestore.googleapis.com", DatabasePath, bearer, job,
-            () => Uid == job.Account && revision == sessionRevision, cancel);
+        var guard = MemoSessionGuard(job.Account);
+        var expected = ResetGeneration(job.Account);
+        var bearer = await WidgetTokenAsync(null, guard, cancel);
+        var rest = ForAccount(job.Account, bearer, guard, cancel, expected);
+        await rest.CheckReset();
+        await WriteDeviceAsync(Http, services.Firestore, services.Database, bearer, job,
+            () => { guard(); return true; }, cancel, body => rest.CommitBody(body));
     }
 
     /// <summary>The REST exchange itself. The checks run it against the Firestore emulator.</summary>
     internal static async Task WriteDeviceAsync(HttpClient http, string origin, string databasePath, string bearer, DeviceUpload job,
-        Func<bool> current, CancellationToken cancel)
+        Func<bool> current, CancellationToken cancel, Func<JsonObject, Task>? commit = null)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -37,6 +39,11 @@ internal sealed partial class FirebaseHabits
             var remote = DeviceCommit.SyncsWidgets(job, exists) ? await RemoteWidgets(http, device + "/widgets?pageSize=100", bearer, cancel) : null;
             var body = DeviceCommit.Build(databasePath, job, exists, remote);
             if (!current()) throw new InvalidOperationException("Account changed.");
+            if (commit != null)
+            {
+                try { await commit(body); return; }
+                catch (ControlRequestException failure) when (attempt == 0 && failure.IsVersionRace) { continue; }
+            }
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{origin}/v1/{databasePath}/documents:commit");
             request.Headers.Authorization = new("Bearer", bearer);
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
