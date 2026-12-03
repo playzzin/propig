@@ -64,25 +64,32 @@ internal sealed partial class FirebaseHabits
         var guard = MemoSessionGuard(uid);
         guard();
         var bearer = await WidgetTokenAsync(forceAuth || DeletionInProgress(uid) ? idToken : null, guard, cancel);
+        Exception? unavailable = null;
         if (services.Functions != null)
         {
-            guard();
-            var response = await Post($"{services.Functions}/accountDeletion",
-                new { data = new { op = "status", expectedUid = uid } }, cancel, bearer);
-            guard();
-            if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("result", out var result) ||
-                result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("job", out var job))
-                throw new InvalidDataException("Missing account deletion status.");
-            if (job.ValueKind == JsonValueKind.Object)
+            try
             {
-                if (deletionLocks.TryAdd(uid, 0)) DeletionChanged?.Invoke();
+                guard();
+                var response = await Post($"{services.Functions}/accountDeletion",
+                    new { data = new { op = "status", expectedUid = uid } }, cancel, bearer);
+                guard();
+                if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("result", out var result) ||
+                    result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("job", out var job))
+                    throw new InvalidDataException("Missing account deletion status.");
+                if (job.ValueKind == JsonValueKind.Object)
+                {
+                    if (deletionLocks.TryAdd(uid, 0)) DeletionChanged?.Invoke();
+                }
+                else if (job.ValueKind == JsonValueKind.Null && deletionLocks.TryRemove(uid, out _)) DeletionChanged?.Invoke();
             }
-            else if (job.ValueKind == JsonValueKind.Null && deletionLocks.TryRemove(uid, out _)) DeletionChanged?.Invoke();
+            catch (Exception error) when (error is HttpRequestException or InvalidDataException or JsonException or TaskCanceledException)
+            { unavailable = error; }
         }
         var rest = new WindowsControlRest(Http, services.Firestore, services.Database, bearer, guard, cancel);
         var marker = await rest.ReadReset(uid);
         guard();
         ObserveReset(uid, marker);
+        if (unavailable != null) throw new HttpRequestException("Account deletion status is temporarily unavailable.", unavailable);
     }
 
     // A watch can see documents disappear during the server's document stage, before the reset marker

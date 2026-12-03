@@ -59,6 +59,13 @@ internal sealed class WindowsAccountCleanup(string root)
         }
     }
 
+    private IEnumerable<string> LegacyProfiles() =>
+        from folder in new[] { "MemoWebView", "TodoWebView" }
+        from name in new[] { "Default", "WV2Profile_Default" }
+        let path = Path.Combine(root, folder, "EBWebView", name)
+        where Directory.Exists(path)
+        select path;
+
     private static IEnumerable<(JsonObject Records, string Key)> Records(JsonObject document, string uid)
     {
         var profile = PublicWidgetView.AccountProfileName(uid);
@@ -84,7 +91,7 @@ internal sealed class WindowsAccountCleanup(string root)
 
     internal bool HasCopies(string uid) =>
         Files(uid, whole: false).Any(path => File.Exists(path) || File.Exists(path + ".tmp")) ||
-        Profiles(uid).Any(Directory.Exists) ||
+        Profiles(uid).Any(Directory.Exists) || LegacyProfiles().Any() ||
         Settings().Any(path =>
         {
             var file = new WidgetSettingsFile<JsonObject>(path);
@@ -141,15 +148,10 @@ internal sealed class WindowsAccountCleanup(string root)
         });
         foreach (var path in Profiles(job.Uid)) Try(Relative(path), () => DeleteProfile(path));
 
-        foreach (var folder in new[] { "MemoWebView", "TodoWebView" })
+        foreach (var path in LegacyProfiles())
         {
-            foreach (var name in new[] { "Default", "WV2Profile_Default" })
-            {
-                var path = Path.Combine(root, folder, "EBWebView", name);
-                if (!Directory.Exists(path)) continue;
-                if (anotherKnownOwner || OtherLocalOwner(job.Uid)) legacyRetained = true;
-                else Try(Relative(path), () => DeleteProfile(path));
-            }
+            if (anotherKnownOwner || OtherLocalOwner(job.Uid)) legacyRetained = true;
+            else Try(Relative(path), () => DeleteProfile(path));
         }
         return (failed.ToArray(), legacyRetained);
     }
@@ -215,7 +217,9 @@ internal sealed class WindowsAccountCleanup(string root)
             var document = file.ReadOrUpdate(() => new());
             var own = Records(document, uid).ToArray();
             if (own.Any(row => row.Records.Any(pair => pair.Key != row.Key)) ||
-                document["Preferences"] is JsonObject preferences && preferences["GuestWidgets"] is JsonArray { Count: > 0 })
+                document["Preferences"] is JsonObject preferences && preferences["GuestWidgets"] is JsonArray { Count: > 0 } ||
+                document["Layouts"] is JsonObject layouts && layouts.Any(pair =>
+                    pair.Value is JsonObject layout && layout["GuestWidgets"] is JsonArray { Count: > 0 }))
                 return true;
         }
         return false;

@@ -94,6 +94,9 @@ try {
   phase('switch');
   await write(`${user}/accountState/geuttunReset`, { resetAt: { timestampValue: new Date().toISOString() },
     requestId: string('02'.repeat(16)) });
+  phase('consent-keep');
+  await write(`${user}/accountState/geuttunReset`, { resetAt: { timestampValue: new Date().toISOString() },
+    requestId: string('03'.repeat(16)) });
   phase('consent-geuttun');
   phase('cleanup-durability');
   await request(`${auth}/accounts:delete?key=${key}`, 'POST', { idToken: member.idToken });

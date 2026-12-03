@@ -574,7 +574,7 @@ if (args is ["--device-registry-emulator", var emulatorHost, var emulatorProject
 }
 if (args is ["--windows-account-deletion", var deletionPhase, var deletionRoot])
 {
-    if (deletionPhase is "consent-geuttun" or "consent-account")
+    if (deletionPhase is "consent-geuttun" or "consent-account" or "consent-keep")
         DesktopLayerChecks.RunOnFixtureDesktop($"--windows-account-consent-live {deletionPhase} \"{deletionRoot}\"", timeout: 65_000);
     else await AccountDeletionChecks.Run(deletionPhase, deletionRoot);
     return;

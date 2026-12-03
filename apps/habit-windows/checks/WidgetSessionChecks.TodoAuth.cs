@@ -90,10 +90,12 @@ internal static partial class WidgetSessionChecks
         }
 
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        WriteSession("before-switch-fixture-session");
+        Check(await firebase.RestoreAsync(), "The account must reconnect before exercising concurrent refresh.");
         var previous = firebase.MemoSessionGuard(uid);
         var blocker = new TodoRefreshPause();
         refresh.Pause = blocker;
-        var retired = firebase.WidgetTokenAsync(transport.LatestListenToken, previous, limit.Token);
+        var retired = firebase.WidgetTokenAsync(refresh.LatestId, previous, limit.Token);
         await blocker.Entered.Task.WaitAsync(limit.Token);
         firebase.SignOut();
         WriteSession("next-fixture-session");

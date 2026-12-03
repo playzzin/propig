@@ -34,9 +34,9 @@ internal static class AccountDeletionChecks
         var origin = $"http://127.0.0.1:{fixture.FirestorePort}";
         var endpoints = new FirebaseEndpoints(origin, $"projects/{fixture.Project}/databases/pppp",
             emulatorAuth + "/identitytoolkit.googleapis.com", emulatorAuth + "/securetoken.googleapis.com", "synthetic-emulator");
-        if (phase is "consent-geuttun" or "consent-account")
+        if (phase is "consent-geuttun" or "consent-account" or "consent-keep")
         {
-            RunConsentWindow(root, fixture, endpoints, phase == "consent-account");
+            RunConsentWindow(root, fixture, endpoints, phase == "consent-account", phase == "consent-keep");
             return;
         }
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(58));
@@ -309,7 +309,7 @@ internal static class AccountDeletionChecks
         Console.WriteLine("PASS locked local file, duplicate consent, overlapping scopes and owner-specific resume.");
     }
 
-    private static void RunConsentWindow(string root, Fixture fixture, FirebaseEndpoints endpoints, bool wholeAccount)
+    private static void RunConsentWindow(string root, Fixture fixture, FirebaseEndpoints endpoints, bool wholeAccount, bool keep)
     {
         Check(DesktopLayerChecks.OnFixtureDesktop(), "Account consent requires the isolated Windows desktop.");
         var uid = fixture.Uid;
@@ -381,7 +381,8 @@ internal static class AccountDeletionChecks
                         var dialog = app.Windows.OfType<Window>().FirstOrDefault(window => window.Title == "그뚠뎃 · 이 PC의 계정 데이터");
                         if (!pressed && dialog != null)
                         {
-                            var button = Descendants<Button>(dialog).Single(item => Equals(item.Content, "이 PC에서 지우기"));
+                            var choice = keep ? "남겨 두기" : "이 PC에서 지우기";
+                            var button = Descendants<Button>(dialog).Single(item => Equals(item.Content, choice));
                             pressed = true;
                             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         }
@@ -405,6 +406,18 @@ internal static class AccountDeletionChecks
         ui.Start();
         ui.Join();
         if (failure != null) throw failure;
+        if (keep)
+        {
+            var todo = new TodoStore(root, uid).Read();
+            Check(store.Read(uid).RegistrationPaused && todo.Pending.Count == 0 && todo.RetainedCopies.Count > 0 &&
+                File.Exists(market) && File.Exists(bucket) && File.Exists(mira) &&
+                Directory.Exists(Path.Combine(browser, "WV2Profile_MemoWebView-" + profile)) &&
+                Directory.Exists(Path.Combine(oldBrowser, "WV2Profile_" + profile)) &&
+                File.Exists(Path.Combine(root, "session.bin")),
+                "Keeping a copy must preserve it and keep the session while retiring the upload.");
+            Console.WriteLine("PASS normal WPF keep choice, account session, existing profiles and retired journal.");
+            return;
+        }
         Check(File.Exists(common) && Directory.Exists(Path.Combine(browser, "WV2Profile_MemoWebView-" + other)) &&
             Directory.Exists(Path.Combine(browser, "WV2Profile_MemoWebView-guest")) &&
             Directory.Exists(Path.Combine(oldBrowser, "WV2Profile_Default")), "A different owner, guest or shared browser data was touched.");

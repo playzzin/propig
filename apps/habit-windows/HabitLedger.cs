@@ -23,9 +23,8 @@ internal sealed class HabitLedger(string root, string? uid, Func<DateTimeOffset?
         days.Distinct().ToDictionary(day => day, day =>
         {
             var rows = book.Dates.GetValueOrDefault(day) ?? book.Templates;
-            var edits = book.Retained.Concat(book.Pending).Where(edit => edit.Day == day)
-                .ToLookup(edit => edit.Id);
-            return (IReadOnlyList<Habit>)rows.Select(habit => edits[habit.Id].LastOrDefault() is { } edit
+            var edits = book.Pending.Where(edit => edit.Day == day).ToDictionary(edit => edit.Id);
+            return (IReadOnlyList<Habit>)rows.Select(habit => edits.TryGetValue(habit.Id, out var edit)
                 ? habit with { Checked = edit.Value } : habit).ToArray();
         });
 

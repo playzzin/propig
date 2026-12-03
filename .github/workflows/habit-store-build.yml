@@ -104,10 +104,7 @@ jobs:
     needs: desktop-web
     name: Build Windows MSIX
     runs-on: windows-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: read
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -202,21 +199,6 @@ jobs:
           Copy-Item -LiteralPath "$env:RUNNER_TEMP/widget-pages" -Destination (Join-Path $checks.DirectoryName 'WidgetWeb') -Recurse
           dotnet $checks.FullName --widget-offline-pages
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Download prior development package
-        if: inputs.previous_development_msix_run != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: propig-windows-msix
-          path: ${{ runner.temp }}/prior-development-msix
-          run-id: ${{ inputs.previous_development_msix_run }}
-          github-token: ${{ github.token }}
-      - name: Verify legacy journal files survive the installed MSIX upgrade
-        if: inputs.previous_development_msix_run != ''
-        shell: pwsh
-        run: |
-          ./apps/habit-windows/checks/Verify-DevelopmentMsixUpgrade.ps1 `
-            -Previous "$env:RUNNER_TEMP/prior-development-msix/ProPig-Habits-x64.msix" `
-            -WidgetPages "$env:RUNNER_TEMP/widget-pages"
       - name: Package Windows desktop app and widget
         shell: pwsh
         env:
@@ -238,6 +220,38 @@ jobs:
           name: propig-windows-msix
           path: apps/habit-windows/out/ProPig-Habits-x64.msix
           if-no-files-found: error
+
+  windows-upgrade:
+    if: inputs.previous_development_msix_run != ''
+    needs: desktop-web
+    name: Verify installed development MSIX upgrade
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-pages
+          path: ${{ runner.temp }}/widget-pages
+      - name: Download prior development package
+        uses: actions/download-artifact@v4
+        with:
+          name: propig-windows-msix
+          path: ${{ runner.temp }}/prior-development-msix
+          run-id: ${{ inputs.previous_development_msix_run }}
+          github-token: ${{ github.token }}
+      - name: Verify legacy journal files survive the installed MSIX upgrade
+        shell: pwsh
+        run: |
+          ./apps/habit-windows/checks/Verify-DevelopmentMsixUpgrade.ps1 `
+            -Previous "$env:RUNNER_TEMP/prior-development-msix/ProPig-Habits-x64.msix" `
+            -WidgetPages "$env:RUNNER_TEMP/widget-pages"
 
   android:
     if: inputs.windows_verification_only != true
