@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Google Play phone screenshots of 그뚠앱 (docs/store/geuttun-app-play-listing.md §2), raw device captures.
+# Runs GeuttunPlayShotsTest once per scene on a disposable emulator (Pixel profile, 1080×1920) with fixture data:
+# ko-KR, Asia/Seoul, the clock set to the scene time, SystemUI demo mode (fixed clock, full battery and signal, no
+# notifications), networking off (nothing reaches Firebase), keyboard off. scripts/geuttun-play-graphics.mjs then
+# adds the captions. Usage: capture-geuttun-play-shots.sh <app-debug.apk> <app-debug-androidTest.apk> <out-dir>
+set -euo pipefail
+
+if [[ $# != 3 || ! -f "$1" || ! -f "$2" ]]; then
+  echo "Usage: $0 <app-debug.apk> <app-debug-androidTest.apk> <out-dir>" >&2
+  exit 2
+fi
+out=$3
+mkdir -p "$out"
+
+device=(adb -e)
+if [[ -n "${ANDROID_SERIAL:-}" ]]; then device=(adb -s "$ANDROID_SERIAL"); fi
+shell() { "${device[@]}" shell "$@" | tr -d '\r'; }
+if [[ "$(shell getprop ro.kernel.qemu)" != 1 && "$(shell getprop ro.boot.qemu)" != 1 ]]; then
+  echo 'A booted Android emulator is required (the clock and locale are changed).' >&2
+  exit 1
+fi
+
+wait_boot() {
+  "${device[@]}" wait-for-device
+  for _ in $(seq 1 120); do
+    [[ "$(shell getprop sys.boot_completed)" == 1 ]] && return 0
+    sleep 2
+  done
+  echo 'The emulator did not finish booting.' >&2
+  return 1
+}
+
+# Setting the clock needs root (the default system image allows it).
+"${device[@]}" root >/dev/null
+wait_boot
+
+# Korean locale and Seoul time zone. The emulator options set both; set them here if they did not take.
+if [[ "$(shell getprop persist.sys.locale)" != ko-KR || "$(shell getprop persist.sys.timezone)" != Asia/Seoul ]]; then
+  shell setprop persist.sys.locale ko-KR
+  shell setprop persist.sys.timezone Asia/Seoul
+  "${device[@]}" reboot
+  wait_boot
+  "${device[@]}" root >/dev/null
+  wait_boot
+fi
+[[ "$(shell getprop persist.sys.locale)" == ko-KR ]] || { echo 'Locale is not ko-KR' >&2; exit 1; }
+[[ "$(shell getprop persist.sys.timezone)" == Asia/Seoul ]] || { echo 'Time zone is not Asia/Seoul' >&2; exit 1; }
+
+package=com.propig.app
+"${device[@]}" install -r -t "$1"
+"${device[@]}" install -r -t "$2"
+
+# Steady screens: no animations, no network time, no network at all, no keyboard, the locale's 12-hour clock.
+shell settings put global auto_time 0
+shell settings put global window_animation_scale 0
+shell settings put global transition_animation_scale 0
+shell settings put global animator_duration_scale 0
+shell settings delete system time_12_24 >/dev/null || true
+shell svc wifi disable || true
+shell svc data disable || true
+for ime in $(shell ime list -s); do shell ime disable "$ime" >/dev/null || true; done
+# Gesture navigation (a thin handle instead of three buttons), when the image has the overlay.
+shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural >/dev/null 2>&1 || true
+
+user_id=$(shell am get-current-user)
+shell appwidget grantbind --package "$package" --user "$user_id"
+
+demo() { shell am broadcast -a com.android.systemui.demo -e command "$@" >/dev/null; }
+shell settings put global sysui_demo_allowed 1
+demo enter
+demo battery -e level 100 -e plugged false
+demo network -e wifi show -e level 4 -e fully true
+demo network -e mobile show -e datatype none -e level 4 -e fully true
+demo notifications -e visible false
+
+restore() {
+  demo exit || true
+  shell cmd uimode night no >/dev/null 2>&1 || true
+  shell appwidget revokebind --package "$package" --user "$user_id" >/dev/null 2>&1 || true
+}
+trap restore EXIT
+
+shell run-as "$package" rm -rf files/play-shots
+
+# scene, local time (Asia/Seoul, Saturday 2026-12-05), night mode. The clock widgets must show this time.
+scenes=(
+  'home-light 09:41 no'
+  'home-dark 21:41 yes'
+  'summary 09:41 no'
+  'memo-input 09:41 no'
+  'clock 09:41 no'
+  'market 09:41 no'
+  'widget-settings 09:41 no'
+)
+for line in "${scenes[@]}"; do
+  read -r scene time night <<< "$line"
+  shell cmd uimode night "$night" >/dev/null
+  shell am force-stop "$package"
+  sleep 2
+  hh=${time%:*}; mm=${time#*:}
+  now=$(date -d "2026-12-05T${time}:00+09:00" +%s%3N)
+  # toybox date: MMDDhhmmCCYY.ss in the device time zone.
+  shell date "1205${hh}${mm}2026.00" >/dev/null
+  demo clock -e hhmm "${hh}${mm}"
+  result=$(shell am instrument -w -e scene "$scene" -e now "$now" -e clock "$((10#$hh % 12 == 0 ? 12 : 10#$hh % 12)):${mm}" \
+    -e class "$package.GeuttunPlayShotsTest#capturesPlayScene" "$package.test/androidx.test.runner.AndroidJUnitRunner")
+  echo "$scene: $result"
+  # am instrument can return zero even when the test failed or never ran.
+  grep -Fxq 'OK (1 test)' <<< "$result"
+done
+
+"${device[@]}" exec-out run-as "$package" tar -cf - -C files play-shots | tar -xf - -C "$out" --strip-components=1
+count=$(find "$out" -maxdepth 1 -name '*.png' | wc -l)
+echo "Captured $count files in $out"
+for scene_line in "${scenes[@]}"; do
+  scene=${scene_line%% *}
+  [[ -s "$out/$scene.png" ]] || { echo "Missing $scene.png" >&2; exit 1; }
+done
