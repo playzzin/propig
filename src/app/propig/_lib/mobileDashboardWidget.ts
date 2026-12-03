@@ -196,8 +196,18 @@ export async function signOutNativeAccount(uid: string): Promise<boolean | null>
     await loadPlugin();
     if (!plugin?.signOutAccount) return null;
     return (await plugin.signOutAccount({ uid })).signedOut === true;
-  } catch {
-    // An older host rejects the unknown method.
-    return null;
+  } catch (error) {
+    // Only an app version without the method falls back to the caller's own lookup (the accepted older-app path).
+    // Any other failure of the new method skips the native sign-out instead: a separate lookup and sign-out could end
+    // a session that changed meanwhile, while the deleted account's native session ends at its next token refresh
+    // anyway (USER_NOT_FOUND).
+    return isMissingNativeMethod(error) ? null : false;
   }
+}
+
+/** Capacitor's answer for a method the installed app does not have (an app older than the call). */
+export function isMissingNativeMethod(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  const message = error instanceof Error ? error.message : String((error as { message?: unknown } | null)?.message ?? '');
+  return code === 'UNIMPLEMENTED' || /not implemented|unimplemented|no such method|does not exist|not available/i.test(message);
 }

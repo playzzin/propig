@@ -161,7 +161,7 @@ export async function finishDeviceCleanup(options: {
   if (scope === 'geuttun' && currentUid() !== uid) return { phoneCleared: null, failed: [], signedOut: false, skipped: 'account-changed' };
   // The user agreed to clear this device: recorded first, so a closed tab or a killed app finishes it on the next
   // start (resumeLocalCleanup) instead of leaving the deleted account's copies behind.
-  if (clear) writeCleanupMarker({ scope, uid, android });
+  const marker = clear ? writeCleanupMarker({ scope, uid, android }) : null;
   const phoneCleared = clear && android ? await options.forgetMobile(uid) : null;
   let signedOut = false;
   let skipped: DeviceCleanupResult['skipped'] = null;
@@ -176,48 +176,76 @@ export async function finishDeviceCleanup(options: {
     return { phoneCleared, failed: [], signedOut: false, skipped: 'account-changed' };
   }
   const failed = clear ? (await options.clearLocal(scope, uid)).failed : [];
-  if (clear && !failed.length && phoneCleared !== false) removeCleanupMarker(uid);
+  // Only the record of this agreement goes: another account's, or a wider one of the same account, stays.
+  if (marker && !failed.length && phoneCleared !== false) removeCleanupMarker(marker);
   return { phoneCleared, failed, signedOut, skipped };
 }
 
 // ---- unfinished device cleanup -------------------------------------------------------------------------------------
 
-const CLEANUP_MARKER = 'geuttun-local-cleanup:v1';
-type CleanupMarker = { scope: DeletionScope; uid: string; android: boolean };
+// One record per agreement: `geuttun-local-cleanup:v1:<id>` = { id, scope, uid, android }. The key holds only the
+// random agreement ID (never the uid), so a whole-account cleanup of that uid does not remove its own record. The
+// plain `geuttun-local-cleanup:v1` key of an earlier build is read as one record too.
+const CLEANUP_PREFIX = 'geuttun-local-cleanup:v1:';
+const LEGACY_CLEANUP_KEY = 'geuttun-local-cleanup:v1';
+type CleanupMarker = { key: string; id: string; scope: DeletionScope; uid: string; android: boolean };
 
-function writeCleanupMarker(marker: CleanupMarker) {
-  try { localStorage.setItem(CLEANUP_MARKER, JSON.stringify(marker)); } catch { /* storage closed: nothing to resume from */ }
+function newAgreementId() {
+  try { return crypto.randomUUID(); } catch { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
 }
 
-function removeCleanupMarker(uid: string) {
-  try { if (readCleanupMarker()?.uid === uid) localStorage.removeItem(CLEANUP_MARKER); } catch { /* retried next start */ }
-}
-
-function readCleanupMarker(): CleanupMarker | null {
+function writeCleanupMarker(value: { scope: DeletionScope; uid: string; android: boolean }): CleanupMarker | null {
+  const id = newAgreementId();
+  const marker = { key: CLEANUP_PREFIX + id, id, ...value };
   try {
-    const value = JSON.parse(localStorage.getItem(CLEANUP_MARKER) ?? 'null') as Partial<CleanupMarker> | null;
+    localStorage.setItem(marker.key, JSON.stringify({ id, scope: value.scope, uid: value.uid, android: value.android }));
+    return marker;
+  } catch {
+    return null; // storage closed: nothing to resume from
+  }
+}
+
+function removeCleanupMarker(marker: CleanupMarker) {
+  try { localStorage.removeItem(marker.key); } catch { /* retried next start */ }
+}
+
+function parseCleanupMarker(key: string, raw: string | null): CleanupMarker | null {
+  try {
+    const value = JSON.parse(raw ?? 'null') as Partial<CleanupMarker> | null;
     if (!value || typeof value.uid !== 'string' || !value.uid || (value.scope !== 'account' && value.scope !== 'geuttun')) return null;
-    return { scope: value.scope, uid: value.uid, android: value.android === true };
+    return { key, id: typeof value.id === 'string' ? value.id : key, scope: value.scope, uid: value.uid, android: value.android === true };
   } catch {
     return null;
   }
 }
 
+function readCleanupMarkers(): CleanupMarker[] {
+  try {
+    const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
+      .filter((key): key is string => key === LEGACY_CLEANUP_KEY || !!key?.startsWith(CLEANUP_PREFIX));
+    return keys.map(key => parseCleanupMarker(key, localStorage.getItem(key))).filter((marker): marker is CleanupMarker => marker !== null);
+  } catch {
+    return [];
+  }
+}
+
 /**
- * Finishes a device cleanup the user agreed to that did not complete (the tab closed, the app was killed, storage
- * failed): runs the same clearing for the recorded account again and forgets the record once it succeeded. Only the
- * recorded account's data is touched, whoever is signed in now. Resolves null when nothing was left.
+ * Finishes every device cleanup the user agreed to that did not complete (the tab closed, the app was killed, storage
+ * failed): runs the same clearing for each recorded agreement again and forgets that record once it succeeded. Only
+ * the recorded accounts' data is touched, whoever is signed in now. Resolves the agreements it ran (empty: none left).
  */
 export async function resumeLocalCleanup(deps: {
   forgetMobile: (uid: string) => Promise<boolean>;
   clearLocal: (scope: DeletionScope, uid: string) => Promise<{ failed: string[] }>;
-}): Promise<{ uid: string; failed: string[] } | null> {
-  const marker = readCleanupMarker();
-  if (!marker) return null;
-  const phone = marker.android ? await deps.forgetMobile(marker.uid).catch(() => false) : true;
-  const { failed } = await deps.clearLocal(marker.scope, marker.uid).catch(() => ({ failed: ['localStorage'] }));
-  if (!failed.length && phone !== false) removeCleanupMarker(marker.uid);
-  return { uid: marker.uid, failed };
+}): Promise<{ uid: string; scope: DeletionScope; failed: string[] }[]> {
+  const done: { uid: string; scope: DeletionScope; failed: string[] }[] = [];
+  for (const marker of readCleanupMarkers()) {
+    const phone = marker.android ? await deps.forgetMobile(marker.uid).catch(() => false) : true;
+    const { failed } = await deps.clearLocal(marker.scope, marker.uid).catch(() => ({ failed: ['localStorage'] }));
+    if (!failed.length && phone !== false) removeCleanupMarker(marker);
+    done.push({ uid: marker.uid, scope: marker.scope, failed });
+  }
+  return done;
 }
 
 /** resumeLocalCleanup with this browser's and phone's real clean-up (called once per app start). */

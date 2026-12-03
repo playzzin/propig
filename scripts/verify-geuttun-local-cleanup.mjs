@@ -272,6 +272,8 @@ console.log('PASS reset generation: work queued before a newer reset is never up
     '../_lib/geuttunLocalData': local,
   });
   assert.equal(typeof client.resumeLocalCleanup, 'function', 'an unfinished device cleanup can be resumed');
+  // The agreements a resume ran, as "scope:uid" (an earlier build returned one record or null).
+  const ran = (result) => (Array.isArray(result) ? result : result ? [result] : []).map((entry) => (entry.scope ?? '?') + ':' + entry.uid);
   globalThis.localStorage = new MemoryStorage();
   // The deleted account's cleanup dies half way (tab closed, app killed) after the user agreed.
   await assert.rejects(client.finishDeviceCleanup({
@@ -284,15 +286,57 @@ console.log('PASS reset generation: work queued before a newer reset is never up
     forgetMobile: async (uid) => { calls.push('phone:' + uid); return true; },
     clearLocal: async (scope, uid) => { calls.push(scope + ':' + uid); return { failed: [] }; },
   });
-  assert.deepEqual([resumed?.uid, calls], ['A', ['phone:A', 'account:A']], 'the next start clears the recorded account again, phone included');
-  assert.equal(await client.resumeLocalCleanup({ forgetMobile: async () => assert.fail('done'), clearLocal: async () => assert.fail('done') }), null,
+  assert.deepEqual([ran(resumed).map((entry) => entry.split(':')[1]), calls], [['A'], ['phone:A', 'account:A']], 'the next start clears the recorded account again, phone included');
+  assert.deepEqual(ran(await client.resumeLocalCleanup({ forgetMobile: async () => assert.fail('done'), clearLocal: async () => assert.fail('done') })), [],
     'nothing left after it succeeded');
   // A finished cleanup leaves nothing to resume; a failed storage keeps the record for the next start.
   await client.finishDeviceCleanup({ scope: 'account', uid: 'A', clear: true, android: false, currentUid: () => null,
     forgetMobile: async () => true, logout: async () => true, clearLocal: async () => ({ failed: [] }) });
-  assert.equal(await client.resumeLocalCleanup({ forgetMobile: async () => true, clearLocal: async () => assert.fail('nothing to resume') }), null);
+  assert.deepEqual(ran(await client.resumeLocalCleanup({ forgetMobile: async () => true, clearLocal: async () => assert.fail('nothing to resume') })), []);
   await client.finishDeviceCleanup({ scope: 'account', uid: 'A', clear: true, android: false, currentUid: () => null,
     forgetMobile: async () => true, logout: async () => true, clearLocal: async () => ({ failed: ['localStorage'] }) });
-  assert.equal((await client.resumeLocalCleanup({ forgetMobile: async () => true, clearLocal: async () => ({ failed: [] }) }))?.uid, 'A');
+  assert.deepEqual(ran(await client.resumeLocalCleanup({ forgetMobile: async () => true, clearLocal: async () => ({ failed: [] }) })).map((entry) => entry.split(':')[1]), ['A']);
+
+  // Codex recheck of 72dadc3 (1): two accounts agree on this browser and both cleanups stop. Both are finished.
+  globalThis.localStorage = new MemoryStorage();
+  const interrupted = (scope, uid) => client.finishDeviceCleanup({
+    scope, uid, clear: true, android: false, currentUid: () => uid,
+    forgetMobile: async () => true, logout: async () => true,
+    clearLocal: async () => { throw new Error('killed (synthetic)'); },
+  }).catch(() => undefined);
+  await interrupted('account', 'A');
+  await interrupted('account', 'B');
+  const both = [];
+  await client.resumeLocalCleanup({ forgetMobile: async () => true, clearLocal: async (scope, uid) => { both.push(scope + ':' + uid); return { failed: [] }; } });
+  assert.deepEqual(both.sort(), ['account:A', 'account:B'], "the second agreement does not replace the first one's record");
+
+  // Codex recheck of 72dadc3 (2): the same account, a 그뚠-only cleanup still running while a whole-account cleanup
+  // records its agreement and stops. The 그뚠-only one finishing must not remove the wider record.
+  globalThis.localStorage = new MemoryStorage();
+  let releaseGeuttun;
+  const geuttunRunning = client.finishDeviceCleanup({
+    scope: 'geuttun', uid: 'C', clear: true, android: false, currentUid: () => 'C',
+    forgetMobile: async () => true, logout: async () => true,
+    clearLocal: () => new Promise((resolve) => { releaseGeuttun = () => resolve({ failed: [] }); }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await interrupted('account', 'C');
+  releaseGeuttun();
+  await geuttunRunning;
+  const wider = [];
+  await client.resumeLocalCleanup({ forgetMobile: async () => true, clearLocal: async (scope, uid) => { wider.push(scope + ':' + uid); return { failed: [] }; } });
+  assert.deepEqual(wider, ['account:C'], 'the finished 그뚠-only cleanup removed only its own record; the whole-account one is resumed');
+  console.log('PASS cleanup records per agreement: two accounts that both stop are both finished; a narrower cleanup that ends first keeps the wider record of the same account');
   console.log('PASS unfinished device cleanup: a cleanup the user agreed to and that was interrupted or failed is finished on the next start, then forgotten');
+}
+
+// ---- native sign-out bridge errors (Codex recheck of 72dadc3, note) ------------------------------------------------
+{
+  const bridge = await load('src/app/propig/_lib/mobileDashboardWidget.ts', {
+    '@/lib/desktopWorkspaceRoute': { isWindowsDashboard: () => false, isWindowsMenuWidget: () => false },
+  });
+  assert.equal(bridge.isMissingNativeMethod({ code: 'UNIMPLEMENTED', message: 'x' }), true, 'an app without the method: older-app path');
+  assert.equal(bridge.isMissingNativeMethod(new Error('"signOutAccount" not implemented on android')), true);
+  assert.equal(bridge.isMissingNativeMethod(new Error('FirebaseAuth internal error')), false, 'a failing new method skips the native sign-out');
+  console.log('PASS native sign-out bridge: only a missing method falls back to the older lookup; other failures skip the native sign-out');
 }
