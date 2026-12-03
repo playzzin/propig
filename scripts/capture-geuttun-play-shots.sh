@@ -94,8 +94,16 @@ echo 'network check (control): online before blocking, as expected'
 
 # Wi-Fi and mobile data off (both must succeed); the offline check below decides. Airplane mode is not used: it
 # removes the signal icon the demo status bar must show full.
-shell svc wifi disable
-shell svc data disable
+# Right after boot the Wi-Fi service can refuse the call ('Broken pipe'), so each command is retried; if it never
+# succeeds the capture stops.
+retry() {
+  local _
+  for _ in $(seq 1 "$net_tries"); do "$@" && return 0; sleep "$net_sleep"; done
+  echo "Stopping: '$*' kept failing." >&2
+  exit 1
+}
+retry shell svc wifi disable
+retry shell svc data disable
 require_offline 'before install'
 
 package=com.propig.app
