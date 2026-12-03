@@ -678,9 +678,19 @@ internal static partial class WidgetSessionChecks
         main.Width = main.MinWidth;
         main.UpdateLayout();
         var close = NamedButton(manager, clockLabel + " 닫기");
-        Check(close.IsVisible && close.IsEnabled && close.Focusable && close.ActualWidth > 0 &&
+        Check(close.IsVisible && close.IsEnabled && close.Focusable && close.IsTabStop && close.ActualWidth > 0 &&
             close.TransformToAncestor(main).TransformBounds(new Rect(close.RenderSize)).Right <= main.ActualWidth,
-            "The direct close action stays visible, named and keyboard focusable at the minimum manager width.");
+            "The direct close action stays visible, named and in the tab order at the minimum manager width.");
+        var more = NamedButton(manager, clockLabel + " 더 보기");
+        ClickButton(more);
+        var moreMenu = more.ContextMenu!;
+        var moreActions = moreMenu.Items.OfType<MenuItem>().ToArray();
+        Check(moreMenu.IsOpen && moreActions.Length == 2 &&
+            moreActions.All(item => item.IsEnabled && item.Visibility == Visibility.Visible) &&
+            Equals(moreActions[0].Header, "설정") &&
+            (moreActions[1].Header as string)?.StartsWith("항상 위", StringComparison.Ordinal) == true,
+            "An open widget's More menu must offer Settings and Always on top without repeating Close.");
+        moreMenu.IsOpen = false;
         main.Width = originalWidth;
         var group = ManagerButton("위젯 조합");
         void Apply(string label)
@@ -705,15 +715,19 @@ internal static partial class WidgetSessionChecks
         var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
         Check(new[] { "clock", "memo", "todo", "system", "dock" }.All(id => layout.GuestWidgets.Contains(id) &&
             layout.Placement(id).MonitorAnchor is { IsValid: true }), "Both combinations save their windows and monitor anchors.");
-        ClickButton(NamedButton(manager, clockLabel + " 닫기"));
+        var directClose = NamedButton(manager, clockLabel + " 닫기");
+        directClose.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(directClose)!, 0, Key.Enter)
+        {
+            RoutedEvent = Keyboard.KeyDownEvent,
+        });
         Check(!clock.IsVisible && !new WidgetLayoutStore(directory, null).ReadOrUpdate().GuestWidgets.Contains("clock"),
-            "The direct close action removes the saved open window without affecting its layout options.");
-        Console.WriteLine("PASS tray manager, visible/hidden state, direct close, presets, locked and unrelated HWNDs, native-only monitoring and saved anchors.");
+            "Enter on the direct close action removes the saved open window without affecting its layout options.");
+        Console.WriteLine("PASS tray manager, visible/hidden state, keyboard close, More menu, presets, locked and unrelated HWNDs, native-only monitoring and saved anchors.");
     }
 
     private static void ClickButton(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
 
-    private static async Task<MenuItem> InvokeRowAction(ListBoxItem row, string action)
+    private static async Task InvokeRowAction(ListBoxItem row, string action)
     {
         var managerWindow = Window.GetWindow(row) ?? throw new InvalidOperationException("The widget manager row is detached.");
         managerWindow.Activate();
@@ -736,7 +750,6 @@ internal static partial class WidgetSessionChecks
         {
             if (item != null) item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
         }
-        return item!;
     }
 
     private static async Task CheckOfflineFirstLaunch(Application app, HabitApp controller, string phase, string directory, bool account)
@@ -1085,11 +1098,12 @@ internal static partial class WidgetSessionChecks
         controller.ActivatePanel("main");
         var noteRow = Visuals<ListBoxItem>(manager).Single(row => row.Tag is WidgetEntry { IsMemoInstance: true } &&
             AutomationProperties.GetName(row).StartsWith(note.SurfaceName + " ·", StringComparison.Ordinal));
-        var previousClose = await InvokeRowAction(noteRow, "닫기");
+        var previousClose = NamedButton(noteRow, note.SurfaceName + " 닫기");
+        ClickButton(previousClose);
         await WaitFor(() => !note.IsVisible, "The manager must save and close its targeted note.");
         Check(peer.IsVisible && MemoCount(1), "Only the closed note's manager row should disappear.");
         var replacement = OpenNote("lost-editor");
-        previousClose.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, previousClose));
+        ClickButton(previousClose);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Check(replacement.IsVisible && peer.IsVisible, "A stale manager action must never close a reopened window.");
         CloseCaption(replacement);
@@ -1891,7 +1905,7 @@ internal static partial class WidgetSessionChecks
                     list.UpdateLayout();
                     Press(toggle);
                     Check(Find($"그뚠뎃 {entry.Label} 위젯") == opened, "Bringing an open widget forward must reuse its window.");
-                    await InvokeRowAction(everydayRow, "닫기");
+                    ClickButton(NamedButton(everydayRow, entry.Label + " 닫기"));
                     Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기") && Equals(show.Content, "위젯 열기"),
                         "Closing an everyday widget must update its row and settings: " + entry.Id);
                     everydaySettings.Close();
@@ -2027,7 +2041,7 @@ internal static partial class WidgetSessionChecks
                 using (File.Open(new AccountMemoStore(directory, FixtureUid).FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
                 {
                     noteText.Text = "회의 준비\r\nfixture draft";
-                    await InvokeRowAction(noteRow, "닫기");
+                    ClickButton(NamedButton(noteRow, firstNote.SurfaceName + " 닫기"));
                     await WaitFor(() => MemoView(firstNote).MemoState.Status == MemoSaveStatus.Attention,
                         "Closing a note via the manager must keep a blocked editor open.");
                     Check(AutomationProperties.GetName(noteRow).Contains("저장 확인 필요") &&
