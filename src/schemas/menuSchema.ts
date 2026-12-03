@@ -1,3 +1,5 @@
+import { isMenuPlacement } from '@/constants/menuSettingsContract';
+
 const MENU_ITEM_TYPES = new Set(['folder', 'link', 'divider']);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -42,6 +44,7 @@ export function validateSiteData(data: unknown): boolean {
   if (!isRecord(data)) return false;
   if (typeof data.name !== 'string' || data.name.length === 0) return false;
   if (typeof data.icon !== 'string' || data.icon.length === 0) return false;
+  if (data.menuPlacement !== undefined && !isMenuPlacement(data.menuPlacement)) return false;
   if (!Array.isArray(data.menu) || !Array.isArray(data.trash)) return false;
 
   return data.menu.every(validateMenuItem) && data.trash.every(validateMenuItem);

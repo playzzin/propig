@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -15,12 +15,13 @@ import { useMenuContext } from '@/contexts/MenuContext';
 import { useSystem } from '@/contexts/SystemContext';
 import { useBrandImageFallback } from '@/hooks/useBrandImageFallback';
 import { usePropigAppRegistry } from '@/hooks/usePropigAppRegistry';
-import { MenuItem } from '@/types/menu';
+import type { MenuItem, MenuPlacement } from '@/types/menu';
 import { isDocumentMenuRoute } from '@/lib/menu-navigation';
 
 interface SidebarProps {
     currentEnv: string;
     siteName: string;
+    placement: MenuPlacement;
     isCollapsed: boolean;
     isMobileOpen?: boolean;
     isMobileViewport?: boolean;
@@ -31,9 +32,10 @@ interface SidebarProps {
 
 interface PopoverState {
     top: number;
-    title: string;
-    items: MenuItem[];
-    parent: MenuItem;
+    left: number;
+    trigger: HTMLButtonElement;
+    siteId: string;
+    itemId: string;
 }
 
 const PROPIG_ADMIN_DIVIDER_ID = 'propig-user-admin-divider';
@@ -171,7 +173,7 @@ function collectMenuPaths(items: MenuItem[]): Set<string> {
     const paths = new Set<string>();
     const visit = (menuItems: MenuItem[]) => {
         menuItems.forEach((item) => {
-            if (item.path) paths.add(item.path);
+            if (item.path && item.type !== 'divider') paths.add(item.path);
             const children = (item.sub || []).filter((sub): sub is MenuItem => typeof sub !== 'string');
             visit(children);
         });
@@ -278,6 +280,7 @@ function organizePropigSidebarMenu(
 export default function Sidebar({
     currentEnv,
     siteName,
+    placement,
     isCollapsed,
     isMobileOpen = false,
     isMobileViewport = false,
@@ -291,7 +294,10 @@ export default function Sidebar({
     const appRegistry = usePropigAppRegistry();
     const [openItems, setOpenItems] = useState<string[]>([]);
     const [storedPopover, setPopover] = useState<PopoverState | null>(null);
+    const popoverRef = useRef<HTMLDivElement>(null);
     const usesCollapsedBehavior = isCollapsed && !isMobileOpen;
+    const isDesktopTop = placement === 'top' && !isMobileViewport;
+    const usesPopover = isDesktopTop || usesCollapsedBehavior;
     const shouldFilterPropigStoreApps = currentEnv === 'shop';
     // Menu management and the shared access filter are the source of truth.
     // Never reinsert hidden/deleted pages after permission filtering.
@@ -307,8 +313,12 @@ export default function Sidebar({
         () => (currentEnv === 'corp' ? consolidateStandaloneCompanyItems(visibleMenu) : visibleMenu),
         [currentEnv, visibleMenu],
     );
-    // A popover must never retain links from a previous mode/access snapshot.
-    const popover = storedPopover && renderedMenu.includes(storedPopover.parent) ? storedPopover : null;
+    // Resolve the open group against the latest access-filtered menu on every update.
+    const popover = useMemo(() => {
+        if (!usesPopover || storedPopover?.siteId !== currentEnv) return null;
+        const parent = renderedMenu.find((item) => item.id === storedPopover.itemId);
+        return parent?.sub?.some((item) => typeof item !== 'string') ? { ...storedPopover, parent } : null;
+    }, [currentEnv, renderedMenu, storedPopover, usesPopover]);
     const idlePrefetchTargets = useMemo(
         () => collectIdlePrefetchTargets(renderedMenu, pathname),
         [pathname, renderedMenu],
@@ -385,24 +395,49 @@ export default function Sidebar({
         });
         if (!window.dispatchEvent(navigationEvent)) return;
 
-        if (isDocumentMenuRoute(item.path)) window.location.href = item.path;
+        if (isDocumentMenuRoute(item.path)) window.location.assign(item.path);
         else router.push(item.path);
         closeMobileSidebar?.();
         setViewTitle(item.text, `현재 환경: ${currentEnv} / 메뉴: ${item.text}`);
     }, [closeMobileSidebar, currentEnv, pathname, router, setViewTitle]);
 
     useEffect(() => {
+        let cancelled = false;
         queueMicrotask(() => {
-            if (usesCollapsedBehavior) {
-                setOpenItems([]);
-            } else {
-                setPopover(null);
-            }
+            if (cancelled) return;
+            setPopover(null);
+            if (usesPopover) setOpenItems([]);
         });
-    }, [usesCollapsedBehavior]);
+        return () => { cancelled = true; };
+    }, [currentEnv, pathname, usesPopover]);
 
     useEffect(() => {
-        if (usesCollapsedBehavior) return;
+        if (!popover) return;
+
+        const dismiss = () => setPopover(null);
+        const handleOutsidePointer = (event: PointerEvent) => {
+            if (!(event.target instanceof Node)) return;
+            if (popover.trigger.contains(event.target) || popoverRef.current?.contains(event.target)) return;
+            dismiss();
+        };
+        const handleEscape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            dismiss();
+            popover.trigger.focus({ preventScroll: true });
+        };
+
+        document.addEventListener('pointerdown', handleOutsidePointer);
+        document.addEventListener('keydown', handleEscape);
+        window.addEventListener('resize', dismiss);
+        return () => {
+            document.removeEventListener('pointerdown', handleOutsidePointer);
+            document.removeEventListener('keydown', handleEscape);
+            window.removeEventListener('resize', dismiss);
+        };
+    }, [popover]);
+
+    useEffect(() => {
+        if (usesPopover) return;
 
         const activeParent = renderedMenu.find((item) =>
             getSubMenuItems(item).length > 0 && isMenuItemActive(item),
@@ -419,24 +454,24 @@ export default function Sidebar({
         return () => {
             cancelled = true;
         };
-    }, [getSubMenuItems, isMenuItemActive, renderedMenu, usesCollapsedBehavior]);
+    }, [getSubMenuItems, isMenuItemActive, renderedMenu, usesPopover]);
 
     const toggleMenuItem = (item: MenuItem) => {
         setOpenItems((prev) => (prev.includes(item.id) ? [] : [item.id]));
     };
 
-    const handleMenuClick = (item: MenuItem, event: React.MouseEvent) => {
-        const subItems = getSubMenuItems(item);
-        const hasSub = subItems.length > 0;
+    const handleMenuClick = (item: MenuItem, event: React.MouseEvent<HTMLButtonElement>) => {
+        const hasSub = getSubMenuItems(item).length > 0;
 
-        if (usesCollapsedBehavior && hasSub) {
-            event.stopPropagation();
-            const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-            setPopover({
-                top: rect.top,
-                title: item.text,
-                items: subItems,
-                parent: item,
+        if (usesPopover && hasSub) {
+            const trigger = event.currentTarget;
+            const rect = trigger.getBoundingClientRect();
+            setPopover(popover?.parent === item ? null : {
+                top: isDesktopTop ? rect.bottom + 8 : rect.top,
+                left: rect.left,
+                trigger,
+                siteId: currentEnv,
+                itemId: item.id,
             });
             return;
         }
@@ -494,7 +529,7 @@ export default function Sidebar({
 
         if (isDocumentMenuRoute(item.path)) {
             event.preventDefault();
-            window.location.href = item.path;
+            window.location.assign(item.path);
             return;
         }
 
@@ -509,9 +544,75 @@ export default function Sidebar({
     const homePath = getSiteHomePath(currentSite, siteData);
     const sidebarToggleLabel = isMobileViewport ? '메뉴 닫기' : isCollapsed ? '메뉴 펼치기' : '메뉴 접기';
 
+    function renderSubMenu(items: MenuItem[], insidePopover: boolean): React.ReactNode {
+        return items.map((item) => {
+            if (item.type === 'divider') {
+                return <li key={item.id} className="menu-divider" aria-hidden="true" />;
+            }
+
+            const children = getSubMenuItems(item);
+            const isCurrentPage = isMenuRouteActive(item, pathname);
+            return (
+                <li key={item.id} className={`sub-nav-item ${isCurrentPage ? 'active' : ''}`}>
+                    {item.path ? (
+                        <Link
+                            href={item.path}
+                            prefetch={item.external || isDocumentMenuRoute(item.path) || isCompanyMenuRoute(item.path) ? false : null}
+                            className={insidePopover ? 'popover-link' : undefined}
+                            aria-current={isCurrentPage ? 'page' : undefined}
+                            onMouseEnter={() => prefetchMenuItem(item)}
+                            onFocus={() => prefetchMenuItem(item)}
+                            onPointerDown={() => prefetchMenuItemOnPointerDown(item)}
+                            onClick={(event) => handleAnchorMenuClick(item, event)}
+                        >
+                            {item.text}
+                        </Link>
+                    ) : (
+                        <span className="sub-nav-heading">{item.text}</span>
+                    )}
+                    {children.length > 0 && <ul className="submenu-branch">{renderSubMenu(children, insidePopover)}</ul>}
+                </li>
+            );
+        });
+    }
+
+    const popoverItems = popover ? getSubMenuItems(popover.parent) : [];
+    const menuPopover = popover && (
+        <div
+            id="site-navigation-submenu"
+            className="popover-card active"
+            ref={popoverRef}
+            style={{
+                top: popover.top,
+                left: isDesktopTop ? undefined : 'calc(var(--sb-collapsed) + 8px)',
+                '--top-menu-trigger-x': `${popover.left}px`,
+            } as React.CSSProperties}
+        >
+            {popover.parent.path && !collectMenuPaths(popoverItems).has(popover.parent.path) ? (
+                <Link
+                    href={popover.parent.path}
+                    prefetch={popover.parent.external || isDocumentMenuRoute(popover.parent.path) || isCompanyMenuRoute(popover.parent.path) ? false : null}
+                    className="popover-header popover-header-link"
+                    aria-current={popover.parent.path === pathname ? 'page' : undefined}
+                    onMouseEnter={() => prefetchMenuItem(popover.parent)}
+                    onFocus={() => prefetchMenuItem(popover.parent)}
+                    onPointerDown={() => prefetchMenuItemOnPointerDown(popover.parent)}
+                    onClick={(event) => handleAnchorMenuClick(popover.parent, event)}
+                >
+                    <span>{popover.parent.text}</span>
+                    <i className="fa-solid fa-arrow-right" aria-hidden="true" />
+                </Link>
+            ) : (
+                <div className="popover-header">{popover.parent.text}</div>
+            )}
+            <ul className="popover-list">{renderSubMenu(popoverItems, true)}</ul>
+        </div>
+    );
+
     return (
         <aside
             id="sidebar"
+            data-menu-placement={placement}
             className={`${isCollapsed ? 'collapsed' : ''} ${isMobileOpen ? 'mobile-open' : ''}`}
             role={isMobileViewport ? 'dialog' : undefined}
             aria-label={isMobileViewport ? '주 메뉴' : undefined}
@@ -564,7 +665,13 @@ export default function Sidebar({
             </Link>
             </div>
 
-            <div className="menu-container">
+            <nav
+                className="menu-container"
+                aria-label="사이트 메뉴"
+                onScroll={isDesktopTop && popover ? () => {
+                    if (Math.abs(popover.trigger.getBoundingClientRect().left - popover.left) > 1) setPopover(null);
+                } : undefined}
+            >
                 <ul className="nav-list">
                     {renderedMenu.map((item) => {
                         if (item.type === 'divider') {
@@ -580,6 +687,7 @@ export default function Sidebar({
                         const subItems = getSubMenuItems(item);
                         const hasSub = subItems.length > 0;
                         const isOpen = openItems.includes(item.id);
+                        const isPopoverOpen = popover?.parent === item;
                         const isActive = isMenuItemActive(item);
                         const iconName = item.icon || (item.type === 'folder' ? 'folder' : 'link');
 
@@ -594,14 +702,17 @@ export default function Sidebar({
                                             onMouseEnter={() => prefetchMenuItem(item)}
                                             onFocus={() => prefetchMenuItem(item)}
                                             title={usesCollapsedBehavior ? item.text : undefined}
+                                            aria-expanded={usesPopover ? isPopoverOpen : undefined}
+                                            aria-controls={isPopoverOpen ? 'site-navigation-submenu' : undefined}
                                         >
-                                            <span className="nav-icon">
+                                            <span className="nav-icon" aria-hidden="true">
                                                 <i className={`fa-solid fa-${iconName}`}></i>
                                             </span>
                                             <span className="nav-label">{item.text}</span>
+                                            {isDesktopTop && <i className="fa-solid fa-chevron-down top-menu-caret" aria-hidden="true" />}
                                         </button>
 
-                                        {!usesCollapsedBehavior && (
+                                        {!usesPopover && (
                                             <button
                                                 type="button"
                                                 className="nav-toggle"
@@ -609,7 +720,7 @@ export default function Sidebar({
                                                 aria-label={`${item.text} 하위 메뉴 ${isOpen ? '접기' : '펼치기'}`}
                                                 aria-expanded={isOpen}
                                             >
-                                                <i className="fa-solid fa-chevron-right nav-arrow"></i>
+                                                <i className="fa-solid fa-chevron-right nav-arrow" aria-hidden="true" />
                                             </button>
                                         )}
                                     </div>
@@ -620,7 +731,7 @@ export default function Sidebar({
                                         onClick={(event) => handleAnchorMenuClick(item, event)}
                                         title={usesCollapsedBehavior ? item.text : undefined}
                                     >
-                                        <span className="nav-icon">
+                                        <span className="nav-icon" aria-hidden="true">
                                             <i className={`fa-solid fa-${iconName}`}></i>
                                         </span>
                                         <span className="nav-label">{item.text}</span>
@@ -637,85 +748,25 @@ export default function Sidebar({
                                         onPointerDown={() => prefetchMenuItemOnPointerDown(item)}
                                         title={usesCollapsedBehavior ? item.text : undefined}
                                     >
-                                        <span className="nav-icon">
+                                        <span className="nav-icon" aria-hidden="true">
                                             <i className={`fa-solid fa-${iconName}`}></i>
                                         </span>
                                         <span className="nav-label">{item.text}</span>
                                     </Link>
                                 )}
 
-                                {hasSub && !usesCollapsedBehavior && isOpen && (
+                                {isDesktopTop && isPopoverOpen && menuPopover}
+                                {hasSub && !usesPopover && isOpen && (
                                     <ul className="sub-nav">
-                                        {subItems.map((sub) => (
-                                            <li key={sub.id} className={`sub-nav-item ${isMenuItemActive(sub) ? 'active' : ''}`}>
-                                                <Link
-                                                    href={getMenuItemHref(sub)}
-                                                    prefetch={sub.external || isDocumentMenuRoute(sub.path) ? false : null}
-                                                    className={sub.path === pathname ? 'active' : ''}
-                                                    aria-current={sub.path === pathname ? 'page' : undefined}
-                                                    onMouseEnter={() => prefetchMenuItem(sub)}
-                                                    onFocus={() => prefetchMenuItem(sub)}
-                                                    onPointerDown={() => prefetchMenuItemOnPointerDown(sub)}
-                                                    onClick={(event) => handleAnchorMenuClick(sub, event)}
-                                                >
-                                                    {sub.text}
-                                                </Link>
-                                            </li>
-                                        ))}
+                                        {renderSubMenu(subItems, false)}
                                     </ul>
                                 )}
                             </li>
                         );
                     })}
                 </ul>
-            </div>
-
-            <div
-                className={`popover-card ${popover ? 'active' : ''}`}
-                style={{
-                    top: popover?.top,
-                    left: 'calc(var(--sb-collapsed) + 8px)',
-                    display: popover ? 'block' : 'none'
-                }}
-            >
-                {popover && (
-                    <>
-                        {popover.parent.path ? (
-                            <Link
-                                href={getMenuItemHref(popover.parent)}
-                                prefetch={popover.parent.external || isDocumentMenuRoute(popover.parent.path) ? false : null}
-                                className="popover-header popover-header-link"
-                                aria-current={popover.parent.path === pathname ? 'page' : undefined}
-                                onMouseEnter={() => prefetchMenuItem(popover.parent)}
-                                onFocus={() => prefetchMenuItem(popover.parent)}
-                                onPointerDown={() => prefetchMenuItemOnPointerDown(popover.parent)}
-                                onClick={(event) => handleAnchorMenuClick(popover.parent, event)}
-                            >
-                                <span>{popover.title}</span>
-                                <i className="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
-                            </Link>
-                        ) : (
-                            <div className="popover-header">{popover.title}</div>
-                        )}
-
-                        {popover.items.map((subItem) => (
-                            <Link
-                                key={subItem.id}
-                                href={getMenuItemHref(subItem)}
-                                prefetch={subItem.external || isDocumentMenuRoute(subItem.path) ? false : null}
-                                className="popover-link"
-                                aria-current={subItem.path === pathname ? 'page' : undefined}
-                                onMouseEnter={() => prefetchMenuItem(subItem)}
-                                onFocus={() => prefetchMenuItem(subItem)}
-                                onPointerDown={() => prefetchMenuItemOnPointerDown(subItem)}
-                                onClick={(event) => handleAnchorMenuClick(subItem, event)}
-                            >
-                                {subItem.text}
-                            </Link>
-                        ))}
-                    </>
-                )}
-            </div>
+            </nav>
+            {!isDesktopTop && menuPopover}
         </aside>
     );
 }

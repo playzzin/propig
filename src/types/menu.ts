@@ -21,10 +21,13 @@ export interface SiteData {
   name: string;
   icon: string;
   color?: string;
+  menuPlacement?: MenuPlacement;
   menu: MenuItem[];
   trash: MenuItem[];
   positions?: Position[];
 }
+
+export type MenuPlacement = 'left' | 'top';
 
 export interface EditHistory {
   state: SiteDataType;

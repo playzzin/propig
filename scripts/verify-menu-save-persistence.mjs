@@ -79,7 +79,10 @@ function load(filename) {
 const service = load(path.join(root, 'src/services/menuService.ts')).menuService;
 const baseline = service.getDefaultSites();
 service.allSitesCache = clone(baseline);
-const candidate = clone(baseline); candidate.corp.name = 'isolated edited corp';
+const candidate = clone(baseline);
+candidate.corp.name = 'isolated edited corp';
+candidate.corp.menuPlacement = 'left';
+candidate.blog.menuPlacement = 'top';
 let release;
 responder = () => new Promise(resolve => { release = resolve; });
 const pending = service.saveAllSites(candidate);
@@ -88,6 +91,8 @@ assert.notEqual(service.getCachedSites().corp.name, candidate.corp.name, 'no cac
 assert.equal(local.size, 0, 'no local commit before ACK');
 release({ ok: true, json: async () => ({ ok: true }) }); await pending;
 assert.equal(service.getCachedSites().corp.name, candidate.corp.name);
+assert.equal(service.getCachedSites().corp.menuPlacement, 'left');
+assert.equal(JSON.parse(local.get('advanced_menu_manager_data')).blog.menuPlacement, 'top');
 const confirmed = JSON.stringify(service.getCachedSites());
 const localConfirmed = Array.from(local.entries());
 for (const failure of [
@@ -123,6 +128,13 @@ responder = async () => ({ ok: true, json: async () => ({ ok: true }) });
 await service.saveAllSites(baseline);
 assert.equal(service.getCachedSites().corp.name, baseline.corp.name, 'retry commits');
 
+const { getSiteMenuPlacement, MENU_SETTINGS_VERSION } = load(path.join(root, 'src/constants/menuSettingsContract.ts'));
+const reloaded = service.parseRemoteSnapshot({ sites: candidate, version: MENU_SETTINGS_VERSION });
+assert.equal(getSiteMenuPlacement('corp', baseline.corp), 'top');
+assert.equal(getSiteMenuPlacement('corp', reloaded.corp), 'left');
+assert.equal(getSiteMenuPlacement('blog', reloaded.blog), 'top');
+assert.equal(getSiteMenuPlacement('custom', site('custom')), 'left');
+
 // Execute actual Next route and actual auth resolver; only token verification,
 // Firestore IO and audit sink are isolated. No production credentials or writes.
 const { PUT } = load(path.join(root, 'src/app/api/admin/menu-sites/route.ts'));
@@ -135,9 +147,13 @@ tokenRole = 'user'; assert.equal((await PUT(request({ sites: candidate }))).stat
 tokenRole = 'invalid'; assert.equal((await PUT(request({ sites: candidate }))).status, 401);
 assert.equal(writeCount, 0);
 tokenRole = 'admin'; assert.equal((await PUT(request({ sites: { broken: 4 } }))).status, 400);
+assert.equal((await PUT(request({ sites: { corp: { ...site('broken'), menuPlacement: 'right' } } }))).status, 400);
+assert.equal(writeCount, 0);
 const saved = await PUT(request({ sites: candidate }));
 assert.equal(saved.status, 200); assert.equal((await saved.json()).ok, true);
 assert.equal(stored.sites.obsolete, undefined, 'deleted modes do not revive via recursive merge');
+assert.equal(stored.sites.corp.menuPlacement, 'left');
+assert.equal(stored.sites.blog.menuPlacement, 'top');
 assert.equal(stored.unrelated, 'preserved'); assert.equal(stored.updatedBy, 'isolated-fixture-user');
 assert.equal(logs.length, 1);
 tokenRole = 'menu-manager';

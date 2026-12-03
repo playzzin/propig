@@ -6,6 +6,7 @@ import { useDashboardBrand } from '@/app/propig/_lib/dashboardBrand';
 import { getCorpPageByPath } from '@/constants/corpPages';
 import { isDashboardStyleCorpPath } from '@/constants/dashboardStyleCorpRoutes';
 import { MENU_PAGE_OPTIONS } from '@/constants/menuPages';
+import { getSiteMenuPlacement } from '@/constants/menuSettingsContract';
 import { useMenuContext } from '@/contexts/MenuContext';
 import type { MenuItem } from '@/types/menu';
 import DynamicFavicon from './DynamicFavicon';
@@ -256,6 +257,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const { currentSite, filteredMenu, siteData } = useMenuContext();
   const dashboardBrand = useDashboardBrand();
   const siteName = currentSite === 'shop' ? dashboardBrand : siteData[currentSite]?.name || currentSite.toUpperCase();
+  const menuPlacement = getSiteMenuPlacement(currentSite, siteData[currentSite]);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(false);
@@ -353,7 +355,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const closeMobileSidebar = () => setIsMobileSidebarOpen(false);
 
   return (
-    <div className="app-wrapper" style={{ display: 'flex', width: '100vw', height: '100vh' }}>
+    <div className="app-wrapper" data-menu-placement={menuPlacement} style={{ display: 'flex', width: '100vw', height: '100vh' }}>
       <DynamicFavicon />
 
       {isMobileSidebarOpen ? (
@@ -368,7 +370,8 @@ export function AppLayout({ children }: AppLayoutProps) {
       <Sidebar
         currentEnv={currentSite}
         siteName={siteName}
-        isCollapsed={isSidebarCollapsed}
+        placement={menuPlacement}
+        isCollapsed={menuPlacement === 'left' && isSidebarCollapsed}
         isMobileOpen={isMobileSidebarOpen}
         isMobileViewport={isMobileViewport}
         closeMobileSidebar={closeMobileSidebar}
