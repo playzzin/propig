@@ -96,7 +96,7 @@ internal static partial class WidgetSessionChecks
         Check(Directory.Exists(Path.Combine(AppContext.BaseDirectory, "WidgetWeb")), "Stage the actual packaged editor pages.");
         var layout = new WidgetLayoutStore(directory, null);
         var entries = memoOnly ? [WidgetEntry.ById("memo")!] : account
-            ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "market", "mirabox", "mirabox-n4", "bucket" }
+            ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "market", "mirabox", "mirabox-n4" }
                 .Select(id => WidgetEntry.ById(id)!).ToArray()
             : WidgetEntry.All.Where(entry => !entry.IsFullScreenTool && entry.CanOpen(null)).ToArray();
         var noteIds = memoOnly ? Enumerable.Range(1, 9).Select(i => $"benchmark-note-{i}").ToArray() : [];
@@ -185,14 +185,14 @@ internal static partial class WidgetSessionChecks
                                         "memo" => "!!document.querySelector('[data-memo-heading]') && !!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='새 메모'&&!b.disabled)",
                                         "todo" => "!!document.querySelector('form[aria-label=\"오늘 할 일 추가\"] input:not(:disabled)')",
                                         "calendar" or "market" => "!!document.querySelector('[data-resident-fixture]')",
-                                        "habit-daily" or "bucket" => "window.residentWorkspaceReady === true",
+                                        "habit-daily" => "window.residentWorkspaceReady === true",
                                         _ when id != null && noteIds.Contains(id) => "!!document.querySelector('textarea[data-memo-editor]')",
                                         _ => null
                                     };
                                     if (condition == null || await core.ExecuteScriptAsync(condition).WaitAsync(TimeSpan.FromSeconds(3)) != "true")
                                         continue;
                                 }
-                                else if ((id is "memo" or "market" or "bucket" || id != null && noteIds.Contains(id)) &&
+                                else if ((id is "memo" or "market" || id != null && noteIds.Contains(id)) &&
                                     nativeContent?.GetType().GetProperty("IsReady",
                                         System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(nativeContent) is not true)
                                     continue;
@@ -215,7 +215,7 @@ internal static partial class WidgetSessionChecks
                             Check(first.Length == ordered.Length && first.Zip(ordered).All(pair =>
                                 pair.First.Id == pair.Second.Id && pair.First.Bounds.SequenceEqual(pair.Second.Bounds) &&
                                 pair.First.Display == pair.Second.Display && pair.First.Dpi == pair.Second.Dpi),
-                                "The same ten widget rectangles must restore on their original displays and DPI.");
+                                "The same widget rectangles must restore on their original displays and DPI.");
                         }
                         else File.WriteAllText(Path.Combine(directory, "benchmark-bounds.json"), JsonSerializer.Serialize(ordered));
 
@@ -293,12 +293,11 @@ internal static partial class WidgetSessionChecks
         EventManager.RegisterClassHandler(typeof(WebView2), FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
         {
             var view = (WebView2)sender;
-            if (Window.GetWindow(view) is not ProPigWindow { SurfaceName: "달력" or "국내 증시" or "버킷리스트" or "습관 트래커" } window) return;
+            if (Window.GetWindow(view) is not ProPigWindow { SurfaceName: "달력" or "국내 증시" or "습관 트래커" } window) return;
             var uri = FirebaseHabits.WebOrigin + (window.SurfaceName switch
             {
                 "달력" => "/propig/desktop/pc-widgets?public=calendar",
                 "습관 트래커" => "/propig/desktop/menu?widget=habit-daily",
-                "버킷리스트" => "/propig/desktop/menu?widget=bucket",
                 _ => "/propig/desktop/market"
             });
             view.CoreWebView2InitializationCompleted += (_, initialization) =>
@@ -310,7 +309,7 @@ internal static partial class WidgetSessionChecks
                 {
                     if (request.Request.Uri != uri) return;
                     var html = "<!doctype html><meta charset=utf-8><main data-resident-fixture>Offline timing fixture</main>";
-                    if (window.SurfaceName is "버킷리스트" or "습관 트래커") html += """
+                    if (window.SurfaceName == "습관 트래커") html += """
                         <script>
                         const requestId = crypto.randomUUID();
                         chrome.webview.addEventListener('message', ({data}) => {

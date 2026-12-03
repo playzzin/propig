@@ -133,6 +133,7 @@ internal static class WindowsControlPlanning
         {
             // The request slot and version belong to the retired copy. Firestore acknowledges only that ID.
             if (WidgetEntry.IsLegacyHabitId(widgetId)) throw new ControlRejected("conflict");
+            if (widgetId == WidgetEntry.RetiredBucketId) throw new ControlRejected("unsupported");
             if (widgetId == null || WidgetEntry.ById(widgetId) is not { } entry ||
                 !copies.TryGetValue(widgetId, out var copy) ||
                 layout.OpenWidgets.GetValueOrDefault(uid)?.Contains(widgetId) != true ||
@@ -176,6 +177,7 @@ internal static class WindowsControlPlanning
                 }))
                 {
                     var type = row.Text("type");
+                    if (type == WidgetEntry.RetiredBucketId) continue;
                     if (type == null || WidgetEntry.ById(type) is not { } entry || !entry.CanOpen(uid))
                         throw new ControlRejected("unsupported");
                     var id = entry.Id;
@@ -212,6 +214,12 @@ internal static class WindowsControlPlanning
                     Add(id, next);
                 }
 
+                if (placements.Count == 0 && presetRows.Count > 0)
+                    throw new ControlRejected("unsupported");
+
+                // A pending preset can resume before the next ordinary device report.
+                foreach (var id in copies.Keys.Where(id => id == WidgetEntry.RetiredBucketId || WidgetEntry.IsLegacyHabitId(id)))
+                    Track(id);
                 open = placements.Keys.ToArray();
                 foreach (var old in WidgetEntry.ToRestore(layout, uid).Where(entry => !placements.ContainsKey(entry.Id)))
                 {
@@ -219,7 +227,7 @@ internal static class WindowsControlPlanning
                     Track(old.Id);
                 }
                 foreach (var id in before.Keys)
-                    if (layout.OpenWidgets.GetValueOrDefault(uid)?.Contains(id) == true &&
+                    if (WidgetEntry.ById(id)?.Id == id && layout.OpenWidgets.GetValueOrDefault(uid)?.Contains(id) == true &&
                         !MatchesLocalCopy(id))
                         throw new ControlRejected("conflict");
             }

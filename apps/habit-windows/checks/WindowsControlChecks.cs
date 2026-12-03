@@ -274,9 +274,18 @@ internal static class WindowsControlChecks
             ["target"] = "widget", ["widgetId"] = id, ["baseVersion"] = 1, ["changes"] = new JsonObject { ["opacity"] = 75 },
         }), device, copies, layout, owner, displays, false, true);
         Reject(() => WidgetPlan("habit"), "conflict");
+        Reject(() => WidgetPlan("bucket"), "unsupported");
         Check(WidgetPlan("habit-daily").Placements["habit-daily"].Window.OpacityPercent == 75 &&
             habitPlacement.Window.OpacityPercent == 100, "An obsolete copy cannot modify the current tracker at the same version.");
-        Console.WriteLine("PASS Windows mixed DPI, absolute coordinates, removed display and combined validation.");
+        var retiredCopy = DeviceRegistry.Copy("bucket", habitPlacement);
+        copies["bucket"] = new("bucket", "", "", WindowsControlPlanning.CopyFields(retiredCopy, 4));
+        var retiredPreset = ApplyPreset(Row("bucket", 0.1), Row("habit-daily", 0.5), Row("clock", 0.2));
+        Check(retiredPreset.Open!.ToHashSet().SetEquals(["clock", "habit-daily"]) &&
+            !retiredPreset.Placements.ContainsKey("bucket") && retiredPreset.Versions["bucket"] == 4 &&
+            retiredPreset.Versions["habit"] == 1,
+            "A mixed preset keeps its current widgets and atomically removes versioned old copies.");
+        Reject(() => ApplyPreset(Row("bucket", 0.1)), "unsupported");
+        Console.WriteLine("PASS Windows mixed DPI, absolute coordinates, removed display, retired widget requests and legacy presets.");
     }
 
     private static void Reject(Action action, string reason)

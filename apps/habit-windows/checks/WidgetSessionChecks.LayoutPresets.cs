@@ -23,15 +23,19 @@ internal static partial class WidgetSessionChecks
             CheckPresetStorage(Directory.CreateDirectory(Path.Combine(root.FullName, "storage")).FullName);
             var legacy = Directory.CreateDirectory(Path.Combine(root.FullName, "legacy"));
             var old = Path.Combine(legacy.FullName, "widget.json");
-            const string legacyJson = """{"GuestWidgets":["clock"],"DesktopWidgets":{"Clock":{"Width":425,"Height":310}}}""";
+            const string legacyJson = """{"GuestWidgets":["clock","bucket"],"DesktopWidgets":{"Clock":{"Width":425,"Height":310},"Bucket":{"Width":300,"Height":310}}}""";
             File.WriteAllText(old, legacyJson);
+            var cache = Path.Combine(Directory.CreateDirectory(Path.Combine(legacy.FullName, "bucket-native-v1")).FullName, "legacy-cache.json");
+            const string retained = """{"Owner":"fixture","Snapshot":null}""";
+            File.WriteAllText(cache, retained);
             var skipped = Directory.CreateDirectory(Path.Combine(root.FullName, "skip"));
             var sample = Directory.CreateDirectory(Path.Combine(root.FullName, "sample"));
             var memos = Directory.CreateDirectory(Path.Combine(root.FullName, "memos"));
             void Run(string phase, DirectoryInfo profile, string options = "") => DesktopLayerChecks.RunOnFixtureDesktop(
                 $"--widget-session-live layout-{phase} \"{profile.FullName}\"{options}");
             Run("legacy", legacy);
-            Check(File.ReadAllText(old) == legacyJson, "Starter detection must leave the imported settings file intact.");
+            Check(File.ReadAllText(old) == legacyJson && File.ReadAllText(cache) == retained,
+                "The imported settings file and the bucket cache must remain intact.");
             Run("skip", skipped);
             Run("skipped-restart", skipped);
             Run("sample-switch", sample);
@@ -112,7 +116,10 @@ internal static partial class WidgetSessionChecks
                 Check(!StarterVisible() && legacyClock != null && Math.Abs(legacyClock.WidgetBounds.Width - 425) <= 1 &&
                     Math.Abs(legacyClock.WidgetBounds.Height - 310) <= 1,
                     $"Imported windows must reopen without offering first-run placement (starter={StarterVisible()}, bounds={legacyClock?.WidgetBounds}).");
-                Console.WriteLine("PASS isolated legacy startup preserves its clock and does not offer a sample.");
+                controller.ActivatePanel("bucket");
+                Check(Widgets().Count() == 1 && Find("clock") == legacyClock,
+                    "Restoring or activating the retired bucket target must leave the clock as the only open widget.");
+                Console.WriteLine("PASS isolated legacy startup preserves its clock and skips the retired bucket widget.");
                 return;
             case "layout-skip":
                 Check(StarterVisible() && !Widgets().Any(), "A fresh profile must offer an opt-in sample without opening any widget.");
@@ -322,7 +329,13 @@ internal static partial class WidgetSessionChecks
             ["clock"] = new(50, 70, 400, 300, new("saved-screen", 50, 70))
         });
         var before = oldPreset with { Name = WidgetLayoutPreset.PreviousName };
-        var replace = before with { Windows = new() { ["habit"] = new(100, 50, 320, 478, null) } };
+        var replace = before with { Windows = new()
+        {
+            ["habit"] = new(100, 50, 320, 478, null),
+            ["bucket"] = new(50, 50, 350, 450, null),
+        } };
+        var onlyBucket = new WidgetLayoutPreset("옛 버킷리스트", new() { ["bucket"] = replace.Windows["bucket"] });
+        Check(!onlyBucket.CanApply(null), "A retired-only preset cannot replace the active layout with an empty one.");
         store.ReadOrUpdate(layout =>
         {
             layout.GuestWidgets = ["clock"];

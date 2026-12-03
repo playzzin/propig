@@ -101,7 +101,6 @@ internal static class WidgetPresentation
         "sticky-notes" => [new("counts", "메모 개수"), new("shortcut", "단축키 안내")],
         "todo-planner" => [new("summary", "현재 보기 요약"), new("progress", "완료율 막대")],
         "habit-daily" => [new("metadata", "기록 방식과 목표")],
-        "bucket" => [new("dates", "항목별 날짜"), new("progress", "목표 달성률 막대")],
         "calculator" => [new("result", "마지막 계산 결과")],
         "bookmarks" => [new("view-switch", "목록·카드 보기 전환")],
         "guide" => [new("mobile", "휴대폰 위젯 안내"), new("features", "위젯과 연결 기능")],

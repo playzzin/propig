@@ -45,9 +45,10 @@ function compareHabitCopies(a: DeviceWidgetRecord, b: DeviceWidgetRecord) {
   return rank(a) - rank(b);
 }
 
-/** An older device can still report today's habit alongside the tracker. */
+/** The current Windows catalog, with a read-only fallback for an older tracker copy. */
 export function windowsWidgetCopies(widgets: readonly DeviceWidgetRecord[]): DeviceWidgetRecord[] {
-  const current = widgets.filter(widget => !isLegacyWindowsHabitWidget(widget));
+  const current = widgets.filter(widget =>
+    widget.id !== 'bucket' && widget.kind !== 'bucket' && !isLegacyWindowsHabitWidget(widget));
   if (!current.some(widget => widget.kind === HABIT_TRACKER_ID)) {
     const legacy = widgets.filter(isLegacyWindowsHabitWidget).sort(compareHabitCopies)[0];
     if (legacy) current.push(legacy);

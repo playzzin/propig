@@ -204,10 +204,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
                 e.Handled = true;
                 if (opensWebLinks && connected && firebase.Uid == AccountUid && IsWorkspacePage(core.Source) &&
                     e.IsUserInitiated && Uri.TryCreate(e.Uri, UriKind.Absolute, out var link) && link.Scheme is "http" or "https")
-                {
-                    try { Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true }); }
-                    catch (Win32Exception) { }
-                }
+                    OpenWebLink(link);
                 else if (surface == DesktopSurface.Market ? connected && IsWorkspacePage(core.Source) && marketBridge?.IsCurrent != false
                     : surface is DesktopSurface.Dashboard or DesktopSurface.Workspace)
                     PublicWidgetView.OpenMarketSource(e);
@@ -276,6 +273,12 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
     }
 
     // The dashboard switches menus in the loaded client. Require the exact entry for new documents and bridge sign-in.
+    private static void OpenWebLink(Uri link)
+    {
+        try { Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true }); }
+        catch (Win32Exception) { }
+    }
+
     private bool IsWorkspacePage(string? value) => WidgetWebHost.IsEntry(entry, value);
 
     // The habit tracker window switches between 기록·통계·관리·설명서 in place (desktop/menu/page.tsx listens).

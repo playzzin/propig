@@ -4162,7 +4162,7 @@ const AccordionState = styled.span<{ $open: boolean }>`
   }
 `;
 
-// 버킷 상태 색은 /bucket-list와 그뚠뎃 위젯과 같은 의미로 맞춘다: 계획=회색, 진행=파랑, 달성=초록.
+// 버킷 상태 색은 /bucket-list와 같은 의미로 맞춘다: 계획=회색, 진행=파랑, 달성=초록.
 const StatusPill = styled.button<{ $status: BucketStatus }>`
   background: ${({ $status }) =>
     $status === 'done' ? 'var(--accent-soft)' : $status === 'progress' ? 'rgba(143, 184, 255, 0.14)' : 'rgba(255, 255, 255, 0.06)'};

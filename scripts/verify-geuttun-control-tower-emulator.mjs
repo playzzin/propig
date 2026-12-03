@@ -325,6 +325,17 @@ try {
 
   // --- 6. Presets: create from layout, pin generation+version, later edits conflict ----------
   const pcWidgets = (await getDocs(collection(web, 'users', uid, 'devices', pcId, 'widgets'))).docs.map(entry => devices.readDeviceWidget(entry.id, entry.data()));
+  const fixtureCopy = (id, x, items) => ({ ...pcWidgets[0], id, kind: id, x, items });
+  const oldHabit = fixtureCopy('habit', 90, ['progress', 'habit-completed']);
+  const tracker = fixtureCopy('habit-daily', 240, ['metadata']);
+  const oldBucket = fixtureCopy('bucket', 480, ['dates']);
+  assert.deepEqual(control.windowsWidgetCopies([oldHabit, tracker, oldBucket]), [tracker]);
+  assert.deepEqual(control.windowsWidgetCopies([oldHabit, oldBucket]), [oldHabit], 'keep the legacy tracker only for read-only display');
+  const oldPreset = control.presetWidgetsFromLayout(displays, [oldHabit, oldBucket]);
+  assert.deepEqual(oldPreset.widgets.map(({ type, options }) => [type, options.items]), [['habit-daily', undefined]]);
+  const currentPreset = control.presetWidgetsFromLayout(displays, [oldHabit, oldBucket, tracker]);
+  assert.equal(currentPreset.skipped, 2);
+  assert.deepEqual(currentPreset.widgets, control.presetWidgetsFromLayout(displays, [tracker]).widgets);
   const built = control.presetWidgetsFromLayout(displays, pcWidgets);
   assert.equal(built.widgets.length, 3);
   assert.equal(built.skipped, 0);

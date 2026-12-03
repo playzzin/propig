@@ -10,7 +10,6 @@ namespace ProPig.Habits;
 
 internal sealed partial class HabitApp
 {
-    private readonly TaskCompletionSource initialWidgetSession = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly DesktopWidgetLayer widgetLayer = new();
     private readonly WidgetLayoutStore layoutStore;
     private DesktopLayout savedLayout = new();
@@ -78,7 +77,7 @@ internal sealed partial class HabitApp
                     restoring = firebase.Uid;
                     RestoreWindowsControlScope();
                     foreach (var entry in WidgetEntry.ToRestore(savedLayout, restoring)
-                        .Where(entry => entry.Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Usage or DesktopSurface.Bucket ||
+                        .Where(entry => entry.Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Usage ||
                             LocalPcWidgetView.Supports(entry.Surface)))
                         OpenDesktopWidget(entry.Surface!.Value, entry.Label, activate: false, restore: true);
                 });
@@ -86,7 +85,6 @@ internal sealed partial class HabitApp
             finally
             {
                 SessionRestored = true;
-                initialWidgetSession.TrySetResult();
                 if (!exiting)
                 {
                     if (restoring != null && restoring != firebase.Uid) SuspendAccountWidgets();
@@ -106,6 +104,7 @@ internal sealed partial class HabitApp
     internal async void ActivatePanel(string id)
     {
         if (id == "main") { ShowManager(); return; }
+        if (id == WidgetEntry.RetiredBucketId) return;
         if (!SessionRestored) { pendingPanel = id; ShowMain(); return; }
         var settingsEntry = PcWidgetWindows.SettingsEntry(id);
         if ((settingsEntry ?? WidgetEntry.ById(id)) is { } entry && entry.CanOpen(firebase.Uid))

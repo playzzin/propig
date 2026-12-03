@@ -15,7 +15,6 @@ const Dashboard = lazy(() => import('@/components/propig/PropigDashboard'));
 const Store = lazy(() => import('@/components/propig/PropigStore'));
 const MemoWorkspace = lazy(() => import('../../memos/page'));
 const TodoPlanner = lazy(() => import('@/components/todo-list/TodoListApp'));
-const BucketList = lazy(() => import('@/app/bucket-list/page'));
 const Calculator = lazy(() => import('@/components/propig/PropigCalculator'));
 const HabitTracker = lazy(() => import('@/components/habits/HabitTrackerApp'));
 const Bookmarks = lazy(() => import('@/app/bookmarks/page'));
@@ -73,7 +72,6 @@ const screens = {
   ),
   'memo-workspace': () => <MemoWorkspace />,
   'todo-planner': () => <TodoPlanner />,
-  bucket: () => <BucketList />,
   calculator: () => <Calculator />,
   habit: HabitScreen,
   'habit-daily': HabitScreen,

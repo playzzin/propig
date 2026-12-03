@@ -20,6 +20,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         ("habit-manual", "manual", "/habit-tracker/manual"),
     ];
     internal const string LegacyTodayHabitId = "habit";
+    internal const string RetiredBucketId = "bucket";
     internal static bool IsLegacyHabitId(string? id) => id == LegacyTodayHabitId || HabitViews.Any(view => view.Id == id);
     internal static bool IsHabitView(string? view) => view == "daily" || HabitViews.Any(item => item.View == view);
     internal WidgetEntry Canonical => HabitView == null ? this : this with { HabitView = null };
@@ -30,7 +31,6 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal string OpenActionLabel(bool open) => Label + (open ? " · 창 찾기" : " · 열기");
     internal static readonly WidgetEntry[] All = [
         new("todo", "빠른 할 일", DesktopSurface.Todo),
-        new("bucket", "버킷리스트", DesktopSurface.Bucket, "/bucket-list"),
         new("memo", "빠른 메모", DesktopSurface.Memo),
         new("todo-planner", "할 일 일정표 전체 보기", DesktopSurface.TodoPlanner, "/todo-list"),
         new("memo-workspace", "메모장 전체 보기", DesktopSurface.MemoWorkspace, "/propig/memos"),
@@ -46,9 +46,9 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     ];
 
     internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
-    internal bool IsFullScreenTool => UsesMenuPage && Id != "bucket";
+    internal bool IsFullScreenTool => UsesMenuPage;
     internal string Category => IsFullScreenTool ? "전체 화면 도구"
-        : Id is "todo" or "bucket" or "memo" ? "바탕화면 위젯 · 빠른 기록과 계획" : "바탕화면 위젯 · PC와 생활 정보";
+        : Id is "todo" or "memo" ? "바탕화면 위젯 · 빠른 기록과 계획" : "바탕화면 위젯 · PC와 생활 정보";
 
     internal static string SearchText(string value) => string.Concat(value.Where(c => !char.IsWhiteSpace(c)));
 

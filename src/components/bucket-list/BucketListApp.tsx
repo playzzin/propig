@@ -89,7 +89,7 @@ interface Tone {
   border: string;
 }
 
-/** 상태 색: 웹 카드와 그뚠뎃 위젯(NativeBucket.cs)이 같은 의미로 쓴다. 계획=회색, 진행=하늘, 달성=초록. */
+/** 상태 색: 버킷리스트와 대시보드 카드가 같은 의미로 쓴다. 계획=회색, 진행=하늘, 달성=초록. */
 const STATUS_TONE: Record<BucketStatus, Tone> = {
   planned: { dot: '#94a3b8', ink: '#cbd5e1', soft: 'rgba(148, 163, 184, 0.14)', border: 'rgba(148, 163, 184, 0.38)' },
   progress: { dot: '#38bdf8', ink: '#7dd3fc', soft: 'rgba(56, 189, 248, 0.15)', border: 'rgba(56, 189, 248, 0.45)' },

@@ -1117,7 +1117,7 @@ async function checkAccountAndBridge() {
     assert.equal(messages.length, 0, 'a normal page cannot send native requests');
     const everyday = view.root.findByProps({ 'aria-labelledby': 'everyday-widgets-title' });
     assert.deepEqual(everyday.findAllByType('a').map(link => link.props.href), [
-      'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:bucket', 'propig-widgets:memo',
+      'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:memo',
       'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit-daily',
     ], 'the PC widget page launches each independent everyday widget');
     const settingsLink = label => view.root.findByProps({ 'aria-label': `${label} Windows 위젯 설정` });
@@ -1605,7 +1605,7 @@ async function checkMenuWidgets(store) {
   const screenModules = {
     dashboard: '@/components/propig/PropigDashboard', store: '@/components/propig/PropigStore',
     'memo-workspace': '../../memos/page', 'todo-planner': '@/components/todo-list/TodoListApp',
-    bucket: '@/app/bucket-list/page', bookmarks: '@/app/bookmarks/page',
+    bookmarks: '@/app/bookmarks/page',
     'sticky-notes': '@/app/sticky-notes/page', guide: '../../about/WidgetGuide', habit: '@/components/habits/HabitTrackerApp',
   };
   const screens = Object.fromEntries(Object.entries(screenModules).map(([id, file]) => [
@@ -1650,7 +1650,7 @@ async function checkMenuWidgets(store) {
     assert.match(renderedText(view.root), /Windows 앱에서 열어/);
     window.crypto = require('node:crypto').webcrypto;
     window.chrome = { webview: bridge };
-    for (const id of ['', 'unknown', '__proto__', 'dock/share-on']) {
+    for (const id of ['', 'unknown', '__proto__', 'dock/share-on', 'bucket']) {
       await open(id);
       assert.equal(view.root.findAllByType('output').length, 0);
       assert.equal(messages.length, 0, 'unregistered screen IDs cannot start an authenticated session');

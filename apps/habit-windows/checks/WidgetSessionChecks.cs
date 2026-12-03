@@ -247,6 +247,9 @@ internal static partial class WidgetSessionChecks
             WidgetEntry.ForMenu("/propig/memos")?.Id == "memo-workspace" && WidgetEntry.ForMenu("/todo-list")?.Id == "todo-planner" &&
             WidgetEntry.ForMenu("/habit-tracker")?.Id == "habit-daily", "Detach the full menu without replacing its quick widget.");
         CheckHabitTrackerWindow();
+        Check(WidgetEntry.ById("bucket") == null && WidgetEntry.ForMenu("/bucket-list") == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:bucket"]) == null,
+            "The retired PC bucket widget has no catalog, protocol or detach target.");
         Check(WidgetEntry.ForMenu("/propig/pc-widgets", "dock/restart")?.Id == "system" &&
             WidgetEntry.FromDashboardUrl("https://example.com/todo-list") == null &&
             WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/admin") == null &&
@@ -1822,7 +1825,7 @@ internal static partial class WidgetSessionChecks
             if (account)
             {
                 var everyday = listed.Where(entry => entry.Category == "바탕화면 위젯 · 빠른 기록과 계획").ToArray();
-                Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo", "bucket", "memo"]),
+                Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo", "memo"]),
                     "The Windows catalog must list the everyday widgets in order.");
                 foreach (var entry in everyday)
                 {
