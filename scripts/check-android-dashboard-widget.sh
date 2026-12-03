@@ -49,11 +49,14 @@ run_test() {
 # TEMPORARY (remove before merge): put the lock screen up before each of the first three tests so the host test's
 # keyguard dismissal path runs on this API 30 emulator, and show the keyguard state before and after.
 lock_screen() {
-  "${device[@]}" shell input keyevent KEYCODE_SLEEP
-  sleep 2
+  echo "lock screen disabled setting: $("${device[@]}" shell locksettings get-disabled | tr -d '\r')"
+  "${device[@]}" shell locksettings set-disabled false || true
+  "${device[@]}" shell input keyevent KEYCODE_POWER
+  sleep 4
   "${device[@]}" shell input keyevent KEYCODE_WAKEUP
-  sleep 2
+  sleep 3
   echo "keyguard before the test: $("${device[@]}" shell dumpsys activity activities | grep -m1 -o 'mKeyguardShowing=[a-z]*' | tr -d '\r')"
+  "${device[@]}" shell dumpsys window | grep -iE 'keyguard|lockscreen' | head -5 || true
 }
 keyguard_after() {
   echo "keyguard after the test: $("${device[@]}" shell dumpsys activity activities | grep -m1 -o 'mKeyguardShowing=[a-z]*' | tr -d '\r')"
