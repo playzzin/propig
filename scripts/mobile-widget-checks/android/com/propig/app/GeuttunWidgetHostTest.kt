@@ -101,22 +101,46 @@ class GeuttunWidgetHostTest {
         assertTrue("the widget host runs in touch mode like a launcher", touchMode)
         // The first test after a cold boot sometimes found its host activity not on screen: the widgets drew (the
         // header had the right count) but nothing was shown and the list laid out no rows. A lock screen still up
-        // after boot would do that, so dismiss an insecure one, then wait until the host is shown, as on a launcher;
-        // if it never is, the failure names the window focus and keyguard state.
+        // after boot does that. Wait until the lock screen is gone (KeyguardManager) and the host window is shown and
+        // has focus, as a launcher on an unlocked phone; an insecure lock screen is dismissed on the way.
+        awaitUnlockedFocusedHost()
+    }
+
+    private fun report(line: String) =
+        instrumentation.sendStatus(7, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "widget host: $line\n") })
+
+    private fun awaitUnlockedFocusedHost() {
         val keyguard = context.getSystemService(KeyguardManager::class.java)
-        if (keyguard.isKeyguardLocked) {
-            instrumentation.sendStatus(7, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "widget host: lock screen was up; dismissing it\n") })
-            instrumentation.runOnMainSync { keyguard.requestDismissKeyguard(activity, null) }
-        }
-        waitUntil("the widget host activity is on screen", {
+        var requests = 0
+        var lastRequest = 0L
+        waitUntil("the widget host is unlocked, shown and focused", {
             var state = ""
             instrumentation.runOnMainSync { state = "shown=${mount.isShown} focus=${activity.hasWindowFocus()}" }
-            "$state keyguardLocked=${keyguard.isKeyguardLocked}"
+            "$state keyguardLocked=${keyguard.isKeyguardLocked} dismissRequests=$requests"
         }) {
-            var shown = false
-            instrumentation.runOnMainSync { shown = mount.isShown }
-            shown
+            val locked = keyguard.isKeyguardLocked
+            if (locked && SystemClock.elapsedRealtime() - lastRequest > 5_000) {
+                requests++
+                lastRequest = SystemClock.elapsedRealtime()
+                report("lock screen is up; dismissing it (request $requests)")
+                instrumentation.runOnMainSync {
+                    keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
+                        override fun onDismissSucceeded() = report("lock screen dismissal succeeded")
+                        override fun onDismissError() = report("lock screen dismissal failed")
+                        override fun onDismissCancelled() = report("lock screen dismissal cancelled")
+                    })
+                }
+                // If the activity request did not clear it, ask the window manager directly (shell privileges).
+                if (requests > 1) {
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                        instrumentation.uiAutomation.executeShellCommand("wm dismiss-keyguard")).use { it.readBytes() }
+                }
+            }
+            var ready = false
+            instrumentation.runOnMainSync { ready = mount.isShown && activity.hasWindowFocus() }
+            ready && !locked
         }
+        if (requests > 0) report("lock screen gone after $requests request(s); host shown and focused")
     }
 
     private val realClock = WidgetGraph.clock
