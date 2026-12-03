@@ -424,12 +424,17 @@ export default function DeviceDetail() {
     setSelected(id);
     setLayoutOpen(true);
     setLocateSeq(value => value + 1);
-    // The minimap may open (phones) and switch to the widget's screen before it can take focus.
-    window.setTimeout(() => {
+    // The minimap may first open (phones) and switch to the screen the widget is drawn on; focus moves
+    // to the rendered widget as soon as it is there (up to about a second).
+    let frames = 0;
+    const focusShape = () => {
       const shape = document.querySelector<SVGGElement>(`svg[role="group"] g[data-widget-id="${CSS.escape(id)}"]`);
-      shape?.closest('section')?.scrollIntoView({ block: 'start' });
-      shape?.focus({ preventScroll: true });
-    }, 60);
+      if (shape) {
+        shape.closest('section')?.scrollIntoView({ block: 'start' });
+        shape.focus({ preventScroll: true });
+      } else if (frames++ < 60) window.requestAnimationFrame(focusShape);
+    };
+    window.requestAnimationFrame(focusShape);
   };
   // The summary counts device, preset and widget requests, so it opens the history filtered the same way.
   const showFailed = () => {

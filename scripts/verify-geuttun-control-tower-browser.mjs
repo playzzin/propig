@@ -1556,6 +1556,35 @@ try {
     await rejectChangeRequest(owner3, rUid, rId, refusedMove.requestId, 'conflict');
     // A move to another screen, not yet applied (review 181-5).
     await submitChangeRequest(owner3, rUid, rId, { target: 'widget', widgetId: 'memo', baseVersion: 1, changes: { monitor: 'DISPLAY1', x: 500, y: 300 } });
+    // Review 181-8: a pending move to x 1700 DIP on a 2560 px (125%) DISPLAY1, which then reports 1600 × 900;
+    // DISPLAY3 to its right now starts at 1600. 그뚠뎃 would pull the move back to x 940 on DISPLAY1.
+    const resId = hexId();
+    const resRef = doc(owner3, 'users', rUid, 'devices', resId);
+    {
+      const res = writeBatch(owner3);
+      res.set(resRef, device('windows', { reportedName: 'QA-RES-PC', widgetCount: 2, displayCount: 3 }));
+      const screen = (id, name, primary, x, width, height, workHeight, scale) => res.set(doc(resRef, 'displays', id), {
+        schemaVersion: 1, name, primary, bounds: { x, y: 0, width, height }, workArea: { x, y: 0, width, height: workHeight }, scale, updatedAt: serverTimestamp(),
+      });
+      screen('scr-res-left-01', 'DISPLAY2', false, -1920, 1920, 1080, 1040, 1);
+      screen('scr-res-main-02', 'DISPLAY1', true, 0, 2560, 1440, 1392, 1.25);
+      screen('scr-res-right-3', 'DISPLAY3', false, 2560, 1920, 1080, 1040, 1);
+      res.set(doc(resRef, 'widgets', 'system'), widget({ kind: 'system', monitor: 'DISPLAY2', x: 60, y: 60, width: 340, height: 260, items: [] }));
+      res.set(doc(resRef, 'widgets', 'clock'), widget({ monitor: 'DISPLAY3', x: 40, y: 40, width: 320, height: 240 }));
+      await res.commit();
+      await submitChangeRequest(owner3, rUid, resId, { target: 'widget', widgetId: 'system', baseVersion: 1, changes: { monitor: 'DISPLAY1', x: 1700, y: 100 } });
+      // The resolution drops before the move is applied.
+      const smaller = writeBatch(owner3);
+      smaller.set(doc(resRef, 'displays', 'scr-res-main-02'), {
+        schemaVersion: 1, name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 1600, height: 900 },
+        workArea: { x: 0, y: 0, width: 1600, height: 860 }, scale: 1.25, updatedAt: serverTimestamp(),
+      });
+      smaller.set(doc(resRef, 'displays', 'scr-res-right-3'), {
+        schemaVersion: 1, name: 'DISPLAY3', primary: false, bounds: { x: 1600, y: 0, width: 1920, height: 1080 },
+        workArea: { x: 1600, y: 0, width: 1920, height: 1040 }, scale: 1, updatedAt: serverTimestamp(),
+      });
+      await smaller.commit();
+    }
     // Codex's portrait-caption setup: left DISPLAY2 100%, centre DISPLAY1 2560×1440 at 125%, right portrait
     // DISPLAY3 at (2560, -200) 1080×1920 100%; work areas 1040, 1392 and 1872 px high.
     const capId = hexId();
@@ -1725,7 +1754,31 @@ try {
         assert.equal(resized.x, stepped.x, 'the handle did not move x');
       });
 
-            await check('review 181-2: the options sheet keeps keyboard focus inside and returns it to the card or the ⋯ button', async () => {
+            await check('review 181-8: after a screen got smaller, 배치에서 보기 opens the screen the fitted request is drawn on and focuses it', async () => {
+        await page.goto(detail(resId), { waitUntil: 'domcontentloaded' }); await settled(page);
+        await page.getByRole('heading', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+        await page.getByRole('button', { name: '배치 편집' }).click();
+        const picker = page.getByRole('group', { name: '화면 고르기' });
+        await picker.waitFor();
+        // Named by position: 왼쪽 DISPLAY2, 가운데 DISPLAY1, 오른쪽 DISPLAY3.
+        await picker.getByRole('button', { name: '왼쪽 모니터' }).click();
+        await page.getByRole('button', { name: '시스템 정보 더 보기' }).click();
+        await page.getByRole('menuitem', { name: '배치에서 보기' }).click();
+        await page.waitForFunction(() => document.activeElement?.getAttribute('data-widget-id') === 'system', null, { timeout: 5_000 })
+          .catch(() => {});
+        assert.equal(await picker.getByRole('button', { name: '가운데 모니터' }).getAttribute('aria-pressed'), 'true', 'the centre screen (DISPLAY1, where the fitted request is) is shown');
+        assert.equal((await activeInfo(page)).widget, 'system', 'focus is on the rendered system widget, not left on the ⋯ button');
+        const svg = page.locator('svg[role="group"]');
+        const outline = svg.locator('g[data-widget-id="system"] rect[class*="targetRect"]');
+        const drawn = await outline.evaluate(element => Number(element.getAttribute('x')));
+        // x 940 DIP at 125% on a screen starting at 0: 1175 physical px.
+        assert.ok(Math.abs(drawn - 1175) < 1, `the request is drawn where 그뚠뎃 would put it (x ${drawn / 1.25} DIP)`);
+        const frame = await svg.boundingBox();
+        const box = await outline.boundingBox();
+        assert.ok(box.x >= frame.x - 1 && box.x + box.width <= frame.x + frame.width + 1, 'the fitted request is inside the shown screen');
+      });
+
+      await check('review 181-2: the options sheet keeps keyboard focus inside and returns it to the card or the ⋯ button', async () => {
         await open();
         await cardButton(page, '시계·날씨').click();
         const sheet = page.getByRole('dialog', { name: '위젯 옵션' });

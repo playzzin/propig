@@ -16,7 +16,7 @@ import type { DeviceDisplay, DeviceRect, DeviceWidgetRecord } from '@/lib/geuttu
 import { STATUS_WORDS, isOpen, sendWidgetRequest, statusToneOf, submitErrorText } from '../../controlUi';
 import { screenNames } from './placementWords';
 import { widgetLabels } from '../deviceUi';
-import { keyEdit, moveEdit, resizeEdit } from './minimapEdits';
+import { keyEdit, moveEdit, resizeEdit, screenAtRect } from './minimapEdits';
 import { placementText } from './widgetUi';
 import { fitMergedPlacement, fitWindowsPlacement, placementRejectedText, windowsMinimum, type WindowsPlacement } from './windowsPlacement';
 import styles from '../../Control.module.css';
@@ -80,38 +80,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
   const layout = useMemo(() => buildMinimapLayout(displays, widgets.map(placementOf)), [displays, widgets]);
   const knownMonitors = useMemo(() => new Set(displays.map(display => display.name)), [displays]);
   const names = useMemo(() => screenNames(displays), [displays]);
-  // One screen at a time (phones): the chosen screen, else the selected widget's, else the primary one.
-  const selectedWidget = widgets.find(widget => widget.id === selectedId) ?? null;
   /** The screen a rectangle is on: the one holding its centre, else the nearest (like the PC's placement). */
-  const screenAt = (rect: DeviceRect) => {
-    const cx = rect.x + rect.width / 2;
-    const cy = rect.y + rect.height / 2;
-    const distance = (bounds: DeviceRect) => Math.hypot(Math.max(bounds.x - cx, 0, cx - bounds.x - bounds.width), Math.max(bounds.y - cy, 0, cy - bounds.y - bounds.height));
-    return layout.displays.reduce<(typeof layout.displays)[number] | null>((best, entry) =>
-      !best || distance(entry.display.bounds) < distance(best.display.bounds) ? entry : best, null);
-  };
-  /**
-   * Where the selected widget is worked on: its draft, else its pending request, else its copy. A widget
-   * with a pending or draft position is edited there (see the rendering below), so that is its screen.
-   */
-  const selectedWork = (() => {
-    if (!selectedWidget) return null;
-    const request = latest.get(selectedWidget.id) ?? null;
-    const open = isOpen(request, now) ? request : null;
-    const base = open ? requestedPlacement(selectedWidget, open.changes) : placementOf(selectedWidget);
-    const values = draft?.id === selectedWidget.id ? (draft.values as Partial<WidgetPlacement>) : {};
-    return { ...base, ...values } as WidgetPlacement;
-  })();
-  const chosen = screenChoice && screenChoice.forSelected === selectedId ? screenChoice.id : null;
-  const focusScreen = oneScreen && layout.mode === 'displays' && layout.displays.length > 0
-    ? (layout.displays.find(entry => entry.display.id === chosen)
-      ?? (selectedWork ? screenAt(placementRect(selectedWork, layout)) : null)
-      ?? layout.displays.find(entry => entry.display.primary) ?? layout.displays[0])
-    : null;
-  const frame = focusScreen ? focusScreen.display.bounds : layout.world;
-  const pad = Math.max(frame.width, frame.height) * 0.02;
-  const viewBox = [frame.x - pad, frame.y - pad, frame.width + pad * 2, frame.height + pad * 2];
-  const unit = Math.max(viewBox[2], viewBox[3]) / 100;
+  const screenAt = (rect: DeviceRect) => screenAtRect(rect, layout.displays);
 
   const entries = widgets.map(widget => {
     const request = latest.get(widget.id) ?? null;
@@ -170,6 +140,29 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const raw = { ...effective(entry), ...(session.values as Partial<WidgetPlacement>) };
     return fit(entry, raw) ?? raw;
   };
+  /**
+   * Where a widget is worked on, exactly as the minimap draws it (no drag): its draft, else its pending
+   * request fitted to the screens reported now (a screen that got smaller pulls it back, possibly onto
+   * another screen), else its copy. A request to a screen that is gone is not drawn, so the copy.
+   */
+  const workPlacement = (entry: (typeof entries)[number]): WidgetPlacement =>
+    activeDraft?.id === entry.widget.id ? shownDraft(entry, activeDraft)
+      : entry.asked && !entry.pendingOrphan ? fit(entry, entry.asked) ?? entry.asked
+        : placementOf(entry.widget);
+
+  // One screen at a time (phones): the chosen screen, else the screen the selected widget is drawn on
+  // (where it is worked on), else the primary one.
+  const selectedRow = entries.find(entry => entry.widget.id === selectedId) ?? null;
+  const chosen = screenChoice && screenChoice.forSelected === selectedId ? screenChoice.id : null;
+  const focusScreen = oneScreen && layout.mode === 'displays' && layout.displays.length > 0
+    ? (layout.displays.find(entry => entry.display.id === chosen)
+      ?? (selectedRow ? screenAt(placementRect(workPlacement(selectedRow), layout)) : null)
+      ?? layout.displays.find(entry => entry.display.primary) ?? layout.displays[0])
+    : null;
+  const frame = focusScreen ? focusScreen.display.bounds : layout.world;
+  const pad = Math.max(frame.width, frame.height) * 0.02;
+  const viewBox = [frame.x - pad, frame.y - pad, frame.width + pad * 2, frame.height + pad * 2];
+  const unit = Math.max(viewBox[2], viewBox[3]) / 100;
   /** The axes that differ between two placements, with their new values. */
   const changedAxes = (before: WidgetPlacement, after: WidgetPlacement): WidgetChanges => {
     const changes = placementChanges(before, after);
@@ -385,9 +378,9 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
           ))}
           {entries.map(entry => {
             const isDragging = drag?.id === entry.widget.id;
-            const drafted = activeDraft?.id === entry.widget.id ? shownDraft(entry, activeDraft) : null;
+            const drafted = activeDraft?.id === entry.widget.id ? workPlacement(entry) : null;
             const actual = placementRect(placementOf(entry.widget), layout);
-            const askedFitted = entry.asked && !entry.pendingOrphan ? fit(entry, entry.asked) ?? entry.asked : null;
+            const askedFitted = entry.asked && !entry.pendingOrphan && !drafted ? workPlacement(entry) : null;
             const target = isDragging ? drag.rect : drafted ? placementRect(drafted, layout) : askedFitted ? placementRect(askedFitted, layout) : null;
             const selected = entry.widget.id === selectedId;
             const status = entry.request ? displayStatus(entry.request, now) : null;
