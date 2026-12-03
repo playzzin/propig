@@ -1,6 +1,6 @@
 'use client';
 
-import { CircleCheck, CircleX, Clock3, LoaderCircle, Repeat2, TimerOff, type LucideIcon } from 'lucide-react';
+import { CircleAlert, CircleCheck, RefreshCw, Repeat2, type LucideIcon } from 'lucide-react';
 import { db } from '@/firebase/config';
 import {
   ChangeRequestBusyError,
@@ -12,38 +12,70 @@ import {
 import { PresetConflictError } from '@/lib/geuttunPresets';
 import {
   NoChangeError,
-  REQUEST_STATUS_LABELS,
   displayStatus,
   requestReasonText,
-  statusTone,
   submitControlRequest,
   type ControlRequestResult,
 } from '@/lib/geuttunControl';
 import type { DeviceRecord, DeviceWidgetRecord } from '@/lib/geuttunDevices';
 import styles from './Control.module.css';
 
-const STATUS_ICONS: Record<ChangeRequestStatus, LucideIcon> = {
-  pending: Clock3, applying: LoaderCircle, applied: CircleCheck, rejected: CircleX, expired: TimerOff, replaced: Repeat2,
+/**
+ * Status on screen, by the shared 그뚠 design rules (docs/geuttun-design-rules.md): the same words
+ * on 그뚠뎃, 그뚠앱 and 그뚠웹, always with an icon. 확인 필요 (orange) is a state the user can fix by
+ * sending again (conflict, rejection, expiry); red is kept for real errors and removing a device.
+ */
+export type StatusTone = 'applied' | 'pending' | 'attention' | 'neutral';
+
+export const STATUS_WORDS: Record<ChangeRequestStatus, string> = {
+  pending: '반영 중', applying: '반영 중', applied: '적용됨', rejected: '확인 필요', expired: '확인 필요', replaced: '새 요청으로 바뀜',
 };
 
+/** What happened, shown before the reason of a 확인 필요 request. */
+const STATUS_DETAIL: Partial<Record<ChangeRequestStatus, string>> = { rejected: '거절됨', expired: '만료됨' };
+
+const STATUS_ICONS: Record<StatusTone, LucideIcon> = {
+  applied: CircleCheck, pending: RefreshCw, attention: CircleAlert, neutral: Repeat2,
+};
+
+export function statusToneOf(status: ChangeRequestStatus): StatusTone {
+  if (status === 'applied') return 'applied';
+  if (status === 'pending' || status === 'applying') return 'pending';
+  if (status === 'rejected' || status === 'expired') return 'attention';
+  return 'neutral';
+}
+
+/** A rejected or expired request whose changes may work when sent again from the current copy. */
+export function canSendAgain(request: ChangeRequestRecord, now: number): boolean {
+  const status = displayStatus(request, now);
+  if (status === 'expired') return true;
+  return status === 'rejected' && request.reason !== 'unsupported' && request.reason !== 'invalid';
+}
+
 export function StatusBadge({ status }: { status: ChangeRequestStatus }) {
-  const Icon = STATUS_ICONS[status];
+  const tone = statusToneOf(status);
+  const Icon = STATUS_ICONS[tone];
   return (
-    <span className={styles.badge} data-tone={statusTone(status)} data-status={status}>
+    <span className={styles.badge} data-tone={tone} data-status={status}>
       <Icon size={14} aria-hidden="true" strokeWidth={2.25} />
-      {REQUEST_STATUS_LABELS[status]}
+      {STATUS_WORDS[status]}
     </span>
   );
 }
 
-/** Status badge with the plain-language reason for rejected and expired requests. */
+/** Status badge with what happened and the plain-language reason for 확인 필요 requests. */
 export function RequestStatus({ request, now, compact = false }: { request: ChangeRequestRecord; now: number; compact?: boolean }) {
   const status = displayStatus(request, now);
   const reason = requestReasonText(request, now);
+  const detail = STATUS_DETAIL[status];
   return (
     <span className={styles.statusBlock}>
       <StatusBadge status={status} />
-      {reason && !compact ? <span className={styles.reason} data-tone={statusTone(status)}>{reason}{request.reasonDetail ? ` (${request.reasonDetail})` : ''}</span> : null}
+      {reason && !compact ? (
+        <span className={styles.reason} data-tone={statusToneOf(status)}>
+          {detail ? <strong>{detail} · </strong> : null}{reason}{request.reasonDetail ? ` (${request.reasonDetail})` : ''}
+        </span>
+      ) : null}
     </span>
   );
 }

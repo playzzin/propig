@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
-import { CircleCheck, CircleX, Clock3 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { CircleAlert, CircleCheck, Info, Move, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
 import type { ChangeRequestRecord } from '@/lib/geuttunChangeRequests';
@@ -31,8 +31,10 @@ import { issueText } from '../../diagnostics/Diagnostics';
 import RequestHistory from '../../RequestHistory';
 import { copyCountText, copyIntegrityIssues, editableCopies, requestWidgetKinds, shownCopies, shownRequests } from '../../retiredWidgets';
 import { useAccountTheme, useChangeRequests, useDevice, useDeviceDisplays, useDeviceWidgets, usePresets } from '../../useManageData';
+import { NARROW_QUERY, useMedia } from '../../useMedia';
 import { DeviceThemeForm, PresetDeployForm } from './DeviceSettings';
 import LayoutMinimap from './LayoutMinimap';
+import Sheet from './Sheet';
 import WidgetCards, { type WidgetFilter } from './WidgetCards';
 import WidgetOptions from './WidgetOptions';
 import control from '../../Control.module.css';
@@ -182,8 +184,8 @@ function RemoveDevice({ uid, device }: { uid: string; device: DeviceRecord }) {
 
 
 const SECTIONS = [
-  { id: 'layout', label: '배치', windowsOnly: true },
   { id: 'widgets', label: '위젯', windowsOnly: false },
+  { id: 'layout', label: '배치', windowsOnly: true },
   { id: 'theme', label: '테마', windowsOnly: false },
   { id: 'presets', label: '조합', windowsOnly: true },
   { id: 'activity', label: '진단·기록', windowsOnly: false },
@@ -195,36 +197,101 @@ function scrollToSection(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
 }
 
-/** Sticky section links with a summary of the requests this device has not finished. */
+/**
+ * A row that scrolls sideways on narrow screens, with a fading edge on each side that has more to see.
+ * The edges are DOM attributes (data-more-start, data-more-end) the CSS turns into a mask.
+ */
+function ScrollRow({ label, children }: { label: string; children: ReactNode }) {
+  const row = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const element = row.current;
+    if (!element) return;
+    const update = () => {
+      element.toggleAttribute('data-more-start', element.scrollLeft > 2);
+      element.toggleAttribute('data-more-end', element.scrollLeft + element.clientWidth < element.scrollWidth - 2);
+    };
+    update();
+    element.addEventListener('scroll', update, { passive: true });
+    const resize = new ResizeObserver(update);
+    resize.observe(element);
+    return () => { element.removeEventListener('scroll', update); resize.disconnect(); };
+  }, []);
+  return <nav ref={row} aria-label={label} className={control.sectionLinks}>{children}</nav>;
+}
+
+/** 반영 중 and 확인 필요 counts of the requests this device has not finished. */
+function RequestSummary({ requests, now, onShowFailed, className }: {
+  requests: ChangeRequestRecord[] | null;
+  now: number;
+  onShowFailed: () => void;
+  className: string;
+}) {
+  const counts = requests ? countRequests(requests, now) : null;
+  const waiting = counts ? counts.pending + counts.applying : 0;
+  return (
+    <p className={`${control.requestSummary} ${className}`} aria-label="보낸 요청 요약">
+      {counts == null ? <span>요청 확인 중…</span> : waiting === 0 && counts.failed === 0 ? (
+        <span className={control.summaryCalm}><CircleCheck size={15} aria-hidden="true" /> 처리 중인 요청 없음</span>
+      ) : (
+        <>
+          {counts.failed ? (
+            <button type="button" className={control.summaryChip} data-tone="attention" onClick={onShowFailed}>
+              <CircleAlert size={14} aria-hidden="true" /> 확인 필요 {counts.failed}건
+            </button>
+          ) : null}
+          {waiting ? <span className={control.summaryChip} data-tone="pending"><RefreshCw size={14} aria-hidden="true" /> 반영 중 {waiting}건</span> : null}
+        </>
+      )}
+    </p>
+  );
+}
+
+/** Sticky section menu in one line; the request summary sits at its end on wide screens. */
 function DetailNav({ windows, requests, now, onShowFailed }: {
   windows: boolean;
   requests: ChangeRequestRecord[] | null;
   now: number;
   onShowFailed: () => void;
 }) {
-  const counts = requests ? countRequests(requests, now) : null;
-  const waiting = counts ? counts.pending + counts.applying : 0;
   return (
     <div className={control.detailNav}>
-      <nav aria-label="기기 상세 구역" className={control.sectionLinks}>
+      <ScrollRow label="기기 상세 구역">
         {SECTIONS.filter(section => windows || !section.windowsOnly).map(section => (
           <a key={section.id} href={`#${section.id}`} onClick={event => { event.preventDefault(); scrollToSection(section.id); }}>{section.label}</a>
         ))}
-      </nav>
-      <p className={control.requestSummary} aria-label="보낸 요청 요약">
-        {counts == null ? <span>요청 확인 중…</span> : waiting === 0 && counts.failed === 0 ? (
-          <span className={control.summaryCalm}><CircleCheck size={15} aria-hidden="true" /> 처리 중인 요청 없음</span>
-        ) : (
-          <>
-            {waiting ? <span className={control.summaryChip} data-tone="progress"><Clock3 size={14} aria-hidden="true" /> 기기 대기 {waiting}건</span> : null}
-            {counts.failed ? (
-              <button type="button" className={control.summaryChip} data-tone="danger" onClick={onShowFailed}>
-                <CircleX size={14} aria-hidden="true" /> 확인 필요 {counts.failed}건
-              </button>
-            ) : null}
-          </>
-        )}
+      </ScrollRow>
+      <RequestSummary requests={requests} now={now} onShowFailed={onShowFailed} className={control.wideOnly} />
+    </div>
+  );
+}
+
+const INTRO_KEY = 'geuttun-manage-intro-seen';
+
+/** One line about how changes reach the device, with the full explanation behind ⓘ (open once). */
+function IntroHelp() {
+  const [open, setOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try { return window.localStorage.getItem(INTRO_KEY) !== '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    if (!open) return;
+    try { window.localStorage.setItem(INTRO_KEY, '1'); } catch { /* shown again next time */ }
+  }, [open]);
+  return (
+    <div className={control.intro}>
+      <p className={control.introLine}>
+        여기서 바꾼 값은 기기로 보내고, 기기가 받으면 적용됩니다.
+        <button type="button" className={control.infoButton} aria-expanded={open} aria-controls="intro-help" onClick={() => setOpen(value => !value)}>
+          <Info size={16} aria-hidden="true" /><span className="sr-only">어떻게 반영되나요?</span>
+        </button>
       </p>
+      {open ? (
+        <div id="intro-help" className={control.introHelp}>
+          <p>위젯 배치의 원본은 이 기기에 있습니다. 여기서 바꾸면 ‘요청’이 기기로 가고, 기기가 받아 적용하면 ‘적용됨’으로 바뀝니다.</p>
+          <p>기기가 꺼져 있으면 ‘반영 중’으로 기다립니다. 7일 안에 받지 못한 요청은 만료되어 ‘확인 필요’가 되고, ‘다시 보내기’로 다시 보낼 수 있습니다.</p>
+          <button type="button" className={styles.button} onClick={() => setOpen(false)}>알겠습니다</button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -282,6 +349,15 @@ export default function DeviceDetail() {
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<WidgetFilter>('all');
   const [historyFailedOnly, setHistoryFailedOnly] = useState(false);
+  // Phones: widget options open as a sheet, and the minimap opens one screen at a time on 배치 편집.
+  const narrow = useMedia(NARROW_QUERY);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [layoutOpen, setLayoutOpen] = useState(false);
+  const [locateSeq, setLocateSeq] = useState(0);
+  const closeSheet = useCallback(() => setSheetOpen(false), []);
+  // 배치에서 보기 requests: each takes a generation; a newer one or a screen the user picks ends the older ones.
+  const locateGeneration = useRef(0);
+  const cancelLocate = useCallback(() => { locateGeneration.current += 1; }, []);
   const now = useNow();
   const device = useDevice(uid, deviceId, attempt);
   const widgets = useDeviceWidgets(uid, deviceId, attempt);
@@ -336,24 +412,50 @@ export default function DeviceDetail() {
   const widgetCount = widgetList ? widgetList.length : null;
   const countText = rawWidgets ? ` ${copyCountText(record.kind, rawWidgets)}` : '';
 
+  // Card taps select; on phones they also open the options sheet. The minimap selects without it.
+  const selectFromCard = (id: string) => {
+    setSelected(id);
+    if (narrow) setSheetOpen(true);
+  };
   const editWidget = (id: string) => {
     setSelected(id);
+    if (narrow) setSheetOpen(true);
     // After the options panel has re-rendered for this widget.
-    window.requestAnimationFrame(() => scrollToSection('options'));
+    else window.requestAnimationFrame(() => scrollToSection('options'));
   };
+  /**
+   * 배치에서 보기 moves focus once, to the widget of the newest request, when it is drawn: the minimap may
+   * first open (phones), wait for the screen reports, and switch to the screen the widget is drawn on.
+   * Each request takes a new generation; a newer 배치에서 보기 or a screen the user picks ends the older
+   * ones, so a late screen list never hands focus or the selection to an earlier request.
+   */
   const locateWidget = (id: string) => {
     setSelected(id);
-    window.requestAnimationFrame(() => {
+    setLayoutOpen(true);
+    setLocateSeq(value => value + 1);
+    const generation = ++locateGeneration.current;
+    const until = Date.now() + 15_000;
+    const focusShape = () => {
+      if (generation !== locateGeneration.current) return;
       const shape = document.querySelector<SVGGElement>(`svg[role="group"] g[data-widget-id="${CSS.escape(id)}"]`);
-      shape?.closest('section')?.scrollIntoView({ block: 'start' });
-      shape?.focus({ preventScroll: true });
-    });
+      if (shape) {
+        locateGeneration.current += 1;
+        shape.closest('section')?.scrollIntoView({ block: 'start' });
+        shape.focus({ preventScroll: true });
+      } else if (Date.now() < until) window.requestAnimationFrame(focusShape);
+    };
+    window.requestAnimationFrame(focusShape);
   };
   // The summary counts device, preset and widget requests, so it opens the history filtered the same way.
   const showFailed = () => {
     setHistoryFailedOnly(true);
     scrollToSection('activity');
   };
+  const options = selectedWidget ? (
+    // Keyed by widget only: the form follows the copy and pending request itself and keeps unsent edits.
+    <WidgetOptions key={selectedWidget.id}
+      uid={uid} device={record} widget={selectedWidget} request={selectedRequest} accountTheme={theme} now={now} />
+  ) : null;
 
   return (
     <article aria-labelledby="device-name" className={control.detail}>
@@ -364,38 +466,20 @@ export default function DeviceDetail() {
           <p className={control.deviceMeta}>
             <ConnectionStatus lastSeenAt={record.lastSeenAt} now={now} />
             <span>{kindLabels[record.kind]}</span>
-            <span>앱 {record.appVersion}</span>
             {widgetCount != null ? <span>위젯{countText}</span> : null}
           </p>
         </div>
-        {backToList}
       </header>
+      <RequestSummary requests={requestList} now={now} onShowFailed={showFailed} className={control.narrowOnly} />
       {device.fromCache ? <CachedNote /> : null}
-      <p className={control.lead}>
-        위젯 배치의 원본은 이 기기에 있습니다. 여기서 바꾸면 ‘요청’이 기기로 가고, 기기가 받아 적용하면 ‘적용됨’으로 바뀝니다. 7일 안에 받지 못한 요청은 만료됩니다.
-      </p>
+      <IntroHelp />
 
       <DetailNav windows={windows} requests={requestList} now={now} onShowFailed={showFailed} />
-
-      {windows ? (
-        <section id="layout" className={control.panel} aria-labelledby="layout-title">
-          <div className={control.panelHead}>
-            <h3 id="layout-title" className={control.panelTitle}>위젯 배치{countText}</h3>
-            <p className={control.panelHint}>위젯을 끌어 옮기고 오른쪽 아래 모서리로 크기를 바꿉니다. 아래 버튼으로도 조절할 수 있습니다.</p>
-          </div>
-          {widgets.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">{loadErrorText(widgets.error)}</p>
-            : !layoutReady ? <LoadingList count={1} />
-            : widgetList.length === 0 ? <WidgetTable widgets={reportedWidgets ?? []} kind={record.kind} />
-            : <LayoutMinimap uid={uid} deviceId={record.id} widgets={widgetList} displays={displayList ?? []} latest={latest}
-                selectedId={selectedWidget?.id ?? null} onSelect={setSelected} now={now} />}
-          {displays.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">화면 정보를 불러오지 못했습니다. {loadErrorText(displays.error)}</p> : null}
-        </section>
-      ) : null}
 
       <section id="widgets" className={control.panel} aria-labelledby="widgets-title">
         <div className={control.panelHead}>
           <h3 id="widgets-title" className={control.panelTitle}>위젯{widgetList ? ` ${widgetList.length}개` : ''}</h3>
-          <p className={control.panelHint}>위젯을 고르면 옆에서 불투명도·표시 항목·테마를 바꿀 수 있습니다.</p>
+          <p className={control.panelHint}>{narrow ? '위젯을 누르면 불투명도·표시 항목·테마를 바꿀 수 있습니다.' : '위젯을 고르면 옆에서 불투명도·표시 항목·테마를 바꿀 수 있습니다.'}</p>
         </div>
         {widgets.state === 'error' && !windows ? <p className={`${styles.message} ${styles.error}`} role="alert">{loadErrorText(widgets.error)}</p>
           : widgetList == null || requestList == null ? (requests.state === 'error' || widgets.state === 'error' ? null : <LoadingList count={1} />)
@@ -404,18 +488,13 @@ export default function DeviceDetail() {
             <>
               {!windows ? <p className={control.note}>Android 홈 화면 위젯의 위치와 크기는 런처가 정하므로 여기서 바꿀 수 없습니다. 위젯을 골라 표시 항목·테마·불투명도를 바꿀 수 있습니다.</p> : null}
               <div className={control.widgetsLayout}>
-                <WidgetCards uid={uid} deviceId={record.id} kind={record.kind} widgets={widgetList} latest={latest}
-                  selectedId={selectedWidget?.id ?? null} onSelect={setSelected} onEdit={editWidget} onLocate={locateWidget}
+                <WidgetCards uid={uid} deviceId={record.id} kind={record.kind} widgets={widgetList} displays={windows ? displayList : null} latest={latest}
+                  selectedId={selectedWidget?.id ?? null} onSelect={selectFromCard} onEdit={editWidget} onLocate={locateWidget}
                   filter={filter} onFilter={setFilter} now={now} />
-                {selectedWidget ? (
-                  <div id="options" className={control.optionsColumn}>
-                    {/* Keyed by widget only: the form follows the copy and pending request itself and keeps unsent edits. */}
-                    <WidgetOptions
-                      key={selectedWidget.id}
-                      uid={uid} device={record} widget={selectedWidget} request={selectedRequest} accountTheme={theme} now={now} />
-                  </div>
-                ) : null}
+                {!narrow && options ? <div id="options" className={control.optionsColumn}>{options}</div> : null}
               </div>
+              {narrow ? <Sheet title="위젯 옵션" open={sheetOpen && options != null} onClose={closeSheet}
+                returnFocus={() => selectedWidget ? document.querySelector<HTMLElement>(`[data-widget-card="${CSS.escape(selectedWidget.id)}"]`) : null}>{options}</Sheet> : null}
             </>
           )}
         {requests.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">요청 상태를 불러오지 못했습니다. {loadErrorText(requests.error)}</p> : null}
@@ -426,6 +505,36 @@ export default function DeviceDetail() {
           </details>
         ) : null}
       </section>
+
+      {windows ? (
+        <section id="layout" className={control.panel} aria-labelledby="layout-title">
+          <div className={control.panelHead}>
+            <h3 id="layout-title" className={control.panelTitle}>위젯 배치{countText}</h3>
+            <p className={control.panelHint}>위젯을 끌어 옮기고, 고른 위젯의 오른쪽 아래 손잡이를 끌어 크기를 바꿉니다.</p>
+          </div>
+          {widgets.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">{loadErrorText(widgets.error)}</p>
+            : !layoutReady ? <LoadingList count={1} />
+            : widgetList.length === 0 ? <WidgetTable widgets={reportedWidgets ?? []} kind={record.kind} />
+            : narrow && !layoutOpen ? (
+              <div className={control.layoutClosed}>
+                <p className={control.note}>{displayList?.length ? `화면 ${displayList.length}대` : '화면 정보 없음'} · 위젯 {widgetList.length}개. 배치를 바꾸려면 화면을 하나씩 크게 엽니다.</p>
+                <button type="button" className={`${styles.button} ${styles.primary}`} aria-expanded={false} onClick={() => setLayoutOpen(true)}>
+                  <Move size={16} aria-hidden="true" />배치 편집
+                </button>
+              </div>
+            )
+            : (
+              <>
+                {narrow ? (
+                  <button type="button" className={control.closeLayout} aria-expanded onClick={() => setLayoutOpen(false)}>배치 편집 닫기</button>
+                ) : null}
+                <LayoutMinimap uid={uid} deviceId={record.id} widgets={widgetList} displays={displayList ?? []} latest={latest}
+                  selectedId={selectedWidget?.id ?? null} onSelect={setSelected} now={now} oneScreen={narrow} locateSeq={locateSeq} onScreenPick={cancelLocate} />
+              </>
+            )}
+          {displays.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">화면 정보를 불러오지 못했습니다. {loadErrorText(displays.error)}</p> : null}
+        </section>
+      ) : null}
 
       <section id="theme" className={control.panel} aria-labelledby="device-theme-title">
         <div className={control.panelHead}>
@@ -463,7 +572,7 @@ export default function DeviceDetail() {
                 전체 <span className={control.count}>{requestList.length}</span>
               </button>
               <button type="button" className={control.filterChip} aria-pressed={historyFailedOnly} onClick={() => setHistoryFailedOnly(true)}
-                data-tone={failedRequests.length ? 'danger' : undefined}>
+                data-tone={failedRequests.length ? 'attention' : undefined}>
                 확인 필요 <span className={control.count}>{failedRequests.length}</span>
               </button>
             </div>

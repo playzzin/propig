@@ -61,5 +61,13 @@ export function resizeEdit(start: WidgetPlacement, startRect: DeviceRect, droppe
   return edit;
 }
 
+/** The screen a rectangle on the minimap is on: the one holding its centre, else the nearest. */
+export function screenAtRect<T extends { display: { bounds: DeviceRect } }>(rect: DeviceRect, displays: readonly T[]): T | null {
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  const distance = (bounds: DeviceRect) => Math.hypot(Math.max(bounds.x - cx, 0, cx - bounds.x - bounds.width), Math.max(bounds.y - cy, 0, cy - bounds.y - bounds.height));
+  return displays.reduce<T | null>((best, entry) => (!best || distance(entry.display.bounds) < distance(best.display.bounds) ? entry : best), null);
+}
+
 /** The rectangle the minimap draws for a placement (re-exported for the check). */
 export { placementRect };

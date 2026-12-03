@@ -404,8 +404,8 @@ try {
   const themePending = await read(requestRef(themeId));
   assert.equal(themePending.status, 'pending');
   assert.equal(themePending.baseVersion, baseSettings);
-  await themeSection().getByText('기기 대기 중').waitFor({ timeout: 15_000 });
-  await shot('02-device-theme-pending.png', themeSection().getByText('기기 대기 중'));
+  await themeSection().getByText('반영 중').waitFor({ timeout: 15_000 });
+  await shot('02-device-theme-pending.png', themeSection().getByText('반영 중'));
 
   const applied = await step();
   const themeDone = await read(requestRef(themeId));
@@ -447,8 +447,8 @@ try {
   const rejectPending = await read(requestRef(rejectId));
   assert.equal(rejectPending.status, 'pending');
   assert.equal(rejectPending.baseVersion, calendarBefore.version);
-  await calendarForm().getByText('기기 대기 중').waitFor({ timeout: 15_000 });
-  await shot('04-calendar-options-pending.png', calendarForm().getByText('기기 대기 중'));
+  await calendarForm().getByText('반영 중').waitFor({ timeout: 15_000 });
+  await shot('04-calendar-options-pending.png', calendarForm().getByText('반영 중'));
 
   const edited = await step('edit'); // The user drags the calendar on the PC before this request arrives.
   const rejected = await read(requestRef(rejectId));
