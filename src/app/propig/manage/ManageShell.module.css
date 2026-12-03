@@ -6,6 +6,46 @@
   background: var(--gt-color-background);
 }
 
+/*
+ * Status colors of the shared 그뚠 design rules (docs/geuttun-design-rules.md): 적용됨 green, 반영 중 blue,
+ * 확인 필요 orange (conflict, rejection, expiry: send again), 오류 red (failures, removing a device). The
+ * --gt-color-status-* tokens come from the design tokens; until a theme file has them, the same values
+ * from the token source stand in.
+ */
+.page {
+  --mg-applied: var(--gt-color-status-applied, var(--gt-color-success));
+  --mg-applied-soft: var(--gt-color-status-applied-soft, var(--gt-color-surface-sunken));
+  --mg-pending: var(--gt-color-status-pending, var(--gt-color-info));
+  --mg-pending-soft: var(--gt-color-status-pending-soft, var(--gt-color-surface-sunken));
+  --mg-attention: var(--gt-color-status-attention, var(--gt-color-warning));
+  --mg-attention-soft: var(--gt-color-status-attention-soft, var(--gt-color-surface-sunken));
+  --mg-error: var(--gt-color-status-error, var(--gt-color-danger));
+  --mg-error-soft: var(--gt-color-status-error-soft, var(--gt-color-danger-soft));
+  --mg-focus: var(--gt-chrome-focus-ring, var(--gt-color-accent));
+}
+
+.page[data-geuttun-theme='calm'] {
+  --mg-applied: var(--gt-color-status-applied, #42d392);
+  --mg-applied-soft: var(--gt-color-status-applied-soft, #1b3a3a);
+  --mg-pending: var(--gt-color-status-pending, #8fb8ff);
+  --mg-pending-soft: var(--gt-color-status-pending-soft, #27364b);
+  --mg-attention: var(--gt-color-status-attention, #ffad6b);
+  --mg-attention-soft: var(--gt-color-status-attention-soft, #393434);
+  --mg-error: var(--gt-color-status-error, #ff8f8f);
+  --mg-error-soft: var(--gt-color-status-error-soft, #392f39);
+}
+
+.page[data-geuttun-theme='paper'] {
+  --mg-applied: var(--gt-color-status-applied, #157a4c);
+  --mg-applied-soft: var(--gt-color-status-applied-soft, #e8f2ed);
+  --mg-pending: var(--gt-color-status-pending, #1f5fb8);
+  --mg-pending-soft: var(--gt-color-status-pending-soft, #e9eff8);
+  --mg-attention: var(--gt-color-status-attention, #a44a00);
+  --mg-attention-soft: var(--gt-color-status-attention-soft, #f6ede6);
+  --mg-error: var(--gt-color-status-error, #b4282e);
+  --mg-error-soft: var(--gt-color-status-error-soft, #f8eaea);
+}
+
 .content {
   width: min(100%, 1180px);
   margin-inline: auto;
@@ -19,6 +59,33 @@
   justify-content: space-between;
   gap: 8px 20px;
   margin-bottom: 16px;
+}
+
+.backRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding-inline: 4px 12px;
+  color: var(--gt-color-text);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.backRow:hover {
+  color: var(--gt-color-accent);
+}
+
+.backRow:focus-visible {
+  outline: 2px solid var(--mg-focus);
+  outline-offset: 2px;
+}
+
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .eyebrow {
@@ -108,7 +175,8 @@
 }
 
 .danger {
-  color: var(--gt-color-danger);
+  border-color: var(--mg-error);
+  color: var(--mg-error);
 }
 
 .button:focus-visible,
@@ -122,7 +190,7 @@
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -348,7 +416,7 @@ a.card:hover {
 
 .facts {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
   gap: 12px;
   margin: 0;
 }
@@ -384,4 +452,10 @@ a.card:hover {
     display: grid;
     gap: 8px;
   }
+}
+
+/* Device icons are neutral; mint is for the main action and on-states (design rules 2). */
+.icon {
+  color: var(--gt-color-text-secondary);
+  background: var(--gt-color-surface-sunken);
 }

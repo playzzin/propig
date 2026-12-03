@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, Download, Layers, LayoutGrid, MonitorSmartphone, Palette } from 'lucide-react';
+import { Activity, ArrowLeft, Download, Layers, LayoutGrid, MonitorSmartphone, Palette } from 'lucide-react';
 import styles from './ManageShell.module.css';
 
 const sections = [
@@ -16,6 +16,16 @@ const sections = [
 
 export default function ManageNav() {
   const pathname = (usePathname() ?? '').replace(/\/$/, '');
+  // A device page has its own section menu; the manage tabs give way to one way back.
+  if (pathname === '/propig/manage/devices/detail') {
+    return (
+      <nav className={styles.nav} aria-label="관리 메뉴">
+        <Link href="/propig/manage/devices" prefetch={false} className={styles.backRow}>
+          <ArrowLeft size={18} aria-hidden="true" />내 기기
+        </Link>
+      </nav>
+    );
+  }
   return (
     <nav className={styles.nav} aria-label="관리 메뉴">
       {sections.map(({ href, label, icon: Icon, exact }) => {

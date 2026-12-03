@@ -4,7 +4,6 @@ import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
 import type { ChangeRequestRecord, WidgetChanges } from '@/lib/geuttunChangeRequests';
 import {
-  REQUEST_STATUS_LABELS,
   buildMinimapLayout,
   displayStatus,
   placementChanges,
@@ -14,11 +13,12 @@ import {
   type WidgetPlacement,
 } from '@/lib/geuttunControl';
 import type { DeviceDisplay, DeviceRect, DeviceWidgetRecord } from '@/lib/geuttunDevices';
-import { isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
+import { STATUS_WORDS, isOpen, sendWidgetRequest, statusToneOf, submitErrorText } from '../../controlUi';
+import { screenNames } from './placementWords';
 import { widgetLabels } from '../deviceUi';
-import { keyEdit, moveEdit, resizeEdit } from './minimapEdits';
+import { keyEdit, moveEdit, resizeEdit, screenAtRect } from './minimapEdits';
 import { placementText } from './widgetUi';
-import { fitMergedPlacement, fitWindowsPlacement, windowsMinimum, type WindowsPlacement } from './windowsPlacement';
+import { fitMergedPlacement, fitWindowsPlacement, placementRejectedText, windowsMinimum, type WindowsPlacement } from './windowsPlacement';
 import styles from '../../Control.module.css';
 
 /**
@@ -50,6 +50,12 @@ export interface LayoutMinimapProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   now: number;
+  /** Phones: draw one screen at a time, large, with a screen picker. */
+  oneScreen?: boolean;
+  /** Bumped by a card's 배치에서 보기: the minimap shows that widget's screen even if another was picked. */
+  locateSeq?: number;
+  /** The user picked a screen: a 배치에서 보기 still waiting to move focus is dropped. */
+  onScreenPick?: () => void;
 }
 
 /**
@@ -57,19 +63,27 @@ export interface LayoutMinimapProps {
  * physical pixels); without screens the widget DIP coordinates are drawn as they are. Dragging
  * or resizing a widget, or Enter after arrow-key edits, sends a widget change request.
  */
-export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now }: LayoutMinimapProps) {
+export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now, oneScreen = false, locateSeq = 0, onScreenPick }: LayoutMinimapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [fine, setFine] = useState(false);
+  // A screen picked by hand, for the selection it was picked with. Selecting a widget anywhere else (a
+  // card's 배치에서 보기) changes the selection, so the minimap opens that widget's screen instead.
+  const [screenChoice, setScreenChoice] = useState<{ id: string; forSelected: string | null } | null>(null);
+  const [seenLocate, setSeenLocate] = useState(locateSeq);
+  if (seenLocate !== locateSeq) {
+    setSeenLocate(locateSeq);
+    setScreenChoice(null);
+  }
 
   const layout = useMemo(() => buildMinimapLayout(displays, widgets.map(placementOf)), [displays, widgets]);
   const knownMonitors = useMemo(() => new Set(displays.map(display => display.name)), [displays]);
-  const pad = Math.max(layout.world.width, layout.world.height) * 0.02;
-  const viewBox = [layout.world.x - pad, layout.world.y - pad, layout.world.width + pad * 2, layout.world.height + pad * 2];
-  const unit = Math.max(viewBox[2], viewBox[3]) / 100;
+  const names = useMemo(() => screenNames(displays), [displays]);
+  /** The screen a rectangle is on: the one holding its centre, else the nearest (like the PC's placement). */
+  const screenAt = (rect: DeviceRect) => screenAtRect(rect, layout.displays);
 
   const entries = widgets.map(widget => {
     const request = latest.get(widget.id) ?? null;
@@ -116,9 +130,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     fitWindowsPlacement(placement, entry.widget.kind, screens);
   /** Why the PC would reject a placement: no such screen connected, or a size it cannot fit. */
   const rejectedText = (entry: (typeof entries)[number], monitor: string | null | undefined, current = latestScreens.current) =>
-    !current?.length || (monitor != null && !current.some(screen => screen.name === monitor))
-      ? `${entry.name} 위젯을 놓을 화면이 기기에 연결돼 있지 않아 그뚠뎃이 이 배치를 받지 않습니다.`
-      : `그뚠뎃은 ${entry.name} 위젯을 이 크기로 놓을 수 없습니다(화면에 맞추면 최소 크기보다 작아집니다). 다른 크기로 조절해 주세요.`;
+    placementRejectedText(entry.name, monitor, current);
 
   /** Where editing starts: the pending request's placement if there is one, otherwise the copy. */
   const effective = (entry: (typeof entries)[number]) => entry.asked ?? placementOf(entry.widget);
@@ -130,6 +142,29 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const raw = { ...effective(entry), ...(session.values as Partial<WidgetPlacement>) };
     return fit(entry, raw) ?? raw;
   };
+  /**
+   * Where a widget is worked on, exactly as the minimap draws it (no drag): its draft, else its pending
+   * request fitted to the screens reported now (a screen that got smaller pulls it back, possibly onto
+   * another screen), else its copy. A request to a screen that is gone is not drawn, so the copy.
+   */
+  const workPlacement = (entry: (typeof entries)[number]): WidgetPlacement =>
+    activeDraft?.id === entry.widget.id ? shownDraft(entry, activeDraft)
+      : entry.asked && !entry.pendingOrphan ? fit(entry, entry.asked) ?? entry.asked
+        : placementOf(entry.widget);
+
+  // One screen at a time (phones): the chosen screen, else the screen the selected widget is drawn on
+  // (where it is worked on), else the primary one.
+  const selectedRow = entries.find(entry => entry.widget.id === selectedId) ?? null;
+  const chosen = screenChoice && screenChoice.forSelected === selectedId ? screenChoice.id : null;
+  const focusScreen = oneScreen && layout.mode === 'displays' && layout.displays.length > 0
+    ? (layout.displays.find(entry => entry.display.id === chosen)
+      ?? (selectedRow ? screenAt(placementRect(workPlacement(selectedRow), layout)) : null)
+      ?? layout.displays.find(entry => entry.display.primary) ?? layout.displays[0])
+    : null;
+  const frame = focusScreen ? focusScreen.display.bounds : layout.world;
+  const pad = Math.max(frame.width, frame.height) * 0.02;
+  const viewBox = [frame.x - pad, frame.y - pad, frame.width + pad * 2, frame.height + pad * 2];
+  const unit = Math.max(viewBox[2], viewBox[3]) / 100;
   /** The axes that differ between two placements, with their new values. */
   const changedAxes = (before: WidgetPlacement, after: WidgetPlacement): WidgetChanges => {
     const changes = placementChanges(before, after);
@@ -301,8 +336,18 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       {layout.mode === 'widgets' ? (
         <p className={styles.note}>이 기기가 화면 정보를 아직 올리지 않아 위젯 좌표만으로 그렸습니다. 화면 경계는 실제와 다를 수 있습니다.</p>
       ) : (
-        <p className={styles.note}>화면 {layout.displays.length}대를 실제 비율로 그렸습니다. 숫자는 조합의 화면 순서이며 0이 주 화면입니다.</p>
+        <p className={styles.note}>화면 {layout.displays.length}대를 실제 비율로 그렸습니다.{focusScreen ? ' 화면을 골라 하나씩 크게 봅니다.' : ''}</p>
       )}
+      {focusScreen && layout.displays.length > 1 ? (
+        <div className={styles.screenPicker} role="group" aria-label="화면 고르기">
+          {layout.displays.map(({ display }) => (
+            <button key={display.id} type="button" className={styles.filterChip} aria-pressed={display.id === focusScreen.display.id}
+              onClick={() => { onScreenPick?.(); setScreenChoice({ id: display.id, forSelected: selectedId }); }}>
+              {names.get(display.name) ?? display.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className={styles.minimapFrame}>
         <svg
           ref={svgRef}
@@ -320,21 +365,68 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
               <rect className={styles.screen} x={display.bounds.x} y={display.bounds.y} width={display.bounds.width} height={display.bounds.height} rx={unit * 0.6} />
               <rect className={styles.workArea} x={display.workArea.x} y={display.workArea.y} width={display.workArea.width} height={display.workArea.height} />
               {/* Bottom-left, away from widgets that usually sit at the top; narrow screens get smaller text. */}
-              <text className={styles.screenLabel} x={display.bounds.x + unit * 1.2} y={display.bounds.y + display.bounds.height - unit * 1.2}
-                fontSize={Math.min(unit * 2.2, display.bounds.width / 15)}>
-                {slot} · {display.name}{display.primary ? ' (주)' : ''} · {Math.round(display.scale * 100)}%
-              </text>
+              {(() => {
+                const caption = `${names.get(display.name) ?? display.name} · ${Math.round(display.scale * 100)}% · 조합 화면 ${slot}`;
+                // Sized to fit the screen's width (a portrait screen is narrow): Hangul about 1em, the rest about 0.6em.
+                const ems = [...caption].reduce((sum, char) => sum + (/[가-힣]/.test(char) ? 1 : 0.6), 0);
+                const fontSize = Math.min(unit * 2.2, (display.bounds.width - unit * 2.4) / ems);
+                return (
+                  <text className={styles.screenLabel} x={display.bounds.x + unit * 1.2} y={display.bounds.y + display.bounds.height - unit * 1.2} fontSize={fontSize}>
+                    {caption}
+                  </text>
+                );
+              })()}
             </g>
           ))}
           {entries.map(entry => {
             const isDragging = drag?.id === entry.widget.id;
-            const drafted = activeDraft?.id === entry.widget.id ? shownDraft(entry, activeDraft) : null;
+            const drafted = activeDraft?.id === entry.widget.id ? workPlacement(entry) : null;
             const actual = placementRect(placementOf(entry.widget), layout);
-            const askedFitted = entry.asked && !entry.pendingOrphan ? fit(entry, entry.asked) ?? entry.asked : null;
+            const askedFitted = entry.asked && !entry.pendingOrphan && !drafted ? workPlacement(entry) : null;
             const target = isDragging ? drag.rect : drafted ? placementRect(drafted, layout) : askedFitted ? placementRect(askedFitted, layout) : null;
             const selected = entry.widget.id === selectedId;
             const status = entry.request ? displayStatus(entry.request, now) : null;
             const handle = unit * 2.2;
+            // One rule for a widget with a pending or draft position: that position (the dashed outline) is
+            // the control. Dragging it, its corner handle and the arrow keys all move it, the focus ring and
+            // the selection mark are drawn on it, and what is sent is where it ends. The copy (지금 위치) is a
+            // read-only picture: pressing it selects the widget and, one screen at a time, opens the screen
+            // the request goes to. Without a request the copy is the control, as before.
+            const work = target ?? actual;
+            const onShown = (rect: DeviceRect) => !focusScreen || screenAt(rect)?.display.id === focusScreen.display.id;
+            const copyShown = onShown(actual);
+            const workShown = onShown(work);
+            const targetKind = isDragging || drafted ? 'draft' : status ? statusToneOf(status) : 'pending';
+            const dot = status && status !== 'applied' && status !== 'replaced' ? (rect: DeviceRect) => (
+              <circle className={styles.statusDot} data-tone={statusToneOf(status)} aria-hidden="true"
+                cx={rect.x + rect.width} cy={rect.y} r={unit * 0.9} />
+            ) : null;
+            const label = (rect: DeviceRect, withLock: boolean) => (
+              <text className={styles.widgetLabel} x={rect.x + unit * 0.6} y={rect.y + Math.min(unit * 2.2, rect.height * 0.45)}
+                fontSize={Math.min(unit * 1.8, rect.height * 0.32, rect.width / 5)}>
+                {withLock && entry.widget.locked ? '🔒 ' : ''}{entry.name}
+              </text>
+            );
+            /** Pressing the read-only copy: select the widget and show where it is edited. */
+            const pickCopy = (event: PointerEvent<SVGElement>) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              onSelect(entry.widget.id);
+              const destination = focusScreen ? screenAt(work) : null;
+              if (destination) setScreenChoice({ id: destination.display.id, forSelected: entry.widget.id });
+            };
+            if (!workShown) {
+              // The copy is on this screen but the widget is edited on another one: a picture, not a control
+              // (out of the keyboard order); pressing it opens that screen.
+              return copyShown ? (
+                <g key={entry.widget.id} data-copy-id={entry.widget.id} className={styles.copyOnly} aria-hidden="true" onPointerDown={pickCopy}>
+                  <rect className={styles.widgetRect} x={actual.x} y={actual.y} width={actual.width} height={actual.height} rx={unit * 0.4} opacity={0.45} />
+                  {label(actual, true)}
+                  {dot?.(actual)}
+                </g>
+              ) : null;
+            }
+            const ring = unit * 0.7;
             return (
               <g
                 key={entry.widget.id}
@@ -346,44 +438,44 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                 tabIndex={0}
                 aria-pressed={selected}
                 aria-disabled={!entry.editable || undefined}
-                aria-label={`${entry.name}, ${placementText(placementOf(entry.widget))}${entry.widget.locked ? ', 잠김' : ''}${status ? `, 요청 ${REQUEST_STATUS_LABELS[status]}` : ''}`}
+                aria-label={`${entry.name}, ${placementText(placementOf(entry.widget))}${target && askedFitted && !drafted && !isDragging ? `, 요청 위치 ${placementText(askedFitted as WidgetPlacement)}` : ''}${entry.widget.locked ? ', 잠김' : ''}${status ? `, ${STATUS_WORDS[status]}` : ''}`}
                 onKeyDown={event => onKeyDown(event, entry)}
                 onFocus={() => onSelect(entry.widget.id)}
               >
-                <rect
-                  className={styles.widgetRect}
-                  x={actual.x} y={actual.y} width={actual.width} height={actual.height} rx={unit * 0.4}
-                  opacity={target ? 0.45 : 1}
-                  onPointerDown={event => onPointerDown(event, entry, 'move')}
-                />
-                <text className={styles.widgetLabel} x={actual.x + unit * 0.6} y={actual.y + Math.min(unit * 2.2, actual.height * 0.45)}
-                  fontSize={Math.min(unit * 1.8, actual.height * 0.32, actual.width / 5)}>
-                  {entry.widget.locked ? '🔒 ' : ''}{entry.name}
-                </text>
+                {copyShown ? (
+                  <rect
+                    className={styles.widgetRect}
+                    data-role={target ? 'copy' : undefined}
+                    x={actual.x} y={actual.y} width={actual.width} height={actual.height} rx={unit * 0.4}
+                    opacity={target ? 0.45 : 1}
+                    onPointerDown={event => (target ? pickCopy(event) : onPointerDown(event, entry, 'move'))}
+                  />
+                ) : null}
+                {copyShown ? label(actual, true) : label(work, true)}
+                {selected ? (
+                  <path className={styles.selectedMark} aria-hidden="true"
+                    d={`M ${work.x} ${work.y} h ${Math.min(unit * 2.4, work.width / 3)} L ${work.x} ${work.y + Math.min(unit * 2.4, work.height / 3)} Z`} />
+                ) : null}
                 {target ? (
                   <rect
                     className={styles.targetRect}
-                    data-kind={isDragging || drafted ? 'draft' : status ?? 'pending'}
+                    data-kind={targetKind}
                     x={target.x} y={target.y} width={target.width} height={target.height} rx={unit * 0.4}
                     strokeWidth={unit * 0.35}
                     onPointerDown={event => onPointerDown(event, entry, 'move')}
                   />
                 ) : null}
-                {status && status !== 'applied' && status !== 'replaced' ? (
-                  <circle className={styles.statusDot} data-status={status} aria-hidden="true"
-                    cx={actual.x + actual.width} cy={actual.y} r={unit * 0.9} />
+                {dot?.(copyShown ? actual : work)}
+                {selected && entry.editable ? (
+                  <rect
+                    className={styles.handle}
+                    x={work.x + work.width - handle / 2} y={work.y + work.height - handle / 2} width={handle} height={handle}
+                    onPointerDown={event => onPointerDown(event, entry, 'resize')}
+                    aria-hidden="true"
+                  />
                 ) : null}
-                {selected && entry.editable ? (() => {
-                  const base = target ?? actual;
-                  return (
-                    <rect
-                      className={styles.handle}
-                      x={base.x + base.width - handle / 2} y={base.y + base.height - handle / 2} width={handle} height={handle}
-                      onPointerDown={event => onPointerDown(event, entry, 'resize')}
-                      aria-hidden="true"
-                    />
-                  );
-                })() : null}
+                <rect className={styles.focusRing} rx={unit * 0.8}
+                  x={work.x - ring} y={work.y - ring} width={work.width + ring * 2} height={work.height + ring * 2} />
               </g>
             );
           })}
@@ -393,8 +485,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
         <span><i data-kind="copy" /> 지금 위치</span>
         <span><i data-kind="pending" /> 요청 보낸 위치</span>
         <span><i data-kind="draft" /> 편집 중</span>
-        <span><b data-status="pending" /> 기기 대기</span>
-        <span><b data-status="rejected" /> 확인 필요</span>
+        <span><b data-tone="pending" /> 반영 중</span>
+        <span><b data-tone="attention" /> 확인 필요</span>
       </p>
       {draftEntry && activeDraft ? (
         <div className={styles.draftBar}>
@@ -407,7 +499,9 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
         {sending ? '요청을 보내는 중…' : message?.text ?? ''}
       </p>
       {selectedEntry ? (
-        <div className={styles.padWrap}>
+        <details className={styles.precise}>
+          <summary>정밀 조절 <span className={styles.preciseHint}>버튼·키보드로 10씩 옮기고 숫자 확인</span></summary>
+          <div className={styles.padWrap}>
           <p className={styles.selectedLine}>
             <span className={styles.selectedLabel}>선택한 위젯</span>
             <strong>{selectedEntry.name}</strong>
@@ -445,7 +539,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
             키보드: 미니맵의 위젯을 고른 뒤 <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 10씩 이동 · <kbd>Alt</kbd>와 함께 1씩 ·{' '}
             <kbd>Shift</kbd>와 함께 크기 · <kbd>Enter</kbd> 요청 보내기 · <kbd>Esc</kbd> 취소
           </p>
-        </div>
+          </div>
+        </details>
       ) : null}
       {selectedEntry && !selectedEntry.editable ? <p className={styles.note}>{blockedText(selectedEntry)}</p> : null}
     </div>

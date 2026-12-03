@@ -23,12 +23,12 @@ import { overrideAfterChange } from '@/lib/geuttunControl';
 import { RequestStatus, isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
 import { widgetLabels } from '../deviceUi';
 import { WidgetIcon } from './widgetUi';
+import { windowsParts } from './windowsParts';
 import styles from '../../Control.module.css';
 
 export const themeLabels = Object.fromEntries(manifest.themes.map(theme => [theme.id, theme.label])) as Record<GeuttunThemeId, string>;
 export const accentLabels = Object.fromEntries(Object.entries(manifest.accents).map(([id, accent]) => [id, accent.label])) as Record<string, string>;
 
-const ITEM = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 type Field = 'opacity' | 'layer' | 'locked' | 'items' | 'theme' | 'accent';
 
@@ -91,7 +91,6 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
   const [topmost, setTopmost] = useState(initial.topmost);
   const [locked, setLocked] = useState(initial.locked);
   const [items, setItems] = useState<string[]>(initial.items);
-  const [newItem, setNewItem] = useState('');
   const [theme, setTheme] = useState<string>(initial.theme);
   const [accent, setAccent] = useState<string>(initial.accent);
   const [sending, setSending] = useState(false);
@@ -131,6 +130,8 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
 
   const opacityRange = WIDGET_OPACITY_RANGE[android ? 'android' : 'windows'];
   const vocabulary = androidWidgetItems(widget.kind);
+  const parts = android ? [] : windowsParts(widget.kind);
+  const unknownItems = items.filter(item => !parts.some(part => part.key === item));
   const themeAllowed = canRequestWidgetTheme(device.capabilities);
   const busy = open?.status === 'applying';
   const name = widgetLabels[widget.kind] ?? widget.kind;
@@ -141,7 +142,6 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
   const inherited = resolveGeuttunTheme({ device: device.theme, account: accountTheme });
   const inheritedFrom = inherited.themeSource === 'device' ? '기기 테마' : inherited.themeSource === 'account' ? '계정 기본값' : '그뚠 기본';
   const allowedAccents = accentsForTheme(effectiveTheme);
-  const itemProblem = newItem && !ITEM.test(newItem.trim()) ? '영문 소문자·숫자·.-_만 쓸 수 있습니다.' : null;
 
   /**
    * Only what the user changed from the values the form started with (the pending request over
@@ -217,13 +217,12 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
     mark('items', chosen);
   }
 
-  function addItem() {
-    const value = newItem.trim();
-    if (!value || !ITEM.test(value) || items.includes(value) || items.length >= 32) return;
-    const chosen = [...items, value];
+  /** Windows: switch one of the widget's named parts, keeping the order 그뚠뎃 lists them in. */
+  function toggleWindowsPart(key: string, on: boolean) {
+    const known = parts.map(part => part.key);
+    const chosen = [...known.filter(entry => (entry === key ? on : items.includes(entry))), ...items.filter(entry => !known.includes(entry))];
     setItems(chosen);
     mark('items', chosen);
-    setNewItem('');
   }
 
   return (
@@ -255,37 +254,53 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
         <fieldset className={styles.fieldset}>
           <legend>표시 항목</legend>
           {vocabulary.length ? (
-            <div className={styles.checkRow}>
+            <ul className={styles.switchList}>
               {vocabulary.map(item => (
-                <label key={item}>
-                  <input type="checkbox" checked={items.includes(item)} onChange={event => toggleAndroidItem(item, event.target.checked)} /> {ANDROID_WIDGET_ITEM_LABELS[item] ?? item}
-                </label>
+                <li key={item}>
+                  <label className={styles.switchRow}>
+                    <span>{ANDROID_WIDGET_ITEM_LABELS[item] ?? item}</span>
+                    <input type="checkbox" className={styles.switch} checked={items.includes(item)} onChange={event => toggleAndroidItem(item, event.target.checked)} />
+                  </label>
+                </li>
               ))}
-            </div>
+            </ul>
           ) : <p className={styles.note}>이 Android 위젯에는 고를 표시 항목이 없습니다.</p>}
         </fieldset>
       ) : (
       <fieldset className={styles.fieldset}>
         <legend>표시 항목</legend>
-        {items.length ? (
-          <ul className={styles.itemChips}>
-            {items.map(item => (
-              <li key={item}>
-                {item}
-                <button type="button" aria-label={`${item} 빼기`} onClick={() => { const chosen = items.filter(entry => entry !== item); setItems(chosen); mark('items', chosen); }}><X size={14} aria-hidden="true" /></button>
+        {parts.length ? (
+          <ul className={styles.switchList}>
+            {parts.map(part => (
+              <li key={part.key}>
+                <label className={styles.switchRow}>
+                  <span>{part.label}</span>
+                  <input type="checkbox" className={styles.switch} checked={items.includes(part.key)}
+                    onChange={event => toggleWindowsPart(part.key, event.target.checked)} />
+                </label>
               </li>
             ))}
           </ul>
-        ) : <p className={styles.note}>표시 항목이 없습니다.</p>}
-        <p className={styles.note}>그뚠뎃 위젯이 보여 줄 항목의 영문 키입니다. 위젯이 모르는 키는 무시합니다.</p>
-        <div className={styles.inlineField}>
-          <label className="sr-only" htmlFor={`item-${widget.id}`}>추가할 항목 키</label>
-          <input id={`item-${widget.id}`} className={styles.input} value={newItem} placeholder="항목 키 (예: date)" maxLength={64}
-            onChange={event => setNewItem(event.target.value)} aria-invalid={itemProblem ? true : undefined}
-            onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addItem(); } }} />
-          <button type="button" className={styles.button} onClick={addItem} disabled={!newItem.trim() || Boolean(itemProblem)}>추가</button>
-        </div>
-        {itemProblem ? <p className={`${styles.message} ${styles.error}`}>{itemProblem}</p> : null}
+        ) : <p className={styles.note}>이 위젯에는 켜고 끌 표시 항목이 없습니다.</p>}
+        {/* 그뚠뎃 rejects a whole request that names a part it does not know, so the web adds only parts
+            from its list (windowsParts.ts). Keys the device itself reported but the list does not have
+            (a newer 그뚠뎃) are kept as they are and can only be removed. */}
+        {unknownItems.length ? (
+        <details className={styles.advanced}>
+          <summary>고급: 목록에 없는 항목 {unknownItems.length}개</summary>
+          {unknownItems.length ? (
+            <ul className={styles.itemChips} aria-label="목록에 없는 항목 키">
+              {unknownItems.map(item => (
+                <li key={item}>
+                  {item}
+                  <button type="button" aria-label={`${item} 빼기`} onClick={() => { const chosen = items.filter(entry => entry !== item); setItems(chosen); mark('items', chosen); }}><X size={14} aria-hidden="true" /></button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <p className={styles.note}>기기가 보고한 항목 중 이 화면의 목록에 없는 것입니다(새 버전의 그뚠뎃 항목일 수 있습니다). 그대로 두거나 뺄 수만 있습니다. 그뚠뎃은 모르는 항목이 든 요청을 통째로 받지 않으므로, 여기서 새 항목을 추가하지는 않습니다.</p>
+        </details>
+        ) : null}
       </fieldset>
       )}
 

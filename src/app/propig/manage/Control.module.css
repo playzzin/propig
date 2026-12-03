@@ -40,7 +40,8 @@
 }
 
 .danger {
-  color: var(--gt-color-danger);
+  border-color: var(--mg-error);
+  color: var(--mg-error);
 }
 
 .button:focus-visible,
@@ -121,22 +122,22 @@
   flex: none;
 }
 
-.badge[data-tone='progress'] {
-  border-color: color-mix(in srgb, var(--gt-color-info) 45%, transparent);
-  color: var(--gt-color-info);
-  background: color-mix(in srgb, var(--gt-color-info) 12%, var(--gt-color-surface));
+.badge[data-tone='pending'] {
+  border-color: transparent;
+  color: var(--mg-pending);
+  background: var(--mg-pending-soft);
 }
 
-.badge[data-tone='success'] {
-  border-color: color-mix(in srgb, var(--gt-color-success) 45%, transparent);
-  color: var(--gt-color-success);
-  background: color-mix(in srgb, var(--gt-color-success) 12%, var(--gt-color-surface));
+.badge[data-tone='applied'] {
+  border-color: transparent;
+  color: var(--mg-applied);
+  background: var(--mg-applied-soft);
 }
 
-.badge[data-tone='danger'] {
-  border-color: color-mix(in srgb, var(--gt-color-danger) 50%, transparent);
-  color: var(--gt-color-danger);
-  background: var(--gt-color-danger-soft);
+.badge[data-tone='attention'] {
+  border-color: transparent;
+  color: var(--mg-attention);
+  background: var(--mg-attention-soft);
 }
 
 .badge[data-status='applying'] svg {
@@ -153,10 +154,10 @@
   line-height: var(--gt-line-height-normal);
 }
 
-.reason[data-tone='danger'] {
+.reason[data-tone='attention'] {
   flex-basis: 100%;
   padding-left: var(--gt-space-4);
-  border-left: 2px solid var(--gt-color-danger);
+  border-left: 2px solid var(--mg-attention);
   color: var(--gt-color-text);
 }
 
@@ -227,11 +228,6 @@
   stroke-width: 2.5px;
 }
 
-.widgetShape:focus-visible .widgetRect {
-  stroke: var(--gt-color-accent);
-  stroke-width: 3.5px;
-}
-
 .widgetLabel {
   fill: var(--gt-color-text);
   font-family: var(--gt-font-sans);
@@ -251,7 +247,7 @@
   stroke-dasharray: 2 3;
 }
 
-.targetRect[data-kind='applying'] {
+.targetRect[data-kind='attention'] {
   stroke: var(--gt-color-warning);
 }
 
@@ -306,7 +302,7 @@
 
 .widgetList {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: var(--gt-space-4);
   margin: 0;
   padding: 0;
@@ -576,7 +572,7 @@
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
   gap: var(--gt-space-6);
   margin: 0;
   padding: 0;
@@ -594,7 +590,7 @@
 }
 
 .stat[data-tone='danger'] {
-  border-color: var(--gt-color-danger);
+  border-color: var(--mg-attention);
 }
 
 .stat[data-tone='warning'] {
@@ -641,7 +637,7 @@
 }
 
 .issue[data-tone='danger'] {
-  border-left-color: var(--gt-color-danger);
+  border-left-color: var(--mg-attention);
 }
 
 .issue p {
@@ -693,7 +689,7 @@
 
 .themeChoices {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
   gap: var(--gt-space-6);
   margin: 0;
   padding: 0;
@@ -807,6 +803,8 @@
 
 .detail {
   display: grid;
+  /* One column that may shrink below its content (long names, selects) instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gt-space-8);
   min-width: 0;
 }
@@ -939,15 +937,25 @@
   font-weight: var(--gt-font-weight-semibold);
 }
 
-.summaryChip[data-tone='progress'] {
-  border-color: color-mix(in srgb, var(--gt-color-info) 45%, transparent);
-  color: var(--gt-color-info);
+.summaryChip[data-tone='pending'] {
+  border-color: transparent;
+  color: var(--mg-pending);
+  background: var(--mg-pending-soft);
 }
 
-.summaryChip[data-tone='danger'] {
-  border-color: color-mix(in srgb, var(--gt-color-danger) 50%, transparent);
-  color: var(--gt-color-danger);
-  background: var(--gt-color-danger-soft);
+.summaryChip[data-tone='applied'] {
+  border-color: transparent;
+  color: var(--mg-applied);
+  background: var(--mg-applied-soft);
+}
+
+.summaryChip[data-tone='attention'] {
+  border-color: transparent;
+  color: var(--mg-attention);
+  background: var(--mg-attention-soft);
+}
+
+button.summaryChip {
   cursor: pointer;
 }
 
@@ -1009,13 +1017,22 @@
 }
 
 @media (min-width: 960px) {
+  /*
+   * The options column scrolls inside a fixed height, and the row is at least that tall, so choosing
+   * another widget (from a card or the minimap) never changes the height above the minimap: a drag
+   * that selects its widget does not see the minimap move under the pointer.
+   */
   .widgetsLayout {
     grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    min-height: calc(100vh - 96px);
   }
 
   .optionsColumn {
     position: sticky;
     top: 64px;
+    max-height: calc(100vh - 96px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 
@@ -1075,9 +1092,9 @@
   text-align: center;
 }
 
-.filterChip[data-tone='danger'] .count {
-  color: var(--gt-color-danger);
-  background: var(--gt-color-danger-soft);
+.filterChip[data-tone='attention'] .count {
+  color: var(--mg-attention);
+  background: var(--mg-attention-soft);
 }
 
 .searchField {
@@ -1149,14 +1166,12 @@
   content: '';
 }
 
-.widgetCard[data-status='pending']::before,
-.widgetCard[data-status='applying']::before {
-  background: var(--gt-color-info);
+.widgetCard[data-tone='pending']::before {
+  background: var(--mg-pending);
 }
 
-.widgetCard[data-status='rejected']::before,
-.widgetCard[data-status='expired']::before {
-  background: var(--gt-color-danger);
+.widgetCard[data-tone='attention']::before {
+  background: var(--mg-attention);
 }
 
 .widgetCard[data-selected] {
@@ -1274,14 +1289,12 @@
   pointer-events: none;
 }
 
-.statusDot[data-status='pending'],
-.statusDot[data-status='applying'] {
-  fill: var(--gt-color-info);
+.statusDot[data-tone='pending'] {
+  fill: var(--mg-pending);
 }
 
-.statusDot[data-status='rejected'],
-.statusDot[data-status='expired'] {
-  fill: var(--gt-color-danger);
+.statusDot[data-tone='attention'] {
+  fill: var(--mg-attention);
 }
 
 .legend b {
@@ -1291,12 +1304,12 @@
   border-radius: 50%;
 }
 
-.legend b[data-status='pending'] {
-  background: var(--gt-color-info);
+.legend b[data-tone='pending'] {
+  background: var(--mg-pending);
 }
 
-.legend b[data-status='rejected'] {
-  background: var(--gt-color-danger);
+.legend b[data-tone='attention'] {
+  background: var(--mg-attention);
 }
 
 .padWrap {
@@ -1568,4 +1581,692 @@
 
 .historyHead .subHeading {
   margin: 0;
+}
+
+/* --- design feedback (shared 그뚠 design rules) --- */
+
+/* Focus: a bright 2px outline with a 2px gap, never on mouse clicks (:focus-visible). */
+.iconButton:focus-visible,
+.menuItem:focus-visible,
+.resend:focus-visible,
+.switch:focus-visible,
+.infoButton:focus-visible,
+.precise > summary:focus-visible,
+.advanced > summary:focus-visible,
+.closeLayout:focus-visible,
+.deviceCard:focus-visible {
+  outline: 2px solid var(--mg-focus);
+  outline-offset: 2px;
+}
+
+/* Borders: cards and panels are subtle; outlined buttons are stronger, so lists do not look crowded. */
+.panel,
+.widgetCard,
+.optionsForm,
+.padWrap,
+.historyItem,
+.fieldset {
+  border-color: var(--gt-color-border-subtle);
+}
+
+.filterChip {
+  border-color: var(--gt-color-border);
+}
+
+.narrowOnly {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .narrowOnly {
+    display: flex;
+  }
+
+  .wideOnly {
+    display: none;
+  }
+}
+
+/* Header and the one-line section menu with fading edges where it scrolls. */
+.sectionLinks {
+  scroll-snap-type: x proximity;
+}
+
+.sectionLinks[data-more-end] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+
+.sectionLinks[data-more-start] {
+  mask-image: linear-gradient(to right, transparent, #000 32px);
+}
+
+.sectionLinks[data-more-start][data-more-end] {
+  mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+}
+
+.sectionLinks a {
+  scroll-snap-align: start;
+}
+
+.intro {
+  display: grid;
+  gap: var(--gt-space-4);
+}
+
+.introLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gt-space-2);
+  margin: 0;
+  color: var(--gt-color-text-secondary);
+  font-size: 0.875rem;
+}
+
+.infoButton {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  color: var(--gt-color-text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.infoButton:hover,
+.infoButton[aria-expanded='true'] {
+  color: var(--gt-color-text);
+  background: var(--gt-color-surface-hover);
+}
+
+.introHelp {
+  display: grid;
+  gap: var(--gt-space-3);
+  justify-items: start;
+  padding: var(--gt-space-5) var(--gt-space-6);
+  border: 1px solid var(--gt-color-border-subtle);
+  border-radius: var(--gt-radius-xl);
+  background: var(--gt-color-surface-sunken);
+  font-size: 0.875rem;
+  line-height: var(--gt-line-height-normal);
+}
+
+.introHelp p {
+  margin: 0;
+  color: var(--gt-color-text-secondary);
+}
+
+/* Widget cards: the whole card selects; the ⋯ menu and 다시 보내기 sit above that. */
+.widgetCard {
+  padding-right: calc(var(--gt-space-6) + 40px);
+}
+
+.widgetSelect::after {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--gt-radius-xl);
+  content: '';
+}
+
+.widgetSelect:hover {
+  background: transparent;
+}
+
+.widgetCard:hover {
+  background: var(--gt-color-surface-hover);
+}
+
+.widgetSelect:focus-visible {
+  outline: none;
+}
+
+.widgetSelect:focus-visible::after {
+  outline: 2px solid var(--mg-focus);
+  outline-offset: 2px;
+}
+
+.widgetCard[data-selected] {
+  border-color: var(--gt-color-border-subtle);
+  background: var(--gt-color-accent-soft);
+  box-shadow: none;
+}
+
+.widgetCard[data-selected] .widgetRowName {
+  font-weight: var(--gt-font-weight-bold);
+}
+
+.widgetStatus,
+.tags,
+.cardNumbers,
+.cardNote,
+.menuWrap {
+  position: relative;
+  z-index: 1;
+}
+
+.widgetStatus {
+  align-items: center;
+}
+
+/* A card with its ⋯ menu open sits above the cards after it. */
+.widgetCard:has(.menu) {
+  z-index: 30;
+}
+
+.menuWrap {
+  position: absolute;
+  z-index: 3;
+  top: var(--gt-space-4);
+  right: var(--gt-space-4);
+}
+
+.iconButton {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: var(--gt-radius-lg);
+  color: var(--gt-color-text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.iconButton:hover,
+.iconButton[aria-expanded='true'] {
+  border-color: var(--gt-color-border-strong);
+  color: var(--gt-color-text);
+  background: var(--gt-color-surface);
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 10;
+  display: grid;
+  min-width: 180px;
+  padding: var(--gt-space-2);
+  border: 1px solid var(--gt-color-border);
+  border-radius: var(--gt-radius-lg);
+  background: var(--gt-color-surface-raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.24);
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: var(--gt-space-4);
+  min-height: 40px;
+  padding-inline: var(--gt-space-5);
+  border: 0;
+  border-radius: var(--gt-radius-md);
+  color: var(--gt-color-text);
+  background: transparent;
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover {
+  background: var(--gt-color-surface-hover);
+}
+
+.menuItem:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.resend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gt-space-2);
+  min-height: 36px;
+  padding-inline: var(--gt-space-5);
+  border: 1px solid var(--mg-attention);
+  border-radius: var(--gt-radius-lg);
+  color: var(--mg-attention);
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: var(--gt-font-weight-semibold);
+  cursor: pointer;
+}
+
+.resend:hover {
+  background: var(--mg-attention-soft);
+}
+
+.resend:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.cardNumbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gt-space-2) var(--gt-space-5);
+  margin: 0;
+  color: var(--gt-color-text-secondary);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Bottom sheet (phones): widget options. */
+.sheetLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-end;
+}
+
+.sheetBackdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgb(0 0 0 / 0.45);
+  cursor: default;
+}
+
+.sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 88vh;
+  border-top: 1px solid var(--gt-color-border);
+  border-radius: var(--gt-radius-2xl) var(--gt-radius-2xl) 0 0;
+  background: var(--gt-color-background);
+  box-shadow: 0 -12px 32px rgb(0 0 0 / 0.3);
+  animation: sheet-in var(--gt-duration-normal, 200ms) var(--gt-ease-enter, ease-out);
+}
+
+.sheet:focus {
+  outline: none;
+}
+
+@keyframes sheet-in {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+.sheetHandle {
+  width: 40px;
+  height: 4px;
+  margin: var(--gt-space-3) auto 0;
+  border-radius: var(--gt-radius-pill);
+  background: var(--gt-color-border-strong);
+}
+
+.sheetHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gt-space-4);
+  padding: var(--gt-space-3) var(--gt-space-5) var(--gt-space-3) var(--gt-space-6);
+}
+
+.sheetTitle {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: var(--gt-font-weight-bold);
+}
+
+.sheetBody {
+  overflow-y: auto;
+  padding: 0 var(--gt-space-4) calc(var(--gt-space-6) + env(safe-area-inset-bottom, 0px));
+}
+
+.sheetBody .optionsForm {
+  padding: var(--gt-space-5);
+  border: 0;
+}
+
+/* Display items as named on/off switches. */
+.switchList {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.switchList li + li {
+  border-top: 1px solid var(--gt-color-border-subtle);
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gt-space-6);
+  min-height: 48px;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border: 1px solid var(--gt-color-border-strong);
+  border-radius: var(--gt-radius-pill);
+  background: var(--gt-color-surface-sunken);
+  appearance: none;
+  cursor: pointer;
+  transition: background var(--gt-duration-fast, 120ms) var(--gt-ease-standard, ease);
+}
+
+.switch::after {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--gt-color-text-secondary);
+  content: '';
+  transition: transform var(--gt-duration-fast, 120ms) var(--gt-ease-standard, ease);
+}
+
+.switch:checked {
+  border-color: var(--gt-color-accent);
+  background: var(--gt-color-accent);
+}
+
+.switch:checked::after {
+  background: var(--gt-color-on-accent);
+  transform: translateX(18px);
+}
+
+.advanced > summary,
+.precise > summary {
+  min-height: 40px;
+  padding: var(--gt-space-3) 0;
+  color: var(--gt-color-text-secondary);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.advanced[open] {
+  display: grid;
+  gap: var(--gt-space-4);
+}
+
+/* Minimap: thin screen outlines, a clearly selected widget, a large corner handle. */
+.screen {
+  stroke: var(--gt-color-border);
+}
+
+.widgetRect {
+  stroke: var(--gt-color-border);
+}
+
+/* Selection is the widget itself (soft fill, accent edge, bold name, a corner mark); keyboard focus is a
+   separate ring around it in the focus color, so a selected widget with focus shows both. */
+.widgetShape[data-selected] .widgetRect {
+  fill: var(--gt-color-accent-soft);
+  stroke: var(--gt-color-accent);
+  stroke-width: 3px;
+}
+
+.widgetShape[data-selected] .widgetLabel {
+  font-weight: var(--gt-font-weight-bold);
+}
+
+/* A copy whose widget is edited on another screen (phones): a picture; pressing it opens that screen. */
+.copyOnly {
+  cursor: pointer;
+}
+
+.selectedMark {
+  fill: var(--gt-color-accent);
+  pointer-events: none;
+}
+
+.focusRing {
+  display: none;
+  fill: none;
+  stroke: var(--mg-focus);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.widgetShape:focus-visible .focusRing {
+  display: inline;
+}
+
+.handle {
+  stroke: var(--gt-color-background);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.screenPicker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gt-space-3);
+}
+
+.precise {
+  display: grid;
+  gap: var(--gt-space-4);
+}
+
+.preciseHint {
+  margin-left: var(--gt-space-3);
+  color: var(--gt-color-text-muted);
+  font-size: 0.75rem;
+}
+
+.layoutClosed {
+  display: grid;
+  justify-items: start;
+  gap: var(--gt-space-5);
+}
+
+.closeLayout {
+  justify-self: end;
+  min-height: 36px;
+  padding-inline: var(--gt-space-5);
+  border: 1px solid var(--gt-color-border-strong);
+  border-radius: var(--gt-radius-lg);
+  color: var(--gt-color-text);
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+/* Device list cards: a small layout preview, last connection and theme. */
+.deviceCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  gap: var(--gt-space-6);
+  margin: var(--gt-space-6) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deviceCard {
+  display: flex;
+  gap: var(--gt-space-6);
+  min-width: 0;
+  height: 100%;
+  padding: var(--gt-space-7);
+  border: 1px solid var(--gt-color-border-subtle);
+  border-radius: var(--gt-radius-xl);
+  color: inherit;
+  background: var(--gt-color-surface);
+  text-decoration: none;
+}
+
+.deviceCard:hover {
+  background: var(--gt-color-surface-hover);
+}
+
+.devicePreview {
+  flex: none;
+  width: 104px;
+  height: 72px;
+  border-radius: var(--gt-radius-md);
+  background: var(--gt-color-surface-sunken);
+}
+
+.previewScreen {
+  fill: var(--gt-color-background);
+  stroke: var(--gt-color-border);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.previewWidget {
+  fill: var(--gt-color-accent-soft);
+  stroke: var(--gt-color-accent);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.deviceCardBody {
+  display: grid;
+  flex: 1;
+  gap: var(--gt-space-3);
+  min-width: 0;
+}
+
+.deviceFacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gt-space-2) var(--gt-space-5);
+  margin: 0;
+  color: var(--gt-color-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.themeSwatch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gt-space-2);
+}
+
+.themeSwatch i {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--gt-color-border-strong);
+  border-radius: 50%;
+}
+
+@media (max-width: 640px) {
+  .deviceCards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .devicePreview {
+    width: 80px;
+    height: 60px;
+  }
+}
+
+/* High contrast: shapes, icons and words carry the meaning. */
+@media (forced-colors: active) {
+  .badge,
+  .summaryChip,
+  .resend,
+  .filterChip {
+    border: 1px solid CanvasText;
+  }
+
+  .widgetCard[data-selected] {
+    outline: 2px solid Highlight;
+  }
+
+  .switch:checked {
+    background: Highlight;
+  }
+
+  .primary {
+    border: 2px solid ButtonText;
+  }
+
+  .button:focus-visible,
+  .primary:focus-visible {
+    outline: 3px solid Highlight;
+  }
+
+  /* The minimap in system colors: outlines, the selected widget in Highlight, focus as its own ring. */
+  .screen,
+  .widgetRect,
+  .previewWidget {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+
+  .workArea {
+    fill: Canvas;
+  }
+
+  .widgetLabel,
+  .screenLabel {
+    fill: CanvasText;
+  }
+
+  .widgetShape[data-selected] .widgetRect {
+    fill: Canvas;
+    stroke: Highlight;
+    stroke-width: 4px;
+  }
+
+  .selectedMark,
+  .handle {
+    fill: Highlight;
+    stroke: Canvas;
+  }
+
+  .focusRing {
+    stroke: CanvasText;
+    stroke-width: 3px;
+    stroke-dasharray: 4 3;
+  }
+
+  .targetRect,
+  .targetRect[data-kind] {
+    fill: none;
+    stroke: LinkText;
+  }
+
+  .statusDot {
+    fill: CanvasText;
+    stroke: Canvas;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet,
+  .switch,
+  .switch::after {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Mint is for the main action and on-states only (design rules 2): icons and cues stay neutral. */
+.widgetIcon {
+  color: var(--gt-color-text-secondary);
+  background: var(--gt-color-surface-sunken);
+}
+
+.cardCta {
+  color: var(--gt-color-text);
+}
+
+.previewWidget {
+  fill: var(--gt-color-surface-raised);
+  stroke: var(--gt-color-text-muted);
 }
