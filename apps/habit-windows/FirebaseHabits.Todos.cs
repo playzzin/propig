@@ -157,6 +157,11 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
                 var time = DateTimeOffset.Parse(committed.GetProperty("commitTime").GetString()!, CultureInfo.InvariantCulture);
                 return new(result, applied, time);
             }
+            catch (HttpRequestException denied) when (denied.StatusCode == HttpStatusCode.Forbidden)
+            {
+                guarded?.WriteDenied();
+                throw;
+            }
             catch (HttpRequestException error) when (attempt < 2 && error.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed) { }
             finally
             {

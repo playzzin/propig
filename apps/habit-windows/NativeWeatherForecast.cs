@@ -63,12 +63,14 @@ internal sealed class NativeWeatherForecast(string dataDirectory)
     internal static bool IsFresh(Reading reading, DateTimeOffset now) => reading.FetchedAt <= now &&
         now - reading.FetchedAt < HourLength && KoreanDay(now) == KoreanDay(reading.FetchedAt);
 
-    private WidgetSettingsFile<Preference> Settings(string? account)
+    internal string SettingsPath(string? account)
     {
         var owner = string.IsNullOrEmpty(account) ? "guest" :
             "account-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(account)));
-        return new(Path.Combine(directory, "city-" + owner + ".json"));
+        return Path.Combine(directory, "city-" + owner + ".json");
     }
+
+    private WidgetSettingsFile<Preference> Settings(string? account) => new(SettingsPath(account));
 
     internal City ReadCity(string? account) => ReadCity(account, out _);
 

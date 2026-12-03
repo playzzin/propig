@@ -71,6 +71,27 @@ try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('ProPi
 finally { $archive.Dispose() }
 $checkAssembly = Join-Path $checker 'ProPig.WidgetChecks.dll'
 $dotnetPath = (Get-Command dotnet -CommandType Application).Source
+$previousSource = New-Item -ItemType Directory -Path (Join-Path $staging 'previous-check-source')
+$previousPayload = Join-Path $staging 'previous-payload'
+[IO.Compression.ZipFile]::ExtractToDirectory($oldPath, $previousPayload)
+$previousProduct = Join-Path $previousPayload 'ProPig.Habits.dll'
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'InstalledLegacyJournalFixture.cs') -Destination $previousSource
+'InstalledLegacyJournalFixture.Seed(args.Single());' | Set-Content -Encoding utf8 (Join-Path $previousSource 'Program.cs')
+@"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
+    <AssemblyName>ProPig.WidgetChecks</AssemblyName>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup><Reference Include="ProPig.Habits" HintPath="$previousProduct" /></ItemGroup>
+</Project>
+"@ | Set-Content -Encoding utf8 (Join-Path $previousSource 'Legacy.csproj')
+$previousChecker = Join-Path $staging 'previous-checks'
+dotnet build (Join-Path $previousSource 'Legacy.csproj') -c Release -o $previousChecker
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $api = 'http://127.0.0.1:19271/identitytoolkit.googleapis.com/v1'
 $accounts = foreach ($label in 'installed', 'other') {
     $body = @{ email = "$label@example.test"; password = 'synthetic-fixture-only'; returnSecureToken = $true }
@@ -117,12 +138,13 @@ try {
     $files = @($habit, $memo, $todo, $legacy)
     $proofFields = @{}
     if ($Stage -eq 'before') {
-        foreach ($file in $files) { New-Item -Force -ItemType Directory (Split-Path -Parent $file) | Out-Null }
-        $day = Get-Date -Format yyyy-MM-dd
-        [IO.File]::WriteAllText($habit, ('{"Templates":[],"Dates":{},"Pending":[{"Day":"<DAY>","Id":"old-habit","Value":true,"Revision":"d11ba369-6be7-4d85-9224-558fde72d363"}]}').Replace('<DAY>', $day))
-        [IO.File]::WriteAllText($memo, ('{"Version":1,"Owner":"<UID>","Notes":{"old-memo":{"Id":"old-memo","Content":"Synthetic memo","Color":"sun","IsPinned":false,"IsArchived":false,"UpdatedAt":0}},"AccountRevisions":{"old-memo":{"Revision":"old","Pending":true,"Conflict":false}},"UnreadableLegacyUtf16":{},"CompositionDrafts":{}}').Replace('<UID>', $uid))
-        [IO.File]::WriteAllText($todo, ('{"Version":1,"Owner":"account:<UID>","ClientId":"older-msix","Sequence":1,"Revision":0,"Tasks":[],"Categories":[],"Conflicts":[],"Pending":[{"Sequence":1,"Change":{"Type":"task","Task":{"Id":"old-task","Title":"Synthetic task","Note":"","CategoryId":"","StartDate":"<DAY>","Time":"","Recurrence":{"Mode":"once","Weekdays":[],"MonthDays":[],"Dates":[]},"CompletedDates":[],"CreatedAt":"2026-01-01T00:00:00Z","UpdatedAt":"2026-01-01T00:00:00Z"}}}]}').Replace('<UID>', $uid).Replace('<DAY>', $day))
-        [IO.File]::WriteAllText($legacy, '{"items":[]}')
+        $previousAssembly = Join-Path $package.InstalledLocation.Path 'ProPig.Habits.dll'
+        $checkedAssembly = Join-Path (Split-Path -Parent $Checker) 'ProPig.Habits.dll'
+        if ((Get-FileHash -LiteralPath $previousAssembly).Hash -ne (Get-FileHash -LiteralPath $checkedAssembly).Hash) {
+            throw 'The legacy journal writer must use the previous installed production assembly.'
+        }
+        $proofFields.Result = (& $Dotnet $Checker $uid 2>&1 | Out-String)
+        if ($LASTEXITCODE) { throw $proofFields.Result }
     }
     if ($Stage -in 'before','after') {
         $proofFields.Files = @($files | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })
@@ -146,16 +168,17 @@ try {
 
 function Invoke-PackagedProbe([string]$Stage, [object]$Installed, [version]$Version) {
     $proof = Join-Path $staging "$Stage.json"
+    $assembly = if ($Stage -eq 'before') { Join-Path $previousChecker 'ProPig.WidgetChecks.dll' } else { $checkAssembly }
     $arguments = @{
         PackageFamilyName = $Installed.PackageFamilyName
         AppId = 'Habits'
         Command = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
         Args = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Stage {1} -Proof "{2}" -Fixture "{3}" -Dotnet "{4}" -Checker "{5}"' -f
-            $probe, $Stage, $proof, $fixturePath, $dotnetPath, $checkAssembly
+            $probe, $Stage, $proof, $fixturePath, $dotnetPath, $assembly
         PreventBreakaway = $true
     }
     Invoke-CommandInDesktopPackage @arguments | Out-Null
-    for ($wait = 0; $wait -lt 250 -and !(Test-Path -LiteralPath $proof); $wait++) { Start-Sleep -Milliseconds 200 }
+    for ($wait = 0; $wait -lt 500 -and !(Test-Path -LiteralPath $proof); $wait++) { Start-Sleep -Milliseconds 200 }
     if (!(Test-Path -LiteralPath $proof)) { throw "The packaged $Stage probe did not run under package identity." }
     $result = Get-Content -LiteralPath $proof -Raw | ConvertFrom-Json
     if ($result.Failure) { throw "The packaged $Stage probe failed. $($result.Failure)" }
@@ -168,6 +191,7 @@ function Invoke-PackagedProbe([string]$Stage, [object]$Installed, [version]$Vers
 Add-AppxPackage -Path $oldPath
 $old = Get-AppxPackage -Name $name
 $before = Invoke-PackagedProbe before $old $oldVersion
+$before.Result.Trim()
 Add-AppxPackage -Path $newPath
 $updated = Get-AppxPackage -Name $name
 $after = Invoke-PackagedProbe after $updated $newVersion
@@ -178,27 +202,48 @@ if ($old.PackageFamilyName -ne $updated.PackageFamilyName -or @(Compare-Object $
 
 $user = "http://127.0.0.1:8271/v1/projects/demo-propig-windows-deletion/databases/pppp/documents/users/$($accounts[0].localId)"
 $headers = @{ Authorization = 'Bearer owner' }
-$knownHabit = @{ fields = @{
-    habits = @{ arrayValue = @{ values = @(@{ mapValue = @{ fields = @{
-        id = @{ stringValue = 'old-habit' }; name = @{ stringValue = 'Synthetic habit' }
+function New-FixtureHabit([string]$Id) {
+    @{ mapValue = @{ fields = @{
+        id = @{ stringValue = $Id }; name = @{ stringValue = 'Synthetic habit' }
         mode = @{ stringValue = 'check' }; categoryId = @{ stringValue = 'fixture' }
-    } } }) } }
+    } } }
+}
+$knownHabit = @{ fields = @{
+    habits = @{ arrayValue = @{ values = @((New-FixtureHabit 'old-habit'), (New-FixtureHabit 'installed-new-habit')) } }
 } }
 Invoke-RestMethod -Uri "$user/habitTracker/workspace" -Method Patch -Headers $headers -ContentType application/json -Body (
     $knownHabit | ConvertTo-Json -Depth 10 -Compress) | Out-Null
 foreach ($choice in 'consent-keep','consent-geuttun') {
-    $marker = @{ fields = @{
-        resetAt = @{ timestampValue = [DateTimeOffset]::UtcNow.ToString('o') }
-        requestId = @{ stringValue = [Guid]::NewGuid().ToString('N') }
-    } }
-    Invoke-RestMethod -Uri "$user/accountState/geuttunReset" -Method Patch -Headers $headers -ContentType application/json -Body (
-        $marker | ConvertTo-Json -Depth 4 -Compress) | Out-Null
+    if ($choice -eq 'consent-keep') {
+        $lock = @{ fields = @{ scope = @{ stringValue = 'geuttun' } } }
+        $lockUrl = "http://127.0.0.1:8271/v1/projects/demo-propig-windows-deletion/databases/pppp/documents/accountDeletionLocks/$($accounts[0].localId)"
+        Invoke-RestMethod -Uri $lockUrl -Method Patch -Headers $headers -ContentType application/json -Body (
+            $lock | ConvertTo-Json -Depth 4 -Compress) | Out-Null
+    } else {
+        $marker = @{ fields = @{
+            resetAt = @{ timestampValue = [DateTimeOffset]::UtcNow.ToString('o') }
+            requestId = @{ stringValue = [Guid]::NewGuid().ToString('N') }
+        } }
+        Invoke-RestMethod -Uri "$user/accountState/geuttunReset" -Method Patch -Headers $headers -ContentType application/json -Body (
+            $marker | ConvertTo-Json -Depth 4 -Compress) | Out-Null
+    }
     $consent = Invoke-PackagedProbe $choice $updated $newVersion
     $consent.Result.Trim()
-    foreach ($document in 'stickyNotes/old-memo','todoListTasks/old-task','todoWidgetSync/older-msix') {
+    foreach ($document in 'stickyNotes/old-memo','todoListTasks/old-task') {
         $response = Invoke-WebRequest -Uri "$user/$document" -Headers $headers -SkipHttpErrorCheck
         if ($response.StatusCode -ne 404) { throw "A legacy write reached Firestore after the installed reset. $document" }
     }
     $habit = Invoke-RestMethod -Uri "$user/habitTracker/workspace" -Headers $headers
-    if ($habit.fields.records) { throw 'A legacy habit edit reached Firestore after the installed reset.' }
+    $daily = @($habit.fields.records.mapValue.fields.PSObject.Properties | ForEach-Object { $_.Value.mapValue.fields })
+    if ($daily | Where-Object { $_.'old-habit' }) { throw 'A legacy habit edit reached Firestore after the installed reset.' }
+    if ($choice -eq 'consent-keep') {
+        $memo = Invoke-RestMethod -Uri "$user/stickyNotes/installed-new-memo" -Headers $headers
+        $todo = Invoke-RestMethod -Uri "$user/todoListTasks/installed-new-task" -Headers $headers
+        if ($memo.fields.content.stringValue -ne 'Created after installed reset' -or
+            $todo.fields.title.stringValue -ne 'Created after installed reset' -or
+            !($daily | Where-Object { $_.'installed-new-habit'.mapValue.fields.checked.booleanValue -eq $true })) {
+            throw 'The new installed-client edits were not found in Firestore.'
+        }
+        "PASS Firestore distinguishes the three old rejected edits from the three new installed-client writes."
+    }
 }

@@ -107,7 +107,11 @@ internal sealed partial class FirebaseHabits(string dataDirectory,
 
     internal void SignOut()
     {
-        if (session is { } old) deletionLocks.TryRemove(old.Uid, out _);
+        if (session is { } old)
+        {
+            deletionLocks.TryRemove(old.Uid, out _);
+            pendingDeletionChecks.TryRemove(old.Uid, out _);
+        }
         sessionRevision++;
         session = null;
         idToken = null;
@@ -332,7 +336,7 @@ internal sealed partial class FirebaseHabits(string dataDirectory,
                 var requiresSignIn = reason is "USER_NOT_FOUND" or "USER_DISABLED" or "TOKEN_EXPIRED" or "INVALID_REFRESH_TOKEN";
                 if (requiresSignIn)
                 {
-                    if (reason == "USER_NOT_FOUND") Deletion.ObserveDeletion(current.Uid);
+                    if (reason == "USER_NOT_FOUND") Deletion.ObserveDeletion(current.Uid, AccountLabel(current.Uid));
                     try { SignOut(); }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                     {

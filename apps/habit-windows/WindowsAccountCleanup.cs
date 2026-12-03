@@ -39,6 +39,7 @@ internal sealed class WindowsAccountCleanup(string root)
                 yield return Path.Combine(browser, prefix + profile);
                 var retiredPrefix = prefix + profile + "-reset-";
                 if (!Directory.Exists(browser)) continue;
+                if (!IsOwnedPath(browser)) continue;
                 foreach (var path in Directory.EnumerateDirectories(browser, retiredPrefix + "*"))
                     if (Path.GetFileName(path) is { } name && name.StartsWith(retiredPrefix, StringComparison.Ordinal) &&
                         long.TryParse(name.AsSpan(retiredPrefix.Length), System.Globalization.NumberStyles.AllowHexSpecifier,
@@ -55,6 +56,7 @@ internal sealed class WindowsAccountCleanup(string root)
         {
             var path = Path.Combine(root, directory);
             if (!Directory.Exists(path)) continue;
+            CheckOwnedPath(path);
             foreach (var file in Directory.EnumerateFiles(path, "*.json")) yield return file;
         }
     }
@@ -63,7 +65,7 @@ internal sealed class WindowsAccountCleanup(string root)
         from folder in new[] { "MemoWebView", "TodoWebView" }
         from name in new[] { "Default", "WV2Profile_Default" }
         let path = Path.Combine(root, folder, "EBWebView", name)
-        where Directory.Exists(path)
+        where IsOwnedPath(Path.GetDirectoryName(path)!) && Directory.Exists(path)
         select path;
 
     private static IEnumerable<(JsonObject Records, string Key)> Records(JsonObject document, string uid)
@@ -90,12 +92,13 @@ internal sealed class WindowsAccountCleanup(string root)
     }
 
     internal bool HasCopies(string uid) =>
-        Files(uid, whole: false).Any(path => File.Exists(path) || File.Exists(path + ".tmp")) ||
+        Files(uid, whole: false).Any(path => !IsOwnedPath(path) || File.Exists(path) || File.Exists(path + ".tmp")) ||
         Profiles(uid).Any(Directory.Exists) || LegacyProfiles().Any() ||
         Settings().Any(path =>
         {
             var file = new WidgetSettingsFile<JsonObject>(path);
-            return file.Exists && Records(file.ReadOrUpdate(() => new()), uid).Any(row => row.Records.ContainsKey(row.Key));
+            return !IsOwnedPath(path) || file.Exists &&
+                Records(file.ReadOrUpdate(() => new()), uid).Any(row => row.Records.ContainsKey(row.Key));
         });
 
     internal (string[] Failed, bool LegacyRetained) Run(LocalCleanup job, bool anotherKnownOwner)
@@ -112,22 +115,36 @@ internal sealed class WindowsAccountCleanup(string root)
         if (job.Keep)
         {
             if (job.ResetAt is not { } reset) return ([], false);
-            Try("메모", () => new AccountMemoStore(root, job.Uid).RetireBefore(reset, includeCopies: true));
-            Try("할 일", () => new TodoStore(root, job.Uid).RetireBefore(reset, includeCopies: true));
-            Try("습관", () => new HabitLedger(root, job.Uid).RetireBefore(reset, includeCopies: true));
-            Try("날씨", () => new NativeWeatherForecast(root).RetireBefore(job.Uid, reset));
+            var memo = new AccountMemoStore(root, job.Uid);
+            var todo = new TodoStore(root, job.Uid);
+            var habit = new HabitLedger(root, job.Uid);
+            var weather = new NativeWeatherForecast(root);
+            void Retire(string path, Action retire) => Try(Relative(path), () =>
+            {
+                CheckOwnedPath(path);
+                CheckOwnedPath(path + ".tmp");
+                retire();
+            });
+            Retire(memo.FilePath, () => memo.RetireBefore(reset, includeCopies: true));
+            Retire(todo.FilePath, () => todo.RetireBefore(reset, includeCopies: true));
+            Retire(habit.FilePath, () => habit.RetireBefore(reset, includeCopies: true));
+            Retire(weather.SettingsPath(job.Uid), () => weather.RetireBefore(job.Uid, reset));
             return (failed.ToArray(), false);
         }
 
         foreach (var path in Files(job.Uid, job.WholeAccount))
             Try(Relative(path), () =>
             {
+                CheckOwnedPath(path);
+                CheckOwnedPath(path + ".tmp");
                 try { File.Delete(path); File.Delete(path + ".tmp"); }
                 catch (DirectoryNotFoundException) { }
             });
         Try("이전 PC 등록", () =>
         {
             var archive = RetainedRegistration(job.Uid);
+            CheckOwnedPath(archive);
+            CheckOwnedPath(archive + ".tmp");
             if (!Directory.Exists(Path.GetDirectoryName(archive))) return;
             File.Delete(archive);
             File.Delete(archive + ".tmp");
@@ -137,6 +154,7 @@ internal sealed class WindowsAccountCleanup(string root)
             foreach (var path in Settings())
                 Try(Relative(path), () =>
                 {
+                    CheckOwnedPath(path);
                     var file = new WidgetSettingsFile<JsonObject>(path);
                     if (!file.Exists) return;
                     var changed = false;
@@ -159,10 +177,12 @@ internal sealed class WindowsAccountCleanup(string root)
     internal void RetireRegistration(string uid, DateTimeOffset reset)
     {
         var path = Path.Combine(root, "widget-state.json");
+        CheckOwnedPath(path);
         var state = new WidgetSettingsFile<JsonObject>(path);
         if (!state.Exists) return;
         var currentProfile = PublicWidgetView.AccountProfileName(uid);
         var archive = new WidgetSettingsFile<Dictionary<DateTimeOffset, JsonObject>>(RetainedRegistration(uid));
+        CheckOwnedPath(RetainedRegistration(uid));
         var changed = false;
         state.ReadOrUpdate(() => new(), document =>
         {
@@ -202,17 +222,20 @@ internal sealed class WindowsAccountCleanup(string root)
         foreach (var dir in new[] { "account-memos", "NativeTodo", "HabitRecords", "bucket-native-v1", "market-native-v1" })
         {
             var path = Path.Combine(root, dir);
+            if (!IsOwnedPath(path)) return true;
             if (Directory.Exists(path) && Directory.EnumerateFiles(path, "*.json").Any(file => !files.Contains(file))) return true;
         }
         foreach (var folder in BrowserFolders.Append("WidgetBrowser"))
         {
             var browser = Path.Combine(root, folder, "EBWebView");
+            if (!IsOwnedPath(browser)) return true;
             if (Directory.Exists(browser) && Directory.EnumerateDirectories(browser, "WV2Profile_*")
                 .Any(path => !profiles.Contains(path) && Path.GetFileName(path) != "WV2Profile_Default")) return true;
         }
         foreach (var path in Settings())
         {
             var file = new WidgetSettingsFile<JsonObject>(path);
+            if (!IsOwnedPath(path)) return true;
             if (!file.Exists) continue;
             var document = file.ReadOrUpdate(() => new());
             var own = Records(document, uid).ToArray();
@@ -227,12 +250,32 @@ internal sealed class WindowsAccountCleanup(string root)
 
     private string Relative(string path) => Path.GetRelativePath(root, path);
 
-    private static void DeleteProfile(string path)
+    private void DeleteProfile(string path)
     {
-        if (!Directory.Exists(path)) return;
-        for (var folder = new DirectoryInfo(path); folder != null; folder = folder.Parent)
-            if ((folder.Attributes & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("The browser profile uses a redirected directory.");
-        Directory.Delete(path, recursive: true);
+        CheckOwnedPath(path);
+        if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+    }
+
+    private void CheckOwnedPath(string path)
+    {
+        if (!IsOwnedPath(path)) throw new IOException("The account data path leaves or redirects below the application data directory.");
+    }
+
+    private bool IsOwnedPath(string path)
+    {
+        var boundary = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var current = Path.GetFullPath(path);
+        var relative = Path.GetRelativePath(boundary, current);
+        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            return false;
+        // A relocated Windows user profile or AppData directory is the supported root. Do not follow
+        // redirects below it, where a purported account copy could point at shared or unrelated data.
+        while (!string.Equals(current, boundary, StringComparison.OrdinalIgnoreCase))
+        {
+            try { if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false; }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
+            current = Path.GetDirectoryName(current)!;
+        }
+        return true;
     }
 }

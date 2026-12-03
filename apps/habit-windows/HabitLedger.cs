@@ -16,7 +16,10 @@ internal sealed class HabitLedger(string root, string? uid, Func<DateTimeOffset?
         public List<RetainedHabits> RetainedCopies { get; set; } = [];
     }
 
-    private readonly WidgetSettingsFile<Book> file = new(Path.Combine(root, "HabitRecords", PublicWidgetView.AccountProfileName(uid) + ".json"));
+    private static string PathFor(string root, string? uid) =>
+        Path.Combine(root, "HabitRecords", PublicWidgetView.AccountProfileName(uid) + ".json");
+    private readonly WidgetSettingsFile<Book> file = new(PathFor(root, uid));
+    internal string FilePath => PathFor(root, uid);
     internal Book Read() => file.ReadOrUpdate(() => new());
 
     internal static IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>> Rows(Book book, IEnumerable<DateOnly> days) =>

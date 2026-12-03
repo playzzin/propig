@@ -87,9 +87,12 @@ internal sealed partial class HabitApp
             actions.Children.Add(Button("계정 삭제", OpenAccountDeletion));
             AddAccountDeletionActions(actions, uid);
             actions.Children.Add(Button("로그아웃", SignOut));
+            if (ActiveCleanupPending()) actions.Children.Add(ContinueAsGuest(uid));
         }
         if (cleanupNotice != null) footer.Children.Add(Text(cleanupNotice, 12, Muted));
         if (activeCleanupNeedsAction()) actions.Children.Add(RetryLocalDeletion());
+        foreach (var (owner, state) in firebase.Deletion.Read())
+            if (state.Kept == true && state.Cleanup.Count == 0) actions.Children.Add(ClearKeptAccount(owner));
         bool activeCleanupNeedsAction() => ActiveCleanupPending() ||
             firebase.Deletion.Read().Values.Any(state => state.Cleanup.Count != 0 || state.DeletedAt != null && state.Kept == null);
         footer.Children.Add(actions);

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -41,25 +42,27 @@ internal static class AccountDeletionChecks
             emulatorAuth + "/identitytoolkit.googleapis.com", emulatorAuth + "/securetoken.googleapis.com", "synthetic-emulator");
         if (phase is "consent-geuttun" or "consent-account" or "consent-keep")
         {
+            InstalledEdits? previous = null;
             if (installedFixture != null && phase == "consent-keep")
             {
                 var token = new Session(fixture.Uid, fixture.Refresh);
                 File.WriteAllBytes(Path.Combine(root, "session.bin"),
                     ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(token), null, DataProtectionScope.CurrentUser));
-                Check(new AccountMemoStore(root, fixture.Uid).PendingIds(null).Contains("old-memo") &&
-                    new HabitLedger(root, fixture.Uid).Read().Pending.Count == 1 &&
-                    new TodoStore(root, fixture.Uid).Read().Pending.Count == 1,
-                    "The installed baseline's legacy journals were not readable after update.");
+                var memoWindow = new AccountMemoStore(root, uid).ReadJournal();
+                var todoWindow = new TodoStore(root, uid).Read();
+                previous = new(memoWindow.Notes["old-memo"], memoWindow.AccountRevisions!["old-memo"],
+                    todoWindow.ClientId, todoWindow.Pending.Single(), new HabitLedger(root, uid).Read().Pending.Single());
             }
             RunConsentWindow(root, fixture, endpoints, phase == "consent-account", phase == "consent-keep",
                 installedFixture != null);
+            if (previous != null) await VerifyInstalledWrites(root, uid, endpoints, previous);
             return;
         }
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(58));
         var cancel = deadline.Token;
         using var observer = new RestObserver(origin, emulatorAuth);
         using var client = new HttpClient(observer) { Timeout = TimeSpan.FromSeconds(20) };
-        var firebase = new FirebaseHabits(root, endpoints: endpoints, transport: client);
+        var firebase = new FirebaseHabits(root, endpoints: endpoints with { Functions = emulatorAuth }, transport: client);
         var store = firebase.Deletion;
         void SeedSession(string user, string refresh)
         {
@@ -102,6 +105,12 @@ internal static class AccountDeletionChecks
         switch (phase)
         {
             case "seed":
+                await firebase.CheckDeletionAsync(uid, cancel);
+                await firebase.CheckDeletionAsync(uid, cancel);
+                Check(observer.StatusCalls == 0, "Ordinary account observations must omit the deletion callable.");
+                await firebase.CheckDeletionAsync(uid, cancel, forceAuth: true);
+                await firebase.CheckDeletionAsync(uid, cancel);
+                Check(observer.StatusCalls == 1, "The deletion page may ask for status without enabling normal polling.");
                 Check(!(await memo.TryApplyAsync(LocalMemo.New("native-memo") with { Content = "Native memo" }, null, cancel)).Conflict,
                     "Native memo did not commit.");
                 Check((await todo.ReplayAsync("native-check", new(1, TaskChange("native-task")), cancel)).Result == "applied",
@@ -133,6 +142,7 @@ internal static class AccountDeletionChecks
                     "Legacy-equivalent pending edits must have the oldest generation.");
                 break;
             case "locked":
+                observer.LockStatus = true;
                 try
                 {
                     await memo.TryApplyAsync(LocalMemo.New("locked-memo") with { Content = "Blocked by server lock" }, null, cancel);
@@ -141,12 +151,34 @@ internal static class AccountDeletionChecks
                 catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.Forbidden) { }
                 Check(store.Read(uid).DeletedAt == null && store.Read(uid).ResetAt == null && memos.PendingIds(null).Length == 1,
                     "Write permission denial must not be treated as confirmed deletion.");
+                await firebase.CheckDeletionAsync(uid, cancel);
+                Check(observer.StatusCalls == 1 && firebase.DeletionInProgress(uid),
+                    "A denied write must request status for only its UID.");
+                observer.LockStatus = false;
+                await firebase.CheckDeletionAsync(uid, cancel);
+                await firebase.CheckDeletionAsync(uid, cancel);
+                Check(observer.StatusCalls == 2 && !firebase.DeletionInProgress(uid),
+                    "After the lock clears, ordinary observations must stop calling the function.");
                 break;
             case "reset":
                 observer.ResetBeforeMemoCommit = $"{origin}/v1/{endpoints.Database}/documents/users/{uid}/accountState/geuttunReset";
                 await RejectReset(() => memo.TryApplyAsync(LocalMemo.New("old-memo") with { Content = "Local old memo" }, null, cancel));
                 Check(observer.ResetBeforeMemoCommit == null, "The marker must land between the preflight read and the commit.");
                 var reset = store.Read(uid).ResetAt ?? throw new InvalidOperationException("Reset detection must persist before consent.");
+                var isolatedStatus = Directory.CreateDirectory(Path.Combine(root, "status-unavailable")).FullName;
+                File.Copy(Path.Combine(root, "session.bin"), Path.Combine(isolatedStatus, "session.bin"));
+                var observing = new FirebaseHabits(isolatedStatus, endpoints: endpoints with { Functions = emulatorAuth }, transport: client);
+                Check(await observing.RestoreAsync(), "The independent status fixture did not restore.");
+                observer.StatusUnavailable = true;
+                try
+                {
+                    await observing.CheckDeletionAsync(uid, cancel, checkStatus: true);
+                    throw new InvalidOperationException("The expected callable outage was ignored.");
+                }
+                catch (HttpRequestException error) when (error.InnerException is HttpRequestException
+                    { StatusCode: HttpStatusCode.ServiceUnavailable }) { }
+                Check(observing.Deletion.Read(uid).ResetAt == reset && observing.Uid == uid,
+                    "The status service outage must still allow direct observation of the reset marker.");
                 guard = firebase.MemoSessionGuard(uid);
                 todo = firebase.OpenTodoFirestore(uid, guard);
                 await RejectReset(() => todo.ReplayAsync(todos.Read().ClientId, todos.Read().Pending[0], cancel));
@@ -212,11 +244,61 @@ internal static class AccountDeletionChecks
                 break;
             case "cleanup-durability":
                 CheckCleanupDurability(Path.Combine(root, "durability"));
+                CheckRedirectedCleanup(Path.Combine(root, "redirects"));
                 break;
             default: throw new InvalidOperationException("Unknown fixture phase.");
         }
         Check(observer.Commits == observer.GuardedCommits, "A product write did not commit with a marker read in the same transaction.");
         Console.WriteLine($"PASS Windows product REST ({phase}), {observer.Commits} guarded commits.");
+    }
+
+    private sealed record InstalledEdits(LocalMemo Memo, AccountMemoRevision MemoRevision, string Client,
+        TodoOperation Todo, HabitLedger.Edit Habit);
+
+    private static async Task VerifyInstalledWrites(string root, string uid, FirebaseEndpoints endpoints, InstalledEdits previous)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var cancel = deadline.Token;
+        var firebase = new FirebaseHabits(root, endpoints: endpoints);
+        Check(await firebase.RestoreAsync() && firebase.Uid == uid, "The updated app must retain its account after keeping copies.");
+        var reset = firebase.ResetGeneration(uid);
+        Check(reset != null, "The installed app did not pin the reset generation.");
+        var guard = firebase.MemoSessionGuard(uid);
+        var memo = firebase.OpenMemoFirestore(uid, guard);
+        var todo = firebase.OpenTodoFirestore(uid, guard);
+        var day = previous.Habit.Day;
+        var baseline = await firebase.LoadSnapshot([day]);
+        var habit = baseline.Rows[day].Single(item => item.Id == previous.Habit.Id);
+        async Task Blocked(Func<Task> action)
+        {
+            try { await action(); }
+            catch (GeuttunResetException) { return; }
+            throw new InvalidOperationException("An older edit left an installed Windows write boundary.");
+        }
+        await Blocked(() => memo.TryApplyAsync(previous.Memo, previous.MemoRevision.Base, cancel, previous.MemoRevision.ResetGeneration));
+        await Blocked(() => todo.ReplayAsync(previous.Client, previous.Todo, cancel));
+        await Blocked(() => firebase.SaveCheckAsync(uid, day, habit, previous.Habit.Value, baseline.Revision, previous.Habit.ResetGeneration));
+        var memos = new AccountMemoStore(root, uid, () => firebase.ResetGeneration(uid));
+        var note = LocalMemo.New("installed-new-memo");
+        memos.Save(note, note with { Content = "Created after installed reset" }, creating: true);
+        var queuedMemo = memos.TakeAttempt(note.Id, null, guard)!.Value;
+        Check(queuedMemo.Revision.ResetGeneration == reset &&
+            !(await memo.TryApplyAsync(queuedMemo.Note, queuedMemo.Revision.Base, cancel, queuedMemo.Revision.ResetGeneration)).Conflict,
+            "A newly queued installed memo did not reach Firestore.");
+        var todos = new TodoStore(root, uid, resetGeneration: () => firebase.ResetGeneration(uid));
+        var target = previous.Todo.Change.Task! with { Id = "installed-new-task", Title = "Created after installed reset" };
+        todos.Save(TodoChange.Create(target));
+        var queue = todos.Read();
+        var next = queue.Pending.Single();
+        Check(next.ResetGeneration == reset && (await todo.ReplayAsync(queue.ClientId, next, cancel)).Result == "applied",
+            "A newly queued installed to-do did not reach Firestore.");
+        var ledger = new HabitLedger(root, uid, () => firebase.ResetGeneration(uid));
+        ledger.Merge(baseline.Rows);
+        var newHabit = baseline.Rows[day].Single(item => item.Id == "installed-new-habit");
+        var queuedHabit = ledger.Set(day, newHabit, true).Pending.Single();
+        Check(queuedHabit.ResetGeneration == reset, "The installed habit editor did not pin its reset.");
+        await firebase.SaveCheckAsync(uid, day, newHabit, queuedHabit.Value, baseline.Revision, queuedHabit.ResetGeneration);
+        Console.WriteLine("PASS installed REST paths reject the three captured legacy edits and commit new memo, to-do and habit edits.");
     }
 
     private sealed class RestObserver(string firestore, string auth)
@@ -225,6 +307,9 @@ internal static class AccountDeletionChecks
         private readonly HashSet<string> checkedTransactions = [];
         private bool pause;
         internal int Commits, GuardedCommits, Lookups;
+        internal int StatusCalls;
+        internal bool LockStatus;
+        internal bool StatusUnavailable;
         internal string? ResetBeforeMemoCommit;
         internal bool FailRefreshTransiently;
         internal TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -237,6 +322,18 @@ internal static class AccountDeletionChecks
             Check(url.GetLeftPart(UriPartial.Authority) == firestore || url.GetLeftPart(UriPartial.Authority) == auth,
                 "The Windows REST test attempted to leave its emulator.");
             var path = url.AbsolutePath;
+            if (path == "/accountDeletion")
+            {
+                StatusCalls++;
+                if (StatusUnavailable) return new(HttpStatusCode.ServiceUnavailable);
+                return new(HttpStatusCode.OK)
+                {
+                    Content = System.Net.Http.Json.JsonContent.Create(new { result = new
+                    {
+                        job = LockStatus ? new { scope = "geuttun", status = "running" } : null
+                    } })
+                };
+            }
             if (path.EndsWith("/token") && FailRefreshTransiently)
             {
                 FailRefreshTransiently = false;
@@ -283,6 +380,41 @@ internal static class AccountDeletionChecks
         }
     }
 
+    private static void CheckRedirectedCleanup(string directory)
+    {
+        void Junction(string link, string target)
+        {
+            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe")) { UseShellExecute = false };
+            foreach (var argument in new[] { "/d", "/c", "mklink", "/J", link, target }) start.ArgumentList.Add(argument);
+            using var process = Process.Start(start)!;
+            Check(process.WaitForExit(5_000) && process.ExitCode == 0, "Creating the isolated junction fixture failed.");
+        }
+        const string uid = "relocated-appdata";
+        var actual = Directory.CreateDirectory(Path.Combine(directory, "disk", "Habits"));
+        var redirected = Path.Combine(directory, "AppData");
+        Junction(redirected, actual.Parent!.FullName);
+        var root = Path.Combine(redirected, "Habits");
+        var browser = Directory.CreateDirectory(Path.Combine(root, "WidgetBrowser", "EBWebView"));
+        var account = PublicWidgetView.AccountProfileName(uid);
+        var target = Path.Combine(browser.FullName, "WV2Profile_MemoWebView-" + account);
+        var scope = new LocalCleanup(Guid.NewGuid(), uid, DateTimeOffset.UtcNow, Keep: false);
+        var cleanup = new WindowsAccountCleanup(root);
+        Directory.CreateDirectory(target);
+        Check(cleanup.Run(scope, anotherKnownOwner: true).Failed.Length == 0 && !Directory.Exists(target),
+            "A junction above the trusted data root must not prevent account profile cleanup.");
+        var other = Directory.CreateDirectory(Path.Combine(directory, "unrelated"));
+        File.WriteAllText(Path.Combine(other.FullName, "survives"), "fixture");
+        Junction(target, other.FullName);
+        Check(cleanup.Run(scope, anotherKnownOwner: true).Failed.Length == 1 &&
+            File.Exists(Path.Combine(other.FullName, "survives")), "Never follow an account profile junction below the trusted root.");
+        Directory.Delete(target);
+        Directory.CreateDirectory(target);
+        Check(cleanup.Run(scope, anotherKnownOwner: true).Failed.Length == 0 &&
+            File.Exists(Path.Combine(other.FullName, "survives")), "Cleanup must resume after replacing the protected junction.");
+        Directory.Delete(redirected);
+        Console.WriteLine("PASS relocated AppData, protected nested junction, and cleanup retry.");
+    }
+
     private static void CheckCleanupDurability(string root)
     {
         const string a = "fixture-cleanup-a";
@@ -322,6 +454,10 @@ internal static class AccountDeletionChecks
         Check(cleanup.Run(second, anotherKnownOwner: true).Failed.Length == 0 && resumed.Complete(second) &&
             !File.Exists(mira) && resumed.Read(a).Kept == false && resumed.Read(b).Kept == null,
             "Only whole-account consent may clear the Stream Deck preference.");
+        var kept = resumed.Read(b).Cleanup.Single();
+        Check(resumed.Complete(kept) && resumed.Read(b).Kept == true &&
+            resumed.Decide(b, null, keep: false, clearKept: true) && resumed.Read(b).Cleanup.Single() is { WholeAccount: true, Keep: false },
+            "The owner can later agree to clear retained whole-account copies.");
         Console.WriteLine("PASS locked local file, duplicate consent, overlapping scopes and owner-specific resume.");
     }
 
@@ -388,13 +524,35 @@ internal static class AccountDeletionChecks
                 app.Resources.MergedDictionaries.Add(new() { Source = new("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
                 var controller = new HabitApp(root, firebaseEndpoints: endpoints);
                 controller.Attach(app, startup: true);
-                var deadline = DateTimeOffset.UtcNow.AddSeconds(35);
+                var deadline = DateTimeOffset.UtcNow.AddSeconds(installed ? 80 : 35);
                 var pressed = false;
+                var openedMemo = false;
+                var openedTodo = false;
+                var resetSent = false;
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-                timer.Tick += (_, _) =>
+                timer.Tick += async (_, _) =>
                 {
                     try
                     {
+                        if (installed && keep && controller.SessionRestored && !resetSent)
+                        {
+                            if (!openedMemo)
+                            {
+                                openedMemo = true;
+                                controller.ActivatePanel("memo");
+                            }
+                            else if (!openedTodo && app.Windows.OfType<Window>().SelectMany(Descendants<NativeMemo>).Any(view => view.IsReady))
+                            {
+                                openedTodo = true;
+                                controller.ActivatePanel("todo");
+                            }
+                            else if (openedTodo && app.Windows.OfType<Window>().SelectMany(Descendants<NativeTodo>).Any(view => view.IsReady))
+                            {
+                                resetSent = true;
+                                await SendInstalledReset(fixture, endpoints);
+                                Console.WriteLine("PASS actual memo and to-do windows loaded at different times before the installed reset.");
+                            }
+                        }
                         var dialog = app.Windows.OfType<Window>().FirstOrDefault(window => window.Title == "그뚠뎃 · 이 PC의 계정 데이터");
                         if (!pressed && dialog != null)
                         {
@@ -459,6 +617,37 @@ internal static class AccountDeletionChecks
         var presets = JsonNode.Parse(File.ReadAllText(presetPath))!;
         Check(presets["Profiles"]?[profile] == null && presets["Profiles"]?[other] != null, "The other account's presets were affected.");
         Console.WriteLine($"PASS normal WPF consent ({(wholeAccount ? "whole account" : "Geuttun only")}), exact local paths and owners.");
+    }
+
+    private static async Task SendInstalledReset(Fixture fixture, FirebaseEndpoints endpoints)
+    {
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        var database = endpoints.Database + "/documents";
+        var marker = database + $"/users/{fixture.Uid}/accountState/geuttunReset";
+        var lockPath = database + $"/accountDeletionLocks/{fixture.Uid}";
+        var body = new { writes = new object[]
+        {
+            new { delete = lockPath },
+            new { update = new { name = marker, fields = new
+            {
+                resetAt = new { timestampValue = DateTimeOffset.UtcNow.ToString("O") },
+                requestId = new { stringValue = Guid.NewGuid().ToString("N") }
+            } } }
+        } };
+        for (var attempt = 0; ; attempt++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{endpoints.Firestore}/v1/{database}:commit");
+            request.Headers.Authorization = new("Bearer", "owner");
+            request.Content = System.Net.Http.Json.JsonContent.Create(body);
+            using var response = await client.SendAsync(request);
+            if (attempt < 2 && response.StatusCode == HttpStatusCode.Conflict)
+            {
+                await Task.Delay(250);
+                continue;
+            }
+            response.EnsureSuccessStatusCode();
+            return;
+        }
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

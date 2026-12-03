@@ -34,11 +34,11 @@ internal sealed partial class FirebaseHabits
 
     private WindowsControlRest ForAccount(string uid, string bearer, Action guard, CancellationToken cancel,
         DateTimeOffset? expected) => new(Http, services.Firestore, services.Database, bearer, guard, cancel,
-            new(uid, expected, ResetWriteGuard(uid), observed => ObserveReset(uid, observed)));
+            new(uid, expected, ResetWriteGuard(uid), observed => ObserveReset(uid, observed), () => CheckAfterDeniedWrite(uid)));
 }
 
 internal sealed record AccountWriteBoundary(string Uid, DateTimeOffset? Expected, Action<DateTimeOffset?> CheckLocal,
-    Action<DateTimeOffset?> Observed);
+    Action<DateTimeOffset?> Observed, Action Denied);
 
 internal sealed record ControlDocument(string Id, string Path, string UpdateTime, JsonObject Fields)
 {
@@ -191,6 +191,8 @@ internal sealed class WindowsControlRest(HttpClient http, string origin, string 
         }
     }
 
+    internal void WriteDenied() => boundary?.Denied();
+
     internal async Task TryRollback(string transaction)
     {
         try { await Rollback(transaction); }
@@ -249,6 +251,7 @@ internal sealed class WindowsControlRest(HttpClient http, string origin, string 
         CheckSession();
         if (!response.IsSuccessStatusCode)
         {
+            if (path == Documents + ":commit" && response.StatusCode == HttpStatusCode.Forbidden) WriteDenied();
             var code = JsonNode.Parse(text)?["error"]?["status"]?.GetValue<string>();
             throw new ControlRequestException(response.StatusCode, code);
         }

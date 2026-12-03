@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Buffers.Text;
 
 namespace ProPig.Habits;
 
@@ -27,8 +28,10 @@ internal sealed partial class FirebaseHabits
     internal event Action? DeletionChanged;
     internal event Action? AccountUnavailable;
     private readonly ConcurrentDictionary<string, byte> deletionLocks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> pendingDeletionChecks = new(StringComparer.Ordinal);
 
     internal bool DeletionInProgress(string uid) => deletionLocks.ContainsKey(uid);
+    internal void CheckAfterDeniedWrite(string uid) => pendingDeletionChecks.TryAdd(uid, 0);
     internal bool CanRegister(string uid)
     {
         var local = Deletion.Read(uid);
@@ -37,6 +40,22 @@ internal sealed partial class FirebaseHabits
     }
 
     internal DateTimeOffset? ResetGeneration(string? uid) => uid == null ? null : Deletion.Read(uid).Applied;
+
+    internal string? AccountLabel(string uid)
+    {
+        if (session is not { LastIdToken: { } token } current || current.Uid != uid) return null;
+        try
+        {
+            var fields = token.Split('.');
+            if (fields.Length != 3) return null;
+            using var document = JsonDocument.Parse(Base64Url.DecodeFromChars(fields[1]));
+            if (!document.RootElement.TryGetProperty("email", out var email) || email.ValueKind != JsonValueKind.String)
+                return null;
+            var label = email.GetString();
+            return label is { Length: > 0 and <= 254 } && !label.Any(char.IsControl) ? label : null;
+        }
+        catch (Exception error) when (error is JsonException or FormatException or InvalidOperationException) { return null; }
+    }
 
     internal string AccountBrowserProfile(string? uid, string profile) =>
         uid != null && Deletion.Read(uid).RetainedReset is { } reset
@@ -59,13 +78,15 @@ internal sealed partial class FirebaseHabits
         DeletionChanged?.Invoke();
     }
 
-    internal async Task CheckDeletionAsync(string uid, CancellationToken cancel, bool forceAuth = false)
+    internal async Task CheckDeletionAsync(string uid, CancellationToken cancel, bool forceAuth = false,
+        bool checkStatus = false)
     {
         var guard = MemoSessionGuard(uid);
         guard();
         var bearer = await WidgetTokenAsync(forceAuth || DeletionInProgress(uid) ? idToken : null, guard, cancel);
         Exception? unavailable = null;
-        if (services.Functions != null)
+        var writeWasDenied = pendingDeletionChecks.TryRemove(uid, out _);
+        if (services.Functions != null && (forceAuth || checkStatus || DeletionInProgress(uid) || writeWasDenied))
         {
             try
             {
@@ -83,7 +104,11 @@ internal sealed partial class FirebaseHabits
                 else if (job.ValueKind == JsonValueKind.Null && deletionLocks.TryRemove(uid, out _)) DeletionChanged?.Invoke();
             }
             catch (Exception error) when (error is HttpRequestException or InvalidDataException or JsonException or TaskCanceledException)
-            { unavailable = error; }
+            {
+                unavailable = error;
+                guard();
+                if (writeWasDenied) CheckAfterDeniedWrite(uid);
+            }
         }
         var rest = new WindowsControlRest(Http, services.Firestore, services.Database, bearer, guard, cancel);
         var marker = await rest.ReadReset(uid);
@@ -97,7 +122,7 @@ internal sealed partial class FirebaseHabits
     internal async Task CheckCacheRemovalAsync(string uid, CancellationToken cancel)
     {
         var guard = MemoSessionGuard(uid);
-        await CheckDeletionAsync(uid, cancel);
+        await CheckDeletionAsync(uid, cancel, checkStatus: true);
         guard();
         await WidgetTokenAsync(idToken, guard, cancel);
         ResetWriteGuard(uid)(ResetGeneration(uid));

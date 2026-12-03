@@ -14,6 +14,7 @@ internal sealed class DeviceDeletionStatus
     public bool Seen { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
     public bool? Kept { get; set; }
+    public string? AccountLabel { get; set; }
     public DateTimeOffset? ResetAt { get; set; }
     public DateTimeOffset? Applied { get; set; }
     public bool RegistrationPaused { get; set; }
@@ -76,16 +77,17 @@ internal sealed class AccountDeletionState(string root)
         return true;
     });
 
-    internal void ObserveDeletion(string uid) => Update(uid, state =>
+    internal void ObserveDeletion(string uid, string? accountLabel = null) => Update(uid, state =>
     {
         if (state.DeletedAt != null) return false;
         state.DeletedAt = DateTimeOffset.UtcNow;
+        state.AccountLabel = accountLabel;
         return true;
     });
 
-    internal void Decide(string uid, DateTimeOffset? resetAt, bool keep) => Update(uid, state =>
+    internal bool Decide(string uid, DateTimeOffset? resetAt, bool keep, bool clearKept = false) => Update(uid, state =>
     {
-        if (resetAt == null ? state.DeletedAt == null || state.Kept != null :
+        if (resetAt == null ? state.DeletedAt == null || (clearKept ? state.Kept != true || keep : state.Kept != null) :
             state.DeletedAt != null || state.ResetAt != resetAt || !state.ResetPending) return false;
         if (state.Cleanup.Any(job => job.ResetAt == resetAt)) return false;
         state.Cleanup.Add(new(Guid.NewGuid(), uid, resetAt, keep));
@@ -95,7 +97,11 @@ internal sealed class AccountDeletionState(string root)
     internal bool Complete(LocalCleanup job) => Update(job.Uid, state =>
     {
         if (!state.Cleanup.Remove(job)) return false;
-        if (job.WholeAccount) state.Kept = job.Keep;
+        if (job.WholeAccount)
+        {
+            state.Kept = job.Keep;
+            if (!job.Keep) state.AccountLabel = null;
+        }
         else if (state.Applied == null || state.Applied < job.ResetAt)
         {
             state.Applied = job.ResetAt;

@@ -3,7 +3,9 @@ using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace ProPig.Habits;
 
@@ -121,30 +123,46 @@ internal sealed partial class HabitApp
     private bool ActiveCleanupPending() => firebase.Uid is { } uid && firebase.Deletion.Read(uid) is { } state &&
         (state.ResetPending || state.Cleanup.Count != 0);
 
-    private void ConfirmLocalDeletion(string uid, DateTimeOffset? resetAt, bool hasCopies)
+    private void ConfirmLocalDeletion(string uid, DateTimeOffset? resetAt, bool hasCopies, bool clearKept = false)
     {
         if (resetAt != null && !hasCopies)
         {
             firebase.Deletion.RecordEmptyReset(uid, resetAt.Value);
             return;
         }
-        if (deferredCleanupPrompts.Contains((uid, resetAt))) return;
+        if (!clearKept && deferredCleanupPrompts.Contains((uid, resetAt))) return;
         ShowMain();
-        var account = uid.Length > 8 ? uid[..8] + "…" : uid;
-        var message = resetAt is { } reset
-            ? $"계정 {account}의 그뚠 데이터가 {reset.ToLocalTime():g}에 지워졌습니다. 이 PC의 사본도 지울까요? 남겨 두어도 이전 편집은 서버에 다시 올라가지 않습니다."
-            : $"계정 {account}이 삭제되었습니다. 이 PC에 남은 이 계정의 메모, 할 일, 습관, 위젯 배치와 캐시를 지울까요?";
+        var account = AccountDeletionLabel(uid);
+        string Message() => resetAt is { } reset
+            ? $"{account}\n{reset.ToLocalTime():g}에 이 계정의 그뚠 데이터가 지워졌습니다. 이 PC의 사본도 지울까요? 남겨 두면 이전 편집은 이 PC에만 보관합니다."
+            : $"{account}\n이 계정이 삭제되었습니다. 이 PC에 남은 메모, 할 일, 습관, 위젯 배치와 캐시를 지울까요?";
         var dialog = new Window
         {
             Owner = main, Title = "그뚠뎃 · 이 PC의 계정 데이터", WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, Width = 460, ShowInTaskbar = false
         };
         var chose = false;
+        var text = new TextBlock { Text = Message(), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
         Task Choose(bool keep)
         {
             try
             {
-                firebase.Deletion.Decide(uid, resetAt, keep);
+                if (clearKept && keep)
+                {
+                    chose = true;
+                    dialog.Close();
+                    return Task.CompletedTask;
+                }
+                if (!firebase.Deletion.Decide(uid, resetAt, keep, clearKept))
+                {
+                    var latest = firebase.Deletion.Read(uid);
+                    if (resetAt != null && latest.DeletedAt == null && latest.ResetAt != resetAt && latest.ResetPending)
+                    {
+                        resetAt = latest.ResetAt;
+                        text.Text = "더 최근에 그뚠 데이터가 지워졌습니다. 다시 선택해 주세요.\n" + Message();
+                        return Task.CompletedTask;
+                    }
+                }
                 chose = true;
                 dialog.Close();
             }
@@ -154,16 +172,45 @@ internal sealed partial class HabitApp
             }
             return Task.CompletedTask;
         }
-        var text = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
         var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        buttons.Children.Add(Button("이 PC에서 지우기", () => Choose(false)));
-        buttons.Children.Add(Button("남겨 두기", () => Choose(true)));
-        var keep = (Button)buttons.Children[1];
+        var erase = Button("이 PC에서 지우기", () => Choose(false));
+        erase.SetResourceReference(Control.ForegroundProperty, "GeuttunBrushDanger");
+        var keep = Button("남겨 두기", () => Choose(true));
         keep.IsDefault = true;
+        buttons.Children.Add(erase);
+        buttons.Children.Add(keep);
+        AutomationProperties.SetLiveSetting(text, AutomationLiveSetting.Polite);
+        AutomationProperties.SetHelpText(dialog, text.Text);
+        AutomationProperties.SetHelpText(keep, text.Text);
+        dialog.Loaded += (_, _) => keep.Focus();
+        dialog.PreviewKeyDown += (_, key) =>
+        {
+            if (key.Key != Key.Escape) return;
+            key.Handled = true;
+            dialog.Close();
+        };
         dialog.Content = new StackPanel { Margin = new Thickness(16), Children = { text, buttons } };
         dialog.ShowDialog();
         if (!chose) deferredCleanupPrompts.Add((uid, resetAt));
     }
+
+    private string AccountDeletionLabel(string uid) =>
+        firebase.AccountLabel(uid) ?? firebase.Deletion.Read(uid).AccountLabel ?? (uid.Length > 8 ? "계정 " + uid[..8] + "…" : "계정 " + uid);
+
+    private Button ClearKeptAccount(string uid) => Button(AccountDeletionLabel(uid) + "의 남은 사본 지우기", () =>
+    {
+        firebase.Deletion.InAccount(uid, () => ConfirmLocalDeletion(uid, null, hasCopies: true, clearKept: true));
+        deferredCleanupPrompts.Remove((uid, null));
+        ProcessLocalDeletion();
+        PaintMain();
+        return Task.CompletedTask;
+    });
+
+    private Button ContinueAsGuest(string uid) => Button("게스트로 계속", () =>
+    {
+        // The account remains fenced, including after a subsequent sign-in. A failed cleanup keeps its consent.
+        return firebase.Uid == uid && ActiveCleanupPending() ? SignOut() : Task.CompletedTask;
+    });
 
     private Button RetryLocalDeletion() => Button("이 PC 정리 다시 시도", () =>
     {
