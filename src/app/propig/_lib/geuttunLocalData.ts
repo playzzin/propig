@@ -398,10 +398,12 @@ export async function clearHeld(uid: string, upTo: number): Promise<LocalCleanup
  * held key instead: never read by a screen or an uploader, kept for the 그뚠 question. Throws like setItem.
  */
 export function setDeviceLocal(uid: string | null, key: string, value: string) {
+  // The page's storage (the callers wrote window.localStorage before this helper existed).
+  const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : localStorage;
   const reset = uid ? newestKnownReset(uid) : null;
   // Its own held key ("stale:"), so it never overwrites the copy the reset itself held.
-  if (uid && reset !== null && pageIsStale(uid)) localStorage.setItem(heldKey(uid, reset, 'stale:' + key), value);
-  else localStorage.setItem(key, value);
+  if (uid && reset !== null && pageIsStale(uid)) storage.setItem(heldKey(uid, reset, 'stale:' + key), value);
+  else storage.setItem(key, value);
 }
 
 export type HeldInventory = Map<string, { count: number; newest: number }>;

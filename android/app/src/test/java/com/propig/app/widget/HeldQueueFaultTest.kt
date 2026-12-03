@@ -31,6 +31,12 @@ class HeldQueueFaultTest {
     }
 
     private fun fresh(): Context {
+        // Each run of the matrix starts from an empty install: the app data of one test method survives between runs.
+        val base = androidx.test.core.app.ApplicationProvider.getApplicationContext<Context>()
+        for (name in listOf("geuttun-widget-cache", "geuttun-widget-config", "geuttun-widget-queue", "geuttun-device", WidgetStore.LEGACY_TODAY)) {
+            base.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        WidgetStore.commitFault = null
         val app = TestGraph.install()
         TestGraph.uid = "uid-a"
         for (task in listOf("t1", "t2", "t3")) source.tasks += TodoTask(task, task, TestGraph.TODAY, "", "once")
