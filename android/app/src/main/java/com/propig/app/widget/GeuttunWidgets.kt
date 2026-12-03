@@ -76,16 +76,49 @@ object GeuttunWidgets {
     /**
      * Called before sign-out while the session is still valid: deletes this install's push target, drops the FCM
      * token and clears the widgets. [done] always runs, within about ten seconds.
+     *
+     * Bound to the session that started it: the owner and session are captured first, and after the (slow) push
+     * clean-up the widget data is released only if that is still the confirmed account and session
+     * ([WidgetStore.releaseOwner]). An account confirmed meanwhile keeps its caches and queue, and gets a new push
+     * registration because the clean-up dropped this install's FCM token.
      */
     @JvmStatic
     fun prepareSignOut(context: Context, uid: String?, done: Runnable) {
         val app = context.applicationContext
+        val store = WidgetStore(app)
+        val session = store.session()
         scope.launch {
             if (uid != null) withTimeoutOrNull(10_000) { PushRegistration.unregister(app, uid) }
-            WidgetStore(app).setOwner(null)
+            if (uid == null) store.setOwner(null) else if (!store.releaseOwner(uid, session)) reRegisterIfAnotherOwner(app, uid)
             WidgetUpdater.update(app, WidgetKind.entries.toSet())
             done.run()
         }
+    }
+
+    /** The FCM token was dropped for [uid]; a different confirmed account registers again (a new token). */
+    private fun reRegisterIfAnotherOwner(app: Context, uid: String?) {
+        val owner = WidgetStore(app).owner()
+        if (owner != null && owner != uid && WidgetGraph.pushEnabled) WidgetWork.account(app)
+    }
+
+    /**
+     * Account deletion: signs the native Firebase session out only while it is still [uid]. The check and the
+     * sign-out run in one call on the native side, so a sign-in of another account between a separate lookup and
+     * sign-out call cannot be ended. Returns true when [uid] was signed out.
+     */
+    @JvmStatic
+    fun signOutNativeAccount(uid: String?): Boolean = signOutNativeIf(
+        uid,
+        { runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid }.getOrNull() },
+        { com.google.firebase.auth.FirebaseAuth.getInstance().signOut() },
+    )
+
+    private val nativeSignOutLock = Any()
+
+    fun signOutNativeIf(uid: String?, current: () -> String?, signOut: () -> Unit): Boolean = synchronized(nativeSignOutLock) {
+        if (uid.isNullOrEmpty() || current() != uid) return@synchronized false
+        signOut()
+        true
     }
 
     /**
@@ -107,6 +140,8 @@ object GeuttunWidgets {
             if (WidgetGraph.pushEnabled) withTimeoutOrNull(5_000) {
                 runCatching { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken().await() }
             }
+            // Another account confirmed during the wait lost this install's token with it: register again.
+            reRegisterIfAnotherOwner(app, uid)
             WidgetUpdater.update(app, WidgetKind.entries.toSet())
             done(true)
         }

@@ -1,6 +1,7 @@
 package com.propig.app.widget
 
 import android.content.Context
+import kotlinx.coroutines.withContext
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -225,16 +226,27 @@ object WidgetRepository {
                 continue
             }
             try {
-                when (action.type) {
-                    PendingAction.TODO_TOGGLE -> source.setTodoDone(uid, action.target, action.date, action.done)
-                    PendingAction.TODO_ADD -> source.createTodo(uid, action.target, action.text, action.date)
-                    PendingAction.HABIT_TOGGLE -> source.setHabitChecked(uid, action.date, action.target, action.done)
-                    PendingAction.MEMO_APPEND -> source.appendMemoLine(uid, action.target, action.text, action.id)
+                // A reset (그뚠 데이터만 지우기 on another device) may finish while this queue drains: every write reads
+                // the generation again and compares it with the one pinned when it was queued. Firestore writes also
+                // check it inside their transaction (ResetGuard), so nothing queued before a reset commits after it.
+                val resetAt = source.geuttunResetAt(uid)
+                if (PendingAction.predates(action.resetGen, resetAt)) throw GeuttunResetPending(resetAt!!)
+                withContext(ResetGuard(action.resetGen)) {
+                    when (action.type) {
+                        PendingAction.TODO_TOGGLE -> source.setTodoDone(uid, action.target, action.date, action.done)
+                        PendingAction.TODO_ADD -> source.createTodo(uid, action.target, action.text, action.date)
+                        PendingAction.HABIT_TOGGLE -> source.setHabitChecked(uid, action.date, action.target, action.done)
+                        PendingAction.MEMO_APPEND -> source.appendMemoLine(uid, action.target, action.text, action.id)
+                    }
                 }
                 store.remove(action.id)
                 touched += action.scope
             } catch (error: CancellationException) {
                 throw error
+            } catch (error: GeuttunResetPending) {
+                store.dropBeforeReset(uid, error.resetAt)
+                WidgetUpdater.update(app, WidgetKind.entries.toSet())
+                return false
             } catch (error: PermanentWidgetError) {
                 store.remove(action.id)
                 store.putNotice(action.scope, uid, SAVE_ERROR, WidgetGraph.clock())

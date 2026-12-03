@@ -48,6 +48,17 @@ suspend fun <T> timed(millis: Long, block: suspend () -> T): T = try {
 /** Thrown for writes that can never succeed (deleted item, rule rejection, memo too long). They are dropped. */
 class PermanentWidgetError(message: String) : Exception(message)
 
+/** A queued write predates the server's 그뚠 reset [resetAt] (docs/account-deletion-device-contract.md 2.2). */
+class GeuttunResetPending(val resetAt: Long) : Exception("그뚠 데이터가 지워져 이전 작업을 보내지 않습니다.")
+
+/**
+ * The reset generation pinned on the write in progress ([PendingAction.resetGen]). Firestore writes read it inside
+ * their transaction and refuse when the server's reset is newer (FirestoreWidgetSource.guardReset).
+ */
+class ResetGuard(val pinned: Long?) : kotlin.coroutines.AbstractCoroutineContextElement(ResetGuard) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<ResetGuard>
+}
+
 /** Service locator. Tests replace [account] and [source]. */
 object WidgetGraph {
     /**

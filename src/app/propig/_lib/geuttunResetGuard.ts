@@ -60,23 +60,41 @@ export function resetDecision(resetAt: number | null, seen: number | null, hasQu
 export const queuedResetGeneration = (uid: string): number | null => readSeen(uid);
 
 /**
- * Throws GeuttunResetPending when [markerResetAt] (read in the write's transaction) is newer than [queuedGeneration],
- * the generation pinned on the edit when it was queued. [queuedGeneration] undefined = an edit queued by an older
- * version without a pinned value: compared with the applied generation as before.
+ * Whether an edit pinned to [queuedGeneration] predates the reset [resetAt]. No pinned value (null: queued before any
+ * applied reset; undefined: queued by a version before this field) counts as the oldest generation: never compared
+ * with the shared applied value, which another tab may have raised after this tab read the edit.
  */
-export function assertQueuedGeneration(uid: string, markerResetAt: unknown, queuedGeneration: number | null | undefined) {
+export function predatesReset(queuedGeneration: number | null | undefined, resetAt: number): boolean {
+  return queuedGeneration === null || queuedGeneration === undefined || resetAt > queuedGeneration;
+}
+
+/**
+ * Throws GeuttunResetPending when [markerResetAt] (read in the write's transaction) is newer than [queuedGeneration],
+ * the generation pinned on the edit when it was queued (see predatesReset).
+ */
+export function assertQueuedGeneration(_uid: string, markerResetAt: unknown, queuedGeneration: number | null | undefined) {
   const resetAt = resetAtOf(markerResetAt);
-  const pinned = queuedGeneration === undefined ? readSeen(uid) : queuedGeneration;
-  if (resetAt !== null && (pinned === null || resetAt > pinned)) throw new GeuttunResetPending(resetAt);
+  if (resetAt !== null && predatesReset(queuedGeneration, resetAt)) throw new GeuttunResetPending(resetAt);
 }
 
-/** Same check against the applied generation (writes that are not queued edits). */
+/** The same check against the applied generation (writes that are not queued edits). */
 export function assertNoNewerReset(uid: string, markerResetAt: unknown) {
-  assertQueuedGeneration(uid, markerResetAt, undefined);
+  const resetAt = resetAtOf(markerResetAt);
+  const seen = readSeen(uid);
+  if (resetAt !== null && (seen === null || resetAt > seen)) throw new GeuttunResetPending(resetAt);
 }
 
-/** Drops this browser's 그뚠 copies of [uid] and records [resetAt]; throws when the copies could not be removed. */
-export async function discardForReset(uid: string, resetAt: number) {
+/**
+ * A write found the reset [resetAt]. Not applied here yet: drops this browser's 그뚠 copies of [uid] and records
+ * [resetAt] (throws when the copies could not be removed). Already applied (another tab did it after this tab read its
+ * queue): only [dropStale] runs, removing the edits pinned before [resetAt]; edits queued after the reset stay.
+ */
+export async function discardForReset(uid: string, resetAt: number, dropStale?: (resetAt: number) => Promise<void>) {
+  const seen = readSeen(uid);
+  if (dropStale && seen !== null && seen >= resetAt) {
+    await dropStale(resetAt);
+    return;
+  }
   const cleanup = await clearLocalAccountData('geuttun', uid);
   // Record the generation only when the copies are gone, so a failed cleanup is retried before any upload.
   if (cleanup.failed.length) throw new Error('그뚠 사본을 지우지 못했습니다.');

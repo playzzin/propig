@@ -46,6 +46,8 @@ const SWEEP_EXPIRY_MS = 7 * DAY;
 const IN_FLIGHT_MS = 10 * MINUTE;
 const WAIT_SECONDS = 15;
 const PAGE = 300;
+/** How long unconfirmed result content of a still-pending reservation is left for its finisher (cleanupAbandonedResults). */
+const RESULT_PENDING_GRACE_MS = 2 * 60 * MINUTE;
 const TERMINAL_VIDEO_STATUSES = new Set(['completed', 'failed', 'canceled']);
 const ACTIVE_VIDEO_STATUSES = new Set(['running', 'uploading']);
 
@@ -756,11 +758,15 @@ export function createAccountDeletion(deps: DeletionDeps) {
     /**
      * Finishes clean-up records a finisher left (aiResultCleanups): it wrote result chunks or a file, then stopped or
      * failed before keeping or removing them. Records younger than 15 minutes may belong to a finisher still running.
-     * Content of a reservation that still exists and is not being deleted stays with that reservation (its own
-     * deletion or expiry removes it); otherwise chunks and file are removed, then the record.
+     * - Released (record only): the reservation exists, is not being deleted and records this content
+     *   (resultChunkCount / resultStoragePath): the daily resultExpiresAt clean-up owns it from then on.
+     * - Waiting: the reservation is still pending and the record is younger than RESULT_PENDING_GRACE_MS.
+     * - Removed (content, then record): anything else — no reservation, an account being deleted, a terminal
+     *   reservation that does not reference this content, or a pending one past the grace period. Without this, content
+     *   stored by a finisher that died before its final transaction would have no reference and no expiry at all.
      */
-    async function cleanupAbandonedResults(): Promise<{ removed: number; released: number; failed: number }> {
-        const result = { removed: 0, released: 0, failed: 0 };
+    async function cleanupAbandonedResults(): Promise<{ removed: number; released: number; waiting: number; failed: number }> {
+        const result = { removed: 0, released: 0, waiting: 0, failed: 0 };
         const cutoff = Timestamp.fromMillis(now() - 15 * MINUTE);
         const due = await db.collection(AI_RESULT_CLEANUPS).where('createdAt', '<=', cutoff).limit(PAGE).get();
         for (const record of due.docs) {
@@ -772,15 +778,28 @@ export function createAccountDeletion(deps: DeletionDeps) {
                 }
                 const reservation = await db.doc(path).get();
                 const owner = reservation.get('uid');
-                const live = reservation.exists && !(typeof owner === 'string' && owner &&
-                    (await db.collection(DELETION_LOCKS).doc(owner).get()).get('scope') === 'account');
-                if (live) {
+                const deleting = typeof owner === 'string' && owner !== '' &&
+                    (await db.collection(DELETION_LOCKS).doc(owner).get()).get('scope') === 'account';
+                const file = record.get('storagePath');
+                // Released only when the reservation records exactly this content (its resultExpiresAt clean-up then
+                // owns it). A reservation merely existing is not enough: a finisher that stopped after storing content
+                // and before its final transaction leaves the reservation pending with no reference to it.
+                const confirmed = reservation.exists && !deleting &&
+                    (record.get('chunks') !== true || Number(reservation.get('resultChunkCount')) > 0) &&
+                    (typeof file !== 'string' || reservation.get('resultStoragePath') === file);
+                if (confirmed) {
                     await record.ref.delete();
                     result.released++;
                     continue;
                 }
+                // Still pending and recent: a slow finisher may yet confirm it (function runs end well within this).
+                const createdAt = record.get('createdAt');
+                const age = now() - (createdAt instanceof Timestamp ? createdAt.toMillis() : 0);
+                if (reservation.exists && !deleting && reservation.get('status') === 'pending' && age < RESULT_PENDING_GRACE_MS) {
+                    result.waiting++;
+                    continue;
+                }
                 if (record.get('chunks') === true) await db.recursiveDelete(db.doc(path).collection('resultChunks'));
-                const file = record.get('storagePath');
                 if (typeof file === 'string' && file.startsWith('ai-operation-results/')) {
                     await deps.bucket().file(file).delete({ ignoreNotFound: true });
                 }

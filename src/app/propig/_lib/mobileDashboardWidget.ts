@@ -26,6 +26,7 @@ interface DashboardWidgetPlugin {
   signOut?(options: { uid: string | null }): Promise<void>;
   // Android hosts with account deletion (docs/account-deletion-device-contract.md). Older hosts reject it.
   forgetAccount?(options: { uid: string }): Promise<{ cleared: boolean }>;
+  signOutAccount?(options: { uid: string }): Promise<{ signedOut: boolean }>;
   // Android hosts with the 관심 종목 widget. Older hosts reject it.
   publishMarket?(options: MobileMarketSnapshot & { uid: string }): Promise<void>;
 }
@@ -181,5 +182,22 @@ export async function forgetMobileAccountData(uid: string): Promise<boolean> {
     return result?.cleared === true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Account deletion: signs the Android app's native Firebase session out only while it is still [uid]
+ * (GeuttunWidgets.signOutNativeAccount: the check and the sign-out run in one native call). Resolves null on another
+ * platform or an app version without it; the caller then uses its own check.
+ */
+export async function signOutNativeAccount(uid: string): Promise<boolean | null> {
+  if (getDashboardPlatform() !== 'android' || !uid) return null;
+  try {
+    await loadPlugin();
+    if (!plugin?.signOutAccount) return null;
+    return (await plugin.signOutAccount({ uid })).signedOut === true;
+  } catch {
+    // An older host rejects the unknown method.
+    return null;
   }
 }

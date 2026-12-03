@@ -115,6 +115,53 @@ class AccountDeletionTest {
         assertEquals(1, store.pending("uid-a").single().attempts)
     }
 
+    /**
+     * Codex recheck of c43f3c7: a reset that finishes on another device while this queue drains. The first write
+     * goes, the reset lands, and the rest of the writes queued before it are never sent.
+     */
+    @Test fun aResetDuringTheDrainStopsTheRestOfTheOldQueue() = runTest {
+        signIn("uid-a")
+        val source = TestGraph.source
+        source.tasks += TodoTask("t1", "장보기", "2026-12-02", "", "once")
+        source.tasks += TodoTask("t2", "운동", "2026-12-02", "", "once")
+        store.enqueue(PendingAction(WidgetStore.newId(), "uid-a", PendingAction.TODO_TOGGLE, "t1", "2026-12-02", done = true))
+        store.enqueue(PendingAction(WidgetStore.newId(), "uid-a", PendingAction.TODO_TOGGLE, "t2", "2026-12-02", done = true))
+        source.afterWrite = { source.resetAt = TestGraph.NOW; source.afterWrite = null }
+
+        WidgetRepository.flush(context)
+        assertEquals("only the write sent before the reset", listOf("todo:t1:2026-12-02:true"), source.writes)
+        assertTrue("the older write is dropped, not kept for later", store.pending("uid-a").isEmpty())
+    }
+
+    /**
+     * Codex recheck of c43f3c7: the sign-out of uid-a waits for its push clean-up; uid-b is confirmed during that wait.
+     * The clean-up must not clear uid-b's account, session or queued writes.
+     */
+    @Test fun aSignOutKeepsAnAccountConfirmedDuringItsPushCleanUp() {
+        signIn("uid-a")
+        DeviceIdentity.get(context, "uid-a") // the push clean-up has a target to remove
+        val previousFirestore = WidgetGraph.firestore
+        val previousPush = WidgetGraph.pushEnabled
+        var sessionB: String? = null
+        WidgetGraph.pushEnabled = false
+        WidgetGraph.firestore = {
+            sessionB = signIn("uid-b")
+            store.enqueue(PendingAction("b-1", "uid-b", PendingAction.TODO_TOGGLE, "tb", "2026-12-03", done = true))
+            throw IllegalStateException("offline")
+        }
+        try {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            GeuttunWidgets.prepareSignOut(context, "uid-a", Runnable { latch.countDown() })
+            assertTrue(latch.await(30, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals("uid-b stays the confirmed account", "uid-b", store.owner())
+            assertEquals(sessionB, store.session())
+            assertEquals(listOf("b-1"), store.pending("uid-b").map { it.id })
+        } finally {
+            WidgetGraph.firestore = previousFirestore
+            WidgetGraph.pushEnabled = previousPush
+        }
+    }
+
     @Test fun aGenerationAlreadyAppliedKeepsNewWork() {
         signIn("uid-a")
         assertFalse("first sight with nothing queued only records", store.applyGeuttunReset("uid-a", 1_000L))
@@ -123,5 +170,33 @@ class AccountDeletionTest {
         assertEquals(1, store.pending("uid-a").size)
         assertTrue("a newer reset drops it", store.applyGeuttunReset("uid-a", 2_000L))
         assertTrue(store.pending("uid-a").isEmpty())
+    }
+
+    @Test fun theNativeSignOutEndsOnlyTheDeletedAccount() {
+        var current: String? = "uid-b" // uid-b signed in natively before the call
+        var signedOut = 0
+        assertFalse(GeuttunWidgets.signOutNativeIf("uid-a", { current }, { signedOut++; current = null }))
+        assertEquals(0, signedOut)
+        current = "uid-a"
+        assertTrue(GeuttunWidgets.signOutNativeIf("uid-a", { current }, { signedOut++; current = null }))
+        assertEquals(1, signedOut)
+        assertFalse("no uid, no sign-out", GeuttunWidgets.signOutNativeIf(null, { current }, { signedOut++ }))
+    }
+
+    @Test fun queuedWritesPinTheirGenerationAndOldEntriesCountAsOldest() {
+        signIn("uid-a")
+        assertFalse(store.applyGeuttunReset("uid-a", 1_000L))
+        val pinned = store.enqueue(PendingAction(WidgetStore.newId(), "uid-a", PendingAction.TODO_TOGGLE, "t1", "2026-12-02", done = true))
+        assertEquals(1_000L, pinned.resetGen)
+        val legacy = PendingAction.fromJson(JSONObject(pinned.toJson().toString()).apply { remove("resetGen") })
+        assertNull(legacy.resetGen)
+        assertTrue("an entry without a generation predates any reset", PendingAction.predates(legacy.resetGen, 1_000L))
+        assertFalse(PendingAction.predates(pinned.resetGen, 1_000L))
+        // Applied already: only writes pinned before 2_000 go, one queued after it stays.
+        assertTrue(store.applyGeuttunReset("uid-a", 2_000L))
+        val after = store.enqueue(PendingAction(WidgetStore.newId(), "uid-a", PendingAction.TODO_TOGGLE, "t2", "2026-12-02", done = true))
+        store.enqueue(pinned.copy(id = WidgetStore.newId(), target = "t3")) // still pinned to 1_000
+        assertTrue(store.dropBeforeReset("uid-a", 2_000L))
+        assertEquals(listOf(after.id), store.pending("uid-a").map { it.id })
     }
 }

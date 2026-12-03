@@ -658,6 +658,39 @@ try {
     await Promise.all([first, second].map(u => db.collection(LOCKS).doc(u.uid).delete()));
   });
 
+  // ------------------------------------------------------------ round 4 (Codex recheck of c43f3c7)
+  await group('normal generation killed after storing its result: the content stays tracked until the reservation confirms it or the grace ends, then it is removed; a terminal reservation without it is cleaned at once', async () => {
+    const hooks = functionsRequire(path.join(root, 'functions/lib/api/hostingGenerationRoutes.js')).accountDeletionTestHooks;
+    const cleanups = db.collection('aiResultCleanups');
+    const recordFor = (reservation) => cleanups.doc(createHash('sha256').update('propig-ai-result-cleanup:v1\0' + reservation.path).digest('hex'));
+    const large = { success: true, images: [{ url: 'data:image/png;base64,' + 'C'.repeat(750_000) }], metadata: { costUsd: 0.03 } };
+    const killed = () => { throw new Error('process killed (synthetic)'); };
+    const user = await createUser('killed-normal');
+    // a) no deletion anywhere: the finisher stores its chunks and dies before the final transaction
+    const a = await hooks.reserveImageOperation(user.uid, { operationId: randomUUID(), prompt: 'synthetic', numberOfImages: 1 });
+    const reservationA = db.collection('aiOperationReservations').doc(a.key);
+    await assert.rejects(hooks.finishImageOperation(a.key, 'completed', large, { afterContent: async () => killed() }), /killed/);
+    assert.equal((await reservationA.get()).get('status'), 'pending', 'the reservation stays pending');
+    assert.equal((await reservationA.get()).get('resultChunkCount'), undefined, 'and does not reference the chunks');
+    assert.ok(await count(reservationA.collection('resultChunks')) > 0);
+    // b) the same, then the reservation ends without this content (here: settled as uncertain by an admin)
+    const b = await hooks.reserveImageOperation(user.uid, { operationId: randomUUID(), prompt: 'synthetic', numberOfImages: 1 });
+    const reservationB = db.collection('aiOperationReservations').doc(b.key);
+    await assert.rejects(hooks.finishImageOperation(b.key, 'completed', large, { afterContent: async () => killed() }), /killed/);
+    await reservationB.update({ status: 'uncertain', budgetSettled: true });
+    const at = (minutes) => engine.createAccountDeletion({ db, auth, ...storage, now: () => Date.now() + minutes * 60_000 }).cleanupAbandonedResults();
+    const soon = await at(16);
+    assert.ok(await exists(recordFor(reservationA)), 'pending and recent: still tracked, not released: ' + JSON.stringify(soon));
+    assert.ok(await count(reservationA.collection('resultChunks')) > 0, 'content left for a finisher that may still confirm it');
+    assert.equal(await exists(recordFor(reservationB)), false, 'terminal without this content: cleaned at once');
+    assert.equal(await count(reservationB.collection('resultChunks')), 0);
+    const late = await at(3 * 60);
+    assert.ok(late.removed >= 1, JSON.stringify(late));
+    assert.equal(await count(reservationA.collection('resultChunks')), 0, 'past the grace: the unreferenced chunks are removed');
+    assert.equal(await exists(recordFor(reservationA)), false);
+    assert.ok(await exists(reservationA), 'the reservation itself stays (its settlement is a separate matter)');
+  });
+
   await group('maintenance: a failing finishing/sweep job is postponed (it does not hold the batch) and its job and lock survive the retention purge', async () => {
     const brokenSweep = db.collection(engine.DELETION_JOBS).doc('round2-broken-sweep');
     await brokenSweep.set({ phase: 'sweep', uid: 'bad/uid', uidHash: 'round2-broken-sweep', sweepAfter: Date.now() - 1000, expireAt: Timestamp.fromMillis(Date.now() - 1000) });

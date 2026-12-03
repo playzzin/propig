@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SnapshotMetadata } from 'firebase/firestore';
 import { auth, ensureFirestorePersistence } from '@/firebase/config';
 import {
-  applyGeuttunReset, assertQueuedGeneration, discardForReset, geuttunResetPath, GeuttunResetPending, queuedResetGeneration,
+  applyGeuttunReset, assertQueuedGeneration, discardForReset, geuttunResetPath, GeuttunResetPending, predatesReset,
+  queuedResetGeneration,
 } from '../../_lib/geuttunResetGuard';
 import {
   readTodoWidgetCache, setTodoWidgetCacheRevoked, todoWidgetCacheRevoked, todoListService,
@@ -274,7 +275,13 @@ function startSync(uid: string, signal: AbortSignal, report: (connection: Connec
             { path: geuttunResetPath(uid), assert: resetAt => assertQueuedGeneration(uid, resetAt, next.resetGen) });
         } catch (error) {
           if (!(error instanceof GeuttunResetPending)) throw error;
-          await discardForReset(uid, error.resetAt);
+          // Applied already in another window: only changes pinned before the reset go; later ones stay queued.
+          await discardForReset(uid, error.resetAt, resetAt => access(uid, record => {
+            const before = record.pending.length + record.conflicts.length;
+            record.pending = record.pending.filter(entry => !predatesReset(entry.resetGen, resetAt));
+            record.conflicts = record.conflicts.filter(entry => !predatesReset(entry.resetGen, resetAt));
+            return record.pending.length + record.conflicts.length !== before;
+          }).then(() => undefined));
           break;
         }
         if (!active()) break;

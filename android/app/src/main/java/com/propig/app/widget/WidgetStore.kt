@@ -17,6 +17,12 @@ data class PendingAction(
     val text: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val attempts: Int = 0,
+    /**
+     * 그뚠 reset generation this install had applied for [uid] when the write was queued ([WidgetStore.enqueue]); null
+     * when none was applied, and for entries queued by a version before this field (both count as the oldest). A
+     * server reset newer than it means the write predates that reset: it is never sent.
+     */
+    val resetGen: Long? = null,
 ) {
     val scope: String
         get() = when (type) {
@@ -27,6 +33,7 @@ data class PendingAction(
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("uid", uid).put("type", type).put("target", target)
         .put("date", date).put("done", done).put("text", text).put("createdAt", createdAt).put("attempts", attempts)
+        .apply { if (resetGen != null) put("resetGen", resetGen) }
 
     companion object {
         const val TODO_TOGGLE = "todo-toggle"
@@ -38,7 +45,11 @@ data class PendingAction(
             json.getString("id"), json.getString("uid"), json.getString("type"), json.getString("target"),
             json.optString("date"), json.optBoolean("done"), json.optString("text"), json.optLong("createdAt"),
             json.optInt("attempts"),
+            if (json.has("resetGen") && !json.isNull("resetGen")) json.getLong("resetGen") else null,
         )
+
+        /** Whether a write pinned to [resetGen] predates the server's [resetAt] (null = never reset). */
+        fun predates(resetGen: Long?, resetAt: Long?): Boolean = resetAt != null && (resetGen == null || resetAt > resetGen)
     }
 }
 
@@ -145,6 +156,16 @@ class WidgetStore(context: Context) {
         true
     }
 
+    /**
+     * Sign-out of [uid]'s session [session] (captured when the sign-out started): forgets the owner and its data only
+     * while that is still the confirmed account and session. Another account (or a new sign-in of the same one) that
+     * was confirmed meanwhile keeps everything. Returns true when the owner was released.
+     */
+    fun releaseOwner(uid: String?, session: String?): Boolean = synchronized(LOCK) {
+        if (uid == null || owner() != uid || session() != session) return@synchronized false
+        setOwner(null)
+    }
+
     /** This sign-in's session ID (null for an account confirmed before sessions existed). Capture it with the uid. */
     fun session(): String? = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE).getString(SESSION, null)
 
@@ -207,6 +228,24 @@ class WidgetStore(context: Context) {
      * that never saw a generation cannot tell old work from new, so it drops queued work rather than restoring deleted
      * data; with nothing queued it only records the generation.
      */
+    /** The 그뚠 reset generation this install applied for [uid] (null = none). Pinned on queued writes. */
+    fun seenReset(uid: String): Long? = config.getLong(RESET_SEEN + uid, 0L).takeIf { it > 0 }
+
+    /**
+     * A write found a server reset [resetAt] newer than its pinned generation. When this install has not applied that
+     * reset yet, this is [applyGeuttunReset]. When it has (another worker applied it meanwhile), only [uid]'s writes
+     * pinned before it are dropped: writes queued after the reset stay. Returns true when anything was dropped.
+     */
+    fun dropBeforeReset(uid: String, resetAt: Long): Boolean = synchronized(LOCK) {
+        val seen = seenReset(uid)
+        if (seen == null || seen < resetAt) return@synchronized applyGeuttunReset(uid, resetAt)
+        val queue = readQueue()
+        val kept = queue.filterNot { it.uid == uid && PendingAction.predates(it.resetGen, resetAt) }
+        if (kept.size == queue.size) return@synchronized false
+        writeQueue(kept)
+        true
+    }
+
     fun applyGeuttunReset(uid: String, resetAt: Long?): Boolean = synchronized(LOCK) {
         if (resetAt == null) return@synchronized false
         val key = RESET_SEEN + uid
@@ -455,13 +494,15 @@ class WidgetStore(context: Context) {
      */
     fun enqueue(action: PendingAction): PendingAction {
         synchronized(LOCK) {
+            // The generation is pinned when the write is queued (docs/account-deletion-device-contract.md 2.2).
+            val pinned = if (action.resetGen != null) action else action.copy(resetGen = seenReset(action.uid))
             val list = readQueue().filterNot {
-                it.uid == action.uid && it.type == action.type && action.type != PendingAction.TODO_ADD &&
-                    action.type != PendingAction.MEMO_APPEND && it.target == action.target && it.date == action.date
-            } + action
+                it.uid == pinned.uid && it.type == pinned.type && pinned.type != PendingAction.TODO_ADD &&
+                    pinned.type != PendingAction.MEMO_APPEND && it.target == pinned.target && it.date == pinned.date
+            } + pinned
             writeQueue(list)
+            return pinned
         }
-        return action
     }
 
     fun remove(id: String) = synchronized(LOCK) { writeQueue(readQueue().filterNot { it.id == id }) }

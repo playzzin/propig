@@ -15,7 +15,7 @@ import {
   UserCredential,
 } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase/config';
-import { getDashboardPlatform, prepareMobileWidgetSignOut, syncMobileWidgetAccount } from '@/app/propig/_lib/mobileDashboardWidget';
+import { getDashboardPlatform, prepareMobileWidgetSignOut, signOutNativeAccount, syncMobileWidgetAccount } from '@/app/propig/_lib/mobileDashboardWidget';
 import { signOutBoundSession } from '@/app/propig/_lib/boundSignOut';
 import { syncAndroidDevice } from '@/lib/geuttunAndroidDevice';
 
@@ -103,6 +103,9 @@ const signOutNativeAuth = async (expectedUid?: string) => {
   if (getDashboardPlatform() === 'ios' || !(await isNativeAuthPlatform())) return;
 
   try {
+    // Android: the check and the sign-out run in one native call, so a native sign-in of another account between a
+    // separate lookup and sign-out is never ended. An older app falls back to the lookup below.
+    if (expectedUid !== undefined && (await signOutNativeAccount(expectedUid)) !== null) return;
     const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
     if (expectedUid !== undefined) {
       const { user } = await FirebaseAuthentication.getCurrentUser();
@@ -133,6 +136,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const firebaseEnv = useMemo(() => getFirebaseEnv(), []);
   const isConfigured = useMemo(() => isFirebaseConfigured(firebaseEnv), [firebaseEnv]);
+
+  // An account deletion whose device cleanup the user agreed to but that did not finish (closed tab, killed app).
+  useEffect(() => {
+    void import('@/app/propig/account-deletion/accountDeletionClient')
+      .then(({ resumeLocalCleanupNow }) => resumeLocalCleanupNow())
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!isConfigured) {

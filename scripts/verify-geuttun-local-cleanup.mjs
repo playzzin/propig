@@ -242,3 +242,57 @@ console.log('PASS reset generation: work queued before a newer reset is never up
   assert.doesNotThrow(() => guard.assertQueuedGeneration(uidF, timestamp(resetAt), guard.queuedResetGeneration(uidF)), 'an edit queued after it goes');
   console.log('PASS pinned generation: an edit queued before a reset another tab applied is refused at write time; one queued after it goes');
 }
+
+// ---- old rows and an already applied reset (Codex recheck of c43f3c7, item 1) -------------------------------------
+{
+  const uidG = 'syntheticUidG0123456789abcd';
+  const timestamp = (ms) => ({ toMillis: () => ms });
+  globalThis.localStorage = fill();
+  const resetAt = Date.now();
+  globalThis.localStorage.setItem('geuttun-reset-seen:v1:' + encodeURIComponent(uidG), String(resetAt)); // another tab applied it
+  assert.throws(() => guard.assertQueuedGeneration(uidG, timestamp(resetAt), undefined), (error) => error.name === 'GeuttunResetPending',
+    'an edit from an older version (no generation) is the oldest, not judged by the shared applied value');
+  // Refusing it must not wipe what was queued after the reset: only the stale edits go.
+  const newer = `geuttun-local-memo:v1:account:${enc(uidG)}:after-reset`;
+  globalThis.localStorage.setItem(newer, 'queued after the reset');
+  let dropped = null;
+  await guard.discardForReset(uidG, resetAt, async (at) => { dropped = at; });
+  assert.equal(dropped, resetAt, 'already applied: only the stale entries are dropped');
+  assert.equal(globalThis.localStorage.getItem(newer), 'queued after the reset', 'a newer edit stays');
+  // Not applied yet: the full clean-up runs (a newer reset than the one recorded).
+  await guard.discardForReset(uidG, resetAt + 1000, async () => assert.fail('not applied yet: full clean-up'));
+  assert.equal(globalThis.localStorage.getItem(newer), null);
+  console.log('PASS old rows and applied resets: an edit without a generation is the oldest; refusing it after another tab applied the reset keeps newer edits');
+}
+
+// ---- device cleanup that did not finish (Codex recheck of c43f3c7: process killed) ---------------------------------
+{
+  const client = await load('src/app/propig/account-deletion/accountDeletionClient.ts', {
+    './accountDeletionCatalog': { DELETION_CONFIRMATION: '삭제' }, '../_lib/mobileDashboardWidget': { getDashboardPlatform: () => 'android' },
+    '../_lib/geuttunLocalData': local,
+  });
+  assert.equal(typeof client.resumeLocalCleanup, 'function', 'an unfinished device cleanup can be resumed');
+  globalThis.localStorage = new MemoryStorage();
+  // The deleted account's cleanup dies half way (tab closed, app killed) after the user agreed.
+  await assert.rejects(client.finishDeviceCleanup({
+    scope: 'account', uid: 'A', clear: true, android: true, currentUid: () => null,
+    forgetMobile: async () => true, logout: async () => true,
+    clearLocal: async () => { throw new Error('killed (synthetic)'); },
+  }), /killed/);
+  const calls = [];
+  const resumed = await client.resumeLocalCleanup({
+    forgetMobile: async (uid) => { calls.push('phone:' + uid); return true; },
+    clearLocal: async (scope, uid) => { calls.push(scope + ':' + uid); return { failed: [] }; },
+  });
+  assert.deepEqual([resumed?.uid, calls], ['A', ['phone:A', 'account:A']], 'the next start clears the recorded account again, phone included');
+  assert.equal(await client.resumeLocalCleanup({ forgetMobile: async () => assert.fail('done'), clearLocal: async () => assert.fail('done') }), null,
+    'nothing left after it succeeded');
+  // A finished cleanup leaves nothing to resume; a failed storage keeps the record for the next start.
+  await client.finishDeviceCleanup({ scope: 'account', uid: 'A', clear: true, android: false, currentUid: () => null,
+    forgetMobile: async () => true, logout: async () => true, clearLocal: async () => ({ failed: [] }) });
+  assert.equal(await client.resumeLocalCleanup({ forgetMobile: async () => true, clearLocal: async () => assert.fail('nothing to resume') }), null);
+  await client.finishDeviceCleanup({ scope: 'account', uid: 'A', clear: true, android: false, currentUid: () => null,
+    forgetMobile: async () => true, logout: async () => true, clearLocal: async () => ({ failed: ['localStorage'] }) });
+  assert.equal((await client.resumeLocalCleanup({ forgetMobile: async () => true, clearLocal: async () => ({ failed: [] }) }))?.uid, 'A');
+  console.log('PASS unfinished device cleanup: a cleanup the user agreed to and that was interrupted or failed is finished on the next start, then forgotten');
+}

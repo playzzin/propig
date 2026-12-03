@@ -159,6 +159,9 @@ export async function finishDeviceCleanup(options: {
 }): Promise<DeviceCleanupResult> {
   const { scope, uid, clear, android, currentUid } = options;
   if (scope === 'geuttun' && currentUid() !== uid) return { phoneCleared: null, failed: [], signedOut: false, skipped: 'account-changed' };
+  // The user agreed to clear this device: recorded first, so a closed tab or a killed app finishes it on the next
+  // start (resumeLocalCleanup) instead of leaving the deleted account's copies behind.
+  if (clear) writeCleanupMarker({ scope, uid, android });
   const phoneCleared = clear && android ? await options.forgetMobile(uid) : null;
   let signedOut = false;
   let skipped: DeviceCleanupResult['skipped'] = null;
@@ -173,5 +176,54 @@ export async function finishDeviceCleanup(options: {
     return { phoneCleared, failed: [], signedOut: false, skipped: 'account-changed' };
   }
   const failed = clear ? (await options.clearLocal(scope, uid)).failed : [];
+  if (clear && !failed.length && phoneCleared !== false) removeCleanupMarker(uid);
   return { phoneCleared, failed, signedOut, skipped };
+}
+
+// ---- unfinished device cleanup -------------------------------------------------------------------------------------
+
+const CLEANUP_MARKER = 'geuttun-local-cleanup:v1';
+type CleanupMarker = { scope: DeletionScope; uid: string; android: boolean };
+
+function writeCleanupMarker(marker: CleanupMarker) {
+  try { localStorage.setItem(CLEANUP_MARKER, JSON.stringify(marker)); } catch { /* storage closed: nothing to resume from */ }
+}
+
+function removeCleanupMarker(uid: string) {
+  try { if (readCleanupMarker()?.uid === uid) localStorage.removeItem(CLEANUP_MARKER); } catch { /* retried next start */ }
+}
+
+function readCleanupMarker(): CleanupMarker | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(CLEANUP_MARKER) ?? 'null') as Partial<CleanupMarker> | null;
+    if (!value || typeof value.uid !== 'string' || !value.uid || (value.scope !== 'account' && value.scope !== 'geuttun')) return null;
+    return { scope: value.scope, uid: value.uid, android: value.android === true };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Finishes a device cleanup the user agreed to that did not complete (the tab closed, the app was killed, storage
+ * failed): runs the same clearing for the recorded account again and forgets the record once it succeeded. Only the
+ * recorded account's data is touched, whoever is signed in now. Resolves null when nothing was left.
+ */
+export async function resumeLocalCleanup(deps: {
+  forgetMobile: (uid: string) => Promise<boolean>;
+  clearLocal: (scope: DeletionScope, uid: string) => Promise<{ failed: string[] }>;
+}): Promise<{ uid: string; failed: string[] } | null> {
+  const marker = readCleanupMarker();
+  if (!marker) return null;
+  const phone = marker.android ? await deps.forgetMobile(marker.uid).catch(() => false) : true;
+  const { failed } = await deps.clearLocal(marker.scope, marker.uid).catch(() => ({ failed: ['localStorage'] }));
+  if (!failed.length && phone !== false) removeCleanupMarker(marker.uid);
+  return { uid: marker.uid, failed };
+}
+
+/** resumeLocalCleanup with this browser's and phone's real clean-up (called once per app start). */
+export async function resumeLocalCleanupNow() {
+  const [{ clearLocalAccountData }, { forgetMobileAccountData }] = await Promise.all([
+    import('../_lib/geuttunLocalData'), import('../_lib/mobileDashboardWidget'),
+  ]);
+  return resumeLocalCleanup({ forgetMobile: forgetMobileAccountData, clearLocal: clearLocalAccountData });
 }
