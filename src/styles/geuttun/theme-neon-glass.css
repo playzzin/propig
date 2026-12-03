@@ -23,6 +23,14 @@
   --gt-color-danger: #ff8f8f;
   --gt-color-danger-soft: #632e3a;
   --gt-color-info: #7cc4ff;
+  --gt-color-status-applied: #79f0b2;
+  --gt-color-status-applied-soft: #22443c;
+  --gt-color-status-pending: #7cc4ff;
+  --gt-color-status-pending-soft: #223d49;
+  --gt-color-status-attention: #ffad6b;
+  --gt-color-status-attention-soft: #373931;
+  --gt-color-status-error: #ff8f8f;
+  --gt-color-status-error-soft: #373437;
   --gt-chart-1: #79f0b2;
   --gt-chart-2: #7cc4ff;
   --gt-chart-3: #f7c76d;

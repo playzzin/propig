@@ -35,7 +35,8 @@ fun TodoContent(context: Context, palette: WidgetPalette, size: WidgetSize, stat
     val remaining = ready?.data?.count { !it.done } ?: 0
     WidgetFrame(palette, "오늘 할 일 위젯") {
         if (size == WidgetSize.SMALL) {
-            if (ready != null) BigCount(palette, "$remaining", "남은 할 일", open)
+            if (ready != null) BigCount(palette, "$remaining", "남은 할 일", open,
+                WidgetStatus.of(context, ready.offline, ready.updatedAt, ready.notice, ready.data.any { it.pending }))
             else StateScreen(palette, state, compact = true, open = open, retry = retry)
             return@WidgetFrame
         }

@@ -133,7 +133,7 @@ private fun NoQuotes(palette: WidgetPalette, view: MarketView, compact: Boolean,
         view.failed -> "시세를 받지 못했어요" to "그뚠앱에서 시세 연결을 확인해 주세요"
         else -> "아직 시세가 없어요" to "그뚠앱을 열면 시세를 받아 와요"
     }
-    Message(palette, title, if (compact) null else detail, open, "그뚠앱 열기")
+    Message(palette, title, if (compact) null else detail, open, "그뚠앱 열기", failed = view.failed && view.rows.isNotEmpty())
 }
 
 @Composable

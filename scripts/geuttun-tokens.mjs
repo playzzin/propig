@@ -357,7 +357,8 @@ function androidAliases(themeId, mode) {
 
 // 그뚠앱 위젯이 원격 테마(4단계)를 그릴 때 쓰는 표. 테마마다 위젯이 쓰는 색과, 대비 검사를 통과한
 // 강조색만의 파생 값(accentVariant와 같은 식)을 담는다. Kotlin은 이 표만 보고 manifest 허용 목록을 따른다.
-const ANDROID_WIDGET_COLORS = ['surface', 'surfaceRaised', 'text', 'textSecondary', 'accent', 'onAccent', 'accentSoft', 'borderStrong', 'danger', 'warning', 'info'];
+const ANDROID_WIDGET_COLORS = ['surface', 'surfaceRaised', 'text', 'textSecondary', 'accent', 'onAccent', 'accentSoft', 'borderStrong', 'danger', 'warning', 'info',
+  'statusApplied', 'statusPending', 'statusAttention', 'statusError'];
 function androidKotlinTokens(allowedAccents) {
   const hex = (value) => `0x${argb(value).slice(1)}.toInt()`;
   const colors = (color) => ANDROID_WIDGET_COLORS.map((k) => `${k} = ${hex(color[k])}`).join(', ');
@@ -399,6 +400,33 @@ if (process.argv.includes('--report')) {
   for (const r of contrastResult.rows) console.log(`${r.ratio >= r.min ? 'PASS' : 'FAIL'} ${r.theme.padEnd(10)} ${r.pair.padEnd(44)} ${r.ratio.toFixed(2)}`);
   for (const [id, list] of Object.entries(contrastResult.allowedAccents)) console.log(`accents ${id}: ${list.join(', ')}`);
   for (const line of contrastResult.rejectedAccents) console.log(`excluded ${line}`);
+}
+
+// docs/geuttun-design-rules.md의 대비 표. 표를 고칠 때는 손으로 쓰지 않고 이 출력으로 바꾼다.
+if (process.argv.includes('--markdown')) {
+  const ratio = (theme, fg, bg) => contrastRatio(lookup(theme, fg), lookup(theme, bg), theme.color.background).toFixed(2);
+  const themesList = Object.values(resolved);
+  const basePairs = [
+    ['보조 글자', 'textSecondary', 'surface', 4.5], ['보조 글자', 'textSecondary', 'surfaceRaised', 4.5],
+    ['흐린 글자', 'textMuted', 'surface', 4.5], ['흐린 글자', 'textMuted', 'surfaceRaised', 4.5],
+    ...['Applied', 'Pending', 'Attention', 'Error'].flatMap((s) => [
+      [`상태 글자`, `status${s}`, 'surface', 4.5], [`상태 칩`, `status${s}`, `status${s}Soft`, 4.5]]),
+    ['포커스 외곽선', 'chrome.focusRing', 'surface', 3], ['윤곽 버튼 테두리', 'borderStrong', 'surface', 3],
+  ];
+  const out = ['| 용도 | 글자 / 배경 | 기준 | ' + themesList.map((t) => t.id).join(' | ') + ' |', '| --- | --- | --- |' + themesList.map(() => ' ---: |').join('')];
+  for (const [label, fg, bg, min] of basePairs) out.push(`| ${label} | \`${fg}\` / \`${bg}\` | ${min}:1 | ${themesList.map((t) => ratio(t, fg, bg)).join(' | ')} |`);
+  out.push('', '| 테마 + 강조색 | 주요 버튼 `onAccent`/`accent` | 켜짐 글자 `accent`/`surface` | 선택 행 글자 `text`/`rowSelected` | 선택 보조 글자 `textSecondary`/`choiceSelected` | 선택 행 위 상태 글자(최저) | 포커스 `focusRing`/`surface` |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: |');
+  const statuses = ['statusApplied', 'statusPending', 'statusAttention', 'statusError'];
+  for (const theme of themesList) {
+    const variants = [['기본', theme], ...contrastResult.allowedAccents[theme.id].map((name) => [name, accentVariant(theme, accents[name])])];
+    for (const [name, v] of variants) {
+      const status = Math.min(...statuses.map((s) => Number(ratio(v, s, 'chrome.rowSelected')))).toFixed(2);
+      out.push(`| ${theme.id} + ${name} | ${ratio(v, 'onAccent', 'accent')} | ${ratio(v, 'accent', 'surface')} | ${ratio(v, 'text', 'chrome.rowSelected')} | ${ratio(v, 'textSecondary', 'chrome.choiceSelected')} | ${status} | ${ratio(v, 'chrome.focusRing', 'surface')} |`);
+    }
+  }
+  console.log(out.join('\n'));
+  process.exit(0);
 }
 
 let failed = false;
