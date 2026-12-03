@@ -154,7 +154,10 @@ export function fitMergedPlacement(merged: Record<string, unknown>, copy: Window
   const next = { ...merged };
   for (const axis of AXES) {
     if (axis in merged || Math.abs(fitted[axis] - placement[axis]) > 1e-6) next[axis] = fitted[axis];
+    // Like the merge, an axis that ends at the copy's value is not a change.
+    if (axis in next && Math.abs(fitted[axis] - copy[axis]) <= 1e-6) delete next[axis];
   }
+  if ('monitor' in next && next.monitor === copy.monitor) delete next.monitor;
   return next;
 }
 

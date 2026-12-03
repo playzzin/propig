@@ -152,6 +152,13 @@ check('habit tracker in a 250 × 240 DIP work area: the window minimum is raised
     { monitor: 'TINY', x: 0, y: 0, width: 250, height: 240 });
 });
 
+check('a width-only edit at the 125% right edge: x comes from the latest request, not from the fitted preview', () => {
+  const copy = { monitor: 'DISPLAY1', x: 880, y: 40, width: 320, height: 240 };
+  assert.deepEqual(web.fitMergedPlacement({ width: 330 }, copy, 'usage', screens), { width: 329.6, x: 870.4 }, 'alone: the PC pulls it left');
+  assert.deepEqual(web.fitMergedPlacement({ x: 600, width: 330 }, copy, 'usage', screens), { x: 600, width: 329.6 }, 'with another writer\'s x 600: x 600 stays');
+  assert.deepEqual(web.fitMergedPlacement({ x: 880.2, width: 320 }, copy, 'usage', screens), {}, 'axes that fit back to the copy are not changes');
+});
+
 check('a merge with a newer pending height is fitted once (x only from the user; height 500 from the other writer stays)', () => {
   const copy = { monitor: 'DISPLAY1', x: 600, y: 160, width: 320, height: 240 };
   assert.deepEqual(web.fitMergedPlacement({ width: 800, height: 500, x: 609.6 }, copy, 'market', screens), { width: 800, height: 500, x: 400 });

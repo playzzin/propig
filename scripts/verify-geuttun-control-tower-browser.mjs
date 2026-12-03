@@ -5,6 +5,8 @@
 // 목록·개요·상세·진단에서 같은지 본다. 재검토 회귀(review 175-6~9): 원래 값으로 되돌린 옵션이 다시 대기값을 따르는지,
 // 미리보기와 보내는 값이 그뚠뎃 보정(작업 영역, 픽셀 격자, 위젯별 최소 크기)과 같은지, 초안이 선택·대기 잠금을
 // 따르는지, 진단 무결성은 원본 사본 수로 보고 사본이 지워진 버킷리스트 요청도 계속 숨기는지 본다.
+// review 175-13~14: 오른쪽 끝 위젯의 너비만 키보드나 모서리 손잡이로 늘리는 동안 다른 작성자가 x를 보내도, 사용자가 바꾼
+// 너비만 보내고 최신 x를 지키는지 본다.
 // review 175-12: 다른 작성자의 높이가 격자에 맞춰 보인 뒤, 제출값 계산과 트랜잭션 사이에 그 작성자가 높이를 다시 바꿔도
 // 사용자가 바꾼 축만 보내고 보정은 최신 대기 요청과 합친 결과에서 하는지 본다.
 // review 175-10~11: 화면 이름 없는 절대 배치도 같은 보정을 따르는지, 다른 작성자의 대기 폭이 들어오면 초안과
@@ -767,7 +769,7 @@ try {
     seed.set(doc(rpcRef, 'widgets', 'bucket-copy'), widget({ kind: 'bucket', x: 1200, y: 900, items: [] }));
     const edgeId = hexId();
     const edgeRef = doc(reviewer, 'users', reviewUid, 'devices', edgeId);
-    seed.set(edgeRef, device('windows', { reportedName: 'QA-EDGE-PC', widgetCount: 7, displayCount: 2 }));
+    seed.set(edgeRef, device('windows', { reportedName: 'QA-EDGE-PC', widgetCount: 8, displayCount: 2 }));
     seed.set(doc(edgeRef, 'displays', 'scr-edge-125-001'), {
       schemaVersion: 1, name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 1500, height: 1000 },
       workArea: { x: 0, y: 0, width: 1500, height: 960 }, scale: 1.25, updatedAt: serverTimestamp(),
@@ -783,6 +785,8 @@ try {
     seed.set(doc(edgeRef, 'widgets', 'calendar'), widget({ kind: 'calendar', monitor: null, x: 880, y: 300, width: 320, height: 240, items: [] }));
     seed.set(doc(edgeRef, 'widgets', 'dock'), widget({ kind: 'dock', x: 600, y: 150, width: 320, height: 240, items: [] }));
     seed.set(doc(edgeRef, 'widgets', 'market'), widget({ kind: 'market', x: 600, y: 160, width: 320, height: 240, items: [] }));
+    // At the right edge of the 150% DISPLAY2 work area (1000 DIP), clear of the other widgets' outlines.
+    seed.set(doc(edgeRef, 'widgets', 'calculator'), widget({ kind: 'calculator', monitor: 'DISPLAY2', x: 680, y: 400, width: 320, height: 240, items: [] }));
     // DISPLAY2 work area is 1000 × 700 DIP.
     seed.set(doc(edgeRef, 'widgets', 'clock'), widget({ monitor: 'DISPLAY2', x: 0, y: 0, width: 900, height: 300 }));
     seed.set(doc(edgeRef, 'widgets', 'habit-daily'), widget({ kind: 'habit-daily', monitor: 'DISPLAY2', x: 0, y: 400, width: 300, height: 280, items: [] }));
@@ -1036,6 +1040,45 @@ try {
       await page.getByText(/국내 증시 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
       assert.deepEqual((await edgePending('market')).changes, { width: 800, height: 500, x: 400 },
         'B\'s height 500 stays (not the 300.8 A saw), and x is fitted to the 800 width (1200 − 800)');
+    });
+
+    // Width only, at the right edge of the 125% work area (x 880 · width 320 ends at 1200 DIP). The screen
+    // shows the wider widget pulled left (x 870.4), but only the width is the user's; another writer's x
+    // that lands before the transaction reads must stay.
+    const widthRace = async (widgetId, widen, otherX = 600) => {
+      await page.evaluate(() => { window.__holdTxn = true; });
+      await widen();
+      await page.waitForFunction(() => window.__held > 0, null, { timeout: 10_000 });
+      await submitChangeRequest(reviewer, reviewUid, edgeId, { target: 'widget', widgetId, baseVersion: 1, changes: { x: otherX } });
+      await page.evaluate(() => window.__releaseTxn());
+      await page.getByText(new RegExp(`${widgetId === 'usage' ? 'AI 사용량' : '계산기'} 위치·크기 요청을 보냈습니다`)).waitFor({ timeout: 15_000 });
+      return (await edgePending(widgetId)).changes;
+    };
+
+    await check('review 175-13: a keyboard width change keeps the x another writer sent before the read', async () => {
+      await openEdge();
+      const usage = page.locator('svg[role="group"] g[aria-label^="AI 사용량"]');
+      await usage.focus();
+      await page.keyboard.press('Shift+ArrowRight');
+      await page.getByText(/AI 사용량 초안: DISPLAY1 · 870, 40 · 330 × 240/).first().waitFor({ timeout: 5_000 });
+      const changes = await widthRace('usage', async () => { await usage.focus(); await page.keyboard.press('Enter'); });
+      assert.deepEqual(changes, { x: 600, width: 329.6 }, 'x 600 from the other writer, the width the user set (330 on the 125% grid)');
+    });
+
+    await check('review 175-14: a corner-handle width change keeps the x another writer sent before the read', async () => {
+      await openEdge();
+      const calculator = page.locator('svg[role="group"] g[aria-label^="계산기"]');
+      await calculator.focus();
+      const handle = calculator.locator('rect[aria-hidden="true"]');
+      await handle.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      const box = await handle.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2, { steps: 6 });
+      const changes = await widthRace('calculator', () => page.mouse.up(), 500);
+      assert.equal(changes.x, 500, 'x 500 from the other writer stays (not the x the preview pulled left)');
+      assert.ok(changes.width > 320, `the user's wider width is sent (${changes.width})`);
+      assert.equal(changes.height, undefined, 'the height was not changed');
     });
 
     await check('review 175-9: copy integrity uses the raw copies; a removed 버킷리스트 copy\'s request stays hidden', async () => {

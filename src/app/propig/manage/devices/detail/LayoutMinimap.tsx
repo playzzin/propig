@@ -29,7 +29,20 @@ import styles from '../../Control.module.css';
  * still an edit, so the merge can replace another tab's pending value with it.
  */
 type Session = { version: number; values: WidgetChanges };
-type Drag = Session & { id: string; mode: 'move' | 'resize'; pointerId: number; start: { x: number; y: number }; origin: DeviceRect; rect: DeviceRect; startPlacement: WidgetPlacement; moved: boolean };
+type Drag = Session & { id: string; mode: 'move' | 'resize'; pointerId: number; start: { x: number; y: number }; origin: DeviceRect; rect: DeviceRect; free: DeviceRect; startPlacement: WidgetPlacement; moved: boolean };
+
+/**
+ * The axes an input sets: a move sets the position (and a drag the screen), a resize sets the size.
+ * Only these go into the edit; the other axes the screen shows come from fitting (the work area, the
+ * pixel grid) and are left to the transaction, which fits the merge with the latest pending request.
+ */
+const MOVE_AXES = ['monitor', 'x', 'y'] as const;
+const SIZE_AXES = ['width', 'height'] as const;
+function keyAxis(key: string, shift: boolean): keyof WidgetPlacement | null {
+  if (key === 'ArrowLeft' || key === 'ArrowRight') return shift ? 'width' : 'x';
+  if (key === 'ArrowUp' || key === 'ArrowDown') return shift ? 'height' : 'y';
+  return null;
+}
 type Draft = Session & { id: string };
 
 const DRAG_THRESHOLD_PX = 4;
@@ -110,8 +123,11 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
    */
   const fit = (entry: (typeof entries)[number], placement: WidgetPlacement): WidgetPlacement | null =>
     fitWindowsPlacement(placement, entry.widget.kind, screens);
-  const rejectedText = (entry: (typeof entries)[number]) =>
-    `그뚠뎃은 ${entry.name} 위젯을 이 크기로 놓을 수 없습니다(화면에 맞추면 최소 크기보다 작아집니다). 다른 크기로 조절해 주세요.`;
+  /** Why the PC would reject a placement: no such screen connected, or a size it cannot fit. */
+  const rejectedText = (entry: (typeof entries)[number], monitor: string | null | undefined) =>
+    layout.mode !== 'displays' || (monitor != null && !knownMonitors.has(monitor))
+      ? `${entry.name} 위젯을 놓을 화면이 기기에 연결돼 있지 않아 그뚠뎃이 이 배치를 받지 않습니다.`
+      : `그뚠뎃은 ${entry.name} 위젯을 이 크기로 놓을 수 없습니다(화면에 맞추면 최소 크기보다 작아집니다). 다른 크기로 조절해 주세요.`;
 
   /** Where editing starts: the pending request's placement if there is one, otherwise the copy. */
   const effective = (entry: (typeof entries)[number]) => entry.asked ?? placementOf(entry.widget);
@@ -156,7 +172,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       // Inside the transaction the merge with the latest pending request is fitted once more.
       const adjust = (merged: Record<string, unknown>, original: Record<string, unknown>) => {
         const fitted = fitMergedPlacement(merged, original as unknown as WindowsPlacement, entry.widget.kind, screens);
-        if (!fitted) throw new Error(rejectedText(entry));
+        if (!fitted) throw new Error(rejectedText(entry, ('monitor' in merged ? merged.monitor : original.monitor) as string | null));
         return fitted;
       };
       const result = await sendWidgetRequest(uid, deviceId, { ...entry.widget, version: session.version }, edits, adjust);
@@ -196,7 +212,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const session: Session = activeDraft?.id === entry.widget.id ? { version: activeDraft.version, values: activeDraft.values } : { version: entry.widget.version, values: {} };
     const startPlacement = shownDraft(entry, session);
     const origin = placementRect(startPlacement, layout);
-    setDrag({ ...session, id: entry.widget.id, mode, pointerId: event.pointerId, start: svgPoint(svg, event.clientX, event.clientY), origin, rect: origin, startPlacement, moved: false });
+    setDrag({ ...session, id: entry.widget.id, mode, pointerId: event.pointerId, start: svgPoint(svg, event.clientX, event.clientY), origin, rect: origin, free: origin, startPlacement, moved: false });
   }
 
   function onPointerMove(event: PointerEvent<SVGSVGElement>) {
@@ -214,7 +230,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const fitted = entry ? fit(entry, rectToPlacement(free, drag.startPlacement, layout)) : null;
     // A size the PC would reject keeps the last valid preview.
     const rect = fitted ? placementRect(fitted, layout) : entry ? drag.rect : free;
-    setDrag({ ...drag, rect, moved });
+    setDrag({ ...drag, rect, free, moved });
   }
 
   function onPointerUp(event: PointerEvent<SVGSVGElement>) {
@@ -222,12 +238,15 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const entry = entries.find(item => item.widget.id === drag.id);
     setDrag(null);
     if (!entry || !drag.moved) return;
-    const dropped = fit(entry, rectToPlacement(drag.rect, drag.startPlacement, layout));
-    if (!dropped) {
-      setMessage({ text: rejectedText(entry), error: false });
+    // Where the pointer let go, before fitting: the position for a move, the size for a resize.
+    const raw = rectToPlacement(drag.free, drag.startPlacement, layout);
+    const axes: readonly (keyof WidgetPlacement)[] = drag.mode === 'move' ? MOVE_AXES : SIZE_AXES;
+    const values = { ...drag.values, ...Object.fromEntries(axes.map(axis => [axis, raw[axis]])) } as WidgetChanges;
+    if (!fit(entry, { ...effective(entry), ...(values as Partial<WidgetPlacement>) })) {
+      setMessage({ text: rejectedText(entry, raw.monitor), error: false });
       return;
     }
-    void send(entry, { version: drag.version, values: { ...drag.values, ...changedAxes(drag.startPlacement, dropped) } });
+    void send(entry, { version: drag.version, values });
   }
 
   function onKeyDown(event: KeyboardEvent<SVGGElement>, entry: (typeof entries)[number]) {
@@ -252,15 +271,18 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     // Each step starts from what is shown now, including values another tab sent meanwhile.
     const shown = shownDraft(entry, session);
     const stepped = nudgePlacement(shown, key, shift, step);
-    if (!stepped) return false;
-    const next = fit(entry, stepped);
+    const axis = keyAxis(key, shift);
+    if (!stepped || !axis) return false;
+    // The step sets one axis from what is shown; the draft keeps only the axes the user set.
+    const values = { ...session.values, [axis]: stepped[axis] } as WidgetChanges;
+    const next = fit(entry, { ...effective(entry), ...(values as Partial<WidgetPlacement>) });
     onSelect(entry.widget.id);
     if (!entry.editable) {
       setMessage({ text: blockedText(entry), error: false });
       return true;
     }
     if (!next) {
-      setMessage({ text: rejectedText(entry), error: false });
+      setMessage({ text: rejectedText(entry, shown.monitor), error: false });
       return true;
     }
     if (Object.keys(changedAxes(shown, next)).length === 0) {
@@ -273,7 +295,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       });
       return true;
     }
-    setDraft({ id: entry.widget.id, version: session.version, values: { ...session.values, ...changedAxes(shown, next) } });
+    setDraft({ id: entry.widget.id, version: session.version, values });
     setMessage({ text: `${entry.name} 초안: ${placementText(next)}. Enter로 요청을 보내고 Esc로 취소합니다.`, error: false });
     return true;
   }
@@ -315,7 +337,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
             const isDragging = drag?.id === entry.widget.id;
             const drafted = activeDraft?.id === entry.widget.id ? shownDraft(entry, activeDraft) : null;
             const actual = placementRect(placementOf(entry.widget), layout);
-            const askedFitted = entry.asked ? fit(entry, entry.asked) ?? entry.asked : null;
+            const askedFitted = entry.asked && !entry.pendingOrphan ? fit(entry, entry.asked) ?? entry.asked : null;
             const target = isDragging ? drag.rect : drafted ? placementRect(drafted, layout) : askedFitted ? placementRect(askedFitted, layout) : null;
             const selected = entry.widget.id === selectedId;
             const status = entry.request ? displayStatus(entry.request, now) : null;
