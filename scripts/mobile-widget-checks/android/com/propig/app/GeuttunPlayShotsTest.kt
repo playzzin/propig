@@ -84,7 +84,8 @@ class GeuttunPlayShotsTest {
     /** A widget on the grid: [col], [row] and the span in cells (the 2×1, 2×2, 4×2 and 4×4 the listing names). */
     private data class Spot(val kind: WidgetKind, val col: Int, val row: Int, val cols: Int, val rows: Int)
 
-    private data class Scene(val dark: Boolean, val spots: List<Spot>)
+    /** [done]: to-dos already checked today. The summary scene checks more so its 4×4 list of 남은 일 fits without a cut row. */
+    private data class Scene(val dark: Boolean, val spots: List<Spot>, val done: Set<String> = setOf("t4"))
 
     @Before fun setUp() {
         WidgetGraph.account = { "widget-qa" }
@@ -247,7 +248,7 @@ class GeuttunPlayShotsTest {
     }
 
     private fun seed(store: WidgetStore) {
-        val fixture = Fixture.create(today, now)
+        val fixture = Fixture.create(today, now, SCENES[args.getString("scene")]?.done ?: setOf("t4"))
         store.putEntry("todo", CacheEntry("widget-qa", now, false, null, JSONObject().put("tasks", JSONArray(fixture.tasks.map { it.toJson() }))))
         store.putEntry("habit", CacheEntry("widget-qa", now, false, null, fixture.habits.toJson()))
         store.putEntry("memo", CacheEntry("widget-qa", now, false, null, JSONObject().put("notes", JSONArray(fixture.memos.map { it.toJson() }))))
@@ -315,18 +316,19 @@ class GeuttunPlayShotsTest {
 
     private class Fixture(val tasks: List<TodoTask>, val habits: HabitDay, val memos: List<MemoNote>, val weather: Weather) {
         companion object {
-            fun create(today: String, now: Long): Fixture {
+            fun create(today: String, now: Long, done: Set<String>): Fixture {
+                fun checked(id: String) = if (id in done) setOf(today) else emptySet()
                 val hour = 3_600_000L
                 val start = now - now % hour
                 val temps = listOf(3.0, 4.0, 5.0, 6.0, 7.0, 7.0, 8.0, 8.0, 7.0, 6.0, 5.0, 4.0)
                 return Fixture(
                     listOf(
-                        TodoTask("t1", "장보기", today, "", "once", createdAt = 1),
-                        TodoTask("t2", "운동 30분", today, "18:00", "once", createdAt = 2),
-                        TodoTask("t3", "보고서 보내기", today, "", "once", createdAt = 3),
-                        TodoTask("t4", "치과 예약", today, "", "once", completed = setOf(today), createdAt = 4),
-                        TodoTask("t5", "책 반납", "", "", "unscheduled", createdAt = 5),
-                        TodoTask("t6", "세탁", today, "", "daily", createdAt = 6),
+                        TodoTask("t1", "장보기", today, "", "once", completed = checked("t1"), createdAt = 1),
+                        TodoTask("t2", "운동 30분", today, "18:00", "once", completed = checked("t2"), createdAt = 2),
+                        TodoTask("t3", "보고서 보내기", today, "", "once", completed = checked("t3"), createdAt = 3),
+                        TodoTask("t4", "치과 예약", today, "", "once", completed = checked("t4"), createdAt = 4),
+                        TodoTask("t5", "책 반납", "", "", "unscheduled", completed = checked("t5"), createdAt = 5),
+                        TodoTask("t6", "세탁", today, "", "daily", completed = checked("t6"), createdAt = 6),
                     ),
                     HabitDay(today, listOf(HabitDef("h1", "물 2L 마시기", 0, "check"), HabitDef("h2", "스트레칭", 1, "check"),
                         HabitDef("h3", "일기 쓰기", 2, "check"), HabitDef("h4", "영양제", 3, "check")), setOf("h1", "h4"), setOf("h1", "h4")),
@@ -373,7 +375,7 @@ class GeuttunPlayShotsTest {
         private val SCENES = linkedMapOf(
             "home-light" to home(false),
             "home-dark" to home(true),
-            "summary" to Scene(false, listOf(Spot(WidgetKind.SUMMARY, 0, 0, 4, 2), Spot(WidgetKind.SUMMARY, 0, 2, 4, 4))),
+            "summary" to Scene(false, listOf(Spot(WidgetKind.SUMMARY, 0, 0, 4, 2), Spot(WidgetKind.SUMMARY, 0, 2, 4, 4)), done = setOf("t1", "t2", "t4", "t6")),
             "memo-input" to Scene(false, listOf(Spot(WidgetKind.MEMO, 0, 0, 4, 2), Spot(WidgetKind.TODO, 0, 2, 4, 2))),
             "clock" to Scene(false, listOf(Spot(WidgetKind.CLOCK, 0, 0, 4, 4), Spot(WidgetKind.CLOCK, 0, 4, 2, 2), Spot(WidgetKind.CLOCK, 2, 4, 2, 1))),
             "market" to Scene(false, listOf(Spot(WidgetKind.MARKET, 0, 0, 4, 4), Spot(WidgetKind.MARKET, 0, 4, 2, 2), Spot(WidgetKind.MARKET, 2, 4, 2, 1))),

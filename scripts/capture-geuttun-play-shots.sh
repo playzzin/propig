@@ -2,8 +2,12 @@
 # Google Play phone screenshots of 그뚠앱 (docs/store/geuttun-app-play-listing.md §2), raw device captures.
 # Runs GeuttunPlayShotsTest once per scene on a disposable emulator (Pixel profile, 1080×1920) with fixture data:
 # ko-KR, Asia/Seoul, the clock set to the scene time, SystemUI demo mode (fixed clock, full battery and signal, no
-# notifications), networking off (nothing reaches Firebase), keyboard off. scripts/geuttun-play-graphics.mjs then
-# adds the captions. Usage: capture-geuttun-play-shots.sh <app-debug.apk> <app-debug-androidTest.apk> <out-dir>
+# notifications), keyboard off. scripts/geuttun-play-graphics.mjs then adds the captions.
+# Network: the emulator is cut off (airplane mode, Wi-Fi and mobile data off) before the app is installed, and the
+# capture stops unless that is verified: no active network and no outside connection. The check is proven first:
+# while the network is still on it must fail (stop), otherwise the script exits. The capture build also carries a
+# demo Firebase project only (scripts/use-demo-android-firebase.mjs), so even an open network reaches no production.
+# Usage: capture-geuttun-play-shots.sh <app-debug.apk> <app-debug-androidTest.apk> <out-dir>
 set -euo pipefail
 
 if [[ $# != 3 || ! -f "$1" || ! -f "$2" ]]; then
@@ -47,18 +51,62 @@ fi
 [[ "$(shell getprop persist.sys.locale)" == ko-KR ]] || { echo 'Locale is not ko-KR' >&2; exit 1; }
 [[ "$(shell getprop persist.sys.timezone)" == Asia/Seoul ]] || { echo 'Time zone is not Asia/Seoul' >&2; exit 1; }
 
+# --- Network ------------------------------------------------------------------------------------------------
+# scripts/test-capture-geuttun-play-network.sh runs this part against a fake adb (fewer, shorter waits).
+net_tries=${GEUTTUN_PLAY_NET_TRIES:-15}
+net_sleep=${GEUTTUN_PLAY_NET_SLEEP:-2}
+# True when the device can open a TCP connection to a public address (Google and Cloudflare DNS, no app involved).
+reaches_outside() {
+  local target
+  for target in '8.8.8.8 53' '1.1.1.1 443'; do
+    if "${device[@]}" shell "toybox nc -w 5 $target </dev/null >/dev/null 2>&1"; then return 0; fi
+  done
+  return 1
+}
+# Succeeds only when the device has no active network and cannot reach outside.
+offline() {
+  local active
+  active=$(shell dumpsys connectivity | grep -m1 'Active default network:' || true)
+  if [[ "$active" != *'Active default network: none'* ]]; then
+    echo "network check: $active" >&2
+    return 1
+  fi
+  if reaches_outside; then
+    echo 'network check: an outside address answered' >&2
+    return 1
+  fi
+}
+require_offline() {
+  local _
+  for _ in $(seq 1 "$net_tries"); do offline 2>/dev/null && { echo "network check ($1): offline"; return 0; }; sleep "$net_sleep"; done
+  offline || true
+  echo "Stopping: the emulator is not verifiably offline ($1)." >&2
+  exit 1
+}
+
+# Prove the check first: with the network still on, it must report online, or it could not catch a leak.
+for _ in $(seq 1 "$((net_tries * 2))"); do reaches_outside && break; sleep "$net_sleep"; done
+if offline 2>/dev/null; then
+  echo 'Stopping: the offline check passes while the network is on, so it cannot be trusted.' >&2
+  exit 1
+fi
+echo 'network check (control): online before blocking, as expected'
+
+shell cmd connectivity airplane-mode enable
+shell svc wifi disable
+shell svc data disable
+require_offline 'before install'
+
 package=com.propig.app
 "${device[@]}" install -r -t "$1"
 "${device[@]}" install -r -t "$2"
 
-# Steady screens: no animations, no network time, no network at all, no keyboard, the locale's 12-hour clock.
+# Steady screens: no animations, no network time, no keyboard, the locale's 12-hour clock.
 shell settings put global auto_time 0
 shell settings put global window_animation_scale 0
 shell settings put global transition_animation_scale 0
 shell settings put global animator_duration_scale 0
 shell settings delete system time_12_24 >/dev/null || true
-shell svc wifi disable || true
-shell svc data disable || true
 for ime in $(shell ime list -a -s); do shell ime disable "$ime" >/dev/null 2>&1 || true; done
 shell settings put secure show_ime_with_hard_keyboard 0
 # Gesture navigation (a thin handle instead of three buttons), when the image has the overlay.
@@ -85,6 +133,7 @@ restore() {
 trap restore EXIT
 
 shell run-as "$package" rm -rf files/play-shots
+require_offline 'before the scenes'
 
 # scene, local time (Asia/Seoul, Saturday 2026-12-05), night mode. The clock widgets must show this time.
 scenes=(
@@ -115,6 +164,8 @@ for line in "${scenes[@]}"; do
   # Anything posted to the shade would show as a status bar icon; list it so a stray icon can be traced.
   shell dumpsys notification --noredact | grep -E '^ +NotificationRecord' || true
 done
+
+require_offline 'after the scenes'
 
 "${device[@]}" exec-out run-as "$package" tar -cf - -C files play-shots | tar -xf - -C "$out" --strip-components=1
 count=$(find "$out" -maxdepth 1 -name '*.png' | wc -l)
