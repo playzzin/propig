@@ -14,17 +14,14 @@ type IdbRecord = { database: string; store: string; key: string };
 //   uid, reset, original key and value: the same copy written again lands on the same key, a different one never
 //   replaces it.
 // - IndexedDB (same store as the original): `held:v2:<random>` = { geuttunHeld: 2, uid, resetAt, key, copy, record }.
-// Builds of this change before the format had v1 keys (`geuttun-held:v1:<uid>:<reset>:<key>`, `held:v1:<reset>:<key>`).
-// They are still read, by the uid segment that encodeURIComponent made colon-free (localStorage) or by the whole rest of
-// the key (IndexedDB: never shortened, so a `~n` at its end stays part of the uid).
+// Only v2 entries are read. Unreleased builds of this change wrote v1 keys (`geuttun-held:v1:…`, `held:v1:…`; first in
+// ef37168, never on develop or main): their owner cannot be told for sure (an earlier copy 2 of `abc` and the first
+// copy of `abc~2` share key and value), so they are left as they are and never counted, asked about or deleted.
 
 type HeldMeta = { uid: string; resetAt: number; key: string };
 
-/** v1 localStorage keys of [uid] start with this (the uid is URI-encoded, so it has no colon). */
-export const heldPrefix = (uid: string) => `geuttun-held:v1:${encodeURIComponent(uid)}:`;
 const HELD_LOCAL = 'geuttun-held:';
 const HELD_LOCAL_V2 = 'geuttun-held:v2:';
-const HELD_RECORD_V1 = 'held:v1:';
 const HELD_RECORD_V2 = 'held:v2:';
 
 /** Owner, reset and original key of a held localStorage entry, or null when [storageKey] is not one. */
@@ -38,26 +35,18 @@ function heldLocalMeta(storageKey: string, raw: string | null): HeldMeta | null 
       return null;
     }
   }
-  const v1 = /^geuttun-held:v1:([^:]+):(\d+):(.*)$/.exec(storageKey);
-  if (!v1) return null;
-  try {
-    return { uid: decodeURIComponent(v1[1]), resetAt: Number(v1[2]), key: v1[3] };
-  } catch {
-    return null;
-  }
+  return null;
 }
 
-/** Owner, reset and original key of a held IndexedDB record, or null. [prefix]: `account:` or `user:` of its store. */
-function heldRecordMeta(name: IDBValidKey, value: unknown, prefix: string): HeldMeta | null {
+/** Owner, reset and original key of a held IndexedDB record (v2 only), or null. */
+function heldRecordMeta(name: IDBValidKey, value: unknown): HeldMeta | null {
   if (typeof name !== 'string') return null;
   if (name.startsWith(HELD_RECORD_V2)) {
     const entry = value as { geuttunHeld?: unknown; uid?: unknown; resetAt?: unknown; key?: unknown } | null;
     if (entry?.geuttunHeld !== 2 || typeof entry.uid !== 'string' || typeof entry.key !== 'string' || typeof entry.resetAt !== 'number') return null;
     return { uid: entry.uid, resetAt: entry.resetAt, key: entry.key };
   }
-  const v1 = /^held:v1:(\d+):(.*)$/.exec(name);
-  if (!v1 || !v1[2].startsWith(prefix)) return null;
-  return { uid: v1[2].slice(prefix.length), resetAt: Number(v1[1]), key: v1[2] };
+  return null;
 }
 
 /** The held IndexedDB entry for [record] of [uid] (its original [key]) under [resetAt]: a new key, never an old one. */
@@ -92,7 +81,6 @@ export function geuttunLocalKeys(uid: string): { exact: string[]; prefixes: stri
       `geuttun-local-memo:v1:account:${encoded}:`, // src/app/propig/desktop/_components/desktopMemoJournal.ts
       `geuttun-memo-draft:v1:${encoded}:`, // src/app/propig/desktop/_components/DesktopMemoWidget.tsx
       `geuttun-todo:v1:${encoded}:`, // src/services/todoListService.ts widgetCacheKey
-      heldPrefix(uid), // v1 held keys of this uid (a uid-exact prefix); v2 held entries are matched by their owner field
     ],
     records: [
       { database: 'geuttun-desktop-todos', store: 'owners', key: `account:${uid}` }, // desktopTodoJournal.ts
@@ -151,9 +139,6 @@ function withStore<T>(database: string, store: string, mode: IDBTransactionMode,
   });
 }
 
-/** The `account:`/`user:` prefix of a store's original keys (the part before the uid). */
-const recordPrefix = (record: IdbRecord, uid: string) => record.key.slice(0, record.key.length - uid.length);
-
 /**
  * [record] of [uid] and its held copies in one store: the original by its exact key, held copies by their owner
  * fields (heldRecordMeta) — never by cutting a key. [upTo] limits held copies to resets up to it.
@@ -162,7 +147,7 @@ function ownedRecords(objects: IDBObjectStore, record: IdbRecord, uid: string, t
   scanStore(objects, entries => {
     const original = entries.filter(([name]) => name === record.key).map(([name]) => name);
     const held = entries.filter(([name, value]) => {
-      const meta = heldRecordMeta(name, value, recordPrefix(record, uid));
+      const meta = heldRecordMeta(name, value);
       return meta !== null && meta.uid === uid && meta.key === record.key && meta.resetAt <= upTo;
     }).map(([name]) => name);
     then(original, held);
@@ -324,7 +309,7 @@ function holdRecord({ database, store, key }: IdbRecord, uid: string, resetAt: n
       scanStore(objects, entries => {
         // A new key every time: an earlier copy of the same reset and key stays (its number is only a field).
         const copies = entries.filter(([name, value]) => {
-          const meta = heldRecordMeta(name, value, recordPrefix({ database, store, key }, uid));
+          const meta = heldRecordMeta(name, value);
           return meta?.uid === uid && meta.key === key && meta.resetAt === resetAt;
         }).length;
         const entry = heldRecordEntry(uid, key, resetAt, read.result, copies + 1);
@@ -538,12 +523,12 @@ export async function heldInventory(): Promise<HeldInventory | null> {
     return null;
   }
   if (typeof indexedDB !== 'undefined') {
-    for (const [database, store, prefix] of [['geuttun-desktop-todos', 'owners', 'account:'], ['geuttun-market', 'connections', 'user:']] as const) {
+    for (const [database, store] of [['geuttun-desktop-todos', 'owners'], ['geuttun-market', 'connections']] as const) {
       const entries = await withStore<[IDBValidKey, unknown][]>(database, store, 'readonly', (objects, done) => scanStore(objects, done), [])
         .catch(() => null);
       if (entries === null) return null;
       for (const [name, value] of entries) {
-        const meta = heldRecordMeta(name, value, prefix);
+        const meta = heldRecordMeta(name, value);
         if (meta) add(meta.uid, meta.resetAt);
       }
     }

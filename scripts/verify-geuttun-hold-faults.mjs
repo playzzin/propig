@@ -378,7 +378,7 @@ await check('stale tabs: different calculator copies of two tabs both stay; the 
 // ---- Codex recheck of b71e954: account boundaries of held copies -----------------------------------------------------
 // Firebase allows uids that end like a copy number (`abc~1`), contain separators (`a:b`, `x/y.z`) or start with
 // another uid (`a`, `abc`). Each account's held copies are counted, asked about, cleared and kept only for it.
-await check('uid boundaries: abc, abc~1, a, a:b and x/y.z each count, ask, clear and keep only their own held copies (also legacy v1 entries)', async () => {
+await check('uid boundaries: abc, abc~1, a, a:b and x/y.z each count, ask, clear and keep only their own held copies (v2 entries only)', async () => {
   seed();
   const uids = ['abc', 'abc~1', 'a', 'a:b', 'x/y.z'];
   globalThis.localStorage = new FaultyStorage();
@@ -396,10 +396,10 @@ await check('uid boundaries: abc, abc~1, a, a:b and x/y.z each count, ask, clear
   // A second hold of abc under the same reset (a later journal): a second copy of abc, never one of abc~1.
   globalThis.indexedDB.seed('geuttun-desktop-todos', 'owners', 'account:abc', { pending: [{ change: 'TODO2[abc]' }], conflicts: [] });
   await local.holdForReset('abc', R1);
-  // Entries an earlier build of this change wrote (v1 keys), read by the exact uid in them.
+  // Entries an unreleased build of this change wrote (v1 keys): left alone, never counted (checked below).
   globalThis.localStorage.map.set(`geuttun-held:v1:${encodeURIComponent('abc~1')}:${R1}:geuttun-memo-draft:v1:abc~1:old`, 'V1DRAFTabc~1');
   globalThis.indexedDB.seed('geuttun-market', 'connections', `held:v1:${R1}:user:abc~1`, { sealed: 'V1MARKETabc~1' });
-  const expected = { abc: 5, 'abc~1': 6, a: 4, 'a:b': 4, 'x/y.z': 4 };
+  const expected = { abc: 5, 'abc~1': 4, a: 4, 'a:b': 4, 'x/y.z': 4 };
   for (const owner of uids) assert.equal(await local.heldCount(owner), expected[owner], `${owner}: held count`);
   const inventory = await local.heldInventory();
   for (const owner of uids) assert.equal(inventory.get(owner)?.count, expected[owner], `${owner}: inventory`);
@@ -432,6 +432,43 @@ await check('uid boundaries: abc, abc~1, a, a:b and x/y.z each count, ask, clear
   for (const owner of ['abc~1', 'a:b', 'x/y.z']) assert.equal(await local.heldCount(owner), expected[owner], `${owner} untouched by a's cleanup`);
   assert.equal(await local.hasLocalAccountData('a'), false, 'nothing of a left');
   assert.equal(await local.hasLocalAccountData('a:b'), true);
+});
+
+// ---- Codex recheck of 512de31: v1 entries of unreleased builds are never anyone's -----------------------------------
+// v1 held keys existed only on this branch (first in ef37168, never on develop or main). An earlier build's copy 2 of
+// `abc` (`held:v1:<reset>:account:abc~2`) has the key and value of the first copy of an account `abc~2`, so no owner can
+// be read from it. Both histories are put together; v2 copies of abc and abc~2 sit next to them.
+await check('v1 entries of unreleased builds: abc\'s two copies and abc~2\'s first copy are never counted, asked about or deleted by abc or abc~2', async () => {
+  seed();
+  globalThis.localStorage = new FaultyStorage();
+  globalThis.indexedDB = new FakeIndexedDb();
+  // The earlier build's histories (the same key holds either abc's copy 2 or abc~2's copy 1).
+  globalThis.indexedDB.seed('geuttun-desktop-todos', 'owners', `held:v1:${R1}:account:abc`, { pending: [{ change: 'V1COPY1-abc' }], conflicts: [] });
+  globalThis.indexedDB.seed('geuttun-desktop-todos', 'owners', `held:v1:${R1}:account:abc~2`, { pending: [{ change: 'V1AMBIGUOUS' }], conflicts: [] });
+  globalThis.localStorage.map.set(`geuttun-held:v1:abc:${R1}:geuttun-memo-draft:v1:abc:m1`, 'V1LOCAL[abc]');
+  globalThis.localStorage.map.set(`geuttun-held:v1:abc~2:${R1}:geuttun-memo-draft:v1:abc~2:m1`, 'V1LOCAL[abc~2]');
+  // Copies held by this build (v2) for both accounts.
+  for (const owner of ['abc', 'abc~2']) {
+    globalThis.localStorage.map.set(`geuttun-memo-draft:v1:${encodeURIComponent(owner)}:m2`, `V2DRAFT|${owner}`);
+    globalThis.indexedDB.seed('geuttun-desktop-todos', 'owners', `account:${owner}`, { pending: [{ change: `V2TODO|${owner}` }], conflicts: [] });
+    assert.deepEqual((await local.holdForReset(owner, R1)).failed, []);
+  }
+  const v1 = ['V1COPY1-abc', 'V1AMBIGUOUS', 'V1LOCAL[abc]', 'V1LOCAL[abc~2]'];
+  const untouched = (label) => { for (const marker of v1) assert.equal(where(marker).length, 1, `${label}: ${marker} left as it is`); };
+  for (const owner of ['abc', 'abc~2']) assert.equal(await local.heldCount(owner), 2, `${owner}: only its own v2 copies count`);
+  const inventory = await local.heldInventory();
+  assert.deepEqual([...inventory.entries()].map(([owner, entry]) => [owner, entry.count]).sort(), [['abc', 2], ['abc~2', 2]], 'v1 entries give no account a question');
+  // [지우기] and the account cleanup of abc~2 leave every v1 entry (and abc's copies) alone; then the same for abc.
+  assert.deepEqual((await local.clearHeld('abc~2', R1)).failed, []);
+  untouched('[지우기] of abc~2');
+  assert.equal(await local.heldCount('abc'), 2, "abc's copies stay");
+  assert.deepEqual((await local.clearLocalAccountData('account', 'abc~2')).failed, []);
+  untouched('account cleanup of abc~2');
+  assert.equal(where('V2DRAFT|abc').length + where('V2TODO|abc').length, 2, "abc's copies stay after abc~2's cleanup");
+  assert.deepEqual((await local.clearHeld('abc', R1)).failed, []);
+  assert.deepEqual((await local.clearLocalAccountData('account', 'abc')).failed, []);
+  untouched('[지우기] and account cleanup of abc');
+  assert.equal(await local.hasLocalAccountData('abc~2'), false, 'a v1 entry is no data of abc~2');
 });
 
 if (failures.length || distinctFailed) process.exit(1);
