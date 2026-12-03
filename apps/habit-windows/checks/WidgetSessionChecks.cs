@@ -2076,8 +2076,12 @@ internal static partial class WidgetSessionChecks
                 Click(Item("열린 위젯 모두 접기"));
                 Check(firstNote.IsWidgetCollapsed && secondNote.IsWidgetCollapsed && firstNote.WidgetBounds.Size == firstSize &&
                     secondNote.WidgetBounds.Size == secondSize && main.IsVisible, "Fold all must include detached notes and preserve already folded sizes.");
-                var restoreGroup = Visuals<Button>(manager).Single(b => Equals(b.Content, "이전 상태로 복원"));
-                Press(restoreGroup);
+                var groupMenu = Visuals<Button>(manager).Single(button => Equals(button.Content, "더 보기 ▾"));
+                Press(groupMenu);
+                var restoreGroup = groupMenu.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이전 상태로 복원"));
+                Check(groupMenu.ContextMenu.IsOpen && restoreGroup.IsEnabled, "The manager offers group restoration under More.");
+                groupMenu.ContextMenu.IsOpen = false;
+                Click(restoreGroup);
                 Check(firstNote.IsWidgetCollapsed && !secondNote.IsWidgetCollapsed && secondNote.WidgetBounds.Size == secondSize,
                     "Restore must unfold only group-folded windows and preserve their sizes.");
                 Click(Item("열린 위젯 모두 접기"));

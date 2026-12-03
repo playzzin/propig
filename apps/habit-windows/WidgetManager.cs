@@ -587,9 +587,6 @@ internal sealed class WidgetManager : DockPanel
         (groupFold.Header, groupFold.IsEnabled) = groupFoldAction();
         groupFold.Visibility = opened > 0 ? Visibility.Visible : Visibility.Collapsed;
         var visible = 0;
-        var duplicateNotes = entries.Where(entry => entry.IsMemoInstance).GroupBy(displayName, StringComparer.CurrentCulture)
-            .Where(group => group.Count() > 1).SelectMany(group => group.Select((entry, index) => (entry, index: index + 1)))
-            .ToDictionary(pair => pair.entry, pair => pair.index);
         var groups = headings.Keys.ToDictionary(category => category, _ => new List<ListBoxItem>());
         foreach (var (entry, row) in rows)
         {
@@ -599,7 +596,6 @@ internal sealed class WidgetManager : DockPanel
             var allowed = canOpen(entry);
             var pinned = allowed && isPinned(entry);
             var label = displayName(entry);
-            if (duplicateNotes.TryGetValue(entry, out var number)) label += $" ({number})";
             row.Name.Text = label;
             var warning = entry.IsMemoInstance ? storageWarning(entry) : null;
             if (entry.IsMemoInstance)
@@ -632,8 +628,8 @@ internal sealed class WidgetManager : DockPanel
             row.Pin.IsEnabled = allowed;
             AutomationProperties.SetName(row.Pin, label + (pinned ? " 항상 위 켜짐 · 끄기" : " 항상 위 켜기"));
             row.Settings.IsEnabled = allowed;
-            AutomationProperties.SetName(row.Item, label + " · " + state + (position.HasValue ? " · " + position.Value.Label : "") +
-                (warning == null ? "" : " · " + warning));
+            AutomationProperties.SetName(row.Item, label + " · " + state + (warning == null ? "" : " · " + warning) +
+                (position.HasValue ? " · " + position.Value.Label : ""));
             AutomationProperties.SetHelpText(row.Item, position?.Detail ?? "");
             AutomationProperties.SetName(row.Action, label + " " + row.Action.Content);
             AutomationProperties.SetName(row.Close, label + " 닫기");
