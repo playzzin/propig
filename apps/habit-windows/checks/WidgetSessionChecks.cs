@@ -150,16 +150,20 @@ internal static partial class WidgetSessionChecks
         foreach (var (id, view, path) in WidgetEntry.HabitViews)
         {
             var byId = WidgetEntry.ById(id);
-            Check(byId?.Canonical == habit && byId.HabitView == view && byId.Id == habit.Id && WidgetEntry.IsHabitView(view) &&
+            Check(byId?.Canonical == habit && byId.HabitView == view && byId.Id == habit.Id && WidgetEntry.IsHabitView(view) && !byId.CanOpen(null) &&
                 WidgetEntry.ForMenu(path) == byId && WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + path + "/") == byId &&
                 PcWidgetWindows.FromCommandLine(["propig-widgets:" + id]) == id,
                 "A former habit window ID or path opens the habit tracker on its view: " + id);
         }
-        Check(WidgetEntry.ById("habit") is { HabitView: "daily" } today && today.Canonical == habit &&
+        Check(WidgetEntry.ById("habit") is { HabitView: "daily" } today && today.Canonical == habit && today.CanOpen(null) &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:habit"]) == "habit",
             "An old Today Habit link still opens the tracker.");
         Check(WidgetEntry.ById(habit.Id) == habit && habit.HabitView == null && WidgetEntry.IsHabitView("daily") &&
             !WidgetEntry.IsHabitView("habit-stats") && !WidgetEntry.IsHabitView(null), "Only the four habit views are accepted.");
+        var oldAccountViewInGuestLayout = new WidgetSelection { GuestWidgets = ["habit-stats"] };
+        oldAccountViewInGuestLayout.MergeLegacyHabitWindows();
+        Check(!WidgetEntry.ToRestore(oldAccountViewInGuestLayout, null).Any(),
+            "An old account-only view cannot reopen as a guest window.");
 
         var legacy = new DesktopLayout
         {

@@ -61,8 +61,9 @@ internal class WidgetSelection
     // Older habit IDs restore through the single habit tracker window.
     internal void MergeLegacyHabitWindows()
     {
-        foreach (var saved in (OpenWidgets?.Values ?? Enumerable.Empty<HashSet<string>>()).Append(GuestWidgets))
+        foreach (var saved in OpenWidgets?.Values ?? Enumerable.Empty<HashSet<string>>())
             if (saved?.RemoveWhere(WidgetEntry.IsLegacyHabitId) > 0) saved.Add(WidgetEntry.HabitTracker.Id);
+        if (GuestWidgets?.Remove(WidgetEntry.LegacyTodayHabitId) == true) GuestWidgets.Add(WidgetEntry.HabitTracker.Id);
     }
 }
 

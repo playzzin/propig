@@ -68,7 +68,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         All.FirstOrDefault(entry => entry.Id == id) ?? LegacyHabit(view => view.Id == id);
     internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) ||
-        Id == HabitTracker.Id || Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
+        Id == HabitTracker.Id && HabitView is null or "daily" ||
+        Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
 
     internal static WidgetEntry? ForMenu(string path, string? pcPanel = null)
     {
