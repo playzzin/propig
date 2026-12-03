@@ -1120,11 +1120,16 @@ async function checkAccountAndBridge() {
       'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:memo',
       'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit-daily',
     ], 'the PC widget page launches each independent everyday widget');
-    const settingsLink = label => view.root.findByProps({ 'aria-label': `${label} Windows 위젯 설정` });
+    // Launch buttons say what opens where (docs/geuttun-design-rules.md): the filled primary opens the widget, the
+    // outlined secondary opens its settings, and the connection status sits beside them.
+    const launchLink = target => view.root.findAllByType('a').find(link => link.props.href === 'propig-widgets:' + target);
+    const settingsLink = label => view.root.findAllByType('a').find(link => renderedText(link) === `${label} 위젯 설정`);
     assert.equal(settingsLink('시스템 정보').props.href, 'propig-widgets:settings/system');
-    assert.equal(renderedText(settingsLink('시스템 정보')), 'Windows 위젯 설정');
+    assert.equal(renderedText(launchLink('system')), '이 PC에서 시스템 정보 열기');
+    assert.match(renderedText(view.root), /그뚠뎃이 설치된 이 PC에서/);
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8), device('a', 'A primary')] }));
     assert.match(renderedText(view.root), /A primary/);
+    assert.match(renderedText(view.root), /선택한 PC (연결됨 · 그뚠뎃 실행 중|확인 필요 · 그뚠뎃이 꺼져)/, 'the connection status names the PC and 그뚠뎃');
     assert.doesNotMatch(renderedText(view.root), /Fixture board|DDR5/, 'new hardware details appear only in the native widget');
     const chooser = view.root.findByProps({ 'aria-label': '표시할 PC' });
     await act(async () => chooser.props.onChange({ target: { value: 'b'.repeat(32) } }));
@@ -1206,7 +1211,7 @@ async function checkAccountAndBridge() {
       for (const { id, label } of contract.pcPanels) {
         await act(async () => choosePanel(label).props.onClick());
         assert.equal(settingsLink(label).props.href, `propig-widgets:settings/${id}`);
-        assert.equal(renderedText(settingsLink(label)), '위젯 설정');
+        if (id !== 'market') assert.equal(renderedText(launchLink(id)), `바탕화면에 ${label} 열기`);
         assert.equal(window.location.searchParams.get('panel'), id, `Windows must detach the visible ${id} panel`);
         assert.equal(window.location.searchParams.get('keep'), '1');
         assert.equal(window.location.hash, '#pc');

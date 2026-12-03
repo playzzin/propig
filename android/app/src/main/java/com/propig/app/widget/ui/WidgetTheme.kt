@@ -30,7 +30,9 @@ data class WidgetPalette(
     val onAccent: ColorProvider,
     val accentSoft: ColorProvider,
     val border: ColorProvider,
+    /** 오류·위험 (그뚠 공통 규칙의 statusError): 실패, 삭제, 목록에서 빼기에만 쓴다. */
     val danger: ColorProvider,
+    /** 확인 필요 (statusAttention, 주황): 오프라인·오래된 값처럼 다시 하면 되는 상태. docs/geuttun-design-rules.md */
     val warning: ColorProvider,
     /**
      * 관심 종목 rise and fall: the Korean convention, red (danger) up and blue (info) down. Both are AA text pairs
@@ -77,8 +79,8 @@ object WidgetPalettes {
             onAccent = pair({ it.onAccent }),
             accentSoft = pair({ it.accentSoft }),
             border = pair({ it.borderStrong }),
-            danger = pair({ it.danger }),
-            warning = pair({ it.warning }),
+            danger = pair({ it.statusError }),
+            warning = pair({ it.statusAttention }),
             up = pair({ it.danger }),
             down = pair({ it.info }),
             textPair = day.text to night.text,
@@ -97,8 +99,8 @@ object WidgetPalettes {
             onAccent = pair(android.R.color.system_accent1_0, android.R.color.system_accent1_800),
             accentSoft = pair(android.R.color.system_accent1_100, android.R.color.system_accent1_700),
             border = pair(android.R.color.system_neutral2_500, android.R.color.system_neutral2_400),
-            danger = pair(R.color.geuttun_paper_danger, R.color.geuttun_neon_glass_danger),
-            warning = pair(R.color.geuttun_paper_warning, R.color.geuttun_neon_glass_warning),
+            danger = pair(R.color.geuttun_paper_status_error, R.color.geuttun_neon_glass_status_error),
+            warning = pair(R.color.geuttun_paper_status_attention, R.color.geuttun_neon_glass_status_attention),
             up = pair(R.color.geuttun_paper_danger, R.color.geuttun_neon_glass_danger),
             down = pair(R.color.geuttun_paper_info, R.color.geuttun_neon_glass_info),
             textPair = context.getColor(android.R.color.system_neutral1_900) to context.getColor(android.R.color.system_neutral1_50),
