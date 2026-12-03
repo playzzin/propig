@@ -155,7 +155,8 @@ internal static partial class WidgetSessionChecks
                 PcWidgetWindows.FromCommandLine(["propig-widgets:" + id]) == id,
                 "A former habit window ID or path opens the habit tracker on its view: " + id);
         }
-        Check(WidgetEntry.ById("habit") == habit && PcWidgetWindows.FromCommandLine(["propig-widgets:habit"]) == "habit",
+        Check(WidgetEntry.ById("habit") is { HabitView: "daily" } today && today.Canonical == habit &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:habit"]) == "habit",
             "An old Today Habit link still opens the tracker.");
         Check(WidgetEntry.ById(habit.Id) == habit && habit.HabitView == null && WidgetEntry.IsHabitView("daily") &&
             !WidgetEntry.IsHabitView("habit-stats") && !WidgetEntry.IsHabitView(null), "Only the four habit views are accepted.");
@@ -188,6 +189,16 @@ internal static partial class WidgetSessionChecks
         own.MergeLegacyHabitLayout();
         Check(own.OpenWidgets[FixtureUid].SetEquals(["habit-daily"]) && own.Placements["habit-daily"] is { Width: null, Window.OpacityPercent: 85 },
             "The habit tracker keeps its own saved position over a former habit window.");
+
+        own.SetRemotePlacement(FixtureUid, "habit", new() { Width = 800, Height = 600, Window = new(AlwaysOnTop: true) });
+        own.MergeLegacyHabitLayout();
+        Check(own.FindPlacement(FixtureUid, "habit-daily") == own.Placements["habit-daily"],
+            "A scoped legacy copy must not replace the existing tracker settings.");
+        legacy.SetRemotePlacement(FixtureUid, "habit-daily", new() { Width = 500, Height = 600 });
+        legacy.MergeLegacyHabitLayout();
+        Check(legacy.FindPlacement(FixtureUid, "habit-daily")?.Width == 500 &&
+            legacy.FindPlacement("other", "habit-daily")?.Width == 700,
+            "The account's own tracker placement still takes precedence and remains scoped.");
 
         var presets = JsonSerializer.SerializeToElement(new Dictionary<string, WidgetLayoutPreset[]>
         {

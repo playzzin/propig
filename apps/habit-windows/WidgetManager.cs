@@ -64,7 +64,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             _ => []
         }).Any(alias => alias.Contains(query, StringComparison.OrdinalIgnoreCase));
 
-    internal static WidgetEntry? ById(string? id) => id == LegacyTodayHabitId ? HabitTracker :
+    internal static WidgetEntry? ById(string? id) => id == LegacyTodayHabitId ? HabitTracker with { HabitView = "daily" } :
         All.FirstOrDefault(entry => entry.Id == id) ?? LegacyHabit(view => view.Id == id);
     internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) ||

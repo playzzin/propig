@@ -117,7 +117,7 @@ internal sealed class DesktopLayout : WidgetSelection
         notes[id] = change == MemoWindowChange.OpenNew && !wasExisting && notes.GetValueOrDefault(id, true);
     }
 
-    // Migrate each placement scope independently, using a legacy placement only when the tracker has no settings.
+    // A configured tracker in either scope already supplies the effective settings for that account.
     internal void MergeLegacyHabitLayout()
     {
         MergeLegacyHabitWindows();
@@ -127,9 +127,11 @@ internal sealed class DesktopLayout : WidgetSelection
             placement.ScalePercent != 100 || placement.HiddenParts?.Count > 0 ||
             placement.Window != null && placement.Window != new WidgetWindowOptions();
 
+        var hasSharedTracker = Placements.GetValueOrDefault(WidgetEntry.HabitTracker.Id) is { } tracker && Configured(tracker);
+        if (!hasSharedTracker && RemotePlacements != null)
+            foreach (var owned in RemotePlacements.Values)
+                WidgetEntry.MergeLegacyHabitWindows(owned, Configured);
         WidgetEntry.MergeLegacyHabitWindows(Placements, Configured);
-        foreach (var owned in RemotePlacements?.Values ?? Enumerable.Empty<Dictionary<string, DesktopWidgetPlacement>>())
-            WidgetEntry.MergeLegacyHabitWindows(owned, Configured);
     }
 
     internal DesktopWidgetPlacement Placement(string id)
