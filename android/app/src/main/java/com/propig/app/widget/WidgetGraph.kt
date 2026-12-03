@@ -100,5 +100,12 @@ object WidgetGraph {
     /** Asks the server for the 관심 종목 list again (a same-revision conflict). Tests count the calls. */
     @Volatile var marketRecheck: (Context) -> Unit = { context -> WidgetWork.refresh(context.applicationContext, setOf("market")) }
 
-    fun uid(context: Context): String? = account(context)
+    /**
+     * Whether the widgets' account still exists ([AccountSignal.nativeStatus]); tests answer without Firebase. Asked
+     * before a flush, a refresh and the push registration ([AccountWatch.usable]).
+     */
+    @Volatile var accountCheck: suspend (Context, String) -> AccountStatus = { _, uid -> AccountSignal.nativeStatus(uid) }
+
+    /** The widgets' account, never one found deleted ([DeletedAccounts]): nothing is read or sent for that one. */
+    fun uid(context: Context): String? = account(context)?.takeUnless { DeletedAccounts.isGone(context, it) }
 }

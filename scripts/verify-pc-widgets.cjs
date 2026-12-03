@@ -1668,7 +1668,14 @@ async function checkMenuWidgets(store) {
     '@/contexts/AuthContext': context, '@/firebase/config': { db: {} },
     '@/app/propig/_lib/dashboardBrand': { useDashboardBrand: () => '그뚠뎃' },
     'styled-components': { __esModule: true, default: styled, keyframes: () => '' }, sonner: { toast: { success() {} } },
+    // The 그뚠 reset fence (docs/account-deletion-device-contract.md 4.2): no reset in this fixture.
+    '@/app/propig/_lib/geuttunResetGuard': {
+      assertPageGenerationInTx() {}, geuttunResetPath: uid => ['users', uid, 'accountState', 'geuttunReset'],
+      GeuttunResetPending: class GeuttunResetPending extends Error {},
+    },
+    '@/app/propig/_lib/geuttunLocalData': { setDeviceLocal: (_uid, key, value) => window.localStorage.setItem(key, value) },
     'firebase/firestore': {
+      runTransaction: async (_db, update) => update({ get: async () => ({ data: () => undefined }), set() {} }),
       doc: (_db, ...segments) => segments.join('/'),
       onSnapshot(ref, next) {
         assert.equal(ref, 'users/fixture-menu-account/propigCalculator/workspace');
