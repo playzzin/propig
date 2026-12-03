@@ -65,10 +65,11 @@ export const GEUTTUN_USER_COLLECTIONS = [
 ] as const;
 
 /**
- * 그뚠 fields on the `users/{uid}` document itself (src/hooks/useStickyNotes.ts tag colours). Removed by both scopes;
- * firestore.rules closes only these fields of the user document during a 그뚠-only deletion.
+ * 그뚠 fields on the `users/{uid}` document itself (src/hooks/useStickyNotes.ts tag colours, and the reset generation a
+ * tag colour write carries: docs/account-deletion-device-contract.md 4.2). Removed by both scopes; firestore.rules closes
+ * only these fields of the user document during a 그뚠-only deletion.
  */
-export const GEUTTUN_USER_ROOT_FIELDS = ['stickyNotesTagColors'] as const;
+export const GEUTTUN_USER_ROOT_FIELDS = ['stickyNotesTagColors', 'geuttunGen', 'geuttunGenAt'] as const;
 
 /** Top-level 그뚠 data outside `users/{uid}`. Removed by both scopes. */
 export const GEUTTUN_TOP_LEVEL = [

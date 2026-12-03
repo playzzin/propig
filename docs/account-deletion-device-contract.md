@@ -36,7 +36,7 @@
 - 규칙: 계정 소유자만 읽을 수 있고 아무도 쓰거나 지울 수 없다(서버 함수만 쓴다). 문서가 없으면(404) 지운 적이 없다.
 - 그뚠뎃 REST: `GET https://firestore.googleapis.com/v1/projects/<프로젝트>/databases/pppp/documents/users/{uid}/accountState/geuttunReset` (ID 토큰 Bearer). `fields.resetAt.timestampValue`, `fields.requestId.stringValue`.
 - **확인 시점**: 로그인 직후, 앱 시작 때 세션을 복원한 직후, 그리고 **오프라인 저널(메모·할 일·습관 대기 편집)을 올리기 직전과 기기 등록(`devices/{id}`)·PC 공유 업로드 직전**. 업로드 직전 확인은 매번 서버에서 읽는다(시간 캐시를 두지 않는다. 직전 확인 뒤에 생긴 리셋을 놓치기 때문이다). 동시에 기다린 호출은 같은 읽기 결과를 함께 받는다. 웹과 그뚠앱은 여기에 더해 **앱을 열 때·로그인할 때·탭으로 돌아올 때(직전 확인 10분 뒤)와 위젯 새로 고침 직전**에도 읽는다(4.2절). 지운 데이터를 보여 주는 사본을 빨리 치우기 위해서다.
-- **쓰는 순간 확인**: 업로드 직전 확인과 실제 쓰기 사이에도 리셋이 끝날 수 있다. 웹은 각 쓰기 트랜잭션 안에서 표시 문서를 다시 읽고, 그 편집(또는 그 화면이 데이터를 불러온 세대, 4.2절)보다 새 `resetAt`이면 그 쓰기를 취소한다. 대기 작업은 버리지 않고 보내지 않는 곳에 보관한 뒤 묻는다(`assertQueuedGeneration`, `holdForResetGuard`). 그뚠뎃은 Firestore REST 읽기-쓰기 트랜잭션(`beginTransaction` → 읽기 → `commit`) 안에서 그 계정의 `geuttunReset` 표시 문서를 읽고, 그 값을 대기 편집에 고정된 `resetAt` 세대와 비교한다. 표시가 더 새로우면 그 변경을 보내지 않고(트랜잭션을 커밋하지 않는다), 고정된 세대와 맞으면 같은 트랜잭션으로 커밋한다. 직전에 따로 읽는 방식은 그 읽기와 실제 저장 사이에 끝난 리셋을 놓치므로 쓰지 않는다. 이전 형식의 항목(세대 없음)과 리셋 뒤에 만든 새 편집의 처리 기준은 바로 다음 ‘편집에 세대를 고정한다’ 문단을 따른다. 서버는 그뚠 지움이 진행되는 동안 쓰기를 막고(2.3절), 지움이 끝난 뒤에는 이 세대 비교가 마지막 방어선이다.
+- **쓰는 순간 확인**: 업로드 직전 확인과 실제 쓰기 사이에도 리셋이 끝날 수 있다. 웹은 각 쓰기 트랜잭션 안에서 표시 문서를 다시 읽고, 그 편집(또는 그 화면이 데이터를 불러온 세대, 4.2절)보다 새 `resetAt`이면 그 쓰기를 취소한다. 대기 작업은 버리지 않고 보내지 않는 곳에 보관한 뒤 묻는다(`assertQueuedGeneration`, `holdForResetGuard`). 그뚠뎃은 Firestore REST 읽기-쓰기 트랜잭션(`beginTransaction` → 읽기 → `commit`) 안에서 그 계정의 `geuttunReset` 표시 문서를 읽고, 그 값을 대기 편집에 고정된 `resetAt` 세대와 비교한다. 표시가 더 새로우면 그 변경을 보내지 않고(트랜잭션을 커밋하지 않는다), 고정된 세대와 맞으면 같은 트랜잭션으로 커밋한다. 직전에 따로 읽는 방식은 그 읽기와 실제 저장 사이에 끝난 리셋을 놓치므로 쓰지 않는다. 이전 형식의 항목(세대 없음)과 리셋 뒤에 만든 새 편집의 처리 기준은 바로 다음 ‘편집에 세대를 고정한다’ 문단을 따른다. 서버는 그뚠 지움이 진행되는 동안 쓰기를 막고(2.3절), 지움이 끝난 뒤에는 쓰기에 실린 세대(`geuttunGen`)를 표시 문서와 비교해 옛 세대의 쓰기를 거절한다(4.2절 ‘서버의 세대 확인’. 그뚠뎃이 그 필드를 싣기 전까지는 이 트랜잭션 안 비교가 그뚠뎃의 방어선이다).
 - **편집에 세대를 고정한다**: 대기 편집(메모·할 일·습관 저널 항목)을 큐에 넣을 때 그 순간 이 기기가 적용한 세대(`lastGeuttunResetAt`, 없으면 null)를 항목에 함께 저장한다. 보낼 때는 서버의 `resetAt`을 그 항목에 고정된 세대와 비교한다(`resetAt` > 고정 세대, 또는 고정 세대 null이면 보내지 않는다). 기기 전체의 "마지막으로 적용한 세대"와 비교하면, 다른 창·프로세스가 리셋을 먼저 적용해 그 값을 올린 뒤 이 창이 이미 읽어 둔 옛 편집이 통과한다. 웹은 `desktopMemoJournal`의 `resetGen`, `desktopTodoJournal`의 항목 `resetGen`, 판단은 `assertQueuedGeneration`. 이 필드가 없는 이전 버전의 항목은 **가장 오래된 세대**로 본다(쓰는 순간 공유 값을 읽지 않는다). 거부된 편집을 정리할 때, 그 리셋을 이 기기가 이미 적용했다면(다른 창이 먼저) **그 세대 이전 항목만** 큐에서 빼고 리셋 뒤 만든 항목은 남긴다. 아직 적용하지 않았으면 3절대로 그 계정의 그뚠 사본을 정리한다. 큐에서 뺀 이전 편집은 **어느 기기에서도 보내지 않는다**. 웹과 그뚠앱은 그것을 지우지 않고 보관했다가 사용자가 동의하면 지운다(4.2절, 그뚠뎃 3절과 같은 기준). 웹은 `holdForResetGuard`(`geuttunLocalData.holdForReset`), 그뚠앱은 `PendingAction.resetGen`·`WidgetStore.dropBeforeReset`(보관), 서버 쓰기 트랜잭션 안 비교(`ResetGuard`).
 - 기기는 계정별로 마지막으로 적용한 세대(`lastGeuttunResetAt`, 없으면 null)를 저장한다. 판단은 웹(`src/app/propig/_lib/geuttunResetGuard.ts` `resetDecision`)·Android(`WidgetStore.applyGeuttunReset`)와 같다:
 
@@ -135,8 +135,49 @@
 - 앱의 `firebase/firestore`는 `src/lib/geuttunFirestore.ts`다(next.config.ts의 Turbopack·webpack 별칭). 그뚠 경로(`users/{uid}/<그뚠 컬렉션>/…`, `users/{uid}`의 그뚠 필드)에 쓰는 모든 `setDoc`·`updateDoc`·`addDoc`·`deleteDoc`·배치·트랜잭션은 먼저 **화면 세대 울타리**(`geuttunWriteGuard`)를 지난다. 한 화면은 그 계정이 로그인한 순간의 세대로 데이터를 불러온 것으로 보고, 그보다 새 리셋을 알면(이 탭이 적용, 다른 탭이 적용, 표시 문서 실시간 구독) 그 계정의 그뚠 쓰기를 거부한다. 새로 고친 화면은 새 세대로 다시 시작한다.
 - 트랜잭션이 그뚠 문서를 처음 읽을 때 같은 트랜잭션에서 그 계정의 표시 문서도 읽어, 화면 세대보다 새 리셋이면 커밋하지 않는다(서버의 답으로 판단). 계산기와 스티커 메모 본문 저장은 표시 문서를 직접 읽는다.
 - 그 화면에서 큐에 넣는 편집은 화면 세대로 고정되어 보내지지 않고, 기기에만 남는 사본(스티커 메모 저장소·복구본, 계산기 사본)은 보관 키에 쓴다(`setDeviceLocal`).
-- 오프라인으로 쌓인 Firestore 자체 대기열(SDK 내부)은 울타리 밖이다. 리셋 중에는 서버 잠금이, 그 뒤에는 이 기기가 리셋을 알기 전까지만 열린 틈이 있다(한계). 그뚠 경로의 서버 세대 검증으로 출시 전 별도 PR에서 닫는다.
-- `scripts/verify-geuttun-write-guard.mjs`(CI)가 별칭, 래퍼의 쓰기 함수 교체, 실제 SDK·lite SDK·REST를 직접 쓰는 파일이 없음, 그뚠 컬렉션 목록이 카탈로그와 같음을 검사한다.
+- 오프라인으로 쌓인 Firestore 자체 대기열(SDK 내부)은 울타리를 지난 뒤 SDK가 알아서 보낸다. 그 쓰기는 큐에 넣을 때의 세대를 싣고 가므로, 그 사이 다른 기기에서 리셋했으면 서버 규칙이 거절한다(아래 ‘서버의 세대 확인’).
+- `scripts/verify-geuttun-write-guard.mjs`(CI)가 별칭, 래퍼의 쓰기 함수 교체, 실제 SDK·lite SDK·REST를 직접 쓰는 파일이 없음, 그뚠 컬렉션 목록이 카탈로그와 같음, 그리고 세대 필드(아래)가 빠진 쓰기가 없음을 검사한다.
+
+**서버의 세대 확인**(규칙 `geuttunGenCurrent`, 출시 전 별도 PR로 남겼던 틈):
+
+- **필드**: 그뚠 쓰기는 두 필드를 함께 싣는다. `geuttunGen`은 이 쓰기의 데이터가 기준으로 삼은 리셋 세대(표시 문서의 `resetAt`, 밀리초 정수, 리셋 전이면 0)이고, `geuttunGenAt`은 이 쓰기의 서버 시각(`serverTimestamp()`, REST는 `REQUEST_TIME` 변환)이다. 규칙은 그 계정에 표시 문서가 있으면 `geuttunGenAt == request.time`이고 `geuttunGen == resetAt.toMillis()`인 쓰기만 받는다. `geuttunGenAt`이 이 요청의 시각이어야 하므로, 필드를 싣지 않은 부분 업데이트가 문서에 남은 현재 세대를 이어받아 통과하지 못하고 ‘필드 없는 쓰기’로 분류된다(아래 구버전 표).
+- **웹**: 래퍼가 해당 쓰기마다 붙인다(`setDoc`·merge·`mergeFields`(필드 이름도 추가), 변환기(`withConverter`)를 적용한 뒤, `updateDoc`의 객체와 필드 목록 형식, `addDoc`, 배치, 트랜잭션). 값은 화면 세대(울타리가 켜진 화면) 또는 이 브라우저가 적용한 세대(그뚠뎃 문서 화면, 울타리 꺼짐). SDK 대기열의 쓰기가 리셋 뒤에 도착하면 `permission-denied`로 거절되고 SDK가 로컬 반영을 되돌린다.
+- **그뚠앱**: 위젯 쓰기(`FirestoreWidgetSource`)가 대기 작업에 고정된 세대(`ResetGuard.pinned`, 없으면 0)를 싣는다. 이 쓰기는 모두 트랜잭션이라 SDK 오프라인 대기열에 들어가지 않지만 같은 계약을 쓴다. 기기 등록·푸시 토큰은 아래 표대로 세대를 확인하지 않는다.
+- **그뚠뎃**: 아직 싣지 않는다. 그뚠뎃 쓰기는 REST 트랜잭션 안에서 이미 세대를 비교하므로(2.2절) SDK 대기열 틈은 없지만, 규칙을 엄격하게(아래 `geuttunGenRequired()`) 켜려면 필드가 필요하다. 넘길 내용은 아래 ‘그뚠뎃(Codex)에 넘길 것’.
+- **Admin SDK**(Functions)는 규칙을 거치지 않는다. 서버 자신의 쓰기(삭제, 시세 연결 상태, 메모 알림, 푸시 대기열)라 기기 대기열의 재생이 아니다.
+
+| 경로 | 문서 ID | 생성·업데이트 | 삭제 | 옛 삭제가 리셋 뒤 문서를 지울 수 있나 |
+| --- | --- | --- | --- | --- |
+| `habitTracker` | `workspace`(고정) | 잠금 + 세대 | 잠금 | 없음: 웹·그뚠앱·그뚠뎃 모두 필드 업데이트만 하고 문서를 지우지 않는다 |
+| `todoListTasks`, `todoListCategories` | 무작위(`addDoc`, UUID, 그뚠뎃 GUID) | 잠금 + 세대 | 잠금 | 없음: 옛 삭제가 가리키는 ID는 리셋이 이미 지웠고 무작위라 다시 생기지 않는다(옛 생성은 세대로 거절) |
+| `todoWidgetSync` | 그뚠뎃 커서·수신 기록 | 잠금 + 세대 | 잠금 | 없음: 지우는 클라이언트가 없다 |
+| `stickyNotes` | 무작위(`randomUUID`) | 잠금 + 세대 | 잠금 | 없음: 무작위 ID |
+| `geuttunWidgetReceipts` | 작업 ID(무작위) | 잠금 + 세대 | 잠금 | 없음: 지우는 클라이언트가 없다 |
+| `pcWidgetSettings` | `weather`(고정) | 잠금 + 세대 | 잠금 | 없음: 지우는 클라이언트가 없다 |
+| `pcWidgetDevices` | 그뚠뎃 기기 GUID(고정) | 잠금 + 세대 | 잠금 | 없음: 그뚠뎃 REST만 지우고(표본이 없을 때), REST는 SDK 대기열이 없으며 자기 트랜잭션에서 세대를 비교한다 |
+| `bucketListItems`, `bucketListCategories` | 무작위(`addDoc`) | 잠금 + 세대 | 잠금 | 없음: 무작위 ID |
+| `propigStore`, `propigCalculator` | 고정(앱 등록·`marketView`·대시보드 설정, `workspace`) | 잠금 + 세대 | 잠금 | 없음: 지우는 클라이언트가 없다 |
+| `users/{uid}`의 그뚠 필드(`stickyNotesTagColors`) | 사용자 문서 | 그 필드가 바뀔 때 잠금 + 세대. 세대 필드 자체도 그뚠 필드(`GEUTTUN_USER_ROOT_FIELDS`)라 리셋이 함께 지운다 | 필드 지우기는 업데이트라 세대 확인 | 해당 없음 |
+| `geuttunSettings` | `theme`(고정) | 잠금 + 세대(허용 키에 두 필드 추가) | 잠금 | 없음: 지우는 클라이언트가 없다 |
+| `geuttunPresets/{id}`, `…/widgets/{n}` | 무작위 조합 ID | 잠금 + 세대(허용 키에 두 필드 추가) | 잠금 | 없음: 무작위 조합 ID, 위젯은 그 조합과 함께만 지운다 |
+| `devices/**`(기기·위젯 사본·화면·관제탑 요청·슬롯), `pushTargets` | 기기 ID | 잠금만(세대 확인 안 함) | 기기 하위는 잠금 없음(기존), `pushTargets`는 잠금 | 살아 있는 기기의 자기 등록이다. 리셋 뒤에도 기기는 업로드 직전 확인(2.2절) 뒤 다시 등록하고, 옛 대기열이 재생해도 다음 등록이 고친다. 사용자 내용(메모 본문 등)은 허용 키 목록으로 들어오지 못한다. 관제탑 규칙은 `getAfter`로 이미 표현식 한도에 가깝다 |
+| `memoNotifications` | 서버가 만든 ID | 서버가 만들고 클라이언트는 `readAt`만 | 클라이언트 불가 | 해당 없음 |
+| `marketAccount`, `accountState` | — | 클라이언트 쓰기 없음 | — | 해당 없음 |
+
+- **삭제는 세대를 볼 수 없다.** 삭제 요청은 데이터를 싣지 못하고, 리셋 뒤에 있는 문서는 모두 리셋 뒤에 쓰인 것이라 `resource.data`로도 옛 삭제와 새 삭제를 구별하지 못한다. 그래서 삭제는 잠금만 확인하고, 위험은 문서 ID로 막는다(표의 마지막 열). 고정 ID 문서를 지우는 코드가 새로 생기면 그 경로는 세대를 문서 ID나 상위 경로에 넣거나, 같은 커밋에 쓰는 토큰 문서를 `getAfter`로 확인하게 바꾼 뒤 넣는다.
+
+| 쓰기 | 리셋한 적 없는 계정(표시 없음) | 리셋한 계정, `geuttunGenRequired()` = `false`(지금 규칙) | 리셋한 계정, `true`(A1에서 배포) |
+| --- | --- | --- | --- |
+| 필드 있음, 현재 세대 | 허용 | 허용 | 허용 |
+| 필드 있음, 옛 세대 또는 0 | 허용(비교할 표시가 없다) | **거절** | **거절** |
+| 필드 없음(이전 그뚠뎃, 이 변경 전 웹 탭, 지금 그뚠뎃) | 허용 | 허용 | **거절** |
+| 삭제 중 잠금 | 거절 | 거절 | 거절 |
+
+- **구버전 처리 근거**: 리셋한 적 없는 계정에는 되살릴 지운 데이터가 없으니 어떤 버전이든 계속 쓴다(위젯이 멈추지 않는다). 리셋한 계정에서 필드 없이 쓰는 앱은 리셋을 모르거나(이전 그뚠뎃 설치본, #184 이전 웹 탭) 세대를 서버에 알리지 않는 앱이다. 앞의 둘은 지운 데이터를 다시 올릴 수 있으므로 A1부터 거절한다. 그 사용자의 이전 그뚠뎃은 업데이트할 때까지 그뚠 쓰기가 `PERMISSION_DENIED`로 멈추고(2.3절대로 재시도 대기), 업데이트하면 다시 쓴다. 그뚠앱은 공개 출시(A9) 전이라 공개된 구버전이 없다. 내부 테스트판은 업데이트한다.
+- **출시 순서**: (1) 이 변경(develop): 규칙은 필드를 실은 쓰기의 세대를 확인하고 필드 없는 쓰기는 받는다. 웹·그뚠앱은 필드를 싣는다. 이것만으로 웹 SDK 대기열 틈은 닫힌다. (2) 그뚠뎃이 필드를 싣고(아래, A7d와 함께) 같은 PR에서 `geuttunGenRequired()`를 `true`로 바꾼다. Windows 에뮬레이터 검사(`Verify-AccountDeletionEmulator`)가 엄격한 규칙으로 통과해야 한다. (3) A1이 그 규칙을 배포한다. 표시 문서는 삭제 함수가 배포되는 A3 뒤에야 생기고 A1은 A3보다 먼저이므로, 표시가 있는 계정이 생길 때는 이미 엄격한 규칙과 새 Hosting이 있다. (2)가 A1까지 준비되지 않으면 A1은 `false`로 배포하고(웹·그뚠앱의 틈은 닫힌다), `true` 전환을 따로 승인받아 배포한다. 그 사이 이전 그뚠뎃은 리셋한 계정에도 쓸 수 있다(지금과 같은 한계).
+- **규칙 읽기 비용**: 해당 경로에 쓰는 요청(커밋) 하나마다 표시 문서 읽기 1회가 늘어난다. `exists()`와 `get()`은 같은 문서라 한 번만 과금되고, 배치·트랜잭션의 여러 쓰기도 커밋당 한 번이다. 잠금 확인(`accountDeletionLocks/{uid}`)은 다른 문서라 그 1회와 합쳐지지 않는다(잠금 1회 + 표시 1회). 삭제, 세대를 확인하지 않는 경로, 다른 제품의 쓰기는 늘지 않는다. 표시를 잠금 문서에 합치면 추가가 없지만, 잠금 문서는 리셋이 끝나면 지워지고 소유자가 읽을 수 없어 기기가 세대를 읽는 문서로 쓸 수 없다.
+- **그뚠뎃(Codex)에 넘길 것**: 아래 경로의 모든 생성·업데이트 write에 `geuttunGen`(그 대기 편집에 고정된 `resetAt` 밀리초, 없으면 0, `integerValue`)을 넣고, `updateMask`를 쓰면 `fieldPaths`에 `geuttunGen`을 더하고, `updateTransforms`에 `{ fieldPath: 'geuttunGenAt', setToServerValue: 'REQUEST_TIME' }`을 더한다. 경로: `todoListTasks`·`todoListCategories`·`todoWidgetSync`(`FirebaseHabits.Todos.cs`), `stickyNotes`(`FirebaseHabits.Memos.cs`), `habitTracker/workspace`·`pcWidgetDevices`(`FirebaseHabits.cs`, 삭제는 그대로), `pcWidgetSettings/weather`(`FirebaseHabits.Weather.cs`. 쿼리 문자열 `updateMask`로 보내는 문서 PATCH는 변환을 실을 수 없으니 `:commit` 쓰기로 바꾼다). `devices/**`는 바꾸지 않는다. 그 뒤 `firestore.rules`의 `geuttunGenRequired()`를 `true`로 바꾸고, 리셋 뒤 재개(`resume`) 단계의 새 세대 쓰기가 통과하고 리셋 전 대기 편집이 서버에서도 거절되는지 Windows 에뮬레이터 검사로 확인한다.
+- **검사**: `scripts/verify-geuttun-reset-generation-emulator.mjs`(CI는 `verify-account-deletion-emulator.mjs`의 마지막 그룹으로 실행). 경로마다 생성·업데이트·삭제 × 현재 세대·옛 세대·0·필드 없음·잠금(웹 SDK), 같은 표를 `geuttunGenRequired()` 켠 규칙과 이 변경 전 규칙(세대 확인 제거, 옛 세대가 통과해 표가 실패함)으로, REST 커밋과 Admin SDK, 그리고 앱의 실제 래퍼로 오프라인 대기열에 쌓은 쓰기가 다른 기기의 실제 그뚠 지우기 뒤 다시 온라인이 되면 거절되고(이 변경 전 규칙에서는 지운 메모가 되살아나고 새 계산기 기록을 덮어씀) 리셋 뒤 화면의 새 쓰기는 통과하는지 본다.
 
 **보관과 질문의 실패 처리**: 보관은 사본을 쓰고 확인한 뒤 원본을 지우며(IndexedDB는 한 트랜잭션), 실패하면 세대를 기록하지 않고 다음 시작에 다시 한다. 보관본은 **누구의 것인지를 키 문자열이 아니라 기록의 필드로** 남긴다(Firebase uid에는 `~2`, `:`, `/` 같은 문자가 들어갈 수 있고 한 uid가 다른 uid로 시작할 수 있어, 키를 잘라 읽으면 다른 계정으로 오인한다). localStorage는 `geuttun-held:v2:<내용 해시>` = `{ uid, resetAt, key(원래 키), value }`, IndexedDB는 같은 저장소의 `held:v2:<무작위>` = `{ uid, resetAt, key, copy(보관본 번호), record }`이다. 내용 해시 키라 같은 사본을 다시 보관하면 같은 키에 한 번만 남고, 다른 사본(여러 낡은 탭의 사본, 같은 리셋의 늦은 할 일 저널)은 서로 덮어쓰지 않는다. 집계·질문·[지우기]·[남겨 두기]·계정 정리는 모두 이 필드로 소유자를 판단한다. v2만 읽는다. 이 PR의 출시되지 않은 이전 빌드(첫 형식 ef37168, develop·main에 들어간 적 없음)가 쓴 v1 키(`geuttun-held:v1:…`, `held:v1:…`)는 소유자를 확정할 수 없어(이전 빌드의 `abc` 두 번째 사본과 `abc~2` 계정의 첫 사본은 키와 값이 같을 수 있다) 그대로 두고, 어떤 계정의 집계·질문·[지우기]·계정 정리에도 쓰지 않는다. 질문 기록의 키도 두 범위 모두 접두사(`account:`, `geuttun:`)를 붙여, `geuttun:x`라는 계정이 `x`의 그뚠 질문과 섞이지 않는다. 질문은 시작·복귀마다 실제 보관 목록(`heldInventory`, 휴대폰 `heldWork`)으로 다시 만들고(`settleQuestions`), 저장소나 휴대폰을 읽지 못하면 질문을 지우지 않는다. 질문 지우기는 읽은 판과 같을 때만 한다(비교 후 삭제). [지우기]와 [남겨 두기]는 화면에 보인 질문의 세대에만 적용되고(`clearHeld(uid, upTo)`, Android `clearHeldWork({uid, upTo})`), 더 새 리셋의 보관분은 새 질문이 된다. Android는 활성 큐와 보관 목록을 한 번의 commit으로 바꾸고, 실패를 호출자에게 돌려주며(아무것도 보내지 않음), 재시도는 작업 ID로 중복을 건너뛴다.
 

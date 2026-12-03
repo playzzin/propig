@@ -47,7 +47,30 @@ service cloud.firestore {
 
     // 그뚠 fields on users/{uid} itself (GEUTTUN_USER_ROOT_FIELDS in functions/src/shared/accountDeletionCatalog.ts).
     function geuttunUserFields() {
-      return ['stickyNotesTagColors'];
+      return ['stickyNotesTagColors', 'geuttunGen', 'geuttunGenAt'];
+    }
+
+    // 그뚠 reset generation (docs/account-deletion-device-contract.md 4.2 '서버의 세대 확인'). After a 그뚠-only deletion the
+    // server keeps users/{uid}/accountState/geuttunReset. A device writes 그뚠 data with the generation its data was loaded
+    // under (geuttunGen: resetAt in milliseconds, 0 before any reset) and geuttunGenAt = the server time of this write,
+    // which proves both fields were written by this request and not inherited by a partial update. A write that carries
+    // them must name the account's current generation, so a write queued before a reset (the SDK's own offline queue
+    // included) is refused when it reaches the server. Same document for every write of a request: one billed read.
+    function geuttunMarker(uid) {
+      return /databases/$(database)/documents/users/$(uid)/accountState/geuttunReset;
+    }
+
+    // Writes without the fields (apps released before this contract): allowed while this is false. It turns true when
+    // every client that writes 그뚠 data sends them (그뚠뎃: contract 4.2 handoff); release checklist A1 deploys that.
+    function geuttunGenRequired() {
+      return false;
+    }
+
+    function geuttunGenCurrent(uid, data) {
+      return !exists(geuttunMarker(uid)) ||
+        (data.get('geuttunGenAt', null) == request.time &&
+          data.get('geuttunGen', null) == get(geuttunMarker(uid)).data.resetAt.toMillis()) ||
+        (data.get('geuttunGenAt', null) != request.time && !geuttunGenRequired());
     }
 
     // Same list as GEUTTUN_USER_COLLECTIONS in functions/src/shared/accountDeletionCatalog.ts (wildcard part).
@@ -536,7 +559,7 @@ service cloud.firestore {
 
     // --- Account theme default and Windows presets ------------------------------------
     function validGeuttunThemeSettings(data) {
-      return data.keys().hasOnly(['theme', 'accent', 'updatedAt']) &&
+      return data.keys().hasOnly(['theme', 'accent', 'updatedAt', 'geuttunGen', 'geuttunGenAt']) &&
         data.keys().hasAll(['theme', 'updatedAt']) &&
         validGeuttunThemeId(data.theme) && validOptionalAccent(data) &&
         data.updatedAt == request.time;
@@ -546,7 +569,7 @@ service cloud.firestore {
     // because a list of maps in one document exceeds the rules' 1000-expression limit after a
     // couple of entries. A save writes the preset and every widget in one commit.
     function validPresetWidget(data) {
-      return data.keys().hasOnly(['type', 'monitorSlot', 'rect', 'options', 'presetVersion']) &&
+      return data.keys().hasOnly(['type', 'monitorSlot', 'rect', 'options', 'presetVersion', 'geuttunGen', 'geuttunGenAt']) &&
         data.keys().hasAll(['type', 'monitorSlot', 'rect', 'presetVersion']) &&
         data.type is string && data.type.matches('^[a-z0-9][a-z0-9-]{0,47}$') &&
         data.monitorSlot is int && data.monitorSlot >= 0 && data.monitorSlot <= 7 &&
@@ -563,7 +586,7 @@ service cloud.firestore {
     }
 
     function validGeuttunPreset(data) {
-      return data.keys().hasOnly(['name', 'kind', 'generation', 'version', 'widgetCount', 'updatedAt']) &&
+      return data.keys().hasOnly(['name', 'kind', 'generation', 'version', 'widgetCount', 'updatedAt', 'geuttunGen', 'geuttunGenAt']) &&
         data.keys().hasAll(['name', 'kind', 'generation', 'version', 'widgetCount', 'updatedAt']) &&
         validDeviceText(data.name, 40) &&
         validGeuttunPresetGeneration(data.generation) &&
@@ -693,9 +716,11 @@ service cloud.firestore {
       // Account deletion: no writes while a whole-account deletion of this user runs (accountDeletionLocks), and
       // no writes of its 그뚠 fields while a 그뚠-only deletion runs. Other profile fields stay writable then.
       allow create: if (isOwner(userId) || isAdmin()) && accountWritable(userId) &&
-        (geuttunWritable(userId) || !request.resource.data.keys().hasAny(geuttunUserFields()));
+        (!request.resource.data.keys().hasAny(geuttunUserFields()) ||
+          (geuttunWritable(userId) && geuttunGenCurrent(userId, request.resource.data)));
       allow update: if (isOwner(userId) || isAdmin()) && accountWritable(userId) &&
-        (geuttunWritable(userId) || !request.resource.data.diff(resource.data).affectedKeys().hasAny(geuttunUserFields()));
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(geuttunUserFields()) ||
+          (geuttunWritable(userId) && geuttunGenCurrent(userId, request.resource.data)));
       allow delete: if (isOwner(userId) || isAdmin()) && accountWritable(userId) && geuttunWritable(userId);
 
       match /storyboardArtifactCleanupCandidates/{candidateId} {
@@ -803,7 +828,8 @@ service cloud.firestore {
         allow read: if isOwner(userId) || isAdmin();
         allow delete: if (isOwner(userId) || isAdmin()) && geuttunWritable(userId);
         allow create, update: if (isOwner(userId) && settingId == 'theme' &&
-          validGeuttunThemeSettings(request.resource.data)) && geuttunWritable(userId);
+          validGeuttunThemeSettings(request.resource.data)) && geuttunWritable(userId) &&
+          geuttunGenCurrent(userId, request.resource.data);
       }
 
       // Windows widget presets the web can deploy through device change requests.
@@ -811,10 +837,12 @@ service cloud.firestore {
         allow read: if isOwner(userId) || isAdmin();
         allow delete: if (isOwner(userId) || isAdmin()) && geuttunWritable(userId);
         allow create: if (isOwner(userId) && validGeuttunPresetId(presetId) &&
-          validGeuttunPreset(request.resource.data) && request.resource.data.version == 1) && geuttunWritable(userId);
+          validGeuttunPreset(request.resource.data) && request.resource.data.version == 1) && geuttunWritable(userId) &&
+          geuttunGenCurrent(userId, request.resource.data);
         allow update: if (isOwner(userId) && validGeuttunPreset(request.resource.data) &&
           request.resource.data.version == resource.data.version + 1 &&
-          request.resource.data.generation == resource.data.generation) && geuttunWritable(userId);
+          request.resource.data.generation == resource.data.generation) && geuttunWritable(userId) &&
+          geuttunGenCurrent(userId, request.resource.data);
 
         // Widget {index} (0-based, below widgetCount) of the preset version written in this commit.
         match /widgets/{index} {
@@ -823,7 +851,8 @@ service cloud.firestore {
             validPresetWidget(request.resource.data) &&
             getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.updatedAt == request.time &&
             request.resource.data.presetVersion == getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.version &&
-            int(index) < getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.widgetCount) && geuttunWritable(userId);
+            int(index) < getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.widgetCount) && geuttunWritable(userId) &&
+            geuttunGenCurrent(userId, request.resource.data);
           // Owners drop widgets beyond the new widgetCount, or all of them with the preset.
           allow delete: if (isAdmin() || (isOwner(userId) && (
             !existsAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)) ||
@@ -849,8 +878,18 @@ service cloud.firestore {
           collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications' &&
           collectionId != 'accountState';
         // Account deletion (accountDeletionLocks): 그뚠 collections are closed during either kind of deletion,
-        // the others during a whole-account deletion.
-        allow write: if (isOwner(userId) || isAdmin()) &&
+        // the others during a whole-account deletion. Creates and updates of 그뚠 collections also name the current
+        // reset generation (geuttunGenCurrent); a delete carries no data, see the contract 4.2 table.
+        allow create, update: if (isOwner(userId) || isAdmin()) &&
+          !isRetiredUserProgramCollection(collectionId) &&
+          collectionId != 'marketAccount' && collectionId != 'devices' && collectionId != 'pushTargets' &&
+          collectionId != 'geuttunSettings' && collectionId != 'geuttunPresets' &&
+          collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications' &&
+          collectionId != 'accountState' && (
+          (collectionId in geuttunUserCollections() && geuttunWritable(userId) &&
+            geuttunGenCurrent(userId, request.resource.data)) ||
+          (!(collectionId in geuttunUserCollections()) && accountWritable(userId)));
+        allow delete: if (isOwner(userId) || isAdmin()) &&
           !isRetiredUserProgramCollection(collectionId) &&
           collectionId != 'marketAccount' && collectionId != 'devices' && collectionId != 'pushTargets' &&
           collectionId != 'geuttunSettings' && collectionId != 'geuttunPresets' &&
