@@ -4,7 +4,6 @@ import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
 import type { ChangeRequestRecord, WidgetChanges } from '@/lib/geuttunChangeRequests';
 import {
-  REQUEST_STATUS_LABELS,
   buildMinimapLayout,
   displayStatus,
   placementChanges,
@@ -14,7 +13,8 @@ import {
   type WidgetPlacement,
 } from '@/lib/geuttunControl';
 import type { DeviceDisplay, DeviceRect, DeviceWidgetRecord } from '@/lib/geuttunDevices';
-import { isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
+import { STATUS_WORDS, isOpen, sendWidgetRequest, statusToneOf, submitErrorText } from '../../controlUi';
+import { screenNames } from './placementWords';
 import { widgetLabels } from '../deviceUi';
 import { keyEdit, moveEdit, resizeEdit } from './minimapEdits';
 import { placementText } from './widgetUi';
@@ -50,6 +50,8 @@ export interface LayoutMinimapProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   now: number;
+  /** Phones: draw one screen at a time, large, with a screen picker. */
+  oneScreen?: boolean;
 }
 
 /**
@@ -57,18 +59,28 @@ export interface LayoutMinimapProps {
  * physical pixels); without screens the widget DIP coordinates are drawn as they are. Dragging
  * or resizing a widget, or Enter after arrow-key edits, sends a widget change request.
  */
-export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now }: LayoutMinimapProps) {
+export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now, oneScreen = false }: LayoutMinimapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [fine, setFine] = useState(false);
+  const [screenChoice, setScreenChoice] = useState<string | null>(null);
 
   const layout = useMemo(() => buildMinimapLayout(displays, widgets.map(placementOf)), [displays, widgets]);
   const knownMonitors = useMemo(() => new Set(displays.map(display => display.name)), [displays]);
-  const pad = Math.max(layout.world.width, layout.world.height) * 0.02;
-  const viewBox = [layout.world.x - pad, layout.world.y - pad, layout.world.width + pad * 2, layout.world.height + pad * 2];
+  const names = useMemo(() => screenNames(displays), [displays]);
+  // One screen at a time (phones): the chosen screen, else the selected widget's, else the primary one.
+  const selectedWidget = widgets.find(widget => widget.id === selectedId) ?? null;
+  const focusScreen = oneScreen && layout.mode === 'displays' && layout.displays.length > 0
+    ? (layout.displays.find(entry => entry.display.id === screenChoice)
+      ?? layout.displays.find(entry => selectedWidget?.monitor != null && entry.display.name === selectedWidget.monitor)
+      ?? layout.displays.find(entry => entry.display.primary) ?? layout.displays[0])
+    : null;
+  const frame = focusScreen ? focusScreen.display.bounds : layout.world;
+  const pad = Math.max(frame.width, frame.height) * 0.02;
+  const viewBox = [frame.x - pad, frame.y - pad, frame.width + pad * 2, frame.height + pad * 2];
   const unit = Math.max(viewBox[2], viewBox[3]) / 100;
 
   const entries = widgets.map(widget => {
@@ -301,8 +313,18 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       {layout.mode === 'widgets' ? (
         <p className={styles.note}>이 기기가 화면 정보를 아직 올리지 않아 위젯 좌표만으로 그렸습니다. 화면 경계는 실제와 다를 수 있습니다.</p>
       ) : (
-        <p className={styles.note}>화면 {layout.displays.length}대를 실제 비율로 그렸습니다. 숫자는 조합의 화면 순서이며 0이 주 화면입니다.</p>
+        <p className={styles.note}>화면 {layout.displays.length}대를 실제 비율로 그렸습니다.{focusScreen ? ' 화면을 골라 하나씩 크게 봅니다.' : ''}</p>
       )}
+      {focusScreen && layout.displays.length > 1 ? (
+        <div className={styles.screenPicker} role="group" aria-label="화면 고르기">
+          {layout.displays.map(({ display }) => (
+            <button key={display.id} type="button" className={styles.filterChip} aria-pressed={display.id === focusScreen.display.id}
+              onClick={() => setScreenChoice(display.id)}>
+              {names.get(display.name) ?? display.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className={styles.minimapFrame}>
         <svg
           ref={svgRef}
@@ -322,7 +344,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
               {/* Bottom-left, away from widgets that usually sit at the top; narrow screens get smaller text. */}
               <text className={styles.screenLabel} x={display.bounds.x + unit * 1.2} y={display.bounds.y + display.bounds.height - unit * 1.2}
                 fontSize={Math.min(unit * 2.2, display.bounds.width / 15)}>
-                {slot} · {display.name}{display.primary ? ' (주)' : ''} · {Math.round(display.scale * 100)}%
+                {names.get(display.name) ?? display.name} · {Math.round(display.scale * 100)}% · 조합 화면 {slot}
               </text>
             </g>
           ))}
@@ -346,7 +368,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                 tabIndex={0}
                 aria-pressed={selected}
                 aria-disabled={!entry.editable || undefined}
-                aria-label={`${entry.name}, ${placementText(placementOf(entry.widget))}${entry.widget.locked ? ', 잠김' : ''}${status ? `, 요청 ${REQUEST_STATUS_LABELS[status]}` : ''}`}
+                aria-label={`${entry.name}, ${placementText(placementOf(entry.widget))}${entry.widget.locked ? ', 잠김' : ''}${status ? `, ${STATUS_WORDS[status]}` : ''}`}
                 onKeyDown={event => onKeyDown(event, entry)}
                 onFocus={() => onSelect(entry.widget.id)}
               >
@@ -363,14 +385,14 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                 {target ? (
                   <rect
                     className={styles.targetRect}
-                    data-kind={isDragging || drafted ? 'draft' : status ?? 'pending'}
+                    data-kind={isDragging || drafted ? 'draft' : status ? statusToneOf(status) : 'pending'}
                     x={target.x} y={target.y} width={target.width} height={target.height} rx={unit * 0.4}
                     strokeWidth={unit * 0.35}
                     onPointerDown={event => onPointerDown(event, entry, 'move')}
                   />
                 ) : null}
                 {status && status !== 'applied' && status !== 'replaced' ? (
-                  <circle className={styles.statusDot} data-status={status} aria-hidden="true"
+                  <circle className={styles.statusDot} data-tone={statusToneOf(status)} aria-hidden="true"
                     cx={actual.x + actual.width} cy={actual.y} r={unit * 0.9} />
                 ) : null}
                 {selected && entry.editable ? (() => {
@@ -393,8 +415,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
         <span><i data-kind="copy" /> 지금 위치</span>
         <span><i data-kind="pending" /> 요청 보낸 위치</span>
         <span><i data-kind="draft" /> 편집 중</span>
-        <span><b data-status="pending" /> 기기 대기</span>
-        <span><b data-status="rejected" /> 확인 필요</span>
+        <span><b data-tone="pending" /> 반영 중</span>
+        <span><b data-tone="attention" /> 확인 필요</span>
       </p>
       {draftEntry && activeDraft ? (
         <div className={styles.draftBar}>
@@ -407,7 +429,9 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
         {sending ? '요청을 보내는 중…' : message?.text ?? ''}
       </p>
       {selectedEntry ? (
-        <div className={styles.padWrap}>
+        <details className={styles.precise}>
+          <summary>정밀 조절 <span className={styles.preciseHint}>버튼·키보드로 10씩 옮기고 숫자 확인</span></summary>
+          <div className={styles.padWrap}>
           <p className={styles.selectedLine}>
             <span className={styles.selectedLabel}>선택한 위젯</span>
             <strong>{selectedEntry.name}</strong>
@@ -445,7 +469,8 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
             키보드: 미니맵의 위젯을 고른 뒤 <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 10씩 이동 · <kbd>Alt</kbd>와 함께 1씩 ·{' '}
             <kbd>Shift</kbd>와 함께 크기 · <kbd>Enter</kbd> 요청 보내기 · <kbd>Esc</kbd> 취소
           </p>
-        </div>
+          </div>
+        </details>
       ) : null}
       {selectedEntry && !selectedEntry.editable ? <p className={styles.note}>{blockedText(selectedEntry)}</p> : null}
     </div>

@@ -14,6 +14,8 @@
 // 사용자가 바꾼 축만 보내고 보정은 최신 대기 요청과 합친 결과에서 하는지 본다.
 // review 175-10~11: 화면 이름 없는 절대 배치도 같은 보정을 따르는지, 다른 작성자의 대기 폭이 들어오면 초안과
 // 보내는 x가 다시 보정되는지 본다(대기 잠금과 이동의 트랜잭션 경합은 관제탑 에뮬레이터 검사가 본다).
+// 디자인 후속(design 1440·390): 기기 화면 머리글 한 줄, 접힌 안내, 확인 필요 주황과 다시 보내기, 말로 쓴 위치와
+// ⋯ 메뉴, 이름으로 켜고 끄는 표시 항목, 밝은·어두운 전환, 휴대폰의 옵션 시트와 화면 하나씩 배치 편집, 기기 카드를 본다.
 // 미니맵 값은 그뚠뎃이 실제로 적용하는 값이다. 125% 화면에서 50 DIP는 62.5px라 짝수로 반올림해 62px(49.6 DIP)가 된다.
 // 로컬 에뮬레이터 전용(운영 데이터 없음). 준비:
 //   1. Auth·Firestore 에뮬레이터(프로젝트 demo-propig-local, DB pppp). 기본 포트는 firebase.local.json(19099/18080).
@@ -255,7 +257,7 @@ const session = await (await fetch(`http://127.0.0.1:${authPort}/identitytoolkit
 assert.ok(session.idToken, 'auth emulator sign-in');
 
 async function signIn(page, who = { uid, email, session }) {
-  await page.goto(`${baseUrl}/robots.txt`, { waitUntil: 'domcontentloaded' }).catch(() => {});
+  await page.goto(`${baseUrl}/robots.txt`, { waitUntil: 'domcontentloaded' }).catch(() => {}); await settled(page);
   await page.evaluate(async ({ uid: userId, email: userEmail, session: tokens }) => {
     const user = {
       uid: userId, email: userEmail, emailVerified: false, isAnonymous: false,
@@ -296,6 +298,8 @@ async function noOverflow(page, label) {
 }
 
 async function contrast(page, label) {
+  // Measure the settled page: a sheet rising or a theme colour transition would be measured mid-way.
+  await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {}))));
   const axeSource = await readFile(new URL('../node_modules/axe-core/axe.min.js', import.meta.url), 'utf8');
   await page.addScriptTag({ content: axeSource });
   const violations = await page.evaluate(async () => {
@@ -306,15 +310,31 @@ async function contrast(page, label) {
 }
 
 // The app scrolls an inner container, so the manage column is captured as an element (full height).
-async function shot(page, name) {
+async function shot(page, name, theme = 'calm') {
   const viewport = page.viewportSize();
-  const height = await page.locator('div[data-geuttun-theme="calm"]').first().evaluate(element => element.scrollHeight);
+  const height = await page.locator(`div[data-geuttun-theme="${theme}"]`).first().evaluate(element => element.scrollHeight);
   await page.setViewportSize({ width: viewport.width, height: Math.min(8000, Math.max(viewport.height, height + 160)) });
   await page.waitForTimeout(300);
-  await page.locator('div[data-geuttun-theme="calm"]').first().screenshot({ path: join(out, name) });
+  await page.locator(`div[data-geuttun-theme="${theme}"]`).first().screenshot({ path: join(out, name) });
   await page.setViewportSize(viewport);
 }
 const detail = (id) => `${baseUrl}/propig/manage/devices/detail?id=${id}`;
+
+/**
+ * Waits for the development server's streamed manage segment to be revealed. React hydrates and renders
+ * the segment while the streamed HTML still sits in a hidden #S:0 container; React's reveal ($RC, then
+ * $RV on the next animation frame) removes that copy a few hundred milliseconds later. In between, two
+ * #content-area elements exist (one hidden), and a check that reads #content-area right away fails.
+ */
+/** Opens the minimap's 정밀 조절 (move and size buttons, numbers) if it is folded. */
+async function openPrecise(page) {
+  const details = page.locator('details', { has: page.locator('summary', { hasText: '정밀 조절' }) });
+  if (await details.getAttribute('open') === null) await details.locator('summary').click();
+}
+
+async function settled(page) {
+  await page.waitForFunction(() => !document.getElementById('S:0'), null, { timeout: 15_000 }).catch(() => {});
+}
 
 try {
   for (const [width, height, tag] of [[1440, 1000, '1440'], [390, 844, '390']]) {
@@ -322,7 +342,7 @@ try {
     await signIn(page);
 
     await check(`${tag} overview cards and header title`, async () => {
-      await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' }); await settled(page);
       await page.getByText('연결된 기기').first().waitFor({ timeout: 30_000 });
       await page.waitForFunction(() => !document.body.innerText.includes('…'), null, { timeout: 20_000 }).catch(() => {});
       const text = await page.locator('#content-area').innerText();
@@ -339,7 +359,8 @@ try {
     });
 
     await check(`${tag} minimap, statuses and reasons`, async () => {
-      await page.goto(detail(pcId), { waitUntil: 'domcontentloaded' });
+      await page.goto(detail(pcId), { waitUntil: 'domcontentloaded' }); await settled(page);
+      if (tag === '390') await page.getByRole('button', { name: '배치 편집' }).click({ timeout: 30_000 });
       await page.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
       const shapes = page.locator('svg[role="group"] g[role="button"]');
       assert.equal(await shapes.count(), 4);
@@ -370,7 +391,7 @@ try {
         const pending = open.find(entry => entry.status === 'pending');
         assert.deepEqual(pending.changes, { x: 59.2, height: 240 });
         assert.equal(pending.baseVersion, 1);
-        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('기기 대기 중').waitFor();
+        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('반영 중').waitFor();
         await applyAsDevice(pcId, pending.id);
         await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('적용됨').waitFor({ timeout: 15_000 });
         await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText(/59, 40 · 320 × 240/).waitFor();
@@ -387,7 +408,7 @@ try {
         await page.getByText(/시계·날씨 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
         assert.deepEqual((await pendingFor('clock')).changes, { height: 249.6 });
         // Back to the copy height and one step right: only x may remain.
-        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('기기 대기 중').waitFor();
+        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('반영 중').waitFor();
         await clock.focus();
         await page.keyboard.press('Shift+ArrowUp');
         await page.keyboard.press('ArrowRight');
@@ -400,6 +421,7 @@ try {
 
       await check('drag moves a widget to another screen (request with monitor)', async () => {
         const rect = page.locator('svg[role="group"] g[aria-label^="시스템 정보"] rect').first();
+        await rect.evaluate(element => element.scrollIntoView({ block: 'center' }));
         const box = await rect.boundingBox();
         const svgBox = await page.locator('svg[role="group"]').boundingBox();
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -558,19 +580,23 @@ try {
     }
 
     await check(`${tag} stage-1 PC: widget coordinates fallback and no widget theme`, async () => {
-      await page.goto(detail(legacyId), { waitUntil: 'domcontentloaded' });
+      await page.goto(detail(legacyId), { waitUntil: 'domcontentloaded' }); await settled(page);
+      if (tag === '390') await page.getByRole('button', { name: '배치 편집' }).click({ timeout: 30_000 });
       await page.getByText(/위젯 좌표만으로 그렸습니다/).waitFor({ timeout: 30_000 });
+      // Phones: the options (with the widget theme note) open from the card as a sheet.
+      if (tag === '390') await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '빠른 할 일' }).first().click();
       await page.getByText(/위젯별 테마를 아직 지원하지 않습니다/).waitFor();
       assert.match(await page.locator('#content-area').innerText(), /만료됨/);
       await noOverflow(page, 'legacy detail');
     });
 
     await check(`${tag} Android: no placement editing`, async () => {
-      await page.goto(detail(phoneId), { waitUntil: 'domcontentloaded' });
+      await page.goto(detail(phoneId), { waitUntil: 'domcontentloaded' }); await settled(page);
       await page.getByText(/런처가 정하므로 여기서 바꿀 수 없습니다/).waitFor({ timeout: 30_000 });
       assert.equal(await page.locator('svg[role="group"]').count(), 0);
       assert.match(await page.locator('#content-area').innerText(), /지원하지 않는 변경/);
       // 4단계-C: an Android widget offers only its kind's sections (오늘 요약: 할 일·습관) and opacity from 40%.
+      if (tag === '390') await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '오늘 요약' }).first().click();
       const summaryOptions = page.locator('form').filter({ has: page.getByRole('heading', { name: '오늘 요약 옵션' }) });
       await summaryOptions.waitFor();
       assert.equal(await summaryOptions.getByRole('checkbox', { name: '할 일' }).isChecked(), true);
@@ -586,7 +612,7 @@ try {
       await check('review 2: theme-only change keeps a compatible pending accent', async () => {
         const pendingDevice = async () => (await getDocs(query(collection(owner, 'users', uid, 'devices', phoneId, 'changeRequests'), where('target', '==', 'device')))).docs
           .map(entry => entry.data()).find(entry => entry.status === 'pending');
-        await page.goto(detail(phoneId), { waitUntil: 'domcontentloaded' });
+        await page.goto(detail(phoneId), { waitUntil: 'domcontentloaded' }); await settled(page);
         const section = page.locator('section', { has: page.getByRole('heading', { name: '기기 테마' }) });
         await section.getByRole('combobox', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
         await section.getByRole('combobox', { name: '기기 테마' }).selectOption('calm');
@@ -612,7 +638,7 @@ try {
     }
 
     await check(`${tag} themes: account default with live preview`, async () => {
-      await page.goto(`${baseUrl}/propig/manage/themes`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${baseUrl}/propig/manage/themes`, { waitUntil: 'domcontentloaded' }); await settled(page);
       await page.getByRole('heading', { name: '계정 기본 테마' }).waitFor({ timeout: 30_000 });
       await page.locator('label', { hasText: '종이' }).first().click();
       const accents = await page.locator('input[name="account-accent"]').evaluateAll(inputs => inputs.map(input => input.value));
@@ -630,7 +656,7 @@ try {
     });
 
     await check(`${tag} presets: create, rename, delete`, async () => {
-      await page.goto(`${baseUrl}/propig/manage/presets`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${baseUrl}/propig/manage/presets`, { waitUntil: 'domcontentloaded' }); await settled(page);
       await page.getByRole('heading', { name: /저장한 조합/ }).waitFor({ timeout: 30_000 });
       const name = `QA 조합 ${tag}`;
       await page.getByLabel('조합 이름').fill(name);
@@ -656,7 +682,7 @@ try {
 
     if (tag === '1440') {
       await check('preset deploy pins generation and version; later edit -> conflict guidance', async () => {
-        await page.goto(detail(pcId), { waitUntil: 'domcontentloaded' });
+        await page.goto(detail(pcId), { waitUntil: 'domcontentloaded' }); await settled(page);
         const section = page.locator('section', { has: page.getByRole('heading', { name: '조합 보내기' }) });
         await section.getByLabel('보낼 조합').selectOption({ index: 1 });
         await section.getByRole('button', { name: '이 기기로 보내기' }).click();
@@ -690,7 +716,7 @@ try {
     }
 
     await check(`${tag} diagnostics`, async () => {
-      await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' }); await settled(page);
       await page.getByRole('heading', { name: /연결이 늦은 기기/ }).waitFor({ timeout: 30_000 });
       await page.getByRole('heading', { name: /7일 만료가 가까운 요청 \d+건/ }).waitFor({ timeout: 20_000 });
       const text = await page.locator('#content-area').innerText();
@@ -707,7 +733,7 @@ try {
     await check(`${tag} backup download`, async () => {
       // review4 2: an OS string with a path and an escaped quote, through the real download.
       await updateDoc(doc(owner, 'users', uid, 'devices', legacyId), { osVersion: 'OS "/home/qa/Name\\"B Private Folder/pay.txt" 1.0' });
-      await page.goto(`${baseUrl}/propig/manage/backup`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${baseUrl}/propig/manage/backup`, { waitUntil: 'domcontentloaded' }); await settled(page);
       const [download] = await Promise.all([
         page.waitForEvent('download', { timeout: 30_000 }),
         page.getByRole('button', { name: 'JSON 백업 내려받기' }).click(),
@@ -728,7 +754,7 @@ try {
     });
 
     await check(`${tag} keyboard focus visible on tabs`, async () => {
-      await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' }); await settled(page);
       await page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '조합' }).focus();
       await page.keyboard.press('Tab');
       await page.keyboard.press('Shift+Tab');
@@ -819,17 +845,17 @@ try {
     await signIn(page, { uid: reviewUid, email: reviewEmail, session: reviewSession });
     const shapes = page.locator('svg[role="group"] g[role="button"]');
     const openDetail = async () => {
-      await page.goto(detail(rpcId), { waitUntil: 'domcontentloaded' });
+      await page.goto(detail(rpcId), { waitUntil: 'domcontentloaded' }); await settled(page);
       await page.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
     };
 
     await check('review 175-5: retired copies and their requests count the same on the list, overview, detail and diagnostics', async () => {
-      await page.goto(`${baseUrl}/propig/manage/devices`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${baseUrl}/propig/manage/devices`, { waitUntil: 'domcontentloaded' }); await settled(page);
       const card = page.locator('a', { hasText: 'QA-REVIEW-PC' });
       await card.getByText('위젯 2개 · 읽기 전용 1개').waitFor({ timeout: 30_000 });
       await card.getByText('확인 필요 1건').waitFor({ timeout: 15_000 });
-      assert.ok(!(await card.innerText()).includes('기기 대기'), 'requests to 버킷리스트 copies are not counted as waiting');
-      await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' });
+      assert.ok(!(await card.innerText()).includes('반영 중'), 'requests to 버킷리스트 copies are not counted as waiting');
+      await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' }); await settled(page);
       await page.getByText('연결된 기기').first().waitFor({ timeout: 30_000 });
       await page.waitForFunction(() => !document.body.innerText.includes('…'), null, { timeout: 20_000 }).catch(() => {});
       assert.match(await page.locator('#content-area').innerText(), /대기 중 요청\s*0/, 'overview waiting count without 버킷리스트');
@@ -839,7 +865,7 @@ try {
       assert.ok(!text.includes('버킷리스트'), 'detail shows no 버킷리스트');
       assert.equal(await shapes.count(), 2, 'clock and calendar are editable; the older habit window is not');
       assert.match(await page.locator('#activity').innerText(), /습관 트래커/, 'the older habit request history stays');
-      await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' }); await settled(page);
       await page.getByText('QA-REVIEW-PC — 요청 2건').waitFor({ timeout: 30_000 });
       assert.ok(!(await page.locator('#content-area').innerText()).includes('버킷리스트'), 'diagnostics shows no 버킷리스트');
     });
@@ -859,7 +885,8 @@ try {
       await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '시계·날씨' }).first().click();
       const form = page.locator('form', { has: page.getByRole('heading', { name: '시계·날씨 옵션' }) });
       await form.locator('input[type="range"]').fill('55');
-      await page.getByRole('button', { name: '시계·날씨 잠그기' }).click();
+      await page.getByRole('button', { name: '시계·날씨 더 보기' }).click();
+      await page.getByRole('menuitem', { name: '위치 잠금' }).click();
       await page.getByText('잠금을 요청했습니다.').waitFor({ timeout: 15_000 });
       await form.getByRole('checkbox', { name: /위치 잠금/ }).waitFor();
       await page.waitForFunction(() => document.querySelector('form input[type="checkbox"]:checked') !== null, null, { timeout: 5_000 }).catch(() => {});
@@ -876,6 +903,7 @@ try {
       await openDetail();
       const calendar = page.locator('svg[role="group"] g[aria-label^="달력"]');
       await calendar.focus();
+      await openPrecise(page);
       await page.getByRole('button', { name: '너비 −' }).click();
       await page.getByText(/240 × 230보다 작게 만들 수 없/).first().waitFor({ timeout: 5_000 });
       assert.equal(await page.getByText(/달력 초안/).count(), 0, 'no draft below the minimum width');
@@ -907,7 +935,7 @@ try {
     });
 
     const openEdge = async () => {
-      await page.goto(detail(edgeId), { waitUntil: 'domcontentloaded' });
+      await page.goto(detail(edgeId), { waitUntil: 'domcontentloaded' }); await settled(page);
       await page.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
     };
     const edgeRequests = async (widgetId) => (await getDocs(query(collection(edgeRef, 'changeRequests'), where('widgetId', '==', widgetId)))).docs.map(entry => entry.data());
@@ -939,6 +967,7 @@ try {
       await usage.focus();
       await page.keyboard.press('ArrowRight');
       await page.getByText(/작업 영역 끝에 있어 더 옮길 수 없습니다/).first().waitFor({ timeout: 5_000 });
+      await openPrecise(page);
       await page.getByRole('button', { name: '오른쪽으로' }).click();
       assert.equal(await page.getByText(/AI 사용량 초안/).count(), 0, 'no draft past the work area (890 would be placed at 880)');
       assert.equal(await page.getByRole('button', { name: '요청 보내기', exact: true }).count(), 0);
@@ -984,7 +1013,8 @@ try {
       assert.deepEqual((await edgePending('clock')).changes, { width: 1000 });
 
       // A lock waiting in the pending request blocks placement edits before the device applies it.
-      await page.getByRole('button', { name: '시계·날씨 잠그기' }).click();
+      await page.getByRole('button', { name: '시계·날씨 더 보기' }).click();
+      await page.getByRole('menuitem', { name: '위치 잠금' }).click();
       await page.getByText('잠금을 요청했습니다.').waitFor({ timeout: 15_000 });
       await new Promise(resolve => setTimeout(resolve, 800));
       assert.deepEqual((await edgePending('clock')).changes, { width: 1000, locked: true });
@@ -1086,7 +1116,7 @@ try {
 
     await check('review 175-9: copy integrity uses the raw copies; a removed 버킷리스트 copy\'s request stays hidden', async () => {
       const diagnosticsSummary = async () => {
-        await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' });
+        await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' }); await settled(page);
         const summary = page.getByText(/^QA-REVIEW-PC — 요청 \d+건$/);
         await summary.waitFor({ timeout: 30_000 });
         await page.getByRole('heading', { name: /오래되었거나 맞지 않는 위젯 사본 \d+건/ }).waitFor({ timeout: 20_000 });
@@ -1102,11 +1132,11 @@ try {
       const after = await diagnosticsSummary();
       assert.equal(after.summary, before.summary, 'the request to the removed copy does not come back in the history');
       assert.ok(!/QA-REVIEW-PC · 기기가 보고한 위젯 수/.test(after.text), 'reported 4 and uploaded 4 copies are not a mismatch');
-      await page.goto(`${baseUrl}/propig/manage/devices`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${baseUrl}/propig/manage/devices`, { waitUntil: 'domcontentloaded' }); await settled(page);
       const card = page.locator('a', { hasText: 'QA-REVIEW-PC' });
       await card.getByText('위젯 2개 · 읽기 전용 1개').waitFor({ timeout: 30_000 });
-      await card.getByText(/기기 대기 \d+건/).waitFor({ timeout: 15_000 });
-      assert.match(await card.innerText(), /기기 대기 1건/, 'only the clock request waits; the bucket-copy request is not counted');
+      await card.getByText(/반영 중 \d+건/).waitFor({ timeout: 15_000 });
+      assert.match(await card.innerText(), /반영 중 1건/, 'only the clock request waits; the bucket-copy request is not counted');
       await openDetail();
       assert.ok(!(await page.locator('#activity').innerText()).includes('닫힌 위젯'), 'no closed-widget entry for the retired copy');
     });
@@ -1246,10 +1276,247 @@ try {
     await context.close();
   }
 
+  // Design follow-up (공통 디자인 규칙): one-line device header and menu, folded intro, status colors with
+  // 다시 보내기, positions in words, the ⋯ menu, named display-item switches, the light/dark toggle, and on
+  // phones the options sheet and one-screen layout editing. A third synthetic account keeps counts above fixed.
+  {
+    const authApi = `http://127.0.0.1:${authPort}/identitytoolkit.googleapis.com/v1`;
+    const post = (path, body) => fetch(`${authApi}/${path}?key=demo-key`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }).then(response => response.json());
+    const designEmail = `qa-${randomUUID().slice(0, 8)}@example.test`;
+    const designPassword = 'qa-password-' + randomUUID().slice(0, 8);
+    const { localId: designUid } = await post('accounts:signUp', { email: designEmail, password: designPassword, returnSecureToken: true });
+    const designSession = await post('accounts:signInWithPassword', { email: designEmail, password: designPassword, returnSecureToken: true });
+    const designer = client(designUid);
+    const pc = hexId();
+    const pcDoc = doc(designer, 'users', designUid, 'devices', pc);
+    const seed = writeBatch(designer);
+    seed.set(pcDoc, device('windows', { reportedName: 'QA-DESIGN-PC', widgetCount: 2, displayCount: 2 }));
+    seed.set(doc(pcDoc, 'displays', 'scr-design-main1'), {
+      schemaVersion: 1, name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 }, scale: 1, updatedAt: serverTimestamp(),
+    });
+    seed.set(doc(pcDoc, 'displays', 'scr-design-side2'), {
+      schemaVersion: 1, name: 'DISPLAY2', primary: false, bounds: { x: 1920, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 1920, y: 0, width: 1920, height: 1040 }, scale: 1, updatedAt: serverTimestamp(),
+    });
+    seed.set(doc(pcDoc, 'widgets', 'clock'), widget({ x: 40, y: 40, width: 320, height: 240, items: ['date', 'weather'] }));
+    seed.set(doc(pcDoc, 'widgets', 'memo'), widget({ kind: 'memo', monitor: 'DISPLAY2', x: 1500, y: 700, width: 360, height: 300, items: [] }));
+    await seed.commit();
+    const phone = hexId();
+    await setDoc(doc(designer, 'users', designUid, 'devices', phone), device('android', { reportedName: 'QA Design Phone', widgetCount: 1 }));
+    await setDoc(doc(designer, 'users', designUid, 'devices', phone, 'widgets', 'summary'), widget({ kind: 'summary', monitor: null, x: 0, y: 0, width: 250, height: 110, items: ['habit', 'todo'] }));
+    const refused = await submitChangeRequest(designer, designUid, pc, { target: 'widget', widgetId: 'clock', baseVersion: 1, changes: { opacity: 50 } });
+    await startChangeRequest(designer, designUid, pc, refused.requestId);
+    await rejectChangeRequest(designer, designUid, pc, refused.requestId, 'conflict');
+    const designRequests = async (widgetId) => (await getDocs(query(collection(pcDoc, 'changeRequests'), where('widgetId', '==', widgetId)))).docs.map(entry => entry.data());
+    const designPending = async (widgetId) => (await designRequests(widgetId)).find(entry => entry.status === 'pending');
+    const colorOf = (locator) => locator.evaluate(element => getComputedStyle(element).color);
+    const varOf = (page, name) => page.evaluate(variable => {
+      const probe = document.createElement('span');
+      probe.style.color = `var(${variable})`;
+      document.querySelector('#content-area').appendChild(probe);
+      const value = getComputedStyle(probe).color;
+      probe.remove();
+      return value;
+    }, name);
+
+    for (const [width, height, tag] of [[1440, 1000, '1440'], [390, 844, '390']]) {
+      const { context, page, errors } = await newPage(width, height);
+      await signIn(page, { uid: designUid, email: designEmail, session: designSession });
+      const open = async () => {
+        await page.goto(detail(pc), { waitUntil: 'domcontentloaded' }); await settled(page);
+        await page.getByRole('heading', { name: '기기 테마' }).waitFor({ timeout: 30_000 });
+      };
+
+      await check(`design ${tag}: device page header is one line (← 내 기기 and the section menu)`, async () => {
+        await open();
+        const manageNav = page.getByRole('navigation', { name: '관리 메뉴' });
+        assert.equal(await manageNav.getByRole('link').count(), 1, 'only the way back');
+        assert.match(await manageNav.innerText(), /내 기기/);
+        const sections = page.getByRole('navigation', { name: '기기 상세 구역' });
+        const box = await sections.boundingBox();
+        assert.ok(box.height < 56, `the section menu is one line (${box.height}px)`);
+        const overflows = await sections.evaluate(element => element.scrollWidth > element.clientWidth + 2);
+        if (overflows) assert.notEqual(await sections.getAttribute('data-more-end'), null, 'a fading edge shows there is more to scroll');
+        else assert.equal(await sections.getAttribute('data-more-end'), null, 'no fading edge when everything fits');
+      });
+
+      await check(`design ${tag}: the intro is one line; ⓘ opens the help, shown by itself only once`, async () => {
+        await page.evaluate(() => localStorage.removeItem('geuttun-manage-intro-seen'));
+        await open();
+        const info = page.getByRole('button', { name: '어떻게 반영되나요?' });
+        assert.equal(await info.getAttribute('aria-expanded'), 'true', 'first visit: open');
+        await open();
+        assert.equal(await info.getAttribute('aria-expanded'), 'false', 'next visit: folded');
+        await info.click();
+        await page.getByText(/7일 안에 받지 못한 요청은 만료되어/).waitFor();
+        await info.click();
+        assert.equal(await page.getByText(/7일 안에 받지 못한 요청은 만료되어/).count(), 0);
+      });
+
+      await check(`design ${tag}: 확인 필요 is orange with 다시 보내기; red stays for removing a device`, async () => {
+        if (tag === '390') {
+          // The wide run sent it again; refuse it once more for this run.
+          const again = await submitChangeRequest(designer, designUid, pc, { target: 'widget', widgetId: 'clock', baseVersion: 1, changes: { opacity: 50 } });
+          await startChangeRequest(designer, designUid, pc, again.requestId);
+          await rejectChangeRequest(designer, designUid, pc, again.requestId, 'conflict');
+        }
+        await open();
+        const card = page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' });
+        const badge = card.locator('[data-status="rejected"]');
+        await badge.waitFor();
+        assert.match(await badge.innerText(), /확인 필요/);
+        assert.equal(await colorOf(badge), await varOf(page, '--mg-attention'), 'the badge uses the 확인 필요 color');
+        assert.notEqual(await colorOf(badge), await varOf(page, '--mg-error'), 'not the error color');
+        const remove = page.getByRole('button', { name: '목록에서 빼기' });
+        assert.equal(await colorOf(remove), await varOf(page, '--mg-error'), '목록에서 빼기 is red');
+        if (tag === '1440') {
+          await card.getByRole('button', { name: '시계·날씨 다시 보내기' }).click();
+          await card.getByText(/다시 보냈습니다/).waitFor({ timeout: 15_000 });
+          assert.deepEqual((await designPending('clock')).changes, { opacity: 50 }, 'the refused change is sent again');
+        }
+      });
+
+      await check(`design ${tag}: cards say where in words; numbers only on the selected card; ⋯ menu`, async () => {
+        await open();
+        const cards = page.locator('ul[aria-label="위젯과 요청 상태"]');
+        const memo = cards.locator('li', { hasText: '빠른 메모' });
+        assert.match(await memo.innerText(), /보조 모니터 · 오른쪽 아래/);
+        assert.match(await cards.locator('li', { hasText: '시계·날씨' }).innerText(), /주 모니터 · 왼쪽 위/);
+        assert.doesNotMatch(await memo.innerText(), /×/, 'no numbers on a card that is not selected');
+        assert.doesNotMatch(await memo.innerText(), /DISPLAY2/, 'no screen codes on the card');
+        if (tag === '1440') {
+          await memo.locator('button', { hasText: '빠른 메모' }).click();
+          await memo.getByText(/DISPLAY2 · 1500, 700 · 360 × 300/).waitFor();
+          const more = page.getByRole('button', { name: '빠른 메모 더 보기' });
+          await more.click();
+          await page.getByRole('menu', { name: '빠른 메모 동작' }).waitFor();
+          await page.keyboard.press('Escape');
+          assert.equal(await page.getByRole('menu').count(), 0, 'Escape closes the menu');
+          assert.equal(await more.evaluate(element => element === document.activeElement), true, 'focus returns to ⋯');
+          await more.click();
+          await page.getByRole('menuitem', { name: '위치 잠금' }).click();
+          await memo.getByText('잠금을 요청했습니다.').waitFor({ timeout: 15_000 });
+          assert.deepEqual((await designPending('memo')).changes, { locked: true });
+        }
+      });
+
+      await check(`design ${tag}: display items are named switches; keys stay under 고급`, async () => {
+        await open();
+        await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '시계·날씨' }).first().click();
+        if (tag === '390') await page.getByRole('dialog', { name: '위젯 옵션' }).waitFor();
+        const form = page.locator('form', { has: page.getByRole('heading', { name: '시계·날씨 옵션' }) });
+        await form.waitFor();
+        for (const name of ['날짜', '현재 날씨', '7일 예보']) await form.getByRole('checkbox', { name }).waitFor();
+        assert.equal(await form.getByRole('checkbox', { name: '날짜' }).isChecked(), true);
+        assert.equal(await form.getByRole('checkbox', { name: '7일 예보' }).isChecked(), false);
+        assert.equal(await form.locator('details', { hasText: '고급' }).getAttribute('open'), null, 'typing keys is folded under 고급');
+        assert.doesNotMatch(await form.innerText(), /\bweather\b/, 'no internal keys on screen');
+        if (tag === '1440') {
+          await form.getByRole('checkbox', { name: '7일 예보' }).check();
+          await form.getByRole('button', { name: '옵션 요청 보내기' }).click();
+          await page.getByText(/시계·날씨 옵션 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+          await new Promise(resolve => setTimeout(resolve, 800));
+          assert.deepEqual((await designPending('clock')).changes.items, ['date', 'weather', 'forecast'], 'items in 그뚠뎃 order');
+        }
+      });
+
+      if (tag === '390') {
+        await check('design 390: widgets first; options open as a bottom sheet that Escape closes', async () => {
+          await open();
+          const widgets = await page.locator('#widgets').boundingBox();
+          const layout = await page.locator('#layout').boundingBox();
+          assert.ok(widgets.y < layout.y, 'the widget list comes before the layout');
+          await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '빠른 메모' }).first().click();
+          const sheet = page.getByRole('dialog', { name: '위젯 옵션' });
+          await sheet.waitFor();
+          assert.equal(await sheet.getAttribute('aria-modal'), 'true');
+          await sheet.getByRole('heading', { name: '빠른 메모 옵션' }).waitFor();
+          await page.waitForTimeout(400); // the sheet finishes rising before contrast is measured
+          await noOverflow(page, 'options sheet');
+          await contrast(page, 'options sheet');
+          await page.keyboard.press('Escape');
+          await sheet.waitFor({ state: 'detached' });
+        });
+
+        await check('design 390: 배치 편집 opens one screen at a time, large', async () => {
+          await open();
+          assert.equal(await page.locator('svg[role="group"]').count(), 0, 'the minimap waits for 배치 편집');
+          await page.getByRole('button', { name: '배치 편집' }).click();
+          const svg = page.locator('svg[role="group"]');
+          await svg.waitFor();
+          const picker = page.getByRole('group', { name: '화면 고르기' });
+          const first = await svg.getAttribute('viewBox');
+          await picker.getByRole('button', { name: '보조 모니터' }).click();
+          await page.waitForFunction(before => document.querySelector('svg[role="group"]').getAttribute('viewBox') !== before, first);
+          assert.equal(await picker.getByRole('button', { name: '보조 모니터' }).getAttribute('aria-pressed'), 'true');
+          const box = await svg.boundingBox();
+          assert.ok(box.width > 300, 'one screen fills the width');
+          await page.getByRole('button', { name: '배치 편집 닫기' }).click();
+          await svg.waitFor({ state: 'detached' });
+        });
+      }
+
+      if (tag === '1440') {
+        await check('design 1440: the minimap has drag and a corner handle; the pad and numbers fold into 정밀 조절', async () => {
+          await open();
+          const clock = page.locator('svg[role="group"] g[aria-label^="시계·날씨"]');
+          await clock.focus();
+          await clock.locator('rect[aria-hidden="true"]').waitFor();
+          assert.equal(await page.getByRole('button', { name: '너비 −' }).isVisible(), false, 'the pad is folded');
+          await page.locator('summary', { hasText: '정밀 조절' }).click();
+          await page.getByRole('button', { name: '너비 −' }).waitFor();
+        });
+      }
+
+      await check(`design ${tag}: 밝은 화면 switches the manage screen to light and back, and is remembered`, async () => {
+        await open();
+        const frame = page.locator('div[data-geuttun-theme]').first();
+        const toggle = page.getByRole('button', { name: '밝은 화면' });
+        assert.equal(await frame.getAttribute('data-geuttun-theme'), 'calm');
+        await toggle.click();
+        assert.equal(await frame.getAttribute('data-geuttun-theme'), 'paper');
+        assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+        await page.waitForTimeout(400); // colour transitions finish before contrast is measured
+        await contrast(page, 'light device detail');
+        await open();
+        assert.equal(await page.locator('div[data-geuttun-theme]').first().getAttribute('data-geuttun-theme'), 'paper', 'remembered after a reload');
+        await shot(page, `design-device-light-${tag}.png`, 'paper');
+        await page.getByRole('button', { name: '밝은 화면' }).click();
+        assert.equal(await page.locator('div[data-geuttun-theme]').first().getAttribute('data-geuttun-theme'), 'calm');
+        await shot(page, `design-device-dark-${tag}.png`);
+      });
+
+      await check(`design ${tag}: device cards show a layout preview, last connection, theme and the same request line`, async () => {
+        await page.goto(`${baseUrl}/propig/manage/devices`, { waitUntil: 'domcontentloaded' }); await settled(page);
+        const pcCard = page.locator('a', { hasText: 'QA-DESIGN-PC' });
+        const phoneCard = page.locator('a', { hasText: 'QA Design Phone' });
+        await pcCard.getByText(/마지막 연결/).waitFor({ timeout: 30_000 });
+        for (const card of [pcCard, phoneCard]) {
+          await card.locator('svg').first().waitFor();
+          assert.match(await card.innerText(), /마지막 연결/);
+          assert.match(await card.innerText(), /네온 글래스|차분|종이|미니멀/, 'theme name');
+          await card.locator('p[class*="requestSummary"] span[class*="summaryChip"]').first().waitFor({ timeout: 15_000 });
+        }
+        assert.match(await phoneCard.innerText(), /처리 중인 요청 없음/);
+        await noOverflow(page, 'device list');
+        await contrast(page, 'device list');
+        await shot(page, `design-device-list-${tag}.png`);
+      });
+
+      await check(`design ${tag} no page errors`, async () => {
+        assert.deepEqual(errors.filter(message => !/ResizeObserver|Failed to fetch|NetworkError/.test(message)), []);
+      });
+      await context.close();
+    }
+  }
+
   // Signed-out state.
   await check('signed-out state', async () => {
     const { context, page } = await newPage(390, 844);
-    await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' }); await settled(page);
     await page.getByText('로그인이 필요합니다').waitFor({ timeout: 30_000 });
     await shot(page, 'signed-out-390.png');
     await context.close();

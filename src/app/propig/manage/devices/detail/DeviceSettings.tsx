@@ -11,7 +11,8 @@ import {
   type GeuttunThemeChoice,
   type GeuttunThemeId,
 } from '@/lib/geuttunTheme';
-import { RequestStatus, STALE_PRESET_NOTE, isOpen, sendDeviceRequest, submitErrorText } from '../../controlUi';
+import { RotateCcw } from 'lucide-react';
+import { RequestStatus, STALE_PRESET_NOTE, canSendAgain, isOpen, sendDeviceRequest, submitErrorText } from '../../controlUi';
 import { accentLabels, themeLabels } from './WidgetOptions';
 import styles from '../../Control.module.css';
 
@@ -110,6 +111,23 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
     }
   }
 
+  /** The refused theme and accent again, from the current device settings. */
+  async function sendAgain(previous: ChangeRequestRecord) {
+    const edits: DeviceChanges = {};
+    if ('theme' in previous.changes) edits.theme = previous.changes.theme as DeviceChanges['theme'];
+    if ('accent' in previous.changes) edits.accent = previous.changes.accent as DeviceChanges['accent'];
+    setSending(true);
+    setMessage(null);
+    try {
+      await sendDeviceRequest(uid, device, edits);
+      setMessage({ text: '기기 테마를 다시 보냈습니다. 기기가 받으면 ‘반영 중’에서 ‘적용됨’으로 바뀝니다.', error: false });
+    } catch (error) {
+      setMessage({ text: submitErrorText(error), error: true });
+    } finally {
+      setSending(false);
+    }
+  }
+
   return (
     <form className={styles.optionsForm} onSubmit={submit}>
       <ol className={styles.themeChain} aria-label="테마가 정해지는 순서: 계정 기본값, 이 기기, 위젯">
@@ -152,6 +170,11 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
       <div className={styles.actions}>
         <button type="submit" className={`${styles.button} ${styles.primary}`} disabled={sending || open?.status === 'applying'}>{sending ? '보내는 중…' : '기기 테마 요청 보내기'}</button>
         {request ? <RequestStatus request={request} now={now} /> : null}
+        {request && canSendAgain(request, now) ? (
+          <button type="button" className={styles.resend} disabled={sending || open?.status === 'applying'} onClick={() => void sendAgain(request)}>
+            <RotateCcw size={15} aria-hidden="true" />다시 보내기
+          </button>
+        ) : null}
       </div>
       <p className={`${styles.message} ${message?.error ? styles.error : ''}`} role={message?.error ? 'alert' : 'status'}>{message?.text ?? ''}</p>
     </form>

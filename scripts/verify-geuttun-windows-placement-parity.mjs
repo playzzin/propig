@@ -14,6 +14,8 @@ const cs = async (file) => (await readFile(new URL(`apps/habit-windows/${file}`,
 const source = await readFile(new URL('src/app/propig/manage/devices/detail/windowsPlacement.ts', root), 'utf8');
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
 const web = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
+const partsSource = await readFile(new URL('src/app/propig/manage/devices/detail/windowsParts.ts', root), 'utf8');
+const partsModule = await import('data:text/javascript;base64,' + Buffer.from(ts.transpileModule(partsSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText).toString('base64'));
 const results = [];
 const check = (label, run) => {
   try { run(); results.push(label); console.log('PASS', label); }
@@ -53,6 +55,17 @@ check('habit tracker window minimum (HabitApp.Habits) matches WINDOWS_WINDOW_MIN
 });
 
 const panels = [...panelsSource.matchAll(/\(DesktopSurface\.(\w+),\s*"([a-z0-9-]+)",\s*"[^"]*"\)/g)].map(([, surface, id]) => ({ surface, id }));
+
+check('display items (WidgetPresentation.Parts) match WINDOWS_WIDGET_PARTS: keys, Korean names and order', () => {
+  const [, body] = match(presentation, /internal static WidgetPart\[\] Parts\(string id\) => id switch\n\s*\{([\s\S]*?)\n\s*_ => \[\]/, 'Parts');
+  const fromCs = {};
+  for (const [, ids, list] of body.matchAll(/((?:"[a-z0-9-]+"(?: or )?)+) => \[([\s\S]*?)\],?(?:\n|$)/g)) {
+    const parts = [...list.matchAll(/new\("([a-z0-9-]+)", "([^"]+)"\)/g)].map(([, key, label]) => ({ key, label }));
+    for (const [, id] of ids.matchAll(/"([a-z0-9-]+)"/g)) fromCs[id] = parts;
+  }
+  assert.ok(Object.keys(fromCs).length >= 20, 'read the Parts table');
+  assert.deepEqual(JSON.parse(JSON.stringify(partsModule.WINDOWS_WIDGET_PARTS)), fromCs);
+});
 
 check('MiraBox decks (PcMiraBoxModel.IsDeck) match WINDOWS_DECK_IDS', () => {
   const [, body] = match(miraBox, /internal static bool IsDeck\(DesktopSurface\? surface\) => surface is ([^;]+);/, 'IsDeck');

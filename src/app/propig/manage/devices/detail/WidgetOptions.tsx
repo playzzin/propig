@@ -23,6 +23,7 @@ import { overrideAfterChange } from '@/lib/geuttunControl';
 import { RequestStatus, isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
 import { widgetLabels } from '../deviceUi';
 import { WidgetIcon } from './widgetUi';
+import { windowsParts } from './windowsParts';
 import styles from '../../Control.module.css';
 
 export const themeLabels = Object.fromEntries(manifest.themes.map(theme => [theme.id, theme.label])) as Record<GeuttunThemeId, string>;
@@ -131,6 +132,8 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
 
   const opacityRange = WIDGET_OPACITY_RANGE[android ? 'android' : 'windows'];
   const vocabulary = androidWidgetItems(widget.kind);
+  const parts = android ? [] : windowsParts(widget.kind);
+  const unknownItems = items.filter(item => !parts.some(part => part.key === item));
   const themeAllowed = canRequestWidgetTheme(device.capabilities);
   const busy = open?.status === 'applying';
   const name = widgetLabels[widget.kind] ?? widget.kind;
@@ -217,6 +220,14 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
     mark('items', chosen);
   }
 
+  /** Windows: switch one of the widget's named parts, keeping the order 그뚠뎃 lists them in. */
+  function toggleWindowsPart(key: string, on: boolean) {
+    const known = parts.map(part => part.key);
+    const chosen = [...known.filter(entry => (entry === key ? on : items.includes(entry))), ...items.filter(entry => !known.includes(entry))];
+    setItems(chosen);
+    mark('items', chosen);
+  }
+
   function addItem() {
     const value = newItem.trim();
     if (!value || !ITEM.test(value) || items.includes(value) || items.length >= 32) return;
@@ -255,37 +266,56 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
         <fieldset className={styles.fieldset}>
           <legend>표시 항목</legend>
           {vocabulary.length ? (
-            <div className={styles.checkRow}>
+            <ul className={styles.switchList}>
               {vocabulary.map(item => (
-                <label key={item}>
-                  <input type="checkbox" checked={items.includes(item)} onChange={event => toggleAndroidItem(item, event.target.checked)} /> {ANDROID_WIDGET_ITEM_LABELS[item] ?? item}
-                </label>
+                <li key={item}>
+                  <label className={styles.switchRow}>
+                    <span>{ANDROID_WIDGET_ITEM_LABELS[item] ?? item}</span>
+                    <input type="checkbox" className={styles.switch} checked={items.includes(item)} onChange={event => toggleAndroidItem(item, event.target.checked)} />
+                  </label>
+                </li>
               ))}
-            </div>
+            </ul>
           ) : <p className={styles.note}>이 Android 위젯에는 고를 표시 항목이 없습니다.</p>}
         </fieldset>
       ) : (
       <fieldset className={styles.fieldset}>
         <legend>표시 항목</legend>
-        {items.length ? (
-          <ul className={styles.itemChips}>
-            {items.map(item => (
-              <li key={item}>
-                {item}
-                <button type="button" aria-label={`${item} 빼기`} onClick={() => { const chosen = items.filter(entry => entry !== item); setItems(chosen); mark('items', chosen); }}><X size={14} aria-hidden="true" /></button>
+        {parts.length ? (
+          <ul className={styles.switchList}>
+            {parts.map(part => (
+              <li key={part.key}>
+                <label className={styles.switchRow}>
+                  <span>{part.label}</span>
+                  <input type="checkbox" className={styles.switch} checked={items.includes(part.key)}
+                    onChange={event => toggleWindowsPart(part.key, event.target.checked)} />
+                </label>
               </li>
             ))}
           </ul>
-        ) : <p className={styles.note}>표시 항목이 없습니다.</p>}
-        <p className={styles.note}>그뚠뎃 위젯이 보여 줄 항목의 영문 키입니다. 위젯이 모르는 키는 무시합니다.</p>
-        <div className={styles.inlineField}>
-          <label className="sr-only" htmlFor={`item-${widget.id}`}>추가할 항목 키</label>
-          <input id={`item-${widget.id}`} className={styles.input} value={newItem} placeholder="항목 키 (예: date)" maxLength={64}
-            onChange={event => setNewItem(event.target.value)} aria-invalid={itemProblem ? true : undefined}
-            onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addItem(); } }} />
-          <button type="button" className={styles.button} onClick={addItem} disabled={!newItem.trim() || Boolean(itemProblem)}>추가</button>
-        </div>
-        {itemProblem ? <p className={`${styles.message} ${styles.error}`}>{itemProblem}</p> : null}
+        ) : <p className={styles.note}>이 위젯에는 켜고 끌 표시 항목이 없습니다.</p>}
+        <details className={styles.advanced}>
+          <summary>고급: 항목 키 직접 입력</summary>
+          {unknownItems.length ? (
+            <ul className={styles.itemChips} aria-label="목록에 없는 항목 키">
+              {unknownItems.map(item => (
+                <li key={item}>
+                  {item}
+                  <button type="button" aria-label={`${item} 빼기`} onClick={() => { const chosen = items.filter(entry => entry !== item); setItems(chosen); mark('items', chosen); }}><X size={14} aria-hidden="true" /></button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <p className={styles.note}>그뚠뎃이 아는 항목은 위 목록에서 켜고 끕니다. 새 버전의 항목처럼 목록에 없는 키만 여기에 넣습니다. 그뚠뎃이 모르는 키는 적용하지 않습니다.</p>
+          <div className={styles.inlineField}>
+            <label className="sr-only" htmlFor={`item-${widget.id}`}>추가할 항목 키</label>
+            <input id={`item-${widget.id}`} className={styles.input} value={newItem} placeholder="항목 키" maxLength={64}
+              onChange={event => setNewItem(event.target.value)} aria-invalid={itemProblem ? true : undefined}
+              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addItem(); } }} />
+            <button type="button" className={styles.button} onClick={addItem} disabled={!newItem.trim() || Boolean(itemProblem)}>추가</button>
+          </div>
+          {itemProblem ? <p className={`${styles.message} ${styles.error}`}>{itemProblem}</p> : null}
+        </details>
       </fieldset>
       )}
 
