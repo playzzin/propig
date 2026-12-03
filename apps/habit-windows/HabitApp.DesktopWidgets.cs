@@ -569,9 +569,7 @@ internal sealed partial class HabitApp
         ApplyWindowControlTheme(window, initial);
         window.IsVisibleChanged += (_, _) =>
         {
-            if (window.IsVisible) groupHiddenWidgets.Remove(window);
-            manager.Refresh();
-            RefreshSettings(target);
+            if (window.IsVisible && groupHiddenWidgets.Remove(window)) RefreshWidgetVisibility();
         };
         window.LocationChanged += PlacementChanged;
         window.DpiChanged += (_, e) => PlacementChanged(window, e);
