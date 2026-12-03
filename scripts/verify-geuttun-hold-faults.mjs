@@ -8,7 +8,8 @@
 //   2. nothing only this device has disappears without the user's agreement;
 //   3. while held copies are unanswered, a question for them is shown again after a start;
 //   4. [지우기] applies only to what the reset shown in the question (or an earlier one) held;
-//   5. a retry neither duplicates nor drops anything.
+//   5. a retry neither duplicates nor drops anything;
+//   6. distinct copies held under one reset and key never overwrite each other.
 //   node scripts/verify-geuttun-hold-faults.mjs        (SOURCE_ROOT=<older checkout> to run the same matrix on older code)
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -207,10 +208,12 @@ const OLD = ['OLD-sticky', 'OLD-draft', 'OLD-memo-edit', 'OLD-calc', 'OLD-todo',
 const NEW = ['NEW-draft'];
 
 /** Runs [step] until it finishes, as the app would by starting again; checks nothing was lost meanwhile. */
-async function retried(label, step, done) {
+async function retried(label, step, done, betweenAttempts) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try { await step(); } catch (error) { if (!(error instanceof InjectedFault) && !/injected|aborted|정리하지/.test(String(error?.message))) throw error; }
     if (await done()) return;
+    // The app keeps running between a failed pass and the next start (it may write new copies meanwhile).
+    await betweenAttempts?.();
     await start();
     if (await done()) return;
   }
@@ -245,11 +248,26 @@ async function scenario(failAt) {
   fault.failAt = failAt;
   const tag = `(write ${failAt || 'none'} fails)`;
 
-  // The first reset: found at start.
+  // The first reset: found at start. When a pass fails (for example its generation write), the app writes a new to-do
+  // journal and a new draft before the next start, which holds them under the same reset: Codex recheck of 16732e9
+  // (item 1) — distinct copies held under one reset and key must all stay (invariant 6).
   server.resetAt = R1;
-  await retried('first reset ' + tag, () => guard.applyGeuttunResetOnOpen(uid), async () => guard.readSeen(uid) === R1);
-  checkUnreadable('first reset ' + tag, OLD);
-  checkKept('first reset ' + tag, OLD);
+  const firstHeld = [...OLD];
+  await retried('first reset ' + tag, () => guard.applyGeuttunResetOnOpen(uid), async () => guard.readSeen(uid) === R1, async () => {
+    // Only where the original was already moved (the app writes a new journal or draft, it does not replace one).
+    const todos = globalThis.indexedDB.databases.get('geuttun-desktop-todos')?.get('owners');
+    if (!firstHeld.includes('LATE-todo') && todos && !todos.has(`account:${uid}`)) {
+      globalThis.indexedDB.seed('geuttun-desktop-todos', 'owners', `account:${uid}`, { pending: [{ change: 'LATE-todo' }], conflicts: [] });
+      firstHeld.push('LATE-todo');
+    }
+    const draft = `geuttun-memo-draft:v1:${enc}:m1`;
+    if (!firstHeld.includes('LATE-draft') && globalThis.localStorage.getItem(draft) === null) {
+      globalThis.localStorage.map.set(draft, 'LATE-draft');
+      firstHeld.push('LATE-draft');
+    }
+  });
+  checkUnreadable('first reset ' + tag, firstHeld);
+  checkKept('first reset ' + tag, firstHeld);
   assert.equal(globalThis.localStorage.getItem(`geuttun-todo:v1:${enc}:tasks`), null, 'the server copy is replaced');
   const first = await checkAsked('first reset ' + tag, R1);
 
@@ -257,8 +275,8 @@ async function scenario(failAt) {
   globalThis.localStorage.map.set(`geuttun-memo-draft:v1:${enc}:m9`, 'NEW-draft');
   server.resetAt = R2;
   await retried('second reset ' + tag, () => guard.applyGeuttunResetOnOpen(uid), async () => guard.readSeen(uid) === R2);
-  checkUnreadable('second reset ' + tag, [...OLD, ...NEW]);
-  checkKept('second reset ' + tag, [...OLD, ...NEW]);
+  checkUnreadable('second reset ' + tag, [...firstHeld, ...NEW]);
+  checkKept('second reset ' + tag, [...firstHeld, ...NEW]);
   await checkAsked('second reset ' + tag, R2);
 
   // [지우기] on the question that was on screen (the first reset): only the first reset's copies go.
@@ -268,7 +286,7 @@ async function scenario(failAt) {
     });
     if (result.failed.length) throw new InjectedFault('clear failed');
     questions.forgetDeletedAccount(uid, 'geuttun', undefined, first);
-  }, async () => OLD.every((marker) => where(marker).length === 0));
+  }, async () => firstHeld.every((marker) => where(marker).length === 0));
   checkKept('after [지우기] ' + tag, NEW);
   checkUnreadable('after [지우기] ' + tag, NEW);
   const left = await checkAsked('after [지우기] ' + tag, R2);
@@ -306,5 +324,54 @@ for (let failAt = 1; failAt <= total; failAt += 1) {
 const failures = results.filter(([, outcome]) => outcome !== 'ok');
 console.log(`Fault matrix: a clean run and ${total} runs that each fail one write; ${results.length - failures.length} of ${results.length} kept every invariant`);
 for (const [failAt, outcome] of failures) console.error(`FAIL write ${failAt}: ${outcome}`);
-if (failures.length) process.exit(1);
-console.log('PASS 그뚠 hold under failure: held and older copies never readable, nothing lost or duplicated, questions come back, [지우기] limited to the shown reset, [남겨 두기] renewed only by a newer reset');
+if (!failures.length) console.log('PASS 그뚠 hold under failure: held and older copies never readable, nothing lost or duplicated, questions come back, [지우기] limited to the shown reset, [남겨 두기] renewed only by a newer reset');
+
+// ---- Codex recheck of 16732e9: distinct held copies are never overwritten ------------------------------------------
+let distinctFailed = false;
+async function check(name, run) {
+  try {
+    await run();
+    console.log('PASS ' + name);
+  } catch (error) {
+    distinctFailed = true;
+    console.error('FAIL ' + name + ': ' + String(error.message).split(String.fromCharCode(10))[0]);
+  }
+}
+
+await check('IndexedDB: a later to-do journal held under the same reset and key keeps the earlier one; holding again adds nothing; [지우기] clears both', async () => {
+  seed();
+  server.resetAt = R1;
+  // The generation write of the first pass failed, so the real reset function runs again over a newer journal.
+  await local.holdForReset(uid, R1);
+  globalThis.indexedDB.seed('geuttun-desktop-todos', 'owners', `account:${uid}`, { pending: [{ change: 'LATE-todo' }], conflicts: [] });
+  await local.holdForReset(uid, R1);
+  for (const marker of ['OLD-todo', 'LATE-todo']) assert.equal(where(marker).filter((key) => !readable(key)).length, 1, `${marker} held once`);
+  await local.holdForReset(uid, R1);
+  assert.equal(where('OLD-todo').length + where('LATE-todo').length, 2, 'no duplicate');
+  assert.ok((await local.heldInventory()).get(uid).count >= OLD.length + 1, 'every held copy is counted');
+  assert.deepEqual((await local.clearHeld(uid, R1)).failed, []);
+  for (const marker of ['OLD-todo', 'LATE-todo', ...OLD]) assert.equal(where(marker).length, 0, `${marker} cleared`);
+});
+
+await check('stale tabs: different calculator copies of two tabs both stay; the same copy written again is stored once; [지우기] clears them', async () => {
+  seed();
+  writeGuard.resetPageFenceForTests();
+  writeGuard.enablePageFence();
+  writeGuard.pinPage(uid);
+  globalThis.localStorage.map.set(`geuttun-reset-seen:v1:${enc}`, String(R1));
+  try {
+    local.setDeviceLocal(uid, `propig:calculator:${uid}:v1`, 'TAB-ONE');
+    local.setDeviceLocal(uid, `propig:calculator:${uid}:v1`, 'TAB-TWO');
+    local.setDeviceLocal(uid, `propig:calculator:${uid}:v1`, 'TAB-ONE');
+    for (const marker of ['TAB-ONE', 'TAB-TWO']) assert.deepEqual(where(marker).filter(readable), [], `${marker} not readable`);
+    assert.equal(where('TAB-ONE').length, 1, 'the same copy written again is stored once');
+    assert.equal(where('TAB-TWO').length, 1, 'a different copy is kept, not overwritten');
+    assert.ok((await local.heldInventory()).get(uid).count >= 2, 'both copies are counted');
+    assert.deepEqual((await local.clearHeld(uid, R1)).failed, []);
+    for (const marker of ['TAB-ONE', 'TAB-TWO']) assert.equal(where(marker).length, 0, `${marker} cleared`);
+  } finally {
+    writeGuard.resetPageFenceForTests();
+  }
+});
+
+if (failures.length || distinctFailed) process.exit(1);

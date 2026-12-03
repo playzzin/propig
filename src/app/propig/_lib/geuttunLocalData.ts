@@ -234,15 +234,30 @@ function todoRecordIsLocal(value: unknown): boolean {
 export type HoldResult = { removed: number; held: number; failed: string[] };
 
 /** Moves one record to its held key when [keep] says so, else deletes it; one transaction. */
+/**
+ * Moves one record to its held key when [keep] says so, else deletes it; one transaction (a retry after a failure
+ * finds the original again, never a half move). A copy already held under that reset and key (an earlier record of
+ * the same reset, held by a pass whose generation write failed) is never replaced: the new one gets the next free
+ * `~n` key, so different held copies all stay.
+ */
 function holdRecord({ database, store, key }: IdbRecord, resetAt: number, keep: (value: unknown) => boolean): Promise<'held' | 'removed' | 'none'> {
   return withStore<'held' | 'removed' | 'none'>(database, store, 'readwrite', (objects, done) => {
     const read = objects.get(key);
     read.onsuccess = () => {
       if (read.result === undefined) return done('none');
-      const held = keep(read.result);
-      if (held) objects.put(read.result, heldRecordKey(resetAt, key));
-      objects.delete(key);
-      done(held ? 'held' : 'removed');
+      if (!keep(read.result)) {
+        objects.delete(key);
+        return done('removed');
+      }
+      const names = objects.getAllKeys();
+      names.onsuccess = () => {
+        const taken = new Set(names.result.map(String));
+        let target = heldRecordKey(resetAt, key);
+        for (let copy = 2; taken.has(target); copy += 1) target = `${heldRecordKey(resetAt, key)}~${copy}`;
+        objects.put(read.result, target);
+        objects.delete(key);
+        done('held');
+      };
     };
   }, 'none');
 }
@@ -401,9 +416,21 @@ export function setDeviceLocal(uid: string | null, key: string, value: string) {
   // The page's storage (the callers wrote window.localStorage before this helper existed).
   const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : localStorage;
   const reset = uid ? newestKnownReset(uid) : null;
-  // Its own held key ("stale:"), so it never overwrites the copy the reset itself held.
-  if (uid && reset !== null && pageIsStale(uid)) storage.setItem(heldKey(uid, reset, 'stale:' + key), value);
+  // Its own held key per value ("stale:<hash>:"): it never overwrites the copy the reset itself held, two stale tabs
+  // (or two states of one tab) never overwrite each other, and writing the same value again lands on the same key.
+  if (uid && reset !== null && pageIsStale(uid)) storage.setItem(heldKey(uid, reset, `stale:${valueHash(value)}:${key}`), value);
   else storage.setItem(key, value);
+}
+
+/** A short content hash for held keys (two 32-bit FNV-1a rounds); not a security measure. */
+export function valueHash(value: string): string {
+  let a = 0x811c9dc5, b = 0x01000193 ^ value.length;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    a = Math.imul(a ^ code, 0x01000193) >>> 0;
+    b = Math.imul(b ^ code, 0x5bd1e995) >>> 0;
+  }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
 }
 
 export type HeldInventory = Map<string, { count: number; newest: number }>;

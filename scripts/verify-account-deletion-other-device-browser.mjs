@@ -367,6 +367,11 @@ try {
     const expression = tab2.getByLabel('계산식');
     await expression.waitFor({ timeout: 120_000 });
     await tab2.waitForFunction(() => document.querySelector('[aria-label="계산식"]')?.value === '12+30', null, { timeout: 60_000 });
+    // A third tab with the calculator open too (Codex recheck of 16732e9, item 2: two stale tabs, two different copies).
+    const tab3 = await context.newPage();
+    tab3.on('pageerror', error => errors.push(error.message));
+    await tab3.goto(`${baseUrl}/propig/calculator`, { waitUntil: 'domcontentloaded', timeout: 180_000 });
+    await tab3.waitForFunction(() => document.querySelector('[aria-label="계산식"]')?.value === '12+30', null, { timeout: 120_000 });
     // An offline calculation this browser never confirmed to the account.
     await tab2.evaluate(uid => localStorage.setItem(`propig:calculator:${uid}:v1`, JSON.stringify({ expression: 'OFFLINE-ONLY', geuttunConfirmed: false })), calc.uid);
 
@@ -380,7 +385,14 @@ try {
 
     // Tab 2 still shows the old records and edits them: the save is refused, nothing reaches the account.
     await expression.fill('12+30+1');
+    await tab3.getByLabel('계산식').fill('12+30+2');
     await tab2.waitForTimeout(5_000);
+    // Both stale tabs' copies are held side by side; neither overwrote the other.
+    const staleCopies = await page.evaluate(uid => Object.entries(localStorage)
+      .filter(([key]) => key.startsWith(`geuttun-held:v1:${encodeURIComponent(uid)}:`) && key.includes(':stale:'))
+      .map(([, value]) => value), calc.uid);
+    assert.ok(staleCopies.some(value => value.includes('12+30+1')) && staleCopies.some(value => value.includes('12+30+2')),
+      `both stale tabs' copies are held: ${JSON.stringify(staleCopies)}`);
     const doc = await db.collection('users').doc(calc.uid).collection('propigCalculator').doc('workspace').get();
     assert.equal(doc.exists, false, `the deleted calculator records stay deleted: ${JSON.stringify(doc.data())}`);
     assert.ok(await tab2.getByText('새로 고침', { exact: false }).first().isVisible().catch(() => false)
@@ -388,7 +400,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS 그뚠 only, open tab: a calculator tab opened before the reset cannot write the deleted records back (refused before and inside the transaction); its unconfirmed offline copy is held, not dropped');
+  console.log('PASS 그뚠 only, open tabs: calculator tabs opened before the reset cannot write the deleted records back (refused before and inside the transaction); the unconfirmed offline copy and the different copies of both stale tabs are held, none overwritten');
 } finally {
   await browser.close();
 }
