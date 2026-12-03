@@ -34,7 +34,6 @@ internal static class WidgetPresentation
 
     internal static Size DefaultSize(WidgetEntry entry) => entry.Id switch
     {
-        "habit" => new(320, 478),
         "memo" or "memo-note" => new(338, 418),
         "todo" => new(330, 430),
         "clock" => new(560, 292),
@@ -85,7 +84,6 @@ internal static class WidgetPresentation
         "memo" => [new("memo-body", "본문 미리보기"), new("memo-checklist", "체크리스트 진행률"), new("memo-pin", "목록에서 메모 고정 버튼 표시")],
         "memo-note" => [new("memo-editor-color", "메모 색상 선택"), new("memo-editor-status", "저장 상태")],
         "todo" => [new("todo-date", "오늘 날짜"), new("todo-completed", "완료한 할 일"), new("todo-anytime", "상시 할 일"), new("todo-details", "할 일 목록에 시간·분류 표시")],
-        "habit" => [new("progress", "완료 진행 막대"), new("navigation", "날짜와 보기 전환"), new("habit-completed", "완료한 습관")],
         "system" => [new("motherboard", "메인보드"), new("memory", "메모리"), new("memory-details", "RAM 종류·용량·속도"),
             new("thermal-cards", "CPU·GPU 온도 카드"), new("cpu", "CPU"), new("gpu", "GPU"),
             new("usage-history", "최근 30회 사용량 그래프"), new("commit", "커밋 메모리"),
@@ -103,7 +101,6 @@ internal static class WidgetPresentation
         "sticky-notes" => [new("counts", "메모 개수"), new("shortcut", "단축키 안내")],
         "todo-planner" => [new("summary", "현재 보기 요약"), new("progress", "완료율 막대")],
         "habit-daily" => [new("metadata", "기록 방식과 목표")],
-        "bucket" => [new("dates", "항목별 날짜"), new("progress", "목표 달성률 막대")],
         "calculator" => [new("result", "마지막 계산 결과")],
         "bookmarks" => [new("view-switch", "목록·카드 보기 전환")],
         "guide" => [new("mobile", "휴대폰 위젯 안내"), new("features", "위젯과 연결 기능")],

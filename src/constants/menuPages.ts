@@ -7,7 +7,6 @@ export interface MenuPageOption {
 }
 
 export const MENU_PAGE_OPTIONS: MenuPageOption[] = [
-  { path: '/bucket-list', label: '버킷리스트', group: '관리', icon: 'bullseye', keywords: ['bucket list', 'goals', 'wishlist'] },
   { path: '/admin', label: '관리 홈', group: '관리', icon: 'shield-halved', keywords: ['dashboard', 'home'] },
   { path: '/blog', label: '블로그 대시보드', group: '블로그', icon: 'pen-nib', keywords: ['blog', 'dashboard', 'content'] },
   { path: '/', label: '사이트 홈', group: '공통', icon: 'house', keywords: ['site home', 'main'] },

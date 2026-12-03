@@ -30,7 +30,7 @@ internal sealed class WidgetSettings
     internal WidgetSettings(WidgetEntry entry, Action<Size> resize, Action<int> scale,
         Action<string, bool> setPart, Action<string>? selectSystemView, Action resetDisplay,
         Action<Func<WidgetWindowOptions, WidgetWindowOptions>> setWindow,
-        Action show, Action? chooseHabits)
+        Action show)
     {
         Entry = entry;
         Window = new ProPigWindow(entry.Label + " · 위젯 설정", 400, 550, "위젯 설정")
@@ -73,13 +73,6 @@ internal sealed class WidgetSettings
             memoryHelp.Margin = new Thickness(24, 0, 0, 6);
         }
         foreach (var part in WidgetPresentation.Parts(entry.Id)) AddPart(display, part);
-        if (chooseHabits != null)
-        {
-            var select = new Button { Content = "표시할 습관 선택…", HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 5, 0, 0), Style = (Style)Window.FindResource("HabitButton") };
-            select.Click += (_, _) => { Window.Close(); chooseHabits(); };
-            display.Children.Add(select);
-        }
 
         alwaysOnTop = Check("항상 위", value => setWindow(options => options with { AlwaysOnTop = value }));
         lockPosition = Check("이동·크기 잠금", value => setWindow(options => options with { LockPosition = value }));

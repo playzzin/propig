@@ -1,8 +1,8 @@
 import type { MenuItem } from '@/types/menu';
 
-export type PropigStoreAppId = 'memos' | 'habit' | 'bucket' | 'todo' | 'calculator' | 'pc-widgets' | 'market' | 'finance';
+export type PropigStoreAppId = 'memos' | 'habit' | 'todo' | 'calculator' | 'pc-widgets' | 'market' | 'finance';
 export type PropigStoreAppStatus = 'available' | 'planned';
-export type PropigWidgetId = 'memo' | 'habit' | 'bucket' | 'todo' | 'market';
+export type PropigWidgetId = 'memo' | 'habit' | 'todo' | 'market';
 
 export interface PropigStoreApp {
   id: PropigStoreAppId;
@@ -52,20 +52,6 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'HABIT',
     status: 'available',
     widgetId: 'habit',
-  },
-  {
-    id: 'bucket',
-    title: '버킷리스트',
-    shortTitle: '버킷',
-    summary: '언젠가 할 목표를 날짜와 상태로 추적합니다.',
-    description: '장기 목표, 진행 상태, 목표일을 한곳에서 관리합니다.',
-    path: '/bucket-list',
-    menuItemId: 'shop-bucket-list',
-    icon: 'bullseye',
-    color: '#f59e0b',
-    badge: 'GOAL',
-    status: 'available',
-    widgetId: 'bucket',
   },
   {
     id: 'todo',
@@ -138,7 +124,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
 export const PROPIG_AVAILABLE_STORE_APPS = PROPIG_STORE_APPS.filter((app) => app.status === 'available');
 export const PROPIG_AVAILABLE_STORE_APP_IDS = PROPIG_AVAILABLE_STORE_APPS.map((app) => app.id);
 export const DEFAULT_PROPIG_INSTALLED_APP_IDS: PropigStoreAppId[] = ['memos'];
-export const PROPIG_WIDGET_IDS: PropigWidgetId[] = ['memo', 'habit', 'bucket', 'todo', 'market'];
+export const PROPIG_WIDGET_IDS: PropigWidgetId[] = ['memo', 'habit', 'todo', 'market'];
 
 export const PROPIG_STORE_PAGE_MENU_ITEM: MenuItem = {
   id: 'shop-store',

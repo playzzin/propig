@@ -150,35 +150,61 @@ internal static partial class WidgetSessionChecks
         foreach (var (id, view, path) in WidgetEntry.HabitViews)
         {
             var byId = WidgetEntry.ById(id);
-            Check(byId?.Canonical == habit && byId.HabitView == view && byId.Id == habit.Id && WidgetEntry.IsHabitView(view) &&
+            Check(byId?.Canonical == habit && byId.HabitView == view && byId.Id == habit.Id && WidgetEntry.IsHabitView(view) && !byId.CanOpen(null) &&
                 WidgetEntry.ForMenu(path) == byId && WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + path + "/") == byId &&
                 PcWidgetWindows.FromCommandLine(["propig-widgets:" + id]) == id,
                 "A former habit window ID or path opens the habit tracker on its view: " + id);
         }
+        Check(WidgetEntry.ById("habit") is { HabitView: "daily" } today && today.Canonical == habit && today.CanOpen(null) &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:habit"]) == "habit",
+            "An old Today Habit link still opens the tracker.");
         Check(WidgetEntry.ById(habit.Id) == habit && habit.HabitView == null && WidgetEntry.IsHabitView("daily") &&
             !WidgetEntry.IsHabitView("habit-stats") && !WidgetEntry.IsHabitView(null), "Only the four habit views are accepted.");
+        var oldAccountViewInGuestLayout = new WidgetSelection { GuestWidgets = ["habit-stats"] };
+        oldAccountViewInGuestLayout.MergeLegacyHabitWindows();
+        Check(!WidgetEntry.ToRestore(oldAccountViewInGuestLayout, null).Any(),
+            "An old account-only view cannot reopen as a guest window.");
 
         var legacy = new DesktopLayout
         {
-            GuestWidgets = ["habit-manual"],
-            OpenWidgets = { [FixtureUid] = ["habit-stats", "habit-manual", "memo"] },
-            Placements = { ["habit-manage"] = new() { Left = 10, Top = 20, Width = 700, Height = 500 }, ["habit-daily"] = new() },
+            GuestWidgets = ["habit"],
+            OpenWidgets = { [FixtureUid] = ["habit", "habit-stats", "habit-manual", "memo"] },
+            Placements =
+            {
+                ["habit"] = new() { Left = 10, Top = 20, Width = 700, Height = 500, ScalePercent = 85,
+                    Window = new(AlwaysOnTop: true, LockPosition: true), HiddenParts = ["habit-completed"] },
+                ["habit-manage"] = new() { Width = 900, Height = 600 },
+                ["habit-daily"] = new(),
+            },
         };
         legacy.MergeLegacyHabitLayout();
         var merged = legacy.Placement(habit.Id);
         Check(legacy.OpenWidgets[FixtureUid].SetEquals(["habit-daily", "memo"]) && legacy.GuestWidgets.SetEquals(["habit-daily"]) &&
             WidgetEntry.ToRestore(legacy, FixtureUid).Count(entry => entry == habit) == 1 &&
-            merged is { Left: 10, Top: 20, Width: 700, Height: 500 } && !ReferenceEquals(merged, legacy.Placements["habit-manage"]) &&
-            legacy.Placements.ContainsKey("habit-manage"),
+            merged is { Left: 10, Top: 20, Width: 700, Height: 500, ScalePercent: 85,
+                Window: { AlwaysOnTop: true, LockPosition: true } } && !merged.IsVisible("habit-completed") &&
+            !ReferenceEquals(merged, legacy.Placements["habit"]) && legacy.Placements.ContainsKey("habit-manage"),
             "Separate habit windows from an older layout restore once as the habit tracker at their saved position.");
         var own = new DesktopLayout
         {
-            OpenWidgets = { [FixtureUid] = ["habit-daily", "habit-stats"] },
-            Placements = { ["habit-daily"] = new() { Width = 300, Height = 200 }, ["habit-stats"] = new() { Width = 900, Height = 600 } },
+            OpenWidgets = { [FixtureUid] = ["habit-daily", "habit"] },
+            Placements = { ["habit-daily"] = new() { Window = new(OpacityPercent: 85) }, ["habit"] = new() { Width = 900, Height = 600 } },
         };
         own.MergeLegacyHabitLayout();
-        Check(own.OpenWidgets[FixtureUid].SetEquals(["habit-daily"]) && own.Placements["habit-daily"].Width == 300,
-            "The habit tracker keeps its own saved position over a former habit window.");
+        Check(own.OpenWidgets[FixtureUid].SetEquals(["habit-daily"]) &&
+            own.Placements["habit-daily"] is { Width: 900, Height: 600, Window.OpacityPercent: 85 },
+            "The habit tracker keeps its own options and fills missing size from the old Today Habit window.");
+
+        own.SetRemotePlacement(FixtureUid, "habit", new() { Width = 800, Height = 600, Window = new(AlwaysOnTop: true) });
+        own.MergeLegacyHabitLayout();
+        Check(own.FindPlacement(FixtureUid, "habit-daily") == own.Placements["habit-daily"],
+            "A scoped legacy copy must not replace the existing tracker settings.");
+        legacy.SetRemotePlacement(FixtureUid, "habit-daily", new() { Width = 500, Height = 600, ScalePercent = 115 });
+        legacy.SetRemotePlacement(FixtureUid, "habit-stats", new() { Left = 30, Top = 40, Width = 850, Height = 650, ScalePercent = 140 });
+        legacy.MergeLegacyHabitLayout();
+        Check(legacy.FindPlacement(FixtureUid, "habit-daily") is { Left: 30, Top: 40, Width: 500, Height: 600, ScalePercent: 115 } &&
+            legacy.FindPlacement("other", "habit-daily")?.Width == 700,
+            "An existing account tracker fills its missing position while preserving its size and scale without changing the shared placement.");
 
         // Options move without a size: a former window saved only at 135% opens the habit tracker at 135%.
         var scaleOnly = new DesktopLayout { Placements = { ["habit-stats"] = new() { ScalePercent = 135, Window = new(OpacityPercent: 80) } } };
@@ -195,13 +221,26 @@ internal static partial class WidgetSessionChecks
         Check(ownScale.Placements["habit-daily"] is { ScalePercent: 125, Left: 30, Top: 40, Width: 700, Height: 500, Window.AlwaysOnTop: false } &&
             ownScale.Placements["habit-stats"].ScalePercent == 90,
             "Habit layout migration: the habit tracker keeps its own scale and options and takes only the former position and size.");
+        var ownPosition = new DesktopLayout
+        {
+            Placements =
+            {
+                ["habit-daily"] = new() { Left = 10, Top = 20, Width = 650, MonitorAnchor = new("saved-display", 10, 20) },
+                ["habit"] = new() { ScalePercent = 90 },
+                ["habit-manage"] = new() { Left = 30, Top = 40, Width = 700, Height = 500 },
+            },
+        };
+        ownPosition.MergeLegacyHabitLayout();
+        Check(ownPosition.Placements["habit-daily"] is
+            { Left: 10, Top: 20, MonitorAnchor.Device: "saved-display", Width: 650, Height: 500, ScalePercent: 100 },
+            "An existing position, monitor anchor and width survive when only the height is inherited.");
         var remote = new DesktopLayout();
-        remote.SetRemotePlacement(FixtureUid, "habit-manual", new() { ScalePercent = 110 });
+        remote.SetRemotePlacement(FixtureUid, "habit", new() { ScalePercent = 110 });
         remote.MergeLegacyHabitLayout();
         remote.MergeLegacyHabitLayout(); // runs on every read; a second pass changes nothing
         Check(remote.FindPlacement(FixtureUid, "habit-daily") is { ScalePercent: 110, Width: null } &&
             !WidgetEntry.MergeLegacyHabitPlacements(scaleOnly.Placements) && !WidgetEntry.MergeLegacyHabitPlacements(ownScale.Placements),
-            "Habit layout migration: account placements migrate too, and repeating the merge changes nothing.");
+            "A scale-only Today Habit layout stays in its account scope and repeating migration changes nothing.");
 
         // Each saved axis of the habit window is kept; only missing axes come from a former window. Both the shared
         // placements and an account's placements.
@@ -226,11 +265,14 @@ internal static partial class WidgetSessionChecks
             Check(Merged(("habit-stats", FormerPositionHeight())) is { Left: 50, Top: 60, Height: 410, Width: null },
                 "Habit layout axes (" + scope + "): a former window's position and height move without a width.");
             // A former window with the whole rectangle wins over an earlier partial one, so the axes come from one rectangle.
-            var absolute = new ControlAbsolute(200, 210, 640, 480);
-            Check(Merged(("habit-stats", new() { Left = 5, Top = 5, Width = 300 }),
-                    ("habit-manage", new() { Left = 200, Top = 210, Width = 640, Height = 480, ControlAbsolute = absolute })) is
-                { Left: 200, Top: 210, Width: 640, Height: 480 } whole && whole.ControlAbsolute == absolute,
-                "Habit layout axes (" + scope + "): a former window with a whole rectangle is preferred, with its control rectangle.");
+            var absolute = new ControlAbsolute(305, 410, 650, 365);
+            foreach (var partialId in new[] { "habit", "habit-stats" })
+            {
+                Check(Merged((partialId, new() { Left = 5, Top = 5, Width = 300 }),
+                        ("habit-manage", new() { Left = 305, Top = 410, Width = 650, Height = 365, ControlAbsolute = absolute })) is
+                    { Left: 305, Top: 410, Width: 650, Height: 365 } whole && whole.ControlAbsolute == absolute,
+                    $"Habit layout axes ({scope}, {partialId}): a former window with a whole rectangle is preferred, with its control rectangle.");
+            }
         }
 
         // An explicit menu link to /habit-tracker selects 기록 in an open habit window; the tray and widget list keep the view.
@@ -243,10 +285,22 @@ internal static partial class WidgetSessionChecks
 
         var presets = JsonSerializer.SerializeToElement(new Dictionary<string, WidgetLayoutPreset[]>
         {
-            ["profile"] = [new("습관 작업", new() { ["habit-stats"] = new(1, 2, 640, 480, null) })],
+            ["profile"] =
+            [
+                new("습관 작업", new() { ["habit"] = new(1, 2, 640, 480, null, 115), ["habit-stats"] = new(20, 30, 800, 500, null) }),
+                new("트래커 우선", new()
+                {
+                    ["habit"] = new(20, 30, 800, 500, null, 90),
+                    ["habit-stats"] = new(30, 40, 800, 500, null, 110),
+                    ["habit-daily"] = new(1, 2, 640, 480, null, 125),
+                }),
+            ],
         });
-        var preset = WidgetLayoutPreset.Read(presets, "profile").Single();
-        Check(preset.Windows.GetValueOrDefault("habit-daily") == preset.Windows["habit-stats"] && preset.CanApply(FixtureUid),
+        var migratedPresets = WidgetLayoutPreset.Read(presets, "profile");
+        var preset = migratedPresets[0];
+        Check(preset.Windows.GetValueOrDefault("habit-daily") == preset.Windows["habit"] && preset.CanApply(FixtureUid) &&
+            migratedPresets[1].Windows["habit-daily"] is { Left: 1, Top: 2, Width: 640, Height: 480, ScalePercent: 125 } &&
+            migratedPresets[1].CanApply(FixtureUid),
             "A preset saved with a former habit window places the habit tracker.");
     }
 
@@ -279,7 +333,7 @@ internal static partial class WidgetSessionChecks
         Check(WidgetEntry.ToRestore(signedIn, FixtureUid).SequenceEqual(all) && !WidgetEntry.ToRestore(signedIn, "other").Any(),
             "New menu windows must restore only for the same account.");
         Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
-            .SetEquals(["clock", "calendar", "market", "system", "dock", "mirabox", "mirabox-n4", "memo", "todo", "habit"]),
+            .SetEquals(["clock", "calendar", "market", "system", "dock", "mirabox", "mirabox-n4", "memo", "todo", "habit-daily"]),
             "Private menu windows must stay out of guest restore.");
         foreach (var panel in PcWidgetWindows.Panels)
         {
@@ -293,6 +347,9 @@ internal static partial class WidgetSessionChecks
             WidgetEntry.ForMenu("/propig/memos")?.Id == "memo-workspace" && WidgetEntry.ForMenu("/todo-list")?.Id == "todo-planner" &&
             WidgetEntry.ForMenu("/habit-tracker")?.Id == "habit-daily", "Detach the full menu without replacing its quick widget.");
         CheckHabitTrackerWindow();
+        Check(WidgetEntry.ById("bucket") == null && WidgetEntry.ForMenu("/bucket-list") == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:bucket"]) == null,
+            "The retired PC bucket widget has no catalog, protocol or detach target.");
         Check(WidgetEntry.ForMenu("/propig/pc-widgets", "dock/restart")?.Id == "system" &&
             WidgetEntry.FromDashboardUrl("https://example.com/todo-list") == null &&
             WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/admin") == null &&
@@ -350,7 +407,7 @@ internal static partial class WidgetSessionChecks
         var saved = store.ReadOrUpdate();
         Check(WidgetEntry.ToRestore(saved, "first").ToHashSet().SetEquals([system, clock]) &&
             !WidgetEntry.ToRestore(saved, "second").Any() && saved.Placement("calendar").Left == 123 &&
-            saved.Placement("habit").Width == 348, "Migrate active widgets and positions without activating a closed calendar.");
+            saved.Placement("habit-daily").Width == 348, "Migrate active widgets and positions without activating a closed calendar.");
 
         File.WriteAllText(legacy, "{}"); // An older running build saves its own preferences.
         using (var state = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "widget-state.json"))))
@@ -1099,7 +1156,7 @@ internal static partial class WidgetSessionChecks
         var layout = new WidgetLayoutStore(directory, null);
         foreach (var id in new[] { "memo", "todo", "habit", "system", "clock" })
         {
-            var entry = WidgetEntry.ById(id)!;
+            var entry = WidgetEntry.ById(id)!.Canonical;
             controller.ActivatePanel(id);
             var window = app.Windows.OfType<ProPigWindow>().Single(candidate => candidate.Title == $"그뚠뎃 {entry.Label} 위젯");
             Check(WidgetEntry.ToRestore(layout.ReadOrUpdate(), FixtureUid).Contains(entry), "The open widget must be marked for restore: " + id);
@@ -1622,7 +1679,7 @@ internal static partial class WidgetSessionChecks
 
     private static async Task CheckGuestPersonalWindows(Application app, HabitApp controller)
     {
-        const string habitsTitle = "그뚠뎃 오늘 습관 위젯";
+        const string habitsTitle = "그뚠뎃 습관 트래커 위젯";
         foreach (var (entry, title) in new[] { ("memo", GuestMemoTitle), ("todo", GuestTodoTitle), ("habit", habitsTitle) })
         {
             controller.ActivatePanel(entry);
@@ -1868,8 +1925,8 @@ internal static partial class WidgetSessionChecks
             if (account)
             {
                 var everyday = listed.Where(entry => entry.Category == "바탕화면 위젯 · 빠른 기록과 계획").ToArray();
-                Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo", "bucket", "memo", "habit"]),
-                    "The Windows catalog must put the four everyday widgets first.");
+                Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo", "memo"]),
+                    "The Windows catalog must list the everyday widgets in order.");
                 foreach (var entry in everyday)
                 {
                     var everydayRow = list.Items.Cast<ListBoxItem>().Single(item => Equals(item.Tag, entry));
@@ -2055,16 +2112,10 @@ internal static partial class WidgetSessionChecks
                     Click(Item(entry.Label));
                     var window = Find($"그뚠뎃 {entry.Label} 위젯");
                     Check(window is { IsVisible: true } && new WindowInteropHelper(window).Handle != 0, "No desktop window for " + entry.Id);
-                    if (entry == WidgetEntry.Habit)
+                    if (entry == WidgetEntry.HabitTracker)
                     {
-                        window!.Width = 280;
-                        window.Height = 265;
-                        window.UpdateLayout();
-                        var viewport = (ScrollViewer)window.Content;
-                        Check(viewport.VerticalScrollBarVisibility == ScrollBarVisibility.Auto, "A short habit widget should scroll all controls.");
-                        window.Height = 520;
-                        window.UpdateLayout();
-                        Check(viewport.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled, "A tall habit widget should keep its header and footer in place.");
+                        controller.ActivatePanel("habit");
+                        Check(Find($"그뚠뎃 {entry.Label} 위젯") == window, "Old habit links must find the open tracker window.");
                     }
                     Click(Item(entry.Label));
                     Check(Find($"그뚠뎃 {entry.Label} 위젯") == window, "The main menu must find the same open window for " + entry.Id);
@@ -2446,10 +2497,10 @@ internal static partial class WidgetSessionChecks
                 controller.OpenMemoWindow(retained);
                 await WaitFor(RetainedConnected, "The reopened memo must reconnect before testing account teardown.");
                 controller.ActivatePanel("habit");
-                ((ProPigWindow)Find("그뚠뎃 오늘 습관 위젯")!).RequestClose();
+                ((ProPigWindow)Find("그뚠뎃 습관 트래커 위젯")!).RequestClose();
                 await WaitFor(() => Visuals<Button>(manager).Any(button => button.IsVisible &&
-                    AutomationProperties.GetName(button) == "오늘 습관 다시 열기"), "The replacement notice must be rendered.");
-                undo = NamedButton(manager, "오늘 습관 다시 열기");
+                    AutomationProperties.GetName(button) == "습관 트래커 다시 열기"), "The replacement notice must be rendered.");
+                undo = NamedButton(manager, "습관 트래커 다시 열기");
                 Check(undo.IsVisible, "A new explicit close must replace the expired action.");
                 await WaitFor(() => Visuals<Button>(main).Any(button => button.IsVisible && button.IsEnabled && Equals(button.Content, "로그아웃")),
                     "The account must finish refreshing before the user can sign out.");

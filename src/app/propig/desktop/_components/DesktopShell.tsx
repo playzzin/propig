@@ -22,7 +22,7 @@ const StickyNotesBoard = dynamic(() => import('@/components/StickyNotesBoard'), 
 const MarketDashboard = dynamic(() => import('@/app/propig/market/MarketDashboard'), { loading: LoadingScreen });
 
 type DesktopApp = 'habit' | 'memos' | 'todo' | 'market';
-type WebApp = 'bucket' | 'calculator' | 'pc-widgets';
+type WebApp = 'calculator' | 'pc-widgets';
 type DesktopWidget = 'habit' | 'memo' | 'todo' | 'market';
 type View = 'home' | 'store' | DesktopApp;
 
@@ -33,14 +33,14 @@ interface DesktopShellProps {
 }
 
 const WIDGET_LABELS: Record<DesktopWidget, string> = {
-  habit: '습관 위젯',
+  habit: '습관 트래커',
   memo: '메모 위젯',
   todo: '할일 위젯',
   market: '국내 증시 위젯',
 };
 
 function isWebApp(appId: PropigStoreAppId): appId is WebApp {
-  return appId === 'bucket' || appId === 'calculator' || appId === 'pc-widgets';
+  return appId === 'calculator' || appId === 'pc-widgets';
 }
 
 function desktopWidgetFor(app: PropigStoreApp | undefined): DesktopWidget | undefined {

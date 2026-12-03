@@ -10,7 +10,7 @@ export const kindLabels: Record<DeviceKind, string> = { windows: '그뚠뎃 · W
 
 // Widget IDs reported by 그뚠뎃 (apps/habit-windows WidgetEntry.All) and 그뚠앱 (WidgetKind.kt; adds summary).
 // habit-daily is the one habit tracker window (기록·통계·관리·설명서). habit-stats/manage/manual are reported only
-// by older 그뚠뎃 builds that opened them as separate windows.
+// by older 그뚠뎃 builds that opened them as separate windows. Android still uses habit for 오늘 습관.
 export const widgetLabels: Record<string, string> = {
   todo: '빠른 할 일', bucket: '버킷리스트', memo: '빠른 메모', habit: '오늘 습관', 'todo-planner': '할 일 일정표',
   'memo-workspace': '메모장', 'sticky-notes': '스티커 메모', 'habit-daily': '습관 트래커', 'habit-stats': '습관 통계',

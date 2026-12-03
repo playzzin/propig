@@ -536,21 +536,6 @@ if (args is ["--widget-native-usage"])
     WidgetSessionChecks.CheckNativeUsageWindows();
     return;
 }
-if (args is ["--widget-native-bucket"])
-{
-    WidgetSessionChecks.CheckNativeBucketWindows();
-    return;
-}
-if (args is ["--widget-bucket-on-desktop", var bucketPhase, var bucketProfile])
-{
-    WidgetSessionChecks.RunBucketOnDesktop(bucketPhase, bucketProfile);
-    return;
-}
-if (args is ["--widget-bucket-phase", var nativeBucketPhase, var nativeBucketProfile])
-{
-    WidgetSessionChecks.RunBucketPhase(nativeBucketPhase, nativeBucketProfile);
-    return;
-}
 if (args is ["--widget-todo-phase", var todoPhase, var todoProfile])
 {
     WidgetSessionChecks.RunNativeTodoPhase(todoPhase, todoProfile);
@@ -623,7 +608,6 @@ if (args.Length == 0)
     WidgetSessionChecks.CheckNativeCalendarWindows();
     WidgetSessionChecks.CheckNativeMarketWindows();
     WidgetSessionChecks.CheckNativeUsageWindows();
-    WidgetSessionChecks.CheckNativeBucketWindows();
 }
 WidgetSessionChecks.CheckPreferences();
 await WidgetLocalFirstChecks.Run();

@@ -14,8 +14,7 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace ProPig.Habits;
 
-// HabitStats, HabitManage and HabitManual no longer have windows (they are views of HabitDaily). The members stay so
-// stored values and the order of the later members do not change.
+// Keep the retired habit views and Bucket members so serialized layouts retain their original enum values.
 internal enum DesktopSurface
 {
     Workspace,

@@ -9,7 +9,6 @@ namespace ProPig.Habits;
 
 internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surface, string? MenuPath = null, string? HabitView = null)
 {
-    internal static readonly WidgetEntry Habit = new("habit", "오늘 습관", null);
     // 기록·통계·관리·설명서는 습관 트래커 창 하나 안의 보기다. 창과 배치 키는 habit-daily 하나다.
     internal static readonly WidgetEntry HabitTracker = new("habit-daily", "습관 트래커", DesktopSurface.HabitDaily, "/habit-tracker");
     // Former separate habit windows. Deep links, saved layouts, presets and older device requests can still name these
@@ -20,7 +19,9 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         ("habit-manage", "manage", "/habit-tracker/manage"),
         ("habit-manual", "manual", "/habit-tracker/manual"),
     ];
-    internal static bool IsLegacyHabitId(string? id) => HabitViews.Any(view => view.Id == id);
+    internal const string LegacyTodayHabitId = "habit";
+    internal const string RetiredBucketId = "bucket";
+    internal static bool IsLegacyHabitId(string? id) => id == LegacyTodayHabitId || HabitViews.Any(view => view.Id == id);
     internal static bool IsHabitView(string? view) => view == "daily" || HabitViews.Any(item => item.View == view);
     internal WidgetEntry Canonical => HabitView == null ? this : this with { HabitView = null };
     private static WidgetEntry? LegacyHabit(Func<(string Id, string View, string Path), bool> match) =>
@@ -30,9 +31,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal string OpenActionLabel(bool open) => Label + (open ? " · 창 찾기" : " · 열기");
     internal static readonly WidgetEntry[] All = [
         new("todo", "빠른 할 일", DesktopSurface.Todo),
-        new("bucket", "버킷리스트", DesktopSurface.Bucket, "/bucket-list"),
         new("memo", "빠른 메모", DesktopSurface.Memo),
-        Habit,
         new("todo-planner", "할 일 일정표 전체 보기", DesktopSurface.TodoPlanner, "/todo-list"),
         new("memo-workspace", "메모장 전체 보기", DesktopSurface.MemoWorkspace, "/propig/memos"),
         new("sticky-notes", "스티커 메모", DesktopSurface.StickyNotes, "/sticky-notes"),
@@ -47,9 +46,9 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     ];
 
     internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
-    internal bool IsFullScreenTool => UsesMenuPage && Id != "bucket";
+    internal bool IsFullScreenTool => UsesMenuPage;
     internal string Category => IsFullScreenTool ? "전체 화면 도구"
-        : Id is "todo" or "bucket" or "memo" or "habit" ? "바탕화면 위젯 · 빠른 기록과 계획" : "바탕화면 위젯 · PC와 생활 정보";
+        : Id is "todo" or "memo" ? "바탕화면 위젯 · 빠른 기록과 계획" : "바탕화면 위젯 · PC와 생활 정보";
 
     internal static string SearchText(string value) => string.Concat(value.Where(c => !char.IsWhiteSpace(c)));
 
@@ -65,10 +64,12 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             _ => []
         }).Any(alias => alias.Contains(query, StringComparison.OrdinalIgnoreCase));
 
-    internal static WidgetEntry? ById(string? id) => All.FirstOrDefault(entry => entry.Id == id) ?? LegacyHabit(view => view.Id == id);
+    internal static WidgetEntry? ById(string? id) => id == LegacyTodayHabitId ? HabitTracker with { HabitView = "daily" } :
+        All.FirstOrDefault(entry => entry.Id == id) ?? LegacyHabit(view => view.Id == id);
     internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) ||
-        this == Habit || Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
+        Id == HabitTracker.Id && HabitView is null or "daily" ||
+        Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
 
     internal static WidgetEntry? ForMenu(string path, string? pcPanel = null)
     {
@@ -101,7 +102,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     }
 
     private static IEnumerable<T> LegacyHabitValues<T>(Dictionary<string, T> values) where T : class =>
-        HabitViews.Select(view => values.GetValueOrDefault(view.Id)).OfType<T>();
+        HabitViews.Select(view => view.Id).Prepend(LegacyTodayHabitId)
+            .Select(id => values.GetValueOrDefault(id)).OfType<T>();
 
     internal static bool HasConfiguredHabitPlacement(DesktopWidgetPlacement? placement) =>
         placement != null &&

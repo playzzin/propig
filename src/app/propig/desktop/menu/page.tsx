@@ -15,7 +15,6 @@ const Dashboard = lazy(() => import('@/components/propig/PropigDashboard'));
 const Store = lazy(() => import('@/components/propig/PropigStore'));
 const MemoWorkspace = lazy(() => import('../../memos/page'));
 const TodoPlanner = lazy(() => import('@/components/todo-list/TodoListApp'));
-const BucketList = lazy(() => import('@/app/bucket-list/page'));
 const Calculator = lazy(() => import('@/components/propig/PropigCalculator'));
 const HabitTracker = lazy(() => import('@/components/habits/HabitTrackerApp'));
 const Bookmarks = lazy(() => import('@/app/bookmarks/page'));
@@ -37,8 +36,9 @@ const habitViewPaths: Record<string, HabitView> = {
   '/habit-tracker/manage': 'manage',
   '/habit-tracker/manual': 'manual',
 };
-// habit-stats/manage/manual were separate windows in earlier 그뚠뎃 builds; they now open the same habit screen.
+// Older habit widget links use the same tracker as the current habit-daily entry.
 const habitWidgetViews: Record<string, HabitView> = {
+  habit: 'daily',
   'habit-daily': 'daily',
   'habit-stats': 'stats',
   'habit-manage': 'manage',
@@ -72,8 +72,8 @@ const screens = {
   ),
   'memo-workspace': () => <MemoWorkspace />,
   'todo-planner': () => <TodoPlanner />,
-  bucket: () => <BucketList />,
   calculator: () => <Calculator />,
+  habit: HabitScreen,
   'habit-daily': HabitScreen,
   'habit-stats': HabitScreen,
   'habit-manage': HabitScreen,
