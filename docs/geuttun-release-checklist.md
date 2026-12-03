@@ -139,13 +139,13 @@ firebase deploy --only firestore:rules --project propig-63524
 
 - **Play**: 단계적 출시 중이면 Play Console → 프로덕션 → **출시 중단**. 이미 받은 사용자는 그대로이며, 고친 버전(더 큰 `versionCode`)으로 다시 출시한다. 내부 테스트 트랙은 해당 버전을 비활성화한다. 다운그레이드는 불가하다.
 - Microsoft Store 패키지의 배포 중단과 복구는 6.4절을 따른다.
-- 공개 링크를 이미 넣었다면 `STORE_LINKS`를 `null`로 되돌리는 PR로 안내 페이지를 ‘공개 준비 중’으로 돌린다.
+- 공개 링크를 이미 넣었다면 `src/app/propig/about/guideContent.ts`의 해당 `STORE_LINKS` 값만 `null`로 되돌리는 PR로 안내 페이지를 ‘공개 준비 중’으로 돌린다. `node scripts/verify-geuttun-guide.mjs`는 미게시(`null` → 자리 표시)와 게시(공개 스토어 주소 → 받기 버튼) 두 상태를 모두 통과하므로 검사 파일은 고치지 않는다. 검사를 실행해 그 스토어의 자리 표시가 다시 보이는지만 확인한다.
 
 ## 5. 공개 링크 바꾸기
 
 1. 스토어 공개 주소를 받는다(Play: `https://play.google.com/store/apps/details?id=com.propig.app`, Microsoft Store: 공개 제품 페이지).
 2. `src/app/propig/about/guideContent.ts`의 `STORE_LINKS.play`·`STORE_LINKS.microsoft`에 넣는다. 테스터 경로(`TESTER_LINKS`)는 비공개 테스트가 끝날 때까지 둔다.
-3. `node scripts/verify-geuttun-guide.mjs`의 ‘store links are placeholders until release’ 검사를 새 값에 맞게 고친다.
+3. `node scripts/verify-geuttun-guide.mjs`를 실행한다. 검사는 고치지 않는다. 미게시(`null`)와 게시 두 상태를 모두 받고, 값이 있으면 공개 스토어 주소(Play `https://play.google.com/store/apps/details?id=com.propig.app`, Microsoft Store `https://apps.microsoft.com/detail/9P80XDSKT26X`)인지와 자리 표시 대신 받기 버튼이 나오는지 본다. 다른 주소를 써야 하면 검사의 `STORE_PAGES`도 같은 PR에서 바꾼다.
 4. PR → `develop` → 승인된 `main` 병합으로 Hosting 배포.
 
 ## 6. Windows Store
@@ -209,7 +209,7 @@ firebase deploy --only firestore:rules --project propig-63524
 | Q7 | 인증 | 계정 정지 | 운영, 테스트 계정을 Firebase Auth에서 사용 중지 | 그뚠뎃·그뚠앱·그뚠웹 동작 관찰 후 다시 사용 설정 | 각 기기가 ‘다시 로그인/연결 승인’ 안내, 로컬 초안 보존, 무한 재시도 없음 | 배포 후 | Claude·Codex | |
 | Q8 | 비용 | 운영 과금 — Listen 재개 | 운영, Cloud Billing 보고서 | 메모 창 상주 24시간, 네트워크 끊김·복구 3회 | 재개 시 전체 컬렉션 재읽기가 없음(재개 토큰), 읽기 수가 예상 범위 | 배포 후 | Codex | |
 | Q9 | 비용 | 운영 과금 — 푸시 | 운영, Functions 사용량 | 테스트 계정으로 체크 연타·몰아치기 | 사용자당 30초에 최대 1회 전송, `flushGeuttunWidgetPush` 1분 1회, 오류 재시도 상한 3회 | 배포 후 | Claude | |
-| Q10 | Android | 런처별 위젯 | Pixel(기본 런처), Samsung One UI, 런처 1종 더 | 위젯 5종 × 4크기 추가·크기 조절·설정 재진입. 은퇴한 ‘오늘 습관’: (a) 런처마다 위젯 선택기에 보이는지 기록(`hide_from_picker`는 API 28+ 힌트라 런처가 무시할 수 있음). (b) Android 7.0~8.1 기기 또는 힌트를 무시하는 런처에서 보이면 이름이 ‘오늘 습관 (제공 종료)’이고, 놓으면 설정 화면 없이 바로 안내가 나오는지. (c) 예전 APK(1.2.0 이하)로 ‘오늘 습관’을 2×1·2×2·4×2로 놓은 뒤 새 버전으로 갱신: 같은 자리에 안내가 나오고, 누르면 습관 트래커, 관제탑 기기 화면에서 그 위젯 사본이 사라짐 | 잘림·겹침 없음, 48dp 터치, 설정 저장, ‘위젯을 불러올 수 없음’ 없음, (a)~(c)는 런처·OS 버전별 결과를 기록 | 내부 테스트 | Claude | |
+| Q10 | Android | 런처별 위젯 | Pixel(기본 런처), Samsung One UI, 런처 1종 더 | 위젯 5종 × 4크기 추가·크기 조절·설정 재진입. 은퇴한 ‘오늘 습관’: (a) 런처마다 위젯 선택기에 보이는지 기록(`hide_from_picker`는 Android 9(API 28) 이상에서 런처가 따를 수도 있는 표시 힌트라, Android 7.0~8.1이나 힌트를 무시하는 런처에서는 선택기에 남을 수 있다). (b) 남아 보이면 이름이 ‘오늘 습관 (제공 종료)’이고, 놓으면 설정 화면 없이 바로 안내가 나오는지. (c) 은퇴 전 APK로 ‘오늘 습관’을 2×1·2×2·4×2로 놓은 뒤 후보로 **설치를 유지한 채 갱신**: 같은 자리에 안내가 나오고, 누르면 습관 트래커, 관제탑 기기 화면에서 그 위젯 사본이 사라짐. 은퇴 전 기준은 #176 병합 `11613f7`의 **첫 부모 `9bb8963`**(develop, `HabitGlanceWidget` 동작)이다. 둘째 부모 `754938f`는 은퇴가 이미 들어간 PR 브랜치라 기준이 아니다. 갱신 전 확인: 패키지 이름이 같고(`com.propig.app`), 서명 인증서가 같으며, 후보의 `versionCode`가 더 크다(`versionName`은 둘 다 `1.2.0`이라 구분에 쓰지 않는다). 확인값(패키지·`versionCode`·서명 인증서 SHA-256)과 APK 파일 SHA-256, 빌드 커밋을 결과에 적는다. 갱신 검수는 **같은 시험 키로 서명한 APK 쌍**(로컬 시험 키는 저장소·PR에 넣지 않음) 또는 **같은 Play 앱 서명을 쓰는 내부 테스트 트랙의 두 버전**으로만 한다. CI debug APK 쌍은 러너마다 디버그 키가 달라 갱신 검수에 쓸 수 없다(아래 표, 2026-12-03 확인): 그대로 설치하면 서명 불일치로 거부되고, 지우고 다시 설치하면 놓인 위젯이 사라진다. CI debug APK는 (a)·(b)와 새로 놓는 검수에만 쓴다<br><br>참고 CI debug APK(`propig-android-packages`의 `apk/debug/app-debug.apk`, 둘 다 `com.propig.app` · `1.2.0` · `versionCode` 3): 은퇴 전 `9bb8963` [실행 47035397433](https://github.com/playzzin/propig/actions/runs/47035397433) 파일 SHA-256 `96421503533cdd639e343e1e40196153668682c7dc196345642ab53e8d6de972`, 서명 인증서 SHA-256 `8ecf3b132d3aa59e45d2ff5a200d26b0a1a777e0cadeec5a7c72a57d422ce703` / 은퇴 적용 `754938f` [실행 47033621784](https://github.com/playzzin/propig/actions/runs/47033621784) 파일 SHA-256 `46ee0ddd4308bc65a798a53aaa9427d22174616aa70e872fb7e41edcdaee174e`, 서명 인증서 SHA-256 `8c010ed146573d809e6f6116685ba390e8f489005f7ab1ab4643dc8530b2a1e6` | 잘림·겹침 없음, 48dp 터치, 설정 저장, ‘위젯을 불러올 수 없음’ 없음, (a)~(c)는 런처·OS 버전별 결과를 기록 | 내부 테스트 | Claude | |
 | Q11 | Android | WebView | Android 7.0(최소), 최신 버전 | 로그인·대시보드·관심 종목 화면·로그아웃 | WebView 버전 차이로 깨지는 화면 없음, Google 로그인 성공(Play 서명 인증서 등록 확인) | 내부 테스트 | Claude | |
 | Q12 | Android | FCM 수신 | 운영, 내부 테스트 설치본 | 웹에서 할 일 체크, 고정 메모 수정, 관제탑 표시 항목 요청 | 위젯이 약 1분 안에 해당 범위만 갱신, 알림 없음, 요청은 ‘적용됨’ | 내부 테스트 | Claude | |
 | Q13 | Android | 휴장일 감지 **결정** | — | 평일 휴장일(예: 설·추석)에 관심 종목 위젯이 ‘장 마감’을 붙이지 않는 현재 동작을 유지할지, 휴장일 목록을 둘지 결정 | 결정 기록(A12 d) | 출시 전 | 오너 | |
