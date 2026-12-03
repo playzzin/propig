@@ -46,12 +46,31 @@ run_test() {
   grep -Fxq "$expected" <<< "$result"
 }
 
+# TEMPORARY (remove before merge): put the lock screen up before each of the first three tests so the host test's
+# keyguard dismissal path runs on this API 30 emulator, and show the keyguard state before and after.
+lock_screen() {
+  "${device[@]}" shell input keyevent KEYCODE_SLEEP
+  sleep 2
+  "${device[@]}" shell input keyevent KEYCODE_WAKEUP
+  sleep 2
+  echo "keyguard before the test: $("${device[@]}" shell dumpsys activity activities | grep -m1 -o 'mKeyguardShowing=[a-z]*' | tr -d '\r')"
+}
+keyguard_after() {
+  echo "keyguard after the test: $("${device[@]}" shell dumpsys activity activities | grep -m1 -o 'mKeyguardShowing=[a-z]*' | tr -d '\r')"
+}
+
 # Five Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
+lock_screen
 run_test keepsLegacyProvidersAndHandlesTaps light 'OK (1 test)'
+keyguard_after
 # The retired 오늘 습관: still registered, hidden from the picker, a placed copy shows the notice and opens the tracker.
+lock_screen
 run_test retiredHabitWidgetShowsTheNoticeAndOpensTheTracker light 'OK (1 test)'
+keyguard_after
 # A widget refresh push (data message) re-reads only the scopes it names.
+lock_screen
 run_test pushRefreshesOnlyTheNamedScopes light 'OK (1 test)'
+keyguard_after
 
 # Every widget at 2x1, 2x2, 4x2 and 4x4 in light and dark mode, plus the retired 오늘 습관 notice. Screenshots go to $shots.
 shots=${ANDROID_WIDGET_SHOTS:-android/app/build/outputs/widget-shots}
