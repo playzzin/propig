@@ -102,7 +102,7 @@ Play Console에는 아래 파일만 올린다. `contact-sheet.jpg`는 오너 검
 
 화면은 앱이 실제로 그린 것이다. 에뮬레이터 안에서 실제 `AppWidgetHost`에 다섯 위젯을 붙여 런처처럼 4열 격자(칸 92×96dp)에 놓고, 상태 표시줄·내비게이션 바까지 화면 전체를 `UiAutomation`으로 찍는다. 위젯 단독 캡처를 그림판처럼 붙이지 않으므로 글자 크기, 밀도(420dpi), 시스템 글꼴, 상태 표시줄이 실제 휴대폰과 같다. 런처 앱 아이콘과 독은 넣지 않았다(배경은 단색 그라데이션).
 
-1. `Geuttun Play graphics` 워크플로(PR 또는 수동 실행 `workflow_dispatch`)의 `capture` 작업이 디버그 APK와 계측 테스트 APK를 만들고, API 30 에뮬레이터(Pixel 프로필 1080×1920, `-change-locale ko-KR -timezone Asia/Seoul`)에서 `scripts/capture-geuttun-play-shots.sh`를 돈다.
+1. `Geuttun Play graphics` 워크플로(PR 또는 수동 실행 `workflow_dispatch`)의 `capture` 작업이 디버그 APK와 계측 테스트 APK를 만들고, API 33(Android 13) 에뮬레이터(Pixel 프로필 1080×1920, `-change-locale ko-KR -timezone Asia/Seoul`)에서 `scripts/capture-geuttun-play-shots.sh`를 돈다.
    - 장면마다 기기 시계를 2026-12-05(토) 09:41(어두운 장면은 21:41) KST로 맞추고(`adb root` + `date`), 같은 시각을 계측 테스트 `GeuttunPlayShotsTest`(`scripts/mobile-widget-checks/android/…`)에 넘긴다. 시계 위젯이 그 시각을 그리지 않으면 실패한다.
    - SystemUI 데모 모드(시계 고정, 배터리 100%, 신호 가득, 알림 숨김), 애니메이션 끔, 키보드 끔, **네트워크 끔**(Wi-Fi·데이터). 데이터는 테스트 안의 예시 데이터뿐이고 Firebase 계정·운영 데이터에 연결하지 않는다.
    - 스크롤 막대는 시간이 지나면 사라져 실행마다 달라지므로 숨긴다. 한 줄 추가 창은 글자 커서를 숨긴다.
@@ -128,7 +128,9 @@ Play Console에는 아래 파일만 올린다. `contact-sheet.jpg`는 오너 검
 
 - 실행 `46842004019`(develop `170375f`)의 위젯 단독 캡처 `{dark,light}-summary-2x2.png`(110×110dp)에서 두 번째 줄(습관)이 아래에서 잘린다. Play 장면의 2×2(176×184dp)에서는 잘리지 않지만, 작은 2×2 런처에서의 배치 확인은 `android/**` 작업으로 남긴다.
 - 위젯 단독 캡처는 에뮬레이터 로캘이 `en-US`라 `12월 2일 Wednesday`처럼 영어 요일을 그린다. Play 캡처는 `ko-KR`로 찍으므로 해당 없다.
-- 오늘 할 일 4×2는 목록이 한 칸보다 길면 마지막 줄이 반쯤 보인다(스크롤 목록). 실제 런처와 같은 모습이라 그대로 둔다.
+- Android 13으로 찍는다. 사용자 대부분이 Android 12 이상이고, 위젯 설정의 ‘휴대폰 배경색’은 Android 12 이상에서만 켜진다(API 30으로 찍으면 꺼진 선택지로 보여 문구와 어긋났다). Android 12 이상의 위젯 둥근 모서리도 그대로 보인다.
+- 오늘 할 일 4×2(184dp)는 머리글 아래에 줄이 세 개 다 들어가지 않아 세 번째 줄의 아래가 가장자리에 걸린다. 스크롤 목록이라 실제 런처에서도 같다. 위젯 배치는 그대로 두고, 세 번째 할 일(장보기)의 시간을 빼서 반쯤 잘린 시간 글자가 보이지 않게 했다.
+- 슬롯 6(관심 종목)은 토요일 09:41이라 `장 마감`으로 보인다. 휴장 표시 작업(#188, 평일 휴장일에 `휴장`)이 주말 표시까지 바꾸면 슬롯 6을 다시 찍는다. #188의 지금 설명은 주말을 `장 마감`으로 둔다.
 
 ## 3. 데이터 보안 양식 초안
 
