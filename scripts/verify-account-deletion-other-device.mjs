@@ -387,7 +387,8 @@ await group('stale page writes (Codex recheck of cfe87bc, item 2)', async () => 
   assert.equal(guard.queuedResetGeneration(uidA), null, 'an edit queued from this page keeps the old generation (never uploaded)');
   local_.setDeviceLocal(uidA, `propig:calculator:${uidA}:v1`, 'stale page value');
   assert.equal(globalThis.localStorage.getItem(`propig:calculator:${uidA}:v1`), 'fresh page value', 'not written where a screen reads it');
-  assert.equal(globalThis.localStorage.getItem(`geuttun-held:v1:${encodeURIComponent(uidA)}:${NOW}:stale:propig:calculator:${uidA}:v1`), 'stale page value', 'held instead');
+  // Held under a key with the value's hash (two stale tabs never overwrite each other).
+  assert.equal(globalThis.localStorage.getItem(`geuttun-held:v1:${encodeURIComponent(uidA)}:${NOW}:stale:${local_.valueHash('stale page value')}:propig:calculator:${uidA}:v1`), 'stale page value', 'held instead');
   assert.equal((await local_.heldInventory()).get(uidA).newest, NOW, 'and found by the question settling');
   writeGuard.resetPageFenceForTests();
   console.log('PASS stale page: after another tab applied a reset, this page queues edits under its old generation and writes device-only copies to held keys');
