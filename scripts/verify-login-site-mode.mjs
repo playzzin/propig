@@ -103,6 +103,17 @@ const bundle = await build({
         api.onResolve({ filter: /^(login-fixture|next\/navigation|@\/contexts\/(MenuContext|AuthContext)|\.\.\/contexts\/AuthContext)$/ },
             () => ({ path: 'context', namespace: 'fixture' }));
         api.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: contextSource, loader: 'js' }));
+        api.onResolve({ filter: /^@\/services\/memoReminderService$/ }, () => ({ path: 'memo-notifications', namespace: 'test-io' }));
+        api.onLoad({ filter: /.*/, namespace: 'test-io' }, () => ({
+            contents: `export const subscribeMemoNotifications = (_uid, emit) => { emit([]); return () => {}; };
+              export const readMemoNotification = async () => {}; export const readAllMemoNotifications = async () => {};`,
+            loader: 'js',
+        }));
+        api.onResolve({ filter: /^next\/link$/ }, () => ({ path: 'link', namespace: 'fixture-link' }));
+        api.onLoad({ filter: /.*/, namespace: 'fixture-link' }, () => ({
+            contents: 'import React from "react"; export default (props) => React.createElement("a", props);',
+            loader: 'js',
+        }));
         api.onResolve({ filter: /^react(?:-dom)?(?:\/.*)?$/ }, ({ path: name }) => ({ path: require.resolve(name) }));
         api.onResolve({ filter: /^@\// }, async ({ path: name }) => {
             const base = path.join(root, 'src', name.slice(2));
