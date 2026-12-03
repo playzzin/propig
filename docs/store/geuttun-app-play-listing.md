@@ -193,7 +193,7 @@ Play는 새 앱과 업데이트에 ‘출시 시점의 최신 Android 버전 −
 
 | 항목 | 지금 | 근거 |
 | --- | --- | --- |
-| `versionName` | `1.2.0` | `android/app/build.gradle` (Glance 위젯 3단계에서 올림). 오늘 습관 은퇴(#176) 전후 빌드가 같은 값이므로 빌드 구분에는 `versionCode`와 CI 커밋 SHA를 쓴다(점검표 Q10) |
+| `versionName` | `1.2.0` | `android/app/build.gradle` (Glance 위젯 3단계에서 올림). 오늘 습관 은퇴(#176) 전후 빌드가 같은 값이므로 빌드 구분에는 커밋, APK 파일 SHA-256, `versionCode`를 쓴다(점검표 Q10) |
 | `versionCode` | 환경 변수 `HABIT_ANDROID_VERSION_CODE`, 없으면 `3` | 같은 파일. CI는 저장소 변수 `vars.HABIT_ANDROID_VERSION_CODE`를 넘긴다(`.github/workflows/habit-store-build.yml`) |
 
 규칙:
@@ -201,6 +201,7 @@ Play는 새 앱과 업데이트에 ‘출시 시점의 최신 Android 버전 −
 - `versionCode`는 Play에 올린 적 있는 모든 값보다 커야 하고 줄일 수 없다. 첫 제출 전에 Play Console에서 `com.propig.app`의 기존 버전 코드(있으면)를 확인한다.
 - 제안: `versionCode = 주 × 1,000,000 + 부 × 10,000 + 수 × 100 + 빌드`(빌드 0~99). `1.2.0` 첫 내부 테스트 = `1020000`, 같은 버전의 재빌드 = `1020001`… 상한 2,100,000,000 안에서 충분하다. 기존 Play 코드가 이보다 크면 그 값 + 1부터 같은 간격을 쓴다.
 - 값은 저장소 변수 `HABIT_ANDROID_VERSION_CODE`로만 바꾼다(코드 기본값 `3`은 개발용). 트랙에 올린 값은 아래 표에 남긴다.
+- **오늘 습관 은퇴 갱신 검수(점검표 Q10 c)**: 은퇴 전 기준은 #176 병합 `11613f7`의 첫 부모 `9bb8963`이다(둘째 부모 `754938f`는 은퇴 적용). 설치를 유지한 채 갱신하려면 두 APK가 패키지 이름(`com.propig.app`)과 서명 인증서가 같고 후보의 `versionCode`가 더 커야 한다. 그래서 같은 시험 키로 서명한 APK 쌍(키는 저장소·PR에 넣지 않음)이나 같은 Play 앱 서명을 쓰는 내부 테스트 트랙의 두 버전으로만 검수한다. 지금 CI debug APK 쌍은 둘 다 `versionCode` 3이고 러너마다 디버그 키가 달라 갱신이 서명 불일치로 막힌다. 실행 링크와 파일·인증서 SHA-256은 점검표 Q10에 있다.
 
 | 트랙 | versionName | versionCode | 날짜 | 커밋 |
 | --- | --- | --- | --- | --- |
