@@ -197,8 +197,9 @@ try {
     await deleteOnDeviceA(sessionA, 'geuttun');
 
     const applied = await guard.applyGeuttunResetOnOpen(owner.uid);
-    // geuttun-todo and the calculator are server copies (replaced); the sticky memo store is held (it would re-import).
-    assert.deepEqual(applied, { resetAt: applied?.resetAt, removed: 2, held: 1 }, JSON.stringify(applied));
+    // geuttun-todo is a server copy (replaced); the sticky memo store (it would re-import) and the calculator copy the
+    // account never confirmed are held.
+    assert.deepEqual(applied, { resetAt: applied?.resetAt, removed: 1, held: 2 }, JSON.stringify(applied));
     for (const key of copiesOf(owner.uid)) assert.equal(deviceB.getItem(key), null, key);
     assert.equal(deviceB.getItem(`geuttun-held:v1:${enc(owner.uid)}:${applied.resetAt}:sticky_notes:v1:${owner.uid}`), 'copy from before', 'held, not deleted');
     assert.deepEqual(records.readDeletedAccounts().map((entry) => [entry.uid, entry.scope]), [[owner.uid, 'geuttun']], 'the 그뚠 question is recorded');

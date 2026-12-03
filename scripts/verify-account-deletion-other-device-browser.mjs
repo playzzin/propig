@@ -324,13 +324,21 @@ try {
     await signIn(page, cachesOnly);
     const caches = [`geuttun-todo:v1:${enc(cachesOnly.uid)}:tasks`, `propig:calculator:${cachesOnly.uid}:v1`];
     await page.waitForTimeout(3000);
-    await page.evaluate(keys => { for (const key of keys) localStorage.setItem(key, 'synthetic'); }, caches);
+    // Server copies only: the to-do cache and a calculator copy the account confirmed.
+    await page.evaluate(([todo, calculator]) => {
+      localStorage.setItem(todo, 'synthetic');
+      localStorage.setItem(calculator, JSON.stringify({ expression: '1+1', geuttunConfirmed: true }));
+    }, caches);
 
     await deleteElsewhere(cachesOnly, 'geuttun');
-    await open(page);
+    // No reload: the open page's live marker subscription finds the reset (geuttunWriteGuard, deviceAccountWatch).
 
     const notice = page.getByRole('status').filter({ hasText: '그뚠 사본 새로 고침' });
-    await notice.waitFor({ timeout: 60_000 });
+    await notice.waitFor({ timeout: 60_000 }).catch(async (error) => {
+      console.error('storage', JSON.stringify(await page.evaluate(() => Object.keys(localStorage))));
+      console.error('cards', JSON.stringify(await page.locator('[data-geuttun-theme] section').allInnerTexts()));
+      throw error;
+    });
     await audit(page, 'geuttun-caches-390');
     assert.deepEqual(await present(page, caches), [], 'server copies replaced');
     assert.equal(await page.getByRole('region', { name: /그뚠 데이터를 지우기 전의 기록/ }).count(), 0, 'nothing held: no question');
@@ -342,6 +350,45 @@ try {
     await context.close();
   }
   console.log('PASS 그뚠 only, caches only: server copies are replaced without asking and that is said once (390px, axe clean)');
+
+  // Codex recheck of cfe87bc (item 2): two tabs of one browser. Tab 2 has the calculator open with the account's records;
+  // the reset happens elsewhere and tab 1 applies it first. Tab 2's next (delayed) save must not write the deleted
+  // records back, and its offline-only copy is held, not dropped.
+  const calc = await syntheticUser('other-calculator');
+  await db.collection('users').doc(calc.uid).collection('propigCalculator').doc('workspace')
+    .set({ version: 1, expression: '12+30', savedRecords: [] });
+  {
+    const { context, page, errors } = await profile(1440, 900);
+    await open(page);
+    await signIn(page, calc);
+    const tab2 = await context.newPage();
+    tab2.on('pageerror', error => errors.push(error.message));
+    await tab2.goto(`${baseUrl}/propig/calculator`, { waitUntil: 'domcontentloaded', timeout: 180_000 });
+    const expression = tab2.getByLabel('계산식');
+    await expression.waitFor({ timeout: 120_000 });
+    await tab2.waitForFunction(() => document.querySelector('[aria-label="계산식"]')?.value === '12+30', null, { timeout: 60_000 });
+    // An offline calculation this browser never confirmed to the account.
+    await tab2.evaluate(uid => localStorage.setItem(`propig:calculator:${uid}:v1`, JSON.stringify({ expression: 'OFFLINE-ONLY', geuttunConfirmed: false })), calc.uid);
+
+    await deleteElsewhere(calc, 'geuttun');
+    await open(page); // tab 1 starts again and applies the reset
+    await page.waitForFunction(uid => localStorage.getItem(`geuttun-reset-seen:v1:${encodeURIComponent(uid)}`) !== null, calc.uid, { timeout: 60_000 });
+    const held = await page.evaluate(uid => Object.entries(localStorage)
+      .filter(([key]) => key.startsWith(`geuttun-held:v1:${encodeURIComponent(uid)}:`) && key.includes('propig:calculator:'))
+      .map(([, value]) => value), calc.uid);
+    assert.ok(held.some(value => value.includes('OFFLINE-ONLY')), `the unconfirmed calculator copy is held: ${JSON.stringify(held)}`);
+
+    // Tab 2 still shows the old records and edits them: the save is refused, nothing reaches the account.
+    await expression.fill('12+30+1');
+    await tab2.waitForTimeout(5_000);
+    const doc = await db.collection('users').doc(calc.uid).collection('propigCalculator').doc('workspace').get();
+    assert.equal(doc.exists, false, `the deleted calculator records stay deleted: ${JSON.stringify(doc.data())}`);
+    assert.ok(await tab2.getByText('새로 고침', { exact: false }).first().isVisible().catch(() => false)
+      || await tab2.getByText('저장하지 않았습니다', { exact: false }).first().isVisible().catch(() => false), 'tab 2 says it must be refreshed');
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log('PASS 그뚠 only, open tab: a calculator tab opened before the reset cannot write the deleted records back (refused before and inside the transaction); its unconfirmed offline copy is held, not dropped');
 } finally {
   await browser.close();
 }
