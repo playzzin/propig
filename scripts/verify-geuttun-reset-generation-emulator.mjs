@@ -5,8 +5,8 @@
 // scripts/verify-account-deletion-emulator.mjs runs it too (CI).
 // - Rules matrix: every path whose creates and updates the rules check, × create / update / delete, × the current
 //   generation, an older one, no fields, the deletion lock; with the web SDK, the REST API and the Admin SDK.
-// - The same matrix with geuttunGenRequired() turned on (release checklist A1), and with the rules before this change
-//   (the generation check removed), which must let the older generation through: the matrix fails there.
+// - The checked-in strict rules (release checklist A1), the earlier compatibility mode, and the rules before the
+//   generation check, which must let the older generation through: the matrix fails there.
 // - The web SDK's own offline queue: writes queued by the app's real wrapper (src/lib/geuttunFirestore.ts) before a reset
 //   made on another device (the real 그뚠-only deletion function) are refused when the browser comes back online; a page
 //   loaded after the reset writes.
@@ -59,9 +59,9 @@ async function group(label, body) {
 
 // ---------------------------------------------------------------- rules variants
 const rulesText = await readFile(path.join(root, 'firestore.rules'), 'utf8');
-const requiredMarker = /function geuttunGenRequired\(\) \{\s*return false;\s*\}/;
-assert.match(rulesText, requiredMarker, 'firestore.rules has the geuttunGenRequired switch');
-const strictRules = rulesText.replace(requiredMarker, 'function geuttunGenRequired() {\n      return true;\n    }');
+const requiredMarker = /function geuttunGenRequired\(\) \{\s*return true;\s*\}/;
+assert.match(rulesText, requiredMarker, 'firestore.rules requires generation fields after a reset');
+const optionalRules = rulesText.replace(requiredMarker, 'function geuttunGenRequired() {\n      return false;\n    }');
 const currentBody = /function geuttunGenCurrent\(uid, data\) \{[\s\S]*?\n    \}/;
 assert.match(rulesText, currentBody);
 // The rules before this change: no generation check (the lock check stays).
@@ -275,20 +275,20 @@ async function call(token, data) {
 try {
   client.setLogLevel('silent');
 
-  await group('rules matrix (marker, generation fields optional until A1): current passes; older, 0 and the lock are refused; no fields pass and inherit; deletes keep the lock check', async () => {
-    await useRules(rulesText);
-    const { answers } = await matrix('gen-default');
+  await group('rules matrix (previous compatible mode): current passes; older, 0 and the lock are refused; no fields pass and inherit; deletes keep the lock check', async () => {
+    await useRules(optionalRules);
+    const { answers } = await matrix('gen-optional');
     assert.deepEqual(differences(answers, expected(false)), []);
   });
 
-  await group('rules matrix with geuttunGenRequired() on (A1): writes without the fields are refused too, a partial update cannot inherit', async () => {
-    await useRules(strictRules);
+  await group('rules matrix for the checked-in strict rules: writes without the fields are refused too, a partial update cannot inherit', async () => {
+    await useRules(rulesText);
     const { answers } = await matrix('gen-strict');
     assert.deepEqual(differences(answers, expected(true)), []);
   });
 
   await group('no reset yet (no marker): every write passes with generation 0 or without fields, in both modes', async () => {
-    for (const rules of [rulesText, strictRules]) {
+    for (const rules of [optionalRules, rulesText]) {
       await useRules(rules);
       const { answers } = await matrix('gen-none', { marker: false });
       const wrong = Object.entries(answers).filter(([key, value]) => value !== (key.includes('+lock') ? 'denied' : key.includes(' older') ? 'denied' : 'ok'));
@@ -305,8 +305,8 @@ try {
     assert.ok(missed.some((line) => line.startsWith('todoListTasks create older')), 'an older create passes before the change');
   });
 
-  await group('REST (그뚠뎃 commits with updateTransforms REQUEST_TIME): current passes, older refused, no fields pass until A1 and are refused after; Admin SDK writes are the server\'s own and bypass the rules', async () => {
-    for (const [rules, strict] of [[rulesText, false], [strictRules, true]]) {
+  await group('REST (그뚠뎃 commits with updateTransforms REQUEST_TIME): current passes, older refused, strict mode requires the fields; Admin SDK writes are the server\'s own and bypass the rules', async () => {
+    for (const [rules, strict] of [[optionalRules, false], [rulesText, true]]) {
       await useRules(rules);
       const user = await createUser('gen-rest');
       const token = await signIn(user);

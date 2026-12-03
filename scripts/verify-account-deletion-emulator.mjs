@@ -371,7 +371,12 @@ try {
     assert.equal(await lockModule.readDeletionLock(db, user.uid), 'geuttun');
     await clearFault(user.uid);
     assert.equal((await runToEnd(token, 'geuttun', id)).result?.status, 'completed');
-    await client.setDoc(client.doc(owner, 'users', user.uid, 'stickyNotes', 'after'), { content: 'new work after the reset' });
+    const marker = await client.getDocFromServer(client.doc(owner, 'users', user.uid, 'accountState', 'geuttunReset'));
+    await client.setDoc(client.doc(owner, 'users', user.uid, 'stickyNotes', 'after'), {
+      content: 'new work after the reset',
+      geuttunGen: marker.get('resetAt').toMillis(),
+      geuttunGenAt: client.serverTimestamp(),
+    });
   });
 
   // ------------------------------------------------------------ in-flight work races

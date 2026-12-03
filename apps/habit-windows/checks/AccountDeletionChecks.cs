@@ -1,5 +1,6 @@
 using System.IO;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -96,6 +97,22 @@ internal static class AccountDeletionChecks
             Check(snapshot.Rows[today].Any(row => row.Id == habit.Id), "Fixture habit was missing.");
             await firebase.SaveCheckAsync(uid, today, habit, true, snapshot.Revision, generation);
         }
+        async Task WriteWeather(string station, DateTimeOffset? generation)
+        {
+            var weather = new NativeWeatherForecast.Preference
+            {
+                Station = station, Client = Guid.NewGuid(), Revision = Guid.NewGuid(),
+                Pending = true, ResetGeneration = generation,
+            };
+            Check(await firebase.SyncWeatherPreferenceAsync(uid, weather, () => true, () => true, cancel) == station,
+                "Native weather write did not commit.");
+        }
+        Task WritePcSample(int cpu)
+        {
+            var sampledAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            return firebase.WritePcSnapshotAsync(uid, Guid.ParseExact("0123456789abcdef0123456789abcdef", "N"),
+                new(1, sampledAt, new(sampledAt, cpu, null, null, null, null, null, [], null), null, null, null), cancel);
+        }
         async Task RejectReset(Func<Task> write)
         {
             try { await write(); }
@@ -116,10 +133,7 @@ internal static class AccountDeletionChecks
                 Check((await todo.ReplayAsync("native-check", new(1, TaskChange("native-task")), cancel)).Result == "applied",
                     "Native to-do did not commit.");
                 await WriteHabit(null);
-                var weather = new NativeWeatherForecast.Preference
-                { Station = "47153", Client = Guid.NewGuid(), Revision = Guid.NewGuid(), Pending = true };
-                Check(await firebase.SyncWeatherPreferenceAsync(uid, weather, () => true, () => true, cancel) == weather.Station,
-                    "Native weather write did not commit.");
+                await WriteWeather("47153", null);
                 await firebase.WriteDeviceAsync(new(uid, "0123456789abcdef0123456789abcdef",
                     new("Native test PC", "1.4.4.0", "Windows 11", DeviceRegistry.Capabilities), [], true), cancel);
                 await firebase.RunWindowsControls(uid, guard, async rest =>
@@ -128,9 +142,7 @@ internal static class AccountDeletionChecks
                     var before = await rest.Read(device) ?? throw new InvalidOperationException("The native device was not persisted.");
                     await rest.Commit([WindowsControlRest.Write(device, new() { ["appVersion"] = "1.4.5.0" }, before, ["lastSeenAt"], ["appVersion"])]);
                 }, cancel);
-                var sampledAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                await firebase.WritePcSnapshotAsync(uid, Guid.ParseExact("0123456789abcdef0123456789abcdef", "N"),
-                    new(1, sampledAt, new(sampledAt, 17, null, null, null, null, null, [], null), null, null, null), cancel);
+                await WritePcSample(17);
                 memos.Initialize([], guard);
                 QueueMemo("old-memo", "Local old memo");
                 todos.Initialize(null);
@@ -194,21 +206,38 @@ internal static class AccountDeletionChecks
                 Check(firebase.Uid == uid && memos.ReadJournal().AccountRevisions!["old-memo"].Retained &&
                     todos.Read().Retained.Count == 1 && ledger.Read().Retained.Count == 1,
                     "Keep must retire pending edits while retaining the local data.");
-                var generation = firebase.ResetGeneration(uid);
-                QueueMemo("new-memo", "New generation");
+                var generation = firebase.ResetGeneration(uid) ?? throw new InvalidOperationException("Reset generation missing.");
+                var memoId = "new-memo_r" + generation.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture);
+                QueueMemo(memoId, "New generation");
                 todos.Save(TaskChange("new-task"));
                 ledger.Set(today, habit, true);
                 memos.RetireBefore(job.ResetAt!.Value, includeCopies: false);
                 todos.RetireBefore(job.ResetAt.Value);
                 ledger.RetireBefore(job.ResetAt.Value);
-                Check(generation != null && memos.ReadJournal().AccountRevisions!["new-memo"].ResetGeneration == generation &&
+                Check(memos.ReadJournal().AccountRevisions![memoId].ResetGeneration == generation &&
                     todos.Read().Pending.Single().ResetGeneration == generation && ledger.Read().Pending.Single().ResetGeneration == generation,
                     "The same reset must preserve later edits and their pinned generation.");
-                var attempt = memos.TakeAttempt("new-memo", null, guard)!.Value;
-                await memo.TryApplyAsync(attempt.Note, attempt.Revision.Base, cancel, attempt.Revision.ResetGeneration);
+                var attempt = memos.TakeAttempt(memoId, null, guard)!.Value;
+                var created = await memo.TryApplyAsync(attempt.Note, attempt.Revision.Base, cancel, attempt.Revision.ResetGeneration);
+                var note = created.Remote ?? throw new InvalidOperationException("Generation memo was not written.");
+                Check(!(await memo.TryApplyAsync(note with { Content = "New generation, revised" }, MemoFields.From(note), cancel, generation)).Conflict,
+                    "The Windows-format generation memo did not update.");
                 var todoState = todos.Read();
-                await todo.ReplayAsync(todoState.ClientId, todoState.Pending.Single(), cancel);
+                var operation = todoState.Pending.Single();
+                Check((await todo.ReplayAsync(todoState.ClientId, operation, cancel)).Result == "applied", "New to-do was not created.");
+                var task = operation.Change.Task!;
+                var done = TodoChange.Complete(task, task.StartDate, true);
+                Check((await todo.ReplayAsync(todoState.ClientId, new(operation.Sequence + 1, done, ResetGeneration: generation), cancel)).Result == "applied",
+                    "The completion transform was not applied.");
+                var timestamp = generation.ToString("O");
+                var category = TodoChange.Create(new QuickTodoCategory("native-category", "Native category", "blue", timestamp, timestamp));
+                Check((await todo.ReplayAsync("native-category-check", new(1, category, ResetGeneration: generation), cancel)).Result == "applied",
+                    "The category and its receipt were not written.");
                 await WriteHabit(generation);
+                await WriteWeather("47153", generation);
+                await WriteWeather("47108", generation);
+                await WritePcSample(21);
+                await WritePcSample(22);
                 break;
             case "switch":
                 observer.FailRefreshTransiently = true;
@@ -470,6 +499,8 @@ internal static class AccountDeletionChecks
         var store = new AccountDeletionState(root);
         var stateBefore = store.Read(uid);
         var past = stateBefore.Applied;
+        var verifyRegistration = !installed && !keep && !wholeAccount;
+        if (verifyRegistration) store.ResumeRegistration(uid);
         var layoutPath = Path.Combine(root, "widget-state.json");
         var identity = DesktopShortcut.CurrentApplicationId() ?? "unpackaged";
         var presetPath = Path.Combine(root, "WidgetPresets", identity + ".json");
@@ -480,6 +511,7 @@ internal static class AccountDeletionChecks
         var mira = Path.Combine(root, "mirabox-n4-" + profile + ".json");
         var common = Path.Combine(browser, "Local State");
         const string oldDevice = "66c55972-d382-4d61-9841-0a7133e8b160";
+        var oldRegistration = Guid.Parse(oldDevice);
         var touched = wholeAccount ? new[] { mira } : new[] { market, bucket, mira, common };
         foreach (var path in touched)
         {
@@ -524,7 +556,21 @@ internal static class AccountDeletionChecks
                 app.Resources.MergedDictionaries.Add(new() { Source = new("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
                 var controller = new HabitApp(root, firebaseEndpoints: endpoints);
                 controller.Attach(app, startup: true);
-                var deadline = DateTimeOffset.UtcNow.AddSeconds(installed ? 80 : 35);
+                using var emulator = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+                    { Timeout = TimeSpan.FromSeconds(5) };
+                async Task<bool> HasRegistration(Guid id)
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get,
+                        $"{endpoints.Firestore}/v1/{endpoints.Database}/documents/users/{uid}/devices/{id:N}");
+                    request.Headers.Authorization = new("Bearer", "owner");
+                    using var response = await emulator.SendAsync(request);
+                    if (response.StatusCode == HttpStatusCode.NotFound) return false;
+                    response.EnsureSuccessStatusCode();
+                    return true;
+                }
+                var deadline = DateTimeOffset.UtcNow.AddSeconds(installed ? 80 : verifyRegistration ? 55 : 35);
+                DateTimeOffset? registrationStarted = null;
+                var checking = false;
                 var pressed = false;
                 var openedMemo = false;
                 var openedTodo = false;
@@ -532,8 +578,15 @@ internal static class AccountDeletionChecks
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
                 timer.Tick += async (_, _) =>
                 {
+                    if (checking) return;
+                    checking = true;
                     try
                     {
+                        if (verifyRegistration && !resetSent && controller.SessionRestored && await HasRegistration(oldRegistration))
+                        {
+                            resetSent = true;
+                            await SendReset(fixture, endpoints, oldRegistration);
+                        }
                         if (installed && keep && controller.SessionRestored && !resetSent)
                         {
                             if (!openedMemo)
@@ -549,7 +602,7 @@ internal static class AccountDeletionChecks
                             else if (openedTodo && app.Windows.OfType<Window>().SelectMany(Descendants<NativeTodo>).Any(view => view.IsReady))
                             {
                                 resetSent = true;
-                                await SendInstalledReset(fixture, endpoints);
+                                await SendReset(fixture, endpoints);
                                 Console.WriteLine("PASS actual memo and to-do windows loaded at different times before the installed reset.");
                             }
                         }
@@ -565,6 +618,19 @@ internal static class AccountDeletionChecks
                         var applied = result.Applied is { } now && (past == null || now > past);
                         if (pressed && (wholeAccount ? result.Kept == false : applied) && result.Cleanup.Count == 0)
                         {
+                            if (verifyRegistration)
+                            {
+                                registrationStarted ??= DateTimeOffset.UtcNow;
+                                var registration = new WidgetLayoutStore(root, identity).Preferences().PcDevices.GetValueOrDefault(uid);
+                                if (registration == null || registration.Id == oldRegistration || !await HasRegistration(registration.Id))
+                                {
+                                    Check(DateTimeOffset.UtcNow - registrationStarted.Value < TimeSpan.FromSeconds(12),
+                                        "The active PC did not register again before the next heartbeat.");
+                                    return;
+                                }
+                                Check(!await HasRegistration(oldRegistration), "The retired device registration reappeared.");
+                                Console.WriteLine("PASS the running app registers the PC in Firestore immediately after reset cleanup.");
+                            }
                             timer.Stop();
                             app.Shutdown();
                         }
@@ -572,6 +638,7 @@ internal static class AccountDeletionChecks
                             throw new InvalidOperationException("Account consent did not finish through the app window.");
                     }
                     catch (Exception error) { failure = error; timer.Stop(); app.Shutdown(); }
+                    finally { checking = false; }
                 };
                 timer.Start();
                 app.Run();
@@ -619,13 +686,13 @@ internal static class AccountDeletionChecks
         Console.WriteLine($"PASS normal WPF consent ({(wholeAccount ? "whole account" : "Geuttun only")}), exact local paths and owners.");
     }
 
-    private static async Task SendInstalledReset(Fixture fixture, FirebaseEndpoints endpoints)
+    private static async Task SendReset(Fixture fixture, FirebaseEndpoints endpoints, Guid? oldDevice = null)
     {
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         var database = endpoints.Database + "/documents";
         var marker = database + $"/users/{fixture.Uid}/accountState/geuttunReset";
         var lockPath = database + $"/accountDeletionLocks/{fixture.Uid}";
-        var body = new { writes = new object[]
+        var writes = new List<object>
         {
             new { delete = lockPath },
             new { update = new { name = marker, fields = new
@@ -633,12 +700,13 @@ internal static class AccountDeletionChecks
                 resetAt = new { timestampValue = DateTimeOffset.UtcNow.ToString("O") },
                 requestId = new { stringValue = Guid.NewGuid().ToString("N") }
             } } }
-        } };
+        };
+        if (oldDevice is { } id) writes.Add(new { delete = database + $"/users/{fixture.Uid}/devices/{id:N}" });
         for (var attempt = 0; ; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{endpoints.Firestore}/v1/{database}:commit");
             request.Headers.Authorization = new("Bearer", "owner");
-            request.Content = System.Net.Http.Json.JsonContent.Create(body);
+            request.Content = System.Net.Http.Json.JsonContent.Create(new { writes });
             using var response = await client.SendAsync(request);
             if (attempt < 2 && response.StatusCode == HttpStatusCode.Conflict)
             {

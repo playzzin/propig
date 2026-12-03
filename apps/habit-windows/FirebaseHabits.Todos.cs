@@ -152,7 +152,9 @@ internal sealed partial class TodoFirestore(HttpClient http, string origin, stri
                     currentDocument = last == null ? (object)new { exists = false } : new { updateTime = last.Version },
                     updateTransforms = ServerTime()
                 });
-                var committed = await CallAsync(DocumentsUrl + ":commit", new { transaction, writes }, bearer, cancel);
+                var body = JsonSerializer.SerializeToNode(new { transaction, writes })!.AsObject();
+                guarded?.StampGeuttunWrites(body["writes"]!.AsArray());
+                var committed = await CallAsync(DocumentsUrl + ":commit", body, bearer, cancel);
                 finished = true;
                 var time = DateTimeOffset.Parse(committed.GetProperty("commitTime").GetString()!, CultureInfo.InvariantCulture);
                 return new(result, applied, time);

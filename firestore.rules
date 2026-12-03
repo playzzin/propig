@@ -60,10 +60,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid)/accountState/geuttunReset;
     }
 
-    // Writes without the fields (apps released before this contract): allowed while this is false. It turns true when
-    // every client that writes 그뚠 data sends them (그뚠뎃: contract 4.2 handoff); release checklist A1 deploys that.
+    // Updated web, Android and Windows clients all send both fields. A1 publishes this setting before A3 enables reset.
+    // The previous false setting accepted old clients' unstamped writes even after a reset.
     function geuttunGenRequired() {
-      return false;
+      return true;
     }
 
     function geuttunGenCurrent(uid, data) {
