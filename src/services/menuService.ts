@@ -7,7 +7,7 @@ import { COMPANY_MENU_ITEMS } from '@/constants/companyMenu';
 import { PROPIG_STORE_MENU_ITEMS, PROPIG_STORE_PAGE_MENU_ITEM } from '@/constants/propigStore';
 import { auth, db } from '@/firebase/config';
 import { USER_PERMISSION_KEYS, USER_POSITION_OPTIONS, USER_ROLE_OPTIONS } from '@/types/userAccess';
-import { MENU_SETTINGS_VERSION } from '@/constants/menuSettingsContract';
+import { isMenuPlacement, MENU_SETTINGS_VERSION } from '@/constants/menuSettingsContract';
 
 class MenuService implements MenuServiceInterface {
   private readonly STORAGE_KEY = 'advanced_menu_manager_data';
@@ -393,6 +393,7 @@ class MenuService implements MenuServiceInterface {
       name: siteData.name.trim(),
       icon: siteData.icon.trim() || 'globe',
       ...(typeof siteData.color === 'string' && siteData.color.trim() ? { color: siteData.color.trim() } : {}),
+      ...(isMenuPlacement(siteData.menuPlacement) ? { menuPlacement: siteData.menuPlacement } : {}),
       ...(positions?.length ? { positions } : {}),
       menu: this.normalizeMenuItems(siteData.menu || []),
       trash: this.normalizeMenuItems(siteData.trash || []),

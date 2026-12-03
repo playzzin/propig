@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
 // Run only against the newly built shell. Never starts/stops a server or writes user data.
@@ -15,15 +17,38 @@ for (const candidate of candidates) {
 assert.ok(executablePath, 'Set CHROME_PATH to installed Chromium');
 const browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox'] });
 const results = [];
+
+async function seedCompanyMenu(context, menuPlacement) {
+  await context.route('https://firestore.googleapis.com/**', (route) => route.abort());
+  await context.addInitScript((placement) => {
+    localStorage.setItem('advanced_menu_manager_data', JSON.stringify({
+      corp: {
+        name: '그냥돼지', icon: 'building', menuPlacement: placement, trash: [],
+        menu: [
+          { id: 'corp-company-intro', text: '회사소개', type: 'folder', sub: [
+            { id: 'company', text: '회사소개', path: '/corp/company/introduction', type: 'link' },
+            { id: 'product', text: '제품소개', path: '/corp/company/product-introduction', type: 'link' },
+            { id: 'internal', text: '내부 자료', path: '/admin/internal', roles: ['admin'], type: 'link' },
+          ] },
+          { id: 'corp-partnership', text: '사업 제휴', path: '/corp/partnership/business', type: 'link' },
+        ],
+      },
+    }));
+    localStorage.setItem('advanced_menu_manager_data_version', '46');
+  }, menuPlacement);
+}
+
 try {
   for (const width of [1440, 390]) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
+    await seedCompanyMenu(context, 'left');
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`${baseUrl}/corp/company/introduction`, { waitUntil: 'domcontentloaded' });
     await page.locator('.sidebar-brand[href="/corp"]').waitFor({ state: 'attached' });
-    const sidebar = page.locator('#sidebar');
+    const sidebar = page.locator('#sidebar[data-menu-placement="left"]');
+    await sidebar.waitFor({ state: 'attached' });
     const toggle = page.locator('.sidebar-collapse-toggle');
     // Wait for React's event props before the first interaction; SSR controls
     // can be visible while hydration is still pending.
@@ -82,13 +107,60 @@ try {
       assert.equal(box.width, 56, 'compact rail width');
       assert.ok(toggleBox.x < box.x + 14 && toggleBox.y < box.y + 20, 'top-left toggle');
       assert.ok(toggleBox.y + toggleBox.height <= logoBox.y, 'logo and toggle do not overlap');
-      await page.screenshot({ path: '/tmp/propig-sidebar-compact-final.png' });
+      await page.screenshot({ path: join(tmpdir(), 'propig-sidebar-compact-final.png') });
       await page.locator('.sidebar-brand').click();
     }
     await page.waitForURL((url) => url.pathname === '/corp');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.body.scrollWidth <= innerWidth + 1), 'No horizontal overflow');
     assert.deepEqual(errors, [], 'No uncaught page errors');
-    results.push({ width, rows: metrics.length, metrics, home: '/corp' });
+    results.push({ width, placement: 'left', rows: metrics.length, metrics, home: '/corp' });
+    await context.close();
+  }
+  for (const width of [1440, 390]) {
+    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    // Existing documents without a placement default to top for 그냥돼지.
+    await seedCompanyMenu(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(`${baseUrl}/corp/company/introduction`, { waitUntil: 'domcontentloaded' });
+    const sidebar = page.locator('#sidebar[data-menu-placement="top"]');
+    await sidebar.locator('.sidebar-brand[aria-label="그냥돼지 홈"]').waitFor({ state: 'attached' });
+    const mobileToggle = page.locator('#mobile-menu-toggle');
+    if (width < 821) {
+      await mobileToggle.click();
+      await sidebar.locator('a[href="/corp/company/product-introduction"]').waitFor({ state: 'visible' });
+      await sidebar.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
+      const drawer = await sidebar.boundingBox();
+      assert.ok(drawer && Math.abs(drawer.y) <= 1 && Math.abs(drawer.width - width) <= 1 && drawer.height < 850, 'mobile top drawer');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.activeElement?.id === 'mobile-menu-toggle');
+      await mobileToggle.click();
+    } else {
+      assert.ok(await sidebar.locator('.sidebar-collapse-toggle').isHidden());
+      const bar = await sidebar.boundingBox();
+      const main = await page.locator('.main-view').boundingBox();
+      assert.ok(bar && main && Math.abs(bar.width - width) <= 1 && main.y >= bar.y + bar.height - 1, 'full-width bar above content');
+      const group = sidebar.getByRole('button', { name: '회사소개', exact: true });
+      await group.click();
+      const dropdown = sidebar.locator('#site-navigation-submenu');
+      await dropdown.waitFor({ state: 'visible' });
+      await group.focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await dropdown.evaluate((element) => element.contains(document.activeElement)), 'Tab enters submenu');
+      await page.keyboard.press('Escape');
+      await dropdown.waitFor({ state: 'hidden' });
+      assert.equal(await group.getAttribute('aria-expanded'), 'false');
+      assert.ok(await group.evaluate((element) => element === document.activeElement), 'Escape restores focus');
+      await group.click();
+    }
+    assert.equal(await sidebar.getByText('내부 자료', { exact: true }).count(), 0, 'submenu uses access-filtered items');
+    await sidebar.locator('a[href="/corp/company/product-introduction"]').click();
+    await page.waitForURL((url) => url.pathname === '/corp/company/product-introduction');
+    assert.equal(await sidebar.locator('.popover-card.active').count(), 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No horizontal overflow');
+    assert.deepEqual(errors, [], 'No uncaught page errors');
+    results.push({ width, placement: 'top', destination: '/corp/company/product-introduction' });
     await context.close();
   }
   for (const [source, home] of [['/propig/memos', '/propig'], ['/blog', '/blog']]) {
