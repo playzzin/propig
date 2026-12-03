@@ -18,7 +18,7 @@ import {
 import type { DeviceDisplay, DeviceRect, DeviceWidgetRecord } from '@/lib/geuttunDevices';
 import { isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
 import { widgetLabels } from '../deviceUi';
-import { placementText } from './widgetUi';
+import { WINDOWS_MIN_SIZE, placementText, withWindowsMinimum } from './widgetUi';
 import styles from '../../Control.module.css';
 
 /**
@@ -56,6 +56,8 @@ export interface LayoutMinimapProps {
  * physical pixels); without screens the widget DIP coordinates are drawn as they are. Dragging
  * or resizing a widget, or Enter after arrow-key edits, sends a widget change request.
  */
+const sizeOnly = (rect: DeviceRect) => ({ width: rect.width, height: rect.height });
+
 export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now }: LayoutMinimapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -79,6 +81,13 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     return { widget, request, open, asked, orphan, editable, name: widgetLabels[widget.kind] ?? widget.kind };
   });
 
+  // A draft only counts while its widget can still be edited and its copy is still the version the
+  // draft started from. A lock, a local edit on the PC or an applied request ends it: the controls,
+  // the send button and Enter follow at once instead of failing on submit with StaleEditError.
+  const draftOwner = draft ? entries.find(entry => entry.widget.id === draft.id) ?? null : null;
+  const activeDraft = draft && draftOwner && draftOwner.editable && draftOwner.widget.version === draft.version ? draft : null;
+  const droppedDraft = draft != null && activeDraft == null ? draftOwner : null;
+
   /** Where editing starts: the pending request's placement if there is one, otherwise the copy. */
   const effective = (entry: (typeof entries)[number]) => entry.asked ?? placementOf(entry.widget);
   /** A draft as shown: the user's changed axes over the latest pending placement. */
@@ -97,6 +106,11 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
    */
   async function send(entry: (typeof entries)[number], session: Session) {
     const edits = session.values;
+    if (!entry.editable || entry.widget.version !== session.version) {
+      setDraft(null);
+      setMessage({ text: `${entry.name} 위젯이 잠겼거나 기기에서 바뀌어 이 초안은 보낼 수 없습니다. 지금 위치에서 다시 조절해 주세요.`, error: false });
+      return;
+    }
     if (Object.keys(edits).length === 0) {
       setMessage({ text: '바뀐 위치나 크기가 없습니다.', error: false });
       return;
@@ -136,7 +150,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     event.preventDefault();
     event.stopPropagation();
     (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
-    const session: Session = draft?.id === entry.widget.id ? { version: draft.version, values: draft.values } : { version: entry.widget.version, values: {} };
+    const session: Session = activeDraft?.id === entry.widget.id ? { version: activeDraft.version, values: activeDraft.values } : { version: entry.widget.version, values: {} };
     const startPlacement = shownDraft(entry, session);
     const origin = placementRect(startPlacement, layout);
     setDrag({ ...session, id: entry.widget.id, mode, pointerId: event.pointerId, start: svgPoint(svg, event.clientX, event.clientY), origin, rect: origin, startPlacement, moved: false });
@@ -149,9 +163,12 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const dy = point.y - drag.start.y;
     const ctm = svgRef.current.getScreenCTM();
     const moved = drag.moved || Math.hypot(dx * (ctm?.a ?? 1), dy * (ctm?.d ?? 1)) >= DRAG_THRESHOLD_PX;
-    const rect = drag.mode === 'move'
+    const free = drag.mode === 'move'
       ? { ...drag.origin, x: drag.origin.x + dx, y: drag.origin.y + dy }
       : { ...drag.origin, width: Math.max(unit, drag.origin.width + dx), height: Math.max(unit, drag.origin.height + dy) };
+    // A resize previews no smaller than 그뚠뎃 can place (WINDOWS_MIN_SIZE).
+    const rect = drag.mode === 'move' ? free
+      : { ...free, ...sizeOnly(placementRect(withWindowsMinimum(drag.startPlacement, rectToPlacement(free, drag.startPlacement, layout)), layout)) };
     setDrag({ ...drag, rect, moved });
   }
 
@@ -160,7 +177,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     const entry = entries.find(item => item.widget.id === drag.id);
     setDrag(null);
     if (!entry || !drag.moved) return;
-    const dropped = rectToPlacement(drag.rect, drag.startPlacement, layout);
+    const dropped = withWindowsMinimum(drag.startPlacement, rectToPlacement(drag.rect, drag.startPlacement, layout));
     void send(entry, { version: drag.version, values: { ...drag.values, ...changedAxes(drag.startPlacement, dropped) } });
   }
 
@@ -168,10 +185,10 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       onSelect(entry.widget.id);
-      if (event.key === 'Enter' && draft?.id === entry.widget.id) void send(entry, draft);
+      if (event.key === 'Enter' && activeDraft?.id === entry.widget.id) void send(entry, activeDraft);
       return;
     }
-    if (event.key === 'Escape' && draft?.id === entry.widget.id) {
+    if (event.key === 'Escape' && activeDraft?.id === entry.widget.id) {
       event.preventDefault();
       setDraft(null);
       setMessage({ text: '편집을 취소했습니다.', error: false });
@@ -182,14 +199,19 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
 
   /** One arrow step (Shift: resize) on the draft, from the keyboard or the on-screen pad. */
   function nudge(entry: (typeof entries)[number], key: string, shift: boolean, step: number): boolean {
-    const session: Session = draft?.id === entry.widget.id ? draft : { version: entry.widget.version, values: {} };
+    const session: Session = activeDraft?.id === entry.widget.id ? activeDraft : { version: entry.widget.version, values: {} };
     // Each step starts from what is shown now, including values another tab sent meanwhile.
     const shown = shownDraft(entry, session);
-    const next = nudgePlacement(shown, key, shift, step);
-    if (!next) return false;
+    const stepped = nudgePlacement(shown, key, shift, step);
+    if (!stepped) return false;
+    const next = withWindowsMinimum(shown, stepped);
     onSelect(entry.widget.id);
     if (!entry.editable) {
       setMessage({ text: blockedText(entry), error: false });
+      return true;
+    }
+    if (shift && next.width === shown.width && next.height === shown.height) {
+      setMessage({ text: `그뚠뎃 위젯은 ${WINDOWS_MIN_SIZE.width} × ${WINDOWS_MIN_SIZE.height}보다 작게 만들 수 없습니다.`, error: false });
       return true;
     }
     setDraft({ id: entry.widget.id, version: session.version, values: { ...session.values, ...changedAxes(shown, next) } });
@@ -198,7 +220,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
   }
 
   const selectedEntry = entries.find(entry => entry.widget.id === selectedId) ?? null;
-  const draftEntry = draft ? entries.find(entry => entry.widget.id === draft.id) ?? null : null;
+  const draftEntry = activeDraft ? draftOwner : null;
 
   return (
     <div className={styles.minimapWrap}>
@@ -232,7 +254,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
           ))}
           {entries.map(entry => {
             const isDragging = drag?.id === entry.widget.id;
-            const drafted = draft?.id === entry.widget.id ? shownDraft(entry, draft) : null;
+            const drafted = activeDraft?.id === entry.widget.id ? shownDraft(entry, activeDraft) : null;
             const actual = placementRect(placementOf(entry.widget), layout);
             const target = isDragging ? drag.rect : drafted ? placementRect(drafted, layout) : entry.asked ? placementRect(entry.asked, layout) : null;
             const selected = entry.widget.id === selectedId;
@@ -299,10 +321,13 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
         <span><b data-status="pending" /> 기기 대기</span>
         <span><b data-status="rejected" /> 확인 필요</span>
       </p>
-      {draftEntry && draft ? (
+      {droppedDraft ? (
+        <p className={styles.note} role="status">{droppedDraft.name} 위젯이 잠겼거나 기기에서 바뀌어 편집 중이던 초안을 지웠습니다.</p>
+      ) : null}
+      {draftEntry && activeDraft ? (
         <div className={styles.draftBar}>
-          <span>{draftEntry.name} 초안: {placementText(shownDraft(draftEntry, draft))}</span>
-          <button type="button" className={`${styles.button} ${styles.primary}`} disabled={sending != null} onClick={() => void send(draftEntry, draft)}>요청 보내기</button>
+          <span>{draftEntry.name} 초안: {placementText(shownDraft(draftEntry, activeDraft))}</span>
+          <button type="button" className={`${styles.button} ${styles.primary}`} disabled={sending != null} onClick={() => void send(draftEntry, activeDraft)}>요청 보내기</button>
           <button type="button" className={styles.button} onClick={() => setDraft(null)}>취소</button>
         </div>
       ) : null}
@@ -314,7 +339,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
           <p className={styles.selectedLine}>
             <span className={styles.selectedLabel}>선택한 위젯</span>
             <strong>{selectedEntry.name}</strong>
-            <span>{placementText(draft?.id === selectedEntry.widget.id ? shownDraft(selectedEntry, draft) : effective(selectedEntry))}</span>
+            <span>{placementText(activeDraft?.id === selectedEntry.widget.id ? shownDraft(selectedEntry, activeDraft) : effective(selectedEntry))}</span>
           </p>
           {selectedEntry.editable ? (
             <div className={styles.pad} role="group" aria-label={`${selectedEntry.name} 위치와 크기 조절`}>
@@ -337,12 +362,15 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                 </div>
               </div>
               <label className={styles.fineToggle}>
-                <input type="checkbox" checked={fine} onChange={event => setFine(event.target.checked)} /> 1px씩 세밀하게
+                <input type="checkbox" checked={fine} onChange={event => setFine(event.target.checked)} /> 1씩 세밀하게
               </label>
             </div>
           ) : null}
+          <p className={styles.note}>
+            숫자는 화면 배율을 적용하기 전 크기(DIP)입니다. 150% 화면에서는 실제 픽셀이 1.5배입니다. 그뚠뎃 위젯은 {WINDOWS_MIN_SIZE.width} × {WINDOWS_MIN_SIZE.height}보다 작아지지 않습니다.
+          </p>
           <p className={styles.keys}>
-            키보드: 미니맵의 위젯을 고른 뒤 <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 10px 이동 · <kbd>Alt</kbd>와 함께 1px ·{' '}
+            키보드: 미니맵의 위젯을 고른 뒤 <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 10씩 이동 · <kbd>Alt</kbd>와 함께 1씩 ·{' '}
             <kbd>Shift</kbd>와 함께 크기 · <kbd>Enter</kbd> 요청 보내기 · <kbd>Esc</kbd> 취소
           </p>
         </div>

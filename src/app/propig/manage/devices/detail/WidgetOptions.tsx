@@ -84,6 +84,24 @@ export default function WidgetOptions({ uid, device, widget, request, accountThe
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
+  // The form follows the copy and the pending request (a quick action on the card, another tab, the
+  // device applying) without starting over: fields the user has not touched take the new values, and
+  // touched fields keep the user's unsent edits. A new copy version clears the last send message.
+  const sourceKey = `${widget.version}|${open?.id ?? ''}|${JSON.stringify(open?.changes ?? null)}`;
+  const [seenSource, setSeenSource] = useState(sourceKey);
+  if (seenSource !== sourceKey) {
+    const next = startValues(widget, open, android);
+    if (seenSource.split('|')[0] !== String(widget.version)) setMessage(null);
+    setSeenSource(sourceKey);
+    setInitial(next);
+    if (!touched.has('opacity')) setOpacity(next.opacity);
+    if (!touched.has('layer')) setTopmost(next.topmost);
+    if (!touched.has('locked')) setLocked(next.locked);
+    if (!touched.has('items')) setItems(next.items);
+    if (!touched.has('theme')) setTheme(next.theme);
+    if (!touched.has('accent')) setAccent(next.accent);
+  }
+
   const opacityRange = WIDGET_OPACITY_RANGE[android ? 'android' : 'windows'];
   const vocabulary = androidWidgetItems(widget.kind);
   const themeAllowed = canRequestWidgetTheme(device.capabilities);

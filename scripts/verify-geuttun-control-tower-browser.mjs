@@ -1,5 +1,8 @@
 // 그뚠웹 관제탑(4단계-B) 브라우저 검사: Chromium 1440px·390px에서 개요·미니맵·요청 상태·테마·조합·진단·백업을
 // 확인하고, 키보드와 끌기로 만든 요청을 가짜 기기가 적용하면 화면이 '적용됨'으로 바뀌는지 본다.
+// PR #175 검토 회귀(review 175-1~5): 빠른 잠금이 미전송 옵션을 지키는지, '확인 필요'가 거절 이유로 가는지,
+// 크기 편집이 그뚠뎃 최소 크기(240 × 230)에서 멈추는지, 잠긴 위젯의 초안이 끝나는지, 은퇴한 위젯의 개수·기록이
+// 목록·개요·상세·진단에서 같은지 본다.
 // 로컬 에뮬레이터 전용(운영 데이터 없음). 준비:
 //   1. Auth·Firestore 에뮬레이터(프로젝트 demo-propig-local, DB pppp). 기본 포트는 firebase.local.json(19099/18080).
 //      다른 작업공간이 그 포트를 쓰면 다른 포트로 띄우고 GEUTTUN_QA_AUTH_PORT·GEUTTUN_QA_FIRESTORE_PORT를 준다.
@@ -213,7 +216,7 @@ const session = await (await fetch(`http://127.0.0.1:${authPort}/identitytoolkit
 })).json();
 assert.ok(session.idToken, 'auth emulator sign-in');
 
-async function signIn(page) {
+async function signIn(page, who = { uid, email, session }) {
   await page.goto(`${baseUrl}/robots.txt`, { waitUntil: 'domcontentloaded' }).catch(() => {});
   await page.evaluate(async ({ uid: userId, email: userEmail, session: tokens }) => {
     const user = {
@@ -233,7 +236,7 @@ async function signIn(page) {
         tx.onerror = () => reject(tx.error);
       };
     });
-  }, { uid, email, session });
+  }, who);
 }
 
 async function noOverflow(page, label) {
@@ -321,36 +324,36 @@ try {
         await page.keyboard.press('ArrowRight');
         await page.keyboard.press('ArrowRight');
         await page.keyboard.press('Shift+ArrowDown');
-        await page.getByText(/초안: DISPLAY1 · 60, 40 · 320 × 190/).first().waitFor();
+        await page.getByText(/초안: DISPLAY1 · 60, 40 · 320 × 230/).first().waitFor();
         await page.keyboard.press('Enter');
         await page.getByText(/위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
         const open = (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', 'clock')))).docs
           .map(entry => ({ id: entry.id, ...entry.data() }));
         const pending = open.find(entry => entry.status === 'pending');
-        assert.deepEqual(pending.changes, { x: 60, height: 190 });
+        assert.deepEqual(pending.changes, { x: 60, height: 230 });
         assert.equal(pending.baseVersion, 1);
         await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('기기 대기 중').waitFor();
         await applyAsDevice(pcId, pending.id);
         await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('적용됨').waitFor({ timeout: 15_000 });
-        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText(/60, 40 · 320 × 190/).waitFor();
+        await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText(/60, 40 · 320 × 230/).waitFor();
       });
 
       await check('review 4: minimap partial revert of a pending change is sent as shown', async () => {
         const pendingFor = async (widgetId) => (await getDocs(query(collection(owner, 'users', uid, 'devices', pcId, 'changeRequests'), where('widgetId', '==', widgetId)))).docs
           .map(entry => entry.data()).find(entry => entry.status === 'pending');
         const clock = page.locator('svg[role="group"] g[aria-label^="시계·날씨"]');
-        // The copy is now 60, 40 · 320 × 190. Ask for height 200 first.
+        // The copy is now 60, 40 · 320 × 230. Ask for height 240 first.
         await clock.focus();
         await page.keyboard.press('Shift+ArrowDown');
         await page.keyboard.press('Enter');
         await page.getByText(/시계·날씨 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
-        assert.deepEqual((await pendingFor('clock')).changes, { height: 200 });
+        assert.deepEqual((await pendingFor('clock')).changes, { height: 240 });
         // Back to the copy height and one step right: only x may remain.
         await page.locator('ul[aria-label="위젯과 요청 상태"] li', { hasText: '시계·날씨' }).getByText('기기 대기 중').waitFor();
         await clock.focus();
         await page.keyboard.press('Shift+ArrowUp');
         await page.keyboard.press('ArrowRight');
-        await page.getByText(/초안: DISPLAY1 · 70, 40 · 320 × 190/).first().waitFor();
+        await page.getByText(/초안: DISPLAY1 · 70, 40 · 320 × 230/).first().waitFor();
         await page.keyboard.press('Enter');
         await page.waitForFunction(() => document.body.innerText.includes('위치·크기 요청을 보냈습니다'));
         await new Promise(resolve => setTimeout(resolve, 1000));
@@ -696,6 +699,153 @@ try {
     });
 
     await check(`${tag} no page errors`, async () => {
+      assert.deepEqual(errors.filter(message => !/ResizeObserver|Failed to fetch|NetworkError/.test(message)), []);
+    });
+    await context.close();
+  }
+
+  // PR #175 review: five regressions. A second synthetic account keeps the counts checked above fixed.
+  // QA-REVIEW-PC has one 150% screen, a calendar at the 그뚠뎃 minimum width, an older habit window
+  // (read-only), retired 버킷리스트 copies under the standard ID and another ID, requests to them, an
+  // applied habit request (history kept) and a device theme request rejected with conflict.
+  {
+    const authApi = `http://127.0.0.1:${authPort}/identitytoolkit.googleapis.com/v1`;
+    const post = (path, body) => fetch(`${authApi}/${path}?key=demo-key`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }).then(response => response.json());
+    const reviewEmail = `qa-${randomUUID().slice(0, 8)}@example.test`;
+    const reviewPassword = 'qa-password-' + randomUUID().slice(0, 8);
+    const { localId: reviewUid } = await post('accounts:signUp', { email: reviewEmail, password: reviewPassword, returnSecureToken: true });
+    const reviewSession = await post('accounts:signInWithPassword', { email: reviewEmail, password: reviewPassword, returnSecureToken: true });
+    assert.ok(reviewSession.idToken, 'review account sign-in');
+    const reviewer = client(reviewUid);
+    const rpcId = hexId();
+    const rpcRef = doc(reviewer, 'users', reviewUid, 'devices', rpcId);
+    const seed = writeBatch(reviewer);
+    seed.set(rpcRef, device('windows', { reportedName: 'QA-REVIEW-PC', widgetCount: 5, displayCount: 1 }));
+    seed.set(doc(rpcRef, 'displays', 'scr-hidpi-000001'), {
+      schemaVersion: 1, name: 'DISPLAY1', primary: true, bounds: { x: 0, y: 0, width: 3840, height: 2160 },
+      workArea: { x: 0, y: 0, width: 3840, height: 2100 }, scale: 1.5, updatedAt: serverTimestamp(),
+    });
+    seed.set(doc(rpcRef, 'widgets', 'clock'), widget({ x: 60, y: 60, width: 320, height: 240 }));
+    seed.set(doc(rpcRef, 'widgets', 'calendar'), widget({ kind: 'calendar', x: 900, y: 300, width: 240, height: 260 }));
+    seed.set(doc(rpcRef, 'widgets', 'habit'), widget({ kind: 'habit', x: 1600, y: 300, width: 300, height: 260, items: [] }));
+    seed.set(doc(rpcRef, 'widgets', 'bucket'), widget({ kind: 'bucket', x: 600, y: 900, items: [] }));
+    seed.set(doc(rpcRef, 'widgets', 'bucket-copy'), widget({ kind: 'bucket', x: 1200, y: 900, items: [] }));
+    await seed.commit();
+    const applyFor = async (requestId) => {
+      const started = await startChangeRequest(reviewer, reviewUid, rpcId, requestId);
+      assert.equal(started.state, 'started');
+      const request = started.request;
+      const widgetRef = doc(rpcRef, 'widgets', request.widgetId);
+      const current = (await getDoc(widgetRef)).data();
+      const batch = writeBatch(reviewer);
+      batch.set(widgetRef, { ...current, ...request.changes, version: request.baseVersion + 1, updatedAt: serverTimestamp() });
+      markChangeRequestApplied(batch, changeRequestRef(reviewer, reviewUid, rpcId, requestId), request);
+      await batch.commit();
+    };
+    const habitDone = await submitChangeRequest(reviewer, reviewUid, rpcId, { target: 'widget', widgetId: 'habit', baseVersion: 1, changes: { opacity: 70 } });
+    await applyFor(habitDone.requestId);
+    await submitChangeRequest(reviewer, reviewUid, rpcId, { target: 'widget', widgetId: 'bucket', baseVersion: 1, changes: { opacity: 60 } });
+    await submitChangeRequest(reviewer, reviewUid, rpcId, { target: 'widget', widgetId: 'bucket-copy', baseVersion: 1, changes: { opacity: 60 } });
+    const themeRejected = await submitChangeRequest(reviewer, reviewUid, rpcId, { target: 'device', baseVersion: 0, changes: { theme: 'paper' } });
+    await startChangeRequest(reviewer, reviewUid, rpcId, themeRejected.requestId);
+    await rejectChangeRequest(reviewer, reviewUid, rpcId, themeRejected.requestId, 'conflict');
+    const requestsFor = async (widgetId) => (await getDocs(query(collection(rpcRef, 'changeRequests'), where('widgetId', '==', widgetId)))).docs.map(entry => entry.data());
+    const pendingFor = async (widgetId) => (await requestsFor(widgetId)).find(entry => entry.status === 'pending');
+
+    const { context, page, errors } = await newPage(1440, 1000);
+    await signIn(page, { uid: reviewUid, email: reviewEmail, session: reviewSession });
+    const shapes = page.locator('svg[role="group"] g[role="button"]');
+    const openDetail = async () => {
+      await page.goto(detail(rpcId), { waitUntil: 'domcontentloaded' });
+      await page.locator('svg[role="group"]').waitFor({ timeout: 30_000 });
+    };
+
+    await check('review 175-5: retired copies and their requests count the same on the list, overview, detail and diagnostics', async () => {
+      await page.goto(`${baseUrl}/propig/manage/devices`, { waitUntil: 'domcontentloaded' });
+      const card = page.locator('a', { hasText: 'QA-REVIEW-PC' });
+      await card.getByText('위젯 2개 · 읽기 전용 1개').waitFor({ timeout: 30_000 });
+      await card.getByText('확인 필요 1건').waitFor({ timeout: 15_000 });
+      assert.ok(!(await card.innerText()).includes('기기 대기'), 'requests to 버킷리스트 copies are not counted as waiting');
+      await page.goto(`${baseUrl}/propig/manage`, { waitUntil: 'domcontentloaded' });
+      await page.getByText('연결된 기기').first().waitFor({ timeout: 30_000 });
+      await page.waitForFunction(() => !document.body.innerText.includes('…'), null, { timeout: 20_000 }).catch(() => {});
+      assert.match(await page.locator('#content-area').innerText(), /대기 중 요청\s*0/, 'overview waiting count without 버킷리스트');
+      await openDetail();
+      const text = await page.locator('#content-area').innerText();
+      assert.match(text, /위젯 배치 2개 · 읽기 전용 1개/);
+      assert.ok(!text.includes('버킷리스트'), 'detail shows no 버킷리스트');
+      assert.equal(await shapes.count(), 2, 'clock and calendar are editable; the older habit window is not');
+      assert.match(await page.locator('#activity').innerText(), /습관 트래커/, 'the older habit request history stays');
+      await page.goto(`${baseUrl}/propig/manage/diagnostics`, { waitUntil: 'domcontentloaded' });
+      await page.getByText('QA-REVIEW-PC — 요청 2건').waitFor({ timeout: 30_000 });
+      assert.ok(!(await page.locator('#content-area').innerText()).includes('버킷리스트'), 'diagnostics shows no 버킷리스트');
+    });
+
+    await check('review 175-2: 확인 필요 opens the rejected device request and its reason', async () => {
+      await openDetail();
+      await page.getByRole('button', { name: /확인 필요 1건/ }).click();
+      const activity = page.locator('#activity');
+      await activity.getByRole('button', { name: /확인 필요/, pressed: true }).waitFor({ timeout: 5_000 });
+      assert.equal(await activity.locator('ol > li').count(), 1, 'only the request the summary counted');
+      assert.match(await activity.locator('ol').innerText(), /기기 설정[\s\S]*거절됨[\s\S]*먼저 바뀌었습니다/);
+      assert.equal(await page.getByText('조건에 맞는 위젯이 없습니다').count(), 0, 'not an empty widget filter');
+    });
+
+    await check('review 175-1: a quick lock keeps the unsent option edits', async () => {
+      await openDetail();
+      await page.locator('ul[aria-label="위젯과 요청 상태"] button', { hasText: '시계·날씨' }).first().click();
+      const form = page.locator('form', { has: page.getByRole('heading', { name: '시계·날씨 옵션' }) });
+      await form.locator('input[type="range"]').fill('55');
+      await page.getByRole('button', { name: '시계·날씨 잠그기' }).click();
+      await page.getByText('잠금을 요청했습니다.').waitFor({ timeout: 15_000 });
+      await form.getByRole('checkbox', { name: /위치 잠금/ }).waitFor();
+      await page.waitForFunction(() => document.querySelector('form input[type="checkbox"]:checked') !== null, null, { timeout: 5_000 }).catch(() => {});
+      assert.deepEqual((await pendingFor('clock')).changes, { locked: true });
+      assert.equal(await form.locator('input[type="range"]').inputValue(), '55', 'the unsent opacity stays');
+      assert.equal(await form.getByRole('checkbox', { name: /위치 잠금/ }).isChecked(), true, 'the form shows the lock that was sent');
+      await form.getByRole('button', { name: '옵션 요청 보내기' }).click();
+      await page.getByText(/시계·날씨 옵션 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+      await new Promise(resolve => setTimeout(resolve, 800));
+      assert.deepEqual((await pendingFor('clock')).changes, { locked: true, opacity: 55 });
+    });
+
+    await check('review 175-3: size edits stop at the 그뚠뎃 minimum (240 × 230) on a 150% screen', async () => {
+      await openDetail();
+      const calendar = page.locator('svg[role="group"] g[aria-label^="달력"]');
+      await calendar.focus();
+      await page.getByRole('button', { name: '너비 −' }).click();
+      await page.getByText(/240 × 230보다 작게 만들 수 없습니다/).first().waitFor({ timeout: 5_000 });
+      assert.equal(await page.getByText(/달력 초안/).count(), 0, 'no draft below the minimum width');
+      await calendar.focus();
+      await page.keyboard.press('Shift+ArrowLeft');
+      assert.equal(await page.getByText(/달력 초안/).count(), 0, 'the keyboard stops at the minimum width too');
+      for (let step = 0; step < 4; step++) await page.keyboard.press('Shift+ArrowUp');
+      await page.getByText(/달력 초안: DISPLAY1 · 900, 300 · 240 × 230/).first().waitFor({ timeout: 5_000 });
+      await page.keyboard.press('Enter');
+      await page.getByText(/달력 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+      assert.deepEqual((await pendingFor('calendar')).changes, { height: 230 });
+    });
+
+    await check('review 175-4: a lock that arrives ends the open placement draft', async () => {
+      const calendar = page.locator('svg[role="group"] g[aria-label^="달력"]');
+      await calendar.focus();
+      await page.keyboard.press('ArrowRight');
+      await page.getByText(/달력 초안: DISPLAY1 · 910, 300/).first().waitFor({ timeout: 5_000 });
+      const lock = await submitChangeRequest(reviewer, reviewUid, rpcId, { target: 'widget', widgetId: 'calendar', baseVersion: 1, changes: { locked: true } });
+      await applyFor(lock.requestId);
+      await page.getByText(/초안을 지웠습니다/).waitFor({ timeout: 15_000 });
+      assert.equal(await page.getByRole('button', { name: '요청 보내기', exact: true }).count(), 0, 'no send button for the dropped draft');
+      const before = (await requestsFor('calendar')).length;
+      await calendar.focus();
+      await page.keyboard.press('Enter');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      assert.equal((await requestsFor('calendar')).length, before, 'Enter sends nothing');
+      assert.equal((await pendingFor('calendar')), undefined, 'no pending request after the lock');
+    });
+
+    await check('review 175 no page errors', async () => {
       assert.deepEqual(errors.filter(message => !/ResizeObserver|Failed to fetch|NetworkError/.test(message)), []);
     });
     await context.close();

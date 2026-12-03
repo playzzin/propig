@@ -7,6 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { countRequests, deviceHealth } from '@/lib/geuttunControl';
 import { deviceName } from '@/lib/geuttunDevices';
 import { CachedNote, LoadingList, OfflinePanel, SignedOut, StatePanel, lastSeenText, loadErrorText, useNow, useServerTimeout } from './devices/deviceUi';
+import { shownRequests } from './retiredWidgets';
 import { useDeviceBundles, useDevices } from './useManageData';
 import styles from './ManageShell.module.css';
 import control from './Control.module.css';
@@ -37,7 +38,7 @@ export default function ManageOverview() {
   const devices = useDevices(uid, attempt);
   const list = useMemo(() => (devices.state === 'ready' ? devices.value : []), [devices]);
   const ids = useMemo(() => list.map(device => device.id), [list]);
-  const bundles = useDeviceBundles(uid, ids);
+  const bundles = useDeviceBundles(uid, ids, { widgets: true });
   const unconfirmedEmpty = devices.state === 'ready' && devices.fromCache && devices.value.length === 0;
   const offline = useServerTimeout(unconfirmedEmpty);
 
@@ -73,9 +74,10 @@ export default function ManageOverview() {
   const health = list.map(device => ({ device, health: deviceHealth(device.lastSeenAt, now) }));
   const connected = health.filter(entry => entry.health === 'connected').length;
   const stale = health.filter(entry => entry.health === 'stale');
-  const loaded = ids.filter(id => bundles[id]?.requests);
+  const loaded = ids.filter(id => bundles[id]?.requests && bundles[id]?.widgets);
   const counts = loaded.reduce((total, id) => {
-    const next = countRequests(bundles[id].requests!, now);
+    const kind = list.find(device => device.id === id)?.kind ?? 'android';
+    const next = countRequests(shownRequests(kind, bundles[id].requests!, bundles[id].widgets), now);
     return { pending: total.pending + next.pending, applying: total.applying + next.applying, failed: total.failed + next.failed };
   }, { pending: 0, applying: 0, failed: 0 });
   const countsReady = loaded.length === ids.length;

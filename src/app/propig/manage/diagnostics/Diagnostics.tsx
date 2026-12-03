@@ -8,6 +8,7 @@ import { describeChanges, deviceHealth, requestsNearExpiry, widgetCopyIssues, ty
 import { deviceName, type DeviceRecord } from '@/lib/geuttunDevices';
 import { formatTime } from '../controlUi';
 import RequestHistory from '../RequestHistory';
+import { requestWidgetKinds, shownCopies, shownRequests } from '../retiredWidgets';
 import { CachedNote, LoadingList, OfflinePanel, SignedOut, StatePanel, kindLabels, lastSeenText, loadErrorText, useNow, useServerTimeout, widgetLabels } from '../devices/deviceUi';
 import { useDeviceBundles, useDevices } from '../useManageData';
 import control from '../Control.module.css';
@@ -71,11 +72,11 @@ export default function Diagnostics() {
   const copyIssues = list.flatMap(device => {
     const bundle = bundles[device.id];
     if (!bundle?.widgets) return [];
-    const kinds = Object.fromEntries(bundle.widgets.map(widget => [widget.id, widget.kind]));
-    return widgetCopyIssues(device, bundle.widgets, bundle.displays, now).map((issue, index) => ({ device, issue, kinds, key: `${device.id}-${index}` }));
+    const kinds = requestWidgetKinds(device.kind, bundle.widgets);
+    return widgetCopyIssues(device, shownCopies(device.kind, bundle.widgets), bundle.displays, now).map((issue, index) => ({ device, issue, kinds, key: `${device.id}-${index}` }));
   });
   const expiring = list.flatMap(device => {
-    const requests = bundles[device.id]?.requests ?? [];
+    const requests = shownRequests(device.kind, bundles[device.id]?.requests ?? [], bundles[device.id]?.widgets ?? null);
     const soon = requestsNearExpiry(requests, now).map(entry => ({ device, request: entry.request, expiresAt: entry.expiresAt, expired: false }));
     const lapsed = requests.filter(request => request.status === 'pending' && isChangeRequestExpired(request, now))
       .map(request => ({ device, request, expiresAt: null, expired: true }));
@@ -136,11 +137,12 @@ export default function Diagnostics() {
       <Section id="diag-history" title="기기별 요청 기록" count={null}>
         {list.map(device => {
           const bundle = bundles[device.id];
-          const kinds = Object.fromEntries((bundle?.widgets ?? []).map(widget => [widget.id, widget.kind]));
+          const kinds = requestWidgetKinds(device.kind, bundle?.widgets ?? []);
+          const requests = bundle?.requests && bundle.widgets ? shownRequests(device.kind, bundle.requests, bundle.widgets) : null;
           return (
             <details key={device.id} className={control.details}>
-              <summary>{deviceName(device)} — 요청 {bundle?.requests ? `${bundle.requests.length}건` : '불러오는 중'}</summary>
-              {bundle?.requests ? <RequestHistory requests={bundle.requests} widgetKinds={kinds} now={now} /> : <LoadingList count={1} />}
+              <summary>{deviceName(device)} — 요청 {requests ? `${requests.length}건` : '불러오는 중'}</summary>
+              {requests ? <RequestHistory requests={requests} widgetKinds={kinds} now={now} /> : <LoadingList count={1} />}
             </details>
           );
         })}

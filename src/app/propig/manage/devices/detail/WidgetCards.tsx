@@ -38,8 +38,6 @@ interface Props {
   onEdit: (id: string) => void;
   /** Selects the widget and moves focus to it on the minimap (Windows). */
   onLocate: (id: string) => void;
-  /** A quick action sent a request for this widget; the options form starts again from it. */
-  onQuickSent: (id: string) => void;
   filter: WidgetFilter;
   onFilter: (filter: WidgetFilter) => void;
   now: number;
@@ -49,7 +47,7 @@ interface Props {
  * Widgets as cards: what each one is, where it is, the state of its newest request with the
  * reason in plain words, and quick actions. The list and the minimap share one selection.
  */
-export default function WidgetCards({ uid, deviceId, kind, widgets, latest, selectedId, onSelect, onEdit, onLocate, onQuickSent, filter, onFilter, now }: Props) {
+export default function WidgetCards({ uid, deviceId, kind, widgets, latest, selectedId, onSelect, onEdit, onLocate, filter, onFilter, now }: Props) {
   const [search, setSearch] = useState('');
   const [sending, setSending] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, { text: string; error: boolean }>>({});
@@ -79,7 +77,6 @@ export default function WidgetCards({ uid, deviceId, kind, widgets, latest, sele
     setNotes(previous => { const next = { ...previous }; delete next[widget.id]; return next; });
     try {
       await sendWidgetRequest(uid, deviceId, widget, { locked: !locked });
-      onQuickSent(widget.id);
       setNotes(previous => ({ ...previous, [widget.id]: { text: locked ? '잠금 해제를 요청했습니다.' : '잠금을 요청했습니다.', error: false } }));
     } catch (error) {
       setNotes(previous => ({ ...previous, [widget.id]: { text: submitErrorText(error), error: true } }));

@@ -15,7 +15,6 @@ import {
   latestRequestByWidget,
   requestsNearExpiry,
   widgetCopyIssues,
-  windowsWidgetCopies,
 } from '@/lib/geuttunControl';
 import {
   DEVICE_DISPLAY_NAME_MAX,
@@ -31,6 +30,7 @@ import {
 import { formatTime } from '../../controlUi';
 import { issueText } from '../../diagnostics/Diagnostics';
 import RequestHistory from '../../RequestHistory';
+import { copyCountText, editableCopies, requestWidgetKinds, shownCopies, shownRequests } from '../../retiredWidgets';
 import { useAccountTheme, useChangeRequests, useDevice, useDeviceDisplays, useDeviceWidgets, usePresets } from '../../useManageData';
 import { DeviceThemeForm, PresetDeployForm } from './DeviceSettings';
 import LayoutMinimap from './LayoutMinimap';
@@ -230,6 +230,11 @@ function DetailNav({ windows, requests, now, onShowFailed }: {
   );
 }
 
+/** Rejected or expired requests that the summary counts as 확인 필요 (failed in the last 7 days). */
+export function needsAttention(request: ChangeRequestRecord, now: number): boolean {
+  return countRequests([request], now).failed === 1;
+}
+
 function DeviceIssues({ record, widgets, displays, requests, now }: {
   record: DeviceRecord;
   widgets: DeviceWidgetRecord[] | null;
@@ -276,8 +281,7 @@ export default function DeviceDetail() {
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<WidgetFilter>('all');
-  // Bumped when a quick action on a card sends a request, so the options form starts again from it.
-  const [quick, setQuick] = useState<Record<string, number>>({});
+  const [historyFailedOnly, setHistoryFailedOnly] = useState(false);
   const now = useNow();
   const device = useDevice(uid, deviceId, attempt);
   const widgets = useDeviceWidgets(uid, deviceId, attempt);
@@ -312,28 +316,25 @@ export default function DeviceDetail() {
 
   const windows = record.kind === 'windows';
   const rawWidgets = widgets.state === 'ready' && !(widgets.fromCache && widgets.value.length === 0) ? widgets.value : null;
-  const reportedWidgets = rawWidgets && windows ? windowsWidgetCopies(rawWidgets) : rawWidgets;
-  const widgetList = windows ? reportedWidgets?.filter(widget => !isLegacyWindowsHabitWidget(widget)) ?? null : reportedWidgets;
-  // Requests for widgets 그뚠뎃 no longer has (버킷리스트) stay in Firestore but are not shown or counted here.
-  const retiredIds = new Set(windows ? ['bucket', ...(rawWidgets ?? []).filter(widget => widget.kind === 'bucket').map(widget => widget.id)] : []);
-  const requestList = requests.state === 'ready'
-    ? requests.value.filter(request => !(request.target === 'widget' && request.widgetId && retiredIds.has(request.widgetId)))
-    : null;
+  // One boundary for retired widgets (retiredWidgets.ts), shared with the list, overview and diagnostics.
+  const reportedWidgets = rawWidgets ? shownCopies(record.kind, rawWidgets) : null;
+  const widgetList = rawWidgets ? editableCopies(record.kind, rawWidgets) : null;
+  const requestList = requests.state === 'ready' ? shownRequests(record.kind, requests.value, rawWidgets) : null;
+  const failedRequests = requestList?.filter(request => needsAttention(request, now)) ?? [];
   const displayList = displays.state === 'ready' ? displays.value : null;
   const latest = latestRequestByWidget(requestList ?? []);
   const theme = accountTheme.state === 'ready' ? accountTheme.value : null;
   const selectedWidget = widgetList?.find(widget => widget.id === selected) ?? widgetList?.[0] ?? null;
   const selectedRequest = selectedWidget ? latest.get(selectedWidget.id) ?? null : null;
-  const widgetKinds = Object.fromEntries((rawWidgets ?? []).map(widget => [
-    widget.id, windows && isLegacyWindowsHabitWidget(widget) ? 'habit-daily' : widget.kind,
-  ]));
+  const widgetKinds = requestWidgetKinds(record.kind, rawWidgets ?? []);
   // The device slot is shared by theme and preset requests; each form shows the newest of its own kind
   // and merges with the slot's newest request.
   const slotRequest = requestList?.find(request => request.target === 'device') ?? null;
   const presetRequest = requestList?.find(request => request.target === 'device' && 'presetId' in request.changes) ?? null;
   const themeRequest = requestList?.find(request => request.target === 'device' && ('theme' in request.changes || 'accent' in request.changes)) ?? null;
   const layoutReady = widgetList != null && requestList != null && (!windows || displayList != null);
-  const widgetCount = reportedWidgets ? reportedWidgets.length : null;
+  const widgetCount = widgetList ? widgetList.length : null;
+  const countText = rawWidgets ? ` ${copyCountText(record.kind, rawWidgets)}` : '';
 
   const editWidget = (id: string) => {
     setSelected(id);
@@ -348,9 +349,10 @@ export default function DeviceDetail() {
       shape?.focus({ preventScroll: true });
     });
   };
+  // The summary counts device, preset and widget requests, so it opens the history filtered the same way.
   const showFailed = () => {
-    setFilter('failed');
-    scrollToSection('widgets');
+    setHistoryFailedOnly(true);
+    scrollToSection('activity');
   };
 
   return (
@@ -363,7 +365,7 @@ export default function DeviceDetail() {
             <ConnectionStatus lastSeenAt={record.lastSeenAt} now={now} />
             <span>{kindLabels[record.kind]}</span>
             <span>앱 {record.appVersion}</span>
-            {widgetCount != null ? <span>위젯 {widgetCount}개</span> : null}
+            {widgetCount != null ? <span>위젯{countText}</span> : null}
           </p>
         </div>
         {backToList}
@@ -378,7 +380,7 @@ export default function DeviceDetail() {
       {windows ? (
         <section id="layout" className={control.panel} aria-labelledby="layout-title">
           <div className={control.panelHead}>
-            <h3 id="layout-title" className={control.panelTitle}>위젯 배치{widgetCount != null ? ` ${widgetCount}개` : ''}</h3>
+            <h3 id="layout-title" className={control.panelTitle}>위젯 배치{countText}</h3>
             <p className={control.panelHint}>위젯을 끌어 옮기고 오른쪽 아래 모서리로 크기를 바꿉니다. 아래 버튼으로도 조절할 수 있습니다.</p>
           </div>
           {widgets.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">{loadErrorText(widgets.error)}</p>
@@ -404,13 +406,12 @@ export default function DeviceDetail() {
               <div className={control.widgetsLayout}>
                 <WidgetCards uid={uid} deviceId={record.id} kind={record.kind} widgets={widgetList} latest={latest}
                   selectedId={selectedWidget?.id ?? null} onSelect={setSelected} onEdit={editWidget} onLocate={locateWidget}
-                  onQuickSent={id => setQuick(previous => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }))}
                   filter={filter} onFilter={setFilter} now={now} />
                 {selectedWidget ? (
                   <div id="options" className={control.optionsColumn}>
-                    {/* Keyed by the copy version: an applied request resets the form, a sent one keeps its message. */}
+                    {/* Keyed by widget only: the form follows the copy and pending request itself and keeps unsent edits. */}
                     <WidgetOptions
-                      key={`${selectedWidget.id}/${selectedWidget.version}/${quick[selectedWidget.id] ?? 0}`}
+                      key={selectedWidget.id}
                       uid={uid} device={record} widget={selectedWidget} request={selectedRequest} accountTheme={theme} now={now} />
                   </div>
                 ) : null}
@@ -453,9 +454,24 @@ export default function DeviceDetail() {
         <div className={control.panelHead}>
           <h3 id="history-title" className={control.panelTitle}>진단과 요청 기록</h3>
         </div>
-        <DeviceIssues record={record} widgets={rawWidgets} displays={displayList} requests={requestList} now={now} />
-        <h4 className={control.subHeading}>요청 기록</h4>
-        {requestList ? <RequestHistory requests={requestList} widgetKinds={widgetKinds} now={now} /> : requests.state === 'error' ? null : <LoadingList count={1} />}
+        <DeviceIssues record={record} widgets={reportedWidgets} displays={displayList} requests={requestList} now={now} />
+        <div className={control.historyHead}>
+          <h4 className={control.subHeading}>요청 기록</h4>
+          {requestList && requestList.length ? (
+            <div className={control.filterChips} role="group" aria-label="요청 기록 거르기">
+              <button type="button" className={control.filterChip} aria-pressed={!historyFailedOnly} onClick={() => setHistoryFailedOnly(false)}>
+                전체 <span className={control.count}>{requestList.length}</span>
+              </button>
+              <button type="button" className={control.filterChip} aria-pressed={historyFailedOnly} onClick={() => setHistoryFailedOnly(true)}
+                data-tone={failedRequests.length ? 'danger' : undefined}>
+                확인 필요 <span className={control.count}>{failedRequests.length}</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+        {!requestList ? (requests.state === 'error' ? null : <LoadingList count={1} />)
+          : historyFailedOnly && failedRequests.length === 0 ? <p className={control.note}>최근 7일 안에 거절되거나 만료된 요청이 없습니다.</p>
+          : <RequestHistory key={historyFailedOnly ? 'failed' : 'all'} requests={historyFailedOnly ? failedRequests : requestList} widgetKinds={widgetKinds} now={now} />}
       </section>
 
       <section id="device" className={control.panel} aria-labelledby="device-manage-title">
