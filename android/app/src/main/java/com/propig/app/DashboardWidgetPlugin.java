@@ -75,6 +75,37 @@ public final class DashboardWidgetPlugin extends Plugin {
         });
     }
 
+    /** The web screen found {@code uid} deleted on another device: stop this phone's uploads for it now. */
+    @PluginMethod public void markAccountDeleted(PluginCall call) {
+        GeuttunWidgets.markAccountDeleted(getContext(), call.getString("uid"), call.getString("email"));
+        call.resolve();
+    }
+
+    /** Accounts this phone found deleted (a widget refresh or flush) that the user has not answered about yet. */
+    @PluginMethod public void deletedAccounts(PluginCall call) {
+        try {
+            call.resolve(new JSObject().put("accounts", new com.getcapacitor.JSArray(GeuttunWidgets.deletedAccounts(getContext()))));
+        } catch (org.json.JSONException error) {
+            call.resolve(new JSObject().put("accounts", new com.getcapacitor.JSArray()));
+        }
+    }
+
+    /** Unsent widget writes a 그뚠 reset held (never sent), per account. */
+    @PluginMethod public void heldWork(PluginCall call) {
+        try {
+            call.resolve(new JSObject().put("accounts", new com.getcapacitor.JSArray(GeuttunWidgets.heldWork(getContext()))));
+        } catch (org.json.JSONException error) {
+            call.resolve(new JSObject().put("accounts", new com.getcapacitor.JSArray()));
+        }
+    }
+
+    /** The 그뚠 question's [지우기]: clears the writes held for {@code uid}. */
+    @PluginMethod public void clearHeldWork(PluginCall call) {
+        Double upTo = call.getDouble("upTo");
+        call.resolve(new JSObject().put("cleared", GeuttunWidgets.clearHeldWork(getContext(), call.getString("uid"),
+            upTo == null ? null : upTo.longValue())));
+    }
+
     private static boolean validCount(Integer done, Integer total) {
         return done != null && total != null && done >= 0 && done <= total;
     }

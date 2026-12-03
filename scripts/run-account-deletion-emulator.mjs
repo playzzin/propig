@@ -80,7 +80,30 @@ const child = spawn(firebase, [
   },
 });
 const code = await new Promise(resolve => child.on('exit', status => resolve(status ?? 1)));
-// Remove the link itself, never the linked functions/node_modules.
-try { unlinkSync(modules); } catch { rmdirSync(modules); }
-rmSync(work, { recursive: true, force: true });
+// Remove the link itself, never the linked functions/node_modules. On Windows the emulators' child processes can hold
+// files in the temporary folder for a moment after they exit (EBUSY/EPERM): retry, and never let the clean-up of a
+// temporary folder turn the checks' result into a failure.
+function removeLink() {
+  try { unlinkSync(modules); } catch { rmdirSync(modules); }
+}
+for (const [label, remove] of [['link', removeLink], ['folder', () => rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })]]) {
+  let error = null;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      if (label === 'link' && !existsSync(modules)) break;
+      remove();
+      error = null;
+      break;
+    } catch (caught) {
+      error = caught;
+      if (!['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(caught?.code)) break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+  if (error) {
+    console.warn(`Temporary ${label} not removed (${error.code ?? error.message}): ${label === 'link' ? modules : work}`);
+    // Never remove the folder while the link to functions/node_modules may still be in it.
+    if (label === 'link') break;
+  }
+}
 process.exit(code);

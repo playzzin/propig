@@ -82,6 +82,9 @@ class GeuttunWidgetHostTest {
     @Before fun setUp() {
         WidgetGraph.account = { "widget-qa" }
         val store = WidgetStore(context)
+        // A sign-out keeps unsent widget writes bound to their account and a sign-in of it brings them back
+        // (docs/account-deletion-device-contract.md 4.2): start every test without an earlier test's held taps.
+        store.forgetAccount("widget-qa")
         store.setOwner("widget-qa")
         seed(store)
         // Host the widgets in touch mode, as a launcher does. The emulator boots with a key event, which leaves

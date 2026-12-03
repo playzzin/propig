@@ -148,11 +148,17 @@ class WidgetStore(context: Context) {
      */
     fun setOwner(uid: String?): Boolean = synchronized(LOCK) {
         val legacy = app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE)
-        if (legacy.getString("uid", null) == uid && legacy.contains("uid") == (uid != null)) return@synchronized false
+        if (legacy.getString("uid", null) == uid && legacy.contains("uid") == (uid != null)) {
+            // The same account confirmed again: writes an earlier release could not bring back are retried here.
+            if (uid != null) restoreReleased(uid)
+            return@synchronized false
+        }
         // Every sign-in gets a new session, also for the same account after a sign-out: work started in the earlier
         // session can then never store into this one.
         legacy.edit().clear().apply { if (uid != null) putString("uid", uid).putString(SESSION, newId()) }.commit()
         clearAccountData()
+        // Writes this account left unsent at an earlier release come back to its queue (their reset pin still guards them).
+        if (uid != null) restoreReleased(uid)
         true
     }
 
@@ -172,7 +178,11 @@ class WidgetStore(context: Context) {
     fun clearAccountData() {
         synchronized(LOCK) {
             cache.edit().clear().commit()
-            queue.edit().clear().commit()
+            // Unsent writes are not deleted with the session: they stay bound to their account, out of the active queue
+            // (never shown or sent for another account), until that account signs in again or its data is cleared
+            // with the user's agreement (forgetAccount). A deleted account's writes therefore survive the sign-out
+            // that follows the deletion until the user answers.
+            releaseQueue()
             val edit = config.edit()
             // Saved request results (`journal.*`) stay: they belong to their account and device, and that account settles
             // them before any copy upload when it signs in again (a result may already be applied on the server).
@@ -217,16 +227,17 @@ class WidgetStore(context: Context) {
                 }
             }
             edit.commit()
-            writeQueue(readQueue().filterNot { it.uid == uid })
+            if (!writeState(readQueue().filterNot { it.uid == uid }, readHeld().filterNot { it.action.uid == uid })) throw StoreWriteFailed("forgotten account")
         }
     }
 
     /**
      * 그뚠 reset generation (docs/account-deletion-device-contract.md 2.2). [resetAt] is the server's (null = never
-     * reset). When it is newer than the last one this install applied, [uid]'s queued writes, request journal, caches and
-     * remote mirror are dropped (they predate the reset) and the generation is recorded; returns true then. An install
-     * that never saw a generation cannot tell old work from new, so it drops queued work rather than restoring deleted
-     * data; with nothing queued it only records the generation.
+     * reset). When it is newer than the last one this install applied, [uid]'s server copies (caches, the remote
+     * settings mirror, the request journal) go and its queued writes are held (never sent, kept for the 그뚠 question);
+     * the generation is recorded; returns true then. An install that never saw a generation cannot tell old work from
+     * new, so it holds queued work rather than sending deleted data back; with nothing queued it drops only the caches
+     * read before the reset.
      */
     /** The 그뚠 reset generation this install applied for [uid] (null = none). Pinned on queued writes. */
     fun seenReset(uid: String): Long? = config.getLong(RESET_SEEN + uid, 0L).takeIf { it > 0 }
@@ -234,16 +245,13 @@ class WidgetStore(context: Context) {
     /**
      * A write found a server reset [resetAt] newer than its pinned generation. When this install has not applied that
      * reset yet, this is [applyGeuttunReset]. When it has (another worker applied it meanwhile), only [uid]'s writes
-     * pinned before it are dropped: writes queued after the reset stay. Returns true when anything was dropped.
+     * pinned before it leave the queue (held, never sent; see held writes below): writes queued after the reset stay.
+     * Returns true when anything was held.
      */
     fun dropBeforeReset(uid: String, resetAt: Long): Boolean = synchronized(LOCK) {
         val seen = seenReset(uid)
         if (seen == null || seen < resetAt) return@synchronized applyGeuttunReset(uid, resetAt)
-        val queue = readQueue()
-        val kept = queue.filterNot { it.uid == uid && PendingAction.predates(it.resetGen, resetAt) }
-        if (kept.size == queue.size) return@synchronized false
-        writeQueue(kept)
-        true
+        holdQueued(resetAt) { it.uid == uid && PendingAction.predates(it.resetGen, resetAt) }
     }
 
     fun applyGeuttunReset(uid: String, resetAt: Long?): Boolean = synchronized(LOCK) {
@@ -253,10 +261,14 @@ class WidgetStore(context: Context) {
         if (seen != null && seen >= resetAt) return@synchronized false
         val queued = pending(uid).isNotEmpty() || journal(uid).isNotEmpty()
         if (seen == null && !queued) {
+            // Nothing to drop from the queue, but copies read before the reset still show the deleted data: they go,
+            // and the next read fills the widgets from the server. Copies read after it stay.
+            val stale = dropCacheBefore(uid, resetAt)
             config.edit().putLong(key, resetAt).commit()
-            return@synchronized false
+            return@synchronized stale
         }
-        writeQueue(readQueue().filterNot { it.uid == uid })
+        // Never sent, never deleted without the user's agreement: held for the 그뚠 question (heldSummary, clearHeld).
+        holdQueued(resetAt) { it.uid == uid }
         if (owner() == uid) cache.edit().clear().commit()
         val edit = config.edit()
         for ((name, value) in config.all) {
@@ -266,6 +278,22 @@ class WidgetStore(context: Context) {
         }
         edit.putLong(key, resetAt).commit()
         true
+    }
+
+    /** Removes [uid]'s cached values (and their notices) fetched before [resetAt]. Returns true when any went. */
+    private fun dropCacheBefore(uid: String, resetAt: Long): Boolean {
+        val edit = cache.edit()
+        var dropped = false
+        for ((name, value) in cache.all) {
+            if (!name.startsWith("cache.") || value !is String) continue
+            val entry = runCatching { CacheEntry.fromJson(JSONObject(value)) }.getOrNull() ?: continue
+            if (entry.uid == uid && entry.fetchedAt < resetAt) {
+                edit.remove(name)
+                dropped = true
+            }
+        }
+        edit.commit()
+        return dropped
     }
 
     // ---- stage 4 remote settings ------------------------------------------------------------------------------
@@ -517,7 +545,111 @@ class WidgetStore(context: Context) {
     }
 
     private fun writeQueue(list: List<PendingAction>) {
-        queue.edit().putString("actions", JSONArray(list.map { it.toJson() }).toString()).commit()
+        if (!writeState(list, null)) throw StoreWriteFailed("queue")
+    }
+
+    // ---- held writes (docs/account-deletion-device-contract.md 4.2) --------------------------------------------------
+    //
+    // Unsent writes that must not be sent now but must not be deleted without the user's agreement, bound to their uid:
+    // - RELEASE: the account was signed out or replaced; they return to the queue when it signs in again;
+    // - RESET: they predate a 그뚠 reset; they are never sent and wait for the 그뚠 question (clearHeld) or forgetAccount.
+    // Held writes are never shown on a widget (pending() reads only the active queue).
+    //
+    // The active queue and the held list live in one SharedPreferences file and every move writes both in one commit
+    // ([writeState]): a failed or interrupted write leaves the previous state of both, never a write in neither or in
+    // both. Moves skip a write whose ID is already where it goes, so a retry never duplicates one. A failed commit is
+    // reported to the caller ([StoreWriteFailed] or false), which then sends nothing.
+
+    data class HeldAction(val action: PendingAction, val reason: String, val resetAt: Long?)
+
+    /** A commit of the widget queue file failed; nothing changed and the caller must not go on as if it had. */
+    class StoreWriteFailed(what: String) : java.io.IOException("Could not save the widget $what")
+
+    private fun readHeld(): List<HeldAction> {
+        val raw = queue.getString(HELD, null) ?: return emptyList()
+        return runCatching {
+            JSONArray(raw).objects().map {
+                HeldAction(PendingAction.fromJson(it.getJSONObject("action")), it.optString("reason", HELD_RELEASE),
+                    if (it.has("resetAt") && !it.isNull("resetAt")) it.getLong("resetAt") else null)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** Writes the active queue and/or the held list in one commit. Returns false when the commit failed. */
+    private fun writeState(active: List<PendingAction>?, held: List<HeldAction>?): Boolean {
+        if (commitFault?.invoke(if (held == null) "queue" else "held") == true) return false
+        val edit = queue.edit()
+        if (active != null) edit.putString("actions", JSONArray(active.map { it.toJson() }).toString())
+        if (held != null) {
+            edit.putString(HELD, JSONArray(held.map {
+                JSONObject().put("action", it.action.toJson()).put("reason", it.reason).putOpt("resetAt", it.resetAt)
+            }).toString())
+        }
+        return edit.commit()
+    }
+
+    /** [held] plus [adding], skipping any write whose ID is already held (a retried move). */
+    private fun withHeld(held: List<HeldAction>, adding: List<HeldAction>): List<HeldAction> {
+        val ids = held.map { it.action.id }.toMutableSet()
+        return held + adding.filter { ids.add(it.action.id) }
+    }
+
+    /** Moves the whole active queue to RELEASE (caller holds [LOCK]). Returns false when nothing could be saved. */
+    private fun releaseQueue(): Boolean {
+        val queued = readQueue()
+        if (queued.isEmpty()) return true
+        return writeState(emptyList(), withHeld(readHeld(), queued.map { HeldAction(it, HELD_RELEASE, null) }))
+    }
+
+    /** RELEASE writes of [uid] back to the queue, before anything queued since (caller holds [LOCK]). */
+    private fun restoreReleased(uid: String): Boolean {
+        val held = readHeld()
+        val back = held.filter { it.reason == HELD_RELEASE && it.action.uid == uid }
+        if (back.isEmpty()) return true
+        val queued = readQueue()
+        val ids = queued.map { it.id }.toSet()
+        return writeState(back.map { it.action }.filterNot { it.id in ids } + queued, held - back.toSet())
+    }
+
+    /**
+     * Moves the queued (and released) writes matching [which] to RESET for [resetAt], in one commit. Returns true when
+     * any moved; throws [StoreWriteFailed] when the commit failed (nothing moved, nothing may be sent).
+     */
+    private fun holdQueued(resetAt: Long, which: (PendingAction) -> Boolean): Boolean {
+        val queued = readQueue()
+        val moving = queued.filter(which)
+        val held = readHeld()
+        val released = held.filter { it.reason == HELD_RELEASE && which(it.action) }
+        if (moving.isEmpty() && released.isEmpty()) return false
+        val next = withHeld(held - released.toSet(), (moving + released.map { it.action }).map { HeldAction(it, HELD_RESET, resetAt) })
+        if (!writeState(queued - moving.toSet(), next)) throw StoreWriteFailed("held writes")
+        return true
+    }
+
+    /** Unsent writes held for [uid] (both kinds). */
+    fun held(uid: String): List<HeldAction> = readHeld().filter { it.action.uid == uid }
+
+    /** Per account: how many writes a 그뚠 reset held and the newest such reset (for the app's 그뚠 question). */
+    fun heldSummary(): List<Triple<String, Int, Long>> = readHeld().filter { it.reason == HELD_RESET }
+        .groupBy { it.action.uid }.map { (uid, list) -> Triple(uid, list.size, list.maxOf { it.resetAt ?: 0L }) }
+
+    /**
+     * A queued write of an account that is not the active one: released to that account instead of deleted, in one
+     * commit. Returns false when it could not be saved (it then stays queued and is never sent for another account).
+     */
+    fun releaseAction(action: PendingAction): Boolean = synchronized(LOCK) {
+        writeState(readQueue().filterNot { it.id == action.id }, withHeld(readHeld(), listOf(HeldAction(action, HELD_RELEASE, null))))
+    }
+
+    /**
+     * The 그뚠 question's [지우기]: the writes resets up to [upTo] (the reset the question showed) held for [uid] go;
+     * writes a later reset held stay for their own question. Returns how many went, or -1 when it could not be saved.
+     */
+    fun clearHeld(uid: String, upTo: Long = Long.MAX_VALUE): Int = synchronized(LOCK) {
+        val held = readHeld()
+        val gone = held.filter { it.reason == HELD_RESET && it.action.uid == uid && (it.resetAt ?: 0L) <= upTo }
+        if (gone.isEmpty()) return@synchronized 0
+        if (!writeState(null, held - gone.toSet())) -1 else gone.size
     }
 
     companion object {
@@ -531,6 +663,11 @@ class WidgetStore(context: Context) {
         private const val JOURNAL = "journal."
         private const val REMOTE = "remote"
         private const val RESET_SEEN = "geuttunResetSeen."
+        private const val HELD = "held"
+        /** Test seam: fails the next queue-file commits it answers true for ("queue" or "held"), like a full disk. */
+        @Volatile internal var commitFault: ((String) -> Boolean)? = null
+        const val HELD_RELEASE = "release"
+        const val HELD_RESET = "reset"
         private val LOCK = Any()
         private const val NOTICE_MS = 10 * 60_000L
 

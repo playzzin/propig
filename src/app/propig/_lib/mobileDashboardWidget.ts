@@ -27,6 +27,12 @@ interface DashboardWidgetPlugin {
   // Android hosts with account deletion (docs/account-deletion-device-contract.md). Older hosts reject it.
   forgetAccount?(options: { uid: string }): Promise<{ cleared: boolean }>;
   signOutAccount?(options: { uid: string }): Promise<{ signedOut: boolean }>;
+  // Android hosts that detect a deletion made on another device (docs/account-deletion-device-contract.md 3).
+  markAccountDeleted?(options: { uid: string; email: string | null }): Promise<void>;
+  deletedAccounts?(): Promise<{ accounts: { uid: string; email: string | null; detectedAt: number }[] }>;
+  // Unsent widget writes held after a 그뚠 reset (never sent), per account, and their clearing after the user agrees.
+  heldWork?(): Promise<{ accounts: { uid: string; count: number; resetAt: number }[] }>;
+  clearHeldWork?(options: { uid: string; upTo: number }): Promise<{ cleared: boolean }>;
   // Android hosts with the 관심 종목 widget. Older hosts reject it.
   publishMarket?(options: MobileMarketSnapshot & { uid: string }): Promise<void>;
 }
@@ -216,4 +222,73 @@ export function isMissingNativeMethod(error: unknown): boolean {
   if (typeof code === 'string' && code !== '') return code === 'UNIMPLEMENTED';
   const message = error instanceof Error ? error.message : String((error as { message?: unknown } | null)?.message ?? '');
   return /\bnot implemented\b|\bunimplemented\b|\bno such method\b/i.test(message);
+}
+
+/**
+ * The account [uid] was deleted on another device: the native side stops its widget uploads, settings reports and
+ * push registration for it at once (WidgetGraph.uid skips a deleted account), before the user is asked about the
+ * local copies. Never throws; an older app has no such call and stops when its native session ends.
+ */
+export async function markMobileAccountDeleted(uid: string, email: string | null): Promise<void> {
+  if (getDashboardPlatform() !== 'android' || !uid) return;
+  try {
+    await loadPlugin();
+    if (plugin?.markAccountDeleted) await plugin.markAccountDeleted({ uid, email });
+  } catch {
+    // An older app: the native session ends at its next token refresh (USER_NOT_FOUND) and the widgets stop then.
+  }
+}
+
+/** Accounts the native side found deleted while the app was closed (a widget refresh or flush). Empty elsewhere. */
+export async function readMobileDeletedAccounts(): Promise<{ uid: string; email: string | null; detectedAt: number }[]> {
+  if (getDashboardPlatform() !== 'android') return [];
+  try {
+    await loadPlugin();
+    if (!plugin?.deletedAccounts) return [];
+    const result = await plugin.deletedAccounts();
+    return (Array.isArray(result?.accounts) ? result.accounts : []).flatMap(entry => (
+      typeof entry?.uid === 'string' && entry.uid ? [{
+        uid: entry.uid,
+        email: typeof entry.email === 'string' && entry.email ? entry.email : null,
+        detectedAt: Number.isFinite(entry.detectedAt) ? Number(entry.detectedAt) : Date.now(),
+      }] : []));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Widget writes this phone holds after a 그뚠 reset (never sent), per account. Empty off Android or on an app without
+ * holding; null when the phone could not answer (the caller keeps its questions then).
+ */
+export async function readMobileHeldWork(): Promise<{ uid: string; count: number; resetAt: number }[] | null> {
+  if (getDashboardPlatform() !== 'android') return [];
+  try {
+    await loadPlugin();
+    if (!plugin?.heldWork) return [];
+    const result = await plugin.heldWork();
+    if (!Array.isArray(result?.accounts)) return null;
+    return (Array.isArray(result?.accounts) ? result.accounts : []).flatMap(entry => (
+      typeof entry?.uid === 'string' && entry.uid && Number(entry.count) > 0 ? [{
+        uid: entry.uid, count: Number(entry.count), resetAt: Number.isFinite(entry.resetAt) ? Number(entry.resetAt) : 0,
+      }] : []));
+  } catch (error) {
+    return isMissingNativeMethod(error) ? [] : null;
+  }
+}
+
+/**
+ * The 그뚠 question's [지우기] on Android: the widget writes resets up to [upTo] held for [uid] go. true off Android
+ * (nothing to clear).
+ */
+export async function clearMobileHeldWork(uid: string, upTo: number): Promise<boolean> {
+  if (getDashboardPlatform() !== 'android' || !uid) return true;
+  try {
+    await loadPlugin();
+    if (!plugin?.clearHeldWork) return false;
+    return (await plugin.clearHeldWork({ uid, upTo })).cleared === true;
+  } catch (error) {
+    // An app without holding has nothing held to clear.
+    return isMissingNativeMethod(error);
+  }
 }

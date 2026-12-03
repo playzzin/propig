@@ -192,7 +192,8 @@ object PushRegistration {
 
     suspend fun register(context: Context): Boolean {
         val app = context.applicationContext
-        val uid = WidgetGraph.uid(app) ?: return true
+        // An account deleted on another device is never registered again (docs/account-deletion-device-contract.md 3).
+        val uid = WidgetGraph.uid(app)?.takeIf { AccountWatch.usable(app, it) } ?: return true
         if (!WidgetGraph.pushEnabled) return true
         return try {
             val token = timed(20_000) { FirebaseMessaging.getInstance().token.await() }

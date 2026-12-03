@@ -4,9 +4,10 @@ import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
 import { StickyNoteColorSchema, StickyNoteSchema, type StickyNote } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH } from '@/utils/smartMemo';
 import {
-  applyGeuttunReset, assertQueuedGeneration, discardForReset, geuttunResetPath, GeuttunResetPending, predatesReset,
+  applyGeuttunReset, assertQueuedGeneration, holdForResetGuard, geuttunResetPath, GeuttunResetPending, predatesReset,
   queuedResetGeneration,
 } from '../../_lib/geuttunResetGuard';
+import { holdStorageKeys } from '../../_lib/geuttunLocalData';
 
 export const memoJournalChanged = 'geuttun-local-memos-changed';
 const fields = ['content', 'color', 'isArchived', 'isPinned'] as const;
@@ -228,13 +229,13 @@ async function send(uid: string, row: MemoRow, authorized: () => boolean): Promi
 }
 
 /** Removes [uid]'s queued memo edits pinned before [resetAt]; edits queued after it (another tab) stay. */
-function dropMemosBeforeReset(uid: string, resetAt: number): Promise<void> {
+/** Rows queued before [resetAt] leave the journal (never sent) and are held for the user's answer (geuttunLocalData). */
+function holdMemosBeforeReset(uid: string, resetAt: number): Promise<number> {
   return locked(uid, () => {
-    for (const row of readLocalMemos(uid)) {
-      if (!row.pending || !predatesReset(row.resetGen, resetAt)) continue;
-      localStorage.removeItem(keyFor(uid, row.note.id));
-      window.dispatchEvent(new CustomEvent(memoJournalChanged, { detail: uid }));
-    }
+    const stale = readLocalMemos(uid).filter(row => row.pending && predatesReset(row.resetGen, resetAt));
+    const held = holdStorageKeys(uid, resetAt, stale.map(row => keyFor(uid, row.note.id)));
+    if (held) window.dispatchEvent(new CustomEvent(memoJournalChanged, { detail: uid }));
+    return held;
   });
 }
 
@@ -260,7 +261,7 @@ export async function syncLocalMemos(uid: string, authorized: () => boolean, ret
         });
       } catch (error) {
         if (error instanceof GeuttunResetPending) {
-          await discardForReset(uid, error.resetAt, resetAt => dropMemosBeforeReset(uid, resetAt));
+          await holdForResetGuard(uid, error.resetAt, resetAt => holdMemosBeforeReset(uid, resetAt));
           return;
         }
         if (!(error instanceof MemoConflict)) throw error;

@@ -30,7 +30,10 @@ object WidgetRepository {
     suspend fun refresh(context: Context, scopes: Set<String>, onlyInstalled: Boolean = true): Boolean {
         val app = context.applicationContext
         val store = WidgetStore(app)
-        val uid = WidgetGraph.uid(app)
+        // An account deleted on another device is not read for (docs/account-deletion-device-contract.md 2.1).
+        val uid = WidgetGraph.uid(app)?.takeIf { AccountWatch.usable(app, it) }
+        // 그뚠 데이터만 지우기 on another device: the cached copies predate it and must not keep showing the deleted data.
+        if (uid != null) checkReset(app, store, uid)
         // Every result below is stored only if this account and sign-in are still the active ones (checked under the
         // store's lock), so a slow read never reaches another account or a later sign-in of the same account.
         val session = store.session()
@@ -91,6 +94,24 @@ object WidgetRepository {
         val redraw = if (uid == null) scopes else changed + (scopes - wanted)
         WidgetUpdater.update(app, WidgetKind.affectedBy(redraw))
         return retry
+    }
+
+    /**
+     * Reads the 그뚠 reset generation before a refresh. A newer reset drops this install's copies of [uid]
+     * ([WidgetStore.applyGeuttunReset]); an unreadable generation changes nothing (a read never uploads, and the
+     * flush checks again before sending).
+     */
+    private suspend fun checkReset(app: Context, store: WidgetStore, uid: String) {
+        val resetAt = try {
+            WidgetGraph.source(app).geuttunResetAt(uid)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return
+        }
+        // A failed save of the held writes changes nothing here; the next flush or refresh tries again.
+        val applied = try { store.applyGeuttunReset(uid, resetAt) } catch (error: WidgetStore.StoreWriteFailed) { false }
+        if (applied) WidgetUpdater.update(app, WidgetKind.entries.toSet())
     }
 
     fun <T> state(context: Context, scope: String, build: (uid: String, entry: CacheEntry) -> T): WidgetState<T> {
@@ -199,7 +220,8 @@ object WidgetRepository {
     suspend fun flush(context: Context): Boolean {
         val app = context.applicationContext
         val store = WidgetStore(app)
-        val uid = WidgetGraph.uid(app)
+        // A deletion found now stops the flush before anything is sent; that account's queue stays until the user answers.
+        val uid = WidgetGraph.uid(app)?.takeIf { AccountWatch.usable(app, it) }
         val source by lazy { WidgetGraph.source(app) }
         val touched = mutableSetOf<String>()
         var retry = false
@@ -215,14 +237,18 @@ object WidgetRepository {
                 WidgetUpdater.update(app, WidgetKind.entries.toSet())
                 return true
             }
-            if (store.applyGeuttunReset(uid, resetAt)) {
+            // The older writes could not be held (the queue file could not be saved): send nothing, try again later.
+            val applied = try { store.applyGeuttunReset(uid, resetAt) } catch (error: WidgetStore.StoreWriteFailed) { return true }
+            if (applied) {
                 WidgetUpdater.update(app, WidgetKind.entries.toSet())
                 return false
             }
         }
         for (action in store.allPending()) {
             if (action.uid != uid) {
-                store.remove(action.id)
+                // Another (or a deleted) account's write is never sent here and never deleted without that account's
+                // cleanup: it stays bound to its uid (released) until that account signs in again or is cleared.
+                store.releaseAction(action)
                 continue
             }
             try {
@@ -244,7 +270,8 @@ object WidgetRepository {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: GeuttunResetPending) {
-                store.dropBeforeReset(uid, error.resetAt)
+                // Held, never sent; if that cannot be saved the rest still is not sent and the next flush tries again.
+                try { store.dropBeforeReset(uid, error.resetAt) } catch (failed: WidgetStore.StoreWriteFailed) { return true }
                 WidgetUpdater.update(app, WidgetKind.entries.toSet())
                 return false
             } catch (error: PermanentWidgetError) {
