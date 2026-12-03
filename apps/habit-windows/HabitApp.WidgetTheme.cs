@@ -40,8 +40,9 @@ internal sealed partial class HabitApp
             themeOptions.Add((theme, option));
             choicesPanel.Children.Add(option);
         }
-        var heading = Text("위젯 테마", 13);
+        var heading = Text("테마·글꼴 설정", 21);
         heading.FontWeight = FontWeights.SemiBold;
+        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level1);
         AutomationProperties.SetLabeledBy(choicesPanel, heading);
         return new StackPanel { Margin = new Thickness(16, 4, 16, 0), Children = { heading, choicesPanel, AppearanceOptions() } };
     }

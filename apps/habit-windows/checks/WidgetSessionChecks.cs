@@ -452,8 +452,8 @@ internal static partial class WidgetSessionChecks
     // Run each phase in a fresh process against the same temporary directory.
     internal static void RunWindowsPhase(string phase, string directory, bool account)
     {
-        // Keep memo caption and restart scenarios away from the runner's input desktop.
-        if (phase is "memo-close" or "memo-prepare" or "memo-restore" && !DesktopLayerChecks.OnFixtureDesktop())
+        // Keep manager keyboard actions, memo caption, and restart scenarios away from the input desktop.
+        if (phase is "presets" or "memo-close" or "memo-prepare" or "memo-restore" && !DesktopLayerChecks.OnFixtureDesktop())
         {
             var profile = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
             var arguments = $"--widget-session-live {phase} \"{profile}\"" + (account ? " --account" : "");
@@ -746,10 +746,18 @@ internal static partial class WidgetSessionChecks
         Button ManagerButton(string text) => Visuals<Button>(manager).Single(button =>
             (button.Content as string)?.StartsWith(text, StringComparison.Ordinal) == true && button.IsVisible);
         Check(main.IsVisible && manager.IsVisible, "The tray must open the manager in the existing main window.");
-        Check(ManagerButton("저장한 배치").IsEnabled, "The manager provides direct access to saved layouts.");
-        string status = "열린 위젯 1개 · 전체 숨김";
+        var actions = ManagerButton("더 보기");
+        ClickButton(actions);
+        var actionsMenu = actions.ContextMenu!;
+        Check(actionsMenu.IsOpen && actionsMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "저장한 배치…") && item.IsEnabled),
+            "The manager offers saved layouts under More.");
+        actionsMenu.IsOpen = false;
+        string status = "열림 0개 · 숨김 1개";
         var clockLabel = WidgetEntry.ById("clock")!.Label;
-        ClickButton(ManagerButton("열린 위젯 모두 숨기기"));
+        var hideAll = ManagerButton("모두 숨기기");
+        Check(hideAll.ToolTip is string help && help.Contains(WidgetVisibilityHotkey.Shortcut),
+            "The registered shortcut is discoverable in help without lengthening the button label.");
+        ClickButton(hideAll);
         Check(!clock.IsVisible && Visuals<TextBlock>(manager).Any(text => text.Text == status && text.IsVisible) &&
             NamedButton(manager, clockLabel + " 다시 표시").IsVisible,
             "Group hiding must update the manager while preserving the open window.");
@@ -760,12 +768,33 @@ internal static partial class WidgetSessionChecks
         Check(clock.IsVisible && !Visuals<TextBlock>(manager).Any(text => text.Text == status && text.IsVisible),
             "Showing one hidden widget restores the same HWND and clears the group indicator when it was the last hidden one.");
         var originalWidth = main.Width;
+        var originalHeight = main.Height;
         main.Width = main.MinWidth;
+        main.Height = main.MinHeight;
         main.UpdateLayout();
         var close = NamedButton(manager, clockLabel + " 닫기");
+        var find = NamedButton(manager, clockLabel + " 창 찾기");
         Check(close.IsVisible && close.IsEnabled && close.Focusable && close.IsTabStop && close.ActualWidth > 0 &&
             close.TransformToAncestor(main).TransformBounds(new Rect(close.RenderSize)).Right <= main.ActualWidth,
             "The direct close action stays visible, named and in the tab order at the minimum manager width.");
+        SetActiveWindow(new WindowInteropHelper(main).Handle);
+        Keyboard.Focus(find);
+        var list = Visuals<ListBox>(manager).Single();
+        var viewport = Visuals<ScrollContentPresenter>(list).First();
+        CheckInViewport(find);
+        Check(find.IsKeyboardFocused && find.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)) && close.IsKeyboardFocused,
+            "Tab moves directly from Find Window to Close in the narrow manager.");
+        CheckInViewport(close);
+        void CheckInViewport(Button button)
+        {
+            main.UpdateLayout();
+            var bounds = button.TransformToAncestor(viewport).TransformBounds(new Rect(button.RenderSize));
+            Check(viewport.ActualHeight > 0 && bounds.Top >= -1 && bounds.Bottom <= viewport.ActualHeight + 1,
+                $"The focused row action must be fully inside the list viewport ({bounds}, height {viewport.ActualHeight}).");
+        }
+        var title = Visuals<TextBlock>(manager).Single(text => text.IsVisible && AutomationProperties.GetHeadingLevel(text) == AutomationHeadingLevel.Level1);
+        Check(title.Text == "내 위젯" && title.ActualHeight >= title.FontSize && VisualTreeHelper.GetClip(title) == null,
+            "My Widgets stays visible alongside Add Widget at the minimum size.");
         var more = NamedButton(manager, clockLabel + " 더 보기");
         ClickButton(more);
         var moreMenu = more.ContextMenu!;
@@ -777,10 +806,18 @@ internal static partial class WidgetSessionChecks
             "An open widget's More menu must offer Settings and Always on top without repeating Close.");
         moreMenu.IsOpen = false;
         main.Width = originalWidth;
-        var group = ManagerButton("위젯 조합");
+        main.Height = originalHeight;
+        var edit = ManagerButton("배치 편집");
+        ClickButton(edit);
+        Check(clock.IsEditingLayout, "The manager enters placement editing.");
+        var cancel = ManagerButton("취소");
+        cancel.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(cancel)!, 0, Key.Escape)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        Check(!clock.IsEditingLayout && clock.WidgetBounds == locked, "Escape cancels the existing placement session.");
+        var group = actionsMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "위젯 조합"));
         void Apply(string label)
         {
-            var item = group.ContextMenu!.Items.OfType<MenuItem>().Single(choice => ((string)choice.Header).StartsWith(label));
+            var item = group.Items.OfType<MenuItem>().Single(choice => ((string)choice.Header).StartsWith(label));
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
         }
         Apply("모니터링 모드");
@@ -800,6 +837,23 @@ internal static partial class WidgetSessionChecks
         var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
         Check(new[] { "clock", "memo", "todo", "system", "dock" }.All(id => layout.GuestWidgets.Contains(id) &&
             layout.Placement(id).MonitorAnchor is { IsValid: true }), "Both combinations save their windows and monitor anchors.");
+        main.Width = main.MinWidth;
+        main.Height = main.MinHeight;
+        main.UpdateLayout();
+        var lastRow = list.Items.Cast<ListBoxItem>().Last(item => item.IsVisible && item.Tag is WidgetEntry);
+        list.ScrollIntoView(lastRow);
+        main.UpdateLayout();
+        var lastFind = Visuals<Button>(lastRow).Single(button => Equals(button.Content, "창 찾기"));
+        SetActiveWindow(new WindowInteropHelper(main).Handle);
+        Keyboard.Focus(lastFind);
+        Check(lastFind.IsKeyboardFocused && Visuals<ScrollViewer>(list).First().VerticalOffset > 0,
+            "A short window must scroll the list to a focused action below the first rows.");
+        CheckInViewport(lastFind);
+        main.Width = originalWidth;
+        main.Height = originalHeight;
+        var clockRow = list.Items.Cast<ListBoxItem>().Single(item => item.Tag is WidgetEntry { Id: "clock" });
+        list.ScrollIntoView(clockRow);
+        main.UpdateLayout();
         var directClose = NamedButton(manager, clockLabel + " 닫기");
         directClose.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(directClose)!, 0, Key.Enter)
         {
@@ -811,6 +865,14 @@ internal static partial class WidgetSessionChecks
     }
 
     private static void ClickButton(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+
+    private static MenuItem WidgetActions(Window window)
+    {
+        var menu = Visuals<Menu>(window).SingleOrDefault(control => control.IsVisible);
+        if (menu != null) return (MenuItem)menu.Items[0];
+        var more = Visuals<Button>(window).Single(button => button.IsVisible && Equals(button.Content, "더 보기 ▾"));
+        return more.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "위젯 및 앱 동작"));
+    }
 
     private static async Task InvokeRowAction(ListBoxItem row, string action)
     {
@@ -1129,7 +1191,7 @@ internal static partial class WidgetSessionChecks
         var openOnly = Visuals<CheckBox>(manager).Single(box => Equals(box.Content, "열린 위젯만"));
         openOnly.IsChecked = true;
         manager.Refresh();
-        bool MemoCount(int value) => Visuals<TextBlock>(manager).Any(block => block.IsVisible && block.Text == $"열린 개별 메모 {value}개");
+        bool MemoCount(int value) => Visuals<TextBlock>(manager).Any(block => block.IsVisible && block.Text == $"개별 메모 {value}개");
         await WaitFor(() => MemoCount(2), "Both detached windows must be listed even when the memo launcher is closed.");
         var hide = NamedButton(main, "트레이로 숨기기");
         Check(Equals(hide.ToolTip, "트레이로 숨기기") && Equals(NamedButton(peer, "닫기").ToolTip, "닫기"), "Only the main caption should advertise hiding to tray.");
@@ -1910,8 +1972,7 @@ internal static partial class WidgetSessionChecks
             }
             MenuItem Item(string label)
             {
-                var menu = Visuals<Menu>(main).Single(m => m.IsVisible);
-                var widgets = (MenuItem)menu.Items[0];
+                var widgets = WidgetActions(main);
                 widgets.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent, widgets));
                 return widgets.Items.OfType<MenuItem>().Single(i => Equals(i.Header, label) || i.Tag is WidgetEntry entry && entry.Label == label);
             }
@@ -1931,7 +1992,10 @@ internal static partial class WidgetSessionChecks
             search.Text = "메인보드";
             Check(VisibleEntries().Select(entry => entry.Id).SequenceEqual(["system"]), "My Widgets search finds another installable widget.");
             search.Clear();
-            Filter("바탕화면 위젯");
+            var addWidget = Visuals<Button>(manager).Single(button => Equals(button.Content, "+ 위젯 추가"));
+            ClickButton(addWidget);
+            Check(filters[1].IsChecked == true && search.IsVisible && !addWidget.IsVisible,
+                "The primary Add Widget action opens the search and the desktop catalog.");
             var desktopEntries = VisibleEntries();
             Check(desktopEntries.Length > 0 && desktopEntries.All(entry => !entry.IsFullScreenTool),
                 "Desktop catalog only lists desktop widgets.");
@@ -1981,7 +2045,7 @@ internal static partial class WidgetSessionChecks
                     Check(everydaySettings is { IsVisible: true } && everydaySettings.Owner == main,
                         "Closed everyday widgets can be configured from the catalog: " + entry.Id);
                     everydaySettings!.UpdateLayout();
-                    var show = Visuals<Button>(everydaySettings).Single(b => Equals(b.Content, "위젯 열기"));
+                    var show = Visuals<Button>(everydaySettings).Single(b => Equals(b.Content, "열기"));
                     var toggle = Visuals<Button>(everydayRow).Single(b => Equals(b.Content, "열기"));
                     Press(show);
                     var opened = Find($"그뚠뎃 {entry.Label} 위젯");
@@ -1991,7 +2055,7 @@ internal static partial class WidgetSessionChecks
                     Press(toggle);
                     Check(Find($"그뚠뎃 {entry.Label} 위젯") == opened, "Bringing an open widget forward must reuse its window.");
                     ClickButton(NamedButton(everydayRow, entry.Label + " 닫기"));
-                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기") && Equals(show.Content, "위젯 열기"),
+                    Check(Find($"그뚠뎃 {entry.Label} 위젯") == null && Equals(toggle.Content, "열기") && Equals(show.Content, "열기"),
                         "Closing an everyday widget must update its row and settings: " + entry.Id);
                     everydaySettings.Close();
                 }
@@ -2047,8 +2111,19 @@ internal static partial class WidgetSessionChecks
                 Click(Item("열린 위젯 모두 접기"));
                 Check(firstNote.IsWidgetCollapsed && secondNote.IsWidgetCollapsed && firstNote.WidgetBounds.Size == firstSize &&
                     secondNote.WidgetBounds.Size == secondSize && main.IsVisible, "Fold all must include detached notes and preserve already folded sizes.");
-                var restoreGroup = Visuals<Button>(manager).Single(b => Equals(b.Content, "이전 상태로 복원"));
-                Press(restoreGroup);
+                var foldedRow = list.Items.Cast<ListBoxItem>().First(item => item.IsVisible && item.Tag is WidgetEntry { IsMemoInstance: true });
+                list.ScrollIntoView(foldedRow);
+                main.UpdateLayout();
+                var foldedActions = Visuals<Button>(foldedRow).Where(button => button.IsVisible &&
+                    button.Content is "창 찾기" or "닫기" or "펼치기" or "⋯").ToArray();
+                Check(foldedActions.Length == 4 && foldedActions.Select(button => Math.Round(button.TranslatePoint(new Point(), foldedRow).Y))
+                    .Distinct().Count() == 1, "A folded note uses one line for its actions when the manager is wide enough.");
+                var groupMenu = Visuals<Button>(manager).Single(button => Equals(button.Content, "더 보기 ▾"));
+                Press(groupMenu);
+                var restoreGroup = groupMenu.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이전 상태로 복원"));
+                Check(groupMenu.ContextMenu.IsOpen && restoreGroup.IsEnabled, "The manager offers group restoration under More.");
+                groupMenu.ContextMenu.IsOpen = false;
+                Click(restoreGroup);
                 Check(firstNote.IsWidgetCollapsed && !secondNote.IsWidgetCollapsed && secondNote.WidgetBounds.Size == secondSize,
                     "Restore must unfold only group-folded windows and preserve their sizes.");
                 Click(Item("열린 위젯 모두 접기"));
@@ -2067,7 +2142,7 @@ internal static partial class WidgetSessionChecks
                 Press(Visuals<RadioButton>(noteSettings).Single(option => AutomationProperties.GetName(option) == "창 불투명도 85%"));
                 SettingsTab(noteSettings, "창 동작");
                 Display(noteSettings, "항상 위", true);
-                Display(noteSettings, "이동·크기 잠금", true);
+                Display(noteSettings, "위치 잠금", true);
                 Display(noteSettings, "위젯 도구 모음", false);
                 SettingsTab(noteSettings, "표시 항목");
                 Display(noteSettings, "저장 상태", false);
@@ -2091,7 +2166,8 @@ internal static partial class WidgetSessionChecks
                     "Memo options persist under the existing account and note key only.");
                 Check((GetWindowLong(noteHandle, -20) & 0x20) == 0 && noteText.IsEnabled && !noteText.IsReadOnly,
                     "Position locking must retain the editable WPF input.");
-                var lockItem = firstNote.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이동·크기 잠금"));
+                firstNote.ContextMenu!.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent, firstNote.ContextMenu));
+                var lockItem = firstNote.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "잠금 풀기"));
                 Click(lockItem);
                 Check(!new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement(firstTarget.PlacementId(FixtureUid)).Window.LockPosition,
                     "The locked widget's own menu must still unlock it.");
@@ -2105,7 +2181,7 @@ internal static partial class WidgetSessionChecks
                 list.ScrollIntoView(noteRow);
                 list.UpdateLayout();
                 bool ShowsCount(string text) => Visuals<TextBlock>(manager).Any(item => item.Text == text);
-                Check(ShowsCount("열린 위젯 2개 · 숨김 없음"), "The open-window total includes both detached memo windows.");
+                Check(ShowsCount("열림 2개 · 숨김 0개"), "The open-window total includes both detached memo windows.");
                 var store = new WidgetLayoutStore(directory, null);
                 Check(store.ReadOrUpdate().MemosToRestore(FixtureUid).ToHashSet().SetEquals([firstTarget, secondTarget]) &&
                     !store.ReadOrUpdate().MemosToRestore("other").Any() && !store.ReadOrUpdate().MemosToRestore(null).Any(),
@@ -2221,7 +2297,7 @@ internal static partial class WidgetSessionChecks
             list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                 { RoutedEvent = Control.MouseDoubleClickEvent, Source = row });
             Check(Clock() == openedClock, "Double-click must bring an open widget forward without closing it.");
-            Check(list.Items.Cast<ListBoxItem>().First().Content is TextBlock { Text: "열린 위젯" },
+            Check(list.Items.Cast<ListBoxItem>().First().Content is TextBlock { Text: "위젯 창" },
                 "Opened windows belong in the first group.");
             Filter("바탕화면 위젯");
             var openOnly = Visuals<CheckBox>(manager).Single();
@@ -2252,7 +2328,7 @@ internal static partial class WidgetSessionChecks
             var wideSize = clockWindow.WidgetBounds.Size;
             Check(wideSize == WidgetPresentation.Sizes(WidgetEntry.ById("clock")!)[2].Size,
                 "The window menu uses the same per-widget presets as settings.");
-            Click(Command("이동·크기 잠금"));
+            Click(Command("위치 잠금"));
             Click(wide);
             Click(sizeMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "작게")));
             Click(Command("창 동작 설정"));
@@ -2321,7 +2397,7 @@ internal static partial class WidgetSessionChecks
                 AutomationProperties.GetName(fold) == "창 펼치기" && clockWindow.WidgetBounds.Size == expanded.Size,
                 "Folding must keep the header and the saved expanded dimensions while hiding the client area.");
             ClickButton(action);
-            Check(Clock() == clockWindow && clockWindow.IsWidgetCollapsed && AutomationProperties.GetName(row).EndsWith("접힘"),
+            Check(Clock() == clockWindow && clockWindow.IsWidgetCollapsed && AutomationProperties.GetName(row).Contains(" · 접힘"),
                 "Finding a folded window preserves its state and exposes its separate expand action.");
             ClickButton(NamedButton(row, "시계·날씨 펼치기"));
             Check(!clockWindow.IsWidgetCollapsed, "The manager expands the same window.");

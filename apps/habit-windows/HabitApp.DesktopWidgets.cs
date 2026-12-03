@@ -60,7 +60,11 @@ internal sealed partial class HabitApp
         {
             System.Diagnostics.Trace.TraceWarning("Could not read desktop widget layout: {0}", error.Message);
         }
-        savePlacement.Tick += (_, _) => FlushPlacement();
+        savePlacement.Tick += (_, _) =>
+        {
+            FlushPlacement();
+            if (manager.IsVisible) manager.Refresh();
+        };
         widgetVisibilityHotkey = new WidgetVisibilityHotkey(ToggleWidgetVisibility);
         tray = new WidgetTray(main.Title, ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys),
             IsWidgetOpen, IsWidgetHidden, FindOrOpen,
@@ -401,23 +405,37 @@ internal sealed partial class HabitApp
     private Menu CreateWidgetsMenu()
     {
         var menu = new Menu { Background = Brushes.Transparent };
-        var widgets = new MenuItem { Header = "위젯", Foreground = Foreground };
-        menu.Items.Add(widgets);
+        menu.Items.Add(CreateWidgetActions("위젯", Foreground));
+        return menu;
+    }
+
+    private MenuItem CreateWidgetActions(string label, Brush? foreground = null)
+    {
+        var widgets = new MenuItem { Header = label };
+        if (foreground == null) widgets.SetResourceReference(Control.ForegroundProperty, SystemColors.MenuTextBrushKey);
+        else widgets.Foreground = foreground;
+        MenuItem MenuOption(string name)
+        {
+            var item = new MenuItem { Header = name };
+            item.SetResourceReference(Control.ForegroundProperty, SystemColors.MenuTextBrushKey);
+            return item;
+        }
         void AddAction(string name, Action action)
         {
-            var item = new MenuItem { Header = name, Foreground = SystemColors.MenuTextBrush };
+            var item = MenuOption(name);
             item.Click += (_, _) => action();
             widgets.Items.Add(item);
         }
         AddAction("위젯 관리…", ShowManager);
-        var collapse = new MenuItem { Foreground = SystemColors.MenuTextBrush };
+        var collapse = MenuOption("열린 위젯 모두 접기");
         collapse.Click += (_, _) => ToggleGroupFold();
         widgets.Items.Add(collapse);
         widgets.Items.Add(new Separator());
         var entries = new List<(WidgetEntry Entry, MenuItem Item)>();
         foreach (var entry in AvailableWidgets())
         {
-            var item = new MenuItem { Tag = entry, Foreground = SystemColors.MenuTextBrush };
+            var item = MenuOption(entry.Label);
+            item.Tag = entry;
             item.Click += (_, _) => FindOrOpen(entry);
             widgets.Items.Add(item);
             entries.Add((entry, item));
@@ -439,11 +457,36 @@ internal sealed partial class HabitApp
             RefreshActions();
             await WidgetStartup.RefreshAsync(startup, applicationId != null);
         };
-        return menu;
+        return widgets;
     }
 
     private IEnumerable<Window> WidgetWindows() =>
         desktopWidgets.Values.Concat(memoWindows.Values).Concat(widget is { } habit ? [habit] : []);
+
+    private static (string Label, string Detail)? WidgetLocation(ProPigWindow window)
+    {
+        var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        if (handle == 0 || window.WidgetBounds is not { IsEmpty: false } bounds) return null;
+        var screen = System.Windows.Forms.Screen.FromHandle(handle);
+        var label = "주 화면";
+        if (!screen.Primary)
+        {
+            var secondary = System.Windows.Forms.Screen.AllScreens.Where(item => !item.Primary)
+                .OrderBy(item => item.Bounds.Left).ThenBy(item => item.Bounds.Top).ThenBy(item => item.DeviceName).ToArray();
+            var number = Array.FindIndex(secondary, item => item.DeviceName == screen.DeviceName) + 1;
+            label = secondary.Length > 1 && number > 0 ? $"보조 모니터 {number}" : "보조 모니터";
+            if (System.Windows.Forms.Screen.PrimaryScreen is { Bounds: var primary })
+            {
+                var x = screen.Bounds.Left + screen.Bounds.Width / 2d - (primary.Left + primary.Width / 2d);
+                var y = screen.Bounds.Top + screen.Bounds.Height / 2d - (primary.Top + primary.Height / 2d);
+                if (x != 0 || y != 0)
+                    label += " · " + (Math.Abs(x / primary.Width) >= Math.Abs(y / primary.Height)
+                        ? x < 0 ? "왼쪽" : "오른쪽" : y < 0 ? "위쪽" : "아래쪽");
+            }
+        }
+        var dpi = VisualTreeHelper.GetDpi(window);
+        return (label, $"{label} · 위치 {bounds.Left:0}, {bounds.Top:0} · 크기 {bounds.Width:0} × {bounds.Height:0} · 화면 배율 {dpi.DpiScaleX:P0}");
+    }
 
     private (string Label, bool Enabled) GroupFoldAction() => foldedTogether.Count > 0
         ? ("이전 상태로 복원", true)
