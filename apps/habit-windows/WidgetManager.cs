@@ -113,9 +113,13 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
          placement.Window != null && placement.Window != new WidgetWindowOptions());
 
     // Options can be set before a window is opened. Keep the tracker's own settings and fill missing geometry
-    // independently. Legacy entries stay available to older builds.
-    internal static bool MergeLegacyHabitPlacements(Dictionary<string, DesktopWidgetPlacement> values)
+    // independently: each saved axis of the habit window (position, width, height) is kept, and only a missing axis
+    // comes from a former window. A former window that has the whole rectangle is preferred, so the filled axes come
+    // from one saved rectangle where possible (restore still fits the result into the work area). Legacy entries stay
+    // available to older builds.
+    internal static bool MergeLegacyHabitPlacements(Dictionary<string, DesktopWidgetPlacement>? values)
     {
+        if (values == null) return false;
         var legacy = LegacyHabitValues(values).Where(HasConfiguredHabitPlacement).ToArray();
         if (legacy.Length == 0) return false;
         var changed = false;
@@ -133,9 +137,13 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         static bool Positioned(DesktopWidgetPlacement placement) => placement.MonitorAnchor is { IsValid: true } ||
             placement.Left is double x && double.IsFinite(x) && placement.Top is double y && double.IsFinite(y);
         static bool ValidDimension(double? dimension) => dimension is double length && length > 0 && double.IsFinite(length);
-        var positionDonor = Positioned(current) ? null : legacy.FirstOrDefault(Positioned);
-        var widthDonor = ValidDimension(current.Width) ? null : legacy.FirstOrDefault(placement => ValidDimension(placement.Width));
-        var heightDonor = ValidDimension(current.Height) ? null : legacy.FirstOrDefault(placement => ValidDimension(placement.Height));
+        static bool Complete(DesktopWidgetPlacement placement) =>
+            Positioned(placement) && ValidDimension(placement.Width) && ValidDimension(placement.Height);
+        // Former windows with a whole rectangle first, then the rest in their saved order.
+        var donors = legacy.Where(Complete).Concat(legacy.Where(placement => !Complete(placement))).ToArray();
+        var positionDonor = Positioned(current) ? null : donors.FirstOrDefault(Positioned);
+        var widthDonor = ValidDimension(current.Width) ? null : donors.FirstOrDefault(placement => ValidDimension(placement.Width));
+        var heightDonor = ValidDimension(current.Height) ? null : donors.FirstOrDefault(placement => ValidDimension(placement.Height));
         if (positionDonor != null)
         {
             (current.Left, current.Top) = (positionDonor.Left, positionDonor.Top);
