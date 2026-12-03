@@ -10,10 +10,10 @@ internal sealed partial class HabitApp
     {
         var uid = firebase.Uid;
         if (desktopWorkspace != null && desktopWorkspace.AccountUid != uid) CloseWorkspace();
-        var dashboard = uid != null && showDashboard;
+        var dashboard = uid != null && showDashboard && !ActiveCleanupPending();
         workspacePanel.Visibility = dashboard ? Visibility.Visible : Visibility.Collapsed;
         catalogPanel.Visibility = dashboard ? Visibility.Collapsed : Visibility.Visible;
-        if (!dashboard || uid == null)
+        if (uid == null || !dashboard)
         {
             PaintWidgetCatalog(uid);
             return;
@@ -22,6 +22,8 @@ internal sealed partial class HabitApp
         var actions = new WrapPanel { Margin = new Thickness(12, 8, 6, 2) };
         actions.Children.Add(Button("PC 위젯", () => { ShowManager(); return Task.CompletedTask; }, primary: true));
         actions.Children.Add(CreateWidgetsMenu());
+        actions.Children.Add(Button("계정 삭제", OpenAccountDeletion));
+        AddAccountDeletionActions(actions, uid);
         openMenuWidget = Button("바탕화면 위젯으로 열기", () =>
         {
             if (desktopWorkspace?.CurrentMenu is { } entry) OpenMenuWidget(entry);
@@ -46,6 +48,8 @@ internal sealed partial class HabitApp
         Grid.SetColumn(signOut, 1);
         var toolbar = new StackPanel { Children = { toolbarRow } };
         if (shortcutNotice != null) toolbar.Children.Add(ShortcutNotice());
+        if (firebase.DeletionInProgress(uid))
+            toolbar.Children.Add(StatusNotice("◷", "계정 삭제 진행 중 · 동기화 일시 중지", "Pending"));
         if (busy && desktopWorkspace == null) toolbar.Children.Add(Text("Windows 앱 연결 확인 중", 12, Muted));
         workspaceToolbar.Content = toolbar;
         if (desktopWorkspace == null && !busy) OpenWorkspace(uid);
@@ -77,15 +81,33 @@ internal sealed partial class HabitApp
         else
         {
             if (connection == AccountConnection.Connected) footer.Children.Add(StatusNotice("✓", "계정 연결 완료", "Applied"));
-            actions.Children.Add(Button("대시보드", () => { ShowDashboard(); return Task.CompletedTask; }));
+            if (firebase.DeletionInProgress(uid))
+                footer.Children.Add(StatusNotice("◷", "계정 삭제 진행 중 · 동기화 일시 중지", "Pending"));
+            if (!ActiveCleanupPending()) actions.Children.Add(Button("대시보드", () => { ShowDashboard(); return Task.CompletedTask; }));
+            actions.Children.Add(Button("계정 삭제", OpenAccountDeletion));
+            AddAccountDeletionActions(actions, uid);
             actions.Children.Add(Button("로그아웃", SignOut));
+            if (ActiveCleanupPending()) actions.Children.Add(ContinueAsGuest(uid));
         }
+        if (cleanupNotice != null) footer.Children.Add(Text(cleanupNotice, 12, Muted));
+        if (activeCleanupNeedsAction()) actions.Children.Add(RetryLocalDeletion());
+        foreach (var (owner, state) in firebase.Deletion.Read())
+            if (state.Kept == true && state.Cleanup.Count == 0) actions.Children.Add(ClearKeptAccount(owner));
+        bool activeCleanupNeedsAction() => ActiveCleanupPending() ||
+            firebase.Deletion.Read().Values.Any(state => state.Cleanup.Count != 0 || state.DeletedAt != null && state.Kept == null);
         footer.Children.Add(actions);
         if (shortcutNotice != null) footer.Children.Add(ShortcutNotice());
         manager.SetApplicationMenu(CreateWidgetActions("위젯 및 앱 동작"));
         manager.SetStarterLayout(MakeStarterLayout());
         catalogToolbar.Content = footer;
         manager.Refresh();
+    }
+
+    private void AddAccountDeletionActions(Panel actions, string uid)
+    {
+        var state = firebase.Deletion.Read(uid);
+        if (state.RegistrationPaused) actions.Children.Add(ResumeRegistration(uid));
+        if (state.RetainedReset != null) actions.Children.Add(ViewRetainedCopies(uid));
     }
 
     private static FrameworkElement StatusNotice(string icon, string message, string state)
@@ -138,6 +160,7 @@ internal sealed partial class HabitApp
         PaintMain();
         try { await firebase.ConnectAsync(lifetime.Token); }
         finally { RestoreWidgets(); }
+        await PollAccountDeletion();
         await Read();
     }, "Windows 앱 연결에 실패했습니다. 다시 시도해 주세요.");
 
@@ -179,6 +202,7 @@ internal sealed partial class HabitApp
             connection = AccountConnection.Connected;
             var guestWindows = AvailableWidgets().Where(entry => entry.CanOpen(null) && IsWidgetOpen(entry)).ToArray();
             SuspendAccountWidgets();
+            await PollAccountDeletion();
             RestoreWidgets();
             foreach (var entry in guestWindows) OpenManagedWidget(entry);
             await Read();

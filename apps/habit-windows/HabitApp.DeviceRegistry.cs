@@ -14,7 +14,7 @@ internal sealed partial class HabitApp
 
     // Signed-in accounts only. The device ID is the PC share ID kept per account in widget-state.json.
     private DeviceRegistry Devices => deviceRegistry ??= new DeviceRegistry(
-        () => SessionRestored ? firebase.Uid : null,
+        () => SessionRestored && firebase.Uid is { } uid && firebase.CanRegister(uid) ? uid : null,
         uid => (choices.PcDevices.GetValueOrDefault(uid) ?? UpdateDevice(uid, _ => { })).Id.ToString("N"),
         uid => DeviceRegistry.ReadReport(choices.PcDevices.GetValueOrDefault(uid)),
         uid => DeviceRegistry.ReadWidgets(savedLayout, uid),

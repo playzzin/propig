@@ -54,7 +54,9 @@ internal sealed record TodoChange(string Type, QuickTodo? Task = null, QuickTodo
     internal static TodoChange Complete(QuickTodo task, string key, bool done) => new("completion", task, DateKey: key, Completed: done);
 }
 
-internal sealed record TodoOperation(long Sequence, TodoChange Change, List<QuickTodo>? DependentTasks = null, bool LegacyCopy = false);
+internal sealed record TodoOperation(long Sequence, TodoChange Change, List<QuickTodo>? DependentTasks = null,
+    bool LegacyCopy = false, DateTimeOffset? ResetGeneration = null);
+internal sealed record RetainedTodos(DateTimeOffset ResetAt, List<QuickTodo> Tasks, List<QuickTodoCategory> Categories);
 internal sealed record TodoLegacyReceipt(string ClientId, long PreviousSequence, long ConfirmedSequence, string? Result);
 
 internal sealed class TodoJournal
@@ -70,6 +72,8 @@ internal sealed class TodoJournal
     [JsonRequired] public List<QuickTodoCategory> Categories { get; set; } = [];
     [JsonRequired] public List<TodoOperation> Pending { get; set; } = [];
     [JsonRequired] public List<TodoOperation> Conflicts { get; set; } = [];
+    public List<TodoOperation> Retained { get; set; } = [];
+    public List<RetainedTodos> RetainedCopies { get; set; } = [];
     public Dictionary<string, string> ExcludedLegacyRows { get; set; } = [];
     public bool LegacyPendingHeld { get; set; }
     public bool LegacyResumeRequested { get; set; }
@@ -103,13 +107,15 @@ internal sealed class TodoJournal
     }
 }
 
-internal sealed class TodoStore(string root, string? uid, Action? checkSession = null)
+internal sealed class TodoStore(string root, string? uid, Action? checkSession = null,
+    Func<DateTimeOffset?>? resetGeneration = null)
 {
     internal static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
     private readonly string owner = uid == null ? "guest" : "account:" + uid;
     private static string PathFor(string root, string? uid) => Path.Combine(root, "NativeTodo",
         uid == null ? "guest.json" : "account-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(uid))) + ".json");
     internal string FilePath => PathFor(root, uid);
+    internal DateTimeOffset? AppliedGeneration => resetGeneration?.Invoke();
     private readonly WidgetSettingsFile<TodoJournal> file = new(PathFor(root, uid));
     internal bool Exists => file.Exists;
     internal string? Uid => uid;
@@ -172,10 +178,32 @@ internal sealed class TodoStore(string root, string? uid, Action? checkSession =
     {
         if (state.Revoked) throw new InvalidOperationException("계정 연결을 확인해 주세요.");
         if (uid == null) state.Apply(change);
-        else state.Pending.Add(new(++state.Sequence, change));
+        else state.Pending.Add(new(++state.Sequence, change, ResetGeneration: resetGeneration?.Invoke()));
     }
 
     internal void Save(TodoChange change) => Change(state => { Append(state, change); return true; });
+
+    internal void RetireBefore(DateTimeOffset reset, bool includeCopies = false)
+    {
+        if (!Exists) return;
+        Change(state =>
+        {
+            bool Older(TodoOperation op) => op.ResetGeneration == null || op.ResetGeneration < reset;
+            var retired = state.Pending.Concat(state.Conflicts).Where(Older).ToArray();
+            var savedCopy = includeCopies && state.RetainedCopies.All(copy => copy.ResetAt != reset);
+            if (savedCopy)
+            {
+                var copy = state.WithPending();
+                state.RetainedCopies.Add(new(reset, copy.Tasks, copy.Categories));
+            }
+            state.Retained.AddRange(retired);
+            state.Pending.RemoveAll(Older);
+            state.Conflicts.RemoveAll(Older);
+            var held = state.LegacyPendingHeld;
+            state.LegacyPendingHeld = state.LegacyResumeRequested = false;
+            return savedCopy || held || retired.Length != 0;
+        });
+    }
 
     internal void RequestLegacyResume() => Change(state =>
     {
@@ -268,7 +296,7 @@ internal sealed class TodoStore(string root, string? uid, Action? checkSession =
             return dependent;
         });
         state.Conflicts.Add(sent.Change.Type == "category" ? sent with { DependentTasks = backup.Tasks }
-            : new(sent.Sequence, TodoChange.Create(backup.Tasks[0])));
+            : new(sent.Sequence, TodoChange.Create(backup.Tasks[0]), ResetGeneration: sent.ResetGeneration));
     }
 
     internal void Resolve(long sequence, bool copy) => Change(state =>

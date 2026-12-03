@@ -24,7 +24,8 @@ internal sealed partial class HabitApp
     {
         if (accountMemoSync is { } current && current.Store.Uid == uid) return current;
         _ = StopAccountMemos();
-        return accountMemoSync = new(new(firebase.DataDirectory, uid), firebase.MemoSessionGuard(uid), openMemoFirestore);
+        return accountMemoSync = new(new(firebase.DataDirectory, uid, () => firebase.ResetGeneration(uid)),
+            firebase.MemoSessionGuard(uid), openMemoFirestore);
     }
 
     private Task StopAccountMemos()
@@ -38,7 +39,8 @@ internal sealed partial class HabitApp
     {
         if (accountTodoSync is { } current && current.Store.Uid == uid) return current;
         _ = StopAccountTodos();
-        return accountTodoSync = new(firebase.DataDirectory, uid, firebase.MemoSessionGuard(uid), openTodoFirestore);
+        return accountTodoSync = new(firebase.DataDirectory, uid, firebase.MemoSessionGuard(uid), openTodoFirestore,
+            () => firebase.ResetGeneration(uid));
     }
 
     private Task StopAccountTodos()
@@ -90,7 +92,7 @@ internal sealed partial class HabitApp
         var market = surface == DesktopSurface.Market;
         var uid = firebase.Uid;
         var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
-        if (lifetime.IsCancellationRequested || !entry.CanOpen(uid)) return;
+        if (lifetime.IsCancellationRequested || ActiveCleanupPending() || !entry.CanOpen(uid)) return;
         var existing = memo == null ? desktopWidgets.GetValueOrDefault(surface) : memoWindows.GetValueOrDefault(memo.Id);
         if (existing != null)
         {

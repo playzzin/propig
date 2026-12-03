@@ -52,6 +52,14 @@ on:
         description: 'Mobile dashboard Firebase Hosting origin (empty uses production)'
         type: string
         required: false
+      windows_verification_only:
+        description: 'Run desktop assets and Windows checks only'
+        type: boolean
+        default: false
+      previous_development_msix_run:
+        description: 'Optional prior run with a development MSIX for an isolated upgrade'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -96,12 +104,47 @@ jobs:
     needs: desktop-web
     name: Build Windows MSIX
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify Windows product REST and deletion consent against isolated emulators
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm install --global firebase-tools@15.37.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build apps/habit-windows/checks/WidgetChecks.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $checks = Get-ChildItem apps/habit-windows/checks/bin/Release -Filter ProPig.WidgetChecks.dll -Recurse | Select-Object -First 1
+          $script = (Resolve-Path apps/habit-windows/checks/Verify-AccountDeletionEmulator.mjs).Path
+          $emulators = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'propig-windows-deletion')
+          Copy-Item firestore.rules $emulators
+          @{
+            firestore = @{ database = 'pppp'; rules = 'firestore.rules' }
+            emulators = @{
+              auth = @{ host = '127.0.0.1'; port = 19271 }
+              firestore = @{ host = '127.0.0.1'; port = 8271; websocketPort = 19273 }
+              hub = @{ host = '127.0.0.1'; port = 14671 }
+              logging = @{ host = '127.0.0.1'; port = 14771 }
+              ui = @{ enabled = $false }
+              singleProjectMode = $true
+            }
+          } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $emulators 'firebase.json')
+          Push-Location $emulators
+          try {
+            firebase emulators:exec --only auth,firestore --project demo-propig-windows-deletion "node $script dotnet $($checks.FullName)"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
       - name: Verify native widgets on a fresh Windows runner
         shell: pwsh
         run: |
@@ -178,7 +221,48 @@ jobs:
           path: apps/habit-windows/out/ProPig-Habits-x64.msix
           if-no-files-found: error
 
+  windows-upgrade:
+    if: inputs.previous_development_msix_run != ''
+    needs: desktop-web
+    name: Verify installed development MSIX upgrade
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --global --ignore-scripts firebase-tools@15.37.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-pages
+          path: ${{ runner.temp }}/widget-pages
+      - name: Download prior development package
+        uses: actions/download-artifact@v4
+        with:
+          name: propig-windows-msix
+          path: ${{ runner.temp }}/prior-development-msix
+          run-id: ${{ inputs.previous_development_msix_run }}
+          github-token: ${{ github.token }}
+      - name: Verify legacy journal files survive the installed MSIX upgrade
+        shell: pwsh
+        run: |
+          ./apps/habit-windows/checks/Verify-DevelopmentMsixUpgrade.ps1 `
+            -Previous "$env:RUNNER_TEMP/prior-development-msix/ProPig-Habits-x64.msix" `
+            -WidgetPages "$env:RUNNER_TEMP/widget-pages"
+
   android:
+    if: inputs.windows_verification_only != true
     name: Build Android App Bundle
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -262,6 +346,7 @@ jobs:
           if-no-files-found: error
 
   ios:
+    if: inputs.windows_verification_only != true
     name: Build iPhone app and WidgetKit extension
     runs-on: macos-26
     timeout-minutes: 35

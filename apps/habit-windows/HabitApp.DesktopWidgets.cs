@@ -38,6 +38,7 @@ internal sealed partial class HabitApp
 
     private async Task StartAsync(bool startup)
     {
+        ProcessLocalDeletion();
         try
         {
             choices = layoutStore.Preferences();
@@ -93,10 +94,14 @@ internal sealed partial class HabitApp
                 if (!exiting)
                 {
                     if (restoring != null && restoring != firebase.Uid) SuspendAccountWidgets();
-                    RestoreWidgets();
+                    if (!ActiveCleanupPending()) RestoreWidgets();
                 }
             }
-            if (!exiting) await Read();
+            if (!exiting)
+            {
+                await PollAccountDeletion();
+                await Read();
+            }
         }, "연결을 확인하지 못했습니다.");
         if (exiting) return;
         refresh.Start();
@@ -248,6 +253,9 @@ internal sealed partial class HabitApp
     private void RestoreWidgets()
     {
         var uid = firebase.Uid;
+        accountViewsOwner = uid;
+        accountViewsReset = firebase.ResetGeneration(uid);
+        if (ActiveCleanupPending()) return;
         RestoreWindowsControlScope();
         if (uid != null)
         {
