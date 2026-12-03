@@ -36,6 +36,12 @@ const fixtures = {
     export const serverTimestamp = () => new Date().toISOString();
     export const arrayUnion = add => ({add}), arrayRemove = remove => ({remove});
 
+    // 그뚠 reset generation (users/{uid}/accountState/geuttunReset), read before replaying queued changes.
+    export async function getDocFromServer(ref) {
+      const documents = window.fixture.documents();
+      return {exists: () => Object.hasOwn(documents, ref.path), get: field => documents[ref.path]?.[field]};
+    }
+
     export function onSnapshot(ref, options, next, error) {
       const feed = {next, error};
       window.fixture.feeds[ref.path] = feed;

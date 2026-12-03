@@ -32,6 +32,10 @@ const stubs = {
   `,
   'firebase/firestore': `
     export const doc = (_db, ...parts) => parts.join('/');
+    // 그뚠 reset generation (users/{uid}/accountState/geuttunReset), read before any upload.
+    export async function getDocFromServer(key) {
+      return { exists: () => window.cloud.has(key), get: field => window.cloud.get(key)?.[field] };
+    }
     export const serverTimestamp = () => Date.now();
     export async function runTransaction(_db, run) {
       const result = await run({
@@ -250,6 +254,23 @@ async function concurrentEdits(page, peer) {
   assert.deepEqual(final, [true, '이 PC의 변경', '원격 기기의 변경', '이 PC의 변경']);
 }
 
+/** Memos queued before a newer 그뚠 reset are dropped, never uploaded (geuttunResetGuard). */
+async function resetFlow(page) {
+  const result = await page.evaluate(async () => {
+    const j = window.journal;
+    window.account.currentUser = { uid: 'reset-user' };
+    const note = { ...j.newLocalMemo('before-reset'), content: '원본' };
+    await j.cacheRemoteMemos('reset-user', [note], () => true);
+    await j.changeLocalMemo('reset-user', note, { content: '리셋 전 메모' });
+    const queued = j.readLocalMemos('reset-user').filter(row => row.pending).length;
+    window.cloud.set('users/reset-user/accountState/geuttunReset', { resetAt: { toMillis: () => Date.now() } });
+    const before = window.writes.length;
+    await j.syncLocalMemos('reset-user', () => true);
+    return { queued, wrote: window.writes.length - before, left: j.readLocalMemos('reset-user').length };
+  });
+  assert.deepEqual(result, { queued: 1, wrote: 0, left: 0 });
+}
+
 async function main() {
   const assets = await bundle();
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'propig-local-memo-'));
@@ -263,8 +284,9 @@ async function main() {
     await offlineClose(await open(context, assets, errors), guest);
     await accountFlow(await open(context, assets, errors), context);
     await concurrentEdits(await open(context, assets, errors), await open(context, assets, errors));
+    await resetFlow(await open(context, assets, errors));
     assert.deepEqual(errors, []);
-    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits and protected conflict copies.');
+    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits, protected conflict copies and no upload of memos queued before a 그뚠 reset.');
   } finally {
     if (context) await context.close();
     if (path.dirname(directory) === path.resolve(os.tmpdir()) && path.basename(directory).startsWith('propig-local-memo-')) {
