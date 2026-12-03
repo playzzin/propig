@@ -118,7 +118,9 @@ fun MarketContent(context: Context, palette: WidgetPalette, size: WidgetSize, st
                 LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                     items(view.rows, itemId = { it.item.code.hashCode().toLong() }) { row -> LargeRow(palette, row, open) }
                 }
-                Text(status.joined, maxLines = 1, modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                // 4×4 has no whole-widget description (each row has its own), so the status line carries the spoken form.
+                Text(status.joined, maxLines = 1, modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)
+                    .semantics { contentDescription = status.spoken },
                     style = TextStyle(color = tone, fontSize = 12.sp, fontWeight = emphasis))
             }
         }
@@ -144,12 +146,18 @@ private fun SmallQuote(palette: WidgetPalette, row: MarketRow, status: MarketTex
             .semantics { contentDescription = MarketText.describe(listOf(row), status) + ". 그뚠앱 열기" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // About 94dp wide: the change sits beside the name and the price has its own line, so neither is cut.
+        // About 94dp wide: the change sits beside the name and the price has its own line, so neither is cut. 2×1 has no
+        // status line, so on a weekday closure 휴장 takes the change's place (the change stays in the description).
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(row.item.name, maxLines = 1, modifier = GlanceModifier.defaultWeight(),
                 style = TextStyle(color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.Medium))
-            Text(MarketLogic.change(quote.change), maxLines = 1, modifier = GlanceModifier.padding(start = 4.dp),
-                style = TextStyle(color = palette.trend(quote.change), fontSize = 11.sp, fontWeight = FontWeight.Medium))
+            if (status.holiday) {
+                Text(MarketText.HOLIDAY, maxLines = 1, modifier = GlanceModifier.padding(start = 4.dp),
+                    style = TextStyle(color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold))
+            } else {
+                Text(MarketLogic.change(quote.change), maxLines = 1, modifier = GlanceModifier.padding(start = 4.dp),
+                    style = TextStyle(color = palette.trend(quote.change), fontSize = 11.sp, fontWeight = FontWeight.Medium))
+            }
         }
         Text(MarketLogic.price(quote.close), maxLines = 1, style = TextStyle(color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Bold))
     }

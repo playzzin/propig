@@ -265,7 +265,7 @@ class GlanceLayoutTest {
         }
     }
 
-    /** Q13: on a weekday KRX closure (추석) every size says 휴장 and none says 장 마감; descriptions say it is a closed day. */
+    /** Q13: on a weekday KRX closure (추석) every size shows 휴장 and none 장 마감; every size reads 오늘은 증시 휴장일. */
     @Test fun marketHolidayAtEverySize() {
         val holiday = java.time.OffsetDateTime.parse("2026-09-25T11:00:00+09:00").toInstant().toEpochMilli()
         val rows = marketRows()
@@ -278,10 +278,17 @@ class GlanceLayoutTest {
             val description = com.propig.app.widget.ui.MarketText.describe(shown, status) + ". 그뚠앱 열기"
             render(size, { MarketContent(context, palette(), kind, WidgetState.Ready(view, false, holiday), holiday) }) {
                 onAllNodes(hasText("장 마감")).assertCountEquals(0)
-                if (kind != WidgetSize.SMALL) onNode(hasText("휴장")).assertExists()
-                if (kind != WidgetSize.LARGE) onNode(hasContentDescriptionEqualTo(description)).assertExists()
+                onNode(hasText("휴장")).assertExists()
+                // 2×1 shows 휴장 in the change's place; the others on the status line.
+                if (kind == WidgetSize.SMALL) {
+                    onNode(hasTextEqualTo("휴장")).assertExists()
+                    onAllNodes(hasTextEqualTo("▲1.71%")).assertCountEquals(0)
+                }
+                // 4×4 has no whole-widget description: its status line carries the spoken form.
+                if (kind == WidgetSize.LARGE) onNode(hasContentDescriptionEqualTo(status.spoken)).assertExists()
+                else onNode(hasContentDescriptionEqualTo(description)).assertExists()
             }
-            if (kind != WidgetSize.LARGE) assertEquals(true, description.contains("오늘은 증시 휴장일"))
+            assertEquals(true, (if (kind == WidgetSize.LARGE) status.spoken else description).contains("오늘은 증시 휴장일"))
         }
     }
 

@@ -6,16 +6,22 @@ package com.propig.app.widget
  * The quotes cannot tell a holiday apart: they are the FSC daily closes (`basDt`), published on the next business day,
  * so during a normal session the newest close is already an earlier day. A list is the only reliable source.
  *
- * Sources, per year:
- * - 2026: KRX annual closure notice (2025-12-18) and the KRX notice of 2026-05-20 adding 6/3 (전국동시지방선거) and
- *   7/17 (제헌절, a public holiday again from 2026).
- * - 2027: provisional, from the 2027 월력요항 (우주항공청, 2026-06-29) and the substitute-holiday rules of 관공서의 공휴일에
- *   관한 규정 (노동절 a public holiday since 2026), plus the usual 12/31 year-end closure. Replace it with the KRX notice
- *   (expected mid-December 2026) and move 2027 into [CONFIRMED].
+ * Rule: KRX closes on public holidays (substitute holidays included), on days the government designates (elections) and
+ * on the last weekday of the year (https://global.krx.co.kr/contents/GLB/06/0602/0602010201/GLB0602010201T1.jsp).
  *
- * Every year: add the next year by July (after the 월력요항) and confirm it from the KRX notice before January.
- * KrxCalendarTest fails when the current year is missing or unconfirmed, or the next year is missing from July on.
- * A year not listed falls back to the plain weekday rule (no 휴장 shown), as before this list existed.
+ * Sources, per year:
+ * - 2026: the 2026 월력요항 (https://astro.kasi.re.kr/kor/life/post/calendarData?search_year=2026) under that rule, the
+ *   KRX announcement of 2026-05-20 adding 6/3 (전국동시지방선거) and 7/17 (제헌절, a public holiday again from 2026), and
+ *   the 12/31 year-end closure. The KRX annual notice itself (reported 2025-12-18) has not been compared line by line.
+ * - 2027: provisional, from the 2027 월력요항 (https://astro.kasi.re.kr/kor/life/post/calendarData?search_year=2027) and the
+ *   substitute-holiday rules of 관공서의 공휴일에 관한 규정 (노동절 a public holiday since 2026), plus 12/31. Compare it with
+ *   the KRX annual notice (expected mid-December 2026) and move 2027 into [CONFIRMED].
+ *
+ * Every year: add the next year by July (after the 월력요항, provisional) and confirm it from the KRX notice before
+ * January. scripts/check-krx-calendar.mjs reads this file: the scheduled workflow krx-calendar-reminder.yml (late June
+ * and December) fails when next year is missing or this year is unconfirmed, and a release build requires this year
+ * confirmed. A year not listed falls back to the plain weekday rule (no 휴장 shown), as before this list existed.
+ * Keep the year blocks and the CONFIRMED declaration in their current one-line form: the script parses them.
  */
 object KrxCalendar {
     private val CLOSED: Map<Int, Set<String>> = mapOf(
@@ -52,7 +58,7 @@ object KrxCalendar {
         ),
     )
 
-    /** Years whose list is the KRX notice itself; the others are calculated and must be checked against it. */
+    /** Years accepted for release (see the sources above); the others are calculated and must be checked against KRX. */
     val CONFIRMED: Set<Int> = setOf(2026)
 
     val years: Set<Int> get() = CLOSED.keys

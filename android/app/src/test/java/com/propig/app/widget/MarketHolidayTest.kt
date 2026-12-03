@@ -12,7 +12,6 @@ import org.robolectric.RobolectricTestRunner
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.OffsetDateTime
-import java.time.ZoneId
 
 /**
  * 관심 종목 휴장 (Q13): on a weekday KRX closure the widget says 휴장, not the normal-weekday state, and keeps 장 마감 for
@@ -66,9 +65,14 @@ class MarketHolidayTest {
             "2026-12-31T11:00:00+09:00" to Expect.HOLIDAY, // 연말 휴장일
             "2026-12-30T11:00:00+09:00" to Expect.OPEN, // 마지막 거래일
             "2027-02-09T11:00:00+09:00" to Expect.HOLIDAY, // 설 대체공휴일 (잠정 목록)
-            // The Seoul date decides, not UTC: 2026-02-15 15:30Z is 2/16 00:30 in Seoul, 2026-02-18 15:00Z is 2/19.
+            // The Seoul date decides, not UTC. 설 starts at Seoul midnight: 2026-02-15 14:59:59Z is still Sunday 2/15.
+            "2026-02-15T14:59:59Z" to Expect.CLOSED,
+            "2026-02-15T15:00:00Z" to Expect.HOLIDAY, // 2/16 00:00 in Seoul
             "2026-02-15T15:30:00Z" to Expect.HOLIDAY,
-            "2026-02-19T00:30:00Z" to Expect.OPEN,
+            // It ends at Seoul midnight: 2026-02-18 14:59:59Z is 2/18 23:59:59, 15:00:00Z is 2/19 00:00 (before the open).
+            "2026-02-18T14:59:59Z" to Expect.HOLIDAY,
+            "2026-02-18T15:00:00Z" to Expect.CLOSED,
+            "2026-02-19T00:30:00Z" to Expect.OPEN, // 2/19 09:30
         )
         for ((iso, expect) in cases) {
             val now = kst(iso)
@@ -130,20 +134,8 @@ class MarketHolidayTest {
             assertTrue("$year ends with the 12/31 year-end closure or its weekday", dates.any { it.startsWith("$year-12-") })
         }
         assertTrue("confirmed years are listed", KrxCalendar.years.containsAll(KrxCalendar.CONFIRMED))
-    }
-
-    /**
-     * The yearly update reminder. Fails when the current year (Seoul) is missing or still provisional, or, from July 1
-     * (after the 월력요항 is out), when next year is missing. Update KrxCalendar from the KRX notice to fix it.
-     */
-    @Test fun calendarCoversThisAndNextYear() {
-        val today = LocalDate.now(ZoneId.of("Asia/Seoul"))
-        assertTrue("KrxCalendar has no ${today.year} list: add it from the KRX closure notice", today.year in KrxCalendar.years)
-        assertTrue("KrxCalendar ${today.year} is provisional: check it against the KRX closure notice and add it to CONFIRMED",
-            today.year in KrxCalendar.CONFIRMED)
-        if (today.monthValue >= 7) {
-            assertTrue("KrxCalendar has no ${today.year + 1} list: add it from the 월력요항 (provisional) by July",
-                today.year + 1 in KrxCalendar.years)
-        }
+        // Pinned counts (reviewed in #188): 2026 has 17 weekday closures, the provisional 2027 list 16.
+        assertEquals(17, KrxCalendar.dates(2026).size)
+        assertEquals(16, KrxCalendar.dates(2027).size)
     }
 }
