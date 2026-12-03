@@ -46,22 +46,30 @@ run_test() {
   grep -Fxq "$expected" <<< "$result"
 }
 
-# TEMPORARY (remove before merge): repeat the push refresh test to measure its failure rate.
-repeat_runs=${PUSH_REFRESH_REPEAT:-80}
-repeat_failed=0
-for ((i = 1; i <= repeat_runs; i++)); do
-  out=$("${device[@]}" shell am instrument -w -e theme light \
-    -e class "$package.GeuttunWidgetHostTest#pushRefreshesOnlyTheNamedScopes" \
-    "$package.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r')
-  if grep -Fxq 'OK (1 test)' <<< "$out"; then
-    echo "push-refresh repeat $i/$repeat_runs: pass"
-  else
-    repeat_failed=$((repeat_failed + 1))
-    echo "push-refresh repeat $i/$repeat_runs: FAIL"
-    grep -m1 'AssertionError' <<< "$out" || true
-  fi
+# TEMPORARY (remove before merge): measure the push refresh test in the order CI runs it (after the two tap tests),
+# alternating the keyboard mode the emulator boots in (touch=false, the old host) and touch mode (the fix).
+rounds=${PUSH_REFRESH_ROUNDS:-30}
+declare -A runs=([false]=0 [true]=0) failed=([false]=0 [true]=0)
+for ((i = 1; i <= rounds; i++)); do
+  for touch in false true; do
+    for method in keepsLegacyProvidersAndHandlesTaps retiredHabitWidgetShowsTheNoticeAndOpensTheTracker pushRefreshesOnlyTheNamedScopes; do
+      out=$("${device[@]}" shell am instrument -w -e theme light -e touch "$touch" \
+        -e class "$package.GeuttunWidgetHostTest#$method" \
+        "$package.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r')
+      grep -F 'lock screen' <<< "$out" || true
+      if [[ $method == pushRefreshesOnlyTheNamedScopes ]]; then runs[$touch]=$((runs[$touch] + 1)); fi
+      if ! grep -Fxq 'OK (1 test)' <<< "$out"; then
+        if [[ $method == pushRefreshesOnlyTheNamedScopes ]]; then failed[$touch]=$((failed[$touch] + 1)); fi
+        echo "round $i touch=$touch $method: FAIL"
+        grep -m1 'AssertionError' <<< "$out" || true
+      fi
+    done
+  done
+  echo "round $i/$rounds done"
 done
-echo "PUSH_REFRESH_REPEAT_RESULT runs=$repeat_runs failed=$repeat_failed"
+echo "PUSH_REFRESH_SEQUENCE_RESULT touch=false runs=${runs[false]} failed=${failed[false]}"
+echo "PUSH_REFRESH_SEQUENCE_RESULT touch=true runs=${runs[true]} failed=${failed[true]}"
+exit 0
 
 # Five Glance widgets: 1.1 provider names, a tap that reaches the write queue, opening the dashboard.
 run_test keepsLegacyProvidersAndHandlesTaps light 'OK (1 test)'
