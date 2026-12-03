@@ -35,7 +35,8 @@
 - 필드: `resetAt`(Timestamp, 서버가 삭제를 끝낸 시각), `requestId`(32자리 소문자 16진수)
 - 규칙: 계정 소유자만 읽을 수 있고 아무도 쓰거나 지울 수 없다(서버 함수만 쓴다). 문서가 없으면(404) 지운 적이 없다.
 - 그뚠뎃 REST: `GET https://firestore.googleapis.com/v1/projects/<프로젝트>/databases/pppp/documents/users/{uid}/accountState/geuttunReset` (ID 토큰 Bearer). `fields.resetAt.timestampValue`, `fields.requestId.stringValue`.
-- **확인 시점**: 로그인 직후, 앱 시작 때 세션을 복원한 직후, 그리고 **오프라인 저널(메모·할 일·습관 대기 편집)을 올리기 직전과 기기 등록(`devices/{id}`)·PC 공유 업로드 직전**. 업로드 직전 확인이 핵심이며, 1분 안에 다시 읽지 않아도 된다(웹 구현은 1분 캐시).
+- **확인 시점**: 로그인 직후, 앱 시작 때 세션을 복원한 직후, 그리고 **오프라인 저널(메모·할 일·습관 대기 편집)을 올리기 직전과 기기 등록(`devices/{id}`)·PC 공유 업로드 직전**. 업로드 직전 확인은 매번 서버에서 읽는다(시간 캐시를 두지 않는다. 직전 확인 뒤에 생긴 리셋을 놓치기 때문이다). 동시에 기다린 호출은 같은 읽기 결과를 함께 받는다.
+- **쓰는 순간 확인**: 업로드 직전 확인과 실제 쓰기 사이에도 리셋이 끝날 수 있다. 웹은 각 쓰기 트랜잭션 안에서 표시 문서를 다시 읽고 적용한 세대보다 새 `resetAt`이면 그 쓰기를 취소하고 대기 작업을 버린다(`assertNoNewerReset`). 그뚠뎃은 REST 쓰기에 트랜잭션을 쓰지 않으므로 같은 효과를 위해 **대기 항목 하나를 보내기 직전마다** 표시 문서를 다시 읽고, 확인 뒤 저널을 다시 읽어 그 사이 버려진 항목을 보내지 않는다. 서버는 그뚠 지움이 진행되는 동안 쓰기를 막고(2.3절), 지움이 끝난 뒤에는 이 세대 비교가 마지막 방어선이다.
 - 기기는 계정별로 마지막으로 적용한 세대(`lastGeuttunResetAt`, 없으면 null)를 저장한다. 판단은 웹(`src/app/propig/_lib/geuttunResetGuard.ts` `resetDecision`)·Android(`WidgetStore.applyGeuttunReset`)와 같다:
 
   | 서버 `resetAt` | 저장한 세대 | 이 계정의 대기 작업 | 할 일 |
@@ -106,12 +107,15 @@
 | 계정별 습관 장부 | 계정별 파일 | ✔ | ✔ | |
 | 메모·할 일 저널(대기 편집, 충돌·복구 사본, `UnreadableLegacyUtf16` 원문) | 계정별 파일 | ✔ | ✔ | [남겨 두기]여도 `resetAt` 이전 항목은 업로드하지 않는다 |
 | 위젯 조합 | `WidgetPresets/`의 계정별 항목 | ✔ | ✔ | |
-| `widget-state.json`의 계정 레코드 | `PcDevices[uid]`(기기 ID, PC 공유 켜짐·별칭·범위·신뢰한 보기, 목록에서 빼기 진행 상태, 바로가기 독 숨김·순서·사용자 추가 항목, AI 사용량 직접 기록 `ManualGemini`), `Habits[uid]`(표시 습관 선택), **`OpenWidgets[uid]`(이 계정으로 연 위젯), `OpenMemos[uid]`(열어 둔 메모 창), `RemotePlacements[uid]`(관제탑이 보낸 배치), `RemoteControls[uid]`(관제탑 요청 처리 상태)** (`WidgetLayoutStore.cs:47–77, 140–154, 192–198`) | ✔ 그 uid 키만 | ✔ 그 uid 키만 | 앱 공통 설정·창 위치·게스트 배치와 다른 uid 키는 남긴다 |
+| `widget-state.json`의 계정 레코드(**원래 uid 키**) | `PcDevices[uid]`(기기 ID, PC 공유 켜짐·별칭·범위·신뢰한 보기, 목록에서 빼기 진행 상태, 바로가기 독 숨김·순서·사용자 추가 항목, AI 사용량 직접 기록 `ManualGemini`), `Habits[uid]`(표시 습관 선택), `OpenWidgets[uid]`(이 계정으로 연 위젯. 이전 버전이 남긴 메모 창 항목 포함) | ✔ 그 uid 키만 | ✔ 그 uid 키만 | 앱 공통 설정·창 위치·게스트 배치와 다른 uid 키는 남긴다 |
+| `widget-state.json`의 계정 레코드(**계정 해시 키**) | `OpenMemos[h]`(열어 둔 메모 창), `RemotePlacements[h]`(관제탑이 보낸 배치), `RemoteControls[h]`(관제탑 요청 처리 상태). `h` = `AccountProfileName(uid)` = uid UTF-8의 SHA-256 앞 16바이트 소문자 hex(32자, `PublicWidgetView.cs:38`). 같은 해시 키를 위젯 조합 사이드카의 `Profiles[h]`도 쓴다 (`WidgetLayoutStore.cs:88–162`, `WidgetLayoutStore.Presets.cs`) | ✔ 그 해시 키만 | ✔ 그 해시 키만 | uid 키로 찾으면 남는다. 반드시 해시로 바꿔 찾는다. 게스트는 `guest` 키 |
+| 계정 해시 이름의 파일 | `account-memos/<h>.json`(계정 메모 저널, `AccountMemoStore.cs`), `HabitRecords/<h>.json`(습관 장부), `mirabox-<h>.json`·`mirabox-n4-<h>.json`(스트림독 설정) | ✔ | ✔(스트림독 설정은 그뚠 데이터가 아니므로 남긴다) | |
 | 날씨 도시 설정 | `weather-native-v1/city-<account-uid SHA-256>.json`(`Station`, `Client`, `Revision`, `Pending`) | ✔ | ✔ | 관측소 예보 캐시 `weather-<관측소>.json`은 계정 정보가 없어 남긴다 |
 | 버킷리스트 사본(기존 캐시) | `bucket-native-v1/<uid SHA-256 앞 16바이트 hex>.json`(`BucketFirestore.cs:109`) | ✔ | ✔ | #173에서 버킷리스트 위젯을 뺀 뒤에도 이전 버전이 만든 파일이 남아 있을 수 있다. 코드에서 쓰지 않더라도 이 목록대로 지운다 |
 | 국내 증시 시세 캐시 | `market-native-v1/<uid SHA-256 앞 16바이트 hex>.json` | ✔ | ✔ | |
-| 국내 증시 WebView2 프로필 | `MarketWebView-<계정 해시>`(또는 공용 `WidgetBrowser` 아래) — IndexedDB `geuttun-market`의 암호화한 시세 인증키·추출 불가 키, 화면 설정 | ✔ 폴더 삭제 | ✔ 폴더 삭제 | 기존 위치를 그대로 쓰는 프로필이면 그 폴더 |
-| 이전 버전 WebView2 프로필(이관 원본) | 계정 구분이 없는 한 프로필 | △ | △ | 이 PC에 다른 계정 기록이 없을 때만 지운다. 있으면 남기고 “이전 버전 저장소에 다른 기록이 있어 남겼습니다”를 안내 |
+| 계정별 WebView2 프로필 | 화면마다 계정 해시 프로필을 쓴다(`DesktopWorkspace.StorageFor`): 국내 증시 `MarketWebView`, 메모 `MemoWebView`, 할 일 `TodoWebView`, 메모 작업 공간·플래너·계산기 `MenuWebView`. 실제 위치(`WidgetBrowserEnvironment.StoragePath`)는 **새 위치** `WidgetBrowser/EBWebView/WV2Profile_<화면 폴더>-<h>`(예: `WV2Profile_MemoWebView-<h>`)이거나, 그것이 없고 이전 위치가 있으면 **이전 위치** `<화면 폴더>/EBWebView/WV2Profile_<h>`. 안에 IndexedDB(`geuttun-market` 시세 인증키, 메모·할 일 저널), localStorage(그뚠 사본·초안), 화면 설정 | ✔ 그 프로필 폴더만 | ✔ 그 프로필 폴더만 | 두 위치를 모두 확인한다. 지우기 전에 그 프로필을 쓰는 창을 닫는다(열린 WebView2가 잠근다) |
+| 공용 브라우저 루트 | `WidgetBrowser/` 자체, `WidgetBrowser/EBWebView/`의 다른 `WV2Profile_*`, `Local State` 등 공용 파일, `WorkspaceWebView`(프로필 없음, 개인 모드) | — | — | **루트 폴더를 통째로 지우지 않는다.** 다른 계정·게스트(`WV2Profile_<화면>-guest`) 프로필이 같은 루트에 있다 |
+| 이전 버전 WebView2 프로필(이관 원본) | 계정 구분이 없는 한 프로필(`MemoProfileMigration`이 옮기기 전 원본) | △ | △ | 이 PC에 다른 계정 기록이 없을 때만 지운다. 있으면 남기고 “이전 버전 저장소에 다른 기록이 있어 남겼습니다”를 안내 |
 | 게스트 기록 | 게스트 파일 | — | — | 계정 데이터가 아니다 |
 | AI 사용량 상태줄 수신 파일·공용 스크립트 | `%USERPROFILE%\.propig\pc-widgets\` | — | — | **Windows 사용자 프로필에 도구별로 저장하며 그뚠 계정과 독립**. 계정 삭제와 상관없다. 앱의 ‘연결 해제’로 지운다 |
 | 연결한 AI 도구 설정(`statusLine`) | `~/.claude/settings.json`, `~/.gemini/antigravity-cli/settings.json` | — | — | 계정과 독립. ‘연결 해제’가 되돌린다 |
@@ -125,5 +129,6 @@
 ## 6. 그뚠뎃 검증 제안 (Codex)
 
 - 에뮬레이터: Auth 에뮬레이터에서 합성 사용자를 지운 뒤 토큰 갱신이 `USER_NOT_FOUND`로 오는지, 그뚠뎃이 업로드를 멈추고 대화상자를 띄우는지. `scripts/run-account-deletion-emulator.mjs`의 격리 에뮬레이터 구성을 참고한다.
-- `geuttunReset` 문서를 Admin SDK로 만든 뒤 저널 재전송이 멈추는지, [지우기] 뒤 5절 파일이 사라지고 다른 uid·게스트·상태줄 파일이 남는지.
+- `geuttunReset` 문서를 Admin SDK로 만든 뒤 저널 재전송이 멈추는지, [지우기] 뒤 5절 파일이 사라지고 다른 uid·게스트·상태줄 파일이 남는지. 해시 키(`OpenMemos`·`RemotePlacements`·`RemoteControls`)와 두 위치의 WebView2 프로필이 모두 지워지고 공용 `WidgetBrowser` 루트와 다른 프로필이 남는지.
+- 실제 설치(필수, A7d): **이전 버전이 설치되어 대기 저널이 있는 PC**에서 새 버전으로 올린 뒤, 다른 기기에서 그뚠 데이터만 지우기를 하고 이 PC를 켠다. 리셋 전에 쌓인 메모·할 일·습관 저널이 다시 올라가지 않는지(서버 문서 수와 쓰기 기록으로 확인), 리셋 뒤 새로 만든 항목은 올라가는지.
 - 실계정·운영 프로젝트는 쓰지 않는다.

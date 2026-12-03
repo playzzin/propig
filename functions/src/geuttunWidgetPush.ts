@@ -1,4 +1,4 @@
-import type { DocumentData, DocumentSnapshot, Firestore, Precondition } from 'firebase-admin/firestore';
+import type { DocumentData, DocumentSnapshot, Firestore, Precondition, Transaction } from 'firebase-admin/firestore';
 
 // 그뚠앱 home-widget refresh push (stage 3-B). See docs/geuttun-widget-push.md.
 // Data-only FCM messages tell the user's Android devices which widget data to re-read.
@@ -70,6 +70,23 @@ export function scopesForChange(source: WidgetSource, before?: DocumentData, aft
 }
 
 const queueRef = (db: Firestore, uid: string) => db.collection(WIDGET_PUSH_QUEUE).doc(uid);
+
+/**
+ * Account deletion (docs/account-deletion.md): no queue for an account being deleted
+ * (`accountDeletionLocks/{uid}`), and none for a change made before its last 그뚠 reset
+ * (`users/{uid}/accountState/geuttunReset.resetAt`). The deletion itself fires these triggers; read in
+ * the queue's transaction so a late event cannot recreate the queue after the deletion removed it.
+ */
+async function deletionBlocks(tx: Transaction, db: Firestore, uid: string, changedAt: number) {
+  const [lock, reset] = await Promise.all([
+    tx.get(db.collection('accountDeletionLocks').doc(uid)),
+    tx.get(db.collection('users').doc(uid).collection('accountState').doc('geuttunReset')),
+  ]);
+  if (lock.exists) return true;
+  const resetAt = reset.get('resetAt') as { toMillis?: () => number } | undefined;
+  const resetMs = typeof resetAt?.toMillis === 'function' ? resetAt.toMillis() : 0;
+  return resetMs > 0 && changedAt <= resetMs;
+}
 const int = (value: unknown, fallback: number) => Number.isSafeInteger(value) ? Number(value) : fallback;
 const scopesOf = (state: QueueState) => normalizeScopes(Array.isArray(state.pendingScopes) ? state.pendingScopes : []);
 
@@ -107,12 +124,15 @@ export const retryDelayMs = (attempt: number) => WIDGET_PUSH_WINDOW_MS * 2 ** (a
  */
 export async function queueWidgetRefresh(
   db: Firestore, uid: string, scopes: readonly WidgetScope[], now: number, settingsDevices: readonly string[] = [],
-): Promise<WidgetRefresh | null> {
+  changedAt: number = now,
+): Promise<WidgetRefresh | null | 'skipped'> {
   const wanted = widgetRefresh(scopes, settingsDevices);
   if (!wanted.scopes.length) return null;
   const ref = queueRef(db, uid);
   return db.runTransaction(async tx => {
-    const state = ((await tx.get(ref)).data() ?? {}) as QueueState;
+    const snapshot = await tx.get(ref);
+    if (await deletionBlocks(tx, db, uid, changedAt)) return 'skipped' as const;
+    const state = (snapshot.data() ?? {}) as QueueState;
     const lastSentAt = int(state.lastSentAt, 0);
     const pending = scopesOf(state);
     if (!pending.length && now - lastSentAt >= WIDGET_PUSH_WINDOW_MS) {
@@ -137,7 +157,10 @@ export async function rescheduleWidgetRefresh(
 ): Promise<'retry' | 'dropped'> {
   const ref = queueRef(db, uid);
   return db.runTransaction(async tx => {
-    const state = ((await tx.get(ref)).data() ?? {}) as QueueState;
+    const snapshot = await tx.get(ref);
+    // An account being deleted gets no retry (the deletion removes the queue).
+    if ((await tx.get(db.collection('accountDeletionLocks').doc(uid))).exists) return 'dropped' as const;
+    const state = (snapshot.data() ?? {}) as QueueState;
     const lastSentAt = int(state.lastSentAt, 0);
     const pending = queued(state);
     const next = attempt + 1;
@@ -253,11 +276,13 @@ export async function deliverWidgetRefresh(
 /** Trigger body shared by every widget source; returns what happened for logging and checks. */
 export async function handleWidgetSourceWrite(
   db: Firestore, sender: WidgetPushSender, source: WidgetSource, uid: string,
-  before: DocumentData | undefined, after: DocumentData | undefined, clock: Clock,
-): Promise<'ignored' | 'queued' | 'sent' | 'retry' | 'dropped'> {
+  before: DocumentData | undefined, after: DocumentData | undefined, clock: Clock, changedAt?: number,
+): Promise<'ignored' | 'queued' | 'sent' | 'retry' | 'dropped' | 'skipped'> {
   const scopes = scopesForChange(source, before, after);
   if (!scopes.length) return 'ignored';
-  const sendNow = await queueWidgetRefresh(db, uid, scopes, clock());
+  const now = clock();
+  const sendNow = await queueWidgetRefresh(db, uid, scopes, now, [], changedAt ?? now);
+  if (sendNow === 'skipped') return 'skipped';
   if (!sendNow) return 'queued';
   return sendWidgetRefresh(db, sender, uid, sendNow, 0, clock);
 }
@@ -271,12 +296,14 @@ export async function handleWidgetSourceWrite(
  */
 export async function handleChangeRequestWrite(
   db: Firestore, sender: WidgetPushSender, uid: string, deviceId: string,
-  before: DocumentData | undefined, after: DocumentData | undefined, clock: Clock,
-): Promise<'ignored' | 'queued' | 'sent' | 'retry' | 'dropped'> {
+  before: DocumentData | undefined, after: DocumentData | undefined, clock: Clock, changedAt?: number,
+): Promise<'ignored' | 'queued' | 'sent' | 'retry' | 'dropped' | 'skipped'> {
   if (after?.status !== 'pending' || before?.status === 'pending' || !DEVICE_ID.test(deviceId)) return 'ignored';
   const device = await db.doc(`users/${uid}/devices/${deviceId}`).get();
   if (device.get('kind') !== 'android') return 'ignored';
-  const sendNow = await queueWidgetRefresh(db, uid, [SETTINGS_SCOPE], clock(), [deviceId]);
+  const now = clock();
+  const sendNow = await queueWidgetRefresh(db, uid, [SETTINGS_SCOPE], now, [deviceId], changedAt ?? now);
+  if (sendNow === 'skipped') return 'skipped';
   if (!sendNow) return 'queued';
   return sendWidgetRefresh(db, sender, uid, sendNow, 0, clock);
 }

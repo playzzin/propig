@@ -38,7 +38,8 @@ for (const file of files) {
     // Account deletion lock (functions/src/accountDeletionLock.ts): 'account' while fixture.lock is set.
     const lock = { scope: null };
     const readDeletionLock = async () => lock.scope;
-    const context = vm.createContext({ readImageBudgetLimit: budgetModule.exports.readImageBudgetLimit, readDeletionLock, createHash, gzipSync, gunzipSync, Buffer, Date, process: { env: {} }, db, adminDb: db, admin, firebaseAdmin: admin, ApiError });
+    const aiCostLedgerId = sourcePath => `ledger:${sourcePath}`;
+    const context = vm.createContext({ readImageBudgetLimit: budgetModule.exports.readImageBudgetLimit, readDeletionLock, aiCostLedgerId, createHash, gzipSync, gunzipSync, Buffer, Date, process: { env: {} }, db, adminDb: db, admin, firebaseAdmin: admin, ApiError });
     vm.runInContext(js + '\nglobalThis.api = { reserveImageOperation, finishImageOperation, imageOperationKey, imageRequestFingerprint, imageBudgetDate, imageBudgetKey, completedImageResults };', context);
     const api = context.api, uid = 'fixture-user';
     const payload = { operationId: '11111111-1111-4111-8111-111111111111', prompt: 'A', numberOfImages: 1 };

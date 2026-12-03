@@ -33,7 +33,9 @@ const stubs = {
   'firebase/firestore': `
     export const doc = (_db, ...parts) => parts.join('/');
     // 그뚠 reset generation (users/{uid}/accountState/geuttunReset), read before any upload.
+    // window.markerLandsLater: the reset lands after the pass's check, so only the write transaction sees it.
     export async function getDocFromServer(key) {
+      if (window.markerLandsLater && key.endsWith('/geuttunReset')) return { exists: () => false, get: () => undefined };
       return { exists: () => window.cloud.has(key), get: field => window.cloud.get(key)?.[field] };
     }
     export const serverTimestamp = () => Date.now();
@@ -271,6 +273,25 @@ async function resetFlow(page) {
   assert.deepEqual(result, { queued: 1, wrote: 0, left: 0 });
 }
 
+/** A reset that lands after the pass's check is caught inside the write transaction: nothing uploads, the queue goes. */
+async function lateResetFlow(page) {
+  const result = await page.evaluate(async () => {
+    const j = window.journal;
+    window.account.currentUser = { uid: 'late-reset-user' };
+    const note = { ...j.newLocalMemo('late-reset'), content: '원본' };
+    await j.cacheRemoteMemos('late-reset-user', [note], () => true);
+    await j.changeLocalMemo('late-reset-user', note, { content: '검사 뒤 리셋' });
+    const queued = j.readLocalMemos('late-reset-user').filter(row => row.pending).length;
+    window.cloud.set('users/late-reset-user/accountState/geuttunReset', { resetAt: { toMillis: () => Date.now() } });
+    window.markerLandsLater = true;
+    const before = window.writes.length;
+    await j.syncLocalMemos('late-reset-user', () => true);
+    window.markerLandsLater = false;
+    return { queued, wrote: window.writes.length - before, left: j.readLocalMemos('late-reset-user').length };
+  });
+  assert.deepEqual(result, { queued: 1, wrote: 0, left: 0 });
+}
+
 async function main() {
   const assets = await bundle();
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'propig-local-memo-'));
@@ -285,8 +306,9 @@ async function main() {
     await accountFlow(await open(context, assets, errors), context);
     await concurrentEdits(await open(context, assets, errors), await open(context, assets, errors));
     await resetFlow(await open(context, assets, errors));
+    await lateResetFlow(await open(context, assets, errors));
     assert.deepEqual(errors, []);
-    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits, protected conflict copies and no upload of memos queued before a 그뚠 reset.');
+    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits, protected conflict copies and no upload of memos queued before a 그뚠 reset (also when the reset lands after the pass check: the write transaction refuses).');
   } finally {
     if (context) await context.close();
     if (path.dirname(directory) === path.resolve(os.tmpdir()) && path.basename(directory).startsWith('propig-local-memo-')) {

@@ -64,6 +64,12 @@ export const GEUTTUN_USER_COLLECTIONS = [
   'marketAccount',
 ] as const;
 
+/**
+ * 그뚠 fields on the `users/{uid}` document itself (src/hooks/useStickyNotes.ts tag colours). Removed by both scopes;
+ * firestore.rules closes only these fields of the user document during a 그뚠-only deletion.
+ */
+export const GEUTTUN_USER_ROOT_FIELDS = ['stickyNotesTagColors'] as const;
+
 /** Top-level 그뚠 data outside `users/{uid}`. Removed by both scopes. */
 export const GEUTTUN_TOP_LEVEL = [
   'memoReminderJobs (userId)',
@@ -98,7 +104,7 @@ export type KeptItem = CatalogItem & { retention: RetentionKind | null };
 export const GEUTTUN_DELETES: CatalogItem[] = [
   { title: '습관', detail: '습관 목록과 체크 기록' },
   { title: '할 일', detail: '할 일, 분류, 그뚠뎃 동기화 기록' },
-  { title: '메모', detail: '메모(스티커 메모 포함), 메모 알림과 예약된 알림' },
+  { title: '메모', detail: '메모(스티커 메모 포함), 메모 태그 색상, 메모 알림과 예약된 알림' },
   { title: '버킷리스트', detail: '버킷리스트 항목과 분류(화면을 쓰지 않아도 남아 있는 데이터 포함)' },
   { title: '그뚠 기기와 위젯', detail: '내 기기 목록, 기기별 위젯 사본, 화면(모니터) 정보, 관제탑 변경 요청과 처리 기록' },
   { title: '그뚠 테마·조합', detail: '계정 테마 설정, 저장한 위젯 조합(프리셋)' },
@@ -127,7 +133,7 @@ export const ACCOUNT_DELETES: CatalogItem[] = [
 
 /** 계정 전체 삭제: kept after removing anything that points to the person. */
 export const ACCOUNT_KEEPS_ANONYMIZED: KeptItem[] = [
-  { title: '활동 로그', detail: '이 계정이 한 관리 작업과, 관리자가 이 계정에 한 작업(권한 변경 등)의 기록. 작업 종류·대상 종류·시각과 역할만 다시 써서 남기고 계정 ID는 deleted-user로 바꿉니다. 이메일, 요약 문장, 세부 내용, 경로, 브라우저 정보는 지웁니다(보안·운영 감사용).', retention: 'activityLog' },
+  { title: '활동 로그', detail: '이 계정이 한 관리 작업과, 관리자가 이 계정에 한 작업(권한 변경 등)의 기록. 작업 종류·대상 종류·시각과 역할만 다시 써서 남기고 이 계정의 ID는 deleted-user로 바꿉니다. 이 계정의 이메일과 요약 문장, 세부 내용, 경로, 이 계정이 쓴 브라우저 정보는 지웁니다. 관리자가 이 계정에 한 작업의 기록에는 그 작업을 한 관리자 쪽 정보(관리자 계정과 관리자가 쓴 브라우저)가 남습니다(보안·운영 감사용).', retention: 'activityLog' },
   { title: 'AI 비용 장부', detail: '일별 AI 사용 금액, AI 작업별 예약·청구 금액과 모델·상태·날짜, 사용 한도와 그 변경 기록. 새 장부 항목으로 옮겨 적고 원래 기록(작업 번호·요청 지문·계정에서 만든 키·생성 결과와 결과 파일)은 지웁니다(회계 자료).', retention: 'aiCostLedger' },
   { title: '삭제 처리 기록', detail: '계정 ID를 되돌릴 수 없게 바꾼 값(해시)과 요청·완료 시각만 남깁니다(분쟁 대응).', retention: 'deletionRecord' },
   { title: '관리자로 만든 공용 콘텐츠', detail: '회사 프로젝트 보드, 관리 문서, 메뉴·AI 설정, 다른 사용자 권한 변경, 보낸 초대의 작성자 표시. 콘텐츠는 남고 작성자는 deleted-user, 이메일·이름은 비웁니다.', retention: null },

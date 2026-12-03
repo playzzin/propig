@@ -43,6 +43,7 @@ Google Play 정책상 앱 안에서 바로 계정을 삭제할 수 있어야 한
 - **한 번 호출의 시간**: 7분이 지나면 다음 단계 전에 `running`을 돌려주고 화면이 바로 다시 부른다(함수 제한 9분).
 - **멱등**: 같은 요청이 동시에 두 번 오면 임대를 가진 쪽만 실행하고 다른 쪽은 `running`을 받는다. 끝난 요청은 완료 기록(범위 포함 ID)이 있어 아무것도 하지 않고 `completed`를 돌려준다. 같은 요청 ID를 다른 범위로 보내면 완료로 보지 않는다. 진행 중인 요청이 있을 때 다른 요청 ID나 다른 범위는 거부한다. 지워진 계정의 새 요청은 `not-found`다.
 - **실패 기록**: 로그에는 uid 해시, 단계, 오류 코드만 남긴다.
+- **다른 범위의 같은 요청 ID**: 이미 끝난 요청 ID를 다른 범위로 보내면 `scope-mismatch`로 거부한다(완료로 답하지 않고, 새 삭제로 시작하지도 않는다).
 
 ## 삭제 중 쓰기 잠금
 
@@ -51,11 +52,14 @@ Google Play 정책상 앱 안에서 바로 계정을 삭제할 수 있어야 한
 | 경로 | 범위 `account`(전체) | 범위 `geuttun` |
 | --- | --- | --- |
 | Firestore 규칙: `users/{uid}` 문서와 모든 하위 컬렉션 쓰기(관리자 포함) | 거부 | 그뚠 하위 컬렉션만 거부(`geuttunUserCollections()`와 기기·위젯·화면·요청·슬롯·설정·조합·푸시 토큰·메모 알림) |
-| Firestore 규칙: `driveItems`, `bookmarks`, `categories`, `ai_generations`, `video_studio_projects`, `video_studio_clips` 쓰기 | 거부(요청한 사용자 기준) | 허용 |
+| Firestore 규칙: `users/{uid}` 문서의 그뚠 필드 `stickyNotesTagColors`(메모 태그 색상) | 거부 | 그 필드를 바꾸는 쓰기만 거부(프로필 등 다른 필드는 허용) |
+| Firestore 규칙: `driveItems`, `bookmarks`, `categories`, `ai_generations`, `video_studio_projects`, `video_studio_clips`, `video_studio_jobs` 쓰기 | 거부(**문서 소유자 기준**: `ownerId`/`userId`의 계정이 잠겨 있으면 관리자 쓰기도 거부. 넓은 관리자 쓰기 규칙에서 이 컬렉션들을 뺐다) | 허용 |
 | 호스팅 API 전부(`hostingCommon.requireUser`), `analyzeBookmark`(`requireAuthenticatedUser`), `analyzeYoutubeVideo`, `extractBookmarkMetadata`·`extractBatchMetadata`, `adminStorage` | 거부(423 또는 `failed-precondition`) | 허용 |
-| 그뚠 서버 경로: `accountMarket`, `setMemoReminder`, 그뚠뎃 로그인 연결 3종 | 거부 | 거부 |
+| 그뚠 서버 경로: `accountMarket`(연결·해제 트랜잭션 안에서 잠금 확인), `setMemoReminder`와 알림 발송(트랜잭션 안), 그뚠뎃 로그인 연결 3종(승인·코드 교환·작업 공간 세션 트랜잭션 안에서 확인하고, 사용자 지정 토큰 발급 직전에 한 번 더 확인) | 거부 | 거부 |
+| 위젯 푸시 대기열(`geuttunWidgetPushQueue`, 트리거) | 대기열을 만드는 트랜잭션에서 잠금을 읽고 만들지 않음 | 같음. 지움이 끝난 뒤에도 **리셋 시각 이전에 일어난 변경의 이벤트**(삭제 자체가 일으킨 늦은 트리거)는 대기열을 다시 만들지 않음 |
 | 영상 워커: claim·진행 저장·클립 저장(트랜잭션 안에서 잠금 확인) | claim 거부, 진행 중이면 취소로 처리 | 해당 없음 |
-| 이미지·이모티콘 결과 기록 | 비용·상태만 정산하고 결과·조각·파일·메모리 캐시는 쓰지 않음. 장부로 옮겨진(지워진) 예약에는 아무것도 쓰지 않음 | 해당 없음 |
+| 이미지·이모티콘 예약 | 예약 트랜잭션이 잠금을 읽고 거부(423) | 해당 없음 |
+| 이미지·이모티콘 결과 기록 | 비용·상태만 예약에 정산하고 결과·조각·파일·메모리 캐시는 남기지 않는다. 결과를 먼저 저장한 뒤 마지막 트랜잭션에서 잠금을 보면 **그 실행이 쓴 조각과 결과 파일을 지운다.** 삭제 중에는 일별 예산 문서를 건드리지 않는다(삭제 단계가 이미 장부로 옮겼거나 옮길 문서라 uid 없는 예산 문서를 새로 만들지 않기 위해). 예약이 이미 장부로 옮겨졌으면 장부 항목(경로 해시 ID)에 최종 비용·상태를 **한 번만** 적는다(`budgetSettled`가 거짓일 때만, `lateSettledAt`) — 예약을 다시 만들지 않는다 | 해당 없음 |
 
 - 그뚠만 지우는 잠금은 완료와 함께 풀린다. 전체 삭제 잠금은 삭제 뒤 정리(아래)가 끝날 때 풀린다. 끝나지 않은 요청의 잠금은 그 요청과 함께 30일 뒤 만료된다(그 사이 사용자는 같은 화면에서 이어서 진행할 수 있다).
 - **Storage 규칙에는 잠금이 없다.** Storage 규칙은 이름 있는 DB(`pppp`)의 문서를 읽을 수 없다. 삭제 전에 받은 토큰으로 올린 파일은 삭제 뒤 정리가 사용자 폴더 4곳을 다시 지운다.
@@ -64,11 +68,12 @@ Google Play 정책상 앱 안에서 바로 계정을 삭제할 수 있어야 한
 
 ## 전체 삭제 뒤 정리와 보관 만료 (`accountDeletionMaintenance`, 매시간)
 
-각 부분과 각 작업은 따로 실패한다. 한 작업이 실패해도 나머지는 진행하고, 실패한 작업은 다음 시간에 다시 한다.
+각 부분과 각 작업은 따로 실패한다. 한 작업이 실패해도 나머지는 진행한다. 실패한 `finishing`/`sweep` 작업은 예정 시각(`finishAfter`/`sweepAfter`)을 1시간·2시간·4시간…(최대 하루) 뒤로 미루고 `failures`를 늘린다. 그래서 계속 실패하는 작업이 매시간 한 묶음(`sweep`·`finishing` 각각 최대 20개)의 앞자리를 차지해 다른 작업을 막지 않는다.
 
 1. **이어받기**: `finishAfter`가 지난 `finishing` 작업을 마친다(위).
 2. **늦은 쓰기 정리**: 삭제 전에 발급된 ID 토큰은 최대 1시간 유효하다. 완료 65분 뒤(`sweepAfter`) 첫 실행에서 **전체 삭제 목록 전부**(그뚠 데이터, 관리자 작성자, 보관 기록 다시 쓰기, 최상위 소유 문서·초대·권한·요청 제한, `users/{uid}`, Storage 폴더 4곳)를 한 번 더 실행한 뒤 잠금과 uid가 든 작업 문서를 지운다. uid 원문은 길어야 약 2시간 남는다(7일 `expireAt`로 한 번 더 막음).
-3. **보관 기간 만료**: `activityLogs`, `aiCostLedger`, `aiDailyBudgets`, `aiOperationReservations`(하위 포함), `aiBudgetPolicies`(감사 하위 포함), `accountDeletionRecords`, `accountDeletions`, `accountDeletionLocks`에서 `expireAt`이 지난 문서를 지운다. `expireAt`이 없는 문서(다른 사용자의 기록)는 건드리지 않는다.
+3. **보관 기간 만료**: `activityLogs`, `aiCostLedger`, `aiDailyBudgets`, `aiOperationReservations`(하위 포함), `aiBudgetPolicies`(감사 하위 포함), `accountDeletionRecords`, `accountDeletions`, `accountDeletionLocks`에서 `expireAt`이 지난 문서를 지운다. `expireAt`이 없는 문서(다른 사용자의 기록)는 건드리지 않는다. **끝나지 않은 `finishing`/`sweep` 작업과 그 잠금은 `expireAt`이 지나도 지우지 않는다**(지우면 Auth 삭제·늦은 쓰기 정리가 영영 끝나지 않고 잠금도 사라진다).
+4. **계속 실패하는 정리**(예: Storage 폴더 삭제가 권한·할당량 문제로 계속 실패): 작업은 하루 간격으로 계속 다시 시도되고 uid 원문이 든 작업 문서와 잠금은 성공할 때까지 남는다(그동안 쓰기는 계속 막힌다). 운영자는 `accountDeletions`에서 `failures`가 3 이상인 작업과 `[accountDeletion] sweep failed`/`finishing failed` 로그(uid 해시·오류 코드)를 보고 원인을 고친다. 하루 넘게 성공하지 못하면 개인정보 처리 지연으로 보고 A7 운영 점검에서 처리한다.
 
 ## 그뚠 데이터만 지우기의 범위
 
@@ -76,8 +81,9 @@ Google Play 정책상 앱 안에서 바로 계정을 삭제할 수 있어야 한
 
 - `users/{uid}` 아래: `habitTracker`(습관), `todoListTasks`·`todoListCategories`·`todoWidgetSync`(할 일), `stickyNotes`·`memoNotifications`(메모), `devices`(+`widgets`·`displays`·`changeRequests`·`changeSlots`, 관제탑 순서대로. 부모 문서가 없는 기기의 하위 문서도 `listDocuments`로 찾아 지운다), `geuttunPresets`(+`widgets`), `geuttunSettings`, `pushTargets`, `geuttunWidgetReceipts`, `pcWidgetSettings`·`pcWidgetDevices`(PC 위젯 공유), `bucketListItems`·`bucketListCategories`(버킷리스트 데이터, 화면을 빼도(#173) 남는 데이터), `propigStore`(대시보드 앱 등록·관심 종목 목록 `marketView`), `propigCalculator`, `marketAccount`(관심 종목 계정 연결)
 - 최상위: `memoReminderJobs`(`userId`), `marketAccountCredentials/{uid}`, `geuttunWidgetPushQueue/{uid}`, `onboardingInvitations/habitDesktopAuth/accounts/{sha256(uid)}`와 `grants`(`uid`)
-- 남는 것: Auth 계정, `users/{uid}` 문서, 다른 사이트의 기록, 업로드한 파일, **삭제 표시** `users/{uid}/accountState/geuttunReset`(계정이 있는 동안. 기기가 리셋 전 작업을 다시 올리지 않게 하는 세대 값)
-- **리셋 세대**: 이 브라우저(`geuttunResetGuard`, 메모·할 일 저널 업로드 직전)와 그뚠앱(`WidgetRepository.flush`, 대기 쓰기 전송 직전)은 `resetAt`을 마지막으로 적용한 값과 비교한다. 더 새로우면 그 계정의 대기 작업과 사본을 버리고 세대를 기록한다. 세대를 처음 보는 기기에 대기 작업이 있으면 리셋 전후를 구별할 수 없으므로 버린다. 세대를 읽지 못하면 올리지 않고 다음에 다시 시도한다. 그뚠뎃은 계약 문서 2.2절대로 구현한다(Codex).
+- `users/{uid}` 문서의 그뚠 필드: `stickyNotesTagColors`(메모 태그 색상, `GEUTTUN_USER_ROOT_FIELDS`). 문서의 다른 필드는 남긴다.
+- 남는 것: Auth 계정, `users/{uid}` 문서(그뚠 필드 제외), 다른 사이트의 기록, 업로드한 파일, **삭제 표시** `users/{uid}/accountState/geuttunReset`(계정이 있는 동안. 기기가 리셋 전 작업을 다시 올리지 않게 하는 세대 값)
+- **리셋 세대**: 이 브라우저(`geuttunResetGuard`, 메모·할 일 저널 업로드 직전에 매번 서버에서 읽고(시간 캐시 없음, 동시에 기다린 호출은 같은 결과), **각 쓰기 트랜잭션 안에서 표시 문서를 다시 읽어** 적용한 세대보다 새 리셋이면 그 쓰기를 취소하고 버린다. 할 일 저널은 확인 뒤 대기열을 다시 읽어 그 사이 버려진 항목을 보내지 않는다)와 그뚠앱(`WidgetRepository.flush`, 대기 쓰기 전송 직전)은 `resetAt`을 마지막으로 적용한 값과 비교한다. 더 새로우면 그 계정의 대기 작업과 사본을 버리고 세대를 기록한다. 세대를 처음 보는 기기에 대기 작업이 있으면 리셋 전후를 구별할 수 없으므로 버린다. 세대를 읽지 못하면 올리지 않고 다음에 다시 시도한다. 그뚠뎃은 계약 문서 2.2절대로 구현한다(Codex).
 
 ## 익명화해서 남기는 기록
 
@@ -113,7 +119,7 @@ node scripts/run-account-deletion-emulator.mjs
 node scripts/verify-geuttun-local-cleanup.mjs
 ```
 
-`demo-propig-account-deletion`의 Auth·Firestore·Storage·Functions 에뮬레이터를 전용 포트(19231, 8231, 19232, 15231, 허브 14631)로 띄우고, 삭제 함수 두 개만 올린 임시 소스로 실제 호출 함수를 HTTP로 부른다. 합성 사용자만 쓴다. 23개 묶음(묶음마다 PASS/FAIL, 하나라도 실패하면 종료 1):
+`demo-propig-account-deletion`의 Auth·Firestore·Storage·Functions 에뮬레이터를 전용 포트(19231, 8231, 19232, 15231, 허브 14631)로 띄우고, 삭제 함수 두 개만 올린 임시 소스로 실제 호출 함수를 HTTP로 부른다. 합성 사용자만 쓴다. 29개 묶음(묶음마다 PASS/FAIL, 하나라도 실패하면 종료 1):
 
 - 거부(재인증·확인 입력·범위), **계정 전환(expectedUid)**
 - 그뚠만 삭제, **부모 없는 기기 하위 문서**, 같은 요청 병렬 두 번
@@ -124,11 +130,12 @@ node scripts/verify-geuttun-local-cleanup.mjs
 - **보관 기록 허용 필드**(로그 요약·세부·경로 제거, 장부에 작업 번호·지문·결과·메모·uid 없음, 기간)
 - 관리자 작성자, **완료 기록과 범위**(같은 ID 다른 범위는 완료가 아님)
 - **Auth 삭제 뒤 마지막 저장 실패 → 예정 작업이 이어받기**, **임대 소유권**(이어받힌 실행은 덮어쓰지 않음)
+- **재검토(0e6e816) 추가 6개**: 그뚠만 지울 때 `stickyNotesTagColors` 삭제와 잠금 중 그 필드만 거부·다른 범위 같은 ID 거부, 관리자가 잠긴 계정 소유 문서(북마크·드라이브·영상 작업)를 쓰지 못함, 위젯 푸시 대기열(잠금 중·리셋 이전 이벤트는 만들지 않음, 리셋 뒤 새 변경은 보냄), AI 예약(잠금 중 예약 거부, 첫 확인 뒤 잠금이면 쓴 조각 삭제·일별 예산 그대로, 장부로 옮긴 뒤 늦은 비용은 장부에 한 번만), 그뚠뎃 로그인·시세·메모 알림의 트랜잭션 안 잠금 확인(소스 검사), 실패 작업 미루기와 보관 만료가 끝나지 않은 작업·잠금을 남김
 - **삭제 뒤 정리 전체 목록**(늦은 북마크·드라이브·AI·영상·로그·장부·파일, 실패하는 작업이 있어도 나머지 진행), 보관 만료, 다른 사용자 그대로, 규칙(잠금·장부 포함)
 
-**고치기 전과 후**: 같은 검사를 검토 커밋 `eadf01d`(호출 스키마가 새 `expectedUid` 필드를 받아들이게 하고 결과 기록 함수를 검사에서 부를 수 있게만 한 임시 작업 트리)에서 돌리면 기존 9개만 통과하고 새 경계 14개가 실패한다(계정 전환 요청이 그 계정을 실제로 지움, 잠금 없음, claim 성공, 늦은 결과 저장, 다른 범위의 같은 ID를 완료로 답함, Auth 뒤 실패가 없던 일처럼 완료, 임대 덮어쓰기, 정리가 북마크를 남기고 잘못된 작업 하나에 멈춤 등). 고친 코드에서는 23개 모두 통과한다.
+**고치기 전과 후**: 같은 검사를 검토 커밋 `eadf01d`(호출 스키마가 새 `expectedUid` 필드를 받아들이게 하고 결과 기록 함수를 검사에서 부를 수 있게만 한 임시 작업 트리)에서 돌리면 기존 9개만 통과하고 새 경계 14개가 실패한다(계정 전환 요청이 그 계정을 실제로 지움, 잠금 없음, claim 성공, 늦은 결과 저장, 다른 범위의 같은 ID를 완료로 답함, Auth 뒤 실패가 없던 일처럼 완료, 임대 덮어쓰기, 정리가 북마크를 남기고 잘못된 작업 하나에 멈춤 등). 고친 코드에서는 23개 모두 통과한다. 재검토(`0e6e816`) 뒤 같은 방식으로 `0e6e816` 작업 트리에서 29개 묶음을 돌리면 22개만 통과하고 새 6개와 다른 범위 같은 ID 검사가 실패한다. 고친 코드에서는 29개 모두 통과한다.
 
-`scripts/verify-geuttun-local-cleanup.mjs`: 그뚠만 지울 때 이 계정의 그뚠 키 11개만 지우고 이모티콘 초안, 스토리보드 프리셋, 지원서 초안, 다른 계정, 게스트, 기기 설정은 남는지, 전체 삭제 때는 그 계정의 다른 키까지 지우는지, 읽을 수 없는 저장소는 실패로 알리는지, 리셋 세대 판단. 이전 접두사 방식은 이 다섯 종류를 모두 지웠다.
+`scripts/verify-geuttun-local-cleanup.mjs`: 그뚠만 지울 때 이 계정의 그뚠 키 11개만 지우고 이모티콘 초안, 스토리보드 프리셋, 지원서 초안, 다른 계정, 게스트, 기기 설정은 남는지, 전체 삭제 때는 그 계정의 다른 키까지 지우는지, 읽을 수 없는 저장소는 실패로 알리는지, 리셋 세대 판단, **직전 확인 뒤 생긴 리셋을 다음 확인이 찾는지(시간 캐시 없음), 동시에 기다린 두 호출이 같은 버림 결과를 받는지, 쓰기 순간 확인**, 그리고 **계정 묶음**(다른 계정에 열린 요청을 보이지 않음, 휴대폰 정리 중 계정이 바뀌면 새 계정을 로그아웃하거나 지우지 않음). 이전 접두사 방식은 이 다섯 종류를 모두 지웠다. `GUARD_SOURCE=<이전 guard 파일>`로 `0e6e816`의 guard를 넣으면 늦은 리셋 검사에서 실패한다.
 
 화면: 개발 서버를 `NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS=true`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-propig-local`로 띄운 뒤
 
@@ -137,7 +144,7 @@ GEUTTUN_QA_BASE_URL=http://127.0.0.1:<포트> ACCOUNT_DELETION_PROJECT=demo-prop
   node scripts/run-account-deletion-emulator.mjs scripts/verify-account-deletion-browser.mjs
 ```
 
-Chromium 1440px·390px에서 로그아웃·로그인(두 범위)·완료 화면의 가로 넘침·잘림과 axe(WCAG 2.1 A/AA), 화면으로 그뚠만 삭제(1440px, 이 계정의 그뚠 키와 시세 기록만 지워지고 다른 제품 초안·다른 계정 기록은 남는지), **계정 전환**(A의 열린 요청이 로그아웃 뒤 B에게 보이지 않음), 전체 삭제(390px, 틀린 비밀번호 거부 포함)를 끝까지 한다. 개발 서버의 에뮬레이터 주소를 이 검사의 포트로 바꾸고 그 밖의 요청은 모두 막는다.
+Chromium 1440px·390px에서 로그아웃·로그인(두 범위)·완료 화면의 가로 넘침·잘림과 axe(WCAG 2.1 A/AA), 화면으로 그뚠만 삭제(1440px, 이 계정의 그뚠 키와 시세 기록만 지워지고 다른 제품 초안·다른 계정 기록은 남는지), **계정 전환**(A의 열린 요청이 로그아웃 뒤 B에게 보이지 않음), **두 탭**(탭 1에서 C의 전체 삭제가 끝난 뒤 정리 전에 탭 2에서 D로 로그인하면 탭 1은 C에 묶인 상태를 버리고, D는 로그인과 사본을 유지), 전체 삭제(390px, 틀린 비밀번호 거부 포함)를 끝까지 한다. 개발 서버의 에뮬레이터 주소를 이 검사의 포트로 바꾸고 그 밖의 요청은 모두 막는다.
 
 Android: `AccountDeletionTest`(다른 계정 보존, 현재 계정 정리, 리셋 전 대기 쓰기 미전송, 세대를 못 읽으면 전송하지 않음, 적용한 세대 뒤 새 작업 전송)를 PR CI가 돌린다.
 

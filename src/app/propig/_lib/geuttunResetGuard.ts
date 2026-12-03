@@ -1,14 +1,28 @@
 // 그뚠 reset generation (docs/account-deletion-device-contract.md 2.2). After "그뚠 데이터만 지우기" the server
-// leaves users/{uid}/accountState/geuttunReset { resetAt }. Before this browser uploads queued 그뚠 work (desktop
-// memo and to-do journals) it compares that generation with the last one it applied. Work queued before a newer
-// reset is never uploaded: this browser's 그뚠 copies of the account are dropped, then the generation is recorded.
+// leaves users/{uid}/accountState/geuttunReset { resetAt }. This browser never uploads 그뚠 work queued before a
+// reset it has not applied:
+// 1. Before an upload pass, applyGeuttunReset reads the generation from the server (every time, no cache) and drops
+//    this browser's 그뚠 copies of the account when a newer reset exists. Callers that wait for the same read all get
+//    its result.
+// 2. Inside each write transaction, assertNoNewerReset reads the marker again; a reset that arrived after step 1
+//    aborts the write (GeuttunResetPending), and the caller discards with discardForReset.
 import { clearLocalAccountData } from './geuttunLocalData';
 
 const seenKey = (uid: string) => `geuttun-reset-seen:v1:${encodeURIComponent(uid)}`;
-const RECHECK_MS = 60_000;
-const checks = new Map<string, { at: number; result: Promise<boolean> }>();
+const inflight = new Map<string, Promise<boolean>>();
 
-function readSeen(uid: string): number | null {
+/** Path segments of the marker document, for `doc(db, ...geuttunResetPath(uid))` in a transaction. */
+export const geuttunResetPath = (uid: string) => ['users', uid, 'accountState', 'geuttunReset'] as const;
+
+/** A newer reset than this browser applied: the write that found it must not happen. */
+export class GeuttunResetPending extends Error {
+  constructor(public readonly resetAt: number) {
+    super('그뚠 데이터가 지워져 이전 작업을 보내지 않습니다.');
+    this.name = 'GeuttunResetPending';
+  }
+}
+
+export function readSeen(uid: string): number | null {
   try {
     const value = Number(localStorage.getItem(seenKey(uid)));
     return Number.isFinite(value) && value > 0 ? value : null;
@@ -19,6 +33,13 @@ function readSeen(uid: string): number | null {
 
 function writeSeen(uid: string, resetAt: number) {
   try { localStorage.setItem(seenKey(uid), String(resetAt)); } catch { /* the next check reads the server again */ }
+}
+
+/** `resetAt` of a marker document's data (Firestore Timestamp), or null. */
+export function resetAtOf(value: unknown): number | null {
+  const candidate = value as { toMillis?: () => number } | null | undefined;
+  const millis = typeof candidate?.toMillis === 'function' ? candidate.toMillis() : NaN;
+  return Number.isFinite(millis) && millis > 0 ? millis : null;
 }
 
 /**
@@ -32,30 +53,40 @@ export function resetDecision(resetAt: number | null, seen: number | null, hasQu
   return 'discard';
 }
 
+/** Throws GeuttunResetPending when [markerResetAt] (read in the write's transaction) is newer than the applied one. */
+export function assertNoNewerReset(uid: string, markerResetAt: unknown) {
+  const resetAt = resetAtOf(markerResetAt);
+  const seen = readSeen(uid);
+  if (resetAt !== null && (seen === null || resetAt > seen)) throw new GeuttunResetPending(resetAt);
+}
+
+/** Drops this browser's 그뚠 copies of [uid] and records [resetAt]; throws when the copies could not be removed. */
+export async function discardForReset(uid: string, resetAt: number) {
+  const cleanup = await clearLocalAccountData('geuttun', uid);
+  // Record the generation only when the copies are gone, so a failed cleanup is retried before any upload.
+  if (cleanup.failed.length) throw new Error('그뚠 사본을 지우지 못했습니다.');
+  writeSeen(uid, resetAt);
+}
+
 async function check(uid: string, hasQueuedWork: () => boolean): Promise<boolean> {
   const [{ db }, { doc, getDocFromServer }] = await Promise.all([import('@/firebase/config'), import('firebase/firestore')]);
-  const snapshot = await getDocFromServer(doc(db, 'users', uid, 'accountState', 'geuttunReset'));
-  const value = snapshot.exists() ? snapshot.get('resetAt') : null;
-  const resetAt = value && typeof value.toMillis === 'function' ? value.toMillis() as number : null;
+  const snapshot = await getDocFromServer(doc(db, ...geuttunResetPath(uid)));
+  const resetAt = snapshot.exists() ? resetAtOf(snapshot.get('resetAt')) : null;
   const decision = resetDecision(resetAt, readSeen(uid), hasQueuedWork());
-  if (decision === 'discard') {
-    const cleanup = await clearLocalAccountData('geuttun', uid);
-    // Record the generation only when the copies are gone, so a failed cleanup is retried before any upload.
-    if (cleanup.failed.length) throw new Error('그뚠 사본을 지우지 못했습니다.');
-  }
-  if (decision !== 'none' && resetAt !== null) writeSeen(uid, resetAt);
+  if (decision === 'discard' && resetAt !== null) await discardForReset(uid, resetAt);
+  if (decision === 'record' && resetAt !== null) writeSeen(uid, resetAt);
   return decision === 'discard';
 }
 
 /**
- * Resolves true when a newer reset was found and this browser's queued work was dropped (the caller must not upload
- * what it read before). Rejects when the generation cannot be read, so callers retry instead of uploading blind.
+ * Resolves true when a newer reset was found and this browser's queued work was dropped (the caller must re-read
+ * its journal and not upload what it read before). Rejects when the generation cannot be read, so callers retry
+ * instead of uploading blind. Reads the server on every call; concurrent callers share one read and its result.
  */
 export function applyGeuttunReset(uid: string, hasQueuedWork: () => boolean): Promise<boolean> {
-  const cached = checks.get(uid);
-  if (cached && Date.now() - cached.at < RECHECK_MS) return cached.result.then(() => false);
-  const result = check(uid, hasQueuedWork);
-  checks.set(uid, { at: Date.now(), result });
-  result.catch(() => checks.delete(uid));
+  const running = inflight.get(uid);
+  if (running) return running;
+  const result = check(uid, hasQueuedWork).finally(() => inflight.delete(uid));
+  inflight.set(uid, result);
   return result;
 }

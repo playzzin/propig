@@ -131,3 +131,46 @@ export function runDeletion(uid: string, scope: DeletionScope, requestId: string
 }
 
 export { clearLocalAccountData, type LocalCleanup } from '../_lib/geuttunLocalData';
+
+/** An open request found by the status call, bound to the account it was read for. */
+export type BoundJob = { uid: string; job: DeletionJob };
+
+/** The restored request may be continued only by the account it was read for (a switch can land before the reset). */
+export function boundJobFor(pending: BoundJob | null, currentUid: string | null): DeletionJob | null {
+  return pending && currentUid !== null && pending.uid === currentUid ? pending.job : null;
+}
+
+export type DeviceCleanupResult = { phoneCleared: boolean | null; failed: string[]; signedOut: boolean; skipped: 'account-changed' | null };
+
+/**
+ * The last step after a finished deletion, bound to [uid]. [currentUid] reads the live session at each step, so an
+ * account switch while the phone cleanup runs neither signs out nor clears the account that is now signed in:
+ * - 그뚠 only keeps the session: nothing runs unless [uid] is still signed in.
+ * - Whole account: the phone and browser copies of [uid] are cleared when asked, and the session ends only while it
+ *   is still [uid]'s.
+ */
+export async function finishDeviceCleanup(options: {
+  scope: DeletionScope; uid: string; clear: boolean; android: boolean;
+  currentUid: () => string | null;
+  forgetMobile: (uid: string) => Promise<boolean>;
+  logout: () => Promise<void>;
+  clearLocal: (scope: DeletionScope, uid: string) => Promise<{ failed: string[] }>;
+}): Promise<DeviceCleanupResult> {
+  const { scope, uid, clear, android, currentUid } = options;
+  if (scope === 'geuttun' && currentUid() !== uid) return { phoneCleared: null, failed: [], signedOut: false, skipped: 'account-changed' };
+  const phoneCleared = clear && android ? await options.forgetMobile(uid) : null;
+  let signedOut = false;
+  let skipped: DeviceCleanupResult['skipped'] = null;
+  if (scope === 'account') {
+    if (currentUid() === uid) {
+      await options.logout().catch(() => undefined);
+      signedOut = true;
+    } else if (currentUid() !== null) {
+      skipped = 'account-changed';
+    }
+  } else if (currentUid() !== uid) {
+    return { phoneCleared, failed: [], signedOut: false, skipped: 'account-changed' };
+  }
+  const failed = clear ? (await options.clearLocal(scope, uid)).failed : [];
+  return { phoneCleared, failed, signedOut, skipped };
+}

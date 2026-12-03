@@ -259,6 +259,51 @@ try {
   }
   console.log('PASS account switch at 1440px: after signing out of A and into B the open request of A is gone from the screen and B is untouched');
 
+  // Two tabs, 1440px: tab 1 finishes a whole-account deletion of C; before its device cleanup runs, tab 2 signs in D.
+  // Tab 1 drops the finished state bound to C, never signs D out and never clears D's copies.
+  const tabsDeleted = await syntheticUser('browser-tabs-c');
+  const tabsNext = await syntheticUser('browser-tabs-d');
+  {
+    const { context, page, errors } = await newPage(1440, 900);
+    await open(page);
+    await signIn(page, tabsDeleted);
+    const enc = encodeURIComponent;
+    const keysOf = owner => [`sticky_notes:v1:${owner}`, `geuttun-todo:v1:${enc(owner)}:tasks`, `propig:storyboard-planning-presets:v1:${enc(owner)}`];
+    await page.evaluate(keys => { for (const key of keys) localStorage.setItem(key, 'synthetic'); }, [...keysOf(tabsDeleted.uid), ...keysOf(tabsNext.uid)]);
+    await page.getByLabel('계정 전체 삭제').check();
+    await page.getByLabel(/의 비밀번호$/).fill(tabsDeleted.password);
+    await page.getByLabel(/확인을 위해/).fill('삭제');
+    await page.getByRole('button', { name: '계정 전체 삭제' }).click();
+    await page.getByRole('heading', { name: '계정을 삭제했습니다' }).waitFor({ timeout: 120_000 });
+    const second = await context.newPage();
+    second.on('pageerror', error => errors.push(error.message));
+    await open(second);
+    if (await second.locator('.auth-profile-btn').isVisible().catch(() => false)) {
+      await second.locator('.auth-profile-btn').click();
+      await second.getByRole('menuitem', { name: '로그아웃' }).click();
+    }
+    await second.locator('#content-area').getByRole('button', { name: '로그인', exact: true }).waitFor({ timeout: 60_000 });
+    await signIn(second, tabsNext);
+    // Tab 1 learns about D through the shared session and drops what was bound to C.
+    await page.getByText('로그인한 계정이 바뀌어 진행 상태를 지웠습니다.', { exact: false }).waitFor({ timeout: 60_000 });
+    assert.equal(await page.getByRole('button', { name: '이 기기에서 지우기' }).count(), 0, 'no cleanup offered for C under D');
+    assert.equal(await page.getByRole('button', { name: '이어서 진행' }).count(), 0, 'no request of C offered to D');
+    await page.waitForTimeout(2000);
+    await open(second);
+    await second.getByRole('group', { name: '삭제 방식' }).waitFor({ timeout: 60_000 });
+    const signedIn = await second.locator('.auth-profile-btn').waitFor({ timeout: 30_000 }).then(() => true, () => false);
+    if (!signedIn) await second.screenshot({ path: path.join(out, 'two-tabs-signed-out.png'), fullPage: true });
+    assert.ok(signedIn, 'D is still signed in');
+    assert.equal(await second.getByRole('heading', { name: '로그인이 필요합니다' }).count(), 0, 'D is still signed in');
+    const present = await second.evaluate(keys => keys.filter(key => localStorage.getItem(key) !== null), keysOf(tabsNext.uid));
+    assert.deepEqual(present, keysOf(tabsNext.uid), "D's copies kept");
+    assert.ok(await auth.getUser(tabsNext.uid), 'D untouched');
+    await assert.rejects(auth.getUser(tabsDeleted.uid), error => error.code === 'auth/user-not-found');
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log('PASS two tabs at 1440px: a whole-account deletion of C finished in tab 1, D signed in from tab 2 before the device cleanup; tab 1 drops the state bound to C, D stays signed in with its copies');
+
   // Whole account, 390px
   const whole = await syntheticUser('browser-whole');
   {

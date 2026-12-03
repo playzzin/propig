@@ -420,6 +420,150 @@ try {
     assert.equal(await exists(reservation), false, 'a later finisher does not recreate it');
   });
 
+  // ------------------------------------------------------------ round 2 (Codex item 53 recheck of 0e6e816)
+  await group('그뚠-only: the memo tag colours on the user document go, the profile stays; during the lock only that field is closed', async () => {
+    const user = await createUser('tag-colors');
+    const owner = clientDb(user.uid);
+    await client.setDoc(client.doc(owner, 'users', user.uid), { displayName: 'Synthetic', stickyNotesTagColors: { work: 'sun' } });
+    await client.setDoc(client.doc(owner, 'users', user.uid, 'stickyNotes', 'n1'), { content: 'memo' });
+    await client.setDoc(client.doc(owner, 'users', user.uid, 'storyboards', 's1'), { title: 'storyboard' });
+    const token = await signIn(user.email, user.password);
+    await fault(user.uid, 'storage');
+    const id = requestId();
+    assert.equal((await start(token, 'geuttun', id)).result?.status, 'failed');
+    await denied(client.updateDoc(client.doc(owner, 'users', user.uid), { stickyNotesTagColors: { work: 'mint' } }), 'tag colours closed during the 그뚠 lock');
+    await client.updateDoc(client.doc(owner, 'users', user.uid), { displayName: 'Still editable' });
+    await clearFault(user.uid);
+    assert.equal((await runToEnd(token, 'geuttun', id)).result?.status, 'completed');
+    const profile = (await db.collection('users').doc(user.uid).get()).data();
+    assert.equal(profile.stickyNotesTagColors, undefined, 'tag colours removed');
+    assert.equal(profile.displayName, 'Still editable', 'profile kept');
+    assert.equal(await count(db.collection('users').doc(user.uid).collection('storyboards')), 1, 'other site kept');
+    const again = await start(token, 'account', id);
+    assert.equal(again.error?.details?.reason, 'scope-mismatch', 'a finished 그뚠 request ID is not reused for a whole-account deletion: ' + JSON.stringify(again));
+  });
+
+  await group('admin writes: an admin cannot write documents owned by an account being deleted (the broad admin rule no longer bypasses the lock)', async () => {
+    const user = await createUser('admin-locked');
+    await seed(user);
+    const token = await signIn(user.email, user.password);
+    await fault(user.uid, 'storage');
+    const id = requestId();
+    assert.equal((await start(token, 'account', id)).result?.status, 'failed');
+    const admin = clientDb('lock-admin-' + randomUUID(), { admin: true, role: 'admin' });
+    await denied(client.setDoc(client.doc(admin, 'bookmarks', `admin-${user.uid}`), { userId: user.uid, url: 'https://x.example.test' }), 'admin bookmark for the locked account');
+    await denied(client.setDoc(client.doc(admin, 'driveItems', `admin-${user.uid}`), { ownerId: user.uid }), 'admin drive item for the locked account');
+    await denied(client.setDoc(client.doc(admin, 'video_studio_jobs', `admin-${user.uid}`), { userId: user.uid, status: 'queued' }), 'admin video job for the locked account');
+    await client.setDoc(client.doc(admin, 'bookmarks', `admin-${bystander.uid}`), { userId: bystander.uid, url: 'https://y.example.test' });
+    await db.collection('bookmarks').doc(`admin-${bystander.uid}`).delete();
+    await clearFault(user.uid);
+    assert.equal((await runToEnd(token, 'account', id)).result?.status, 'completed');
+  });
+
+  await group('widget push queue: no queue while an account is locked, none for changes made before the 그뚠 reset (the deletion\'s own trigger events)', async () => {
+    const push = functionsRequire(path.join(root, 'functions/lib/geuttunWidgetPush.js'));
+    const sender = { async sendEach(messages) { return { responses: messages.map(() => ({ success: true, messageId: 'm' })) }; } };
+    const user = await createUser('push-queue');
+    await seed(user);
+    const token = await signIn(user.email, user.password);
+    await fault(user.uid, 'storage');
+    const id = requestId();
+    assert.equal((await start(token, 'geuttun', id)).result?.status, 'failed');
+    await db.collection('geuttunWidgetPushQueue').doc(user.uid).delete();
+    const during = await push.handleWidgetSourceWrite(db, sender, 'todo', user.uid, { title: 'a' }, undefined, () => Date.now());
+    assert.equal(during, 'skipped', 'locked account');
+    assert.equal(await exists(db.collection('geuttunWidgetPushQueue').doc(user.uid)), false, 'no queue while locked');
+    await clearFault(user.uid);
+    assert.equal((await runToEnd(token, 'geuttun', id)).result?.status, 'completed');
+    const resetAt = (await db.doc(`users/${user.uid}/accountState/geuttunReset`).get()).get('resetAt').toMillis();
+    const late = await push.handleWidgetSourceWrite(db, sender, 'todo', user.uid, { title: 'a' }, undefined, () => Date.now(), resetAt - 1);
+    assert.equal(late, 'skipped', 'an event for a write before the reset arriving after it');
+    assert.equal(await exists(db.collection('geuttunWidgetPushQueue').doc(user.uid)), false, 'the queue is not recreated');
+    const fresh = await push.handleWidgetSourceWrite(db, sender, 'todo', user.uid, undefined, { title: 'new' }, () => Date.now(), resetAt + 1000);
+    assert.notEqual(fresh, 'skipped', 'new work after the reset pushes as usual');
+  });
+
+  await group('AI reservations: no new reservation once the deletion started; a lock that lands after the finisher\'s first check removes the chunks it wrote; no uid-less daily budget; a late charge after the move settles the ledger entry once', async () => {
+    const hooks = functionsRequire(path.join(root, 'functions/lib/api/hostingGenerationRoutes.js')).accountDeletionTestHooks;
+    assert.ok(hooks?.reserveImageOperation, 'reserve hook');
+    const payload = () => ({ operationId: randomUUID(), prompt: 'synthetic', numberOfImages: 1 });
+    // a) reservation refused under the lock
+    const lockedUser = await createUser('reserve-locked');
+    await db.collection(LOCKS).doc(lockedUser.uid).set({ scope: 'account' });
+    await assert.rejects(hooks.reserveImageOperation(lockedUser.uid, payload()), (error) => error?.status === 423, 'reserve refused');
+    await db.collection(LOCKS).doc(lockedUser.uid).delete();
+    // b) lock after the first check: chunks written by this finisher are removed, the cost stays on the reservation,
+    //    the daily budget is not touched.
+    const user = await createUser('late-chunks');
+    const first = payload();
+    const { key } = await hooks.reserveImageOperation(user.uid, first);
+    const date = new Date().toISOString().slice(0, 10);
+    const budgetRef = db.collection('aiDailyBudgets').doc(createHash('sha256').update(`${user.uid}:image-generation-budget:${date}`).digest('hex'));
+    const budgetBefore = (await budgetRef.get()).data();
+    const large = { success: true, images: [{ url: 'data:image/png;base64,' + 'A'.repeat(750_000) }], metadata: { costUsd: 0.07 } };
+    await hooks.finishImageOperation(key, 'completed', large, async () => {
+      await db.collection(LOCKS).doc(user.uid).set({ scope: 'account' });
+    });
+    const reservation = db.collection('aiOperationReservations').doc(key);
+    assert.equal(await count(reservation.collection('resultChunks')), 0, 'chunks removed');
+    const settled = (await reservation.get()).data();
+    assert.equal(settled.result, undefined);
+    assert.equal(settled.resultChunkCount, undefined);
+    assert.equal(settled.chargedUsd, 0.07, 'cost kept on the reservation');
+    assert.deepEqual((await budgetRef.get()).data(), budgetBefore, 'daily budget untouched during the deletion (no uid-less rewrite)');
+    // c) a reservation moved to the ledger, then the finisher: the ledger entry is settled once
+    const moved = await createUser('late-ledger');
+    const second = payload();
+    const reserved = await hooks.reserveImageOperation(moved.uid, second);
+    const token = await signIn(moved.email, moved.password);
+    const pendingRef = db.collection('aiOperationReservations').doc(reserved.key);
+    await pendingRef.update({ updatedAt: Timestamp.fromMillis(Date.now() - 20 * 60_000) }); // not waited for
+    assert.equal((await runToEnd(token, 'account', requestId())).result?.status, 'completed');
+    assert.equal(await exists(pendingRef), false, 'moved');
+    const ledgerRef = db.collection(LEDGER).doc(createHash('sha256').update('propig-ai-cost-ledger:v1\0' + pendingRef.path).digest('hex'));
+    assert.equal((await ledgerRef.get()).get('budgetSettled'), false, 'moved unsettled');
+    await hooks.finishImageOperation(reserved.key, 'completed', { success: true, images: [{ url: 'x' }], metadata: { costUsd: 0.09 } });
+    const entry = (await ledgerRef.get()).data();
+    assert.deepEqual([entry.chargedUsd, entry.budgetSettled, entry.status], [0.09, true, 'completed'], 'late charge in the ledger');
+    await hooks.finishImageOperation(reserved.key, 'completed', { success: true, images: [{ url: 'x' }], metadata: { costUsd: 5 } });
+    assert.equal((await ledgerRef.get()).get('chargedUsd'), 0.09, 'settled once');
+    assert.equal(await exists(pendingRef), false, 'never recreated');
+    await db.collection(LOCKS).doc(user.uid).delete();
+  });
+
+  await group('desktop sign-in and market/memo server writes read the deletion lock inside their commit (source check)', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const desktop = await readFile(path.join(root, 'functions/src/habitDesktopAuth.ts'), 'utf8');
+    assert.equal((desktop.match(/await refuseDuringDeletion\(transaction,/g) ?? []).length, 3, 'grant, code exchange and workspace session transactions');
+    assert.equal((desktop.match(/await refuseDeletingAccount\([^)]*\{ geuttun: true \}\)/g) ?? []).length, 3, 'entry check and both token mints');
+    const market = await readFile(path.join(root, 'functions/src/marketAccount.ts'), 'utf8');
+    assert.match(market, /runTransaction\(async tx => \{\s*if \(\(await tx\.get\(db\.collection\('accountDeletionLocks'\)/, 'market connect commit');
+    const memo = await readFile(path.join(root, 'functions/src/memoReminders.ts'), 'utf8');
+    assert.equal((memo.match(/tx\.get\(db\.doc\(`accountDeletionLocks\//g) ?? []).length, 2, 'reminder save and delivery commits');
+  });
+
+  await group('maintenance: a failing finishing/sweep job is postponed (it does not hold the batch) and its job and lock survive the retention purge', async () => {
+    const brokenSweep = db.collection(engine.DELETION_JOBS).doc('round2-broken-sweep');
+    await brokenSweep.set({ phase: 'sweep', uid: 'bad/uid', uidHash: 'round2-broken-sweep', sweepAfter: Date.now() - 1000, expireAt: Timestamp.fromMillis(Date.now() - 1000) });
+    const brokenFinish = db.collection(engine.DELETION_JOBS).doc('round2-broken-finish');
+    await brokenFinish.set({ phase: 'finishing', finishUid: 'bad/uid', scope: 'account', requestId: 'r'.repeat(32), finishAfter: Date.now() - 1000, leaseUntil: 0, expireAt: Timestamp.fromMillis(Date.now() - 1000) });
+    const lock = db.collection(LOCKS).doc('round2-locked-uid');
+    await lock.set({ scope: 'account', uidHash: 'round2-broken-sweep', expireAt: Timestamp.fromMillis(Date.now() - 1000) });
+    const maintenance = engine.createAccountDeletion({ db, auth, ...storage });
+    const swept = await maintenance.sweepDeletedAccounts();
+    const finished = await maintenance.finishPendingDeletions();
+    assert.ok(swept.failed >= 1 && finished.failed >= 1, JSON.stringify({ swept, finished }));
+    const sweepJob = (await brokenSweep.get()).data();
+    const finishJob = (await brokenFinish.get()).data();
+    assert.ok(sweepJob.sweepAfter > Date.now() + 30 * 60_000 && sweepJob.failures === 1, 'sweep postponed: ' + JSON.stringify(sweepJob));
+    assert.ok(finishJob.finishAfter > Date.now() + 30 * 60_000 && finishJob.failures === 1, 'finishing postponed');
+    await engine.createAccountDeletion({ db, auth, ...storage, now: () => Date.now() + 400 * DAY }).purgeExpired();
+    assert.ok(await exists(brokenSweep), 'unfinished sweep job kept');
+    assert.ok(await exists(brokenFinish), 'unfinished finishing job kept');
+    assert.ok(await exists(lock), 'lock of an unfinished job kept');
+    await Promise.all([brokenSweep.delete(), brokenFinish.delete(), lock.delete()]);
+  });
+
   // ------------------------------------------------------------ whole account: the main flow
   const whole = await createUser('whole');
   await seed(whole);
@@ -609,7 +753,7 @@ try {
     let response = await start(wholeToken, 'account', wholeRequest);
     assert.equal(response.result?.status, 'completed', 'same request after the deletion');
     response = await start(wholeToken, 'geuttun', wholeRequest);
-    assert.equal(response.error?.status, 'NOT_FOUND', 'the same ID with the other scope is not reported as done: ' + JSON.stringify(response));
+    assert.equal(response.error?.details?.reason, 'scope-mismatch', 'the same ID with the other scope is refused, not reported as done: ' + JSON.stringify(response));
     response = await start(wholeToken, 'account', requestId());
     assert.equal(response.error?.status, 'NOT_FOUND', 'a new request for a deleted account');
     assert.equal(await count(db.collection(engine.DELETION_RECORDS).where('uidHash', '==', uidHash(whole.uid))), 1);

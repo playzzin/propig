@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
 import { StickyNoteColorSchema, StickyNoteSchema, type StickyNote } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH } from '@/utils/smartMemo';
-import { applyGeuttunReset } from '../../_lib/geuttunResetGuard';
+import { applyGeuttunReset, assertNoNewerReset, discardForReset, geuttunResetPath, GeuttunResetPending } from '../../_lib/geuttunResetGuard';
 
 export const memoJournalChanged = 'geuttun-local-memos-changed';
 const fields = ['content', 'color', 'isArchived', 'isPinned'] as const;
@@ -185,6 +185,8 @@ async function send(uid: string, row: MemoRow, authorized: () => boolean): Promi
   return runTransaction(db, async tx => {
     check();
     const snapshot = await tx.get(ref);
+    // Write-time generation check: a reset after the pass started aborts this write (GeuttunResetPending).
+    assertNoNewerReset(uid, (await tx.get(doc(db, ...geuttunResetPath(uid)))).data()?.resetAt);
     check();
     const desired = stateSchema.parse(row.note);
     if (!snapshot.exists()) {
@@ -237,6 +239,10 @@ export async function syncLocalMemos(uid: string, authorized: () => boolean, ret
           put(uid, { ...now, note, base, pending: !same(note, base), conflict: false });
         });
       } catch (error) {
+        if (error instanceof GeuttunResetPending) {
+          await discardForReset(uid, error.resetAt);
+          return;
+        }
         if (!(error instanceof MemoConflict)) throw error;
         await locked(uid, () => {
           if (!authorized()) return;

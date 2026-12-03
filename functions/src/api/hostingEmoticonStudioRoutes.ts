@@ -5,6 +5,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { ApiError, db, parseJson, requireAccess, requireMethod } from './hostingCommon';
 import { readDeletionLock } from '../accountDeletionLock';
+import { aiCostLedgerId } from '../aiCostLedger';
 import { enforceUserRateLimit } from './security';
 import { getHostingAiRuntime, runOpenRouterText } from './hostingAiRuntime';
 import { defaultImageBudgetLimit, imageDailyBudgetKey, readImageBudgetLimit } from './imageBudgetOperations';
@@ -152,6 +153,8 @@ async function reserve(uid: string, operationId: string, requestFingerprint: str
     const ref = operationRef(uid, operationId);
     return db.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(ref);
+        // Same transaction as the account deletion lock: no new reservation once the deletion has started.
+        if (await readDeletionLock(db, uid, transaction) === 'account') throw new ApiError(423, '계정 삭제가 진행 중입니다.');
         const data = snapshot.data() || {};
         if (snapshot.exists && (data.uid !== uid || data.operation !== 'emoticon-animation-plan' || data.operationId !== operationId)) throw new ApiError(409, '기획 작업의 소유 정보를 확인할 수 없습니다.');
         if (data.requestFingerprint && data.requestFingerprint !== requestFingerprint) throw new ApiError(409, '같은 작업 ID에 다른 요청을 사용할 수 없습니다.');
@@ -180,8 +183,15 @@ async function finish(uid: string, operationId: string, status: 'completed' | 'f
     const ref = operationRef(uid, operationId);
     await db.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(ref);
-        // The account deletion moved this reservation to the cost ledger: nothing to update.
-        if (!snapshot.exists) return;
+        if (!snapshot.exists) {
+            // The account deletion moved this reservation to the cost ledger: settle the moved entry once.
+            const ledgerRef = db.collection('aiCostLedger').doc(aiCostLedgerId(ref.path));
+            const entry = await transaction.get(ledgerRef);
+            if (entry.exists && entry.get('budgetSettled') !== true && entry.get('costUsd') === undefined) {
+                transaction.update(ledgerRef, { status, ...(typeof metadata?.costUsd === 'number' ? { costUsd: metadata.costUsd } : {}), ...(metadata?.modelUsed ? { modelUsed: metadata.modelUsed } : {}), lateSettledAt: new Date() });
+            }
+            return;
+        }
         // While the account is being deleted only the cost and status are recorded, never the generated plan.
         const keepResult = result && await readDeletionLock(db, uid, transaction) !== 'account';
         transaction.set(ref, { status, ...(keepResult ? { result } : {}), ...(metadata || {}), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });

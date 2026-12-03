@@ -80,14 +80,14 @@ const rules = await readFile(path.join(root, 'firestore.rules'), 'utf8');
 
 assert.match(
   rules,
-  /match \/ai_generations\/\{imageId\}\s*\{\s*allow read: if isAdmin\(\) \|\| ownsExistingUserId\(\);\s*allow delete: if \(isAdmin\(\) \|\| ownsExistingUserId\(\)\) && accountWritable\(request\.auth\.uid\);\s*allow update: if \(isAdmin\(\) \|\| \(ownsExistingUserId\(\) && ownsIncomingUserId\(\)\)\) && accountWritable\(request\.auth\.uid\);\s*allow create: if \(isAdmin\(\) \|\| ownsIncomingUserId\(\)\) && accountWritable\(request\.auth\.uid\);/s,
+  /match \/ai_generations\/\{imageId\}\s*\{\s*allow read: if isAdmin\(\) \|\| ownsExistingUserId\(\);\s*allow delete: if \(isAdmin\(\) \|\| ownsExistingUserId\(\)\) && ownerWritable\(resource\.data, 'userId'\);\s*allow update: if \(isAdmin\(\) \|\| \(ownsExistingUserId\(\) && ownsIncomingUserId\(\)\)\) &&\s*ownerWritable\(resource\.data, 'userId'\) && ownerWritable\(request\.resource\.data, 'userId'\);\s*allow create: if \(isAdmin\(\) \|\| ownsIncomingUserId\(\)\) && ownerWritable\(request\.resource\.data, 'userId'\);/s,
   'ai_generations reads and deletes must stay owner-scoped and updates must preserve ownership.',
 );
 
 for (const collectionName of ['video_studio_projects', 'video_studio_clips', 'ai_generations', 'bookmarks', 'categories']) {
   assert.match(
     rules,
-    new RegExp(`match \\/${collectionName}\\/\\{[^}]+\\}\\s*\\{[\\s\\S]*?allow update: if \\(isAdmin\\(\\) \\|\\| \\(ownsExistingUserId\\(\\) && ownsIncomingUserId\\(\\)\\)\\) && accountWritable\\(request\\.auth\\.uid\\);`),
+    new RegExp(`match \\/${collectionName}\\/\\{[^}]+\\}\\s*\\{[\\s\\S]*?allow update: if \\(isAdmin\\(\\) \\|\\| \\(ownsExistingUserId\\(\\) && ownsIncomingUserId\\(\\)\\)\\) &&\\s*ownerWritable\\(resource\\.data, 'userId'\\)`),
     `${collectionName} updates must not transfer documents into another user's namespace.`,
   );
 }
@@ -105,7 +105,7 @@ assert.doesNotMatch(
 
 assert.match(
   rules,
-  /match \/video_studio_jobs\/\{jobId\}\s*\{\s*allow read: if isAdmin\(\) \|\| ownsExistingUserId\(\);[\s\S]*allow create, update, delete: if isAdmin\(\);/,
+  /match \/video_studio_jobs\/\{jobId\}\s*\{\s*allow read: if isAdmin\(\) \|\| ownsExistingUserId\(\);\s*(?:\/\/[^\n]*\s*)*allow create: if isAdmin\(\) && ownerWritable\(request\.resource\.data, 'userId'\);\s*allow update: if isAdmin\(\) && [^;]*;\s*allow delete: if isAdmin\(\) && ownerWritable\(resource\.data, 'userId'\);/,
   'Paid video jobs must be readable by their owner but writable only through privileged server routes.',
 );
 assert.doesNotMatch(
@@ -153,13 +153,18 @@ for (const statement of usersBlock.match(/allow [^:]*\b(?:write|create|update|de
   if (/:\s*if false;$/.test(statement)) continue;
   assert.match(statement, /geuttunWritable\(userId\)|accountWritable\(userId\)/, 'Every users/{uid} write checks the deletion lock: ' + statement.slice(0, 120));
 }
-for (const name of ['driveItems', 'video_studio_projects', 'video_studio_clips', 'ai_generations', 'bookmarks', 'categories']) {
+for (const name of ['driveItems', 'video_studio_projects', 'video_studio_clips', 'video_studio_jobs', 'ai_generations', 'bookmarks', 'categories']) {
   const begin = rules.indexOf(`match /${name}/{`);
   const block = rules.slice(begin, rules.indexOf('\n    }', begin));
   const writes = block.match(/allow [^:]*\b(?:create|update|delete)\b[^:]*:[^;]*;/g) ?? [];
   assert.ok(writes.length > 0, `${name} has write rules`);
-  for (const statement of writes) assert.match(statement, /accountWritable\(request\.auth\.uid\)/, `${name} writes check the deletion lock`);
+  // The owner's lock, so an admin cannot write into an account being deleted either.
+  for (const statement of writes) assert.match(statement, /ownerWritable\((?:request\.)?resource\.data, '(?:userId|ownerId)'\)/, `${name} writes check the owner's deletion lock`);
+  assert.ok(broadCollectionRule.includes(`collection != '${name}'`), `The broad admin write fallback must exclude ${name} so its lock applies to admins.`);
 }
+// The 그뚠 fields of the user document are closed during a 그뚠-only deletion, the rest of the document is not.
+assert.match(rules, /allow update: if \(isOwner\(userId\) \|\| isAdmin\(\)\) && accountWritable\(userId\) &&\s*\(geuttunWritable\(userId\) \|\| !request\.resource\.data\.diff\(resource\.data\)\.affectedKeys\(\)\.hasAny\(geuttunUserFields\(\)\)\);/,
+  'users/{uid} updates of 그뚠 fields check the 그뚠 lock.');
 
 assert.match(
   rules,

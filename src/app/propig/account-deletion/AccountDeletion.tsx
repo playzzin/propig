@@ -10,8 +10,8 @@ import {
 } from './accountDeletionCatalog';
 import { forgetMobileAccountData, getDashboardPlatform } from '../_lib/mobileDashboardWidget';
 import {
-  AccountDeletionError, clearLocalAccountData, loadDeletionJob, newRequestId, reauthenticate, reauthMethods, runDeletion,
-  type DeletionJob, type ReauthMethod,
+  AccountDeletionError, boundJobFor, clearLocalAccountData, finishDeviceCleanup, loadDeletionJob, newRequestId, reauthenticate,
+  reauthMethods, runDeletion, type BoundJob, type DeletionJob, type ReauthMethod,
 } from './accountDeletionClient';
 import styles from './AccountDeletion.module.css';
 
@@ -101,7 +101,8 @@ export default function AccountDeletion() {
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
-  const [pendingJob, setPendingJob] = useState<DeletionJob | null>(null);
+  // The open request from the status call, bound to the uid it was read for.
+  const [pendingBound, setPendingBound] = useState<BoundJob | null>(null);
   const statusRef = useRef<HTMLDivElement>(null);
   const confirmId = useId();
   const passwordId = useId();
@@ -109,13 +110,14 @@ export default function AccountDeletion() {
   const activeMethod = method && methods.includes(method) ? method : methods[0] ?? null;
   const android = getDashboardPlatform() === 'android';
   const uid = currentUser?.uid ?? null;
+  const pendingJob = boundJobFor(pendingBound, uid);
 
   // Continue an open request after a reload (the server keeps its stage).
   useEffect(() => {
-    setPendingJob(null);
+    setPendingBound(null);
     if (!uid) return;
     let cancelled = false;
-    loadDeletionJob(uid).then(job => { if (!cancelled) setPendingJob(job); }, () => undefined);
+    loadDeletionJob(uid).then(job => { if (!cancelled) setPendingBound(job ? { uid, job } : null); }, () => undefined);
     return () => { cancelled = true; };
   }, [uid]);
 
@@ -141,7 +143,7 @@ export default function AccountDeletion() {
       for (;;) {
         job = await runDeletion(deletingUid, runScope, requestId);
         if (job.status === 'completed') {
-          setPendingJob(null);
+          setPendingBound(null);
           setPhase({ kind: 'done', uid: deletingUid, scope: runScope, cleanup: 'ask', phoneCleared: null, failed: [] });
           return;
         }
@@ -204,10 +206,12 @@ export default function AccountDeletion() {
   };
 
   const continuePending = async () => {
-    if (!pendingJob || !currentUser || busy) return;
+    // Re-checked at the click: the request belongs to the account it was read for, never to the one signed in now.
+    const bound = pendingBound;
+    if (!bound || !currentUser || busy || boundJobFor(bound, currentUser.uid) === null) return;
     setBusy(true);
     try {
-      await drive(pendingJob.scope, pendingJob.requestId, currentUser.uid);
+      await drive(bound.job.scope, bound.job.requestId, bound.uid);
     } finally {
       setBusy(false);
     }
@@ -215,19 +219,22 @@ export default function AccountDeletion() {
 
   const finishCleanup = async (clear: boolean) => {
     if (phase.kind !== 'done') return;
-    // 그뚠 only keeps the session: clear only while the same account is still signed in here.
-    if (phase.scope === 'geuttun' && uid !== phase.uid) {
+    const { auth } = await import('@/firebase/config');
+    setPhase({ ...phase, cleanup: 'clearing' });
+    // Bound to the deleted account; the live session is read again before each step (finishDeviceCleanup).
+    const result = await finishDeviceCleanup({
+      scope: phase.scope, uid: phase.uid, clear, android,
+      currentUid: () => auth.currentUser?.uid ?? null,
+      forgetMobile: forgetMobileAccountData,
+      logout,
+      clearLocal: clearLocalAccountData,
+    });
+    if (result.skipped && phase.scope === 'geuttun') {
       setPhase({ kind: 'form' });
       setFormError('로그인한 계정이 바뀌어 이 기기 정리를 하지 않았습니다.');
       return;
     }
-    setPhase({ ...phase, cleanup: 'clearing' });
-    let phoneCleared: boolean | null = null;
-    if (clear && android) phoneCleared = await forgetMobileAccountData(phase.uid);
-    // The account is gone: end the session first (also the Android app's native session), then clear storage.
-    if (phase.scope === 'account') await logout().catch(() => undefined);
-    const failed = clear ? (await clearLocalAccountData(phase.scope, phase.uid)).failed : [];
-    setPhase({ ...phase, cleanup: clear ? 'cleared' : 'kept', phoneCleared, failed });
+    setPhase({ ...phase, cleanup: clear ? 'cleared' : 'kept', phoneCleared: result.phoneCleared, failed: result.failed });
   };
 
   const reauthFields = (

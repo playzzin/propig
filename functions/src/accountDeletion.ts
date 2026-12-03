@@ -21,9 +21,10 @@ import {
     type QueryDocumentSnapshot, type WriteBatch,
 } from 'firebase-admin/firestore';
 import { DELETION_LOCKS, deletionLockRef } from './accountDeletionLock';
+import { aiCostLedgerId } from './aiCostLedger';
 import {
     ACCOUNT_STORAGE_PREFIXES, ACCOUNT_TOP_LEVEL_DELETE, AI_COST_LEDGER, CONTINUE_WINDOW_SECONDS, DELETED_USER,
-    GEUTTUN_USER_COLLECTIONS, REAUTH_MAX_AGE_SECONDS, RETENTION, stagesFor,
+    GEUTTUN_USER_COLLECTIONS, GEUTTUN_USER_ROOT_FIELDS, REAUTH_MAX_AGE_SECONDS, RETENTION, stagesFor,
     type DeletionScope, type DeletionStage, type RetentionKind,
 } from './shared/accountDeletionCatalog';
 
@@ -106,8 +107,10 @@ const desktopAccountKey = (uid: string) => createHash('sha256').update(uid).dige
 const budgetPolicyKey = (uid: string) => sha256(uid);
 /** Same path as functions/src/api/hostingGenerationRoutes.ts `finishImageOperation`. */
 const operationResultPath = (operationKey: string) => `ai-operation-results/${sha256(operationKey)}.json.gz`;
-/** Ledger entries get an ID that no longer leads back to the reservation key, budget key or uid. */
-const ledgerId = (sourcePath: string) => sha256('propig-ai-cost-ledger:v1\0' + sourcePath);
+/** Ledger entries get an ID that no longer leads back to the reservation key, budget key or uid on its own. */
+const ledgerId = aiCostLedgerId;
+/** Retry delay of a finishing/sweep job after [failures] failed attempts: 1h, 2h, 4h … up to a day. */
+const retryDelay = (failures: number) => Math.min(DAY, 60 * MINUTE * 2 ** Math.max(0, failures - 1));
 /** Same key as functions/src/api/onboardingInvitations.ts `rateLimit`. */
 const ONBOARDING_OPERATIONS = ['create', 'reissue', 'accept'];
 
@@ -206,6 +209,9 @@ export function createAccountDeletion(deps: DeletionDeps) {
             else await db.recursiveDelete(user.collection(name));
             check();
         }
+        // 그뚠 fields on the user document itself; the document and its other fields stay.
+        await user.update(Object.fromEntries(GEUTTUN_USER_ROOT_FIELDS.map(field => [field, FieldValue.delete()])))
+            .catch((error: { code?: unknown }) => { if (error?.code !== 5) throw error; }); // 5 = NOT_FOUND: no user document
         await deleteWhere(db.collection('memoReminderJobs').where('userId', '==', uid), check);
         const desktop = db.collection('onboardingInvitations').doc('habitDesktopAuth');
         await deleteWhere(desktop.collection('grants').where('uid', '==', uid), check);
@@ -453,10 +459,16 @@ export function createAccountDeletion(deps: DeletionDeps) {
         const seconds = startedAt / 1000;
         const freshSignIn = input.authTime > 0 && seconds - input.authTime <= REAUTH_MAX_AGE_SECONDS && input.authTime <= seconds + 60;
 
+        const otherScope: DeletionScope = input.scope === 'account' ? 'geuttun' : 'account';
+        const otherRecordRef = db.collection(DELETION_RECORDS).doc(deletionRecordId(uidHash, input.requestId, otherScope));
         const claim = await db.runTransaction(async transaction => {
-            const [jobSnapshot, recordSnapshot] = await Promise.all([transaction.get(jobRef), transaction.get(recordRef)]);
+            const [jobSnapshot, recordSnapshot, otherRecord] = await Promise.all([
+                transaction.get(jobRef), transaction.get(recordRef), transaction.get(otherRecordRef),
+            ]);
             const stored = jobSnapshot.data();
             if (recordSnapshot.exists) return { kind: 'done' as const };
+            // A request ID that already finished in the other scope is never reused for a new deletion.
+            if (otherRecord.exists) throw new DeletionRequestError('scope-mismatch', '이미 다른 방식으로 끝난 요청입니다.');
             if (stored?.phase === 'sweep') {
                 // A finished whole-account deletion. Only its own requestId (above) is answered.
                 throw new DeletionRequestError('account-not-found', '이미 삭제된 계정입니다.');
@@ -604,6 +616,20 @@ export function createAccountDeletion(deps: DeletionDeps) {
     }
 
     /**
+     * A failed finishing/sweep job moves its due time back (1h, 2h, 4h … a day) so it does not hold the front of the
+     * next batch, and its expiry moves with it: unfinished clean-up state (and its lock) is never purged.
+     */
+    async function postpone(ref: DocumentReference, field: 'finishAfter' | 'sweepAfter') {
+        await db.runTransaction(async transaction => {
+            const snapshot = await transaction.get(ref);
+            if (!snapshot.exists) return;
+            const failures = (Number(snapshot.get('failures')) || 0) + 1;
+            const dueAt = now() + retryDelay(failures);
+            transaction.update(ref, { [field]: dueAt, failures, lastFailureAt: now(), expireAt: Timestamp.fromMillis(dueAt + SWEEP_EXPIRY_MS) });
+        });
+    }
+
+    /**
      * Hourly: finishes whole-account deletions whose call ended after the hand-over to `finishing` (the Auth user may
      * already be gone). Each job is claimed like a call would, so only one runner finishes it.
      */
@@ -629,6 +655,7 @@ export function createAccountDeletion(deps: DeletionDeps) {
                 finished += 1;
             } catch (error) {
                 failed += 1;
+                await postpone(doc.ref, 'finishAfter').catch(() => undefined);
                 console.error('[accountDeletion] finishing failed', { job: doc.id, code: (error as { code?: unknown })?.code ?? null });
             }
         }
@@ -658,10 +685,28 @@ export function createAccountDeletion(deps: DeletionDeps) {
                 swept += 1;
             } catch (error) {
                 failed += 1;
+                await postpone(job.ref, 'sweepAfter').catch(() => undefined);
                 console.error('[accountDeletion] sweep failed', { job: job.id, code: (error as { code?: unknown })?.code ?? null });
             }
         }
         return { swept, failed };
+    }
+
+    /**
+     * Expired documents that may go. A job still finishing or sweeping, and the lock of such a job, stay whatever their
+     * expireAt says: they are the only record of clean-up that is not done yet.
+     */
+    async function purgeable(name: string, docs: QueryDocumentSnapshot[]): Promise<QueryDocumentSnapshot[]> {
+        const unfinished = (doc: { get(field: string): unknown }) => doc.get('phase') === 'finishing' || doc.get('phase') === 'sweep';
+        if (name === DELETION_JOBS) return docs.filter(doc => !unfinished(doc));
+        if (name !== DELETION_LOCKS) return docs;
+        const keep = await Promise.all(docs.map(async doc => {
+            const hash = doc.get('uidHash');
+            if (typeof hash !== 'string') return false;
+            const job = await db.collection(DELETION_JOBS).doc(hash).get();
+            return job.exists && unfinished(job);
+        }));
+        return docs.filter((_, index) => !keep[index]);
     }
 
     /** Deletes kept records whose retention ended (backstop for the Firestore TTL policy on `expireAt`). */
@@ -679,9 +724,10 @@ export function createAccountDeletion(deps: DeletionDeps) {
                 for (let round = 0; round < 20; round += 1) {
                     const snapshot = await reference.where('expireAt', '<=', cutoff).limit(PAGE).get();
                     if (snapshot.empty) break;
-                    if (recursive) for (const doc of snapshot.docs) await db.recursiveDelete(doc.ref);
-                    else await commitInBatches(snapshot.docs, (batch, doc) => batch.delete(doc.ref));
-                    count += snapshot.size;
+                    const docs = await purgeable(name, snapshot.docs);
+                    if (recursive) for (const doc of docs) await db.recursiveDelete(doc.ref);
+                    else await commitInBatches(docs, (batch, doc) => batch.delete(doc.ref));
+                    count += docs.length;
                     if (snapshot.size < PAGE) break;
                 }
                 counts[name] = count;

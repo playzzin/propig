@@ -11,6 +11,10 @@ import {
 // Region and database match the rest of the project. Logs carry counts and scopes only.
 const region = 'asia-northeast3';
 const sender: WidgetPushSender = { sendEach: messages => getMessaging().sendEach(messages) };
+const eventTime = (time: string | undefined) => {
+  const parsed = time ? Date.parse(time) : NaN;
+  return Number.isFinite(parsed) ? parsed : Date.now();
+};
 
 function watch(source: WidgetSource) {
   return onDocumentWritten({
@@ -19,7 +23,8 @@ function watch(source: WidgetSource) {
   }, async event => {
     const uid = event.params.uid;
     try {
-      await handleWidgetSourceWrite(db, sender, source, uid, event.data?.before.data(), event.data?.after.data(), Date.now);
+      // The write's own time: a change made before a 그뚠 reset (often the deletion itself) never queues a push.
+      await handleWidgetSourceWrite(db, sender, source, uid, event.data?.before.data(), event.data?.after.data(), Date.now, eventTime(event.time));
     } catch (error) {
       logger.error('Widget refresh push failed.', { source, code: (error as { code?: unknown }).code ?? null });
     }
@@ -39,7 +44,7 @@ export const geuttunWidgetPushSettings = onDocumentWritten({
 }, async event => {
   const { uid, deviceId } = event.params;
   try {
-    await handleChangeRequestWrite(db, sender, uid, deviceId, event.data?.before.data(), event.data?.after.data(), Date.now);
+    await handleChangeRequestWrite(db, sender, uid, deviceId, event.data?.before.data(), event.data?.after.data(), Date.now, eventTime(event.time));
   } catch (error) {
     logger.error('Settings push failed.', { code: (error as { code?: unknown }).code ?? null });
   }

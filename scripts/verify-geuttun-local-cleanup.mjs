@@ -15,7 +15,9 @@ import ts from 'typescript';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 async function load(file, modules = {}) {
-  const source = await readFile(path.join(root, file), 'utf8');
+  // GUARD_SOURCE: run the guard checks against another version of the guard (the "before" run of a fix).
+  const source = file.endsWith('geuttunResetGuard.ts') && process.env.GUARD_SOURCE
+    ? await readFile(process.env.GUARD_SOURCE, 'utf8') : await readFile(path.join(root, file), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
   const exports = {};
   new Function('require', 'exports', outputText)((name) => {
@@ -36,7 +38,20 @@ class MemoryStorage {
 }
 
 const local = await load('src/app/propig/_lib/geuttunLocalData.ts');
-const guard = await load('src/app/propig/_lib/geuttunResetGuard.ts', { './geuttunLocalData': local });
+// The server marker as the guard reads it (getDocFromServer). Counts reads.
+const server = { marker: null, reads: 0 };
+const firestoreStub = {
+  doc: (_db, ...parts) => parts.join('/'),
+  async getDocFromServer() {
+    server.reads += 1;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const marker = server.marker;
+    return { exists: () => marker !== null, get: (field) => (marker ?? {})[field] };
+  },
+};
+const guard = await load('src/app/propig/_lib/geuttunResetGuard.ts', {
+  './geuttunLocalData': local, '@/firebase/config': { db: {} }, 'firebase/firestore': firestoreStub,
+});
 
 const uid = 'syntheticUidA0123456789abcd';
 const other = 'syntheticUidB0123456789abcd';
@@ -95,3 +110,69 @@ assert.equal(resetDecision(2000, 1000, true), 'discard', 'newer reset drops queu
 assert.equal(resetDecision(2000, null, false), 'record', 'first sight with nothing queued only records');
 assert.equal(resetDecision(2000, null, true), 'discard', 'first sight with queued work cannot tell old from new: drop');
 console.log('PASS reset generation: work queued before a newer reset is never uploaded; an applied generation keeps new work');
+
+// ---- reset guard against a changing server (Codex recheck of 0e6e816) --------------------------------------------
+{
+  const userC = 'syntheticUidC0123456789abcd';
+  const timestamp = (ms) => ({ toMillis: () => ms });
+  globalThis.localStorage = fill();
+  globalThis.localStorage.setItem(`geuttun-local-memo:v1:account:${enc(userC)}:m1`, 'queued');
+  server.marker = null;
+  assert.equal(await guard.applyGeuttunReset(userC, () => true), false, 'no reset yet');
+  server.marker = { resetAt: timestamp(Date.now()) };
+  assert.equal(await guard.applyGeuttunReset(userC, () => true), true, 'a reset right after the previous check is not hidden by a cache');
+  assert.equal(globalThis.localStorage.getItem(`geuttun-local-memo:v1:account:${enc(userC)}:m1`), null, 'queued memo dropped');
+  console.log('PASS late reset: a reset made after the previous check is found by the next upload pass (no time cache)');
+
+  const userD = 'syntheticUidD0123456789abcd';
+  server.marker = { resetAt: timestamp(Date.now()) };
+  const both = await Promise.all([guard.applyGeuttunReset(userD, () => true), guard.applyGeuttunReset(userD, () => true)]);
+  assert.deepEqual(both, [true, true], 'every caller waiting on the same check learns that work was discarded');
+  console.log('PASS concurrent callers: both callers that waited on one check get its discard result');
+
+  if (typeof guard.assertNoNewerReset === 'function') {
+    const userE = 'syntheticUidE0123456789abcd';
+    server.marker = null;
+    await guard.applyGeuttunReset(userE, () => false);
+    assert.doesNotThrow(() => guard.assertNoNewerReset(userE, undefined), 'no marker at write time');
+    assert.throws(() => guard.assertNoNewerReset(userE, timestamp(Date.now() + 1000)), (error) => error.name === 'GeuttunResetPending', 'a reset newer than the applied one aborts the write');
+    console.log('PASS write-time check: a reset read inside the write transaction aborts a write the pass already approved');
+  } else {
+    assert.fail('write-time check (assertNoNewerReset) is missing');
+  }
+}
+
+// ---- account-bound end of the deletion screen ---------------------------------------------------------------------
+{
+  const client = await load('src/app/propig/account-deletion/accountDeletionClient.ts', {
+    './accountDeletionCatalog': { DELETION_CONFIRMATION: '삭제' }, '../_lib/mobileDashboardWidget': { getDashboardPlatform: () => 'web' },
+    '../_lib/geuttunLocalData': local,
+  });
+  assert.ok(client.boundJobFor && client.finishDeviceCleanup, 'account-bound helpers exist');
+  const job = { status: 'failed', scope: 'account', requestId: 'r', stage: 'storage', stagesDone: [] };
+  assert.equal(client.boundJobFor({ uid: 'A', job }, 'A'), job);
+  assert.equal(client.boundJobFor({ uid: 'A', job }, 'B'), null, 'a request read for A is never offered to B');
+  let current = 'A';
+  const calls = [];
+  const switched = await client.finishDeviceCleanup({
+    scope: 'account', uid: 'A', clear: true, android: true, currentUid: () => current,
+    forgetMobile: async (target) => { calls.push('forget:' + target); current = 'B'; return true; }, // B signs in meanwhile
+    logout: async () => { calls.push('logout:' + current); },
+    clearLocal: async (scope, target) => { calls.push('clear:' + target); return { failed: [] }; },
+  });
+  assert.deepEqual(calls, ['forget:A', 'clear:A'], "no sign-out of B, only A's copies cleared");
+  assert.deepEqual([switched.signedOut, switched.skipped], [false, 'account-changed']);
+  current = 'A'; calls.length = 0;
+  const normal = await client.finishDeviceCleanup({
+    scope: 'account', uid: 'A', clear: false, android: false, currentUid: () => current,
+    forgetMobile: async () => true, logout: async () => { calls.push('logout'); current = null; }, clearLocal: async () => ({ failed: [] }),
+  });
+  assert.deepEqual([calls, normal.signedOut], [['logout'], true], 'A still signed in: A is signed out');
+  current = 'B'; calls.length = 0;
+  const geuttun = await client.finishDeviceCleanup({
+    scope: 'geuttun', uid: 'A', clear: true, android: true, currentUid: () => current,
+    forgetMobile: async () => { calls.push('forget'); return true; }, logout: async () => calls.push('logout'), clearLocal: async () => { calls.push('clear'); return { failed: [] }; },
+  });
+  assert.deepEqual([calls, geuttun.skipped], [[], 'account-changed'], '그뚠 only: nothing runs for another account');
+  console.log('PASS account binding: a restored request stays with its account; a switch during the phone cleanup never signs out or clears the new account');
+}

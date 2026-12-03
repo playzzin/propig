@@ -28,6 +28,7 @@ import {
 } from 'firebase/firestore';
 import { z } from 'zod';
 import { db } from '@/firebase/config';
+import { assertNoNewerReset, geuttunResetPath } from '@/app/propig/_lib/geuttunResetGuard';
 
 export type TodoRecurrenceMode = 'unscheduled' | 'once' | 'daily' | 'weekly' | 'monthly' | 'dates';
 
@@ -573,6 +574,8 @@ class TodoListService {
     return runTransaction(db, async transaction => {
       if (!stillCurrent()) throw new Error('할 일 계정 연결이 변경되었습니다.');
       const last = (await transaction.get(cursor)).data();
+      // Write-time 그뚠 reset check: a change queued before a reset this browser has not applied is never replayed.
+      assertNoNewerReset(uid, (await transaction.get(doc(db, ...geuttunResetPath(uid)))).data()?.resetAt);
       if (typeof last?.sequence === 'number' && last.sequence >= sequence) {
         return last.sequence === sequence && last.result === 'conflict' ? 'conflict' : 'already-applied';
       }

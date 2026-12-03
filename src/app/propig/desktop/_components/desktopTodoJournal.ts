@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SnapshotMetadata } from 'firebase/firestore';
 import { auth, ensureFirestorePersistence } from '@/firebase/config';
-import { applyGeuttunReset } from '../../_lib/geuttunResetGuard';
+import { applyGeuttunReset, discardForReset, GeuttunResetPending } from '../../_lib/geuttunResetGuard';
 import {
   readTodoWidgetCache, setTodoWidgetCacheRevoked, todoWidgetCacheRevoked, todoListService,
   type DesktopTodoChange, type DesktopTodoResult, type TodoCategoryOption, type TodoTask,
@@ -254,14 +254,25 @@ function startSync(uid: string, signal: AbortSignal, report: (connection: Connec
     try {
       while (requested && active()) {
         requested = false;
+        const queued = await access(uid).catch(error => { diskFailure(); throw error; });
+        if (!active() || queued.revoked) break;
+        if (!queued.pending.length) continue;
+        // Changes queued before a 그뚠 reset (그뚠 데이터만 지우기) are never replayed (geuttunResetGuard). After the
+        // check the journal is read again: what was read before it may already be discarded.
+        if (await applyGeuttunReset(uid, () => queued.pending.length > 0)) break;
         const state = await access(uid).catch(error => { diskFailure(); throw error; });
         const next = state.pending[0];
         if (!active() || state.revoked) break;
         if (!next) continue;
-        // Changes queued before a 그뚠 reset (그뚠 데이터만 지우기) are never replayed (geuttunResetGuard).
-        if (await applyGeuttunReset(uid, () => state.pending.length > 0)) break;
         report('sending');
-        const result = await todoListService.replayDesktopChange(uid, state.clientId, next.sequence, next.change, active);
+        let result: Awaited<ReturnType<typeof todoListService.replayDesktopChange>>;
+        try {
+          result = await todoListService.replayDesktopChange(uid, state.clientId, next.sequence, next.change, active);
+        } catch (error) {
+          if (!(error instanceof GeuttunResetPending)) throw error;
+          await discardForReset(uid, error.resetAt);
+          break;
+        }
         if (!active()) break;
         await access(uid, record => active() && acknowledge(record, next, result))
           .catch(error => { diskFailure(); throw error; });
