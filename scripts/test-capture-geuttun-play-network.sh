@@ -6,6 +6,8 @@
 #   4. the check commands themselves fail from the start (dumpsys prints nothing, nc errors) → unknown, not
 #      "online": the control step must not pass, and the script stops before installing
 #   5. blocking works but the probe errors afterwards → unknown, not "offline": the script stops before installing
+#   6. after blocking, dumpsys prints 'Active default network: none' but exits 1 and both TCP probes fail → the
+#      failed query is unknown whatever it printed, so the script stops before installing
 # The fake install fails on purpose so case 1 ends right after the network stage.
 set -euo pipefail
 
@@ -19,6 +21,7 @@ cat > "$work/bin/adb" <<'FAKE'
 #!/usr/bin/env bash
 # Fake adb for the network guard test. State: $FAKE_DIR/net (online|offline|broken), calls in $FAKE_DIR/log.
 # broken: dumpsys prints nothing and the nc probe fails as a command (no device answer about the connection).
+# dumpsys-fails: offline, but dumpsys exits 1 after printing 'Active default network: none'.
 [[ $1 == -e || $1 == -s ]] && shift
 [[ $1 == emulator-* ]] && shift
 echo "$*" >> "$FAKE_DIR/log"
@@ -39,16 +42,18 @@ case "$command" in
       online) echo 'Active default network: 100' ;;
       offline) echo 'Active default network: none' ;;
       broken) exit 1 ;;
+      dumpsys-fails) echo 'Active default network: none'; exit 1 ;;
     esac ;;
   'toybox nc '*)
     case $net in
       online) echo 'rc=0' ;;
-      offline) echo 'nc: connect: Network is unreachable'; echo 'rc=1' ;;
+      offline|dumpsys-fails) echo 'nc: connect: Network is unreachable'; echo 'rc=1' ;;
       broken) echo 'error: closed' >&2; exit 1 ;;
     esac ;;
   'svc wifi disable'|'svc data disable')
     [[ $FAKE_BLOCK == works ]] && echo offline > "$FAKE_DIR/net"
     [[ $FAKE_BLOCK == breaks ]] && echo broken > "$FAKE_DIR/net"
+    [[ $FAKE_BLOCK == dumpsys-fails ]] && echo dumpsys-fails > "$FAKE_DIR/net"
     exit 0 ;;
   *) exit 0 ;;
 esac
@@ -100,3 +105,9 @@ run_case unknown-after online breaks
 ! grep -q '^install' "$work/unknown-after/log" || fail 'unknown after blocking: the app was installed anyway' "$work/unknown-after"
 grep -q 'not verifiably offline (before install): the last check said unknown' "$work/unknown-after/output" || fail 'unknown after blocking: wrong reason' "$work/unknown-after"
 echo 'PASS unknown after blocking: not counted as offline, stopped before install'
+
+run_case dumpsys-fails online dumpsys-fails
+(( status != 0 )) || fail 'failed dumpsys: the script did not stop' "$work/dumpsys-fails"
+! grep -q '^install' "$work/dumpsys-fails/log" || fail 'failed dumpsys: the app was installed anyway' "$work/dumpsys-fails"
+grep -q 'not verifiably offline (before install): the last check said unknown' "$work/dumpsys-fails/output" || fail 'failed dumpsys: wrong reason' "$work/dumpsys-fails"
+echo 'PASS failed dumpsys printing none: unknown, stopped before install'

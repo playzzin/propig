@@ -62,7 +62,10 @@ net_sleep=${GEUTTUN_PLAY_NET_SLEEP:-2}
 #   unknown      the probe itself failed (adb error, no nc, any other message), so nothing can be concluded
 probe() {
   local out rc
-  out=$("${device[@]}" shell "toybox nc -w 5 $1 </dev/null 2>&1 >/dev/null; echo rc=\$?" 2>&1 | tr -d '\r') || { echo unknown; return; }
+  # The whole adb call must succeed (adb shell returns the device exit status; the device side always ends with
+  # echo, so a failure here is adb or the transport). Any failure is unknown, whatever was printed.
+  out=$("${device[@]}" shell "toybox nc -w 5 $1 </dev/null 2>&1 >/dev/null; echo rc=\$?" 2>&1) || { echo unknown; return; }
+  out=${out//$'\r'/}
   rc=$(grep -o 'rc=[0-9]*' <<< "$out" | tail -1 | cut -d= -f2)
   if [[ -z $rc ]]; then echo unknown
   elif [[ $rc == 0 ]]; then echo reachable
@@ -70,10 +73,12 @@ probe() {
   else echo unknown
   fi
 }
-# The device's view of its default network: active, none, or unknown (dumpsys failed or has no such line).
+# The device's view of its default network: active, none, or unknown. The query must succeed as a whole: if
+# dumpsys (or adb) exits non-zero, the answer is unknown even when the output says 'none'.
 default_network() {
-  local line
-  line=$(shell dumpsys connectivity 2>/dev/null | grep -m1 'Active default network:' || true)
+  local out line
+  out=$("${device[@]}" shell dumpsys connectivity 2>/dev/null) || { echo unknown; return; }
+  line=$(grep -m1 'Active default network:' <<< "${out//$'\r'/}" || true)
   if [[ -z $line ]]; then echo unknown
   elif [[ $line == *'Active default network: none'* ]]; then echo none
   else echo active
