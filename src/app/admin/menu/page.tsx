@@ -16,6 +16,7 @@ import {
 import { useMenuContext } from '@/contexts/MenuContext';
 import { MENU_SITES_QUERY_KEY } from '@/hooks/useMenuSitesQuery';
 import { ACCOUNT_MENU_SITE_ID, getSwitchableSiteIds, isAccountMenuSite } from '@/constants/accountMenu';
+import { getSiteMenuPlacement, isMenuPlacement } from '@/constants/menuSettingsContract';
 import { useAuth } from '@/contexts/AuthContext';
 import { useCurrentUserAccess } from '@/hooks/useCurrentUserAccess';
 import { recordActivityLog } from '@/services/activityLogService';
@@ -219,7 +220,11 @@ export default function AdvancedMenuManagerPage() {
 
   const currentMenu = useMemo(() => sitesData[currentSite]?.menu || [], [currentSite, sitesData]);
   const currentSiteData = sitesData[currentSite];
+  const currentSiteName = currentSiteData?.name;
+  const currentSiteIcon = currentSiteData?.icon || 'globe';
   const currentSiteColor = currentSiteData?.color || '#3b82f6';
+  const fallbackSiteId = currentSiteData ? undefined : getSwitchableSiteIds(sitesData)[0] ?? Object.keys(sitesData)[0];
+  const menuPlacement = getSiteMenuPlacement(currentSite, currentSiteData);
   const isAccountMenuTarget = isAccountMenuSite(currentSite);
   const registeredPaths = useMemo(() => collectRegisteredPaths(currentMenu), [currentMenu]);
   const isLoading = menuSitesQuery.isLoading && Object.keys(sitesData).length === 0;
@@ -235,24 +240,21 @@ export default function AdvancedMenuManagerPage() {
   }, [autoSave, hasUnsavedChanges, isSaving, lastSavedAt, saveError, saveMessage]);
 
   useEffect(() => {
-    if (!sitesData[currentSite]) {
-      const firstSiteId = getSwitchableSiteIds(sitesData)[0] ?? Object.keys(sitesData)[0];
-      if (firstSiteId) {
-        queueMicrotask(() => setCurrentSite(firstSiteId));
-      }
+    if (fallbackSiteId) {
+      queueMicrotask(() => setCurrentSite(fallbackSiteId));
       return;
     }
+    if (!currentSiteName) return;
 
-    const current = sitesData[currentSite];
     queueMicrotask(() => {
       setSiteDraft({
         id: currentSite,
-        name: current.name,
-        icon: current.icon || 'globe',
-        color: current.color || '#3b82f6',
+        name: currentSiteName,
+        icon: currentSiteIcon,
+        color: currentSiteColor,
       });
     });
-  }, [currentSite, sitesData]);
+  }, [currentSite, currentSiteColor, currentSiteIcon, currentSiteName, fallbackSiteId]);
 
   useEffect(() => {
     if (hasAppliedInitialSiteRef.current || Object.keys(sitesData).length === 0) return;
@@ -518,6 +520,16 @@ export default function AdvancedMenuManagerPage() {
     await runSave('manual');
   };
 
+  function handleMenuPlacementChange(value: string) {
+    if (!canSave || isAccountMenuTarget || !isMenuPlacement(value) || value === menuPlacement) return;
+
+    setSitesData((previous) => ({
+      ...previous,
+      [currentSite]: { ...previous[currentSite], menuPlacement: value },
+    }));
+    markDirty();
+  }
+
   const handleUpdateCurrentSite = useCallback(() => {
     const trimmedName = siteDraft.name.trim();
     if (!trimmedName) {
@@ -682,7 +694,7 @@ export default function AdvancedMenuManagerPage() {
         </summary>
         <p style={{ marginTop: 8, lineHeight: 1.7 }}>
           아래 사이트 탭은 편집할 메뉴를 선택합니다. 실제 사이트 화면으로 이동하는 상단의 사이트 전환과는 별개예요.
-          모드를 선택한 뒤 메뉴 순서·폴더·접근 권한을 수정하고 저장하세요.
+          모드를 선택한 뒤 메뉴 위치·순서·폴더·접근 권한을 수정하고 저장하세요.
           계정 메뉴는 사이트별 업무 메뉴와 구분해 관리하며, 다른 모드의 메뉴를 복제할 때는 경로와 권한을 함께 확인하세요.
         </p>
       </details>
@@ -718,6 +730,20 @@ export default function AdvancedMenuManagerPage() {
         </div>
 
         <div className="admin-menu-actions">
+          {!isAccountMenuTarget && (
+            <div className="admin-menu-field admin-menu-placement">
+              <label htmlFor="site-menu-placement">메뉴 위치</label>
+              <select
+                id="site-menu-placement"
+                name="menuPlacement"
+                value={menuPlacement}
+                onChange={(event) => handleMenuPlacementChange(event.target.value)}
+              >
+                <option value="left">좌측 메뉴</option>
+                <option value="top">상단 메뉴</option>
+              </select>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => setIsSiteModeManagerOpen((isOpen) => !isOpen)}
