@@ -7,7 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import {
   ACCOUNT_DELETES, ACCOUNT_IMPACT, ACCOUNT_KEEPS_ANONYMIZED, DELETION_CONFIRMATION, DEVICE_NOTICE, GEUTTUN_DELETES,
   GEUTTUN_KEEPS, PROCESSING_TIME, RETENTION, STAGE_LABELS, stagesFor, type DeletionScope,
-} from '../../../../functions/src/shared/accountDeletionCatalog';
+} from './accountDeletionCatalog';
 import { forgetMobileAccountData, getDashboardPlatform } from '../_lib/mobileDashboardWidget';
 import {
   AccountDeletionError, clearBrowserData, loadDeletionJob, newRequestId, reauthenticate, reauthMethods, runDeletion,

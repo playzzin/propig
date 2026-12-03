@@ -3,7 +3,7 @@
 import type { User } from 'firebase/auth';
 import {
   DELETION_CONFIRMATION, type DeletionScope, type DeletionStage,
-} from '../../../../functions/src/shared/accountDeletionCatalog';
+} from './accountDeletionCatalog';
 import { getDashboardPlatform } from '../_lib/mobileDashboardWidget';
 
 export type DeletionStatus = 'completed' | 'running' | 'waiting' | 'failed';

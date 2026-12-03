@@ -61,7 +61,7 @@ public final class DashboardWidgetPlugin extends Plugin {
     /** Account deletion, after the user agreed: clears this phone's data for the deleted account. */
     @PluginMethod public void forgetAccount(PluginCall call) {
         GeuttunWidgets.forgetAccount(getContext(), call.getString("uid"), cleared -> {
-            call.resolve(new JSObject().put("cleared", cleared));
+            call.resolve(new JSObject().put("cleared", cleared.booleanValue()));
             return kotlin.Unit.INSTANCE;
         });
     }

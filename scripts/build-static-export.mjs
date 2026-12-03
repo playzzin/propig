@@ -106,12 +106,17 @@ try {
   for (const name of inputs) {
     if (present(join(root, name))) copyTree(join(root, name), join(workspace, name));
   }
-  // Inline the public quote parser in its web entry point. The Functions tree stays outside the export workspace.
-  const marketEntry = join(workspace, 'src/app/propig/market/marketData.ts');
-  if (present(marketEntry)) {
-    const parser = join(root, 'functions/src/shared/koreanMarket.ts');
-    if (realpathSync(parser) !== parser || !lstatSync(parser).isFile()) throw new Error('Expected a regular shared market parser.');
-    copyFileSync(parser, marketEntry);
+  // Inline shared Functions modules in their web entry points (the quote parser, the account deletion catalog).
+  // The Functions tree stays outside the export workspace.
+  for (const [entry, shared] of [
+    ['src/app/propig/market/marketData.ts', 'functions/src/shared/koreanMarket.ts'],
+    ['src/app/propig/account-deletion/accountDeletionCatalog.ts', 'functions/src/shared/accountDeletionCatalog.ts'],
+  ]) {
+    const target = join(workspace, entry);
+    if (!present(target)) continue;
+    const source = join(root, shared);
+    if (realpathSync(source) !== source || !lstatSync(source).isFile()) throw new Error(`Expected a regular shared module: ${shared}`);
+    copyFileSync(source, target);
   }
   for (const name of envInputs) {
     const source = join(root, name);
