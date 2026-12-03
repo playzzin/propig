@@ -8,6 +8,8 @@
 //     그래서 사용자가 바꾸지 않은 축은 다른 작성자의 최신 값을 그대로 따른다.
 //  3. 다른 작성자의 변경이 없으면 미니맵 미리보기가 저장 결과와 같다(혼합 배율의 손잡이 포함).
 //  4. 저장 결과는 다시 맞춰도 같고(그뚠뎃이 그대로 적용), 사용자의 입력이 있으면 요청은 비지 않는다(되돌리기 포함).
+//  5. 대기 중인 화면 이동이 있는 위젯은 요청 위치(도착 화면)를 조작한다. 화면을 넘기지 않는 입력은 도착 화면에 남고,
+//     기록하는 좌표는 도착 화면 기준이며, 원본 화면으로 돌아가지 않는다.
 //   node scripts/verify-geuttun-minimap-edits.mjs [무작위 횟수]
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -113,6 +115,12 @@ function runCase({ screens, kind, copy, seen, input, later }) {
   // 2. Same as the 그뚠뎃 plan of the latest values with the user's axes on top.
   const planned = fitWindowsPlacement({ ...copy, ...latest, ...edit }, kind, screens);
   assert.ok(samePlacement(stored, planned), `stored ${show(stored)} = plan ${show(planned)} for ${show({ latest, edit })}`);
+  // 5. A pending move to another screen is edited where it goes: an input that does not cross screens
+  // keeps that screen (not the copy's), and the stored placement is relative to it.
+  if (seen.monitor !== undefined && seen.monitor !== copy.monitor && !('monitor' in edit) && !(later && 'monitor' in later)) {
+    assert.equal(stored.monitor, seen.monitor, `an edit on a pending move to ${seen.monitor} stays there (${show({ seen, edit, stored })})`);
+    assert.equal(shown.monitor, seen.monitor, 'the shown (edited) placement is the pending one');
+  }
   // 4. What is stored is what the PC keeps.
   assert.ok(samePlacement(fitWindowsPlacement(stored, kind, screens), stored), `stored is a fixed point ${show(stored)}`);
   // Axes the user did not touch follow the latest request: B's later value survives A's submission.
@@ -162,13 +170,19 @@ for (const [setName, screens] of Object.entries(SCREEN_SETS)) {
     for (let which = 0; which < screens.length; which++) {
       const random = rng(setName.length * 97 + which * 13 + kind.length);
       const copy = copyOn(screens, which, kind, random);
-      for (const seen of [{}, { x: copy.x + 9.6 }, { height: copy.height + 30 }]) {
+      // What another tab sent and is waiting: nothing, a step, a size, or a move to another screen.
+      const other = screens.find(entry => entry.name !== copy.monitor);
+      const pendings = [{}, { x: copy.x + 9.6 }, { height: copy.height + 30 }, ...(other ? [{ monitor: other.name, x: 100, y: 80 }] : [])];
+      for (const seen of pendings) {
         for (const input of inputsFor(screens)) {
           for (const later of LATER) {
             const result = runCase({ screens, kind, copy, seen, input, later });
             runs += 1;
             if (result.skipped) skipped += 1;
-            else count(`${input.path} · ${setName} · ${later ? Object.keys(later).join('+') : 'no later write'}`);
+            else {
+              count(`${input.path} · ${setName} · ${later ? Object.keys(later).join('+') : 'no later write'}`);
+              if (seen.monitor) count(`pending move to another screen · ${input.path} · ${setName}`);
+            }
           }
         }
       }

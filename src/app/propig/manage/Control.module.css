@@ -2019,6 +2019,11 @@ button.summaryChip {
   font-weight: var(--gt-font-weight-bold);
 }
 
+/* A copy whose widget is edited on another screen (phones): a picture; pressing it opens that screen. */
+.copyOnly {
+  cursor: pointer;
+}
+
 .selectedMark {
   fill: var(--gt-color-accent);
   pointer-events: none;

@@ -90,10 +90,22 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
     return layout.displays.reduce<(typeof layout.displays)[number] | null>((best, entry) =>
       !best || distance(entry.display.bounds) < distance(best.display.bounds) ? entry : best, null);
   };
+  /**
+   * Where the selected widget is worked on: its draft, else its pending request, else its copy. A widget
+   * with a pending or draft position is edited there (see the rendering below), so that is its screen.
+   */
+  const selectedWork = (() => {
+    if (!selectedWidget) return null;
+    const request = latest.get(selectedWidget.id) ?? null;
+    const open = isOpen(request, now) ? request : null;
+    const base = open ? requestedPlacement(selectedWidget, open.changes) : placementOf(selectedWidget);
+    const values = draft?.id === selectedWidget.id ? (draft.values as Partial<WidgetPlacement>) : {};
+    return { ...base, ...values } as WidgetPlacement;
+  })();
   const chosen = screenChoice && screenChoice.forSelected === selectedId ? screenChoice.id : null;
   const focusScreen = oneScreen && layout.mode === 'displays' && layout.displays.length > 0
     ? (layout.displays.find(entry => entry.display.id === chosen)
-      ?? (selectedWidget ? screenAt(placementRect(placementOf(selectedWidget), layout)) : null)
+      ?? (selectedWork ? screenAt(placementRect(selectedWork, layout)) : null)
       ?? layout.displays.find(entry => entry.display.primary) ?? layout.displays[0])
     : null;
   const frame = focusScreen ? focusScreen.display.bounds : layout.world;
@@ -380,27 +392,45 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
             const selected = entry.widget.id === selectedId;
             const status = entry.request ? displayStatus(entry.request, now) : null;
             const handle = unit * 2.2;
-            // One screen at a time: a widget whose copy is on another screen is not a control here (out of
-            // the keyboard order, no focus behind the picture), but a request moving it onto this screen
-            // still shows where it was sent.
+            // One rule for a widget with a pending or draft position: that position (the dashed outline) is
+            // the control. Dragging it, its corner handle and the arrow keys all move it, the focus ring and
+            // the selection mark are drawn on it, and what is sent is where it ends. The copy (지금 위치) is a
+            // read-only picture: pressing it selects the widget and, one screen at a time, opens the screen
+            // the request goes to. Without a request the copy is the control, as before.
+            const work = target ?? actual;
             const onShown = (rect: DeviceRect) => !focusScreen || screenAt(rect)?.display.id === focusScreen.display.id;
             const copyShown = onShown(actual);
-            const targetShown = target != null && onShown(target);
+            const workShown = onShown(work);
             const targetKind = isDragging || drafted ? 'draft' : status ? statusToneOf(status) : 'pending';
-            if (!copyShown) {
-              return targetShown && target ? (
-                <g key={entry.widget.id} data-arriving-id={entry.widget.id} aria-hidden="true">
-                  <rect className={styles.targetRect} data-kind={targetKind}
-                    x={target.x} y={target.y} width={target.width} height={target.height} rx={unit * 0.4} strokeWidth={unit * 0.35} />
-                  <text className={styles.widgetLabel} x={target.x + unit * 0.6} y={target.y + Math.min(unit * 2.2, target.height * 0.45)}
-                    fontSize={Math.min(unit * 1.8, target.height * 0.32, target.width / 5)}>
-                    {entry.name}
-                  </text>
+            const dot = status && status !== 'applied' && status !== 'replaced' ? (rect: DeviceRect) => (
+              <circle className={styles.statusDot} data-tone={statusToneOf(status)} aria-hidden="true"
+                cx={rect.x + rect.width} cy={rect.y} r={unit * 0.9} />
+            ) : null;
+            const label = (rect: DeviceRect, withLock: boolean) => (
+              <text className={styles.widgetLabel} x={rect.x + unit * 0.6} y={rect.y + Math.min(unit * 2.2, rect.height * 0.45)}
+                fontSize={Math.min(unit * 1.8, rect.height * 0.32, rect.width / 5)}>
+                {withLock && entry.widget.locked ? '🔒 ' : ''}{entry.name}
+              </text>
+            );
+            /** Pressing the read-only copy: select the widget and show where it is edited. */
+            const pickCopy = (event: PointerEvent<SVGElement>) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              onSelect(entry.widget.id);
+              const destination = focusScreen ? screenAt(work) : null;
+              if (destination) setScreenChoice({ id: destination.display.id, forSelected: entry.widget.id });
+            };
+            if (!workShown) {
+              // The copy is on this screen but the widget is edited on another one: a picture, not a control
+              // (out of the keyboard order); pressing it opens that screen.
+              return copyShown ? (
+                <g key={entry.widget.id} data-copy-id={entry.widget.id} className={styles.copyOnly} aria-hidden="true" onPointerDown={pickCopy}>
+                  <rect className={styles.widgetRect} x={actual.x} y={actual.y} width={actual.width} height={actual.height} rx={unit * 0.4} opacity={0.45} />
+                  {label(actual, true)}
+                  {dot?.(actual)}
                 </g>
               ) : null;
             }
-            // What the user works on, as drawn here: the target when it is on this screen, else the copy.
-            const shownRect = target && targetShown ? target : actual;
             const ring = unit * 0.7;
             return (
               <g
@@ -413,23 +443,23 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                 tabIndex={0}
                 aria-pressed={selected}
                 aria-disabled={!entry.editable || undefined}
-                aria-label={`${entry.name}, ${placementText(placementOf(entry.widget))}${entry.widget.locked ? ', 잠김' : ''}${status ? `, ${STATUS_WORDS[status]}` : ''}`}
+                aria-label={`${entry.name}, ${placementText(placementOf(entry.widget))}${target && askedFitted && !drafted && !isDragging ? `, 요청 위치 ${placementText(askedFitted as WidgetPlacement)}` : ''}${entry.widget.locked ? ', 잠김' : ''}${status ? `, ${STATUS_WORDS[status]}` : ''}`}
                 onKeyDown={event => onKeyDown(event, entry)}
                 onFocus={() => onSelect(entry.widget.id)}
               >
-                <rect
-                  className={styles.widgetRect}
-                  x={actual.x} y={actual.y} width={actual.width} height={actual.height} rx={unit * 0.4}
-                  opacity={target ? 0.45 : 1}
-                  onPointerDown={event => onPointerDown(event, entry, 'move')}
-                />
-                <text className={styles.widgetLabel} x={actual.x + unit * 0.6} y={actual.y + Math.min(unit * 2.2, actual.height * 0.45)}
-                  fontSize={Math.min(unit * 1.8, actual.height * 0.32, actual.width / 5)}>
-                  {entry.widget.locked ? '🔒 ' : ''}{entry.name}
-                </text>
+                {copyShown ? (
+                  <rect
+                    className={styles.widgetRect}
+                    data-role={target ? 'copy' : undefined}
+                    x={actual.x} y={actual.y} width={actual.width} height={actual.height} rx={unit * 0.4}
+                    opacity={target ? 0.45 : 1}
+                    onPointerDown={event => (target ? pickCopy(event) : onPointerDown(event, entry, 'move'))}
+                  />
+                ) : null}
+                {copyShown ? label(actual, true) : label(work, true)}
                 {selected ? (
                   <path className={styles.selectedMark} aria-hidden="true"
-                    d={`M ${actual.x} ${actual.y} h ${Math.min(unit * 2.4, actual.width / 3)} L ${actual.x} ${actual.y + Math.min(unit * 2.4, actual.height / 3)} Z`} />
+                    d={`M ${work.x} ${work.y} h ${Math.min(unit * 2.4, work.width / 3)} L ${work.x} ${work.y + Math.min(unit * 2.4, work.height / 3)} Z`} />
                 ) : null}
                 {target ? (
                   <rect
@@ -440,23 +470,17 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                     onPointerDown={event => onPointerDown(event, entry, 'move')}
                   />
                 ) : null}
-                {status && status !== 'applied' && status !== 'replaced' ? (
-                  <circle className={styles.statusDot} data-tone={statusToneOf(status)} aria-hidden="true"
-                    cx={actual.x + actual.width} cy={actual.y} r={unit * 0.9} />
+                {dot?.(copyShown ? actual : work)}
+                {selected && entry.editable ? (
+                  <rect
+                    className={styles.handle}
+                    x={work.x + work.width - handle / 2} y={work.y + work.height - handle / 2} width={handle} height={handle}
+                    onPointerDown={event => onPointerDown(event, entry, 'resize')}
+                    aria-hidden="true"
+                  />
                 ) : null}
-                {selected && entry.editable && (!target || targetShown) ? (() => {
-                  const base = shownRect;
-                  return (
-                    <rect
-                      className={styles.handle}
-                      x={base.x + base.width - handle / 2} y={base.y + base.height - handle / 2} width={handle} height={handle}
-                      onPointerDown={event => onPointerDown(event, entry, 'resize')}
-                      aria-hidden="true"
-                    />
-                  );
-                })() : null}
                 <rect className={styles.focusRing} rx={unit * 0.8}
-                  x={shownRect.x - ring} y={shownRect.y - ring} width={shownRect.width + ring * 2} height={shownRect.height + ring * 2} />
+                  x={work.x - ring} y={work.y - ring} width={work.width + ring * 2} height={work.height + ring * 2} />
               </g>
             );
           })}

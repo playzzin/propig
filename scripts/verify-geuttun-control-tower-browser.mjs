@@ -1598,8 +1598,9 @@ try {
         const screens = picker.getByRole('button');
         assert.equal(await screens.count(), 4);
         await screens.nth(1).click();
-        await page.waitForFunction(() => document.querySelectorAll('svg[role="group"] g[data-widget-id]').length === 1
-          && document.querySelector('svg[role="group"] g[data-widget-id="memo"]'));
+        // DISPLAY2 holds only the memo's copy; the memo is edited where its pending move goes (DISPLAY1).
+        await page.waitForFunction(() => document.querySelectorAll('svg[role="group"] g[data-widget-id]').length === 0
+          && document.querySelector('svg[role="group"] g[data-copy-id="memo"]'));
         // The calendar (DISPLAY3) is not drawn while the middle screen is shown, so Tab cannot reach it.
         assert.equal(await page.locator('svg[role="group"] g[data-widget-id="calendar"]').count(), 0);
         await page.getByRole('button', { name: '달력 더 보기' }).click();
@@ -1614,38 +1615,117 @@ try {
         await shot(page, 'r181-portrait-390.png');
       });
 
-      await check('review 181-5: a pending move shows on the screen it goes to; focus rings stay on the shown screen', async () => {
+      await check('review 181-5: a pending move is edited on the screen it goes to; the copy is a picture', async () => {
         await open();
         await page.getByRole('button', { name: '배치 편집' }).click();
         const picker = page.getByRole('group', { name: '화면 고르기' });
         await picker.waitFor();
         const screens = picker.getByRole('button');
         const svg = page.locator('svg[role="group"]');
-        // DISPLAY1 (first): the memo's request outline is there; its copy (DISPLAY2) is not a control here.
-        await screens.nth(0).click();
-        const arriving = svg.locator('g[data-arriving-id="memo"] rect');
-        await arriving.waitFor({ timeout: 10_000 });
-        assert.equal(await svg.locator('g[data-widget-id="memo"]').count(), 0, 'the copy on DISPLAY2 is not in the keyboard order');
-        const frame = await svg.boundingBox();
-        const outline = await arriving.boundingBox();
-        assert.ok(outline.x >= frame.x - 1 && outline.x + outline.width <= frame.x + frame.width + 1, 'the 요청 보낸 위치 outline is inside the minimap');
-        assert.equal(await arriving.getAttribute('data-kind'), 'pending');
-        // DISPLAY2: keyboard focus on the memo's copy draws its ring around the copy, inside the minimap.
+        // DISPLAY2 (departure): the memo's copy is a picture, not in the keyboard order.
         await screens.nth(1).click();
-        await svg.locator('g[data-widget-id="memo"]').waitFor();
-        for (let step = 0; step < 12 && (await activeInfo(page)).widget !== 'memo'; step++) await page.keyboard.press('Tab');
+        await svg.locator('g[data-copy-id="memo"]').waitFor({ timeout: 10_000 });
+        assert.equal(await svg.locator('g[data-widget-id="memo"]').count(), 0, 'no control on the departure screen');
+        // DISPLAY1 (destination): the request outline is the control; Tab reaches it and the ring is around it.
+        await screens.nth(0).click();
         const memo = svg.locator('g[data-widget-id="memo"]');
-        assert.equal((await activeInfo(page)).widget, 'memo', 'Tab reaches the memo');
+        const outline = memo.locator('rect[data-kind="pending"]');
+        await outline.waitFor({ timeout: 10_000 });
+        const frame = await svg.boundingBox();
+        const box = await outline.boundingBox();
+        assert.ok(box.x >= frame.x - 1 && box.x + box.width <= frame.x + frame.width + 1, 'the 요청 보낸 위치 outline is inside the minimap');
+        for (let step = 0; step < 12 && (await activeInfo(page)).widget !== 'memo'; step++) await page.keyboard.press('Tab');
+        assert.equal((await activeInfo(page)).widget, 'memo', 'Tab reaches the memo on DISPLAY1');
         assert.equal(await memo.evaluate(element => element.matches(':focus-visible')), true);
         const ring = memo.locator('rect[class*="focusRing"]');
         assert.notEqual(await ring.evaluate(element => getComputedStyle(element).display), 'none');
-        const shown = await svg.boundingBox();
         const ringBox = await ring.boundingBox();
-        assert.ok(ringBox.x >= shown.x - 1 && ringBox.x + ringBox.width <= shown.x + shown.width + 1,
-          `the ring (${Math.round(ringBox.x)}–${Math.round(ringBox.x + ringBox.width)}) is inside the minimap (${Math.round(shown.x)}–${Math.round(shown.x + shown.width)})`);
+        assert.ok(ringBox.x <= box.x && ringBox.x + ringBox.width >= box.x + box.width && ringBox.x + ringBox.width <= frame.x + frame.width + 1,
+          `the ring (${Math.round(ringBox.x)}–${Math.round(ringBox.x + ringBox.width)}) surrounds the outline inside the minimap`);
       });
 
-      await check('review 181-2: the options sheet keeps keyboard focus inside and returns it to the card or the ⋯ button', async () => {
+      await check('review 181-7: drag, arrows and the handle move what is shown, and the slot is what is shown', async () => {
+        await open();
+        await page.getByRole('button', { name: '배치 편집' }).click();
+        const picker = page.getByRole('group', { name: '화면 고르기' });
+        await picker.waitFor();
+        const screens = picker.getByRole('button');
+        const svg = page.locator('svg[role="group"]');
+        const pendingMemo = async () => (await rRequests('memo')).find(entry => entry.status === 'pending')?.changes;
+        const before = await pendingMemo();
+        // DISPLAY1 is at (0, 0) at 100%, so a placement's rectangle on the minimap is its own numbers.
+        // The request is written after the outline moves; poll until the slot has it, then compare.
+        const shownMatchesSlot = async (label, until = () => true) => {
+          let changes = await pendingMemo();
+          for (let tries = 0; tries < 40 && !until(changes); tries++) { await new Promise(resolve => setTimeout(resolve, 250)); changes = await pendingMemo(); }
+          const outline = svg.locator('g[data-widget-id="memo"] rect[class*="targetRect"]');
+          await outline.waitFor();
+          const drawn = await outline.evaluate(element => ['x', 'y', 'width', 'height'].map(name => Number(element.getAttribute(name))));
+          const slot = [changes.x, changes.y, changes.width ?? 360, changes.height ?? 300];
+          assert.equal(changes.monitor, 'DISPLAY1', `${label}: the slot stays on DISPLAY1`);
+          assert.ok(drawn.every((value, index) => Math.abs(value - slot[index]) < 0.6), `${label}: drawn ${drawn} = slot ${slot}`);
+          return changes;
+        };
+        const dragBy = async (locator, dx) => {
+          await locator.evaluate(element => element.scrollIntoView({ block: 'center' }));
+          const box = await locator.boundingBox();
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 6 });
+          await page.mouse.up();
+        };
+
+        // Departure screen: dragging the copy moves nothing; it opens the destination screen.
+        await screens.nth(1).click();
+        // Whatever is drawn at the copy's place on this screen (a picture now; before, the control's copy rect).
+        const copy = svg.locator('g[data-copy-id="memo"] rect, g[data-widget-id="memo"] rect[class*="widgetRect"]').first();
+        await copy.waitFor();
+        const copyAt = () => copy.evaluate(element => ['x', 'y', 'width', 'height'].map(name => element.getAttribute(name)).join(' '));
+        const copyBefore = await copyAt();
+        await dragBy(copy, 16);
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        assert.deepEqual(await pendingMemo(), before, 'dragging the copy on the departure screen does not change the slot');
+        assert.equal(await screens.nth(0).getAttribute('aria-pressed'), 'true', 'pressing the copy opens DISPLAY1');
+        await screens.nth(1).click();
+        await copy.waitFor();
+        assert.equal(await copyAt(), copyBefore, 'the copy did not move');
+
+        // Destination screen: drag the outline.
+        await screens.nth(0).click();
+        const outline = svg.locator('g[data-widget-id="memo"] rect[class*="targetRect"]');
+        await dragBy(outline, 16);
+        await page.getByText(/빠른 메모 위치·크기 요청을 보냈습니다/).waitFor({ timeout: 15_000 });
+        await page.waitForFunction(x => {
+          const rect = document.querySelector('svg[role="group"] g[data-widget-id="memo"] rect[class*="targetRect"]');
+          return rect && Number(rect.getAttribute('x')) > x;
+        }, before.x, { timeout: 15_000 });
+        const dragged = await shownMatchesSlot('drag', changes => changes.x > before.x);
+        assert.ok(dragged.x > before.x, `the drag moved the outline right (${before.x} → ${dragged.x})`);
+
+        // Arrows on the focused widget move the same outline.
+        await svg.locator('g[data-widget-id="memo"]').focus();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(x => {
+          const rect = document.querySelector('svg[role="group"] g[data-widget-id="memo"] rect[class*="targetRect"]');
+          return rect && Math.abs(Number(rect.getAttribute('x')) - x) < 0.6;
+        }, dragged.x + 10, { timeout: 15_000 });
+        const stepped = await shownMatchesSlot('arrow', changes => Math.abs(changes.x - (dragged.x + 10)) < 0.6);
+        assert.ok(Math.abs(stepped.x - (dragged.x + 10)) < 0.6, `ArrowRight moved the outline 10 (${dragged.x} → ${stepped.x})`);
+
+        // The corner handle resizes the same outline.
+        const handle = svg.locator('g[data-widget-id="memo"] rect[aria-hidden="true"][class*="handle"]');
+        await dragBy(handle, 20);
+        await page.waitForFunction(() => {
+          const rect = document.querySelector('svg[role="group"] g[data-widget-id="memo"] rect[class*="targetRect"]');
+          return rect && Number(rect.getAttribute('width')) > 361;
+        }, null, { timeout: 15_000 });
+        const resized = await shownMatchesSlot('handle', changes => (changes.width ?? 360) > 360);
+        assert.ok(resized.width > 360, `the handle widened the outline (${resized.width})`);
+        assert.equal(resized.x, stepped.x, 'the handle did not move x');
+      });
+
+            await check('review 181-2: the options sheet keeps keyboard focus inside and returns it to the card or the ⋯ button', async () => {
         await open();
         await cardButton(page, '시계·날씨').click();
         const sheet = page.getByRole('dialog', { name: '위젯 옵션' });
