@@ -176,10 +176,10 @@ internal sealed class WidgetThemeResources
         Chip("Neutral", secondary, neutral: true);
         Add("StatusOutline", system?.WindowText ?? Colors.Transparent);
         Add("ControlFill", system?.Window ?? Colors.Transparent);
-        Add("Selection", system?.Highlight ?? selected);
-        Add("SelectedName", system?.HighlightText ?? text);
-        Add("SelectedMetadata", system?.HighlightText ?? secondary);
-        Add("SelectedFocus", system?.HighlightText ?? ColorOf("ChromeFocusRing"));
+        Add("RowBackground", system?.Window ?? Colors.Transparent);
+        Add("Selection", system?.Window ?? selected);
+        Add("SelectionMarker", system?.Highlight ?? Colors.Transparent);
+        palette.Add("WidgetManagerSelectionGutter", new GridLength(system == null ? 0 : 10));
     }
 
     private static LinearGradientBrush Glass(ResourceDictionary palette, string part, Point end,
@@ -225,9 +225,9 @@ internal sealed class WidgetThemeResources
 
         var surface = Use(colors.Window, "Background", "Surface", "SurfaceRaised", "SurfaceSunken", "AccentSoft",
             "ChromeTitleBar", "ChromeTitleBarActive", "ChromeTitleBarEditing", "ChromeBrandTile", "ChromeDeviceFrame",
-            "ChromeChoiceSelected", "ChromeRowSelected", "ChromeRecordDone", "ChromeWeekdayActive", "ChromeScrollTrack");
+            "ChromeChoiceSelected", "ChromeRowSelected", "ChromeRowHover", "ChromeRecordDone", "ChromeWeekdayActive", "ChromeScrollTrack");
         Use(colors.Control, "ChromeControlFill", "ChromeCheckFill", "ChromeCaptionHover", "ChromeCaptionPressed",
-            "ChromeCloseHover", "ChromeRowHover", "ChromeProgressTrack");
+            "ChromeCloseHover", "ChromeProgressTrack");
         var text = Use(colors.WindowText, "Text", "TextSecondary", "TextMuted", "Border", "BorderStrong", "Warning", "Info",
             "ChromeFrameBorder", "ChromeWidgetTitle", "ChromeWidgetMark", "ChromeCaptionGlyph", "ChromeCloseGlyph",
             "ChromeTitleBarDivider", "ChromeTitleSeparator", "ChromeBrandTileBorder", "ChromeToolbarBorder",
