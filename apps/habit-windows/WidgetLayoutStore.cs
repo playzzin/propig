@@ -118,21 +118,20 @@ internal sealed class DesktopLayout : WidgetSelection
         notes[id] = change == MemoWindowChange.OpenNew && !wasExisting && notes.GetValueOrDefault(id, true);
     }
 
-    // A configured tracker in either scope already supplies the effective settings for that account.
     internal void MergeLegacyHabitLayout()
     {
         MergeLegacyHabitWindows();
-        static bool Configured(DesktopWidgetPlacement placement) =>
-            placement.Left != null || placement.Top != null || placement.Width != null || placement.Height != null ||
-            placement.MonitorAnchor != null || placement.ControlAbsolute != null || placement.ControlTheme != null ||
-            placement.ScalePercent != 100 || placement.HiddenParts?.Count > 0 ||
-            placement.Window != null && placement.Window != new WidgetWindowOptions();
-
-        var hasSharedTracker = Placements.GetValueOrDefault(WidgetEntry.HabitTracker.Id) is { } tracker && Configured(tracker);
-        if (!hasSharedTracker && RemotePlacements != null)
+        var trackerId = WidgetEntry.HabitTracker.Id;
+        var hasSharedTracker = WidgetEntry.HasConfiguredHabitPlacement(Placements.GetValueOrDefault(trackerId));
+        // A legacy account row must not create an override for the shared tracker. An existing override can fill its
+        // own missing geometry without changing which scope wins.
+        if (RemotePlacements != null)
+        {
             foreach (var owned in RemotePlacements.Values)
-                WidgetEntry.MergeLegacyHabitWindows(owned, Configured);
-        WidgetEntry.MergeLegacyHabitWindows(Placements, Configured);
+                if (!hasSharedTracker || WidgetEntry.HasConfiguredHabitPlacement(owned.GetValueOrDefault(trackerId)))
+                    WidgetEntry.MergeLegacyHabitPlacements(owned);
+        }
+        WidgetEntry.MergeLegacyHabitPlacements(Placements);
     }
 
     internal DesktopWidgetPlacement Placement(string id)

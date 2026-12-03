@@ -97,6 +97,8 @@ firebase deploy --only firestore:rules --project propig-63524
 
 0. A13 개인정보처리방침 오너 검토 → 운영 공개 승인 → 1. A1 규칙(수동) → 2. A2 FCM API → 3. A3 `main` 병합(워크플로: 함수 목록 검증 → 기존 함수 → 위젯 푸시 함수 → Hosting) → 4. 운영 확인 → 5. A8 Play 내부 테스트, A10a Microsoft Store 테스트 후보 → 6. 7절 실기 QA → 7. A9 Play 공개 출시, A10b Microsoft Store 공개 전환 또는 일반 대상 업데이트 → A11 링크 반영.
 
+- **Hosting이 Windows 패키지보다 먼저다.** 새 그뚠뎃은 습관 기록·통계·관리·설명서를 한 창에서 바꿀 때 웹으로 `geuttun-habit-view` 메시지를 보낸다(#172). 이 메시지는 새 Hosting의 `/propig/desktop/menu`만 처리하므로, 새 Windows 패키지(A10a·A10b)는 새 Hosting이 운영에 올라간 뒤에 낸다. 구 Hosting에서는 새 패키지의 습관 창이 탭을 바꾸지 못하고 처음 연 보기에 머문다.
+
 ## 4. 되돌리기 계획
 
 ### 4.1 Hosting
@@ -110,6 +112,8 @@ firebase deploy --only firestore:rules --project propig-63524
   | --- | --- | --- |
   | 구버전(이번 출시 전 패키지) | `v0` 또는 구버전 호환을 검증한 버전 | 기존 경로(`/propig/desktop`, `/habit-tracker/desktop`)에서 로그인과 위젯 열기를 확인한다 |
   | 새 패키지(A10a 후보 및 A10b 공개 배포) | `v1` 또는 새 패키지의 경로·브리지를 검증한 버전 | 브라우저 연결과 국내 증시 스냅샷을 확인한다 |
+  | 구버전(이번 출시 전 패키지) | 새 Hosting(#172 이후) | 국내 증시 위젯의 **웹에서 보기**가 기본 브라우저에서 `/propig/market`을 연다. 그뚠웹은 국내 증시를 내렸으므로 대시보드(`/propig`)로 이동한다(위젯 자체와 `/propig/desktop/market`은 그대로). 새 패키지는 이 버튼이 없다 |
+  | 새 패키지 | 습관 탭 메시지(`geuttun-habit-view`)가 없는 구 Hosting | 습관 창은 열리지만 통계·관리·설명서로 탭이 바뀌지 않는다. 새 Hosting으로 복구한다 |
   | 새 패키지 | 필요한 경로·브리지가 빠진 Hosting 버전 | **웹 연동이 끊길 수 있다.** 구·신 설치본 모두와 호환되는 Hosting으로 복구한다. 호환 버전이 없으면 6.4절에 따라 진행 중인 Store 배포를 중단하고 원인을 고친 Hosting을 다시 배포한다 |
 
   되돌린 뒤에는 구버전 패키지와 새 패키지가 설치된 PC 각각에서 로그인(브라우저 연결 승인 포함), 위젯 열기, 메모·할 일 동기화, 웹 브리지를 쓰는 위젯(국내 증시 등)을 확인한다.

@@ -191,31 +191,83 @@ internal static partial class WidgetSessionChecks
             Placements = { ["habit-daily"] = new() { Window = new(OpacityPercent: 85) }, ["habit"] = new() { Width = 900, Height = 600 } },
         };
         own.MergeLegacyHabitLayout();
-        Check(own.OpenWidgets[FixtureUid].SetEquals(["habit-daily"]) && own.Placements["habit-daily"] is { Width: null, Window.OpacityPercent: 85 },
-            "The habit tracker keeps its own saved position over a former habit window.");
+        Check(own.OpenWidgets[FixtureUid].SetEquals(["habit-daily"]) &&
+            own.Placements["habit-daily"] is { Width: 900, Height: 600, Window.OpacityPercent: 85 },
+            "The habit tracker keeps its own options and fills missing size from the old Today Habit window.");
 
         own.SetRemotePlacement(FixtureUid, "habit", new() { Width = 800, Height = 600, Window = new(AlwaysOnTop: true) });
         own.MergeLegacyHabitLayout();
         Check(own.FindPlacement(FixtureUid, "habit-daily") == own.Placements["habit-daily"],
             "A scoped legacy copy must not replace the existing tracker settings.");
-        legacy.SetRemotePlacement(FixtureUid, "habit-daily", new() { Width = 500, Height = 600 });
+        legacy.SetRemotePlacement(FixtureUid, "habit-daily", new() { Width = 500, Height = 600, ScalePercent = 115 });
+        legacy.SetRemotePlacement(FixtureUid, "habit-stats", new() { Left = 30, Top = 40, Width = 850, Height = 650, ScalePercent = 140 });
         legacy.MergeLegacyHabitLayout();
-        Check(legacy.FindPlacement(FixtureUid, "habit-daily")?.Width == 500 &&
+        Check(legacy.FindPlacement(FixtureUid, "habit-daily") is { Left: 30, Top: 40, Width: 500, Height: 600, ScalePercent: 115 } &&
             legacy.FindPlacement("other", "habit-daily")?.Width == 700,
-            "The account's own tracker placement still takes precedence and remains scoped.");
+            "An existing account tracker fills its missing position while preserving its size and scale without changing the shared placement.");
+
+        // Options move without a size: a former window saved only at 135% opens the habit tracker at 135%.
+        var scaleOnly = new DesktopLayout { Placements = { ["habit-stats"] = new() { ScalePercent = 135, Window = new(OpacityPercent: 80) } } };
+        scaleOnly.MergeLegacyHabitLayout();
+        Check(scaleOnly.Placements["habit-daily"] is { ScalePercent: 135, Width: null, Height: null, Window.OpacityPercent: 80 },
+            "Habit layout migration: a former window's scale and window options move even without a saved size.");
+        // The habit tracker's own options win; only the missing position and size come from the former window.
+        var ownScale = new DesktopLayout
+        {
+            Placements = { ["habit-daily"] = new() { ScalePercent = 125 },
+                ["habit-stats"] = new() { Left = 30, Top = 40, Width = 700, Height = 500, ScalePercent = 90, Window = new(AlwaysOnTop: true) } },
+        };
+        ownScale.MergeLegacyHabitLayout();
+        Check(ownScale.Placements["habit-daily"] is { ScalePercent: 125, Left: 30, Top: 40, Width: 700, Height: 500, Window.AlwaysOnTop: false } &&
+            ownScale.Placements["habit-stats"].ScalePercent == 90,
+            "Habit layout migration: the habit tracker keeps its own scale and options and takes only the former position and size.");
+        var ownPosition = new DesktopLayout
+        {
+            Placements =
+            {
+                ["habit-daily"] = new() { Left = 10, Top = 20, Width = 650, MonitorAnchor = new("saved-display", 10, 20) },
+                ["habit"] = new() { ScalePercent = 90 },
+                ["habit-manage"] = new() { Left = 30, Top = 40, Width = 700, Height = 500 },
+            },
+        };
+        ownPosition.MergeLegacyHabitLayout();
+        Check(ownPosition.Placements["habit-daily"] is
+            { Left: 10, Top: 20, MonitorAnchor.Device: "saved-display", Width: 650, Height: 500, ScalePercent: 100 },
+            "An existing position, monitor anchor and width survive when only the height is inherited.");
+        var remote = new DesktopLayout();
+        remote.SetRemotePlacement(FixtureUid, "habit", new() { ScalePercent = 110 });
+        remote.MergeLegacyHabitLayout();
+        remote.MergeLegacyHabitLayout(); // runs on every read; a second pass changes nothing
+        Check(remote.FindPlacement(FixtureUid, "habit-daily") is { ScalePercent: 110, Width: null } &&
+            !WidgetEntry.MergeLegacyHabitPlacements(scaleOnly.Placements) && !WidgetEntry.MergeLegacyHabitPlacements(ownScale.Placements),
+            "A scale-only Today Habit layout stays in its account scope and repeating migration changes nothing.");
+
+        // An explicit menu link to /habit-tracker selects 기록 in an open habit window; the tray and widget list keep the view.
+        Check(WidgetEntry.ForMenuLink("/habit-tracker") is { HabitView: "daily" } link && link.Canonical == habit &&
+            WidgetEntry.ForMenuLink("/habit-tracker/")?.HabitView == "daily" &&
+            WidgetEntry.ForMenuLink("/habit-tracker/manual")?.HabitView == "manual" &&
+            WidgetEntry.ForMenuLink("/todo-list") == WidgetEntry.ForMenu("/todo-list") &&
+            WidgetEntry.ById("habit-daily")?.HabitView == null && WidgetEntry.ForMenu("/habit-tracker") == habit,
+            "Habit tab switch: a /habit-tracker menu link asks for the 기록 view; finding the window keeps its current view.");
 
         var presets = JsonSerializer.SerializeToElement(new Dictionary<string, WidgetLayoutPreset[]>
         {
             ["profile"] =
             [
                 new("습관 작업", new() { ["habit"] = new(1, 2, 640, 480, null, 115), ["habit-stats"] = new(20, 30, 800, 500, null) }),
-                new("트래커 우선", new() { ["habit"] = new(20, 30, 800, 500, null), ["habit-daily"] = new(1, 2, 640, 480, null) }),
+                new("트래커 우선", new()
+                {
+                    ["habit"] = new(20, 30, 800, 500, null, 90),
+                    ["habit-stats"] = new(30, 40, 800, 500, null, 110),
+                    ["habit-daily"] = new(1, 2, 640, 480, null, 125),
+                }),
             ],
         });
         var migratedPresets = WidgetLayoutPreset.Read(presets, "profile");
         var preset = migratedPresets[0];
         Check(preset.Windows.GetValueOrDefault("habit-daily") == preset.Windows["habit"] && preset.CanApply(FixtureUid) &&
-            migratedPresets[1].Windows["habit-daily"].Left == 1,
+            migratedPresets[1].Windows["habit-daily"] is { Left: 1, Top: 2, Width: 640, Height: 480, ScalePercent: 125 } &&
+            migratedPresets[1].CanApply(FixtureUid),
             "A preset saved with a former habit window places the habit tracker.");
     }
 

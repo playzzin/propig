@@ -83,16 +83,69 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         return All.FirstOrDefault(entry => entry.MenuPath == path) ?? LegacyHabit(view => view.Path == path);
     }
 
+    // An explicit link from a menu page asks for that page. The habit tracker path names the 기록 view, so it switches
+    // an open habit window back from 통계/관리/설명서; finding the window from the tray or the widget list (ById) keeps
+    // whatever view it shows.
+    internal static WidgetEntry? ForMenuLink(string path) =>
+        ForMenu(path) is { } entry && entry == HabitTracker ? entry with { HabitView = "daily" } : ForMenu(path);
+
     // Copies the first usable legacy habit window value to the single habit window when it has none. Legacy keys stay
     // so an older build that shares the file still reads its own windows.
     internal static bool MergeLegacyHabitWindows<T>(Dictionary<string, T>? values, Func<T, bool> usable) where T : class
     {
         if (values == null || values.GetValueOrDefault(HabitTracker.Id) is { } current && usable(current)) return false;
-        var legacy = HabitViews.Select(view => view.Id).Prepend(LegacyTodayHabitId)
-            .Select(id => values.GetValueOrDefault(id)).FirstOrDefault(value => value != null && usable(value));
+        var legacy = LegacyHabitValues(values).FirstOrDefault(usable);
         if (legacy == null) return false;
         // A copy, so later changes to the habit window do not move the legacy entry with it.
         values[HabitTracker.Id] = System.Text.Json.JsonSerializer.Deserialize<T>(System.Text.Json.JsonSerializer.Serialize(legacy))!;
+        return true;
+    }
+
+    private static IEnumerable<T> LegacyHabitValues<T>(Dictionary<string, T> values) where T : class =>
+        HabitViews.Select(view => view.Id).Prepend(LegacyTodayHabitId)
+            .Select(id => values.GetValueOrDefault(id)).OfType<T>();
+
+    internal static bool HasConfiguredHabitPlacement(DesktopWidgetPlacement? placement) =>
+        placement != null &&
+        (placement.Left != null || placement.Top != null || placement.Width != null || placement.Height != null ||
+         placement.MonitorAnchor != null || placement.ControlAbsolute != null || placement.ControlTheme != null ||
+         placement.ScalePercent != 100 || placement.HiddenParts?.Count > 0 ||
+         placement.Window != null && placement.Window != new WidgetWindowOptions());
+
+    // Options can be set before a window is opened. Keep the tracker's own settings and fill missing geometry
+    // independently. Legacy entries stay available to older builds.
+    internal static bool MergeLegacyHabitPlacements(Dictionary<string, DesktopWidgetPlacement> values)
+    {
+        var legacy = LegacyHabitValues(values).Where(HasConfiguredHabitPlacement).ToArray();
+        if (legacy.Length == 0) return false;
+        var changed = false;
+        if (values.GetValueOrDefault(HabitTracker.Id) is not { } current || !HasConfiguredHabitPlacement(current))
+        {
+            // A copy, so later changes to the habit window do not move the legacy entry with it.
+            current = System.Text.Json.JsonSerializer.Deserialize<DesktopWidgetPlacement>(
+                System.Text.Json.JsonSerializer.Serialize(legacy[0]))!;
+            current.Left = current.Top = current.Width = current.Height = null;
+            current.MonitorAnchor = null;
+            current.ControlAbsolute = null;
+            values[HabitTracker.Id] = current;
+            changed = true;
+        }
+        static bool Positioned(DesktopWidgetPlacement placement) => placement.MonitorAnchor is { IsValid: true } ||
+            placement.Left is double x && double.IsFinite(x) && placement.Top is double y && double.IsFinite(y);
+        static bool ValidDimension(double? dimension) => dimension is double length && length > 0 && double.IsFinite(length);
+        var positionDonor = Positioned(current) ? null : legacy.FirstOrDefault(Positioned);
+        var widthDonor = ValidDimension(current.Width) ? null : legacy.FirstOrDefault(placement => ValidDimension(placement.Width));
+        var heightDonor = ValidDimension(current.Height) ? null : legacy.FirstOrDefault(placement => ValidDimension(placement.Height));
+        if (positionDonor != null)
+        {
+            (current.Left, current.Top) = (positionDonor.Left, positionDonor.Top);
+            current.MonitorAnchor = positionDonor.MonitorAnchor;
+        }
+        if (widthDonor != null) current.Width = widthDonor.Width;
+        if (heightDonor != null) current.Height = heightDonor.Height;
+        if (positionDonor == null && widthDonor == null && heightDonor == null) return changed;
+        // An absolute control rectangle is valid only for the full geometry it was saved with.
+        current.ControlAbsolute = positionDonor == widthDonor && positionDonor == heightDonor ? positionDonor?.ControlAbsolute : null;
         return true;
     }
 

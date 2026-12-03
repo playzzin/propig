@@ -56,6 +56,7 @@ import styled, { keyframes } from 'styled-components';
 import { toast } from 'sonner';
 import {
   getPropigStoreAppById,
+  PROPIG_STORE_APPS,
   PROPIG_WIDGET_IDS,
   type PropigWidgetId,
 } from '@/constants/propigStore';
@@ -960,6 +961,11 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
   // 그뚠웹(일반 브라우저)에서 내린 프로그램(국내 증시)의 위젯은 숨긴다. 등록 정보와 위젯 배치는 그대로 두어
   // 그뚠뎃 대시보드와 그뚠앱이 계속 쓴다.
   const plainWeb = usePlainWebHost();
+  // Widgets this host does not show keep their place and hidden state when the layout is reset here.
+  const webRetiredWidgetIds = useMemo(
+    () => (plainWeb ? PROPIG_STORE_APPS.filter((app) => app.retiredOnWeb).flatMap((app) => (app.widgetId ? [app.widgetId] : [])) : []),
+    [plainWeb],
+  );
   const installedWidgetIds = useMemo(
     () =>
       new Set(
@@ -2061,7 +2067,7 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
           ) : (
             <LayoutStatus>전체 표시</LayoutStatus>
           )}
-          <ResetLayoutButton type="button" onClick={resetWidgetLayout}>
+          <ResetLayoutButton type="button" onClick={() => resetWidgetLayout(webRetiredWidgetIds)}>
             <RotateCcw size={15} />
             초기화
           </ResetLayoutButton>
