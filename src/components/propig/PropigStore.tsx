@@ -137,8 +137,8 @@ export default function PropigStore({ onOpenDashboard, onOpenApp }: PropigStoreP
       const neighbour = shown[shown.indexOf(app.id) + direction];
       if (!shown.includes(app.id) || !neighbour) return;
       try {
-        await appRegistry.swapApps(app.id, neighbour);
-        toast.success('메뉴 순서를 변경했습니다.');
+        // A neighbour removed after this render leaves nothing to swap: no write, so no success message.
+        if (await appRegistry.swapApps(app.id, neighbour)) toast.success('메뉴 순서를 변경했습니다.');
       } catch {
         toast.error('메뉴 순서를 저장하지 못했습니다. 다시 시도해주세요.');
       }
