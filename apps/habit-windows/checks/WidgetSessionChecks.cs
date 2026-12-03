@@ -242,6 +242,39 @@ internal static partial class WidgetSessionChecks
             !WidgetEntry.MergeLegacyHabitPlacements(scaleOnly.Placements) && !WidgetEntry.MergeLegacyHabitPlacements(ownScale.Placements),
             "A scale-only Today Habit layout stays in its account scope and repeating migration changes nothing.");
 
+        // Each saved axis of the habit window is kept; only missing axes come from a former window. Both the shared
+        // placements and an account's placements.
+        static DesktopWidgetPlacement Partial() => new() { Left = 110, Top = 120, Width = 615 };
+        static DesktopWidgetPlacement FormerFull() => new()
+            { Left = 305, Top = 410, Width = 650, Height = 365, MonitorAnchor = new(@"\\.\DISPLAY2", 15, 25) };
+        static DesktopWidgetPlacement FormerPositionHeight() => new() { Left = 50, Top = 60, Height = 410 };
+        foreach (var account in new[] { false, true })
+        {
+            DesktopWidgetPlacement? Merged(params (string Id, DesktopWidgetPlacement Placement)[] rows)
+            {
+                var layout = new DesktopLayout();
+                foreach (var (id, placement) in rows)
+                    if (account) layout.SetRemotePlacement(FixtureUid, id, placement); else layout.Placements[id] = placement;
+                layout.MergeLegacyHabitLayout();
+                return account ? layout.FindPlacement(FixtureUid, "habit-daily") : layout.Placements.GetValueOrDefault("habit-daily");
+            }
+            var scope = account ? "account" : "shared";
+            Check(Merged(("habit-daily", Partial()), ("habit-stats", FormerFull())) is
+                { Left: 110, Top: 120, Width: 615, Height: 365, MonitorAnchor: null, ControlAbsolute: null },
+                "Habit layout axes (" + scope + "): the habit window keeps its position and width and takes only the missing height.");
+            Check(Merged(("habit-stats", FormerPositionHeight())) is { Left: 50, Top: 60, Height: 410, Width: null },
+                "Habit layout axes (" + scope + "): a former window's position and height move without a width.");
+            // A former window with the whole rectangle wins over an earlier partial one, so the axes come from one rectangle.
+            var absolute = new ControlAbsolute(305, 410, 650, 365);
+            foreach (var partialId in new[] { "habit", "habit-stats" })
+            {
+                Check(Merged((partialId, new() { Left = 5, Top = 5, Width = 300 }),
+                        ("habit-manage", new() { Left = 305, Top = 410, Width = 650, Height = 365, ControlAbsolute = absolute })) is
+                    { Left: 305, Top: 410, Width: 650, Height: 365 } whole && whole.ControlAbsolute == absolute,
+                    $"Habit layout axes ({scope}, {partialId}): a former window with a whole rectangle is preferred, with its control rectangle.");
+            }
+        }
+
         // An explicit menu link to /habit-tracker selects 기록 in an open habit window; the tray and widget list keep the view.
         Check(WidgetEntry.ForMenuLink("/habit-tracker") is { HabitView: "daily" } link && link.Canonical == habit &&
             WidgetEntry.ForMenuLink("/habit-tracker/")?.HabitView == "daily" &&

@@ -171,14 +171,15 @@ export function usePropigAppRegistry() {
   const saveInstalledAppIds = useCallback(async (
     transform: (ids: PropigStoreAppId[]) => PropigStoreAppId[],
     sourceAppId: PropigStoreAppId | null,
-  ) => {
+  ): Promise<boolean> => {
     const current = () => session.active && currentSession.current === session;
     if (!current() || !session.ready) throw new Error('앱 등록 정보를 먼저 불러와 주세요.');
     // Synchronous lock covers same-batch calls before React renders disabled UI.
     if (session.busy) throw new Error('앱 등록 정보를 저장 중입니다. 잠시 후 다시 시도해 주세요.');
     const previous = session.state.installedAppIds;
     const normalized = normalizeInstalledAppIds(transform(previous), []);
-    if (normalized.length === previous.length && normalized.every((id, index) => id === previous[index])) return;
+    // Resolves false when the change leaves the list as it is (nothing written), true after a saved change.
+    if (normalized.length === previous.length && normalized.every((id, index) => id === previous[index])) return false;
     session.busy = true;
     const update = (patch: Partial<RegistryState>) => {
       if (!current()) return;
@@ -204,6 +205,7 @@ export function usePropigAppRegistry() {
       }
       // Publish only after cloud ACK, never leak an optimistic failure to peers.
       publishRegistry(uid, normalized);
+      return true;
     } catch (saveError) {
       const conflict = (saveError as { code?: string })?.code === 'REGISTRY_CONFLICT';
       if (conflict && current()) {
@@ -237,8 +239,9 @@ export function usePropigAppRegistry() {
   }, [saveInstalledAppIds]);
   // Swap two registrations in the latest known list, not in an array captured by an earlier render: a registration
   // that arrived from another device (or one hidden on this host, such as market on 그뚠웹) keeps its place.
-  const swapApps = useCallback(async (first: PropigStoreAppId, second: PropigStoreAppId) => {
-    await saveInstalledAppIds(ids => {
+  // Resolves true only when the order changed and was saved; false when either app is no longer in the list.
+  const swapApps = useCallback(async (first: PropigStoreAppId, second: PropigStoreAppId): Promise<boolean> => {
+    return saveInstalledAppIds(ids => {
       const a = ids.indexOf(first);
       const b = ids.indexOf(second);
       if (a < 0 || b < 0 || a === b) return ids;

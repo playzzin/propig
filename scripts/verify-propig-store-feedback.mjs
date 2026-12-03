@@ -19,7 +19,7 @@ for(const [name,source] of callbacks) for(const failure of [false,true]) {
  // the registry swap them in its latest list; a whole array built from this render would drop 'market'.
  const appRegistry={isInstalled:()=>false,toggleApp:operation,installApp:operation,
   reorderApps:async ids=>{orders.push(['reorder',...ids]);await operation();},
-  swapApps:async (a,b)=>{orders.push(['swap',a,b]);await operation();}};
+  swapApps:async (a,b)=>{orders.push(['swap',a,b]);await operation();return true;}};
  Object.defineProperty(appRegistry,'installedAppIds',{get(){throw new Error('handleMoveApp read a render-time registry array');}});
  const context={installedApps:[{id:'fixture'},{id:'other'}],appRegistry,toast:{success:()=>events.push('success'),error:()=>events.push('error')},setPreviewAppId:()=>{closed=true;}};
  const callback=vm.runInNewContext(ts.transpileModule(`(${source})`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
@@ -29,4 +29,14 @@ for(const [name,source] of callbacks) for(const failure of [false,true]) {
  if(name==='handleMoveApp')assert.deepEqual(orders,[['swap','fixture','other']]);
  checks++;
 }
-console.log(`PASS store feedback ${checks}: actual callbacks, success only after ACK, caught failure preserves preview, move swaps two IDs in the latest registry list`);
+// The move partner left the list after this render: the registry swaps nothing and resolves false, so no success message.
+{
+ const events=[];
+ const context={installedApps:[{id:'fixture'},{id:'other'}],appRegistry:{swapApps:async()=>false},
+  toast:{success:()=>events.push('success'),error:()=>events.push('error')}};
+ const callback=vm.runInNewContext(ts.transpileModule(`(${callbacks.get('handleMoveApp')})`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
+ await callback({id:'fixture',title:'검사 앱',status:'available'},1);
+ assert.deepEqual(events,[],'a skipped move must not report success');
+ checks++;
+}
+console.log(`PASS store feedback ${checks}: actual callbacks, success only after ACK, caught failure preserves preview, move swaps two IDs in the latest registry list and reports success only for a saved change`);
