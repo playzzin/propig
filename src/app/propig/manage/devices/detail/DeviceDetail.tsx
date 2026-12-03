@@ -355,6 +355,9 @@ export default function DeviceDetail() {
   const [layoutOpen, setLayoutOpen] = useState(false);
   const [locateSeq, setLocateSeq] = useState(0);
   const closeSheet = useCallback(() => setSheetOpen(false), []);
+  // 배치에서 보기 requests: each takes a generation; a newer one or a screen the user picks ends the older ones.
+  const locateGeneration = useRef(0);
+  const cancelLocate = useCallback(() => { locateGeneration.current += 1; }, []);
   const now = useNow();
   const device = useDevice(uid, deviceId, attempt);
   const widgets = useDeviceWidgets(uid, deviceId, attempt);
@@ -420,19 +423,26 @@ export default function DeviceDetail() {
     // After the options panel has re-rendered for this widget.
     else window.requestAnimationFrame(() => scrollToSection('options'));
   };
+  /**
+   * 배치에서 보기 moves focus once, to the widget of the newest request, when it is drawn: the minimap may
+   * first open (phones), wait for the screen reports, and switch to the screen the widget is drawn on.
+   * Each request takes a new generation; a newer 배치에서 보기 or a screen the user picks ends the older
+   * ones, so a late screen list never hands focus or the selection to an earlier request.
+   */
   const locateWidget = (id: string) => {
     setSelected(id);
     setLayoutOpen(true);
     setLocateSeq(value => value + 1);
-    // The minimap may first open (phones) and switch to the screen the widget is drawn on; focus moves
-    // to the rendered widget as soon as it is there (up to about a second).
-    let frames = 0;
+    const generation = ++locateGeneration.current;
+    const until = Date.now() + 15_000;
     const focusShape = () => {
+      if (generation !== locateGeneration.current) return;
       const shape = document.querySelector<SVGGElement>(`svg[role="group"] g[data-widget-id="${CSS.escape(id)}"]`);
       if (shape) {
+        locateGeneration.current += 1;
         shape.closest('section')?.scrollIntoView({ block: 'start' });
         shape.focus({ preventScroll: true });
-      } else if (frames++ < 60) window.requestAnimationFrame(focusShape);
+      } else if (Date.now() < until) window.requestAnimationFrame(focusShape);
     };
     window.requestAnimationFrame(focusShape);
   };
@@ -519,7 +529,7 @@ export default function DeviceDetail() {
                   <button type="button" className={control.closeLayout} aria-expanded onClick={() => setLayoutOpen(false)}>배치 편집 닫기</button>
                 ) : null}
                 <LayoutMinimap uid={uid} deviceId={record.id} widgets={widgetList} displays={displayList ?? []} latest={latest}
-                  selectedId={selectedWidget?.id ?? null} onSelect={setSelected} now={now} oneScreen={narrow} locateSeq={locateSeq} />
+                  selectedId={selectedWidget?.id ?? null} onSelect={setSelected} now={now} oneScreen={narrow} locateSeq={locateSeq} onScreenPick={cancelLocate} />
               </>
             )}
           {displays.state === 'error' ? <p className={`${styles.message} ${styles.error}`} role="alert">화면 정보를 불러오지 못했습니다. {loadErrorText(displays.error)}</p> : null}

@@ -240,6 +240,50 @@ async function newPage(width, height, reducedMotion = 'no-preference') {
       return gate().then(() => fetchBefore(input, init));
     };
   });
+  // Test hook (off unless a check sets window.__holdBody before the page loads): holds the first Firestore
+  // request whose body mentions that text, e.g. the listen that adds the `displays` query, until
+  // window.__releaseBody(). The page then works without that data until the check lets it through.
+  await context.addInitScript(() => {
+    window.__bodyHeld = 0;
+    const gate = () => new Promise(resolve => { window.__releaseBody = resolve; });
+    const holding = (body) => window.__holdBody && typeof body === 'string' && body.includes(window.__holdBody) && (window.__holdText = window.__holdBody);
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (...args) {
+      if (!holding(args[0])) return send.apply(this, args);
+      window.__holdBody = null;
+      window.__bodyHeld += 1;
+      gate().then(() => send.apply(this, args));
+    };
+    const fetchBefore = window.fetch;
+    window.fetch = async (input, init) => {
+      // Firestore passes a Request with its body inside; read a copy of it.
+      const body = init?.body ?? (window.__holdBody && input instanceof Request && input.method === 'POST' ? await input.clone().text() : undefined);
+      if (!holding(body)) return fetchBefore(input, init);
+      window.__holdBody = null;
+      window.__bodyHeld += 1;
+      // A listen request carries several messages (count, ofs, reqN___data__). The ones naming the held
+      // text go out later as their own request, right after the others in message order, so only that
+      // query (e.g. displays) is late; the queries batched with it start now.
+      const params = new URLSearchParams(body);
+      const count = Number(params.get('count'));
+      const ofs = Number(params.get('ofs'));
+      const messages = Array.from({ length: count }, (_, index) => params.get(`req${index}___data__`));
+      const later = messages.filter(message => message.includes(window.__holdText));
+      const now = messages.filter(message => !message.includes(window.__holdText));
+      const encode = (list, start) => {
+        const out = new URLSearchParams();
+        out.set('count', String(list.length));
+        out.set('ofs', String(start));
+        list.forEach((message, index) => out.set(`req${index}___data__`, message));
+        return out.toString();
+      };
+      const url = input instanceof Request ? input.url : String(input);
+      const headers = input instanceof Request ? input.headers : init?.headers;
+      gate().then(() => fetchBefore(url, { method: 'POST', headers, body: encode(later, ofs + now.length) }));
+      if (now.length === 0) return new Response('', { status: 200 });
+      return fetchBefore(url, { method: 'POST', headers, body: encode(now, ofs) });
+    };
+  });
   const page = await context.newPage();
   currentPage = page;
   const errors = [];
@@ -1562,7 +1606,7 @@ try {
     const resRef = doc(owner3, 'users', rUid, 'devices', resId);
     {
       const res = writeBatch(owner3);
-      res.set(resRef, device('windows', { reportedName: 'QA-RES-PC', widgetCount: 2, displayCount: 3 }));
+      res.set(resRef, device('windows', { reportedName: 'QA-RES-PC', widgetCount: 3, displayCount: 3 }));
       const screen = (id, name, primary, x, width, height, workHeight, scale) => res.set(doc(resRef, 'displays', id), {
         schemaVersion: 1, name, primary, bounds: { x, y: 0, width, height }, workArea: { x, y: 0, width, height: workHeight }, scale, updatedAt: serverTimestamp(),
       });
@@ -1571,6 +1615,8 @@ try {
       screen('scr-res-right-3', 'DISPLAY3', false, 2560, 1920, 1080, 1040, 1);
       res.set(doc(resRef, 'widgets', 'system'), widget({ kind: 'system', monitor: 'DISPLAY2', x: 60, y: 60, width: 340, height: 260, items: [] }));
       res.set(doc(resRef, 'widgets', 'clock'), widget({ monitor: 'DISPLAY3', x: 40, y: 40, width: 320, height: 240 }));
+      // Review 181-9: a widget edited on the left screen.
+      res.set(doc(resRef, 'widgets', 'todo'), widget({ kind: 'todo', monitor: 'DISPLAY2', x: 60, y: 400, width: 300, height: 300, items: [] }));
       await res.commit();
       await submitChangeRequest(owner3, rUid, resId, { target: 'widget', widgetId: 'system', baseVersion: 1, changes: { monitor: 'DISPLAY1', x: 1700, y: 100 } });
       // The resolution drops before the move is applied.
@@ -1776,6 +1822,40 @@ try {
         const frame = await svg.boundingBox();
         const box = await outline.boundingBox();
         assert.ok(box.x >= frame.x - 1 && box.x + box.width <= frame.x + frame.width + 1, 'the fitted request is inside the shown screen');
+      });
+
+      await check('review 181-9: with a late screen list, only the newest 배치에서 보기 moves focus, and a picked screen ends it', async () => {
+        // A fresh page whose screen list (the displays listen) is held from the first load.
+        const late = await newPage(390, 844);
+        try {
+          await signIn(late.page, { uid: rUid, email: rEmail, session: rSession });
+          await late.page.addInitScript(() => { window.__holdBody = 'displays'; });
+          await late.page.goto(detail(resId), { waitUntil: 'domcontentloaded' }); await settled(late.page);
+          await late.page.waitForFunction(() => window.__bodyHeld > 0, null, { timeout: 30_000 });
+          await late.page.getByRole('button', { name: '빠른 할 일 더 보기' }).waitFor({ timeout: 30_000 });
+          // 배치에서 보기 for the todo (left screen), then for the clock (right screen), while screens are missing.
+          await late.page.getByRole('button', { name: '빠른 할 일 더 보기' }).click();
+          await late.page.getByRole('menuitem', { name: '배치에서 보기' }).click();
+          await late.page.getByRole('button', { name: '시계·날씨 더 보기' }).click();
+          await late.page.getByRole('menuitem', { name: '배치에서 보기' }).click();
+          assert.equal(await late.page.locator('svg[role="group"]').count(), 0, 'the minimap is still waiting for the screen list');
+          await late.page.evaluate(() => window.__releaseBody());
+          await late.page.waitForFunction(() => document.activeElement?.getAttribute('data-widget-id') === 'clock', null, { timeout: 15_000 });
+          // The user picks the left screen: nothing from the earlier request may take focus or the selection.
+          const picker = late.page.getByRole('group', { name: '화면 고르기' });
+          await picker.getByRole('button', { name: '왼쪽 모니터' }).click();
+          await late.page.locator('svg[role="group"] g[data-widget-id="todo"]').waitFor();
+          await new Promise(resolve => setTimeout(resolve, 500));
+          const active = await activeInfo(late.page);
+          assert.notEqual(active.widget, 'todo', 'the earlier 배치에서 보기 (todo) does not take focus after the screen is picked');
+          assert.equal(await late.page.locator('svg[role="group"] g[data-widget-id="todo"]').getAttribute('aria-pressed'), 'false', 'nor the selection');
+          await late.page.keyboard.press('ArrowRight');
+          await new Promise(resolve => setTimeout(resolve, 300));
+          assert.equal(await late.page.getByText(/빠른 할 일 초안/).count(), 0, 'an arrow key does not start a todo draft');
+        } finally {
+          await late.context.close();
+          currentPage = page;
+        }
       });
 
       await check('review 181-2: the options sheet keeps keyboard focus inside and returns it to the card or the ⋯ button', async () => {

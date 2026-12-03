@@ -54,6 +54,8 @@ export interface LayoutMinimapProps {
   oneScreen?: boolean;
   /** Bumped by a card's 배치에서 보기: the minimap shows that widget's screen even if another was picked. */
   locateSeq?: number;
+  /** The user picked a screen: a 배치에서 보기 still waiting to move focus is dropped. */
+  onScreenPick?: () => void;
 }
 
 /**
@@ -61,7 +63,7 @@ export interface LayoutMinimapProps {
  * physical pixels); without screens the widget DIP coordinates are drawn as they are. Dragging
  * or resizing a widget, or Enter after arrow-key edits, sends a widget change request.
  */
-export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now, oneScreen = false, locateSeq = 0 }: LayoutMinimapProps) {
+export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest, selectedId, onSelect, now, oneScreen = false, locateSeq = 0, onScreenPick }: LayoutMinimapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -340,7 +342,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
         <div className={styles.screenPicker} role="group" aria-label="화면 고르기">
           {layout.displays.map(({ display }) => (
             <button key={display.id} type="button" className={styles.filterChip} aria-pressed={display.id === focusScreen.display.id}
-              onClick={() => setScreenChoice({ id: display.id, forSelected: selectedId })}>
+              onClick={() => { onScreenPick?.(); setScreenChoice({ id: display.id, forSelected: selectedId }); }}>
               {names.get(display.name) ?? display.name}
             </button>
           ))}
