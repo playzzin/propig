@@ -70,16 +70,22 @@ fun SummaryContent(
                 ).joinToString(", ").ifEmpty { "표시할 항목 없음" }
                 val status = WidgetStatus.of(context, ready!!.offline, ready.updatedAt, ready.notice)
                 if (status != null) {
-                    // 2×1 with a status: the counts move to one line so the status (icon + short words) fits under them.
-                    val line = listOfNotNull(
-                        "할 일 ${counts.todoDone}/${counts.todoTotal}".takeIf { showTodo },
-                        "습관 ${counts.habitDone}/${counts.habitTotal}".takeIf { showHabit },
-                    ).joinToString(" · ").ifEmpty { "표시할 항목 없음" }
+                    // 2×1 with a status: the status line (icon + short words) takes the labels' row. The counts keep
+                    // the normal 2×1 order (할 일, 습관) and the description still names each one.
                     Column(modifier = GlanceModifier.fillMaxSize().clickable(open)
                         .semantics { contentDescription = "오늘 요약 $spoken, ${status.text}" },
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(line, maxLines = 1, modifier = GlanceModifier.padding(horizontal = 4.dp),
-                            style = TextStyle(color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold))
+                        Row(modifier = GlanceModifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val values = listOfNotNull(
+                                "${counts.todoDone}/${counts.todoTotal}".takeIf { showTodo },
+                                "${counts.habitDone}/${counts.habitTotal}".takeIf { showHabit },
+                            )
+                            values.forEachIndexed { index, value ->
+                                if (index > 0) Spacer(GlanceModifier.width(12.dp))
+                                Text(value, maxLines = 1, style = TextStyle(color = palette.accent, fontSize = 16.sp, fontWeight = FontWeight.Bold))
+                            }
+                            if (values.isEmpty()) Text("표시할 항목 없음", maxLines = 1, style = TextStyle(color = palette.textSecondary, fontSize = 12.sp))
+                        }
                         StatusLine(palette, ready.offline, ready.updatedAt, ready.notice, compact = true)
                     }
                 } else Row(modifier = GlanceModifier.fillMaxSize().clickable(open)

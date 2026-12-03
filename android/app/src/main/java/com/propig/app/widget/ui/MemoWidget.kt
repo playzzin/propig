@@ -49,8 +49,10 @@ fun MemoContent(context: Context, palette: WidgetPalette, size: WidgetSize, stat
                 else -> {
                     // 2×1 keeps a one-line status (icon + short words) under the title when there is one.
                     val status = WidgetStatus.of(context, ready.offline, ready.updatedAt, ready.notice, ready.data.pending)
+                    // With a status the title loses its weight and vertical padding so both lines fit in 2×1 unclipped.
                     Text(note.title, maxLines = if (status == null) 2 else 1,
-                        modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(4.dp).clickable(open)
+                        modifier = (if (status == null) GlanceModifier.fillMaxWidth().defaultWeight().padding(4.dp)
+                            else GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp)).clickable(open)
                             .semantics { contentDescription = listOfNotNull("고정 메모: ${note.title}", status?.text).joinToString(", ") },
                         style = TextStyle(color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium))
                     StatusLine(palette, ready.offline, ready.updatedAt, ready.notice, ready.data.pending, compact = true)

@@ -164,5 +164,5 @@ WPF는 같은 이름의 `GeuttunColor*`(Color)도 있다. Android는 테마별 �
 | 기기 | 적용 위치 | 상태 |
 | --- | --- | --- |
 | 그뚠웹 | `src/app/propig/pc-widgets/**`(PC 위젯 화면) | 이 규칙을 적용함. 웹 관제탑(`src/app/propig/manage/**`)은 별도 작업 |
-| 그뚠앱 | Android Glance 위젯 `WidgetPalette`, `StatusLine`·`StatusMark` | 오류(저장·시세 실패)는 `statusError`와 × 아이콘, 확인 필요(오프라인·오래된 시세)는 `statusAttention`과 ! 아이콘, 반영 중(메모·할 일의 저장 대기)은 `statusPending`과 동기화 아이콘으로 그린다. 메모 저장 대기가 예전에는 오류 빨강이었다. 2×1은 본문 아래 한 줄에 아이콘과 짧은 말(`실패`, `오프라인`, `저장 대기`)을 두고, 전체 문장은 콘텐츠 설명에 넣는다. CI 캡처 `status-*` |
+| 그뚠앱 | Android Glance 위젯 `WidgetPalette`, `StatusLine`·`StatusMark` | 오류(저장·시세 실패)는 `statusError`와 × 아이콘, 확인 필요(오프라인·오래된 시세)는 `statusAttention`과 ! 아이콘, 반영 중(메모·할 일의 저장 대기)은 `statusPending`과 동기화 아이콘으로 그린다. 메모 저장 대기가 예전에는 오류 빨강이었다. 2×1은 본문 아래 한 줄에 아이콘과 짧은 말(`실패`, `오프라인`, `저장 대기`)을 두고, 전체 문장은 콘텐츠 설명에 넣는다. 2×1 오늘 요약은 상태가 있을 때 숫자 아래의 이름 줄(할 일·습관)을 상태 줄로 바꾸고, 순서는 평소 2×1과 같다. CI 캡처 `status-*` |
 | 그뚠뎃 | `apps/habit-windows` | `GeuttunBrushStatus*` 리소스를 쓰도록 별도 작업 |

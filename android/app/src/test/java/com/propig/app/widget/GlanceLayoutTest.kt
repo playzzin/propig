@@ -150,7 +150,8 @@ class GlanceLayoutTest {
             onNode(hasTextEqualTo("2/4")).assertExists()
         }
         render(WidgetSize.SMALL_SIZE, { SummaryContent(context, palette(), WidgetSize.SMALL, WidgetState.Ready(view, true, TestGraph.NOW), today) }) {
-            onNode(hasTextEqualTo("할 일 1/3 · 습관 2/4")).assertExists()
+            onNode(hasTextEqualTo("1/3")).assertExists()
+            onNode(hasTextEqualTo("2/4")).assertExists()
             onNode(hasTextEqualTo("오프라인")).assertExists()
         }
         render(WidgetSize.WIDE_SIZE, { SummaryContent(context, palette(), WidgetSize.WIDE, ready, today) }) {
