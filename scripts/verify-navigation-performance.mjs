@@ -106,9 +106,9 @@ async function runViewport(browser, viewport) {
     // The personal timeline now belongs to CEO introduction. Check the current
     // company page's actual content instead of an obsolete generic section count.
     for (const [selector, text] of [
-      ['#company-brands', 'BRAND PORTFOLIO'],
-      ['#dashboard2-operating', '회사통계'],
-      ['section[aria-labelledby="company-next-step-title"]', '사업 제휴 문의'],
+      ['#company-introduction-hero', '그뚠이의 하루'],
+      ['#company-brands', '네 브랜드'],
+      ['#dashboard2-operating', '일하는 방식'],
     ]) {
       const section = page.locator(`main ${selector}`);
       await section.waitFor({ state: 'attached', timeout: maxTransitionMs });
