@@ -19,8 +19,10 @@ object RetiredWidgets {
     const val HABIT_TITLE = "이 위젯은 더 이상 제공되지 않아요"
     const val HABIT_DETAIL = "‘오늘 요약’ 위젯에서 습관을 볼 수 있어요"
     const val HABIT_ACTION = "습관 트래커 열기 ›"
-    const val HABIT_SHORT_TITLE = "제공 종료된 위젯"
-    const val HABIT_SHORT_ACTION = "습관 트래커 열기 ›"
+    /** 2×1 and 2×2 are about 110dp wide: shorter lines so nothing is cut. */
+    const val HABIT_SHORT_TITLE = "제공 종료"
+    const val HABIT_SHORT_DETAIL = "‘오늘 요약’에서 습관을 볼 수 있어요"
+    const val HABIT_SHORT_ACTION = "습관 트래커 ›"
     const val HABIT_NOTICE = "$HABIT_TITLE. $HABIT_DETAIL."
 
     /** Placed 오늘 습관 copies. */

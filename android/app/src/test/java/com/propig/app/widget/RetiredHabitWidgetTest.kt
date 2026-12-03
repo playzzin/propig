@@ -50,7 +50,7 @@ class RetiredHabitWidgetTest {
         assertEquals(R.xml.habit_widget, receiver.metaData.getInt(AppWidgetManager.META_DATA_APPWIDGET_PROVIDER))
 
         val parser = context.resources.getXml(R.xml.habit_widget)
-        while (parser.next() != XmlPullParser.START_TAG) Unit
+        do { /* skip to the root element */ } while (parser.next() != XmlPullParser.START_TAG)
         assertEquals("appwidget-provider", parser.name)
         val android = "http://schemas.android.com/apk/res/android"
         // Android 9+ leaves it out of the picker; no other feature flag (no reconfigure).
@@ -61,7 +61,7 @@ class RetiredHabitWidgetTest {
     }
 
     @Test fun aPlacedCopyDrawsTheNotice() {
-        assertTrue("the 1.1 receiver draws the notice, not habit data", HabitWidget().glanceAppWidget is RetiredHabitGlanceWidget)
+        assertEquals("the 1.1 receiver draws the notice, not habit data", RetiredHabitGlanceWidget::class.java, HabitWidget().glanceAppWidget.javaClass)
         val palette = WidgetPalettes.of(context, WidgetConfig())
         val tracker = WidgetActions.habitsIntent(context)
         for ((size, dp) in sizes) runGlanceAppWidgetUnitTest {
@@ -69,8 +69,12 @@ class RetiredHabitWidgetTest {
             setContext(context)
             provideComposable { RetiredHabitContent(context, palette, size) }
             if (size == WidgetSize.SMALL) {
-                onNode(hasTextEqualTo(RetiredWidgets.HABIT_SHORT_TITLE)).assertExists()
-                onNode(hasTextEqualTo(RetiredWidgets.HABIT_SHORT_ACTION)).assertExists()
+                onNode(hasTextEqualTo("제공 종료")).assertExists()
+                onNode(hasTextEqualTo("습관 트래커 ›")).assertExists()
+            } else if (size == WidgetSize.SQUARE) {
+                onNode(hasTextEqualTo("제공 종료")).assertExists()
+                onNode(hasTextEqualTo("‘오늘 요약’에서 습관을 볼 수 있어요")).assertExists()
+                onNode(hasTextEqualTo("습관 트래커 ›")).assertExists()
             } else {
                 onNode(hasTextEqualTo("이 위젯은 더 이상 제공되지 않아요")).assertExists()
                 onNode(hasTextEqualTo("‘오늘 요약’ 위젯에서 습관을 볼 수 있어요")).assertExists()

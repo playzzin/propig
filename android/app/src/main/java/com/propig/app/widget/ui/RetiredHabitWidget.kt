@@ -64,13 +64,14 @@ fun RetiredHabitContent(context: Context, palette: WidgetPalette, size: WidgetSi
                 Text(RetiredWidgets.HABIT_SHORT_ACTION, maxLines = 1, style = TextStyle(color = palette.accent, fontSize = 12.sp))
                 return@Column
             }
-            Text(RetiredWidgets.HABIT_TITLE, maxLines = 2,
-                style = TextStyle(color = palette.text, fontSize = if (size == WidgetSize.SQUARE) 13.sp else 15.sp, fontWeight = FontWeight.Bold))
+            val square = size == WidgetSize.SQUARE
+            Text(if (square) RetiredWidgets.HABIT_SHORT_TITLE else RetiredWidgets.HABIT_TITLE, maxLines = 1,
+                style = TextStyle(color = palette.text, fontSize = if (square) 13.sp else 15.sp, fontWeight = FontWeight.Bold))
             Spacer(GlanceModifier.height(4.dp))
-            Text(RetiredWidgets.HABIT_DETAIL, maxLines = if (size == WidgetSize.SQUARE) 3 else 2,
+            Text(if (square) RetiredWidgets.HABIT_SHORT_DETAIL else RetiredWidgets.HABIT_DETAIL, maxLines = if (square) 3 else 2,
                 style = TextStyle(color = palette.textSecondary, fontSize = 12.sp))
-            Spacer(GlanceModifier.height(6.dp))
-            Text(RetiredWidgets.HABIT_ACTION, maxLines = 1,
+            Spacer(GlanceModifier.height(if (square) 4.dp else 6.dp))
+            Text(if (square) RetiredWidgets.HABIT_SHORT_ACTION else RetiredWidgets.HABIT_ACTION, maxLines = 1,
                 style = TextStyle(color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium))
         }
     }

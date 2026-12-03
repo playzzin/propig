@@ -271,7 +271,7 @@ class GeuttunWidgetHostTest {
         // The retired 오늘 습관 notice, as a copy placed before the update shows it (habit-retired-*).
         for ((label, size) in sizes) {
             val view = bindRetiredHabit(size.first, size.second)
-            waitForText(view, if (label == "2x1") RetiredWidgets.HABIT_SHORT_TITLE else RetiredWidgets.HABIT_TITLE)
+            waitForText(view, if (label == "2x1" || label == "2x2") RetiredWidgets.HABIT_SHORT_TITLE else RetiredWidgets.HABIT_TITLE)
             SystemClock.sleep(300)
             val file = File(out, "$theme-habit-retired-$label.png")
             capture(view, file)
