@@ -9,6 +9,7 @@ on:
       - 'apps/mobile-shell/**'
       - 'scripts/check-*-dashboard-widget.sh'
       - 'scripts/mobile-widget-checks/**'
+      - 'scripts/check-krx-calendar.mjs'
       - 'apps/habit-windows/**'
       - 'src/app/propig/desktop/**'
       - 'src/components/desktop/**'
@@ -32,6 +33,7 @@ on:
       - 'apps/mobile-shell/**'
       - 'scripts/check-*-dashboard-widget.sh'
       - 'scripts/mobile-widget-checks/**'
+      - 'scripts/check-krx-calendar.mjs'
       - 'apps/habit-windows/**'
       - 'src/app/propig/desktop/**'
       - 'src/components/desktop/**'
@@ -275,6 +277,13 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      # 관심 종목 휴장 list (Q13): the rules on fixed dates, so a PR never fails because of today's date.
+      - name: Check the KRX closure list on fixed dates
+        run: node scripts/check-krx-calendar.mjs --self-test
+      # A manual build of main is the Play release candidate (checklist A8/A9): this year's list must be KRX-confirmed.
+      - name: Require this year's KRX closure list to be confirmed for a release build
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: node scripts/check-krx-calendar.mjs --release
       - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
         with:
           distribution: temurin

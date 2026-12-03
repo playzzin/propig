@@ -86,7 +86,7 @@ data class MarketRow(val item: WatchItem, val quote: MarketQuote?)
 /**
  * What the widget draws. [rows] are the items to show (after this widget's settings), [quotedAt] the oldest
  * receive time among the shown quotes, [stale] when that is older than [MarketLogic.STALE_MS], [open] while the
- * regular KRX session runs.
+ * regular KRX session runs and [holiday] on a weekday the exchange is closed all day ([KrxCalendar]).
  */
 data class MarketView(
     val rows: List<MarketRow>,
@@ -96,6 +96,8 @@ data class MarketView(
     val open: Boolean,
     /** The last list read came from the device cache or failed for lack of network. */
     val offline: Boolean = false,
+    /** A weekday KRX closure (설, 추석, 대체공휴일, 선거일, 연말 휴장일): shown as 휴장 instead of 장 마감. */
+    val holiday: Boolean = false,
 ) {
     val hasQuotes get() = rows.any { it.quote != null }
 }
@@ -238,17 +240,32 @@ object MarketLogic {
         val visible = snapshot.watchlist.filter { it.code !in hidden }
         val rows = (if (limit > 0) visible.take(limit) else visible).map { MarketRow(it, snapshot.quote(it.code)) }
         val quotedAt = rows.mapNotNull { it.quote?.quotedAt }.minOrNull()
-        return MarketView(rows, quotedAt, quotedAt != null && now - quotedAt > STALE_MS, snapshot.failed, isOpen(now), offline)
+        return MarketView(rows, quotedAt, quotedAt != null && now - quotedAt > STALE_MS, snapshot.failed, isOpen(now), offline,
+            isHoliday(now))
     }
 
-    /** The KRX regular session, Monday to Friday 09:00–15:30 in Seoul. Exchange holidays are not known here. */
+    /** The KRX regular session: Monday to Friday 09:00–15:30 in Seoul, except the weekday closures of [KrxCalendar]. */
     fun isOpen(now: Long): Boolean {
-        val time = Calendar.getInstance(SEOUL).apply { timeInMillis = now }
+        val time = seoul(now)
         val day = time.get(Calendar.DAY_OF_WEEK)
-        if (day == Calendar.SATURDAY || day == Calendar.SUNDAY) return false
+        if (day == Calendar.SATURDAY || day == Calendar.SUNDAY || isHoliday(now)) return false
         val minute = time.get(Calendar.HOUR_OF_DAY) * 60 + time.get(Calendar.MINUTE)
         return minute in (9 * 60) until (15 * 60 + 30)
     }
+
+    /**
+     * A weekday on which KRX is closed all day, by the Seoul date (all day long, before and after the session hours
+     * too). Weekends stay 장 마감; a year missing from [KrxCalendar] is never a holiday.
+     */
+    fun isHoliday(now: Long): Boolean {
+        val time = seoul(now)
+        val day = time.get(Calendar.DAY_OF_WEEK)
+        if (day == Calendar.SATURDAY || day == Calendar.SUNDAY) return false
+        val date = String.format(Locale.ROOT, "%04d-%02d-%02d", time.get(Calendar.YEAR), time.get(Calendar.MONTH) + 1, time.get(Calendar.DAY_OF_MONTH))
+        return KrxCalendar.isHoliday(date)
+    }
+
+    private fun seoul(now: Long) = Calendar.getInstance(SEOUL).apply { timeInMillis = now }
 
     /** Same digits as the web's `priceText` (up to two decimals, thousands separators). */
     fun price(value: Double): String = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.KOREA)).format(value)
