@@ -15,6 +15,11 @@ on:
       - 'src/app/propig/_lib/geuttunLocalData.ts'
       - 'src/app/propig/_lib/geuttunResetGuard.ts'
       - 'scripts/verify-geuttun-local-cleanup.mjs'
+      - 'src/app/propig/_lib/accountGoneSignal.ts'
+      - 'src/app/propig/_lib/deletedAccounts.ts'
+      - 'src/app/propig/account-deletion/accountDeletionClient.ts'
+      - 'scripts/verify-account-deletion-other-device.mjs'
+      - 'scripts/verify-account-deletion-other-device-emulator.mjs'
       - 'functions/src/shared/accountDeletionCatalog.ts'
       - 'functions/src/firestore.ts'
       - 'functions/package-lock.json'
@@ -36,7 +41,7 @@ jobs:
   emulator:
     name: Account deletion on emulators
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -58,5 +63,32 @@ jobs:
           npm install --global firebase-tools@15.37.0
       - name: Browser-side cleanup scope and reset generation
         run: node scripts/verify-geuttun-local-cleanup.mjs
+      - name: Deletion made on another device (signals, question, clearing, reset at start)
+        run: node scripts/verify-account-deletion-other-device.mjs
       - name: Deletion checks on emulators
         run: node scripts/run-account-deletion-emulator.mjs
+      - name: Two devices on emulators (device A deletes, device B finds it)
+        run: node scripts/run-account-deletion-emulator.mjs scripts/verify-account-deletion-other-device-emulator.mjs
+      - name: Two Chromium profiles (profile B finds a deletion made elsewhere)
+        env:
+          NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS: 'true'
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: demo-propig-local
+          NEXT_PUBLIC_FIREBASE_API_KEY: demo-key
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: demo-propig-local.firebaseapp.com
+          NEXT_PUBLIC_FIREBASE_APP_ID: demo-app
+          NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: demo-propig-local.appspot.com
+          GEUTTUN_QA_BASE_URL: http://127.0.0.1:3471
+          GEUTTUN_QA_OUT: qa-output/account-deletion-other-device
+          ACCOUNT_DELETION_PROJECT: demo-propig-local
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          npx next dev -p 3471 -H 127.0.0.1 > next-dev.log 2>&1 &
+          curl -sf -o /dev/null --retry 60 --retry-delay 5 --retry-all-errors --max-time 600 http://127.0.0.1:3471/propig/account-deletion
+          node scripts/run-account-deletion-emulator.mjs scripts/verify-account-deletion-other-device-browser.mjs
+      - name: Browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: account-deletion-other-device
+          path: qa-output/account-deletion-other-device
+          if-no-files-found: ignore

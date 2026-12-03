@@ -125,6 +125,9 @@ object TestGraph {
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }
         WidgetGraph.clock = { NOW }
+        // The native session answers "exists" unless a test says otherwise; no account starts as deleted.
+        WidgetGraph.accountCheck = { _, _ -> AccountStatus.ACTIVE }
+        DeletedAccounts.all(context).forEach { DeletedAccounts.clear(context, it.uid) }
         rechecks = 0
         WidgetGraph.marketRecheck = { rechecks++ }
         settings = FakeSettingsBackend()

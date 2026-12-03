@@ -30,7 +30,10 @@ object WidgetRepository {
     suspend fun refresh(context: Context, scopes: Set<String>, onlyInstalled: Boolean = true): Boolean {
         val app = context.applicationContext
         val store = WidgetStore(app)
-        val uid = WidgetGraph.uid(app)
+        // An account deleted on another device is not read for (docs/account-deletion-device-contract.md 2.1).
+        val uid = WidgetGraph.uid(app)?.takeIf { AccountWatch.usable(app, it) }
+        // 그뚠 데이터만 지우기 on another device: the cached copies predate it and must not keep showing the deleted data.
+        if (uid != null) checkReset(app, store, uid)
         // Every result below is stored only if this account and sign-in are still the active ones (checked under the
         // store's lock), so a slow read never reaches another account or a later sign-in of the same account.
         val session = store.session()
@@ -91,6 +94,22 @@ object WidgetRepository {
         val redraw = if (uid == null) scopes else changed + (scopes - wanted)
         WidgetUpdater.update(app, WidgetKind.affectedBy(redraw))
         return retry
+    }
+
+    /**
+     * Reads the 그뚠 reset generation before a refresh. A newer reset drops this install's copies of [uid]
+     * ([WidgetStore.applyGeuttunReset]); an unreadable generation changes nothing (a read never uploads, and the
+     * flush checks again before sending).
+     */
+    private suspend fun checkReset(app: Context, store: WidgetStore, uid: String) {
+        val resetAt = try {
+            WidgetGraph.source(app).geuttunResetAt(uid)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return
+        }
+        if (store.applyGeuttunReset(uid, resetAt)) WidgetUpdater.update(app, WidgetKind.entries.toSet())
     }
 
     fun <T> state(context: Context, scope: String, build: (uid: String, entry: CacheEntry) -> T): WidgetState<T> {
@@ -199,7 +218,8 @@ object WidgetRepository {
     suspend fun flush(context: Context): Boolean {
         val app = context.applicationContext
         val store = WidgetStore(app)
-        val uid = WidgetGraph.uid(app)
+        // A deletion found now stops the flush before anything is sent; that account's queue stays until the user answers.
+        val uid = WidgetGraph.uid(app)?.takeIf { AccountWatch.usable(app, it) }
         val source by lazy { WidgetGraph.source(app) }
         val touched = mutableSetOf<String>()
         var retry = false
@@ -222,7 +242,8 @@ object WidgetRepository {
         }
         for (action in store.allPending()) {
             if (action.uid != uid) {
-                store.remove(action.id)
+                // A deleted account's queue is never sent; it goes with the rest of its data when the user agrees.
+                if (!DeletedAccounts.isGone(app, action.uid)) store.remove(action.id)
                 continue
             }
             try {

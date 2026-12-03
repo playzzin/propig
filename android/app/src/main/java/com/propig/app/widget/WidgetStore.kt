@@ -253,8 +253,11 @@ class WidgetStore(context: Context) {
         if (seen != null && seen >= resetAt) return@synchronized false
         val queued = pending(uid).isNotEmpty() || journal(uid).isNotEmpty()
         if (seen == null && !queued) {
+            // Nothing to drop from the queue, but copies read before the reset still show the deleted data: they go,
+            // and the next read fills the widgets from the server. Copies read after it stay.
+            val stale = dropCacheBefore(uid, resetAt)
             config.edit().putLong(key, resetAt).commit()
-            return@synchronized false
+            return@synchronized stale
         }
         writeQueue(readQueue().filterNot { it.uid == uid })
         if (owner() == uid) cache.edit().clear().commit()
@@ -266,6 +269,22 @@ class WidgetStore(context: Context) {
         }
         edit.putLong(key, resetAt).commit()
         true
+    }
+
+    /** Removes [uid]'s cached values (and their notices) fetched before [resetAt]. Returns true when any went. */
+    private fun dropCacheBefore(uid: String, resetAt: Long): Boolean {
+        val edit = cache.edit()
+        var dropped = false
+        for ((name, value) in cache.all) {
+            if (!name.startsWith("cache.") || value !is String) continue
+            val entry = runCatching { CacheEntry.fromJson(JSONObject(value)) }.getOrNull() ?: continue
+            if (entry.uid == uid && entry.fetchedAt < resetAt) {
+                edit.remove(name)
+                dropped = true
+            }
+        }
+        edit.commit()
+        return dropped
     }
 
     // ---- stage 4 remote settings ------------------------------------------------------------------------------

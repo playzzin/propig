@@ -151,7 +151,27 @@ object GeuttunWidgets {
     fun forgetAccountNow(context: Context, uid: String) {
         WidgetStore(context).forgetAccount(uid)
         DeviceIdentity.forget(context, uid)
+        DeletedAccounts.clear(context, uid)
     }
+
+    /**
+     * The app's web screen found [uid] deleted on another device (docs/account-deletion-device-contract.md 3): from now
+     * on no widget write, read, settings report or push registration runs for it, before the user is asked about the
+     * local copies. The widgets redraw (로그인 필요).
+     */
+    @JvmStatic
+    fun markAccountDeleted(context: Context, uid: String?, email: String?) {
+        if (uid.isNullOrEmpty()) return
+        val app = context.applicationContext
+        DeletedAccounts.mark(app, uid, email, WidgetGraph.clock())
+        scope.launch { WidgetUpdater.update(app, WidgetKind.entries.toSet()) }
+    }
+
+    /** Accounts this install found deleted and the user has not answered about yet (JSON for the web screen). */
+    @JvmStatic
+    fun deletedAccounts(context: Context): String = org.json.JSONArray(DeletedAccounts.all(context.applicationContext).map {
+        org.json.JSONObject().put("uid", it.uid).putOpt("email", it.email).put("detectedAt", it.detectedAt)
+    }).toString()
 
     /** The native Firebase session changed (MainActivity). Redraw so a mismatched account shows 로그인 필요. */
     @JvmStatic

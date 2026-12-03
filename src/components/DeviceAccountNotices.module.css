@@ -1,0 +1,137 @@
+/* 다른 기기의 삭제 안내. 그뚠 토큰(--gt-*, data-geuttun-theme="calm")만 쓴다. */
+
+.dock {
+  position: fixed;
+  z-index: 1000;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  display: grid;
+  gap: var(--gt-space-2);
+  justify-items: end;
+  pointer-events: none;
+  font-family: var(--gt-font-sans);
+  line-height: var(--gt-line-height-relaxed);
+}
+
+.card {
+  box-sizing: border-box;
+  width: min(100%, 440px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: var(--gt-space-4);
+  border: 1px solid var(--gt-color-border-subtle);
+  border-radius: var(--gt-radius-lg);
+  color: var(--gt-color-text);
+  background: var(--gt-color-surface-raised);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 35%);
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  pointer-events: auto;
+}
+
+.title {
+  margin: var(--gt-space-1) 0 var(--gt-space-2);
+  font-size: var(--gt-font-size-md);
+  font-weight: var(--gt-font-weight-bold);
+}
+
+.text,
+.scope dd {
+  margin: 0 0 var(--gt-space-2);
+  color: var(--gt-color-text-secondary);
+}
+
+.scope {
+  margin: 0;
+}
+
+.scope dt {
+  font-weight: var(--gt-font-weight-semibold);
+}
+
+.hint {
+  margin: 0;
+  color: var(--gt-color-text-muted);
+  font-size: var(--gt-font-size-sm);
+}
+
+.attention,
+.applied,
+.error {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: var(--gt-font-size-sm);
+  font-weight: var(--gt-font-weight-semibold);
+}
+
+.attention {
+  color: var(--gt-color-status-attention);
+  background: var(--gt-color-status-attention-soft);
+}
+
+.applied {
+  color: var(--gt-color-status-applied);
+  background: var(--gt-color-status-applied-soft);
+}
+
+.error {
+  color: var(--gt-color-status-error);
+  background: var(--gt-color-status-error-soft);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gt-space-2);
+  margin-top: var(--gt-space-3);
+}
+
+.danger,
+.secondary {
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: var(--gt-radius-md);
+  font: inherit;
+  font-weight: var(--gt-font-weight-semibold);
+  cursor: pointer;
+}
+
+.danger {
+  border: 1px solid var(--gt-color-danger);
+  color: var(--gt-color-on-accent);
+  background: var(--gt-color-danger);
+}
+
+.secondary {
+  border: 1px solid var(--gt-color-border-strong);
+  color: var(--gt-color-text);
+  background: var(--gt-color-surface);
+}
+
+.danger:disabled,
+.secondary:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.danger:focus-visible,
+.secondary:focus-visible {
+  outline: 2px solid var(--gt-chrome-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .card {
+    border-color: CanvasText;
+  }
+
+  .danger,
+  .secondary {
+    border-color: ButtonText;
+  }
+}

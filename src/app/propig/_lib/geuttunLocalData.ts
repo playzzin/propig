@@ -109,3 +109,20 @@ export async function clearLocalAccountData(scope: 'account' | 'geuttun', uid: s
   }
   return { removedKeys, failed };
 }
+
+/**
+ * Whether this browser still keeps anything of [uid] in localStorage or sessionStorage: a listed 그뚠 key or any key
+ * naming the uid (what a whole-account cleanup removes), apart from the applied reset generation. IndexedDB records
+ * are not looked at.
+ */
+export function hasLocalAccountData(uid: string): boolean {
+  const { exact, prefixes } = geuttunLocalKeys(uid);
+  for (const storage of [() => localStorage, () => sessionStorage]) {
+    try {
+      if (storageKeys(storage()).some(key => !key.startsWith('geuttun-reset-seen:') && (exact.includes(key) || prefixes.some(prefix => key.startsWith(prefix)) || keyOwnedBy(key, uid)))) return true;
+    } catch {
+      // storage closed: nothing readable
+    }
+  }
+  return false;
+}

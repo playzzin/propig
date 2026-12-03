@@ -12,7 +12,7 @@
 import { clearLocalAccountData } from './geuttunLocalData';
 
 const seenKey = (uid: string) => `geuttun-reset-seen:v1:${encodeURIComponent(uid)}`;
-const inflight = new Map<string, Promise<boolean>>();
+const inflight = new Map<string, Promise<ResetCheck>>();
 
 /** Path segments of the marker document, for `doc(db, ...geuttunResetPath(uid))` in a transaction. */
 export const geuttunResetPath = (uid: string) => ['users', uid, 'accountState', 'geuttunReset'] as const;
@@ -89,26 +89,39 @@ export function assertNoNewerReset(uid: string, markerResetAt: unknown) {
  * [resetAt] (throws when the copies could not be removed). Already applied (another tab did it after this tab read its
  * queue): only [dropStale] runs, removing the edits pinned before [resetAt]; edits queued after the reset stay.
  */
-export async function discardForReset(uid: string, resetAt: number, dropStale?: (resetAt: number) => Promise<void>) {
+export async function discardForReset(uid: string, resetAt: number, dropStale?: (resetAt: number) => Promise<void>): Promise<number> {
   const seen = readSeen(uid);
   if (dropStale && seen !== null && seen >= resetAt) {
     await dropStale(resetAt);
-    return;
+    return 0;
   }
   const cleanup = await clearLocalAccountData('geuttun', uid);
   // Record the generation only when the copies are gone, so a failed cleanup is retried before any upload.
   if (cleanup.failed.length) throw new Error('그뚠 사본을 지우지 못했습니다.');
   writeSeen(uid, resetAt);
+  return cleanup.removedKeys;
 }
 
-async function check(uid: string, hasQueuedWork: () => boolean): Promise<boolean> {
+type ResetCheck = { decision: 'none' | 'record' | 'discard'; resetAt: number | null; removed: number };
+
+async function check(uid: string, hasQueuedWork: () => boolean): Promise<ResetCheck> {
   const [{ db }, { doc, getDocFromServer }] = await Promise.all([import('@/firebase/config'), import('firebase/firestore')]);
   const snapshot = await getDocFromServer(doc(db, ...geuttunResetPath(uid)));
   const resetAt = snapshot.exists() ? resetAtOf(snapshot.get('resetAt')) : null;
   const decision = resetDecision(resetAt, readSeen(uid), hasQueuedWork());
-  if (decision === 'discard' && resetAt !== null) await discardForReset(uid, resetAt);
+  let removed = 0;
+  if (decision === 'discard' && resetAt !== null) removed = await discardForReset(uid, resetAt);
   if (decision === 'record' && resetAt !== null) writeSeen(uid, resetAt);
-  return decision === 'discard';
+  return { decision, resetAt, removed };
+}
+
+/** One server read per uid at a time; callers that wait for it get its result. */
+function shared(uid: string, hasQueuedWork: () => boolean): Promise<ResetCheck> {
+  const running = inflight.get(uid);
+  if (running) return running;
+  const result = check(uid, hasQueuedWork).finally(() => inflight.delete(uid));
+  inflight.set(uid, result);
+  return result;
 }
 
 /**
@@ -117,9 +130,18 @@ async function check(uid: string, hasQueuedWork: () => boolean): Promise<boolean
  * instead of uploading blind. Reads the server on every call; concurrent callers share one read and its result.
  */
 export function applyGeuttunReset(uid: string, hasQueuedWork: () => boolean): Promise<boolean> {
-  const running = inflight.get(uid);
-  if (running) return running;
-  const result = check(uid, hasQueuedWork).finally(() => inflight.delete(uid));
-  inflight.set(uid, result);
-  return result;
+  return shared(uid, hasQueuedWork).then(result => result.decision === 'discard');
+}
+
+/**
+ * App start and sign-in (the web and the Android app's screens; not the Windows desktop documents). Any reset newer
+ * than the one this browser applied, also the first one it ever sees, removes this browser's 그뚠 copies of [uid]
+ * without asking: they mirror data the owner deleted on purpose, would keep showing it, and some screens would write
+ * it back while the account stays signed in. Copies made after an applied reset stay (the generation is recorded).
+ * Resolves the reset and the number of removed keys when copies were dropped, else null. Rejects when the marker
+ * cannot be read (the next start asks again).
+ */
+export async function applyGeuttunResetOnOpen(uid: string): Promise<{ resetAt: number; removed: number } | null> {
+  const result = await shared(uid, () => true);
+  return result.decision === 'discard' && result.resetAt !== null ? { resetAt: result.resetAt, removed: result.removed } : null;
 }

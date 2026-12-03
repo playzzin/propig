@@ -181,6 +181,27 @@ export async function finishDeviceCleanup(options: {
   return { phoneCleared, failed, signedOut, skipped };
 }
 
+/**
+ * An account deleted on another device (docs/account-deletion-device-contract.md 3, web and Android), after the user
+ * agreed: the same clearing as finishDeviceCleanup's whole-account case, with the same agreement record, so a closed
+ * tab or a killed app finishes it at the next start (resumeLocalCleanup). Nothing signs out: the deleted account's
+ * session already ended. Refused while [uid] is signed in (then it was not deleted after all).
+ */
+export async function clearDeletedAccountData(options: {
+  uid: string; android: boolean;
+  currentUid: () => string | null;
+  forgetMobile: (uid: string) => Promise<boolean>;
+  clearLocal: (scope: DeletionScope, uid: string) => Promise<{ failed: string[] }>;
+}): Promise<DeviceCleanupResult> {
+  const { uid, android, currentUid } = options;
+  if (currentUid() === uid) return { phoneCleared: null, failed: [], signedOut: false, skipped: 'account-changed' };
+  const marker = writeCleanupMarker({ scope: 'account', uid, android });
+  const phoneCleared = android ? await options.forgetMobile(uid).catch(() => false) : null;
+  const failed = (await options.clearLocal('account', uid).catch(() => ({ failed: ['localStorage'] }))).failed;
+  if (marker && !failed.length && phoneCleared !== false) removeCleanupMarker(marker);
+  return { phoneCleared, failed, signedOut: false, skipped: null };
+}
+
 // ---- unfinished device cleanup -------------------------------------------------------------------------------------
 
 // One record per agreement: `geuttun-local-cleanup:v1:<id>` = { id, scope, uid, android }. The key holds only the

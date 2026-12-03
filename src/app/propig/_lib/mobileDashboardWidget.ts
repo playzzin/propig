@@ -27,6 +27,9 @@ interface DashboardWidgetPlugin {
   // Android hosts with account deletion (docs/account-deletion-device-contract.md). Older hosts reject it.
   forgetAccount?(options: { uid: string }): Promise<{ cleared: boolean }>;
   signOutAccount?(options: { uid: string }): Promise<{ signedOut: boolean }>;
+  // Android hosts that detect a deletion made on another device (docs/account-deletion-device-contract.md 3).
+  markAccountDeleted?(options: { uid: string; email: string | null }): Promise<void>;
+  deletedAccounts?(): Promise<{ accounts: { uid: string; email: string | null; detectedAt: number }[] }>;
   // Android hosts with the 관심 종목 widget. Older hosts reject it.
   publishMarket?(options: MobileMarketSnapshot & { uid: string }): Promise<void>;
 }
@@ -216,4 +219,37 @@ export function isMissingNativeMethod(error: unknown): boolean {
   if (typeof code === 'string' && code !== '') return code === 'UNIMPLEMENTED';
   const message = error instanceof Error ? error.message : String((error as { message?: unknown } | null)?.message ?? '');
   return /\bnot implemented\b|\bunimplemented\b|\bno such method\b/i.test(message);
+}
+
+/**
+ * The account [uid] was deleted on another device: the native side stops its widget uploads, settings reports and
+ * push registration for it at once (WidgetGraph.uid skips a deleted account), before the user is asked about the
+ * local copies. Never throws; an older app has no such call and stops when its native session ends.
+ */
+export async function markMobileAccountDeleted(uid: string, email: string | null): Promise<void> {
+  if (getDashboardPlatform() !== 'android' || !uid) return;
+  try {
+    await loadPlugin();
+    if (plugin?.markAccountDeleted) await plugin.markAccountDeleted({ uid, email });
+  } catch {
+    // An older app: the native session ends at its next token refresh (USER_NOT_FOUND) and the widgets stop then.
+  }
+}
+
+/** Accounts the native side found deleted while the app was closed (a widget refresh or flush). Empty elsewhere. */
+export async function readMobileDeletedAccounts(): Promise<{ uid: string; email: string | null; detectedAt: number }[]> {
+  if (getDashboardPlatform() !== 'android') return [];
+  try {
+    await loadPlugin();
+    if (!plugin?.deletedAccounts) return [];
+    const result = await plugin.deletedAccounts();
+    return (Array.isArray(result?.accounts) ? result.accounts : []).flatMap(entry => (
+      typeof entry?.uid === 'string' && entry.uid ? [{
+        uid: entry.uid,
+        email: typeof entry.email === 'string' && entry.email ? entry.email : null,
+        detectedAt: Number.isFinite(entry.detectedAt) ? Number(entry.detectedAt) : Date.now(),
+      }] : []));
+  } catch {
+    return [];
+  }
 }

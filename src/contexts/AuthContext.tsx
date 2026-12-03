@@ -18,6 +18,22 @@ import { auth, googleProvider } from '../firebase/config';
 import { getDashboardPlatform, prepareMobileWidgetSignOut, signOutNativeAccount, syncMobileWidgetAccount } from '@/app/propig/_lib/mobileDashboardWidget';
 import { signOutBoundSession } from '@/app/propig/_lib/boundSignOut';
 import { syncAndroidDevice } from '@/lib/geuttunAndroidDevice';
+import { localFirebase } from '../firebase/browserDefaults';
+import { persistedSessionAtStart } from '../firebase/sessionSnapshot';
+import { noteAuthState, noteDeletionHandledHere, startDeviceAccountWatch } from '@/app/propig/_lib/deviceAccountWatch';
+import { isDesktopWorkspaceRoute, isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
+import { DeviceAccountNotices } from '@/components/DeviceAccountNotices';
+
+// Read before the SDK's start-up reload can drop it: a deleted account's persisted session (docs/account-deletion-device-contract.md).
+const watchDeviceAccounts = typeof window !== 'undefined' && !isWindowsDashboard && !isDesktopWorkspaceRoute(window.location.pathname);
+if (watchDeviceAccounts) {
+  startDeviceAccountWatch({
+    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? '',
+    emulatorOrigin: localFirebase ? `http://${localFirebase.host}:${localFirebase.authPort}` : null,
+    android: getDashboardPlatform() === 'android',
+    persisted: persistedSessionAtStart(process.env.NEXT_PUBLIC_FIREBASE_API_KEY),
+  });
+}
 
 type FirebaseEnv = {
   apiKey?: string;
@@ -171,6 +187,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           if (didCancel) return;
           void syncMobileWidgetAccount(user?.uid ?? null);
           syncAndroidDevice(user?.uid ?? null);
+          noteAuthState(user);
           window.clearTimeout(bootstrapTimeout);
           setCurrentUser(user);
           setError(null);
@@ -258,6 +275,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const logoutAccount = useCallback(async (uid: string): Promise<boolean> => {
     assertConfigured();
     const session = auth.currentUser?.uid === uid ? auth.currentUser : null;
+    // The deletion screen already asked about this device; its sign-out is not a deletion found elsewhere.
+    noteDeletionHandledHere(uid);
     const signedOut = await signOutBoundSession(session, () => auth.currentUser, [
       () => prepareMobileWidgetSignOut(uid),
       () => signOutNativeAuth(uid),
@@ -285,6 +304,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   return (
     <AuthContext.Provider value={value}>
       {children}
+      <DeviceAccountNotices enabled={watchDeviceAccounts} />
     </AuthContext.Provider>
   );
 };
