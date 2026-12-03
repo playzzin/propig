@@ -25,7 +25,7 @@ async function seedCompanyMenu(context, menuPlacement) {
       corp: {
         name: '그냥돼지', icon: 'building', menuPlacement: placement, trash: [],
         menu: [
-          { id: 'corp-company-intro', text: '회사소개', type: 'folder', sub: [
+          { id: 'corp-company-intro', text: '회사소개', path: '/corp/company/introduction', type: 'folder', sub: [
             { id: 'company', text: '회사소개', path: '/corp/company/introduction', type: 'link' },
             { id: 'product', text: '제품소개', path: '/corp/company/product-introduction', type: 'link' },
             { id: 'internal', text: '내부 자료', path: '/admin/internal', roles: ['admin'], type: 'link' },
@@ -145,6 +145,7 @@ try {
       await group.click();
       const dropdown = sidebar.locator('#site-navigation-submenu');
       await dropdown.waitFor({ state: 'visible' });
+      assert.equal(await dropdown.locator('a[href="/corp/company/introduction"]').count(), 1, 'duplicate parent and child destinations appear once');
       await group.focus();
       await page.keyboard.press('Tab');
       assert.ok(await dropdown.evaluate((element) => element.contains(document.activeElement)), 'Tab enters submenu');

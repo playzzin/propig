@@ -175,7 +175,7 @@ function collectMenuPaths(items: MenuItem[]): Set<string> {
     const paths = new Set<string>();
     const visit = (menuItems: MenuItem[]) => {
         menuItems.forEach((item) => {
-            if (item.path) paths.add(item.path);
+            if (item.path && item.type !== 'divider') paths.add(item.path);
             const children = (item.sub || []).filter((sub): sub is MenuItem => typeof sub !== 'string');
             visit(children);
         });
@@ -585,6 +585,7 @@ export default function Sidebar({
         });
     }
 
+    const popoverItems = popover ? getSubMenuItems(popover.parent) : [];
     const menuPopover = popover && (
         <div
             id="site-navigation-submenu"
@@ -596,7 +597,7 @@ export default function Sidebar({
                 '--top-menu-trigger-x': `${popover.left}px`,
             } as React.CSSProperties}
         >
-            {popover.parent.path ? (
+            {popover.parent.path && !collectMenuPaths(popoverItems).has(popover.parent.path) ? (
                 <Link
                     href={popover.parent.path}
                     prefetch={popover.parent.external || isDocumentMenuRoute(popover.parent.path) || isCompanyMenuRoute(popover.parent.path) ? false : null}
@@ -613,7 +614,7 @@ export default function Sidebar({
             ) : (
                 <div className="popover-header">{popover.parent.text}</div>
             )}
-            <ul className="popover-list">{renderSubMenu(getSubMenuItems(popover.parent), true)}</ul>
+            <ul className="popover-list">{renderSubMenu(popoverItems, true)}</ul>
         </div>
     );
 
