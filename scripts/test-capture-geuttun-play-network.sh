@@ -57,8 +57,8 @@ run_case blocked online works
 grep -q 'network check (before install): offline' "$work/blocked/output" || fail 'blocking works: no offline confirmation' "$work/blocked"
 grep -q '^install' "$work/blocked/log" || fail 'blocking works: the app was never installed' "$work/blocked"
 first_install=$(grep -n '^install' "$work/blocked/log" | head -1 | cut -d: -f1)
-airplane=$(grep -n 'svc wifi disable' "$work/blocked/log" | head -1 | cut -d: -f1)
-(( airplane < first_install )) || fail 'blocking works: installed before the network was cut' "$work/blocked"
+cut=$(grep -n 'svc wifi disable' "$work/blocked/log" | head -1 | cut -d: -f1)
+(( cut < first_install )) || fail 'blocking works: installed before the network was cut' "$work/blocked"
 echo 'PASS blocking works: offline confirmed, then installed'
 
 run_case leak online fails

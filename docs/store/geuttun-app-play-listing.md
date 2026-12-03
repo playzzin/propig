@@ -109,7 +109,7 @@ Play Console에는 아래 파일만 올린다. `contact-sheet.jpg`는 오너 검
    - 이 보장은 `scripts/test-capture-geuttun-play-network.sh`가 가짜 adb로 검사한다(CI `check` 작업): 차단이 되면 오프라인 확인 뒤에 설치, 차단이 안 되면 설치 전에 멈춤, 확인이 네트워크를 못 보면 설치 전에 멈춤.
    - 스크롤 막대는 시간이 지나면 사라져 실행마다 달라지므로 숨긴다. 한 줄 추가 창은 글자 커서를 숨긴다.
 2. 같은 작업이 `scripts/geuttun-play-graphics.mjs`로 문구를 얹고(1080×1920, 화면은 850px 너비로 줄여 휴대폰 틀 안에 둔다), 그래픽 이미지·아이콘·미리보기를 만든 뒤 규격 검사를 돈다. 결과는 산출물 `geuttun-play-graphics`(`play/` 완성본, `play-raw/` 원본 캡처와 위젯 단독 투명 PNG)에 있다.
-3. 저장소 이미지를 바꿀 때는 산출물의 `play/` 파일을 `docs/store/play/`에 그대로 복사해 커밋한다. 원본 캡처가 있으면 로컬에서 `node scripts/geuttun-play-graphics.mjs <play-raw 폴더> docs/store/play`로 문구만 다시 얹을 수 있다(Chrome 필요).
+3. 저장소 이미지를 바꿀 때는 산출물의 `play/` 파일을 `docs/store/play/`에 그대로 복사해 커밋한다. 지금 저장소의 이미지는 실행 [47161511189](https://github.com/playzzin/propig/actions/runs/47161511189)(커밋 `8e31d46`)의 산출물이다. 원본 캡처가 있으면 로컬에서 `node scripts/geuttun-play-graphics.mjs <play-raw 폴더> docs/store/play`로 문구만 다시 얹을 수 있다(Chrome 필요).
 
 같은 커밋에서 다시 돌리면 시각·날짜·데이터·로캘이 같아 같은 화면이 나온다. 에뮬레이터 이미지나 글꼴(Pretendard 1.3.9, jsDelivr) 버전이 바뀌면 픽셀은 조금 달라질 수 있다.
 
