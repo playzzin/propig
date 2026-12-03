@@ -394,6 +394,54 @@ try {
       }
     });
   }
+
+  await group('device removal (src/lib/geuttunDevices.ts through the app\'s wrapper): transactions that remove only the registration they read; an admin removes another account\'s device; a stale page removes nothing', async () => {
+    await useRules(rulesText);
+    globalThis.localStorage = new MemoryStorage();
+    const guard = await loadModule('src/app/propig/_lib/geuttunWriteGuard.ts', {});
+    const wrapper = await loadModule('src/lib/geuttunFirestore.ts', { '@firebase/firestore': client, '@/app/propig/_lib/geuttunWriteGuard': guard });
+    const devices = await loadModule('src/lib/geuttunDevices.ts', { 'firebase/firestore': wrapper, './geuttunTheme': { readGeuttunThemeChoice: () => null } });
+    const user = await createUser('gen-device');
+    const uid = user.uid;
+    const deviceId = 'a'.repeat(32);
+    const devicePath = `users/${uid}/devices/${deviceId}`;
+    const register = async (createdAt) => {
+      await db.doc(devicePath).set({ kind: 'android', createdAt: Timestamp.fromMillis(createdAt), lastSeenAt: Timestamp.now() });
+      await db.doc(`${devicePath}/widgets/android-1`).set({ version: 1, schemaVersion: 1 });
+      await db.doc(`${devicePath}/displays/display-0001`).set({ x: 0 });
+    };
+    guard.enablePageFence();
+    guard.pinPage(uid);
+    const owner = clientDb(uid);
+    await register(R0);
+    await devices.removeDevice(owner, uid, deviceId);
+    assert.equal((await db.doc(devicePath).get()).exists, false, 'the owner removed the device');
+    assert.equal((await db.collection(`${devicePath}/widgets`).get()).size, 0, 'and its widget copies');
+    // The device registers again between the removal's reads and its commit: the newer entry stays.
+    await register(R0 + 1);
+    const realGet = client.getDocFromServer;
+    let raced = false;
+    const racing = { ...wrapper, getDocFromServer: async (ref) => { const snapshot = await realGet(ref); if (!raced) { raced = true; await register(R0 + 2); } return snapshot; } };
+    const racingDevices = await loadModule('src/lib/geuttunDevices.ts', { 'firebase/firestore': racing, './geuttunTheme': { readGeuttunThemeChoice: () => null } });
+    await assert.rejects(racingDevices.removeDevice(owner, uid, deviceId), (error) => error.name === 'DeviceRegistrationChanged');
+    assert.equal((await db.doc(devicePath).get()).get('createdAt').toMillis(), R0 + 2, 'the newer registration stays');
+    assert.equal((await db.collection(`${devicePath}/widgets`).get()).size, 1, 'with its widget copy');
+    // An admin (who cannot read the account's reset marker) removes it.
+    const admin = (() => {
+      const clientApp = initializeClientApp({ projectId: project, apiKey: 'demo-key', appId: 'demo-app' }, randomUUID());
+      const store = client.getFirestore(clientApp, 'pppp');
+      client.connectFirestoreEmulator(store, '127.0.0.1', firestorePort, { mockUserToken: { sub: 'gen-admin-' + randomUUID(), admin: true, role: 'admin' } });
+      clients.push(clientApp);
+      return store;
+    })();
+    await setMarker(uid, R0 + 50);
+    await devices.removeDevice(admin, uid, deviceId);
+    assert.equal((await db.doc(devicePath).get()).exists, false, 'the admin removed the device');
+    // A page loaded before that reset (pinned at no reset): the marker read in the transaction refuses the removal.
+    await register(R0 + 60);
+    await assert.rejects(devices.removeDevice(owner, uid, deviceId), (error) => error.name === 'GeuttunResetPending');
+    assert.equal((await db.doc(devicePath).get()).exists, true, 'a stale page removed nothing');
+  });
 } finally {
   await useRules(rulesText).catch((error) => console.log('rules restore failed: ' + error.message));
   await Promise.all(clients.map((one) => deleteApp(one).catch(() => undefined)));

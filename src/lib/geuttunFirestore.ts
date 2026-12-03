@@ -122,11 +122,15 @@ function guardWrites<T extends object>(target: T, transaction = false): T {
           if (!uid || !pageFenceEnabled() || checked.has(uid)) return (value as (r: unknown) => unknown).call(object, ref);
           checked.add(uid);
           const marker = firestore.doc(ref.firestore, 'users', uid, 'accountState', 'geuttunReset');
+          // Only the owner reads the marker; an admin's transaction on another account (a device removal) goes on.
           const [snapshot, markerSnapshot] = await Promise.all([
             (value as (r: unknown) => Promise<firestore.DocumentSnapshot>).call(object, ref),
-            (value as (r: unknown) => Promise<firestore.DocumentSnapshot>).call(object, marker),
+            (value as (r: unknown) => Promise<firestore.DocumentSnapshot>).call(object, marker).catch((error: unknown) => {
+              if ((error as { code?: string })?.code === 'permission-denied') return null;
+              throw error;
+            }),
           ]);
-          assertMarkerForPage(uid, markerSnapshot.data()?.resetAt);
+          if (markerSnapshot) assertMarkerForPage(uid, markerSnapshot.data()?.resetAt);
           return snapshot;
         };
       }

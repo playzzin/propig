@@ -136,18 +136,33 @@ export function writeGeneration(uid: string): number {
   return (fenceOn ? pageGeneration(uid) : readSeen(uid)) ?? 0;
 }
 
+const GENERATION_SUFFIX = /_r\d+$/;
+const MAX_ID = 128;
+
+/**
+ * [id] moved into reset generation [generation] (> 0): `<id without an earlier _r<n>>_r<generation>`, at most 128
+ * characters of `A–Z a–z 0–9 _ -` when [id] is (the memo IDs 그뚠뎃 accepts, `MemoWindowTarget.IsValidId`). An ID that
+ * ends with `_r<G>` is only ever made in generation G, so it can never be an ID from before that reset.
+ */
+export function generationId(id: string, generation: number): string {
+  if (!(generation > 0)) return id;
+  const suffix = `_r${generation}`;
+  const base = id.replace(GENERATION_SUFFIX, '');
+  return base.slice(0, MAX_ID - suffix.length) + suffix;
+}
+
 /**
  * The ID a document of [uid] gets when this page writes it again from a copy (a memo's undo or import). A delete carries
  * no generation (contract 4.2 '서버의 세대 확인'), so a delete queued before a reset would remove a document that is
- * written again under its old ID after the reset. Under a reset generation G > 0 the ID therefore ends with `~r<G>`: it
- * can never be an ID from before that reset. The same copy written again in the same generation keeps one ID (two tabs
+ * written again under its old ID after the reset. [from] is the generation the copy was taken in (a memo deleted in this
+ * page), or undefined when unknown (a copy kept in this browser). In the same generation the ID stays (an undo keeps the
+ * memo other devices know); a copy from another or an unknown generation moves into this one ([generationId]: two tabs
  * importing the same copy write one document). Before any reset the ID stays as it is.
  */
-export function rewriteId(uid: string, id: string): string {
+export function rewriteId(uid: string, id: string, from?: number): string {
   const generation = writeGeneration(uid);
-  if (!(generation > 0)) return id;
-  const suffix = `~r${generation}`;
-  return id.endsWith(suffix) ? id : id + suffix;
+  if (!(generation > 0) || from === generation) return id;
+  return generationId(id, generation);
 }
 
 /**

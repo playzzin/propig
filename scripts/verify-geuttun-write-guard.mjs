@@ -303,38 +303,63 @@ wrapped = saved;
 assert.ok(caught.length >= 15, 'a wrapper that drops the fields fails this check: ' + caught.length);
 console.log(`PASS behaviour generation: setDoc (merge, mergeFields, converter), updateDoc (object, field list), addDoc, batches, transactions, the theme, presets and the tag colours carry geuttunGen + geuttunGenAt; profile, devices, push tokens, notifications and deletes do not; an unstamped wrapper is caught (${caught.length} writes)`);
 
-// A device removal (src/lib/geuttunDevices.ts removeDevice) deletes fixed IDs with SDK batches, and a delete carries no
-// reset generation: it reads its lists from the server, so offline it fails before anything is queued (a removal queued
-// before a 그뚠 reset would remove the entry the device wrote again after it). Online it removes everything.
+// A device removal (src/lib/geuttunDevices.ts removeDevice) deletes fixed IDs, and a delete carries no reset generation.
+// It must never wait in the SDK's offline queue (offline before the reads, or the connection lost after them: a
+// transaction runs only online, a batch would be queued and sent later), and on the server it deletes only the
+// registration it read (a device that registered again meanwhile, e.g. after a 그뚠 reset, stays).
 {
   const deviceWrites = [];
-  let online = false;
+  let readsOnline = false;
+  let commitOnline = false;
+  let registeredAt = 1000;
+  let registerAgainBeforeCommit = false;
   const deviceRef = (pathText) => ({ path: pathText, id: pathText.split('/').at(-1) });
-  const cached = (pathText) => ({ docs: ['a', 'b'].map((id) => ({ id, ref: deviceRef(`${pathText}/${id}`) })) });
+  const listed = (pathText) => ({ docs: ['a', 'b'].map((id) => ({ id, ref: deviceRef(`${pathText}/${id}`) })) });
+  const deviceDoc = () => ({ exists: () => true, data: () => ({ createdAt: { toMillis: () => registeredAt } }) });
+  const offline = () => Object.assign(new Error('offline'), { code: 'unavailable' });
   const deviceSdk = {
     collection: (parent, ...parts) => deviceRef([parent.path, ...parts].join('/')),
     doc: (_db, ...parts) => deviceRef(parts.join('/')),
-    getDocs: async (ref) => cached(ref.path),
-    getDocsFromServer: async (ref) => {
-      if (!online) throw Object.assign(new Error('offline'), { code: 'unavailable' });
-      return cached(ref.path);
-    },
+    getDocs: async (ref) => listed(ref.path),
+    getDocFromServer: async () => { if (!readsOnline) throw offline(); return deviceDoc(); },
+    getDocsFromServer: async (ref) => { if (!readsOnline) throw offline(); return listed(ref.path); },
     serverTimestamp: () => SERVER_TIME,
+    // A batch commits locally and waits in the queue while offline (what the code before this check did).
     writeBatch: () => {
       const batch = {
         delete(ref) { deviceWrites.push('delete ' + ref.path); return batch; },
         update(ref) { deviceWrites.push('update ' + ref.path); return batch; },
-        commit: async () => { deviceWrites.push('commit'); },
+        commit: async () => { deviceWrites.push(commitOnline ? 'commit' : 'queued'); },
       };
       return batch;
+    },
+    runTransaction: async (_db, update) => {
+      if (!commitOnline) throw offline();
+      if (registerAgainBeforeCommit) registeredAt += 1;
+      const staged = [];
+      const transaction = {
+        get: async () => deviceDoc(),
+        delete(ref) { staged.push('delete ' + ref.path); return transaction; },
+        update(ref) { staged.push('update ' + ref.path); return transaction; },
+      };
+      await update(transaction);
+      deviceWrites.push(...staged, 'commit');
     },
     deleteField: () => ({}), onSnapshot: () => () => {}, orderBy: () => ({}), query: (ref) => ref, updateDoc: async () => {},
   };
   const devices = await load('src/lib/geuttunDevices.ts', { 'firebase/firestore': deviceSdk, './geuttunTheme': { readGeuttunThemeChoice: () => null } });
-  await assert.rejects(devices.removeDevice('db', genUid, 'device1'), (error) => error.code === 'unavailable', 'offline removal fails');
-  assert.deepEqual(deviceWrites, [], 'an offline removal queues nothing');
-  online = true;
+  await assert.rejects(devices.removeDevice('db', genUid, 'device1'), (error) => error.code === 'unavailable', 'offline before the reads');
+  assert.deepEqual(deviceWrites, [], 'offline before the reads: nothing queued');
+  readsOnline = true;
+  await assert.rejects(devices.removeDevice('db', genUid, 'device1'), (error) => error.code === 'unavailable', 'the connection is lost after the reads');
+  assert.deepEqual(deviceWrites, [], 'the connection lost after the reads: nothing queued');
+  commitOnline = true;
+  registerAgainBeforeCommit = true;
+  await assert.rejects(devices.removeDevice('db', genUid, 'device1'), (error) => error.name === 'DeviceRegistrationChanged', 'registered again');
+  assert.deepEqual(deviceWrites, [], 'a device that registered again after the reads is not removed');
+  registerAgainBeforeCommit = false;
   await devices.removeDevice('db', genUid, 'device1');
   assert.ok(deviceWrites.includes(`delete users/${genUid}/devices/device1`) && deviceWrites.includes('commit'), 'online it removes the device');
-  console.log('PASS device removal reads from the server: offline nothing is queued for after a reset, online the device and its documents go');
+  assert.ok(!deviceWrites.includes('queued'));
+  console.log('PASS device removal: offline before or after the reads nothing is queued, a device that registered again stays, online the read registration goes');
 }

@@ -6,16 +6,18 @@ import {
   collection,
   deleteField,
   doc,
+  getDocFromServer,
   getDocsFromServer,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   updateDoc,
-  writeBatch,
   type DocumentData,
   type Firestore,
   type Timestamp,
+  type Transaction,
 } from 'firebase/firestore';
 import { readGeuttunThemeChoice, type GeuttunThemeChoice } from './geuttunTheme';
 
@@ -322,6 +324,21 @@ function isPermissionDenied(error: unknown): boolean {
   return (error as { code?: string }).code === 'permission-denied';
 }
 
+/** A removal stopped because the device registered again (removeDevice). */
+export class DeviceRegistrationChanged extends Error {
+  constructor() {
+    super('기기가 다시 등록되어 제거하지 않았습니다.');
+    this.name = 'DeviceRegistrationChanged';
+  }
+}
+
+/** Which registration a device document is: its creation time (a new registration writes a new one). */
+function registrationOf(snapshot: { exists(): boolean; data(): DocumentData | undefined }): string | null {
+  if (!snapshot.exists()) return null;
+  const created = snapshot.data()?.createdAt as { toMillis?: () => number } | undefined;
+  return typeof created?.toMillis === 'function' ? String(created.toMillis()) : 'unknown';
+}
+
 /**
  * Removes the device entry with its widget copies, change requests, request slots and screens.
  * Firestore keeps subcollections when a parent is deleted, so the children go explicitly.
@@ -337,24 +354,30 @@ function isPermissionDenied(error: unknown): boolean {
  * A failure part-way leaves the device and its remaining copies; running it again finishes.
  * The device creates the entry again the next time it connects with this account and then
  * uploads only the widgets it currently has.
- * The lists are read from the server, so a removal never waits in the SDK's offline queue: a removal queued before
- * a 그뚠 reset would otherwise remove the entry the device wrote again after it (a delete carries no reset generation,
- * docs/account-deletion-device-contract.md 4.2). Offline, it fails and nothing is removed.
+ * Every commit is a transaction, so nothing waits in the SDK's offline queue (a transaction runs only online), and it
+ * first reads the device in that transaction: it deletes only while the registration is the one read here (same
+ * `createdAt`). A delete carries no reset generation (docs/account-deletion-device-contract.md 4.2), so a removal that
+ * reached the server after a 그뚠 reset, or after the device registered again, would otherwise remove the newer entry;
+ * now it fails with DeviceRegistrationChanged and removes nothing more. The lists are read from the server.
  */
 export async function removeDevice(db: Firestore, uid: string, deviceId: string): Promise<void> {
   const device = doc(db, ...devicesPath(uid), deviceId);
-  const [widgets, requests, slots, displays] = await Promise.all([
+  const [current, widgets, requests, slots, displays] = await Promise.all([
+    getDocFromServer(device),
     getDocsFromServer(collection(device, 'widgets')),
     getDocsFromServer(collection(device, 'changeRequests')),
     getDocsFromServer(collection(device, 'changeSlots')),
     getDocsFromServer(collection(device, 'displays')),
   ]);
+  const registration = registrationOf(current);
+  const commit = (write: (transaction: Transaction) => void) => runTransaction(db, async transaction => {
+    if (registrationOf(await transaction.get(device)) !== registration) throw new DeviceRegistrationChanged();
+    write(transaction);
+  });
 
   const others = [...requests.docs, ...slots.docs, ...displays.docs].map(entry => entry.ref);
   for (let start = 0; start < others.length; start += BATCH_WRITE_LIMIT) {
-    const batch = writeBatch(db);
-    others.slice(start, start + BATCH_WRITE_LIMIT).forEach(ref => batch.delete(ref));
-    await batch.commit();
+    await commit(transaction => others.slice(start, start + BATCH_WRITE_LIMIT).forEach(ref => transaction.delete(ref)));
   }
 
   const copies = widgets.docs.map(entry => entry.ref);
@@ -362,21 +385,19 @@ export async function removeDevice(db: Firestore, uid: string, deviceId: string)
   const overflow = copies.slice(0, Math.max(0, copies.length - finalCopies));
   for (let start = 0; start < overflow.length; start += BATCH_WRITE_LIMIT - 1) {
     const chunk = overflow.slice(start, start + BATCH_WRITE_LIMIT - 1);
-    const stamped = writeBatch(db);
-    chunk.forEach(ref => stamped.delete(ref));
-    stamped.update(device, { widgetSyncAt: serverTimestamp() });
     try {
-      await stamped.commit();
+      await commit(transaction => {
+        chunk.forEach(ref => transaction.delete(ref));
+        transaction.update(device, { widgetSyncAt: serverTimestamp() });
+      });
     } catch (error) {
       if (!isPermissionDenied(error)) throw error;
-      const plain = writeBatch(db);
-      chunk.forEach(ref => plain.delete(ref));
-      await plain.commit();
+      await commit(transaction => chunk.forEach(ref => transaction.delete(ref)));
     }
   }
 
-  const batch = writeBatch(db);
-  copies.slice(overflow.length).forEach(ref => batch.delete(ref));
-  batch.delete(device);
-  await batch.commit();
+  await commit(transaction => {
+    copies.slice(overflow.length).forEach(ref => transaction.delete(ref));
+    transaction.delete(device);
+  });
 }
