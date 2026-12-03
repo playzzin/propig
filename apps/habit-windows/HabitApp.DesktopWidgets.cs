@@ -62,7 +62,7 @@ internal sealed partial class HabitApp
         }
         savePlacement.Tick += (_, _) => FlushPlacement();
         widgetVisibilityHotkey = new WidgetVisibilityHotkey(ToggleWidgetVisibility);
-        tray = new WidgetTray(ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys), IsWidgetOpen, FindOrOpen,
+        tray = new WidgetTray(ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys), IsWidgetOpen, IsWidgetHidden, FindOrOpen,
             GroupFoldAction, ToggleGroupFold, GroupVisibilityAction, ToggleWidgetVisibility, EditWidgetsFromTray, ExitApp);
         if (!startup) ShowMain();
         var createShortcut = CreateDesktopShortcut(showResult: false, preserveMissing: choices.DesktopShortcutCreated);
@@ -205,6 +205,9 @@ internal sealed partial class HabitApp
         (target.Memo == null || target.Account == firebase.Uid && WidgetWindow(target) == target.DetachedWindow);
 
     private bool IsWidgetOpen(WidgetEntry entry) => WidgetWindow(entry) != null;
+
+    private bool IsWidgetHidden(WidgetEntry entry) =>
+        WidgetWindow(entry) is ProPigWindow window && groupHiddenWidgets.Contains(window);
 
     private void SetWindowOptions(WidgetSettingsTarget target, Func<WidgetWindowOptions, WidgetWindowOptions> change)
     {
@@ -371,7 +374,7 @@ internal sealed partial class HabitApp
             size = new Size(w, h);
         var open = WidgetWindow(target);
         if (open is { IsLoaded: true } && !open.WidgetBounds.IsEmpty) size = open.WidgetBounds.Size;
-        settings.Refresh(placement, size, open != null, editingLayout);
+        settings.Refresh(placement, size, open != null, editingLayout, open != null && groupHiddenWidgets.Contains(open));
     }
 
     private void ResizeWidget(WidgetSettingsTarget target, Size requested)
@@ -427,7 +430,7 @@ internal sealed partial class HabitApp
         void RefreshActions()
         {
             (collapse.Header, collapse.IsEnabled) = GroupFoldAction();
-            foreach (var (entry, item) in entries) item.Header = entry.OpenActionLabel(IsWidgetOpen(entry));
+            foreach (var (entry, item) in entries) item.Header = entry.OpenActionLabel(IsWidgetOpen(entry), IsWidgetHidden(entry));
         }
         RefreshActions();
         widgets.SubmenuOpened += async (_, _) =>
@@ -563,7 +566,12 @@ internal sealed partial class HabitApp
         window.IsEditingLayout = editingLayout;
         window.ApplyPresentation(initial);
         ApplyWindowControlTheme(window, initial);
-        window.IsVisibleChanged += (_, _) => { if (window.IsVisible) groupHiddenWidgets.Remove(window); };
+        window.IsVisibleChanged += (_, _) =>
+        {
+            if (window.IsVisible) groupHiddenWidgets.Remove(window);
+            manager.Refresh();
+            RefreshSettings(target);
+        };
         window.LocationChanged += PlacementChanged;
         window.DpiChanged += (_, e) => PlacementChanged(window, e);
         window.SizeChanged += (_, e) => { PlacementChanged(window, e); RefreshSettings(target); };

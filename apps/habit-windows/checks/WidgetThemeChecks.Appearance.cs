@@ -139,6 +139,17 @@ internal static partial class WidgetThemeChecks
         Check(ColorOf(done.Background) == Colors.Yellow && ColorOf(done.Foreground) == Colors.Black &&
             clock.FontFamily.Source.StartsWith(FixtureFont + ",", StringComparison.OrdinalIgnoreCase),
             "Windows high contrast must override accent colors while retaining the selected font.");
+        var width = manager.Width;
+        Visuals<Expander>(manager).Single(control => Equals(control.Header, "강조색·글꼴")).IsExpanded = false;
+        manager.Width = manager.MinWidth;
+        manager.UpdateLayout();
+        var finish = Visuals<Button>(manager).Single(button => Equals(button.Content, "배치 완료"));
+        Focus(manager, finish);
+        Check(finish.IsEnabled && finish.IsKeyboardFocused && Part<Border>(finish, "FocusRing").IsVisible &&
+            ColorOf(Part<Border>(finish, "FocusRing").BorderBrush) == Colors.White,
+            "The layout action must retain a visible high-contrast keyboard focus ring at minimum width.");
+        if (capture) Capture(manager, profile, "manager-compact-high-contrast");
+        manager.Width = width;
         controller.ThemeResources.UpdateSystemColors(null);
         Check(ColorOf(done.Background) == selected, "Leaving high contrast must restore the chosen accent.");
 

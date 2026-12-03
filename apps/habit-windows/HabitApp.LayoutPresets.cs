@@ -13,7 +13,7 @@ internal sealed partial class HabitApp
 
     private FrameworkElement? starterLayout;
     private bool applyingSavedLayout;
-    private const string ShowHiddenBeforeApplying = "위젯을 모두 숨긴 상태입니다. 트레이 메뉴의 ‘숨긴 위젯 모두 표시’를 선택한 뒤 배치를 적용해 주세요.";
+    private const string ShowHiddenBeforeApplying = "숨겨진 위젯이 있습니다. 위젯 관리의 ‘숨긴 위젯 모두 표시’를 선택한 뒤 배치를 적용해 주세요.";
 
     private bool CanShowStarterLayout =>
         SessionRestored && savedLayout.OfferStarterLayout && trackedPlacements.Count == 0;

@@ -652,10 +652,37 @@ internal static partial class WidgetSessionChecks
         ProPigWindow.ToggleLayoutLockCommand.Execute(null, clock);
         Check(clock.IsLayoutLocked, "The clock must be locked before applying a group preset.");
         var locked = clock.WidgetBounds;
-        controller.ActivatePanel("main");
         var main = app.MainWindow;
+        var trayMenu = WidgetTrayMenu(controller);
+        Check(trayMenu.Items[0].Text == "위젯 관리", "The first tray command must open the shared manager.");
+        trayMenu.Items[0].PerformClick();
         main.UpdateLayout();
-        var group = Visuals<Button>(main).Single(button => Equals(button.Content, "위젯 조합 ▾"));
+        var manager = Visuals<WidgetManager>(main).Single();
+        Button ManagerButton(string text) => Visuals<Button>(manager).Single(button =>
+            (button.Content as string)?.StartsWith(text, StringComparison.Ordinal) == true && button.IsVisible);
+        Check(main.IsVisible && manager.IsVisible, "The tray must open the manager in the existing main window.");
+        Check(ManagerButton("저장한 배치").IsEnabled, "The manager provides direct access to saved layouts.");
+        string status = "열린 위젯 1개 · 전체 숨김";
+        var clockLabel = WidgetEntry.ById("clock")!.Label;
+        ClickButton(ManagerButton("열린 위젯 모두 숨기기"));
+        Check(!clock.IsVisible && Visuals<TextBlock>(manager).Any(text => text.Text == status && text.IsVisible) &&
+            NamedButton(manager, clockLabel + " 다시 표시").IsVisible,
+            "Group hiding must update the manager while preserving the open window.");
+        var trayWidgets = WidgetTrayMenu(controller).Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Single(item => item.Text == "위젯");
+        Check(trayWidgets.DropDownItems.OfType<System.Windows.Forms.ToolStripMenuItem>().Any(item =>
+            item.Text == clockLabel + " · 숨김 · 다시 표시"), "The tray reflects the actual hidden window.");
+        ClickButton(NamedButton(manager, clockLabel + " 다시 표시"));
+        Check(clock.IsVisible && !Visuals<TextBlock>(manager).Any(text => text.Text == status && text.IsVisible),
+            "Showing one hidden widget restores the same HWND and clears the group indicator when it was the last hidden one.");
+        var originalWidth = main.Width;
+        main.Width = main.MinWidth;
+        main.UpdateLayout();
+        var close = NamedButton(manager, clockLabel + " 닫기");
+        Check(close.IsVisible && close.IsEnabled && close.Focusable && close.ActualWidth > 0 &&
+            close.TransformToAncestor(main).TransformBounds(new Rect(close.RenderSize)).Right <= main.ActualWidth,
+            "The direct close action stays visible, named and keyboard focusable at the minimum manager width.");
+        main.Width = originalWidth;
+        var group = ManagerButton("위젯 조합");
         void Apply(string label)
         {
             var item = group.ContextMenu!.Items.OfType<MenuItem>().Single(choice => ((string)choice.Header).StartsWith(label));
@@ -678,7 +705,10 @@ internal static partial class WidgetSessionChecks
         var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
         Check(new[] { "clock", "memo", "todo", "system", "dock" }.All(id => layout.GuestWidgets.Contains(id) &&
             layout.Placement(id).MonitorAnchor is { IsValid: true }), "Both combinations save their windows and monitor anchors.");
-        Console.WriteLine("PASS manager coding and monitoring presets, locked and unrelated HWNDs, native-only monitoring and saved anchors.");
+        ClickButton(NamedButton(manager, clockLabel + " 닫기"));
+        Check(!clock.IsVisible && !new WidgetLayoutStore(directory, null).ReadOrUpdate().GuestWidgets.Contains("clock"),
+            "The direct close action removes the saved open window without affecting its layout options.");
+        Console.WriteLine("PASS tray manager, visible/hidden state, direct close, presets, locked and unrelated HWNDs, native-only monitoring and saved anchors.");
     }
 
     private static void ClickButton(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));

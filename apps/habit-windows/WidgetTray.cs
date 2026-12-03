@@ -11,14 +11,15 @@ internal sealed class WidgetTray : IDisposable
     private readonly Forms.NotifyIcon notification;
 
     internal WidgetTray(Action dashboard, Action manage, Func<IEnumerable<WidgetEntry>> available,
-        Func<WidgetEntry, bool> isOpen, Action<WidgetEntry> findOrOpen, Func<(string Label, bool Enabled)> groupFoldAction,
+        Func<WidgetEntry, bool> isOpen, Func<WidgetEntry, bool> isHidden, Action<WidgetEntry> findOrOpen,
+        Func<(string Label, bool Enabled)> groupFoldAction,
         Action toggleGroupFold, Func<(string Label, bool Enabled)> groupVisibilityAction, Action toggleVisibility,
         Action editWidgets, Action exit)
     {
         using var stream = Application.GetResourceStream(ProPigWindow.IconResource).Stream;
         using var source = new Icon(stream);
         icon = (Icon)source.Clone();
-        menu.Items.Add("위젯 관리…", null, (_, _) => manage());
+        menu.Items.Add("위젯 관리", null, (_, _) => manage());
         menu.Items.Add("위젯 편집…", null, (_, _) => editWidgets());
         menu.Items.Add("대시보드", null, (_, _) => dashboard());
         var widgets = new Forms.ToolStripMenuItem("위젯");
@@ -35,7 +36,7 @@ internal sealed class WidgetTray : IDisposable
             foreach (var entry in available())
             {
                 var open = isOpen(entry);
-                var option = new Forms.ToolStripMenuItem(entry.OpenActionLabel(open)) { Checked = open };
+                var option = new Forms.ToolStripMenuItem(entry.OpenActionLabel(open, isHidden(entry))) { Checked = open };
                 option.Click += (_, _) => findOrOpen(entry);
                 widgets.DropDownItems.Add(option);
             }

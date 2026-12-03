@@ -198,7 +198,7 @@ internal sealed partial class HabitApp
         this.createWidgetSession = createWidgetSession ?? firebase.CreateWorkspaceSessionAsync;
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, UpdateDevice, ActivatePanel, lifetime.Token);
-        manager = new WidgetManager(() => SessionRestored ? WidgetEntry.All.Concat(managedNotes.Keys) : [], IsWidgetOpen,
+        manager = new WidgetManager(() => SessionRestored ? WidgetEntry.All.Concat(managedNotes.Keys) : [], IsWidgetOpen, IsWidgetHidden,
             entry => entry.CanOpen(firebase.Uid), FindOrOpen, CloseManagedWidget,
             entry => savedLayout.FindPlacement(entry.Id)?.Window.AlwaysOnTop == true,
             entry => SetWindowOptions(ManagerTarget(entry), options => options with { AlwaysOnTop = !options.AlwaysOnTop }),
@@ -206,7 +206,8 @@ internal sealed partial class HabitApp
             entry => WidgetWindow(entry) is ProPigWindow { IsWidgetCollapsed: true },
             entry => { if (WidgetWindow(entry) is ProPigWindow window) { window.SetWidgetCollapsed(false); FindOrOpen(entry); } },
             BeginLayoutEdit, FinishLayoutEdit, entry => managedNotes.GetValueOrDefault(entry)?.DetachedWindow?.SurfaceName ?? entry.Label,
-            entry => ManagedMemoEditor(entry)?.MemoState.Warning, OpenManagedMemoRecovery, GroupFoldAction, ToggleGroupFold, ApplyWidgetPreset);
+            entry => ManagedMemoEditor(entry)?.MemoState.Warning, OpenManagedMemoRecovery, GroupFoldAction, ToggleGroupFold,
+            GroupVisibilityAction, ToggleWidgetVisibility, ShowSavedLayouts, ApplyWidgetPreset);
         manager.IsVisibleChanged += (_, _) => { if (!manager.IsVisible) FinishLayoutEdit(false); };
         main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);
