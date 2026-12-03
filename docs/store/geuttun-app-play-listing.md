@@ -87,7 +87,7 @@ Play 요구: 휴대폰 스크린샷 2~8장(각 변 320~3840px, 긴 변이 짧은
 | 시계·날씨 `clock` | ● | ○ | ○ | ● 시간별 예보 | 둘 다 |
 | 관심 종목 `market` | ○ | ○ | ● 대표 | ○ | 둘 다 |
 
-●는 Play 스크린샷에 쓰는 캡처, ○는 검수용으로만 둔다. 40장 전부를 Play에 올리지 않는다. 오늘 습관 위젯은 은퇴했다(습관은 오늘 요약에서 본다, `docs/geuttun-android-widgets.md` ‘은퇴한 위젯’).
+●는 Play 스크린샷에 쓰는 캡처, ○는 검수용으로만 둔다. 40장 전부를 Play에 올리지 않는다. 오늘 습관 위젯은 은퇴했다(습관은 오늘 요약에서 본다, `docs/geuttun-android-widgets.md` ‘은퇴한 위젯’). 등록 정보와 스크린샷에는 넣지 않는다. 다만 `hide_from_picker`는 Android 9(API 28) 이상에서 런처가 따를 수도 있는 표시 힌트라, Android 7.0~8.1이나 힌트를 무시하는 런처에서는 선택기에 ‘오늘 습관 (제공 종료)’로 남을 수 있다(놓으면 안내만 나온다). 그래서 등록 정보에 ‘위젯 선택기에 5종만 보인다’고 쓰지 않는다.
 
 | Play 슬롯 (1080×2340, 9:19.5) | 구성 | 사용할 CI 캡처 |
 | --- | --- | --- |
@@ -193,7 +193,7 @@ Play는 새 앱과 업데이트에 ‘출시 시점의 최신 Android 버전 −
 
 | 항목 | 지금 | 근거 |
 | --- | --- | --- |
-| `versionName` | `1.2.0` | `android/app/build.gradle` (Glance 위젯 3단계에서 올림) |
+| `versionName` | `1.2.0` | `android/app/build.gradle` (Glance 위젯 3단계에서 올림). 오늘 습관 은퇴(#176) 전후 빌드가 같은 값이므로 빌드 구분에는 `versionCode`와 CI 커밋 SHA를 쓴다(점검표 Q10) |
 | `versionCode` | 환경 변수 `HABIT_ANDROID_VERSION_CODE`, 없으면 `3` | 같은 파일. CI는 저장소 변수 `vars.HABIT_ANDROID_VERSION_CODE`를 넘긴다(`.github/workflows/habit-store-build.yml`) |
 
 규칙:
