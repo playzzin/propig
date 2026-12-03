@@ -9,6 +9,7 @@
 // - applyGeuttunResetOnOpen: copies read before a reset stop showing at the next start, also on first sight.
 //   node scripts/verify-account-deletion-other-device.mjs
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +18,10 @@ import ts from 'typescript';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 async function load(file, modules = {}) {
-  const source = await readFile(path.join(root, file), 'utf8');
+  // "Before" runs of a fix: SOURCE_ROOT reads every module that exists there from another checkout (a worktree of the
+  // reviewed commit); modules it does not have come from this checkout.
+  const other = process.env.SOURCE_ROOT ? path.join(process.env.SOURCE_ROOT, file) : null;
+  const source = await readFile(other && existsSync(other) ? other : path.join(root, file), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
   const exports = {};
   new Function('require', 'exports', outputText)((name) => {
@@ -42,9 +46,10 @@ globalThis.sessionStorage = new MemoryStorage();
 const signal = await load('src/app/propig/_lib/accountGoneSignal.ts');
 const records = await load('src/app/propig/_lib/deletedAccounts.ts', { './accountGoneSignal': signal });
 const local = await load('src/app/propig/_lib/geuttunLocalData.ts');
+const local_ = local;
 const server = { marker: null, fail: false };
 const guard = await load('src/app/propig/_lib/geuttunResetGuard.ts', {
-  './geuttunLocalData': local, '@/firebase/config': { db: {} },
+  './geuttunLocalData': local, './deletedAccounts': records, '@/firebase/config': { db: {} },
   'firebase/firestore': {
     doc: (_db, ...parts) => parts.join('/'),
     async getDocFromServer() {
@@ -58,6 +63,18 @@ const client = await load('src/app/propig/account-deletion/accountDeletionClient
   './accountDeletionCatalog': { DELETION_CONFIRMATION: '삭제' }, '../_lib/mobileDashboardWidget': { getDashboardPlatform: () => 'web' },
   '../_lib/geuttunLocalData': local,
 });
+
+let failures = 0;
+/** Runs one section; a failure is reported and the next section still runs (so a run on older code shows each fix). */
+async function group(name, run) {
+  try {
+    await run();
+  } catch (error) {
+    failures += 1;
+    console.error('FAIL ' + name);
+    console.error(error?.message ?? error);
+  }
+}
 
 const NOW = Date.parse('2026-12-03T00:00:00Z');
 const uidA = 'syntheticUidA0123456789abcd';
@@ -80,7 +97,7 @@ function scripted(...answers) {
 }
 
 // ---- signals ------------------------------------------------------------------------------------------------------
-{
+await group("signals", async () => {
   assert.equal(signal.classifyRefresh(400, 'USER_NOT_FOUND'), 'deleted');
   assert.equal(signal.classifyRefresh(400, 'USER_NOT_FOUND : the user may have been deleted'), 'deleted', 'detail after the code');
   assert.equal(signal.classifyRefresh(400, 'USER_DISABLED'), 'disabled');
@@ -120,21 +137,21 @@ function scripted(...answers) {
   assert.equal(signal.credentialsOf(null), null);
   assert.equal(signal.credentialsOf({ uid: uidA, stsTokenManager: { refreshToken: 'r' } }).idTokenExpiresAt, null, 'an older record without expiry');
   console.log('PASS credentials: read from the User and the persisted record; unexpected shapes are skipped');
-}
+});
 
 // ---- question records and detection -------------------------------------------------------------------------------
-{
+await group("question records and detection", async () => {
   const store = new MemoryStorage();
   records.recordDeletedAccount(uidA, null, NOW, store);
   records.recordDeletedAccount(uidA, 'a@example.test', NOW + 5, store);
-  assert.deepEqual(records.readDeletedAccounts(store), [{ uid: uidA, email: 'a@example.test', detectedAt: NOW, keptAt: null }], 'idempotent, learns the email');
-  records.keepDeletedAccount(uidA, NOW, store);
+  assert.deepEqual(records.readDeletedAccounts(store), [{ uid: uidA, scope: 'account', email: 'a@example.test', detectedAt: NOW, keptAt: null, resetAt: null }], 'idempotent, learns the email');
+  records.keepDeletedAccount(uidA, NOW, 'account', store);
   assert.deepEqual(records.dueQuestions(records.readDeletedAccounts(store), NOW + 86_400_000), [], '[남겨 두기]: not asked the next day');
   assert.equal(records.dueQuestions(records.readDeletedAccounts(store), NOW + records.ASK_AGAIN_MS).length, 1, 'asked again after 30 days');
   records.recordDeletedAccount(uidA, null, NOW + 7, store);
   assert.equal(records.readDeletedAccounts(store)[0].keptAt, NOW, 'a repeated detection does not undo [남겨 두기]');
   store.setItem(records.DELETED_ACCOUNTS_KEY, JSON.stringify({ [uidB]: { detectedAt: NOW }, broken: 'x', '': { detectedAt: 1 } }));
-  assert.deepEqual(records.readDeletedAccounts(store), [{ uid: uidB, email: null, detectedAt: NOW, keptAt: null }], 'fields missing or broken entries are tolerated');
+  assert.deepEqual(records.readDeletedAccounts(store), [{ uid: uidB, scope: 'account', email: null, detectedAt: NOW, keptAt: null, resetAt: null }], 'fields missing or broken entries are tolerated');
   store.setItem(records.DELETED_ACCOUNTS_KEY, '{not json');
   assert.deepEqual(records.readDeletedAccounts(store), []);
   console.log('PASS question records: once per account, email learnt later, [남겨 두기] waits 30 days, broken records tolerated');
@@ -182,10 +199,10 @@ function scripted(...answers) {
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual([shown, retry.calls.length, online], [[uidA], 3, null], 'decided on the third answer, then the watch stops');
   console.log('PASS detection: a deletion stops uploads first and asks once; a session that comes back, offline, server errors and disabled accounts never ask; retried while unknown');
-}
+});
 
 // ---- clearing after the user agreed -------------------------------------------------------------------------------
-{
+await group("clearing after the user agreed", async () => {
   const enc = encodeURIComponent;
   const fill = () => {
     const storage = new MemoryStorage();
@@ -197,7 +214,7 @@ function scripted(...answers) {
     return storage;
   };
   globalThis.localStorage = fill();
-  assert.equal(local.hasLocalAccountData(uidA), true);
+  assert.equal(await local.hasLocalAccountData(uidA), true);
   let current = null;
   const phone = [];
   let result = await client.clearDeletedAccountData({
@@ -205,20 +222,20 @@ function scripted(...answers) {
     forgetMobile: async (uid) => { phone.push(uid); return true; }, clearLocal: local.clearLocalAccountData,
   });
   assert.deepEqual([result.failed, result.phoneCleared, phone], [[], true, [uidA]]);
-  assert.equal(local.hasLocalAccountData(uidA), false, 'nothing of A left');
+  assert.equal(await local.hasLocalAccountData(uidA), false, 'nothing of A left');
   assert.deepEqual(globalThis.localStorage.keys(), [`geuttun-todo:v1:${enc(uidB)}:tasks`, `propig:storyboard-planning-presets:v1:${enc(uidB)}`, 'propig:widget-layout:v1', `sticky_notes:v1:${uidB}`].sort(), 'B and shared settings stay; no agreement record left');
 
   globalThis.localStorage = fill();
   globalThis.localStorage.removeItem(`sticky_notes:v1:${uidA}`);
   globalThis.localStorage.removeItem(`geuttun-todo:v1:${enc(uidA)}:tasks`);
   globalThis.localStorage.removeItem(`propig:storyboard-planning-presets:v1:${enc(uidA)}`);
-  assert.equal(local.hasLocalAccountData(uidA), false, 'the applied reset generation alone is not data worth asking about');
+  assert.equal(await local.hasLocalAccountData(uidA), false, 'the applied reset generation alone is not data worth asking about');
 
   globalThis.localStorage = fill();
   current = uidA;
   result = await client.clearDeletedAccountData({ uid: uidA, android: false, currentUid: () => current, forgetMobile: async () => true, clearLocal: local.clearLocalAccountData });
   assert.equal(result.skipped, 'account-changed', 'A is signed in: it was not deleted, nothing is cleared');
-  assert.equal(local.hasLocalAccountData(uidA), true);
+  assert.equal(await local.hasLocalAccountData(uidA), true);
 
   // The phone part fails (an older app, the app killed): the agreement stays and the next start finishes it.
   current = null;
@@ -228,33 +245,98 @@ function scripted(...answers) {
   assert.deepEqual(resumed.map(({ uid, scope }) => [uid, scope]), [[uidA, 'account']]);
   assert.deepEqual(await client.resumeLocalCleanup({ forgetMobile: async () => true, clearLocal: local.clearLocalAccountData }), [], 'done once');
   console.log("PASS clearing: only the deleted account's copies go (phone and browser); refused while that account is signed in; an unfinished clearing resumes at the next start");
-}
+});
 
 // ---- 그뚠 reset at app start --------------------------------------------------------------------------------------
-{
+await group("그뚠 reset at app start", async () => {
   const enc = encodeURIComponent;
   const timestamp = (ms) => ({ toMillis: () => ms });
-  globalThis.localStorage = new MemoryStorage();
-  globalThis.localStorage.setItem(`sticky_notes:v1:${uidA}`, 'cached before the reset');
-  globalThis.localStorage.setItem(`sticky_notes:v1:${uidB}`, 'other account');
+  const held = (uid, at, key) => `geuttun-held:v1:${enc(uid)}:${at}:${key}`;
+  const store = new MemoryStorage();
+  globalThis.localStorage = store;
+  // Server caches, things only this browser has, things kept in place, and another account.
+  const caches = [`geuttun-todo:v1:${enc(uidA)}:tasks`, `propig:installed-apps:v1:user:${enc(uidA)}`, `sticky_notes:tag_colors:v1:${uidA}`, `propig:calculator:${uidA}:v1`];
+  const local = {
+    [`sticky_notes:v1:${uidA}`]: 'memo store (feeds an import into an empty server)',
+    [`sticky_notes:v1:${uidA}:recovery`]: 'recovery copy',
+    [`geuttun-memo-draft:v1:${enc(uidA)}:m1`]: 'draft',
+    [`geuttun-local-memo:v1:account:${enc(uidA)}:m2`]: JSON.stringify({ pending: true, resetGen: null }),
+    [`geuttun-local-memo:v1:account:${enc(uidA)}:m3`]: JSON.stringify({ pending: false, conflict: true }),
+  };
+  const syncedRow = `geuttun-local-memo:v1:account:${enc(uidA)}:m4`;
+  const inPlace = [`propig:doodle-pad:${uidA}:v1`, `propig-smart-memo:v1:${uidA}`, `geuttun.device.android.${uidA}`];
+  for (const key of caches) store.setItem(key, 'server copy');
+  for (const [key, value] of Object.entries(local)) store.setItem(key, value);
+  store.setItem(syncedRow, JSON.stringify({ pending: false, conflict: false }));
+  for (const key of inPlace) store.setItem(key, 'device only');
+  store.setItem(`sticky_notes:v1:${uidB}`, 'other account');
   server.marker = { resetAt: timestamp(NOW) };
-  const applied = await guard.applyGeuttunResetOnOpen(uidA);
-  assert.deepEqual(applied, { resetAt: NOW, removed: 1 }, 'first sight with nothing queued: the copies still go');
-  assert.equal(globalThis.localStorage.getItem(`sticky_notes:v1:${uidA}`), null);
-  assert.equal(globalThis.localStorage.getItem(`sticky_notes:v1:${uidB}`), 'other account');
-  assert.equal(guard.readSeen(uidA), NOW);
 
-  globalThis.localStorage.setItem(`sticky_notes:v1:${uidA}`, 'written after the reset');
+  const applied = await guard.applyGeuttunResetOnOpen(uidA);
+  assert.deepEqual(applied, { resetAt: NOW, removed: caches.length + 1, held: Object.keys(local).length }, 'first sight with nothing queued: caches go, the rest is held');
+  for (const key of [...caches, syncedRow]) assert.equal(store.getItem(key), null, `${key}: a server copy is replaced without asking`);
+  for (const [key, value] of Object.entries(local)) {
+    assert.equal(store.getItem(key), null, `${key}: out of every screen and uploader`);
+    assert.equal(store.getItem(held(uidA, NOW, key)), value, `${key}: held, not deleted`);
+  }
+  for (const key of inPlace) assert.equal(store.getItem(key), 'device only', `${key}: never server data, stays`);
+  assert.equal(store.getItem(`sticky_notes:v1:${uidB}`), 'other account');
+  assert.equal(guard.readSeen(uidA), NOW);
+  const questions = records.readDeletedAccounts();
+  assert.deepEqual(questions.map(({ uid, scope, resetAt }) => [uid, scope, resetAt]), [[uidA, 'geuttun', NOW]], 'held copies ask (scope 그뚠)');
+  assert.equal(await local_.heldCount(uidA), Object.keys(local).length);
+
+  store.setItem(`sticky_notes:v1:${uidA}`, 'written after the reset');
   assert.equal(await guard.applyGeuttunResetOnOpen(uidA), null, 'applied already: newer copies stay');
-  assert.equal(globalThis.localStorage.getItem(`sticky_notes:v1:${uidA}`), 'written after the reset');
+  assert.equal(store.getItem(`sticky_notes:v1:${uidA}`), 'written after the reset');
 
   server.marker = { resetAt: timestamp(NOW + 1000) };
   server.fail = true;
   await assert.rejects(guard.applyGeuttunResetOnOpen(uidA), 'unreadable marker: nothing assumed');
-  assert.equal(globalThis.localStorage.getItem(`sticky_notes:v1:${uidA}`), 'written after the reset');
+  assert.equal(store.getItem(`sticky_notes:v1:${uidA}`), 'written after the reset');
   server.fail = false;
   const [open, journal] = await Promise.all([guard.applyGeuttunResetOnOpen(uidA), guard.applyGeuttunReset(uidA, () => false)]);
-  assert.deepEqual([open?.resetAt, journal], [NOW + 1000, true], 'a journal waiting on the start check learns its queue was dropped');
-  assert.equal(globalThis.localStorage.getItem(`geuttun-reset-seen:v1:${enc(uidA)}`), String(NOW + 1000));
-  console.log('PASS 그뚠 reset at start: copies from before a reset stop showing even on first sight; later copies, other accounts and an unreadable marker change nothing');
+  assert.deepEqual([open?.resetAt, journal], [NOW + 1000, true], 'a journal waiting on the start check learns its queue was taken out');
+  assert.equal(store.getItem(`geuttun-reset-seen:v1:${enc(uidA)}`), String(NOW + 1000));
+  assert.equal(store.getItem(held(uidA, NOW + 1000, `sticky_notes:v1:${uidA}`)), 'written after the reset', 'held under the newer reset');
+
+  // [지우기] for the 그뚠 question: only held copies go; kept-in-place and new copies stay.
+  store.setItem(`geuttun-todo:v1:${enc(uidA)}:tasks`, 'new server copy');
+  const cleared = await client.clearHeldGeuttunData({ uid: uidA, clearHeld: local_.clearHeld, clearMobileHeld: async () => true });
+  assert.deepEqual([cleared.failed, cleared.phoneCleared], [[], true]);
+  assert.equal(await local_.heldCount(uidA), 0);
+  for (const key of inPlace) assert.equal(store.getItem(key), 'device only');
+  assert.equal(store.getItem(`geuttun-todo:v1:${enc(uidA)}:tasks`), 'new server copy');
+  const failedPhone = await client.clearHeldGeuttunData({ uid: uidA, clearHeld: local_.clearHeld, clearMobileHeld: async () => false });
+  assert.equal(failedPhone.phoneCleared, false, 'a phone that could not clear is reported (the question stays)');
+  console.log('PASS 그뚠 reset at start: server caches are replaced without asking; unsent edits, conflict and recovery copies, drafts and the memo store are held (never shown or uploaded) and asked about; device-only things, later copies and other accounts stay; [지우기] removes only what was held');
+});
+
+// ---- which questions are shown (Codex recheck of 7996509, item 3) --------------------------------------------------
+await group("which questions are shown (Codex recheck of 7996509, item 3)", async () => {
+  const store = new MemoryStorage();
+  records.recordDeletedAccount(uidA, null, NOW, store);
+  records.recordDeletedAccount(uidB, null, NOW, store);
+  records.recordGeuttunHeld('uidC', NOW, NOW, store);
+  records.recordGeuttunHeld(uidA, NOW, NOW, store);
+  const answers = { [uidA]: true, [uidB]: null, uidC: 0 };
+  const shown = await records.pickQuestions({
+    now: NOW, android: false,
+    hasData: async (uid) => (uid === uidA ? true : answers[uid]),
+    heldCount: async (uid) => answers[uid],
+  }, store);
+  assert.deepEqual(shown.map(({ uid, scope }) => [uid, scope]), [[uidA, 'account'], [uidB, 'account']],
+    'data left (A), a store that could not be read (B) keep the question; a deleted account replaces its 그뚠 question');
+  assert.deepEqual(records.readDeletedAccounts(store).map(({ uid, scope }) => `${scope}:${uid}`).sort(),
+    [`account:${uidA}`, `account:${uidB}`, `geuttun:${uidA}`].sort(), 'only the 그뚠 question with nothing held is forgotten');
+  const phone = await records.pickQuestions({ now: NOW, android: true, hasData: async () => false, heldCount: async () => 0 }, store);
+  assert.deepEqual(phone.map(({ uid }) => uid), [uidA, uidB], 'the phone always asks about a deleted account');
+  records.forgetDeletedAccount(uidA, 'account', store);
+  assert.deepEqual(records.readDeletedAccounts(store).map(({ uid }) => uid), [uidB], 'a whole-account answer also settles the 그뚠 question');
+  console.log('PASS questions: kept while data is left or a store cannot be read; forgotten only when nothing is left; a deleted account replaces its 그뚠 question');
+});
+
+if (failures) {
+  console.error(failures + ' section(s) failed');
+  process.exit(1);
 }

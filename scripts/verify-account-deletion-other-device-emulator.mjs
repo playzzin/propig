@@ -75,7 +75,7 @@ const signal = await load('src/app/propig/_lib/accountGoneSignal.ts');
 const records = await load('src/app/propig/_lib/deletedAccounts.ts', { './accountGoneSignal': signal });
 const local = await load('src/app/propig/_lib/geuttunLocalData.ts');
 const guard = await load('src/app/propig/_lib/geuttunResetGuard.ts', {
-  './geuttunLocalData': local,
+  './geuttunLocalData': local, './deletedAccounts': records,
   '@/firebase/config': { get db() { return deviceDb(); } },
   'firebase/firestore': { doc: client.doc, getDocFromServer: client.getDocFromServer },
 });
@@ -154,7 +154,7 @@ try {
     const [first, second] = await Promise.all([records.checkEndedSession(sessionB, deps), records.checkEndedSession(sessionB, deps)]);
     assert.deepEqual([first, second, stopped, shown], ['deleted', 'deleted', [owner.uid], [owner.uid]], 'found once, uploads stopped before asking');
     assert.deepEqual(records.dueQuestions(records.readDeletedAccounts(), Date.now()).map((entry) => [entry.uid, entry.email]), [[owner.uid, owner.email]]);
-    assert.equal(local.hasLocalAccountData(owner.uid), true, 'nothing removed before the answer');
+    assert.equal(await local.hasLocalAccountData(owner.uid), true, 'nothing removed before the answer');
 
     // The bystander's session on B is untouched by the check.
     const bystanderSession = await signIn(bystander);
@@ -165,7 +165,7 @@ try {
     });
     records.forgetDeletedAccount(owner.uid);
     assert.deepEqual(cleared.failed, []);
-    assert.equal(local.hasLocalAccountData(owner.uid), false);
+    assert.equal(await local.hasLocalAccountData(owner.uid), false);
     assert.deepEqual(deviceB.keys().filter((key) => key !== records.DELETED_ACCOUNTS_KEY), [...copiesOf(bystander.uid), 'propig:widget-layout:v1'].sort(), 'the bystander and shared settings stay');
     assert.deepEqual(records.readDeletedAccounts(), []);
   });
@@ -180,7 +180,7 @@ try {
     assert.deepEqual(records.readDeletedAccounts(), []);
   });
 
-  await group('그뚠 only on device A: device B, still signed in, drops its old 그뚠 copies at start and keeps everything else', async () => {
+  await group('그뚠 only on device A: device B, still signed in, replaces its server copies at start, holds what only it has, asks, and keeps everything else', async () => {
     const owner = await createUser('reset');
     const deviceB = new MemoryStorage();
     globalThis.localStorage = deviceB;
@@ -188,14 +188,20 @@ try {
     deviceB.setItem(`propig:storyboard-planning-presets:v1:${enc(owner.uid)}`, 'another product');
     deviceUid = owner.uid;
     assert.equal(await guard.applyGeuttunResetOnOpen(owner.uid), null, 'no reset yet: nothing changes');
-    assert.equal(local.hasLocalAccountData(owner.uid), true);
+    assert.equal(await local.hasLocalAccountData(owner.uid), true);
     const sessionA = await signIn(owner);
 
     await deleteOnDeviceA(sessionA, 'geuttun');
 
     const applied = await guard.applyGeuttunResetOnOpen(owner.uid);
-    assert.ok(applied && applied.removed === copiesOf(owner.uid).length, JSON.stringify(applied));
+    // geuttun-todo and the calculator are server copies (replaced); the sticky memo store is held (it would re-import).
+    assert.deepEqual(applied, { resetAt: applied?.resetAt, removed: 2, held: 1 }, JSON.stringify(applied));
     for (const key of copiesOf(owner.uid)) assert.equal(deviceB.getItem(key), null, key);
+    assert.equal(deviceB.getItem(`geuttun-held:v1:${enc(owner.uid)}:${applied.resetAt}:sticky_notes:v1:${owner.uid}`), 'copy from before', 'held, not deleted');
+    assert.deepEqual(records.readDeletedAccounts().map((entry) => [entry.uid, entry.scope]), [[owner.uid, 'geuttun']], 'the 그뚠 question is recorded');
+    const cleared = await deletionClient.clearHeldGeuttunData({ uid: owner.uid, clearHeld: local.clearHeld, clearMobileHeld: async () => true });
+    assert.deepEqual(cleared.failed, []);
+    assert.equal(await local.heldCount(owner.uid), 0, 'after the agreement nothing is held');
     assert.equal(deviceB.getItem(`propig:storyboard-planning-presets:v1:${enc(owner.uid)}`), 'another product');
     // The account still exists: B's session is fine and later copies stay.
     const sessionB = await signIn(owner);

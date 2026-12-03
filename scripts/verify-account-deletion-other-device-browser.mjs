@@ -3,7 +3,9 @@
 // profile B is signed in and keeps copies, the account is deleted elsewhere (profile A's request), then B opens the
 // app again. Whole account: B is signed out, asks once (1440px and 390px, axe WCAG 2.1 A/AA), [남겨 두기] keeps the
 // copies and is not asked again on the next start, the agreed clearing removes only that account's copies.
-// 그뚠 only: B stays signed in and its old 그뚠 copies are gone at start, with a notice.
+// IndexedDB only: the deleted account's copies live only in IndexedDB; B still asks, again after a reload, and clears.
+// 그뚠 only: B stays signed in; server copies are replaced at start; a draft and the market key are held (never shown
+// or uploaded) and asked about with scope 그뚠; with nothing held, the replaced copies are reported once.
 //
 // Runs inside scripts/run-account-deletion-emulator.mjs with ACCOUNT_DELETION_PROJECT=demo-propig-local, against a
 // dev server started with NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS=true (see scripts/verify-account-deletion-browser.mjs):
@@ -161,6 +163,41 @@ const enc = encodeURIComponent;
 const copiesOf = uid => [`sticky_notes:v1:${uid}`, `geuttun-todo:v1:${enc(uid)}:tasks`, `propig:storyboard-planning-presets:v1:${enc(uid)}`];
 const present = (page, keys) => page.evaluate(list => list.filter(key => localStorage.getItem(key) !== null), keys);
 
+/** In the page: writes [database, store, key, value] records, creating the database (version 1) as the app does. */
+async function putRecords(records) {
+  for (const [database, store, key, value] of records) {
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open(database, 1);
+      request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store); };
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const tx = request.result.transaction(store, 'readwrite');
+        tx.objectStore(store).put(value, key);
+        tx.oncomplete = () => { request.result.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+  }
+}
+
+/** In the page: the sorted keys of each [database, store] (empty when it does not exist). */
+async function listRecords(stores) {
+  const lists = [];
+  for (const [database, store] of stores) {
+    lists.push(await new Promise(resolve => {
+      const request = indexedDB.open(database);
+      request.onupgradeneeded = () => request.transaction?.abort();
+      request.onerror = () => resolve([]);
+      request.onsuccess = () => {
+        if (!request.result.objectStoreNames.contains(store)) { request.result.close(); resolve([]); return; }
+        const keys = request.result.transaction(store).objectStore(store).getAllKeys();
+        keys.onsuccess = () => { request.result.close(); resolve(keys.result.map(String).sort()); };
+      };
+    }));
+  }
+  return lists;
+}
+
 try {
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     const owner = await syntheticUser(`other-whole-${width}`);
@@ -206,37 +243,105 @@ try {
   }
   console.log('PASS whole account deleted elsewhere: profile B finds it at its next start, signs out, asks once (1440px and 390px, axe clean); [남겨 두기] keeps and does not ask again; [지우기] removes only that account');
 
-  // Two profiles signed in as the same account; the second keeps the account while the first is deleted? No: the same
-  // account in both. Profile C is a different account in the same browser profile as B: its copies stay.
+  // Codex recheck of 7996509 (item 3): a browser that keeps the deleted account only in IndexedDB (todo journal and
+  // market connection, no localStorage key) still asks, keeps asking after a reload, and clears both on [지우기].
+  const idbOnly = await syntheticUser('other-idb-only');
+  {
+    const { context, page, errors } = await profile(1440, 900);
+    await open(page);
+    await signIn(page, idbOnly);
+    await page.evaluate(uid => {
+      for (const key of Object.keys(localStorage)) if (key.includes(uid) || key.includes(encodeURIComponent(uid))) localStorage.removeItem(key);
+    }, idbOnly.uid);
+    await page.evaluate(putRecords, [
+      ['geuttun-desktop-todos', 'owners', `account:${idbOnly.uid}`, { version: 1, pending: [{ sequence: 1 }], conflicts: [] }],
+      ['geuttun-market', 'connections', `user:${idbOnly.uid}`, { pending: 'synthetic' }],
+      ['geuttun-market', 'connections', 'user:someone-else', { pending: 'synthetic' }],
+    ]);
+
+    await deleteElsewhere(idbOnly, 'account');
+    await open(page);
+    const question = page.getByRole('region', { name: '삭제된 계정의 데이터가 이 브라우저에 남아 있습니다' });
+    await question.waitFor({ timeout: 60_000 });
+    await open(page); // not answered: asked again at the next start
+    await question.waitFor({ timeout: 60_000 });
+    await question.getByRole('button', { name: '이 브라우저에서 지우기' }).click();
+    await page.getByText('삭제된 계정의 데이터를 이 브라우저에서 지웠습니다.').waitFor({ timeout: 30_000 });
+    assert.deepEqual(await page.evaluate(listRecords, [['geuttun-desktop-todos', 'owners'], ['geuttun-market', 'connections']]),
+      [[], ['user:someone-else']], 'only the deleted account\'s records went');
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log('PASS IndexedDB only: a deleted account kept only in IndexedDB is asked about, again after a reload, and cleared on agreement');
+
+  // 그뚠 only, something only this browser has: held (never shown or uploaded) and asked about with scope 그뚠.
   const owner = await syntheticUser('other-geuttun');
   const other = await syntheticUser('other-geuttun-bystander');
   {
     const { context, page, errors } = await profile(1440, 900);
     await open(page);
     await signIn(page, owner);
-    const keep = [`propig:storyboard-planning-presets:v1:${enc(owner.uid)}`, ...copiesOf(other.uid).slice(0, 2)];
-    const old = copiesOf(owner.uid).slice(0, 2);
+    const keep = [`propig:storyboard-planning-presets:v1:${enc(owner.uid)}`, ...copiesOf(other.uid).slice(0, 2), `propig:doodle-pad:${owner.uid}:v1`];
+    const draft = `geuttun-memo-draft:v1:${enc(owner.uid)}:m1`;
+    const cache = `geuttun-todo:v1:${enc(owner.uid)}:tasks`;
     await page.waitForTimeout(3000); // the start check (no reset yet) has run
-    await page.evaluate(keys => { for (const key of keys) localStorage.setItem(key, 'synthetic'); }, [...old, ...keep]);
+    await page.evaluate(keys => { for (const key of keys) localStorage.setItem(key, 'synthetic'); }, [draft, cache, ...keep]);
+    await page.evaluate(putRecords, [['geuttun-market', 'connections', `user:${owner.uid}`, { pending: 'synthetic' }]]);
 
     await deleteElsewhere(owner, 'geuttun');
     await open(page);
 
-    const notice = page.getByRole('status').filter({ hasText: '그뚠 사본 지움' });
-    await notice.waitFor({ timeout: 60_000 });
-    await audit(page, 'geuttun-reset-1440');
-    assert.deepEqual(await present(page, old), [], 'the old 그뚠 copies are gone');
-    assert.deepEqual((await present(page, keep)).sort(), [...keep].sort(), 'another product and another account stay');
+    const question = page.getByRole('region', { name: '그뚠 데이터를 지우기 전의 기록이 이 브라우저에 남아 있습니다' });
+    await question.waitFor({ timeout: 60_000 });
+    await audit(page, 'geuttun-held-1440');
+    assert.deepEqual(await present(page, [draft, cache]), [], 'out of every screen: the draft is held, the server copy replaced');
+    const held = await page.evaluate(uid => Object.keys(localStorage).filter(key => key.startsWith(`geuttun-held:v1:${encodeURIComponent(uid)}:`)), owner.uid);
+    // The app's own memo store of this account (written after sign-in) is held too.
+    assert.ok(held.some(key => key.endsWith(`:${draft}`)), `the draft is held, not deleted: ${JSON.stringify(held)}`);
+    assert.deepEqual((await page.evaluate(listRecords, [['geuttun-market', 'connections']]))[0].map(key => key.replace(/^held:v1:\d+:/, 'held:')),
+      [`held:user:${owner.uid}`], 'the market key is held');
+    assert.deepEqual((await present(page, keep)).sort(), [...keep].sort(), 'another product, another account and the doodle pad stay');
     assert.ok(await page.locator('.auth-profile-btn').isVisible(), 'still signed in');
-    await notice.getByRole('button', { name: '닫기' }).click();
+
+    await question.getByRole('button', { name: '남겨 두기' }).click();
+    await question.waitFor({ state: 'detached', timeout: 10_000 });
     await open(page);
     await page.waitForTimeout(4000);
-    assert.equal(await page.getByRole('status').filter({ hasText: '그뚠 사본 지움' }).count(), 0, 'said once');
+    assert.equal(await page.getByRole('region', { name: /그뚠 데이터를 지우기 전의 기록/ }).count(), 0, '[남겨 두기]: not asked again at the next start');
+    assert.equal(await page.evaluate(uid => Object.keys(localStorage).filter(key => key.startsWith(`geuttun-held:v1:${encodeURIComponent(uid)}:`)).length, owner.uid), held.length, 'kept');
     assert.ok(await auth.getUser(owner.uid), 'account kept');
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('PASS 그뚠 only deleted elsewhere: profile B stays signed in, drops its old 그뚠 copies at the next start and says so once; other products and accounts stay');
+  console.log('PASS 그뚠 only, held: the server copy is replaced, the draft and market key are held and asked about (scope 그뚠, axe clean); [남겨 두기] keeps them and does not ask again; still signed in');
+
+  // 그뚠 only, nothing only this browser has: server copies are replaced and that is said once (no question).
+  const cachesOnly = await syntheticUser('other-geuttun-caches');
+  await db.collection('users').doc(cachesOnly.uid).collection('stickyNotes').doc('n1').delete(); // no memos: an empty memo store is a cache
+  {
+    const { context, page, errors } = await profile(390, 844);
+    await open(page);
+    await signIn(page, cachesOnly);
+    const caches = [`geuttun-todo:v1:${enc(cachesOnly.uid)}:tasks`, `propig:calculator:${cachesOnly.uid}:v1`];
+    await page.waitForTimeout(3000);
+    await page.evaluate(keys => { for (const key of keys) localStorage.setItem(key, 'synthetic'); }, caches);
+
+    await deleteElsewhere(cachesOnly, 'geuttun');
+    await open(page);
+
+    const notice = page.getByRole('status').filter({ hasText: '그뚠 사본 새로 고침' });
+    await notice.waitFor({ timeout: 60_000 });
+    await audit(page, 'geuttun-caches-390');
+    assert.deepEqual(await present(page, caches), [], 'server copies replaced');
+    assert.equal(await page.getByRole('region', { name: /그뚠 데이터를 지우기 전의 기록/ }).count(), 0, 'nothing held: no question');
+    await notice.getByRole('button', { name: '닫기' }).click();
+    await open(page);
+    await page.waitForTimeout(4000);
+    assert.equal(await page.getByRole('status').filter({ hasText: '그뚠 사본 새로 고침' }).count(), 0, 'said once');
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log('PASS 그뚠 only, caches only: server copies are replaced without asking and that is said once (390px, axe clean)');
 } finally {
   await browser.close();
 }

@@ -130,7 +130,7 @@ class AccountDeletionTest {
 
         WidgetRepository.flush(context)
         assertEquals("only the write sent before the reset", listOf("todo:t1:2026-12-02:true"), source.writes)
-        assertTrue("the older write is dropped, not kept for later", store.pending("uid-a").isEmpty())
+        assertTrue("the older write leaves the queue (held, never sent)", store.pending("uid-a").isEmpty())
     }
 
     /**

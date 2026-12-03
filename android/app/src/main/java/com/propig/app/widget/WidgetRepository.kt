@@ -242,8 +242,9 @@ object WidgetRepository {
         }
         for (action in store.allPending()) {
             if (action.uid != uid) {
-                // A deleted account's queue is never sent; it goes with the rest of its data when the user agrees.
-                if (!DeletedAccounts.isGone(app, action.uid)) store.remove(action.id)
+                // Another (or a deleted) account's write is never sent here and never deleted without that account's
+                // cleanup: it stays bound to its uid (released) until that account signs in again or is cleared.
+                store.releaseAction(action)
                 continue
             }
             try {

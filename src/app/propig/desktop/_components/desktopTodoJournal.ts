@@ -4,9 +4,10 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SnapshotMetadata } from 'firebase/firestore';
 import { auth, ensureFirestorePersistence } from '@/firebase/config';
 import {
-  applyGeuttunReset, assertQueuedGeneration, discardForReset, geuttunResetPath, GeuttunResetPending, predatesReset,
+  applyGeuttunReset, assertQueuedGeneration, holdForResetGuard, geuttunResetPath, GeuttunResetPending, predatesReset,
   queuedResetGeneration,
 } from '../../_lib/geuttunResetGuard';
+import { heldRecordKey } from '../../_lib/geuttunLocalData';
 import {
   readTodoWidgetCache, setTodoWidgetCacheRevoked, todoWidgetCacheRevoked, todoListService,
   type DesktopTodoChange, type DesktopTodoResult, type TodoCategoryOption, type TodoTask,
@@ -114,6 +115,41 @@ async function access(uid: string | null, update?: (state: Journal) => boolean):
       }
     };
   });
+}
+
+/**
+ * Moves the changes and conflicts pinned before [resetAt] out of [uid]'s journal into its held record (geuttunLocalData
+ * heldRecordKey), in one transaction: never replayed, kept until the user answers the 그뚠 question.
+ */
+async function holdBeforeReset(uid: string, resetAt: number): Promise<number> {
+  const db = await database(), key = ownerKey(uid), target = heldRecordKey(resetAt, key);
+  const held = await new Promise<number>((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite', { durability: 'strict' });
+    const store = tx.objectStore(storeName);
+    let moved = 0;
+    const read = store.get(key);
+    read.onsuccess = () => {
+      const state = read.result as Journal | undefined;
+      if (!state || !Array.isArray(state.pending) || !Array.isArray(state.conflicts)) return;
+      const pending = state.pending.filter(entry => predatesReset(entry.resetGen, resetAt));
+      const conflicts = state.conflicts.filter(entry => predatesReset(entry.resetGen, resetAt));
+      moved = pending.length + conflicts.length;
+      if (!moved) return;
+      const previous = store.get(target);
+      previous.onsuccess = () => {
+        const kept = (previous.result as Journal | undefined) ?? { ...state, pending: [], conflicts: [] };
+        store.put({ ...kept, pending: [...kept.pending, ...pending], conflicts: [...kept.conflicts, ...conflicts] }, target);
+        state.pending = state.pending.filter(entry => !pending.includes(entry));
+        state.conflicts = state.conflicts.filter(entry => !conflicts.includes(entry));
+        state.revision++;
+        store.put(state, key);
+      };
+    };
+    tx.oncomplete = () => resolve(moved);
+    tx.onabort = () => reject(tx.error ?? new Error('할 일을 이 PC에 저장하지 못했습니다.'));
+  });
+  if (held) window.dispatchEvent(new CustomEvent(eventName, { detail: key }));
+  return held;
 }
 
 function apply(lists: Lists, change: DesktopTodoChange) {
@@ -275,13 +311,9 @@ function startSync(uid: string, signal: AbortSignal, report: (connection: Connec
             { path: geuttunResetPath(uid), assert: resetAt => assertQueuedGeneration(uid, resetAt, next.resetGen) });
         } catch (error) {
           if (!(error instanceof GeuttunResetPending)) throw error;
-          // Applied already in another window: only changes pinned before the reset go; later ones stay queued.
-          await discardForReset(uid, error.resetAt, resetAt => access(uid, record => {
-            const before = record.pending.length + record.conflicts.length;
-            record.pending = record.pending.filter(entry => !predatesReset(entry.resetGen, resetAt));
-            record.conflicts = record.conflicts.filter(entry => !predatesReset(entry.resetGen, resetAt));
-            return record.pending.length + record.conflicts.length !== before;
-          }).then(() => undefined));
+          // Applied already in another window: only changes pinned before the reset leave the queue (held, never
+          // sent); later ones stay queued.
+          await holdForResetGuard(uid, error.resetAt, resetAt => holdBeforeReset(uid, resetAt));
           break;
         }
         if (!active()) break;

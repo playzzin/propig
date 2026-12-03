@@ -53,8 +53,12 @@ const firestoreStub = {
     return { exists: () => marker !== null, get: (field) => (marker ?? {})[field] };
   },
 };
+// The 그뚠 question records held copies (deletedAccounts, which reads accountGoneSignal).
+const questions = await load('src/app/propig/_lib/deletedAccounts.ts', {
+  './accountGoneSignal': await load('src/app/propig/_lib/accountGoneSignal.ts'),
+});
 const guard = await load('src/app/propig/_lib/geuttunResetGuard.ts', {
-  './geuttunLocalData': local, '@/firebase/config': { db: {} }, 'firebase/firestore': firestoreStub,
+  './geuttunLocalData': local, './deletedAccounts': questions, '@/firebase/config': { db: {} }, 'firebase/firestore': firestoreStub,
 });
 
 const uid = 'syntheticUidA0123456789abcd';
@@ -252,16 +256,17 @@ console.log('PASS reset generation: work queued before a newer reset is never up
   globalThis.localStorage.setItem('geuttun-reset-seen:v1:' + encodeURIComponent(uidG), String(resetAt)); // another tab applied it
   assert.throws(() => guard.assertQueuedGeneration(uidG, timestamp(resetAt), undefined), (error) => error.name === 'GeuttunResetPending',
     'an edit from an older version (no generation) is the oldest, not judged by the shared applied value');
-  // Refusing it must not wipe what was queued after the reset: only the stale edits go.
+  // Refusing it must not touch what was queued after the reset: only the stale edits leave the queue (held).
   const newer = `geuttun-local-memo:v1:account:${enc(uidG)}:after-reset`;
   globalThis.localStorage.setItem(newer, 'queued after the reset');
-  let dropped = null;
-  await guard.discardForReset(uidG, resetAt, async (at) => { dropped = at; });
-  assert.equal(dropped, resetAt, 'already applied: only the stale entries are dropped');
+  let heldAt = null;
+  await guard.holdForResetGuard(uidG, resetAt, async (at) => { heldAt = at; return 0; });
+  assert.equal(heldAt, resetAt, 'already applied: only the stale entries are held');
   assert.equal(globalThis.localStorage.getItem(newer), 'queued after the reset', 'a newer edit stays');
-  // Not applied yet: the full clean-up runs (a newer reset than the one recorded).
-  await guard.discardForReset(uidG, resetAt + 1000, async () => assert.fail('not applied yet: full clean-up'));
-  assert.equal(globalThis.localStorage.getItem(newer), null);
+  // Not applied yet: the copies are sorted; an unsent row is held (never deleted unasked), not left in the journal.
+  await guard.holdForResetGuard(uidG, resetAt + 1000, async () => assert.fail('not applied yet: everything is sorted'));
+  assert.equal(globalThis.localStorage.getItem(newer), null, 'out of the journal');
+  assert.equal(globalThis.localStorage.getItem(`geuttun-held:v1:${enc(uidG)}:${resetAt + 1000}:${newer}`), 'queued after the reset', 'held');
   console.log('PASS old rows and applied resets: an edit without a generation is the oldest; refusing it after another tab applied the reset keeps newer edits');
 }
 

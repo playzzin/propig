@@ -1,15 +1,17 @@
 // 그뚠 reset generation (docs/account-deletion-device-contract.md 2.2). After "그뚠 데이터만 지우기" the server
 // leaves users/{uid}/accountState/geuttunReset { resetAt }. This browser never uploads 그뚠 work queued before a
 // reset it has not applied:
-// 1. Before an upload pass, applyGeuttunReset reads the generation from the server (every time, no cache) and drops
-//    this browser's 그뚠 copies of the account when a newer reset exists. Callers that wait for the same read all get
+// 1. Before an upload pass, applyGeuttunReset reads the generation from the server (every time, no cache) and, when a
+//    newer reset exists, replaces this browser's server caches of the account and holds what only it can restore
+//    (never uploaded, kept until the user answers; holdForResetGuard). Callers that wait for the same read all get
 //    its result.
 // 2. Every queued edit carries the generation this browser had applied when the edit was queued
 //    (queuedResetGeneration). Inside each write transaction the marker is read again and compared with that pinned
 //    value (assertQueuedGeneration), never with the shared latest value: another tab may have applied a newer reset
 //    after this tab read the edit from its queue. A newer marker aborts the write (GeuttunResetPending) and the
-//    caller discards with discardForReset.
-import { clearLocalAccountData } from './geuttunLocalData';
+//    caller holds the old edits with holdForResetGuard.
+import { holdForReset, type HoldResult } from './geuttunLocalData';
+import { recordGeuttunHeld } from './deletedAccounts';
 
 const seenKey = (uid: string) => `geuttun-reset-seen:v1:${encodeURIComponent(uid)}`;
 const inflight = new Map<string, Promise<ResetCheck>>();
@@ -85,34 +87,41 @@ export function assertNoNewerReset(uid: string, markerResetAt: unknown) {
 }
 
 /**
- * A write found the reset [resetAt]. Not applied here yet: drops this browser's 그뚠 copies of [uid] and records
- * [resetAt] (throws when the copies could not be removed). Already applied (another tab did it after this tab read its
- * queue): only [dropStale] runs, removing the edits pinned before [resetAt]; edits queued after the reset stay.
+ * A write or a check found the reset [resetAt]. Nothing is uploaded from before it, and nothing only this device can
+ * restore is deleted without the user's agreement:
+ * - not applied here yet: this browser's 그뚠 copies of [uid] are sorted (holdForReset: server caches go, unsent edits,
+ *   conflict and recovery copies, drafts and the market key are held where nothing reads or uploads them), then
+ *   [resetAt] is recorded (throws when the copies could not be sorted, so the next pass tries again);
+ * - applied already (another tab did it after this tab read its queue): only [holdStale] runs, holding the edits
+ *   pinned before [resetAt]; edits queued after the reset stay.
+ * Held copies record the 그뚠 question (deletedAccounts) so the user decides about them.
  */
-export async function discardForReset(uid: string, resetAt: number, dropStale?: (resetAt: number) => Promise<void>): Promise<number> {
+export async function holdForResetGuard(uid: string, resetAt: number, holdStale?: (resetAt: number) => Promise<number>): Promise<HoldResult> {
   const seen = readSeen(uid);
-  if (dropStale && seen !== null && seen >= resetAt) {
-    await dropStale(resetAt);
-    return 0;
+  let result: HoldResult;
+  if (holdStale && seen !== null && seen >= resetAt) {
+    result = { removed: 0, held: await holdStale(resetAt), failed: [] };
+  } else {
+    result = await holdForReset(uid, resetAt);
+    // Record the generation only when the copies are sorted, so a failure is retried before any upload.
+    if (result.failed.length) throw new Error('그뚠 사본을 정리하지 못했습니다.');
+    writeSeen(uid, resetAt);
   }
-  const cleanup = await clearLocalAccountData('geuttun', uid);
-  // Record the generation only when the copies are gone, so a failed cleanup is retried before any upload.
-  if (cleanup.failed.length) throw new Error('그뚠 사본을 지우지 못했습니다.');
-  writeSeen(uid, resetAt);
-  return cleanup.removedKeys;
+  if (result.held > 0) recordGeuttunHeld(uid, resetAt, Date.now());
+  return result;
 }
 
-type ResetCheck = { decision: 'none' | 'record' | 'discard'; resetAt: number | null; removed: number };
+type ResetCheck = { decision: 'none' | 'record' | 'discard'; resetAt: number | null; removed: number; held: number };
 
 async function check(uid: string, hasQueuedWork: () => boolean): Promise<ResetCheck> {
   const [{ db }, { doc, getDocFromServer }] = await Promise.all([import('@/firebase/config'), import('firebase/firestore')]);
   const snapshot = await getDocFromServer(doc(db, ...geuttunResetPath(uid)));
   const resetAt = snapshot.exists() ? resetAtOf(snapshot.get('resetAt')) : null;
   const decision = resetDecision(resetAt, readSeen(uid), hasQueuedWork());
-  let removed = 0;
-  if (decision === 'discard' && resetAt !== null) removed = await discardForReset(uid, resetAt);
+  let sorted: HoldResult = { removed: 0, held: 0, failed: [] };
+  if (decision === 'discard' && resetAt !== null) sorted = await holdForResetGuard(uid, resetAt);
   if (decision === 'record' && resetAt !== null) writeSeen(uid, resetAt);
-  return { decision, resetAt, removed };
+  return { decision, resetAt, removed: sorted.removed, held: sorted.held };
 }
 
 /** One server read per uid at a time; callers that wait for it get its result. */
@@ -125,9 +134,9 @@ function shared(uid: string, hasQueuedWork: () => boolean): Promise<ResetCheck> 
 }
 
 /**
- * Resolves true when a newer reset was found and this browser's queued work was dropped (the caller must re-read
- * its journal and not upload what it read before). Rejects when the generation cannot be read, so callers retry
- * instead of uploading blind. Reads the server on every call; concurrent callers share one read and its result.
+ * Resolves true when a newer reset was found and this browser's queued work was taken out of its queue (held, never
+ * sent; the caller must re-read its journal and not upload what it read before). Rejects when the generation cannot be
+ * read, so callers retry instead of uploading blind. Reads the server on every call; concurrent callers share one read.
  */
 export function applyGeuttunReset(uid: string, hasQueuedWork: () => boolean): Promise<boolean> {
   return shared(uid, hasQueuedWork).then(result => result.decision === 'discard');
@@ -135,13 +144,13 @@ export function applyGeuttunReset(uid: string, hasQueuedWork: () => boolean): Pr
 
 /**
  * App start and sign-in (the web and the Android app's screens; not the Windows desktop documents). Any reset newer
- * than the one this browser applied, also the first one it ever sees, removes this browser's 그뚠 copies of [uid]
- * without asking: they mirror data the owner deleted on purpose, would keep showing it, and some screens would write
- * it back while the account stays signed in. Copies made after an applied reset stay (the generation is recorded).
- * Resolves the reset and the number of removed keys when copies were dropped, else null. Rejects when the marker
- * cannot be read (the next start asks again).
+ * than the one this browser applied, also the first one it ever sees, sorts this browser's 그뚠 copies of [uid]
+ * (holdForResetGuard): server caches are replaced without asking, what only this device can restore is held for the
+ * user's answer. Copies made after an applied reset stay. Resolves what was removed and held, or null when nothing
+ * changed. Rejects when the marker cannot be read (the next start asks again).
  */
-export async function applyGeuttunResetOnOpen(uid: string): Promise<{ resetAt: number; removed: number } | null> {
+export async function applyGeuttunResetOnOpen(uid: string): Promise<{ resetAt: number; removed: number; held: number } | null> {
   const result = await shared(uid, () => true);
-  return result.decision === 'discard' && result.resetAt !== null ? { resetAt: result.resetAt, removed: result.removed } : null;
+  return result.decision === 'discard' && result.resetAt !== null
+    ? { resetAt: result.resetAt, removed: result.removed, held: result.held } : null;
 }

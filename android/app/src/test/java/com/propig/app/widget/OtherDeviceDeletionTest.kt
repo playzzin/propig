@@ -81,13 +81,91 @@ class OtherDeviceDeletionTest {
         DeletedAccounts.mark(context, "uid-a", null, TestGraph.NOW)
         TestGraph.uid = "uid-b"
         store.setOwner("uid-b")
-        // setOwner cleared the queue of the confirmed account; put the deleted account's entry back as an older build left it.
-        store.enqueue(toggle("uid-a", "t1"))
+        // An entry of uid-a still in the active queue (as an older build left it) is released, not deleted.
+        store.enqueue(toggle("uid-a", "t2"))
 
         WidgetRepository.flush(context)
 
-        assertEquals(1, store.pending("uid-a").size)
+        assertTrue(store.pending("uid-a").isEmpty())
+        assertEquals(listOf("t1", "t2"), store.held("uid-a").map { it.action.target })
         assertTrue(source.writes.isEmpty())
+    }
+
+    /**
+     * Codex recheck of 7996509 (item 2): the deletion is found by the app's web screen. Its order is AuthContext:
+     * the session ends (syncMobileWidgetAccount(null) → setAccount(null)), then the Auth check marks the account
+     * (markAccountDeleted), then another account signs in (setAccount(uid-b)). The deleted account's unsent writes must
+     * survive all three, never be sent or shown for uid-b, and go only with that account's cleanup.
+     */
+    @Test fun theDeletedAccountsQueueSurvivesSignOutMarkAndAnotherSignIn() = runTest {
+        source.tasks += TodoTask("t1", "장보기", TestGraph.TODAY, "", "once")
+        store.enqueue(toggle("uid-a", "t1"))
+
+        GeuttunWidgets.setAccount(context, null) // the web session of uid-a ended
+        TestGraph.uid = null
+        GeuttunWidgets.markAccountDeleted(context, "uid-a", "a@example.test")
+        TestGraph.uid = "uid-b"
+        GeuttunWidgets.setAccount(context, "uid-b")
+        WidgetRepository.flush(context)
+
+        assertTrue("nothing of uid-a is sent", source.writes.isEmpty())
+        assertTrue("nothing of uid-a is queued or shown for uid-b", store.allPending().isEmpty())
+        assertEquals(listOf("t1"), store.held("uid-a").map { it.action.target })
+        GeuttunWidgets.forgetAccountNow(context, "uid-a")
+        assertTrue("the user's agreement clears it", store.held("uid-a").isEmpty())
+    }
+
+    @Test fun aSignedOutAccountsWritesReturnWhenItSignsInAgain() = runTest {
+        source.tasks += TodoTask("t1", "장보기", TestGraph.TODAY, "", "once")
+        store.enqueue(toggle("uid-a", "t1"))
+        store.setOwner(null)
+        assertTrue(store.allPending().isEmpty())
+        assertEquals(1, store.held("uid-a").size)
+
+        store.setOwner("uid-a")
+        assertFalse(WidgetRepository.flush(context))
+
+        assertEquals(listOf("todo:t1:${TestGraph.TODAY}:true"), source.writes)
+        assertTrue(store.held("uid-a").isEmpty())
+    }
+
+    /** Codex recheck of 7996509 (item 1): a 그뚠 reset holds the older writes; they are never sent and never deleted unasked. */
+    @Test fun aResetHoldsOlderWritesUntilTheUserAgrees() = runTest {
+        source.tasks += TodoTask("t1", "장보기", TestGraph.TODAY, "", "once")
+        store.enqueue(toggle("uid-a", "t1"))
+        source.resetAt = TestGraph.NOW
+
+        assertFalse(WidgetRepository.flush(context))
+
+        assertTrue(source.writes.isEmpty())
+        assertTrue(store.pending("uid-a").isEmpty())
+        val held = store.held("uid-a").single()
+        assertEquals(WidgetStore.HELD_RESET, held.reason)
+        assertEquals(TestGraph.NOW, held.resetAt)
+        val summary = JSONArray(GeuttunWidgets.heldWork(context)).getJSONObject(0)
+        assertEquals("uid-a", summary.getString("uid"))
+        assertEquals(1, summary.getInt("count"))
+        // Signing out and in again does not bring a reset-held write back.
+        store.setOwner(null)
+        store.setOwner("uid-a")
+        assertFalse(WidgetRepository.flush(context))
+        assertTrue(source.writes.isEmpty())
+        assertTrue(GeuttunWidgets.clearHeldWork(context, "uid-a"))
+        assertTrue(store.held("uid-a").isEmpty())
+        assertEquals(0, JSONArray(GeuttunWidgets.heldWork(context)).length())
+    }
+
+    @Test fun aResetDuringTheDrainHoldsTheRestOfTheOldQueue() = runTest {
+        source.tasks += TodoTask("t1", "장보기", TestGraph.TODAY, "", "once")
+        source.tasks += TodoTask("t2", "운동", TestGraph.TODAY, "", "once")
+        store.enqueue(toggle("uid-a", "t1"))
+        store.enqueue(toggle("uid-a", "t2"))
+        source.afterWrite = { source.resetAt = TestGraph.NOW; source.afterWrite = null }
+
+        WidgetRepository.flush(context)
+
+        assertEquals(listOf("todo:t1:${TestGraph.TODAY}:true"), source.writes)
+        assertEquals(listOf("t2"), store.held("uid-a").map { it.action.target })
     }
 
     @Test fun theWebScreensMarkIsListedAndForgettingClearsEverything() {

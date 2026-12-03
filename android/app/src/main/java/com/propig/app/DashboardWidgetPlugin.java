@@ -90,6 +90,20 @@ public final class DashboardWidgetPlugin extends Plugin {
         }
     }
 
+    /** Unsent widget writes a 그뚠 reset held (never sent), per account. */
+    @PluginMethod public void heldWork(PluginCall call) {
+        try {
+            call.resolve(new JSObject().put("accounts", new com.getcapacitor.JSArray(GeuttunWidgets.heldWork(getContext()))));
+        } catch (org.json.JSONException error) {
+            call.resolve(new JSObject().put("accounts", new com.getcapacitor.JSArray()));
+        }
+    }
+
+    /** The 그뚠 question's [지우기]: clears the writes held for {@code uid}. */
+    @PluginMethod public void clearHeldWork(PluginCall call) {
+        call.resolve(new JSObject().put("cleared", GeuttunWidgets.clearHeldWork(getContext(), call.getString("uid"))));
+    }
+
     private static boolean validCount(Integer done, Integer total) {
         return done != null && total != null && done >= 0 && done <= total;
     }

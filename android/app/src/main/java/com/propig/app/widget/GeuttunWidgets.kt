@@ -173,6 +173,20 @@ object GeuttunWidgets {
         org.json.JSONObject().put("uid", it.uid).putOpt("email", it.email).put("detectedAt", it.detectedAt)
     }).toString()
 
+    /** Unsent widget writes a 그뚠 reset held, per account (JSON for the web screen's 그뚠 question). */
+    @JvmStatic
+    fun heldWork(context: Context): String = org.json.JSONArray(WidgetStore(context.applicationContext).heldSummary().map { (uid, count, resetAt) ->
+        org.json.JSONObject().put("uid", uid).put("count", count).put("resetAt", resetAt)
+    }).toString()
+
+    /** The 그뚠 question's [지우기]: the held writes of [uid] go; the account, its session and newer writes stay. */
+    @JvmStatic
+    fun clearHeldWork(context: Context, uid: String?): Boolean {
+        if (uid.isNullOrEmpty()) return false
+        WidgetStore(context.applicationContext).clearHeld(uid)
+        return true
+    }
+
     /** The native Firebase session changed (MainActivity). Redraw so a mismatched account shows 로그인 필요. */
     @JvmStatic
     fun nativeAuthChanged(context: Context) {

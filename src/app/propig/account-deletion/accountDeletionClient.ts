@@ -202,6 +202,21 @@ export async function clearDeletedAccountData(options: {
   return { phoneCleared, failed, signedOut: false, skipped: null };
 }
 
+/**
+ * 그뚠 데이터만 지우기 on another device, after the user agreed: only what the reset held on this device goes (held
+ * browser copies and the phone's held widget writes). Copies made after the reset and the session stay. Not recorded
+ * for a resume: the question itself stays until this succeeds.
+ */
+export async function clearHeldGeuttunData(options: {
+  uid: string;
+  clearHeld: (uid: string) => Promise<{ failed: string[] }>;
+  clearMobileHeld: (uid: string) => Promise<boolean>;
+}): Promise<DeviceCleanupResult> {
+  const phoneCleared = await options.clearMobileHeld(options.uid).catch(() => false);
+  const failed = (await options.clearHeld(options.uid).catch(() => ({ failed: ['localStorage'] }))).failed;
+  return { phoneCleared, failed, signedOut: false, skipped: null };
+}
+
 // ---- unfinished device cleanup -------------------------------------------------------------------------------------
 
 // One record per agreement: `geuttun-local-cleanup:v1:<id>` = { id, scope, uid, android }. The key holds only the

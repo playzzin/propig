@@ -5,6 +5,15 @@
 
 type IdbRecord = { database: string; store: string; key: string };
 
+/** localStorage keys held for [uid] after a 그뚠 reset: `geuttun-held:v1:<uid>:<resetAt>:<original key>`. */
+export const heldPrefix = (uid: string) => `geuttun-held:v1:${encodeURIComponent(uid)}:`;
+const heldKey = (uid: string, resetAt: number, key: string) => `${heldPrefix(uid)}${resetAt}:${key}`;
+/** IndexedDB records held for one original key: `held:v1:<resetAt>:<original key>` in the same store. */
+const heldRecordPrefix = 'held:v1:';
+export const heldRecordKey = (resetAt: number, key: string) => `${heldRecordPrefix}${resetAt}:${key}`;
+const isHeldRecordOf = (key: string) => (name: IDBValidKey) =>
+  typeof name === 'string' && name.startsWith(heldRecordPrefix) && name.slice(heldRecordPrefix.length).replace(/^\d+:/, '') === key;
+
 /** localStorage keys and key prefixes of [uid]'s 그뚠 data in this browser. */
 export function geuttunLocalKeys(uid: string): { exact: string[]; prefixes: string[]; records: IdbRecord[] } {
   const encoded = encodeURIComponent(uid);
@@ -21,6 +30,7 @@ export function geuttunLocalKeys(uid: string): { exact: string[]; prefixes: stri
       `geuttun-local-memo:v1:account:${encoded}:`, // src/app/propig/desktop/_components/desktopMemoJournal.ts
       `geuttun-memo-draft:v1:${encoded}:`, // src/app/propig/desktop/_components/DesktopMemoWidget.tsx
       `geuttun-todo:v1:${encoded}:`, // src/services/todoListService.ts widgetCacheKey
+      heldPrefix(uid), // held after a 그뚠 reset (holdForReset) until the user answers
     ],
     records: [
       { database: 'geuttun-desktop-todos', store: 'owners', key: `account:${uid}` }, // desktopTodoJournal.ts
@@ -46,8 +56,12 @@ function storageKeys(storage: Storage): string[] {
   return Array.from({ length: storage.length }, (_, index) => storage.key(index)).filter((key): key is string => Boolean(key));
 }
 
-/** Deletes one record if its database exists; never creates a database. */
-function deleteRecord({ database, store, key }: IdbRecord): Promise<void> {
+/**
+ * Runs [work] in one transaction on [store] of [database] when both exist; never creates a database (resolves
+ * [missing] then). [done] sets the result, resolved once the transaction commits.
+ */
+function withStore<T>(database: string, store: string, mode: IDBTransactionMode,
+  work: (objects: IDBObjectStore, done: (value: T) => void) => void, missing: T): Promise<T> {
   return new Promise((resolve, reject) => {
     let created = false;
     const request = indexedDB.open(database);
@@ -56,28 +70,51 @@ function deleteRecord({ database, store, key }: IdbRecord): Promise<void> {
       created = true;
       request.transaction?.abort();
     };
-    request.onerror = () => (created ? resolve() : reject(request.error ?? new Error('open failed')));
+    request.onerror = () => (created ? resolve(missing) : reject(request.error ?? new Error('open failed')));
     request.onblocked = () => reject(new Error('blocked'));
     request.onsuccess = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(store)) {
         db.close();
-        resolve();
+        resolve(missing);
         return;
       }
-      const transaction = db.transaction(store, 'readwrite');
-      transaction.objectStore(store).delete(key);
-      transaction.oncomplete = () => { db.close(); resolve(); };
-      transaction.onerror = () => { db.close(); reject(transaction.error ?? new Error('delete failed')); };
-      transaction.onabort = () => { db.close(); reject(transaction.error ?? new Error('delete aborted')); };
+      let result = missing;
+      const transaction = db.transaction(store, mode);
+      transaction.oncomplete = () => { db.close(); resolve(result); };
+      transaction.onerror = () => { db.close(); reject(transaction.error ?? new Error('transaction failed')); };
+      transaction.onabort = () => { db.close(); reject(transaction.error ?? new Error('transaction aborted')); };
+      work(transaction.objectStore(store), value => { result = value; });
     };
   });
 }
 
+/** Keys of [record] and of its held copies in one store. */
+function recordKeys(objects: IDBObjectStore, key: string, then: (keys: IDBValidKey[]) => void) {
+  const keys = objects.getAllKeys();
+  keys.onsuccess = () => then(keys.result.filter(name => name === key || isHeldRecordOf(key)(name)));
+}
+
+/** Deletes [key] and its held copies; resolves how many records went. */
+function deleteRecord({ database, store, key }: IdbRecord): Promise<number> {
+  return withStore(database, store, 'readwrite', (objects, done) => recordKeys(objects, key, names => {
+    for (const name of names) objects.delete(name);
+    done(names.length);
+  }), 0);
+}
+
+/** How many records [key] has, held copies included (with [heldOnly], only those); null when it cannot be read. */
+function countRecord({ database, store, key }: IdbRecord, heldOnly = false): Promise<number | null> {
+  return withStore(database, store, 'readonly', (objects, done) => recordKeys(objects, key, names => {
+    done(heldOnly ? names.filter(isHeldRecordOf(key)).length : names.length);
+  }), 0).catch(() => null);
+}
+
 /**
- * Removes [uid]'s data from this browser. 그뚠 only: the keys and records of [geuttunLocalKeys]. Whole account:
- * those, plus every other key that names the uid (per-account keys of other products). Other accounts', guests'
- * and device settings stay. Reports what could not be removed instead of claiming success.
+ * Removes [uid]'s data from this browser. 그뚠 only: the keys and records of [geuttunLocalKeys] and what a reset held.
+ * Whole account: those, plus every other key that names the uid (per-account keys of other products). Other
+ * accounts', guests' and device settings stay. [removedKeys] counts localStorage keys and IndexedDB records. Reports
+ * what could not be removed instead of claiming success.
  */
 export async function clearLocalAccountData(scope: 'account' | 'geuttun', uid: string): Promise<LocalCleanup> {
   const { exact, prefixes, records } = geuttunLocalKeys(uid);
@@ -101,7 +138,7 @@ export async function clearLocalAccountData(scope: 'account' | 'geuttun', uid: s
   if (typeof indexedDB !== 'undefined') {
     for (const record of records) {
       try {
-        await deleteRecord(record);
+        removedKeys += await deleteRecord(record);
       } catch {
         failed.push(`${record.database}/${record.store}`);
       }
@@ -110,19 +147,211 @@ export async function clearLocalAccountData(scope: 'account' | 'geuttun', uid: s
   return { removedKeys, failed };
 }
 
+// ---- after a 그뚠 reset: server copies go, what only this device can restore is held -------------------------------
+//
+// A reset (그뚠 데이터만 지우기 on another device) removed the server data. This browser then sorts [uid]'s copies:
+// - display caches of server data are removed without asking (the next read fills them from the server);
+// - what only this device can restore (unsent edits, conflict and recovery copies, drafts, the market connection key)
+//   is held: moved under keys no screen or uploader reads, so it is neither shown nor uploaded, until the user agrees
+//   to clear it (the 그뚠 question) or keeps it;
+// - device-local things that never were server data (the doodle pad, the smart memo view settings, the Android
+//   device ID) stay where they are.
+
+/** Display caches of server data: removed at a reset without asking. */
+function cacheKeys(uid: string) {
+  const encoded = encodeURIComponent(uid);
+  return {
+    // The calculator writes its local copy through on every change and reads the server first.
+    exact: [`propig:installed-apps:v1:user:${encoded}`, `sticky_notes:tag_colors:v1:${uid}`, `propig:calculator:${uid}:v1`],
+    prefixes: [`geuttun-todo:v1:${encoded}:`],
+  };
+}
+
+/** Held at a reset. Memo journal rows are sorted one by one (unsent or conflict: held; else a cache). */
+function holdKeys(uid: string) {
+  const encoded = encodeURIComponent(uid);
+  return {
+    // The sticky memo store also feeds a one-time import into an empty server: left in place it would upload the
+    // deleted memos again, so it is held, not kept in place.
+    exact: [`sticky_notes:v1:${uid}`, `sticky_notes:v1:${uid}:recovery`],
+    prefixes: [`geuttun-memo-draft:v1:${encoded}:`],
+    memoRows: `geuttun-local-memo:v1:account:${encoded}:`,
+  };
+}
+
+/** Whether a memo journal row holds something only this device has (an unsent edit or a conflict copy). */
+function memoRowIsLocal(raw: string | null): boolean {
+  try {
+    const row = JSON.parse(raw ?? 'null') as { pending?: unknown; conflict?: unknown } | null;
+    return !row || row.pending === true || row.conflict === true; // unreadable: keep it rather than lose it
+  } catch {
+    return true;
+  }
+}
+
+/** An empty sticky memo store (`{ version, notes: [] }`) holds nothing to keep. */
+function memoStoreIsEmpty(raw: string | null): boolean {
+  try {
+    const store = JSON.parse(raw ?? 'null') as { notes?: unknown } | null;
+    return Array.isArray(store?.notes) && store.notes.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a todo journal record holds unsent changes or conflicts (unreadable: yes). */
+function todoRecordIsLocal(value: unknown): boolean {
+  const record = value as { pending?: unknown; conflicts?: unknown } | null;
+  if (!record || !Array.isArray(record.pending) || !Array.isArray(record.conflicts)) return true;
+  return record.pending.length > 0 || record.conflicts.length > 0;
+}
+
+export type HoldResult = { removed: number; held: number; failed: string[] };
+
+/** Moves one record to its held key when [keep] says so, else deletes it; one transaction. */
+function holdRecord({ database, store, key }: IdbRecord, resetAt: number, keep: (value: unknown) => boolean): Promise<'held' | 'removed' | 'none'> {
+  return withStore<'held' | 'removed' | 'none'>(database, store, 'readwrite', (objects, done) => {
+    const read = objects.get(key);
+    read.onsuccess = () => {
+      if (read.result === undefined) return done('none');
+      const held = keep(read.result);
+      if (held) objects.put(read.result, heldRecordKey(resetAt, key));
+      objects.delete(key);
+      done(held ? 'held' : 'removed');
+    };
+  }, 'none');
+}
+
 /**
- * Whether this browser still keeps anything of [uid] in localStorage or sessionStorage: a listed 그뚠 key or any key
- * naming the uid (what a whole-account cleanup removes), apart from the applied reset generation. IndexedDB records
- * are not looked at.
+ * Sorts [uid]'s copies after the reset [resetAt] (see above). A held key is written before its original is removed,
+ * so a failure never loses it; failures are reported and the caller does not record the generation (it runs again).
  */
-export function hasLocalAccountData(uid: string): boolean {
-  const { exact, prefixes } = geuttunLocalKeys(uid);
-  for (const storage of [() => localStorage, () => sessionStorage]) {
-    try {
-      if (storageKeys(storage()).some(key => !key.startsWith('geuttun-reset-seen:') && (exact.includes(key) || prefixes.some(prefix => key.startsWith(prefix)) || keyOwnedBy(key, uid)))) return true;
-    } catch {
-      // storage closed: nothing readable
+export async function holdForReset(uid: string, resetAt: number): Promise<HoldResult> {
+  const cache = cacheKeys(uid);
+  const hold = holdKeys(uid);
+  const result: HoldResult = { removed: 0, held: 0, failed: [] };
+  try {
+    for (const key of storageKeys(localStorage)) {
+      if (cache.exact.includes(key) || cache.prefixes.some(prefix => key.startsWith(prefix))) {
+        localStorage.removeItem(key);
+        result.removed += 1;
+        continue;
+      }
+      const memoRow = key.startsWith(hold.memoRows);
+      if (!memoRow && !hold.exact.includes(key) && !hold.prefixes.some(prefix => key.startsWith(prefix))) continue;
+      const value = localStorage.getItem(key);
+      if ((memoRow && !memoRowIsLocal(value)) || (key === hold.exact[0] && memoStoreIsEmpty(value))) {
+        localStorage.removeItem(key);
+        result.removed += 1;
+        continue;
+      }
+      result.held += holdStorageKeys(uid, resetAt, [key]);
+    }
+  } catch {
+    result.failed.push('localStorage');
+  }
+  if (typeof indexedDB !== 'undefined') {
+    const [todos, market] = geuttunLocalKeys(uid).records;
+    for (const [record, keep] of [[todos, todoRecordIsLocal], [market, () => true]] as const) {
+      try {
+        const outcome = await holdRecord(record, resetAt, keep);
+        if (outcome === 'held') result.held += 1;
+        if (outcome === 'removed') result.removed += 1;
+      } catch {
+        result.failed.push(`${record.database}/${record.store}`);
+      }
     }
   }
-  return false;
+  return result;
+}
+
+/** Holds [keys] (localStorage keys of [uid]) under [resetAt]: copied to their held keys, then removed. */
+export function holdStorageKeys(uid: string, resetAt: number, keys: string[]): number {
+  let held = 0;
+  for (const key of keys) {
+    const value = localStorage.getItem(key);
+    if (value === null) continue;
+    const target = heldKey(uid, resetAt, key);
+    localStorage.setItem(target, value);
+    if (localStorage.getItem(target) !== value) throw new Error('could not hold ' + key);
+    localStorage.removeItem(key);
+    held += 1;
+  }
+  return held;
+}
+
+/**
+ * Whether this browser still keeps anything of [uid]: a listed 그뚠 key, a held copy or any key naming the uid (what a
+ * whole-account cleanup removes), apart from the applied reset generation, or a 그뚠 IndexedDB record (held ones too).
+ * null when a store could not be read: the caller then keeps its question.
+ */
+export async function hasLocalAccountData(uid: string): Promise<boolean | null> {
+  const { exact, prefixes, records } = geuttunLocalKeys(uid);
+  let unknown = false;
+  for (const storage of [() => localStorage, () => sessionStorage]) {
+    try {
+      if (storageKeys(storage()).some(key => !key.startsWith('geuttun-reset-seen:') &&
+        (exact.includes(key) || prefixes.some(prefix => key.startsWith(prefix)) || keyOwnedBy(key, uid)))) return true;
+    } catch {
+      unknown = true;
+    }
+  }
+  if (typeof indexedDB !== 'undefined') {
+    for (const record of records) {
+      const count = await countRecord(record);
+      if (count === null) unknown = true;
+      else if (count > 0) return true;
+    }
+  }
+  return unknown ? null : false;
+}
+
+/** How many copies a reset held for [uid] (localStorage keys and IndexedDB records); null when not readable. */
+export async function heldCount(uid: string): Promise<number | null> {
+  let count: number;
+  try {
+    count = storageKeys(localStorage).filter(key => key.startsWith(heldPrefix(uid))).length;
+  } catch {
+    return null;
+  }
+  if (typeof indexedDB !== 'undefined') {
+    for (const record of geuttunLocalKeys(uid).records) {
+      const held = await countRecord(record, true);
+      if (held === null) return null;
+      count += held;
+    }
+  }
+  return count;
+}
+
+/**
+ * The 그뚠 question's [지우기]: removes only what a reset held for [uid] (held localStorage keys and held IndexedDB
+ * records). Copies made after the reset, and things kept in place, stay.
+ */
+export async function clearHeld(uid: string): Promise<LocalCleanup> {
+  const failed: string[] = [];
+  let removedKeys = 0;
+  try {
+    for (const key of storageKeys(localStorage)) {
+      if (!key.startsWith(heldPrefix(uid))) continue;
+      localStorage.removeItem(key);
+      removedKeys += 1;
+    }
+  } catch {
+    failed.push('localStorage');
+  }
+  if (typeof indexedDB !== 'undefined') {
+    for (const record of geuttunLocalKeys(uid).records) {
+      try {
+        removedKeys += await withStore(record.database, record.store, 'readwrite', (objects, done) => recordKeys(objects, record.key, names => {
+          const held = names.filter(isHeldRecordOf(record.key));
+          for (const name of held) objects.delete(name);
+          done(held.length);
+        }), 0);
+      } catch {
+        failed.push(`${record.database}/${record.store}`);
+      }
+    }
+  }
+  return { removedKeys, failed };
 }
