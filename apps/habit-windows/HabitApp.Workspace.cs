@@ -53,51 +53,53 @@ internal sealed partial class HabitApp
 
     private void PaintWidgetCatalog(string? uid)
     {
-        var title = Text("위젯 관리", 24);
-        title.FontWeight = FontWeights.SemiBold;
-        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         var actions = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
-        actions.Children.Add(CreateWidgetsMenu());
-        var header = new StackPanel { Margin = new Thickness(16, 12, 16, 0), Children = { title } };
+        var footer = new StackPanel { Margin = new Thickness(16, 0, 16, 4) };
         if (uid == null)
         {
-            if (!SessionRestored) header.Children.Add(Text("계정 연결을 확인하는 중입니다.", 13, Muted));
+            if (!SessionRestored) footer.Children.Add(StatusNotice("◷", "계정 연결 확인 중", "Pending"));
             else
             {
                 if (connection == AccountConnection.Waiting)
-                    header.Children.Add(ConnectionNotice("브라우저 승인 대기 · 브라우저에서 앱 연결을 승인해 주세요."));
+                    footer.Children.Add(StatusNotice("◷", "브라우저에서 앱 연결을 승인해 주세요.", "Pending"));
                 else if (connection == AccountConnection.Failed)
-                    header.Children.Add(ConnectionNotice("로그인 연결에 실패했습니다. 앱에서 다시 시도해 주세요."));
+                    footer.Children.Add(StatusNotice("⚠", "로그인 확인 필요 · 다시 시도해 주세요.", "Attention"));
                 else
-                    header.Children.Add(Text("계정 위젯을 사용하려면 로그인하세요.", 13, Muted));
+                    footer.Children.Add(Text("게스트 · 계정 위젯은 로그인 후 사용할 수 있습니다.", 12, Muted));
                 if ((PcWidgetWindows.SettingsEntry(pendingPanel ?? "") ?? WidgetEntry.ById(pendingPanel)) is { } requested)
-                    header.Children.Add(Text($"연결 후 열기 · {requested.Label}{(pendingPanel?.StartsWith("settings/") == true ? " 설정" : "")}", 12, Muted));
+                    footer.Children.Add(Text($"연결 후 열기 · {requested.Label}{(pendingPanel?.StartsWith("settings/") == true ? " 설정" : "")}", 12, Muted));
                 var login = Button(connection == AccountConnection.Failed ? "로그인 다시 시도" : "ProPig Google 로그인",
-                    ConnectAccount, primary: true);
+                    ConnectAccount);
                 login.IsEnabled = !busy;
                 actions.Children.Add(login);
             }
         }
         else
         {
-            if (connection == AccountConnection.Connected) header.Children.Add(ConnectionNotice("연결 완료"));
+            if (connection == AccountConnection.Connected) footer.Children.Add(StatusNotice("✓", "계정 연결 완료", "Applied"));
             actions.Children.Add(Button("대시보드", () => { ShowDashboard(); return Task.CompletedTask; }));
             actions.Children.Add(Button("로그아웃", SignOut));
         }
-        header.Children.Add(actions);
-        if (MakeStarterLayout() is { } starter) header.Children.Add(starter);
-        if (shortcutNotice != null) header.Children.Add(ShortcutNotice());
-        catalogToolbar.Content = header;
+        footer.Children.Add(actions);
+        if (shortcutNotice != null) footer.Children.Add(ShortcutNotice());
+        manager.SetApplicationMenu(CreateWidgetActions("위젯 및 앱 동작"));
+        manager.SetStarterLayout(MakeStarterLayout());
+        catalogToolbar.Content = footer;
         manager.Refresh();
     }
 
-    private TextBlock ConnectionNotice(string message)
+    private static FrameworkElement StatusNotice(string icon, string message, string state)
     {
-        var symbol = connection == AccountConnection.Connected ? "✓ " : connection == AccountConnection.Failed ? "⚠ " : "";
-        var notice = Text(symbol + message, 13, connection == AccountConnection.Connected ? Mint : Muted);
+        var notice = Text(icon + " " + message, 12);
+        notice.Margin = new Thickness(0);
+        notice.SetResourceReference(TextBlock.ForegroundProperty, "WidgetManager" + state + "Text");
         AutomationProperties.SetName(notice, message);
         AutomationProperties.SetLiveSetting(notice, AutomationLiveSetting.Polite);
-        return notice;
+        var chip = new Border { Child = notice, Padding = new Thickness(5, 2, 5, 2), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 0, 4) };
+        chip.SetResourceReference(Border.BackgroundProperty, "WidgetManager" + state + "Fill");
+        chip.SetResourceReference(Border.BorderBrushProperty, "WidgetManagerStatusOutline");
+        return chip;
     }
 
     private void UpdateMenuWidgetButtons()
