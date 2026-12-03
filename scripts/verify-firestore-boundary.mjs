@@ -149,8 +149,13 @@ assert.match(
 assert.ok(broadCollectionRule.includes("collection != 'aiCostLedger'"), 'The broad admin write fallback must exclude aiCostLedger.');
 // Account deletion write lock: every client write of a user's data checks it (functions/src/accountDeletionLock.ts).
 const usersBlock = rules.slice(rules.indexOf('match /users/{userId} {'), rules.indexOf('match /driveItems/{itemId} {'));
-for (const statement of usersBlock.match(/allow [^:]*\b(?:write|create|update|delete)\b[^:]*:[^;]*;/g) ?? []) {
+// Deletes in the devices subtree are exempt (firestore.rules: a delete cannot bring data back; device removal batches).
+const devicesBegin = usersBlock.indexOf('match /devices/{deviceId} {');
+const devicesEnd = usersBlock.indexOf('// Account theme default for 그뚠 widgets.');
+for (const match of usersBlock.matchAll(/allow [^:]*\b(?:write|create|update|delete)\b[^:]*:[^;]*;/g)) {
+  const statement = match[0];
   if (/:\s*if false;$/.test(statement)) continue;
+  if (/^allow delete:/.test(statement) && match.index > devicesBegin && match.index < devicesEnd) continue;
   assert.match(statement, /geuttunWritable\(userId\)|accountWritable\(userId\)/, 'Every users/{uid} write checks the deletion lock: ' + statement.slice(0, 120));
 }
 for (const name of ['driveItems', 'video_studio_projects', 'video_studio_clips', 'video_studio_jobs', 'ai_generations', 'bookmarks', 'categories']) {

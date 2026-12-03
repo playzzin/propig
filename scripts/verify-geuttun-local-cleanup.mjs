@@ -7,6 +7,7 @@
 // - resetDecision (src/app/propig/_lib/geuttunResetGuard.ts) never lets work queued before a newer reset upload.
 //   node scripts/verify-geuttun-local-cleanup.mjs
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,9 +16,12 @@ import ts from 'typescript';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 async function load(file, modules = {}) {
-  // GUARD_SOURCE: run the guard checks against another version of the guard (the "before" run of a fix).
+  // "Before" runs of a fix: GUARD_SOURCE replaces the guard; SOURCE_ROOT reads every module that exists there from
+  // another checkout (for example a worktree of the reviewed commit).
+  const other = process.env.SOURCE_ROOT ? path.join(process.env.SOURCE_ROOT, file) : null;
   const source = file.endsWith('geuttunResetGuard.ts') && process.env.GUARD_SOURCE
-    ? await readFile(process.env.GUARD_SOURCE, 'utf8') : await readFile(path.join(root, file), 'utf8');
+    ? await readFile(process.env.GUARD_SOURCE, 'utf8')
+    : await readFile(other && existsSync(other) ? other : path.join(root, file), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
   const exports = {};
   new Function('require', 'exports', outputText)((name) => {
@@ -165,7 +169,7 @@ console.log('PASS reset generation: work queued before a newer reset is never up
   current = 'A'; calls.length = 0;
   const normal = await client.finishDeviceCleanup({
     scope: 'account', uid: 'A', clear: false, android: false, currentUid: () => current,
-    forgetMobile: async () => true, logout: async () => { calls.push('logout'); current = null; }, clearLocal: async () => ({ failed: [] }),
+    forgetMobile: async () => true, logout: async () => { calls.push('logout'); current = null; return true; }, clearLocal: async () => ({ failed: [] }),
   });
   assert.deepEqual([calls, normal.signedOut], [['logout'], true], 'A still signed in: A is signed out');
   current = 'B'; calls.length = 0;
@@ -175,4 +179,66 @@ console.log('PASS reset generation: work queued before a newer reset is never up
   });
   assert.deepEqual([calls, geuttun.skipped], [[], 'account-changed'], '그뚠 only: nothing runs for another account');
   console.log('PASS account binding: a restored request stays with its account; a switch during the phone cleanup never signs out or clears the new account');
+}
+
+// ---- sign-out bound to the deleted session (Codex recheck of b61f6e5, item 3) -------------------------------------
+{
+  const client = await load('src/app/propig/account-deletion/accountDeletionClient.ts', {
+    './accountDeletionCatalog': { DELETION_CONFIRMATION: '삭제' }, '../_lib/mobileDashboardWidget': { getDashboardPlatform: () => 'web' },
+    '../_lib/geuttunLocalData': local,
+  });
+  const { signOutBoundSession } = await load('src/app/propig/_lib/boundSignOut.ts');
+  // A browser session: Firebase user objects. A signs in; B replaces A while the native sign-out step of A's logout
+  // is still running (another tab or the native app).
+  const userA = { uid: 'A' }, userB = { uid: 'B' };
+  let signedIn = userA;
+  const log = [];
+  const steps = [
+    async () => { log.push('push-target'); },
+    async () => { log.push('native'); signedIn = userB; },
+  ];
+  const webSignOut = async () => { log.push('signOut:' + signedIn?.uid); signedIn = null; };
+  // AuthContext: logoutAccount(uid) is session-bound; the general logout() runs every step and always signs out.
+  const logout = async (uid) => uid === undefined
+    ? (await steps.reduce((done, step) => done.then(step), Promise.resolve()), await webSignOut(), undefined)
+    : signOutBoundSession(signedIn?.uid === uid ? signedIn : null, () => signedIn, steps, webSignOut);
+  const result = await client.finishDeviceCleanup({
+    scope: 'account', uid: 'A', clear: true, android: false, currentUid: () => signedIn?.uid ?? null,
+    forgetMobile: async () => true, logout, clearLocal: async () => ({ failed: [] }),
+  });
+  assert.equal(signedIn, userB, 'B, who signed in during the native step, stays signed in');
+  assert.deepEqual(log, ['push-target', 'native'], 'the web sign-out never ran for B');
+  assert.deepEqual([result.signedOut, result.skipped], [false, 'account-changed']);
+  signedIn = userA; log.length = 0;
+  const calm = await signOutBoundSession(userA, () => signedIn, [async () => log.push('step')], webSignOut);
+  assert.deepEqual([calm, signedIn, log], [true, null, ['step', 'signOut:A']], 'no switch: A is signed out');
+  console.log('PASS bound sign-out: an account that signs in while the native sign-out of the deleted one runs keeps its web session');
+
+  // Whole-account local cleanup: keys owned exactly by the uid, never keys whose owner merely contains it.
+  const short = 'user1', longer = 'user12';
+  globalThis.localStorage = new MemoryStorage();
+  const ownedShort = [`propig:storyboard-planning-presets:v1:${short}`, `propig:emoticon-operations:v1:${short}:p1`, `sticky_notes:v1:${short}`];
+  const ownedLonger = [`propig:storyboard-planning-presets:v1:${longer}`, `propig:emoticon-operations:v1:${longer}:p1`, `sticky_notes:v1:${longer}`, `note-${short}-draft`];
+  for (const key of [...ownedShort, ...ownedLonger]) globalThis.localStorage.setItem(key, '1');
+  const cleared = await local.clearLocalAccountData('account', short);
+  assert.deepEqual(cleared.failed, []);
+  assert.deepEqual(globalThis.localStorage.keys(), [...ownedLonger].sort(), 'only keys owned by user1 go; user12 keys stay');
+  console.log('PASS exact owner keys: a whole-account cleanup of one uid leaves keys of a uid that contains it');
+}
+
+// ---- generation pinned when the edit was queued (Codex recheck of b61f6e5, item 1) --------------------------------
+{
+  const uidF = 'syntheticUidF0123456789abcd';
+  const timestamp = (ms) => ({ toMillis: () => ms });
+  globalThis.localStorage = new MemoryStorage();
+  assert.equal(typeof guard.assertQueuedGeneration, 'function', 'write check against the generation pinned on the edit');
+  const queuedUnder = guard.queuedResetGeneration(uidF); // null: no reset applied when the edit was queued
+  const resetAt = Date.now();
+  // Another tab applies the reset meanwhile: the shared "applied" value is now the new generation.
+  globalThis.localStorage.setItem('geuttun-reset-seen:v1:' + encodeURIComponent(uidF), String(resetAt));
+  assert.doesNotThrow(() => guard.assertNoNewerReset(uidF, timestamp(resetAt)), 'the shared value alone no longer sees the reset');
+  assert.throws(() => guard.assertQueuedGeneration(uidF, timestamp(resetAt), queuedUnder), (error) => error.name === 'GeuttunResetPending',
+    'the edit queued before it is still refused');
+  assert.doesNotThrow(() => guard.assertQueuedGeneration(uidF, timestamp(resetAt), guard.queuedResetGeneration(uidF)), 'an edit queued after it goes');
+  console.log('PASS pinned generation: an edit queued before a reset another tab applied is refused at write time; one queued after it goes');
 }

@@ -501,9 +501,9 @@ try {
     const budgetRef = db.collection('aiDailyBudgets').doc(createHash('sha256').update(`${user.uid}:image-generation-budget:${date}`).digest('hex'));
     const budgetBefore = (await budgetRef.get()).data();
     const large = { success: true, images: [{ url: 'data:image/png;base64,' + 'A'.repeat(750_000) }], metadata: { costUsd: 0.07 } };
-    await hooks.finishImageOperation(key, 'completed', large, async () => {
+    await hooks.finishImageOperation(key, 'completed', large, { afterPrecheck: async () => {
       await db.collection(LOCKS).doc(user.uid).set({ scope: 'account' });
-    });
+    } });
     const reservation = db.collection('aiOperationReservations').doc(key);
     assert.equal(await count(reservation.collection('resultChunks')), 0, 'chunks removed');
     const settled = (await reservation.get()).data();
@@ -540,6 +540,122 @@ try {
     assert.match(market, /runTransaction\(async tx => \{\s*if \(\(await tx\.get\(db\.collection\('accountDeletionLocks'\)/, 'market connect commit');
     const memo = await readFile(path.join(root, 'functions/src/memoReminders.ts'), 'utf8');
     assert.equal((memo.match(/tx\.get\(db\.doc\(`accountDeletionLocks\//g) ?? []).length, 2, 'reminder save and delivery commits');
+  });
+
+  // ------------------------------------------------------------ round 3 (Codex recheck of b61f6e5)
+  await group('push generation: an entry queued before a 그뚠 reset is dropped by the scheduled flush and by a retry; a change after the reset pushes', async () => {
+    const push = functionsRequire(path.join(root, 'functions/lib/geuttunWidgetPush.js'));
+    const user = await createUser('push-generation');
+    const token = 'synthetic-token-' + user.uid;
+    await db.doc(`users/${user.uid}/pushTargets/t1`).set({ platform: 'android', token, updatedAt: Timestamp.now() });
+    const sent = [];
+    const sender = { async sendEach(messages) { sent.push(...messages); return { responses: messages.map(() => ({ success: true })) }; } };
+    const mine = () => sent.filter(message => message.token === token);
+    const queue = db.collection('geuttunWidgetPushQueue').doc(user.uid);
+    const t0 = Date.now();
+    assert.equal(await push.handleWidgetSourceWrite(db, sender, 'todo', user.uid, undefined, { title: 'a' }, () => t0, t0), 'sent');
+    assert.equal(await push.handleWidgetSourceWrite(db, sender, 'todo', user.uid, undefined, { title: 'b' }, () => t0 + 1000, t0 + 1000), 'queued');
+    // The 그뚠 reset finishes after the change was queued (the queue removal of the deletion raced with this entry).
+    await db.doc(`users/${user.uid}/accountState/geuttunReset`).set({ resetAt: Timestamp.fromMillis(t0 + 2000), requestId: 'r'.repeat(32) });
+    sent.length = 0;
+    await push.flushDueWidgetRefreshes(db, () => t0 + 31_000, sender);
+    assert.deepEqual(mine(), [], 'scheduled flush: nothing queued before the reset is sent');
+    assert.equal(await exists(queue), false, 'the stale entry is dropped');
+    // A delivery whose first change came before the reset failed: its retry is dropped, the queue is not recreated.
+    const retry = await push.rescheduleWidgetRefresh(db, user.uid, { scopes: ['todo', 'summary'], settingsDevices: [], resetGen: 0 }, 0, t0 + 32_000);
+    assert.equal(retry, 'dropped', 'retry pinned to the old generation');
+    assert.equal(await exists(queue), false);
+    assert.equal(await push.handleWidgetSourceWrite(db, sender, 'todo', user.uid, undefined, { title: 'c' }, () => t0 + 40_000, t0 + 40_000), 'sent');
+    assert.equal(mine().length, 1, 'a change after the reset pushes');
+    assert.equal((await queue.get()).get('resetGen'), t0 + 2000, 'pinned to the current generation');
+    const again = await push.rescheduleWidgetRefresh(db, user.uid, { scopes: ['todo'], settingsDevices: [], resetGen: t0 + 2000 }, 0, t0 + 41_000);
+    assert.equal(again, 'retry', 'a delivery of the current generation is retried');
+  });
+
+  await group('ledger move: a cost the finisher settles after the deletion queried the reservation is in the ledger entry (the move re-reads it in its transaction)', async () => {
+    const hooks = functionsRequire(path.join(root, 'functions/lib/api/hostingGenerationRoutes.js')).accountDeletionTestHooks;
+    const user = await createUser('ledger-race');
+    const payload = { operationId: randomUUID(), prompt: 'synthetic', numberOfImages: 1 };
+    const { key } = await hooks.reserveImageOperation(user.uid, payload);
+    const reservation = db.collection('aiOperationReservations').doc(key);
+    await reservation.update({ updatedAt: Timestamp.fromMillis(Date.now() - 20 * 60_000) }); // not waited for
+    // Between the deletion's query and its move it deletes the result file; the finisher settles right then.
+    const watched = `ai-operation-results/${createHash('sha256').update(key).digest('hex')}.json.gz`;
+    let settledInBetween = false;
+    const racing = new Proxy(bucket, { get(target, prop) {
+      if (prop === 'file') {
+        return (name, ...rest) => {
+          const file = target.file(name, ...rest);
+          if (name !== watched) return file;
+          return { delete: async (...args) => {
+            if (!settledInBetween) {
+              settledInBetween = true;
+              await hooks.finishImageOperation(key, 'completed', { success: true, images: [{ url: 'x' }], metadata: { costUsd: 0.11 } });
+            }
+            return file.delete(...args);
+          } };
+        };
+      }
+      const value = target[prop];
+      return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    const run = engine.createAccountDeletion({ db, auth, bucket: () => racing });
+    let outcome = await run.start(user.uid, { scope: 'account', requestId: requestId(), authTime: nowSeconds(), expectedUid: user.uid });
+    for (let round = 0; outcome.status === 'running' && round < 10; round++) {
+      outcome = await run.start(user.uid, { scope: 'account', requestId: outcome.requestId ?? '', authTime: nowSeconds(), expectedUid: user.uid });
+    }
+    assert.ok(settledInBetween, 'the finisher ran between the query and the move');
+    assert.equal(await exists(reservation), false, 'moved');
+    const entry = (await db.collection(LEDGER).doc(createHash('sha256').update('propig-ai-cost-ledger:v1\0' + reservation.path).digest('hex')).get()).data();
+    assert.deepEqual([entry?.chargedUsd, entry?.budgetSettled, entry?.status], [0.11, true, 'completed'], 'the settled cost, not the query snapshot: ' + JSON.stringify(entry));
+  });
+
+  await group('result clean-up record: content left by a finisher that was killed before its final check, or during its own removal, is removed by maintenance; kept content leaves no record', async () => {
+    const hooks = functionsRequire(path.join(root, 'functions/lib/api/hostingGenerationRoutes.js')).accountDeletionTestHooks;
+    const cleanups = db.collection('aiResultCleanups');
+    const recordFor = (reservation) => cleanups.doc(createHash('sha256').update('propig-ai-result-cleanup:v1\0' + reservation.path).digest('hex'));
+    const large = (cost) => ({ success: true, images: [{ url: 'data:image/png;base64,' + 'A'.repeat(750_000) }], metadata: { costUsd: cost } });
+    const huge = { success: true, images: [{ url: 'data:image/png;base64,' + 'B'.repeat(8_500_000) }], metadata: { costUsd: 0.2 } };
+    const killed = () => { throw new Error('process killed (synthetic)'); };
+    // a) killed after the chunks were written, before the final transaction; the deletion locks the account meanwhile
+    const first = await createUser('killed-before');
+    const a = await hooks.reserveImageOperation(first.uid, { operationId: randomUUID(), prompt: 'synthetic', numberOfImages: 1 });
+    const reservationA = db.collection('aiOperationReservations').doc(a.key);
+    await assert.rejects(hooks.finishImageOperation(a.key, 'completed', large(0.07), { afterContent: async () => {
+      await db.collection(LOCKS).doc(first.uid).set({ scope: 'account' });
+      killed();
+    } }), /killed/);
+    assert.ok(await count(reservationA.collection('resultChunks')) > 0, 'chunks were left behind');
+    assert.ok(await exists(recordFor(reservationA)), 'a durable clean-up record exists');
+    // b) the final transaction decided to discard, then the process died before removing the file
+    const second = await createUser('killed-during');
+    const b = await hooks.reserveImageOperation(second.uid, { operationId: randomUUID(), prompt: 'synthetic', numberOfImages: 1 });
+    const reservationB = db.collection('aiOperationReservations').doc(b.key);
+    const fileB = `ai-operation-results/${createHash('sha256').update(b.key).digest('hex')}.json.gz`;
+    await assert.rejects(hooks.finishImageOperation(b.key, 'completed', huge, {
+      afterPrecheck: async () => { await db.collection(LOCKS).doc(second.uid).set({ scope: 'account' }); },
+      beforeDiscardCleanup: async () => killed(),
+    }), /killed/);
+    assert.ok(await fileExists(fileB), 'the result file was left behind');
+    assert.ok(await exists(recordFor(reservationB)), 'its clean-up record is still there');
+    // c) a normal finish keeps its chunks on the reservation and leaves no record
+    const third = await createUser('kept');
+    const c = await hooks.reserveImageOperation(third.uid, { operationId: randomUUID(), prompt: 'synthetic', numberOfImages: 1 });
+    const reservationC = db.collection('aiOperationReservations').doc(c.key);
+    await hooks.finishImageOperation(c.key, 'completed', large(0.05));
+    assert.ok(await count(reservationC.collection('resultChunks')) > 0, 'kept chunks');
+    assert.equal(await exists(recordFor(reservationC)), false, 'no record for kept content');
+    // Maintenance: too early, nothing happens (a finisher may still be running); after 15 minutes the leftovers go.
+    const early = await engine.createAccountDeletion({ db, auth, ...storage }).cleanupAbandonedResults();
+    assert.ok(await exists(recordFor(reservationA)), 'a fresh record is left alone: ' + JSON.stringify(early));
+    const later = await engine.createAccountDeletion({ db, auth, ...storage, now: () => Date.now() + 16 * 60_000 }).cleanupAbandonedResults();
+    assert.ok(later.removed >= 2, JSON.stringify(later));
+    assert.equal(await count(reservationA.collection('resultChunks')), 0, 'chunks of the killed finisher removed');
+    assert.equal(await fileExists(fileB), false, 'file of the killed clean-up removed');
+    assert.equal(await exists(recordFor(reservationA)), false);
+    assert.equal(await exists(recordFor(reservationB)), false);
+    assert.ok(await count(reservationC.collection('resultChunks')) > 0, 'kept content untouched');
+    await Promise.all([first, second].map(u => db.collection(LOCKS).doc(u.uid).delete()));
   });
 
   await group('maintenance: a failing finishing/sweep job is postponed (it does not hold the batch) and its job and lock survive the retention purge', async () => {

@@ -21,7 +21,7 @@ import {
     type QueryDocumentSnapshot, type WriteBatch,
 } from 'firebase-admin/firestore';
 import { DELETION_LOCKS, deletionLockRef } from './accountDeletionLock';
-import { aiCostLedgerId } from './aiCostLedger';
+import { AI_RESULT_CLEANUPS_COLLECTION as AI_RESULT_CLEANUPS, aiCostLedgerId } from './aiCostLedger';
 import {
     ACCOUNT_STORAGE_PREFIXES, ACCOUNT_TOP_LEVEL_DELETE, AI_COST_LEDGER, CONTINUE_WINDOW_SECONDS, DELETED_USER,
     GEUTTUN_USER_COLLECTIONS, GEUTTUN_USER_ROOT_FIELDS, REAUTH_MAX_AGE_SECONDS, RETENTION, stagesFor,
@@ -290,36 +290,50 @@ export function createAccountDeletion(deps: DeletionDeps) {
             source, uid: DELETED_USER, ...values, anonymizedAt, expireAt: retentionExpiry('aiCostLedger', at),
         });
         const ledgerRef = (path: string) => db.collection(AI_COST_LEDGER).doc(ledgerId(path));
-        await drainQuery(db.collection('aiDailyBudgets').where('uid', '==', uid), docs => commitInBatches(docs, (batch, doc) => {
-            batch.set(ledgerRef(doc.ref.path), ledger('aiDailyBudget', {
-                ...pick(doc.data(), { spentUsd: 'number', reservedUsd: 'number', limitUsd: 'number', updatedAt: 'time' }),
-                ...(typeof doc.get('date') === 'string' ? { date: doc.get('date') } : {}),
-            }));
-            batch.delete(doc.ref);
-        }), check);
+        // Each move re-reads its source inside the transaction that writes the entry and deletes the source: an amount
+        // settled after the query is never hidden by the query's snapshot.
+        await drainQuery(db.collection('aiDailyBudgets').where('uid', '==', uid), async docs => {
+            for (const doc of docs) {
+                await db.runTransaction(async transaction => {
+                    const fresh = await transaction.get(doc.ref);
+                    if (!fresh.exists) return;
+                    transaction.set(ledgerRef(doc.ref.path), ledger('aiDailyBudget', {
+                        ...pick(fresh.data() ?? {}, { spentUsd: 'number', reservedUsd: 'number', limitUsd: 'number', updatedAt: 'time' }),
+                        ...(typeof fresh.get('date') === 'string' ? { date: fresh.get('date') } : {}),
+                    }));
+                    transaction.delete(doc.ref);
+                });
+            }
+        }, check);
         await drainQuery(db.collection('aiOperationReservations').where('uid', '==', uid), async docs => {
             const bucket = deps.bucket();
             for (const doc of docs) {
-                const data = doc.data();
-                const reconciliation = data.costReconciliation && typeof data.costReconciliation === 'object'
-                    ? pick(data.costReconciliation, { decision: 'string', actualCostUsd: 'number', previousAccounted: 'number', at: 'time' })
-                    : null;
                 // Generated content first: chunks, the stored result file (its path follows from the key), a recorded path.
+                // If this run stops after it, the reservation is still there and the next run repeats it.
                 await db.recursiveDelete(doc.ref.collection('resultChunks'));
                 const paths = new Set([operationResultPath(doc.id)]);
-                if (typeof data.resultStoragePath === 'string' && data.resultStoragePath.startsWith('ai-operation-results/')) paths.add(data.resultStoragePath);
+                const recorded = doc.get('resultStoragePath');
+                if (typeof recorded === 'string' && recorded.startsWith('ai-operation-results/')) paths.add(recorded);
                 for (const path of paths) await bucket.file(path).delete({ ignoreNotFound: true });
-                const batch = db.batch();
-                batch.set(ledgerRef(doc.ref.path), ledger('aiOperationReservation', {
-                    ...pick(data, {
-                        operation: 'string', status: 'string', model: 'string', modelUsed: 'string', provider: 'string',
-                        budgetDate: 'string', reservedUsd: 'number', estimatedCostUsd: 'number', chargedUsd: 'number',
-                        costUsd: 'number', budgetSettled: 'boolean', createdAt: 'time', updatedAt: 'time',
-                    }),
-                    ...(reconciliation ? { reconciliation } : {}),
-                }));
-                batch.delete(doc.ref);
-                await batch.commit();
+                // Then the move, from the reservation as it is now: a finisher that settled the cost after the query
+                // (chargedUsd, budgetSettled) is in the entry. Entry and removal commit together.
+                await db.runTransaction(async transaction => {
+                    const fresh = await transaction.get(doc.ref);
+                    if (!fresh.exists) return;
+                    const data = fresh.data() ?? {};
+                    const reconciliation = data.costReconciliation && typeof data.costReconciliation === 'object'
+                        ? pick(data.costReconciliation, { decision: 'string', actualCostUsd: 'number', previousAccounted: 'number', at: 'time' })
+                        : null;
+                    transaction.set(ledgerRef(doc.ref.path), ledger('aiOperationReservation', {
+                        ...pick(data, {
+                            operation: 'string', status: 'string', model: 'string', modelUsed: 'string', provider: 'string',
+                            budgetDate: 'string', reservedUsd: 'number', estimatedCostUsd: 'number', chargedUsd: 'number',
+                            costUsd: 'number', budgetSettled: 'boolean', createdAt: 'time', updatedAt: 'time',
+                        }),
+                        ...(reconciliation ? { reconciliation } : {}),
+                    }));
+                    transaction.delete(doc.ref);
+                });
             }
         }, check);
         const policy = db.collection('aiBudgetPolicies').doc(budgetPolicyKey(uid));
@@ -739,5 +753,46 @@ export function createAccountDeletion(deps: DeletionDeps) {
         return counts;
     }
 
-    return { start, status, finishPendingDeletions, sweepDeletedAccounts, purgeExpired };
+    /**
+     * Finishes clean-up records a finisher left (aiResultCleanups): it wrote result chunks or a file, then stopped or
+     * failed before keeping or removing them. Records younger than 15 minutes may belong to a finisher still running.
+     * Content of a reservation that still exists and is not being deleted stays with that reservation (its own
+     * deletion or expiry removes it); otherwise chunks and file are removed, then the record.
+     */
+    async function cleanupAbandonedResults(): Promise<{ removed: number; released: number; failed: number }> {
+        const result = { removed: 0, released: 0, failed: 0 };
+        const cutoff = Timestamp.fromMillis(now() - 15 * MINUTE);
+        const due = await db.collection(AI_RESULT_CLEANUPS).where('createdAt', '<=', cutoff).limit(PAGE).get();
+        for (const record of due.docs) {
+            try {
+                const path = record.get('reservationPath');
+                if (typeof path !== 'string' || !/^aiOperationReservations\/[^/]+$/.test(path)) {
+                    await record.ref.delete();
+                    continue;
+                }
+                const reservation = await db.doc(path).get();
+                const owner = reservation.get('uid');
+                const live = reservation.exists && !(typeof owner === 'string' && owner &&
+                    (await db.collection(DELETION_LOCKS).doc(owner).get()).get('scope') === 'account');
+                if (live) {
+                    await record.ref.delete();
+                    result.released++;
+                    continue;
+                }
+                if (record.get('chunks') === true) await db.recursiveDelete(db.doc(path).collection('resultChunks'));
+                const file = record.get('storagePath');
+                if (typeof file === 'string' && file.startsWith('ai-operation-results/')) {
+                    await deps.bucket().file(file).delete({ ignoreNotFound: true });
+                }
+                await record.ref.delete();
+                result.removed++;
+            } catch (error) {
+                result.failed++;
+                console.error('[accountDeletion] result clean-up failed', { code: (error as { code?: unknown })?.code ?? null });
+            }
+        }
+        return result;
+    }
+
+    return { start, status, finishPendingDeletions, sweepDeletedAccounts, purgeExpired, cleanupAbandonedResults };
 }

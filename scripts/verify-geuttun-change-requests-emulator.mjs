@@ -304,7 +304,12 @@ try {
     return batch.commit();
   })(), 'a theme-aware client deletes its closed widget');
   await allowed(setDoc(doc(legacyRef, 'widgets', 'notes'), widget({ kind: 'memo', schemaVersion: 2, themeOverride: { theme: 'paper' } })), 'the copy again');
-  await denied(updateDoc(legacyRef, { widgetSyncAt: new Date() }), 'widgetSyncAt is a timestamp the client cannot backdate to pass');
+  // A fixed value one hour before the time the server recorded in the commit above: never equal to request.time,
+  // whatever the clocks do (a client "now" could land on the same millisecond as the server time and pass).
+  const recordedSyncAt = (await getDoc(legacyRef)).get('widgetSyncAt');
+  assert.ok(recordedSyncAt instanceof firestore.Timestamp, 'the server recorded widgetSyncAt');
+  const backdated = firestore.Timestamp.fromMillis(recordedSyncAt.toMillis() - 60 * 60 * 1000);
+  await denied(updateDoc(legacyRef, { widgetSyncAt: backdated }), 'widgetSyncAt is a timestamp the client cannot backdate to pass');
   await allowed(deleteDoc(doc(admin, 'users', uid, 'devices', legacyId, 'widgets', 'notes')), 'admin deletes a schemaVersion 2 copy for support');
   await allowed(setDoc(doc(legacyRef, 'widgets', 'notes'), widget({ kind: 'memo', schemaVersion: 2, themeOverride: { theme: 'paper' } })), 'the copy once more');
   await allowed(devices.removeDevice(owner, uid, legacyId), 'explicit device removal deletes schemaVersion 2 copies');

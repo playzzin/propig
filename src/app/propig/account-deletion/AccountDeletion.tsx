@@ -92,7 +92,7 @@ function Progress({ scope, job, failed }: { scope: DeletionScope; job: DeletionJ
 }
 
 export default function AccountDeletion() {
-  const { currentUser, loading, logout } = useAuth();
+  const { currentUser, loading, logoutAccount } = useAuth();
   const [scope, setScope] = useState<DeletionScope>('geuttun');
   const [method, setMethod] = useState<ReauthMethod | null>(null);
   const [password, setPassword] = useState('');
@@ -226,7 +226,7 @@ export default function AccountDeletion() {
       scope: phase.scope, uid: phase.uid, clear, android,
       currentUid: () => auth.currentUser?.uid ?? null,
       forgetMobile: forgetMobileAccountData,
-      logout,
+      logout: logoutAccount,
       clearLocal: clearLocalAccountData,
     });
     if (result.skipped && phase.scope === 'geuttun') {

@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
 import { StickyNoteColorSchema, StickyNoteSchema, type StickyNote } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH } from '@/utils/smartMemo';
-import { applyGeuttunReset, assertNoNewerReset, discardForReset, geuttunResetPath, GeuttunResetPending } from '../../_lib/geuttunResetGuard';
+import {
+  applyGeuttunReset, assertQueuedGeneration, discardForReset, geuttunResetPath, GeuttunResetPending, queuedResetGeneration,
+} from '../../_lib/geuttunResetGuard';
 
 export const memoJournalChanged = 'geuttun-local-memos-changed';
 const fields = ['content', 'color', 'isArchived', 'isPinned'] as const;
@@ -13,6 +15,8 @@ const stateSchema = z.object({ content: z.string(), color: StickyNoteColorSchema
 const rowSchema = z.object({
   note: StickyNoteSchema, base: stateSchema.nullable(), revision: z.string(),
   pending: z.boolean(), conflict: z.boolean(), recovery: z.boolean().optional(), awaitingPresence: z.boolean().optional(),
+  // 그뚠 reset generation pinned when the row first became pending (geuttunResetGuard); kept until it is sent.
+  resetGen: z.number().nullable().optional(),
 });
 export type MemoRow = z.infer<typeof rowSchema>;
 type NoteState = z.infer<typeof stateSchema>;
@@ -50,8 +54,11 @@ export function readLocalMemos(uid: string): MemoRow[] {
   return rows;
 }
 
-function put(uid: string, row: MemoRow) {
-  const key = keyFor(uid, row.note.id);
+function put(uid: string, input: MemoRow) {
+  const key = keyFor(uid, input.note.id);
+  // A pending row keeps the generation it was first queued under; a row that is not pending has none.
+  const row: MemoRow = { ...input, resetGen: input.pending
+    ? (input.resetGen !== undefined ? input.resetGen : queuedResetGeneration(uid)) : undefined };
   const value = JSON.stringify(rowSchema.parse(row));
   localStorage.setItem(key, value);
   if (localStorage.getItem(key) !== value) throw new Error('이 PC에 저장한 메모를 확인하지 못했습니다.');
@@ -119,7 +126,7 @@ export function changeLocalMemo(uid: string, previous: StickyNote, patch: Partia
     }
     const note = { ...(row?.note ?? previous), ...patch, updatedAt: updated.updatedAt };
     const next: MemoRow = { note, base: row?.base ?? null, revision: newRevision(), recovery: row?.recovery,
-      awaitingPresence: row ? row.awaitingPresence : !!uid,
+      awaitingPresence: row ? row.awaitingPresence : !!uid, resetGen: row?.pending ? row.resetGen : undefined,
       pending: !!uid && !row?.recovery &&
         (!!row?.pending || (row?.base ? !same(note, row.base) : !!note.content.trim())), conflict: !!row?.recovery };
     put(uid, next);
@@ -185,8 +192,9 @@ async function send(uid: string, row: MemoRow, authorized: () => boolean): Promi
   return runTransaction(db, async tx => {
     check();
     const snapshot = await tx.get(ref);
-    // Write-time generation check: a reset after the pass started aborts this write (GeuttunResetPending).
-    assertNoNewerReset(uid, (await tx.get(doc(db, ...geuttunResetPath(uid)))).data()?.resetAt);
+    // Write-time generation check against the generation pinned when this edit was queued: a reset applied since
+    // (here or in another tab) aborts this write (GeuttunResetPending).
+    assertQueuedGeneration(uid, (await tx.get(doc(db, ...geuttunResetPath(uid)))).data()?.resetAt, row.resetGen);
     check();
     const desired = stateSchema.parse(row.note);
     if (!snapshot.exists()) {

@@ -729,6 +729,9 @@ service cloud.firestore {
       // never create or update. Allow-listed keys keep tokens, file paths, key
       // URLs, serial numbers and memo text out of these documents.
       // See docs/geuttun-3device-widget-plan.md.
+      // Account deletion: creates and updates in this subtree check the lock (geuttunWritable); deletes do not. A
+      // delete cannot bring data back, and a device removal commits up to 500 deletes in one batch, where a lock
+      // lookup per document made the rules evaluation slow enough to stall the client (change-requests check).
       match /devices/{deviceId} {
         allow read: if isOwner(userId) || isAdmin();
         allow create: if (isOwner(userId) && validDeviceId(deviceId) &&
@@ -744,7 +747,7 @@ service cloud.firestore {
           validDeviceSettingsVersionStep() &&
           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['widgetSyncAt']) ||
             request.resource.data.widgetSyncAt == request.time)) && geuttunWritable(userId);
-        allow delete: if (isOwner(userId) || isAdmin()) && geuttunWritable(userId);
+        allow delete: if isOwner(userId) || isAdmin();
 
         match /widgets/{widgetId} {
           allow read: if isOwner(userId) || isAdmin();
@@ -759,7 +762,7 @@ service cloud.firestore {
           allow delete: if (isAdmin() || (isOwner(userId) && (
             resource == null || resource.data.get('schemaVersion', 1) == 1 ||
             !existsAfter(devicePath(userId, deviceId)) ||
-            getAfter(devicePath(userId, deviceId)).data.get('widgetSyncAt', null) == request.time))) && geuttunWritable(userId);
+            getAfter(devicePath(userId, deviceId)).data.get('widgetSyncAt', null) == request.time)));
         }
 
         // Windows screens for the web minimap; the device adds, updates and removes its own.
@@ -768,7 +771,7 @@ service cloud.firestore {
           allow create, update: if (isOwner(userId) && displayId.matches('^[A-Za-z0-9_-]{8,64}$') &&
             getAfter(devicePath(userId, deviceId)).data.kind == 'windows' &&
             validDeviceDisplayDoc(request.resource.data)) && geuttunWritable(userId);
-          allow delete: if (isOwner(userId) || isAdmin()) && geuttunWritable(userId);
+          allow delete: if isOwner(userId) || isAdmin();
         }
 
         // Stage 4 web control tower: the web requests, the device applies and reports.
@@ -779,7 +782,7 @@ service cloud.firestore {
           allow create: if (isOwner(userId) && validChangeRequestId(requestId) &&
             validNewChangeRequest(userId, deviceId, requestId, request.resource.data)) && geuttunWritable(userId);
           allow update: if (isOwner(userId) && validChangeRequestTransition(userId, deviceId, requestId)) && geuttunWritable(userId);
-          allow delete: if (isOwner(userId) || isAdmin()) && geuttunWritable(userId);
+          allow delete: if isOwner(userId) || isAdmin();
         }
 
         // One slot per target: `device` or `widget-<widgetId>`.
@@ -791,7 +794,7 @@ service cloud.firestore {
               request.resource.data.requestId != resource.data.requestId &&
               changeRequestReleasedAfter(userId, deviceId, resource.data.requestId)
             ))) && geuttunWritable(userId);
-          allow delete: if (isOwner(userId) || isAdmin()) && geuttunWritable(userId);
+          allow delete: if isOwner(userId) || isAdmin();
         }
       }
 
@@ -943,6 +946,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Clean-up records for generated content (functions/src/aiCostLedger.ts), Functions only.
+    match /aiResultCleanups/{document=**} {
+      allow read, write: if false;
+    }
+
     // Per-user widget refresh coalescing state, written only by Functions.
     match /geuttunWidgetPushQueue/{document=**} {
       allow read, write: if false;
@@ -953,7 +961,8 @@ service cloud.firestore {
         collection != 'geuttunWidgetPushQueue' &&
         collection != 'users' && collection != 'marketAccountCredentials' &&
         collection != 'accountDeletions' && collection != 'accountDeletionRecords' &&
-        collection != 'accountDeletionTestFaults' && collection != 'accountDeletionLocks';
+        collection != 'accountDeletionTestFaults' && collection != 'accountDeletionLocks' &&
+        collection != 'aiResultCleanups';
       allow write: if isAdmin() &&
         collection != 'onboardingInvitations' &&
         collection != 'memoReminderJobs' &&
@@ -964,6 +973,7 @@ service cloud.firestore {
         collection != 'accountDeletionTestFaults' &&
         collection != 'accountDeletionLocks' &&
         collection != 'aiCostLedger' &&
+        collection != 'aiResultCleanups' &&
         collection != 'aiBudgetPolicies' &&
         collection != 'aiDailyBudgets' &&
         collection != 'aiOperationReservations' &&

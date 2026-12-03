@@ -3,14 +3,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SnapshotMetadata } from 'firebase/firestore';
 import { auth, ensureFirestorePersistence } from '@/firebase/config';
-import { applyGeuttunReset, assertNoNewerReset, discardForReset, geuttunResetPath, GeuttunResetPending } from '../../_lib/geuttunResetGuard';
+import {
+  applyGeuttunReset, assertQueuedGeneration, discardForReset, geuttunResetPath, GeuttunResetPending, queuedResetGeneration,
+} from '../../_lib/geuttunResetGuard';
 import {
   readTodoWidgetCache, setTodoWidgetCacheRevoked, todoWidgetCacheRevoked, todoListService,
   type DesktopTodoChange, type DesktopTodoResult, type TodoCategoryOption, type TodoTask,
 } from '@/services/todoListService';
 
 type Lists = { tasks: TodoTask[]; categories: TodoCategoryOption[] };
-type Entry = { sequence: number; change: DesktopTodoChange };
+// resetGen: the 그뚠 reset generation this browser had applied when the change was queued (geuttunResetGuard).
+type Entry = { sequence: number; change: DesktopTodoChange; resetGen?: number | null };
 type Conflict = Entry & { dependentTasks?: TodoTask[] };
 type Journal = Lists & {
   version: 1; clientId: string; sequence: number; revision: number; verifiedAt: number | null; revoked: boolean;
@@ -132,7 +135,7 @@ function apply(lists: Lists, change: DesktopTodoChange) {
 function append(state: Journal, uid: string | null, change: DesktopTodoChange) {
   if (state.revoked) throw new Error('계정 접근 권한을 확인해 주세요.');
   if (uid === null) apply(state, change);
-  else state.pending.push({ sequence: ++state.sequence, change });
+  else state.pending.push({ sequence: ++state.sequence, change, resetGen: queuedResetGeneration(uid) });
 }
 
 export function storeDesktopTodo(uid: string | null, change: DesktopTodoChange) {
@@ -268,7 +271,7 @@ function startSync(uid: string, signal: AbortSignal, report: (connection: Connec
         let result: Awaited<ReturnType<typeof todoListService.replayDesktopChange>>;
         try {
           result = await todoListService.replayDesktopChange(uid, state.clientId, next.sequence, next.change, active,
-            { path: geuttunResetPath(uid), assert: resetAt => assertNoNewerReset(uid, resetAt) });
+            { path: geuttunResetPath(uid), assert: resetAt => assertQueuedGeneration(uid, resetAt, next.resetGen) });
         } catch (error) {
           if (!(error instanceof GeuttunResetPending)) throw error;
           await discardForReset(uid, error.resetAt);

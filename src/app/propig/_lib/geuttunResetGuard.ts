@@ -4,8 +4,11 @@
 // 1. Before an upload pass, applyGeuttunReset reads the generation from the server (every time, no cache) and drops
 //    this browser's 그뚠 copies of the account when a newer reset exists. Callers that wait for the same read all get
 //    its result.
-// 2. Inside each write transaction, assertNoNewerReset reads the marker again; a reset that arrived after step 1
-//    aborts the write (GeuttunResetPending), and the caller discards with discardForReset.
+// 2. Every queued edit carries the generation this browser had applied when the edit was queued
+//    (queuedResetGeneration). Inside each write transaction the marker is read again and compared with that pinned
+//    value (assertQueuedGeneration), never with the shared latest value: another tab may have applied a newer reset
+//    after this tab read the edit from its queue. A newer marker aborts the write (GeuttunResetPending) and the
+//    caller discards with discardForReset.
 import { clearLocalAccountData } from './geuttunLocalData';
 
 const seenKey = (uid: string) => `geuttun-reset-seen:v1:${encodeURIComponent(uid)}`;
@@ -53,11 +56,23 @@ export function resetDecision(resetAt: number | null, seen: number | null, hasQu
   return 'discard';
 }
 
-/** Throws GeuttunResetPending when [markerResetAt] (read in the write's transaction) is newer than the applied one. */
-export function assertNoNewerReset(uid: string, markerResetAt: unknown) {
+/** The generation to pin on an edit queued now: the last reset this browser applied (null = none). */
+export const queuedResetGeneration = (uid: string): number | null => readSeen(uid);
+
+/**
+ * Throws GeuttunResetPending when [markerResetAt] (read in the write's transaction) is newer than [queuedGeneration],
+ * the generation pinned on the edit when it was queued. [queuedGeneration] undefined = an edit queued by an older
+ * version without a pinned value: compared with the applied generation as before.
+ */
+export function assertQueuedGeneration(uid: string, markerResetAt: unknown, queuedGeneration: number | null | undefined) {
   const resetAt = resetAtOf(markerResetAt);
-  const seen = readSeen(uid);
-  if (resetAt !== null && (seen === null || resetAt > seen)) throw new GeuttunResetPending(resetAt);
+  const pinned = queuedGeneration === undefined ? readSeen(uid) : queuedGeneration;
+  if (resetAt !== null && (pinned === null || resetAt > pinned)) throw new GeuttunResetPending(resetAt);
+}
+
+/** Same check against the applied generation (writes that are not queued edits). */
+export function assertNoNewerReset(uid: string, markerResetAt: unknown) {
+  assertQueuedGeneration(uid, markerResetAt, undefined);
 }
 
 /** Drops this browser's 그뚠 copies of [uid] and records [resetAt]; throws when the copies could not be removed. */

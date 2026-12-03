@@ -153,7 +153,8 @@ export async function finishDeviceCleanup(options: {
   scope: DeletionScope; uid: string; clear: boolean; android: boolean;
   currentUid: () => string | null;
   forgetMobile: (uid: string) => Promise<boolean>;
-  logout: () => Promise<void>;
+  /** Bound to [uid]'s session (AuthContext.logoutAccount): false when another account replaced it meanwhile. */
+  logout: (uid: string) => Promise<boolean>;
   clearLocal: (scope: DeletionScope, uid: string) => Promise<{ failed: string[] }>;
 }): Promise<DeviceCleanupResult> {
   const { scope, uid, clear, android, currentUid } = options;
@@ -163,8 +164,8 @@ export async function finishDeviceCleanup(options: {
   let skipped: DeviceCleanupResult['skipped'] = null;
   if (scope === 'account') {
     if (currentUid() === uid) {
-      await options.logout().catch(() => undefined);
-      signedOut = true;
+      signedOut = await options.logout(uid).catch(() => false);
+      if (!signedOut && currentUid() !== null && currentUid() !== uid) skipped = 'account-changed';
     } else if (currentUid() !== null) {
       skipped = 'account-changed';
     }

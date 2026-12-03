@@ -31,6 +31,17 @@ export function geuttunLocalKeys(uid: string): { exact: string[]; prefixes: stri
 
 export type LocalCleanup = { removedKeys: number; failed: string[] };
 
+/**
+ * Whether [key] belongs to [uid]: the uid (or its URI encoding) is a whole segment of the key, between the key's
+ * separators (`:`, `.`, `/`) or its ends. A uid that only occurs inside a longer value, such as another account's
+ * uid that contains it, does not match.
+ */
+export function keyOwnedBy(key: string, uid: string): boolean {
+  if (!uid) return false;
+  const segments = key.split(/[:./]/);
+  return segments.includes(uid) || segments.includes(encodeURIComponent(uid));
+}
+
 function storageKeys(storage: Storage): string[] {
   return Array.from({ length: storage.length }, (_, index) => storage.key(index)).filter((key): key is string => Boolean(key));
 }
@@ -70,7 +81,6 @@ function deleteRecord({ database, store, key }: IdbRecord): Promise<void> {
  */
 export async function clearLocalAccountData(scope: 'account' | 'geuttun', uid: string): Promise<LocalCleanup> {
   const { exact, prefixes, records } = geuttunLocalKeys(uid);
-  const encoded = encodeURIComponent(uid);
   const failed: string[] = [];
   let removedKeys = 0;
   for (const [label, storage] of [['localStorage', () => localStorage], ['sessionStorage', () => sessionStorage]] as const) {
@@ -78,7 +88,7 @@ export async function clearLocalAccountData(scope: 'account' | 'geuttun', uid: s
       const store = storage();
       for (const key of storageKeys(store)) {
         const geuttun = exact.includes(key) || prefixes.some(prefix => key.startsWith(prefix));
-        const account = scope === 'account' && (key.includes(uid) || key.includes(encoded));
+        const account = scope === 'account' && keyOwnedBy(key, uid);
         if (geuttun || account) {
           store.removeItem(key);
           removedKeys += 1;

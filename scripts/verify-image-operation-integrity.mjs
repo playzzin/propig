@@ -25,12 +25,13 @@ for (const file of files) {
   function fixture() {
     const docs = new Map(), blobs = new Map();
     const stats = { writes: 0, providerAdmissions: 0 };
-    const ref = key => ({ key, collection: name => collection(`${key}/${name}`), get: async () => ({ exists: docs.has(key), data: () => docs.get(key), get: field => docs.get(key)?.[field] }) });
+    const ref = key => ({ key, collection: name => collection(`${key}/${name}`), get: async () => ({ exists: docs.has(key), data: () => docs.get(key), get: field => docs.get(key)?.[field] }),
+      set: async data => { docs.set(key, data); stats.writes++; }, delete: async () => { docs.delete(key); stats.writes++; } });
     const collection = name => ({ doc: id => ref(`${name}/${id}`) });
     const db = { collection, runTransaction: async callback => {
       const staged = [];
-      const result = await callback({ get: async r => ({ exists: docs.has(r.key), data: () => docs.get(r.key), get: field => docs.get(r.key)?.[field] }), set: (r, data, opts) => staged.push([r.key, data, opts]) });
-      for (const [key, data, opts] of staged) { docs.set(key, opts?.merge ? { ...docs.get(key), ...data } : data); stats.writes++; }
+      const result = await callback({ get: async r => ({ exists: docs.has(r.key), data: () => docs.get(r.key), get: field => docs.get(r.key)?.[field] }), set: (r, data, opts) => staged.push([r.key, data, opts]), delete: r => staged.push([r.key, null]) });
+      for (const [key, data, opts] of staged) { if (data === null) docs.delete(key); else docs.set(key, opts?.merge ? { ...docs.get(key), ...data } : data); stats.writes++; }
       return result;
     }, batch: () => { const staged = []; return { set: (r, data) => staged.push([r.key, data]), commit: async () => { for (const [key, data] of staged) { docs.set(key, data); stats.writes++; } } }; } };
     const admin = { storage: () => ({ bucket: () => ({ file: p => ({ save: async b => blobs.set(p, b), download: async () => { assert(blobs.has(p)); return [blobs.get(p)]; } }) }) }) };
@@ -39,7 +40,9 @@ for (const file of files) {
     const lock = { scope: null };
     const readDeletionLock = async () => lock.scope;
     const aiCostLedgerId = sourcePath => `ledger:${sourcePath}`;
-    const context = vm.createContext({ readImageBudgetLimit: budgetModule.exports.readImageBudgetLimit, readDeletionLock, aiCostLedgerId, createHash, gzipSync, gunzipSync, Buffer, Date, process: { env: {} }, db, adminDb: db, admin, firebaseAdmin: admin, ApiError });
+    const AI_RESULT_CLEANUPS_COLLECTION = 'aiResultCleanups';
+    const aiResultCleanupId = path => `cleanup:${path}`;
+    const context = vm.createContext({ readImageBudgetLimit: budgetModule.exports.readImageBudgetLimit, readDeletionLock, aiCostLedgerId, AI_RESULT_CLEANUPS_COLLECTION, aiResultCleanupId, createHash, gzipSync, gunzipSync, Buffer, Date, process: { env: {} }, db, adminDb: db, admin, firebaseAdmin: admin, ApiError });
     vm.runInContext(js + '\nglobalThis.api = { reserveImageOperation, finishImageOperation, imageOperationKey, imageRequestFingerprint, imageBudgetDate, imageBudgetKey, completedImageResults };', context);
     const api = context.api, uid = 'fixture-user';
     const payload = { operationId: '11111111-1111-4111-8111-111111111111', prompt: 'A', numberOfImages: 1 };
@@ -80,7 +83,7 @@ for (const file of files) {
     ['completed warm replay after real finish', async f => { await f.reserve(); await f.finishImageOperation(f.key, 'completed', { success: true }); const writes = f.stats.writes; assert.equal((await f.reserve()).cached.success, true); assert.equal(f.stats.writes, writes); assert.equal(f.stats.providerAdmissions, 1); }],
     ['cache cannot bypass pending', async f => { f.seed('pending'); f.completedImageResults.set(f.key, { expiresAt: Date.now() + 60000, response: { success: true } }); await f.conflict(); }],
     ['completed missing result blocks', async f => { f.seed('completed'); await f.conflict(); }],
-    ['chunk replay after real finish', async f => { await f.reserve(); const response = { image: 'a'.repeat(750000) }; await f.finishImageOperation(f.key, 'completed', response); f.completedImageResults.clear(); assert.equal((await f.reserve()).cached.image, response.image); assert.equal(f.stats.providerAdmissions, 1); }],
+    ['chunk replay after real finish', async f => { await f.reserve(); const response = { image: 'a'.repeat(750000) }; await f.finishImageOperation(f.key, 'completed', response); f.completedImageResults.clear(); assert.equal((await f.reserve()).cached.image, response.image); assert.equal(f.stats.providerAdmissions, 1); assert.equal([...f.docs.keys()].some(k => k.startsWith('aiResultCleanups/')), false, 'kept content releases its clean-up record'); }],
     ['storage replay after real finish', async f => { await f.reserve(); const response = { image: 'b'.repeat(8500000) }; await f.finishImageOperation(f.key, 'completed', response); f.completedImageResults.clear(); assert.equal((await f.reserve()).cached.image, response.image); assert.equal(f.stats.providerAdmissions, 1); }],
     ['failed settlement then retry', async f => { await f.reserve(); await f.finishImageOperation(f.key, 'failed'); assert.equal(f.docs.get(f.budgetPath).spentUsd, 0); assert.equal((await f.reserve()).cached, null); assert.equal(f.docs.get(f.budgetPath).reservedUsd, 1); }],
     ['uncertain settlement never retries', async f => { await f.reserve(); await f.finishImageOperation(f.key, 'uncertain'); assert.equal(f.docs.get(f.budgetPath).spentUsd, 1); await f.conflict(); }],

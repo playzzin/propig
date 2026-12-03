@@ -88,5 +88,6 @@ export const accountDeletionMaintenance = onSchedule({
     const finished = await settle(deletion.finishPendingDeletions());
     const swept = await settle(deletion.sweepDeletedAccounts());
     const purged = await settle(deletion.purgeExpired());
-    logger.info('Account deletion maintenance complete.', { finished, swept, purged });
+    const results = await settle(deletion.cleanupAbandonedResults());
+    logger.info('Account deletion maintenance complete.', { finished, swept, purged, results });
 });
