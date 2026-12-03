@@ -204,6 +204,7 @@ function validateSites(value: unknown): value is Record<string, Record<string, u
         Boolean(site.name) &&
         typeof site.icon === 'string' &&
         Boolean(site.icon) &&
+        (site.menuPlacement === undefined || site.menuPlacement === 'left' || site.menuPlacement === 'top') &&
         Array.isArray(site.menu) &&
         Array.isArray(site.trash) &&
         site.menu.every((item) => validateMenuItem(item, new Set())) &&

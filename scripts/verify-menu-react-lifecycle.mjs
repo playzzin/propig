@@ -152,5 +152,6 @@ const sidebar = fs.readFileSync('src/components/Sidebar.tsx', 'utf8');
 assert.ok(!sidebar.includes('ensureCorpMenuItems'), 'Sidebar must not reinsert hidden/deleted pages');
 assert.ok(sidebar.includes("currentEnv === 'corp' ? consolidateStandaloneCompanyItems"));
 assert.ok(!sidebar.includes("pathname?.startsWith('/corp')"), 'old pathname must not mix corp links into another mode');
-assert.ok(sidebar.includes('hasSub && !usesCollapsedBehavior && isOpen'), 'closed submenu links remain unmounted');
+assert.ok(sidebar.includes('hasSub && !usesPopover && isOpen'), 'closed inline submenu links remain unmounted');
+assert.ok(sidebar.includes('isDesktopTop && isPopoverOpen && menuPopover'), 'top submenu links mount only for the open group');
 console.log('PASS: actual React menu lifecycle (manual/rapid switch, route/back sync, access revocation, snapshot race, stale callback, single bootstrap, cleanup) and Sidebar contracts');
