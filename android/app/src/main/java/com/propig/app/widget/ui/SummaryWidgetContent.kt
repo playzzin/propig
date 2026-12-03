@@ -68,7 +68,21 @@ fun SummaryContent(
                     "오늘 할 일 ${counts.todoDone}/${counts.todoTotal}".takeIf { showTodo },
                     "습관 ${counts.habitDone}/${counts.habitTotal}".takeIf { showHabit },
                 ).joinToString(", ").ifEmpty { "표시할 항목 없음" }
-                Row(modifier = GlanceModifier.fillMaxSize().clickable(open)
+                val status = WidgetStatus.of(context, ready!!.offline, ready.updatedAt, ready.notice)
+                if (status != null) {
+                    // 2×1 with a status: the counts move to one line so the status (icon + short words) fits under them.
+                    val line = listOfNotNull(
+                        "할 일 ${counts.todoDone}/${counts.todoTotal}".takeIf { showTodo },
+                        "습관 ${counts.habitDone}/${counts.habitTotal}".takeIf { showHabit },
+                    ).joinToString(" · ").ifEmpty { "표시할 항목 없음" }
+                    Column(modifier = GlanceModifier.fillMaxSize().clickable(open)
+                        .semantics { contentDescription = "오늘 요약 $spoken, ${status.text}" },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(line, maxLines = 1, modifier = GlanceModifier.padding(horizontal = 4.dp),
+                            style = TextStyle(color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold))
+                        StatusLine(palette, ready.offline, ready.updatedAt, ready.notice, compact = true)
+                    }
+                } else Row(modifier = GlanceModifier.fillMaxSize().clickable(open)
                     .semantics { contentDescription = "오늘 요약 $spoken" },
                     verticalAlignment = Alignment.CenterVertically) {
                     if (showTodo) MiniStat(palette, "할 일", "${counts.todoDone}/${counts.todoTotal}")

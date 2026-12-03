@@ -12,15 +12,17 @@
 .option:hover, .settings button:hover:not(:disabled), .secondary:hover { background: var(--gt-color-surface-hover, #254145); }
 .launch { display: grid; gap: 10px; margin: 6px 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--gt-color-surface, #112326); }
 .connection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.connection p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; min-width: 0; font-size: .85rem; color: var(--gt-color-text, #f2f7f4); }
-.connection p svg { flex: none; color: var(--muted); }
+.connection p { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 2px 8px; margin: 0; min-width: 0; font-size: .85rem; color: var(--gt-color-text, #f2f7f4); }
+.connection p svg { margin-top: 2px; color: var(--muted); }
 .connectionText { font-weight: 650; }
-.connectionDetail { color: var(--muted); font-size: .78rem; }
+.connectionDetail { grid-column: 2; color: var(--muted); font-size: .78rem; }
 .connection[data-tone='applied'] p svg { color: var(--gt-color-status-applied, #79f0b2); }
+.connection[data-tone='pending'] p svg { color: var(--gt-color-status-pending, #7cc4ff); }
 .connection[data-tone='attention'] p svg { color: var(--gt-color-status-attention, #ffad6b); }
 .connection[data-tone='error'] p svg { color: var(--gt-color-status-error, #ff8f8f); }
 .connection[data-tone] p { padding: 4px 10px 4px 8px; border-radius: 8px; }
 .connection[data-tone='applied'] p { background: var(--gt-color-status-applied-soft, #22443c); }
+.connection[data-tone='pending'] p { background: var(--gt-color-status-pending-soft, #223d49); }
 .connection[data-tone='attention'] p { background: var(--gt-color-status-attention-soft, #373931); }
 .connection[data-tone='error'] p { background: var(--gt-color-status-error-soft, #373437); }
 .launchActions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -103,6 +105,6 @@
 @media (forced-colors: active) {
   .connection[data-tone] p { border: 1px solid CanvasText; }
   .primary { border: 2px solid ButtonText; }
-  .tabs button[aria-current] { background: Highlight; color: HighlightText; }
-  .board :is(button, a, select, input, summary):focus-visible { outline-color: Highlight; }
+  .tabs button[aria-current] { background: Canvas; color: CanvasText; border-bottom: 3px solid Highlight; }
+  .board :is(button, a, select, input, summary):focus-visible { outline-color: CanvasText; }
 }

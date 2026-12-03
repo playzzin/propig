@@ -93,6 +93,10 @@ class GlanceLayoutTest {
             onNode(hasText("오프라인 ·")).assertExists()
             onNode(hasText("기준")).assertExists()
         }
+        render(WidgetSize.SMALL_SIZE, { TodoContent(context, palette(), WidgetSize.SMALL, offline, 1) }) {
+            onNode(hasTextEqualTo("남은 할 일")).assertExists()
+            onNode(hasTextEqualTo("오프라인")).assertExists()
+        }
     }
 
     @Test fun memoSizes() {
@@ -120,6 +124,22 @@ class GlanceLayoutTest {
         render(WidgetSize.WIDE_SIZE, { MemoContent(context, palette(), WidgetSize.WIDE, WidgetState.Ready(MemoView(null, 0, false), false, 1), 3) }) {
             onNode(hasText("고정 메모가 없어요")).assertExists()
         }
+        // 그뚠 공통 규칙: a pending save is 반영 중 (저장 대기), not an error, and 2×1 keeps a short status under the title.
+        val pending = WidgetState.Ready(MemoView(note, 1, true), false, TestGraph.NOW)
+        render(WidgetSize.WIDE_SIZE, { MemoContent(context, palette(), WidgetSize.WIDE, pending, 3) }) {
+            onNode(hasTextEqualTo("저장 대기")).assertExists()
+        }
+        render(WidgetSize.SMALL_SIZE, { MemoContent(context, palette(), WidgetSize.SMALL, pending, 3) }) {
+            onNode(hasTextEqualTo("장보기")).assertExists()
+            onNode(hasTextEqualTo("저장 대기")).assertExists()
+        }
+        render(WidgetSize.SMALL_SIZE, { MemoContent(context, palette(), WidgetSize.SMALL, WidgetState.Ready(MemoView(note, 1, false), true, TestGraph.NOW), 3) }) {
+            onNode(hasTextEqualTo("오프라인")).assertExists()
+        }
+        render(WidgetSize.SMALL_SIZE, { MemoContent(context, palette(), WidgetSize.SMALL, WidgetState.Ready(MemoView(note, 1, true), false, TestGraph.NOW, "저장하지 못했어요"), 3) }) {
+            onNode(hasTextEqualTo("실패")).assertExists()
+            onAllNodes(hasTextEqualTo("저장 대기")).assertCountEquals(0)
+        }
     }
 
     @Test fun summarySizes() {
@@ -128,6 +148,10 @@ class GlanceLayoutTest {
         render(WidgetSize.SMALL_SIZE, { SummaryContent(context, palette(), WidgetSize.SMALL, ready, today) }) {
             onNode(hasTextEqualTo("1/3")).assertExists()
             onNode(hasTextEqualTo("2/4")).assertExists()
+        }
+        render(WidgetSize.SMALL_SIZE, { SummaryContent(context, palette(), WidgetSize.SMALL, WidgetState.Ready(view, true, TestGraph.NOW), today) }) {
+            onNode(hasTextEqualTo("할 일 1/3 · 습관 2/4")).assertExists()
+            onNode(hasTextEqualTo("오프라인")).assertExists()
         }
         render(WidgetSize.WIDE_SIZE, { SummaryContent(context, palette(), WidgetSize.WIDE, ready, today) }) {
             onNode(hasTextEqualTo("1 / 3")).assertExists()

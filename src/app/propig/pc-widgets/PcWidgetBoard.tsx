@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
-import { CalendarDays, ChartCandlestick, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, MonitorUp, NotebookPen, PanelsTopLeft, Settings2 } from 'lucide-react';
+import { CalendarDays, ChartCandlestick, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, RefreshCw, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, MonitorUp, NotebookPen, PanelsTopLeft, Settings2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
 import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
@@ -15,7 +15,7 @@ import { isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readLocalMiraBox
 import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
-type Cloud = { uid: string; devices: Device[]; failed?: boolean };
+type Cloud = { uid: string; devices: Device[]; failed?: boolean; cached?: boolean };
 const deletionLabels = {
   pending: '공유를 중지했어요. 웹 사본 삭제를 기다리는 중입니다.',
   deleting: '웹에서 이 PC의 측정값을 삭제하는 중입니다.',
@@ -184,14 +184,15 @@ function useCloudDevices(uid: string | undefined) {
     if (!uid) return;
     let active = true;
     const source = query(collection(db, 'users', uid, 'pcWidgetDevices'), limit(50));
-    const unsubscribe = onSnapshot(source, snapshot => {
+    // Metadata changes too, so a cached first answer is followed by the server's confirmation.
+    const unsubscribe = onSnapshot(source, { includeMetadataChanges: true }, snapshot => {
       if (!active) return;
       const devices = snapshot.docs.flatMap(doc => {
         const value = doc.get('sample');
         const sample = typeof value === 'string' && value.length <= 32768 ? readPcSnapshot(value) : null;
         return sample && /^[a-f0-9]{32}$/.test(doc.id) ? [{ id: doc.id, sample }] : [];
       }).sort((a,b) => Number(b.sample.source === 'windows') - Number(a.sample.source === 'windows') || a.id.localeCompare(b.id));
-      setState({uid, devices});
+      setState({uid, devices, cached: snapshot.metadata?.fromCache === true});
     }, () => { if (active) setState({uid, devices: [], failed: true}); });
     return () => { active = false; unsubscribe(); };
   }, [uid]);
@@ -308,13 +309,37 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const status = sample ? ((fresh ? '측정 ' : '마지막 수신 ') + stamp + ' · 한국 시각')
     : desktop ? '이 PC 측정 중' : loading ? '계정 확인 중' : !currentUser ? '로그인하면 공유한 PC가 표시됩니다.'
     : cloud?.failed ? 'PC 목록을 불러오지 못했습니다.' : !cloud ? '공유한 PC 확인 중' : '공유한 PC가 없습니다.';
-  // 그뚠 공통 규칙(docs/geuttun-design-rules.md): 상태는 색·아이콘·말을 함께 쓴다. 최근 측정값이 있으면 그 PC에서
-  // 그뚠뎃이 실행 중이고, 오래된 값은 다시 열면 되는 '확인 필요', 목록 실패만 오류다.
-  const tone = sample ? (fresh ? 'applied' : 'attention') : cloud?.failed ? 'error' : undefined;
-  const ToneIcon = tone === 'applied' ? CircleCheck : tone === 'attention' ? CircleAlert : tone === 'error' ? CircleX : CircleDashed;
+  // 그뚠 공통 규칙(docs/geuttun-design-rules.md): 상태는 색·아이콘·말을 함께 쓴다. 웹은 PC가 보낸 마지막 측정값만
+  // 알 수 있으므로 '실행 중'이라고 단정하지 않고 마지막 측정 시각을 보여 준다. 서버에서 확인한 3분 이내 값만 적용됨,
+  // 이 기기의 캐시 사본은 반영 중(서버 확인 대기), 오래된 값·구형 형식·시각 오차는 확인 필요, 목록 실패만 오류다.
   const pcName = cloud && cloud.devices.length > 1 ? '선택한 PC' : sample?.alias || '공유한 PC';
-  const connection = !sample ? status : fresh ? `${pcName} 연결됨 · 그뚠뎃 실행 중` : `${pcName} 확인 필요 · 그뚠뎃이 꺼져 있거나 공유가 멈췄습니다`;
-  const connectionDetail = sample ? (fresh ? '측정 ' : '마지막 수신 ') + stamp : null;
+  const age = sample && now ? now - sample.sampledAt : null;
+  const minutes = (ms: number) => Math.max(1, Math.round(Math.abs(ms) / 60_000));
+  const link: 'checking' | 'legacy' | 'future' | 'stale' | 'cached' | 'recent' | undefined = !sample ? undefined
+    : age === null ? 'checking' : sample.source === 'legacy' ? 'legacy' : age < -60_000 ? 'future'
+    : age > 180_000 ? 'stale' : cloud?.cached ? 'cached' : 'recent';
+  const tone = link === 'recent' ? 'applied' : link === 'cached' ? 'pending' : link && link !== 'checking' ? 'attention'
+    : !sample && cloud?.failed ? 'error' : undefined;
+  const ToneIcon = tone === 'applied' ? CircleCheck : tone === 'pending' ? RefreshCw : tone === 'attention' ? CircleAlert
+    : tone === 'error' ? CircleX : CircleDashed;
+  const ago = age === null ? '' : age < 60_000 ? '1분 이내' : age < 90 * 60_000 ? `${minutes(age)}분 전`
+    : age < 36 * 3_600_000 ? `${Math.round(age / 3_600_000)}시간 전` : `${Math.round(age / 86_400_000)}일 전`;
+  const connection = !sample ? status : {
+    checking: `${pcName} · 측정 시각 확인 중`,
+    legacy: `${pcName} · 이전 형식의 측정값`,
+    future: `${pcName} · 측정 시각이 이 기기보다 ${age === null ? 0 : minutes(age)}분 앞섭니다`,
+    stale: `${pcName} · ${ago} 마지막 측정 이후 새 값 없음`,
+    cached: `${pcName} · 이 기기에 저장된 측정값, 서버 확인 중`,
+    recent: `${pcName} · ${ago} 측정값 받음`,
+  }[link ?? 'checking'];
+  const connectionDetail = !sample ? null : {
+    checking: `측정 ${stamp}`,
+    legacy: `마지막 수신 ${stamp} · 그뚠뎃을 업데이트하면 연결 상태가 보입니다`,
+    future: `측정 ${stamp} · PC와 이 기기의 시계를 확인해 주세요`,
+    stale: `마지막 측정 ${stamp} · 그뚠뎃이 꺼져 있거나 공유가 멈췄을 수 있습니다`,
+    cached: `마지막 측정 ${stamp} · 서버에서 새 값을 받으면 바뀝니다`,
+    recent: `마지막 측정 ${stamp} · 그때까지 그뚠뎃이 이 PC에서 공유하고 있었습니다`,
+  }[link ?? 'checking'];
   const launch = (id: string) => {
     if (desktop) action(id);
     else window.location.href = 'propig-widgets:dock/' + (device ? device.id + '/' : '') + id;
@@ -362,7 +387,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
     {!desktop && <div className={styles.launch} data-dashboard={isWindowsDashboard || undefined}>
-      {!localPanel && <div className={styles.connection} data-tone={tone}>
+      {!localPanel && <div className={styles.connection} data-tone={tone} data-connection={link}>
         <p role="status"><ToneIcon size={16} aria-hidden="true"/><span className={styles.connectionText}>{connection}</span>
           {connectionDetail && <span className={styles.connectionDetail}>{connectionDetail}</span>}</p>
         {cloud && cloud.devices.length > 1 && <select aria-label="표시할 PC" value={device?.id ?? ''} onChange={e => chooseDevice(e.target.value)}>

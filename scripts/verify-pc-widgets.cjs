@@ -1088,7 +1088,8 @@ async function checkAccountAndBridge() {
     collection: (_db, ...segments) => segments.join('/'),
     limit: size => size,
     query: (source, limit) => ({ source, limit }),
-    onSnapshot: (query, next, error) => {
+    onSnapshot: (query, options, next, error) => {
+      assert.deepEqual(options, { includeMetadataChanges: true }, 'the PC list learns when a cached answer is confirmed');
       const stream = { query, next, error, stopped: false };
       accounts.push(stream);
       return () => { stream.stopped = true; };
@@ -1129,7 +1130,31 @@ async function checkAccountAndBridge() {
     assert.match(renderedText(view.root), /그뚠뎃이 설치된 이 PC에서/);
     await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8), device('a', 'A primary')] }));
     assert.match(renderedText(view.root), /A primary/);
-    assert.match(renderedText(view.root), /선택한 PC (연결됨 · 그뚠뎃 실행 중|확인 필요 · 그뚠뎃이 꺼져)/, 'the connection status names the PC and 그뚠뎃');
+    // The web only knows the PC's last sample, so the status shows when it was measured and how it was received.
+    const connectionOf = () => {
+      const box = view.root.findAll(node => node.props && node.props['data-connection'] !== undefined && typeof node.type === 'string')[0];
+      return { kind: box.props['data-connection'], tone: box.props['data-tone'], text: renderedText(box.findByProps({ role: 'status' })) };
+    };
+    assert.deepEqual([connectionOf().kind, connectionOf().tone], ['recent', 'applied']);
+    assert.match(connectionOf().text, /^선택한 PC · 1분 이내 측정값 받음마지막 측정 \S+ \d\d:\d\d · 그때까지 그뚠뎃이 이 PC에서 공유하고 있었습니다$/);
+    assert.doesNotMatch(connectionOf().text, /실행 중/, 'a server sample only proves the PC shared up to its measurement');
+    const single = (extra, metadata) => accounts[0].next({ docs: [device('a', 'A primary', layoutId, extra)], metadata });
+    const minute = 60_000;
+    for (const [extra, metadata, kind, tone, text] of [
+      [{ sampledAt: sourceTime - 2 * minute }, { fromCache: true }, 'cached', 'pending', /^공유한 PC · 이 기기에 저장된 측정값, 서버 확인 중마지막 측정 .+ · 서버에서 새 값을 받으면 바뀝니다$/],
+      [{ sampledAt: sourceTime - 2 * minute }, { fromCache: false }, 'recent', 'applied', /^공유한 PC · 2분 전 측정값 받음/],
+      [{ sampledAt: sourceTime - 12 * minute }, { fromCache: false }, 'stale', 'attention', /^공유한 PC · 12분 전 마지막 측정 이후 새 값 없음마지막 측정 .+ · 그뚠뎃이 꺼져 있거나 공유가 멈췄을 수 있습니다$/],
+      [{ sampledAt: sourceTime - 12 * minute }, { fromCache: true }, 'stale', 'attention', /12분 전 마지막 측정 이후 새 값 없음/],
+      [{ sampledAt: sourceTime + 4 * minute }, { fromCache: false }, 'future', 'attention', /^공유한 PC · 측정 시각이 이 기기보다 4분 앞섭니다측정 .+ · PC와 이 기기의 시계를 확인해 주세요$/],
+      [{ source: 'legacy' }, { fromCache: false }, 'legacy', 'attention', /^공유한 PC · 이전 형식의 측정값마지막 수신 .+ · 그뚠뎃을 업데이트하면 연결 상태가 보입니다$/],
+    ]) {
+      await act(async () => single(extra, metadata));
+      const shown = connectionOf();
+      assert.deepEqual([shown.kind, shown.tone], [kind, tone], JSON.stringify(extra) + JSON.stringify(metadata));
+      assert.match(shown.text, text);
+      assert.doesNotMatch(shown.text, /실행 중|연결됨/);
+    }
+    await act(async () => accounts[0].next({ docs: [device('b', 'A secondary', layoutId + 8), device('a', 'A primary')] }));
     assert.doesNotMatch(renderedText(view.root), /Fixture board|DDR5/, 'new hardware details appear only in the native widget');
     const chooser = view.root.findByProps({ 'aria-label': '표시할 PC' });
     await act(async () => chooser.props.onChange({ target: { value: 'b'.repeat(32) } }));

@@ -46,10 +46,15 @@ fun MemoContent(context: Context, palette: WidgetPalette, size: WidgetSize, stat
             when {
                 ready == null -> StateScreen(palette, state, compact = true, open = open, retry = retry)
                 note == null -> Message(palette, "메모가 없어요", null, open, "그뚠앱 열기")
-                else -> Text(note.title, maxLines = 2,
-                    modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(4.dp).clickable(open)
-                        .semantics { contentDescription = "고정 메모: ${note.title}" },
-                    style = TextStyle(color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+                else -> {
+                    // 2×1 keeps a one-line status (icon + short words) under the title when there is one.
+                    val status = WidgetStatus.of(context, ready.offline, ready.updatedAt, ready.notice, ready.data.pending)
+                    Text(note.title, maxLines = if (status == null) 2 else 1,
+                        modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(4.dp).clickable(open)
+                            .semantics { contentDescription = listOfNotNull("고정 메모: ${note.title}", status?.text).joinToString(", ") },
+                        style = TextStyle(color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+                    StatusLine(palette, ready.offline, ready.updatedAt, ready.notice, ready.data.pending, compact = true)
+                }
             }
             return@WidgetFrame
         }
@@ -81,6 +86,6 @@ fun MemoContent(context: Context, palette: WidgetPalette, size: WidgetSize, stat
                 }
             }
         }
-        StatusLine(palette, ready!!.offline, ready.updatedAt, ready.notice ?: if (ready.data.pending) "저장 대기" else null)
+        StatusLine(palette, ready!!.offline, ready.updatedAt, ready.notice, ready.data.pending)
     }
 }

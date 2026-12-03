@@ -80,6 +80,8 @@ WPF는 같은 이름의 `GeuttunColor*`(Color)도 있다. Android는 테마별 �
 
 - 상태: 열림, 닫힘, 숨김, 접힘, 반영 중, 적용됨, 확인 필요
 - 동작: 열기, 창 찾기, 닫기, 숨기기, 다시 표시, 위치 잠금 / 잠금 풀기, 항상 위, 다시 보내기
+- 그뚠앱의 `저장 대기`는 휴대폰에서 바꾼 값이 아직 서버에 저장되지 않은 상태로, 반영 중(파랑)에 속한다.
+- 그뚠웹은 PC가 보낸 마지막 측정값만 알 수 있다. 그래서 '실행 중'이라고 단정하지 않고 마지막 측정 시각을 쓴다. 서버에서 확인한 3분 이내 값은 적용됨, 이 기기 캐시의 사본은 반영 중(서버 확인 대기), 오래된 값·구형 형식·미래 시각(시계 오차)은 확인 필요로 쓴다.
 - 위치는 좌표 대신 말로 쓴다. 예: `보조 모니터 · 오른쪽 아래`. 숫자는 펼칠 때만 보여 준다.
 - 내부 키(`date`, `weather` 등)를 사용자에게 보이지 않는다. 한국어 이름과 켜기·끄기로 쓴다.
 - 버튼은 **무엇이 어디서 열리는지** 쓴다. 예: `Windows 위젯 열기` 대신 `이 PC에서 시스템 정보 열기`.
@@ -92,15 +94,18 @@ WPF는 같은 이름의 `GeuttunColor*`(Color)도 있다. Android는 테마별 �
 
 고대비(Windows 고대비 테마, 웹 `forced-colors: active`, Android 고대비 글자)에서는 테마 색이 시스템 색으로 바뀐다. 이때는 색이 아니라 **시스템 색, 아이콘, 글자, 외곽선**으로 구분한다.
 
-| 구분할 것 | 웹 (`@media (forced-colors: active)`) | Windows (WPF, `SystemParameters.HighContrast`) | Android |
-| --- | --- | --- | --- |
-| 상태 넷 | 아이콘 + 말은 그대로 남긴다. 칩은 `1px solid CanvasText` 테두리로 모양을 남긴다. 상태 색은 지정하지 않는다 | 아이콘 글리프 + 말. 칩 테두리 `SystemColors.WindowTextBrush` | 아이콘(또는 글자 기호 ✓ ⟳ ! ✕) + 말 |
-| 주요 동작 | `ButtonText`/`ButtonFace` 기본 버튼에 굵은 글자와 2px 테두리 | `SystemColors.ControlTextBrush`, 기본 버튼(`IsDefault`) 테두리 | 시스템 버튼 |
-| 선택 | `Highlight` 배경 + `HighlightText` 글자, 그리고 `aria-current`/`aria-selected`와 굵은 글자 | `SystemColors.HighlightBrush` / `HighlightTextBrush` | 선택 표시 아이콘(체크)과 굵은 글자 |
-| 포커스 | 2px `Highlight` 외곽선(`outline`은 강제 색에서도 남는다. `box-shadow` 포커스는 사라지므로 쓰지 않는다) | `FocusVisualStyle` 2px `SystemColors.HighlightBrush` | 시스템 포커스 |
-| 비활성 | `GrayText` | `SystemColors.GrayTextBrush` | 시스템 |
+시스템 색은 사용자가 고른 고대비 테마가 정한다. 앱은 어느 역할에 어느 시스템 색을 쓸지만 정하고 값은 지정하지 않는다. 아래 Windows 열은 합성 WPF 고대비 화면에서 실제로 그려진 색이다(그뚠뎃 공통 상태 칩은 #179).
 
-선택과 포커스가 같은 `Highlight` 색이 되므로, 선택은 **배경 채움**, 포커스는 **외곽선**으로 모양을 다르게 한다.
+| 구분할 것 | Windows (WPF, `SystemParameters.HighContrast`) | 웹 (`@media (forced-colors: active)`) | Android |
+| --- | --- | --- | --- |
+| 글자·아이콘 | `SystemColors.WindowTextBrush`(바탕 `WindowBrush`) | `CanvasText`(바탕 `Canvas`) | 시스템 |
+| 상태 넷 | 칩 바탕 `WindowBrush`, 경계 1px `WindowTextBrush`, 글자·아이콘 `WindowTextBrush`. 상태는 아이콘 글리프와 말로만 구분한다 | 칩 경계 `1px solid CanvasText`, 글자·아이콘 `CanvasText`. 상태 색은 지정하지 않는다 | 아이콘(또는 글자 기호 ✓ ⟳ ! ✕) + 말 |
+| 주요 동작 | 기본 버튼(`IsDefault`)의 `ControlTextBrush` 글자와 더 굵은 경계 | `ButtonText` 2px 경계, 굵은 글자 | 시스템 버튼 |
+| 선택 | 선택 **표식**(행 앞 막대·체크·밑줄)만 `SystemColors.HighlightBrush`. 행 바탕은 채우지 않고 글자는 `WindowTextBrush` 그대로 둔다 | 선택 탭 밑 3px `Highlight` 표식, 글자 `CanvasText`, 굵은 글자. `aria-current`/`aria-selected`도 함께 둔다 | 체크 아이콘과 굵은 글자 |
+| 포커스 | 2px `WindowTextBrush` 외곽선 | 2px `CanvasText` `outline`(`box-shadow` 포커스는 강제 색에서 사라지므로 쓰지 않는다) | 시스템 포커스 |
+| 비활성 | `SystemColors.GrayTextBrush` | `GrayText` | 시스템 |
+
+선택은 `Highlight` **표식**, 포커스는 글자색 **외곽선**, 상태 칩은 글자색 **얇은 경계**로 그린다. 셋 다 글자색 계열이 될 수 있으므로 굵기와 모양(표식 막대, 2px 외곽선, 1px 경계)으로 구분한다.
 
 ## 8. 대비
 
@@ -159,5 +164,5 @@ WPF는 같은 이름의 `GeuttunColor*`(Color)도 있다. Android는 테마별 �
 | 기기 | 적용 위치 | 상태 |
 | --- | --- | --- |
 | 그뚠웹 | `src/app/propig/pc-widgets/**`(PC 위젯 화면) | 이 규칙을 적용함. 웹 관제탑(`src/app/propig/manage/**`)은 별도 작업 |
-| 그뚠앱 | Android Glance 위젯 `WidgetPalette` | `warning`(오프라인·오래된 시세 = 확인 필요)을 `statusAttention`(주황), `danger`(저장 실패·시세 실패 = 오류)를 `statusError`로 바꿈. 상태는 이미 글자로 쓴다 |
+| 그뚠앱 | Android Glance 위젯 `WidgetPalette`, `StatusLine`·`StatusMark` | 오류(저장·시세 실패)는 `statusError`와 × 아이콘, 확인 필요(오프라인·오래된 시세)는 `statusAttention`과 ! 아이콘, 반영 중(메모·할 일의 저장 대기)은 `statusPending`과 동기화 아이콘으로 그린다. 메모 저장 대기가 예전에는 오류 빨강이었다. 2×1은 본문 아래 한 줄에 아이콘과 짧은 말(`실패`, `오프라인`, `저장 대기`)을 두고, 전체 문장은 콘텐츠 설명에 넣는다. CI 캡처 `status-*` |
 | 그뚠뎃 | `apps/habit-windows` | `GeuttunBrushStatus*` 리소스를 쓰도록 별도 작업 |
