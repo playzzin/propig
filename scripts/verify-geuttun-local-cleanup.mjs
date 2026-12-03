@@ -269,7 +269,7 @@ console.log('PASS reset generation: work queued before a newer reset is never up
   // Not applied yet: the copies are sorted; an unsent row is held (never deleted unasked), not left in the journal.
   await guard.holdForResetGuard(uidG, resetAt + 1000, async () => assert.fail('not applied yet: everything is sorted'));
   assert.equal(globalThis.localStorage.getItem(newer), null, 'out of the journal');
-  assert.equal(globalThis.localStorage.getItem(`geuttun-held:v1:${enc(uidG)}:${resetAt + 1000}:${newer}`), 'queued after the reset', 'held');
+  assert.equal(local.readHeldLocal(uidG).find((entry) => entry.key === newer && entry.resetAt === resetAt + 1000)?.value, 'queued after the reset', 'held');
   console.log('PASS old rows and applied resets: an edit without a generation is the oldest; refusing it after another tab applied the reset keeps newer edits');
 }
 

@@ -254,7 +254,8 @@ await group("clearing after the user agreed", async () => {
 await group("그뚠 reset at app start", async () => {
   const enc = encodeURIComponent;
   const timestamp = (ms) => ({ toMillis: () => ms });
-  const held = (uid, at, key) => `geuttun-held:v1:${enc(uid)}:${at}:${key}`;
+  // A held copy is found by its owner fields (geuttunLocalData.readHeldLocal), never by its key text.
+  const heldValue = (uid, at, key) => local_.readHeldLocal(uid).find((entry) => entry.resetAt === at && entry.key === key)?.value ?? null;
   const store = new MemoryStorage();
   globalThis.localStorage = store;
   // Server caches, things only this browser has, things kept in place, and another account.
@@ -283,7 +284,7 @@ await group("그뚠 reset at app start", async () => {
   for (const key of [...caches, syncedRow, confirmedCalculator]) assert.equal(store.getItem(key), null, `${key}: a server copy is replaced without asking`);
   for (const [key, value] of Object.entries(local)) {
     assert.equal(store.getItem(key), null, `${key}: out of every screen and uploader`);
-    assert.equal(store.getItem(held(uidA, NOW, key)), value, `${key}: held, not deleted`);
+    assert.equal(heldValue(uidA, NOW, key), value, `${key}: held, not deleted`);
   }
   for (const key of inPlace) assert.equal(store.getItem(key), 'device only', `${key}: never server data, stays`);
   assert.equal(store.getItem(`sticky_notes:v1:${uidB}`), 'other account');
@@ -304,7 +305,7 @@ await group("그뚠 reset at app start", async () => {
   const [open, journal] = await Promise.all([guard.applyGeuttunResetOnOpen(uidA), guard.applyGeuttunReset(uidA, () => false)]);
   assert.deepEqual([open?.resetAt, journal], [NOW + 1000, true], 'a journal waiting on the start check learns its queue was taken out');
   assert.equal(store.getItem(`geuttun-reset-seen:v1:${enc(uidA)}`), String(NOW + 1000));
-  assert.equal(store.getItem(held(uidA, NOW + 1000, `sticky_notes:v1:${uidA}`)), 'written after the reset', 'held under the newer reset');
+  assert.equal(heldValue(uidA, NOW + 1000, `sticky_notes:v1:${uidA}`), 'written after the reset', 'held under the newer reset');
 
   // [지우기] for the 그뚠 question: only held copies go; kept-in-place and new copies stay.
   store.setItem(`geuttun-todo:v1:${enc(uidA)}:tasks`, 'new server copy');
@@ -340,6 +341,24 @@ await group("which questions are shown (Codex recheck of 7996509, item 3)", asyn
   records.forgetDeletedAccount(uidA, 'account', store);
   assert.deepEqual(records.readDeletedAccounts(store).map(({ uid }) => uid), [uidB], 'a whole-account answer also settles the 그뚠 question');
   console.log('PASS questions: kept while data is left or a store cannot be read; forgotten only when nothing is left; a deleted account replaces its 그뚠 question');
+});
+
+await group('question records keep accounts apart (Codex recheck of b71e954)', async () => {
+  const store = new MemoryStorage();
+  // An account named like another account's 그뚠 question, uids with separators and a copy-number-like ending.
+  for (const owner of ['geuttun:x', 'a:b', 'abc~1', 'abc']) records.recordDeletedAccount(owner, null, NOW, store);
+  for (const owner of ['x', 'abc']) records.recordGeuttunHeld(owner, NOW, NOW, store);
+  const all = records.readDeletedAccounts(store).map(({ uid, scope }) => `${scope}|${uid}`).sort();
+  assert.deepEqual(all, ['account|a:b', 'account|abc', 'account|abc~1', 'account|geuttun:x', 'geuttun|abc', 'geuttun|x'], 'every question is kept apart');
+  records.keepDeletedAccount('abc', NOW + 1, 'account', store);
+  records.forgetDeletedAccount('x', 'geuttun', store);
+  const after = records.readDeletedAccounts(store);
+  assert.equal(after.find((entry) => entry.uid === 'abc~1').keptAt, null, '[남겨 두기] of abc is not abc~1\'s');
+  assert.ok(after.some((entry) => entry.uid === 'geuttun:x' && entry.scope === 'account'), 'the account geuttun:x stays when the 그뚠 question of x is answered');
+  // A record of an earlier build (bare uid key, no fields) is still read once.
+  store.setItem(records.DELETED_ACCOUNTS_KEY, JSON.stringify({ legacyUid: { detectedAt: NOW }, 'account:legacyUid': { uid: 'legacyUid', scope: 'account', detectedAt: NOW } }));
+  assert.equal(records.readDeletedAccounts(store).length, 1, 'the old and the new key of one question are one question');
+  console.log('PASS question records: an account named geuttun:x, uids with separators and a copy-number-like ending keep their own questions and answers; an older record is read once');
 });
 
 await group('question versions and settling (Codex recheck of cfe87bc, items 1 and 4)', async () => {
@@ -388,7 +407,7 @@ await group('stale page writes (Codex recheck of cfe87bc, item 2)', async () => 
   local_.setDeviceLocal(uidA, `propig:calculator:${uidA}:v1`, 'stale page value');
   assert.equal(globalThis.localStorage.getItem(`propig:calculator:${uidA}:v1`), 'fresh page value', 'not written where a screen reads it');
   // Held under a key with the value's hash (two stale tabs never overwrite each other).
-  assert.equal(globalThis.localStorage.getItem(`geuttun-held:v1:${encodeURIComponent(uidA)}:${NOW}:stale:${local_.valueHash('stale page value')}:propig:calculator:${uidA}:v1`), 'stale page value', 'held instead');
+  assert.deepEqual(local_.readHeldLocal(uidA).map(({ key, resetAt, value }) => [key, resetAt, value]), [[`propig:calculator:${uidA}:v1`, NOW, 'stale page value']], 'held instead');
   assert.equal((await local_.heldInventory()).get(uidA).newest, NOW, 'and found by the question settling');
   writeGuard.resetPageFenceForTests();
   console.log('PASS stale page: after another tab applied a reset, this page queues edits under its old generation and writes device-only copies to held keys');

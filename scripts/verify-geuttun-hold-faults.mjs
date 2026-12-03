@@ -98,6 +98,7 @@ class FakeIndexedDb {
         tx.objectStore = () => ({
           get: (key) => requestFor(() => staged.get(key)),
           getAllKeys: () => requestFor(() => [...staged.keys()]),
+          getAll: () => requestFor(() => [...staged.values()]),
           put: (value, key) => requestFor(() => { write('idb.put ' + key); staged.set(key, value); }),
           delete: (key) => requestFor(() => { write('idb.delete ' + key); staged.delete(key); }),
         });
@@ -372,6 +373,65 @@ await check('stale tabs: different calculator copies of two tabs both stay; the 
   } finally {
     writeGuard.resetPageFenceForTests();
   }
+});
+
+// ---- Codex recheck of b71e954: account boundaries of held copies -----------------------------------------------------
+// Firebase allows uids that end like a copy number (`abc~1`), contain separators (`a:b`, `x/y.z`) or start with
+// another uid (`a`, `abc`). Each account's held copies are counted, asked about, cleared and kept only for it.
+await check('uid boundaries: abc, abc~1, a, a:b and x/y.z each count, ask, clear and keep only their own held copies (also legacy v1 entries)', async () => {
+  seed();
+  const uids = ['abc', 'abc~1', 'a', 'a:b', 'x/y.z'];
+  globalThis.localStorage = new FaultyStorage();
+  globalThis.indexedDB = new FakeIndexedDb();
+  for (const owner of uids) {
+    const encoded = encodeURIComponent(owner);
+    globalThis.localStorage.map.set(`sticky_notes:v1:${owner}`, JSON.stringify({ version: 1, notes: [{ id: 'n', content: `STICKY[${owner}]` }] }));
+    globalThis.localStorage.map.set(`geuttun-memo-draft:v1:${encoded}:m1`, `DRAFT[${owner}]`);
+    globalThis.indexedDB.seed('geuttun-desktop-todos', 'owners', `account:${owner}`, { pending: [{ change: `TODO[${owner}]` }], conflicts: [] });
+    globalThis.indexedDB.seed('geuttun-market', 'connections', `user:${owner}`, { sealed: `MARKET[${owner}]` });
+    const result = await local.holdForReset(owner, R1);
+    assert.deepEqual(result.failed, [], owner);
+    assert.equal(result.held, 4, `${owner}: four copies held`);
+  }
+  // A second hold of abc under the same reset (a later journal): a second copy of abc, never one of abc~1.
+  globalThis.indexedDB.seed('geuttun-desktop-todos', 'owners', 'account:abc', { pending: [{ change: 'TODO2[abc]' }], conflicts: [] });
+  await local.holdForReset('abc', R1);
+  // Entries an earlier build of this change wrote (v1 keys), read by the exact uid in them.
+  globalThis.localStorage.map.set(`geuttun-held:v1:${encodeURIComponent('abc~1')}:${R1}:geuttun-memo-draft:v1:abc~1:old`, 'V1DRAFTabc~1');
+  globalThis.indexedDB.seed('geuttun-market', 'connections', `held:v1:${R1}:user:abc~1`, { sealed: 'V1MARKETabc~1' });
+  const expected = { abc: 5, 'abc~1': 6, a: 4, 'a:b': 4, 'x/y.z': 4 };
+  for (const owner of uids) assert.equal(await local.heldCount(owner), expected[owner], `${owner}: held count`);
+  const inventory = await local.heldInventory();
+  for (const owner of uids) assert.equal(inventory.get(owner)?.count, expected[owner], `${owner}: inventory`);
+  assert.deepEqual([...inventory.keys()].sort(), [...uids].sort(), 'no copy is attributed to an account that does not own it');
+
+  // Questions: one per account, each with its own copies.
+  const store = new FaultyStorage();
+  const settle = () => questions.settleQuestions({
+    now: Date.now(), android: false, inventory: local.heldInventory, phoneHeld: async () => [],
+    hasData: local.hasLocalAccountData, heldHere: local.heldCount,
+  }, store);
+  const shown = await settle();
+  assert.deepEqual(shown.map((entry) => entry.uid).sort(), [...uids].sort(), 'one question per account');
+
+  // [지우기] for abc clears abc only; [남겨 두기] for abc~1 hides abc~1 only.
+  assert.deepEqual((await local.clearHeld('abc', R1)).failed, []);
+  questions.forgetDeletedAccount('abc', 'geuttun', store, shown.find((entry) => entry.uid === 'abc'));
+  questions.keepDeletedAccount('abc~1', Date.now(), 'geuttun', store, shown.find((entry) => entry.uid === 'abc~1'));
+  assert.equal(await local.heldCount('abc'), 0, 'abc cleared');
+  for (const owner of ['abc~1', 'a', 'a:b', 'x/y.z']) assert.equal(await local.heldCount(owner), expected[owner], `${owner} untouched by abc's [지우기]`);
+  for (const marker of ['STICKY[abc~1]', 'DRAFT[abc~1]', 'TODO[abc~1]', 'MARKET[abc~1]', 'V1DRAFTabc~1', 'V1MARKETabc~1']) {
+    assert.equal(where(marker).length, 1, `${marker} kept`);
+  }
+  const after = await settle();
+  assert.deepEqual(after.map((entry) => entry.uid).sort(), ['a', 'a:b', 'x/y.z'], 'abc answered (cleared), abc~1 kept; the others still asked');
+
+  // A whole-account cleanup of a removes a's copies, never those of a:b or of other accounts.
+  assert.deepEqual((await local.clearLocalAccountData('account', 'a')).failed, []);
+  assert.equal(await local.heldCount('a'), 0);
+  for (const owner of ['abc~1', 'a:b', 'x/y.z']) assert.equal(await local.heldCount(owner), expected[owner], `${owner} untouched by a's cleanup`);
+  assert.equal(await local.hasLocalAccountData('a'), false, 'nothing of a left');
+  assert.equal(await local.hasLocalAccountData('a:b'), true);
 });
 
 if (failures.length || distinctFailed) process.exit(1);

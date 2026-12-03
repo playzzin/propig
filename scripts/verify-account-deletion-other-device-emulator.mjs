@@ -201,7 +201,7 @@ try {
     // account never confirmed are held.
     assert.deepEqual(applied, { resetAt: applied?.resetAt, removed: 1, held: 2 }, JSON.stringify(applied));
     for (const key of copiesOf(owner.uid)) assert.equal(deviceB.getItem(key), null, key);
-    assert.equal(deviceB.getItem(`geuttun-held:v1:${enc(owner.uid)}:${applied.resetAt}:sticky_notes:v1:${owner.uid}`), 'copy from before', 'held, not deleted');
+    assert.equal(local.readHeldLocal(owner.uid).find((entry) => entry.key === `sticky_notes:v1:${owner.uid}` && entry.resetAt === applied.resetAt)?.value, 'copy from before', 'held, not deleted');
     assert.deepEqual(records.readDeletedAccounts().map((entry) => [entry.uid, entry.scope]), [[owner.uid, 'geuttun']], 'the 그뚠 question is recorded');
     const cleared = await deletionClient.clearHeldGeuttunData({ uid: owner.uid, upTo: applied.resetAt, clearHeld: local.clearHeld, clearMobileHeld: async () => true });
     assert.deepEqual(cleared.failed, []);

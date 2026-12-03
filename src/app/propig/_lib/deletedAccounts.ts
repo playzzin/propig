@@ -22,17 +22,23 @@ type Store = Pick<Storage, 'getItem' | 'setItem'>;
 const defaultStore = (): Store | null => {
   try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
 };
-const entryId = (uid: string, scope: QuestionScope) => (scope === 'account' ? uid : `geuttun:${uid}`);
+// The record key only keeps entries apart; owner and scope are read from the fields. Both scopes carry a prefix, so an
+// account uid such as `geuttun:x` never shares a key with the 그뚠 question of `x`.
+const entryId = (uid: string, scope: QuestionScope) => `${scope}:${uid}`;
 
 export function readDeletedAccounts(store: Store | null = defaultStore()): DeletedAccount[] {
   try {
     const raw = JSON.parse(store?.getItem(DELETED_ACCOUNTS_KEY) ?? 'null') as Record<string, Partial<DeletedAccount>> | null;
     if (!raw || typeof raw !== 'object') return [];
+    const seen = new Set<string>();
     return Object.entries(raw).flatMap(([id, entry]) => {
       if (!id || !entry || typeof entry.detectedAt !== 'number') return [];
       const scope: QuestionScope = entry.scope === 'geuttun' ? 'geuttun' : 'account';
-      const uid = typeof entry.uid === 'string' && entry.uid ? entry.uid : scope === 'account' ? id : '';
-      if (!uid || id !== entryId(uid, scope)) return [];
+      // An earlier build keyed account questions by the bare uid and had no uid field on them.
+      const uid = typeof entry.uid === 'string' && entry.uid ? entry.uid : entry.scope === undefined ? id : '';
+      // One question per account and scope (an old bare-uid record and its new key are the same question).
+      if (!uid || seen.has(entryId(uid, scope))) return [];
+      seen.add(entryId(uid, scope));
       return [{
         uid, scope,
         email: typeof entry.email === 'string' ? entry.email : null,

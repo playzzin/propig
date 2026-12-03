@@ -7,26 +7,74 @@ import { newestKnownReset, pageIsStale } from './geuttunWriteGuard';
 
 type IdbRecord = { database: string; store: string; key: string };
 
-/** localStorage keys held for [uid] after a 그뚠 reset: `geuttun-held:v1:<uid>:<resetAt>:<original key>`. */
+// Held copies (after a 그뚠 reset) record who they belong to as fields, never in a key that has to be cut apart:
+// Firebase allows almost any character in a uid (`~2`, `:`, `/`, a uid that starts with another uid), so a key
+// such as `…:abc~2` cannot tell "copy 2 of abc" from "account abc~2".
+// - localStorage: `geuttun-held:v2:<content hash>` = JSON { geuttunHeld: 2, uid, resetAt, key, value }. The hash covers
+//   uid, reset, original key and value: the same copy written again lands on the same key, a different one never
+//   replaces it.
+// - IndexedDB (same store as the original): `held:v2:<random>` = { geuttunHeld: 2, uid, resetAt, key, copy, record }.
+// Builds of this change before the format had v1 keys (`geuttun-held:v1:<uid>:<reset>:<key>`, `held:v1:<reset>:<key>`).
+// They are still read, by the uid segment that encodeURIComponent made colon-free (localStorage) or by the whole rest of
+// the key (IndexedDB: never shortened, so a `~n` at its end stays part of the uid).
+
+type HeldMeta = { uid: string; resetAt: number; key: string };
+
+/** v1 localStorage keys of [uid] start with this (the uid is URI-encoded, so it has no colon). */
 export const heldPrefix = (uid: string) => `geuttun-held:v1:${encodeURIComponent(uid)}:`;
-const heldKey = (uid: string, resetAt: number, key: string) => `${heldPrefix(uid)}${resetAt}:${key}`;
-/** The reset a held localStorage key of [uid] was held under (null: not a held key of [uid]). */
-const heldKeyReset = (uid: string, key: string): number | null => {
-  if (!key.startsWith(heldPrefix(uid))) return null;
-  const value = Number(key.slice(heldPrefix(uid).length).split(':')[0]);
-  return Number.isFinite(value) && value > 0 ? value : null;
-};
-/** IndexedDB records held for one original key: `held:v1:<resetAt>:<original key>` in the same store. */
-const heldRecordPrefix = 'held:v1:';
-export const heldRecordKey = (resetAt: number, key: string) => `${heldRecordPrefix}${resetAt}:${key}`;
-const isHeldRecordOf = (key: string) => (name: IDBValidKey) =>
-  typeof name === 'string' && name.startsWith(heldRecordPrefix) && name.slice(heldRecordPrefix.length).replace(/^\d+:/, '').replace(/~\d+$/, '') === key;
-/** The reset a held IndexedDB record key was held under, or null. */
-const heldRecordReset = (name: IDBValidKey): number | null => {
-  if (typeof name !== 'string' || !name.startsWith(heldRecordPrefix)) return null;
-  const value = Number(name.slice(heldRecordPrefix.length).split(':')[0]);
-  return Number.isFinite(value) && value > 0 ? value : null;
-};
+const HELD_LOCAL = 'geuttun-held:';
+const HELD_LOCAL_V2 = 'geuttun-held:v2:';
+const HELD_RECORD_V1 = 'held:v1:';
+const HELD_RECORD_V2 = 'held:v2:';
+
+/** Owner, reset and original key of a held localStorage entry, or null when [storageKey] is not one. */
+function heldLocalMeta(storageKey: string, raw: string | null): HeldMeta | null {
+  if (storageKey.startsWith(HELD_LOCAL_V2)) {
+    try {
+      const entry = JSON.parse(raw ?? 'null') as { geuttunHeld?: unknown; uid?: unknown; resetAt?: unknown; key?: unknown } | null;
+      if (entry?.geuttunHeld !== 2 || typeof entry.uid !== 'string' || typeof entry.key !== 'string' || typeof entry.resetAt !== 'number') return null;
+      return { uid: entry.uid, resetAt: entry.resetAt, key: entry.key };
+    } catch {
+      return null;
+    }
+  }
+  const v1 = /^geuttun-held:v1:([^:]+):(\d+):(.*)$/.exec(storageKey);
+  if (!v1) return null;
+  try {
+    return { uid: decodeURIComponent(v1[1]), resetAt: Number(v1[2]), key: v1[3] };
+  } catch {
+    return null;
+  }
+}
+
+/** Owner, reset and original key of a held IndexedDB record, or null. [prefix]: `account:` or `user:` of its store. */
+function heldRecordMeta(name: IDBValidKey, value: unknown, prefix: string): HeldMeta | null {
+  if (typeof name !== 'string') return null;
+  if (name.startsWith(HELD_RECORD_V2)) {
+    const entry = value as { geuttunHeld?: unknown; uid?: unknown; resetAt?: unknown; key?: unknown } | null;
+    if (entry?.geuttunHeld !== 2 || typeof entry.uid !== 'string' || typeof entry.key !== 'string' || typeof entry.resetAt !== 'number') return null;
+    return { uid: entry.uid, resetAt: entry.resetAt, key: entry.key };
+  }
+  const v1 = /^held:v1:(\d+):(.*)$/.exec(name);
+  if (!v1 || !v1[2].startsWith(prefix)) return null;
+  return { uid: v1[2].slice(prefix.length), resetAt: Number(v1[1]), key: v1[2] };
+}
+
+/** The held IndexedDB entry for [record] of [uid] (its original [key]) under [resetAt]: a new key, never an old one. */
+export function heldRecordEntry(uid: string, key: string, resetAt: number, record: unknown, copy = 1) {
+  const id = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return { name: `${HELD_RECORD_V2}${id}`, value: { geuttunHeld: 2, uid, resetAt, key, copy, record } };
+}
+
+/** Every [name, value] of a store (one read; keys and values in the same order). */
+function scanStore(objects: IDBObjectStore, then: (entries: [IDBValidKey, unknown][]) => void) {
+  const names = objects.getAllKeys();
+  names.onsuccess = () => {
+    const values = objects.getAll();
+    values.onsuccess = () => then(names.result.map((name, index) => [name, values.result[index]]));
+  };
+}
 
 /** localStorage keys and key prefixes of [uid]'s 그뚠 data in this browser. */
 export function geuttunLocalKeys(uid: string): { exact: string[]; prefixes: string[]; records: IdbRecord[] } {
@@ -44,7 +92,7 @@ export function geuttunLocalKeys(uid: string): { exact: string[]; prefixes: stri
       `geuttun-local-memo:v1:account:${encoded}:`, // src/app/propig/desktop/_components/desktopMemoJournal.ts
       `geuttun-memo-draft:v1:${encoded}:`, // src/app/propig/desktop/_components/DesktopMemoWidget.tsx
       `geuttun-todo:v1:${encoded}:`, // src/services/todoListService.ts widgetCacheKey
-      heldPrefix(uid), // held after a 그뚠 reset (holdForReset) until the user answers
+      heldPrefix(uid), // v1 held keys of this uid (a uid-exact prefix); v2 held entries are matched by their owner field
     ],
     records: [
       { database: 'geuttun-desktop-todos', store: 'owners', key: `account:${uid}` }, // desktopTodoJournal.ts
@@ -103,25 +151,46 @@ function withStore<T>(database: string, store: string, mode: IDBTransactionMode,
   });
 }
 
-/** Keys of [record] and of its held copies in one store. */
-function recordKeys(objects: IDBObjectStore, key: string, then: (keys: IDBValidKey[]) => void) {
-  const keys = objects.getAllKeys();
-  keys.onsuccess = () => then(keys.result.filter(name => name === key || isHeldRecordOf(key)(name)));
+/** The `account:`/`user:` prefix of a store's original keys (the part before the uid). */
+const recordPrefix = (record: IdbRecord, uid: string) => record.key.slice(0, record.key.length - uid.length);
+
+/**
+ * [record] of [uid] and its held copies in one store: the original by its exact key, held copies by their owner
+ * fields (heldRecordMeta) — never by cutting a key. [upTo] limits held copies to resets up to it.
+ */
+function ownedRecords(objects: IDBObjectStore, record: IdbRecord, uid: string, then: (original: IDBValidKey[], held: IDBValidKey[]) => void, upTo = Infinity) {
+  scanStore(objects, entries => {
+    const original = entries.filter(([name]) => name === record.key).map(([name]) => name);
+    const held = entries.filter(([name, value]) => {
+      const meta = heldRecordMeta(name, value, recordPrefix(record, uid));
+      return meta !== null && meta.uid === uid && meta.key === record.key && meta.resetAt <= upTo;
+    }).map(([name]) => name);
+    then(original, held);
+  });
 }
 
-/** Deletes [key] and its held copies; resolves how many records went. */
-function deleteRecord({ database, store, key }: IdbRecord): Promise<number> {
-  return withStore(database, store, 'readwrite', (objects, done) => recordKeys(objects, key, names => {
-    for (const name of names) objects.delete(name);
-    done(names.length);
+/** Deletes [uid]'s [record] and its held copies; resolves how many records went. */
+function deleteRecord(record: IdbRecord, uid: string): Promise<number> {
+  return withStore(record.database, record.store, 'readwrite', (objects, done) => ownedRecords(objects, record, uid, (original, held) => {
+    for (const name of [...original, ...held]) objects.delete(name);
+    done(original.length + held.length);
   }), 0);
 }
 
-/** How many records [key] has, held copies included (with [heldOnly], only those); null when it cannot be read. */
-function countRecord({ database, store, key }: IdbRecord, heldOnly = false): Promise<number | null> {
-  return withStore(database, store, 'readonly', (objects, done) => recordKeys(objects, key, names => {
-    done(heldOnly ? names.filter(isHeldRecordOf(key)).length : names.length);
+/** How many records [uid]'s [record] has, held copies included (with [heldOnly], only those); null when not readable. */
+function countRecord(record: IdbRecord, uid: string, heldOnly = false): Promise<number | null> {
+  return withStore(record.database, record.store, 'readonly', (objects, done) => ownedRecords(objects, record, uid, (original, held) => {
+    done(heldOnly ? held.length : original.length + held.length);
   }), 0).catch(() => null);
+}
+
+/** Held localStorage keys of [uid] (resets up to [upTo]). */
+function heldLocalKeys(storage: Storage, uid: string, upTo = Infinity): string[] {
+  return storageKeys(storage).filter(key => {
+    if (!key.startsWith(HELD_LOCAL)) return false;
+    const meta = heldLocalMeta(key, storage.getItem(key));
+    return meta !== null && meta.uid === uid && meta.resetAt <= upTo;
+  });
 }
 
 /**
@@ -137,8 +206,11 @@ export async function clearLocalAccountData(scope: 'account' | 'geuttun', uid: s
   for (const [label, storage] of [['localStorage', () => localStorage], ['sessionStorage', () => sessionStorage]] as const) {
     try {
       const store = storage();
+      const held = new Set(heldLocalKeys(store, uid));
       for (const key of storageKeys(store)) {
-        const geuttun = exact.includes(key) || prefixes.some(prefix => key.startsWith(prefix));
+        // Held copies of other accounts are never matched by their key text (their owner is a field).
+        if (key.startsWith(HELD_LOCAL) && !held.has(key)) continue;
+        const geuttun = held.has(key) || exact.includes(key) || prefixes.some(prefix => key.startsWith(prefix));
         const account = scope === 'account' && keyOwnedBy(key, uid);
         if (geuttun || account) {
           store.removeItem(key);
@@ -152,7 +224,7 @@ export async function clearLocalAccountData(scope: 'account' | 'geuttun', uid: s
   if (typeof indexedDB !== 'undefined') {
     for (const record of records) {
       try {
-        removedKeys += await deleteRecord(record);
+        removedKeys += await deleteRecord(record, uid);
       } catch {
         failed.push(`${record.database}/${record.store}`);
       }
@@ -240,7 +312,7 @@ export type HoldResult = { removed: number; held: number; failed: string[] };
  * the same reset, held by a pass whose generation write failed) is never replaced: the new one gets the next free
  * `~n` key, so different held copies all stay.
  */
-function holdRecord({ database, store, key }: IdbRecord, resetAt: number, keep: (value: unknown) => boolean): Promise<'held' | 'removed' | 'none'> {
+function holdRecord({ database, store, key }: IdbRecord, uid: string, resetAt: number, keep: (value: unknown) => boolean): Promise<'held' | 'removed' | 'none'> {
   return withStore<'held' | 'removed' | 'none'>(database, store, 'readwrite', (objects, done) => {
     const read = objects.get(key);
     read.onsuccess = () => {
@@ -249,15 +321,17 @@ function holdRecord({ database, store, key }: IdbRecord, resetAt: number, keep: 
         objects.delete(key);
         return done('removed');
       }
-      const names = objects.getAllKeys();
-      names.onsuccess = () => {
-        const taken = new Set(names.result.map(String));
-        let target = heldRecordKey(resetAt, key);
-        for (let copy = 2; taken.has(target); copy += 1) target = `${heldRecordKey(resetAt, key)}~${copy}`;
-        objects.put(read.result, target);
+      scanStore(objects, entries => {
+        // A new key every time: an earlier copy of the same reset and key stays (its number is only a field).
+        const copies = entries.filter(([name, value]) => {
+          const meta = heldRecordMeta(name, value, recordPrefix({ database, store, key }, uid));
+          return meta?.uid === uid && meta.key === key && meta.resetAt === resetAt;
+        }).length;
+        const entry = heldRecordEntry(uid, key, resetAt, read.result, copies + 1);
+        objects.put(entry.value, entry.name);
         objects.delete(key);
         done('held');
-      };
+      });
     };
   }, 'none');
 }
@@ -296,7 +370,7 @@ export async function holdForReset(uid: string, resetAt: number): Promise<HoldRe
     const [todos, market] = geuttunLocalKeys(uid).records;
     for (const [record, keep] of [[todos, todoRecordIsLocal], [market, () => true]] as const) {
       try {
-        const outcome = await holdRecord(record, resetAt, keep);
+        const outcome = await holdRecord(record, uid, resetAt, keep);
         if (outcome === 'held') result.held += 1;
         if (outcome === 'removed') result.removed += 1;
       } catch {
@@ -312,17 +386,27 @@ export async function holdForReset(uid: string, resetAt: number): Promise<HoldRe
  * after a crash between the copy and the removal finds the same value already held and only removes the original (no
  * duplicate); a different value already held under that key is kept and the new one gets a numbered key (no loss).
  */
+/**
+ * The held localStorage key and value for [value] of [uid]'s original [key] under [resetAt]: the key is the content
+ * hash, so the same copy lands on the same key again, and a different copy (or a hash clash) never replaces another.
+ */
+function heldLocalEntry(storage: Storage, uid: string, resetAt: number, key: string, value: string): [string, string] {
+  const entry = JSON.stringify({ geuttunHeld: 2, uid, resetAt, key, value });
+  let target = HELD_LOCAL_V2 + valueHash([uid, resetAt, key, value].join('\u0000'));
+  for (let copy = 2; storage.getItem(target) !== null && storage.getItem(target) !== entry; copy += 1) {
+    target = `${HELD_LOCAL_V2}${valueHash([uid, resetAt, key, value].join('\u0000'))}-${copy}`;
+  }
+  return [target, entry];
+}
+
 export function holdStorageKeys(uid: string, resetAt: number, keys: string[]): number {
   let held = 0;
   for (const key of keys) {
     const value = localStorage.getItem(key);
     if (value === null) continue;
-    let target = heldKey(uid, resetAt, key);
-    for (let copy = 2; localStorage.getItem(target) !== null && localStorage.getItem(target) !== value; copy += 1) {
-      target = `${heldKey(uid, resetAt, key)}~${copy}`;
-    }
-    localStorage.setItem(target, value);
-    if (localStorage.getItem(target) !== value) throw new Error('could not hold ' + key);
+    const [target, entry] = heldLocalEntry(localStorage, uid, resetAt, key, value);
+    localStorage.setItem(target, entry);
+    if (localStorage.getItem(target) !== entry) throw new Error('could not hold ' + key);
     localStorage.removeItem(key);
     held += 1;
   }
@@ -339,7 +423,9 @@ export async function hasLocalAccountData(uid: string): Promise<boolean | null> 
   let unknown = false;
   for (const storage of [() => localStorage, () => sessionStorage]) {
     try {
-      if (storageKeys(storage()).some(key => !key.startsWith('geuttun-reset-seen:') &&
+      const store = storage();
+      if (heldLocalKeys(store, uid).length) return true;
+      if (storageKeys(store).some(key => !key.startsWith('geuttun-reset-seen:') && !key.startsWith(HELD_LOCAL) &&
         (exact.includes(key) || prefixes.some(prefix => key.startsWith(prefix)) || keyOwnedBy(key, uid)))) return true;
     } catch {
       unknown = true;
@@ -347,7 +433,7 @@ export async function hasLocalAccountData(uid: string): Promise<boolean | null> 
   }
   if (typeof indexedDB !== 'undefined') {
     for (const record of records) {
-      const count = await countRecord(record);
+      const count = await countRecord(record, uid);
       if (count === null) unknown = true;
       else if (count > 0) return true;
     }
@@ -359,13 +445,13 @@ export async function hasLocalAccountData(uid: string): Promise<boolean | null> 
 export async function heldCount(uid: string): Promise<number | null> {
   let count: number;
   try {
-    count = storageKeys(localStorage).filter(key => key.startsWith(heldPrefix(uid))).length;
+    count = heldLocalKeys(localStorage, uid).length;
   } catch {
     return null;
   }
   if (typeof indexedDB !== 'undefined') {
     for (const record of geuttunLocalKeys(uid).records) {
-      const held = await countRecord(record, true);
+      const held = await countRecord(record, uid, true);
       if (held === null) return null;
       count += held;
     }
@@ -382,9 +468,7 @@ export async function clearHeld(uid: string, upTo: number): Promise<LocalCleanup
   const failed: string[] = [];
   let removedKeys = 0;
   try {
-    for (const key of storageKeys(localStorage)) {
-      const reset = heldKeyReset(uid, key);
-      if (reset === null || reset > upTo) continue;
+    for (const key of heldLocalKeys(localStorage, uid, upTo)) {
       localStorage.removeItem(key);
       removedKeys += 1;
     }
@@ -394,11 +478,10 @@ export async function clearHeld(uid: string, upTo: number): Promise<LocalCleanup
   if (typeof indexedDB !== 'undefined') {
     for (const record of geuttunLocalKeys(uid).records) {
       try {
-        removedKeys += await withStore(record.database, record.store, 'readwrite', (objects, done) => recordKeys(objects, record.key, names => {
-          const held = names.filter(name => isHeldRecordOf(record.key)(name) && (heldRecordReset(name) ?? Infinity) <= upTo);
+        removedKeys += await withStore(record.database, record.store, 'readwrite', (objects, done) => ownedRecords(objects, record, uid, (_original, held) => {
           for (const name of held) objects.delete(name);
           done(held.length);
-        }), 0);
+        }, upTo), 0);
       } catch {
         failed.push(`${record.database}/${record.store}`);
       }
@@ -416,9 +499,9 @@ export function setDeviceLocal(uid: string | null, key: string, value: string) {
   // The page's storage (the callers wrote window.localStorage before this helper existed).
   const storage = typeof window !== 'undefined' && window.localStorage ? window.localStorage : localStorage;
   const reset = uid ? newestKnownReset(uid) : null;
-  // Its own held key per value ("stale:<hash>:"): it never overwrites the copy the reset itself held, two stale tabs
-  // (or two states of one tab) never overwrite each other, and writing the same value again lands on the same key.
-  if (uid && reset !== null && pageIsStale(uid)) storage.setItem(heldKey(uid, reset, `stale:${valueHash(value)}:${key}`), value);
+  // Its own held entry per value (content-hash key, owner as fields): it never overwrites the copy the reset itself
+  // held, two stale tabs (or two states of one tab) never overwrite each other, and the same value lands once.
+  if (uid && reset !== null && pageIsStale(uid)) storage.setItem(...heldLocalEntry(storage, uid, reset, key, value));
   else storage.setItem(key, value);
 }
 
@@ -448,26 +531,35 @@ export async function heldInventory(): Promise<HeldInventory | null> {
   };
   try {
     for (const key of storageKeys(localStorage)) {
-      const match = /^geuttun-held:v1:([^:]+):(\d+):/.exec(key);
-      if (match) add(decodeURIComponent(match[1]), Number(match[2]));
+      const meta = key.startsWith(HELD_LOCAL) ? heldLocalMeta(key, localStorage.getItem(key)) : null;
+      if (meta) add(meta.uid, meta.resetAt);
     }
   } catch {
     return null;
   }
   if (typeof indexedDB !== 'undefined') {
     for (const [database, store, prefix] of [['geuttun-desktop-todos', 'owners', 'account:'], ['geuttun-market', 'connections', 'user:']] as const) {
-      const names = await withStore<IDBValidKey[]>(database, store, 'readonly', (objects, done) => {
-        const keys = objects.getAllKeys();
-        keys.onsuccess = () => done(keys.result);
-      }, []).catch(() => null);
-      if (names === null) return null;
-      for (const name of names) {
-        const reset = heldRecordReset(name);
-        if (reset === null || typeof name !== 'string') continue;
-        const original = name.slice(heldRecordPrefix.length).replace(/^\d+:/, '').replace(/~\d+$/, '');
-        if (original.startsWith(prefix)) add(original.slice(prefix.length), reset);
+      const entries = await withStore<[IDBValidKey, unknown][]>(database, store, 'readonly', (objects, done) => scanStore(objects, done), [])
+        .catch(() => null);
+      if (entries === null) return null;
+      for (const [name, value] of entries) {
+        const meta = heldRecordMeta(name, value, prefix);
+        if (meta) add(meta.uid, meta.resetAt);
       }
     }
   }
   return inventory;
+}
+
+/** The copies held in localStorage for [uid] (original key, reset, value), read by their owner fields. */
+export function readHeldLocal(uid: string): { key: string; resetAt: number; value: string | null }[] {
+  return heldLocalKeys(localStorage, uid).map(storageKey => {
+    const raw = localStorage.getItem(storageKey);
+    const meta = heldLocalMeta(storageKey, raw)!;
+    let value: string | null = raw;
+    if (storageKey.startsWith(HELD_LOCAL_V2)) {
+      try { value = (JSON.parse(raw ?? 'null') as { value?: unknown })?.value as string ?? null; } catch { value = null; }
+    }
+    return { key: meta.key, resetAt: meta.resetAt, value };
+  });
 }

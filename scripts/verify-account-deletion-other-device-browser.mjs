@@ -295,11 +295,13 @@ try {
     await question.waitFor({ timeout: 60_000 });
     await audit(page, 'geuttun-held-1440');
     assert.deepEqual(await present(page, [draft, cache]), [], 'out of every screen: the draft is held, the server copy replaced');
-    const held = await page.evaluate(uid => Object.keys(localStorage).filter(key => key.startsWith(`geuttun-held:v1:${encodeURIComponent(uid)}:`)), owner.uid);
+    const held = await page.evaluate(uid => Object.entries(localStorage).filter(([key]) => key.startsWith('geuttun-held:')).map(([, raw]) => { try { return JSON.parse(raw); } catch { return null; } }).filter((entry) => entry && entry.uid === uid).map((entry) => entry.key), owner.uid);
     // The app's own memo store of this account (written after sign-in) is held too.
-    assert.ok(held.some(key => key.endsWith(`:${draft}`)), `the draft is held, not deleted: ${JSON.stringify(held)}`);
-    assert.deepEqual((await page.evaluate(listRecords, [['geuttun-market', 'connections']]))[0].map(key => key.replace(/^held:v1:\d+:/, 'held:')),
-      [`held:user:${owner.uid}`], 'the market key is held');
+    assert.ok(held.includes(draft), `the draft is held, not deleted: ${JSON.stringify(held)}`);
+    // Held as a v2 record that names its owner in fields (never in the key): the original is gone, one held copy is there.
+    const marketKeys = (await page.evaluate(listRecords, [['geuttun-market', 'connections']]))[0];
+    assert.ok(!marketKeys.includes(`user:${owner.uid}`) && marketKeys.filter(key => key.startsWith('held:v2:')).length === 1,
+      `the market key is held: ${JSON.stringify(marketKeys)}`);
     assert.deepEqual((await present(page, keep)).sort(), [...keep].sort(), 'another product, another account and the doodle pad stay');
     assert.ok(await page.locator('.auth-profile-btn').isVisible(), 'still signed in');
 
@@ -308,7 +310,7 @@ try {
     await open(page);
     await page.waitForTimeout(4000);
     assert.equal(await page.getByRole('region', { name: /그뚠 데이터를 지우기 전의 기록/ }).count(), 0, '[남겨 두기]: not asked again at the next start');
-    assert.equal(await page.evaluate(uid => Object.keys(localStorage).filter(key => key.startsWith(`geuttun-held:v1:${encodeURIComponent(uid)}:`)).length, owner.uid), held.length, 'kept');
+    assert.equal(await page.evaluate(uid => Object.entries(localStorage).filter(([key]) => key.startsWith('geuttun-held:')).map(([, raw]) => { try { return JSON.parse(raw); } catch { return null; } }).filter((entry) => entry && entry.uid === uid).length, owner.uid), held.length, 'kept');
     assert.ok(await auth.getUser(owner.uid), 'account kept');
     assert.deepEqual(errors, []);
     await context.close();
@@ -378,9 +380,8 @@ try {
     await deleteElsewhere(calc, 'geuttun');
     await open(page); // tab 1 starts again and applies the reset
     await page.waitForFunction(uid => localStorage.getItem(`geuttun-reset-seen:v1:${encodeURIComponent(uid)}`) !== null, calc.uid, { timeout: 60_000 });
-    const held = await page.evaluate(uid => Object.entries(localStorage)
-      .filter(([key]) => key.startsWith(`geuttun-held:v1:${encodeURIComponent(uid)}:`) && key.includes('propig:calculator:'))
-      .map(([, value]) => value), calc.uid);
+    const held = await page.evaluate(uid => Object.entries(localStorage).filter(([key]) => key.startsWith('geuttun-held:')).map(([, raw]) => { try { return JSON.parse(raw); } catch { return null; } }).filter((entry) => entry && entry.uid === uid)
+      .filter((entry) => entry.key.startsWith('propig:calculator:')).map((entry) => entry.value), calc.uid);
     assert.ok(held.some(value => value.includes('OFFLINE-ONLY')), `the unconfirmed calculator copy is held: ${JSON.stringify(held)}`);
 
     // Tab 2 still shows the old records and edits them: the save is refused, nothing reaches the account.
@@ -388,9 +389,8 @@ try {
     await tab3.getByLabel('계산식').fill('12+30+2');
     await tab2.waitForTimeout(5_000);
     // Both stale tabs' copies are held side by side; neither overwrote the other.
-    const staleCopies = await page.evaluate(uid => Object.entries(localStorage)
-      .filter(([key]) => key.startsWith(`geuttun-held:v1:${encodeURIComponent(uid)}:`) && key.includes(':stale:'))
-      .map(([, value]) => value), calc.uid);
+    const staleCopies = await page.evaluate(uid => Object.entries(localStorage).filter(([key]) => key.startsWith('geuttun-held:')).map(([, raw]) => { try { return JSON.parse(raw); } catch { return null; } }).filter((entry) => entry && entry.uid === uid)
+      .filter((entry) => entry.key.startsWith('propig:calculator:')).map((entry) => entry.value), calc.uid);
     assert.ok(staleCopies.some(value => value.includes('12+30+1')) && staleCopies.some(value => value.includes('12+30+2')),
       `both stale tabs' copies are held: ${JSON.stringify(staleCopies)}`);
     const doc = await db.collection('users').doc(calc.uid).collection('propigCalculator').doc('workspace').get();
