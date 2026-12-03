@@ -126,6 +126,10 @@ class GeuttunPlayShotsTest {
         // Scroll bars fade on a timer, so two runs would differ; a launcher page at rest shows none.
         instrumentation.runOnMainSync { hideScrollBars(mount) }
         SystemClock.sleep(1_500)
+        // Android 12+ may recreate a widget list after an update; hide again on the list that is drawn now.
+        instrumentation.runOnMainSync { hideScrollBars(mount) }
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(300)
         val screen = instrumentation.uiAutomation.takeScreenshot() ?: error("UiAutomation returned no screenshot")
         File(out, "$name.png").outputStream().use { screen.compress(Bitmap.CompressFormat.PNG, 100, it) }
         // Each widget alone on a transparent background, for the feature graphic.
@@ -274,7 +278,10 @@ class GeuttunPlayShotsTest {
     }
 
     private fun hideScrollBars(view: View) {
-        if (view is AbsListView) view.isVerticalScrollBarEnabled = false
+        if (view is AbsListView) {
+            view.isVerticalScrollBarEnabled = false
+            view.invalidate()
+        }
         if (view is ViewGroup) for (i in 0 until view.childCount) hideScrollBars(view.getChildAt(i))
     }
 
