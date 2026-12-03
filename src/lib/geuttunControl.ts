@@ -269,6 +269,20 @@ export class StaleEditError extends Error {
   }
 }
 
+/**
+ * A placement change while the latest pending request for the widget locks it. Merging the two would
+ * let a device that has not locked the window yet apply the lock and the move together.
+ */
+export class PendingLockError extends Error {
+  readonly code = 'conflict';
+  constructor() {
+    super('잠금 요청이 기기에서 대기 중이라 위치·크기를 바꾸지 않았습니다. 기기가 잠금을 적용하거나 잠금 요청을 바꾼 뒤 다시 보내 주세요.');
+    this.name = 'PendingLockError';
+  }
+}
+
+const PLACEMENT_KEYS = ['monitor', 'x', 'y', 'width', 'height'] as const;
+
 /** The merged request would pair a theme with an accent the theme does not allow. */
 export class IncompatibleAccentError extends Error {
   constructor(readonly theme: GeuttunThemeId, readonly accent: string) {
@@ -294,7 +308,11 @@ export interface ControlRequestResult {
  *    pending preset pin that no longer matches the preset (reported, the screen asks to choose
  *    the preset again), and
  * 4. checks the theme against the latest accent: an accent the user sent that the theme does not
- *    allow is refused (IncompatibleAccentError); one the user did not send returns to inherit.
+ *    allow is refused (IncompatibleAccentError); one the user did not send returns to inherit,
+ * 5. refuses a placement change while the pending request it would merge with locks the widget
+ *    (PendingLockError), unless the same submission unlocks it, and
+ * 6. lets the caller adjust the merged widget changes (`adjust`), for example to the placement the
+ *    device will apply once the pending axes are known.
  */
 export async function submitControlRequest(
   db: Firestore,
@@ -303,6 +321,7 @@ export async function submitControlRequest(
   input: { target: 'widget'; widgetId: string; baseVersion: number } | { target: 'device'; baseVersion: number },
   edits: Record<string, unknown>,
   original: Record<string, unknown>,
+  adjust?: (merged: Record<string, unknown>, original: Record<string, unknown>) => Record<string, unknown>,
 ): Promise<ControlRequestResult> {
   const definedEdits = Object.fromEntries(Object.entries(edits).filter(([, value]) => value !== undefined));
   if (Object.keys(definedEdits).length === 0) throw new NoChangeError();
@@ -320,6 +339,8 @@ export async function submitControlRequest(
     const live = previous && previous.status === 'pending' && !isChangeRequestExpired(previous) && previous.schemaVersion === 2;
     if (live && previous.baseVersion > input.baseVersion) throw new StaleEditError();
     const pending = live && previous.baseVersion === input.baseVersion ? { ...previous.changes } : null;
+    if (input.target === 'widget' && pending?.locked === true && definedEdits.locked !== false
+      && PLACEMENT_KEYS.some(key => key in definedEdits)) throw new PendingLockError();
     if (pending && typeof pending.presetId === 'string' && !('presetId' in definedEdits)) {
       const preset = await transaction.get(doc(db, 'users', uid, 'geuttunPresets', pending.presetId));
       const presetData = preset.exists() ? preset.data() : null;
@@ -348,6 +369,7 @@ export async function submitControlRequest(
         merged = mergePendingChanges(merged, { themeOverride: { accent: null } }, original);
       }
     }
+    if (adjust && input.target === 'widget') merged = adjust(merged, original);
     return merged;
   });
   return { ...result, droppedStalePreset };

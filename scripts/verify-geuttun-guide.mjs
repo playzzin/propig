@@ -150,9 +150,11 @@ function overview({ uid, devices }) {
       SignedOut: () => React.createElement('p', null, 'signed-out'),
       lastSeenText: () => '', loadErrorText: () => '', useNow: () => 0, useServerTimeout: () => false,
     },
+    // The overview counts requests on the retired-widget boundary (manage/retiredWidgets.ts) once copies arrive.
+    './retiredWidgets': { shownRequests: (_kind, requests) => requests },
     './useManageData': {
       useDevices: () => ready,
-      useDeviceBundles: () => Object.fromEntries(devices.map(device => [device.id, { requests: [] }])),
+      useDeviceBundles: () => Object.fromEntries(devices.map(device => [device.id, { requests: [], widgets: [] }])),
     },
   }).default;
   return renderToStaticMarkup(React.createElement(Overview));
