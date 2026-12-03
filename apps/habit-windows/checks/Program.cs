@@ -572,6 +572,18 @@ if (args is ["--device-registry-emulator", var emulatorHost, var emulatorProject
     await DeviceRegistryChecks.RunEmulator(emulatorHost, emulatorProject);
     return;
 }
+if (args is ["--windows-account-deletion", var deletionPhase, var deletionRoot])
+{
+    if (deletionPhase is "consent-geuttun" or "consent-account")
+        DesktopLayerChecks.RunOnFixtureDesktop($"--windows-account-consent-live {deletionPhase} \"{deletionRoot}\"", timeout: 65_000);
+    else await AccountDeletionChecks.Run(deletionPhase, deletionRoot);
+    return;
+}
+if (args is ["--windows-account-consent-live", var consentPhase, var consentRoot])
+{
+    await AccountDeletionChecks.Run(consentPhase, consentRoot);
+    return;
+}
 if (args is ["--windows-control-fixture", var controlRoot])
 {
     DesktopLayerChecks.RunOnFixtureDesktop($"--windows-control-fixture-live \"{controlRoot}\"", timeout: 180000);

@@ -16,6 +16,10 @@ internal sealed partial class TodoFirestore
     }
 
     internal Task WatchAsync(WatchState state, Func<List<QuickTodo>, List<QuickTodoCategory>, DateTimeOffset, bool> receive,
+        Action heartbeat, CancellationToken cancel) =>
+        WatchAsync(state, (tasks, categories, time) => Task.FromResult(receive(tasks, categories, time)), heartbeat, cancel);
+
+    internal Task WatchAsync(WatchState state, Func<List<QuickTodo>, List<QuickTodoCategory>, DateTimeOffset, Task<bool>> receive,
         Action heartbeat, CancellationToken cancel) => WithTokenAsync(async bearer =>
         {
             await FirestoreCollectionWatch.ListenAsync(origin, database, UserName, bearer, listenHandler, state, Check,
@@ -67,7 +71,7 @@ internal static class FirestoreCollectionWatch
 
     internal static async Task ListenAsync(string origin, string database, string userName, string bearer,
         Func<HttpMessageHandler>? listenHandler, Cursor state, Action<CancellationToken> check,
-        Func<Dictionary<int, IReadOnlyDictionary<string, Document>>, DateTimeOffset, bool> receive,
+        Func<Dictionary<int, IReadOnlyDictionary<string, Document>>, DateTimeOffset, Task<bool>> receive,
         Action heartbeat, CancellationToken cancel)
     {
         check(cancel);
@@ -154,7 +158,8 @@ internal static class FirestoreCollectionWatch
                 {
                     var collections = state.Targets.ToDictionary(cursor => cursor.Id,
                         cursor => ReadCollection(userName, cursor, streams[cursor.Id]));
-                    if (!receive(collections, read)) continue;
+                    if (!await receive(collections, read)) continue;
+                    check(cancel);
                 }
                 heartbeat();
                 foreach (var cursor in state.Targets)

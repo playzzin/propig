@@ -22,9 +22,10 @@ internal sealed class NativeWeatherForecast(string dataDirectory)
         public Guid? Client { get; set; }
         public Guid? Revision { get; set; }
         public bool Pending { get; set; }
+        public DateTimeOffset? ResetGeneration { get; set; }
 
         internal bool Matches(Preference other) => Station == other.Station && Client == other.Client &&
-            Revision == other.Revision && Pending == other.Pending;
+            Revision == other.Revision && Pending == other.Pending && ResetGeneration == other.ResetGeneration;
     }
 
     internal static readonly City[] Cities =
@@ -86,7 +87,7 @@ internal sealed class NativeWeatherForecast(string dataDirectory)
     internal static City? KnownCity(string? station) => Cities.FirstOrDefault(city => city.Station == station);
     internal Preference ReadPreference(string? account) => Settings(account).ReadOrUpdate(() => new());
 
-    internal bool SaveCity(string? account, City city)
+    internal bool SaveCity(string? account, City city, DateTimeOffset? resetGeneration = null)
     {
         try
         {
@@ -97,10 +98,21 @@ internal sealed class NativeWeatherForecast(string dataDirectory)
                 model.Client ??= Guid.NewGuid();
                 model.Revision = Guid.NewGuid();
                 model.Pending = true;
+                model.ResetGeneration = resetGeneration;
             }, replaceInvalid: true);
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return false; }
+    }
+
+    internal void RetireBefore(string account, DateTimeOffset reset)
+    {
+        var file = Settings(account);
+        if (!file.Exists) return;
+        file.ReadOrUpdate(() => new(), model =>
+        {
+            if (model.Pending && (model.ResetGeneration == null || model.ResetGeneration < reset)) model.Pending = false;
+        });
     }
 
     // Compare and acknowledge under the same cross-process mutex as a local selection.

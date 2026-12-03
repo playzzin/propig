@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace ProPig.Habits;
 
@@ -20,11 +21,15 @@ internal sealed partial class FirebaseHabits
     }
 
     internal MemoFirestore OpenMemoFirestore(string uid, Action checkAccount) =>
-        new(Http, "https://firestore.googleapis.com", DatabasePath, uid, TokenAsync, checkAccount);
+        new(Http, services.Firestore, services.Database, uid, TokenAsync, checkAccount,
+            writeBoundary: (bearer, cancel, expected) => ForAccount(uid, bearer, checkAccount, cancel, expected),
+            checkCacheRemoval: cancel => CheckCacheRemovalAsync(uid, cancel));
 }
 
 internal sealed partial class MemoFirestore(HttpClient http, string origin, string database, string uid,
-    Func<CancellationToken, Task<string>> token, Action checkAccount, Func<HttpMessageHandler>? listenHandler = null)
+    Func<CancellationToken, Task<string>> token, Action checkAccount, Func<HttpMessageHandler>? listenHandler = null,
+    Func<string, CancellationToken, DateTimeOffset?, WindowsControlRest>? writeBoundary = null,
+    Func<CancellationToken, Task>? checkCacheRemoval = null)
 {
     private string UserName => $"{database}/documents/users/{uid}";
     private string CollectionName => $"{UserName}/stickyNotes/";
@@ -32,12 +37,17 @@ internal sealed partial class MemoFirestore(HttpClient http, string origin, stri
     private string CommitUrl => $"{origin}/v1/{database}/documents:commit";
 
     internal sealed record Outcome(LocalMemo? Remote, bool Conflict, bool Deleted = false, DateTimeOffset? Version = null);
+    internal Task CheckCacheRemovalAsync(CancellationToken cancel) => checkCacheRemoval?.Invoke(cancel) ?? Task.CompletedTask;
 
-    internal async Task<Outcome> TryApplyAsync(LocalMemo desired, MemoFields? basis, CancellationToken cancel)
+    internal async Task<Outcome> TryApplyAsync(LocalMemo desired, MemoFields? basis, CancellationToken cancel,
+        DateTimeOffset? resetGeneration = null)
     {
         if (!MemoWindowTarget.IsValidId(desired.Id)) throw new InvalidDataException("Invalid memo address.");
         for (var retry = 0; retry < 3; retry++)
         {
+            var guarded = writeBoundary != null
+                ? writeBoundary(await token(cancel), cancel, resetGeneration) : null;
+            if (guarded != null) await guarded.CheckReset();
             var remote = await ReadNoteAsync(desired.Id, cancel);
             var note = remote?.Note;
             var patch = new Dictionary<string, object>();
@@ -82,12 +92,25 @@ internal sealed partial class MemoFirestore(HttpClient http, string origin, stri
                 updateTransforms = transforms.Select(fieldPath => new { fieldPath, setToServerValue = "REQUEST_TIME" }),
                 currentDocument = remote == null ? (object)new { exists = false } : new { updateTime = remote.Version }
             };
-            using var response = await RequestAsync(HttpMethod.Post, CommitUrl, new { writes = new[] { write } }, cancel);
-            if (await VersionChangedAsync(response, cancel)) continue;
-            response.EnsureSuccessStatusCode();
-            var result = await ReadAsync(response, cancel);
-            var time = ParseTime(result.GetProperty("commitTime").GetString())
-                ?? throw new InvalidDataException("Missing memo commit time.");
+            var body = new { writes = new[] { write } };
+            string? timeText;
+            if (guarded != null)
+            {
+                try
+                {
+                    var result = await guarded.CommitBody(JsonSerializer.SerializeToNode(body)!.AsObject());
+                    timeText = WindowsControlRest.GetText(result?["commitTime"]);
+                }
+                catch (ControlRequestException error) when (error.IsVersionRace) { continue; }
+            }
+            else
+            {
+                using var response = await RequestAsync(HttpMethod.Post, CommitUrl, body, cancel);
+                if (await VersionChangedAsync(response, cancel)) continue;
+                response.EnsureSuccessStatusCode();
+                timeText = (await ReadAsync(response, cancel)).GetProperty("commitTime").GetString();
+            }
+            var time = ParseTime(timeText) ?? throw new InvalidDataException("Missing memo commit time.");
             var committed = wanted.ApplyTo(note ?? desired) with { UpdatedAt = time.ToUnixTimeMilliseconds() };
             return new(committed, false, Version: time);
         }

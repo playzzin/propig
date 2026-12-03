@@ -186,9 +186,14 @@ internal sealed partial class HabitApp
         Func<string, Action, TodoFirestore>? openTodoFirestore = null,
         Func<string, Action, Func<WindowsControlRest, Task>, CancellationToken, Task>? runWindowsControls = null,
         Func<string, CancellationToken, Task<HttpResponseMessage>>? refreshResponse = null,
-        Func<IReadOnlyList<WidgetMonitor>>? readControlMonitors = null, TimeProvider? deviceRegistryClock = null)
+        Func<IReadOnlyList<WidgetMonitor>>? readControlMonitors = null, TimeProvider? deviceRegistryClock = null,
+        FirebaseEndpoints? firebaseEndpoints = null)
     {
-        firebase = new FirebaseHabits(dataDirectory, refreshResponse);
+        firebase = new FirebaseHabits(dataDirectory, refreshResponse, firebaseEndpoints);
+        observeDeletion = firebaseEndpoints != null ||
+            refreshResponse == null && openMemoFirestore == null && openTodoFirestore == null && createWidgetSession == null;
+        firebase.DeletionChanged += ScheduleAccountDeletion;
+        firebase.AccountUnavailable += () => accountWasDisabled = true;
         this.runWindowsControls = runWindowsControls ?? firebase.RunWindowsControls;
         this.deviceRegistryClock = deviceRegistryClock;
         this.readControlMonitors = readControlMonitors ?? (() => ProPigWindow.WidgetMonitors(identifyDisplays: true));
@@ -236,6 +241,8 @@ internal sealed partial class HabitApp
         };
         refresh.Tick += async (_, _) =>
         {
+            ProcessLocalDeletion();
+            _ = PollAccountDeletion();
             _ = pcWidgets.Refresh();
             DeviceHeartbeat();
             if (busy || (firebase.Uid == null && date == FirebaseHabits.Today)) return;
@@ -284,7 +291,7 @@ internal sealed partial class HabitApp
         PaintLocalHabits(uid, book, RecordDates(FirebaseHabits.Today).Distinct().ToArray());
         DeviceHeartbeat();
         if (keepStatus) status = lastStatus;
-        if (uid != null && (habitSync == null || habitSync.IsCompleted || syncingHabitsFor != uid))
+        if (uid != null && !ActiveCleanupPending() && (habitSync == null || habitSync.IsCompleted || syncingHabitsFor != uid))
         {
             syncingHabitsFor = uid;
             habitSync = SyncHabits(uid);
@@ -296,35 +303,46 @@ internal sealed partial class HabitApp
     private async Task SyncHabits(string uid)
     {
         var ledger = new HabitLedger(firebase.DataDirectory, uid);
+        var guard = firebase.MemoSessionGuard(uid);
         var previous = (records, status, date, loaded);
         HabitLedger.Book? book = null;
         var days = RecordDates(FirebaseHabits.Today).Distinct().ToArray();
         try
         {
             book = ledger.Read();
+            if (firebase.ResetGeneration(uid) is { } reset && book.Pending.Any(edit => edit.ResetGeneration == null || edit.ResetGeneration < reset))
+            {
+                ledger.RetireBefore(reset);
+                book = ledger.Read();
+            }
             var requested = days.Concat(book.Pending.Select(edit => edit.Day)).Distinct().ToArray();
             var snapshot = await firebase.LoadSnapshot(requested);
+            if (observeDeletion && book.Templates.Any(old => snapshot.Rows.Values.All(rows => rows.All(row => row.Id != old.Id))))
+                await firebase.CheckCacheRemovalAsync(uid, lifetime.Token);
             var confirmed = new List<HabitLedger.Edit>();
             foreach (var edit in book.Pending)
             {
                 if (firebase.Uid != uid || lifetime.IsCancellationRequested) return;
+                guard();
+                if (ledger.Read().Pending.All(current => current.Revision != edit.Revision)) continue;
                 var row = snapshot.Rows.GetValueOrDefault(edit.Day)?.FirstOrDefault(item => item.Id == edit.Id);
                 if (row == null) continue; // Keep a pending record for a removed habit. Never recreate the remote habit.
                 if (row.Checked != edit.Value)
                 {
                     if (snapshot.Revision == null) continue;
-                    await firebase.SaveCheckAsync(uid, edit.Day, row, edit.Value, snapshot.Revision);
+                    await firebase.SaveCheckAsync(uid, edit.Day, row, edit.Value, snapshot.Revision, edit.ResetGeneration);
                     snapshot = await firebase.LoadSnapshot(requested);
                 }
                 if (snapshot.Rows.GetValueOrDefault(edit.Day)?.Any(item => item.Id == edit.Id && item.Checked == edit.Value) == true)
                     confirmed.Add(edit);
             }
             if (firebase.Uid != uid || exiting) return;
+            guard();
             book = ledger.Merge(snapshot.Rows, confirmed);
             PaintLocalHabits(uid, book, days);
             status = book.Pending.Count == 0 ? "동기화됨" : "원본 습관 확인 필요 · 이 PC에 기록 보관 중";
         }
-        catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
         {
             if (firebase.Uid == uid) status = book?.Pending.Count == 0 ? "이 PC의 마지막 기록" : "이 PC에 저장됨 · 동기화 대기";
         }

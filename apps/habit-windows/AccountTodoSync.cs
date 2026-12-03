@@ -24,10 +24,11 @@ internal sealed class AccountTodoSync
     internal string Status { get; private set; } = "계정 연결 확인 중";
     internal event Action? StatusChanged;
 
-    internal AccountTodoSync(string root, string uid, Action checkSession, Func<string, Action, TodoFirestore> open)
+    internal AccountTodoSync(string root, string uid, Action checkSession, Func<string, Action, TodoFirestore> open,
+        Func<DateTimeOffset?>? resetGeneration = null)
     {
         this.checkSession = checkSession;
-        Store = new(root, uid, CheckAccount);
+        Store = new(root, uid, CheckAccount, resetGeneration);
         Store.Changed += RequestSave;
         cloud = open(uid, CheckAccount);
         timer.Tick += (_, _) => { timer.Stop(); saveTask = SendAsync(); };
@@ -79,7 +80,17 @@ internal sealed class AccountTodoSync
             {
                 try
                 {
-                    await cloud.WatchAsync(cursor, Store.Receive, () =>
+                    await cloud.WatchAsync(cursor, async (tasks, categories, readTime) =>
+                    {
+                        var local = Store.Read();
+                        var taskIds = tasks.Select(task => task.Id).ToHashSet(StringComparer.Ordinal);
+                        var categoryIds = categories.Select(category => category.Id).ToHashSet(StringComparer.Ordinal);
+                        if (local.Tasks.Any(task => !taskIds.Contains(task.Id)) ||
+                            local.Categories.Any(category => !categoryIds.Contains(category.Id)))
+                            await cloud.CheckCacheRemovalAsync(cancel);
+                        CheckAccount();
+                        return Store.Receive(tasks, categories, readTime);
+                    }, () =>
                     {
                         delay = 1;
                         Report("계정 할 일 연결됨");
@@ -138,9 +149,17 @@ internal sealed class AccountTodoSync
             }
             while (!state.Revoked && !state.LegacyPendingHeld && state.Pending.FirstOrDefault() is { } next)
             {
-                var outcome = await cloud.ReplayAsync(state.ClientId, next, cancel);
-                CheckAccount();
-                Store.Acknowledge(state.ClientId, next, outcome);
+                try
+                {
+                    var outcome = await cloud.ReplayAsync(state.ClientId, next, cancel);
+                    CheckAccount();
+                    Store.Acknowledge(state.ClientId, next, outcome);
+                }
+                catch (GeuttunResetException reset) when (Store.AppliedGeneration >= reset.ResetAt)
+                {
+                    CheckAccount();
+                    Store.RetireBefore(reset.ResetAt);
+                }
                 state = Store.Read();
             }
         }
@@ -164,12 +183,12 @@ internal sealed class AccountTodoSync
 
     private bool HandleError(Exception error)
     {
-        var unauthorized = error is FirebaseRefreshException { RequiresSignIn: true } || error is not FirebaseRefreshException &&
-            error is (HttpRequestException { StatusCode: HttpStatusCode.Forbidden } or RpcException { StatusCode: StatusCode.PermissionDenied });
+        var unauthorized = error is FirebaseRefreshException { RequiresSignIn: true } ||
+            error is RpcException { StatusCode: StatusCode.PermissionDenied };
         if (unauthorized)
         {
             cursor.Reset();
-            try { Store.Deny(); }
+            try { if (error is not FirebaseRefreshException) Store.Deny(); }
             catch (OperationCanceledException) { return true; }
             catch (Exception disk) when (StorageError(disk)) { /* The live view must still hide the data. */ }
             Report("계정 연결을 다시 확인해 주세요. 대기 중인 변경은 이 PC에 있어요.", true);

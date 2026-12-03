@@ -79,8 +79,9 @@ internal static partial class WidgetSessionChecks
             transport.ListenErrors.Enqueue(16);
             sync.Retry();
             await WaitFor(() => sync.Denied, "Server-confirmed disabled account did not show the reconnect status.");
-            Check(sync.Store.Read() is { Revoked: true, Tasks.Count: 0, Pending.Count: 1 },
-                "A disabled account must hide its confirmed rows while durable pending edits stay available.");
+            Check(firebase.Uid == null && new TodoStore(directory, uid).Read() is { Revoked: false, Tasks.Count: > 0, Pending.Count: 1 } &&
+                firebase.Deletion.Read(uid).DeletedAt == null,
+                "A disabled account must sign out while keeping its local copy and pending edit.");
         }
         finally
         {

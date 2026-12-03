@@ -3,14 +3,17 @@ using System.IO;
 namespace ProPig.Habits;
 
 // Habit contents are user data. Each owner has a separate journal, including the persistent local guest.
-internal sealed class HabitLedger(string root, string? uid)
+internal sealed class HabitLedger(string root, string? uid, Func<DateTimeOffset?>? resetGeneration = null)
 {
-    internal sealed record Edit(DateOnly Day, string Id, bool Value, Guid Revision);
+    internal sealed record Edit(DateOnly Day, string Id, bool Value, Guid Revision, DateTimeOffset? ResetGeneration = null);
+    internal sealed record RetainedHabits(DateTimeOffset ResetAt, Dictionary<DateOnly, Habit[]> Days);
     internal sealed class Book
     {
         public Habit[] Templates { get; set; } = [];
         public Dictionary<DateOnly, Habit[]> Dates { get; set; } = new();
         public List<Edit> Pending { get; set; } = [];
+        public List<Edit> Retained { get; set; } = [];
+        public List<RetainedHabits> RetainedCopies { get; set; } = [];
     }
 
     private readonly WidgetSettingsFile<Book> file = new(Path.Combine(root, "HabitRecords", PublicWidgetView.AccountProfileName(uid) + ".json"));
@@ -20,8 +23,9 @@ internal sealed class HabitLedger(string root, string? uid)
         days.Distinct().ToDictionary(day => day, day =>
         {
             var rows = book.Dates.GetValueOrDefault(day) ?? book.Templates;
-            var edits = book.Pending.Where(edit => edit.Day == day).ToDictionary(edit => edit.Id);
-            return (IReadOnlyList<Habit>)rows.Select(habit => edits.TryGetValue(habit.Id, out var edit)
+            var edits = book.Retained.Concat(book.Pending).Where(edit => edit.Day == day)
+                .ToLookup(edit => edit.Id);
+            return (IReadOnlyList<Habit>)rows.Select(habit => edits[habit.Id].LastOrDefault() is { } edit
                 ? habit with { Checked = edit.Value } : habit).ToArray();
         });
 
@@ -47,8 +51,23 @@ internal sealed class HabitLedger(string root, string? uid)
             return;
         }
         book.Pending.RemoveAll(edit => edit.Day == day && edit.Id == habit.Id);
-        book.Pending.Add(new(day, habit.Id, value, Guid.NewGuid()));
+        book.Retained.RemoveAll(edit => edit.Day == day && edit.Id == habit.Id);
+        book.Pending.Add(new(day, habit.Id, value, Guid.NewGuid(), resetGeneration?.Invoke()));
     });
+
+    internal void RetireBefore(DateTimeOffset reset, bool includeCopies = false)
+    {
+        if (!file.Exists) return;
+        file.ReadOrUpdate(() => new(), book =>
+        {
+            if (includeCopies && book.RetainedCopies.All(copy => copy.ResetAt != reset))
+                book.RetainedCopies.Add(new(reset, Rows(book, book.Dates.Keys.Append(FirebaseHabits.Today))
+                    .ToDictionary(row => row.Key, row => row.Value.ToArray())));
+            var old = book.Pending.Where(edit => edit.ResetGeneration == null || edit.ResetGeneration < reset).ToArray();
+            book.Retained.AddRange(old);
+            book.Pending.RemoveAll(old.Contains);
+        });
+    }
 
     internal Book Merge(IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>> server, IEnumerable<Edit>? confirmed = null) =>
         file.ReadOrUpdate(() => new(), book =>

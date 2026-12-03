@@ -17,12 +17,14 @@ internal sealed record MemoFields(string Content, string Color, bool IsPinned, b
 
 internal sealed record AccountMemoRevision(MemoFields? Base, string Revision, bool Pending, bool Conflict,
     bool Recovery = false, bool AwaitingPresence = false, LocalMemo? Attempt = null,
-    LocalMemo? ObservedConflict = null, bool ObservedDeletion = false, DateTimeOffset? CloudVersion = null);
+    LocalMemo? ObservedConflict = null, bool ObservedDeletion = false, DateTimeOffset? CloudVersion = null,
+    DateTimeOffset? ResetGeneration = null, bool Retained = false);
 
-internal sealed class AccountMemoStore(string directory, string uid)
+internal sealed class AccountMemoStore(string directory, string uid, Func<DateTimeOffset?>? resetGeneration = null)
     : LocalMemoStore(Path.Combine(directory, "account-memos", PublicWidgetView.AccountProfileName(uid) + ".json"))
 {
     internal string Uid { get; } = uid.Length > 0 ? uid : throw new ArgumentException("Account required.", nameof(uid));
+    internal DateTimeOffset? AppliedGeneration => resetGeneration?.Invoke();
     internal string JournalPrefix => "geuttun-local-memo:v1:account:" + EncodedUid + ":";
     internal string DraftPrefix => "geuttun-memo-draft:v1:" + EncodedUid + ":";
     private string EncodedUid => Uri.EscapeDataString(Uid)
@@ -120,10 +122,12 @@ internal sealed class AccountMemoStore(string directory, string uid)
     {
         var revisions = journal.AccountRevisions!;
         var row = revisions.GetValueOrDefault(saved.Id) ?? new(null, NewId(), false, false, AwaitingPresence: true);
+        if (row.Retained) throw new InvalidOperationException("보관된 메모입니다. 새 메모로 작성해 주세요.");
         revisions[saved.Id] = row with
         {
             Revision = row.Conflict ? row.Revision : NewId(),
-            Pending = !row.Recovery && (row.Attempt != null || IsPending(saved, row.Base))
+            Pending = !row.Recovery && (row.Attempt != null || IsPending(saved, row.Base)),
+            ResetGeneration = row.Pending || row.Conflict ? row.ResetGeneration : resetGeneration?.Invoke()
         };
         return saved with { NeedsReview = row.Conflict };
     }
@@ -134,7 +138,7 @@ internal sealed class AccountMemoStore(string directory, string uid)
         ChangeJournal(journal =>
         {
             var row = journal.AccountRevisions!.GetValueOrDefault(id);
-            if (row?.Conflict != true || !journal.Notes.TryGetValue(id, out var current) ||
+            if (row?.Conflict != true || row.Retained || !journal.Notes.TryGetValue(id, out var current) ||
                 MemoFields.From(current) != MemoFields.From(expected) || string.IsNullOrWhiteSpace(current.Content))
                 throw new InvalidDataException("복구할 메모가 바뀌었어요. 목록에서 다시 열어 주세요.");
             if (row.Attempt != null)
@@ -144,7 +148,7 @@ internal sealed class AccountMemoStore(string directory, string uid)
             if (copyId != id && journal.Notes.ContainsKey(copyId))
                 throw new InvalidDataException("사본 주소에 다른 메모가 있어요.");
             copy = current with { Id = copyId, IsArchived = false, NeedsReview = false, UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
-            Put(journal, copy, new(null, NewId(), true, false, AwaitingPresence: true));
+            Put(journal, copy, new(null, NewId(), true, false, AwaitingPresence: true, ResetGeneration: resetGeneration?.Invoke()));
             if (copyId == id) return;
             if (row.ObservedConflict is { } observed)
                 Put(journal, observed, new(MemoFields.From(observed), NewId(), false, false, CloudVersion: row.CloudVersion));
@@ -163,6 +167,27 @@ internal sealed class AccountMemoStore(string directory, string uid)
     internal string[] PendingIds(string? retryId) => ReadJournal().AccountRevisions!
         .Where(pair => pair.Value.Pending && (!pair.Value.Conflict || !pair.Value.Recovery && pair.Key == retryId))
         .Select(pair => pair.Key).ToArray();
+
+    internal bool HasRemovedCopies(IReadOnlyDictionary<string, LocalMemo?> notes) => ReadJournal().AccountRevisions!
+        .Any(pair => !pair.Value.Pending && !pair.Value.Conflict && !pair.Value.Retained &&
+            !pair.Value.AwaitingPresence && !notes.ContainsKey(pair.Key));
+
+    internal void RetireBefore(DateTimeOffset reset, bool includeCopies)
+    {
+        if (!Exists) return;
+        var changed = false;
+        ChangeJournal(journal =>
+        {
+            foreach (var (id, row) in journal.AccountRevisions!.ToArray())
+            {
+                if (row.Retained || !includeCopies && !row.Pending && !row.Conflict ||
+                    row.ResetGeneration >= reset || row.CloudVersion >= reset && !row.Pending && !row.Conflict) continue;
+                Put(journal, journal.Notes[id], row with { Retained = true, Pending = false, Attempt = null });
+                changed = true;
+            }
+        }, () => changed);
+        if (changed) NotifyChanged();
+    }
 
     internal (LocalMemo Note, AccountMemoRevision Revision)? TakeAttempt(string id, string? retryId, Action checkAccount)
     {
@@ -225,7 +250,7 @@ internal sealed class AccountMemoStore(string directory, string uid)
         {
             checkAccount();
             var revisions = journal.AccountRevisions!;
-            bool Protected(AccountMemoRevision row) => row.Pending || row.Conflict || row.Recovery ||
+            bool Protected(AccountMemoRevision row) => row.Pending || row.Conflict || row.Recovery || row.Retained ||
                 readTime.HasValue && row.CloudVersion > readTime;
             foreach (var (id, row) in revisions.ToArray())
             {
