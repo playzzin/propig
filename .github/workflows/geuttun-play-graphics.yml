@@ -71,7 +71,8 @@ jobs:
       - name: Capture the scenes
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
-          api-level: 30
+          # Android 13: most users are on Android 12 or later, where the widget settings offer the phone wallpaper colours.
+          api-level: 33
           arch: x86_64
           # Pixel: 1080×1920 at 420 dpi, the 9:16 portrait size Play recommends.
           profile: pixel

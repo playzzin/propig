@@ -314,7 +314,7 @@ class GeuttunPlayShotsTest {
                 val temps = listOf(3.0, 4.0, 5.0, 6.0, 7.0, 7.0, 8.0, 8.0, 7.0, 6.0, 5.0, 4.0)
                 return Fixture(
                     listOf(
-                        TodoTask("t1", "장보기", today, "10:00", "once", createdAt = 1),
+                        TodoTask("t1", "장보기", today, "", "once", createdAt = 1),
                         TodoTask("t2", "운동 30분", today, "18:00", "once", createdAt = 2),
                         TodoTask("t3", "보고서 보내기", today, "", "once", createdAt = 3),
                         TodoTask("t4", "치과 예약", today, "", "once", completed = setOf(today), createdAt = 4),
