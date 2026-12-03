@@ -83,6 +83,11 @@ class GeuttunWidgetHostTest {
         val store = WidgetStore(context)
         store.setOwner("widget-qa")
         seed(store)
+        // Host the widgets in touch mode, as a launcher does. The emulator boots with a key event, which leaves
+        // the device in keyboard mode: a Glance list (a ListView on API 30) then selects its first row and, when the
+        // data changes, keeps that row's stable id at the top. A to-do that a push adds above it is laid out
+        // off-screen, so the header shows the new count while the rows still start at the old first row.
+        instrumentation.setInTouchMode(true)
         activity = instrumentation.startActivitySync(Intent().setClassName(context, "com.propig.app.HabitsActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         mount = LinearLayout(activity)
         instrumentation.runOnMainSync {
@@ -90,6 +95,9 @@ class GeuttunWidgetHostTest {
             activity.setContentView(mount)
             host.startListening()
         }
+        var touchMode = false
+        instrumentation.runOnMainSync { touchMode = mount.isInTouchMode }
+        assertTrue("the widget host runs in touch mode like a launcher", touchMode)
     }
 
     private val realClock = WidgetGraph.clock
@@ -148,12 +156,7 @@ class GeuttunWidgetHostTest {
             "work=" + infos.joinToString { "${it.state}(attempt ${it.runAttemptCount})" } +
                 " cached=" + WidgetStore(context).todos("widget-qa")?.map { it.id }
         }) { WidgetStore(context).todos("widget-qa")?.any { it.id == "t7" } == true }
-        // Then the host. On API 30 a Glance list is a RemoteViews collection whose rows can lag behind the header the
-        // host already redrew; log it and redraw once, as the next update would, before failing.
-        if (!showsText(todo, "푸시로 온 할 일", 10_000)) {
-            android.util.Log.w("GeuttunWidgetHostTest", "Stored t7 but the host list still shows: ${shownTexts(todo)}; redrawing once")
-            runBlocking { WidgetUpdater.update(context, setOf(WidgetKind.TODO)) }
-        }
+        // Then the host: the new to-do sorts first, so it is the list's top row (see the touch mode note in setUp).
         waitForText(todo, "푸시로 온 할 일")
         SystemClock.sleep(1_500)
         var memoText = ""
@@ -520,6 +523,12 @@ class GeuttunWidgetHostTest {
         return into
     }
 
+    private fun lists(view: View, into: MutableList<android.widget.AdapterView<*>> = mutableListOf()): List<android.widget.AdapterView<*>> {
+        if (view is android.widget.AdapterView<*>) into += view
+        else if (view is ViewGroup) for (i in 0 until view.childCount) lists(view.getChildAt(i), into)
+        return into
+    }
+
     private fun shownTexts(view: AppWidgetHostView): String {
         var seen = ""
         instrumentation.runOnMainSync { seen = texts(view).filter { it.isShown }.joinToString(" | ") { it.text } }
@@ -556,7 +565,10 @@ class GeuttunWidgetHostTest {
             SystemClock.sleep(150)
         }
         var seen = ""
-        instrumentation.runOnMainSync { seen = texts(view).joinToString(" | ") { "${it.text}${if (it.isShown) "" else " (hidden)"}" } }
+        instrumentation.runOnMainSync {
+            seen = texts(view).joinToString(" | ") { "${it.text}${if (it.isShown) "" else " (hidden)"}" } +
+                lists(view).joinToString("") { " [list rows ${it.firstVisiblePosition}–${it.lastVisiblePosition} of ${it.count}, touch mode ${it.isInTouchMode}]" }
+        }
         fail("Timed out waiting for '$text' in ${view.appWidgetInfo.provider.shortClassName}; showing: $seen")
     }
 
