@@ -50,7 +50,9 @@ class OtherDeviceDeletionTest {
         assertFalse(WidgetRepository.flush(context))
 
         assertTrue("nothing reaches the server", source.writes.isEmpty())
-        assertEquals("the queue waits for the user's answer", 1, store.pending("uid-a").size)
+        // Kept bound to uid-a (out of the active queue) until the user answers; never deleted here.
+        assertTrue(store.pending("uid-a").isEmpty())
+        assertEquals("the write waits for the user's answer", listOf("t1"), store.held("uid-a").map { it.action.target })
         assertTrue(DeletedAccounts.isGone(context, "uid-a"))
         assertNull("no widget, report or push registration acts for it", WidgetGraph.uid(context))
     }
