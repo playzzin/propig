@@ -8,13 +8,17 @@
 
 | # | 항목 | 하는 일 | 되돌리기 | 상태 |
 | --- | --- | --- | --- | --- |
-| A1 | Firestore 규칙 운영 배포 | `firebase deploy --only firestore:rules`. `devices/**`, `changeRequests`·`changeSlots`, `displays`, `geuttunSettings`, `geuttunPresets`, `pushTargets`, `geuttunWidgetPushQueue` 규칙 | 4.3절 | 대기 |
+| A1 | Firestore 규칙 운영 배포 | `firebase deploy --only firestore:rules`. `devices/**`, `changeRequests`·`changeSlots`, `displays`, `geuttunSettings`, `geuttunPresets`, `pushTargets`, `geuttunWidgetPushQueue` 규칙, 계정 삭제의 `accountDeletions`·`accountDeletionRecords`·`accountDeletionTestFaults`(모두 차단)·`users/{uid}/accountState`(소유자 읽기만) | 4.3절 | 대기 |
 | A2 | FCM API(V1) 켜기 | Google Cloud 프로젝트 `propig-63524`에서 *Firebase Cloud Messaging API (V1)* 사용 설정 | API 사용 중지 | 대기 |
 | A3 | `develop` → `main` 병합 | `Firebase Deploy` 워크플로가 자동 실행된다: 기존 데스크톱 로그인·시세 함수 → **그뚠 위젯 푸시 함수** → Hosting. **선행 조건: A13**(개인정보처리방침 페이지와 계정 메뉴 링크가 Hosting에 함께 공개된다) | 4.1·4.2절 | 대기 |
 | A4 | Functions 운영 배포(A3에 포함) | 3.3절 함수 목록. 새 Firestore 트리거·1분 스케줄이 생긴다(실행 비용 발생) | 4.2절 | 대기 |
 | A5 | Hosting 운영 배포(A3에 포함) | 시작하기 안내, 관제탑, 위젯 브리지, `/propig/privacy`(#160). 배포 전에 지금 운영 Hosting 버전 ID를 기록한다(4.1절) | 4.1절 | 대기 |
 | A6 | 운영 과금 확인 | Listen 재개·푸시 함수 실행량을 하루 지켜본 뒤 예산 알림 기준 확정 | — | 대기 |
-| A7 | 계정 삭제 경로 | Play 정책 필수. 앱 안 진입점 + 앱 밖 웹 경로 + 서버 삭제 범위(Play 자료 3절). 별도 PR에서 진행. 데이터 삭제 백엔드를 새로 만들어야 하면 그 구현을 따로 승인받는다 | — | 추천안 승인(2026-12-02), 진행 중(출시 차단) |
+| A7 | 계정 삭제 경로 | Play 정책 필수. 앱 안 진입점(계정 메뉴, 앱 아이콘 바로가기) + 앱 밖 웹 경로 `/propig/account-deletion` + 서버 삭제(`docs/account-deletion.md`). 오너 결정(2026-12-03): 두 방식, 보관 기간 1·5·3년, 기기 로컬 데이터는 확인 뒤 삭제. 운영 반영은 A7a~A7d | 아래 A7a~A7d | 구현 완료·에뮬레이터 검증(PR 리뷰 대기). 운영 반영 전까지 출시 차단 |
+| A7a | 계정 삭제 함수 운영 배포(A3에 포함) | `accountDeletion`(호출 함수, 사용자 데이터·Auth 계정 삭제), `accountDeletionMaintenance`(매시간 스케줄: 삭제 뒤 늦은 쓰기 정리, 보관 기간 지난 기록 삭제. Cloud Scheduler 작업 1개 추가). 워크플로의 ‘Deploy account deletion functions’가 Hosting 전에 배포하고 미인증 호출이 401인지 확인한다. **인증·사용자 데이터 삭제 경계** | 4.2절(함수 삭제) | 대기 |
+| A7b | Firestore TTL 정책(보관 기간) | 필드 `expireAt`, DB `pppp`, 컬렉션 그룹 `activityLogs`, `aiDailyBudgets`, `aiOperationReservations`, `aiBudgetPolicies`, `audit`, `accountDeletionRecords`, `accountDeletions`. 예: `gcloud firestore fields ttls update expireAt --collection-group=activityLogs --enable-ttl --database=pppp --project=propig-63524`. 예약 함수가 같은 일을 하므로 **선택**이지만 켜 두면 함수가 멈춰도 기간이 지켜진다. TTL은 문서만 지우고 하위 컬렉션은 남긴다(`audit`에도 `expireAt`이 있어 함께 지워짐). 배포 때마다 승인 | `--disable-ttl` | 대기 |
+| A7c | Play Console ‘계정 삭제’ 항목 | 데이터 보안 → 계정 삭제 URL `https://propig-63524.firebaseapp.com/propig/account-deletion`, 데이터만 삭제 요청 가능 ‘예’, 보관 예외(활동 로그 1년, AI 비용 장부 5년, 처리 기록 3년). A3 뒤 운영 화면에서 로그아웃 상태로 열리는지 확인 | Play 항목 수정 | 대기 |
+| A7d | 그뚠뎃 계정 삭제 처리(Codex) | `docs/account-deletion-device-contract.md`: `USER_NOT_FOUND`/`geuttunReset` 감지, 업로드 중지, 확인 뒤 로컬 파일 삭제. Microsoft Store 후보(A10a) 전에 병합 | — | 대기 |
 | A8 | Play 내부 테스트 업로드 | 업로드 키 생성, Play 앱 서명, 서명 AAB 업로드, 테스터 초대 | 트랙에서 버전 비활성화 | 대기 |
 | A9 | Play 공개 출시 | 단계적 출시 시작 비율 결정 | ‘출시 중단’(4.4절) | 대기 |
 | A10a | Microsoft Store 테스트 후보 제출 | 운영 규칙·Functions·Hosting 확인 뒤 비공개 대상 또는 패키지 플라이트로 제출한다. 심사용 운영 계정이 필요하면 계정 생성과 권한 범위도 승인에 포함한다(6.3절) | 6.4절 | 대기 |
@@ -23,7 +27,7 @@
 | A12 | 결정 사항 | (a) **규칙 배포는 워크플로에 넣지 않고, 배포할 때마다 따로 승인받아 수동으로 한다**(3.1절). (b) `POST_NOTIFICATIONS`는 요청하지 않는다(런타임 요청 없음, 매니페스트 병합 선언 제거). (c) Firebase Analytics 사용을 Play 데이터 보안에 공개한다(Play 자료 3절). (d) 관심 종목 휴장일 감지 여부(Q13). (e) 개인정보처리방침은 `/propig/privacy` 초안(A13) | — | (a)(b)(c)(e) 추천안 승인(2026-12-02), (d) Q13 |
 | A13 | 개인정보처리방침 오너 검토 → 운영 공개 승인 | 두 단계다. ① 오너가 `/propig/privacy` 초안의 내용(수집 항목, 기기에 남는 것, 보관·삭제, 위탁, 문의처)을 검토하고 대괄호 항목을 채운 뒤 ‘초안’ 표시를 떼는 PR을 승인한다. ② 그 페이지를 운영에 공개하는 것을 승인한다. **②는 A3(`main` 병합)의 선행 조건이다.** 페이지와 계정 메뉴 링크는 정적 경로라 `main`에 들어가면 Hosting으로 바로 공개되고, `noindex`는 검색 색인만 막는다. ①이 끝나지 않았는데 A3를 해야 하면 #160의 페이지와 메뉴 링크를 `main`에 넣지 않는다 | 페이지·메뉴 링크를 뺀 커밋으로 Hosting 재배포 | 대기 |
 
-비용·인증·원본 데이터 경계: A1~A5는 운영 변경, A2·A4·A6은 비용 경계, A7은 인증·사용자 데이터 삭제 경계다. 각각 따로 승인받는다.
+비용·인증·원본 데이터 경계: A1~A5는 운영 변경, A2·A4·A6·A7a(스케줄)은 비용 경계, A7·A7a는 인증·사용자 데이터 삭제 경계, A7b는 운영 데이터 자동 삭제 설정이다. 각각 따로 승인받는다.
 
 ## 2. 사전 조건
 
@@ -73,6 +77,8 @@ firebase deploy --only firestore:rules --project propig-63524
 | `geuttunWidgetPushWeather` | Firestore 트리거 `users/{uid}/pcWidgetSettings/weather` | 같음 | 같음 |
 | `flushGeuttunWidgetPush` | 1분 스케줄 | `asia-northeast3` | 같음 |
 | `geuttunWidgetPushSettings` | Firestore 트리거 `users/{uid}/devices/{deviceId}/changeRequests/{requestId}` (Android 기기에 `settings` 푸시) | 같음 | 같음(#155) |
+| `accountDeletion` | 호출 함수(계정 삭제, A7a) | `asia-northeast3`, `pppp` | `functions/src/accountDeletionFunctions.ts` |
+| `accountDeletionMaintenance` | 매시간 스케줄(삭제 뒤 정리, 보관 기간 만료) | 같음 | 같음 |
 
 - 워크플로 단계: `Verify functions`(빌드) → **`Verify targeted function list`**(`node scripts/verify-firebase-deploy-functions.mjs --built`: 목록의 모든 이름이 빌드된 Cloud Function인지, 위젯 푸시 모듈의 모든 export가 목록에 있는지) → 기존 데스크톱 로그인·`accountMarket` 배포와 확인 → **`Deploy 그뚠 widget push functions`** → Hosting.
 - 처음 배포 때 Eventarc·Cloud Scheduler API와 서비스 에이전트 권한을 콘솔에서 확인한다. 같은 종류인 `onVideoStudioJobQueued`·`dispatchMemoReminders`가 운영에 있으면 이미 갖춰져 있다.

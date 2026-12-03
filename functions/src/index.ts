@@ -36,3 +36,4 @@ export {
     geuttunWidgetPushSettings,
     flushGeuttunWidgetPush,
 } from './triggers/geuttunWidgetPush';
+export { accountDeletion, accountDeletionMaintenance } from './accountDeletionFunctions';

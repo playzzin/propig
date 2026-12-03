@@ -127,6 +127,26 @@ for (const collectionName of ['managedArtifacts', 'managedArtifactContents', 'ma
   );
 }
 
+// Account deletion jobs, records and emulator fault switches are written only by Functions (docs/account-deletion.md).
+const broadCollectionRule = rules.slice(rules.indexOf('match /{collection}/{document=**}'));
+for (const collectionName of ['accountDeletions', 'accountDeletionRecords', 'accountDeletionTestFaults']) {
+  assert.match(
+    rules,
+    new RegExp(`match \\/${collectionName}\\/\\{document=\\*\\*\\}\\s*\\{\\s*allow read, write: if false;`),
+    `${collectionName} must be closed to every client, including admins.`,
+  );
+  assert.equal(
+    (broadCollectionRule.match(new RegExp(`collection != '${collectionName}'`, 'g')) || []).length,
+    2,
+    `The broad admin read and write fallbacks must both exclude ${collectionName}.`,
+  );
+}
+assert.match(
+  rules,
+  /match \/accountState\/\{stateId\}\s*\{\s*allow read: if isOwner\(userId\);\s*allow write: if false;/,
+  'users/{uid}/accountState is written only by the deletion function and read only by its owner.',
+);
+
 for (const collectionName of ['users', 'openrouter_usage']) {
   assert.equal(
     rules.includes(`collection != '${collectionName}'`),

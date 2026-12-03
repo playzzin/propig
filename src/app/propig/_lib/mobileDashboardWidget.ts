@@ -24,6 +24,8 @@ interface DashboardWidgetPlugin {
   // Android 1.2.0+ (Glance widgets). Older native hosts reject these and the callers fall back.
   device?(options: { uid: string; deviceId?: string }): Promise<NativeAndroidDevice>;
   signOut?(options: { uid: string | null }): Promise<void>;
+  // Android hosts with account deletion (docs/account-deletion-device-contract.md). Older hosts reject it.
+  forgetAccount?(options: { uid: string }): Promise<{ cleared: boolean }>;
   // Android hosts with the 관심 종목 widget. Older hosts reject it.
   publishMarket?(options: MobileMarketSnapshot & { uid: string }): Promise<void>;
 }
@@ -161,5 +163,23 @@ export async function prepareMobileWidgetSignOut(uid: string | null): Promise<vo
     if (plugin?.signOut) await plugin.signOut({ uid });
   } catch {
     // An older native host has no signOut; setAccount(null) still clears the widgets.
+  }
+}
+
+/**
+ * After an account deletion the user agreed to: removes [uid]'s widget caches, queued writes, per-widget selections,
+ * remote-settings journal, device ID and FCM token from this phone (GeuttunWidgets.forgetAccount). Resolves false
+ * when the host is older than the account deletion release (Capacitor proxies accept any method name, so an
+ * older host shows up as a rejected call, not a missing method).
+ */
+export async function forgetMobileAccountData(uid: string): Promise<boolean> {
+  if (getDashboardPlatform() !== 'android' || !uid) return false;
+  try {
+    await loadPlugin();
+    if (!plugin?.forgetAccount) return false;
+    const result = await plugin.forgetAccount({ uid });
+    return result?.cleared === true;
+  } catch {
+    return false;
   }
 }

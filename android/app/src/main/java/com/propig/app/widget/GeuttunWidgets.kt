@@ -87,6 +87,34 @@ object GeuttunWidgets {
         }
     }
 
+    /**
+     * After an account deletion, when the user agreed in the deletion screen (docs/account-deletion-device-contract.md):
+     * removes [uid]'s widget caches, queued writes, per-widget selections, settings journal, device ID and FCM token
+     * from this install, then redraws the widgets. The server already deleted the push target, so nothing is sent.
+     * [done] receives true once the local data is gone.
+     */
+    @JvmStatic
+    fun forgetAccount(context: Context, uid: String?, done: (Boolean) -> Unit) {
+        val app = context.applicationContext
+        if (uid.isNullOrEmpty()) {
+            done(false)
+            return
+        }
+        scope.launch {
+            forgetAccountNow(app, uid)
+            // Drops this install's FCM token; the request runs on its own and its result is not needed.
+            if (WidgetGraph.pushEnabled) runCatching { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken() }
+            WidgetUpdater.update(app, WidgetKind.entries.toSet())
+            done(true)
+        }
+    }
+
+    /** The local part of [forgetAccount] (no network, no redraw). */
+    fun forgetAccountNow(context: Context, uid: String) {
+        WidgetStore(context).forgetAccount(uid)
+        DeviceIdentity.forget(context, uid)
+    }
+
     /** The native Firebase session changed (MainActivity). Redraw so a mismatched account shows 로그인 필요. */
     @JvmStatic
     fun nativeAuthChanged(context: Context) {

@@ -147,6 +147,28 @@ jobs:
             --only functions:geuttunWidgetPushHabit,functions:geuttunWidgetPushTodo,functions:geuttunWidgetPushMemo,functions:geuttunWidgetPushMarket,functions:geuttunWidgetPushWeather,functions:geuttunWidgetPushSettings,functions:flushGeuttunWidgetPush \
             --non-interactive
 
+      # Account deletion (docs/account-deletion.md, release checklist A7). The callable deletes or anonymizes the
+      # signed-in user's data after a recent re-authentication; the hourly schedule removes late device writes and
+      # kept records whose retention ended. Deployed before Hosting so the deletion screen never calls a missing function.
+      - name: Deploy account deletion functions
+        run: |
+          firebase deploy \
+            --project "$FIREBASE_PROJECT_ID" \
+            --only functions:accountDeletion,functions:accountDeletionMaintenance \
+            --non-interactive
+
+      - name: Verify account deletion callable
+        run: |
+          origin="https://asia-northeast3-${FIREBASE_PROJECT_ID}.cloudfunctions.net"
+          response="$RUNNER_TEMP/account-deletion-response.json"
+          http_status=$(curl --silent --show-error --max-time 30 --retry 2 \
+            --header 'Content-Type: application/json' --data '{"data":{"op":"status"}}' \
+            --output "$response" --write-out '%{http_code}' "$origin/accountDeletion")
+          if [[ "$http_status" != "401" ]] || ! jq -e '.error.status == "UNAUTHENTICATED"' "$response" > /dev/null; then
+            echo "::error::accountDeletion returned HTTP $http_status, expected HTTP 401 and UNAUTHENTICATED"
+            exit 1
+          fi
+
       - name: Deploy Firebase Hosting
         run: |
           firebase deploy \

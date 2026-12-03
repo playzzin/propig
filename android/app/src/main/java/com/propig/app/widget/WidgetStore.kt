@@ -171,6 +171,37 @@ class WidgetStore(context: Context) {
         }
     }
 
+    /**
+     * Account deletion (docs/account-deletion-device-contract.md), after the user agreed: removes everything this
+     * install keeps for [uid] — the confirmed account and its session when it is [uid], cached values, queued writes,
+     * per-widget selections, the remote-settings mirror and request journal, and widget theme overrides that account
+     * set. Opacity, sections and local themes of the placed widgets stay (they are not account data).
+     */
+    fun forgetAccount(uid: String) {
+        synchronized(LOCK) {
+            if (owner() == uid) {
+                app.getSharedPreferences(LEGACY_TODAY, Context.MODE_PRIVATE).edit().clear().commit()
+                clearAccountData()
+            }
+            val edit = config.edit()
+            for ((key, value) in config.all) {
+                if (key == "$REMOTE.device.$uid" || key == "$REMOTE.account.$uid") {
+                    edit.remove(key)
+                } else if (key.startsWith(JOURNAL) && value is String) {
+                    val entry = runCatching { AppliedChange.fromJson(JSONObject(value)) }.getOrNull()
+                    if (entry?.uid == uid) edit.remove(key)
+                } else if (key.startsWith("w") && value is String) {
+                    val widget = runCatching { WidgetConfig.fromJson(JSONObject(value)) }.getOrNull() ?: continue
+                    if (widget.overrideUid == uid) {
+                        edit.putString(key, widget.copy(themeOverride = ThemeChoice(), overrideUid = null).toJson().toString())
+                    }
+                }
+            }
+            edit.commit()
+            writeQueue(readQueue().filterNot { it.uid == uid })
+        }
+    }
+
     // ---- stage 4 remote settings ------------------------------------------------------------------------------
 
     /** The device document's theme layer and settingsVersion as last read from (or committed to) the server. */

@@ -276,6 +276,22 @@ export const ProfileButton: React.FC<{ onOpenSiteSelection: () => void; siteName
                 </span>
                 <i className="fa-solid fa-chevron-right auth-account-action-caret" aria-hidden="true" />
               </button>
+              <button
+                type="button"
+                className="auth-account-action"
+                role="menuitem"
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  router.push('/propig/account-deletion');
+                }}
+              >
+                <span className="auth-account-action-icon" aria-hidden="true"><i className="fa-solid fa-user-xmark" /></span>
+                <span className="auth-account-action-copy">
+                  <strong>계정 삭제</strong>
+                  <span>계정 전체 또는 그뚠 데이터만 지우기</span>
+                </span>
+                <i className="fa-solid fa-chevron-right auth-account-action-caret" aria-hidden="true" />
+              </button>
             </div>
 
             <div className="auth-account-section">

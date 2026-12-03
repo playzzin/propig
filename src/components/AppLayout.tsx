@@ -115,6 +115,13 @@ function getRouteViewState(pathname: string | null, menuTitle: string | null): V
     };
   }
 
+  if (pathname === '/propig/account-deletion') {
+    return {
+      title: '계정 삭제',
+      description: '계정 전체 또는 그뚠 데이터만 지우고, 남는 기록과 보관 기간을 확인합니다.',
+    };
+  }
+
   if (pathname.startsWith('/propig/') || pathname.startsWith('/shop/')) {
     return {
       title: '자기관리',

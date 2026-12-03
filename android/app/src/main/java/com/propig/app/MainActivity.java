@@ -11,6 +11,9 @@ public class MainActivity extends BridgeActivity {
     /** 관심 종목 widget: the market screen, which fetches quotes even when 국내 증시 is not on the dashboard. */
     public static final String OPEN_MARKET = "com.propig.app.OPEN_MARKET";
     public static final String MARKET_PATH = "/propig/market";
+    /** Account deletion (Play policy): the launcher shortcut opens the deletion screen inside the app. */
+    public static final String OPEN_ACCOUNT_DELETION = "com.propig.app.OPEN_ACCOUNT_DELETION";
+    public static final String ACCOUNT_DELETION_PATH = "/propig/account-deletion";
     private final FirebaseAuth.AuthStateListener habitAccountChanged = ignored -> com.propig.app.widget.GeuttunWidgets.nativeAuthChanged(this);
 
     @Override public void onStart() {
@@ -40,13 +43,21 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void open(Intent intent) {
-        if (intent != null && OPEN_MARKET.equals(intent.getAction()) && bridge != null) {
+        if (intent == null || bridge == null) return;
+        if (OPEN_MARKET.equals(intent.getAction())) {
             bridge.getWebView().loadUrl(marketUrl(bridge.getAppUrl()));
+        } else if (OPEN_ACCOUNT_DELETION.equals(intent.getAction())) {
+            bridge.getWebView().loadUrl(appPath(bridge.getAppUrl(), ACCOUNT_DELETION_PATH));
         }
     }
 
     /** The market screen on the app's own web origin (never another host). */
     public static String marketUrl(String appUrl) {
-        return Uri.parse(appUrl).buildUpon().encodedPath(MARKET_PATH).clearQuery().fragment(null).build().toString();
+        return appPath(appUrl, MARKET_PATH);
+    }
+
+    /** [path] on the app's own web origin (never another host). */
+    public static String appPath(String appUrl, String path) {
+        return Uri.parse(appUrl).buildUpon().encodedPath(path).clearQuery().fragment(null).build().toString();
     }
 }

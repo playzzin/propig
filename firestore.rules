@@ -671,6 +671,13 @@ service cloud.firestore {
         allow create, delete: if false;
       }
 
+      // Account deletion state the server writes (geuttunReset after 그뚠 데이터만 지우기). Devices read it and
+      // ask before clearing local copies (docs/account-deletion-device-contract.md). Only the owner reads it.
+      match /accountState/{stateId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
       // The callable writes only the connection flag and its timestamp here.
       match /marketAccount/status {
         allow get: if isOwner(userId);
@@ -793,7 +800,8 @@ service cloud.firestore {
           !isRetiredUserProgramCollection(collectionId) &&
           collectionId != 'marketAccount' && collectionId != 'devices' && collectionId != 'pushTargets' &&
           collectionId != 'geuttunSettings' && collectionId != 'geuttunPresets' &&
-          collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications';
+          collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications' &&
+          collectionId != 'accountState';
       }
     }
 
@@ -848,6 +856,18 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Account deletion jobs, records (uid hash and times) and emulator-only fault switches. Functions only,
+    // including for admin clients (docs/account-deletion.md).
+    match /accountDeletions/{document=**} {
+      allow read, write: if false;
+    }
+    match /accountDeletionRecords/{document=**} {
+      allow read, write: if false;
+    }
+    match /accountDeletionTestFaults/{document=**} {
+      allow read, write: if false;
+    }
+
     // Per-user widget refresh coalescing state, written only by Functions.
     match /geuttunWidgetPushQueue/{document=**} {
       allow read, write: if false;
@@ -856,12 +876,17 @@ service cloud.firestore {
     match /{collection}/{document=**} {
       allow read: if isAdmin() && collection != 'onboardingInvitations' && collection != 'memoReminderJobs' &&
         collection != 'geuttunWidgetPushQueue' &&
-        collection != 'users' && collection != 'marketAccountCredentials';
+        collection != 'users' && collection != 'marketAccountCredentials' &&
+        collection != 'accountDeletions' && collection != 'accountDeletionRecords' &&
+        collection != 'accountDeletionTestFaults';
       allow write: if isAdmin() &&
         collection != 'onboardingInvitations' &&
         collection != 'memoReminderJobs' &&
         collection != 'geuttunWidgetPushQueue' &&
         collection != 'marketAccountCredentials' &&
+        collection != 'accountDeletions' &&
+        collection != 'accountDeletionRecords' &&
+        collection != 'accountDeletionTestFaults' &&
         collection != 'aiBudgetPolicies' &&
         collection != 'aiDailyBudgets' &&
         collection != 'aiOperationReservations' &&

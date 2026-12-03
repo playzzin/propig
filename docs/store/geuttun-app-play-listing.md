@@ -147,15 +147,16 @@ Play 요구: 휴대폰 스크린샷 2~8장(각 변 320~3840px, 긴 변이 짧은
 | 질문 | 답 | 근거 |
 | --- | --- | --- |
 | 전송 중 암호화 | 예 | Firestore·Firebase Auth·FCM·Hosting 모두 HTTPS/TLS. 앱 WebView 원본은 `https://propig-63524.firebaseapp.com`만 허용(`capacitor.config.ts`). 평문 HTTP 예외는 디버그 빌드의 에뮬레이터 설정(`src/debug/res/xml/geuttun_emulator_network.xml`, #155)에만 있다 |
-| 데이터 삭제 요청 방법 | **필요 — 아직 없음** | 앱 안에서 계정을 만들 수 있으므로(`signUpWithEmail`) Play 정책상 **앱 안 경로와 웹 링크로 계정 삭제를 요청**할 수 있어야 한다. 지금 저장소에는 계정 삭제 기능이 없다. 출시 차단 항목(점검표 A10) |
+| 데이터 삭제 요청 방법 | 예 — 앱 안 즉시 삭제 | 계정 메뉴 ‘계정 삭제’와 앱 아이콘 바로가기 ‘계정 삭제’가 `/propig/account-deletion`을 앱 안에서 연다. 다시 로그인해 확인하면 바로 지운다. 계정 전체 삭제와 데이터만 삭제(그뚠 데이터만 지우기)를 모두 제공한다(`docs/account-deletion.md`, 점검표 A7) |
 | 독립 보안 검토 | 아니요 | |
 
-### 삭제 경로 제안(오너 결정 필요)
+### 삭제 경로 (구현됨, 오너 결정 2026-12-03)
 
-1. 웹 `/propig` 계정 메뉴에 ‘계정 삭제 요청’ 페이지(공개 URL)를 두고 Play의 ‘계정 삭제 URL’에 등록한다.
-2. 그뚠앱은 같은 페이지를 연다(앱이 웹 대시보드를 쓰므로 같은 화면).
-3. 삭제 범위: Firebase Auth 계정, `users/{uid}/**`(할 일·습관·메모·기기·위젯 사본·요청·조합·테마·`pushTargets`·`geuttunWidgetReceipts`), `geuttunWidgetPushQueue/{uid}`. 기기 안 캐시는 로그아웃 때 지워진다(`DashboardWidget.signOut`, `setAccount`).
-4. 구현은 인증·사용자 데이터 삭제를 건드리므로 별도 승인 작업으로 한다.
+1. **계정 삭제 URL(앱 밖 경로)**: `https://propig-63524.firebaseapp.com/propig/account-deletion`. 로그인하지 않은 사람에게는 두 방식, 지워지는 것, 익명화해서 남는 기록과 보관 기간을 보여 주고 로그인을 안내한다(점검표 A7c).
+2. **앱 안 경로**: 계정 메뉴 ‘계정 삭제’, 앱 아이콘을 길게 눌러 나오는 ‘계정 삭제’ 바로가기. 같은 화면을 앱 안에서 연다.
+3. **범위**: 계정 전체 삭제(Firebase Auth 계정과 모든 ProPig 사이트의 사용자 데이터·파일), 그뚠 데이터만 지우기(계정 유지). 목록은 `functions/src/shared/accountDeletionCatalog.ts`, 설명은 `docs/account-deletion.md`.
+4. **보관하는 것(Play ‘보관 예외’)**: 익명화한 활동 로그 1년(보안·운영 감사), AI 비용 장부 5년(회계), 삭제 처리 기록 3년(uid 해시와 시각만, 분쟁 대응).
+5. **처리 기간**: 요청하면 바로 처리하며 보통 몇 분 안에 끝난다. 이 휴대폰의 위젯 캐시 등 로컬 데이터는 삭제가 끝난 뒤 묻고 지운다.
 
 ## 4. 권한, 콘텐츠 등급, 대상 API
 

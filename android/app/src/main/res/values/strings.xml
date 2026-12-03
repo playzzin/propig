@@ -7,4 +7,6 @@
     <string name="widget_config_title">위젯 설정</string>
     <string name="package_name">com.propig.app</string>
     <string name="custom_url_scheme">com.propig.app</string>
+    <string name="shortcut_account_deletion_short">계정 삭제</string>
+    <string name="shortcut_account_deletion_long">계정 또는 그뚠 데이터 삭제</string>
 </resources>
