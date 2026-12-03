@@ -14,17 +14,13 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TimeZone;
 
 final class Habits {
-    static final int WIDGET_LIMIT = 5;
-
     record Item(String id, String name, boolean checked, int order) {}
 
     private Habits() {}
@@ -78,21 +74,5 @@ final class Habits {
         }
         items.sort(Comparator.comparingInt(Item::order));
         return items;
-    }
-
-    static Set<String> selected(Context context, String uid, List<Item> rows) {
-        Set<String> stored = context.getSharedPreferences("habit-widget", Context.MODE_PRIVATE).getStringSet(uid, null);
-        if (stored != null) return new HashSet<>(stored);
-        Set<String> result = new HashSet<>();
-        for (Item row : rows) {
-            if (result.size() == WIDGET_LIMIT) break;
-            result.add(row.id());
-        }
-        return result;
-    }
-
-    static void saveSelected(Context context, String uid, Set<String> ids) {
-        if (!owns(uid) || ids.size() > WIDGET_LIMIT) return;
-        context.getSharedPreferences("habit-widget", Context.MODE_PRIVATE).edit().putStringSet(uid, ids).apply();
     }
 }

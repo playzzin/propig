@@ -106,13 +106,6 @@ object WidgetRepository {
         return state(context, "todo") { uid, _ -> WidgetLogic.todoRows(store.todos(uid).orEmpty(), today, store.pending(uid)) }
     }
 
-    fun habitState(context: Context, appWidgetId: Int): WidgetState<List<HabitRow>> {
-        val store = WidgetStore(context)
-        val today = WidgetLogic.today(WidgetGraph.clock())
-        val selected = store.config(appWidgetId).habits ?: legacySelection(context)
-        return state(context, "habit") { uid, _ -> WidgetLogic.habitRows(store.habitDay(uid), today, selected, store.pending(uid)) }
-    }
-
     fun memoState(context: Context, appWidgetId: Int): WidgetState<MemoView> {
         val store = WidgetStore(context)
         val memoId = store.config(appWidgetId).memoId
@@ -162,12 +155,6 @@ object WidgetRepository {
             val snapshot = store.marketSnapshot(uid) ?: MarketSnapshot(emptyList(), emptyList(), false)
             MarketLogic.view(snapshot, config.marketHidden.orEmpty(), config.marketLimit, WidgetGraph.clock(), entry.offline)
         }
-    }
-
-    /** The 1.1 habit selection made in HabitsActivity, used by widgets without their own selection. */
-    fun legacySelection(context: Context): List<String>? {
-        val uid = WidgetGraph.uid(context) ?: return null
-        return context.getSharedPreferences("habit-widget", Context.MODE_PRIVATE).getStringSet(uid, null)?.toList()
     }
 
     // ---- writing -------------------------------------------------------------------------------------------

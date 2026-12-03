@@ -121,14 +121,14 @@ class WidgetLogicTest {
     }
 
     @Test fun widgetCopyHasOnlyAllowedFields() {
-        val fields = WidgetInstance(WidgetKind.MEMO, 12, 250, 110, WidgetConfig(memoId = "secret-note", habits = listOf("h1")))
+        val fields = WidgetInstance(WidgetKind.MEMO, 12, 250, 110, WidgetConfig(memoId = "secret-note"))
             .fields(1)
         assertEquals(setOf("schemaVersion", "kind", "monitor", "x", "y", "width", "height", "layer", "locked", "opacity",
             "scale", "items", "themeOverride", "version", "updatedAt"), fields.keys)
         // Stage 4: items are the shown sections (none for a memo widget); size and local colours are not reported.
         assertEquals(emptyList<String>(), fields["items"])
         assertEquals(2, fields["schemaVersion"])
-        assertFalse(fields.values.any { it.toString().contains("secret-note") || it.toString().contains("h1") })
+        assertFalse(fields.values.any { it.toString().contains("secret-note") })
         assertEquals("android-12", WidgetInstance(WidgetKind.MEMO, 12, 1, 1, WidgetConfig()).documentId)
     }
 

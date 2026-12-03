@@ -6,12 +6,10 @@ import android.content.Context
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.updateAppWidgetState
-import com.propig.app.HabitWidget
 import com.propig.app.TodayWidget
 import com.propig.app.widget.ui.ClockWidget
 import com.propig.app.widget.ui.ClockWidgetReceiver
 import com.propig.app.widget.ui.GeuttunWidget
-import com.propig.app.widget.ui.HabitGlanceWidget
 import com.propig.app.widget.ui.MarketWidget
 import com.propig.app.widget.ui.MarketWidgetReceiver
 import com.propig.app.widget.ui.MemoWidget
@@ -22,11 +20,10 @@ import com.propig.app.widget.ui.TodoWidgetReceiver
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
-/** Which receiver and Glance widget draw each kind, and redraws after data changes. */
+/** Which receiver and Glance widget draw each kind, and redraws after data changes. Retired widgets: [RetiredWidgets]. */
 object WidgetUpdater {
     val receivers: Map<WidgetKind, Class<*>> = mapOf(
         WidgetKind.TODO to TodoWidgetReceiver::class.java,
-        WidgetKind.HABIT to HabitWidget::class.java,
         WidgetKind.MEMO to MemoWidgetReceiver::class.java,
         WidgetKind.SUMMARY to TodayWidget::class.java,
         WidgetKind.CLOCK to ClockWidgetReceiver::class.java,
@@ -35,7 +32,6 @@ object WidgetUpdater {
 
     fun widget(kind: WidgetKind): GlanceAppWidget = when (kind) {
         WidgetKind.TODO -> TodoWidget()
-        WidgetKind.HABIT -> HabitGlanceWidget()
         WidgetKind.MEMO -> MemoWidget()
         WidgetKind.SUMMARY -> SummaryGlanceWidget()
         WidgetKind.CLOCK -> ClockWidget()
