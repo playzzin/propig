@@ -147,6 +147,22 @@ const marketModel: Model<MarketView> = { document: 'marketView', label: '차트 
   initial: { value: defaultMarket, ready: false, error: null }, decode: decodeMarket,
   stamp: current => ({ revision: current.revision + 1 }) };
 
+/**
+ * The default layout, except that each widget in [keep] keeps its place and hidden state. 그뚠웹 resets with the
+ * widgets it does not show (programs retired on the web, such as market): the same layout document is used by the
+ * 그뚠뎃 dashboard and 그뚠앱, where those widgets are still placed.
+ */
+export function resetLayoutKeeping(current: Layout, keep: readonly PropigWidgetId[]): Layout {
+  const kept = defaultLayout.order.filter(id => keep.includes(id));
+  if (!kept.length) return defaultLayout;
+  const order = defaultLayout.order.filter(id => !kept.includes(id));
+  for (const id of [...kept].sort((a, b) => current.order.indexOf(a) - current.order.indexOf(b))) {
+    const index = current.order.indexOf(id);
+    order.splice(index < 0 ? order.length : Math.min(index, order.length), 0, id);
+  }
+  return { order, hidden: [...defaultLayout.hidden.filter(id => !kept.includes(id)), ...kept.filter(id => current.hidden.includes(id))] };
+}
+
 function createPreferences<T extends object>(uid: string | null, model: Model<T>) {
   let state = model.initial, confirmed = state.value;
   let generation = 0, cancel = () => {};
@@ -332,7 +348,8 @@ export function useDashboardLayout(uid: string | null) {
       edit(current => current.hidden.includes(id) === hidden ? null :
         { hidden: hidden ? [...current.hidden, id] : current.hidden.filter(item => item !== id) });
     },
-    reset() { edit(() => defaultLayout); },
+    /** Widgets in [keep] are not shown on this host; their place and hidden state survive the reset. */
+    reset(keep: readonly PropigWidgetId[] = []) { edit(current => resetLayoutKeeping(current, keep)); },
   };
 }
 

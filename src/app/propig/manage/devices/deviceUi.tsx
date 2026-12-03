@@ -9,9 +9,11 @@ import styles from '../ManageShell.module.css';
 export const kindLabels: Record<DeviceKind, string> = { windows: '그뚠뎃 · Windows', android: '그뚠앱 · Android' };
 
 // Widget IDs reported by 그뚠뎃 (apps/habit-windows WidgetEntry.All) and 그뚠앱 (WidgetKind.kt; adds summary).
+// habit-daily is the one habit tracker window (기록·통계·관리·설명서). habit-stats/manage/manual are reported only
+// by older 그뚠뎃 builds that opened them as separate windows.
 export const widgetLabels: Record<string, string> = {
   todo: '빠른 할 일', bucket: '버킷리스트', memo: '빠른 메모', habit: '오늘 습관', 'todo-planner': '할 일 일정표',
-  'memo-workspace': '메모장', 'sticky-notes': '스티커 메모', 'habit-daily': '습관 기록', 'habit-stats': '습관 통계',
+  'memo-workspace': '메모장', 'sticky-notes': '스티커 메모', 'habit-daily': '습관 트래커', 'habit-stats': '습관 통계',
   'habit-manage': '습관 관리', 'habit-manual': '습관 사용 설명서', system: '시스템 정보', clock: '시계·날씨', calendar: '달력',
   usage: 'AI 사용량', mirabox: 'MiraBox XL', 'mirabox-n4': 'MiraBox N4', dock: '바로가기 독', market: '국내 증시',
   calculator: '계산기', summary: '오늘 요약', bookmarks: '스마트 북마크', dashboard: '대시보드', store: '상점', guide: '기기별 위젯 안내',

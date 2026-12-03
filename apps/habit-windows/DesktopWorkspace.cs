@@ -56,6 +56,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
     private bool reconnectRequired;
     private bool disposed;
     private bool pcSettingsPending;
+    private string? pendingHabitView;
     private bool offlineTodoSupported;
     private bool localReady;
     private long memoRevision = -1;
@@ -276,6 +277,27 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
 
     // The dashboard switches menus in the loaded client. Require the exact entry for new documents and bridge sign-in.
     private bool IsWorkspacePage(string? value) => WidgetWebHost.IsEntry(entry, value);
+
+    // The habit tracker window switches between 기록·통계·관리·설명서 in place (desktop/menu/page.tsx listens).
+    internal void ShowHabitView(string view)
+    {
+        if (surface != DesktopSurface.HabitDaily || !WidgetEntry.IsHabitView(view)) return;
+        pendingHabitView = view;
+        _ = ShowPendingHabitViewAsync();
+    }
+
+    private async Task ShowPendingHabitViewAsync()
+    {
+        var core = web.CoreWebView2;
+        if (pendingHabitView is not { } view || core == null || !connected || failed || disposed || firebase.Uid != AccountUid ||
+            !IsWorkspacePage(core.Source)) return;
+        pendingHabitView = null;
+        var detail = JsonSerializer.Serialize(view);
+        // The global covers a screen that mounts after this script runs.
+        var script = $"window.__geuttunHabitView = {detail}; window.dispatchEvent(new CustomEvent('geuttun-habit-view', {{ detail: {detail} }}))";
+        try { await core.ExecuteScriptAsync(script); }
+        catch (Exception error) when (error is InvalidOperationException or COMException) { }
+    }
 
     internal void OpenPcSettings()
     {

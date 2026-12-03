@@ -121,8 +121,8 @@ internal sealed partial class HabitApp
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
 
-        if (market) window.AddWidgetAction("웹에서 보기", () => OpenWebApp("/propig/market"));
-        else if (memo == null) window.AddWidgetAction("앱 열기", ShowDashboard);
+        // 그뚠웹은 국내 증시를 더 이상 제공하지 않으므로 증시 위젯에는 웹으로 여는 동작이 없다.
+        if (!market && memo == null) window.AddWidgetAction("앱 열기", ShowDashboard);
         var body = new ContentControl
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,

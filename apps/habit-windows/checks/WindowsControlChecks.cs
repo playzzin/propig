@@ -234,6 +234,29 @@ internal static class WindowsControlChecks
         Reject(() => Build(new() { ["opacity"] = 25, ["items"] = new JsonArray("weather") }, displays), "invalid");
         Check(current.Window.OpacityPercent == 100 && DeviceRegistry.Copy("calendar", current).Monitor == "DISPLAY1",
             "A bad field leaves the original local placement intact.");
+        // Presets saved while habit stats/manage/manual were separate windows place the one habit tracker window.
+        ControlDocument Row(string type, double x) => new(type, "", "", new()
+        {
+            ["type"] = type, ["monitorSlot"] = 0, ["options"] = new JsonObject(),
+            ["rect"] = new JsonObject { ["x"] = x, ["y"] = 0.1, ["width"] = 0.3, ["height"] = 0.4 },
+        });
+        WindowsControlPlan ApplyPreset(params ControlDocument[] rows) =>
+            WindowsControlPlanning.Build(new("preset", "", "", new()
+            {
+                ["target"] = "device", ["baseVersion"] = 0, ["changes"] = new JsonObject
+                {
+                    ["presetId"] = "preset-1", ["presetGeneration"] = "generation-0001", ["presetVersion"] = 1,
+                },
+            }), device, copies, layout, owner, displays, false, true, rows);
+        var legacyHabit = ApplyPreset(Row("habit-stats", 0.1), Row("habit-manual", 0.5));
+        Check(legacyHabit.Open is ["habit-daily"] && legacyHabit.Placements.Keys.Single() == "habit-daily" &&
+            legacyHabit.Placements["habit-daily"].Width == ApplyPreset(Row("habit-daily", 0.1)).Placements["habit-daily"].Width,
+            "A preset with former habit windows places the habit tracker once.");
+        var ownHabit = ApplyPreset(Row("habit-manage", 0.5), Row("habit-daily", 0.1));
+        Check(ownHabit.Open is ["habit-daily"] &&
+            ownHabit.Placements["habit-daily"].Left == ApplyPreset(Row("habit-daily", 0.1)).Placements["habit-daily"].Left,
+            "The habit tracker's own preset row wins over a former habit window.");
+        Reject(() => ApplyPreset(Row("habit-daily", 0.1), Row("habit-daily", 0.5)), "invalid");
         Console.WriteLine("PASS Windows mixed DPI, absolute coordinates, removed display and combined validation.");
     }
 

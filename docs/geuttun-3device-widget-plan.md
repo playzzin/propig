@@ -269,6 +269,7 @@ Firestore `pppp` 데이터베이스의 기존 사용자 경로 아래에 둔다.
 - 업로드는 Firestore REST `:commit` 한 번이다. 바뀐 위젯만 `version`을 올려 다시 쓰고, 지금 열려 있지 않은 원격 위젯 문서는 지운다(전체 동기화). 오프라인이면 다음 점검 때 다시 보낸다.
 - 보고할 때마다 기기 문서가 있는지 먼저 읽는다. 없으면(첫 등록, 또는 앱이 켜진 채 웹에서 목록에서 뺀 경우) 배치가 바뀌지 않았어도 현재 위젯 전체를 같은 commit에 넣는다. 기기 문서와 위젯 사본은 항상 함께 생긴다.
 - 기존 Firebase 세션(DPAPI 보관 갱신 토큰)과 REST 접근 방식을 그대로 쓴다. 인증 방식은 바꾸지 않았다.
+- 습관 트래커는 창 하나(`habit-daily`)다. 기록·통계·관리·설명서는 그 창 안의 보기다. 이전 빌드의 별도 창 ID `habit-stats`·`habit-manage`·`habit-manual`은 더 보고하지 않는다(전체 동기화가 남은 원격 사본을 지운다). 로컬 배치·조합에 남은 이 ID는 `habit-daily`로 합쳐 열고, 조합 요청의 `type`으로 오면 `habit-daily`를 배치한다(같은 조합에 `habit-daily`가 있으면 그 행이 우선). 이 ID를 대상으로 한 위젯 요청은 열린 위젯이 아니므로 거절한다. 웹 라벨(`deviceUi.tsx`)은 구버전 보고를 위해 남긴다.
 - 코드: `DeviceRegistry.cs`, `FirebaseHabits.Devices.cs`, `HabitApp.DeviceRegistry.cs`.
 
 ### 그뚠앱 (Android)

@@ -23,7 +23,13 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
     private readonly StackPanel panel = new() { Margin = new Thickness(10, 8, 10, 10) };
     private readonly StackPanel rows = new();
     private readonly TextBlock state = Label(""), summary = Label(""), progressLabel = Label(""), pageLabel = Label("");
-    private readonly ProgressBar progress = new() { Height = 6, Margin = new Thickness(0, 2, 0, 5), Focusable = false };
+    // 진행 막대: 달성(초록)·진행(파랑)·계획(회색) 비율을 웹 /bucket-list와 같은 순서와 색 의미로 보여 준다.
+    private readonly Grid progress = new() { Height = 6, Margin = new Thickness(0, 4, 0, 6), ClipToBounds = true };
+    private readonly WrapPanel statusChips = new() { Margin = new Thickness(0, 2, 0, 0) };
+    private readonly Border overview = new()
+    {
+        CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 4, 0, 8), BorderThickness = new Thickness(1),
+    };
     private readonly Button editor, previous, next, reconnect;
     private BucketSnapshot? snapshot;
     private bool showDates = true, showProgress = true, disposed, cacheFailed;
@@ -43,8 +49,20 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
         AutomationProperties.SetName(this, "버킷리스트");
         AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
         state.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
-        progress.SetResourceReference(ForegroundProperty, "HabitMint");
-        progress.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeProgressTrack");
+        progress.SetResourceReference(Panel.BackgroundProperty, "GeuttunBrushChromeProgressTrack");
+        overview.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceSunken");
+        overview.SetResourceReference(Border.BorderBrushProperty, "HabitLine");
+        progressLabel.FontWeight = FontWeights.Bold;
+        progressLabel.FontSize = 15;
+        summary.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+        summary.FontSize = 11;
+        summary.HorizontalAlignment = HorizontalAlignment.Right;
+        summary.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(summary, Dock.Right);
+        overview.Child = new StackPanel
+        {
+            Children = { new DockPanel { LastChildFill = true, Children = { summary, progressLabel } }, progress, statusChips },
+        };
         Content = panel;
         editor = Button("전체 편집 및 분류 관리", openEditor);
         reconnect = Button("계정 연결 확인", async () => { if (Current()) await reconnectAccount(); });
@@ -57,9 +75,7 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
         panel.Children.Add(new WrapPanel { Children = { previous, pageLabel, next } });
         panel.Children.Add(state);
         panel.Children.Add(reconnect);
-        panel.Children.Add(summary);
-        panel.Children.Add(progressLabel);
-        panel.Children.Add(progress);
+        panel.Children.Add(overview);
         panel.Children.Add(rows);
         Loaded += Start;
     }
@@ -173,11 +189,15 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
         var percent = items.Length == 0 ? 0 : (int)Math.Round(done * 100d / items.Length, MidpointRounding.AwayFromZero);
         var pages = Math.Max(1, (items.Length + PageSize - 1) / PageSize);
         page = Math.Clamp(page, 0, pages - 1);
-        summary.Text = snapshot == null ? "" : $"전체 {items.Length} · 계획 {items.Length - done - underway} · 진행 {underway} · 달성 {done}";
-        summary.Visibility = snapshot == null ? Visibility.Collapsed : Visibility.Visible;
-        progress.Value = percent;
+        var planned = items.Length - done - underway;
+        summary.Text = snapshot == null ? "" : $"전체 {items.Length}";
+        overview.Visibility = snapshot == null ? Visibility.Collapsed : Visibility.Visible;
+        PaintProgress(done, underway, planned);
         progressLabel.Text = $"달성률 {percent}%";
-        AutomationProperties.SetName(progress, progressLabel.Text);
+        AutomationProperties.SetName(progress, $"{progressLabel.Text}, 계획 {planned} · 진행 {underway} · 달성 {done}");
+        statusChips.Children.Clear();
+        foreach (var (status, count) in new[] { ("planned", planned), ("progress", underway), ("done", done) })
+            statusChips.Children.Add(StatusChip(status, count));
         UpdateProgressVisibility();
         pageLabel.Text = $"{page + 1}/{pages}";
         previous.IsEnabled = page > 0;
@@ -185,28 +205,156 @@ internal sealed class NativeBucket : ScrollViewer, IDisposable
         ((WrapPanel)previous.Parent).Visibility = pages > 1 ? Visibility.Visible : Visibility.Collapsed;
         rows.Children.Clear();
         if (snapshot != null && items.Length == 0) rows.Children.Add(Label("표시할 버킷리스트 항목이 없어요."));
+        var today = DateOnly.FromDateTime(DateTime.Now);
         foreach (var item in items.Skip(page * PageSize).Take(PageSize))
         {
             var category = categories.GetValueOrDefault(item.Category);
-            var status = item.Status switch { "done" => "달성", "progress" => "진행", _ => "계획" };
-            var priority = item.Priority switch { "high" => "높음", "low" => "낮음", _ => "보통" };
+            var accent = CategoryColor(category?.Color);
+            var status = StatusLabel(item.Status);
             var heading = Label(string.IsNullOrWhiteSpace(item.Title) ? "제목 없는 버킷리스트" : item.Title);
             heading.FontWeight = FontWeights.SemiBold;
-            var metadata = Label($"{status} · {category?.Label ?? BucketFirestore.DefaultCategoryLabel(item.Category)} · 우선순위 {priority}");
+            heading.Margin = new Thickness(0);
+            if (item.Status == "done") heading.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            var glyph = new TextBlock
+            {
+                Text = item.Status switch { "done" => "✓", "progress" => "◐", _ => "○" },
+                FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Top,
+            };
+            glyph.SetResourceReference(TextBlock.ForegroundProperty, StatusBrush(item.Status));
+            AutomationProperties.SetName(glyph, status);
+            var title = new DockPanel { LastChildFill = true };
+            var hasTarget = DateOnly.TryParseExact(item.TargetDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var target);
+            if (showDates && hasTarget)
+            {
+                var badge = DdayBadge(target.DayNumber - today.DayNumber, item.Status == "done");
+                DockPanel.SetDock(badge, Dock.Right);
+                title.Children.Add(badge);
+            }
+            DockPanel.SetDock(glyph, Dock.Left);
+            title.Children.Add(glyph);
+            title.Children.Add(heading);
+            var priority = item.Priority == "high" ? " · 중요" : "";
+            var metadata = Label($"{status} · {category?.Label ?? BucketFirestore.DefaultCategoryLabel(item.Category)}{priority}");
             metadata.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
-            var row = new StackPanel { Children = { heading, metadata } };
-            if (item.Note.Length != 0) row.Children.Add(Label(item.Note));
+            metadata.FontSize = 11;
+            metadata.Margin = new Thickness(0);
+            var dot = new Border
+            {
+                Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 5, 0), Background = accent,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var metaLine = new DockPanel { Margin = new Thickness(0, 2, 0, 0), Children = { dot, metadata } };
+            DockPanel.SetDock(dot, Dock.Left);
+            var row = new StackPanel { Children = { title, metaLine } };
+            if (item.Note.Length != 0)
+            {
+                var note = SmallLabel(item.Note);
+                note.MaxHeight = 48;
+                note.TextTrimming = TextTrimming.CharacterEllipsis;
+                row.Children.Add(note);
+            }
             if (showDates)
             {
-                if (DateOnly.TryParseExact(item.TargetDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var target))
-                    row.Children.Add(Label($"목표일 {target:yyyy-MM-dd}"));
+                if (hasTarget) row.Children.Add(SmallLabel($"목표일 {target:yyyy-MM-dd}"));
                 if (item.Status == "done" && item.Completed is { } completed)
-                    row.Children.Add(Label($"달성일 {completed.ToLocalTime():yyyy-MM-dd}"));
+                    row.Children.Add(SmallLabel($"달성일 {completed.ToLocalTime():yyyy-MM-dd}"));
             }
-            var card = new Border { Child = row, Padding = new Thickness(0, 5, 0, 3), BorderThickness = new Thickness(0, 0, 0, 1) };
-            card.SetResourceReference(Border.BorderBrushProperty, "HabitLine");
+            // 분류 색 띠와 옅은 분류 색 배경. 반투명이라 위젯 테마와 투명도 설정이 그대로 비친다.
+            var tint = accent is SolidColorBrush { Color: var color }
+                ? new SolidColorBrush(Color.FromArgb(item.Status == "done" ? (byte)0x12 : (byte)0x22, color.R, color.G, color.B))
+                : null;
+            tint?.Freeze();
+            var card = new Border
+            {
+                Child = row, Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 0, 6), CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = accent,
+            };
+            if (tint != null) card.Background = tint;
+            else card.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceSunken");
             rows.Children.Add(card);
         }
+    }
+
+    private void PaintProgress(int done, int underway, int planned)
+    {
+        progress.ColumnDefinitions.Clear();
+        progress.Children.Clear();
+        var column = 0;
+        foreach (var (status, count) in new[] { ("done", done), ("progress", underway), ("planned", planned) })
+        {
+            if (count == 0) continue;
+            progress.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(count, GridUnitType.Star) });
+            var segment = new Border { Margin = new Thickness(column == 0 ? 0 : 1, 0, 0, 0) };
+            segment.SetResourceReference(Border.BackgroundProperty, StatusBrush(status));
+            if (status == "planned") segment.Opacity = 0.45;
+            Grid.SetColumn(segment, column++);
+            progress.Children.Add(segment);
+        }
+    }
+
+    private static string StatusLabel(string status) => status switch { "done" => "달성", "progress" => "진행", _ => "계획" };
+    private static string StatusBrush(string status) => status switch
+    {
+        "done" => "GeuttunBrushSuccess",
+        "progress" => "GeuttunBrushInfo",
+        _ => "GeuttunBrushTextMuted",
+    };
+
+    private static Border StatusChip(string status, int count)
+    {
+        var dot = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 0, 3, 0), VerticalAlignment = VerticalAlignment.Center };
+        dot.SetResourceReference(Border.BackgroundProperty, StatusBrush(status));
+        var text = new TextBlock { Text = $"{StatusLabel(status)} {count}", FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+        var chip = new Border
+        {
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { dot, text } },
+            Padding = new Thickness(5, 1, 6, 1), Margin = new Thickness(0, 2, 4, 0), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
+        };
+        chip.SetResourceReference(Border.BorderBrushProperty, "HabitLine");
+        AutomationProperties.SetName(chip, text.Text);
+        return chip;
+    }
+
+    // D-day 배지: 웹 카드와 같은 표기(D-12, D-DAY, D+3)와 색 의미(남음=파랑, 오늘=노랑, 지남=빨강, 달성=초록).
+    private static Border DdayBadge(int days, bool done)
+    {
+        var text = days == 0 ? "D-DAY" : days > 0 ? $"D-{days}" : $"D+{-days}";
+        var brush = done ? "GeuttunBrushSuccess" : days == 0 ? "GeuttunBrushWarning" : days > 0 ? "GeuttunBrushInfo" : "GeuttunBrushDanger";
+        var label = new TextBlock { Text = text, FontSize = 10.5, FontWeight = FontWeights.Bold };
+        label.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        var badge = new Border
+        {
+            Child = label, Padding = new Thickness(6, 0, 6, 1), Margin = new Thickness(6, 1, 0, 0), CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Top,
+        };
+        badge.SetResourceReference(Border.BorderBrushProperty, brush);
+        AutomationProperties.SetName(badge, done ? $"{text}, 달성" : days == 0 ? "오늘이 목표일" : days > 0 ? $"목표일까지 {days}일" : $"목표일에서 {-days}일 지남");
+        return badge;
+    }
+
+    private Brush CategoryColor(string? value)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(value) && ColorConverter.ConvertFromString(value) is Color color)
+            {
+                var brush = new SolidColorBrush(color);
+                brush.Freeze();
+                return brush;
+            }
+        }
+        catch (FormatException) { }
+        return TryFindResource("HabitMint") as Brush ?? Brushes.Gray;
+    }
+
+    private static TextBlock SmallLabel(string text)
+    {
+        var label = Label(text);
+        label.FontSize = 11;
+        label.Margin = new Thickness(0, 1, 0, 0);
+        label.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+        return label;
     }
 
     private void UpdateProgressVisibility() => progressLabel.Visibility = progress.Visibility =
