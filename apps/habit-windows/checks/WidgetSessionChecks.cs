@@ -2006,7 +2006,7 @@ internal static partial class WidgetSessionChecks
                 list.ScrollIntoView(noteRow);
                 list.UpdateLayout();
                 bool ShowsCount(string text) => Visuals<TextBlock>(manager).Any(item => item.Text == text);
-                Check(ShowsCount($"사용 가능한 도구 {WidgetEntry.All.Length}개 · 열린 창 2개"), "Detached windows change only the open-window total.");
+                Check(ShowsCount("열린 위젯 2개 · 숨김 없음"), "The open-window total includes both detached memo windows.");
                 var store = new WidgetLayoutStore(directory, null);
                 Check(store.ReadOrUpdate().MemosToRestore(FixtureUid).ToHashSet().SetEquals([firstTarget, secondTarget]) &&
                     !store.ReadOrUpdate().MemosToRestore("other").Any() && !store.ReadOrUpdate().MemosToRestore(null).Any(),
