@@ -22,6 +22,19 @@ internal sealed partial class HabitApp
             (groupHiddenWidgets.Count != 0 || trackedPlacements.Keys.Any(window => window.IsVisible)));
     }
 
+    private (string Label, bool Enabled, string Help) ManagerVisibilityAction()
+    {
+        var (_, enabled) = GroupVisibilityAction();
+        var help = widgetVisibilityHotkey?.RegistrationError switch
+        {
+            1409 => $"다른 앱이 {WidgetVisibilityHotkey.Shortcut}을 사용 중입니다. 위젯 관리나 트레이에서 숨기고 다시 표시할 수 있습니다.",
+            not null => "단축키를 등록하지 못했습니다. 위젯 관리나 트레이에서 숨기고 다시 표시할 수 있습니다.",
+            _ => $"{WidgetVisibilityHotkey.Shortcut} · 열린 위젯 숨기기 또는 숨긴 위젯 다시 표시"
+        };
+        if (editingLayout) help = "배치 편집을 끝내면 숨기기와 다시 표시를 사용할 수 있습니다.\n" + help;
+        return (groupHiddenWidgets.Count == 0 ? "모두 숨기기" : "모두 다시 표시", enabled, help);
+    }
+
     internal void ToggleWidgetVisibility()
     {
         if (exiting || !SessionRestored || editingLayout) return;

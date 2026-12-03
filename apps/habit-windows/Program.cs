@@ -103,7 +103,7 @@ internal sealed partial class HabitApp
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer workspaceRefresh = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Window main = new ProPigWindow("그뚠뎃", 1120, 780, closeButtonLabel: "트레이로 숨기기");
-    private readonly DockPanel catalogPanel = new() { MaxWidth = 840 };
+    private readonly Grid catalogPanel = new() { MaxWidth = 840 };
     private readonly ContentControl catalogToolbar = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly WidgetManager manager;
     private readonly DockPanel workspacePanel = new() { Visibility = Visibility.Collapsed };
@@ -206,8 +206,9 @@ internal sealed partial class HabitApp
             entry => WidgetWindow(entry) is ProPigWindow { IsWidgetCollapsed: true },
             entry => { if (WidgetWindow(entry) is ProPigWindow window) { window.SetWidgetCollapsed(false); FindOrOpen(entry); } },
             BeginLayoutEdit, FinishLayoutEdit, entry => managedNotes.GetValueOrDefault(entry)?.DetachedWindow?.SurfaceName ?? entry.Label,
+            entry => WidgetWindow(entry) is ProPigWindow window ? WidgetLocation(window) : null,
             entry => ManagedMemoEditor(entry)?.MemoState.Warning, OpenManagedMemoRecovery, GroupFoldAction, ToggleGroupFold,
-            GroupVisibilityAction, ToggleWidgetVisibility, ShowSavedLayouts, ApplyWidgetPreset);
+            ManagerVisibilityAction, ToggleWidgetVisibility, ShowSavedLayouts, ApplyWidgetPreset, MakeThemePicker());
         manager.IsVisibleChanged += (_, _) => { if (!manager.IsVisible) FinishLayoutEdit(false); };
         main.MinWidth = 360;
         main.Width = RestoreDimension(null, main.Width, main.MinWidth, SystemParameters.WorkArea.Width);
@@ -219,12 +220,11 @@ internal sealed partial class HabitApp
         DockPanel.SetDock(toolbarFrame, Dock.Top);
         workspacePanel.Children.Add(toolbarFrame);
         workspacePanel.Children.Add(workspaceBody);
-        DockPanel.SetDock(catalogToolbar, Dock.Top);
-        catalogPanel.Children.Add(catalogToolbar);
-        var themePicker = MakeThemePicker();
-        DockPanel.SetDock(themePicker, Dock.Top);
-        catalogPanel.Children.Add(themePicker);
+        catalogPanel.RowDefinitions.Add(new RowDefinition());
+        catalogPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(catalogToolbar, 1);
         catalogPanel.Children.Add(manager);
+        catalogPanel.Children.Add(catalogToolbar);
         main.Content = new Grid { Children = { workspacePanel, catalogPanel } };
 
         main.Closing += (_, eventArgs) =>

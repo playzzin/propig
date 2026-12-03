@@ -65,7 +65,8 @@ internal static partial class WidgetSessionChecks
             main.UpdateLayout();
             return Visuals<Button>(main).Single(button => Equals(button.Content, label));
         }
-        bool StarterVisible() => Visuals<TextBlock>(main).Any(text => text.IsVisible && text.Text == "예시 배치로 시작하기");
+        Expander? Starter() => Visuals<Expander>(main).SingleOrDefault(item => item.IsVisible && Equals(item.Header, "예시 배치로 시작하기"));
+        bool StarterVisible() => Starter() != null;
         IEnumerable<ProPigWindow> Widgets() => app.Windows.OfType<ProPigWindow>().Where(window => window.IsDesktopWidget);
         ProPigWindow? Find(string id) => Widgets().SingleOrDefault(window => window.Title == $"그뚠뎃 {WidgetEntry.ById(id)!.Label} 위젯");
         ProPigWindow Open(string id)
@@ -75,7 +76,8 @@ internal static partial class WidgetSessionChecks
         }
         void Edit(Action<Window, ListBox> use)
         {
-            var launcher = MainButton("저장한 배치…");
+            var more = MainButton("더 보기 ▾");
+            var launcher = more.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "저장한 배치…"));
             Exception? failure = null;
             _ = main.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
             {
@@ -89,7 +91,7 @@ internal static partial class WidgetSessionChecks
                 catch (Exception error) { failure = error; }
                 finally { if (dialog?.IsVisible == true) dialog.Close(); }
             });
-            ClickButton(launcher);
+            launcher.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, launcher));
             if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
         }
         void Press(Window dialog, string label) => ClickButton(Visuals<Button>(dialog).Single(button => Equals(button.Content, label)));
@@ -123,6 +125,7 @@ internal static partial class WidgetSessionChecks
                 return;
             case "layout-skip":
                 Check(StarterVisible() && !Widgets().Any(), "A fresh profile must offer an opt-in sample without opening any widget.");
+                Starter()!.IsExpanded = true;
                 ClickButton(MainButton("건너뛰기"));
                 Check(!StarterVisible() && !Widgets().Any() && !store.ReadOrUpdate().OfferStarterLayout, "Skipping must persist without changing the active set.");
                 Console.WriteLine("PASS isolated first-run skip persists without opening windows.");
@@ -203,6 +206,7 @@ internal static partial class WidgetSessionChecks
         }
 
         Check(phase == "layout-sample-switch" && StarterVisible() && !Widgets().Any(), "The sample run starts clean with an opt-in card.");
+        Starter()!.IsExpanded = true;
         ClickButton(MainButton("모니터링 모드 · 시스템, 시계, 독"));
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         var existingClock = Find("clock")!;
@@ -242,7 +246,7 @@ internal static partial class WidgetSessionChecks
                 "A failed settings write must leave live windows in their old geometry.");
         });
         controller.ToggleWidgetVisibility();
-        Apply(MonitorLayout, "숨긴 위젯 모두 표시");
+        Apply(MonitorLayout, "모두 다시 표시");
         Check(Widgets().All(window => !window.IsVisible) && Find("habit-daily") != null && Find("dock") == null &&
             controller.GroupVisibilityAction().Label.Contains("숨긴 위젯 모두 표시"),
             "Applying a preset must keep the complete hidden group and avoid opening new windows.");

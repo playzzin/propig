@@ -75,7 +75,8 @@ internal sealed class WidgetSettings
         foreach (var part in WidgetPresentation.Parts(entry.Id)) AddPart(display, part);
 
         alwaysOnTop = Check("항상 위", value => setWindow(options => options with { AlwaysOnTop = value }));
-        lockPosition = Check("이동·크기 잠금", value => setWindow(options => options with { LockPosition = value }));
+        lockPosition = Check("위치 잠금", value => setWindow(options => options with { LockPosition = value }));
+        lockPosition.ToolTip = "창 이동과 크기 조절을 잠급니다.";
         hideTaskbar = Check("작업 표시줄에서 숨기기", value => setWindow(options => options with { HideFromTaskbar = value }));
         clickThrough = Check("클릭 통과", value => setWindow(options => options with { ClickThrough = value }));
         dimOnHover = Check("마우스를 올리면 흐리게 표시", value => setWindow(options => options with { DimOnHover = value }));
@@ -198,7 +199,7 @@ internal sealed class WidgetSettings
     {
         saveHint.Text = editingLayout ? isOpen ? "위치와 창 크기는 배치 완료를 누르면 저장됩니다."
             : "창 크기를 배치하려면 먼저 위젯을 여세요." : "변경 즉시 적용 · 자동 저장";
-        showWidget.Content = hidden ? "다시 표시" : isOpen ? "창 찾기" : "위젯 열기";
+        showWidget.Content = hidden ? "다시 표시" : isOpen ? "창 찾기" : "열기";
         AutomationProperties.SetName(showWidget, $"{Entry.Label} {showWidget.Content}");
         bool matchesPreset = false;
         foreach (var (size, option) in sizes)

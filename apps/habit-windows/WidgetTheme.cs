@@ -131,6 +131,7 @@ internal sealed class WidgetThemeResources
             weatherIconBackground = luminance > 0.18 ? (SolidColorBrush)palette["GeuttunBrushText"] : Brushes.Transparent;
             appearance = new(window, deviceSurface.Color, false, HighContrast: true);
         }
+        AddManagerBrushes(palette, colors);
         palette.Add("WidgetChromeAppearance", appearance);
         palette.Add("GeuttunFontSans", font);
         palette.Add("WidgetDeviceSkinSurface", deviceSurface);
@@ -139,6 +140,29 @@ internal sealed class WidgetThemeResources
         else resources.MergedDictionaries[0] = palette;
         foreach (var (alias, token) in HabitBrushes)
             aliasColors[alias].Color = ((SolidColorBrush)palette["GeuttunBrush" + token]).Color;
+    }
+
+    private static void AddManagerBrushes(ResourceDictionary palette, WidgetSystemColors? system)
+    {
+        Color ColorOf(string role) => ((SolidColorBrush)palette["GeuttunBrush" + role]).Color;
+        var canvas = ColorOf("ChromeFrameBackground");
+        var selected = ColorOf("ChromeRowSelected");
+        if (selected.A < 255)
+        {
+            byte Over(byte foreground, byte background) => (byte)((foreground * selected.A + background * (255 - selected.A) + 127) / 255);
+            selected = Color.FromRgb(Over(selected.R, canvas.R), Over(selected.G, canvas.G), Over(selected.B, canvas.B));
+        }
+        var backgrounds = new[] { canvas, ColorOf("ChromeRowHover"), selected };
+        SolidColorBrush Status(string role)
+        {
+            var color = ColorOf(role);
+            return new SolidColorBrush(system?.WindowText ??
+                (backgrounds.All(surface => WidgetAppearance.Contrast(color, surface) >= 4.5) ? color : ColorOf("Text")));
+        }
+        palette.Add("WidgetManagerOpenText", Status("Success"));
+        palette.Add("WidgetManagerCheckText", Status("Warning"));
+        palette.Add("WidgetManagerSelection", new SolidColorBrush(system?.Control ?? selected));
+        palette.Add("WidgetManagerSelectionMarker", new SolidColorBrush(system?.Highlight ?? Colors.Transparent));
     }
 
     private static LinearGradientBrush Glass(ResourceDictionary palette, string part, Point end,

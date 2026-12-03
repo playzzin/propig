@@ -60,7 +60,11 @@ internal sealed partial class HabitApp
         {
             System.Diagnostics.Trace.TraceWarning("Could not read desktop widget layout: {0}", error.Message);
         }
-        savePlacement.Tick += (_, _) => FlushPlacement();
+        savePlacement.Tick += (_, _) =>
+        {
+            FlushPlacement();
+            if (manager.IsVisible) manager.Refresh();
+        };
         widgetVisibilityHotkey = new WidgetVisibilityHotkey(ToggleWidgetVisibility);
         tray = new WidgetTray(main.Title, ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys),
             IsWidgetOpen, IsWidgetHidden, FindOrOpen,
@@ -444,6 +448,31 @@ internal sealed partial class HabitApp
 
     private IEnumerable<Window> WidgetWindows() =>
         desktopWidgets.Values.Concat(memoWindows.Values).Concat(widget is { } habit ? [habit] : []);
+
+    private static (string Label, string Detail)? WidgetLocation(ProPigWindow window)
+    {
+        var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        if (handle == 0 || window.WidgetBounds is not { IsEmpty: false } bounds) return null;
+        var screen = System.Windows.Forms.Screen.FromHandle(handle);
+        var label = "주 화면";
+        if (!screen.Primary)
+        {
+            var secondary = System.Windows.Forms.Screen.AllScreens.Where(item => !item.Primary)
+                .OrderBy(item => item.Bounds.Left).ThenBy(item => item.Bounds.Top).ThenBy(item => item.DeviceName).ToArray();
+            var number = Array.FindIndex(secondary, item => item.DeviceName == screen.DeviceName) + 1;
+            label = secondary.Length > 1 && number > 0 ? $"보조 모니터 {number}" : "보조 모니터";
+            if (System.Windows.Forms.Screen.PrimaryScreen is { Bounds: var primary })
+            {
+                var x = screen.Bounds.Left + screen.Bounds.Width / 2d - (primary.Left + primary.Width / 2d);
+                var y = screen.Bounds.Top + screen.Bounds.Height / 2d - (primary.Top + primary.Height / 2d);
+                if (x != 0 || y != 0)
+                    label += " · " + (Math.Abs(x / primary.Width) >= Math.Abs(y / primary.Height)
+                        ? x < 0 ? "왼쪽" : "오른쪽" : y < 0 ? "위쪽" : "아래쪽");
+            }
+        }
+        var dpi = VisualTreeHelper.GetDpi(window);
+        return (label, $"{label} · 위치 {bounds.Left:0}, {bounds.Top:0} · 크기 {bounds.Width:0} × {bounds.Height:0} · 화면 배율 {dpi.DpiScaleX:P0}");
+    }
 
     private (string Label, bool Enabled) GroupFoldAction() => foldedTogether.Count > 0
         ? ("이전 상태로 복원", true)

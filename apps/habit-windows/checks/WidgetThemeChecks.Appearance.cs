@@ -5,6 +5,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -15,8 +16,25 @@ internal static partial class WidgetThemeChecks
     internal static string FixtureFont => WidgetAppearance.Fonts.OrderBy(font => font.Name switch
         { "Gulim" => 0, "Batang" => 1, "Malgun Gothic" => 2, _ => 3 }).First().Name;
 
-    private static (ComboBox Accent, ComboBox Font) OpenAppearance(Window window)
+    private static async Task OpenThemeSettings(Window window)
     {
+        var back = Visuals<Button>(window).SingleOrDefault(button => button.IsVisible && Equals(button.Content, "내 위젯으로 돌아가기"));
+        if (back != null) return;
+        var more = Visuals<Button>(window).Single(button => button.IsVisible && Equals(button.Content, "더 보기 ▾"));
+        Click(more);
+        var item = more.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "테마·글꼴 설정…"));
+        more.ContextMenu.IsOpen = false;
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        window.UpdateLayout();
+    }
+
+    private static void CloseThemeSettings(Window window) => Click(Visuals<Button>(window)
+        .Single(button => button.IsVisible && Equals(button.Content, "내 위젯으로 돌아가기")));
+
+    private static async Task<(ComboBox Accent, ComboBox Font)> OpenAppearance(Window window)
+    {
+        await OpenThemeSettings(window);
         var group = Visuals<Expander>(window).Single(control => Equals(control.Header, "강조색·글꼴"));
         group.IsExpanded = true;
         window.UpdateLayout();
@@ -31,7 +49,7 @@ internal static partial class WidgetThemeChecks
         ProPigWindow settings, ProPigWindow mira, MiraBoxSkin skin, Button done, string profile, bool capture)
     {
         var manager = app.MainWindow;
-        var (accent, font) = OpenAppearance(manager);
+        var (accent, font) = await OpenAppearance(manager);
         var defaultFont = clock.FontFamily.Source;
         var deviceFont = skin.FontFamily.Source;
         var deviceColor = ColorOf(skin.Foreground);
@@ -77,7 +95,8 @@ internal static partial class WidgetThemeChecks
         Check(glyphs.Any(run => run.GlyphTypeface.CharacterToGlyphMap.ContainsKey('시') && run.GlyphIndices.All(index => index != 0)),
             "The selected Korean-capable font must render real Korean glyphs in the widget title.");
         var selectedRow = Visuals<ListBoxItem>(manager).Single(row => row.Tag is WidgetEntry { Id: "system" });
-        var rowStatus = Visuals<TextBlock>(selectedRow).Single(text => text.Text == "열림");
+        var rowStatus = Visuals<TextBlock>(selectedRow).SelectMany(text => text.Inlines.OfType<Run>())
+            .Single(run => run.Text == "✓\u00a0열림");
 
         foreach (var (label, themeId) in new[] { ("네온 글래스", "neon-glass"), ("차분", "calm"), ("미니멀", "minimal"), ("페이퍼", "paper") })
         {
@@ -113,9 +132,12 @@ internal static partial class WidgetThemeChecks
                     ColorOf(skin.Foreground) == deviceColor && WidgetAppearance.Contrast(deviceColor, mira.ChromeAppearance.DeviceCanvas) >= 4.5,
                     "Edit titlebar icons and the MiraBox skin must remain legible.");
                 var rowBackground = ColorOf(Part<Border>(selectedRow, "Row").Background);
+                var location = Visuals<TextBlock>(selectedRow).Single(text => text.Text.StartsWith("주 화면", StringComparison.Ordinal) ||
+                    text.Text.StartsWith("보조 모니터", StringComparison.Ordinal));
                 Check(WidgetAppearance.Contrast(preset.Color, rowBackground) >= 4.5 &&
-                    WidgetAppearance.Contrast(ColorOf(rowStatus.Foreground), rowBackground) >= 4.5,
-                    "The selected row must meet both the shared accent-text contract and the native secondary-label contrast.");
+                    WidgetAppearance.Contrast(ColorOf(rowStatus.Foreground), rowBackground) >= 4.5 &&
+                    WidgetAppearance.Contrast(ColorOf(location.Foreground), rowBackground) >= 4.5,
+                    "The selected row must keep the shared accent, open-state and location contrast.");
                 Check(order.SequenceEqual(WindowOrder(handles)) && active == GetActiveWindow() &&
                     bounds == (clock.WidgetBounds, system.WidgetBounds) && nativeBody.LayoutTransform.Value == scale &&
                     system.Topmost && system.WindowState == WindowState.Normal && clock.IsEditingLayout &&
@@ -140,7 +162,7 @@ internal static partial class WidgetThemeChecks
             clock.FontFamily.Source.StartsWith(FixtureFont + ",", StringComparison.OrdinalIgnoreCase),
             "Windows high contrast must override accent colors while retaining the selected font.");
         var width = manager.Width;
-        Visuals<Expander>(manager).Single(control => Equals(control.Header, "강조색·글꼴")).IsExpanded = false;
+        CloseThemeSettings(manager);
         manager.Width = manager.MinWidth;
         manager.UpdateLayout();
         var finish = Visuals<Button>(manager).Single(button => Equals(button.Content, "배치 완료"));

@@ -143,7 +143,7 @@ internal static partial class WidgetThemeChecks
                 system.FontFamily.Source.StartsWith(FixtureFont + ",", StringComparison.OrdinalIgnoreCase),
                 "Paper, the accent and the selected installed font must be active at offline startup.");
             controller.ActivatePanel("main");
-            var (accent, font) = OpenAppearance(app.MainWindow);
+            var (accent, font) = await OpenAppearance(app.MainWindow);
             Check(((ComboBoxItem)accent.SelectedItem).Tag as string == "plum" && ((ComboBoxItem)font.SelectedItem).Tag as string == FixtureFont,
                 "The reopened manager must display the restored appearance.");
             Console.WriteLine($"PASS saved Paper, Plum accent, {FixtureFont} and placements restored in a fresh offline Windows process.");
@@ -157,7 +157,7 @@ internal static partial class WidgetThemeChecks
                 system.FontFamily.Source.StartsWith(FixtureFont + ",", StringComparison.OrdinalIgnoreCase),
                 "An explicit default accent must survive an offline restart in the original compatible theme.");
             controller.ActivatePanel("main");
-            var (accent, font) = OpenAppearance(app.MainWindow);
+            var (accent, font) = await OpenAppearance(app.MainWindow);
             Check(accent.SelectedIndex == 0 && ((ComboBoxItem)font.SelectedItem).Tag as string == FixtureFont,
                 "The reopened manager must display the default accent and keep the selected font.");
             font.SelectedIndex = 0;
@@ -180,9 +180,11 @@ internal static partial class WidgetThemeChecks
         }
 
         var manager = app.MainWindow;
+        await OpenThemeSettings(manager);
         Check((string)manager.FindResource("GeuttunThemeId") == "neon-glass" && ThemeChoice(manager, "기본값 따르기").IsChecked == true &&
             store.Preferences(value => value.Left = 24).Theme == null && !SavedPreferences(profile).ContainsKey("Theme"),
             "A legacy offline launch must render Neon Glass without saving an explicit theme.");
+        CloseThemeSettings(manager);
         controller.ActivatePanel("settings/clock");
         var settings = app.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == "위젯 설정");
         var skin = new MiraBoxSkin();
@@ -213,6 +215,8 @@ internal static partial class WidgetThemeChecks
         Focus(settings, done);
         foreach (var (label, id) in new[] { ("차분", "calm"), ("미니멀", "minimal"), ("네온 글래스", "neon-glass"), ("페이퍼", "paper") })
         {
+            await OpenThemeSettings(manager);
+            Focus(settings, done);
             var choice = ThemeChoice(manager, label);
             var order = WindowOrder(instances);
             var active = GetActiveWindow();
@@ -263,6 +267,15 @@ internal static partial class WidgetThemeChecks
                 Click(finish);
                 clock.UpdateLayout();
                 Capture(clock, profile, id + "-clock");
+                if (id is "neon-glass" or "calm" or "paper")
+                {
+                    var size = (manager.Width, manager.Height);
+                    manager.Width = manager.MinWidth;
+                    manager.Height = 470;
+                    Focus(manager, search);
+                    Capture(manager, profile, "manager-compact-" + id);
+                    (manager.Width, manager.Height) = size;
+                }
                 Click(edit);
             }
         }
@@ -288,6 +301,7 @@ internal static partial class WidgetThemeChecks
             controller.ThemeResources.UpdateSystemColors(colors with { });
             Check(ReferenceEquals(clock.ChromeAppearance, appearance), "Unrelated notifications must not recreate the same palette.");
             CheckWeatherIconContrast(clock, colors.Window, name);
+            await OpenThemeSettings(manager);
             VerifyFocusStates(ThemeChoice(manager, "페이퍼"), name);
         }
         controller.ThemeResources.UpdateSystemColors(null);
@@ -309,7 +323,8 @@ internal static partial class WidgetThemeChecks
             };
             foreach (var (window, control, selectionPart, label) in outlines)
             {
-                Focus(manager, search);
+                if (label == "radio") Focus(settings, done);
+                else Focus(manager, search);
                 var ring = Part<Border>(control, "FocusRing");
                 var selection = Part<Border>(control, selectionPart);
                 var border = ColorOf(selection.BorderBrush);
@@ -320,6 +335,7 @@ internal static partial class WidgetThemeChecks
                     Contrast(ColorOf(ring.BorderBrush), ColorOf(window.Background)) >= 3 && ColorOf(selection.BorderBrush) == border,
                     $"The focused {label} must add a separate outline in {id} and preserve its selection border.");
                 if (capture) Capture(window, profile, id + "-" + label + "-focus");
+                if (label == "radio") CloseThemeSettings(manager);
             }
             Check(choice.IsChecked == true && row.IsSelected && tab.IsSelected && check.IsChecked == true,
                 "Focusing a selected control must preserve the selection.");
