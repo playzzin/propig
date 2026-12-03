@@ -3,7 +3,8 @@
 // 서버 렌더링으로 그린다(의존 모듈은 고정값으로 바꾼다).
 //
 // - 시작하기 5단계가 계정 → 그뚠뎃 → 그뚠앱 → 위젯 추가 → 관제탑 순서다.
-// - 스토어 링크가 비어 있으면 자리 표시를 보여 주고, 기존 Windows 테스터(MSIX) 경로는 남아 있다.
+// - 스토어 링크는 미게시(null → 자리 표시)와 게시(공개 스토어 주소 → 받기 버튼) 두 상태를 모두 받는다.
+//   그래서 게시(점검표 5절)와 되돌리기(4.4절)는 guideContent.ts만 바꾼다. 기존 Windows 테스터(MSIX) 경로는 남아 있다.
 // - 도움말 항목(동기화·로그인·목록에서 빼기·요청 상태·클릭 통과·안 보일 때)과 개인정보 절이 있다.
 // - 전체 숨김 단축키가 그뚠뎃 WidgetVisibilityHotkey.cs와 같다.
 // - 그뚠뎃 위젯 설정이 숨기는 표시 항목(data-widget-part 'mobile'·'features')이 남아 있다.
@@ -61,22 +62,45 @@ const guideWith = links => load('src/app/propig/about/WidgetGuide.tsx', {
 const html = renderToStaticMarkup(React.createElement(guideWith(content.STORE_LINKS)));
 const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
-check('store links are placeholders until release', () => {
-  assert.deepEqual(content.STORE_LINKS, { play: null, microsoft: null });
-  assert.match(html, /data-store-placeholder="Microsoft Store"/);
-  assert.match(html, /data-store-placeholder="Google Play"/);
+// STORE_LINKS is either unpublished (null → placeholder) or a public store page (→ link, no placeholder).
+// Both states pass, so publishing (checklist 5) and reverting to null (checklist 4.4) each change only
+// guideContent.ts. A set link must be the real public page, not a tester or example address.
+const STORE_PAGES = {
+  play: { store: 'Google Play', pattern: /^https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.propig\.app$/ },
+  microsoft: { store: 'Microsoft Store', pattern: /^https:\/\/apps\.microsoft\.com\/detail\/9P80XDSKT26X$/ },
+};
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const assertStoreSlot = (markup, key, href) => {
+  const { store } = STORE_PAGES[key];
+  const placeholder = new RegExp(`data-store-placeholder="${store}"`);
+  if (href === null) {
+    assert.match(markup, placeholder, `${store}: placeholder while unpublished`);
+  } else {
+    assert.match(markup, new RegExp(`href="${escapeRegExp(href)}"[^>]*>${store}에서 받기`), `${store}: store button`);
+    assert.doesNotMatch(markup, placeholder, `${store}: no placeholder once published`);
+  }
+};
+
+check('store links are unpublished (placeholder) or the public store page', () => {
+  assert.deepEqual(Object.keys(content.STORE_LINKS).sort(), ['microsoft', 'play']);
+  for (const [key, href] of Object.entries(content.STORE_LINKS)) {
+    if (href !== null) assert.match(href, STORE_PAGES[key].pattern, `STORE_LINKS.${key} is not the public store page`);
+    assertStoreSlot(html, key, href);
+  }
+});
+
+check('both link states render: unpublished, partly published, fully published', () => {
+  const play = 'https://play.google.com/store/apps/details?id=com.propig.app';
+  const microsoft = 'https://apps.microsoft.com/detail/9P80XDSKT26X';
+  for (const links of [{ play: null, microsoft: null }, { play, microsoft: null }, { play, microsoft }]) {
+    const markup = renderToStaticMarkup(React.createElement(guideWith(links)));
+    for (const [key, href] of Object.entries(links)) assertStoreSlot(markup, key, href);
+  }
 });
 
 check('existing Windows tester (MSIX) path is kept', () => {
   assert.equal(content.TESTER_LINKS.windows, 'https://apps.microsoft.com/detail/restricted/9P80XDSKT26X');
   assert.ok(html.includes(`href="${content.TESTER_LINKS.windows}"`));
-});
-
-check('a store link replaces its placeholder once set', () => {
-  const published = renderToStaticMarkup(React.createElement(guideWith({ play: 'https://play.example/app', microsoft: null })));
-  assert.ok(published.includes('href="https://play.example/app"'));
-  assert.doesNotMatch(published, /data-store-placeholder="Google Play"/);
-  assert.match(published, /data-store-placeholder="Microsoft Store"/);
 });
 
 check('start steps run account → 그뚠뎃 → 그뚠앱 → widgets → control tower', () => {
@@ -128,9 +152,15 @@ check('example screenshots exist and have alt text', () => {
   assert.ok(!html.includes('android-dark-habit'), 'no 오늘 습관 capture');
 });
 
+const retiredHabitName = readFileSync(path.join(root, 'android/app/src/main/res/values/strings.xml'), 'utf8')
+  .match(/<string name="habit_widget_name">([^<]+)<\/string>/)?.[1];
 check('Android widget list matches the five widgets', () => {
+  assert.equal(retiredHabitName, '오늘 습관 (제공 종료)');
   assert.ok(text.includes('오늘 할 일, 고정 메모, 오늘 요약, 시계·날씨, 관심 종목 5종'), 'five Android widgets');
   assert.ok(text.includes('‘오늘 습관’ 위젯은 더 이상 제공되지 않습니다'), 'retired 오늘 습관 note');
+  // The picker flag is only a launcher hint (docs/geuttun-android-widgets.md), so the guide must not promise it is gone.
+  assert.ok(text.includes(`런처에 따라 ‘${retiredHabitName}’로 남아 보일 수 있으며`), 'launcher hint note uses the Android label');
+  assert.ok(!text.includes('버킷리스트'), 'the retired bucket list is not described as a feature');
   assert.ok(!text.includes('6종'), 'no six-widget count');
 });
 
