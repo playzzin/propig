@@ -123,6 +123,33 @@ responder = async () => ({ ok: true, json: async () => ({ ok: true }) });
 await service.saveAllSites(baseline);
 assert.equal(service.getCachedSites().corp.name, baseline.corp.name, 'retry commits');
 
+// A legacy ID can belong to a custom link. Only the retired path should be cleaned.
+const legacyMenus = clone(baseline);
+const customAdminLink = { id: 'admin-15', text: 'Custom admin link', type: 'link', path: '/fixture/admin' };
+const customShopLink = { id: 'shop-bucket-list', text: 'Custom shop link', type: 'link', path: '/bucket-list-custom' };
+legacyMenus.admin.menu.push(customAdminLink);
+legacyMenus.shop.trash.push(customShopLink);
+legacyMenus.admin.trash.push({ id: 'admin-15', text: 'Legacy admin bucket list', path: '/bucket-list' });
+legacyMenus.shop.menu.push({ id: 'shop-bucket-list', text: 'Legacy shop bucket list', path: '/bucket-list/?view=all' });
+function assertBucketListMenuCompatibility(sites) {
+  const adminMenu = clone(sites.admin.menu);
+  const shopTrash = clone(sites.shop.trash);
+  assert.deepEqual(adminMenu.find(item => item.id === customAdminLink.id), customAdminLink);
+  assert.deepEqual(shopTrash.find(item => item.id === customShopLink.id), customShopLink);
+  assert.ok(!sites.admin.trash.some(item => item.id === customAdminLink.id));
+  assert.ok(!sites.shop.menu.some(item => item.id === customShopLink.id));
+}
+const { MENU_SETTINGS_VERSION } = load(path.join(root, 'src/constants/menuSettingsContract.ts'));
+const migratedMenus = service.parseRemoteSnapshot({ sites: legacyMenus, version: MENU_SETTINGS_VERSION });
+assertBucketListMenuCompatibility(migratedMenus);
+responder = async options => {
+  assertBucketListMenuCompatibility(JSON.parse(options.body).sites);
+  return { ok: true, json: async () => ({ ok: true }) };
+};
+await service.saveAllSites(legacyMenus);
+assertBucketListMenuCompatibility(service.getCachedSites());
+assertBucketListMenuCompatibility(JSON.parse(local.get('advanced_menu_manager_data')));
+
 // Execute actual Next route and actual auth resolver; only token verification,
 // Firestore IO and audit sink are isolated. No production credentials or writes.
 const { PUT } = load(path.join(root, 'src/app/api/admin/menu-sites/route.ts'));

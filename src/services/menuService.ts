@@ -29,8 +29,6 @@ class MenuService implements MenuServiceInterface {
     'admin-5',
     'admin-6',
     'admin-20',
-    'admin-15',
-    'shop-bucket-list',
     'corp-company-intro-history',
     'corp-project',
     'corp-project-1',
