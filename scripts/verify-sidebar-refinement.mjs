@@ -126,10 +126,13 @@ try {
     await page.goto(`${baseUrl}/corp/company/introduction`, { waitUntil: 'domcontentloaded' });
     const sidebar = page.locator('#sidebar[data-menu-placement="top"]');
     await sidebar.locator('.sidebar-brand[aria-label="그냥돼지 홈"]').waitFor({ state: 'attached' });
+    const header = page.locator('#header');
     const mobileToggle = page.locator('#mobile-menu-toggle');
     if (width < 821) {
+      assert.equal(await header.locator('.header-title-block').evaluate((element) => getComputedStyle(element).clipPath), 'inset(50%)');
       await mobileToggle.click();
       await sidebar.locator('a[href="/corp/company/product-introduction"]').waitFor({ state: 'visible' });
+      assert.ok(await header.evaluate((element) => element.inert), 'the open drawer takes focus from the header');
       await sidebar.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
       const drawer = await sidebar.boundingBox();
       assert.ok(drawer && Math.abs(drawer.y) <= 1 && Math.abs(drawer.width - width) <= 1 && drawer.height < 850, 'mobile top drawer');
@@ -139,8 +142,14 @@ try {
     } else {
       assert.ok(await sidebar.locator('.sidebar-collapse-toggle').isHidden());
       const bar = await sidebar.boundingBox();
+      const headerBox = await header.boundingBox();
       const main = await page.locator('.main-view').boundingBox();
-      assert.ok(bar && main && Math.abs(bar.width - width) <= 1 && main.y >= bar.y + bar.height - 1, 'full-width bar above content');
+      assert.ok(bar && headerBox && main, 'navigation, header and content are visible');
+      assert.ok(Math.abs(bar.y - headerBox.y) <= 1 && Math.abs(bar.height - headerBox.height) <= 1, 'navigation and header share one row');
+      assert.ok(Math.abs(bar.width + headerBox.width - width) <= 1 && main.y >= bar.y + bar.height - 1, 'content starts below the combined header');
+      const title = await header.locator('.header-title-block h1').boundingBox();
+      const login = await header.getByRole('button', { name: '로그인' }).boundingBox();
+      assert.ok(title && login && Math.abs(title.y + title.height / 2 - login.y - login.height / 2) <= 2, 'title and login are on the same line');
       const group = sidebar.getByRole('button', { name: '회사소개', exact: true });
       await group.click();
       const dropdown = sidebar.locator('#site-navigation-submenu');
