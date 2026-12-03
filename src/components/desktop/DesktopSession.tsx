@@ -17,7 +17,7 @@ type WorkspaceMessageType =
   | 'workspace-records-changed'
   | 'workspace-open';
 
-export type DesktopTarget = 'memo' | 'todo' | 'habit' | 'calculator' | 'pc-widgets' | 'market' | `/${string}` | `memo-note/${string}`;
+export type DesktopTarget = 'memo' | 'todo' | 'habit-daily' | 'calculator' | 'pc-widgets' | 'market' | `/${string}` | `memo-note/${string}`;
 
 type WebViewBridge = {
   postMessage: (message: {
