@@ -358,18 +358,23 @@ function registrationOf(snapshot: { exists(): boolean; data(): DocumentData | un
  * first reads the device in that transaction: it deletes only while the registration is the one read here (same
  * `createdAt`). A delete carries no reset generation (docs/account-deletion-device-contract.md 4.2), so a removal that
  * reached the server after a 그뚠 reset, or after the device registered again, would otherwise remove the newer entry;
- * now it fails with DeviceRegistrationChanged and removes nothing more. The lists are read from the server.
+ * now it fails with DeviceRegistrationChanged and removes nothing more.
+ * The registration is settled before anything else is read: [shownCreatedAt] (the one the user saw and chose to
+ * remove, from the device screen) must be the server's, and only then are the lists read, from the server. Read in
+ * parallel, the lists could come from the old registration and the device from the new one, and the commits would then
+ * delete the new registration's copies that share an ID with old ones. A registration that changes after this read
+ * fails every later commit.
  */
-export async function removeDevice(db: Firestore, uid: string, deviceId: string): Promise<void> {
+export async function removeDevice(db: Firestore, uid: string, deviceId: string, shownCreatedAt?: Date | null): Promise<void> {
   const device = doc(db, ...devicesPath(uid), deviceId);
-  const [current, widgets, requests, slots, displays] = await Promise.all([
-    getDocFromServer(device),
+  const registration = registrationOf(await getDocFromServer(device));
+  if (shownCreatedAt && registration !== String(shownCreatedAt.getTime())) throw new DeviceRegistrationChanged();
+  const [widgets, requests, slots, displays] = await Promise.all([
     getDocsFromServer(collection(device, 'widgets')),
     getDocsFromServer(collection(device, 'changeRequests')),
     getDocsFromServer(collection(device, 'changeSlots')),
     getDocsFromServer(collection(device, 'displays')),
   ]);
-  const registration = registrationOf(current);
   const commit = (write: (transaction: Transaction) => void) => runTransaction(db, async transaction => {
     if (registrationOf(await transaction.get(device)) !== registration) throw new DeviceRegistrationChanged();
     write(transaction);

@@ -426,6 +426,19 @@ try {
     await assert.rejects(racingDevices.removeDevice(owner, uid, deviceId), (error) => error.name === 'DeviceRegistrationChanged');
     assert.equal((await db.doc(devicePath).get()).get('createdAt').toMillis(), R0 + 2, 'the newer registration stays');
     assert.equal((await db.collection(`${devicePath}/widgets`).get()).size, 1, 'with its widget copy');
+    // The widget list is read from the old registration and the device registers again right after (the new
+    // registration has a copy with the same ID): the new registration and its copy stay.
+    await register(R0 + 3);
+    const realList = client.getDocsFromServer;
+    let listed = false;
+    const listRacing = { ...wrapper, getDocsFromServer: async (ref) => { const snapshot = await realList(ref); if (!listed && ref.path.endsWith('/widgets')) { listed = true; await register(R0 + 4); } return snapshot; } };
+    const listRacingDevices = await loadModule('src/lib/geuttunDevices.ts', { 'firebase/firestore': listRacing, './geuttunTheme': { readGeuttunThemeChoice: () => null } });
+    await assert.rejects(listRacingDevices.removeDevice(owner, uid, deviceId), (error) => error.name === 'DeviceRegistrationChanged');
+    assert.equal((await db.doc(devicePath).get()).get('createdAt').toMillis(), R0 + 4, 'the registration made after the list read stays');
+    assert.equal((await db.doc(`${devicePath}/widgets/android-1`).get()).exists, true, 'with its copy of the same ID');
+    // The device screen showed an older registration: nothing is removed.
+    await assert.rejects(devices.removeDevice(owner, uid, deviceId, new Date(R0 + 3)), (error) => error.name === 'DeviceRegistrationChanged');
+    assert.equal((await db.doc(devicePath).get()).exists, true, 'a registration the user did not see stays');
     // An admin (who cannot read the account's reset marker) removes it.
     const admin = (() => {
       const clientApp = initializeClientApp({ projectId: project, apiKey: 'demo-key', appId: 'demo-app' }, randomUUID());

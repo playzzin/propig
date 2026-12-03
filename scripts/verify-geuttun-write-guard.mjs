@@ -313,6 +313,8 @@ console.log(`PASS behaviour generation: setDoc (merge, mergeFields, converter), 
   let commitOnline = false;
   let registeredAt = 1000;
   let registerAgainBeforeCommit = false;
+  // The lists answer from the old registration, then the device registers again, then the device read answers (new).
+  let registerAgainAfterListRead = false;
   const deviceRef = (pathText) => ({ path: pathText, id: pathText.split('/').at(-1) });
   const listed = (pathText) => ({ docs: ['a', 'b'].map((id) => ({ id, ref: deviceRef(`${pathText}/${id}`) })) });
   const deviceDoc = () => ({ exists: () => true, data: () => ({ createdAt: { toMillis: () => registeredAt } }) });
@@ -321,8 +323,17 @@ console.log(`PASS behaviour generation: setDoc (merge, mergeFields, converter), 
     collection: (parent, ...parts) => deviceRef([parent.path, ...parts].join('/')),
     doc: (_db, ...parts) => deviceRef(parts.join('/')),
     getDocs: async (ref) => listed(ref.path),
-    getDocFromServer: async () => { if (!readsOnline) throw offline(); return deviceDoc(); },
-    getDocsFromServer: async (ref) => { if (!readsOnline) throw offline(); return listed(ref.path); },
+    getDocFromServer: async () => {
+      if (!readsOnline) throw offline();
+      for (let tick = 0; tick < 5; tick++) await Promise.resolve();
+      return deviceDoc();
+    },
+    getDocsFromServer: async (ref) => {
+      if (!readsOnline) throw offline();
+      const list = listed(ref.path);
+      if (registerAgainAfterListRead && ref.path.endsWith('/widgets')) { registerAgainAfterListRead = false; registeredAt += 1; }
+      return list;
+    },
     serverTimestamp: () => SERVER_TIME,
     // A batch commits locally and waits in the queue while offline (what the code before this check did).
     writeBatch: () => {
@@ -358,8 +369,16 @@ console.log(`PASS behaviour generation: setDoc (merge, mergeFields, converter), 
   await assert.rejects(devices.removeDevice('db', genUid, 'device1'), (error) => error.name === 'DeviceRegistrationChanged', 'registered again');
   assert.deepEqual(deviceWrites, [], 'a device that registered again after the reads is not removed');
   registerAgainBeforeCommit = false;
-  await devices.removeDevice('db', genUid, 'device1');
+  // The widget list comes from the old registration and the device read from the new one (both copies are named a, b):
+  // the removal must not take the new registration's copies.
+  registerAgainAfterListRead = true;
+  await assert.rejects(devices.removeDevice('db', genUid, 'device1'), (error) => error.name === 'DeviceRegistrationChanged', 'lists from the old registration');
+  assert.deepEqual(deviceWrites, [], 'nothing of the new registration is removed');
+  // The registration the user saw on the device screen is no longer the server's: nothing is removed.
+  await assert.rejects(devices.removeDevice('db', genUid, 'device1', new Date(registeredAt - 1)), (error) => error.name === 'DeviceRegistrationChanged', 'shown registration');
+  assert.deepEqual(deviceWrites, [], 'a registration the user did not see is not removed');
+  await devices.removeDevice('db', genUid, 'device1', new Date(registeredAt));
   assert.ok(deviceWrites.includes(`delete users/${genUid}/devices/device1`) && deviceWrites.includes('commit'), 'online it removes the device');
   assert.ok(!deviceWrites.includes('queued'));
-  console.log('PASS device removal: offline before or after the reads nothing is queued, a device that registered again stays, online the read registration goes');
+  console.log('PASS device removal: offline before or after the reads nothing is queued; a device that registered again (after the reads, or between the list and device reads) stays; a registration other than the shown one stays; online the shown registration goes');
 }
