@@ -28,10 +28,10 @@ const pageSpecs = [
   {
     slug: 'company-introduction',
     path: '/corp/company/introduction',
-    requiredTexts: ['BRAND PORTFOLIO', '회사통계', '리셀러 파트너'],
+    requiredTexts: ['그뚠이의 하루', '네 브랜드', '일하는 방식'],
     screenshotProbe: { label: 'company brands section', selector: '#company-brands', minWidth: 280, minHeight: 180 },
     targets: [
-      { label: 'brands section', selector: '#company-brands', text: 'BRAND PORTFOLIO', minWidth: 150, minHeight: 28 },
+      { label: 'brands section', selector: '#company-brands', text: '네 브랜드', minWidth: 150, minHeight: 28 },
     ],
   },
   {
@@ -602,126 +602,72 @@ async function verifyCeoHistoryTab(page, viewportName) {
   assert.equal(await tabs.getByRole('tab', { name: /대표인사말/ }).getAttribute('aria-selected'), 'true');
 }
 
-async function verifyCompanyDashboardExperience(page, viewportName) {
-  const expectedSectionOrder = [
-    'company-brands',
-    'dashboard2-operating',
-  ];
-  const expectedBrandCards = [
-    ['CYENG 청연 ERP', 'cyeng'],
-    ['전국시스템인력', 'jeonguk'],
-    ['그뚠', 'geuttun'],
-    ['그뚠스토리', 'geuttun-story'],
-  ];
-
-  const initialEvidence = await page.evaluate(() => {
-    const main = document.querySelector('main#content-area');
-    return {
-      sectionIds: Array.from(main?.children ?? [])
-        .filter((element) => element.tagName === 'SECTION')
-        .map((element) => element.id),
-      mainScrollWidth: main?.scrollWidth ?? 0,
-      mainClientWidth: main?.clientWidth ?? 0,
-      businessVideoFrameCount: document.querySelectorAll('iframe[src*="youtube-nocookie.com/embed/"]').length,
-      visionSectionCount: document.querySelectorAll('#company-introduction-vision').length,
-      brandVideoCount: document.querySelectorAll('#company-brands video').length,
-      brandCards: Array.from(document.querySelectorAll('#company-brands article'), (card) => ({
-        heading: card.querySelector('h4')?.textContent?.trim(),
-        videos: Array.from(card.querySelectorAll('video'), (video) => ({
-          controls: video.controls,
-          preload: video.preload,
-          playsInline: video.playsInline,
-          autoplay: video.autoplay,
-          source: video.querySelector('source[type="video/mp4"]')?.getAttribute('src'),
-          captions: video.querySelector('track[kind="captions"][srclang="ko"]')?.getAttribute('src'),
-        })),
-      })),
-    };
+async function verifyCompanyIntroduction(page, viewportName) {
+  const main = page.locator('main#content-area');
+  const expectedBrands = ['CYENG 청연 ERP', '전국시스템인력', '그뚠', '그뚠스토리'];
+  const cards = main.locator('#company-brands button');
+  await cards.last().waitFor();
+  const structure = await main.evaluate(element => ({
+    sections: Array.from(element.children, section => section.id),
+    overflow: element.scrollWidth > element.clientWidth + 1,
+    videos: element.querySelectorAll('video').length,
+    oldSections: element.querySelectorAll('[data-company-statistics], #company-next-step-title, iframe').length,
+  }));
+  assert.deepEqual(structure, {
+    sections: ['company-introduction-hero', 'company-brands', 'dashboard2-operating'],
+    overflow: false,
+    videos: 1,
+    oldSections: 0,
   });
+  assert.doesNotMatch(await main.innerText(), /START WITH THE RIGHT SIGNAL|회사통계/);
+  assert.deepEqual(await cards.locator('strong').allTextContents(), expectedBrands);
+  const renderedCards = await cards.evaluateAll(elements => elements.map(card => {
+    const rect = card.getBoundingClientRect();
+    return { top: rect.top, left: rect.left };
+  }));
+  const expectedRows = viewportName === 'mobile' ? 2 : 1;
+  assert.equal(new Set(renderedCards.map(rect => rect.top)).size, expectedRows, `${viewportName} brand rows`);
+  assert.equal(new Set(renderedCards.map(rect => rect.left)).size, 4 / expectedRows, `${viewportName} brand columns`);
+  for (const image of await cards.locator('img').all()) {
+    await image.scrollIntoViewIfNeeded();
+    assert.ok(await image.evaluate(async logo => { await logo.decode(); return logo.naturalWidth > 0; }));
+  }
 
-  assert.deepEqual(
-    initialEvidence.sectionIds.slice(0, expectedSectionOrder.length),
-    expectedSectionOrder,
-    `${viewportName} company introduction section order did not match the requested sequence`,
-  );
-  assert.ok(
-    initialEvidence.mainScrollWidth <= initialEvidence.mainClientWidth + 1,
-    `${viewportName} company introduction main content has horizontal overflow`,
-  );
-  assert.equal(
-    initialEvidence.businessVideoFrameCount,
-    0,
-    `${viewportName} company introduction must not render the product introduction video`,
-  );
-  assert.equal(initialEvidence.brandVideoCount, expectedBrandCards.length,
-    `${viewportName} company brands must render four video players`);
-  assert.deepEqual(initialEvidence.brandCards, expectedBrandCards.map(([heading, film]) => ({
-    heading,
-    videos: [{
-      controls: true,
-      preload: 'none',
-      playsInline: true,
-      autoplay: false,
-      source: `/videos/corp/brands/${film}.mp4`,
-      captions: `/videos/corp/brands/${film}.vtt`,
-    }],
-  })), `${viewportName} company brand cards must match their video and caption sources`);
-  assert.equal(initialEvidence.visionSectionCount, 0, `${viewportName} company vision is merged into the execution section`);
-  assert.equal(await page.locator('#dashboard2-intro').count(), 0, `${viewportName} company introduction must not render the introduction hero`);
-  assert.equal(await page.locator('#company-introduction-technology').count(), 0, `${viewportName} company introduction must not render the technology section`);
+  const dashboardBrand = cards.nth(2);
+  const brandDetail = main.locator('#company-brand-detail');
+  await dashboardBrand.click();
+  assert.equal(await dashboardBrand.getAttribute('aria-expanded'), 'true');
+  assert.ok(await brandDetail.getByRole('link', { name: '그뚠 열기' }).isVisible());
+  await dashboardBrand.click();
+  assert.equal(await dashboardBrand.getAttribute('aria-expanded'), 'false');
+  assert.ok(await brandDetail.isHidden());
 
-  assert.equal(await page.locator('iframe[data-business-area-preview], #company-introduction-execution').count(), 0,
-    `${viewportName} product showcase sections must no longer render on company introduction`);
-
-  assert.equal(await page.locator('#company-introduction-history, [data-history-item]').count(), 0,
-    `${viewportName} company introduction must not render the timeline`);
-
-  const radarTab = page.locator('[data-dashboard-operating-tab="radar"]');
-  await radarTab.scrollIntoViewIfNeeded();
-  await radarTab.click();
-  await page.waitForFunction(
-    () => document.querySelectorAll('[data-radar-corner-label]').length === 5,
-    undefined,
-    { timeout: 5_000 },
-  );
-  await page.locator('[data-dashboard-motion="chart"]').scrollIntoViewIfNeeded();
-  await page.waitForFunction(() => {
-    const chart = document.querySelector('[data-dashboard-motion="chart"]');
-    return chart && Number.parseFloat(getComputedStyle(chart).opacity) >= 0.99;
-  }, undefined, { timeout: 5_000 });
-
-  const radarEvidence = await page.evaluate(() => {
-    const labels = Array.from(document.querySelectorAll('[data-radar-corner-label]'));
-    const rects = labels.map((label) => label.getBoundingClientRect());
-    const overlaps = rects.flatMap((current, index) =>
-      rects.slice(index + 1).map((candidate) =>
-        Math.max(0, Math.min(current.right, candidate.right) - Math.max(current.left, candidate.left)) *
-        Math.max(0, Math.min(current.bottom, candidate.bottom) - Math.max(current.top, candidate.top)),
-      ),
-    );
-    const main = document.querySelector('main#content-area');
-    const chartPanel = document.querySelector('[data-dashboard-motion="chart"]');
-
-    return {
-      labelTexts: labels.map((label) => label.textContent?.replace(/\s+/g, ' ').trim()),
-      hasOverlap: overlaps.some((area) => area > 0),
-      chartOpacity: chartPanel ? Number.parseFloat(getComputedStyle(chartPanel).opacity || '0') : 0,
-      mainScrollWidth: main?.scrollWidth ?? 0,
-      mainClientWidth: main?.clientWidth ?? 0,
-    };
+  const film = main.locator('#company-introduction-film');
+  assert.deepEqual(await film.evaluate(video => ({
+    preload: video.preload,
+    autoplay: video.autoplay,
+    playsInline: video.playsInline,
+    paused: video.paused,
+    track: video.querySelector('track[srclang="ko"]')?.getAttribute('src'),
+  })), {
+    preload: 'none',
+    autoplay: false,
+    playsInline: true,
+    paused: true,
+    track: '/videos/corp/geuttuni-day.vtt',
   });
+  const play = main.getByRole('button', { name: '15초 소개 보기' });
+  await play.click();
+  await page.waitForFunction(() => document.querySelector('#company-introduction-film').currentTime > 0.1, undefined, { timeout: 10_000 });
+  const duration = await film.evaluate(video => { video.pause(); return video.duration; });
+  assert.ok(Math.abs(duration - 15) < 0.05, `${viewportName} introduction film duration was ${duration}s`);
 
-  assert.deepEqual(
-    radarEvidence.labelTexts,
-    ['UX 설계92%', 'AI 활용88%', '미디어 품질90%', '보안·권한86%', '데이터 구조89%'],
-    `${viewportName} quality radar corner labels do not match their values`,
-  );
-  assert.equal(radarEvidence.hasOverlap, false, `${viewportName} quality radar corner labels overlap`);
-  assert.ok(radarEvidence.chartOpacity >= 0.99, `${viewportName} quality radar chart panel is not visible`);
-  assert.ok(
-    radarEvidence.mainScrollWidth <= radarEvidence.mainClientWidth + 1,
-    `${viewportName} quality radar creates horizontal overflow`,
-  );
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.ok(await main.getByRole('button', { name: '처음부터 재생' }).isHidden());
+  await main.locator('#company-introduction-hero summary').click();
+  assert.equal(await main.locator('#company-introduction-hero details[open] li:visible').count(), 4);
+  await main.locator('#company-introduction-hero summary').click();
+  await page.emulateMedia({ reducedMotion: null });
 }
 
 async function verifyProductShowcase(page, viewportName) {
@@ -906,7 +852,7 @@ try {
       }
 
       if (spec.slug === 'company-introduction') {
-        await verifyCompanyDashboardExperience(page, viewport.name);
+        await verifyCompanyIntroduction(page, viewport.name);
       }
       if (spec.slug === 'product-introduction') {
         await verifyProductShowcase(page, viewport.name);
