@@ -265,6 +265,7 @@ class WidgetStore(context: Context) {
             // and the next read fills the widgets from the server. Copies read after it stay.
             val stale = dropCacheBefore(uid, resetAt)
             config.edit().putLong(key, resetAt).commit()
+            registerAgain(uid)
             return@synchronized stale
         }
         // Never sent, never deleted without the user's agreement: held for the 그뚠 question (heldSummary, clearHeld).
@@ -277,7 +278,18 @@ class WidgetStore(context: Context) {
                 runCatching { AppliedChange.fromJson(JSONObject(value)) }.getOrNull()?.uid == uid) edit.remove(name)
         }
         edit.putLong(key, resetAt).commit()
+        registerAgain(uid)
         true
+    }
+
+    /**
+     * The reset removed [uid]'s device entry (`devices/{id}`) and push target (`pushTargets/{id}`) on the server. This
+     * install still has them and must write them again now: otherwise its records skip the upload and the
+     * registration for up to a week ([DeviceRegistry], [PushRegistration]) and pushes stop reaching it.
+     */
+    private fun registerAgain(uid: String) {
+        DeviceIdentity.forgetRegistrations(app, uid)
+        if (owner() == uid) runCatching { WidgetGraph.reregister(app) }
     }
 
     /** Removes [uid]'s cached values (and their notices) fetched before [resetAt]. Returns true when any went. */

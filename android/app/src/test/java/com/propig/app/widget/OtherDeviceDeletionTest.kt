@@ -224,6 +224,37 @@ class OtherDeviceDeletionTest {
         assertEquals("filled again from the server", TestGraph.NOW, store.entry("todo", "uid-a")?.fetchedAt)
     }
 
+    @Test fun aResetMakesThePushTargetAndDeviceEntryBeWrittenAgain() = runTest {
+        // Registered before the reset: the same token and device, written moments ago (skipped for up to a week).
+        val prefs = DeviceIdentity.prefs(context)
+        val deviceId = DeviceIdentity.get(context, "uid-a")
+        prefs.edit()
+            .putString("push.uid-a", JSONObject().put("token", "fcm-token").put("device", deviceId).put("at", TestGraph.NOW).toString())
+            .putString("sync.uid-a", JSONObject().put("sig", "same").put("at", TestGraph.NOW).toString())
+            .putString("push.uid-b", JSONObject().put("token", "other").put("device", "d").put("at", TestGraph.NOW).toString())
+            .commit()
+        // Another device's 그뚠 reset removed pushTargets/{id} and devices/{id}; this phone learns it at its refresh.
+        source.resetAt = TestGraph.NOW - 1_000
+
+        WidgetRepository.refresh(context, setOf("todo"), onlyInstalled = false)
+
+        assertNull("the push registration is written again", prefs.getString("push.uid-a", null))
+        assertNull("the device entry is uploaded again", prefs.getString("sync.uid-a", null))
+        assertEquals("same device ID", deviceId, DeviceIdentity.existing(context, "uid-a"))
+        assertNotNull("another account's registration stays", prefs.getString("push.uid-b", null))
+        assertEquals("registration runs now", 1, TestGraph.reregistered)
+
+        // The same reset again (another refresh): nothing more.
+        WidgetRepository.refresh(context, setOf("todo"), onlyInstalled = false)
+        assertEquals(1, TestGraph.reregistered)
+
+        // A reset that also held queued writes re-registers too.
+        store.enqueue(toggle("uid-a", "t9"))
+        source.resetAt = TestGraph.NOW
+        WidgetRepository.flush(context)
+        assertEquals(2, TestGraph.reregistered)
+    }
+
     @Test fun anUnreadableResetBeforeARefreshChangesNothing() = runTest {
         store.putEntry("todo", CacheEntry("uid-a", TestGraph.NOW - 60_000, false, null, JSONObject().put("tasks", JSONArray())))
         source.resetAt = TestGraph.NOW - 1_000

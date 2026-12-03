@@ -9,6 +9,7 @@
 // authors, the completion record, other users), Auth deleted before the last save (maintenance finishes it), lease
 // ownership, the post-deletion sweep over the full list (with a failing job), the retention purge and the rules.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -1038,6 +1039,12 @@ try {
     await denied(client.setDoc(marker, { resetAt: 0 }), 'owner cannot write the marker');
     await denied(client.deleteDoc(marker), 'owner cannot delete the marker');
     await denied(client.getDoc(client.doc(admin, 'users', user.uid, 'accountState', 'geuttunReset')), 'admin cannot read the marker');
+  });
+
+  // Last: it swaps the emulator's rules while it runs (and puts them back).
+  await group('그뚠 reset generation: rules matrix (SDK, REST, Admin), A1 mode, rules before the change, the web SDK offline queue across a reset (scripts/verify-geuttun-reset-generation-emulator.mjs)', async () => {
+    const run = spawnSync(process.execPath, [path.join(root, 'scripts/verify-geuttun-reset-generation-emulator.mjs')], { stdio: 'inherit', env: process.env });
+    assert.equal(run.status, 0, 'see the groups above');
   });
 
   const failed = results.filter((one) => !one.ok);

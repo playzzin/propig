@@ -26,6 +26,7 @@ import { SmartMemoFields } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH, normalizeSmartMemoPatch } from '@/utils/smartMemo';
 import { assertPageGenerationInTx, geuttunResetPath } from '@/app/propig/_lib/geuttunResetGuard';
 import { setDeviceLocal } from '@/app/propig/_lib/geuttunLocalData';
+import { rewriteId, writeGeneration } from '@/app/propig/_lib/geuttunWriteGuard';
 import {
     createId,
     clamp,
@@ -255,6 +256,7 @@ export function useStickyNotes() {
     const pendingDeletedNoteIdsRef = useRef<Set<string>>(new Set());
     const firestoreWriteTimerRef = useRef<number | null>(null);
     const didAutoImportRef = useRef<Record<string, boolean>>({});
+    const deletedGenerationsRef = useRef(new Map<string, number>());
     const didAutoImportTagColorsRef = useRef<Record<string, boolean>>({});
     const pendingUserDocWritesRef = useRef<Record<string, unknown> | null>(null);
     const userDocWriteTimerRef = useRef<number | null>(null);
@@ -523,9 +525,12 @@ export function useStickyNotes() {
                                 const parsedLocal = StickyNotesLocalStateV1Schema.safeParse(JSON.parse(rawLocal));
                                 if (parsedLocal.success && parsedLocal.data.notes.length > 0) {
                                     Promise.all(parsedLocal.data.notes.map(async (note) => {
-                                        const ref = doc(db, 'users', currentUser.uid, 'stickyNotes', note.id);
-                                        await serializeNoteWrite(currentUser.uid, note.id, async () => {
-                                            if (didCancel || auth.currentUser?.uid !== currentUser.uid || pendingDeletedNoteIdsRef.current.has(note.id)) return;
+                                        // After a 그뚠 reset the copy goes up under an ID no delete from before it can name.
+                                        const id = rewriteId(currentUser.uid, note.id);
+                                        const ref = doc(db, 'users', currentUser.uid, 'stickyNotes', id);
+                                        await serializeNoteWrite(currentUser.uid, id, async () => {
+                                            if (didCancel || auth.currentUser?.uid !== currentUser.uid || pendingDeletedNoteIdsRef.current.has(note.id)
+                                                || pendingDeletedNoteIdsRef.current.has(id)) return;
                                             await setDoc(ref, toFirestoreStickyNote(note));
                                         });
                                     })).catch(() => setStorageError('메모 가져오기에 실패했습니다.'));
@@ -660,6 +665,8 @@ export function useStickyNotes() {
         const deletedIds = pendingDeletedNoteIdsRef.current;
         pendingDeletedNoteIdsRef.current.add(noteId);
         if (currentUser) deletedNoteKeys.add(`${currentUser.uid}/${noteId}`);
+        // The generation this memo was deleted in: an undo in the same one keeps its ID (rewriteId).
+        if (currentUser) deletedGenerationsRef.current.set(noteId, writeGeneration(currentUser.uid));
         pendingFirestoreWritesRef.current.delete(noteId);
         setNotes(prev => prev.filter(n => n.id !== noteId));
         if (currentUser) {
@@ -679,15 +686,22 @@ export function useStickyNotes() {
         }
     }, [currentUser, setNotes, storageKey]);
 
-    const restoreNote = useCallback((note: StickyNote) => {
-        if (getStorageKey(auth.currentUser?.uid ?? null) !== storageKey) return;
-        pendingDeletedNoteIdsRef.current.delete(note.id);
-        if (currentUser) deletedNoteKeys.delete(`${currentUser.uid}/${note.id}`);
+    /**
+     * Undo of a deletion. Returns the restored memo's ID: the same one in the generation it was deleted in, a new one
+     * when a 그뚠 reset came in between (rewriteId).
+     */
+    const restoreNote = useCallback((note: StickyNote): string => {
+        if (getStorageKey(auth.currentUser?.uid ?? null) !== storageKey) return note.id;
+        const restored = currentUser
+            ? { ...note, id: rewriteId(currentUser.uid, note.id, deletedGenerationsRef.current.get(note.id)) } : note;
+        pendingDeletedNoteIdsRef.current.delete(restored.id);
+        if (currentUser) deletedNoteKeys.delete(`${currentUser.uid}/${restored.id}`);
         setNotes(previous => {
-            if (previous.some(existing => existing.id === note.id)) return previous;
-            if (currentUser) queueFirestoreWrite(note.id, { ...toFirestoreStickyNote(note) });
-            return [...previous, note];
+            if (previous.some(existing => existing.id === restored.id)) return previous;
+            if (currentUser) queueFirestoreWrite(restored.id, { ...toFirestoreStickyNote(restored) });
+            return [...previous, restored];
         });
+        return restored.id;
     }, [currentUser, queueFirestoreWrite, setNotes, storageKey]);
 
     const clearNotes = useCallback(async () => {

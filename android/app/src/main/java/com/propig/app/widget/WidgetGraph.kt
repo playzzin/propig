@@ -86,6 +86,12 @@ object WidgetGraph {
      */
     @Volatile var firestore: () -> FirebaseFirestore = { FirebaseFirestore.getInstance(FirebaseApp.getInstance(), FirestoreWidgetSource.DATABASE) }
 
+    /**
+     * Writes the device entry and push target again ([WidgetWork.account]) after a 그뚠 reset removed them
+     * ([WidgetStore.applyGeuttunReset]). Tests count the calls.
+     */
+    @Volatile var reregister: (Context) -> Unit = { context -> WidgetWork.account(context) }
+
     /** FCM registration (`pushTargets`). The emulator round trip turns it off so nothing reaches FCM. */
     @Volatile var pushEnabled = true
 

@@ -104,6 +104,7 @@ Google Play는 앱 안에서 웹의 삭제 요청 화면으로 연결해도 된�
 | `imageStoryboards`, `storyboards` | 스토리보드 | `imageStoryboardService.ts`, 스토리보드 API | **삭제** — 진행 중 생성 작업이 있으면 먼저 취소·완료를 기다린다(`storyboardDeletion.ts`가 같은 절차를 가진다) |
 | `storyboardArtifactCleanupCandidates` | 스토리보드 정리 | 규칙(서버 전용 쓰기) | **삭제** |
 | 그 밖에 와일드카드로 쓰이는 이름 | — | — | **삭제**(Admin SDK `recursiveDelete(users/{uid})`가 이름과 상관없이 모두 지운다) |
+| (필드) `geuttunGen`, `geuttunGenAt` | 그뚠 리셋 세대 | 그뚠 경로 문서(`habitTracker`, `todoListTasks`, `todoListCategories`, `todoWidgetSync`, `stickyNotes`, `geuttunWidgetReceipts`, `pcWidgetSettings`, `pcWidgetDevices`, `bucketListItems`, `bucketListCategories`, `propigStore`, `propigCalculator`, `geuttunSettings`, `geuttunPresets`)와 메모 태그 색을 쓴 `users/{uid}` 문서에 붙는다. 쓴 기기가 기준으로 삼은 리셋 시각(밀리초 정수, 리셋 전 0)과 그 쓰기의 서버 시각뿐이고 개인을 가리키는 값이 아니다. 규칙이 리셋 전 쓰기를 거절하는 데 쓴다(`docs/account-deletion-device-contract.md` 4.2절 ‘서버의 세대 확인’) | **삭제** — 그 문서와 함께 지운다. 사용자 문서의 두 필드는 그뚠 필드(`GEUTTUN_USER_ROOT_FIELDS`)라 두 방식 모두 지운다 |
 
 ## 3. 최상위 컬렉션 중 uid를 참조하는 문서
 

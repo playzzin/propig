@@ -93,8 +93,77 @@ export const GEUTTUN_COLLECTIONS = new Set([
   'geuttunPresets', 'geuttunSettings', 'pushTargets', 'geuttunWidgetReceipts', 'pcWidgetSettings', 'pcWidgetDevices',
   'bucketListItems', 'bucketListCategories', 'propigStore', 'propigCalculator', 'marketAccount',
 ]);
-/** 그뚠 fields on the `users/{uid}` document itself (GEUTTUN_USER_FIELDS). */
-export const GEUTTUN_USER_FIELDS = ['stickyNotesTagColors'];
+/** 그뚠 fields on the `users/{uid}` document itself (GEUTTUN_USER_ROOT_FIELDS). */
+export const GEUTTUN_USER_FIELDS = ['stickyNotesTagColors', 'geuttunGen', 'geuttunGenAt'];
+
+/**
+ * The 그뚠 collections whose creates and updates firestore.rules checks against the account's reset generation
+ * (geuttunGenCurrent: the `geuttunUserCollections()` list, `geuttunSettings` and `geuttunPresets`;
+ * scripts/verify-geuttun-write-guard.mjs checks the lists match). Every such write carries [GENERATION_FIELD] and
+ * [GENERATION_AT_FIELD] (src/lib/geuttunFirestore.ts). Not here: `devices`, `pushTargets` (a live device's own
+ * registration), `memoNotifications` (server-made, only `readAt` is written), `marketAccount` (server only).
+ */
+export const GEUTTUN_GENERATION_COLLECTIONS = new Set([
+  'habitTracker', 'todoListTasks', 'todoListCategories', 'todoWidgetSync', 'stickyNotes', 'geuttunWidgetReceipts',
+  'pcWidgetSettings', 'pcWidgetDevices', 'bucketListItems', 'bucketListCategories', 'propigStore', 'propigCalculator',
+  'geuttunSettings', 'geuttunPresets',
+]);
+export const GENERATION_FIELD = 'geuttunGen';
+export const GENERATION_AT_FIELD = 'geuttunGenAt';
+/** The 그뚠 user field whose writes carry the generation (the generation fields themselves are in GEUTTUN_USER_FIELDS). */
+const GENERATION_USER_FIELDS = ['stickyNotesTagColors'];
+
+const rootField = (field: unknown) => (typeof field === 'string' ? field.split('.')[0] : null);
+
+/**
+ * The account whose reset generation a write to the document [path] must carry, or null. [fields] are the written
+ * field names (object keys, or the field paths of an update's argument list); on `users/{uid}` only a write of a 그뚠
+ * field counts.
+ */
+export function generationOwner(path: string, fields: readonly unknown[]): string | null {
+  const parts = path.split('/');
+  if (parts[0] !== 'users' || !parts[1]) return null;
+  if (parts.length >= 3) return GEUTTUN_GENERATION_COLLECTIONS.has(parts[2]) ? parts[1] : null;
+  return fields.some(field => GENERATION_USER_FIELDS.includes(rootField(field) ?? '')) ? parts[1] : null;
+}
+
+/**
+ * The generation this page's (or, with the fence off, this browser's) writes of [uid] are made under: the reset its data
+ * was loaded after, in milliseconds, or 0 before any reset. The server refuses a write whose generation is not the
+ * account's current one (firestore.rules geuttunGenCurrent).
+ */
+export function writeGeneration(uid: string): number {
+  return (fenceOn ? pageGeneration(uid) : readSeen(uid)) ?? 0;
+}
+
+const GENERATION_SUFFIX = /_r\d+$/;
+const MAX_ID = 128;
+
+/**
+ * [id] moved into reset generation [generation] (> 0): `<id without an earlier _r<n>>_r<generation>`, at most 128
+ * characters of `A–Z a–z 0–9 _ -` when [id] is (the memo IDs 그뚠뎃 accepts, `MemoWindowTarget.IsValidId`). An ID that
+ * ends with `_r<G>` is only ever made in generation G, so it can never be an ID from before that reset.
+ */
+export function generationId(id: string, generation: number): string {
+  if (!(generation > 0)) return id;
+  const suffix = `_r${generation}`;
+  const base = id.replace(GENERATION_SUFFIX, '');
+  return base.slice(0, MAX_ID - suffix.length) + suffix;
+}
+
+/**
+ * The ID a document of [uid] gets when this page writes it again from a copy (a memo's undo or import). A delete carries
+ * no generation (contract 4.2 '서버의 세대 확인'), so a delete queued before a reset would remove a document that is
+ * written again under its old ID after the reset. [from] is the generation the copy was taken in (a memo deleted in this
+ * page), or undefined when unknown (a copy kept in this browser). In the same generation the ID stays (an undo keeps the
+ * memo other devices know); a copy from another or an unknown generation moves into this one ([generationId]: two tabs
+ * importing the same copy write one document). Before any reset the ID stays as it is.
+ */
+export function rewriteId(uid: string, id: string, from?: number): string {
+  const generation = writeGeneration(uid);
+  if (!(generation > 0) || from === generation) return id;
+  return generationId(id, generation);
+}
 
 /**
  * The account a write to [path] (a document or collection path) is 그뚠 data of, or null. A write to the `users/{uid}`

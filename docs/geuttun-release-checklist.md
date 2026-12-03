@@ -8,9 +8,9 @@
 
 | # | 항목 | 하는 일 | 되돌리기 | 상태 |
 | --- | --- | --- | --- | --- |
-| A1 | Firestore 규칙 운영 배포 | `firebase deploy --only firestore:rules`. `devices/**`, `changeRequests`·`changeSlots`, `displays`, `geuttunSettings`, `geuttunPresets`, `pushTargets`, `geuttunWidgetPushQueue` 규칙, 계정 삭제의 `accountDeletions`·`accountDeletionRecords`·`accountDeletionTestFaults`·`accountDeletionLocks`(모두 차단)·`aiCostLedger`(관리자 읽기만)·`users/{uid}/accountState`(소유자 읽기만), 그리고 **삭제 중 쓰기 잠금**(`users/**`와 사용자 소유 최상위 컬렉션의 모든 쓰기가 `accountDeletionLocks/{uid}`를 확인. 쓰기마다 문서 읽기 1~2회가 늘어난다) | 4.3절 | 대기 |
+| A1 | Firestore 규칙 운영 배포 | `firebase deploy --only firestore:rules`. `devices/**`, `changeRequests`·`changeSlots`, `displays`, `geuttunSettings`, `geuttunPresets`, `pushTargets`, `geuttunWidgetPushQueue` 규칙, 계정 삭제의 `accountDeletions`·`accountDeletionRecords`·`accountDeletionTestFaults`·`accountDeletionLocks`(모두 차단)·`aiCostLedger`(관리자 읽기만)·`users/{uid}/accountState`(소유자 읽기만), 그리고 **삭제 중 쓰기 잠금**(`users/**`와 사용자 소유 최상위 컬렉션의 모든 쓰기가 `accountDeletionLocks/{uid}`를 확인. 쓰기마다 문서 읽기 1~2회가 늘어난다), **그뚠 리셋 세대 확인**(그뚠 경로의 생성·업데이트가 `geuttunGen`·`geuttunGenAt`으로 `users/{uid}/accountState/geuttunReset`의 세대를 맞춰야 한다. 해당 경로에 쓰는 커밋마다 표시 문서 읽기 1회가 더 늘고, 삭제·다른 경로는 늘지 않는다. **배포 전 조건**: 그뚠뎃이 세대 필드를 싣고 `geuttunGenRequired()`가 `true`인 커밋. 준비되지 않아 `false`로 배포하면, A3 전에 그뚠뎃 업데이트 → `true` 전환(따로 승인) 순서를 끝낸다(A3 선행 조건). `docs/account-deletion-device-contract.md` 4.2절 ‘서버의 세대 확인’) | 4.3절 | 대기 |
 | A2 | FCM API(V1) 켜기 | Google Cloud 프로젝트 `propig-63524`에서 *Firebase Cloud Messaging API (V1)* 사용 설정 | API 사용 중지 | 대기 |
-| A3 | `develop` → `main` 병합 | `Firebase Deploy` 워크플로가 자동 실행된다: 기존 데스크톱 로그인·시세 함수 → **그뚠 위젯 푸시 함수** → Hosting. **선행 조건: A13**(개인정보처리방침 페이지와 계정 메뉴 링크가 Hosting에 함께 공개된다) | 4.1·4.2절 | 대기 |
+| A3 | `develop` → `main` 병합 | `Firebase Deploy` 워크플로가 자동 실행된다: 기존 데스크톱 로그인·시세 함수 → **그뚠 위젯 푸시 함수** → Hosting. **선행 조건: A13**(개인정보처리방침 페이지와 계정 메뉴 링크가 Hosting에 함께 공개된다), 그리고 **운영 규칙이 엄격 규칙(`geuttunGenRequired()` = `true`)으로 게시됐는지 확인**(콘솔 규칙 탭에서 그 함수가 `return true;`인지 본다). A3가 ‘그뚠 데이터만 지우기’(삭제 함수)를 공개하므로, `false`인 채로 열면 #193 전에 열린 웹 탭과 이미 쌓인 SDK 큐의 필드 없는 쓰기가 리셋 뒤에도 통과한다 | 4.1·4.2절 | 대기 |
 | A4 | Functions 운영 배포(A3에 포함) | 3.3절 함수 목록. 새 Firestore 트리거·1분 스케줄이 생긴다(실행 비용 발생) | 4.2절 | 대기 |
 | A5 | Hosting 운영 배포(A3에 포함) | 시작하기 안내, 관제탑, 위젯 브리지, `/propig/privacy`(#160). 배포 전에 지금 운영 Hosting 버전 ID를 기록한다(4.1절) | 4.1절 | 대기 |
 | A6 | 운영 과금 확인 | Listen 재개·푸시 함수 실행량을 하루 지켜본 뒤 예산 알림 기준 확정 | — | 대기 |
@@ -57,6 +57,7 @@ firebase deploy --only firestore:rules --project propig-63524
 
 - 배포 전: 콘솔 → Firestore(`pppp`) → 규칙 → 지금 규칙 게시 기록의 시각을 적어 둔다(되돌리기 기준).
 - 배포 후 확인: 콘솔 규칙 탭에 `match /devices/{deviceId}`, `match /pushTargets/{deviceId}`가 있다. 그뚠웹에 로그인해 관제탑 `내 기기`가 열리는지, 기존 메모·할 일·습관이 그대로 읽히는지 본다.
+- 그뚠 리셋 세대 확인: 배포할 커밋의 `firestore.rules`에서 `geuttunGenRequired()`의 값을 확인해 승인 기록에 적는다(`true`: 필드 없는 그뚠 쓰기도 리셋한 계정에서는 거절, 이전 그뚠뎃은 업데이트할 때까지 그 계정의 그뚠 쓰기가 멈춘다. `false`: 필드를 실은 쓰기만 확인). `false`로 배포했다면 A3 전에 ① 세대 필드를 싣는 그뚠뎃 업데이트(A7d) ② `true`로 바꾼 규칙의 배포(따로 승인) ③ 콘솔에서 `true` 게시 확인을 끝낸다. 표시 문서는 A3 뒤에만 생기므로 이 순서면 리셋한 계정이 생길 때 엄격 규칙이 이미 있다. 배포 뒤 리셋한 적 없는 테스트 계정에서 메모·할 일·습관 쓰기가 그대로 되는지 본다.
 - 이 단계는 앱·웹 코드를 바꾸지 않는다. 새 규칙은 이전 클라이언트가 쓰는 필드(1단계 그뚠뎃 REST 업로드 포함)를 허용한다(계획 문서 ‘구버전과의 경계’).
 
 ### 3.2 FCM API (A2)
@@ -102,7 +103,7 @@ firebase deploy --only firestore:rules --project propig-63524
 
 ### 3.5 순서 요약
 
-0. A13 개인정보처리방침 오너 검토 → 운영 공개 승인 → 1. A1 규칙(수동) → 2. A2 FCM API → 3. A3 `main` 병합(워크플로: 함수 목록 검증 → 기존 함수 → 위젯 푸시 함수 → Hosting) → 4. 운영 확인 → 5. A8a 계정 종류 확인 → A8 Play 내부 테스트(새 개인 계정이면 비공개 테스트 12명·14일 시작), A10a Microsoft Store 테스트 후보 → 6. 7절 실기 QA → 7. A9 Play 공개 출시, A10b Microsoft Store 공개 전환 또는 일반 대상 업데이트 → A11 링크 반영.
+0. A13 개인정보처리방침 오너 검토 → 운영 공개 승인 → 1. A1 규칙(수동, 엄격 규칙 `geuttunGenRequired()` = `true`. `false`로 배포했으면 그뚠뎃 업데이트 → `true` 전환 배포를 여기서 끝낸다) → 2. A2 FCM API → 3. A3 `main` 병합(워크플로: 함수 목록 검증 → 기존 함수 → 위젯 푸시 함수 → Hosting) → 4. 운영 확인 → 5. A8a 계정 종류 확인 → A8 Play 내부 테스트(새 개인 계정이면 비공개 테스트 12명·14일 시작), A10a Microsoft Store 테스트 후보 → 6. 7절 실기 QA → 7. A9 Play 공개 출시, A10b Microsoft Store 공개 전환 또는 일반 대상 업데이트 → A11 링크 반영.
 
 - **Hosting이 Windows 패키지보다 먼저다.** 새 그뚠뎃은 습관 기록·통계·관리·설명서를 한 창에서 바꿀 때 웹으로 `geuttun-habit-view` 메시지를 보낸다(#172). 이 메시지는 새 Hosting의 `/propig/desktop/menu`만 처리하므로, 새 Windows 패키지(A10a·A10b)는 새 Hosting이 운영에 올라간 뒤에 낸다. 구 Hosting에서는 새 패키지의 습관 창이 탭을 바꾸지 못하고 처음 연 보기에 머문다.
 

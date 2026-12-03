@@ -105,6 +105,7 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
             transaction.update(ref,
                 "completedDates", if (done) FieldValue.arrayUnion(dateKey) else FieldValue.arrayRemove(dateKey),
                 "updatedAt", FieldValue.serverTimestamp(),
+                GEN, generation(pinned), GEN_AT, FieldValue.serverTimestamp(),
             )
             null
         }.await()
@@ -122,7 +123,7 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
                     "recurrence" to mapOf("mode" to "once", "weekdays" to emptyList<Int>(), "monthDays" to emptyList<Int>(), "dates" to emptyList<String>()),
                     "completedDates" to emptyList<String>(),
                     "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp(),
-                ))
+                ) + stamp(pinned))
             }
             null
         }.await()
@@ -139,6 +140,7 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
                 FieldPath.of("records", date, habitId, "checked"), checked,
                 FieldPath.of("records", date, habitId, "updatedAt"), now,
                 FieldPath.of("updatedAt"), FieldValue.serverTimestamp(),
+                FieldPath.of(GEN), generation(pinned), FieldPath.of(GEN_AT), FieldValue.serverTimestamp(),
             )
             null
         }.await()
@@ -166,13 +168,22 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
                 throw PermanentWidgetError("이 메모는 앱에서 편집해 주세요.")
             }
             val next = WidgetLogic.appendLine(snapshot.getString("content") ?: "", line) ?: throw PermanentWidgetError("메모가 너무 깁니다.")
-            transaction.update(ref, mapOf("content" to next, "updatedAt" to FieldValue.serverTimestamp()))
-            transaction.set(receipt, mapOf("kind" to "memo-append", "at" to FieldValue.serverTimestamp()))
+            transaction.update(ref, mapOf("content" to next, "updatedAt" to FieldValue.serverTimestamp()) + stamp(pinned))
+            transaction.set(receipt, mapOf("kind" to "memo-append", "at" to FieldValue.serverTimestamp()) + stamp(pinned))
             null
         }.await()
     }
 
     private fun workspace(uid: String) = user(uid).collection("habitTracker").document("workspace")
+
+    /**
+     * The reset generation a write carries (docs/account-deletion-device-contract.md 4.2 '서버의 세대 확인'): the one pinned on
+     * the queued write, 0 when it was queued before any reset. firestore.rules (geuttunGenCurrent) refuses it unless it is
+     * the account's current one; [GEN_AT] is this write's server time, so a partial update cannot inherit an old [GEN].
+     */
+    private fun generation(guard: ResetGuard?): Long = guard?.pinned ?: 0L
+
+    private fun stamp(guard: ResetGuard?): Map<String, Any> = mapOf(GEN to generation(guard), GEN_AT to FieldValue.serverTimestamp())
 
     /**
      * Inside a write's transaction: refuses the write when the server's 그뚠 reset is newer than the generation pinned on
@@ -198,6 +209,8 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
     }
 
     companion object {
+        const val GEN = "geuttunGen"
+        const val GEN_AT = "geuttunGenAt"
         const val DATABASE = "pppp"
         /** `users/{uid}/geuttunWidgetReceipts/{actionId}`: applied widget memo appends (kind and time only). */
         const val RECEIPTS = "geuttunWidgetReceipts"

@@ -39,6 +39,15 @@ object DeviceIdentity {
     fun forget(context: Context, uid: String) {
         prefs(context).edit().remove("id.$uid").remove("push.$uid").remove("sync.$uid").commit()
     }
+
+    /**
+     * A 그뚠 reset deleted [uid]'s device entry and push target on the server (docs/account-deletion-device-contract.md
+     * 4.2). The upload and registration records (`sync.`, `push.`) would skip writing them again for up to a week, so
+     * they go; the device ID stays (the same entry is written again).
+     */
+    fun forgetRegistrations(context: Context, uid: String) {
+        prefs(context).edit().remove("push.$uid").remove("sync.$uid").commit()
+    }
 }
 
 /** One placed widget as reported to the account. Only the kind, size and display settings; no item IDs or text. */

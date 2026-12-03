@@ -152,7 +152,8 @@ function RemoveDevice({ uid, device }: { uid: string; device: DeviceRecord }) {
     setRemoving(true);
     setFailed(false);
     try {
-      await removeDevice(db, uid, device.id);
+      // Only the registration shown here (a device that registered again meanwhile stays).
+      await removeDevice(db, uid, device.id, device.createdAt);
       router.replace('/propig/manage/devices');
     } catch {
       setFailed(true);

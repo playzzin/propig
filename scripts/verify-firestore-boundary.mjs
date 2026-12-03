@@ -167,9 +167,12 @@ for (const name of ['driveItems', 'video_studio_projects', 'video_studio_clips',
   for (const statement of writes) assert.match(statement, /ownerWritable\((?:request\.)?resource\.data, '(?:userId|ownerId)'\)/, `${name} writes check the owner's deletion lock`);
   assert.ok(broadCollectionRule.includes(`collection != '${name}'`), `The broad admin write fallback must exclude ${name} so its lock applies to admins.`);
 }
-// The 그뚠 fields of the user document are closed during a 그뚠-only deletion, the rest of the document is not.
-assert.match(rules, /allow update: if \(isOwner\(userId\) \|\| isAdmin\(\)\) && accountWritable\(userId\) &&\s*\(geuttunWritable\(userId\) \|\| !request\.resource\.data\.diff\(resource\.data\)\.affectedKeys\(\)\.hasAny\(geuttunUserFields\(\)\)\);/,
-  'users/{uid} updates of 그뚠 fields check the 그뚠 lock.');
+// The 그뚠 fields of the user document are closed during a 그뚠-only deletion, the rest of the document is not; their
+// writes also name the current 그뚠 reset generation (docs/account-deletion-device-contract.md 4.2).
+assert.match(rules, /allow update: if \(isOwner\(userId\) \|\| isAdmin\(\)\) && accountWritable\(userId\) &&\s*\(!request\.resource\.data\.diff\(resource\.data\)\.affectedKeys\(\)\.hasAny\(geuttunUserFields\(\)\) \|\|\s*\(geuttunWritable\(userId\) && geuttunGenCurrent\(userId, request\.resource\.data\)\)\);/,
+  'users/{uid} updates of 그뚠 fields check the 그뚠 lock and the reset generation.');
+assert.match(rules, /allow create: if \(isOwner\(userId\) \|\| isAdmin\(\)\) && accountWritable\(userId\) &&\s*\(!request\.resource\.data\.keys\(\)\.hasAny\(geuttunUserFields\(\)\) \|\|\s*\(geuttunWritable\(userId\) && geuttunGenCurrent\(userId, request\.resource\.data\)\)\);/,
+  'users/{uid} creates with 그뚠 fields check the 그뚠 lock and the reset generation.');
 
 assert.match(
   rules,
