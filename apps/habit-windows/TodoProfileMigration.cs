@@ -8,6 +8,11 @@ internal static class TodoProfileMigration
     internal static async Task ImportAsync(string directory, TodoStore store, ProPigWindow window, CancellationToken cancel)
     {
         if (store.Exists) return;
+        if (store.AppliedGeneration != null)
+        {
+            store.Initialize(null);
+            return;
+        }
         var uid = JsonSerializer.Serialize(store.Uid);
         var journal = await LegacyWidgetProfile.ReadAsync<TodoJournal?>(directory, DesktopSurface.Todo, store.Uid, window, null,
             async (core, address, marker) =>

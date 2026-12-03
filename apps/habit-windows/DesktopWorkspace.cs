@@ -115,6 +115,8 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
         this.surface = surface;
         this.marketBridge = surface == DesktopSurface.Market ? marketBridge : null;
         storage = StorageFor(surface, uid);
+        if (storage.Profile is { } profile)
+            storage = (storage.Folder, firebase.AccountBrowserProfile(uid, profile));
         this.pcWidgets = surface != DesktopSurface.Market && PcWidgetWindows.PanelId(surface) != null ? pcWidgets : null;
         if (surface == DesktopSurface.Memo)
         {

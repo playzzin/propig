@@ -1,0 +1,28 @@
+name: KRX closure list reminder
+
+# 관심 종목 휴장 (Q13): android/app/src/main/java/com/propig/app/widget/KrxCalendar.kt needs next year's list by July
+# (2nd-half 월력요항, provisional) and the KRX annual notice before January (CONFIRMED). This run fails to remind
+# when next year is missing, this year is unconfirmed, or in December when next year is still provisional.
+# It never blocks a PR: pull requests only run the fixed-date --self-test (habit-store-build.yml).
+# Scheduled workflows run from the default branch, so this starts once it reaches main.
+on:
+  schedule:
+    - cron: '0 0 25 6 *'      # 06-25 09:00 KST
+    - cron: '0 0 15,28 12 *'  # 12-15 and 12-28 09:00 KST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: KRX closure list is up to date
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/check-krx-calendar.mjs --self-test
+      - run: node scripts/check-krx-calendar.mjs --schedule

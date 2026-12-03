@@ -20,7 +20,7 @@ const pageSpecs = [
     path: '/corp',
     requiredTexts: ['기업 사이트 홈', '기업 운영 메뉴', '사업제휴', '제휴하기'],
     targets: [
-      { label: 'hero heading', selector: 'h1,h2', text: '기업 사이트 홈', minWidth: 140, minHeight: 18 },
+      { label: 'hero heading', selector: 'main#content-area h1', text: '기업 사이트 홈', minWidth: 140, minHeight: 18 },
       { label: 'operations menu', selector: 'h2,section,div', text: '기업 운영 메뉴', minWidth: 180, minHeight: 28 },
       { label: 'partnership entry', selector: '#content-area a,#content-area article,#content-area button', text: '사업제휴', minWidth: 90, minHeight: 38 },
     ],
@@ -41,7 +41,7 @@ const pageSpecs = [
     screenshotProbe: { label: 'business panorama', selector: '#product-business-panorama', minWidth: 280, minHeight: 180 },
     visualReadySelector: '#product-film-title',
     targets: [
-      { label: 'product heading', selector: 'h1', text: '제품소개', minWidth: 90, minHeight: 18 },
+      { label: 'product heading', selector: '#product-catalog-title', text: '제품소개', minWidth: 90, minHeight: 18 },
       { label: 'product catalog', selector: 'h1,h2,section,div,span,strong', text: 'PRODUCT CATALOG', minWidth: 120, minHeight: 18 },
       { label: 'purchase consultation', selector: 'a', text: '구매 상담 신청', minWidth: 110, minHeight: 36 },
     ],

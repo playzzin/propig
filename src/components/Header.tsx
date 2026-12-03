@@ -18,7 +18,6 @@ const ProfileButton = dynamic(
     () => import('./ProfileButton').then((module) => module.ProfileButton),
     { ssr: false },
 );
-const MemoNotificationBell = dynamic(() => import('./propig/memos/MemoNotificationBell'), { ssr: false });
 
 interface HeaderProps {
     siteName: string;
@@ -66,7 +65,7 @@ export default function Header({
 
     return (
         <>
-            <header id="header">
+            <header id="header" inert={isMobileSidebarOpen || undefined} aria-hidden={isMobileSidebarOpen || undefined}>
                 <div className="header-main">
                     <button
                         id="mobile-menu-toggle"
@@ -126,7 +125,6 @@ export default function Header({
                 </div>
 
                 <div className="header-actions">
-                    {currentUser && <MemoNotificationBell key={currentUser.uid} uid={currentUser.uid} />}
                     {currentUser ? (
                         <ProfileButton siteName={siteName} onOpenSiteSelection={openLogin} />
                     ) : (

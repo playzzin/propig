@@ -4,7 +4,7 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 const root = process.cwd();
-const fixture = { admin: { name: '격리 관리자', icon: 'shield', menu: [{ id: 'fixture-edit', text: '격리 메뉴', type: 'link', icon: 'globe', path: '/admin/menu-fixture' }], trash: [] }, corp: { name: '격리 기업', icon: 'building', menu: [], trash: [] } };
+const fixture = { admin: { name: '격리 관리자', icon: 'shield', menu: [{ id: 'fixture-edit', text: '격리 메뉴', type: 'link', icon: 'globe', path: '/admin/menu-fixture' }], trash: [] }, corp: { name: '격리 기업', icon: 'building', menu: [], trash: [] }, 'account-menu': { name: '우측 메뉴', icon: 'user', menu: [], trash: [] } };
 const stubs = {
  '@/contexts/AuthContext': `export const useAuth=()=>({loginWithGoogle:()=>{},isConfigured:true});`,
  '@/hooks/useCurrentUserAccess': `import {useSyncExternalStore} from 'react'; const subscribe=cb=>{window.addEventListener('fixture-role',cb);return()=>window.removeEventListener('fixture-role',cb)}; export function useCurrentUserAccess(){const role=useSyncExternalStore(subscribe,()=>window.__role);return {currentUser:window.__auth.currentUser, access:{role,permissions:{menuManagement:role==='admin'}},isLoading:false}}`,
@@ -30,7 +30,7 @@ const server = http.createServer(async(req,res)=>{
   if(fail){res.statusCode=403;return res.end(JSON.stringify({error:'격리 저장 거절'}))}
   stored=JSON.parse(body).sites;return res.end('{"ok":true}');
  }
- res.setHeader('Content-Type','text/html');res.end(`<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body><div id="root"></div><script>window.__sites=${JSON.stringify(fixture)};window.__role='admin';window.__auth={currentUser:{uid:'isolated-browser-user',getIdToken:async()=>'isolated-fixture-token'}};</script><script src="/bundle.js"></script></body></html>`);
+ res.setHeader('Content-Type','text/html');res.end(`<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body><div id="root"></div><script>window.__sites=${JSON.stringify(stored)};window.__role='admin';window.__auth={currentUser:{uid:'isolated-browser-user',getIdToken:async()=>'isolated-fixture-token'}};</script><script src="/bundle.js"></script></body></html>`);
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin=`http://127.0.0.1:${server.address().port}`;
@@ -42,11 +42,21 @@ try{
  await page.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin){external.push(route.request().url());return route.abort()}return route.continue()});
  await page.goto(origin,{waitUntil:'domcontentloaded'});
  await page.getByLabel('자동 저장',{exact:true}).uncheck();
+ const placement = page.getByLabel('메뉴 위치',{exact:true});
+ assert.equal(await placement.inputValue(),'left');
+ await page.getByRole('button',{name:'사이트모드 관리',exact:true}).click();
+ const siteName = page.locator('input[name="siteModeName"]');
+ await siteName.fill('편집 중인 사이트 이름');
+ await placement.selectOption('top');
+ assert.equal(await siteName.inputValue(),'편집 중인 사이트 이름');
+ await page.getByRole('button',{name:'사이트모드 닫기',exact:true}).click();
  await page.locator('.admin-menu-row-title').filter({hasText:'격리 메뉴'}).click();
  const input=page.locator('.admin-menu-inspector').getByRole('textbox',{name:'메뉴명',exact:true});
  await input.fill('첫 저장'); await page.getByRole('button',{name:'저장',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('.admin-menu-save-status')?.textContent?.includes('저장됨'));
  assert.equal(stored.admin.menu.find(x=>x.id==='fixture-edit').text,'첫 저장');
+ assert.equal(stored.admin.menuPlacement,'top');
+ assert.equal(stored.corp.menuPlacement,undefined);
  fail=true;await input.fill('실패해도 보존');await page.getByRole('button',{name:'저장',exact:true}).click();
  await page.getByRole('button',{name:'다시 저장',exact:true}).waitFor();
  assert.equal(await input.inputValue(),'실패해도 보존');assert.equal(stored.admin.menu.find(x=>x.id==='fixture-edit').text,'첫 저장');
@@ -65,8 +75,21 @@ try{
  await page.getByRole('button',{name:'저장',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('.admin-menu-save-status')?.textContent?.includes('저장됨'));
  assert.equal(stored.admin.menu.find(x=>x.id==='fixture-edit').text,'더 최신 B');
+ await page.getByRole('tab',{name:'격리 기업',exact:true}).click();
+ assert.equal(await placement.inputValue(),'top');
+ await placement.selectOption('left');
+ await page.getByRole('button',{name:'저장',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('.admin-menu-save-status')?.textContent?.includes('저장됨'));
+ assert.equal(stored.corp.menuPlacement,'left');
+ assert.equal(stored.admin.menuPlacement,'top');
+ await page.getByRole('tab',{name:'우측 메뉴',exact:true}).click();
+ assert.equal(await placement.count(),0);
+ await page.reload({waitUntil:'domcontentloaded'});
+ assert.equal(await placement.inputValue(),'top');
+ await page.getByRole('tab',{name:'격리 기업',exact:true}).click();
+ assert.equal(await placement.inputValue(),'left');
  const beforeRevoke=calls;await page.evaluate(()=>{window.__role='user';window.dispatchEvent(new Event('fixture-role'))});
  await page.getByText('통합 메뉴 관리 권한이 없습니다.',{exact:true}).waitFor();assert.equal(calls,beforeRevoke);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
- console.log('PASS actual admin page + service in isolated browser: save/failure/retry, edit-during-save, permission revocation, no external requests or pageerrors');
+ console.log('PASS actual admin page + service in isolated browser: per-site menu placement, save/failure/retry, edit-during-save, permission revocation, no external requests or pageerrors');
 }finally{await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

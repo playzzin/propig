@@ -21,7 +21,7 @@ internal sealed partial class NativeMemo
     private Border? editorFrame;
     private Button? archiveButton;
     private bool composing, completingComposition, creating, confirming, failed, recoveryOpen, refreshingEditor;
-    private bool accountPending, accountHasCopy, accountReadOnly, accountMissing;
+    private bool accountPending, accountHasCopy, accountReadOnly, accountMissing, accountRetained;
     private int compositionRevision;
     internal bool InputInProgress => composing || completingComposition;
 
@@ -39,7 +39,7 @@ internal sealed partial class NativeMemo
         creating = note == null;
         previous = draft = note ?? LocalMemo.New(target!.Id);
         savedComposition = reviewComposition = recovery;
-        accountReadOnly = account != null && (note?.IsArchived == true || note?.IsChecklist == true);
+        accountReadOnly = account != null && (note?.IsArchived == true || note?.IsChecklist == true || accountRetained);
         var panel = new DockPanel();
         var header = new WrapPanel { Children = { ActionButton("목록", openList) } };
         AddAccountActions(header);
@@ -161,6 +161,7 @@ internal sealed partial class NativeMemo
         var row = journal.AccountRevisions?.GetValueOrDefault(target.Id);
         accountPending = row?.Pending == true;
         accountHasCopy = row?.Base != null;
+        accountRetained = row?.Retained == true;
     }
 
     private void RefreshAccountEditor()
@@ -180,7 +181,7 @@ internal sealed partial class NativeMemo
             }
             if (draft == null) return;
             accountMissing = !creating && note == null;
-            accountReadOnly = accountMissing || note?.IsArchived == true || note?.IsChecklist == true;
+            accountReadOnly = accountMissing || note?.IsArchived == true || note?.IsChecklist == true || accountRetained;
             editor.IsReadOnly = accountReadOnly || reviewComposition != null;
             if (note != null)
             {
@@ -459,6 +460,7 @@ internal sealed partial class NativeMemo
             HasPending || CurrentComposition != savedComposition ? "이 PC에 저장 중…" :
             InputInProgress ? "조합 중 · 확정된 본문 저장됨" : creating ? "입력하면 이 PC에 저장" :
             accountPending ? "이 PC에 저장됨 · 계정 동기화 대기" : accountMissing ? "계정에서 이 메모가 삭제되었어요." :
+            accountRetained ? "리셋 전에 이 PC에 보관한 메모입니다." :
             accountReadOnly ? "메모장 전체에서 확인할 수 있어요." :
             accountHasCopy ? "이 PC와 계정에 저장됨" : "이 PC에 저장됨";
         PublishState(Split(draft.Content).Title, attention);

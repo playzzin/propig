@@ -40,7 +40,8 @@ async function resolveExecutablePath() {
 }
 
 async function measureTransition(page, href) {
-  const link = page.locator(`a[href="${href}"]`).first();
+  const scope = isDefaultCompanyCheck ? await revealCompanyNavigation(page) : page;
+  const link = scope.locator(`a[href="${href}"]`).first();
   await link.waitFor({ state: 'attached', timeout: 15_000 });
 
   const speculativeRequests = [];
@@ -78,6 +79,28 @@ async function measureTransition(page, href) {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
 
   return Math.round(performance.now() - startedAt);
+}
+
+async function revealCompanyNavigation(page) {
+  const toggle = page.locator('#mobile-menu-toggle');
+  if (await toggle.isVisible()) {
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+    await page.locator('#sidebar.mobile-open').waitFor({ state: 'visible' });
+  }
+
+  const navigation = page.locator('#sidebar');
+  const introduction = navigation.locator('a[href="/corp/company/introduction"]');
+  if (!(await introduction.isVisible())) {
+    const expand = navigation.getByRole('button', { name: '회사소개 하위 메뉴 펼치기', exact: true });
+    if (await expand.count()) {
+      await expand.click();
+    } else {
+      const group = navigation.getByRole('button', { name: '회사소개', exact: true });
+      if (await group.getAttribute('aria-expanded') === 'false') await group.click();
+    }
+    await introduction.waitFor({ state: 'visible' });
+  }
+  return navigation;
 }
 
 async function runViewport(browser, viewport) {
@@ -120,9 +143,10 @@ async function runViewport(browser, viewport) {
   }
 
   if (isDefaultCompanyCheck) {
+    const navigation = await revealCompanyNavigation(page);
     for (const href of routes) {
       assert.equal(
-        await page.locator(`#sidebar a[href="${href}"]`).count(),
+        await navigation.locator(`a[href="${href}"]`).count(),
         1,
         `${viewport.width}px company navigation is missing ${href}`,
       );

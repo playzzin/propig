@@ -25,7 +25,14 @@ internal sealed partial class MemoFirestore
         }
     }
 
-    internal async Task ListenAsync(Cursor cursor, Action<IReadOnlyDictionary<string, LocalMemo?>?, DateTimeOffset> receive,
+    internal Task ListenAsync(Cursor cursor, Action<IReadOnlyDictionary<string, LocalMemo?>?, DateTimeOffset> receive,
+        CancellationToken cancel) => ListenAsync(cursor, (notes, time) =>
+        {
+            receive(notes, time);
+            return Task.CompletedTask;
+        }, cancel);
+
+    internal async Task ListenAsync(Cursor cursor, Func<IReadOnlyDictionary<string, LocalMemo?>?, DateTimeOffset, Task> receive,
         CancellationToken cancel)
     {
         void Check()
@@ -104,8 +111,8 @@ internal sealed partial class MemoFirestore
                 if (!current || state.ReadTime == null) continue;
 
                 // Only publish at a consistent snapshot. The cursor reflects exactly what was saved.
-                if (initial || changed) receive(documents, new DateTimeOffset(state.ReadTime.ToDateTime()));
-                else receive(null, new DateTimeOffset(state.ReadTime.ToDateTime()));
+                await receive(initial || changed ? documents : null, new DateTimeOffset(state.ReadTime.ToDateTime()));
+                Check();
                 if (changed || initial) cursor.Notes = new(documents, StringComparer.Ordinal);
                 cursor.Token = state.ResumeToken;
                 cursor.ReadTime = state.ReadTime;
