@@ -15,7 +15,7 @@ import styles from '../ManageShell.module.css';
 
 const detailHref = (device: DeviceRecord) => `/propig/manage/devices/detail?id=${device.id}`;
 
-function issueText(issue: WidgetCopyIssue, kinds: Record<string, string>): string {
+export function issueText(issue: WidgetCopyIssue, kinds: Record<string, string>): string {
   switch (issue.kind) {
     case 'device-stale': return `기기가 3일 넘게 연결되지 않아 위젯 사본 ${issue.count}개가 실제와 다를 수 있습니다.`;
     case 'count-mismatch': return `기기가 보고한 위젯 수(${issue.reported})와 올라온 사본 수(${issue.copies})가 다릅니다. 다음 동기화 때 맞춰집니다.`;

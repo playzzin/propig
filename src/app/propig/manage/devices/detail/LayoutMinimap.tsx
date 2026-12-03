@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { Lock } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from 'lucide-react';
 import type { ChangeRequestRecord, WidgetChanges } from '@/lib/geuttunChangeRequests';
 import {
   REQUEST_STATUS_LABELS,
@@ -16,8 +16,9 @@ import {
   type WidgetPlacement,
 } from '@/lib/geuttunControl';
 import type { DeviceDisplay, DeviceRect, DeviceWidgetRecord } from '@/lib/geuttunDevices';
-import { RequestStatus, isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
+import { isOpen, sendWidgetRequest, submitErrorText } from '../../controlUi';
 import { widgetLabels } from '../deviceUi';
+import { placementText } from './widgetUi';
 import styles from '../../Control.module.css';
 
 /**
@@ -38,9 +39,6 @@ function svgPoint(svg: SVGSVGElement, clientX: number, clientY: number) {
   const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
   return { x: point.x, y: point.y };
 }
-
-const placementText = (placement: WidgetPlacement) =>
-  `${placement.monitor ?? '가상 데스크톱'} · ${Math.round(placement.x)}, ${Math.round(placement.y)} · ${Math.round(placement.width)} × ${Math.round(placement.height)}`;
 
 export interface LayoutMinimapProps {
   uid: string;
@@ -64,6 +62,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
   const [draft, setDraft] = useState<Draft | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [fine, setFine] = useState(false);
 
   const layout = useMemo(() => buildMinimapLayout(displays, widgets.map(placementOf)), [displays, widgets]);
   const knownMonitors = useMemo(() => new Set(displays.map(display => display.name)), [displays]);
@@ -178,19 +177,24 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       setMessage({ text: '편집을 취소했습니다.', error: false });
       return;
     }
+    if (nudge(entry, event.key, event.shiftKey, event.altKey ? 1 : 10)) event.preventDefault();
+  }
+
+  /** One arrow step (Shift: resize) on the draft, from the keyboard or the on-screen pad. */
+  function nudge(entry: (typeof entries)[number], key: string, shift: boolean, step: number): boolean {
     const session: Session = draft?.id === entry.widget.id ? draft : { version: entry.widget.version, values: {} };
     // Each step starts from what is shown now, including values another tab sent meanwhile.
     const shown = shownDraft(entry, session);
-    const next = nudgePlacement(shown, event.key, event.shiftKey, event.altKey ? 1 : 10);
-    if (!next) return;
-    event.preventDefault();
+    const next = nudgePlacement(shown, key, shift, step);
+    if (!next) return false;
     onSelect(entry.widget.id);
     if (!entry.editable) {
       setMessage({ text: blockedText(entry), error: false });
-      return;
+      return true;
     }
     setDraft({ id: entry.widget.id, version: session.version, values: { ...session.values, ...changedAxes(shown, next) } });
     setMessage({ text: `${entry.name} 초안: ${placementText(next)}. Enter로 요청을 보내고 Esc로 취소합니다.`, error: false });
+    return true;
   }
 
   const selectedEntry = entries.find(entry => entry.widget.id === selectedId) ?? null;
@@ -237,6 +241,7 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
             return (
               <g
                 key={entry.widget.id}
+                data-widget-id={entry.widget.id}
                 className={styles.widgetShape}
                 data-selected={selected || undefined}
                 data-locked={!entry.editable || undefined}
@@ -267,6 +272,10 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
                     onPointerDown={event => onPointerDown(event, entry, 'move')}
                   />
                 ) : null}
+                {status && status !== 'applied' && status !== 'replaced' ? (
+                  <circle className={styles.statusDot} data-status={status} aria-hidden="true"
+                    cx={actual.x + actual.width} cy={actual.y} r={unit * 0.9} />
+                ) : null}
                 {selected && entry.editable ? (() => {
                   const base = target ?? actual;
                   return (
@@ -284,9 +293,11 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
         </svg>
       </div>
       <p className={styles.legend} aria-hidden="true">
-        <span><i data-kind="copy" /> 기기 사본</span>
-        <span><i data-kind="pending" /> 요청한 위치</span>
+        <span><i data-kind="copy" /> 지금 위치</span>
+        <span><i data-kind="pending" /> 요청 보낸 위치</span>
         <span><i data-kind="draft" /> 편집 중</span>
+        <span><b data-status="pending" /> 기기 대기</span>
+        <span><b data-status="rejected" /> 확인 필요</span>
       </p>
       {draftEntry && draft ? (
         <div className={styles.draftBar}>
@@ -298,20 +309,44 @@ export default function LayoutMinimap({ uid, deviceId, widgets, displays, latest
       <p className={`${styles.message} ${message?.error ? styles.error : ''}`} role={message?.error ? 'alert' : 'status'} aria-live="polite">
         {sending ? '요청을 보내는 중…' : message?.text ?? ''}
       </p>
-      <ul className={styles.widgetList} aria-label="위젯과 요청 상태">
-        {entries.map(entry => (
-          <li key={entry.widget.id}>
-            <button type="button" className={styles.widgetRow} aria-pressed={entry.widget.id === selectedId} onClick={() => onSelect(entry.widget.id)}>
-              <span className={styles.widgetRowName}>
-                {entry.widget.locked ? <Lock size={14} aria-label="잠김" /> : null}
-                {entry.name}
-              </span>
-              <span className={styles.widgetRowMeta}>{placementText(placementOf(entry.widget))}</span>
-            </button>
-            {entry.request ? <RequestStatus request={entry.request} now={now} /> : <span className={styles.widgetRowMeta}>요청 없음</span>}
-          </li>
-        ))}
-      </ul>
+      {selectedEntry ? (
+        <div className={styles.padWrap}>
+          <p className={styles.selectedLine}>
+            <span className={styles.selectedLabel}>선택한 위젯</span>
+            <strong>{selectedEntry.name}</strong>
+            <span>{placementText(draft?.id === selectedEntry.widget.id ? shownDraft(selectedEntry, draft) : effective(selectedEntry))}</span>
+          </p>
+          {selectedEntry.editable ? (
+            <div className={styles.pad} role="group" aria-label={`${selectedEntry.name} 위치와 크기 조절`}>
+              <div className={styles.padGroup}>
+                <span className={styles.padTitle}>옮기기</span>
+                <div className={styles.dpad}>
+                  <button type="button" className={styles.padButton} data-dir="up" aria-label="위로" onClick={() => nudge(selectedEntry, 'ArrowUp', false, fine ? 1 : 10)}><ArrowUp size={16} aria-hidden="true" /></button>
+                  <button type="button" className={styles.padButton} data-dir="left" aria-label="왼쪽으로" onClick={() => nudge(selectedEntry, 'ArrowLeft', false, fine ? 1 : 10)}><ArrowLeft size={16} aria-hidden="true" /></button>
+                  <button type="button" className={styles.padButton} data-dir="right" aria-label="오른쪽으로" onClick={() => nudge(selectedEntry, 'ArrowRight', false, fine ? 1 : 10)}><ArrowRight size={16} aria-hidden="true" /></button>
+                  <button type="button" className={styles.padButton} data-dir="down" aria-label="아래로" onClick={() => nudge(selectedEntry, 'ArrowDown', false, fine ? 1 : 10)}><ArrowDown size={16} aria-hidden="true" /></button>
+                </div>
+              </div>
+              <div className={styles.padGroup}>
+                <span className={styles.padTitle}>크기</span>
+                <div className={styles.sizeButtons}>
+                  <button type="button" className={styles.padButton} onClick={() => nudge(selectedEntry, 'ArrowLeft', true, fine ? 1 : 10)}>너비 −</button>
+                  <button type="button" className={styles.padButton} onClick={() => nudge(selectedEntry, 'ArrowRight', true, fine ? 1 : 10)}>너비 +</button>
+                  <button type="button" className={styles.padButton} onClick={() => nudge(selectedEntry, 'ArrowUp', true, fine ? 1 : 10)}>높이 −</button>
+                  <button type="button" className={styles.padButton} onClick={() => nudge(selectedEntry, 'ArrowDown', true, fine ? 1 : 10)}>높이 +</button>
+                </div>
+              </div>
+              <label className={styles.fineToggle}>
+                <input type="checkbox" checked={fine} onChange={event => setFine(event.target.checked)} /> 1px씩 세밀하게
+              </label>
+            </div>
+          ) : null}
+          <p className={styles.keys}>
+            키보드: 미니맵의 위젯을 고른 뒤 <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 10px 이동 · <kbd>Alt</kbd>와 함께 1px ·{' '}
+            <kbd>Shift</kbd>와 함께 크기 · <kbd>Enter</kbd> 요청 보내기 · <kbd>Esc</kbd> 취소
+          </p>
+        </div>
+      ) : null}
       {selectedEntry && !selectedEntry.editable ? <p className={styles.note}>{blockedText(selectedEntry)}</p> : null}
     </div>
   );

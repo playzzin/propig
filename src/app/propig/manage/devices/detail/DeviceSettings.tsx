@@ -53,6 +53,8 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
   const chosen = resolveGeuttunTheme({ device: { theme: (theme || null) as GeuttunThemeId | null, accent: accent || null }, account: accountTheme });
   const allowed = accentsForTheme(chosen.theme);
   const accountName = accountTheme?.theme ? themeLabels[accountTheme.theme] : `${themeLabels[current.theme]}(그뚠 기본)`;
+  const accountResolved = resolveGeuttunTheme({ account: accountTheme });
+  const choiceText = (themeId: GeuttunThemeId, accentId: string | null) => `${themeLabels[themeId]} · ${accentId ? accentLabels[accentId] ?? accentId : '테마 기본색'}`;
 
   /**
    * Changing the theme only changes the theme. If the accent shown is not allowed by the new theme,
@@ -65,7 +67,7 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
     touch('theme');
     const nextTheme = resolveGeuttunTheme({ device: { theme: (next || null) as GeuttunThemeId | null }, account: accountTheme }).theme;
     setAccentNote(accent && !accentsForTheme(nextTheme).includes(accent)
-      ? `${accentLabels[accent] ?? accent} 강조색은 ${themeLabels[nextTheme]} 테마에서 쓸 수 없습니다. 보낼 때 기기의 최신 강조색이 이 테마에 맞지 않으면 상속으로 돌아가고, 맞으면 그대로 둡니다.`
+      ? `${accentLabels[accent] ?? accent} 강조색은 ${themeLabels[nextTheme]} 테마에서 쓸 수 없습니다. 보낼 때 기기의 최신 강조색이 이 테마에 맞지 않으면 계정 기본값으로 돌아가고, 맞으면 그대로 둡니다.`
       : null);
   }
 
@@ -110,6 +112,20 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
 
   return (
     <form className={styles.optionsForm} onSubmit={submit}>
+      <ol className={styles.themeChain} aria-label="테마가 정해지는 순서: 계정 기본값, 이 기기, 위젯">
+        <li data-active={current.themeSource === 'account' || current.themeSource === 'default' || undefined}>
+          <span>계정 기본값</span>
+          <strong>{choiceText(accountResolved.theme, accountResolved.accent)}</strong>
+        </li>
+        <li data-active={current.themeSource === 'device' || undefined}>
+          <span>이 기기</span>
+          <strong>{device.theme.theme || device.theme.accent ? choiceText(current.theme, current.accent) : '계정 기본값 따름'}</strong>
+        </li>
+        <li>
+          <span>각 위젯</span>
+          <strong>위젯 옵션에서 따로 정하지 않으면 기기 테마</strong>
+        </li>
+      </ol>
       <p className={styles.note}>
         지금: 테마 <strong>{themeLabels[current.theme]}</strong>({SOURCE_TEXT[current.themeSource]}) · 강조색 <strong>{current.accent ? accentLabels[current.accent] ?? current.accent : '테마 기본'}</strong>
         ({SOURCE_TEXT[current.accentSource]}).
@@ -119,20 +135,20 @@ export function DeviceThemeForm({ uid, device, request, slotRequest, accountThem
         <label className={styles.field}>
           기기 테마
           <select className={styles.input} value={theme} onChange={event => chooseTheme(event.target.value)}>
-            <option value="">상속 — 계정 기본값({accountName})</option>
+            <option value="">계정 기본값 따르기 ({accountName})</option>
             {GEUTTUN_THEME_IDS.map(id => <option key={id} value={id}>{themeLabels[id]}</option>)}
           </select>
         </label>
         <label className={styles.field}>
           강조색
           <select className={styles.input} value={allowed.includes(accent) ? accent : ''} onChange={event => { setAccent(event.target.value); touch('accent'); setAccentNote(null); }}>
-            <option value="">상속</option>
+            <option value="">계정 기본값 따르기</option>
             {allowed.map(id => <option key={id} value={id}>{accentLabels[id] ?? id}</option>)}
           </select>
         </label>
       </div>
       {accentNote ? <p className={styles.note} role="status">{accentNote}</p> : null}
-      <p className={styles.note}>‘상속’은 요청에서 null로 보내며, 기기는 덮어쓰기를 지우고 계정 기본값을 따릅니다.</p>
+      <p className={styles.note}>‘계정 기본값 따르기’를 고르면 이 기기만의 테마를 지우고 계정 기본 테마를 따릅니다. 계정 기본 테마는 ‘테마’ 탭에서 바꿉니다.</p>
       <div className={styles.actions}>
         <button type="submit" className={`${styles.button} ${styles.primary}`} disabled={sending || open?.status === 'applying'}>{sending ? '보내는 중…' : '기기 테마 요청 보내기'}</button>
         {request ? <RequestStatus request={request} now={now} /> : null}
