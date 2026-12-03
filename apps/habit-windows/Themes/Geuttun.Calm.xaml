@@ -51,6 +51,22 @@
     <SolidColorBrush x:Key="GeuttunBrushDangerSoft" Color="{StaticResource GeuttunColorDangerSoft}" />
     <Color x:Key="GeuttunColorInfo">#FF8FB8FF</Color>
     <SolidColorBrush x:Key="GeuttunBrushInfo" Color="{StaticResource GeuttunColorInfo}" />
+    <Color x:Key="GeuttunColorStatusApplied">#FF42D392</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusApplied" Color="{StaticResource GeuttunColorStatusApplied}" />
+    <Color x:Key="GeuttunColorStatusAppliedSoft">#FF1B3A3A</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusAppliedSoft" Color="{StaticResource GeuttunColorStatusAppliedSoft}" />
+    <Color x:Key="GeuttunColorStatusPending">#FF8FB8FF</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusPending" Color="{StaticResource GeuttunColorStatusPending}" />
+    <Color x:Key="GeuttunColorStatusPendingSoft">#FF27364B</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusPendingSoft" Color="{StaticResource GeuttunColorStatusPendingSoft}" />
+    <Color x:Key="GeuttunColorStatusAttention">#FFFFAD6B</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusAttention" Color="{StaticResource GeuttunColorStatusAttention}" />
+    <Color x:Key="GeuttunColorStatusAttentionSoft">#FF393434</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusAttentionSoft" Color="{StaticResource GeuttunColorStatusAttentionSoft}" />
+    <Color x:Key="GeuttunColorStatusError">#FFFF8F8F</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusError" Color="{StaticResource GeuttunColorStatusError}" />
+    <Color x:Key="GeuttunColorStatusErrorSoft">#FF392F39</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusErrorSoft" Color="{StaticResource GeuttunColorStatusErrorSoft}" />
     <Color x:Key="GeuttunColorChart1">#FF42D392</Color>
     <SolidColorBrush x:Key="GeuttunBrushChart1" Color="{StaticResource GeuttunColorChart1}" />
     <Color x:Key="GeuttunColorChart2">#FF60A5FA</Color>

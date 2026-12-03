@@ -29,6 +29,7 @@ import com.propig.app.widget.MarketLogic
 import com.propig.app.widget.MarketSnapshot
 import com.propig.app.widget.WatchItem
 import com.propig.app.widget.MemoNote
+import com.propig.app.widget.PendingAction
 import com.propig.app.widget.RetiredWidgets
 import com.propig.app.widget.TodoTask
 import com.propig.app.widget.Weather
@@ -282,6 +283,49 @@ class GeuttunWidgetHostTest {
     }
 
     /**
+     * 그뚠 공통 규칙의 상태 표시(docs/geuttun-design-rules.md): a memo line waiting to be saved is 반영 중 (저장 대기, blue
+     * with the sync icon), and cached reads are 확인 필요 (오프라인, orange with the alert icon). Captured at 2×1, where the
+     * status is a short line under the content, and at 4×2 (status-*).
+     */
+    @Test fun capturesStatusAtSmallAndWide() {
+        val theme = InstrumentationRegistry.getArguments().getString("theme", "light")
+        val out = File(context.filesDir, "widget-shots").apply { mkdirs() }
+        val store = WidgetStore(context)
+        val sizes = linkedMapOf("2x1" to (110 to 48), "4x2" to (250 to 110))
+        fun shoot(kind: WidgetKind, name: String, text: String) {
+            for ((label, size) in sizes) {
+                val view = bind(kind, size.first, size.second)
+                waitForText(view, text)
+                SystemClock.sleep(300)
+                val file = File(out, "$theme-status-$name-$label.png")
+                capture(view, file)
+                assertTrue("saved ${file.name}", file.length() > 0)
+                instrumentation.runOnMainSync { mount.removeView(view) }
+                host.deleteAppWidgetId(view.appWidgetId)
+            }
+        }
+        // The write fails like a dropped network, so the line stays queued (store.flush retries it later).
+        fixture.holdWrites = true
+        store.enqueue(PendingAction("status-memo", "widget-qa", PendingAction.MEMO_APPEND, "m1", today, text = "우유 더 사기"))
+        try {
+            shoot(WidgetKind.MEMO, "memo-pending", "저장 대기")
+        } finally {
+            store.remove("status-memo")
+            fixture.holdWrites = false
+        }
+        fixture.cachedReads = true
+        val now = System.currentTimeMillis()
+        store.putEntry("todo", CacheEntry("widget-qa", now, true, null, JSONObject().put("tasks", JSONArray(fixture.tasks.map { it.toJson() }))))
+        store.putEntry("habit", CacheEntry("widget-qa", now, true, null, fixture.habits.toJson()))
+        try {
+            shoot(WidgetKind.TODO, "todo-offline", "오프라인")
+            shoot(WidgetKind.SUMMARY, "summary-offline", "오프라인")
+        } finally {
+            fixture.cachedReads = false
+        }
+    }
+
+    /**
      * 관심 종목 with mock quotes. A `market` push re-reads only the watch list (the new stock has no quote until the app
      * fetches one); then the states are captured at 4x2: no quote yet, failed, stale on a closed market, a failed
      * refresh over earlier quotes, and signed out. The widget clock is a fixed Saturday so 장 마감 is deterministic.
@@ -503,6 +547,10 @@ class GeuttunWidgetHostTest {
         var watchlistRevision = 0L
         /** The list read fails like a dropped network. */
         var offline = false
+        /** To-do, habit and memo reads come from the device cache (the widget is offline). */
+        var cachedReads = false
+        /** Queued writes fail like a dropped network and stay in the queue. */
+        var holdWrites = false
 
         companion object {
             fun create(today: String, now: Long) = Fixture(
@@ -526,9 +574,9 @@ class GeuttunWidgetHostTest {
 
     /** Fixture data source: no network or Firebase; writes are recorded and applied to the fixture. */
     private class FixtureSource(private val data: Fixture, private val writes: MutableList<String>) : WidgetDataSource {
-        override suspend fun todos(uid: String) = Fetched(data.tasks, false)
-        override suspend fun habits(uid: String, date: String) = Fetched(data.habits, false)
-        override suspend fun memos(uid: String) = Fetched(data.memos, false)
+        override suspend fun todos(uid: String) = Fetched(data.tasks, data.cachedReads)
+        override suspend fun habits(uid: String, date: String) = Fetched(data.habits, data.cachedReads)
+        override suspend fun memos(uid: String) = Fetched(data.memos, data.cachedReads)
         override suspend fun weather(uid: String, now: Long) = Fetched(data.weather, false)
         override suspend fun marketWatchlist(uid: String): Fetched<MarketList> {
             if (data.offline) throw java.io.IOException("offline")
@@ -541,6 +589,9 @@ class GeuttunWidgetHostTest {
         }
         override suspend fun createTodo(uid: String, taskId: String, title: String, date: String) { writes += "add:$title" }
         override suspend fun setHabitChecked(uid: String, date: String, habitId: String, checked: Boolean) { writes += "habit:$habitId:$checked" }
-        override suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String) { writes += "memo:$memoId:$line" }
+        override suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String) {
+            if (data.holdWrites) throw java.io.IOException("offline")
+            writes += "memo:$memoId:$line"
+        }
     }
 }
