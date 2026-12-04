@@ -30,6 +30,15 @@ interface WidgetDataSource {
      * resets keep the default.
      */
     suspend fun geuttunResetAt(uid: String): Long? = null
+
+    /**
+     * Before a write that failed permanently is dropped (WidgetRepository.flush): records the queue entry [actionId] as
+     * dropped (receipt kind `dropped`, stamped with the pinned generation) and answers whether the server accepted it.
+     * The server refuses it while a deletion of this account's 그뚠 data runs (its lock) or when the generation is no
+     * longer the current one. Throws when the server cannot be reached. Test sources that do not model deletions keep
+     * the default.
+     */
+    suspend fun markDropped(uid: String, actionId: String): Boolean = true
 }
 
 /** One of our own deadlines passed. Unlike a cancelled job this is retried later like any network error. */

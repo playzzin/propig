@@ -145,8 +145,9 @@ const authLookup = () => new Promise((resolve, reject) => {
 // ------------------------------------------------------------------------------------------------ data
 
 const documents = `projects/${project}/databases/pppp/documents`;
+/** A memo like the real samples: a title line and a body, 149 or 150 characters in all. */
 function memoContent(index) {
-  return `메모 ${index}\n` + '오늘 할 일과 생각을 적어 둔 메모입니다. '.repeat(6);
+  return (`메모 ${index}\n` + '오늘 할 일과 생각을 적어 둔 메모입니다. '.repeat(8)).slice(0, 149 + (index % 2));
 }
 function firestoreNote(index, now) {
   return {
@@ -267,8 +268,6 @@ async function openList(account, memos, cached) {
   storage.clear();
   if (cached) {
     storage.set(`sticky_notes:v1:${account}`, JSON.stringify({ version: 1, notes: memos }));
-    // What the app left from the last sign-in on this device (src/utils/lastAccountHint.ts in the version that has it).
-    storage.set('propig-last-account:v1', account);
   }
   const db = device(account);
   const { useStickyNotes } = loadHookModule(db);
@@ -276,9 +275,7 @@ async function openList(account, memos, cached) {
   let firstShown = null;
   const started = performance.now();
   function Page() {
-    // 49ac6cd passed the remembered account here to show its copy before Auth answered (withdrawn: Codex review);
-    // later versions ignore the option and show memos only once Auth confirmed the session.
-    api = useStickyNotes({ previewOwner: bench.loading ? storage.get('propig-last-account:v1') ?? null : null });
+    api = useStickyNotes();
     if (firstShown === null && api.notes.length >= memos.length) firstShown = performance.now();
     return null;
   }

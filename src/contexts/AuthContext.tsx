@@ -23,7 +23,6 @@ import { persistedSessionAtStart } from '../firebase/sessionSnapshot';
 import { noteAuthState, noteDeletionHandledHere, startDeviceAccountWatch } from '@/app/propig/_lib/deviceAccountWatch';
 import { isDesktopWorkspaceRoute, isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
 import { DeviceAccountNotices } from '@/components/DeviceAccountNotices';
-import { rememberLastAccount } from '@/utils/lastAccountHint';
 
 // Read before the SDK's start-up reload can drop it: a deleted account's persisted session (docs/account-deletion-device-contract.md).
 const watchDeviceAccounts = typeof window !== 'undefined' && !isWindowsDashboard && !isDesktopWorkspaceRoute(window.location.pathname);
@@ -189,8 +188,6 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           void syncMobileWidgetAccount(user?.uid ?? null);
           syncAndroidDevice(user?.uid ?? null);
           noteAuthState(user);
-          // The memo list shows this account's local copy while the next start's Auth check runs (lastAccountHint).
-          rememberLastAccount(user?.uid ?? null);
           window.clearTimeout(bootstrapTimeout);
           setCurrentUser(user);
           setError(null);

@@ -328,12 +328,21 @@ object WidgetRepository {
                 WidgetUpdater.update(app, WidgetKind.entries.toSet())
                 return false
             } catch (error: PermanentWidgetError) {
-                // A write that can never succeed is dropped, unless a reset caused it: 그뚠 데이터만 지우기 may remove the
-                // memo or task after the write's transaction read the generation. Such an edit is from before the reset
-                // and is held like any other (never sent, never deleted without the user's answer). An unreadable
-                // generation keeps it queued for the next flush.
-                val resetAt = try {
-                    source.geuttunResetAt(uid)
+                // A write that can never succeed is dropped only when its cause is known not to be a deletion of 그뚠
+                // data. A deletion removes the memo or task first and writes the reset generation only when it ends
+                // (functions/src/accountDeletion.ts complete), so while it runs the generation is still the old one and
+                // the server refuses this account's 그뚠 writes (its lock). In this order:
+                // 1. markDropped: a receipt write the server refuses while any deletion of this account's data runs;
+                // 2. the generation: a reset newer than the edit holds it like every edit from before a reset (never
+                //    sent, never deleted without the user's answer);
+                // 3. refused without a newer generation (a deletion running, or a cause not settled yet), or either
+                //    unreadable: the edit stays queued and is tried again later;
+                // 4. accepted without a newer generation: no deletion ran, the item is gone or never takes the edit
+                //    (deleted elsewhere, too long): dropped and shown as 저장하지 못했어요.
+                // A deletion that ended between 1 and 2 is seen in 2.
+                val (writable, resetAt) = try {
+                    val accepted = withContext(ResetGuard(action.resetGen)) { source.markDropped(uid, action.id) }
+                    accepted to source.geuttunResetAt(uid)
                 } catch (failed: CancellationException) {
                     throw failed
                 } catch (failed: Exception) {
@@ -345,6 +354,11 @@ object WidgetRepository {
                     try { store.dropBeforeReset(uid, resetAt!!) } catch (failed: WidgetStore.StoreWriteFailed) { return true }
                     WidgetUpdater.update(app, WidgetKind.entries.toSet())
                     return false
+                }
+                if (!writable) {
+                    store.replace(action.copy(attempts = action.attempts + 1))
+                    retry = true
+                    break
                 }
                 store.remove(action.id)
                 store.putNotice(action.scope, uid, SAVE_ERROR, WidgetGraph.clock())

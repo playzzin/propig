@@ -27,7 +27,6 @@ import { MAX_MEMO_LENGTH, normalizeSmartMemoPatch } from '@/utils/smartMemo';
 import { assertPageGenerationInTx, geuttunResetPath } from '@/app/propig/_lib/geuttunResetGuard';
 import { setDeviceLocal } from '@/app/propig/_lib/geuttunLocalData';
 import { rewriteId, writeGeneration } from '@/app/propig/_lib/geuttunWriteGuard';
-import { watchAccountElsewhere } from '@/utils/lastAccountHint';
 import {
     createId,
     clamp,
@@ -244,20 +243,8 @@ const serializeNoteWrite = (uid: string, id: string, operation: () => Promise<vo
     return next;
 };
 
-const NO_NOTES: StickyNote[] = [];
-
 export function useStickyNotes() {
     const { currentUser } = useAuth();
-    // Another tab signed out or switched accounts: this tab's Firebase Auth learns it only at its next check, so the
-    // account's memos are hidden from the storage event on (lastAccountHint, docs/memo-performance.md 4.1).
-    // Tied to this tab's auth state: a new sign-in here (a new user object) shows its memos again.
-    const [signedOutElsewhere, setSignedOutElsewhere] = useState<object | null>(null);
-    useEffect(() => {
-        if (!currentUser) return;
-        const user = currentUser;
-        return watchAccountElsewhere(user.uid, (stillSignedIn) => setSignedOutElsewhere(stillSignedIn ? null : user));
-    }, [currentUser]);
-    const hidden = !!currentUser && signedOutElsewhere === currentUser;
 
     const [notes, setNotesState] = useState<StickyNote[]>([]);
     const [tagColors, setTagColors] = useState<Record<string, StickyNoteColor>>({});
@@ -760,8 +747,7 @@ export function useStickyNotes() {
     }, [currentUser?.uid, flushFirestoreWrites]);
 
     return {
-        notes: hidden ? NO_NOTES : notes,
-        hidden,
+        notes,
         storageError,
         createNote,
         updateNote,

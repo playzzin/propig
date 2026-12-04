@@ -161,7 +161,9 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
         val pinned = coroutineContext[ResetGuard]
         db.runTransaction { transaction ->
             guardReset(transaction, uid, pinned)
-            if (transaction.get(receipt).exists()) return@runTransaction null
+            // A receipt of kind [DROPPED] is only markDropped's probe: this entry was never applied.
+            val applied = transaction.get(receipt)
+            if (applied.exists() && applied.getString("kind") != DROPPED) return@runTransaction null
             val snapshot = transaction.get(ref)
             if (!snapshot.exists()) throw PermanentWidgetError("메모가 삭제되었습니다.")
             if (snapshot.getString("memoType") == "checklist" || snapshot.getBoolean("isArchived") == true) {
@@ -172,6 +174,23 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
             transaction.set(receipt, mapOf("kind" to "memo-append", "at" to FieldValue.serverTimestamp()) + stamp(pinned))
             null
         }.await()
+    }
+
+    override suspend fun markDropped(uid: String, actionId: String): Boolean {
+        val receipt = user(uid).collection(RECEIPTS).document(actionId)
+        val pinned = coroutineContext[ResetGuard]
+        return try {
+            // A transaction, not a set: it needs the server now and never waits in the SDK's offline queue.
+            timed(WRITE_TIMEOUT) {
+                db.runTransaction { transaction ->
+                    transaction.set(receipt, mapOf("kind" to DROPPED, "at" to FieldValue.serverTimestamp()) + stamp(pinned))
+                    null
+                }.await()
+            }
+            true
+        } catch (error: FirebaseFirestoreException) {
+            if (error.code == Code.PERMISSION_DENIED) false else throw error
+        }
     }
 
     private fun workspace(uid: String) = user(uid).collection("habitTracker").document("workspace")
@@ -214,6 +233,8 @@ class FirestoreWidgetSource(private val context: Context) : WidgetDataSource {
         const val DATABASE = "pppp"
         /** `users/{uid}/geuttunWidgetReceipts/{actionId}`: applied widget memo appends (kind and time only). */
         const val RECEIPTS = "geuttunWidgetReceipts"
+        /** Receipt kind of [markDropped]: the entry was dropped, not applied. */
+        const val DROPPED = "dropped"
         private const val READ_TIMEOUT = 20_000L
         private const val WRITE_TIMEOUT = 20_000L
         private val PERMANENT = setOf(Code.PERMISSION_DENIED, Code.NOT_FOUND, Code.INVALID_ARGUMENT, Code.OUT_OF_RANGE, Code.FAILED_PRECONDITION)

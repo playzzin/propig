@@ -61,6 +61,23 @@ class FakeSource : WidgetDataSource {
     var memosFromCache = false
     /** Runs right after a write's transaction read the reset generation (another device acting in between). */
     var afterGuard: (() -> Unit)? = null
+    /**
+     * A deletion of this account's 그뚠 data is running (accountDeletionLocks): the server refuses every 그뚠 write
+     * (PERMISSION_DENIED, a PermanentWidgetError here) and the reset generation is still the old one until it ends.
+     */
+    var deletionRunning = false
+    /** Queue entries markDropped recorded (receipts of kind `dropped`). */
+    val dropped = mutableListOf<String>()
+
+    private fun locked() { if (deletionRunning) throw PermanentWidgetError("PERMISSION_DENIED") }
+
+    override suspend fun markDropped(uid: String, actionId: String): Boolean {
+        network()
+        val pinned = kotlin.coroutines.coroutineContext[ResetGuard]
+        if (deletionRunning || PendingAction.predates(pinned?.pinned, resetAt)) return false
+        dropped += actionId
+        return true
+    }
 
     private suspend fun slow() {
         val wait = writeDelay
@@ -97,6 +114,7 @@ class FakeSource : WidgetDataSource {
         network()
         slow()
         guard()
+        locked()
         if (taskId in missing) throw PermanentWidgetError("deleted")
         writes += "todo:$taskId:$dateKey:$done"
         tasks.replaceAll { if (it.id == taskId) it.copy(completed = if (done) it.completed + dateKey else it.completed - dateKey) else it }
@@ -122,6 +140,7 @@ class FakeSource : WidgetDataSource {
         guard()
         afterGuard?.invoke()
         if (actionId in receipts) return reply() // same queue entry: already applied
+        locked()
         if (memoId in missing) throw PermanentWidgetError("메모가 삭제되었습니다.")
         writes += "memo:$memoId:$line"
         memos.replaceAll { if (it.id == memoId) it.copy(content = WidgetLogic.appendLine(it.content, line)!!) else it }
@@ -167,6 +186,7 @@ object TestGraph {
         source.resetAt = null
         source.reads.clear(); source.resetReadDelay = 0; source.memosForRead = null
         source.memosGate = null; source.memosFromCache = false; source.afterGuard = null
+        source.deletionRunning = false; source.dropped.clear()
         source.afterWrite = null
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }

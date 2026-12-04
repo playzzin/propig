@@ -168,5 +168,68 @@ class MemoSpeedTest {
         assertTrue(store.held("uid-a").isEmpty())
         assertTrue(store.pending("uid-a").isEmpty())
         assertEquals(WidgetRepository.SAVE_ERROR, store.notice("memo", "uid-a", TestGraph.NOW))
+        assertEquals("recorded as dropped only after the server accepted it", 1, source.dropped.size)
+    }
+
+    /**
+     * Codex review of ef9d0bd (develop too): 그뚠 데이터만 지우기 removes the memo first and writes the reset generation
+     * only when it ends. In between the generation is still the old one (or none): the line must not be dropped then,
+     * and once the deletion ends with its generation it is held for the user's answer.
+     */
+    @Test fun aMemoRemovedWhileADeletionRunsStaysQueuedAndIsHeldWhenItEnds() = runTest {
+        source.memos += MemoNote("m1", "장보기", true, false, 1)
+        store.enqueue(PendingAction(WidgetStore.newId(), "uid-a", PendingAction.MEMO_APPEND, "m1", TestGraph.TODAY, text = "달걀"))
+        source.afterGuard = {
+            source.afterGuard = null
+            source.missing += "m1"
+            source.deletionRunning = true
+        }
+
+        assertTrue("tried again later", WidgetRepository.flush(context))
+        assertEquals("still queued", listOf("달걀"), store.pending("uid-a").map { it.text })
+        assertTrue(store.held("uid-a").isEmpty())
+        assertEquals(null, store.notice("memo", "uid-a", TestGraph.NOW))
+        assertTrue(source.dropped.isEmpty())
+
+        // The deletion ends: its generation appears, and the next flush holds the line for the 그뚠 question.
+        source.deletionRunning = false
+        source.resetAt = TestGraph.NOW
+        WidgetRepository.flush(context)
+
+        assertTrue(source.writes.isEmpty())
+        assertEquals("held, never sent", listOf("달걀"), store.held("uid-a").map { it.action.text })
+        assertTrue("listed for the user's answer", store.heldSummary().any { it.first == "uid-a" })
+        assertEquals(null, store.notice("memo", "uid-a", TestGraph.NOW))
+    }
+
+    /** Codex review of ef9d0bd (develop too): a write the server refuses during a deletion (its lock) is not dropped. */
+    @Test fun aWriteRefusedWhileADeletionRunsStaysQueued() = runTest {
+        source.tasks += TodoTask("t1", "장보기", TestGraph.TODAY, "", "once")
+        store.enqueue(PendingAction(WidgetStore.newId(), "uid-a", PendingAction.TODO_TOGGLE, "t1", TestGraph.TODAY, done = true))
+        source.deletionRunning = true
+
+        assertTrue(WidgetRepository.flush(context))
+        assertEquals(1, store.pending("uid-a").size)
+        assertEquals(null, store.notice("todo", "uid-a", TestGraph.NOW))
+
+        source.deletionRunning = false
+        source.resetAt = TestGraph.NOW
+        WidgetRepository.flush(context)
+        assertTrue(source.writes.isEmpty())
+        assertEquals(listOf("t1"), store.held("uid-a").map { it.action.target })
+    }
+
+    @Test fun aPermanentFailureWhoseCauseCannotBeCheckedStaysQueued() = runTest {
+        source.memos += MemoNote("m1", "장보기", true, false, 1)
+        store.enqueue(PendingAction(WidgetStore.newId(), "uid-a", PendingAction.MEMO_APPEND, "m1", TestGraph.TODAY, text = "달걀"))
+        source.afterGuard = {
+            source.afterGuard = null
+            source.missing += "m1"
+            source.offline = true // the connection drops before the cause can be checked
+        }
+
+        assertTrue(WidgetRepository.flush(context))
+        assertEquals(1, store.pending("uid-a").size)
+        assertEquals(null, store.notice("memo", "uid-a", TestGraph.NOW))
     }
 }
