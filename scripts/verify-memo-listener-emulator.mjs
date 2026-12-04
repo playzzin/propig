@@ -93,8 +93,8 @@ try {
     bench.db = db;
     delete require.cache[bundle];
     const { useStickyNotes } = require(bundle);
-    const tab = { api: null };
-    function Page() { tab.api = useStickyNotes(); return null; }
+    const tab = { api: null, shown: [] };
+    function Page() { tab.api = useStickyNotes(); tab.shown.push(JSON.stringify(tab.api.notes)); return null; }
     await act(async () => { tab.renderer = create(React.createElement(Page)); });
     tab.close = () => act(async () => { tab.renderer.unmount(); });
     return tab;
@@ -106,32 +106,102 @@ try {
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     }
   }
-  const memo = (content, at) => ({ content, x: 120, y: 120, w: 280, h: 240, zIndex: 1, color: 'sun', tags: [], isPinned: false,
-    isArchived: false, createdAt: at, updatedAt: at, geuttunGen: 0, geuttunGenAt: sdk.serverTimestamp() });
+  const GEN = 1_800_000_000_000;
+  const seenKey = uid => `geuttun-reset-seen:v1:${encodeURIComponent(uid)}`;
+  const memo = (content, at, gen = 0) => ({ content, x: 120, y: 120, w: 280, h: 240, zIndex: 1, color: 'sun', tags: [], isPinned: false,
+    isArchived: false, createdAt: at, updatedAt: at, geuttunGen: gen, geuttunGenAt: sdk.serverTimestamp() });
+  const storageListeners = new Set();
+  globalThis.addEventListener = (type, listener) => { if (type === 'storage') storageListeners.add(listener); };
+  globalThis.removeEventListener = (type, listener) => { if (type === 'storage') storageListeners.delete(listener); };
+  /** Another tab of this browser wrote [key]. */
+  const otherTabWrote = key => act(async () => { for (const listener of [...storageListeners]) listener({ key }); });
+  const write = (db, uid, id, value) => sdk.setDoc(sdk.doc(db, 'users', uid, 'stickyNotes', id), value);
+  const everShown = (tab, uid, text) => tab.shown.some(list => list.includes(text)) || (storage.get(`sticky_notes:v1:${uid}`) ?? '').includes(text);
 
-  // ------------------------------------------------------------ the same documents from the server after a reset
+  // ------------------------------------------------------------ an open query's view from before the reset
   {
     const uid = 'listener-a';
+    storage.clear();
     const db = device(uid);
     bench.user = { uid };
-    await sdk.setDoc(sdk.doc(db, 'users', uid, 'stickyNotes', 'n1'), memo('리셋 뒤 메모', 1));
-    // Another listener of this page keeps the list in the SDK's cache, then the connection drops.
+    await write(db, uid, 'n0', memo('리셋 전 메모', 1));
+    // Another listener of this page keeps the query open and online with its view of the memo.
     let view = null;
     const keep = sdk.onSnapshot(sdk.collection(db, 'users', uid, 'stickyNotes'), { includeMetadataChanges: true }, snapshot => { view = snapshot; });
-    await until(() => view && !view.metadata.fromCache, 'the list is cached');
-    await sdk.disableNetwork(db);
-    const GEN = 1_800_000_000_000;
-    storage.set(`geuttun-reset-seen:v1:${uid}`, String(GEN)); // this browser applied a reset; its memo store was held
-    const tab = await openTab(db);
-    await until(() => view.metadata.fromCache, 'offline');
-    assert.equal(tab.api.notes.length, 0, 'the cached list is not used before the server answered under the reset');
-    await sdk.enableNetwork(db); // the server answers with the same documents: only fromCache changes
-    await until(() => tab.api.notes.length === 1, 'a metadata-only server answer shows the list');
-    assert.equal(tab.api.notes[0].content, '리셋 뒤 메모');
-    assert.equal(storage.get(`sticky_notes:server-after:v1:${uid}`), String(GEN), 'and records the answer for the generation');
+    await until(() => view && !view.metadata.fromCache, 'the query is open and synced');
+    // This browser applied a reset; the server's deletes have not reached the open query yet.
+    storage.set(seenKey(uid), String(GEN));
+    const tab = await openTab(db); // the SDK hands the new listener the open query's view (fromCache false)
+    await write(db, uid, 'n9', memo('리셋 뒤 메모', 9, GEN));
+    await until(() => tab.api.notes.some(note => note.id === 'n9'), 'a memo of the generation shows');
+    assert.ok(!everShown(tab, uid, '리셋 전 메모'), 'the open query\'s view from before the reset never shows or gets stored');
     keep();
     await tab.close();
-    console.log('PASS real SDK: after a reset, a server answer with the same documents (metadata only) shows the list and is recorded');
+    console.log('PASS real SDK: an already open query\'s view from before the reset never shows or gets stored');
+  }
+
+  // ------------------------------------------------------------ offline after the reset
+  {
+    const uid = 'listener-c';
+    storage.clear();
+    storage.set(seenKey(uid), String(GEN));
+    const db = device(uid);
+    bench.user = { uid };
+    await write(db, uid, 'n9', memo('리셋 뒤 메모', 9, GEN));
+    let view = null;
+    const keep = sdk.onSnapshot(sdk.collection(db, 'users', uid, 'stickyNotes'), { includeMetadataChanges: true }, snapshot => { view = snapshot; });
+    await until(() => view && !view.metadata.fromCache, 'cached');
+    await sdk.disableNetwork(db);
+    const tab = await openTab(db);
+    await until(() => tab.api.notes.length === 1, 'the cache\'s memo of the generation shows offline');
+    assert.equal(tab.api.notes[0].content, '리셋 뒤 메모');
+    await sdk.enableNetwork(db);
+    keep();
+    await tab.close();
+    console.log('PASS real SDK: offline after a reset, the cached memos of the generation show without the server');
+  }
+
+  // ------------------------------------------------------------ another tab applies the reset
+  {
+    const uid = 'listener-e';
+    storage.clear();
+    const firstDb = device(uid);
+    const secondDb = device(uid);
+    bench.user = { uid };
+    await write(firstDb, uid, 'n0', memo('리셋 전 메모', 1));
+    const first = await openTab(firstDb);
+    const second = await openTab(secondDb);
+    await until(() => first.api.notes.length === 1 && second.api.notes.length === 1, 'both tabs show the memo');
+    storage.delete(`sticky_notes:v1:${uid}`);   // the reset held the memo store
+    storage.set(seenKey(uid), String(GEN));      // and recorded the generation in a third tab
+    first.shown.length = 0; second.shown.length = 0;
+    await otherTabWrote(seenKey(uid));
+    assert.deepEqual(first.api.notes, [], 'the first tab drops the older memos at once');
+    assert.deepEqual(second.api.notes, [], 'so does the second');
+    await write(firstDb, uid, 'n9', memo('리셋 뒤 메모', 9, GEN));
+    await until(() => first.api.notes.length === 1 && second.api.notes.length === 1, 'both refill from the new generation');
+    assert.ok(!everShown(first, uid, '리셋 전 메모') && !everShown(second, uid, '리셋 전 메모'), 'the older memo never comes back');
+    await first.close(); await second.close();
+    console.log('PASS real SDK: another tab\'s applied reset empties both open tabs at once; they refill from the new generation');
+  }
+
+  // ------------------------------------------------------------ the memo store keeps server memos and loads them again
+  {
+    const uid = 'listener-d';
+    storage.clear();
+    const db = device(uid);
+    bench.user = { uid };
+    await write(db, uid, 'n1', memo('서버에서 받은 메모', 3));
+    const tab = await openTab(db);
+    await until(() => tab.api.notes.length === 1, 'the memo arrives');
+    await tab.close();
+    const again = device(uid);
+    await sdk.disableNetwork(again); // a new page, offline: only the memo store can answer
+    const reopened = await openTab(again);
+    await until(() => reopened.api.notes.length === 1, 'the memo store shows the memo');
+    assert.equal(reopened.api.storageError, null, 'without the recovery path');
+    await reopened.close();
+    console.log('PASS real SDK: the memo store keeps server memos (geuttunGen, geuttunGenAt) and loads them again without recovery');
   }
 
   // ------------------------------------------------------------ two tabs, one signs out normally
@@ -158,7 +228,7 @@ try {
     await second.close();
     console.log('PASS real SDK: a normal sign-out in one tab keeps the other tab\'s waiting edit, which reaches the server');
   }
-  console.log('2 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
+  console.log('5 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
 } finally {
   await Promise.all(apps.map(app => deleteApp(app).catch(() => {})));
   emulator.kill();

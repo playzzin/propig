@@ -29,10 +29,16 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'propig-memo-copies-'));
 const storage = new Map();
 const storeWrites = []; // every localStorage value written, in order
 let timers = new Map(), nextTimer = 0;
+const storageListeners = new Set(); // 'storage' listeners of the open tabs (another tab's localStorage write)
+let failSeenWrites = false;         // the applied generation cannot be recorded (quota, blocked storage)
 globalThis.window = {
-  localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storeWrites.push(String(v)); storage.set(k, String(v)); }, removeItem: k => storage.delete(k) },
+  localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => {
+    if (failSeenWrites && k.startsWith('geuttun-reset-seen:')) throw new Error('quota');
+    storeWrites.push(String(v)); storage.set(k, String(v));
+  }, removeItem: k => storage.delete(k) },
   setTimeout: fn => { timers.set(++nextTimer, fn); return nextTimer; }, clearTimeout: id => timers.delete(id),
-  addEventListener() {}, removeEventListener() {},
+  addEventListener(type, listener) { if (type === 'storage') storageListeners.add(listener); },
+  removeEventListener(type, listener) { if (type === 'storage') storageListeners.delete(listener); },
 };
 Object.defineProperty(globalThis, 'localStorage', { value: window.localStorage, configurable: true, writable: true });
 
@@ -86,8 +92,15 @@ globalThis.__copies = {
 };
 
 const hookFile = path.join(work, 'hook.cjs');
+// The hook and the reset guards in one bundle: one page's module state (what a reset in this tab notifies).
+const entry = path.join(work, 'entry.ts');
+fs.writeFileSync(entry, [
+  `export * from ${JSON.stringify(`${root}/src/hooks/useStickyNotes.ts`)};`,
+  `import * as guard from ${JSON.stringify(`${root}/src/app/propig/_lib/geuttunWriteGuard.ts`)};`,
+  'export { guard };',
+].join('\n'));
 await build({
-  entryPoints: [`${root}/src/hooks/useStickyNotes.ts`], outfile: hookFile, bundle: true, platform: 'node', format: 'cjs',
+  entryPoints: [entry], outfile: hookFile, bundle: true, platform: 'node', format: 'cjs',
   nodePaths: [runtime], logLevel: 'error',
   plugins: [{ name: 'mocks', setup(b) {
     b.onResolve({ filter: /^react$/ }, () => ({ path: `${runtime}/react/index.js`, external: true }));
@@ -105,16 +118,22 @@ async function tick() { await act(async () => { const due = [...timers.values()]
 async function openTab() {
   currentTab += 1;
   delete require.cache[hookFile];
-  const { useStickyNotes } = require(hookFile);
-  const tab = { api: null, shown: [] };
+  const { useStickyNotes, guard } = require(hookFile);
+  const tab = { api: null, shown: [], guard };
   function Page() { tab.api = useStickyNotes(); tab.shown.push(JSON.stringify(tab.api.notes)); return null; }
   await act(async () => { tab.renderer = create(React.createElement(Page)); await drain(); });
   tab.rerender = async () => act(async () => { tab.renderer.update(React.createElement(Page)); await drain(); });
   tab.close = async () => act(async () => { tab.renderer.unmount(); await drain(); });
   return tab;
 }
-function reset() { storage.clear(); server.clear(); listeners.clear(); deviceCache.clear(); timers.clear(); user = { uid: 'A' }; serverAnswers = true; }
-const note = (id, content, at = 1) => ({ id, content, x: 120, y: 120, w: 280, h: 240, zIndex: 1, color: 'sun', tags: [], isPinned: false, isArchived: false, createdAt: at, updatedAt: at });
+function reset() {
+  storage.clear(); server.clear(); listeners.clear(); deviceCache.clear(); timers.clear(); storageListeners.clear();
+  user = { uid: 'A' }; serverAnswers = true; failSeenWrites = false;
+}
+/** A memo; [gen]: the reset generation its last server write carried (geuttunGen), undefined: none. */
+const note = (id, content, at = 1, gen) => ({ id, content, x: 120, y: 120, w: 280, h: 240, zIndex: 1, color: 'sun', tags: [], isPinned: false, isArchived: false, createdAt: at, updatedAt: at, ...(gen === undefined ? {} : { geuttunGen: gen }) });
+/** Another tab of this browser wrote [key] (its storage event reaches the open tabs). */
+const otherTabWrote = async (key) => act(async () => { for (const listener of [...storageListeners]) listener({ key }); await drain(); });
 const serverNote = ({ id, ...rest }) => [`users/A/stickyNotes/${id}`, rest];
 const store = () => JSON.parse(storage.get('sticky_notes:v1:A') ?? '{"notes":[]}').notes;
 const contents = notes => Object.fromEntries(notes.map(n => [n.id, n.content]));
@@ -146,27 +165,6 @@ assert.equal(store()[0].content, '다른 기기에서 고침', 'and is stored');
 await stale.close();
 console.log('PASS a stale memo store shows at once and the server version replaces it');
 
-// ---------------------------------------------------------------- after a reset
-reset();
-const RESET = 1_800_000_000_000;
-storage.set('geuttun-reset-seen:v1:A', String(RESET)); // this browser applied the reset; its memo store was held
-server.set(...serverNote(note('n9', '리셋 뒤 메모', 9)));
-deviceCache.set(currentTab + 1, new Map([serverNote(note('n0', '리셋 전 메모'))]));
-storeWrites.length = 0;
-const afterReset = await openTab();
-assert.ok(!afterReset.shown.some(list => list.includes('리셋 전 메모')), 'the device cache list from before the reset is never shown');
-assert.ok(!storeWrites.some(value => value.includes('리셋 전 메모')), 'nor written to the memo store');
-assert.deepEqual(contents(afterReset.api.notes), { n9: '리셋 뒤 메모' });
-assert.equal(storage.get('sticky_notes:server-after:v1:A'), String(RESET), 'the server answered under the applied generation');
-assert.ok(!JSON.stringify(store()).includes('리셋 전 메모'), 'nor stored');
-await afterReset.close();
-// Once the server answered, the device cache (now refreshed) is used again first.
-deviceCache.set(currentTab + 1, new Map([serverNote(note('n9', '리셋 뒤 메모', 9))]));
-const again = await openTab();
-assert.deepEqual(contents(again.api.notes), { n9: '리셋 뒤 메모' });
-await again.close();
-console.log('PASS after an applied reset the device cache list is used only after a server answer');
-
 // ---------------------------------------------------------------- explicit sign-out: the memo store
 reset();
 storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [note('n1', '보내지 못한 편집')] }));
@@ -195,60 +193,136 @@ assert.deepEqual(clearing, [], 'no app code clears or terminates the Firestore c
 assert.equal(fs.existsSync(path.join(root, 'src/firebase/firestoreCacheCleanup.ts')), false, 'the logout clean-up is gone');
 console.log('PASS sign-out leaves the Firestore SDK cache as on develop (no clear, no terminate)');
 
-// ---------------------------------------------------------------- the memo listener after a reset
+// ---------------------------------------------------------------- reset → screen and memo store (docs/memo-performance.md 0.1)
+// After reset G every memo on the server carries geuttunGen G (the reset removes all, and the server only takes writes
+// with the current generation). Anything else the SDK answers predates the reset: the device cache, an open query's
+// earlier view (handed to every new listener of the same query), a late callback. Invariant checked in every case:
+// no memo from before the reset reaches the screen or the memo store; when a reset is applied, every open tab drops
+// the older memos at once. Codex reviews of 508c632 and b325bcd.
 const GEN = 1_800_000_000_000;
-const markerKey = 'sticky_notes:server-after:v1:A';
-// 1. The server's first answer after the reset has the same documents as the device cache: only fromCache changes.
-reset();
-storage.set('geuttun-reset-seen:v1:A', String(GEN));
-server.set(...serverNote(note('n9', '리셋 뒤 메모', 9)));
-deviceCache.set(currentTab + 1, new Map([serverNote(note('n9', '리셋 뒤 메모', 9))]));
-const sameValue = await openTab();
-assert.deepEqual(contents(sameValue.api.notes), { n9: '리셋 뒤 메모' }, 'a server answer that only changes fromCache shows the list');
-assert.equal(storage.get(markerKey), String(GEN), 'and records the server answer for the generation');
-await sameValue.close();
-console.log('PASS after a reset, a server answer with the same documents as the cache (metadata only) is seen and recorded');
+const seenKey = 'geuttun-reset-seen:v1:A';
+const old = (id, content) => serverNote(note(id, content, 1, 0));         // written before the reset
+const fresh = (id, content) => serverNote(note(id, content, 9, GEN));     // written after it
+const neverSeen = (tab, content) => !tab.shown.some(list => list.includes(content)) && !storeWrites.some(value => value.includes(content));
 
-// 2. A late callback of a listener started before another reset must not record the new generation.
+// 1. An open query's view still lists the memos from before the reset (its deletes have not arrived): the server's
+//    answer (fromCache false, nothing pending) and the device cache are both older than the generation.
+reset(); storeWrites.length = 0;
+storage.set(seenKey, String(GEN));
+server.set(...old('n0', '리셋 전 메모')); server.set(...fresh('n9', '리셋 뒤 메모'));
+deviceCache.set(currentTab + 1, new Map([old('n0', '리셋 전 메모')]));
+const reused = await openTab();
+assert.deepEqual(contents(reused.api.notes), { n9: '리셋 뒤 메모' }, 'only memos of the generation show');
+assert.ok(neverSeen(reused, '리셋 전 메모'), 'a memo from before the reset never reaches the screen or the memo store');
+await reused.close();
+console.log('PASS reset: an already open query\'s view and the device cache from before the reset never show or get stored');
+
+// 2. Offline after the reset: the device cache holds memos of the generation (and older ones). Shown at once without
+//    the server, the older ones never.
+reset(); storeWrites.length = 0;
+storage.set(seenKey, String(GEN));
+serverAnswers = false;
+deviceCache.set(currentTab + 1, new Map([fresh('n9', '리셋 뒤 메모'), old('n0', '리셋 전 메모')]));
+const offline = await openTab();
+assert.deepEqual(contents(offline.api.notes), { n9: '리셋 뒤 메모' }, 'the cache\'s memos of the generation show offline');
+assert.ok(neverSeen(offline, '리셋 전 메모'));
+await offline.close();
+console.log('PASS reset: offline, the device cache shows memos of the generation only');
+
+// 3. This tab applies the reset: as soon as the applied generation is recorded, the list drops the older memos,
+//    before any new answer, and nothing older is written to the memo store.
 reset();
-storage.set('geuttun-reset-seen:v1:A', String(GEN));
-storage.set(markerKey, String(GEN));
-server.set(...serverNote(note('n9', '리셋 뒤 메모', 9)));
-const before = await openTab();
-const oldListeners = [...listeners].filter(listener => !isDocPath(listener.target));
-assert.equal(oldListeners.length, 1);
-storage.set('geuttun-reset-seen:v1:A', String(GEN + 1)); // another tab applied a newer reset
-serverAnswers = false;                                       // the new listener gets no server answer yet
-server.set(...serverNote(note('n9', '다른 기기에서 고침', 10)));         // its late answer carries a change
-await act(async () => { deliver(oldListeners[0], false); await drain(); }); // the old listener's late answer
-assert.notEqual(storage.get(markerKey), String(GEN + 1), 'a listener from the older generation never records the newer one');
-assert.ok(!listeners.has(oldListeners[0]), 'and the listener is started again under the new generation');
+server.set(...old('n0', '리셋 전 메모'));
+const applying = await openTab();
+assert.deepEqual(contents(applying.api.notes), { n0: '리셋 전 메모' }, 'before the reset');
+storeWrites.length = 0; applying.shown.length = 0;
+serverAnswers = false;                                    // no new answer yet
+storage.delete('sticky_notes:v1:A');                      // the reset held the memo store
+storage.set(seenKey, String(GEN));                        // and recorded the applied generation …
+await act(async () => { applying.guard.noteResetApplied?.('A'); await drain(); }); // … then notified (geuttunResetGuard)
+assert.deepEqual(applying.api.notes, [], 'the list drops the memos from before the reset at once');
+assert.ok(neverSeen(applying, '리셋 전 메모'), 'and does not write them to the memo store');
+server.delete('users/A/stickyNotes/n0'); server.set(...fresh('n9', '리셋 뒤 메모'));
 serverAnswers = true;
 await act(async () => { notifyAll(); await drain(); });
-assert.equal(storage.get(markerKey), String(GEN + 1), 'the new listener records it once the server answered');
-await before.close();
-console.log('PASS a late answer of a listener from before a reset never records the new generation; the listener restarts');
+assert.deepEqual(contents(applying.api.notes), { n9: '리셋 뒤 메모' }, 'then fills from the new generation');
+await applying.close();
+console.log('PASS reset applied in this tab: the list empties at once and refills from the new generation');
 
-// 3. A result with local writes not yet confirmed by the server is not a server answer.
+// 4. Another tab applies it: the storage event of its record empties this tab's list the same way.
 reset();
-storage.set('geuttun-reset-seen:v1:A', String(GEN));
-server.set(...serverNote(note('n9', '리셋 뒤 메모', 9)));
+server.set(...old('n0', '리셋 전 메모'));
+const otherTab = await openTab();
+assert.equal(otherTab.api.notes.length, 1);
+storeWrites.length = 0; otherTab.shown.length = 0; serverAnswers = false;
+storage.set(seenKey, String(GEN));
+await otherTabWrote(seenKey);
+assert.deepEqual(otherTab.api.notes, [], 'another tab\'s applied reset empties this tab\'s list at once');
+assert.ok(neverSeen(otherTab, '리셋 전 메모'));
+await otherTab.close();
+console.log('PASS reset applied in another tab: this tab\'s list empties at once (storage event)');
+
+// 5. A late callback of the listener from before a newer reset brings its older list back: it never shows.
+reset();
+storage.set(seenKey, String(GEN));
+server.set(...fresh('n9', '리셋 뒤 메모'));
+const late = await openTab();
+const oldListener = [...listeners].find(listener => !isDocPath(listener.target));
+assert.deepEqual(contents(late.api.notes), { n9: '리셋 뒤 메모' });
+storeWrites.length = 0; late.shown.length = 0; serverAnswers = false;
+storage.set(seenKey, String(GEN + 1)); await otherTabWrote(seenKey); // a newer reset, applied elsewhere
+oldListener.last = null;
+await act(async () => { deliver(oldListener, false); await drain(); }); // its late answer: the memo of GEN
+assert.deepEqual(late.api.notes, [], 'the late answer of the older generation never shows');
+assert.ok(neverSeen(late, '리셋 뒤 메모'));
+await late.close();
+console.log('PASS a late callback from before a newer reset never brings the older memos back');
+
+// 6. The applied generation could not be recorded (localStorage refuses): the page still knows it and filters.
+reset(); storeWrites.length = 0;
+failSeenWrites = true;
+server.set(...old('n0', '리셋 전 메모')); server.set(...fresh('n9', '리셋 뒤 메모'));
+deviceCache.set(currentTab + 1, new Map([old('n0', '리셋 전 메모')]));
 serverAnswers = false;
-const pending = await openTab();
-const memoListener = [...listeners].find(listener => !isDocPath(listener.target));
-await act(async () => { deliver(memoListener, false, true); await drain(); });
-assert.equal(storage.has(markerKey), false, 'a result with pending local writes does not count as the server answer');
-await act(async () => { deliver(memoListener, false, false); await drain(); });
-assert.equal(storage.get(markerKey), String(GEN), 'the confirmed answer does');
-await pending.close();
-console.log('PASS a result with unconfirmed local writes is not recorded as the server answer');
+const unrecorded = await openTab(); // before the reset is known here, the cache shows as on develop (detection)
+storeWrites.length = 0; unrecorded.shown.length = 0;
+// The page applies the reset but localStorage refuses the record: geuttunResetGuard writeSeen still notes it in the page.
+await act(async () => { unrecorded.guard.noteKnownReset('A', GEN); unrecorded.guard.noteResetApplied?.('A'); await drain(); });
+assert.equal(storage.has(seenKey), false, 'the record failed');
+assert.deepEqual(unrecorded.api.notes, [], 'the older memos go at once');
+assert.ok(!JSON.stringify(unrecorded.api.notes).includes('리셋 전 메모'), 'a known but unrecorded reset still filters');
+serverAnswers = true; await act(async () => { notifyAll(); await drain(); });
+assert.deepEqual(contents(unrecorded.api.notes), { n9: '리셋 뒤 메모' });
+assert.ok(neverSeen(unrecorded, '리셋 전 메모'), 'never shown or stored');
+await unrecorded.close();
+console.log('PASS a reset whose record failed is still applied by the page that knows it');
+
+// 7. Account switch: account A's generation never filters account B, and nothing of A shows for B.
+reset();
+storage.set(seenKey, String(GEN));
+server.set(...fresh('n9', 'A의 메모'));
+server.set('users/B/stickyNotes/b1', note('b1', 'B의 메모'));
+const switching = await openTab();
+assert.deepEqual(contents(switching.api.notes), { n9: 'A의 메모' });
+user = { uid: 'B' }; await switching.rerender(); await act(async () => { await drain(); });
+assert.deepEqual(contents(switching.api.notes), { b1: 'B의 메모' }, 'B sees its memos (no reset) and nothing of A');
+await switching.close();
+console.log('PASS account switch: each account\'s generation applies to its own memos only');
+
+// 8. The memo store keeps memos read from the server (with their generation fields) and loads them again.
+reset();
+server.set('users/A/stickyNotes/n1', { ...note('n1', '서버에서 받은 메모', 3, 0), geuttunGenAt: { seconds: 1, nanoseconds: 0 } });
+const firstLoad = await openTab();
+assert.equal(firstLoad.api.notes[0].content, '서버에서 받은 메모');
+await firstLoad.close();
+serverAnswers = false;
+const secondLoad = await openTab();
+assert.equal(secondLoad.api.storageError, null, 'the stored list loads without the recovery path');
+assert.equal(secondLoad.api.notes[0]?.content, '서버에서 받은 메모', 'and shows before the server answers');
+await secondLoad.close();
+console.log('PASS the memo store keeps server memos (generation fields included) and loads them again without recovery');
 
 // ---------------------------------------------------------------- lists and documents
-const localData = fs.readFileSync(path.join(root, 'src/app/propig/_lib/geuttunLocalData.ts'), 'utf8');
-const keysBlock = localData.slice(localData.indexOf('export function geuttunLocalKeys'), localData.indexOf('export type LocalCleanup'));
-const cacheBlock = localData.slice(localData.indexOf('function cacheKeys'), localData.indexOf('function holdKeys'));
-assert.ok(keysBlock.includes('sticky_notes:server-after:v1:${uid}'), 'account cleanup removes the server-answer marker');
-assert.ok(cacheBlock.includes('sticky_notes:server-after:v1:${uid}'), 'a reset removes it as a cache');
 const inventory = fs.readFileSync(path.join(root, 'docs/account-data-inventory.md'), 'utf8');
 const privacy = fs.readFileSync(path.join(root, 'src/app/propig/privacy/page.tsx'), 'utf8');
 for (const [label, text] of [['inventory', inventory], ['privacy draft', privacy]]) {
@@ -256,6 +330,6 @@ for (const [label, text] of [['inventory', inventory], ['privacy draft', privacy
   assert.ok(text.includes('Firestore') && text.includes('IndexedDB'), `${label}: the Firestore cache`);
   assert.ok(text.includes('로그아웃'), `${label}: when they are cleared`);
 }
-console.log('PASS the marker is in the cleanup lists; both copies and when they go are in the inventory and the privacy draft');
-console.log('9 memo browser copy checks PASS; real hook + esbuild, in-memory Firestore and storage, no remote access.');
+console.log('PASS both copies and when they go are in the inventory and the privacy draft');
+console.log('13 memo browser copy checks PASS; real hook + esbuild, in-memory Firestore and storage, no remote access.');
 fs.rmSync(work, { recursive: true, force: true });

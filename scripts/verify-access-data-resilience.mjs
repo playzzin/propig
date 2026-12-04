@@ -43,9 +43,11 @@ assert.doesNotMatch(stickyNotes, /withConverter\(stickyNoteConverter\)/);
 assert.doesNotMatch(stickyNotes, /throw new Error\(["']Invalid Note Data["']\)/);
 assert.match(stickyNotes, /parseFirestoreStickyNote[\s\S]*return null;/);
 assert.match(stickyNotes, /StickyNotesLocalStateV1Schema\.safeParse\(JSON\.parse\(rawLocal\)\)/);
-assert.match(stickyNotes, /function readStickyNotes\(snapshot: QuerySnapshot\)[\s\S]*?if \(note\) notes\.push\(note\);[\s\S]*?return notes;/);
+// Invalid documents are skipped and valid ones kept; documents of another 그뚠 reset generation are left out too
+// (inGeneration, docs/memo-performance.md 0.1).
+assert.match(stickyNotes, /function readStickyNotes\(snapshot: QuerySnapshot, generation: number \| null\)[\s\S]*?if \(note && inGeneration\(note, generation\)\) notes\.push\(note\);[\s\S]*?return notes;/);
 assert.equal(
-  [...stickyNotes.matchAll(/readStickyNotes\(snapshot\)/g)].length,
+  [...stickyNotes.matchAll(/readStickyNotes\(snapshot, /g)].length,
   2,
   'Web and desktop memo subscriptions must both skip invalid documents while retaining valid ones.',
 );
