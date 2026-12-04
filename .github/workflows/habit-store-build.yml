@@ -119,7 +119,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Verify Windows product REST and deletion consent against isolated emulators
+      - name: Verify Windows REST, deletion consent and memo round trips against isolated emulators
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -130,6 +130,11 @@ jobs:
           $checks = Get-ChildItem apps/habit-windows/checks/bin/Release -Filter ProPig.WidgetChecks.dll -Recurse | Select-Object -First 1
           $script = (Resolve-Path apps/habit-windows/checks/Verify-AccountDeletionEmulator.mjs).Path
           $emulators = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'propig-windows-deletion')
+          $firebaseSdk = node -p "require('./package-lock.json').packages['node_modules/firebase'].version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm install --prefix "$emulators" --no-save --package-lock=false --ignore-scripts "firebase@$firebaseSdk"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item apps/habit-windows/checks/Verify-AccountMemoEmulator.mjs $emulators
           Copy-Item firestore.rules $emulators
           @{
             firestore = @{ database = 'pppp'; rules = 'firestore.rules' }
@@ -145,6 +150,8 @@ jobs:
           Push-Location $emulators
           try {
             firebase emulators:exec --only auth,firestore --project demo-propig-windows-deletion "node $script dotnet $($checks.FullName)"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            firebase emulators:exec --only auth,firestore --project demo-propig-windows-memo "node Verify-AccountMemoEmulator.mjs dotnet $($checks.FullName) demo-propig-windows-memo 19271 8271"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           } finally { Pop-Location }
       - name: Verify native widgets on a fresh Windows runner

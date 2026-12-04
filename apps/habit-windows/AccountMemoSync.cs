@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -10,16 +11,22 @@ namespace ProPig.Habits;
 // One watch and one durable write queue per Windows account session.
 internal sealed class AccountMemoSync : IDisposable
 {
+    private static readonly TimeSpan WriteDelay = TimeSpan.FromMilliseconds(75);
+    private static readonly long EditorIdleTicks = Stopwatch.Frequency * 450 / 1000;
     private readonly MemoFirestore remote;
     private readonly Action checkSession;
     private readonly CancellationTokenSource lifetime = new();
     private readonly DispatcherTimer timer = new();
     private readonly HashSet<ProPigWindow> visibleWindows = [];
+    private readonly Dictionary<string, long> lastEditorInput = new(StringComparer.Ordinal);
+    private readonly HashSet<string> revertedEdits = new(StringComparer.Ordinal);
+    private readonly long sessionStarted = Stopwatch.GetTimestamp();
     private readonly MemoFirestore.Cursor cursor = new();
     private CancellationTokenSource? watchCancellation;
     private Task watchTask = Task.CompletedTask;
     private Task writeTask = Task.CompletedTask;
-    private bool disposed, running, queued;
+    private bool disposed, running, queued, backingOff;
+    private long timerStarted;
     private string? retryId;
 
     internal AccountMemoStore Store { get; }
@@ -34,6 +41,7 @@ internal sealed class AccountMemoSync : IDisposable
         this.checkSession = checkSession;
         remote = openRemote(store.Uid, CheckAccount);
         store.Changed += OnChanged;
+        store.PendingEditReverted += OnPendingEditReverted;
         timer.Tick += (_, _) =>
         {
             timer.Stop();
@@ -49,7 +57,12 @@ internal sealed class AccountMemoSync : IDisposable
 
     internal void Start()
     {
-        if (Store.Exists) Schedule(TimeSpan.FromMilliseconds(450));
+        if (Store.Exists) Schedule(WriteDelay);
+    }
+
+    internal void RecordEditorInput(string id)
+    {
+        if (!disposed) lastEditorInput[id] = Stopwatch.GetTimestamp();
     }
 
     internal void SetVisible(ProPigWindow window, bool visible)
@@ -69,7 +82,8 @@ internal sealed class AccountMemoSync : IDisposable
         EnsureWatch();
         if (retry != null) retryId = retry;
         queued = true;
-        if (force || !timer.IsEnabled) Schedule(TimeSpan.FromMilliseconds(75));
+        if (force) backingOff = false;
+        if (!backingOff || !timer.IsEnabled) Schedule(WriteDelay);
     }
 
     private void EnsureWatch()
@@ -90,14 +104,15 @@ internal sealed class AccountMemoSync : IDisposable
             {
                 try
                 {
-                    await remote.ListenAsync(cursor, async (notes, readTime) =>
+                    await remote.ListenChangesAsync(cursor, async (notes, changedIds, readTime) =>
                     {
                         CheckAccount();
                         cancel.ThrowIfCancellationRequested();
                         if (notes != null)
                         {
-                            if (Store.HasRemovedCopies(notes)) await remote.CheckCacheRemovalAsync(cancel);
-                            Store.CacheRemote(notes, CheckAccount, readTime);
+                            if (Store.HasRemovedCopies(notes, readTime, changedIds)) await remote.CheckCacheRemovalAsync(cancel);
+                            cancel.ThrowIfCancellationRequested();
+                            Store.CacheRemote(notes, CheckAccount, readTime, changedIds);
                         }
                         delay = 1;
                         SetStatus("계정 메모 연결됨");
@@ -128,14 +143,19 @@ internal sealed class AccountMemoSync : IDisposable
     private void OnChanged()
     {
         queued = true;
-        if (!running && !timer.IsEnabled) Schedule(TimeSpan.FromMilliseconds(450));
+        if (!backingOff) Schedule(WriteDelay);
     }
+
+    private void OnPendingEditReverted(string id) => revertedEdits.Add(id);
 
     private void Schedule(TimeSpan delay)
     {
         if (disposed || running) return;
+        if (delay < TimeSpan.FromMilliseconds(1)) delay = TimeSpan.FromMilliseconds(1);
+        if (timer.IsEnabled && timer.Interval - Stopwatch.GetElapsedTime(timerStarted) <= delay) return;
         timer.Stop();
         timer.Interval = delay;
+        timerStarted = Stopwatch.GetTimestamp();
         timer.Start();
     }
 
@@ -143,26 +163,41 @@ internal sealed class AccountMemoSync : IDisposable
     {
         if (disposed || running) return;
         running = true;
+        backingOff = false;
         queued = false;
         var cancel = lifetime.Token;
         var retry = retryId;
         retryId = null;
         var retryConnection = false;
+        long? nextSend = null;
         try
         {
             CheckAccount();
+            foreach (var id in revertedEdits.ToArray())
+            {
+                revertedEdits.Remove(id);
+                try { await ReconcileWatchAsync(id, cancel); }
+                catch { revertedEdits.Add(id); throw; }
+            }
             var pending = Store.PendingIds(retry);
+            var sent = false;
             foreach (var id in pending)
             {
+                // A new session gives the durable queue the same short grace period.
+                // Only an explicit retry of this memo can skip the automatic idle check.
+                var sendAt = Math.Max(sessionStarted, lastEditorInput.GetValueOrDefault(id)) + EditorIdleTicks;
+                if (id != retry && sendAt > Stopwatch.GetTimestamp())
+                {
+                    nextSend = Math.Min(nextSend ?? sendAt, sendAt);
+                    continue;
+                }
                 if (Store.TakeAttempt(id, retry, CheckAccount) is not { } attempt) continue;
                 try
                 {
                     var outcome = await remote.TryApplyAsync(attempt.Note, attempt.Revision.Base, cancel, attempt.Revision.ResetGeneration);
                     Store.FinishAttempt(id, attempt.Note, outcome, CheckAccount);
-                // A watch update can arrive while this row is still pending and protected from cache writes.
-                // Reconcile it after settling the write. The journal compares the consistent read time to the commit.
-                    if (!outcome.Conflict && cursor.ReadTime is { } readTime)
-                        Store.CacheRemote(cursor.Notes, CheckAccount, new DateTimeOffset(readTime.ToDateTime()));
+                    if (!outcome.Conflict) await ReconcileWatchAsync(id, cancel);
+                    sent = true;
                 }
                 catch (GeuttunResetException reset) when (Store.AppliedGeneration >= reset.ResetAt)
                 {
@@ -170,7 +205,7 @@ internal sealed class AccountMemoSync : IDisposable
                     Store.RetireBefore(reset.ResetAt, includeCopies: false);
                 }
             }
-            if (pending.Length != 0) SetStatus("계정 메모 연결됨");
+            if (sent) SetStatus("계정 메모 연결됨");
         }
         catch (OperationCanceledException error) when (error is not TaskCanceledException || disposed || cancel.IsCancellationRequested) { }
         catch (Exception error) when (IsSyncError(error))
@@ -181,9 +216,35 @@ internal sealed class AccountMemoSync : IDisposable
         finally
         {
             running = false;
-            if (retryConnection) Schedule(TimeSpan.FromSeconds(30));
-            else if (queued) Schedule(TimeSpan.FromMilliseconds(450));
+            var now = Stopwatch.GetTimestamp();
+            foreach (var id in lastEditorInput.Where(pair => pair.Value + EditorIdleTicks <= now).Select(pair => pair.Key).ToArray())
+                lastEditorInput.Remove(id);
+            if (retryConnection)
+            {
+                backingOff = true;
+                Schedule(TimeSpan.FromSeconds(30));
+            }
+            else
+            {
+                if (queued) Schedule(WriteDelay);
+                if (nextSend is { } sendAt) Schedule(Stopwatch.GetElapsedTime(now, sendAt));
+            }
         }
+    }
+
+    private async Task ReconcileWatchAsync(string id, CancellationToken cancel)
+    {
+        if (cursor.ReadTime is not { } time) return;
+        string[] changedIds = [id];
+        var readTime = new DateTimeOffset(time.ToDateTime());
+        if (Store.HasRemovedCopies(cursor.Notes, readTime, changedIds))
+        {
+            await remote.CheckCacheRemovalAsync(cancel);
+            if (cursor.ReadTime is not { } current) return;
+            readTime = new DateTimeOffset(current.ToDateTime());
+        }
+        // The previous snapshot may have skipped this memo while the edit was protected.
+        Store.CacheRemote(cursor.Notes, CheckAccount, readTime, changedIds);
     }
 
     private static bool IsSyncError(Exception error) => error is HttpRequestException or TaskCanceledException or
@@ -221,6 +282,7 @@ internal sealed class AccountMemoSync : IDisposable
         timer.Stop();
         visibleWindows.Clear();
         Store.Changed -= OnChanged;
+        Store.PendingEditReverted -= OnPendingEditReverted;
         lifetime.Cancel();
         lifetime.Dispose();
     }

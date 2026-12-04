@@ -32,7 +32,11 @@ internal sealed partial class MemoFirestore
             return Task.CompletedTask;
         }, cancel);
 
-    internal async Task ListenAsync(Cursor cursor, Func<IReadOnlyDictionary<string, LocalMemo?>?, DateTimeOffset, Task> receive,
+    internal Task ListenAsync(Cursor cursor, Func<IReadOnlyDictionary<string, LocalMemo?>?, DateTimeOffset, Task> receive,
+        CancellationToken cancel) => ListenChangesAsync(cursor, (notes, _, time) => receive(notes, time), cancel);
+
+    internal async Task ListenChangesAsync(Cursor cursor,
+        Func<IReadOnlyDictionary<string, LocalMemo?>?, IReadOnlySet<string>?, DateTimeOffset, Task> receive,
         CancellationToken cancel)
     {
         void Check()
@@ -65,7 +69,7 @@ internal sealed partial class MemoFirestore
         await call.RequestStream.WriteAsync(new ListenRequest { Database = database, AddTarget = target });
         var documents = new Dictionary<string, LocalMemo?>(cursor.Notes, StringComparer.Ordinal);
         var current = false;
-        var changed = false;
+        var changed = new HashSet<string>(StringComparer.Ordinal);
         var initial = true;
         while (await call.ResponseStream.MoveNext(cancel))
         {
@@ -76,14 +80,14 @@ internal sealed partial class MemoFirestore
                 var id = ReadId(edit.Document.Name);
                 using var json = JsonDocument.Parse(JsonFormatter.Default.Format(edit.Document));
                 documents[id] = MemoWindowTarget.IsValidId(id) ? ParseNote(json.RootElement, id) : null;
-                changed = true;
+                changed.Add(id);
             }
             else if ((response.DocumentDelete is { } deletion && deletion.RemovedTargetIds.Contains(targetId) ? deletion.Document :
                 response.DocumentRemove is { } remove && remove.RemovedTargetIds.Contains(targetId) ? remove.Document :
                 response.DocumentChange is { } change && change.RemovedTargetIds.Contains(targetId) ? change.Document.Name : null) is { } removed)
             {
                 var id = ReadId(removed);
-                changed |= documents.Remove(id);
+                if (documents.Remove(id)) changed.Add(id);
             }
             else if (response.Filter is { TargetId: targetId } filter && filter.Count != documents.Count)
             {
@@ -111,12 +115,22 @@ internal sealed partial class MemoFirestore
                 if (!current || state.ReadTime == null) continue;
 
                 // Only publish at a consistent snapshot. The cursor reflects exactly what was saved.
-                await receive(initial || changed ? documents : null, new DateTimeOffset(state.ReadTime.ToDateTime()));
+                await receive(initial || changed.Count != 0 ? documents : null, initial ? null : changed,
+                    new DateTimeOffset(state.ReadTime.ToDateTime()));
                 Check();
-                if (changed || initial) cursor.Notes = new(documents, StringComparer.Ordinal);
+                if (initial) cursor.Notes = new(documents, StringComparer.Ordinal);
+                else
+                {
+                    foreach (var id in changed)
+                    {
+                        if (documents.TryGetValue(id, out var note)) cursor.Notes[id] = note;
+                        else cursor.Notes.Remove(id);
+                    }
+                }
                 cursor.Token = state.ResumeToken;
                 cursor.ReadTime = state.ReadTime;
-                initial = changed = false;
+                initial = false;
+                changed.Clear();
             }
         }
         Check();
