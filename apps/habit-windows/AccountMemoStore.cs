@@ -168,9 +168,15 @@ internal sealed class AccountMemoStore(string directory, string uid, Func<DateTi
         .Where(pair => pair.Value.Pending && (!pair.Value.Conflict || !pair.Value.Recovery && pair.Key == retryId))
         .Select(pair => pair.Key).ToArray();
 
-    internal bool HasRemovedCopies(IReadOnlyDictionary<string, LocalMemo?> notes) => ReadJournal().AccountRevisions!
-        .Any(pair => !pair.Value.Pending && !pair.Value.Conflict && !pair.Value.Retained &&
-            !pair.Value.AwaitingPresence && !notes.ContainsKey(pair.Key));
+    internal bool HasRemovedCopies(IReadOnlyDictionary<string, LocalMemo?> notes, DateTimeOffset readTime,
+        IReadOnlyCollection<string>? changedIds)
+    {
+        if (changedIds != null && changedIds.All(notes.ContainsKey)) return false;
+        var revisions = ReadJournal().AccountRevisions!;
+        return (changedIds ?? (IReadOnlyCollection<string>)revisions.Keys).Any(id =>
+            !notes.ContainsKey(id) && revisions.GetValueOrDefault(id) is { AwaitingPresence: false } row &&
+            !Protected(row, readTime));
+    }
 
     internal void RetireBefore(DateTimeOffset reset, bool includeCopies)
     {
@@ -243,25 +249,31 @@ internal sealed class AccountMemoStore(string directory, string uid, Func<DateTi
         if (changed) NotifyChanged();
     }
 
-    internal void CacheRemote(IReadOnlyDictionary<string, LocalMemo?> remote, Action checkAccount, DateTimeOffset? readTime = null)
+    private static bool Protected(AccountMemoRevision row, DateTimeOffset? readTime) =>
+        row.Pending || row.Conflict || row.Recovery || row.Retained || readTime.HasValue && row.CloudVersion > readTime;
+
+    internal void CacheRemote(IReadOnlyDictionary<string, LocalMemo?> remote, Action checkAccount, DateTimeOffset? readTime = null,
+        IReadOnlyCollection<string>? changedIds = null)
     {
         var changed = false;
         ChangeJournal(journal =>
         {
             checkAccount();
             var revisions = journal.AccountRevisions!;
-            bool Protected(AccountMemoRevision row) => row.Pending || row.Conflict || row.Recovery || row.Retained ||
-                readTime.HasValue && row.CloudVersion > readTime;
-            foreach (var (id, row) in revisions.ToArray())
+            var ids = changedIds ?? revisions.Keys.Union(remote.Keys, StringComparer.Ordinal).ToArray();
+            foreach (var id in ids)
             {
-                if (Protected(row) || row.AwaitingPresence || remote.ContainsKey(id)) continue;
-                revisions.Remove(id);
-                journal.Notes.Remove(id);
-                changed = true;
-            }
-            foreach (var (id, note) in remote)
-            {
-                if (note == null || revisions.GetValueOrDefault(id) is { } row && Protected(row)) continue;
+                var row = revisions.GetValueOrDefault(id);
+                if (row != null && Protected(row, readTime)) continue;
+                if (!remote.TryGetValue(id, out var note))
+                {
+                    if (row is not { AwaitingPresence: false }) continue;
+                    revisions.Remove(id);
+                    journal.Notes.Remove(id);
+                    changed = true;
+                    continue;
+                }
+                if (note == null) continue;
                 if (journal.Notes.TryGetValue(id, out var existing) &&
                     MemoFields.From(existing) == MemoFields.From(note) && existing.UpdatedAt == note.UpdatedAt &&
                     JsonSerializer.Serialize(existing.Fields) == JsonSerializer.Serialize(note.Fields) &&

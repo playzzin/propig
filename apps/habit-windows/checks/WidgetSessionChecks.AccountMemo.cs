@@ -95,6 +95,19 @@ internal static partial class WidgetSessionChecks
         Check(store.Read()[note.Id].Content == changed.Content, "An older absence cannot delete the new snapshot.");
         store.CacheRemote(new Dictionary<string, LocalMemo?>(), Current, newer.AddSeconds(1));
         Check(store.Read().Count == 0, "A newer confirmed deletion removes a clean cached note.");
+        var untouched = LocalMemo.New("untouched") with { Content = "outside this watch update" };
+        store.CacheRemote(new Dictionary<string, LocalMemo?> { [note.Id] = note, [untouched.Id] = untouched }, Current, newer);
+        var delta = new Dictionary<string, LocalMemo?> { [note.Id] = changed };
+        string[] edited = [note.Id];
+        Check(!store.HasRemovedCopies(delta, newer, edited), "A delta without a deletion must not check unrelated copies.");
+        store.CacheRemote(delta, Current, newer, edited);
+        Check(store.Read()[untouched.Id] == untouched && store.Read()[note.Id] == changed,
+            "A watch update only changes the document covered by its delta.");
+        delta.Clear();
+        Check(!store.HasRemovedCopies(delta, first, edited) && store.HasRemovedCopies(delta, newer, edited),
+            "Only a current deletion of a cached note needs the account removal guard.");
+        store.CacheRemote(delta, Current, newer, edited);
+        Check(store.Read().Values.Single() == untouched, "A watch deletion leaves other cached notes intact.");
         Console.WriteLine("PASS watch and write acknowledgments converge in server read-time order.");
     }
 

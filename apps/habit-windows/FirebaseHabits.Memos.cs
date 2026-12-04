@@ -22,7 +22,12 @@ internal sealed partial class FirebaseHabits
 
     internal MemoFirestore OpenMemoFirestore(string uid, Action checkAccount) =>
         new(Http, services.Firestore, services.Database, uid, TokenAsync, checkAccount,
-            writeBoundary: (bearer, cancel, expected) => ForAccount(uid, bearer, checkAccount, cancel, expected),
+            writeBoundary: (bearer, cancel, expected) =>
+            {
+                checkAccount();
+                ResetWriteGuard(uid)(expected);
+                return ForAccount(uid, bearer, checkAccount, cancel, expected);
+            },
             checkCacheRemoval: cancel => CheckCacheRemovalAsync(uid, cancel));
 }
 
@@ -47,21 +52,22 @@ internal sealed partial class MemoFirestore(HttpClient http, string origin, stri
         {
             var guarded = writeBoundary != null
                 ? writeBoundary(await token(cancel), cancel, resetGeneration) : null;
-            if (guarded != null) await guarded.CheckReset();
             var remote = await ReadNoteAsync(desired.Id, cancel);
             var note = remote?.Note;
             var patch = new Dictionary<string, object>();
             var wanted = MemoFields.From(desired);
             if (remote == null)
             {
-                if (basis != null || string.IsNullOrWhiteSpace(desired.Content)) return new(null, true, Deleted: true);
+                if (basis != null || string.IsNullOrWhiteSpace(desired.Content))
+                    return await ConfirmReadAsync(new(null, true, Deleted: true));
                 AddCreationFields(patch, desired);
             }
             else
             {
-                if (note == null) return new(null, true);
+                if (note == null) return await ConfirmReadAsync(new(null, true));
                 var observed = MemoFields.From(note);
-                if (basis == null) return new(note, note.IsChecklist || observed != wanted, Version: ParseTime(remote.Version));
+                if (basis == null)
+                    return await ConfirmReadAsync(new(note, note.IsChecklist || observed != wanted, Version: ParseTime(remote.Version)));
                 // Match the previous web journal's field-wise compare, including archive and checklist guards.
                 bool Changed<T>(T before, T after, T current) where T : IEquatable<T> =>
                     !before.Equals(after) && !current.Equals(after);
@@ -74,12 +80,12 @@ internal sealed partial class MemoFirestore(HttpClient http, string origin, stri
                     archived && (basis.IsArchived != observed.IsArchived || observed.Content != basis.Content ||
                         note.IsChecklist && wanted.IsArchived) ||
                     (content || color) && (note.IsArchived || note.IsChecklist))
-                    return new(note, true, Version: ParseTime(remote.Version));
+                    return await ConfirmReadAsync(new(note, true, Version: ParseTime(remote.Version)));
                 if (content) patch.Add("content", new { stringValue = wanted.Content });
                 if (color) patch.Add("color", new { stringValue = wanted.Color });
                 if (pinned) patch.Add("isPinned", new { booleanValue = wanted.IsPinned });
                 if (archived) patch.Add("isArchived", new { booleanValue = wanted.IsArchived });
-                if (patch.Count == 0) return new(note, false, Version: ParseTime(remote.Version));
+                if (patch.Count == 0) return await ConfirmReadAsync(new(note, false, Version: ParseTime(remote.Version)));
                 wanted = new(content ? wanted.Content : observed.Content, color ? wanted.Color : observed.Color,
                     pinned ? wanted.IsPinned : observed.IsPinned, archived ? wanted.IsArchived : observed.IsArchived);
             }
@@ -98,6 +104,8 @@ internal sealed partial class MemoFirestore(HttpClient http, string origin, stri
             {
                 try
                 {
+                    // The commit checks the generation inside its transaction. A separate
+                    // preflight read cannot authorize the write and duplicates that check.
                     var result = await guarded.CommitBody(JsonSerializer.SerializeToNode(body)!.AsObject());
                     timeText = WindowsControlRest.GetText(result?["commitTime"]);
                 }
@@ -113,6 +121,14 @@ internal sealed partial class MemoFirestore(HttpClient http, string origin, stri
             var time = ParseTime(timeText) ?? throw new InvalidDataException("Missing memo commit time.");
             var committed = wanted.ApplyTo(note ?? desired) with { UpdatedAt = time.ToUnixTimeMilliseconds() };
             return new(committed, false, Version: time);
+
+            async Task<Outcome> ConfirmReadAsync(Outcome outcome)
+            {
+                // A no-op or conflict still settles the local attempt, so check the
+                // generation before returning an outcome without a commit.
+                if (guarded != null) await guarded.CheckReset();
+                return outcome;
+            }
         }
         throw new HttpRequestException("The memo document changed while saving.");
     }

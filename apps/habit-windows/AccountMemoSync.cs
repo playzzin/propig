@@ -10,6 +10,7 @@ namespace ProPig.Habits;
 // One watch and one durable write queue per Windows account session.
 internal sealed class AccountMemoSync : IDisposable
 {
+    private static readonly TimeSpan WriteDelay = TimeSpan.FromMilliseconds(75);
     private readonly MemoFirestore remote;
     private readonly Action checkSession;
     private readonly CancellationTokenSource lifetime = new();
@@ -49,7 +50,7 @@ internal sealed class AccountMemoSync : IDisposable
 
     internal void Start()
     {
-        if (Store.Exists) Schedule(TimeSpan.FromMilliseconds(450));
+        if (Store.Exists) Schedule(WriteDelay);
     }
 
     internal void SetVisible(ProPigWindow window, bool visible)
@@ -69,7 +70,7 @@ internal sealed class AccountMemoSync : IDisposable
         EnsureWatch();
         if (retry != null) retryId = retry;
         queued = true;
-        if (force || !timer.IsEnabled) Schedule(TimeSpan.FromMilliseconds(75));
+        if (force || !timer.IsEnabled) Schedule(WriteDelay);
     }
 
     private void EnsureWatch()
@@ -90,14 +91,15 @@ internal sealed class AccountMemoSync : IDisposable
             {
                 try
                 {
-                    await remote.ListenAsync(cursor, async (notes, readTime) =>
+                    await remote.ListenChangesAsync(cursor, async (notes, changedIds, readTime) =>
                     {
                         CheckAccount();
                         cancel.ThrowIfCancellationRequested();
                         if (notes != null)
                         {
-                            if (Store.HasRemovedCopies(notes)) await remote.CheckCacheRemovalAsync(cancel);
-                            Store.CacheRemote(notes, CheckAccount, readTime);
+                            if (Store.HasRemovedCopies(notes, readTime, changedIds)) await remote.CheckCacheRemovalAsync(cancel);
+                            cancel.ThrowIfCancellationRequested();
+                            Store.CacheRemote(notes, CheckAccount, readTime, changedIds);
                         }
                         delay = 1;
                         SetStatus("계정 메모 연결됨");
@@ -128,7 +130,7 @@ internal sealed class AccountMemoSync : IDisposable
     private void OnChanged()
     {
         queued = true;
-        if (!running && !timer.IsEnabled) Schedule(TimeSpan.FromMilliseconds(450));
+        if (!running && !timer.IsEnabled) Schedule(WriteDelay);
     }
 
     private void Schedule(TimeSpan delay)
@@ -159,10 +161,17 @@ internal sealed class AccountMemoSync : IDisposable
                 {
                     var outcome = await remote.TryApplyAsync(attempt.Note, attempt.Revision.Base, cancel, attempt.Revision.ResetGeneration);
                     Store.FinishAttempt(id, attempt.Note, outcome, CheckAccount);
-                // A watch update can arrive while this row is still pending and protected from cache writes.
-                // Reconcile it after settling the write. The journal compares the consistent read time to the commit.
+                    // A watch update can arrive while this row is still protected by the queue.
+                    // Reconcile only the settled row with the latest committed watch snapshot.
                     if (!outcome.Conflict && cursor.ReadTime is { } readTime)
-                        Store.CacheRemote(cursor.Notes, CheckAccount, new DateTimeOffset(readTime.ToDateTime()));
+                    {
+                        string[] changedIds = [id];
+                        var snapshotTime = new DateTimeOffset(readTime.ToDateTime());
+                        if (Store.HasRemovedCopies(cursor.Notes, snapshotTime, changedIds))
+                            await remote.CheckCacheRemovalAsync(cancel);
+                        if (cursor.ReadTime == readTime)
+                            Store.CacheRemote(cursor.Notes, CheckAccount, snapshotTime, changedIds);
+                    }
                 }
                 catch (GeuttunResetException reset) when (Store.AppliedGeneration >= reset.ResetAt)
                 {
@@ -182,7 +191,7 @@ internal sealed class AccountMemoSync : IDisposable
         {
             running = false;
             if (retryConnection) Schedule(TimeSpan.FromSeconds(30));
-            else if (queued) Schedule(TimeSpan.FromMilliseconds(450));
+            else if (queued) Schedule(WriteDelay);
         }
     }
 
