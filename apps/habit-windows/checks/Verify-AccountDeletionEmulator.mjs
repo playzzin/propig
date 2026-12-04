@@ -50,6 +50,12 @@ try {
   const uid = member.localId;
   const user = `users/${uid}`;
   const read = (path, status) => request(`${database}/${user}/${path}`, 'GET', undefined, 'owner', status);
+  async function stamped(path, generation) {
+    const { fields } = await read(path);
+    assert.equal(fields.geuttunGen?.integerValue, String(generation), path + ' has the edit generation');
+    assert.ok(Number.isFinite(Date.parse(fields.geuttunGenAt?.timestampValue)), path + ' has a server timestamp');
+    return fields;
+  }
   const write = (path, fields) => request(`${database}/${path}`, 'PATCH', { fields }, 'owner');
   const remove = path => request(`${database}/${path}`, 'DELETE', undefined, 'owner');
   const workspace = `${user}/habitTracker/workspace`;
@@ -64,14 +70,14 @@ try {
     Project: project, AuthPort: Number(loopback.exec(authHost)[1]), FirestorePort: Number(loopback.exec(firestoreHost)[1]),
   }));
   phase('seed');
-  assert.equal((await read('stickyNotes/native-memo')).fields.content.stringValue, 'Native memo');
-  assert.equal((await read('todoListTasks/native-task')).fields.title.stringValue, 'native-task');
-  assert.equal((await read('todoWidgetSync/native-check')).fields.sequence.integerValue, '1');
-  const habitDays = (await read('habitTracker/workspace')).fields.records.mapValue.fields;
+  assert.equal((await stamped('stickyNotes/native-memo', 0)).content.stringValue, 'Native memo');
+  assert.equal((await stamped('todoListTasks/native-task', 0)).title.stringValue, 'native-task');
+  assert.equal((await stamped('todoWidgetSync/native-check', 0)).sequence.integerValue, '1');
+  const habitDays = (await stamped('habitTracker/workspace', 0)).records.mapValue.fields;
   assert.equal(Object.values(habitDays)[0].mapValue.fields['native-habit'].mapValue.fields.checked.booleanValue, true);
-  assert.equal((await read('pcWidgetSettings/weather')).fields.station.stringValue, '47153');
+  assert.equal((await stamped('pcWidgetSettings/weather', 0)).station.stringValue, '47153');
   assert.equal((await read(`devices/${device}`)).fields.appVersion.stringValue, '1.4.5.0');
-  const snapshot = (await read(`pcWidgetDevices/${device}`)).fields;
+  const snapshot = await stamped(`pcWidgetDevices/${device}`, 0);
   assert.equal(JSON.parse(snapshot.sample.stringValue).system.cpu, 17);
 
   const lock = `accountDeletionLocks/${uid}`;
@@ -87,16 +93,23 @@ try {
   await read('todoListTasks/old-task', 404);
   assert.equal((await read('habitTracker/workspace')).fields.records, undefined);
   phase('resume');
-  assert.equal((await read('stickyNotes/new-memo')).fields.content.stringValue, 'New generation');
-  assert.equal((await read('todoListTasks/new-task')).fields.title.stringValue, 'new-task');
-  const resumedHabits = (await read('habitTracker/workspace')).fields.records.mapValue.fields;
+  const generation = Date.parse((await read('accountState/geuttunReset')).fields.resetAt.timestampValue);
+  assert.equal((await stamped(`stickyNotes/new-memo_r${generation}`, generation)).content.stringValue, 'New generation, revised');
+  const resumedTask = await stamped('todoListTasks/new-task', generation);
+  assert.equal(resumedTask.title.stringValue, 'new-task');
+  assert.deepEqual(resumedTask.completedDates.arrayValue.values, [resumedTask.startDate]);
+  assert.equal((await stamped('todoListCategories/native-category', generation)).label.stringValue, 'Native category');
+  assert.equal((await stamped('todoWidgetSync/native-category-check', generation)).sequence.integerValue, '1');
+  const resumedHabits = (await stamped('habitTracker/workspace', generation)).records.mapValue.fields;
   assert.equal(Object.values(resumedHabits)[0].mapValue.fields['native-habit'].mapValue.fields.checked.booleanValue, true);
+  const resumedWeather = await stamped('pcWidgetSettings/weather', generation);
+  assert.equal(resumedWeather.station.stringValue, '47108');
+  assert.equal(Object.keys(resumedWeather.windowsSelections.mapValue.fields).length, 2);
+  assert.equal(JSON.parse((await stamped(`pcWidgetDevices/${device}`, generation)).sample.stringValue).system.cpu, 22);
   phase('switch');
   await write(`${user}/accountState/geuttunReset`, { resetAt: { timestampValue: new Date().toISOString() },
     requestId: string('02'.repeat(16)) });
   phase('consent-keep');
-  await write(`${user}/accountState/geuttunReset`, { resetAt: { timestampValue: new Date().toISOString() },
-    requestId: string('03'.repeat(16)) });
   phase('consent-geuttun');
   phase('cleanup-durability');
   await request(`${auth}/accounts:delete?key=${key}`, 'POST', { idToken: member.idToken });

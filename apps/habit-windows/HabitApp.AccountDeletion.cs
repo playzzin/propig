@@ -102,7 +102,12 @@ internal sealed partial class HabitApp
                 }
                 choices = layoutStore.Preferences();
                 savedLayout = layoutStore.ReadOrUpdate();
-                if (!ActiveCleanupPending()) RestoreWidgets();
+                if (!ActiveCleanupPending())
+                {
+                    RestoreWidgets();
+                    if (active != null && (activeCleanup || changedReset) && firebase.CanRegister(active))
+                        _ = Devices.FlushAsync();
+                }
                 Paint();
             }
             if (accountWasDisabled)
@@ -277,7 +282,7 @@ internal sealed partial class HabitApp
                 lastWindowsControlReport = null;
                 state.ResumeRegistration(uid);
                 RestoreWidgets();
-                NotifyDeviceLayoutChanged();
+                _ = Devices.FlushAsync();
             });
             return Task.CompletedTask;
         }, "이 PC를 다시 등록하지 못했습니다.");

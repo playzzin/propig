@@ -181,6 +181,7 @@ internal sealed class WindowsControlRest(HttpClient http, string origin, string 
                 await CheckReset(transaction);
                 payload["transaction"] = transaction;
             }
+            StampGeuttunWrites(payload["writes"]!.AsArray());
             var result = await Send(HttpMethod.Post, Documents + ":commit", payload);
             committed = true;
             return result;
@@ -188,6 +189,29 @@ internal sealed class WindowsControlRest(HttpClient http, string origin, string 
         finally
         {
             if (ownsTransaction && !committed) await TryRollback(transaction!);
+        }
+    }
+
+    internal void StampGeuttunWrites(JsonArray writes)
+    {
+        if (boundary == null) return;
+        const string generationField = "geuttunGen";
+        var prefix = $"{Documents}/users/{boundary.Uid}/";
+        // The marker authorizes the write. The queued edit supplies the generation.
+        var generation = boundary.Expected?.ToUnixTimeMilliseconds() ?? 0;
+        foreach (var write in writes.OfType<JsonObject>())
+        {
+            if (write["update"] is not JsonObject update || GetText(update["name"]) is not { } name ||
+                !name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            var path = name[prefix.Length..].Split('/');
+            if (path.Length != 2 || path[0] is not ("todoListTasks" or "todoListCategories" or "todoWidgetSync" or
+                "stickyNotes" or "habitTracker" or "pcWidgetDevices" or "pcWidgetSettings")) continue;
+
+            var fields = (update["fields"] ??= new JsonObject()).AsObject();
+            fields[generationField] = Encode(JsonValue.Create(generation));
+            if (write["updateMask"]?["fieldPaths"] is JsonArray mask) mask.Add(generationField);
+            var transforms = (write["updateTransforms"] ??= new JsonArray()).AsArray();
+            transforms.Add(new JsonObject { ["fieldPath"] = "geuttunGenAt", ["setToServerValue"] = "REQUEST_TIME" });
         }
     }
 
