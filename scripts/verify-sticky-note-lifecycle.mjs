@@ -23,7 +23,7 @@ globalThis.__stickyMock = {
  auth:{get currentUser(){return authLoading?null:user;}}, useAuth:()=>({currentUser:authLoading?null:user,loading:authLoading}), db:{},
  ensureFirestorePersistence:()=>persistenceHold?.promise ?? Promise.resolve(),
  collection:(_, ...p)=>p.join('/'),doc:(_, ...p)=>p.join('/'),query:x=>x,
- serverTimestamp:()=>123, onSnapshot:(target,next)=>{if(serverEmpty&&target==='users/A/stickyNotes')next({empty:true,forEach(){},metadata:{fromCache:false}});return ()=>{};},getDocs:async()=>({docs:[]}),writeBatch:()=>({delete(){},commit:async()=>{}}),
+ serverTimestamp:()=>123, onSnapshot:(target,a,b)=>{const next=typeof a==="function"?a:b;if(serverEmpty&&target==='users/A/stickyNotes')next({empty:true,forEach(){},metadata:{fromCache:false}});return ()=>{};},getDocs:async()=>({docs:[]}),writeBatch:()=>({delete(){},commit:async()=>{}}),
  runTransaction:async()=>{throw new Error('Desktop writer is covered by the Firestore emulator fixture.');},
  setDoc:async(path,data)=>{calls.push(['set',path,data]);if(writeFailure)throw new Error('permission-denied');if(hold){const h=hold;hold=null;await h.promise;}records.set(path,{...records.get(path),...data});},
  deleteDoc:async(path)=>{calls.push(['delete',path]);if(deleteFailure)throw new Error('permission-denied');records.delete(path);}

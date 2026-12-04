@@ -38,19 +38,28 @@ Object.defineProperty(globalThis, 'localStorage', { value: window.localStorage, 
 
 // ---------------------------------------------------------------- in-memory Firestore
 const server = new Map();          // document path -> data
-const listeners = new Set();       // { target, next, tab }
+const listeners = new Set();       // { target, next, tab, metadata, last }
+let serverAnswers = true;          // false: a new listener gets no server answer yet (slow or offline)
 const deviceCache = new Map();     // tab -> Map(path -> data): what that tab's Firestore cache answers first
 let user = { uid: 'A' };
 const isDocPath = target => target.split('/').length % 2 === 0;
 const docsUnder = (map, target) => [...map.entries()].filter(([key]) => key.startsWith(target + '/') && key.split('/').length === target.split('/').length + 1);
-const snapshotOf = (entries, fromCache) => ({
-  empty: entries.length === 0, metadata: { fromCache },
+const snapshotOf = (entries, fromCache, hasPendingWrites = false) => ({
+  empty: entries.length === 0, metadata: { fromCache, hasPendingWrites },
   forEach(fn) { for (const [key, data] of entries) fn({ id: key.split('/').pop(), data: () => data }); },
 });
-function deliver(listener, fromCache) {
+/**
+ * Like the SDK's event manager: without includeMetadataChanges a listener gets no event when only the metadata changed
+ * (the same documents, now from the server instead of the cache).
+ */
+function deliver(listener, fromCache, hasPendingWrites = false) {
   if (isDocPath(listener.target)) return listener.next({ data: () => server.get(listener.target), metadata: { fromCache } });
   const source = fromCache ? deviceCache.get(listener.tab) ?? new Map() : server;
-  listener.next(snapshotOf(docsUnder(source, listener.target), fromCache));
+  const entries = docsUnder(source, listener.target);
+  const documents = JSON.stringify(entries);
+  if (listener.last === documents && !listener.metadata) return;
+  listener.last = documents;
+  listener.next(snapshotOf(entries, fromCache, hasPendingWrites));
 }
 const notifyAll = () => { for (const listener of [...listeners]) deliver(listener, false); };
 let currentTab = 0;
@@ -58,12 +67,13 @@ globalThis.__copies = {
   auth: { get currentUser() { return user; } }, useAuth: () => ({ currentUser: user, loading: false }), db: {},
   ensureFirestorePersistence: () => Promise.resolve(),
   collection: (_, ...p) => p.join('/'), doc: (_, ...p) => p.join('/'), query: x => x, serverTimestamp: () => Date.now(),
-  onSnapshot(target, next) {
-    const listener = { target, next, tab: currentTab };
+  onSnapshot(target, a, b) {
+    const next = typeof a === 'function' ? a : b;
+    const listener = { target, next, tab: currentTab, metadata: typeof a === 'object' && a?.includeMetadataChanges === true, last: null };
     listeners.add(listener);
     // Like the SDK: the device cache answers first (when it has something), the server after.
     if (!isDocPath(target) && deviceCache.get(listener.tab)?.size) deliver(listener, true);
-    queueMicrotask(() => { if (listeners.has(listener)) deliver(listener, false); });
+    queueMicrotask(() => { if (listeners.has(listener) && serverAnswers) deliver(listener, false); });
     return () => listeners.delete(listener);
   },
   async setDoc(target, data, options) {
@@ -103,7 +113,7 @@ async function openTab() {
   tab.close = async () => act(async () => { tab.renderer.unmount(); await drain(); });
   return tab;
 }
-function reset() { storage.clear(); server.clear(); listeners.clear(); deviceCache.clear(); timers.clear(); user = { uid: 'A' }; }
+function reset() { storage.clear(); server.clear(); listeners.clear(); deviceCache.clear(); timers.clear(); user = { uid: 'A' }; serverAnswers = true; }
 const note = (id, content, at = 1) => ({ id, content, x: 120, y: 120, w: 280, h: 240, zIndex: 1, color: 'sun', tags: [], isPinned: false, isArchived: false, createdAt: at, updatedAt: at });
 const serverNote = ({ id, ...rest }) => [`users/A/stickyNotes/${id}`, rest];
 const store = () => JSON.parse(storage.get('sticky_notes:v1:A') ?? '{"notes":[]}').notes;
@@ -169,49 +179,69 @@ await signedIn.close();
 console.log('PASS sign-out: nothing of the memo store shows and it stays (unsent edits)');
 
 // ---------------------------------------------------------------- explicit sign-out: the Firestore cache
-const cleanupFile = path.join(work, 'cleanup.cjs');
-const fake = { pending: null, clearFails: false, cleared: 0 };
-globalThis.__cleanup = {
-  waitForPendingWrites: () => fake.pending ?? Promise.resolve(),
-  clearIndexedDbPersistence: async () => { if (fake.clearFails) throw new Error('failed-precondition'); fake.cleared += 1; },
-};
-await build({
-  entryPoints: [`${root}/src/firebase/firestoreCacheCleanup.ts`], outfile: cleanupFile, bundle: true, platform: 'node', format: 'cjs', logLevel: 'error',
-  plugins: [{ name: 'mocks', setup(b) {
-    b.onResolve({ filter: /^firebase\/firestore$/ }, () => ({ path: 'firestore', namespace: 'mock' }));
-    b.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ loader: 'js', contents: 'export const {waitForPendingWrites,clearIndexedDbPersistence}=globalThis.__cleanup;' }));
-  } }],
-});
-const cleanup = require(cleanupFile);
-const realSetTimeout = setTimeout;
-globalThis.window.setTimeout = realSetTimeout; // the module uses the global timer
-storage.clear();
-assert.equal(await cleanup.markCacheForClearingIfSent({}, async () => {}, 20), true, 'all writes sent: marked');
-assert.equal(storage.get(cleanup.CACHE_CLEAR_KEY), '1');
-storage.clear();
-fake.pending = new Promise(() => {}); // a write waits (offline)
-assert.equal(await cleanup.markCacheForClearingIfSent({}, async () => {}, 20), false, 'a write waiting: not marked');
-assert.equal(storage.has(cleanup.CACHE_CLEAR_KEY), false, 'the cache stays with its unsent write');
-fake.pending = null;
-assert.equal(await cleanup.markCacheForClearingIfSent({}, async () => { throw new Error('no persistence'); }, 20), false, 'Firestore not started: not marked');
-assert.equal(await cleanup.settleMarkedCache({}), 'none', 'nothing marked: nothing cleared');
-storage.set(cleanup.CACHE_CLEAR_KEY, '1');
-const page = {};
-assert.equal(await cleanup.settleMarkedCache(page), 'cleared', 'the next start clears the marked cache');
-assert.equal(fake.cleared, 1); assert.equal(storage.has(cleanup.CACHE_CLEAR_KEY), false);
-assert.equal(await cleanup.settleMarkedCache(page), 'cleared', 'once per page');
-assert.equal(fake.cleared, 1);
-storage.set(cleanup.CACHE_CLEAR_KEY, '1'); fake.clearFails = true;
-assert.equal(await cleanup.settleMarkedCache({}), 'kept', 'in use (another tab): kept for a later start');
-assert.equal(storage.get(cleanup.CACHE_CLEAR_KEY), '1');
-cleanup.forgetCacheMark(); // what AuthContext does at a sign-in after settling
-assert.equal(storage.has(cleanup.CACHE_CLEAR_KEY), false, 'a sign-in drops the mark: the cache may now hold its own writes');
-const config = fs.readFileSync(path.join(root, 'src/firebase/config.ts'), 'utf8');
-assert.match(config, /settleMarkedCache\(db\)\.then\(\(\) => enableMultiTabIndexedDbPersistence\(db\)\)/, 'cleared before persistence starts');
-const authContext = fs.readFileSync(path.join(root, 'src/contexts/AuthContext.tsx'), 'utf8');
-assert.match(authContext, /markCacheForClearingIfSent\(db, ensureFirestorePersistence\);\s*\n\s*await signOutNativeAuth\(\);\s*\n\s*await signOut\(auth\);/, 'logout marks before signing out');
-assert.match(authContext, /settleMarkedCache\(db\)\.then\(\(\) => \{ if \(user\) forgetCacheMark\(\); \}\)/, 'the first auth notice settles; a sign-in drops the mark');
-console.log('PASS sign-out: the Firestore cache is cleared at the next start only when no write waited; kept while in use; a sign-in drops the mark');
+// Codex review of 508c632: clearing Firestore's database removes every account's and every screen's unsent writes
+// (waitForPendingWrites only waits for the signed-in account's), and other tabs cannot protect it. Logout leaves the
+// SDK cache alone, as on develop; clearing the site data removes it.
+const sources = [];
+(function walk(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(file);
+    else if (/\.(ts|tsx)$/.test(entry.name)) sources.push(file);
+  }
+})(path.join(root, 'src'));
+const clearing = sources.filter(file => /clearIndexedDbPersistence|terminate\(db\)/.test(fs.readFileSync(file, 'utf8')));
+assert.deepEqual(clearing, [], 'no app code clears or terminates the Firestore cache (logout as on develop)');
+assert.equal(fs.existsSync(path.join(root, 'src/firebase/firestoreCacheCleanup.ts')), false, 'the logout clean-up is gone');
+console.log('PASS sign-out leaves the Firestore SDK cache as on develop (no clear, no terminate)');
+
+// ---------------------------------------------------------------- the memo listener after a reset
+const GEN = 1_800_000_000_000;
+const markerKey = 'sticky_notes:server-after:v1:A';
+// 1. The server's first answer after the reset has the same documents as the device cache: only fromCache changes.
+reset();
+storage.set('geuttun-reset-seen:v1:A', String(GEN));
+server.set(...serverNote(note('n9', '리셋 뒤 메모', 9)));
+deviceCache.set(currentTab + 1, new Map([serverNote(note('n9', '리셋 뒤 메모', 9))]));
+const sameValue = await openTab();
+assert.deepEqual(contents(sameValue.api.notes), { n9: '리셋 뒤 메모' }, 'a server answer that only changes fromCache shows the list');
+assert.equal(storage.get(markerKey), String(GEN), 'and records the server answer for the generation');
+await sameValue.close();
+console.log('PASS after a reset, a server answer with the same documents as the cache (metadata only) is seen and recorded');
+
+// 2. A late callback of a listener started before another reset must not record the new generation.
+reset();
+storage.set('geuttun-reset-seen:v1:A', String(GEN));
+storage.set(markerKey, String(GEN));
+server.set(...serverNote(note('n9', '리셋 뒤 메모', 9)));
+const before = await openTab();
+const oldListeners = [...listeners].filter(listener => !isDocPath(listener.target));
+assert.equal(oldListeners.length, 1);
+storage.set('geuttun-reset-seen:v1:A', String(GEN + 1)); // another tab applied a newer reset
+serverAnswers = false;                                       // the new listener gets no server answer yet
+server.set(...serverNote(note('n9', '다른 기기에서 고침', 10)));         // its late answer carries a change
+await act(async () => { deliver(oldListeners[0], false); await drain(); }); // the old listener's late answer
+assert.notEqual(storage.get(markerKey), String(GEN + 1), 'a listener from the older generation never records the newer one');
+assert.ok(!listeners.has(oldListeners[0]), 'and the listener is started again under the new generation');
+serverAnswers = true;
+await act(async () => { notifyAll(); await drain(); });
+assert.equal(storage.get(markerKey), String(GEN + 1), 'the new listener records it once the server answered');
+await before.close();
+console.log('PASS a late answer of a listener from before a reset never records the new generation; the listener restarts');
+
+// 3. A result with local writes not yet confirmed by the server is not a server answer.
+reset();
+storage.set('geuttun-reset-seen:v1:A', String(GEN));
+server.set(...serverNote(note('n9', '리셋 뒤 메모', 9)));
+serverAnswers = false;
+const pending = await openTab();
+const memoListener = [...listeners].find(listener => !isDocPath(listener.target));
+await act(async () => { deliver(memoListener, false, true); await drain(); });
+assert.equal(storage.has(markerKey), false, 'a result with pending local writes does not count as the server answer');
+await act(async () => { deliver(memoListener, false, false); await drain(); });
+assert.equal(storage.get(markerKey), String(GEN), 'the confirmed answer does');
+await pending.close();
+console.log('PASS a result with unconfirmed local writes is not recorded as the server answer');
 
 // ---------------------------------------------------------------- lists and documents
 const localData = fs.readFileSync(path.join(root, 'src/app/propig/_lib/geuttunLocalData.ts'), 'utf8');
@@ -227,5 +257,5 @@ for (const [label, text] of [['inventory', inventory], ['privacy draft', privacy
   assert.ok(text.includes('로그아웃'), `${label}: when they are cleared`);
 }
 console.log('PASS the marker is in the cleanup lists; both copies and when they go are in the inventory and the privacy draft');
-console.log('5 memo browser copy checks PASS; real hook and cleanup module + esbuild, in-memory Firestore and storage, no remote access.');
+console.log('9 memo browser copy checks PASS; real hook + esbuild, in-memory Firestore and storage, no remote access.');
 fs.rmSync(work, { recursive: true, force: true });

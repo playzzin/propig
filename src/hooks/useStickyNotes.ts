@@ -26,7 +26,7 @@ import { SmartMemoFields } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH, normalizeSmartMemoPatch } from '@/utils/smartMemo';
 import { assertPageGenerationInTx, geuttunResetPath } from '@/app/propig/_lib/geuttunResetGuard';
 import { setDeviceLocal } from '@/app/propig/_lib/geuttunLocalData';
-import { readSeen, rewriteId, writeGeneration } from '@/app/propig/_lib/geuttunWriteGuard';
+import { onKnownReset, readSeen, rewriteId, writeGeneration } from '@/app/propig/_lib/geuttunWriteGuard';
 import {
     createId,
     clamp,
@@ -119,16 +119,16 @@ const stickyNotesQuery = (uid: string) => query(collection(db, 'users', uid, 'st
  */
 export const serverAfterResetKey = (uid: string) => `sticky_notes:server-after:v1:${uid}`;
 
-function cachedListUsable(uid: string): boolean {
-    const seen = readSeen(uid);
-    if (seen === null) return true;
-    try { return window.localStorage.getItem(serverAfterResetKey(uid)) === String(seen); } catch { return false; }
+/** Whether a cached list may be used for a listener started under the applied reset [generation] (null: none). */
+function cachedListUsable(uid: string, generation: number | null): boolean {
+    if (generation === null) return true;
+    try { return window.localStorage.getItem(serverAfterResetKey(uid)) === String(generation); } catch { return false; }
 }
 
-function noteServerList(uid: string) {
-    const seen = readSeen(uid);
-    if (seen === null) return;
-    try { window.localStorage.setItem(serverAfterResetKey(uid), String(seen)); } catch { /* asked again next time */ }
+/** The server answered a listener started under [generation]; only that generation is recorded. */
+function noteServerList(uid: string, generation: number | null) {
+    if (generation === null) return;
+    try { window.localStorage.setItem(serverAfterResetKey(uid), String(generation)); } catch { /* asked again next time */ }
 }
 
 function readStickyNotes(snapshot: QuerySnapshot): StickyNote[] {
@@ -268,6 +268,8 @@ export function useStickyNotes() {
     const [notes, setNotesState] = useState<StickyNote[]>([]);
     const [tagColors, setTagColors] = useState<Record<string, StickyNoteColor>>({});
     const [storageError, setStorageError] = useState<string | null>(null);
+    /** Bumped to start the memo listener again (a reset applied since it started). */
+    const [listenerRun, setListenerRun] = useState(0);
 
     const notesRef = useRef<StickyNote[]>([]);
     const pendingFirestoreWritesRef = useRef<Map<string, Record<string, unknown>>>(new Map());
@@ -533,11 +535,24 @@ export function useStickyNotes() {
                 if (didCancel) return;
                 setStorageError(null);
 
-                unsubscribeNotes = onSnapshot(stickyNotesQuery(currentUser.uid), (snapshot) => {
-                    if (didCancel || auth.currentUser?.uid !== currentUser.uid) return;
-                    // After an applied reset, the device cache's list may predate it: wait for the server's.
-                    if (snapshot.metadata.fromCache && !cachedListUsable(currentUser.uid)) return;
-                    if (!snapshot.metadata.fromCache) noteServerList(currentUser.uid);
+                // The listener belongs to this account and to the reset generation applied when it starts. After an
+                // applied reset the device cache's list may predate it, so a cached list is used only once the server
+                // answered this generation; metadata events are needed for that answer, because a server answer with
+                // the same documents changes nothing but fromCache. Only a server answer without pending local writes
+                // counts, and only for this listener's generation. A reset applied later starts a new listener.
+                const uid = currentUser.uid;
+                const generation = readSeen(uid);
+                unsubscribeNotes = onSnapshot(stickyNotesQuery(uid), { includeMetadataChanges: true }, (snapshot) => {
+                    if (didCancel || auth.currentUser?.uid !== uid) return;
+                    if (readSeen(uid) !== generation) {
+                        // A reset was applied (here or in another tab) since this listener started.
+                        didCancel = true;
+                        unsubscribeNotes?.();
+                        setListenerRun(run => run + 1);
+                        return;
+                    }
+                    if (snapshot.metadata.fromCache && !cachedListUsable(uid, generation)) return;
+                    if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) noteServerList(uid, generation);
                     // Auto Import Logic
                     if (snapshot.empty && !didAutoImportRef.current[currentUser.uid]) {
                         didAutoImportRef.current[currentUser.uid] = true;
@@ -619,7 +634,14 @@ export function useStickyNotes() {
             unsubscribeNotes?.();
             unsubscribeUserDoc?.();
         };
-    }, [currentUser, mergeSyncedNotes, queueUserDocWrite, setNotes]);
+    }, [currentUser, mergeSyncedNotes, queueUserDocWrite, setNotes, listenerRun]);
+
+    // A reset this page learns about (applied here or seen by the marker listener) starts the memo listener again.
+    useEffect(() => {
+        const uid = currentUser?.uid;
+        if (!uid) return;
+        return onKnownReset((resetUid) => { if (resetUid === uid) setListenerRun(run => run + 1); });
+    }, [currentUser?.uid]);
 
     const queueFirestoreWrite = useCallback((noteId: string, patch: Record<string, unknown>) => {
         if (!currentUser || auth.currentUser?.uid !== currentUser.uid || pendingDeletedNoteIdsRef.current.has(noteId) || deletedNoteKeys.has(`${currentUser.uid}/${noteId}`)) return;
