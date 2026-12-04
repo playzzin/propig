@@ -9,7 +9,7 @@ import { deleteApp, initializeApp } from 'firebase/app';
 import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } from 'firebase/auth';
 import {
   collection, connectFirestoreEmulator, deleteDoc, doc, getDocFromServer, getDocsFromServer,
-  getFirestore, serverTimestamp, setDoc, terminate, updateDoc,
+  getFirestore, serverTimestamp, setDoc, terminate, updateDoc, writeBatch,
 } from 'firebase/firestore';
 
 const [dotnet, dll, project, authPort, firestorePort] = process.argv.slice(2);
@@ -113,11 +113,19 @@ try {
   assert.equal((await getDocsFromServer(first.notes)).size, 2);
   await updateDoc(memo, { content: 'Web changed while Windows was offline', updatedAt: serverTimestamp() });
 
-  await windows('reconnect', first.user);
+  const proof = doc(first.notes, 'conflict-watch-proof');
+  await runWatch('reconnect', first, async stage => {
+    await stage('conflict-protected', 30);
+    const change = writeBatch(first.db);
+    change.update(memo, { content: 'Web changed again while the conflict was open', updatedAt: serverTimestamp() });
+    change.set(proof, { content: 'Received alongside protected change', updatedAt: serverTimestamp() });
+    await change.commit();
+  });
+  await deleteDoc(proof);
   const notes = (await getDocsFromServer(first.notes)).docs.map(snapshot => ({ id: snapshot.id, ...snapshot.data() }));
   assert.equal(notes.length, 4);
   remote = notes.find(note => note.id === memo.id);
-  assert.equal(remote.content, 'Web changed while Windows was offline');
+  assert.equal(remote.content, 'Web changed again while the conflict was open');
   for (const [key, value] of Object.entries(extra)) assert.deepEqual(remote[key], value);
   assert.deepEqual(notes.find(note => note.id === checklist.id).checklistItems, [{ id: 'item', text: 'one', isChecked: true, comments: [] }]);
   assert.equal(notes.find(note => note.id === 'offline-native-note').content, 'Offline created memo');

@@ -512,7 +512,11 @@ internal static partial class WidgetSessionChecks
             case "offline":
                 var stale = await Open(WebNote);
                 Check(MemoText(stale).Text == "Windows edit after lost receipt", "The previous process must have written the account cache.");
+                MemoText(stale).Text = "Offline intermediate input";
                 MemoText(stale).Text = "Offline changed existing memo";
+                Check(HasBody(WebNote, "Windows edit after lost receipt"), "A burst of input must remain batched before autosave.");
+                await WaitFor(() => HasBody(WebNote, "Offline changed existing memo") && store.PendingIds(null).Contains(WebNote),
+                    "Idle autosave must persist the final offline edit and queue it before the view closes.");
                 await Close(stale);
                 var created = await Open(LocalNote, creation: true);
                 MemoText(created).Text = "Offline created memo";
@@ -525,13 +529,22 @@ internal static partial class WidgetSessionChecks
                     "Replay must send the new note and flag the overlapping web edit.");
                 var conflict = await Open(WebNote);
                 Check(MemoText(conflict).Text == "Offline changed existing memo", "The conflicting offline text must be recoverable.");
+                var protectedWatch = transport.WatchConnections;
+                File.WriteAllText(Path.Combine(profile, "conflict-protected"), "");
+                await WaitFor(() => HasBody("conflict-watch-proof", "Received alongside protected change"),
+                    "The current stream must receive the batch containing a newer version of the protected note.");
+                Check(transport.WatchConnections == protectedWatch && HasBody(WebNote, "Offline changed existing memo") &&
+                    store.ReadJournal().AccountRevisions![WebNote].ObservedConflict?.Content == "Web changed while Windows was offline",
+                    "The live delta must keep the conflict and its original comparison while the edit is protected.");
                 ClickButton(Command(conflict, "새 메모로 저장"));
                 await WaitFor(() => store.Read().Values.Any(note => note.Id != WebNote &&
-                    note.Content == "Offline changed existing memo" && Synced(note.Id)), "An explicit recovery copy must reach Firestore.");
-                Check(HasBody(WebNote, "Web changed while Windows was offline"), "The web edit must be retained at the original ID.");
+                    note.Content == "Offline changed existing memo" && Synced(note.Id)) &&
+                    HasBody(WebNote, "Web changed again while the conflict was open"),
+                    "Saving a recovery copy must refresh the original from the watch and send the local text as a separate note.");
+                Check(transport.WatchConnections > protectedWatch, "Conflict recovery must resume the watch to reconcile the skipped change.");
                 var copiedId = store.Read().Values.Single(note => note.Content == "Offline changed existing memo").Id;
                 await Close(Find(copiedId)!);
-                Console.WriteLine("PASS reopened account queues, independent offline creation and explicit conflict copy on reconnect.");
+                Console.WriteLine("PASS offline queue replay and recovery copy, including the newer watch update skipped while the original was protected.");
                 return;
             case "other-account":
                 await WaitFor(() => store.Read().ContainsKey("other-account-only"), "The second account's authorized memo must arrive.");
