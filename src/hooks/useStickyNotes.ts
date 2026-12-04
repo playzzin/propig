@@ -26,7 +26,7 @@ import { SmartMemoFields } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH, normalizeSmartMemoPatch } from '@/utils/smartMemo';
 import { assertPageGenerationInTx, geuttunResetPath } from '@/app/propig/_lib/geuttunResetGuard';
 import { setDeviceLocal } from '@/app/propig/_lib/geuttunLocalData';
-import { rewriteId, writeGeneration } from '@/app/propig/_lib/geuttunWriteGuard';
+import { readSeen, rewriteId, writeGeneration } from '@/app/propig/_lib/geuttunWriteGuard';
 import {
     createId,
     clamp,
@@ -111,6 +111,25 @@ const parseFirestoreStickyNote = (id: string, data: unknown): StickyNote | null 
 };
 
 const stickyNotesQuery = (uid: string) => query(collection(db, 'users', uid, 'stickyNotes'));
+
+/**
+ * The reset generation after which this browser received a memo list from the server (docs/memo-performance.md 0).
+ * After a 그뚠 reset this browser applied, Firestore's own device cache may still hold the memos from before it: a list
+ * answered from that cache is not used until the server answered once under the applied generation.
+ */
+export const serverAfterResetKey = (uid: string) => `sticky_notes:server-after:v1:${uid}`;
+
+function cachedListUsable(uid: string): boolean {
+    const seen = readSeen(uid);
+    if (seen === null) return true;
+    try { return window.localStorage.getItem(serverAfterResetKey(uid)) === String(seen); } catch { return false; }
+}
+
+function noteServerList(uid: string) {
+    const seen = readSeen(uid);
+    if (seen === null) return;
+    try { window.localStorage.setItem(serverAfterResetKey(uid), String(seen)); } catch { /* asked again next time */ }
+}
 
 function readStickyNotes(snapshot: QuerySnapshot): StickyNote[] {
     const notes: StickyNote[] = [];
@@ -516,6 +535,9 @@ export function useStickyNotes() {
 
                 unsubscribeNotes = onSnapshot(stickyNotesQuery(currentUser.uid), (snapshot) => {
                     if (didCancel || auth.currentUser?.uid !== currentUser.uid) return;
+                    // After an applied reset, the device cache's list may predate it: wait for the server's.
+                    if (snapshot.metadata.fromCache && !cachedListUsable(currentUser.uid)) return;
+                    if (!snapshot.metadata.fromCache) noteServerList(currentUser.uid);
                     // Auto Import Logic
                     if (snapshot.empty && !didAutoImportRef.current[currentUser.uid]) {
                         didAutoImportRef.current[currentUser.uid] = true;

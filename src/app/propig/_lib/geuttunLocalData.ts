@@ -72,6 +72,7 @@ export function geuttunLocalKeys(uid: string): { exact: string[]; prefixes: stri
     exact: [
       `propig:installed-apps:v1:user:${encoded}`, // src/hooks/usePropigAppRegistry.ts
       `sticky_notes:v1:${uid}`, `sticky_notes:v1:${uid}:recovery`, `sticky_notes:tag_colors:v1:${uid}`, // src/utils/stickyNoteUtils.ts
+      `sticky_notes:server-after:v1:${uid}`, // src/hooks/useStickyNotes.ts serverAfterResetKey
       `propig:doodle-pad:${uid}:v1`, // src/components/propig/DoodlePad.tsx
       `propig:calculator:${uid}:v1`, // src/components/propig/PropigCalculator.tsx
       `propig-smart-memo:v1:${uid}`, // src/components/propig/memos/SmartMemoWorkspace.tsx
@@ -232,7 +233,7 @@ export async function clearLocalAccountData(scope: 'account' | 'geuttun', uid: s
 function cacheKeys(uid: string) {
   const encoded = encodeURIComponent(uid);
   return {
-    exact: [`propig:installed-apps:v1:user:${encoded}`, `sticky_notes:tag_colors:v1:${uid}`],
+    exact: [`propig:installed-apps:v1:user:${encoded}`, `sticky_notes:tag_colors:v1:${uid}`, `sticky_notes:server-after:v1:${uid}`],
     prefixes: [`geuttun-todo:v1:${encoded}:`],
   };
 }

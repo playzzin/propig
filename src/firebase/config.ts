@@ -11,6 +11,7 @@ import {
   initializeAuth,
 } from 'firebase/auth';
 import { connectFirestoreEmulator, enableMultiTabIndexedDbPersistence, getFirestore } from 'firebase/firestore';
+import { settleMarkedCache } from './firestoreCacheCleanup';
 import { isDesktopWorkspaceRoute, isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
 
 const firebaseConfig = {
@@ -72,7 +73,8 @@ export const ensureFirestorePersistence = (): Promise<void> => {
   if (typeof window === 'undefined' || desktopDocument) return Promise.resolve();
   if (persistenceBootstrap) return persistenceBootstrap;
 
-  persistenceBootstrap = enableMultiTabIndexedDbPersistence(db).catch(() => undefined);
+  // A cache marked at the last sign-out is cleared first, while Firestore has not started (firestoreCacheCleanup).
+  persistenceBootstrap = settleMarkedCache(db).then(() => enableMultiTabIndexedDbPersistence(db)).catch(() => undefined);
 
   return persistenceBootstrap;
 };

@@ -14,7 +14,8 @@ import {
   sendPasswordResetEmail,
   UserCredential,
 } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase/config';
+import { auth, db, ensureFirestorePersistence, googleProvider } from '../firebase/config';
+import { forgetCacheMark, markCacheForClearingIfSent, settleMarkedCache } from '../firebase/firestoreCacheCleanup';
 import { getDashboardPlatform, prepareMobileWidgetSignOut, signOutNativeAccount, syncMobileWidgetAccount } from '@/app/propig/_lib/mobileDashboardWidget';
 import { signOutBoundSession } from '@/app/propig/_lib/boundSignOut';
 import { syncAndroidDevice } from '@/lib/geuttunAndroidDevice';
@@ -188,6 +189,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           void syncMobileWidgetAccount(user?.uid ?? null);
           syncAndroidDevice(user?.uid ?? null);
           noteAuthState(user);
+          // The Firestore cache marked at an explicit sign-out is cleared before Firestore starts; a sign-in drops a
+          // mark that could not be cleared yet (firestoreCacheCleanup).
+          void settleMarkedCache(db).then(() => { if (user) forgetCacheMark(); });
           window.clearTimeout(bootstrapTimeout);
           setCurrentUser(user);
           setError(null);
@@ -266,6 +270,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     assertConfigured();
     // Android: remove this install's widget push target while the session can still delete it.
     await prepareMobileWidgetSignOut(auth.currentUser?.uid ?? null);
+    // This browser's Firestore cache goes at the next start when the account's writes all reached the server; with a
+    // write still waiting it stays (docs/memo-performance.md 0). The memo store (localStorage) stays: unsent edits.
+    if (auth.currentUser) await markCacheForClearingIfSent(db, ensureFirestorePersistence);
     await signOutNativeAuth();
     await signOut(auth);
     setCurrentUser(null);
