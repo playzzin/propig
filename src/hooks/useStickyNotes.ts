@@ -185,9 +185,9 @@ export async function saveStickyNoteText(uid: string, { id, content, previousCon
     const noteRef = doc(db, 'users', uid, 'stickyNotes', id);
     await runTransaction(db, async (transaction) => {
         assertAccount();
-        const snapshot = await transaction.get(noteRef);
-        // A 그뚠 reset newer than this page's data refuses the save inside the transaction (geuttunResetGuard).
-        const marker = await transaction.get(doc(db, ...geuttunResetPath(uid)));
+        // A 그뚠 reset newer than this page's data refuses the save inside the transaction (geuttunResetGuard). Both
+        // reads go out together: one round trip instead of two (docs/memo-performance.md 4.2).
+        const [snapshot, marker] = await Promise.all([transaction.get(noteRef), transaction.get(doc(db, ...geuttunResetPath(uid)))]);
         assertPageGenerationInTx(uid, marker.data()?.resetAt);
         assertAccount();
         if (creation && !snapshot.exists()) {
@@ -243,8 +243,19 @@ const serializeNoteWrite = (uid: string, id: string, operation: () => Promise<vo
     return next;
 };
 
-export function useStickyNotes() {
-    const { currentUser } = useAuth();
+type StickyNotesOptions = {
+    /**
+     * The account whose local copy shows while Firebase Auth checks the saved session at start (lastAccountHint, from
+     * useLastAccount). Read only: until Auth confirms an account nothing is written, locally or to the server, and
+     * [previewing] tells the screen to keep its controls inactive (docs/memo-performance.md 4.1).
+     */
+    previewOwner?: string | null;
+};
+
+export function useStickyNotes({ previewOwner = null }: StickyNotesOptions = {}) {
+    const { currentUser, loading: authLoading } = useAuth();
+    const previewing = !currentUser && authLoading && !!previewOwner;
+    const owner = currentUser?.uid ?? (previewing ? previewOwner : null);
 
     const [notes, setNotesState] = useState<StickyNote[]>([]);
     const [tagColors, setTagColors] = useState<Record<string, StickyNoteColor>>({});
@@ -261,7 +272,7 @@ export function useStickyNotes() {
     const pendingUserDocWritesRef = useRef<Record<string, unknown> | null>(null);
     const userDocWriteTimerRef = useRef<number | null>(null);
 
-    const storageKey = useMemo(() => getStorageKey(currentUser?.uid ?? null), [currentUser?.uid]);
+    const storageKey = useMemo(() => getStorageKey(owner), [owner]);
     const tagColorsStorageKey = useMemo(() => getTagColorsStorageKey(currentUser?.uid ?? null), [currentUser?.uid]);
 
     const clearPendingWrites = useCallback(() => {
@@ -360,6 +371,16 @@ export function useStickyNotes() {
         queueMicrotask(() => {
             if (cancelled) return;
             let raw: string | null = null;
+            // The last account's copy before Auth confirmed it: shown as it is, never repaired or rewritten. Once Auth
+            // answers this effect runs again and reads the copy as usual.
+            if (previewing) {
+                if (auth.currentUser) return;
+                try {
+                    const parsed = StickyNotesLocalStateV1Schema.safeParse(JSON.parse(window.localStorage.getItem(storageKey) ?? 'null'));
+                    if (parsed.success) setNotesState(parsed.data.notes);
+                } catch { /* Shown once Auth answers. */ }
+                return;
+            }
             try {
                 raw = window.localStorage.getItem(storageKey);
                 if (!raw) { setNotes([]); setStorageError(null); return; }
@@ -399,7 +420,7 @@ export function useStickyNotes() {
             }
         });
         return () => { cancelled = true; };
-    }, [storageKey, setNotes]);
+    }, [storageKey, setNotes, previewing]);
 
     // Load from Local Storage (Tag Colors)
     useEffect(() => {
@@ -748,6 +769,7 @@ export function useStickyNotes() {
 
     return {
         notes,
+        previewing,
         storageError,
         createNote,
         updateNote,

@@ -17,9 +17,9 @@ const storage = new Map();
 const localWrites = [];
 let timers = new Map(), nextTimer = 0;
 globalThis.window = { localStorage: {getItem:k=>storage.get(k)??null,setItem:(k,v)=>{localWrites.push(k);storage.set(k,v)}}, setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id)};
-let user = {uid:'A'}, calls=[], records=new Map(), hold=null, persistenceHold=null, deleteFailure=false, writeFailure=false, serverEmpty=false;
+let user = {uid:'A'}, authLoading=false, harnessOptions, calls=[], records=new Map(), hold=null, persistenceHold=null, deleteFailure=false, writeFailure=false, serverEmpty=false;
 globalThis.__stickyMock = {
- auth:{get currentUser(){return user;}}, useAuth:()=>({currentUser:user}), db:{},
+ auth:{get currentUser(){return authLoading?null:user;}}, useAuth:()=>({currentUser:authLoading?null:user,loading:authLoading}), db:{},
  ensureFirestorePersistence:()=>persistenceHold?.promise ?? Promise.resolve(),
  collection:(_, ...p)=>p.join('/'),doc:(_, ...p)=>p.join('/'),query:x=>x,
  serverTimestamp:()=>123, onSnapshot:(target,next)=>{if(serverEmpty&&target==='users/A/stickyNotes')next({empty:true,forEach(){}});return ()=>{};},getDocs:async()=>({docs:[]}),writeBatch:()=>({delete(){},commit:async()=>{}}),
@@ -35,7 +35,7 @@ await build({entryPoints:[`${root}/src/hooks/useStickyNotes.ts`],outfile:outputF
 }}]});
 const {useStickyNotes}=require(outputFile);
 let api, renderer;
-function Harness(){api=useStickyNotes();return null;}
+function Harness(){api=useStickyNotes(harnessOptions);return null;}
 const drain=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 async function mount(uid='A'){user=uid?{uid}:null;await act(async()=>{renderer=create(React.createElement(React.StrictMode,null,React.createElement(Harness)));await drain();});}
@@ -166,6 +166,31 @@ for(const [seen,expected] of [[null,(noteId)=>noteId],[RESET,(noteId)=>`${noteId
   await unmount();
 }
 console.log('PASS import into an empty server: the same IDs before any reset, IDs of the new generation after one (그뚠뎃 ID format)');
-console.log('14 lifecycle regressions PASS; real React hook + esbuild, mocked Firebase/browser storage, no remote access.');
+// While Auth checks the saved session at start, the last account's copy shows read only (docs/memo-performance.md 4.1).
+const rerender=async()=>{await act(async()=>{renderer.update(React.createElement(React.StrictMode,null,React.createElement(Harness)));await drain();});};
+await reset(); id=await add(); await act(async()=>api.updateNote(id,{content:'미리 보기'})); await tick(); await unmount();
+const kept=storage.get('sticky_notes:v1:A'); localWrites.length=0; calls=[];
+authLoading=true; harnessOptions={previewOwner:'A'};
+await mount();
+assert.equal(api.previewing,true); assert.equal(api.notes[0].content,'미리 보기','the copy shows before Auth answers');
+await act(async()=>{api.updateNote(id,{content:'인증 전 편집'});api.createNote();api.deleteNote(id);api.bringToFront(id);}); await tick();
+assert.deepEqual(api.notes.map(note=>note.content),['미리 보기'],'nothing changes before Auth answers');
+assert.equal(storage.get('sticky_notes:v1:A'),kept); assert.deepEqual(localWrites.filter(key=>key.startsWith('sticky_notes:v1:')),[],'no local write of notes'); assert.equal(calls.length,0,'no server write');
+authLoading=false; await rerender();
+assert.equal(api.previewing,false); assert.equal(api.notes[0].content,'미리 보기');
+await act(async()=>api.updateNote(id,{content:'인증 후 편집'})); await tick();
+assert.equal(saved()[0].content,'인증 후 편집'); assert.equal(records.get(`users/A/stickyNotes/${id}`).content,'인증 후 편집','edits sync once Auth confirmed the account');
+await unmount();
+authLoading=true; await mount(); assert.equal(api.notes[0].content,'인증 후 편집'); calls=[];
+user={uid:'B'}; authLoading=false; await rerender(); await tick();
+assert.equal(api.notes.length,0,'another account answered: the copy goes'); assert.equal(calls.length,0); assert.equal(saved('A')[0].content,'인증 후 편집');
+await unmount();
+authLoading=true; await mount(); assert.equal(api.notes.length,1);
+user=null; authLoading=false; await rerender();
+assert.equal(api.notes.length,0,'signed out: nothing of A shows'); await unmount();
+user={uid:'A'}; harnessOptions=undefined;
+await mount(); assert.equal(api.previewing,false); await unmount();
+console.log('PASS last account copy shows read only while Auth starts; editable once Auth confirms it, gone for another account or none');
+console.log('15 lifecycle regressions PASS; real React hook + esbuild, mocked Firebase/browser storage, no remote access.');
 
 fs.rmSync(tempDir,{recursive:true,force:true});

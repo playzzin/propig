@@ -4,6 +4,8 @@ import android.content.Context
 import kotlinx.coroutines.withContext
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -32,8 +34,6 @@ object WidgetRepository {
         val store = WidgetStore(app)
         // An account deleted on another device is not read for (docs/account-deletion-device-contract.md 2.1).
         val uid = WidgetGraph.uid(app)?.takeIf { AccountWatch.usable(app, it) }
-        // 그뚠 데이터만 지우기 on another device: the cached copies predate it and must not keep showing the deleted data.
-        if (uid != null) checkReset(app, store, uid)
         // Every result below is stored only if this account and sign-in are still the active ones (checked under the
         // store's lock), so a slow read never reaches another account or a later sign-in of the same account.
         val session = store.session()
@@ -45,13 +45,13 @@ object WidgetRepository {
             val source = WidgetGraph.source(app)
             val now = WidgetGraph.clock()
             val today = WidgetLogic.today(now)
+            // 그뚠 데이터만 지우기 on another device: the cached copies predate it and must not keep showing the deleted data.
+            // The check and the reads go out together (readTogether).
+            val reads = readTogether(app, store, source, uid, wanted.filter { it in READ_TOGETHER }, today)
             for (scope in wanted) {
                 try {
                     val entry = when (scope) {
-                        "todo" -> source.todos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("tasks", JSONArray(it.value.map(TodoTask::toJson)))) }
-                        "habit" -> source.habits(uid, today).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
-                        "memo" -> source.memos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("notes", JSONArray(it.value.map(MemoNote::toJson)))) }
-                        "weather" -> source.weather(uid, now).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
+                        in READ_TOGETHER -> reads.getValue(scope).getOrThrow()
                         // Only the list is read. It is applied to the snapshot stored when the read ends (see below).
                         "market" -> {
                             // Numbered when it starts: of two reads that disagree at one revision, the later one wins.
@@ -96,22 +96,60 @@ object WidgetRepository {
         return retry
     }
 
+    /** The scopes [refresh] reads together with the 그뚠 reset check (the market list keeps its own numbered read). */
+    private val READ_TOGETHER = setOf("todo", "habit", "memo", "weather")
+
     /**
-     * Reads the 그뚠 reset generation before a refresh. A newer reset drops this install's copies of [uid]
-     * ([WidgetStore.applyGeuttunReset]); an unreadable generation changes nothing (a read never uploads, and the
-     * flush checks again before sending).
+     * Reads [scopes] while the 그뚠 reset generation is read ([checkReset]): one round trip for all of them instead of the
+     * check and then one per scope, one after another (docs/memo-performance.md 4.4). When this check applies a reset,
+     * the reads that went out with it may predate it: they are dropped and every scope is read again, so nothing read
+     * before the reset is stored. A failed read is returned as a failure for its scope.
      */
-    private suspend fun checkReset(app: Context, store: WidgetStore, uid: String) {
+    private suspend fun readTogether(
+        app: Context, store: WidgetStore, source: WidgetDataSource, uid: String, scopes: List<String>, today: String,
+    ): Map<String, Result<CacheEntry>> = coroutineScope {
+        fun start() = scopes.associateWith { scope -> async { readScope(source, uid, scope, today) } }
+        val reset = async { checkReset(app, store, uid) }
+        val first = start()
+        if (!reset.await()) first.mapValues { it.value.await() }
+        else {
+            first.values.forEach { it.cancel() }
+            start().mapValues { it.value.await() }
+        }
+    }
+
+    private suspend fun readScope(source: WidgetDataSource, uid: String, scope: String, today: String): Result<CacheEntry> = try {
+        val now = WidgetGraph.clock()
+        Result.success(when (scope) {
+            "todo" -> source.todos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("tasks", JSONArray(it.value.map(TodoTask::toJson)))) }
+            "habit" -> source.habits(uid, today).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
+            "memo" -> source.memos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("notes", JSONArray(it.value.map(MemoNote::toJson)))) }
+            "weather" -> source.weather(uid, now).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
+            else -> throw IllegalArgumentException("not read together: $scope")
+        })
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
+    /**
+     * Reads the 그뚠 reset generation for a refresh. A newer reset drops this install's copies of [uid]
+     * ([WidgetStore.applyGeuttunReset]) and returns true; an unreadable generation changes nothing (a read never
+     * uploads, and the flush checks again before sending).
+     */
+    private suspend fun checkReset(app: Context, store: WidgetStore, uid: String): Boolean {
         val resetAt = try {
             WidgetGraph.source(app).geuttunResetAt(uid)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            return
+            return false
         }
         // A failed save of the held writes changes nothing here; the next flush or refresh tries again.
         val applied = try { store.applyGeuttunReset(uid, resetAt) } catch (error: WidgetStore.StoreWriteFailed) { false }
         if (applied) WidgetUpdater.update(app, WidgetKind.entries.toSet())
+        return applied
     }
 
     fun <T> state(context: Context, scope: String, build: (uid: String, entry: CacheEntry) -> T): WidgetState<T> {
@@ -253,10 +291,9 @@ object WidgetRepository {
             }
             try {
                 // A reset (그뚠 데이터만 지우기 on another device) may finish while this queue drains: every write reads
-                // the generation again and compares it with the one pinned when it was queued. Firestore writes also
-                // check it inside their transaction (ResetGuard), so nothing queued before a reset commits after it.
-                val resetAt = source.geuttunResetAt(uid)
-                if (PendingAction.predates(action.resetGen, resetAt)) throw GeuttunResetPending(resetAt!!)
+                // the generation inside its own transaction and compares it with the one pinned when it was queued
+                // (ResetGuard; GeuttunResetPending when it is older), so nothing queued before a reset commits after it.
+                // That read is the check: no separate read before each write (docs/memo-performance.md 4.3).
                 withContext(ResetGuard(action.resetGen)) {
                     when (action.type) {
                         PendingAction.TODO_TOGGLE -> source.setTodoDone(uid, action.target, action.date, action.done)

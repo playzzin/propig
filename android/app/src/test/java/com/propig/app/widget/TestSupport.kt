@@ -38,6 +38,24 @@ class FakeSource : WidgetDataSource {
 
     private fun network() { if (offline) throw IOException("offline") }
 
+    /**
+     * FirestoreWidgetSource.guardReset: a queued write's transaction reads the 그뚠 reset generation and refuses the write
+     * when it is newer than the one pinned on the write (ResetGuard). WidgetRepository.flush relies on it (no separate
+     * read before each write).
+     */
+    private suspend fun guard() {
+        val pinned = kotlin.coroutines.coroutineContext[ResetGuard] ?: return
+        val current = resetAt
+        if (PendingAction.predates(pinned.pinned, current)) throw GeuttunResetPending(current!!)
+    }
+
+    /** What the refresh and flush read, in order (`reset`, `memos`, …; `reset-end` when a reset read answers). */
+    val reads = mutableListOf<String>()
+    /** The reset read answers only after this many ms (virtual time under runTest); 0 answers at once. */
+    var resetReadDelay = 0L
+    /** Per-read memo answers (read number from 1), e.g. the server's list before and after a reset. */
+    var memosForRead: ((Int) -> List<MemoNote>)? = null
+
     private suspend fun slow() {
         val wait = writeDelay
         writeDelay = 0
@@ -50,7 +68,12 @@ class FakeSource : WidgetDataSource {
 
     override suspend fun todos(uid: String) = network().let { Fetched(tasks.toList(), false) }
     override suspend fun habits(uid: String, date: String) = network().let { Fetched(habitDay.copy(date = date), false) }
-    override suspend fun memos(uid: String) = network().let { Fetched(memos.toList(), false) }
+    override suspend fun memos(uid: String): Fetched<List<MemoNote>> {
+        network()
+        reads += "memos"
+        val index = reads.count { it == "memos" }
+        return Fetched(memosForRead?.invoke(index) ?: memos.toList(), false)
+    }
     override suspend fun weather(uid: String, now: Long) = network().let { Fetched(weather, false) }
     override suspend fun marketWatchlist(uid: String): Fetched<MarketList> {
         network()
@@ -65,6 +88,7 @@ class FakeSource : WidgetDataSource {
     override suspend fun setTodoDone(uid: String, taskId: String, dateKey: String, done: Boolean) {
         network()
         slow()
+        guard()
         if (taskId in missing) throw PermanentWidgetError("deleted")
         writes += "todo:$taskId:$dateKey:$done"
         tasks.replaceAll { if (it.id == taskId) it.copy(completed = if (done) it.completed + dateKey else it.completed - dateKey) else it }
@@ -73,18 +97,21 @@ class FakeSource : WidgetDataSource {
 
     override suspend fun createTodo(uid: String, taskId: String, title: String, date: String) {
         network()
+        guard()
         writes += "add:$title"
         if (tasks.none { it.id == taskId }) tasks += TodoTask(taskId, title, date, "", "once", createdAt = 1)
     }
 
     override suspend fun setHabitChecked(uid: String, date: String, habitId: String, checked: Boolean) {
         network()
+        guard()
         writes += "habit:$habitId:$checked"
         habitDay = habitDay.copy(checked = if (checked) habitDay.checked + habitId else habitDay.checked - habitId)
     }
 
     override suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String) {
         network()
+        guard()
         if (actionId in receipts) return reply() // same queue entry: already applied
         writes += "memo:$memoId:$line"
         memos.replaceAll { if (it.id == memoId) it.copy(content = WidgetLogic.appendLine(it.content, line)!!) else it }
@@ -94,7 +121,14 @@ class FakeSource : WidgetDataSource {
 
     /** `accountState/geuttunReset.resetAt`; null until a test resets 그뚠 data. */
     var resetAt: Long? = null
-    override suspend fun geuttunResetAt(uid: String): Long? = network().let { resetAt }
+    override suspend fun geuttunResetAt(uid: String): Long? {
+        network()
+        reads += "reset"
+        val answer = resetAt
+        if (resetReadDelay > 0) kotlinx.coroutines.delay(resetReadDelay)
+        reads += "reset-end"
+        return answer
+    }
 }
 
 object TestGraph {
@@ -121,6 +155,7 @@ object TestGraph {
         source.watchlistRevision = 0; source.watchlistFromCache = false
         source.listForRead = null; source.readGate = null
         source.resetAt = null
+        source.reads.clear(); source.resetReadDelay = 0; source.memosForRead = null
         source.afterWrite = null
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }

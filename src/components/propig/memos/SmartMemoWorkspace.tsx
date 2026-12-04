@@ -8,6 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useStickyNotes } from '@/hooks/useStickyNotes';
 import type { StickyNote } from '@/types/stickyNote';
 import { createId, normalizeTagKey, uniqueTags } from '@/utils/stickyNoteUtils';
+import { useLastAccount } from '@/utils/lastAccountHint';
 import { filterSmartMemos, hasMemoCategory, isReminderDue, MAX_MEMO_LENGTH, splitMemo, type SmartMemoSort } from '@/utils/smartMemo';
 import SmartMemoEditor from './SmartMemoEditor';
 import * as S from './SmartMemo.styles';
@@ -15,12 +16,17 @@ import * as S from './SmartMemo.styles';
 const Preferences = z.object({ sort: z.enum(['updated_desc', 'created_desc', 'title_asc']).default('updated_desc'), categories: z.array(z.string().max(40)).default([]) });
 
 export default function SmartMemoWorkspace() {
-  const { currentUser } = useAuth();
-  return <MemoSession key={currentUser?.uid ?? 'anonymous'} owner={currentUser?.uid ?? 'anonymous'} />;
+  const { currentUser, loading } = useAuth();
+  // While Auth checks the saved session at start, the last account's local copy shows, read only
+  // (docs/memo-performance.md 4.1). The same account confirmed keeps this session; another one starts its own.
+  const lastAccount = useLastAccount();
+  const previewOwner = !currentUser && loading ? lastAccount : null;
+  const owner = currentUser?.uid ?? previewOwner ?? 'anonymous';
+  return <MemoSession key={owner} owner={owner} previewOwner={previewOwner} />;
 }
 
-function MemoSession({ owner }: { owner: string }) {
-  const { notes, storageError, createNote, updateNote, deleteNote, restoreNote, flushNote } = useStickyNotes();
+function MemoSession({ owner, previewOwner }: { owner: string; previewOwner: string | null }) {
+  const { notes, previewing, storageError, createNote, updateNote, deleteNote, restoreNote, flushNote } = useStickyNotes({ previewOwner });
   const [activeId, setActiveId] = useState<string | null>(null);
   const [mobileEditing, setMobileEditing] = useState(false);
   const [search, setSearch] = useState('');
@@ -61,9 +67,9 @@ function MemoSession({ owner }: { owner: string }) {
     return () => { window.removeEventListener('propig:open-memo', openMemo); window.removeEventListener('popstate', openMemo); };
   }, []);
   useEffect(() => {
-    if (!preferencesLoaded) return;
+    if (!preferencesLoaded || previewing) return;
     try { localStorage.setItem(prefsKey, JSON.stringify({ sort, categories })); } catch { /* Notes have their own visible storage error. */ }
-  }, [categories, sort, prefsKey, preferencesLoaded]);
+  }, [categories, sort, prefsKey, preferencesLoaded, previewing]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
@@ -76,6 +82,7 @@ function MemoSession({ owner }: { owner: string }) {
   const resetFilters = () => { setSearch(''); setCategory(''); setType('all'); setColor('all'); setPinned(false); };
   const selectNote = (id: string) => { setActiveId(id); setMobileEditing(true); };
   const create = (memoType: 'text' | 'checklist' = 'text', content = '') => {
+    if (previewing) return;
     const id = createNote();
     updateNote(id, { content, memoType, ...(memoType === 'checklist' ? { checklistItems: [] } : {}), tags: category && category !== '__unfiled' ? [category] : [] });
     resetFilters(); selectNote(id);
@@ -120,7 +127,8 @@ function MemoSession({ owner }: { owner: string }) {
     toast.success('분류를 해제했습니다. 메모 내용은 유지됩니다.');
   };
 
-  return <S.Workspace aria-label="스마트 메모장" data-basic-memo-workspace $editing={mobileEditing && !!activeNote}>
+  // Inactive (no focus, no clicks) until Auth confirms the account whose copy shows.
+  return <S.Workspace aria-label="스마트 메모장" data-basic-memo-workspace $editing={mobileEditing && !!activeNote} inert={previewing} aria-busy={previewing}>
     <S.Toolbar data-memo-controls>
       <S.Button $primary type="button" onClick={() => create()}><Plus size={17} />새 메모</S.Button>
       <S.Button type="button" onClick={() => create('checklist')}><CheckSquare size={17} />체크리스트</S.Button>
