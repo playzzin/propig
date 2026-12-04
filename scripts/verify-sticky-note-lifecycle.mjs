@@ -16,10 +16,11 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const storage = new Map();
 const localWrites = [];
 let timers = new Map(), nextTimer = 0;
-globalThis.window = { localStorage: {getItem:k=>storage.get(k)??null,setItem:(k,v)=>{localWrites.push(k);storage.set(k,v)}}, setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id)};
-let user = {uid:'A'}, calls=[], records=new Map(), hold=null, persistenceHold=null, deleteFailure=false, writeFailure=false, serverEmpty=false;
+const storageListeners=new Set();
+globalThis.window = { addEventListener:(type,listener)=>{if(type==='storage')storageListeners.add(listener);}, removeEventListener:(type,listener)=>{if(type==='storage')storageListeners.delete(listener);}, localStorage: {getItem:k=>storage.get(k)??null,setItem:(k,v)=>{localWrites.push(k);storage.set(k,v)}}, setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id)};
+let user = {uid:'A'}, authLoading=false, harnessOptions, calls=[], records=new Map(), hold=null, persistenceHold=null, deleteFailure=false, writeFailure=false, serverEmpty=false;
 globalThis.__stickyMock = {
- auth:{get currentUser(){return user;}}, useAuth:()=>({currentUser:user}), db:{},
+ auth:{get currentUser(){return authLoading?null:user;}}, useAuth:()=>({currentUser:authLoading?null:user,loading:authLoading}), db:{},
  ensureFirestorePersistence:()=>persistenceHold?.promise ?? Promise.resolve(),
  collection:(_, ...p)=>p.join('/'),doc:(_, ...p)=>p.join('/'),query:x=>x,
  serverTimestamp:()=>123, onSnapshot:(target,next)=>{if(serverEmpty&&target==='users/A/stickyNotes')next({empty:true,forEach(){}});return ()=>{};},getDocs:async()=>({docs:[]}),writeBatch:()=>({delete(){},commit:async()=>{}}),
@@ -35,7 +36,7 @@ await build({entryPoints:[`${root}/src/hooks/useStickyNotes.ts`],outfile:outputF
 }}]});
 const {useStickyNotes}=require(outputFile);
 let api, renderer;
-function Harness(){api=useStickyNotes();return null;}
+function Harness(){api=useStickyNotes(harnessOptions);return null;}
 const drain=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 async function mount(uid='A'){user=uid?{uid}:null;await act(async()=>{renderer=create(React.createElement(React.StrictMode,null,React.createElement(Harness)));await drain();});}
@@ -166,6 +167,49 @@ for(const [seen,expected] of [[null,(noteId)=>noteId],[RESET,(noteId)=>`${noteId
   await unmount();
 }
 console.log('PASS import into an empty server: the same IDs before any reset, IDs of the new generation after one (그뚠뎃 ID format)');
-console.log('14 lifecycle regressions PASS; real React hook + esbuild, mocked Firebase/browser storage, no remote access.');
+// Codex reviews of 49ac6cd and ef9d0bd (docs/memo-performance.md 4.1): no memo of an account shows before Auth's first
+// notice names that account, whatever this browser remembers about the last sign-in; what shows and what is written
+// follow the same Auth state, as on develop. A late first notice (the SDK restoring a saved session) shows and writes
+// for that account only from then on; another tab's storage event changes nothing by itself (Firebase Auth carries a
+// sign-out between tabs and its notice hides the memos).
+const rerender=async()=>{await act(async()=>{renderer.update(React.createElement(React.StrictMode,null,React.createElement(Harness)));await drain();});};
+const otherTab=async(newValue,key='propig-last-account:v1')=>{await act(async()=>{for(const listener of [...storageListeners])listener({key,newValue});await drain();});};
+await reset(); id=await add(); await act(async()=>api.updateNote(id,{content:'A의 비밀 메모'})); await tick(); await unmount();
+const seenBy=()=>JSON.stringify(api.notes);
+const writesToA=()=>calls.filter(call=>String(call[1]).startsWith('users/A/'));
+for(const [label,answer] of [['no session',null],['revoked session',null],['another account',{uid:'B'}]]){
+  storage.set('propig-last-account:v1','A'); harnessOptions={previewOwner:'A'}; calls=[];
+  authLoading=true; await mount(); await tick();
+  assert.ok(!seenBy().includes('A의 비밀 메모'),`${label}: nothing of A before Auth answers`);
+  user=answer; authLoading=false; await rerender(); await tick();
+  assert.ok(!seenBy().includes('A의 비밀 메모'),`${label}: nothing of A after Auth answered ${answer?answer.uid:'no account'}`);
+  assert.equal(writesToA().length,0,`${label}: nothing written for A`);
+  await unmount(); user={uid:'A'};
+}
+// Late first notice: another tab signs out while this one starts, then the SDK restores the saved session anyway.
+storage.set('propig-last-account:v1','A'); harnessOptions={previewOwner:'A'}; calls=[];
+authLoading=true; await mount();
+await otherTab(null);
+await act(async()=>{api.createNote();api.updateNote(id,{content:'인증 전 편집'});}); await tick();
+assert.ok(!seenBy().includes('A의 비밀 메모'),'still nothing of A while Auth starts');
+assert.equal(writesToA().length,0,'no write for A before Auth names A');
+authLoading=false; await rerender(); await tick();
+assert.equal(api.notes.find(note=>note.id===id)?.content,'A의 비밀 메모','the late notice names A: A\'s memos show');
+await act(async()=>api.updateNote(id,{content:'늦은 통지 뒤 편집'})); await tick();
+assert.equal(records.get(`users/A/stickyNotes/${id}`).content,'늦은 통지 뒤 편집','and writes go to A, under the same state');
+// Another tab's storage event alone neither hides nor blocks: both follow Auth.
+await otherTab(null);
+assert.equal(api.notes.find(note=>note.id===id)?.content,'늦은 통지 뒤 편집','a storage event does not hide what Auth still names');
+await act(async()=>api.updateNote(id,{content:'같은 상태'})); await tick();
+assert.equal(records.get(`users/A/stickyNotes/${id}`).content,'같은 상태','nor stop its writes: display and writes agree');
+// Auth's sign-out notice (Firebase Auth carries the other tab's sign-out here): gone, and nothing more is written.
+calls=[]; user=null; await rerender(); await tick();
+assert.ok(!seenBy().includes(id),'Auth\'s sign-out notice hides A\'s memos');
+await act(async()=>api.updateNote(id,{content:'로그아웃 뒤 편집'})); await tick();
+assert.equal(writesToA().length,0,'and nothing more is written for A');
+await unmount(); user={uid:'A'}; harnessOptions=undefined;
+assert.equal(storageListeners.size,0,'no storage listener left behind');
+console.log('PASS no memo before Auth\'s first notice (none, revoked, another account); a late notice shows and writes under the same state; storage events alone change nothing; the sign-out notice hides');
+console.log('15 lifecycle regressions PASS; real React hook + esbuild, mocked Firebase/browser storage, no remote access.');
 
 fs.rmSync(tempDir,{recursive:true,force:true});

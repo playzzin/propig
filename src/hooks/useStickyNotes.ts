@@ -185,9 +185,9 @@ export async function saveStickyNoteText(uid: string, { id, content, previousCon
     const noteRef = doc(db, 'users', uid, 'stickyNotes', id);
     await runTransaction(db, async (transaction) => {
         assertAccount();
-        const snapshot = await transaction.get(noteRef);
-        // A 그뚠 reset newer than this page's data refuses the save inside the transaction (geuttunResetGuard).
-        const marker = await transaction.get(doc(db, ...geuttunResetPath(uid)));
+        // A 그뚠 reset newer than this page's data refuses the save inside the transaction (geuttunResetGuard). Both
+        // reads go out together: one round trip instead of two (docs/memo-performance.md 4.2).
+        const [snapshot, marker] = await Promise.all([transaction.get(noteRef), transaction.get(doc(db, ...geuttunResetPath(uid)))]);
         assertPageGenerationInTx(uid, marker.data()?.resetAt);
         assertAccount();
         if (creation && !snapshot.exists()) {
