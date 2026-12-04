@@ -9,7 +9,7 @@ import { deleteApp, initializeApp } from 'firebase/app';
 import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } from 'firebase/auth';
 import {
   collection, connectFirestoreEmulator, deleteDoc, doc, getDocFromServer, getDocsFromServer,
-  getFirestore, serverTimestamp, setDoc, terminate, updateDoc,
+  getFirestore, serverTimestamp, setDoc, terminate, updateDoc, writeBatch,
 } from 'firebase/firestore';
 
 const [dotnet, dll, project, authPort, firestorePort] = process.argv.slice(2);
@@ -71,12 +71,19 @@ async function runWatch(phase, owner, exercise) {
 
 async function watchWebEdits(owner) {
   const watched = doc(owner.notes, 'watched-web-note');
+  const proof = doc(owner.notes, 'watch-revert-proof');
   await setDoc(watched, { content: 'Before web edit', updatedAt: 1000 });
   await runWatch('watch-web', owner, async stage => {
     await stage('watch-ready');
-    await updateDoc(watched, { content: 'Changed from web', updatedAt: 1000 });
+    const update = writeBatch(owner.db);
+    update.update(watched, { content: 'Changed from web', updatedAt: 1000 });
+    update.set(proof, { content: 'Delivered with the protected edit', updatedAt: serverTimestamp() });
+    await update.commit();
     await stage('watch-updated');
-    await deleteDoc(watched);
+    const remove = writeBatch(owner.db);
+    remove.delete(watched);
+    remove.delete(proof);
+    await remove.commit();
     await stage('watch-disconnected', 48);
     await setDoc(doc(owner.notes, 'while-watch-offline'), { content: 'Saved while watch was offline', updatedAt: serverTimestamp() });
     await stage('watch-closed', 24);
@@ -113,11 +120,19 @@ try {
   assert.equal((await getDocsFromServer(first.notes)).size, 2);
   await updateDoc(memo, { content: 'Web changed while Windows was offline', updatedAt: serverTimestamp() });
 
-  await windows('reconnect', first.user);
+  const proof = doc(first.notes, 'conflict-watch-proof');
+  await runWatch('reconnect', first, async stage => {
+    await stage('conflict-protected', 30);
+    const change = writeBatch(first.db);
+    change.update(memo, { content: 'Web changed again while the conflict was open', updatedAt: serverTimestamp() });
+    change.set(proof, { content: 'Received alongside protected change', updatedAt: serverTimestamp() });
+    await change.commit();
+  });
+  await deleteDoc(proof);
   const notes = (await getDocsFromServer(first.notes)).docs.map(snapshot => ({ id: snapshot.id, ...snapshot.data() }));
   assert.equal(notes.length, 4);
   remote = notes.find(note => note.id === memo.id);
-  assert.equal(remote.content, 'Web changed while Windows was offline');
+  assert.equal(remote.content, 'Web changed again while the conflict was open');
   for (const [key, value] of Object.entries(extra)) assert.deepEqual(remote[key], value);
   assert.deepEqual(notes.find(note => note.id === checklist.id).checklistItems, [{ id: 'item', text: 'one', isChecked: true, comments: [] }]);
   assert.equal(notes.find(note => note.id === 'offline-native-note').content, 'Offline created memo');
@@ -125,6 +140,7 @@ try {
   assert.equal(recovery.length, 1);
   assert.notEqual(recovery[0].id, memo.id);
   await windows('other-account', other.user);
+  assert.equal((await getDocFromServer(doc(other.notes, 'other-account-only'))).data().content, 'Second account');
   await watchWebEdits(first);
   await runWatch('watch-generation', first, async stage => {
     await stage('watch-generation-replaced');

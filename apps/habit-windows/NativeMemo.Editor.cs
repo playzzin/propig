@@ -9,7 +9,9 @@ namespace ProPig.Habits;
 
 internal sealed partial class NativeMemo
 {
-    private readonly DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    private static readonly TimeSpan EditSaveDelay = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan CompositionCheckpointDelay = TimeSpan.FromMilliseconds(350);
+    private readonly DispatcherTimer saveTimer = new();
     private readonly TextBox editor = Input("메모 내용");
     private readonly WrapPanel recoveryButtons = new() { Visibility = Visibility.Collapsed };
     private readonly StackPanel compositionRecovery = new() { Visibility = Visibility.Collapsed };
@@ -216,6 +218,7 @@ internal sealed partial class NativeMemo
         completingComposition = false;
         compositionRevision++;
         composing = true;
+        account?.RecordEditorInput(target!.Id);
         UpdateEditorState();
     }
 
@@ -262,8 +265,14 @@ internal sealed partial class NativeMemo
 
     private void QueueSave()
     {
+        account?.RecordEditorInput(target!.Id);
         saveTimer.Stop();
-        if (HasPending || CurrentComposition != savedComposition) saveTimer.Start();
+        if (HasPending || CurrentComposition != savedComposition)
+        {
+            // Keep active IME checkpoints batched separately from confirmed edits.
+            saveTimer.Interval = InputInProgress ? CompositionCheckpointDelay : EditSaveDelay;
+            saveTimer.Start();
+        }
         UpdateEditorState();
     }
 

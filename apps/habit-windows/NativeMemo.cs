@@ -36,7 +36,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
     private readonly TextBlock connectionStatus = Label("");
     private readonly Button? reconnectButton;
     private readonly Expander unreadableLegacy = new() { Visibility = Visibility.Collapsed };
-    private readonly StackPanel notes = new();
+    private readonly MemoListItems notes;
     private readonly TextBox search = Input("메모 검색");
     private readonly Button retryLoad;
     private WidgetPresentationState presentation = new();
@@ -66,6 +66,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         this.account = account;
         this.openFullMemo = openFullMemo;
         this.copyMemoText = copyMemoText ?? Clipboard.SetText;
+        notes = new MemoListItems(this);
         Margin = new Thickness(10, 8, 10, 8);
         TextElementFont(this);
         AutomationProperties.SetLiveSetting(loadStatus, AutomationLiveSetting.Polite);
@@ -98,7 +99,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
             cancel.ThrowIfCancellationRequested();
             account?.CheckAccount();
             var journal = store.ReadJournal();
-            if (target == null) BuildList();
+            if (target == null) BuildList(journal);
             else
             {
                 ReadAccountRevision(journal);
@@ -135,7 +136,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         else ApplyEditorPresentation();
     }
 
-    private void BuildList()
+    private void BuildList(LocalMemoStore.Journal journal)
     {
         var archive = ActionButton("보관함", () =>
         {
@@ -154,10 +155,10 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         if (account != null) top.Children.Add(connectionStatus);
         SetDock(top, Dock.Top);
         layout.Children.Add(top);
-        layout.Children.Add(new ScrollViewer { Content = notes, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        layout.Children.Add(notes);
         content.Content = layout;
         store.Changed += RefreshList;
-        RefreshList();
+        RenderList(journal);
     }
 
     private void RefreshList()
@@ -165,34 +166,88 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         if (disposed) return;
         try
         {
-            var terms = search.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var journal = store.ReadJournal();
-            var culture = CultureInfo.GetCultureInfo("ko-KR").CompareInfo;
-            bool Matches(string text) => terms.All(term => culture.IndexOf(text, term, CompareOptions.IgnoreCase) >= 0);
-            var rows = journal.Notes.Values.Where(note => note.IsArchived == archived && Matches(SearchText(note)))
-                .OrderByDescending(note => !archived && note.IsPinned).ThenByDescending(note => note.UpdatedAt);
-            var focused = (Keyboard.FocusedElement as FrameworkElement)?.Tag as string;
-            notes.Children.Clear();
-            foreach (var note in rows)
-                notes.Children.Add(MemoRow(note, journal.AccountRevisions?.GetValueOrDefault(note.Id)?.Pending == true));
-            if (!archived && Matches(RecoveryOnlyTitle))
-                foreach (var id in journal.CompositionDrafts.Keys.Where(id => !journal.Notes.ContainsKey(id)).Order(StringComparer.Ordinal))
-                    notes.Children.Add(RecoveryOnlyRow(id));
-            if (focused != null)
-            {
-                var visible = notes.Children.OfType<Border>().SelectMany(row => ((DockPanel)row.Child).Children.OfType<Button>());
-                visible.FirstOrDefault(button => Equals(button.Tag, focused))?.Focus();
-            }
-            listStatus.Text = notes.Children.Count > 0 ? (account == null ? "이 PC의 게스트 메모" : "계정 메모") :
-                terms.Length > 0 ? "검색 결과가 없어요." : archived ? "보관한 메모가 없어요." : "아직 메모가 없어요.";
-            var unreadableCount = journal.UnreadableLegacyUtf16.Count;
-            unreadableLegacy.Header = $"열 수 없는 이전 메모 {unreadableCount}개를 보존했어요. 보관 위치 보기";
-            unreadableLegacy.Visibility = unreadableCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+            RenderList(store.ReadJournal());
         }
         catch (Exception error) when (IsStorageError(error))
         {
             listStatus.Text = "이 PC의 메모 저장소를 확인하지 못했어요.";
             unreadableLegacy.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void RenderList(LocalMemoStore.Journal journal)
+    {
+        var terms = search.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var culture = CultureInfo.GetCultureInfo("ko-KR").CompareInfo;
+        bool Matches(string text) => terms.All(term => culture.IndexOf(text, term, CompareOptions.IgnoreCase) >= 0);
+        var rows = journal.Notes.Values
+            .Where(note => note.IsArchived == archived && (terms.Length == 0 || Matches(SearchText(note))))
+            .OrderByDescending(note => !archived && note.IsPinned).ThenByDescending(note => note.UpdatedAt)
+            .Select(note => new ListRow(note.Id, note, journal.AccountRevisions?.GetValueOrDefault(note.Id)?.Pending == true))
+            .ToList();
+        if (!archived && Matches(RecoveryOnlyTitle))
+            rows.AddRange(journal.CompositionDrafts.Keys.Where(id => !journal.Notes.ContainsKey(id)).Order(StringComparer.Ordinal)
+                .Select(id => new ListRow(id, null, false)));
+        notes.ShowRows(rows);
+        listStatus.Text = rows.Count > 0 ? (account == null ? "이 PC의 게스트 메모" : "계정 메모") :
+            terms.Length > 0 ? "검색 결과가 없어요." : archived ? "보관한 메모가 없어요." : "아직 메모가 없어요.";
+        var unreadableCount = journal.UnreadableLegacyUtf16.Count;
+        unreadableLegacy.Header = $"열 수 없는 이전 메모 {unreadableCount}개를 보존했어요. 보관 위치 보기";
+        unreadableLegacy.Visibility = unreadableCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private sealed record ListRow(string Id, LocalMemo? Note, bool Pending);
+
+    private sealed class MemoListItems : ItemsControl
+    {
+        private readonly NativeMemo memo;
+
+        internal MemoListItems(NativeMemo memo)
+        {
+            this.memo = memo;
+            var scroll = new FrameworkElementFactory(typeof(ScrollViewer));
+            scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+            scroll.SetValue(ScrollViewer.CanContentScrollProperty, true);
+            scroll.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));
+            Template = new ControlTemplate(typeof(ItemsControl)) { VisualTree = scroll };
+            ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(VirtualizingStackPanel)));
+            VirtualizingPanel.SetIsVirtualizing(this, true);
+            VirtualizingPanel.SetScrollUnit(this, ScrollUnit.Pixel);
+        }
+
+        protected override DependencyObject GetContainerForItemOverride() => new ContentPresenter();
+
+        protected override void PrepareContainerForItemOverride(DependencyObject element, object item)
+        {
+            base.PrepareContainerForItemOverride(element, item);
+            var row = (ListRow)item;
+            ((ContentPresenter)element).Content = row.Note is { } note
+                ? memo.MemoRow(note, row.Pending) : memo.RecoveryOnlyRow(row.Id);
+        }
+
+        internal void ShowRows(List<ListRow> rows)
+        {
+            var focused = IsKeyboardFocusWithin ? (Keyboard.FocusedElement as Button)?.Tag as string : null;
+            ItemsSource = rows;
+            UpdateLayout();
+            if (focused == null) return;
+            var id = focused[(focused.IndexOf('/') + 1)..];
+            var index = rows.FindIndex(row => row.Id == id);
+            if (index < 0) return;
+            if (ItemContainerGenerator.ContainerFromIndex(index) == null)
+                FindPanel(this)?.BringIndexIntoViewPublic(index);
+            if (ItemContainerGenerator.ContainerFromIndex(index) is ContentPresenter { Content: Border { Child: DockPanel row } })
+                row.Children.OfType<Button>().FirstOrDefault(button => Equals(button.Tag, focused))?.Focus();
+        }
+
+        private static VirtualizingStackPanel? FindPanel(DependencyObject element)
+        {
+            if (element is VirtualizingStackPanel panel) return panel;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+            {
+                if (FindPanel(VisualTreeHelper.GetChild(element, i)) is { } child) return child;
+            }
+            return null;
         }
     }
 
