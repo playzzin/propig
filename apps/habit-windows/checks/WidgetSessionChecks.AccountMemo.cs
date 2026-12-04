@@ -314,7 +314,7 @@ internal static partial class WidgetSessionChecks
     {
         internal volatile bool Offline, WatchOffline;
         internal bool LoseNextCommit;
-        internal int LostCommits, SuccessfulCommits, CollectionQueries, WatchConnections;
+        internal int LostCommits, SuccessfulCommits, CollectionQueries, WatchConnections, WatchedNoteReads;
         private readonly List<Socket> watchSockets = [];
 
         internal MemoTestTransport() : base(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { }
@@ -351,6 +351,8 @@ internal static partial class WidgetSessionChecks
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             if (request.RequestUri!.AbsolutePath.EndsWith(":runQuery", StringComparison.Ordinal)) CollectionQueries++;
+            if (request.Method == HttpMethod.Get && request.RequestUri.AbsolutePath.EndsWith("/" + OpenWebNote, StringComparison.Ordinal))
+                WatchedNoteReads++;
             if (Offline) throw new HttpRequestException("Synthetic offline boundary.");
             var response = await base.SendAsync(request, cancel);
             if (!response.IsSuccessStatusCode || !request.RequestUri!.AbsolutePath.EndsWith(":commit", StringComparison.Ordinal)) return response;
@@ -552,12 +554,16 @@ internal static partial class WidgetSessionChecks
                 controller.ActivatePanel("main");
                 await WaitFor(() => Visuals<Button>(app.MainWindow).Any(button => button.IsVisible && button.IsEnabled &&
                     Equals(button.Content, "로그아웃")), "The account controls must be available before sign-out.");
+                var signingOut = await Open("other-account-only");
+                MemoText(signingOut).Text = "Local edit at sign-out";
                 ClickButton(Visuals<Button>(app.MainWindow).Single(button => button.IsVisible && Equals(button.Content, "로그아웃")));
                 await WaitFor(() => !list.IsVisible, "Signing out must close the account list.");
+                Check(HasBody("other-account-only", "Local edit at sign-out") && store.PendingIds(null).Contains("other-account-only"),
+                    "Sign-out must save the last text to the retiring account before the delayed upload can start.");
                 controller.ActivatePanel("memo");
                 await WaitFor(() => MemoView(List()).IsReady, "The guest list must open on its own profile after sign-out.");
                 Check(new GuestMemoStore(profile).Read().Count == 0, "Account notes must not enter the guest journal.");
-                Console.WriteLine("PASS second Auth account and signed-out guest have isolated native memo journals.");
+                Console.WriteLine("PASS sign-out saves pending input to the retiring account and opens a separate guest journal.");
                 return;
             case "watch-web":
                 await WaitFor(() => HasBody(OpenWebNote, "Before web edit"), "The watched web memo must be cached.");
@@ -565,12 +571,39 @@ internal static partial class WidgetSessionChecks
                 Check(app.Windows.OfType<ProPigWindow>().Count(w => w.IsVisible &&
                     w.Content is ContentControl { Content: NativeMemo }) == 2, "Only the subscribed list and watched editor should be open.");
                 var watchedInput = MemoText(watched);
+                var independent = await Open(WebNote);
+                watchedInput.Text = "Protected Windows edit";
+                Check(await MemoView(watched).FlushMemoAsync() && store.PendingIds(null).Contains(OpenWebNote),
+                    "The watched note must be durable and pending before the other device edits.");
+                MemoText(independent).Text = "Independent Windows edit";
+                Check(await MemoView(independent).FlushMemoAsync() && store.PendingIds(null).Contains(WebNote),
+                    "The second editor must put its own memo in the durable queue.");
+                File.WriteAllText(Path.Combine(profile, "watch-ready"), "");
+                await WaitFor(() =>
+                {
+                    if (HasBody("watch-revert-proof", "Delivered with the protected edit") && Synced(WebNote)) return true;
+                    watchedInput.Text = watchedInput.Text.EndsWith(' ') ? "Protected Windows edit" : "Protected Windows edit ";
+                    return false;
+                }, "An idle memo must upload even while the watch observes a remote change to another memo being typed.");
+                Check(transport.SuccessfulCommits == 1 && transport.WatchedNoteReads == 0 &&
+                      store.Read()[OpenWebNote].Content.StartsWith("Protected Windows edit", StringComparison.Ordinal) &&
+                      store.ReadJournal().AccountRevisions![OpenWebNote] is
+                          { Pending: true, Attempt: null }, "The protected edit must remain local and the Watch must skip that one remote change.");
+                watchedInput.Text = "Before web edit";
+                Check(await MemoView(watched).FlushMemoAsync() && !store.PendingIds(null).Contains(OpenWebNote),
+                    "Reverting to the original text must clear pending without sending it.");
+                await Close(independent);
                 var active = watched.IsActive;
                 var listActive = list.IsActive;
-                File.WriteAllText(Path.Combine(profile, "watch-ready"), "");
-                await WaitFor(() => watchedInput.Text == "Changed from web" &&
-                    Visuals<Button>(MemoView(list)).Any(b => AutomationProperties.GetName(b) == "Changed from web 열기"),
-                    "The WPF list and editor must show the web update without a refresh or focus change.", seconds: 36);
+                await WaitFor(() => HasBody(OpenWebNote, "Changed from web") && watchedInput.Text == "Changed from web",
+                    "The journal and editor must catch up the skipped Watch change after reverting, without a refresh.", seconds: 36);
+                // The proof document can put the changed card outside the virtualized viewport.
+                Visuals<TextBox>(MemoView(list)).Single().Text = "Changed from web";
+                Check(Visuals<Button>(MemoView(list)).Any(b => AutomationProperties.GetName(b) == "Changed from web 열기"),
+                    "The launcher must show the caught-up card when it is in the viewport.");
+                Check(transport.SuccessfulCommits == 1 && transport.WatchedNoteReads == 0 && transport.WatchConnections == 1,
+                    "Catching up a reverted memo must reuse the current Watch without a REST attempt.");
+                Console.WriteLine("PASS an independent memo uploads during typing, and a reverted memo catches up its Watch without a write.");
                 File.WriteAllText(Path.Combine(profile, "watch-updated"), "");
                 await WaitFor(() => !store.Read().ContainsKey(OpenWebNote) && watchedInput.IsReadOnly &&
                     watchedInput.Text.Length == 0 && !Visuals<Button>(MemoView(list))
@@ -590,6 +623,14 @@ internal static partial class WidgetSessionChecks
                 Check(transport.WatchConnections == 2 && transport.CollectionQueries == 0, "The account stream reconnects once with no collection queries.");
 
                 var writing = await Open(WebNote);
+                var commitsBeforeTyping = transport.SuccessfulCommits;
+                foreach (var partial in new[] { "Writes", "Writes survive", "Writes survive the last" })
+                {
+                    MemoText(writing).Text = partial;
+                    await Task.Delay(275);
+                    Check(HasBody(WebNote, partial) && transport.SuccessfulCommits == commitsBeforeTyping,
+                        "Ordinary keys separated by local autosaves must not commit one at a time.");
+                }
                 MemoText(writing).Text = "Writes survive the last view";
                 await Close(writing);
                 await Close(watched);
@@ -602,7 +643,8 @@ internal static partial class WidgetSessionChecks
                 Check(!store.Read().ContainsKey("after-last-close"), "A remote change after the last window closed reached the retired listener.");
                 Check(transport.WatchConnections == connectionsAtClose && transport.CollectionQueries == 0,
                     $"The closed account view started another reader ({connectionsAtClose} to {transport.WatchConnections}).");
-                Console.WriteLine("PASS one shared Firestore watch, idle without queries, same-time web edit and deletion, reconnect and last-close write drain.");
+                Check(transport.SuccessfulCommits == commitsBeforeTyping + 1, "The entire typing sequence must produce one successful commit.");
+                Console.WriteLine("PASS one shared Watch, same-time web edit and deletion, reconnect and one commit for the typing burst after last close.");
                 return;
             default: throw new ArgumentException("Unknown account fixture phase.");
         }

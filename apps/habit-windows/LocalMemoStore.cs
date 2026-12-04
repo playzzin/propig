@@ -73,6 +73,7 @@ internal abstract class LocalMemoStore(string path)
     internal readonly SemaphoreSlim MigrationGate = new(1);
     internal bool Exists => file.Exists;
     internal event Action? Changed;
+    internal event Action<string>? PendingEditReverted;
 
     internal sealed class Journal
     {
@@ -224,6 +225,7 @@ internal abstract class LocalMemoStore(string path)
             throw new InvalidDataException("메모 주소 또는 글자 수를 확인해 주세요.");
         var saved = previous;
         var listChanged = saveNote;
+        var reverted = false;
         ChangeJournal(journal =>
         {
             var current = journal.Notes.GetValueOrDefault(next.Id);
@@ -258,8 +260,11 @@ internal abstract class LocalMemoStore(string path)
                 NeedsReview = previous.NeedsReview != next.NeedsReview ? next.NeedsReview : basis.NeedsReview,
                 UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
             };
+            var wasPending = journal.AccountRevisions?.GetValueOrDefault(next.Id)?.Pending == true;
             journal.Notes[next.Id] = saved = RecordEdit(journal, saved, current);
+            reverted = wasPending && journal.AccountRevisions?.GetValueOrDefault(next.Id)?.Pending == false;
         });
+        if (reverted) PendingEditReverted?.Invoke(saved.Id);
         if (listChanged) NotifyChanged();
         return saved;
     }

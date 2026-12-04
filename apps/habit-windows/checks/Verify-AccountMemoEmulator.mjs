@@ -71,12 +71,19 @@ async function runWatch(phase, owner, exercise) {
 
 async function watchWebEdits(owner) {
   const watched = doc(owner.notes, 'watched-web-note');
+  const proof = doc(owner.notes, 'watch-revert-proof');
   await setDoc(watched, { content: 'Before web edit', updatedAt: 1000 });
   await runWatch('watch-web', owner, async stage => {
     await stage('watch-ready');
-    await updateDoc(watched, { content: 'Changed from web', updatedAt: 1000 });
+    const update = writeBatch(owner.db);
+    update.update(watched, { content: 'Changed from web', updatedAt: 1000 });
+    update.set(proof, { content: 'Delivered with the protected edit', updatedAt: serverTimestamp() });
+    await update.commit();
     await stage('watch-updated');
-    await deleteDoc(watched);
+    const remove = writeBatch(owner.db);
+    remove.delete(watched);
+    remove.delete(proof);
+    await remove.commit();
     await stage('watch-disconnected', 48);
     await setDoc(doc(owner.notes, 'while-watch-offline'), { content: 'Saved while watch was offline', updatedAt: serverTimestamp() });
     await stage('watch-closed', 24);
@@ -133,6 +140,7 @@ try {
   assert.equal(recovery.length, 1);
   assert.notEqual(recovery[0].id, memo.id);
   await windows('other-account', other.user);
+  assert.equal((await getDocFromServer(doc(other.notes, 'other-account-only'))).data().content, 'Second account');
   await watchWebEdits(first);
   await runWatch('watch-generation', first, async stage => {
     await stage('watch-generation-replaced');

@@ -218,6 +218,7 @@ internal sealed partial class NativeMemo
         completingComposition = false;
         compositionRevision++;
         composing = true;
+        account?.RecordEditorInput(target!.Id);
         UpdateEditorState();
     }
 
@@ -264,6 +265,7 @@ internal sealed partial class NativeMemo
 
     private void QueueSave()
     {
+        account?.RecordEditorInput(target!.Id);
         saveTimer.Stop();
         if (HasPending || CurrentComposition != savedComposition)
         {
