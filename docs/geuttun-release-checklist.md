@@ -38,10 +38,10 @@
 6. Google Analytics 데이터 보존 기간 설정값(2개월·14개월)과 Google 신호 데이터 사용 여부 — 4절, 5절 표
 7. 사용 분석만 끄는 설정을 제공할지 — 6절과 5절 거부 문장(`ANALYTICS_SWITCH`로 문구 전환 준비됨)
 8. 사용 분석과 선택 AI 기능의 국외 이전 근거(계약 이행 위탁 제28조의8제1항제3호로 볼지, 별도 동의 제1호를 받을지) — 5절 표 ‘근거’
-9. `pppp` Firestore 데이터베이스의 위치가 `asia-northeast3`(서울)인지, 운영 Storage 버킷 `propig-63524.firebasestorage.app`의 위치 — 5절 표
+9. `pppp` Firestore 데이터베이스의 위치가 `asia-northeast3`(서울)인지, 운영 Storage 버킷 `propig-63524.firebasestorage.app`의 위치, **실제로 배포된 함수별 지역**(콘솔 → Functions. 소스에 지역이 없는 `hostingApi`·`analyzeBookmark`·`adminCheck`·`adminStorage`·`openRouterUsage`는 기본값 `us-central1`로 보임) — 5절 표 Cloud Firestore·Cloud Functions 행
 10. Google의 서비스별 이전 국가·항목·보유 기간 최종 확인(특히 Google Analytics 처리 국가) — 5절 표
 11. 그뚠앱 계정 정리 때 Firebase 설치 ID 삭제(`FirebaseInstallations.delete()`)를 부를지 — 5절 FCM 행(지금은 토큰만 지움)
-12. OpenRouter와 실제로 다시 이전받는 모델 제공자의 이름·연락처·국가, 입력과 결과의 보유 기간, 프롬프트 기록·학습 사용 여부, ZDR(`data_collection`) 설정 — 5절 표
+12. OpenRouter와 실제로 다시 이전받는 모델 제공자의 이름·연락처·국가, 입력과 결과의 보유 기간, 프롬프트 기록·학습 사용 여부. 그리고 서로 다른 두 설정을 따로 확인한다: (a) **ZDR**(데이터를 보관하지 않는 엔드포인트로만 보내기, 계정 설정 또는 요청의 `provider.zdr`), (b) **`data_collection`**(사용자 데이터를 저장·학습할 수 있는 제공자를 허용(`allow`, 기본)할지 막을지(`deny`)). 지금 코드는 요청마다 어느 것도 지정하지 않는다 — 5절 표. [OpenRouter 제공자 선택](https://openrouter.ai/docs/guides/routing/provider-selection#zero-data-retention-enforcement)
 13. Google·OpenRouter의 개인정보 문의 창구로 적을 연락처 — 5절 표 ‘연락처’
 14. 삭제 뒤 남기는 기록(활동 로그 1년, AI 비용 장부 5년, 삭제 처리 기록 3년)의 보관 근거(법령·내부 방침), 그리고 uid 해시를 남기는 삭제 처리 기록의 분류(가명정보·익명정보 등) — 4절
 15. 만 14세 미만 이용 허용 여부와 법정대리인 동의 방법 — 7절
