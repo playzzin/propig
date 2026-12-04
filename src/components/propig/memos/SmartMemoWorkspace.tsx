@@ -8,7 +8,6 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useStickyNotes } from '@/hooks/useStickyNotes';
 import type { StickyNote } from '@/types/stickyNote';
 import { createId, normalizeTagKey, uniqueTags } from '@/utils/stickyNoteUtils';
-import { useLastAccount } from '@/utils/lastAccountHint';
 import { filterSmartMemos, hasMemoCategory, isReminderDue, MAX_MEMO_LENGTH, splitMemo, type SmartMemoSort } from '@/utils/smartMemo';
 import SmartMemoEditor from './SmartMemoEditor';
 import * as S from './SmartMemo.styles';
@@ -17,16 +16,20 @@ const Preferences = z.object({ sort: z.enum(['updated_desc', 'created_desc', 'ti
 
 export default function SmartMemoWorkspace() {
   const { currentUser, loading } = useAuth();
-  // While Auth checks the saved session at start, the last account's local copy shows, read only
-  // (docs/memo-performance.md 4.1). The same account confirmed keeps this session; another one starts its own.
-  const lastAccount = useLastAccount();
-  const previewOwner = !currentUser && loading ? lastAccount : null;
-  const owner = currentUser?.uid ?? previewOwner ?? 'anonymous';
-  return <MemoSession key={owner} owner={owner} previewOwner={previewOwner} />;
+  // Until Auth confirms a session (docs/memo-performance.md 4.1) only the frame shows, with a loading line: no memo,
+  // category or reminder of any account (the guest's copy included) appears before that.
+  const pending = !currentUser && loading;
+  return <MemoSession key={currentUser?.uid ?? (pending ? 'pending' : 'anonymous')} owner={currentUser?.uid ?? 'anonymous'} pending={pending} />;
 }
 
-function MemoSession({ owner, previewOwner }: { owner: string; previewOwner: string | null }) {
-  const { notes, previewing, storageError, createNote, updateNote, deleteNote, restoreNote, flushNote } = useStickyNotes({ previewOwner });
+const NO_MEMOS: StickyNote[] = [];
+
+function MemoSession({ owner, pending }: { owner: string; pending: boolean }) {
+  const memos = useStickyNotes();
+  const { storageError, createNote, updateNote, deleteNote, restoreNote, flushNote } = memos;
+  // Hidden also when another tab signed out or switched accounts (useStickyNotes hidden), until Auth answers here.
+  const inactive = pending || memos.hidden;
+  const notes = inactive ? NO_MEMOS : memos.notes;
   const [activeId, setActiveId] = useState<string | null>(null);
   const [mobileEditing, setMobileEditing] = useState(false);
   const [search, setSearch] = useState('');
@@ -67,14 +70,14 @@ function MemoSession({ owner, previewOwner }: { owner: string; previewOwner: str
     return () => { window.removeEventListener('propig:open-memo', openMemo); window.removeEventListener('popstate', openMemo); };
   }, []);
   useEffect(() => {
-    if (!preferencesLoaded || previewing) return;
+    if (!preferencesLoaded || pending) return;
     try { localStorage.setItem(prefsKey, JSON.stringify({ sort, categories })); } catch { /* Notes have their own visible storage error. */ }
-  }, [categories, sort, prefsKey, preferencesLoaded, previewing]);
+  }, [categories, sort, prefsKey, preferencesLoaded, pending]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
-  const allCategories = useMemo(() => uniqueTags([...categories, ...notes.flatMap(note => note.tags)]).sort((a, b) => a.localeCompare(b, 'ko')), [categories, notes]);
+  const allCategories = useMemo(() => inactive ? [] : uniqueTags([...categories, ...notes.flatMap(note => note.tags)]).sort((a, b) => a.localeCompare(b, 'ko')), [categories, notes, inactive]);
   const visible = useMemo(() => filterSmartMemos(notes, search, category, type, pinned, sort).filter(note => color === 'all' || note.color === color), [notes, search, category, type, pinned, sort, color]);
   const activeNote = notes.find(note => note.id === activeId) ?? null;
   const due = notes.filter(note => isReminderDue(note, now));
@@ -82,7 +85,7 @@ function MemoSession({ owner, previewOwner }: { owner: string; previewOwner: str
   const resetFilters = () => { setSearch(''); setCategory(''); setType('all'); setColor('all'); setPinned(false); };
   const selectNote = (id: string) => { setActiveId(id); setMobileEditing(true); };
   const create = (memoType: 'text' | 'checklist' = 'text', content = '') => {
-    if (previewing) return;
+    if (inactive) return;
     const id = createNote();
     updateNote(id, { content, memoType, ...(memoType === 'checklist' ? { checklistItems: [] } : {}), tags: category && category !== '__unfiled' ? [category] : [] });
     resetFilters(); selectNote(id);
@@ -127,8 +130,8 @@ function MemoSession({ owner, previewOwner }: { owner: string; previewOwner: str
     toast.success('분류를 해제했습니다. 메모 내용은 유지됩니다.');
   };
 
-  // Inactive (no focus, no clicks) until Auth confirms the account whose copy shows.
-  return <S.Workspace aria-label="스마트 메모장" data-basic-memo-workspace $editing={mobileEditing && !!activeNote} inert={previewing} aria-busy={previewing}>
+  // Inactive (no focus, no clicks) until Auth confirms the session, and after another tab signed out.
+  return <S.Workspace aria-label="스마트 메모장" data-basic-memo-workspace $editing={mobileEditing && !!activeNote} inert={inactive} aria-busy={pending}>
     <S.Toolbar data-memo-controls>
       <S.Button $primary type="button" onClick={() => create()}><Plus size={17} />새 메모</S.Button>
       <S.Button type="button" onClick={() => create('checklist')}><CheckSquare size={17} />체크리스트</S.Button>
@@ -179,7 +182,8 @@ function MemoSession({ owner, previewOwner }: { owner: string; previewOwner: str
             <small data-widget-part="metadata">{note.memoType === 'checklist' && <span>완료 {(note.checklistItems ?? []).filter(item => item.isChecked).length}/{note.checklistItems?.length ?? 0}</span>}{note.priority === 'high' && <span>중요</span>}{note.tags.map(tag => <span key={tag}>#{tag}</span>)}<span>{new Date(note.updatedAt).toLocaleDateString('ko-KR')}</span></small>
           </button>
         </S.ListRow>; })}
-        {!visible.length && <S.Empty><Search size={26} /><strong>{notes.length ? '조건에 맞는 메모가 없습니다' : '첫 메모를 남겨보세요'}</strong><p>{notes.length ? '필터를 바꾸거나 새 메모를 만들어보세요.' : '생각은 메모로, 할 일은 체크리스트로 정리하세요.'}</p>{notes.length > 0 && <S.Button type="button" onClick={resetFilters}>필터 초기화</S.Button>}</S.Empty>}
+        {inactive && <S.Empty role="status"><strong>{pending ? '메모를 불러오는 중…' : '다른 창에서 계정이 바뀌어 메모를 숨겼습니다.'}</strong></S.Empty>}
+        {!inactive && !visible.length && <S.Empty><Search size={26} /><strong>{notes.length ? '조건에 맞는 메모가 없습니다' : '첫 메모를 남겨보세요'}</strong><p>{notes.length ? '필터를 바꾸거나 새 메모를 만들어보세요.' : '생각은 메모로, 할 일은 체크리스트로 정리하세요.'}</p>{notes.length > 0 && <S.Button type="button" onClick={resetFilters}>필터 초기화</S.Button>}</S.Empty>}
       </S.List>
       {activeNote ? <SmartMemoEditor key={activeNote.id} note={activeNote} storageError={storageError} flushNote={flushNote} onUpdate={updateNote} onDelete={remove} onDuplicate={duplicate} onBack={() => setMobileEditing(false)} />
         : <S.Editor data-smart-memo-editor><S.Empty><FileText size={34} /><strong>생각을 정리하는 나만의 메모장</strong><p>메모를 선택하거나 새로 만들어 바로 편집하세요.<br />Ctrl/⌘ + N 새 메모 · Ctrl/⌘ + K 검색</p><S.Button $primary type="button" onClick={() => create()}>새 메모 만들기</S.Button></S.Empty></S.Editor>}

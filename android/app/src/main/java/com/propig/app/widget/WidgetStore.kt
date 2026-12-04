@@ -53,15 +53,23 @@ data class PendingAction(
     }
 }
 
-/** Cached data for one scope (`todo`, `habit`, `memo`, `weather`, `market`) and the account it belongs to. */
-data class CacheEntry(val uid: String, val fetchedAt: Long, val offline: Boolean, val error: String?, val payload: JSONObject?) {
+/**
+ * Cached data for one scope (`todo`, `habit`, `memo`, `weather`, `market`) and the account it belongs to. A read of
+ * [WidgetRepository.refresh] also carries its start number [ticket] and the 그뚠 reset generation [generation] this
+ * install had applied when it started ([WidgetStore.putRead]); 0 and null for everything else.
+ */
+data class CacheEntry(
+    val uid: String, val fetchedAt: Long, val offline: Boolean, val error: String?, val payload: JSONObject?,
+    val ticket: Long = 0, val generation: Long? = null,
+) {
     fun toJson(): JSONObject = JSONObject().put("uid", uid).put("fetchedAt", fetchedAt).put("offline", offline)
-        .putOpt("error", error).putOpt("payload", payload)
+        .putOpt("error", error).putOpt("payload", payload).put("ticket", ticket).putOpt("generation", generation)
 
     companion object {
         fun fromJson(json: JSONObject) = CacheEntry(
             json.getString("uid"), json.optLong("fetchedAt"), json.optBoolean("offline"),
             json.optString("error").ifEmpty { null }, json.optJSONObject("payload"),
+            json.optLong("ticket"), json.optLong("generation").takeIf { it > 0 },
         )
     }
 }
@@ -413,7 +421,38 @@ class WidgetStore(context: Context) {
     fun markFailure(scope: String, uid: String, session: String?, offline: Boolean, error: String?) = synchronized(LOCK) {
         val raw = cache.getString("cache.$scope", null)?.let { runCatching { CacheEntry.fromJson(JSONObject(it)) }.getOrNull() }
         if ((raw != null && raw.uid != uid) || !active(uid, session)) return@synchronized
-        putEntry(scope, CacheEntry(uid, raw?.fetchedAt ?: 0, offline, error, raw?.payload))
+        putEntry(scope, raw?.copy(offline = offline, error = error) ?: CacheEntry(uid, 0, offline, error, null))
+    }
+
+    /** What [putRead] did with a read. */
+    enum class ReadStore { STORED, SUPERSEDED, CACHED_AFTER_RESET }
+
+    /** The next read start number of [WidgetRepository.refresh] (never reset): of two reads of a scope, the later one wins. */
+    fun nextReadTicket(): Long = synchronized(LOCK) {
+        val next = config.getLong(READ_TICKET, 0) + 1
+        config.edit().putLong(READ_TICKET, next).commit()
+        next
+    }
+
+    /**
+     * Stores a refresh read of [scope] ([entry] carries its start number and the reset generation it started under),
+     * checked under the lock that clears the cache on sign-out and on a reset (docs/memo-performance.md 4.4):
+     * - SUPERSEDED, not stored: the account or sign-in changed, a 그뚠 reset was applied since the read started (its
+     *   answer may predate the reset), or a read that started later is already stored (a slow answer never replaces a
+     *   newer one);
+     * - CACHED_AFTER_RESET, not stored: an answer from the device's Firestore cache while a reset is applied and this
+     *   scope has no server answer from after it yet (the device cache may still hold the deleted data);
+     * - STORED.
+     */
+    fun putRead(scope: String, entry: CacheEntry, session: String?): ReadStore = synchronized(LOCK) {
+        if (!active(entry.uid, session) || seenReset(entry.uid) != entry.generation) return@synchronized ReadStore.SUPERSEDED
+        val stored = entry(scope, entry.uid)
+        if (stored != null && stored.ticket > entry.ticket) return@synchronized ReadStore.SUPERSEDED
+        if (entry.offline && entry.generation != null && stored?.generation != entry.generation) {
+            return@synchronized ReadStore.CACHED_AFTER_RESET
+        }
+        putEntry(scope, entry)
+        ReadStore.STORED
     }
 
     /**
@@ -672,6 +711,7 @@ class WidgetStore(context: Context) {
         const val LEGACY_TODAY = "dashboard-today"
         private const val SESSION = "session"
         private const val MARKET_TICKET = "market.ticket"
+        private const val READ_TICKET = "read.ticket"
         private const val JOURNAL = "journal."
         private const val REMOTE = "remote"
         private const val RESET_SEEN = "geuttunResetSeen."

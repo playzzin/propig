@@ -16,7 +16,8 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const storage = new Map();
 const localWrites = [];
 let timers = new Map(), nextTimer = 0;
-globalThis.window = { localStorage: {getItem:k=>storage.get(k)??null,setItem:(k,v)=>{localWrites.push(k);storage.set(k,v)}}, setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id)};
+const storageListeners=new Set();
+globalThis.window = { addEventListener:(type,listener)=>{if(type==='storage')storageListeners.add(listener);}, removeEventListener:(type,listener)=>{if(type==='storage')storageListeners.delete(listener);}, localStorage: {getItem:k=>storage.get(k)??null,setItem:(k,v)=>{localWrites.push(k);storage.set(k,v)}}, setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id)};
 let user = {uid:'A'}, authLoading=false, harnessOptions, calls=[], records=new Map(), hold=null, persistenceHold=null, deleteFailure=false, writeFailure=false, serverEmpty=false;
 globalThis.__stickyMock = {
  auth:{get currentUser(){return authLoading?null:user;}}, useAuth:()=>({currentUser:authLoading?null:user,loading:authLoading}), db:{},
@@ -166,31 +167,33 @@ for(const [seen,expected] of [[null,(noteId)=>noteId],[RESET,(noteId)=>`${noteId
   await unmount();
 }
 console.log('PASS import into an empty server: the same IDs before any reset, IDs of the new generation after one (그뚠뎃 ID format)');
-// While Auth checks the saved session at start, the last account's copy shows read only (docs/memo-performance.md 4.1).
+// Codex review of 49ac6cd (docs/memo-performance.md 4.1): no memo of an account shows before Auth confirmed that
+// account's session, whatever this browser remembers about the last sign-in; and a sign-out or account switch in
+// another tab hides what this tab shows at once (storage event), before this tab's Auth notices.
 const rerender=async()=>{await act(async()=>{renderer.update(React.createElement(React.StrictMode,null,React.createElement(Harness)));await drain();});};
-await reset(); id=await add(); await act(async()=>api.updateNote(id,{content:'미리 보기'})); await tick(); await unmount();
-const kept=storage.get('sticky_notes:v1:A'); localWrites.length=0; calls=[];
-authLoading=true; harnessOptions={previewOwner:'A'};
-await mount();
-assert.equal(api.previewing,true); assert.equal(api.notes[0].content,'미리 보기','the copy shows before Auth answers');
-await act(async()=>{api.updateNote(id,{content:'인증 전 편집'});api.createNote();api.deleteNote(id);api.bringToFront(id);}); await tick();
-assert.deepEqual(api.notes.map(note=>note.content),['미리 보기'],'nothing changes before Auth answers');
-assert.equal(storage.get('sticky_notes:v1:A'),kept); assert.deepEqual(localWrites.filter(key=>key.startsWith('sticky_notes:v1:')),[],'no local write of notes'); assert.equal(calls.length,0,'no server write');
-authLoading=false; await rerender();
-assert.equal(api.previewing,false); assert.equal(api.notes[0].content,'미리 보기');
-await act(async()=>api.updateNote(id,{content:'인증 후 편집'})); await tick();
-assert.equal(saved()[0].content,'인증 후 편집'); assert.equal(records.get(`users/A/stickyNotes/${id}`).content,'인증 후 편집','edits sync once Auth confirmed the account');
+const otherTab=async(newValue,key='propig-last-account:v1')=>{await act(async()=>{for(const listener of [...storageListeners])listener({key,newValue});await drain();});};
+await reset(); id=await add(); await act(async()=>api.updateNote(id,{content:'A의 비밀 메모'})); await tick(); await unmount();
+const seenBy=()=>JSON.stringify(api.notes);
+for(const [label,answer] of [['no session',null],['revoked session',null],['another account',{uid:'B'}]]){
+  storage.set('propig-last-account:v1','A'); harnessOptions={previewOwner:'A'}; calls=[];
+  authLoading=true; await mount(); await tick();
+  assert.ok(!seenBy().includes('A의 비밀 메모'),`${label}: nothing of A before Auth answers`);
+  user=answer; authLoading=false; await rerender(); await tick();
+  assert.ok(!seenBy().includes('A의 비밀 메모'),`${label}: nothing of A after Auth answered ${answer?answer.uid:'no account'}`);
+  assert.equal(calls.length,0,`${label}: nothing written`);
+  await unmount(); user={uid:'A'};
+}
+harnessOptions=undefined; authLoading=false;
+await mount(); assert.equal(api.notes[0].content,'A의 비밀 메모','Auth confirmed A: A\'s memos show');
+await otherTab(null);
+assert.equal(api.notes.length,0,'another tab signed out: hidden at once'); assert.equal(api.hidden,true);
+await otherTab('A'); assert.equal(api.notes[0].content,'A의 비밀 메모','signed in as A again there: shown');
+await otherTab('B'); assert.equal(api.notes.length,0,'another tab switched to B: hidden at once');
+await otherTab('A'); await otherTab(null,null); assert.equal(api.notes.length,0,'site data cleared in another tab: hidden');
+user={uid:'A'}; await rerender(); assert.equal(api.notes[0].content,'A의 비밀 메모','a new sign-in of A in this tab shows them again');
 await unmount();
-authLoading=true; await mount(); assert.equal(api.notes[0].content,'인증 후 편집'); calls=[];
-user={uid:'B'}; authLoading=false; await rerender(); await tick();
-assert.equal(api.notes.length,0,'another account answered: the copy goes'); assert.equal(calls.length,0); assert.equal(saved('A')[0].content,'인증 후 편집');
-await unmount();
-authLoading=true; await mount(); assert.equal(api.notes.length,1);
-user=null; authLoading=false; await rerender();
-assert.equal(api.notes.length,0,'signed out: nothing of A shows'); await unmount();
-user={uid:'A'}; harnessOptions=undefined;
-await mount(); assert.equal(api.previewing,false); await unmount();
-console.log('PASS last account copy shows read only while Auth starts; editable once Auth confirms it, gone for another account or none');
+assert.equal(storageListeners.size,0,'no storage listener left behind');
+console.log('PASS no memo before Auth confirms the session (none, revoked, another account); another tab\'s sign-out or switch hides them at once');
 console.log('15 lifecycle regressions PASS; real React hook + esbuild, mocked Firebase/browser storage, no remote access.');
 
 fs.rmSync(tempDir,{recursive:true,force:true});

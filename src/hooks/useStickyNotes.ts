@@ -27,6 +27,7 @@ import { MAX_MEMO_LENGTH, normalizeSmartMemoPatch } from '@/utils/smartMemo';
 import { assertPageGenerationInTx, geuttunResetPath } from '@/app/propig/_lib/geuttunResetGuard';
 import { setDeviceLocal } from '@/app/propig/_lib/geuttunLocalData';
 import { rewriteId, writeGeneration } from '@/app/propig/_lib/geuttunWriteGuard';
+import { watchAccountElsewhere } from '@/utils/lastAccountHint';
 import {
     createId,
     clamp,
@@ -243,19 +244,20 @@ const serializeNoteWrite = (uid: string, id: string, operation: () => Promise<vo
     return next;
 };
 
-type StickyNotesOptions = {
-    /**
-     * The account whose local copy shows while Firebase Auth checks the saved session at start (lastAccountHint, from
-     * useLastAccount). Read only: until Auth confirms an account nothing is written, locally or to the server, and
-     * [previewing] tells the screen to keep its controls inactive (docs/memo-performance.md 4.1).
-     */
-    previewOwner?: string | null;
-};
+const NO_NOTES: StickyNote[] = [];
 
-export function useStickyNotes({ previewOwner = null }: StickyNotesOptions = {}) {
-    const { currentUser, loading: authLoading } = useAuth();
-    const previewing = !currentUser && authLoading && !!previewOwner;
-    const owner = currentUser?.uid ?? (previewing ? previewOwner : null);
+export function useStickyNotes() {
+    const { currentUser } = useAuth();
+    // Another tab signed out or switched accounts: this tab's Firebase Auth learns it only at its next check, so the
+    // account's memos are hidden from the storage event on (lastAccountHint, docs/memo-performance.md 4.1).
+    // Tied to this tab's auth state: a new sign-in here (a new user object) shows its memos again.
+    const [signedOutElsewhere, setSignedOutElsewhere] = useState<object | null>(null);
+    useEffect(() => {
+        if (!currentUser) return;
+        const user = currentUser;
+        return watchAccountElsewhere(user.uid, (stillSignedIn) => setSignedOutElsewhere(stillSignedIn ? null : user));
+    }, [currentUser]);
+    const hidden = !!currentUser && signedOutElsewhere === currentUser;
 
     const [notes, setNotesState] = useState<StickyNote[]>([]);
     const [tagColors, setTagColors] = useState<Record<string, StickyNoteColor>>({});
@@ -272,7 +274,7 @@ export function useStickyNotes({ previewOwner = null }: StickyNotesOptions = {})
     const pendingUserDocWritesRef = useRef<Record<string, unknown> | null>(null);
     const userDocWriteTimerRef = useRef<number | null>(null);
 
-    const storageKey = useMemo(() => getStorageKey(owner), [owner]);
+    const storageKey = useMemo(() => getStorageKey(currentUser?.uid ?? null), [currentUser?.uid]);
     const tagColorsStorageKey = useMemo(() => getTagColorsStorageKey(currentUser?.uid ?? null), [currentUser?.uid]);
 
     const clearPendingWrites = useCallback(() => {
@@ -371,16 +373,6 @@ export function useStickyNotes({ previewOwner = null }: StickyNotesOptions = {})
         queueMicrotask(() => {
             if (cancelled) return;
             let raw: string | null = null;
-            // The last account's copy before Auth confirmed it: shown as it is, never repaired or rewritten. Once Auth
-            // answers this effect runs again and reads the copy as usual.
-            if (previewing) {
-                if (auth.currentUser) return;
-                try {
-                    const parsed = StickyNotesLocalStateV1Schema.safeParse(JSON.parse(window.localStorage.getItem(storageKey) ?? 'null'));
-                    if (parsed.success) setNotesState(parsed.data.notes);
-                } catch { /* Shown once Auth answers. */ }
-                return;
-            }
             try {
                 raw = window.localStorage.getItem(storageKey);
                 if (!raw) { setNotes([]); setStorageError(null); return; }
@@ -420,7 +412,7 @@ export function useStickyNotes({ previewOwner = null }: StickyNotesOptions = {})
             }
         });
         return () => { cancelled = true; };
-    }, [storageKey, setNotes, previewing]);
+    }, [storageKey, setNotes]);
 
     // Load from Local Storage (Tag Colors)
     useEffect(() => {
@@ -768,8 +760,8 @@ export function useStickyNotes({ previewOwner = null }: StickyNotesOptions = {})
     }, [currentUser?.uid, flushFirestoreWrites]);
 
     return {
-        notes,
-        previewing,
+        notes: hidden ? NO_NOTES : notes,
+        hidden,
         storageError,
         createNote,
         updateNote,

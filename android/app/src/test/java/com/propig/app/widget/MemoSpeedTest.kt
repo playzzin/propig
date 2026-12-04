@@ -1,6 +1,8 @@
 package com.propig.app.widget
 
 import android.content.Context
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -83,5 +85,88 @@ class MemoSpeedTest {
 
         assertEquals("read again after the reset", 2, source.reads.count { it == "memos" })
         assertTrue("nothing from before the reset is stored", store.memos("uid-a").orEmpty().isEmpty())
+    }
+
+    /**
+     * Codex review of 49ac6cd: the first reset this install sees, with nothing cached or queued, records the generation
+     * without dropping anything (applyGeuttunReset answers false). The read that went out with the check still predates
+     * it and must not be stored.
+     */
+    @Test fun theFirstResetWithNothingCachedOrQueuedStillDropsTheReadThatWentOutWithIt() = runTest {
+        source.resetAt = TestGraph.NOW
+        source.resetReadDelay = 50
+        source.memosForRead = { read -> if (read == 1) listOf(MemoNote("m1", "지운 메모", true, false, 1)) else emptyList() }
+
+        WidgetRepository.refresh(context, setOf("memo"), onlyInstalled = false)
+
+        assertEquals(TestGraph.NOW, store.seenReset("uid-a"))
+        assertEquals("read again after the reset", 2, source.reads.count { it == "memos" })
+        assertTrue("nothing from before the reset is stored", store.memos("uid-a").orEmpty().isEmpty())
+    }
+
+    /** Codex review of 49ac6cd: of two refreshes that overlap, a slow answer of the older one never replaces the newer. */
+    @Test fun aLateAnswerOfAnOlderRefreshNeverReplacesANewerOne() = runTest {
+        source.memosForRead = { read -> listOf(MemoNote("m1", if (read == 1) "옛 목록" else "새 목록", true, false, 1)) }
+        source.memosGate = { read -> if (read == 1) delay(100) }
+
+        val older = launch { WidgetRepository.refresh(context, setOf("memo"), onlyInstalled = false) }
+        val newer = launch { delay(10); WidgetRepository.refresh(context, setOf("memo"), onlyInstalled = false) }
+        older.join(); newer.join()
+
+        assertEquals("새 목록", store.memos("uid-a")!!.single().content)
+    }
+
+    /**
+     * Codex review of 49ac6cd: after a reset the device's Firestore cache may still hold the deleted list. An answer from
+     * it is not stored until this scope has a server answer from after the reset; then cache answers are fine again.
+     */
+    @Test fun aDeviceCacheAnswerAfterAResetIsNotStoredBeforeAServerAnswer() = runTest {
+        source.memos += MemoNote("m1", "지운 메모", true, false, 1)
+        WidgetRepository.refresh(context, setOf("memo"), onlyInstalled = false)
+
+        source.resetAt = TestGraph.NOW + 1
+        source.memosFromCache = true // offline: the SDK answers from its cache, which still has the old list
+        assertTrue("read again later", WidgetRepository.refresh(context, setOf("memo"), onlyInstalled = false))
+        assertTrue("nothing from before the reset is stored", store.memos("uid-a").orEmpty().isEmpty())
+        assertTrue(WidgetRepository.memoState(context, 1) is WidgetState.Failed)
+
+        source.memos.clear()
+        source.memos += MemoNote("m2", "리셋 뒤 메모", true, false, 2)
+        source.memosFromCache = false
+        WidgetRepository.refresh(context, setOf("memo"), onlyInstalled = false)
+        source.memosFromCache = true
+        WidgetRepository.refresh(context, setOf("memo"), onlyInstalled = false)
+        assertEquals("리셋 뒤 메모", store.memos("uid-a")!!.single().content)
+    }
+
+    /**
+     * Codex review of 49ac6cd (develop too): the memo disappears after the write's transaction read the generation,
+     * because 그뚠 데이터만 지우기 removed it. The line is from before the reset: held, not dropped as 저장하지 못했어요.
+     */
+    @Test fun aMemoRemovedByAResetAfterTheGenerationReadIsHeldNotDropped() = runTest {
+        source.memos += MemoNote("m1", "장보기", true, false, 1)
+        store.enqueue(PendingAction(WidgetStore.newId(), "uid-a", PendingAction.MEMO_APPEND, "m1", TestGraph.TODAY, text = "달걀"))
+        source.afterGuard = {
+            source.afterGuard = null
+            source.resetAt = TestGraph.NOW
+            source.missing += "m1"
+        }
+
+        WidgetRepository.flush(context)
+
+        assertTrue(source.writes.isEmpty())
+        assertEquals("held, never sent", listOf("달걀"), store.held("uid-a").map { it.action.text })
+        assertEquals(null, store.notice("memo", "uid-a", TestGraph.NOW))
+    }
+
+    @Test fun aMemoDeletedWithoutAResetIsStillReportedAsNotSaved() = runTest {
+        store.enqueue(PendingAction(WidgetStore.newId(), "uid-a", PendingAction.MEMO_APPEND, "m1", TestGraph.TODAY, text = "달걀"))
+        source.missing += "m1"
+
+        WidgetRepository.flush(context)
+
+        assertTrue(store.held("uid-a").isEmpty())
+        assertTrue(store.pending("uid-a").isEmpty())
+        assertEquals(WidgetRepository.SAVE_ERROR, store.notice("memo", "uid-a", TestGraph.NOW))
     }
 }

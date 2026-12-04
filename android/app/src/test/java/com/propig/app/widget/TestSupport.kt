@@ -55,6 +55,12 @@ class FakeSource : WidgetDataSource {
     var resetReadDelay = 0L
     /** Per-read memo answers (read number from 1), e.g. the server's list before and after a reset. */
     var memosForRead: ((Int) -> List<MemoNote>)? = null
+    /** Runs before memo read [n] answers (virtual time under runTest), to make one answer arrive late. */
+    var memosGate: (suspend (Int) -> Unit)? = null
+    /** Memo answers come from the device's Firestore cache (offline), like `get()` without a server answer. */
+    var memosFromCache = false
+    /** Runs right after a write's transaction read the reset generation (another device acting in between). */
+    var afterGuard: (() -> Unit)? = null
 
     private suspend fun slow() {
         val wait = writeDelay
@@ -72,7 +78,9 @@ class FakeSource : WidgetDataSource {
         network()
         reads += "memos"
         val index = reads.count { it == "memos" }
-        return Fetched(memosForRead?.invoke(index) ?: memos.toList(), false)
+        val answer = memosForRead?.invoke(index) ?: memos.toList()
+        memosGate?.invoke(index)
+        return Fetched(answer, memosFromCache)
     }
     override suspend fun weather(uid: String, now: Long) = network().let { Fetched(weather, false) }
     override suspend fun marketWatchlist(uid: String): Fetched<MarketList> {
@@ -112,7 +120,9 @@ class FakeSource : WidgetDataSource {
     override suspend fun appendMemoLine(uid: String, memoId: String, line: String, actionId: String) {
         network()
         guard()
+        afterGuard?.invoke()
         if (actionId in receipts) return reply() // same queue entry: already applied
+        if (memoId in missing) throw PermanentWidgetError("메모가 삭제되었습니다.")
         writes += "memo:$memoId:$line"
         memos.replaceAll { if (it.id == memoId) it.copy(content = WidgetLogic.appendLine(it.content, line)!!) else it }
         receipts += actionId
@@ -156,6 +166,7 @@ object TestGraph {
         source.listForRead = null; source.readGate = null
         source.resetAt = null
         source.reads.clear(); source.resetReadDelay = 0; source.memosForRead = null
+        source.memosGate = null; source.memosFromCache = false; source.afterGuard = null
         source.afterWrite = null
         WidgetGraph.account = { uid }
         WidgetGraph.source = { source }

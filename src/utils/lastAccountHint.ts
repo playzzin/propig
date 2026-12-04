@@ -1,39 +1,31 @@
-// The account this browser was last signed in with (docs/memo-performance.md 4.1). Firebase Auth's web SDK checks a saved
-// session with the server (accounts:lookup, and a token refresh when the ID token expired) before its first
-// onAuthStateChanged, so a page does not know whose local copy to show for one or more server round trips. The memo
-// list shows this account's local copy meanwhile, read only: nothing is written or uploaded until Auth confirms the same
-// account (src/hooks/useStickyNotes.ts). AuthContext keeps it equal to the signed-in account and removes it on every
-// signed-out state, so a signed-out browser never shows a copy. An account whose deletion elsewhere this browser
-// recorded (deletedAccounts) is never shown this way.
-import { useSyncExternalStore } from 'react';
-import { readDeletedAccounts } from '@/app/propig/_lib/deletedAccounts';
+// The signed-in account, shared by this browser's tabs (docs/memo-performance.md 4.1). AuthContext keeps
+// `propig-last-account:v1` equal to the account of every auth state and removes it on every signed-out state. A tab
+// learns from the storage event at once when another tab signs out or switches accounts; Firebase Auth tells it only
+// later (its next persistence check). Memo content of the account this tab shows is hidden from that moment
+// (useStickyNotes). The key is never used to show content: memos appear only after Auth confirmed the account's session.
 
 export const LAST_ACCOUNT_KEY = 'propig-last-account:v1';
 
-export function readLastAccount(): string | null {
-  try {
-    const uid = localStorage.getItem(LAST_ACCOUNT_KEY);
-    if (!uid || uid.length > 128) return null;
-    if (readDeletedAccounts().some(entry => entry.uid === uid && entry.scope === 'account')) return null;
-    return uid;
-  } catch {
-    return null;
-  }
-}
-
-/** The signed-in account (AuthContext, every auth state), or null to forget it. */
+/** The signed-in account (AuthContext, every auth state), or null when signed out. */
 export function rememberLastAccount(uid: string | null) {
   try {
     if (uid) localStorage.setItem(LAST_ACCOUNT_KEY, uid);
     else localStorage.removeItem(LAST_ACCOUNT_KEY);
   } catch {
-    // Without storage the list waits for Auth, as before.
+    // Without storage, tabs follow Firebase Auth's own notice.
   }
 }
 
-const noSubscription = () => () => {};
-
-/** [readLastAccount] for rendering: null on the server and while hydrating, so the first client render matches. */
-export function useLastAccount(): string | null {
-  return useSyncExternalStore(noSubscription, readLastAccount, () => null);
+/**
+ * Calls [onChange] when another tab records the signed-in account: `false` when it is no longer [uid] (signed out,
+ * another account, or the site data cleared), `true` when it is [uid] again. Returns the unsubscribe function.
+ */
+export function watchAccountElsewhere(uid: string, onChange: (stillSignedIn: boolean) => void): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return () => {};
+  const listener = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== LAST_ACCOUNT_KEY) return;
+    onChange(event.key !== null && event.newValue === uid);
+  };
+  window.addEventListener('storage', listener);
+  return () => window.removeEventListener('storage', listener);
 }

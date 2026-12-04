@@ -50,8 +50,27 @@ object WidgetRepository {
             val reads = readTogether(app, store, source, uid, wanted.filter { it in READ_TOGETHER }, today)
             for (scope in wanted) {
                 try {
-                    val entry = when (scope) {
-                        in READ_TOGETHER -> reads.getValue(scope).getOrThrow()
+                    when (scope) {
+                        in READ_TOGETHER -> {
+                            val read = reads.getValue(scope).getOrThrow()
+                            val previous = store.entry(scope, uid)
+                            // Stored only under the same account, sign-in and reset generation the read started with,
+                            // and only when no later read of the scope is stored (WidgetStore.putRead).
+                            when (store.putRead(scope, read, session)) {
+                                WidgetStore.ReadStore.STORED ->
+                                    // A push echoing this device's own tap brings the same data: no redraw, no flicker.
+                                    if (previous?.payload?.toString() != read.payload?.toString() || previous?.offline != read.offline ||
+                                        previous.error != read.error) changed += scope
+                                // A newer read or a reset since: their result stands (a reset redraws everything).
+                                WidgetStore.ReadStore.SUPERSEDED -> Unit
+                                // The device cache may still hold the deleted data: shown as 오프라인, read again later.
+                                WidgetStore.ReadStore.CACHED_AFTER_RESET -> {
+                                    retry = true
+                                    store.markFailure(scope, uid, session, offline = true, error = null)
+                                    changed += scope
+                                }
+                            }
+                        }
                         // Only the list is read. It is applied to the snapshot stored when the read ends (see below).
                         "market" -> {
                             // Numbered when it starts: of two reads that disagree at one revision, the later one wins.
@@ -68,16 +87,7 @@ object WidgetRepository {
                             // An older client's selection made two server answers disagree, applied or not: ask the
                             // server once more now. A re-read that agrees with the stored list schedules nothing.
                             if (stored && conflict) WidgetGraph.marketRecheck(app)
-                            null
                         }
-                        else -> null
-                    }
-                    // The account may have changed while reading; the entry is keyed by uid and would be ignored anyway.
-                    val previous = if (entry != null) store.entry(scope, uid) else null
-                    if (entry != null && store.putIfActive(scope, entry, session)) {
-                        // A push echoing this device's own tap brings the same data: skip the redraw so nothing flickers.
-                        if (previous?.payload?.toString() != entry.payload?.toString() || previous?.offline != entry.offline ||
-                            previous.error != entry.error) changed += scope
                     }
                 } catch (error: CancellationException) {
                     throw error
@@ -101,30 +111,36 @@ object WidgetRepository {
 
     /**
      * Reads [scopes] while the 그뚠 reset generation is read ([checkReset]): one round trip for all of them instead of the
-     * check and then one per scope, one after another (docs/memo-performance.md 4.4). When this check applies a reset,
-     * the reads that went out with it may predate it: they are dropped and every scope is read again, so nothing read
-     * before the reset is stored. A failed read is returned as a failure for its scope.
+     * check and then one per scope, one after another (docs/memo-performance.md 4.4). Every read pins the reset
+     * generation this install had applied when it started ([CacheEntry.generation]). When the check records a newer
+     * one (the first reset too, also with nothing cached or queued), the reads that went out with it may predate it:
+     * they are dropped and every scope is read again. [WidgetStore.putRead] compares the generation once more when it
+     * stores, for a reset another worker applies later. A failed read is returned as a failure for its scope.
      */
     private suspend fun readTogether(
         app: Context, store: WidgetStore, source: WidgetDataSource, uid: String, scopes: List<String>, today: String,
     ): Map<String, Result<CacheEntry>> = coroutineScope {
-        fun start() = scopes.associateWith { scope -> async { readScope(source, uid, scope, today) } }
+        fun start() = scopes.associateWith { scope -> async { readScope(store, source, uid, scope, today) } }
         val reset = async { checkReset(app, store, uid) }
         val first = start()
-        if (!reset.await()) first.mapValues { it.value.await() }
-        else {
-            first.values.forEach { it.cancel() }
-            start().mapValues { it.value.await() }
-        }
+        reset.await()
+        val reads = first.mapValues { it.value.await() }
+        val generation = store.seenReset(uid)
+        if (reads.values.all { read -> read.getOrNull()?.let { it.generation == generation } != false }) reads
+        else start().mapValues { it.value.await() }
     }
 
-    private suspend fun readScope(source: WidgetDataSource, uid: String, scope: String, today: String): Result<CacheEntry> = try {
+    private suspend fun readScope(store: WidgetStore, source: WidgetDataSource, uid: String, scope: String, today: String): Result<CacheEntry> = try {
+        // Pinned before the read goes out (see readTogether and WidgetStore.putRead).
+        val generation = store.seenReset(uid)
+        val ticket = store.nextReadTicket()
         val now = WidgetGraph.clock()
+        fun entry(fromCache: Boolean, payload: JSONObject) = CacheEntry(uid, now, fromCache, null, payload, ticket, generation)
         Result.success(when (scope) {
-            "todo" -> source.todos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("tasks", JSONArray(it.value.map(TodoTask::toJson)))) }
-            "habit" -> source.habits(uid, today).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
-            "memo" -> source.memos(uid).let { CacheEntry(uid, now, it.fromCache, null, JSONObject().put("notes", JSONArray(it.value.map(MemoNote::toJson)))) }
-            "weather" -> source.weather(uid, now).let { CacheEntry(uid, now, it.fromCache, null, it.value.toJson()) }
+            "todo" -> source.todos(uid).let { entry(it.fromCache, JSONObject().put("tasks", JSONArray(it.value.map(TodoTask::toJson)))) }
+            "habit" -> source.habits(uid, today).let { entry(it.fromCache, it.value.toJson()) }
+            "memo" -> source.memos(uid).let { entry(it.fromCache, JSONObject().put("notes", JSONArray(it.value.map(MemoNote::toJson)))) }
+            "weather" -> source.weather(uid, now).let { entry(it.fromCache, it.value.toJson()) }
             else -> throw IllegalArgumentException("not read together: $scope")
         })
     } catch (error: CancellationException) {
@@ -312,6 +328,24 @@ object WidgetRepository {
                 WidgetUpdater.update(app, WidgetKind.entries.toSet())
                 return false
             } catch (error: PermanentWidgetError) {
+                // A write that can never succeed is dropped, unless a reset caused it: 그뚠 데이터만 지우기 may remove the
+                // memo or task after the write's transaction read the generation. Such an edit is from before the reset
+                // and is held like any other (never sent, never deleted without the user's answer). An unreadable
+                // generation keeps it queued for the next flush.
+                val resetAt = try {
+                    source.geuttunResetAt(uid)
+                } catch (failed: CancellationException) {
+                    throw failed
+                } catch (failed: Exception) {
+                    store.replace(action.copy(attempts = action.attempts + 1))
+                    retry = true
+                    break
+                }
+                if (PendingAction.predates(action.resetGen, resetAt)) {
+                    try { store.dropBeforeReset(uid, resetAt!!) } catch (failed: WidgetStore.StoreWriteFailed) { return true }
+                    WidgetUpdater.update(app, WidgetKind.entries.toSet())
+                    return false
+                }
                 store.remove(action.id)
                 store.putNotice(action.scope, uid, SAVE_ERROR, WidgetGraph.clock())
                 touched += action.scope

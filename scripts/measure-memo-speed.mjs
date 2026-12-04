@@ -276,7 +276,8 @@ async function openList(account, memos, cached) {
   let firstShown = null;
   const started = performance.now();
   function Page() {
-    // What SmartMemoWorkspace passes (useLastAccount while Auth starts); a version without the option ignores it.
+    // 49ac6cd passed the remembered account here to show its copy before Auth answered (withdrawn: Codex review);
+    // later versions ignore the option and show memos only once Auth confirmed the session.
     api = useStickyNotes({ previewOwner: bench.loading ? storage.get('propig-last-account:v1') ?? null : null });
     if (firstShown === null && api.notes.length >= memos.length) firstShown = performance.now();
     return null;
