@@ -11,6 +11,8 @@
 // No imports from the reset guard or the local data module: both import this one.
 
 const seenKey = (uid: string) => `geuttun-reset-seen:v1:${encodeURIComponent(uid)}`;
+/** The localStorage key of the reset generation this browser applied for [uid]: other tabs see its storage event. */
+export const resetSeenKey = seenKey;
 
 /** A newer reset than this browser (or this page) applied: the write that found it must not happen. */
 export class GeuttunResetPending extends Error {
@@ -58,6 +60,22 @@ export function noteKnownReset(uid: string, resetAt: number) {
   if (!(resetAt > 0) || resetAt <= (known.get(uid) ?? 0)) return;
   known.set(uid, resetAt);
   for (const listener of listeners) listener(uid);
+}
+
+const appliedListeners = new Set<(uid: string) => void>();
+
+/**
+ * This tab finished applying a reset of [uid]: its copies are sorted and the applied generation is recorded (or its
+ * record failed and only this page knows it). Screens drop what they show from before it (useStickyNotes). Other tabs
+ * learn it from the storage event of [resetSeenKey].
+ */
+export function noteResetApplied(uid: string) {
+  for (const listener of appliedListeners) listener(uid);
+}
+
+export function onResetApplied(listener: (uid: string) => void) {
+  appliedListeners.add(listener);
+  return () => { appliedListeners.delete(listener); };
 }
 
 export function onKnownReset(listener: (uid: string) => void) {

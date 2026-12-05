@@ -13,7 +13,7 @@
 import { holdForReset, type HoldResult } from './geuttunLocalData';
 import { recordGeuttunHeld } from './deletedAccounts';
 import {
-  GeuttunResetPending, noteKnownReset, pageFenceEnabled, pageGeneration, readSeen,
+  GeuttunResetPending, noteKnownReset, noteResetApplied, pageFenceEnabled, pageGeneration, readSeen,
 } from './geuttunWriteGuard';
 
 export { GeuttunResetPending, readSeen };
@@ -25,7 +25,10 @@ const inflight = new Map<string, Promise<ResetCheck>>();
 export const geuttunResetPath = (uid: string) => ['users', uid, 'accountState', 'geuttunReset'] as const;
 
 function writeSeen(uid: string, resetAt: number) {
+  noteKnownReset(uid, resetAt); // a failed record still leaves this page knowing the generation
   try { localStorage.setItem(seenKey(uid), String(resetAt)); } catch { /* the next check reads the server again */ }
+  // The applied generation is recorded: this tab's screens drop what predates it (other tabs: the storage event).
+  noteResetApplied(uid);
 }
 
 /** `resetAt` of a marker document's data (Firestore Timestamp), or null. */

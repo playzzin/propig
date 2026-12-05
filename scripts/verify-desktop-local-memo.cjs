@@ -29,6 +29,12 @@ const stubs = {
       return () => {};
     }
     export async function saveStickyNoteText() { throw new Error('Unexpected legacy write'); }
+    // Records the reset-generation watchers so a check can deliver a reset notice (this tab or another).
+    export function watchMemoGeneration(uid, onChange) {
+      const entry = { uid, onChange };
+      (window.generationWatchers ||= []).push(entry);
+      return () => { window.generationWatchers = window.generationWatchers.filter(item => item !== entry); };
+    }
   `,
   'firebase/firestore': `
     export const doc = (_db, ...parts) => parts.join('/');
@@ -371,6 +377,62 @@ async function otherTabResetFlow(page) {
   assert.deepEqual(result, { queued: 1, wrote: 0, left: 0 });
 }
 
+/**
+ * Codex review of 02f3ce8: a 그뚠 reset learnt or applied while an editor is open closes it, embedded and detached, for an
+ * existing memo and for a new one; the detached window shows that it was closed, never the older text; what this device
+ * had stays in its journal (the reset's hold sorts it).
+ */
+async function resetEditorFlow(page) {
+  const uid = 'reset-editor';
+  const notify = () => page.evaluate(owner => {
+    for (const watcher of window.generationWatchers || []) if (watcher.uid === owner) watcher.onChange(1800000000000);
+  }, uid);
+  const notice = () => page.getByText('그뚠 데이터가 지워져 편집 중이던 메모를 닫았어요.', { exact: false });
+  // Embedded editor of a new memo, then of the existing one.
+  await mount(page, uid, false);
+  await button(page, '새 메모').click();
+  await editor(page).fill('리셋 전에 쓰던 메모');
+  await waitForText(page, uid, '리셋 전에 쓰던 메모');
+  const id = (await readRows(page, uid))[0].note.id;
+  await notify();
+  await editor(page).waitFor({ state: 'detached' });
+  await notice().waitFor();
+  await button(page, '리셋 전에 쓰던 메모 열기').click();
+  await editor(page).waitFor();
+  assert.equal(await notice().count(), 0, 'opening a memo again clears the notice');
+  await notify();
+  await editor(page).waitFor({ state: 'detached' });
+  // Detached editor of the existing memo: the window shows the notice, not the older text.
+  await mount(page, uid, false, { id, creation: false });
+  await editor(page).waitFor();
+  await notify();
+  await editor(page).waitFor({ state: 'detached' });
+  await notice().waitFor();
+  await button(page, '메모 목록').waitFor();
+  // Detached editor of a new memo.
+  await mount(page, uid, false, { id: 'reset-new-memo', creation: true });
+  await editor(page).waitFor();
+  await notify();
+  await editor(page).waitFor({ state: 'detached' });
+  await notice().waitFor();
+  assert.ok((await readRows(page, uid)).some(row => row.note.content === '리셋 전에 쓰던 메모'), 'the device copy is not deleted');
+  // Codex review of 4809ff1: input this PC's journal could not keep (its write failed) is held by the reset, never lost
+  // with the closed editor.
+  await mount(page, uid, false, { id, creation: false });
+  await editor(page).waitFor();
+  await denyJournalWrites(page);
+  await editor(page).fill('저널에 쓰지 못한 입력');
+  await page.getByText('이 PC에 저장하지 못했어요.', { exact: false }).waitFor();
+  await notify();
+  await editor(page).waitFor({ state: 'detached' });
+  await notice().waitFor();
+  await page.evaluate(() => window.restoreStorage());
+  const held = await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('geuttun-held:v2:'))
+    .map(key => JSON.parse(localStorage.getItem(key))).filter(entry => entry.key.startsWith('geuttun-memo-draft:'))
+    .map(entry => JSON.parse(entry.value).content));
+  assert.ok(held.includes('저널에 쓰지 못한 입력'), 'the input the journal could not keep is held');
+}
+
 async function main() {
   const assets = await bundle();
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'propig-local-memo-'));
@@ -389,8 +451,9 @@ async function main() {
     await otherTabResetFlow(await open(context, assets, errors));
     await legacyRowFlow(await open(context, assets, errors));
     await keepNewEditsFlow(await open(context, assets, errors));
+    await resetEditorFlow(await open(context, assets, errors));
     assert.deepEqual(errors, []);
-    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits, protected conflict copies and no upload of memos queued before a 그뚠 reset (also when the reset lands after the pass check, or another tab applied it first: the write transaction compares with the generation pinned on the edit; a row from an older version counts as the oldest; edits another tab queued after the reset stay).');
+    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits, protected conflict copies and no upload of memos queued before a 그뚠 reset (also when the reset lands after the pass check, or another tab applied it first: the write transaction compares with the generation pinned on the edit; a row from an older version counts as the oldest; edits another tab queued after the reset stay; a reset notice closes embedded and detached editors, existing and new, without showing the older text, and holds input the journal could not keep).');
   } finally {
     if (context) await context.close();
     if (path.dirname(directory) === path.resolve(os.tmpdir()) && path.basename(directory).startsWith('propig-local-memo-')) {
