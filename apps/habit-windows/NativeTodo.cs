@@ -26,6 +26,8 @@ internal sealed class NativeTodo : Grid, IDisposable
     private readonly TextBlock resumeDetails = Label("이전 원문과 계정 영수증을 유지합니다. 읽을 수 있는 미처리 작업은 복구 사본으로 표시합니다.");
     private readonly TextBlock resumedArchive = Label("이전 대기 원문과 계정 영수증을 보관했어요. 새 변경은 새 동기화 기록을 사용해요.");
     private readonly Button resumeLegacy;
+    private readonly Button? retrySync, reconnectAccount;
+    private readonly DockPanel dateRow = new() { Margin = new Thickness(0, 0, 0, 4) };
     private readonly DatePicker date = new() { SelectedDate = DateTime.Today };
     private readonly CheckBox anytime = new() { Content = "날짜 미정", Margin = new Thickness(0, 4, 8, 4) };
     private readonly WrapPanel categoryForm = new(), failure = new();
@@ -58,11 +60,15 @@ internal sealed class NativeTodo : Grid, IDisposable
         category.SetResourceReference(StyleProperty, "WidgetAppearancePicker");
         category.SetResourceReference(Control.ForegroundProperty, "HabitText");
         category.SetResourceReference(Control.BackgroundProperty, "GeuttunBrushSurfaceSunken");
+        anytime.SetResourceReference(StyleProperty, "HabitOption");
         anytime.SetResourceReference(Control.ForegroundProperty, "HabitText");
+        date.SetResourceReference(StyleProperty, "HabitDatePicker");
         var commands = new WrapPanel();
         if (openPlanner != null) commands.Children.Add(Button("할 일 일정표 전체 보기", openPlanner));
-        if (account != null) commands.Children.Add(Button("동기화 다시 시도", account.Retry));
-        if (reconnect != null) commands.Children.Add(Button("계정 다시 연결", () => _ = reconnect()));
+        // Like the memo widget, the recovery buttons show only while the account is out of sync.
+        if (account != null) commands.Children.Add(retrySync = Button("동기화 다시 시도", account.Retry));
+        if (reconnect != null) commands.Children.Add(reconnectAccount = Button("계정 다시 연결", () => _ = reconnect()));
+        foreach (var recovery in new[] { retrySync, reconnectAccount }) if (recovery != null) recovery.Visibility = Visibility.Collapsed;
         root.Children.Add(commands);
         root.Children.Add(connection);
         root.Children.Add(message);
@@ -82,11 +88,19 @@ internal sealed class NativeTodo : Grid, IDisposable
         root.Children.Add(excluded);
         root.Children.Add(editor);
         root.Children.Add(rows);
-        Children.Add(new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var scroll = new ScrollViewer { Content = root };
+        scroll.SetResourceReference(StyleProperty, "HabitScrollViewer");
+        Children.Add(scroll);
 
+        // The date chooses both the list below and the day a new task goes to, so it leads the form.
+        var dateLabel = Label("날짜");
+        dateLabel.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(dateLabel, Dock.Left);
+        dateRow.Children.Add(dateLabel);
+        dateRow.Children.Add(date);
+        editor.Children.Add(dateRow);
         editor.Children.Add(Label("할 일 제목"));
         editor.Children.Add(title);
-        editor.Children.Add(new WrapPanel { Children = { anytime, Button("추가", CreateTask, true) } });
         editor.Children.Add(Label("시간 (HH:mm)"));
         editor.Children.Add(time);
         editor.Children.Add(Label("분류"));
@@ -95,9 +109,9 @@ internal sealed class NativeTodo : Grid, IDisposable
         categoryForm.Children.Add(Button("분류 추가", CreateCategory));
         categoryName.MinWidth = 94;
         editor.Children.Add(categoryForm);
+        editor.Children.Add(new WrapPanel { Margin = new Thickness(0, 4, 0, 6), Children = { anytime, Button("추가", CreateTask, true) } });
         editor.Children.Add(Label("할 일 검색"));
         editor.Children.Add(search);
-        editor.Children.Add(date);
         editor.Children.Add(counts);
 
         search.TextChanged += (_, _) => RenderRows();
@@ -176,6 +190,9 @@ internal sealed class NativeTodo : Grid, IDisposable
             editor.IsEnabled = !unavailable;
             editor.Visibility = unavailable ? Visibility.Collapsed : Visibility.Visible;
             connection.Text = account?.Status ?? "이 PC의 게스트 할 일";
+            if (retrySync != null)
+                retrySync.Visibility = account!.Connected && journal.Pending.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (reconnectAccount != null) reconnectAccount.Visibility = account?.Denied == true ? Visibility.Visible : Visibility.Collapsed;
             counts.Text = journal.Pending.Count == 0 ? "" : $"계정 동기화 대기 {journal.Pending.Count}개";
             excluded.Visibility = journal.ExcludedLegacyRows.Count > 0 && !unavailable ? Visibility.Visible : Visibility.Collapsed;
             excluded.Header = $"이전 할 일 보관 위치 보기 · {journal.ExcludedLegacyRows.Count}개";
@@ -216,7 +233,7 @@ internal sealed class NativeTodo : Grid, IDisposable
         hidden = placement.HiddenParts ?? [];
         var scale = placement.ScalePercent / 100d;
         root.LayoutTransform = new ScaleTransform(scale, scale);
-        date.Visibility = VisibilityFor("todo-date");
+        dateRow.Visibility = VisibilityFor("todo-date");
         RenderRows();
     }
 
@@ -316,7 +333,8 @@ internal sealed class NativeTodo : Grid, IDisposable
             }
         }
         if (details.Children.Count != 0) content.Children.Add(details);
-        var checkbox = new CheckBox { Content = content, IsChecked = item.Done, Margin = new Thickness(0, 3, 0, 3) };
+        var checkbox = new CheckBox { Content = content, IsChecked = item.Done, Margin = new Thickness(0, 1, 0, 1) };
+        checkbox.SetResourceReference(StyleProperty, "HabitOption");
         AutomationProperties.SetName(checkbox, item.Task.Title);
         checkbox.Click += (_, _) =>
         {
