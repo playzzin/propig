@@ -15,6 +15,7 @@ internal sealed class NativePcWidget : IDisposable
     private readonly PcMiraBoxDevice.Reader? localMiraBox;
     private readonly PcMiraBoxPreferenceStore? miraPreferences;
     private readonly PcMiraBoxMonitor? miraMonitors;
+    private readonly PcMiraBoxHotkeyTarget? miraHotkeys;
     private readonly Func<bool>? sessionReady;
     private bool disposed;
     internal LocalPcWidgetView View { get; }
@@ -33,7 +34,8 @@ internal sealed class NativePcWidget : IDisposable
         {
             var family = PcMiraBoxModel.ForSurface(surface);
             miraPreferences = new(firebase.DataDirectory, account, family);
-            localMiraBox = createMiraReader?.Invoke(miraPreferences) ?? PcMiraBoxDevice.CreateLocalReader(miraPreferences, family);
+            miraHotkeys = new(owner);
+            localMiraBox = createMiraReader?.Invoke(miraPreferences) ?? PcMiraBoxDevice.CreateLocalReader(miraPreferences, family, miraHotkeys.Run);
             miraMonitors = miraMonitor ?? new();
         }
         View = new LocalPcWidgetView(surface, Execute, CanRun,
@@ -107,6 +109,7 @@ internal sealed class NativePcWidget : IDisposable
     public void Dispose()
     {
         disposed = true;
+        miraHotkeys?.Dispose();
         View.Dispose();
     }
 }

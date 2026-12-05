@@ -24,10 +24,51 @@ internal static class MiraBoxStage3Checks
 
     internal static async Task Run(string root)
     {
+        CheckWindowsHotkeys(Directory.CreateDirectory(Path.Combine(root, "windows-hotkeys")).FullName);
         await CheckSync(root);
         await CheckMonitors(root);
         await CheckNativeTargets(Directory.CreateDirectory(Path.Combine(root, "native-targets")).FullName);
         Console.WriteLine("PASS MiraBox opt-in switching and same-XL read-back, stale/changed/vendor/timeout recovery, local preference isolation and explicit monitor placement.");
+    }
+
+    internal static void CheckWindowsHotkeys(string root)
+    {
+        var file = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "profiles", "owned.sdProfile")).FullName, "manifest.json");
+        var config = Directory.CreateDirectory(Path.Combine(root, "config"));
+        File.WriteAllText(Path.Combine(config.FullName, "StreamDockConfig.ini"),
+            "[StreamDockCurrentDevice]\nDevice=XL\nXL\\SerialNumber=TEST\n[XLTESTDeviceConfig]\nsdProfileName=owned\n");
+        static object Shortcut(int code, bool win = true, bool shift = false, bool ctrl = false, bool sequence = false)
+        {
+            object first = new { VKeyCode = code, VKeyCodes = new[] { code }, KeyCmd = win, KeyShift = shift, KeyCtrl = ctrl };
+            object second = sequence ? new { VKeyCode = 65, VKeyCodes = new[] { 65 } } : new { VKeyCode = -1, VKeyCodes = Array.Empty<int>() };
+            return new { UUID = "com.hotspot.streamdock.system.hotkey", ActionID = Guid.NewGuid().ToString(), Controller = "Keypad",
+                Settings = new { Coalesce = true, hotkeyRadioButtonIndex = 0, Hotkeys = new[] { first, second } } };
+        }
+        var actions = new Dictionary<string, object> {
+            ["0,0"] = Shortcut(83), ["1,0"] = Shortcut(76), ["2,0"] = Shortcut(83, sequence: true),
+            ["3,0"] = Shortcut(65, win: false, ctrl: true), ["4,0"] = Shortcut(27, win: false, shift: true, ctrl: true)
+        };
+        void Save() => File.WriteAllText(file, JsonSerializer.Serialize(new
+            { DeviceUUID = "XL", DeviceSerialNumber = "TEST", Name = "Fixture", Actions = actions }));
+        Save();
+        var sent = new List<string>();
+        var reader = new PcMiraBoxDevice.Reader(root, _ => throw new InvalidOperationException("A hotkey tried to start a process."),
+            local: true, presence: () => true, runHotkey: key => { sent.Add(key.Name); return key.Name; });
+        var initial = reader.ReadLocal();
+        Check(initial.Slots.Where(key => key.Mode == "local").Select(key => key.Index).SequenceEqual([0, 4]),
+            "The native widget must expose single allowlisted chords, with lock, sequences, and arbitrary chords hardware-only.");
+        Check(reader.PressLocal(initial.LayoutId!.Value, 0, () => true, _ => false) == "Win+S" &&
+            reader.PressLocal(initial.LayoutId.Value, 4, () => true, _ => false) == "Ctrl+Shift+Esc" &&
+            sent.SequenceEqual(["Win+S", "Ctrl+Shift+Esc"]), "A widget hotkey must use the native runner.");
+        var shared = new PcMiraBoxDevice.Reader(root, _ => throw new InvalidOperationException(), presence: () => true).Read();
+        Check(shared?.Slots.All(key => !key.Runnable) == true, "The shared widget must never expose local hotkeys.");
+        var readonlyView = new PcMiraBoxDevice.Reader(root, _ => throw new InvalidOperationException(), local: true, presence: () => true).ReadLocal();
+        Check(readonlyView.Slots.All(key => key.Mode == "hardware"), "A reader without a shortcut runner must not offer a clickable shortcut.");
+        actions["0,0"] = Shortcut(72);
+        Save();
+        Check(reader.PressLocal(initial.LayoutId.Value, 0, () => true, _ => false) != "Win+H" && sent.Count == 2,
+            "A changed binding must not run until its new layout is read.");
+        Console.WriteLine("PASS local MiraBox Windows shortcuts, unchanged layout validation, and hardware-only boundaries.");
     }
 
     private const string SettingsApp = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";

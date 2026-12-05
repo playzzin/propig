@@ -71,7 +71,7 @@ internal sealed partial class LocalPcWidgetView
         var active = deck.Slots.Count(key => key.Mode != "hardware");
         var footer = new List<string>(3);
         if (active > 0) footer.Add($"{active}개 실행 가능");
-        if (deck.Slots.Length > active) footer.Add($"{deck.Slots.Length - active}개는 Stream Dock에서 실행");
+        if (deck.Slots.Length > active) footer.Add($"{deck.Slots.Length - active}개 기기 전용");
         var capacity = skin.Keys.Rows * skin.Keys.Columns + (deck.Model == "n4" ? PcMiraBoxModel.N4Knobs : 0);
         if (deck.Slots.Length < capacity) footer.Add($"빈 슬롯 {capacity - deck.Slots.Length}개");
         var normal = deck.Status?.GitHubFooter ?? (deck.UnavailableReason == "unsupported-device" ? PcMiraBoxDevice.Reader.UnsupportedDevice :
@@ -297,7 +297,7 @@ internal sealed partial class LocalPcWidgetView
             {
                 "local-target-unavailable" => PcMiraBoxDevice.Reader.LocalTargetUnavailable,
                 PcMiraBoxSpecial.Missing or PcMiraBoxSpecial.Invalid or PcMiraBoxSpecial.Unresponsive => PcMiraBoxSpecial.Explain(key.UnavailableReason),
-                _ when key.Mode == "hardware" => "이 키는 Stream Dock 기기에서 사용할 수 있습니다.",
+                _ when key.Mode == "hardware" => "실물 MiraBox에서 실행할 수 있습니다.",
                 _ when current.Online != true => $"{skin.DeckTitle.Text} 연결을 확인해 주세요.",
                 _ when current.LayoutId == null => PcMiraBoxDevice.Reader.FollowToRun,
                 _ when key.Kind == "GitHub" && title.StartsWith("PR", StringComparison.Ordinal) => current.Status?.GitHub,

@@ -28,10 +28,11 @@ internal static partial class PcMiraBoxDevice
     internal static PcMiraBox? Read(MiraBoxFamily family = MiraBoxFamily.XL) => Shared(family).Read();
     internal static string PressConfirmed(MiraBoxFamily family, long layout, int index, Func<bool> connected, Func<string, bool> confirm) =>
         Shared(family).PressConfirmed(layout, index, connected, confirm);
-    internal static Reader CreateLocalReader(PcMiraBoxPreferenceStore? preferences = null, MiraBoxFamily family = MiraBoxFamily.XL) =>
+    internal static Reader CreateLocalReader(PcMiraBoxPreferenceStore? preferences = null, MiraBoxFamily family = MiraBoxFamily.XL,
+        Func<PcMiraBoxHotkey, string>? runHotkey = null) =>
         new(VendorHome, Start, local: true, controls: new PcMiraBoxStreamDock(VendorApps), preferences: preferences,
             activatePackage: PcMiraBoxTarget.ActivatePackage, special: preferences == null ? null : new(VendorHome,
-                Folder(Environment.SpecialFolder.LocalApplicationData), Folder(Environment.SpecialFolder.ApplicationData)), family: family);
+                Folder(Environment.SpecialFolder.LocalApplicationData), Folder(Environment.SpecialFolder.ApplicationData)), family: family, runHotkey: runHotkey);
     internal static string OpenControls()
     {
         try { return new PcMiraBoxStreamDock(VendorApps).Open(); }
@@ -60,7 +61,8 @@ internal static partial class PcMiraBoxDevice
         public string? UnavailableReason { get; init; }
         public string? WebHost { get; init; }
         public PcMiraBoxSpecial.Binding? Special { get; init; }
-        public string Mode => Special != null ? "confirm" : Command == null ? "hardware" : "local";
+        public PcMiraBoxHotkey? Hotkey { get; init; }
+        public string Mode => Special != null ? "confirm" : Command != null || Hotkey != null ? "local" : "hardware";
     }
     private sealed record Layout(Selection Device, string Page, Key[] Keys)
     {
@@ -80,7 +82,7 @@ internal static partial class PcMiraBoxDevice
     internal sealed class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
         Func<bool?>? presence = null, Func<long>? clock = null, IPcMiraBoxControls? controls = null,
         PcMiraBoxPreferenceStore? preferences = null, Func<string, uint>? activatePackage = null, PcMiraBoxSpecial? special = null,
-        MiraBoxFamily family = MiraBoxFamily.XL)
+        MiraBoxFamily family = MiraBoxFamily.XL, Func<PcMiraBoxHotkey, string>? runHotkey = null)
     {
         private readonly object gate = new();
         private readonly byte[] viewSalt = local ? RandomNumberGenerator.GetBytes(16) : [];
@@ -319,6 +321,10 @@ internal static partial class PcMiraBoxDevice
         private (PcLocalMiraKey[] Keys, PcLocalMiraStatus? Status) SpecialFaces(Layout? layout, bool allowed, bool live, bool connected, bool includeArt)
         {
             var faces = layout?.Faces ?? [];
+            if (runHotkey == null)
+                faces = faces.Select(face => face.Kind == "단축키" && face.Mode == "local"
+                    ? face with { Mode = "hardware", UnavailableReason = "physical-only" }
+                    : face).ToArray();
             var bindings = layout?.Keys.Where(key => key.Special != null).ToArray() ?? [];
             if (!allowed || special == null || bindings.Length == 0)
             {
@@ -634,6 +640,9 @@ internal static partial class PcMiraBoxDevice
                     return response.Message;
                 }
 
+                if (approvedKey.Hotkey is { } hotkey)
+                    return ValidateLaunch() ?? runHotkey!(hotkey);
+
                 Task<string> placement;
                 lock (gate)
                 {
@@ -706,7 +715,8 @@ internal static partial class PcMiraBoxDevice
                 return online == false ? "선택한 MiraBox가 이 PC에서 분리되었습니다." : changedTarget ? LocalTargetChanged : Changed;
             }
             if (key == null) return "이 위치에는 등록된 키가 없습니다.";
-            if (key.Command == null && key.Special == null) return key.UnavailableReason == "local-target-unavailable" ? LocalTargetUnavailable
+            if (key.Command == null && key.Special == null && (key.Hotkey == null || runHotkey == null))
+                return key.UnavailableReason == "local-target-unavailable" ? LocalTargetUnavailable
                 : "이 키의 동작은 Stream Dock에서 사용할 수 있습니다.";
             if ((confirmed || local && key.Mode == "local") && online != true)
                 return "MiraBox 연결을 확인한 뒤 다시 시도해 주세요.";
