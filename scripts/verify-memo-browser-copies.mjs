@@ -658,6 +658,52 @@ assert.deepEqual([lateValue.content, lateValue.color], ['다른 기기가 늦게
 await lateOther.close();
 console.log('PASS completing a partial document never undoes a delete, uploads no other copy, and keeps a later server value');
 
+// 19. Codex review of 2f1cdd0: the server is empty and this browser has several memos only in its memo store. One of
+//     them is edited before the server's first answer; its write (the changed fields) reaches the server first.
+//     (a) The other memos do not drop out: they go up whole (the list held only this page's own partial document), stay
+//         on the screen and in the memo store, and are there again after reopening.
+//     (b) Last safety net: when the list's partial document is not this browser's own write (here: there already when
+//         the page opened), the other memos do not go up, and before they leave the list they are kept in the memo
+//         store's recovery copy.
+reset();
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [localRow('n1', '고친 메모'), localRow('n2', '고치지 않은 메모', { color: 'lime', x: 66 })] }));
+serverAnswers = false;
+const several = await openTab();
+await act(async () => { several.api.updateNote('n1', { content: '첫 답 전에 고친 메모' }); });
+await tick();
+serverAnswers = true;
+await act(async () => { notifyAll(); await drain(); });
+await tick(); await act(async () => { await drain(); });
+const untouched = server.get('users/A/stickyNotes/n2');
+assert.deepEqual([untouched?.content, untouched?.color, untouched?.x, untouched?.createdAt !== undefined], ['고치지 않은 메모', 'lime', 66, true], 'the unedited memo goes up whole');
+const edited = server.get('users/A/stickyNotes/n1');
+assert.deepEqual([edited.content, edited.color, edited.createdAt !== undefined], ['첫 답 전에 고친 메모', 'rose', true], 'the edited memo is completed');
+assert.ok(JSON.stringify(several.api.notes).includes('고치지 않은 메모'), 'the unedited memo stays on the screen');
+assert.ok(JSON.stringify(store()).includes('고치지 않은 메모'), 'and in the memo store');
+await several.close();
+const reopenedSeveral = await openTab();
+await act(async () => { await drain(); }); await tick(); await act(async () => { await drain(); });
+assert.ok(JSON.stringify(reopenedSeveral.api.notes).includes('고치지 않은 메모') && JSON.stringify(reopenedSeveral.api.notes).includes('첫 답 전에 고친 메모'),
+  'both are there after reopening');
+await reopenedSeveral.close();
+
+reset();
+server.set(...partialDoc('n1', '첫 답 전에 고친 메모'));
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [localRow('n1', '첫 답 전에 고친 메모'), localRow('n2', '고치지 않은 메모', { color: 'lime', x: 66 })] }));
+const safetyNet = await openTab();
+await act(async () => { await drain(); }); await tick(); await act(async () => { await drain(); });
+assert.ok(!server.has('users/A/stickyNotes/n2'), 'with a partial document not written here, nothing else goes up');
+const recovery = JSON.parse(storage.get('sticky_notes:v1:A:recovery') ?? '{"notes":[]}');
+const keptCopy = recovery.notes.find(row => row.id === 'n2');
+assert.deepEqual([keptCopy?.content, keptCopy?.color, keptCopy?.x], ['고치지 않은 메모', 'lime', 66], 'the unsent memo is in the recovery copy before it leaves the list');
+await safetyNet.close();
+const reopenedNet = await openTab();
+await act(async () => { await drain(); }); await tick(); await act(async () => { await drain(); });
+assert.ok(JSON.parse(storage.get('sticky_notes:v1:A:recovery')).notes.some(row => row.id === 'n2' && row.content === '고치지 않은 메모'),
+  'and still there after reopening');
+await reopenedNet.close();
+console.log('PASS several memos only in the memo store, one edited before the first answer: the others go up whole, or stay in the recovery copy');
+
 // ---------------------------------------------------------------- lists and documents
 const inventory = fs.readFileSync(path.join(root, 'docs/account-data-inventory.md'), 'utf8');
 const privacy = fs.readFileSync(path.join(root, 'src/app/propig/privacy/page.tsx'), 'utf8');
@@ -667,5 +713,5 @@ for (const [label, text] of [['inventory', inventory], ['privacy draft', privacy
   assert.ok(text.includes('로그아웃'), `${label}: when they are cleared`);
 }
 console.log('PASS both copies and when they go are in the inventory and the privacy draft');
-console.log('23 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
+console.log('24 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
 fs.rmSync(work, { recursive: true, force: true });

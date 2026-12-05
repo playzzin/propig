@@ -152,6 +152,37 @@ function readStoredNotes(raw: string | null): StickyNote[] {
     }
 }
 
+/**
+ * Keeps [notes] in the memo store's recovery copy (`<store key>:recovery`, held and cleared with the memo store by the
+ * reset and account deletion paths): memos of the current generation this browser has and the server never listed,
+ * about to leave the list. Rows already there stay (a newer copy of the same memo replaces the older); a recovery copy
+ * that is not a list (a damaged memo store kept by the load) stays whole under `previous`. Throws when it could not be
+ * kept.
+ */
+function keepUnsentCopy(uid: string, storageKey: string, notes: StickyNote[]) {
+    const key = `${storageKey}:recovery`;
+    const raw = window.localStorage.getItem(key);
+    let rows: unknown[] = [];
+    let previous: unknown;
+    if (raw) {
+        try {
+            const parsed: unknown = JSON.parse(raw);
+            if (isPlainRecord(parsed) && Array.isArray(parsed.notes)) { rows = parsed.notes; previous = parsed.previous; }
+            else previous = raw;
+        } catch {
+            previous = raw;
+        }
+    }
+    const ids = new Set(notes.map(note => note.id));
+    const value = JSON.stringify({
+        version: 1,
+        notes: [...rows.filter(row => !(isPlainRecord(row) && ids.has(String(row.id)))), ...notes],
+        ...(previous === undefined ? {} : { previous }),
+    });
+    setDeviceLocal(uid, key, value);
+    if (window.localStorage.getItem(key) !== value) throw new Error('could not keep the unsent memos');
+}
+
 /** The memos of [snapshot] that belong to [generation] (inGeneration). */
 function readStickyNotes(snapshot: QuerySnapshot, generation: number | null): StickyNote[] {
     const notes: StickyNote[] = [];
@@ -334,6 +365,8 @@ export function useStickyNotes() {
 
     const notesRef = useRef<StickyNote[]>([]);
     const notesOwnerRef = useRef<string | null>(null);
+    /** `uid/id` of every memo this page queued a server write for (the import's "written by this page" check). */
+    const writtenHereRef = useRef(new Set<string>());
     const pendingFirestoreWritesRef = useRef<Map<string, Record<string, unknown>>>(new Map());
     const inFlightFirestoreWritesRef = useRef<Set<string>>(new Set());
     const pendingDeletedNoteIdsRef = useRef<Set<string>>(new Set());
@@ -653,6 +686,11 @@ export function useStickyNotes() {
         // The last answer's merge, applied again when a completion finds its document gone: the answer that dropped it
         // came while the completion's write still protected the memo in the list.
         let lastMerge: ((currentNotes: StickyNote[]) => StickyNote[]) | null = null;
+        // Memo IDs any answer of this listener listed (the device cache's too: the server had them once). A memo never
+        // listed that leaves the list is one the server never had: it is kept in the recovery copy first (keepUnsentCopy).
+        const listedOnce = new Set<string>();
+        // Memo IDs listed with this browser's own unsent write (the SDK's queue, from this page or an earlier one).
+        const pendingHere = new Set<string>();
 
         /**
          * Writes the fields of [note] (this browser's copy) that its partial server document lacks. Only an update of the
@@ -716,6 +754,10 @@ export function useStickyNotes() {
                     // for the rest (the parser would fill them with defaults, and the memo store would keep those).
                     const partial = new Map<string, Set<string>>();
                     snapshot.forEach((document) => {
+                        listedOnce.add(document.id);
+                        if (document.metadata?.hasPendingWrites) pendingHere.add(document.id);
+                    });
+                    snapshot.forEach((document) => {
                         const data = document.data() ?? {};
                         if ('createdAt' in data) return;
                         partial.set(document.id, new Set(Object.keys(data)));
@@ -736,13 +778,22 @@ export function useStickyNotes() {
                         });
                     });
                     // Auto Import Logic (as before #198, plus the generation check): decided once, on the server's first
-                    // answer, and only when that list is empty (the SDK's list itself: a partial document counts, it is
-                    // completed above and nothing else goes up). A list that empties later (memos deleted on another
-                    // device) never re-uploads this browser's copies. The memo store of this listener's account read now,
-                    // its memos of the generation.
+                    // answer, and only when that list is empty. A list holding only partial documents this browser wrote
+                    // itself (edits of memos only its memo store had, which reached the server before this answer: queued
+                    // by this page, or listed with this browser's unsent write) counts as empty: those are completed above
+                    // and the rest of the memo store goes up too, so its other memos do not drop out. A partial document
+                    // from anywhere else keeps the list non-empty (nothing else goes up). A list that empties later (memos
+                    // deleted on another device) never re-uploads this browser's copies. The memo store of this listener's
+                    // account read now, its memos of the generation the list does not hold. Each goes up only if no
+                    // document has its ID by then (a create on another device stays).
                     if (!snapshot.metadata.fromCache && !didAutoImportRef.current[uid]) {
                         didAutoImportRef.current[uid] = true;
-                        const importable = snapshot.empty ? storedNotes() : [];
+                        let ownPartialsOnly = true;
+                        snapshot.forEach((document) => {
+                            if (!partial.has(document.id)) ownPartialsOnly = false;
+                            else if (!writtenHereRef.current.has(`${uid}/${document.id}`) && !pendingHere.has(document.id)) ownPartialsOnly = false;
+                        });
+                        const importable = ownPartialsOnly ? storedNotes().filter(note => !partial.has(note.id)) : [];
                         if (importable.length > 0) {
                             Promise.all(importable.map(async (note) => {
                                 // A memo last written after the reset keeps its ID, the one this page's own writes use, so
@@ -756,7 +807,11 @@ export function useStickyNotes() {
                                     // The newest local version: an edit made since the read goes up whole too.
                                     const latest = notesOwnerRef.current === getStorageKey(uid)
                                         ? notesRef.current.find(item => item.id === id) : undefined;
-                                    await setDoc(ref, toFirestoreStickyNote(latest ?? note));
+                                    await runTransaction(db, async (transaction) => {
+                                        if (auth.currentUser?.uid !== uid) throw new Error('계정이 변경되었습니다.');
+                                        if ((await transaction.get(ref)).exists()) return;
+                                        transaction.set(ref, toFirestoreStickyNote(latest ?? note));
+                                    });
                                 });
                             })).catch(() => setStorageError('메모 가져오기에 실패했습니다.'));
                         }
@@ -772,7 +827,22 @@ export function useStickyNotes() {
                             const given = Object.fromEntries(Object.entries(note).filter(([key]) => key === 'id' || fields.has(key)));
                             return { ...local, ...given } as StickyNote;
                         });
-                        return mergeSyncedNotes(currentNotes, synced, keepUnlisted);
+                        const merged = mergeSyncedNotes(currentNotes, synced, keepUnlisted);
+                        if (keepUnlisted) return merged;
+                        // Last safety net: a memo of the generation the server never listed, about to leave the list (and
+                        // the memo store), goes to the recovery copy first. If it cannot, it stays in the list.
+                        const kept = new Set(merged.map(note => note.id));
+                        const unsent = currentNotes.filter(note => !kept.has(note.id) && !listedOnce.has(note.id)
+                            && inGeneration(note, generation) && !pendingDeletedNoteIdsRef.current.has(note.id)
+                            && !deletedNoteKeys.has(`${uid}/${note.id}`));
+                        if (unsent.length === 0) return merged;
+                        try {
+                            keepUnsentCopy(uid, getStorageKey(uid), unsent);
+                            return merged;
+                        } catch {
+                            setStorageError('서버에 없는 메모를 보관하지 못해 목록에 남겼습니다.');
+                            return [...merged, ...unsent];
+                        }
                     };
                     lastMerge = merge;
                     setNotes(merge);
@@ -854,6 +924,7 @@ export function useStickyNotes() {
 
         const prev = pendingFirestoreWritesRef.current.get(noteId) ?? {};
         pendingFirestoreWritesRef.current.set(noteId, { ...prev, ...patch });
+        writtenHereRef.current.add(`${currentUser.uid}/${noteId}`);
 
         if (firestoreWriteTimerRef.current !== null) return;
 

@@ -24,7 +24,8 @@ globalThis.__stickyMock = {
  ensureFirestorePersistence:()=>persistenceHold?.promise ?? Promise.resolve(),
  collection:(_, ...p)=>p.join('/'),doc:(_, ...p)=>p.join('/'),query:x=>x,
  serverTimestamp:()=>123, onSnapshot:(target,a,b)=>{const next=typeof a==="function"?a:b;if(serverEmpty&&target==='users/A/stickyNotes')next({empty:true,forEach(){},metadata:{fromCache:false}});return ()=>{};},getDocs:async()=>({docs:[]}),writeBatch:()=>({delete(){},commit:async()=>{}}),
- runTransaction:async()=>{throw new Error('Desktop writer is covered by the Firestore emulator fixture.');},
+ // Only the import's create-if-missing goes through a transaction here (the desktop writer is covered by the emulator fixture).
+ runTransaction:async(_,run)=>{const writes=[];await run({get:async path=>({exists:()=>records.has(path),data:()=>records.get(path)}),set:(path,data)=>writes.push([path,data]),update:(path,data)=>writes.push([path,data])});for(const [path,data] of writes){calls.push(['set',path,data]);if(writeFailure)throw new Error('permission-denied');records.set(path,{...records.get(path),...data});}},
  setDoc:async(path,data)=>{calls.push(['set',path,data]);if(writeFailure)throw new Error('permission-denied');if(hold){const h=hold;hold=null;await h.promise;}records.set(path,{...records.get(path),...data});},
  deleteDoc:async(path)=>{calls.push(['delete',path]);if(deleteFailure)throw new Error('permission-denied');records.delete(path);}
 };

@@ -341,7 +341,9 @@ try {
     const uid = others ? 'listener-l' : 'listener-k';
     storage.clear();
     const row = { id: 'n7', content: '이 기기에만 있는 메모', x: 30, y: 40, w: 300, h: 200, zIndex: 3, color: 'sky', tags: ['일'], isPinned: true, isArchived: false, createdAt: 5, updatedAt: 5 };
-    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [row] }));
+    // On the empty server, a second memo only this browser has, never edited (2f1cdd0 review: it dropped out).
+    const untouched = { ...row, id: 'n3', content: '고치지 않은 메모', color: 'lime', x: 66, isPinned: false };
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: others ? [row] : [row, untouched] }));
     const db = device(uid);
     if (others) await write(db, uid, 's1', memo('서버의 다른 메모', 2));
     bench.user = { uid };
@@ -354,7 +356,18 @@ try {
     // The server answered (the import, if any, ran) and every queued write is acknowledged.
     await until(() => tab.api.notes.some(note => note.id === 'n7' && note.content === '첫 답 전 편집'), 'the edit stays');
     await onServer(uid, 'n7', data => data.content === '첫 답 전 편집' && data.createdAt !== undefined);
+    if (!others) {
+      const second = await onServer(uid, 'n3', data => data.createdAt !== undefined, 15_000);
+      assert.deepEqual([second.content, second.color, second.x, second.isPinned], ['고치지 않은 메모', 'lime', 66, false], 'an empty server: the unedited memo goes up whole');
+      assert.ok(tab.api.notes.some(note => note.id === 'n3'), 'an empty server: the unedited memo stays on the screen');
+      assert.ok((storage.get(`sticky_notes:v1:${uid}`) ?? '').includes('고치지 않은 메모'), 'and in the memo store');
+    }
     await tab.close();
+    if (!others) {
+      const reopened = await openTab(db);
+      await until(() => reopened.api.notes.some(note => note.id === 'n3') && reopened.api.notes.some(note => note.id === 'n7'), 'both memos after reopening');
+      await reopened.close();
+    }
     const check = device(uid);
     const docs = await sdk.getDocsFromServer(sdk.collection(check, 'users', uid, 'stickyNotes'));
     const where = others ? 'a server with other memos' : 'an empty server';
@@ -366,7 +379,7 @@ try {
     assert.deepEqual(stored.tags, ['일'], `${where}: tags on the server`);
     assert.ok(stored.createdAt !== undefined, `${where}: createdAt on the server`);
     assert.equal(docs.docs.filter(item => item.data().content === '첫 답 전 편집').length, 1, `${where}: one document`);
-    console.log(`PASS real SDK: a memo only in the memo store, edited before the first answer, reaches ${where} once, whole, under its own ID`);
+    console.log(`PASS real SDK: a memo only in the memo store, edited before the first answer, reaches ${where} once, whole, under its own ID${others ? '' : '; the unedited one goes up whole and both are there after reopening'}`);
   }
 
   // ------------------------------------------------------------ the first write of a memo the listener has not seen (42733a6 review)
@@ -429,7 +442,8 @@ try {
     const uid = 'listener-o';
     storage.clear();
     const row = { id: 'n6', content: '이 기기에만 있는 메모', x: 77, y: 88, w: 300, h: 200, zIndex: 4, color: 'lime', tags: ['보관'], isPinned: true, isArchived: false, createdAt: 5, updatedAt: 5 };
-    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [row] }));
+    const untouched = { ...row, id: 'n4', content: '고치지 않은 다른 메모', color: 'sky', x: 12 };
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [row, untouched] }));
     const db = device(uid);
     bench.user = { uid };
     await sdk.disableNetwork(db); // the server does not answer
@@ -444,6 +458,10 @@ try {
     const second = await openTab(db); // the page opened again; the SDK still holds the edit's write
     const saved = await onServer(uid, 'n6', data => data.content === '답 없는 동안 고친 메모' && data.createdAt !== undefined);
     await until(() => second.api.notes.some(note => note.id === 'n6' && note.content === '답 없는 동안 고친 메모'), 'the reopened page shows the edit');
+    // The other memo only this browser had goes up whole too (the list held only this browser's own unsent write).
+    const other = await onServer(uid, 'n4', data => data.createdAt !== undefined, 15_000);
+    assert.deepEqual([other.content, other.color, other.x], ['고치지 않은 다른 메모', 'sky', 12], 'the unedited memo after the reload');
+    assert.ok(second.api.notes.some(note => note.id === 'n4'), 'and it stays on the reopened screen');
     await second.close();
     for (const [field, value] of Object.entries({ x: 77, y: 88, w: 300, h: 200, zIndex: 4, color: 'lime', isPinned: true, isArchived: false })) {
       assert.deepEqual(saved[field], value, `${field} on the server after the reload`);

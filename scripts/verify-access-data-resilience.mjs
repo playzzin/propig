@@ -46,7 +46,9 @@ assert.match(stickyNotes, /parseFirestoreStickyNote[\s\S]*return null;/);
 // that pass the memo schema one by one (readStoredNotes) and belong to the generation (Codex review of 4809ff1).
 assert.match(stickyNotes, /StickyNotesLocalStateV1Schema\.safeParse\(parsedJson\)/);
 assert.match(stickyNotes, /const storedNotes = \(\) => stored \?\?= readStoredNotes\(window\.localStorage\.getItem\(getStorageKey\(uid\)\)\)\s*\.filter\(note => inGeneration\(note, generation\)\)/);
-assert.match(stickyNotes, /const importable = snapshot\.empty \? storedNotes\(\) : \[\];/);
+assert.match(stickyNotes, /const importable = ownPartialsOnly \? storedNotes\(\)\.filter\(note => !partial\.has\(note\.id\)\) : \[\];/);
+// Last safety net: a memo of the generation the server never listed goes to the recovery copy before it leaves the list.
+assert.match(stickyNotes, /keepUnsentCopy\(uid, getStorageKey\(uid\), unsent\);/);
 assert.match(stickyNotes, /const note = StickyNoteSchema\.safeParse\(row\);/);
 // Invalid documents are skipped and valid ones kept; documents of another 그뚠 reset generation are left out too
 // (inGeneration, docs/memo-performance.md 0.1).
