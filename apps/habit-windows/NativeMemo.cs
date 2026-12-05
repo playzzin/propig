@@ -206,6 +206,7 @@ internal sealed partial class NativeMemo : DockPanel, IMemoWindowEditor, IDispos
         {
             this.memo = memo;
             var scroll = new FrameworkElementFactory(typeof(ScrollViewer));
+            scroll.SetResourceReference(StyleProperty, "HabitScrollViewer");
             scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
             scroll.SetValue(ScrollViewer.CanContentScrollProperty, true);
             scroll.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));

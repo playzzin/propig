@@ -21,7 +21,9 @@ internal sealed class AccountTodoSync
 
     internal TodoStore Store { get; }
     internal bool Denied => denied;
+    private const string ConnectedStatus = "계정 할 일 연결됨";
     internal string Status { get; private set; } = "계정 연결 확인 중";
+    internal bool Connected => Status == ConnectedStatus;
     internal event Action? StatusChanged;
 
     internal AccountTodoSync(string root, string uid, Action checkSession, Func<string, Action, TodoFirestore> open,
@@ -93,7 +95,7 @@ internal sealed class AccountTodoSync
                     }, () =>
                     {
                         delay = 1;
-                        Report("계정 할 일 연결됨");
+                        Report(ConnectedStatus);
                     }, cancel);
                 }
                 catch (RpcException) when (cancel.IsCancellationRequested) { return; }

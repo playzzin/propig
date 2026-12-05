@@ -116,6 +116,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         }
         else if (surface == DesktopSurface.Dock)
         {
+            Style = (Style)FindResource("HabitScrollViewer");
             content.Children.Add(Button("바로가기 편집", () => Run("dock-edit"), command: true));
             dockArea = new WrapPanel();
             content.Children.Add(dockArea);
@@ -342,6 +343,10 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     private static TextBlock Notice()
     {
         var label = Label();
+        // An empty notice takes no room, so widgets do not open with a blank gap above their content.
+        var empty = new Trigger { Property = TextBlock.TextProperty, Value = "" };
+        empty.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
+        label.Style = new Style(typeof(TextBlock)) { Triggers = { empty } };
         label.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
         AutomationProperties.SetLiveSetting(label, AutomationLiveSetting.Polite);
         return label;
