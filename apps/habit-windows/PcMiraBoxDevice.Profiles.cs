@@ -246,7 +246,7 @@ internal static partial class PcMiraBoxDevice
         var localName = key.Command?.LocalTarget is { } target ? Path.GetFileNameWithoutExtension((target.Folder ?? target.Executable).TrimEnd('\\', '/')) : null;
         var title = DisplayTitle(Str(state, "Title")) ?? DisplayTitle(webTitle) ?? DisplayTitle(localName) ?? DisplayTitle(Str(action, "Name"));
         return new(key.Index, key.Label, title, art, key.Mode, key.UnavailableReason,
-            Animation: animation);
+            Animation: animation, Detail: key.Hotkey?.Name);
     }
 
     private static string? DisplayTitle(string? value)

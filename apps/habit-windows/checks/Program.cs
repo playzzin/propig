@@ -3,6 +3,14 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (args is ["--mirabox-hotkeys"])
+{
+    var shortcutFixture = Directory.CreateTempSubdirectory("mirabox-shortcut-");
+    try { MiraBoxStage3Checks.CheckWindowsHotkeys(shortcutFixture.FullName); }
+    finally { shortcutFixture.Delete(recursive: true); }
+    return;
+}
+
 if (args is ["--widget-interactions-isolated", var interactionPhase, var interactionProfile])
 {
     WidgetInteractionChecks.RunIsolated(interactionPhase, interactionProfile);
