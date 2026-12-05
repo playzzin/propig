@@ -29,6 +29,7 @@ const stubs = {
       return () => {};
     }
     export async function saveStickyNoteText() { throw new Error('Unexpected legacy write'); }
+    export function watchMemoGeneration() { return () => {}; }
   `,
   'firebase/firestore': `
     export const doc = (_db, ...parts) => parts.join('/');

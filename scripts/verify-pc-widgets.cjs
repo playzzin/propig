@@ -1879,6 +1879,7 @@ async function checkResponsiveWidgets() {
         return () => { window.memoSnapshot = undefined; };
       }
       export function startStickyNoteText() { return { id: 'new', content: '' }; }
+      export function watchMemoGeneration() { return () => {}; }
       export async function saveStickyNoteText(_, note) {
         window.memoSaveAttempts = (window.memoSaveAttempts ?? 0) + 1;
         if (window.memoGate) await window.memoGate;
