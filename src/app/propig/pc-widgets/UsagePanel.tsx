@@ -30,27 +30,29 @@ const claudeAuthLabel = {
 } as const;
 
 function currentClaudeQuota(provider: Provider | undefined, now: number): Provider | undefined {
-  if (!provider || !now || (provider.status !== 'OK' && provider.status !== 'NONE')) return provider;
+  if (!provider) return provider;
+  if (provider.authStatus === 'signed-out') return { ...provider, status: 'LOGIN', measuredAt: null };
+  if (!now || !['OK', 'NONE', 'STALE'].includes(provider.status)) return provider;
   const measured = timestamp(provider.measuredAt);
-  if (measured !== null && (now - measured > usageFreshness || measured > now + minute)) {
-    return { ...provider, status: 'STALE', measuredAt: measured > now + minute ? null : provider.measuredAt };
-  }
-  if (provider.status === 'NONE') return provider;
+  if (measured !== null && measured > now + minute) return { ...provider, status: 'STALE', measuredAt: null };
+  if (measured !== null && now - measured > usageFreshness) return { ...provider, status: 'STALE' };
+  if (provider.status !== 'OK') return provider;
   const short = (timestamp(provider.shortReset) ?? Infinity) <= now ? null : provider.short;
   const weekly = (timestamp(provider.weeklyReset) ?? Infinity) <= now ? null : provider.weekly;
   if (short === provider.short && weekly === provider.weekly) return provider;
+  if (measured !== null) return { ...provider, status: 'STALE' };
   return { ...provider, short, weekly, status: short === null && weekly === null ? 'STALE' : 'OK' };
 }
 
 function missingUsageHelp(id: typeof providers[number]['id'], provider: Provider | undefined) {
   const cli = id === 'codex' ? 'Codex CLI' : id === 'claude' ? 'Claude Code' : 'Antigravity CLI';
   if (id === 'claude') {
-    if (provider?.authStatus === 'signed-out' && provider.status !== 'OK') {
+    if (provider?.authStatus === 'signed-out') {
       return '측정할 PC의 Claude Code에 로그인한 뒤 작업을 실행해 주세요.';
     }
     if (provider?.status === 'WAIT') return 'Claude Code의 다음 응답이 끝나면 상태줄에서 계정 한도를 받습니다.';
     if (provider?.status === 'SETUP') return '이 PC 연결 설정에서 Claude Code 상태줄을 연결해 주세요. 기존 상태줄을 사용 중이면 연결 버튼에서 함께 사용하는 방법을 확인할 수 있습니다.';
-    if (provider?.status === 'STALE') return '새 한도를 받으려면 연결한 Claude Code에서 작업을 실행해 주세요.';
+    if (provider?.status === 'STALE') return 'Claude Code가 새 한도를 보내면 자동으로 갱신됩니다.';
     if (provider?.status === 'NONE') return 'Claude Code 상태줄에서 제공한 계정 한도가 없습니다.';
   }
   switch (provider?.status) {
@@ -133,14 +135,20 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
       <div className={styles.providerList}>
         {providers.map(({ id, name, note }) => {
           const reported = usage?.providers.find(item => item.id === id);
-          const provider = id === 'claude' ? currentClaudeQuota(reported, now) : reported;
-          const available = provider && (provider.status === 'OK' || (provider.status === 'MANUAL' && id !== 'claude'));
+          const isClaude = id === 'claude';
+          const provider = isClaude ? currentClaudeQuota(reported, now) : reported;
+          const available = provider && (provider.status === 'OK' || (provider.status === 'MANUAL' && !isClaude));
+          const lastKnown = isClaude && provider?.status === 'STALE' && provider.measuredAt !== null
+            && (provider.short !== null || provider.weekly !== null);
+          const stamp = provider?.measuredAt
+            ? <Stamp value={provider.measuredAt} now={now} staleAfter={usageFreshness} lastMeasurement={isClaude} />
+            : null;
           const help = missingUsageHelp(id, provider);
-          const status = (provider && id === 'claude' ? claudeStates.get(provider.status) : undefined) ?? (
+          const status = (provider && isClaude ? claudeStates.get(provider.status) : undefined) ?? (
             provider ? providerStates.get(provider.status) ?? '상태 미확인' : '수집 전'
           );
           const pace = available && usage && id !== 'antigravity'
-            ? weeklyPace(provider, id === 'claude' ? provider.measuredAt : provider.measuredAt ?? usage.updatedAt, now)
+            ? weeklyPace(provider, isClaude ? provider.measuredAt : provider.measuredAt ?? usage.updatedAt, now)
             : null;
           return (
             <div className={styles.provider} key={id} data-provider={id}>
@@ -148,18 +156,19 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
                 <h3>{name}<small>{note}</small></h3>
                 <span className={styles.providerState}>{status}</span>
               </div>
-              {available && (
+              {isClaude && stamp}
+              {(available || lastKnown) && (
                 <div className={styles.quotaGrid}>
                   {(id !== 'codex' || provider.short !== null) &&
                     <Meter label="5시간 잔여" value={provider.short} detail={resetText(provider.shortReset, now)} />}
-                  <Meter label={id === 'claude' ? '7일 잔여' : '주간 잔여'} value={provider.weekly} detail={resetText(provider.weeklyReset, now)} />
+                  <Meter label={isClaude ? '7일 잔여' : '주간 잔여'} value={provider.weekly} detail={resetText(provider.weeklyReset, now)} />
                 </div>
               )}
-              {id === 'claude' && provider?.authStatus && <p className={styles.usageSource}>{claudeAuthLabel[provider.authStatus]}</p>}
-              {id === 'claude' && available && <p className={styles.usageSource}>Claude Code 상태줄에서 수집{provider.measuredAt === null && ' · 측정 시각 미제공'}</p>}
+              {isClaude && provider?.authStatus && <p className={styles.usageSource}>{claudeAuthLabel[provider.authStatus]}</p>}
+              {isClaude && available && <p className={styles.usageSource}>Claude Code 상태줄에서 수집{provider.measuredAt === null && ' · 측정 시각 미제공'}</p>}
               {pace && <p className={styles.pace}>{pace}</p>}
               {help && <p className={styles.providerHelp}>{help}</p>}
-              {provider?.measuredAt && <Stamp value={provider.measuredAt} now={now} staleAfter={usageFreshness}/>}
+              {!isClaude && stamp}
             </div>
           );
         })}
