@@ -384,6 +384,16 @@ function heldLocalEntry(storage: Storage, uid: string, resetAt: number, key: str
   return [target, entry];
 }
 
+/**
+ * Holds [value], a copy of the localStorage key [key] of [uid] from before the reset [resetAt], without touching [key]
+ * (the caller rewrites it only if it still holds [value]; useStickyNotes). Throws when it could not be held.
+ */
+export function holdLocalValue(uid: string, resetAt: number, key: string, value: string) {
+  const [target, entry] = heldLocalEntry(localStorage, uid, resetAt, key, value);
+  localStorage.setItem(target, entry);
+  if (localStorage.getItem(target) !== entry) throw new Error('could not hold ' + key);
+}
+
 export function holdStorageKeys(uid: string, resetAt: number, keys: string[]): number {
   let held = 0;
   for (const key of keys) {

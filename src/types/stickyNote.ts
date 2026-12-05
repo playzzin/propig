@@ -41,6 +41,8 @@ export type StickyNote = {
     priority?: 'low' | 'medium' | 'high';
     reminderAt?: number | null;
     reminderAcknowledgedAt?: number;
+    /** The 그뚠 reset generation of the memo's last server write (src/hooks/useStickyNotes.ts inGeneration). */
+    geuttunGen?: number;
 };
 
 export const StickyNoteSchema: z.ZodType<StickyNote> = z
@@ -59,5 +61,6 @@ export const StickyNoteSchema: z.ZodType<StickyNote> = z
         createdAt: z.number(),
         updatedAt: z.number(),
         ...SmartMemoFields,
+        geuttunGen: z.number().optional(),
     })
     .strict();
