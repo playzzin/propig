@@ -5,7 +5,7 @@ import { Archive, ArchiveRestore, ArrowLeft, ExternalLink, Pin, Plus, RefreshCw,
 import { doc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { useAuth } from '@/contexts/AuthContext';
 import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
-import { saveStickyNoteText, startStickyNoteText, subscribeStickyNotes } from '@/hooks/useStickyNotes';
+import { saveStickyNoteText, startStickyNoteText, subscribeStickyNotes, watchMemoGeneration } from '@/hooks/useStickyNotes';
 import { StickyNoteColorSchema, type StickyNote, type StickyNoteColor } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH, splitMemo } from '@/utils/smartMemo';
 import { applyPinnedAndSort } from '@/utils/stickyNoteUtils';
@@ -264,6 +264,14 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
       unsubscribe?.();
     };
   }, [local, localAuthenticated, uid, loadAttempt]);
+
+  // A newer 그뚠 reset learnt or applied (this tab or another): the list is filtered again by subscribeStickyNotes, and an
+  // open editor of an existing memo closes at once, since that memo is from before the reset (docs/memo-performance.md
+  // 0.1). A new memo being written is of the current generation and stays.
+  useEffect(() => {
+    if (!uid) return;
+    return watchMemoGeneration(uid, () => setSelection(current => (current && !current.creation ? null : current)));
+  }, [uid]);
 
   useEffect(() => {
     if (local) return;

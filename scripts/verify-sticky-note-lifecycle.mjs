@@ -17,7 +17,7 @@ const storage = new Map();
 const localWrites = [];
 let timers = new Map(), nextTimer = 0;
 const storageListeners=new Set();
-globalThis.window = { addEventListener:(type,listener)=>{if(type==='storage')storageListeners.add(listener);}, removeEventListener:(type,listener)=>{if(type==='storage')storageListeners.delete(listener);}, localStorage: {getItem:k=>storage.get(k)??null,setItem:(k,v)=>{localWrites.push(k);storage.set(k,v)}}, setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id)};
+globalThis.window = { addEventListener:(type,listener)=>{if(type==='storage')storageListeners.add(listener);}, removeEventListener:(type,listener)=>{if(type==='storage')storageListeners.delete(listener);}, localStorage: {getItem:k=>storage.get(k)??null,setItem:(k,v)=>{localWrites.push(k);storage.set(k,v)},removeItem:k=>{storage.delete(k)},key:i=>[...storage.keys()][i]??null,get length(){return storage.size;}}, setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id)};
 let user = {uid:'A'}, authLoading=false, harnessOptions, calls=[], records=new Map(), hold=null, persistenceHold=null, deleteFailure=false, writeFailure=false, serverEmpty=false;
 globalThis.__stickyMock = {
  auth:{get currentUser(){return authLoading?null:user;}}, useAuth:()=>({currentUser:authLoading?null:user,loading:authLoading}), db:{},
@@ -156,17 +156,31 @@ assert.ok(windowsAccepts(restoredId),'그뚠뎃 accepts the new ID: '+restoredId
 assert.deepEqual(api.notes.map(note=>note.id),[restoredId]);
 assert.ok(records.has(`users/A/stickyNotes/${restoredId}`),'written under the new ID');
 await unmount(); console.log('PASS undo keeps the memo ID within a generation (before and after a reset) and moves it to an ID of the new generation across a reset, in 그뚠뎃\'s ID format');
+// A copy made before any reset, and one made after a reset (it carries that generation): imported, the second under an ID
+// of the generation (그뚠뎃 ID format).
 for(const [seen,expected] of [[null,(noteId)=>noteId],[RESET,(noteId)=>`${noteId}_r${RESET}`]]){
-  await reset(); id=await add(); await tick(); await unmount();
+  await reset(); if(seen)storage.set('geuttun-reset-seen:v1:A',String(seen));
+  id=await add(); await tick(); await unmount();
   records.clear(); calls=[]; serverEmpty=true;
-  if(seen)storage.set('geuttun-reset-seen:v1:A',String(seen));
   await mount(); await act(async()=>{await drain();});
   serverEmpty=false;
   assert.deepEqual([...records.keys()],[`users/A/stickyNotes/${expected(id)}`],`import ${seen?'after a reset':'before any reset'}`);
   assert.ok(windowsAccepts(expected(id)),'그뚠뎃 accepts the imported ID');
   await unmount();
 }
-console.log('PASS import into an empty server: the same IDs before any reset, IDs of the new generation after one (그뚠뎃 ID format)');
+// Codex review of 7be51b3: a copy from before the reset (another tab wrote it back while the reset was being held) is not
+// shown or imported as a memo of the new generation: it goes to the held copies and the memo store keeps the rest.
+await reset(); id=await add(); await tick(); await unmount();
+records.clear(); calls=[]; serverEmpty=true;
+storage.set('geuttun-reset-seen:v1:A',String(RESET));
+await mount(); await act(async()=>{await drain();});
+serverEmpty=false;
+assert.equal(api.notes.length,0,'the older memo does not show');
+assert.equal(records.size,0,'nor is it imported');
+assert.ok([...storage.keys()].some(key=>key.startsWith('geuttun-held:v2:')),'it is held, not deleted');
+assert.equal(JSON.parse(storage.get('sticky_notes:v1:A')).notes.length,0,'the memo store keeps only memos of the generation');
+await unmount();
+console.log('PASS import into an empty server: before any reset and after one (new-generation IDs, 그뚠뎃 format); a copy from before the reset is held, never shown or imported');
 // Codex reviews of 49ac6cd and ef9d0bd (docs/memo-performance.md 4.1): no memo of an account shows before Auth's first
 // notice names that account, whatever this browser remembers about the last sign-in; what shows and what is written
 // follow the same Auth state, as on develop. A late first notice (the SDK restoring a saved session) shows and writes

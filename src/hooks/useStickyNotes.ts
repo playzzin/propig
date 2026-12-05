@@ -25,7 +25,8 @@ import {
 import { SmartMemoFields } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH, normalizeSmartMemoPatch } from '@/utils/smartMemo';
 import { assertPageGenerationInTx, geuttunResetPath } from '@/app/propig/_lib/geuttunResetGuard';
-import { setDeviceLocal } from '@/app/propig/_lib/geuttunLocalData';
+import { holdStorageKeys, setDeviceLocal } from '@/app/propig/_lib/geuttunLocalData';
+import { recordGeuttunHeld } from '@/app/propig/_lib/deletedAccounts';
 import {
     newestKnownReset, onKnownReset, onResetApplied, resetSeenKey, rewriteId, writeGeneration,
 } from '@/app/propig/_lib/geuttunWriteGuard';
@@ -146,7 +147,34 @@ function readStickyNotes(snapshot: QuerySnapshot, generation: number | null): St
     return notes;
 }
 
-// Desktop widgets read the same documents without starting a local backup import.
+/**
+ * Calls [onChange] when the newest reset generation this page knows for [uid] changes: learnt in this tab
+ * (onKnownReset, before it is applied), applied in this tab (onResetApplied, once recorded) or applied in another tab
+ * (the storage event of its record; `key === null`: the site data was cleared). Returns the unsubscribe function.
+ */
+export function watchMemoGeneration(uid: string, onChange: (generation: number | null) => void): () => void {
+    let current = knownGeneration(uid);
+    const check = () => {
+        const next = knownGeneration(uid);
+        if (next === current) return;
+        current = next;
+        onChange(next);
+    };
+    const onReset = (resetUid: string) => { if (resetUid === uid) check(); };
+    const onStorage = (event: StorageEvent) => { if (event.key === null || event.key === resetSeenKey(uid)) check(); };
+    const stopKnown = onKnownReset(onReset);
+    const stopApplied = onResetApplied(onReset);
+    if (typeof window !== 'undefined') window.addEventListener?.('storage', onStorage);
+    return () => {
+        stopKnown();
+        stopApplied();
+        if (typeof window !== 'undefined') window.removeEventListener?.('storage', onStorage);
+    };
+}
+
+// Desktop widgets read the same documents without starting a local backup import. The same generation check as the
+// memo screen (inGeneration); a newer reset learnt or applied (watchMemoGeneration) filters the last answer again at
+// once, without waiting for the next one (it may be late, or the connection gone).
 export function subscribeStickyNotes(
     uid: string,
     onNotes: (notes: StickyNote[], fromCache: boolean) => void,
@@ -154,11 +182,21 @@ export function subscribeStickyNotes(
 ) {
     const account = auth.currentUser;
     if (account?.uid !== uid) throw new Error('로그인이 필요합니다.');
-    return onSnapshot(stickyNotesQuery(uid), { includeMetadataChanges: true }, (snapshot) => {
-        if (auth.currentUser === account) onNotes(readStickyNotes(snapshot, knownGeneration(uid)), snapshot.metadata.fromCache);
+    let last: { snapshot: QuerySnapshot; fromCache: boolean } | null = null;
+    const stopSnapshots = onSnapshot(stickyNotesQuery(uid), { includeMetadataChanges: true }, (snapshot) => {
+        if (auth.currentUser !== account) return;
+        last = { snapshot, fromCache: snapshot.metadata.fromCache };
+        onNotes(readStickyNotes(snapshot, knownGeneration(uid)), snapshot.metadata.fromCache);
     }, () => {
         if (auth.currentUser === account) onError();
     });
+    const stopGeneration = watchMemoGeneration(uid, (generation) => {
+        if (auth.currentUser === account && last) onNotes(readStickyNotes(last.snapshot, generation), last.fromCache);
+    });
+    return () => {
+        stopSnapshots();
+        stopGeneration();
+    };
 }
 
 type StickyNoteViewport = { scrollLeft: number; scrollTop: number; clientWidth?: number; clientHeight?: number };
@@ -432,9 +470,26 @@ export function useStickyNotes() {
                 // stringify/write the entire collection again on every mount.
                 if (getStorageKey(auth.currentUser?.uid ?? null) !== storageKey) return;
                 if (recoveryBlockedRef.current === storageKey) return;
-                notesRef.current = parsed.data.notes;
+                // The same generation check as the server's answers (inGeneration). A copy can hold memos from before a
+                // reset: another tab wrote its older list while the reset was being held, or the copy predates this
+                // check. Those are never shown or uploaded, and never deleted: the stored copy goes to the reset's held
+                // copies (asked about like the reset's own) and only the memos of the generation stay in the store.
+                const owner = auth.currentUser?.uid ?? null;
+                const generation = owner ? knownGeneration(owner) : null;
+                const current = parsed.data.notes.filter(note => inGeneration(note, generation));
+                if (owner && generation !== null && current.length !== parsed.data.notes.length) {
+                    try {
+                        holdStorageKeys(owner, generation, [storageKey]);
+                        recordGeuttunHeld(owner, generation, Date.now());
+                        setDeviceLocal(owner, storageKey, JSON.stringify({ version: 1, notes: current }));
+                    } catch {
+                        // Not held: the stored copy stays as it is and this page does not write over it.
+                        recoveryBlockedRef.current = storageKey;
+                    }
+                }
+                notesRef.current = current;
                 notesOwnerRef.current = storageKey;
-                setNotesState(parsed.data.notes);
+                setNotesState(current);
                 setStorageError(null);
             } catch {
                 if (raw) {
@@ -568,19 +623,26 @@ export function useStickyNotes() {
                 // before a reset. The generation is read for every event, so a reset learnt in between is applied at
                 // once (dropOlderGeneration empties the list of the older memos first).
                 const uid = currentUser.uid;
-                unsubscribeNotes = onSnapshot(stickyNotesQuery(uid), (snapshot) => {
+                // Metadata events too: an empty list from the device cache and the server's confirmation of it differ
+                // only in fromCache, and the one-time import below waits for the server's.
+                unsubscribeNotes = onSnapshot(stickyNotesQuery(uid), { includeMetadataChanges: true }, (snapshot) => {
                     if (didCancel || auth.currentUser?.uid !== uid) return;
                     const generation = knownGeneration(uid);
                     if (generation !== shownGenerationRef.current) dropOlderGeneration(uid);
-                    // Auto Import Logic
-                    if (snapshot.empty && !didAutoImportRef.current[currentUser.uid]) {
+                    // An empty list from the device cache before the import was decided proves nothing: it must not
+                    // replace the local list (and the memo store the import reads) before the server answers.
+                    if (snapshot.empty && snapshot.metadata.fromCache && !didAutoImportRef.current[currentUser.uid]) return;
+                    // Auto Import Logic: only into a list the server confirmed empty, and only memos of the generation.
+                    if (snapshot.empty && !snapshot.metadata.fromCache && !didAutoImportRef.current[currentUser.uid]) {
                         didAutoImportRef.current[currentUser.uid] = true;
                         const rawLocal = window.localStorage.getItem(getStorageKey(currentUser.uid));
                         if (rawLocal) {
                             try {
                                 const parsedLocal = StickyNotesLocalStateV1Schema.safeParse(JSON.parse(rawLocal));
-                                if (parsedLocal.success && parsedLocal.data.notes.length > 0) {
-                                    Promise.all(parsedLocal.data.notes.map(async (note) => {
+                                const importable = parsedLocal.success
+                                    ? parsedLocal.data.notes.filter(note => inGeneration(note, generation)) : [];
+                                if (importable.length > 0) {
+                                    Promise.all(importable.map(async (note) => {
                                         // After a 그뚠 reset the copy goes up under an ID no delete from before it can name.
                                         const id = rewriteId(currentUser.uid, note.id);
                                         const ref = doc(db, 'users', currentUser.uid, 'stickyNotes', id);

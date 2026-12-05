@@ -46,6 +46,8 @@ Object.defineProperty(globalThis, 'localStorage', { value: window.localStorage, 
 const server = new Map();          // document path -> data
 const listeners = new Set();       // { target, next, tab, metadata, last }
 let serverAnswers = true;          // false: a new listener gets no server answer yet (slow or offline)
+let emptyCacheAnswers = false;     // true: the device cache answers first even when it holds nothing (an empty list)
+const serverWrites = [];           // document paths the page wrote
 const deviceCache = new Map();     // tab -> Map(path -> data): what that tab's Firestore cache answers first
 let user = { uid: 'A' };
 const isDocPath = target => target.split('/').length % 2 === 0;
@@ -78,11 +80,12 @@ globalThis.__copies = {
     const listener = { target, next, tab: currentTab, metadata: typeof a === 'object' && a?.includeMetadataChanges === true, last: null };
     listeners.add(listener);
     // Like the SDK: the device cache answers first (when it has something), the server after.
-    if (!isDocPath(target) && deviceCache.get(listener.tab)?.size) deliver(listener, true);
+    if (!isDocPath(target) && (deviceCache.get(listener.tab)?.size || emptyCacheAnswers)) deliver(listener, true);
     queueMicrotask(() => { if (listeners.has(listener) && serverAnswers) deliver(listener, false); });
     return () => listeners.delete(listener);
   },
   async setDoc(target, data, options) {
+    serverWrites.push(target);
     server.set(target, options?.merge ? { ...server.get(target), ...data } : data);
     notifyAll();
   },
@@ -128,7 +131,7 @@ async function openTab() {
 }
 function reset() {
   storage.clear(); server.clear(); listeners.clear(); deviceCache.clear(); timers.clear(); storageListeners.clear();
-  user = { uid: 'A' }; serverAnswers = true; failSeenWrites = false;
+  user = { uid: 'A' }; serverAnswers = true; failSeenWrites = false; emptyCacheAnswers = false; serverWrites.length = 0;
 }
 /** A memo; [gen]: the reset generation its last server write carried (geuttunGen), undefined: none. */
 const note = (id, content, at = 1, gen) => ({ id, content, x: 120, y: 120, w: 280, h: 240, zIndex: 1, color: 'sun', tags: [], isPinned: false, isArchived: false, createdAt: at, updatedAt: at, ...(gen === undefined ? {} : { geuttunGen: gen }) });
@@ -322,6 +325,61 @@ assert.equal(secondLoad.api.notes[0]?.content, '서버에서 받은 메모', 'an
 await secondLoad.close();
 console.log('PASS the memo store keeps server memos (generation fields included) and loads them again without recovery');
 
+// 9. Codex review of 7be51b3: another tab wrote its older list back into the memo store while the reset was being held.
+//    A page opened afterwards shows only memos of the generation, never imports the older ones, and holds the copy.
+reset(); storeWrites.length = 0;
+storage.set(seenKey, String(GEN));
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [note('n0', '다른 탭이 다시 쓴 리셋 전 메모', 1, 0), note('n9', '리셋 뒤 메모', 9, GEN)] }));
+server.set(...fresh('n9', '리셋 뒤 메모'));
+const rewritten = await openTab();
+assert.deepEqual(contents(rewritten.api.notes), { n9: '리셋 뒤 메모' }, 'the local list shows memos of the generation only');
+assert.ok(!rewritten.shown.some(list => list.includes('다른 탭이 다시 쓴')), 'the older memo never shows');
+assert.ok([...storage.keys()].some(key => key.startsWith('geuttun-held:v2:')), 'the copy is held, not deleted');
+assert.ok(!store().some(n => n.id === 'n0'), 'the memo store keeps memos of the generation only');
+assert.ok(!serverWrites.some(target => target.includes('n0')), 'and the older memo is never uploaded');
+await rewritten.close();
+console.log('PASS an older list written back during the hold: not shown, not uploaded, held');
+
+// 10. The one-time import runs only into a list the server confirmed empty: an empty device cache proves nothing.
+reset();
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [note('n1', '이 기기의 메모')] }));
+server.set(...serverNote(note('s1', '서버의 메모', 5)));
+emptyCacheAnswers = true;
+const importing = await openTab();
+assert.deepEqual(serverWrites, [], 'an empty answer from the device cache imports nothing');
+await importing.close();
+reset();
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [note('n1', '이 기기의 메모')] }));
+emptyCacheAnswers = true;
+const confirmedEmpty = await openTab();
+await act(async () => { await drain(); await new Promise(resolve => setTimeout(resolve, 20)); await drain(); });
+assert.deepEqual(serverWrites, ['users/A/stickyNotes/n1'], 'the server\'s confirmed empty list imports the copy');
+await confirmedEmpty.close();
+console.log('PASS the one-time import runs on a server-confirmed empty list only, never on an empty device cache');
+
+// 11. Desktop widget subscription (subscribeStickyNotes): a reset applied in this tab or another filters its last list
+//     at once, without a new answer (late, or the connection gone).
+for (const how of ['this tab', 'another tab']) {
+  reset();
+  server.set(...old('n0', '리셋 전 메모'));
+  currentTab += 1; delete require.cache[hookFile];
+  const page = require(hookFile);
+  const lists = [];
+  const stop = page.subscribeStickyNotes('A', (notes) => { lists.push(notes.map(n => n.content)); }, () => {});
+  await act(async () => { await drain(); });
+  assert.deepEqual(lists.at(-1), ['리셋 전 메모'], 'before the reset');
+  serverAnswers = false;
+  storage.set(seenKey, String(GEN));
+  if (how === 'this tab') await act(async () => { page.guard.noteResetApplied?.('A'); await drain(); });
+  else await otherTabWrote(seenKey);
+  assert.deepEqual(lists.at(-1), [], `the widget's list drops the older memo at once (${how}, no new answer)`);
+  stop();
+}
+const widgetSource = fs.readFileSync(path.join(root, 'src/app/propig/desktop/_components/DesktopMemoWidget.tsx'), 'utf8');
+assert.match(widgetSource, /watchMemoGeneration\(uid, \(\) => setSelection\(current => \(current && !current\.creation \? null : current\)\)\)/,
+  'an open editor of an existing memo closes when a newer reset is learnt or applied');
+console.log('PASS desktop widget: a reset applied here or in another tab filters its list at once and closes the open editor');
+
 // ---------------------------------------------------------------- lists and documents
 const inventory = fs.readFileSync(path.join(root, 'docs/account-data-inventory.md'), 'utf8');
 const privacy = fs.readFileSync(path.join(root, 'src/app/propig/privacy/page.tsx'), 'utf8');
@@ -331,5 +389,5 @@ for (const [label, text] of [['inventory', inventory], ['privacy draft', privacy
   assert.ok(text.includes('로그아웃'), `${label}: when they are cleared`);
 }
 console.log('PASS both copies and when they go are in the inventory and the privacy draft');
-console.log('13 memo browser copy checks PASS; real hook + esbuild, in-memory Firestore and storage, no remote access.');
+console.log('16 memo browser copy checks PASS; real hook + esbuild, in-memory Firestore and storage, no remote access.');
 fs.rmSync(work, { recursive: true, force: true });

@@ -13,7 +13,7 @@
 //   when its tab is back online (logout touches no Firestore cache).
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,8 +64,15 @@ try {
   const bench = { db: null, user: null };
   globalThis.__memoListener = bench;
   const bundle = path.join(work, 'hook.cjs');
+  // The hook and the reset guard in one bundle: one page's module state (what a reset in this tab notifies).
+  const entry = path.join(work, 'entry.ts');
+  writeFileSync(entry, [
+    `export * from ${JSON.stringify(path.join(root, 'src/hooks/useStickyNotes.ts').replace(/\\/g, '/'))};`,
+    `import * as guard from ${JSON.stringify(path.join(root, 'src/app/propig/_lib/geuttunWriteGuard.ts').replace(/\\/g, '/'))};`,
+    'export { guard };',
+  ].join('\n'));
   await build({
-    entryPoints: [path.join(root, 'src/hooks/useStickyNotes.ts')], outfile: bundle, bundle: true, platform: 'node', format: 'cjs',
+    entryPoints: [entry], outfile: bundle, bundle: true, platform: 'node', format: 'cjs',
     nodePaths: [path.join(here, 'node_modules')], logLevel: 'error',
     plugins: [{ name: 'stand-ins', setup(b) {
       b.onResolve({ filter: /^(react|@firebase\/firestore|@firebase\/app)$/ }, a => ({ path: require.resolve(a.path), external: true }));
@@ -204,6 +211,74 @@ try {
     console.log('PASS real SDK: the memo store keeps server memos (geuttunGen, geuttunGenAt) and loads them again without recovery');
   }
 
+  // ------------------------------------------------------------ an older list written back during the hold (Codex review of 7be51b3)
+  {
+    const uid = 'listener-f';
+    storage.clear();
+    storage.set(seenKey(uid), String(GEN));
+    // Another tab wrote its list from before the reset back into the memo store while the reset was being held.
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [
+      { id: 'n0', content: '다른 탭이 다시 쓴 리셋 전 메모', x: 1, y: 1, w: 1, h: 1, zIndex: 1, color: 'sun', tags: [], isPinned: false, isArchived: false, createdAt: 1, updatedAt: 1, geuttunGen: 0 },
+    ] }));
+    const db = device(uid);
+    bench.user = { uid };
+    const tab = await openTab(db);
+    await until(() => tab.shown.length > 1, 'rendered');
+    await new Promise(resolve => setTimeout(resolve, 1000)); // the server's (empty) answer and any import
+    assert.ok(!everShown(tab, uid, '다른 탭이 다시 쓴'), 'the older memo never shows or stays in the memo store');
+    assert.ok([...storage.keys()].some(key => key.startsWith('geuttun-held:v2:')), 'it is held, not deleted');
+    const onServer = await sdk.getDocsFromServer(sdk.collection(device(uid), 'users', uid, 'stickyNotes'));
+    assert.equal(onServer.size, 0, 'and never imported to the server');
+    await tab.close();
+    console.log('PASS real SDK: an older list written back during the hold is held, never shown or imported');
+  }
+
+  // ------------------------------------------------------------ no import on an empty device cache answer
+  {
+    const uid = 'listener-g';
+    storage.clear();
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [
+      { id: 'local1', content: '이 기기의 메모', x: 1, y: 1, w: 1, h: 1, zIndex: 1, color: 'sun', tags: [], isPinned: false, isArchived: false, createdAt: 1, updatedAt: 1 },
+    ] }));
+    const writer = device(uid);
+    await write(writer, uid, 's1', memo('서버의 메모', 5));
+    const db = device(uid);
+    await sdk.disableNetwork(db); // a new page offline: the device cache answers with an empty list
+    bench.user = { uid };
+    const tab = await openTab(db);
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await sdk.enableNetwork(db);
+    await until(() => tab.api.notes.some(note => note.id === 's1'), 'the server list arrives');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const onServer = await sdk.getDocsFromServer(sdk.collection(writer, 'users', uid, 'stickyNotes'));
+    assert.deepEqual(onServer.docs.map(item => item.id), ['s1'], 'the empty cache answer imported nothing');
+    await tab.close();
+    console.log('PASS real SDK: an empty device cache answer never starts the one-time import');
+  }
+
+  // ------------------------------------------------------------ desktop widget subscription and reset notices
+  for (const how of ['this tab', 'another tab']) {
+    const uid = how === 'this tab' ? 'listener-h' : 'listener-i';
+    storage.clear();
+    const db = device(uid);
+    bench.user = { uid };
+    await write(db, uid, 'n0', memo('리셋 전 메모', 1));
+    bench.db = db;
+    delete require.cache[bundle];
+    const page = require(bundle);
+    const lists = [];
+    const stop = page.subscribeStickyNotes(uid, notes => { lists.push(notes.map(note => note.content)); }, () => {});
+    await until(() => lists.length && lists.at(-1).length === 1, 'the widget shows the memo');
+    await sdk.disableNetwork(db); // the connection is gone: no new answer will come
+    storage.set(seenKey(uid), String(GEN));
+    if (how === 'this tab') page.guard.noteResetApplied?.(uid);
+    else await otherTabWrote(seenKey(uid));
+    assert.deepEqual(lists.at(-1), [], `the widget drops the older memo at once (${how}, offline)`);
+    stop();
+    await sdk.enableNetwork(db);
+  }
+  console.log('PASS real SDK: the desktop widget subscription drops older memos at once on a reset applied here or in another tab, offline');
+
   // ------------------------------------------------------------ two tabs, one signs out normally
   {
     const uid = 'listener-b';
@@ -228,7 +303,7 @@ try {
     await second.close();
     console.log('PASS real SDK: a normal sign-out in one tab keeps the other tab\'s waiting edit, which reaches the server');
   }
-  console.log('5 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
+  console.log('8 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
 } finally {
   await Promise.all(apps.map(app => deleteApp(app).catch(() => {})));
   emulator.kill();

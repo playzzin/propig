@@ -4,6 +4,9 @@
 // the Firebase CLI's cached jar with the checked-in firestore.rules (database pppp, the app's).
 //
 //   JAVA_HOME=<JRE 21> node scripts/measure-memo-speed.mjs [--rtt 0,100,300] [--runs 5] [--notes 60] [--json out.json]
+//   Optional, the real warm start (docs/memo-performance.md 0.2): the app fills its memo store and Firestore's IndexedDB
+//   cache on a first visit, then the page reloads (online, offline, and without a usable SDK cache):
+//   FAKE_INDEXEDDB=<fake-indexeddb install> ... --scenarios real-warm
 //
 // PROPIG_ROOT=<another checkout> measures that checkout's web code with this script (before/after comparisons); the
 // packages always come from this checkout's node_modules. FIRESTORE_EMULATOR_JAR picks the jar, MEMO_SPEED_PORT the
@@ -37,6 +40,13 @@ const rtts = option('rtt', '0,100,300').split(',').map(Number);
 const runs = Number(option('runs', '5'));
 const noteCount = Number(option('notes', '60'));
 const jsonOut = option('json', null);
+// --scenarios real-warm: only the real warm start (the app fills its own memo store and Firestore cache first).
+const scenarios = option('scenarios', 'all');
+// The real warm start needs an IndexedDB for Firestore's persistent cache: FAKE_INDEXEDDB=<path of fake-indexeddb>.
+if (scenarios === 'real-warm' && !process.env.FAKE_INDEXEDDB) {
+  throw new Error('--scenarios real-warm needs FAKE_INDEXEDDB=<path of a fake-indexeddb install> (not a project dependency).');
+}
+if (process.env.FAKE_INDEXEDDB) await import(new URL('file:///' + process.env.FAKE_INDEXEDDB.replace(/\\/g, '/') + '/auto/index.mjs').href);
 const project = 'demo-propig-memo-speed';
 const port = Number(process.env.MEMO_SPEED_PORT || 18531);
 const proxyPort = port + 1;
@@ -155,7 +165,8 @@ function firestoreNote(index, now) {
     h: { integerValue: 240 }, zIndex: { integerValue: index + 1 }, color: { stringValue: 'sun' }, tags: { arrayValue: {} },
     isPinned: { booleanValue: false }, isArchived: { booleanValue: false },
     createdAt: { timestampValue: new Date(now - index * 1000).toISOString() }, updatedAt: { timestampValue: new Date(now - index * 1000).toISOString() },
-    geuttunGen: { integerValue: 0 },
+    // What the app's write wrapper stamps on every memo (src/lib/geuttunFirestore.ts).
+    geuttunGen: { integerValue: 0 }, geuttunGenAt: { timestampValue: new Date(now).toISOString() },
   };
 }
 function localNote(index, now) {
@@ -339,6 +350,62 @@ async function webTextSave(account, memos) {
   return elapsed;
 }
 
+/**
+ * The real warm start: a first page of the app reads the memos from the server and fills, by itself, the memo store
+ * (localStorage) and Firestore's IndexedDB cache; then the page is reloaded (same app name: same IndexedDB) and opened
+ * again after the Auth model. [offline]: the reloaded page has no network (shows whether the list needs the server).
+ * Returns the render time of the full list (null: never within the timeout) and whether the recovery notice showed.
+ */
+async function webRealWarm(account, memos, offline, sdkCache = true) {
+  storage.clear();
+  const name = `real-warm-${account}-${offline ? 'off' : 'on'}-${sdkCache ? 'idb' : 'mem'}`;
+  const open = async (persist = true) => {
+    const app = initializeApp({ projectId: project, apiKey: 'demo-key', appId: 'demo-app' }, name);
+    const db = sdk.getFirestore(app, 'pppp');
+    sdk.connectFirestoreEmulator(db, '127.0.0.1', proxyPort, { mockUserToken: { sub: account, user_id: account } });
+    if (persist) await sdk.enableIndexedDbPersistence(db);
+    return { app, db };
+  };
+  // First visit: signed in, the list arrives from the server and the app stores it.
+  let page = await open();
+  let { useStickyNotes } = loadHookModule(page.db);
+  let api = null;
+  setAuth({ uid: account }, false);
+  let tree = create(React.createElement(() => { api = useStickyNotes(); return null; }));
+  await until(() => (api?.notes.length ?? 0) >= memos.length, 'first visit list');
+  await until(() => (JSON.parse(storage.get(`sticky_notes:v1:${account}`) ?? '{"notes":[]}').notes.length >= memos.length), 'memo store filled');
+  await wait(300 + rtt * 2); // the SDK writes its cache
+  const firstStored = storage.get(`sticky_notes:v1:${account}`) ?? '';
+  const errors = [];
+  tree.unmount();
+  await sdk.terminate(page.db);
+  await deleteApp(page.app);
+  // Reload. Without [sdkCache], Firestore's persistent cache is unavailable (or was cleared): only the memo store is local.
+  page = await open(sdkCache);
+  if (offline) await sdk.disableNetwork(page.db);
+  ({ useStickyNotes } = loadHookModule(page.db));
+  let shownAt = null;
+  let recovery = false;
+  const started = performance.now();
+  setAuth(null, true);
+  tree = create(React.createElement(() => {
+    api = useStickyNotes();
+    if (api.storageError) errors.push(api.storageError);
+    if (api.storageError && api.storageError.includes('복구')) recovery = true;
+    if (shownAt === null && api.notes.length >= memos.length) shownAt = performance.now();
+    return null;
+  }));
+  void authLookup().then(() => setAuth({ uid: account }, false));
+  await until(() => shownAt !== null, 'reloaded list', offline ? 3000 + rtt * 4 : 30_000).catch(() => {});
+  await wait(100);
+  tree.unmount();
+  await sdk.terminate(page.db).catch(() => {});
+  await deleteApp(page.app).catch(() => {});
+  const stored = storage.get(`sticky_notes:v1:${account}`) ?? '';
+  if (process.env.MEMO_SPEED_DEBUG) console.log('debug', { offline, recoveryCopy: storage.has(`sticky_notes:v1:${account}:recovery`), storedHasGenAt: stored.includes('geuttunGenAt'), firstVisitStoredGenAt: firstStored.includes('geuttunGenAt'), errorSeen: errors });
+  return { shown: shownAt === null ? null : shownAt - started, recovery: recovery || storage.has(`sticky_notes:v1:${account}:recovery`) };
+}
+
 // ------------------------------------------------------------------------------------------------ Android RPC order
 
 const marker = (db, account) => sdk.doc(db, 'users', account, 'accountState', 'geuttunReset');
@@ -413,6 +480,19 @@ try {
     for (let run = 0; run < runs; run += 1) {
       const account = uid('memo');
       const memos = await seed(account, noteCount);
+      if (scenarios === 'real-warm') {
+        const online = await webRealWarm(account, memos, false);
+        const offline = await webRealWarm(account, memos, true);
+        add('web.realWarm.online', online.shown ?? Infinity);
+        add('web.realWarm.online.recovery', online.recovery ? 1 : 0);
+        add('web.realWarm.offline', offline.shown ?? Infinity);
+        add('web.realWarm.offline.recovery', offline.recovery ? 1 : 0);
+        const noCache = await webRealWarm(account, memos, false, false);
+        add('web.realWarm.noSdkCache', noCache.shown ?? Infinity);
+        add('web.realWarm.noSdkCache.recovery', noCache.recovery ? 1 : 0);
+        await Promise.all(devices.splice(0).map(app => deleteApp(app).catch(() => {})));
+        continue;
+      }
       add('web.cold.list', await webCold(account, memos));
       add('web.warm.list', await webWarm(account, memos));
       const typing = await webTyping(account, memos);
