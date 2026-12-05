@@ -76,8 +76,21 @@ try {
     nodePaths: [path.join(here, 'node_modules')], logLevel: 'error',
     plugins: [{ name: 'stand-ins', setup(b) {
       b.onResolve({ filter: /^(react|@firebase\/firestore|@firebase\/app)$/ }, a => ({ path: require.resolve(a.path), external: true }));
-      b.onResolve({ filter: /^firebase\/firestore$/ }, () => ({ path: path.join(root, 'src/lib/geuttunFirestore.ts') }));
+      // The memo hook's Firestore calls go through the app's wrapper, with two hooks a check can set: another device acting
+      // right before the hook's next transaction, or right before its next write of a matching path.
+      b.onResolve({ filter: /^firebase\/firestore$/ }, a => /useStickyNotes\.ts$/.test(a.importer)
+        ? { path: 'firestore-with-hooks', namespace: 'stand-in' } : { path: path.join(root, 'src/lib/geuttunFirestore.ts') });
       b.onResolve({ filter: /^(@\/firebase\/config|@\/contexts\/AuthContext)$/ }, a => ({ path: a.path, namespace: 'stand-in' }));
+      b.onLoad({ filter: /^firestore-with-hooks$/, namespace: 'stand-in' }, () => {
+        const wrapper = JSON.stringify(path.join(root, 'src/lib/geuttunFirestore.ts').replace(/\\/g, '/'));
+        return { loader: 'js', resolveDir: root, contents: [
+          `export * from ${wrapper};`,
+          `import { runTransaction as run, setDoc as set } from ${wrapper};`,
+          'const b = globalThis.__memoListener;',
+          'export const runTransaction = async (...args) => { const hook = b.beforeTransaction; if (hook) { b.beforeTransaction = null; await hook(); } return run(...args); };',
+          'export const setDoc = async (...args) => { const hook = b.beforeSetDoc; if (hook && hook.match(args[0].path)) { b.beforeSetDoc = null; await hook.run(); } return set(...args); };',
+        ].join("\n") };
+      });
       b.onLoad({ filter: /.*/, namespace: 'stand-in' }, a => ({ loader: 'js', contents: a.path === '@/firebase/config'
         ? 'const b=globalThis.__memoListener; export const db=b.db; export const auth={get currentUser(){return b.user;}}; export const ensureFirestorePersistence=()=>b.failPersistence>0?(b.failPersistence-=1,Promise.reject(new Error("set-up failed"))):Promise.resolve();'
         : 'const b=globalThis.__memoListener; export const useAuth=()=>({currentUser:b.user,loading:false});' }));
@@ -439,6 +452,65 @@ try {
     console.log('PASS real SDK: an edit made while the server does not answer stays; after a reload the memo reaches the server whole');
   }
 
+  // ------------------------------------------------------------ completing a partial document: another device deletes it (b329f35 review)
+  // A document made by an edit alone (no createdAt) is listed; its completion is scheduled; another device deletes the
+  // memo right before the completion's transaction. The memo is not brought back.
+  {
+    const uid = 'listener-p';
+    storage.clear();
+    const other = device(uid);
+    await write(other, uid, 'n7', { content: '편집만 닿은 본문', updatedAt: sdk.serverTimestamp(), geuttunGen: 0, geuttunGenAt: sdk.serverTimestamp() });
+    const row = { id: 'n7', content: '편집만 닿은 본문', x: 44, y: 55, w: 300, h: 200, zIndex: 2, color: 'rose', tags: ['일'], isPinned: true, isArchived: false, createdAt: 5, updatedAt: 5 };
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [row] }));
+    let deleted = false;
+    bench.beforeTransaction = async () => { await sdk.deleteDoc(sdk.doc(other, 'users', uid, 'stickyNotes', 'n7')); deleted = true; };
+    const db = device(uid);
+    bench.user = { uid };
+    const tab = await openTab(db);
+    await until(() => deleted, 'the other device deleted the memo before the completion ran');
+    await until(() => !tab.api.notes.some(note => note.id === 'n7'), 'the deletion reaches the list');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)); });
+    await tab.close();
+    bench.beforeTransaction = null;
+    const after = await sdk.getDocFromServer(sdk.doc(device(uid), 'users', uid, 'stickyNotes', 'n7'));
+    assert.equal(after.exists(), false, 'the memo deleted on another device is not brought back');
+    console.log('PASS real SDK: a memo another device deletes while its completion is scheduled is not brought back');
+  }
+
+  // ------------------------------------------------------------ completing a partial document: other copies, a later create (b329f35 review)
+  // The server lists only a partial document. It is completed; no other copy of the memo store goes up; another device
+  // that creates a memo under such a copy's ID meanwhile keeps its value.
+  {
+    const uid = 'listener-q';
+    storage.clear();
+    const other = device(uid);
+    await write(other, uid, 'n7', { content: '편집만 닿은 본문', updatedAt: sdk.serverTimestamp(), geuttunGen: 0, geuttunGenAt: sdk.serverTimestamp() });
+    const row = (id, content) => ({ id, content, x: 44, y: 55, w: 300, h: 200, zIndex: 2, color: 'rose', tags: ['일'], isPinned: true, isArchived: false, createdAt: 5, updatedAt: 5 });
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [row('n7', '편집만 닿은 본문'), row('n2', '이 기기의 다른 사본')] }));
+    let created = false;
+    const createOnOther = async () => {
+      if (created) return;
+      created = true;
+      await write(other, uid, 'n2', { ...memo('다른 기기가 늦게 만든 메모', 11), color: 'sky' });
+    };
+    bench.beforeSetDoc = { match: p => p.endsWith('/n2'), run: createOnOther }; // the other device's create lands first
+    const db = device(uid);
+    bench.user = { uid };
+    const tab = await openTab(db);
+    const completed = await onServer(uid, 'n7', data => data.createdAt !== undefined);
+    assert.deepEqual([completed.content, completed.color, completed.x, completed.isPinned], ['편집만 닿은 본문', 'rose', 44, true], 'the partial document is completed');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)); });
+    const uploaded = await sdk.getDocFromServer(sdk.doc(device(uid), 'users', uid, 'stickyNotes', 'n2'));
+    assert.equal(uploaded.exists(), false, 'no other copy of the memo store goes up');
+    await createOnOther(); // the other device's create, now (if this page never wrote n2)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)); });
+    await tab.close();
+    bench.beforeSetDoc = null;
+    const late = await sdk.getDocFromServer(sdk.doc(device(uid), 'users', uid, 'stickyNotes', 'n2'));
+    assert.deepEqual([late.data().content, late.data().color], ['다른 기기가 늦게 만든 메모', 'sky'], 'the later server value under that ID stays');
+    console.log('PASS real SDK: a list with only a partial document completes it, uploads no other copy, and keeps a later create');
+  }
+
   // ------------------------------------------------------------ two tabs, one signs out normally
   {
     const uid = 'listener-b';
@@ -463,7 +535,7 @@ try {
     await second.close();
     console.log('PASS real SDK: a normal sign-out in one tab keeps the other tab\'s waiting edit, which reaches the server');
   }
-  console.log('14 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
+  console.log('16 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
 } finally {
   await Promise.all(apps.map(app => deleteApp(app).catch(() => {})));
   emulator.kill();

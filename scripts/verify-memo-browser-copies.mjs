@@ -49,6 +49,8 @@ const listeners = new Set();       // { target, next, tab, metadata, last }
 let serverAnswers = true;          // false: a new listener gets no server answer yet (slow or offline)
 let emptyCacheAnswers = false;     // true: the device cache answers first even when it holds nothing (an empty list)
 let failWrites = 0;                // the next N memo writes fail (offline, a dropped connection), checked once per write
+let beforeTx = null;               // runs once before the next transaction's reads (another device acting first)
+let beforeWrite = null;            // runs once before the next direct memo write, with its path
 const serverWrites = [];           // document paths the page wrote
 const deviceCache = new Map();     // tab -> Map(path -> data): what that tab's Firestore cache answers first
 let user = { uid: 'A' };
@@ -88,6 +90,7 @@ globalThis.__copies = {
   },
   async setDoc(target, data, options, committed = false) {
     if (!committed && failWrites > 0 && /\/stickyNotes\//.test(target)) { failWrites -= 1; throw new Error('unavailable'); }
+    if (!committed && beforeWrite && /\/stickyNotes\//.test(target)) { const hook = beforeWrite; beforeWrite = null; hook(target); }
     serverWrites.push(target);
     // Like the app's write wrapper (src/lib/geuttunFirestore.ts): memo writes carry the generation the browser applied.
     if (/^users\/[^/]+\/stickyNotes\//.test(target)) data = { ...data, geuttunGen: Number(storage.get('geuttun-reset-seen:v1:' + target.split('/')[1]) ?? 0) };
@@ -99,6 +102,7 @@ globalThis.__copies = {
   // A memo write whose document is not known yet checks it at commit time (useStickyNotes flushFirestoreWrites).
   async runTransaction(_, run) {
     if (failWrites > 0) { failWrites -= 1; throw new Error('unavailable'); }
+    if (beforeTx) { const hook = beforeTx; beforeTx = null; await hook(); notifyAll(); }
     const writes = [];
     await run({ get: async target => ({ exists: () => server.has(target), data: () => server.get(target) }),
       set: (target, data) => writes.push([target, data, undefined]), update: (target, data) => writes.push([target, data, { merge: true }]) });
@@ -143,7 +147,7 @@ async function openTab() {
 }
 function reset() {
   storage.clear(); server.clear(); listeners.clear(); deviceCache.clear(); timers.clear(); storageListeners.clear();
-  user = { uid: 'A' }; serverAnswers = true; failSeenWrites = false; failWrites = 0; emptyCacheAnswers = false; serverWrites.length = 0;
+  user = { uid: 'A' }; serverAnswers = true; failSeenWrites = false; failWrites = 0; beforeTx = null; beforeWrite = null; emptyCacheAnswers = false; serverWrites.length = 0;
 }
 /** A memo; [gen]: the reset generation its last server write carried (geuttunGen), undefined: none. */
 const note = (id, content, at = 1, gen) => ({ id, content, x: 120, y: 120, w: 280, h: 240, zIndex: 1, color: 'sun', tags: [], isPinned: false, isArchived: false, createdAt: at, updatedAt: at, ...(gen === undefined ? {} : { geuttunGen: gen }) });
@@ -615,6 +619,45 @@ assert.ok(JSON.stringify(afterReload.api.notes).includes('답 없는 동안 고�
 await afterReload.close();
 console.log('PASS an edit made while the server does not answer stays, and after reopening the memo reaches the server whole');
 
+// 18. Codex review of b329f35: completing a partial document (a document without createdAt, made by an edit alone).
+//     (a) Another device deletes the memo after the completion was scheduled: it is not brought back.
+//     (b) The server lists only a partial document: that one is completed, and no other copy of the memo store goes up.
+//     (c) Another device creates a memo under the ID of such a copy later: its value stays.
+const partialDoc = (id, content) => [`users/A/stickyNotes/${id}`, { content, updatedAt: 9, geuttunGen: 0 }];
+const localRow = (id, content, extra = {}) => ({ ...note(id, content, 5), color: 'rose', tags: ['일'], x: 44, ...extra });
+reset();
+server.set(...partialDoc('n7', '편집만 닿은 본문'));
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [localRow('n7', '편집만 닿은 본문')] }));
+beforeTx = async () => { server.delete('users/A/stickyNotes/n7'); }; // the other device's delete lands first
+const deleting = await openTab();
+await act(async () => { await drain(); }); await tick(); await act(async () => { await drain(); });
+assert.ok(!server.has('users/A/stickyNotes/n7'), 'the memo deleted on another device is not brought back');
+await deleting.close();
+
+reset();
+server.set(...partialDoc('n7', '편집만 닿은 본문'));
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [localRow('n7', '편집만 닿은 본문'), localRow('n2', '이 기기의 다른 사본')] }));
+const partialOnly = await openTab();
+await act(async () => { await drain(); }); await tick(); await act(async () => { await drain(); });
+const filled = server.get('users/A/stickyNotes/n7');
+assert.deepEqual([filled.content, filled.color, filled.x, filled.createdAt !== undefined], ['편집만 닿은 본문', 'rose', 44, true], 'the partial document is completed');
+assert.ok(!server.has('users/A/stickyNotes/n2'), 'no other copy of the memo store goes up');
+assert.ok(!serverWrites.includes('users/A/stickyNotes/n2'), 'nothing is written under its ID');
+await partialOnly.close();
+
+reset();
+server.set(...partialDoc('n7', '편집만 닿은 본문'));
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [localRow('n7', '편집만 닿은 본문'), localRow('n2', '이 기기의 다른 사본')] }));
+beforeWrite = target => { if (target.endsWith('/n2')) server.set('users/A/stickyNotes/n2', { ...note('n2', '다른 기기가 늦게 만든 메모', 11), color: 'sky' }); };
+const lateOther = await openTab();
+await act(async () => { await drain(); }); await tick(); await act(async () => { await drain(); });
+// The other device's create lands (right before this page's write of n2, if there is one).
+server.has('users/A/stickyNotes/n2') || server.set('users/A/stickyNotes/n2', { ...note('n2', '다른 기기가 늦게 만든 메모', 11), color: 'sky' });
+const lateValue = server.get('users/A/stickyNotes/n2');
+assert.deepEqual([lateValue.content, lateValue.color], ['다른 기기가 늦게 만든 메모', 'sky'], 'the later server value under that ID stays');
+await lateOther.close();
+console.log('PASS completing a partial document never undoes a delete, uploads no other copy, and keeps a later server value');
+
 // ---------------------------------------------------------------- lists and documents
 const inventory = fs.readFileSync(path.join(root, 'docs/account-data-inventory.md'), 'utf8');
 const privacy = fs.readFileSync(path.join(root, 'src/app/propig/privacy/page.tsx'), 'utf8');
@@ -624,5 +667,5 @@ for (const [label, text] of [['inventory', inventory], ['privacy draft', privacy
   assert.ok(text.includes('로그아웃'), `${label}: when they are cleared`);
 }
 console.log('PASS both copies and when they go are in the inventory and the privacy draft');
-console.log('22 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
+console.log('23 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
 fs.rmSync(work, { recursive: true, force: true });
