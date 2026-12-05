@@ -203,7 +203,7 @@ internal sealed partial class HabitApp
         {
             if (preset == null || !preset.CanApply(uid))
                 throw new LayoutActionException("이 배치의 위젯 또는 위치 정보를 읽을 수 없습니다. 다른 배치를 선택해 주세요.");
-            foreach (var entry in WidgetEntry.All.Where(entry => entry.CanOpen(uid)))
+            foreach (var entry in WidgetEntry.Listed.Where(entry => entry.CanOpen(uid)))
             {
                 var window = WidgetWindow(entry) as ProPigWindow;
                 var locked = window?.IsLayoutLocked ?? layout.FindPlacement(entry.Id)?.Window?.LockPosition == true;
@@ -247,7 +247,7 @@ internal sealed partial class HabitApp
                 }
             }
             applyingSavedLayout = false;
-            foreach (var entry in WidgetEntry.All.Where(entry => keepOpen.Contains(entry.Id) && !IsWidgetOpen(entry)))
+            foreach (var entry in WidgetEntry.Listed.Where(entry => keepOpen.Contains(entry.Id) && !IsWidgetOpen(entry)))
                 OpenManagedWidget(entry, restore: true);
         }
         catch (Exception error) when (error is InvalidOperationException or Win32Exception || IsLayoutStorageError(error))

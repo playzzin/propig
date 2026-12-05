@@ -203,7 +203,7 @@ internal sealed partial class HabitApp
         this.createWidgetSession = createWidgetSession ?? firebase.CreateWorkspaceSessionAsync;
         layoutStore = new WidgetLayoutStore(dataDirectory, applicationId);
         pcWidgets = new PcWidgetHub(firebase, () => choices.PcDevices, UpdateDevice, ActivatePanel, lifetime.Token);
-        manager = new WidgetManager(() => SessionRestored ? WidgetEntry.All.Concat(managedNotes.Keys) : [], IsWidgetOpen, IsWidgetHidden,
+        manager = new WidgetManager(() => SessionRestored ? WidgetEntry.Listed.Concat(managedNotes.Keys) : [], IsWidgetOpen, IsWidgetHidden,
             entry => entry.CanOpen(firebase.Uid), FindOrOpen, CloseManagedWidget,
             entry => savedLayout.FindPlacement(entry.Id)?.Window.AlwaysOnTop == true,
             entry => SetWindowOptions(ManagerTarget(entry), options => options with { AlwaysOnTop = !options.AlwaysOnTop }),

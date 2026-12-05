@@ -330,8 +330,11 @@ internal static partial class WidgetSessionChecks
                 Check(DesktopWorkspace.EntryPath(entry.Surface!.Value) == "/propig/desktop/menu?widget=" + entry.Id,
                     "Wrong authenticated document for " + entry.Id);
         }
-        Check(WidgetEntry.ToRestore(signedIn, FixtureUid).SequenceEqual(all) && !WidgetEntry.ToRestore(signedIn, "other").Any(),
+        Check(WidgetEntry.ToRestore(signedIn, FixtureUid).SequenceEqual(WidgetEntry.Listed) && !WidgetEntry.ToRestore(signedIn, "other").Any(),
             "New menu windows must restore only for the same account.");
+        Check(WidgetEntry.MainWindowScreenIds.All(id => WidgetEntry.ById(id) is { OpensInMainWindow: true }) &&
+            !WidgetEntry.ToRestore(signedIn, FixtureUid).Any(entry => entry.OpensInMainWindow),
+            "Saved layouts that name 대시보드·상점·안내 still read, and those screens reopen in the main window, not as widgets.");
         Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
             .SetEquals(["clock", "calendar", "market", "system", "dock", "mirabox", "mirabox-n4", "memo", "todo", "habit-daily"]),
             "Private menu windows must stay out of guest restore.");
@@ -1985,7 +1988,7 @@ internal static partial class WidgetSessionChecks
                 .Select(item => item.Tag).OfType<WidgetEntry>().ToArray();
             void Filter(string name) => filters.Single(button => Equals(button.Content, name)).IsChecked = true;
             Check(filters.Length == 3 && filters[0].IsChecked == true &&
-                filters.Select(button => (string)button.Content).SequenceEqual(["내 위젯", "바탕화면 위젯", "웹 도구"]),
+                filters.Select(button => (string)button.Content).SequenceEqual(["내 위젯", "바탕화면 위젯", "앱 창"]),
                 "My Widgets is the default of the three manager views.");
             Check(VisibleEntries().Select(entry => entry.Id).ToHashSet().SetEquals(account ? ["memo", "todo"] : ["clock", "calendar"]),
                 "An empty desktop suggests two widgets appropriate for the current account.");
@@ -1999,13 +2002,14 @@ internal static partial class WidgetSessionChecks
             var desktopEntries = VisibleEntries();
             Check(desktopEntries.Length > 0 && desktopEntries.All(entry => !entry.IsFullScreenTool),
                 "Desktop catalog only lists desktop widgets.");
-            Filter("웹 도구");
+            Filter("앱 창");
             var webEntries = VisibleEntries();
             Check(webEntries.Length > 0 && webEntries.All(entry => entry.IsFullScreenTool),
                 "Web tools are listed independently.");
             var listed = desktopEntries.Concat(webEntries).ToArray();
-            Check(listed.Length == WidgetEntry.All.Length && listed.ToHashSet().SetEquals(WidgetEntry.All),
-                "Every previously available widget is in one of the two catalogs.");
+            Check(listed.Length == WidgetEntry.Listed.Count() && listed.ToHashSet().SetEquals(WidgetEntry.Listed) &&
+                listed.All(entry => !entry.OpensInMainWindow),
+                "Every widget is in one of the two catalogs; main-window screens (대시보드·상점·안내) are not listed.");
             search.Text = "RAM";
             Check(VisibleEntries().Length == 0, "Search respects the web-tool view.");
             Filter("바탕화면 위젯");
@@ -2074,7 +2078,7 @@ internal static partial class WidgetSessionChecks
                 main.UpdateLayout();
                 Check(!manager.IsVisible && Visuals<WebView2>(main).Any(web => web.IsVisible),
                     "The dashboard must remain available as a secondary view.");
-                Press(Visuals<Button>(main).Single(button => button.IsVisible && Equals(button.Content, "PC 위젯")));
+                Press(Visuals<Button>(main).Single(button => button.IsVisible && Equals(button.Content, "위젯 관리")));
                 main.UpdateLayout();
                 Check(manager.IsVisible, "Returning from the dashboard must show the same widget manager.");
                 Filter("내 위젯");
