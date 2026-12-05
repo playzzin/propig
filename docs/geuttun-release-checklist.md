@@ -143,7 +143,7 @@ firebase deploy --only firestore:rules --project propig-63524
 
   | 설치된 그뚠뎃 | 되돌릴 Hosting | 결과 |
   | --- | --- | --- |
-  | 구버전(이번 출시 전 패키지) | `v0` 또는 구버전 호환을 검증한 버전 | 기존 경로(`/propig/desktop`, `/habit-tracker/desktop`)에서 로그인과 위젯 열기를 확인한다 |
+  | 구버전(이번 출시 전 패키지) | `v0` 또는 구버전 호환을 검증한 버전 | 메인 창(`/propig?windows=dashboard`)과 `/propig/desktop/memo`·`todo`·`pc-widgets`·`market`·`menu`에서 로그인과 위젯 열기를 확인한다. 예전 메인 창 주소 `/propig/desktop`, `/habit-tracker/desktop`은 이제 메인 창 주소로 넘긴다(Store 1.4.24는 두 주소를 쓰지 않는다) |
   | 새 패키지(A10a 후보 및 A10b 공개 배포) | `v1` 또는 새 패키지의 경로·브리지를 검증한 버전 | 브라우저 연결과 국내 증시 스냅샷을 확인한다 |
   | 구버전(이번 출시 전 패키지) | 새 Hosting(#172 이후) | 국내 증시 위젯의 **웹에서 보기**가 기본 브라우저에서 `/propig/market`을 연다. 그뚠웹은 국내 증시를 내렸으므로 대시보드(`/propig`)로 이동한다(위젯 자체와 `/propig/desktop/market`은 그대로). 새 패키지는 이 버튼이 없다 |
   | 새 패키지 | 습관 탭 메시지(`geuttun-habit-view`)가 없는 구 Hosting | 습관 창은 열리지만 통계·관리·설명서로 탭이 바뀌지 않는다. 새 Hosting으로 복구한다 |

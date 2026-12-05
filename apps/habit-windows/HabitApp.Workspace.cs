@@ -19,10 +19,10 @@ internal sealed partial class HabitApp
             return;
         }
 
+        // 메인 창 위쪽에는 자주 쓰는 동작만 둔다. 계정 삭제는 위젯 관리 아래쪽 계정 줄에 있다.
         var actions = new WrapPanel { Margin = new Thickness(12, 8, 6, 2) };
-        actions.Children.Add(Button("PC 위젯", () => { ShowManager(); return Task.CompletedTask; }, primary: true));
+        actions.Children.Add(Button("위젯 관리", () => { ShowManager(); return Task.CompletedTask; }, primary: true));
         actions.Children.Add(CreateWidgetsMenu());
-        actions.Children.Add(Button("계정 삭제", OpenAccountDeletion));
         AddAccountDeletionActions(actions, uid);
         openMenuWidget = Button("바탕화면 위젯으로 열기", () =>
         {
@@ -126,7 +126,11 @@ internal sealed partial class HabitApp
 
     private void UpdateMenuWidgetButtons()
     {
-        var entry = desktopWorkspace?.CurrentMenu;
+        // 지금 보는 화면을 바탕화면 위젯으로 띄울 수 있을 때만 두 버튼을 보여 준다(대시보드·상점에서는 숨김).
+        var entry = desktopWorkspace?.CurrentMenu is { OpensInMainWindow: false } current ? current : null;
+        var shown = entry == null ? Visibility.Collapsed : Visibility.Visible;
+        if (openMenuWidget != null) openMenuWidget.Visibility = shown;
+        if (configureMenuWidget != null) configureMenuWidget.Visibility = shown;
         if (openMenuWidget != null)
         {
             openMenuWidget.IsEnabled = entry != null;

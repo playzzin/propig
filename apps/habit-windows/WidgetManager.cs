@@ -46,9 +46,16 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         new("guide", "기기별 위젯 안내", DesktopSurface.Guide, "/propig/about"),
     ];
 
+    // 대시보드·상점·안내는 메인 창 왼쪽 메뉴에 있는 화면이라 따로 위젯 창을 띄우지 않는다. 예전 배치·프리셋·링크가
+    // 이 ID를 가리켜도 읽을 수 있도록 목록에는 남기고, 열면 메인 창을 보여 준다(HabitApp.OpenManagedWidget).
+    internal static readonly string[] MainWindowScreenIds = ["dashboard", "store", "guide"];
+    internal bool OpensInMainWindow => MainWindowScreenIds.Contains(Id);
+    /// <summary>위젯 관리·트레이·메뉴에 보이고 다시 열리는 창. 메인 창 화면은 빠진다.</summary>
+    internal static IEnumerable<WidgetEntry> Listed => All.Where(entry => !entry.OpensInMainWindow);
+
     internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
     internal bool IsFullScreenTool => UsesMenuPage;
-    internal string Category => IsFullScreenTool ? "전체 화면 도구"
+    internal string Category => IsFullScreenTool ? "앱 창 · 메모장, 할 일, 습관 같은 큰 화면"
         : Id is "todo" or "memo" ? "바탕화면 위젯 · 빠른 기록과 계획" : "바탕화면 위젯 · PC와 생활 정보";
 
     internal static string SearchText(string value) => string.Concat(value.Where(c => !char.IsWhiteSpace(c)));
@@ -168,7 +175,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal static IEnumerable<WidgetEntry> ToRestore(WidgetSelection choices, string? uid)
     {
         var saved = uid == null ? choices.GuestWidgets : choices.OpenWidgets.GetValueOrDefault(uid);
-        return All.Where(entry => entry.CanOpen(uid) && saved?.Contains(entry.Id) == true);
+        return Listed.Where(entry => entry.CanOpen(uid) && saved?.Contains(entry.Id) == true);
     }
 
     internal void SetOpen(WidgetSelection choices, string? uid, bool open)
@@ -186,7 +193,7 @@ internal sealed class WidgetManager : DockPanel
     private readonly Button add = new() { Content = "+ 위젯 추가" };
     private readonly RadioButton home = new() { Content = "내 위젯", GroupName = "WidgetView", IsChecked = true };
     private readonly RadioButton catalog = new() { Content = "바탕화면 위젯", GroupName = "WidgetView" };
-    private readonly RadioButton webTools = new() { Content = "웹 도구", GroupName = "WidgetView" };
+    private readonly RadioButton webTools = new() { Content = "앱 창", GroupName = "WidgetView" };
     private readonly CheckBox openOnly = new() { Content = "열린 위젯만", Style = (Style)Application.Current.FindResource("HabitOption") };
     private readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock empty = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(15) };
@@ -271,7 +278,7 @@ internal sealed class WidgetManager : DockPanel
             if (Window.GetWindow(this)?.IsActive == true && !closeNotice.IsMouseOver &&
                 !closeNotice.IsKeyboardFocusWithin && --noticeSecondsLeft <= 0) dismissNotice?.Invoke();
         };
-        AutomationProperties.SetName(list, "위젯과 전체 화면 도구");
+        AutomationProperties.SetName(list, "위젯과 앱 창");
         AutomationProperties.SetLiveSetting(desktopStatus, AutomationLiveSetting.Polite);
         desktopStatus.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
         list.ItemContainerStyle = (Style)FindResource("WidgetManagerRow");

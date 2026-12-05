@@ -1,23 +1,7 @@
-'use client';
+import { redirect } from 'next/navigation';
 
-import dynamic from 'next/dynamic';
-import { useState } from 'react';
-import { DesktopSession } from '@/components/desktop/DesktopSession';
-import type { HabitView } from '@/components/habits/HabitTrackerApp';
-
-const HabitTrackerApp = dynamic(() => import('@/components/habits/HabitTrackerApp'), {
-  ssr: false,
-  loading: () => <p role="status">습관 트래커를 불러오는 중</p>,
-});
-
+// 습관 트래커만 있던 예전 그뚠뎃 메인 창 주소다. 지금은 그뚠뎃 메인 창(/propig?windows=dashboard)에서
+// 습관 트래커를 자기 창으로 연다. 예전 링크로 들어와도 같은 메인 화면을 보여 준다.
 export default function HabitDesktopWorkspace() {
-  const [view, setView] = useState<HabitView>('daily');
-
-  return (
-    <DesktopSession>
-      {({ notifyHabitWrite }) => (
-        <HabitTrackerApp initialView={view} onViewChange={setView} onWorkspaceWrite={notifyHabitWrite} />
-      )}
-    </DesktopSession>
-  );
+  redirect('/propig?windows=dashboard');
 }
