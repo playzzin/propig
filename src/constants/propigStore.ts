@@ -3,6 +3,8 @@ import type { MenuItem } from '@/types/menu';
 export type PropigStoreAppId = 'memos' | 'habit' | 'bucket' | 'todo' | 'calculator' | 'pc-widgets' | 'market' | 'finance';
 export type PropigStoreAppStatus = 'available' | 'planned';
 export type PropigWidgetId = 'memo' | 'habit' | 'bucket' | 'todo' | 'market';
+/** 그뚠뎃 메인 창에서 고르면 여는 곳: 자기 앱 창(window) 또는 메인 창 안 화면(main). */
+export type PropigDesktopOpen = 'window' | 'main';
 
 export interface PropigStoreApp {
   id: PropigStoreAppId;
@@ -17,6 +19,11 @@ export interface PropigStoreApp {
   badge: string;
   status: PropigStoreAppStatus;
   widgetId?: PropigWidgetId;
+  /**
+   * 그뚠뎃 메인 창에서 열 때 'window'는 자기 앱 창으로 연다. 이때 `path`는 그뚠뎃(apps/habit-windows) `WidgetEntry.All`의
+   * MenuPath와 같아야 한다(src/lib/desktopAppWindows.ts).
+   */
+  desktopOpen: PropigDesktopOpen;
 }
 
 export const PROPIG_STORE_APPS: PropigStoreApp[] = [
@@ -33,6 +40,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'MEMO',
     status: 'available',
     widgetId: 'memo',
+    desktopOpen: 'window',
   },
   {
     id: 'habit',
@@ -47,6 +55,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'HABIT',
     status: 'available',
     widgetId: 'habit',
+    desktopOpen: 'window',
   },
   {
     id: 'bucket',
@@ -61,6 +70,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'GOAL',
     status: 'available',
     widgetId: 'bucket',
+    desktopOpen: 'main',
   },
   {
     id: 'todo',
@@ -75,6 +85,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'PLAN',
     status: 'available',
     widgetId: 'todo',
+    desktopOpen: 'window',
   },
   {
     id: 'calculator',
@@ -88,6 +99,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     color: '#f472b6',
     badge: 'CALC',
     status: 'available',
+    desktopOpen: 'window',
   },
   {
     id: 'pc-widgets',
@@ -101,6 +113,8 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     color: '#53c5bb',
     badge: 'PC',
     status: 'available',
+    // 메인 창의 PC 위젯 화면이 측정값과 각 바탕화면 위젯을 여는 버튼을 함께 보여 준다.
+    desktopOpen: 'main',
   },
   {
     id: 'market',
@@ -115,6 +129,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'KRX',
     status: 'available',
     widgetId: 'market',
+    desktopOpen: 'main',
   },
   {
     id: 'finance',
@@ -126,6 +141,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     color: '#a3e635',
     badge: 'SOON',
     status: 'planned',
+    desktopOpen: 'main',
   },
 ];
 
