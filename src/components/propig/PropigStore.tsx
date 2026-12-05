@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import styled, { css, keyframes } from 'styled-components';
 import { toast } from 'sonner';
-import { PROPIG_STORE_APPS, type PropigStoreApp, type PropigWidgetId } from '@/constants/propigStore';
+import { isPropigStoreAppOn, PROPIG_STORE_APPS, type PropigStoreApp, type PropigWidgetId } from '@/constants/propigStore';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePlainWebHost } from '@/hooks/usePlainWebHost';
 import { usePropigAppRegistry } from '@/hooks/usePropigAppRegistry';
@@ -49,7 +49,7 @@ export default function PropigStore({ onOpenDashboard, onOpenApp }: PropigStoreP
   const previewDialogRef = useRef<HTMLDialogElement>(null);
   const [previewAppId, setPreviewAppId] = useState<PropigStoreApp['id'] | null>(null);
   // 그뚠웹에서 내린 프로그램은 일반 브라우저에서만 숨긴다. 등록 정보는 그대로 두어 그뚠뎃·그뚠앱이 계속 쓴다.
-  const storeApps = useMemo(() => (plainWeb ? PROPIG_STORE_APPS.filter((app) => !app.retiredOnWeb) : PROPIG_STORE_APPS), [plainWeb]);
+  const storeApps = useMemo(() => (plainWeb ? PROPIG_STORE_APPS.filter((app) => isPropigStoreAppOn(app, 'web')) : PROPIG_STORE_APPS), [plainWeb]);
 
   const installedCount = useMemo(
     () => storeApps.filter((app) => app.status === 'available' && appRegistry.installedAppIdSet.has(app.id)).length,
@@ -416,9 +416,10 @@ function renderStoreCard(
           </StorePreviewButton>
         ) : null}
         {installed && app.path && onOpenApp ? (
+          // onOpenApp은 그뚠뎃 창에서만 넘어온다. 그뚠뎃은 자기 앱 창이 있는 프로그램을 그 창으로 연다.
           <StoreOpenButton type="button" onClick={() => onOpenApp(app.id)}>
             <ArrowUpRight size={14} />
-            {app.id === 'calculator' ? '웹에서 열기' : '열기'}
+            {app.desktopOpen === 'window' ? '창으로 열기' : '열기'}
           </StoreOpenButton>
         ) : installed && app.path ? (
           <StoreOpenLink href={app.path}>

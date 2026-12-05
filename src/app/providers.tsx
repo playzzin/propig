@@ -8,6 +8,7 @@ import { SystemProvider } from '@/contexts/SystemContext';
 import { MenuProvider } from '@/contexts/MenuContext';
 import { DesktopSession } from '@/components/desktop/DesktopSession';
 import { DesktopHabitWriteContext } from '@/components/desktop/DesktopHabitWriteContext';
+import { DesktopWindowLinks } from '@/components/desktop/DesktopWindowLinks';
 import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
 
 const subscribeToHost = () => () => {};
@@ -55,8 +56,11 @@ export function Providers({ children }: ProvidersProps) {
       <AuthProvider>
         {desktop ? (
           <DesktopSession fullPage>
-            {({ notifyHabitWrite }) => (
-              <DesktopHabitWriteContext.Provider value={notifyHabitWrite}>{content}</DesktopHabitWriteContext.Provider>
+            {({ notifyHabitWrite, openTarget }) => (
+              <DesktopHabitWriteContext.Provider value={notifyHabitWrite}>
+                <DesktopWindowLinks openTarget={openTarget} />
+                {content}
+              </DesktopHabitWriteContext.Provider>
             )}
           </DesktopSession>
         ) : content}

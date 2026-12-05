@@ -92,5 +92,5 @@ const expected = { order: ['market', 'memo', 'habit', 'bucket', 'todo'], hidden:
 // The web dashboard passes the widgets it does not show.
 const dashboard = fs.readFileSync('src/components/propig/PropigDashboard.tsx', 'utf8');
 assert.match(dashboard, /onClick=\{\(\) => resetWidgetLayout\(webRetiredWidgetIds\)\}/, 'reset button keeps web-retired widgets');
-assert.match(dashboard, /plainWeb \? PROPIG_STORE_APPS\.filter\(\(app\) => app\.retiredOnWeb\)/, 'only an ordinary browser keeps retired widgets out of the reset');
+assert.match(dashboard, /plainWeb \? PROPIG_STORE_APPS\.filter\(\(app\) => !isPropigStoreAppOn\(app, 'web'\)\)/, 'only an ordinary browser keeps retired widgets out of the reset');
 console.log('PASS dashboard reset button passes the web-retired widgets (ordinary browser only)');
