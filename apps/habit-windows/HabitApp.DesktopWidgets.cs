@@ -418,8 +418,17 @@ internal sealed partial class HabitApp
 
     private Menu CreateWidgetsMenu()
     {
-        var menu = new Menu { Background = Brushes.Transparent };
-        menu.Items.Add(CreateWidgetActions("위젯", Foreground));
+        // 메인 창 위쪽의 다른 버튼과 같은 높이·테두리로 보이게 한다(기본 메뉴 머리글은 글자만 떠 보인다).
+        var menu = new Menu { Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 6, 6) };
+        var widgets = CreateWidgetActions("위젯 ▾", Foreground);
+        widgets.Padding = new Thickness(10, 7, 10, 7);
+        widgets.MinHeight = 32;
+        widgets.FontSize = 12;
+        widgets.FontWeight = FontWeights.SemiBold;
+        widgets.BorderThickness = new Thickness(1);
+        widgets.SetResourceReference(Control.BorderBrushProperty, "HabitControlLine");
+        widgets.SetResourceReference(Control.BackgroundProperty, "GeuttunBrushChromeControlFill");
+        menu.Items.Add(widgets);
         return menu;
     }
 
