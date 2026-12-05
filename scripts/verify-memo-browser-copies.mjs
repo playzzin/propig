@@ -397,8 +397,6 @@ console.log('PASS desktop widget: a reset applied here or in another tab filters
 //     generation stays (screen and memo store), and the server never gets it twice. Each cell reports on its own; the
 //     check fails at the end when any cell failed.
 const matrixFailures = [];
-/** Cells and cases that keep develop's write behaviour (docs/memo-performance.md 4.7 follow-up). */
-const knownFollowUps = [];
 const SOURCES = ['server', 'cache', 'store', 'recovery', 'import', 'other tab'];
 const STATES = ['edit', 'create', 'pending'];
 const serverContents = () => [...server.entries()].filter(([key]) => key.startsWith('users/A/stickyNotes/')).map(([, data]) => data.content);
@@ -463,15 +461,11 @@ for (const source of SOURCES) {
         assert.ok(serverContents().filter(content => content === expected).length <= 1, `${label}: and reaches the server at most once`);
       }
       if (source === 'import') assert.ok(serverContents().filter(content => content === FRESH).length <= 1, `${label}: the copy is imported at most once`);
-      // Every memo document the page wrote is whole. One cell keeps develop's behaviour on purpose (write path as in
-      // develop, docs/memo-performance.md 4.7): a memo only in the memo store, edited before the server answered, is
-      // created from the edited fields alone, and the server is then no longer empty, so nothing imports it. Reported, not
-      // failed; a change of that cell is reported too.
+      // Every memo document the page wrote is whole (import x edit: the edit's write of the changed fields reaches the
+      // empty server before the import; 38c1128 left that document without its other fields).
       for (const [key, data] of server) {
         if (!key.startsWith('users/A/stickyNotes/')) continue;
-        const whole = data.x !== undefined && data.color !== undefined && data.createdAt !== undefined;
-        if (source === 'import' && state === 'edit') knownFollowUps.push(`matrix ${label}: ${key.split('/').pop()} ${whole ? 'is whole (follow-up cell changed)' : 'has only the edited fields'}`);
-        else assert.ok(whole, `${label}: ${key.split('/').pop()} is whole on the server`);
+        assert.ok(data.x !== undefined && data.color !== undefined && data.createdAt !== undefined, `${label}: ${key.split('/').pop()} is whole on the server`);
       }
       await tab.close();
       console.log(`PASS matrix ${label}`);
@@ -528,8 +522,8 @@ await switchedAccount.close();
 console.log('PASS account switch before the first answer: the import uploads only the confirmed account\'s own memo store');
 
 // 15. A memo only in the memo store (never on the server), edited before the server answered: the edit reaches the
-//     server once under the memo's own ID and stays on the screen. Whether the document is whole is develop's behaviour
-//     and is only reported (the write path is develop's; the fix is the 4.7 follow-up).
+//     server once under the memo's own ID, whole (the edit's own write carries the changed fields only; the document is
+//     completed from this browser's copy when the server answers), and stays on the screen.
 const FIELDS = ['content', 'x', 'y', 'w', 'h', 'zIndex', 'color', 'tags', 'isPinned', 'isArchived', 'createdAt'];
 for (const others of [false, true]) {
   reset();
@@ -549,16 +543,17 @@ for (const others of [false, true]) {
   assert.equal(saved.content, '첫 답 전 편집', `${where}: with the edit`);
   assert.equal([...server.keys()].filter(key => server.get(key).content === '첫 답 전 편집').length, 1, `${where}: one document`);
   assert.ok(JSON.stringify(local.api.notes).includes('첫 답 전 편집'), `${where}: the edit stays on the screen`);
-  const missing = FIELDS.filter(field => saved[field] === undefined);
-  knownFollowUps.push(`case 15, ${where}: ${missing.length ? 'the document lacks ' + missing.join(', ') : 'the document is whole'}`);
+  for (const field of FIELDS) assert.ok(saved[field] !== undefined, `${where}: the server document has ${field}`);
+  assert.equal(saved.color, 'sky', `${where}: the stored colour`);
+  assert.deepEqual(saved.tags, ['일'], `${where}: the stored tags`);
   await local.close();
 }
-console.log('PASS a memo only in the memo store, edited before the first answer, reaches the server once under its own ID');
+console.log('PASS a memo only in the memo store, edited before the first answer, reaches the server once, whole, under its own ID');
 
 // 16. Codex review of 42733a6 and 17b995c. (a) Another device holds a newer version (colour, tags, position): this
 //     page's body edit changes only the body (develop's patch write; 17b995c's whole first write had broken this).
-//     (b) The first write fails and the memo is edited again: the newest edit reaches the server and stays on the
-//         screen. Whether the document is whole is develop's behaviour, reported for the 4.7 follow-up.
+//     (b) The first write fails and the memo is edited again: the newest edit reaches the server, whole, and stays on
+//         the screen.
 reset();
 server.set(...serverNote({ ...note('n5', '다른 기기의 본문', 7), color: 'sky', tags: ['다른 기기'], x: 300, y: 310 }));
 storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [note('n5', '이 기기의 옛 본문', 1)] }));
@@ -592,10 +587,33 @@ const created = server.get('users/A/stickyNotes/n7');
 assert.ok(created, 'the memo reaches the server after the failure');
 assert.equal(created.content, '실패 뒤 다시 고친 편집', 'with the newest edit');
 assert.ok(JSON.stringify(failing.api.notes).includes('실패 뒤 다시 고친 편집'), 'the edit stays on the screen meanwhile');
-knownFollowUps.push(`case 16b: ${created.x === 44 && created.color === 'rose' && created.createdAt !== undefined ? 'the document is whole' : 'the document has only the edited fields'}`);
+assert.deepEqual([created.color, created.x, created.createdAt !== undefined, created.w], ['rose', 44, true, 280], 'whole');
 await failing.close();
-console.log('PASS a memo the listener has not seen: an existing document keeps the other device\'s fields; after a failed first write the newest edit reaches the server');
-for (const item of knownFollowUps) console.log(`KNOWN (develop's behaviour, docs/memo-performance.md 4.7 follow-up): ${item}`);
+console.log('PASS a memo the listener has not seen: an existing document keeps the other device\'s fields; after a failed first write the newest edit reaches the server whole');
+
+// 17. Codex review of 38c1128: the edit of a memo only in the memo store is made while the server does not answer
+//     (offline, or slow); it stays on the screen and in the memo store meanwhile. The page is then closed before any
+//     answer and opened again: the edit's write (the SDK keeps it) reaches the server, and the reopened page completes
+//     the memo when the server answers.
+reset();
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [{ ...note('n6', '이 기기에만 있는 메모', 5), color: 'lime', tags: ['보관'], x: 77, isPinned: true }] }));
+serverAnswers = false;
+const beforeReload = await openTab();
+await act(async () => { beforeReload.api.updateNote('n6', { content: '답 없는 동안 고친 메모' }); });
+await tick(); await tick();
+assert.ok(JSON.stringify(beforeReload.api.notes).includes('답 없는 동안 고친 메모'), 'the edit stays on the screen while the server does not answer');
+assert.ok(JSON.stringify(store()).includes('답 없는 동안 고친 메모'), 'and in the memo store');
+await beforeReload.close();
+serverAnswers = true;
+const afterReload = await openTab();
+await act(async () => { await drain(); });
+await tick(); await act(async () => { await drain(); });
+const reopened = server.get('users/A/stickyNotes/n6');
+assert.equal(reopened?.content, '답 없는 동안 고친 메모', 'after reopening, the edit is on the server');
+assert.deepEqual([reopened.color, reopened.tags, reopened.x, reopened.isPinned, reopened.createdAt !== undefined], ['lime', ['보관'], 77, true, true], 'whole');
+assert.ok(JSON.stringify(afterReload.api.notes).includes('답 없는 동안 고친 메모'), 'and on the reopened screen');
+await afterReload.close();
+console.log('PASS an edit made while the server does not answer stays, and after reopening the memo reaches the server whole');
 
 // ---------------------------------------------------------------- lists and documents
 const inventory = fs.readFileSync(path.join(root, 'docs/account-data-inventory.md'), 'utf8');
@@ -606,5 +624,5 @@ for (const [label, text] of [['inventory', inventory], ['privacy draft', privacy
   assert.ok(text.includes('로그아웃'), `${label}: when they are cleared`);
 }
 console.log('PASS both copies and when they go are in the inventory and the privacy draft');
-console.log('21 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
+console.log('22 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
 fs.rmSync(work, { recursive: true, force: true });

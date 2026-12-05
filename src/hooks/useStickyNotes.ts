@@ -648,6 +648,26 @@ export function useStickyNotes() {
         let didCancel = false;
         // Whether the server answered this listener once (see the memo listener below).
         let serverAnswered = false;
+        // Memo IDs this listener already completed from this browser's copy (completeFromLocal).
+        const completing = new Set<string>();
+
+        /** Writes the fields of [note] (this browser's copy) its server document lacks, or the whole memo if there is none. */
+        const completeFromLocal = (note: StickyNote) => serializeNoteWrite(currentUser.uid, note.id, async () => {
+            const uid = currentUser.uid;
+            if (didCancel || auth.currentUser?.uid !== uid || pendingDeletedNoteIdsRef.current.has(note.id)
+                || deletedNoteKeys.has(`${uid}/${note.id}`)) return;
+            const ref = doc(db, 'users', uid, 'stickyNotes', note.id);
+            await runTransaction(db, async (transaction) => {
+                if (auth.currentUser?.uid !== uid) throw new Error('계정이 변경되었습니다.');
+                const saved = await transaction.get(ref);
+                const whole: Record<string, unknown> = { ...toFirestoreStickyNote(note) };
+                if (!saved.exists()) { transaction.set(ref, whole); return; }
+                const data = saved.data() ?? {};
+                if ('createdAt' in data) return; // completed meanwhile (another tab)
+                const missing = Object.fromEntries(Object.entries(whole).filter(([key]) => !(key in data)));
+                if (Object.keys(missing).length > 0) transaction.update(ref, missing);
+            });
+        });
 
         const bootstrap = async () => {
             try {
@@ -670,12 +690,41 @@ export function useStickyNotes() {
                     // empty (or, once filtered, emptied) cache answer proves nothing, and memos of the generation made or
                     // edited here before the first answer must stay.
                     if (!snapshot.metadata.fromCache) serverAnswered = true;
+                    // A memo document without createdAt was made by a write of changed fields alone (every path that
+                    // creates a memo sets createdAt; an edit never does). This happens when this browser edits a memo
+                    // that only its memo store has before the import below runs: the import waits for the server's
+                    // answer, and the edit's write, queued in the SDK (offline too, and across a reload), reaches the
+                    // server first. The memo's other fields come from this browser's copy, read now (before the merge
+                    // below can replace it with the parser's defaults), and only fields the server document does not
+                    // have are written, so nothing another device saved is overwritten (completeFromLocal).
+                    let stored: StickyNote[] | null = null;
+                    const storedNotes = () => stored ??= readStoredNotes(window.localStorage.getItem(getStorageKey(uid)))
+                        .filter(note => inGeneration(note, generation));
+                    let completeDocuments = 0;
+                    // The fields each document made by an edit alone has: the shown memo keeps this browser's values
+                    // for the rest (the parser would fill them with defaults, and the memo store would keep those).
+                    const partial = new Map<string, Set<string>>();
+                    snapshot.forEach((document) => {
+                        const data = document.data() ?? {};
+                        if ('createdAt' in data) { completeDocuments += 1; return; }
+                        partial.set(document.id, new Set(Object.keys(data)));
+                        if (snapshot.metadata.fromCache || completing.has(document.id)) return;
+                        const note = storedNotes().find(item => item.id === document.id);
+                        if (!note) return;
+                        completing.add(document.id);
+                        void completeFromLocal(note).catch(() => {
+                            completing.delete(document.id);
+                            setStorageError('메모 일부를 서버에 저장하지 못했습니다.');
+                        });
+                    });
                     // Auto Import Logic (as before #198, plus the generation check): only into a list the server
-                    // confirmed empty, the memo store of this listener's account read now, its memos of the generation.
-                    if (snapshot.empty && !snapshot.metadata.fromCache && !didAutoImportRef.current[uid]) {
+                    // confirmed empty (documents made by such edits alone do not count: they are completed above), the
+                    // memo store of this listener's account read now, its memos of the generation the server does not list.
+                    if (completeDocuments === 0 && !snapshot.metadata.fromCache && !didAutoImportRef.current[uid]) {
                         didAutoImportRef.current[uid] = true;
-                        const importable = readStoredNotes(window.localStorage.getItem(getStorageKey(uid)))
-                            .filter(note => inGeneration(note, generation));
+                        const listed = new Set<string>();
+                        snapshot.forEach(document => { listed.add(document.id); });
+                        const importable = storedNotes().filter(note => !listed.has(note.id));
                         if (importable.length > 0) {
                             Promise.all(importable.map(async (note) => {
                                 // A memo last written after the reset keeps its ID, the one this page's own writes use, so
@@ -697,7 +746,16 @@ export function useStickyNotes() {
 
                     const notes = readStickyNotes(snapshot, generation);
                     const keepUnlisted = !serverAnswered;
-                    setNotes((currentNotes) => mergeSyncedNotes(currentNotes, notes, keepUnlisted));
+                    setNotes((currentNotes) => {
+                        const synced = partial.size === 0 ? notes : notes.map(note => {
+                            const fields = partial.get(note.id);
+                            const local = fields && currentNotes.find(item => item.id === note.id);
+                            if (!fields || !local) return note;
+                            const given = Object.fromEntries(Object.entries(note).filter(([key]) => key === 'id' || fields.has(key)));
+                            return { ...local, ...given } as StickyNote;
+                        });
+                        return mergeSyncedNotes(currentNotes, synced, keepUnlisted);
+                    });
                 }, (err) => {
                     console.error(err);
                     setStorageError('Firestore Connection Failed');

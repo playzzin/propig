@@ -340,20 +340,20 @@ try {
     await sdk.enableNetwork(db);
     // The server answered (the import, if any, ran) and every queued write is acknowledged.
     await until(() => tab.api.notes.some(note => note.id === 'n7' && note.content === '첫 답 전 편집'), 'the edit stays');
-    await onServer(uid, 'n7', data => data.content === '첫 답 전 편집');
+    await onServer(uid, 'n7', data => data.content === '첫 답 전 편집' && data.createdAt !== undefined);
     await tab.close();
     const check = device(uid);
     const docs = await sdk.getDocsFromServer(sdk.collection(check, 'users', uid, 'stickyNotes'));
     const where = others ? 'a server with other memos' : 'an empty server';
     const stored = docs.docs.find(item => item.id === 'n7')?.data();
     assert.ok(stored, `${where}: the memo is on the server under its own ID`);
-    assert.equal(stored.content, '첫 답 전 편집', `${where}: the edit on the server`);
-    // Whether the rest of the document is there is develop's write behaviour, reported for the follow-up
-    // (docs/memo-performance.md 4.7).
-    const lacking = ['x', 'y', 'w', 'h', 'zIndex', 'color', 'tags', 'isPinned', 'isArchived', 'createdAt'].filter(field => stored[field] === undefined);
-    console.log(`KNOWN (develop's behaviour, 4.7 follow-up): ${where}: ${lacking.length ? 'the document lacks ' + lacking.join(', ') : 'the document is whole'}`);
+    for (const [field, value] of Object.entries({ x: 30, y: 40, w: 300, h: 200, zIndex: 3, color: 'sky', isPinned: true, isArchived: false, content: '첫 답 전 편집' })) {
+      assert.deepEqual(stored[field], value, `${where}: ${field} on the server`);
+    }
+    assert.deepEqual(stored.tags, ['일'], `${where}: tags on the server`);
+    assert.ok(stored.createdAt !== undefined, `${where}: createdAt on the server`);
     assert.equal(docs.docs.filter(item => item.data().content === '첫 답 전 편집').length, 1, `${where}: one document`);
-    console.log(`PASS real SDK: a memo only in the memo store, edited before the first answer, reaches ${where} once under its own ID`);
+    console.log(`PASS real SDK: a memo only in the memo store, edited before the first answer, reaches ${where} once, whole, under its own ID`);
   }
 
   // ------------------------------------------------------------ the first write of a memo the listener has not seen (42733a6 review)
@@ -401,12 +401,42 @@ try {
     await act(async () => { tab.api.updateNote('n8', { content: '실패 뒤 다시 고친 편집' }); });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
     await sdk.enableNetwork(db);
-    const saved = await onServer(uid, 'n8', data => data.content === '실패 뒤 다시 고친 편집');
+    const saved = await onServer(uid, 'n8', data => data.content === '실패 뒤 다시 고친 편집' && data.createdAt !== undefined);
     assert.ok(tab.api.notes.some(note => note.id === 'n8' && note.content === '실패 뒤 다시 고친 편집'), 'the edit stayed on the screen');
     await tab.close();
-    const lacking = ['x', 'y', 'w', 'h', 'zIndex', 'color', 'tags', 'isPinned', 'isArchived', 'createdAt'].filter(field => saved[field] === undefined);
-    console.log(`KNOWN (develop's behaviour, 4.7 follow-up): after a failed first write ${lacking.length ? 'the document lacks ' + lacking.join(', ') : 'the document is whole'}`);
-    console.log('PASS real SDK: after a failed first write, the newest edit reaches the server and stays on the screen');
+    for (const [field, value] of Object.entries({ x: 44, y: 55, w: 300, h: 200, zIndex: 2, color: 'rose', isPinned: false, isArchived: false })) {
+      assert.deepEqual(saved[field], value, `${field} on the server after the failed first write`);
+    }
+    assert.deepEqual(saved.tags, ['일']);
+    console.log('PASS real SDK: after a failed first write, the newest edit reaches the server whole and stays on the screen');
+  }
+
+  // ------------------------------------------------------------ an edit made while the server does not answer, then a reload (38c1128 review)
+  {
+    const uid = 'listener-o';
+    storage.clear();
+    const row = { id: 'n6', content: '이 기기에만 있는 메모', x: 77, y: 88, w: 300, h: 200, zIndex: 4, color: 'lime', tags: ['보관'], isPinned: true, isArchived: false, createdAt: 5, updatedAt: 5 };
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [row] }));
+    const db = device(uid);
+    bench.user = { uid };
+    await sdk.disableNetwork(db); // the server does not answer
+    const first = await openTab(db);
+    await until(() => first.api.notes.some(note => note.id === 'n6'), 'the memo store\'s memo shows');
+    await act(async () => { first.api.updateNote('n6', { content: '답 없는 동안 고친 메모' }); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)); });
+    assert.ok(first.api.notes.some(note => note.content === '답 없는 동안 고친 메모'), 'the edit stays on the screen without an answer');
+    assert.ok((storage.get(`sticky_notes:v1:${uid}`) ?? '').includes('답 없는 동안 고친 메모'), 'and in the memo store');
+    await first.close(); // closed before any answer
+    await sdk.enableNetwork(db);
+    const second = await openTab(db); // the page opened again; the SDK still holds the edit's write
+    const saved = await onServer(uid, 'n6', data => data.content === '답 없는 동안 고친 메모' && data.createdAt !== undefined);
+    await until(() => second.api.notes.some(note => note.id === 'n6' && note.content === '답 없는 동안 고친 메모'), 'the reopened page shows the edit');
+    await second.close();
+    for (const [field, value] of Object.entries({ x: 77, y: 88, w: 300, h: 200, zIndex: 4, color: 'lime', isPinned: true, isArchived: false })) {
+      assert.deepEqual(saved[field], value, `${field} on the server after the reload`);
+    }
+    assert.deepEqual(saved.tags, ['보관']);
+    console.log('PASS real SDK: an edit made while the server does not answer stays; after a reload the memo reaches the server whole');
   }
 
   // ------------------------------------------------------------ two tabs, one signs out normally
@@ -433,7 +463,7 @@ try {
     await second.close();
     console.log('PASS real SDK: a normal sign-out in one tab keeps the other tab\'s waiting edit, which reaches the server');
   }
-  console.log('13 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
+  console.log('14 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
 } finally {
   await Promise.all(apps.map(app => deleteApp(app).catch(() => {})));
   emulator.kill();
