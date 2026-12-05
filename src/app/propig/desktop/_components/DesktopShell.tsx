@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useState } from 'react';
-import { ArrowRight, ExternalLink, House, LayoutTemplate, ShoppingBag } from 'lucide-react';
+import { AppWindow, ArrowRight, House, LayoutTemplate, ShoppingBag } from 'lucide-react';
 import type { HabitView } from '@/components/habits/HabitTrackerApp';
 import {
   getPropigStoreAppById,
@@ -97,7 +97,7 @@ export function DesktopShell({ onHabitWrite, onOpenWidget, onOpenWebApp }: Deskt
             >
               <AppIcon app={app} />
               <span>{app.title}</span>
-              {isWebApp(app.id) ? <ExternalLink className={styles.external} size={13} aria-label="브라우저에서 열기" /> : null}
+              {isWebApp(app.id) ? <AppWindow className={styles.external} size={13} aria-label="창으로 열기" /> : null}
             </button>
           ))}
           {habitShortcut ? (
@@ -141,9 +141,10 @@ export function DesktopShell({ onHabitWrite, onOpenWidget, onOpenWebApp }: Deskt
                       <h2>{app.title}</h2>
                       <p>{app.summary}</p>
                       <div className={styles.cardActions}>
-                        <button type="button" className={styles.actionButton} aria-label={`${app.title} ${isWebApp(app.id) ? '웹에서 열기' : '열기'}`} onClick={() => openApp(app.id)}>
-                          {isWebApp(app.id) ? '웹에서 열기' : '열기'}
-                          {isWebApp(app.id) ? <ExternalLink size={14} aria-hidden="true" /> : <ArrowRight size={14} aria-hidden="true" />}
+                        {/* 계산기·PC 위젯은 그뚠뎃이 자기 창으로 연다(브라우저가 아니다). */}
+                        <button type="button" className={styles.actionButton} aria-label={`${app.title} ${isWebApp(app.id) ? '창으로 열기' : '열기'}`} onClick={() => openApp(app.id)}>
+                          {isWebApp(app.id) ? '창으로 열기' : '열기'}
+                          {isWebApp(app.id) ? <AppWindow size={14} aria-hidden="true" /> : <ArrowRight size={14} aria-hidden="true" />}
                         </button>
                         {widget ? (
                           <button type="button" className={styles.actionButton} aria-label={`${WIDGET_LABELS[widget]} 열기`} onClick={() => onOpenWidget(widget)}>

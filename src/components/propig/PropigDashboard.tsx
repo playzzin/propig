@@ -56,6 +56,7 @@ import styled, { keyframes } from 'styled-components';
 import { toast } from 'sonner';
 import {
   getPropigStoreAppById,
+  isPropigStoreAppOn,
   PROPIG_STORE_APPS,
   PROPIG_WIDGET_IDS,
   type PropigWidgetId,
@@ -963,7 +964,7 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
   const plainWeb = usePlainWebHost();
   // Widgets this host does not show keep their place and hidden state when the layout is reset here.
   const webRetiredWidgetIds = useMemo(
-    () => (plainWeb ? PROPIG_STORE_APPS.filter((app) => app.retiredOnWeb).flatMap((app) => (app.widgetId ? [app.widgetId] : [])) : []),
+    () => (plainWeb ? PROPIG_STORE_APPS.filter((app) => !isPropigStoreAppOn(app, 'web')).flatMap((app) => (app.widgetId ? [app.widgetId] : [])) : []),
     [plainWeb],
   );
   const installedWidgetIds = useMemo(
@@ -971,7 +972,7 @@ function PropigDashboardSession({ onOpenRoute }: DashboardProps) {
       new Set(
         appRegistry.installedAppIds
           .map(getPropigStoreAppById)
-          .filter((app) => !(plainWeb && app?.retiredOnWeb))
+          .filter((app) => !(plainWeb && app && !isPropigStoreAppOn(app, 'web')))
           .map((app) => app?.widgetId)
           .filter((widgetId): widgetId is WidgetId => Boolean(widgetId)),
       ),

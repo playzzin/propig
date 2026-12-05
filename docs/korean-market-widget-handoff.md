@@ -2,7 +2,7 @@
 
 ## 사용 경로
 
-- 그뚠웹(일반 브라우저)은 국내 증시를 더 이상 제공하지 않는다. 상점·좌측 메뉴·대시보드·PC 위젯 탭에서 숨기고 `/propig/market`은 `/propig`로 보낸다. 계정의 등록 정보(`registration.installedAppIds`의 `market`)와 위젯 배치(`dashboardLayout`)는 지우지 않는다(`retiredOnWeb`, `usePlainWebHost`).
+- 그뚠웹(일반 브라우저)은 국내 증시를 더 이상 제공하지 않는다. 상점·좌측 메뉴·대시보드·PC 위젯 탭에서 숨기고 `/propig/market`은 `/propig`로 보낸다. 계정의 등록 정보(`registration.installedAppIds`의 `market`)와 위젯 배치(`dashboardLayout`)는 지우지 않는다(`surfaces`에 `'web'` 없음, `usePlainWebHost`).
 - 그뚠뎃 대시보드와 그뚠앱에서는 **상점 → 국내 증시 → 등록**으로 대시보드에 주식 위젯을 추가하고, **PC 위젯 → 국내 증시**나 `/propig/market`(그뚠앱 관심 종목 위젯이 여는 화면)에서 종목을 조회한다.
 - 그뚠뎃 본창의 국내 증시 카드에서 검색과 차트를 사용한다. **바탕화면에 띄우기**를 누르면 독립 위젯이 열린다. 바탕화면 창의 위치와 크기는 Windows PC별로 저장한다.
 - 공공데이터포털에서 지수시세정보와 주식시세정보 이용을 신청한다. 두 항목의 승인이 끝나면 본인의 서비스 키를 **공공데이터포털 인증키**에 입력하고 **연결**을 누른다. [지수시세정보](https://www.data.go.kr/data/15094807/openapi.do) · [주식시세정보](https://www.data.go.kr/data/15094808/openapi.do)
