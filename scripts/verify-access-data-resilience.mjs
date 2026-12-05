@@ -42,14 +42,11 @@ assert.doesNotMatch(functionsAdminCheck, /Invalid auth token\. Detail:/);
 assert.doesNotMatch(stickyNotes, /withConverter\(stickyNoteConverter\)/);
 assert.doesNotMatch(stickyNotes, /throw new Error\(["']Invalid Note Data["']\)/);
 assert.match(stickyNotes, /parseFirestoreStickyNote[\s\S]*return null;/);
-// The memo store is validated when it loads; the one-time import reads this account's store then and uploads only rows
-// that pass the memo schema one by one (readStoredNotes) and belong to the generation (Codex review of 4809ff1).
+// The memo store is validated when it loads; the one-time import is develop's (the memo store's validated list read
+// then), plus the generation check: memos from before a 그뚠 reset never go up.
 assert.match(stickyNotes, /StickyNotesLocalStateV1Schema\.safeParse\(parsedJson\)/);
-assert.match(stickyNotes, /const storedNotes = \(\) => stored \?\?= readStoredNotes\(window\.localStorage\.getItem\(getStorageKey\(uid\)\)\)\s*\.filter\(note => inGeneration\(note, generation\)\)/);
-assert.match(stickyNotes, /const importable = ownPartialsOnly \? storedNotes\(\)\.filter\(note => !partial\.has\(note\.id\)\) : \[\];/);
-// Last safety net: a memo of the generation the server never listed goes to the recovery copy before it leaves the list.
-assert.match(stickyNotes, /keepUnsentCopy\(uid, getStorageKey\(uid\), unsent\);/);
-assert.match(stickyNotes, /const note = StickyNoteSchema\.safeParse\(row\);/);
+assert.match(stickyNotes, /StickyNotesLocalStateV1Schema\.safeParse\(JSON\.parse\(rawLocal\)\)/);
+assert.match(stickyNotes, /parsedLocal\.data\.notes\.filter\(note => inGeneration\(note, generation\)\)/);
 // Invalid documents are skipped and valid ones kept; documents of another 그뚠 reset generation are left out too
 // (inGeneration, docs/memo-performance.md 0.1).
 assert.match(stickyNotes, /function readStickyNotes\(snapshot: QuerySnapshot, generation: number \| null\)[\s\S]*?if \(note && inGeneration\(note, generation\)\) notes\.push\(note\);[\s\S]*?return notes;/);
