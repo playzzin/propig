@@ -42,7 +42,9 @@ assert.doesNotMatch(functionsAdminCheck, /Invalid auth token\. Detail:/);
 assert.doesNotMatch(stickyNotes, /withConverter\(stickyNoteConverter\)/);
 assert.doesNotMatch(stickyNotes, /throw new Error\(["']Invalid Note Data["']\)/);
 assert.match(stickyNotes, /parseFirestoreStickyNote[\s\S]*return null;/);
-assert.match(stickyNotes, /StickyNotesLocalStateV1Schema\.safeParse\(JSON\.parse\(rawLocal\)\)/);
+// The memo store is validated when it loads; the one-time import uploads only that validated list (importCandidatesRef).
+assert.match(stickyNotes, /StickyNotesLocalStateV1Schema\.safeParse\(parsedJson\)/);
+assert.match(stickyNotes, /const importable = importCandidatesRef\.current\s*\.filter\(/);
 // Invalid documents are skipped and valid ones kept; documents of another 그뚠 reset generation are left out too
 // (inGeneration, docs/memo-performance.md 0.1).
 assert.match(stickyNotes, /function readStickyNotes\(snapshot: QuerySnapshot, generation: number \| null\)[\s\S]*?if \(note && inGeneration\(note, generation\)\) notes\.push\(note\);[\s\S]*?return notes;/);

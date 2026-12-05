@@ -279,6 +279,39 @@ try {
   }
   console.log('PASS real SDK: the desktop widget subscription drops older memos at once on a reset applied here or in another tab, offline');
 
+  // ------------------------------------------------------------ another tab saves while this page holds and rewrites (02f3ce8 review)
+  {
+    const uid = 'listener-j';
+    storage.clear();
+    storage.set(seenKey(uid), String(GEN));
+    const row = (id, content, gen) => ({ id, content, x: 1, y: 1, w: 1, h: 1, zIndex: 1, color: 'sun', tags: [], isPinned: false, isArchived: false, createdAt: 1, updatedAt: 1, geuttunGen: gen });
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [row('n0', '리셋 전 메모', 0), row('n9', '리셋 뒤 메모', GEN)] }));
+    const otherTabsSave = JSON.stringify({ version: 1, notes: [row('n9', '다른 탭의 새 편집', GEN)] });
+    const db = device(uid);
+    await write(db, uid, 'n9', memo('리셋 뒤 메모', 9, GEN));
+    bench.user = { uid };
+    const setItem = globalThis.localStorage.setItem;
+    let raced = false;
+    const storeWrites = [];
+    globalThis.localStorage.setItem = (key, value) => {
+      setItem(key, value);
+      if (key === `sticky_notes:v1:${uid}`) storeWrites.push(JSON.parse(value).notes);
+      if (!raced && key.startsWith('geuttun-held:v2:')) { raced = true; storage.set(`sticky_notes:v1:${uid}`, otherTabsSave); }
+    };
+    await sdk.disableNetwork(db); // no server answer while the page loads
+    const tab = await openTab(db);
+    await until(() => raced, 'the other tab saved during the hold');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    globalThis.localStorage.setItem = setItem;
+    // The rewrite never writes this page's stale copy (updatedAt 1) over the other tab's save. (Later, the SDK's own
+    // answer with the server's version replaces it as any sync does.)
+    assert.ok(!storeWrites.some(notes => notes.some(note => note.id === 'n9' && note.updatedAt === 1)),
+      'the hold and rewrite never write the stale copy over the other tab\'s save');
+    await sdk.enableNetwork(db);
+    await tab.close();
+    console.log('PASS real SDK: another tab\'s save during the hold and rewrite stays');
+  }
+
   // ------------------------------------------------------------ two tabs, one signs out normally
   {
     const uid = 'listener-b';
@@ -303,7 +336,7 @@ try {
     await second.close();
     console.log('PASS real SDK: a normal sign-out in one tab keeps the other tab\'s waiting edit, which reaches the server');
   }
-  console.log('8 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
+  console.log('9 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
 } finally {
   await Promise.all(apps.map(app => deleteApp(app).catch(() => {})));
   emulator.kill();

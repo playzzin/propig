@@ -28,13 +28,14 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'propig-memo-copies-'));
 const storage = new Map();
 const storeWrites = []; // every localStorage value written, in order
+const memoStoreWrites = []; // every value written to the memo store key itself (not held or recovery copies)
 let timers = new Map(), nextTimer = 0;
 const storageListeners = new Set(); // 'storage' listeners of the open tabs (another tab's localStorage write)
 let failSeenWrites = false;         // the applied generation cannot be recorded (quota, blocked storage)
 globalThis.window = {
   localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => {
     if (failSeenWrites && k.startsWith('geuttun-reset-seen:')) throw new Error('quota');
-    storeWrites.push(String(v)); storage.set(k, String(v));
+    storeWrites.push(String(v)); if (k === 'sticky_notes:v1:A') memoStoreWrites.push(String(v)); storage.set(k, String(v));
   }, removeItem: k => storage.delete(k) },
   setTimeout: fn => { timers.set(++nextTimer, fn); return nextTimer; }, clearTimeout: id => timers.delete(id),
   addEventListener(type, listener) { if (type === 'storage') storageListeners.add(listener); },
@@ -86,6 +87,8 @@ globalThis.__copies = {
   },
   async setDoc(target, data, options) {
     serverWrites.push(target);
+    // Like the app's write wrapper (src/lib/geuttunFirestore.ts): memo writes carry the generation the browser applied.
+    if (/^users\/[^/]+\/stickyNotes\//.test(target)) data = { ...data, geuttunGen: Number(storage.get('geuttun-reset-seen:v1:' + target.split('/')[1]) ?? 0) };
     server.set(target, options?.merge ? { ...server.get(target), ...data } : data);
     notifyAll();
   },
@@ -376,9 +379,112 @@ for (const how of ['this tab', 'another tab']) {
   stop();
 }
 const widgetSource = fs.readFileSync(path.join(root, 'src/app/propig/desktop/_components/DesktopMemoWidget.tsx'), 'utf8');
-assert.match(widgetSource, /watchMemoGeneration\(uid, \(\) => setSelection\(current => \(current && !current\.creation \? null : current\)\)\)/,
-  'an open editor of an existing memo closes when a newer reset is learnt or applied');
+assert.match(widgetSource, /watchMemoGeneration\(uid, \(\) => \{\s*setResetClosed\(\{ selection: chosenRef\.current \}\);\s*setSelection\(null\);/,
+  'every open editor closes when a newer reset is learnt or applied (verify-desktop-local-memo covers embedded, detached and new)');
 console.log('PASS desktop widget: a reset applied here or in another tab filters its list at once and closes the open editor');
+
+// 12. Codex review of 02f3ce8: every list source × every edit state while a reset is involved (docs/memo-performance.md
+//     0.1 matrix). In every cell: no memo from before the reset is shown or stored, the edit made in the current
+//     generation stays (screen and memo store), and the server never gets it twice. Each cell reports on its own; the
+//     check fails at the end when any cell failed.
+const matrixFailures = [];
+const SOURCES = ['server', 'cache', 'store', 'recovery', 'import', 'other tab'];
+const STATES = ['edit', 'create', 'pending'];
+const serverContents = () => [...server.entries()].filter(([key]) => key.startsWith('users/A/stickyNotes/')).map(([, data]) => data.content);
+for (const source of SOURCES) {
+  for (const state of STATES) {
+    const label = `${source} × ${state}`;
+    try {
+      reset(); storeWrites.length = 0; memoStoreWrites.length = 0;
+      const OLD = '리셋 전 메모', FRESH = '리셋 뒤 메모';
+      if (source !== 'other tab') storage.set(seenKey, String(GEN));
+      if (source === 'server') { server.set(...old('n0', OLD)); server.set(...fresh('n9', FRESH)); }
+      else if (source !== 'import' && source !== 'other tab') server.set(...fresh('n9', FRESH));
+      if (source === 'cache') deviceCache.set(currentTab + 1, new Map([old('n0', OLD)]));
+      const stored = source === 'other tab' ? [note('n0', OLD, 1, 0)] : source === 'server' || source === 'cache' ? [note('n9', FRESH, 9, GEN)]
+        : [note('n0', OLD, 1, 0), note('n9', FRESH, 9, GEN)];
+      if (source === 'recovery') stored.push({ ...note('bad', '읽을 수 없는 행'), unexpected: true });
+      storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: stored }));
+      if (source === 'other tab') server.set(...old('n0', OLD));
+      serverAnswers = source === 'other tab';
+      const tab = await openTab();
+      let since = 0; // history index from which nothing older may show
+      if (source === 'other tab') {
+        // The reset is applied by another tab now; the server already holds the new generation.
+        server.delete('users/A/stickyNotes/n0'); server.set(...fresh('n9', FRESH));
+        serverAnswers = false;
+        storage.set(seenKey, String(GEN));
+        await otherTabWrote(seenKey);
+        since = tab.shown.length; storeWrites.length = 0; memoStoreWrites.length = 0;
+        assert.ok(!JSON.stringify(tab.api.notes).includes(OLD), `${label}: the older list drops at once`);
+      }
+      // Memos of the generation in the memo store stay until the server answers (a cache answer, empty or emptied by the
+      // generation check, proves nothing).
+      if (source !== 'other tab' && stored.some(n => n.geuttunGen === GEN)) {
+        assert.ok(JSON.stringify(tab.api.notes).includes(FRESH), `${label}: the memo store's memo of the generation stays before the server answers`);
+      }
+      // The edit state, before the server's first answer under the generation.
+      let expected = null;
+      if (state === 'edit' || state === 'pending') {
+        const target = tab.api.notes.find(n => n.id === 'n9') ? 'n9' : null;
+        if (target) {
+          expected = state === 'edit' ? '고친 메모' : '저장 대기 중인 편집';
+          await act(async () => { tab.api.updateNote(target, { content: expected }); });
+          if (state === 'edit') await tick(); // its write went out
+        }
+      } else {
+        expected = '새로 만든 메모';
+        await act(async () => { const id = tab.api.createNote(); tab.api.updateNote(id, { content: expected }); });
+      }
+      // The server answers.
+      serverAnswers = true;
+      await act(async () => { notifyAll(); await drain(); });
+      for (const listener of [...listeners]) if (!isDocPath(listener.target)) { listener.last = null; }
+      await act(async () => { notifyAll(); await drain(); });
+      await tick(); await act(async () => { await drain(); });
+      const shownAfter = tab.shown.slice(since);
+      assert.ok(!shownAfter.some(list => list.includes(OLD)), `${label}: the older memo never shows`);
+      assert.ok(!memoStoreWrites.some(value => value.includes(OLD)), `${label}: nor is it written to the memo store`);
+      assert.ok(!serverContents().includes(OLD) || source === 'server', `${label}: nor uploaded`);
+      if (expected) {
+        assert.ok(JSON.stringify(tab.api.notes).includes(expected), `${label}: the current edit stays on the screen`);
+        assert.ok(JSON.stringify(store()).includes(expected), `${label}: and in the memo store`);
+        assert.ok(serverContents().filter(content => content === expected).length <= 1, `${label}: and reaches the server at most once`);
+      }
+      if (source === 'import') assert.ok(serverContents().filter(content => content === FRESH).length <= 1, `${label}: the copy is imported at most once`);
+      await tab.close();
+      console.log(`PASS matrix ${label}`);
+    } catch (error) {
+      matrixFailures.push(label);
+      console.log(`FAIL matrix ${label}: ${String(error.message).split('\n')[0]}`);
+      listeners.clear();
+    }
+  }
+}
+assert.deepEqual(matrixFailures, [], 'every cell of the reset matrix holds');
+console.log('PASS reset matrix: 6 list sources × 3 edit states');
+
+// 13. Codex review of 02f3ce8: while this page holds an older copy and rewrites the memo store, another tab saves its
+//     edit of the current generation. That save stays: the rewrite only replaces the value that was held.
+reset();
+storage.set(seenKey, String(GEN));
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [note('n0', '리셋 전 메모', 1, 0), note('n9', '리셋 뒤 메모', 9, GEN)] }));
+server.set(...fresh('n9', '리셋 뒤 메모'));
+const otherTabsSave = JSON.stringify({ version: 1, notes: [note('n9', '다른 탭의 새 편집', 10, GEN)] });
+const plainSetItem = window.localStorage.setItem;
+let raced = false;
+window.localStorage.setItem = (key, value) => {
+  plainSetItem(key, value);
+  // Right after the older copy is held, the other tab writes its save.
+  if (!raced && key.startsWith('geuttun-held:v2:')) { raced = true; storage.set('sticky_notes:v1:A', otherTabsSave); }
+};
+serverAnswers = false;
+const racing = await openTab();
+window.localStorage.setItem = plainSetItem;
+assert.ok(raced, 'the other tab saved during the hold');
+assert.equal(storage.get('sticky_notes:v1:A'), otherTabsSave, 'the other tab\'s save of the current generation stays in the memo store');
+await racing.close();
+console.log('PASS another tab\'s save during the hold and rewrite stays');
 
 // ---------------------------------------------------------------- lists and documents
 const inventory = fs.readFileSync(path.join(root, 'docs/account-data-inventory.md'), 'utf8');
@@ -389,5 +495,5 @@ for (const [label, text] of [['inventory', inventory], ['privacy draft', privacy
   assert.ok(text.includes('로그아웃'), `${label}: when they are cleared`);
 }
 console.log('PASS both copies and when they go are in the inventory and the privacy draft');
-console.log('16 memo browser copy checks PASS; real hook + esbuild, in-memory Firestore and storage, no remote access.');
+console.log('18 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
 fs.rmSync(work, { recursive: true, force: true });

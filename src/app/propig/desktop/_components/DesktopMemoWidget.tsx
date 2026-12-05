@@ -265,12 +265,20 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
     };
   }, [local, localAuthenticated, uid, loadAttempt]);
 
-  // A newer 그뚠 reset learnt or applied (this tab or another): the list is filtered again by subscribeStickyNotes, and an
-  // open editor of an existing memo closes at once, since that memo is from before the reset (docs/memo-performance.md
-  // 0.1). A new memo being written is of the current generation and stays.
+  // A newer 그뚠 reset learnt or applied (this tab or another): the list is filtered again by subscribeStickyNotes, and any
+  // editor opened before it closes at once (docs/memo-performance.md 0.1): an existing memo is from before the reset, and
+  // a new memo was started under the older generation too. Embedded editors close to the list; a detached editor
+  // window shows that it was closed instead of the older text. What only this device had (drafts, journal rows) stays
+  // where the reset keeps it (held, asked about).
+  // The selection the reset closed (null: the list was showing), or undefined: nothing closed.
+  const [resetClosed, setResetClosed] = useState<{ selection: Selection | null } | undefined>(undefined);
+  const chosenRef = useRef<Selection | null>(null);
   useEffect(() => {
     if (!uid) return;
-    return watchMemoGeneration(uid, () => setSelection(current => (current && !current.creation ? null : current)));
+    return watchMemoGeneration(uid, () => {
+      setResetClosed({ selection: chosenRef.current });
+      setSelection(null);
+    });
   }, [uid]);
 
   useEffect(() => {
@@ -326,11 +334,16 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
     </button>
   </div> : null;
   const choose = useCallback((next: Selection) => {
+    setResetClosed(undefined);
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (openNote && isDesktopMemoId(next.id)) openNote(next);
     else setSelection(next);
   }, [openNote]);
   const chosen = detached ?? selection;
+  chosenRef.current = chosen;
+  const resetNotice = resetClosed !== undefined ? <p className={styles.message} role="status">
+    그뚠 데이터가 지워져 편집 중이던 메모를 닫았어요. 이 기기에만 있던 내용은 보관돼요.
+  </p> : null;
   const newNote = useCallback(() => {
     if (ready) choose({ id: startStickyNoteText(local ? (rows ?? []).map(row => row.note) : snapshot.notes).id, creation: true });
   }, [choose, local, ready, rows, snapshot.notes]);
@@ -412,6 +425,14 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
 
   const selectedNote = chosen ? source.find(note => note.id === chosen.id) : undefined;
   const savedDraft = chosen ? drafts.get(chosen.id) : undefined;
+  if (detached && resetClosed?.selection === detached) return <main className={widgetClass} aria-label="메모 위젯">
+    <header className={styles.heading}>
+      <button className={styles.secondary} type="button" onClick={openList}>
+        <ArrowLeft size={16} aria-hidden="true" /> 메모 목록
+      </button>
+    </header>
+    {resetNotice}
+  </main>;
   if (chosen) {
     if (local) return <main className={widgetClass} aria-label="메모 위젯">
       {ready ? <LocalMemoEditor key={chosen.id} uid={uid} selection={chosen} rows={rows ?? []}
@@ -459,6 +480,7 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
     <main className={widgetClass} aria-label="메모 위젯">
       <header className={styles.heading}>
         <h1 data-memo-heading={showArchive ? 'archive' : 'list'}>{showArchive ? '보관함' : '메모'}</h1>
+        {resetNotice}
         <button className={styles.primary} type="button" ref={newButton} disabled={!ready}
           aria-keyshortcuts="Control+N" onClick={newNote}>
           <Plus size={17} aria-hidden="true" /> 새 메모
