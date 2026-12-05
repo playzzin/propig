@@ -339,6 +339,7 @@ export function useStickyNotes() {
     const serverKnownRef = useRef<{ uid: string | null; ids: Set<string> }>({ uid: null, ids: new Set() });
 
     const notesRef = useRef<StickyNote[]>([]);
+    const notesOwnerRef = useRef<string | null>(null);
     const pendingFirestoreWritesRef = useRef<Map<string, Record<string, unknown>>>(new Map());
     const inFlightFirestoreWritesRef = useRef<Set<string>>(new Set());
     const pendingDeletedNoteIdsRef = useRef<Set<string>>(new Set());
@@ -423,7 +424,6 @@ export function useStickyNotes() {
         };
     }, [currentUser?.uid, clearPendingWrites, flushFirestoreWrites]);
 
-    const notesOwnerRef = useRef<string | null>(null);
     const recoveryBlockedRef = useRef<string | null>(null);
     const setNotes = useCallback((action: StickyNote[] | ((prev: StickyNote[]) => StickyNote[])) => {
         if (getStorageKey(auth.currentUser?.uid ?? null) !== storageKey) return;
