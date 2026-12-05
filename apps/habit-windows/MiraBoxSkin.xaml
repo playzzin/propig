@@ -125,7 +125,14 @@
         <Grid Grid.Row="2" Margin="0,1">
             <Grid.RowDefinitions><RowDefinition/><RowDefinition x:Name="KnobRow" Height="0"/></Grid.RowDefinitions>
             <UniformGrid x:Name="Keys" Columns="8" Rows="4" AutomationProperties.Name="선택한 페이지 키 배치"/>
-            <UniformGrid x:Name="Knobs" Grid.Row="1" Columns="4" Rows="1" Visibility="Collapsed" AutomationProperties.Name="노브"/>
+            <Grid x:Name="TouchStrip" Grid.Row="1" Background="Transparent" Visibility="Collapsed"
+                  AutomationProperties.AutomationId="mira-n4-touchbar" AutomationProperties.Name="N4 터치바">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                <Border Margin="3,0" CornerRadius="4" Background="#34283F4F">
+                    <TextBlock x:Name="SwipeLabel" FontSize="10" Foreground="#BBDAE4" TextAlignment="Center"/>
+                </Border>
+                <UniformGrid x:Name="Knobs" Grid.Row="1" Columns="4" Rows="1" AutomationProperties.Name="노브"/>
+            </Grid>
         </Grid>
         <Grid Grid.Row="3" Margin="3,3,2,1">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

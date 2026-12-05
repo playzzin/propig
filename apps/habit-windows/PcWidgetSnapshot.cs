@@ -25,6 +25,7 @@ internal sealed record PcLocalMiraStatus(string? Codex, string? GitHub, string? 
 internal sealed record PcLocalMiraPage(string Id, int Number);
 internal sealed record PcLocalMiraProfile(string Id, string? Title, string PreferredPageId, PcLocalMiraPage[] Pages);
 internal sealed record PcLocalMiraLocation(string ProfileId, string PageId);
+internal sealed record PcLocalMiraSwipe(string Mode, string? Revision);
 internal sealed record PcLocalMiraMonitor(string Id, string Label);
 internal sealed record PcLocalMiraSettings(bool SyncDevice, string? MonitorId, PcLocalMiraMonitor[] Monitors, string? EffectiveMonitorId = null);
 internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage, long? LayoutId, string? ProfileTitle, PcLocalMiraKey[] Slots,
@@ -33,6 +34,7 @@ internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage
     public string Model { get; init; } = "xl";
     public string? UnavailableReason { get; init; }
     public string? SyncRevision { get; init; }
+    public PcLocalMiraSwipe? Swipe { get; init; }
     public PcLocalMiraSettings? Settings { get; init; }
     public PcLocalMiraStatus? Status { get; init; }
 }

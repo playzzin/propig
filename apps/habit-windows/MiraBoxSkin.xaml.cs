@@ -23,8 +23,8 @@ internal partial class MiraBoxSkin : UserControl
         if (family != MiraBoxFamily.N4) return;
         Keys.Columns = 5;
         Keys.Rows = 2;
-        Knobs.Visibility = Visibility.Visible;
-        KnobRow.Height = new GridLength(.34, GridUnitType.Star);
+        TouchStrip.Visibility = Visibility.Visible;
+        KnobRow.Height = new GridLength(.45, GridUnitType.Star);
     }
 
     private void FitChrome(Size viewport)
