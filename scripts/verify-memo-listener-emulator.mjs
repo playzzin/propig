@@ -312,6 +312,39 @@ try {
     console.log('PASS real SDK: another tab\'s save during the hold and rewrite stays');
   }
 
+  // ------------------------------------------------------------ a memo only in the memo store, edited before the first answer (4809ff1 review)
+  for (const others of [false, true]) {
+    const uid = others ? 'listener-l' : 'listener-k';
+    storage.clear();
+    const row = { id: 'n7', content: '이 기기에만 있는 메모', x: 30, y: 40, w: 300, h: 200, zIndex: 3, color: 'sky', tags: ['일'], isPinned: true, isArchived: false, createdAt: 5, updatedAt: 5 };
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [row] }));
+    const db = device(uid);
+    if (others) await write(db, uid, 's1', memo('서버의 다른 메모', 2));
+    bench.user = { uid };
+    await sdk.disableNetwork(db); // the edit is made before the server answers
+    const tab = await openTab(db);
+    await until(() => tab.api.notes.some(note => note.id === 'n7'), 'the memo store\'s memo shows');
+    await act(async () => { tab.api.updateNote('n7', { content: '첫 답 전 편집' }); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); }); // its write is queued
+    await sdk.enableNetwork(db);
+    // The server answered (the import, if any, ran) and every queued write is acknowledged.
+    await until(() => tab.api.notes.some(note => note.id === 'n7' && note.content === '첫 답 전 편집'), 'the edit stays');
+    await act(async () => { await sdk.waitForPendingWrites(db); await new Promise(resolve => setTimeout(resolve, 300)); await sdk.waitForPendingWrites(db); });
+    await tab.close();
+    const check = device(uid);
+    const docs = await sdk.getDocsFromServer(sdk.collection(check, 'users', uid, 'stickyNotes'));
+    const where = others ? 'a server with other memos' : 'an empty server';
+    const stored = docs.docs.find(item => item.id === 'n7')?.data();
+    assert.ok(stored, `${where}: the memo is on the server under its own ID`);
+    for (const [field, value] of Object.entries({ x: 30, y: 40, w: 300, h: 200, zIndex: 3, color: 'sky', isPinned: true, isArchived: false, content: '첫 답 전 편집' })) {
+      assert.deepEqual(stored[field], value, `${where}: ${field} on the server`);
+    }
+    assert.deepEqual(stored.tags, ['일'], `${where}: tags on the server`);
+    assert.ok(stored.createdAt !== undefined, `${where}: createdAt on the server`);
+    assert.equal(docs.docs.filter(item => item.data().content === '첫 답 전 편집').length, 1, `${where}: one document`);
+    console.log(`PASS real SDK: a memo only in the memo store, edited before the first answer, reaches ${where} whole under its own ID`);
+  }
+
   // ------------------------------------------------------------ two tabs, one signs out normally
   {
     const uid = 'listener-b';
@@ -336,7 +369,7 @@ try {
     await second.close();
     console.log('PASS real SDK: a normal sign-out in one tab keeps the other tab\'s waiting edit, which reaches the server');
   }
-  console.log('9 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
+  console.log('11 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
 } finally {
   await Promise.all(apps.map(app => deleteApp(app).catch(() => {})));
   emulator.kill();

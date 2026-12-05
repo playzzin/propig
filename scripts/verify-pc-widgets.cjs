@@ -1879,7 +1879,11 @@ async function checkResponsiveWidgets() {
         return () => { window.memoSnapshot = undefined; };
       }
       export function startStickyNoteText() { return { id: 'new', content: '' }; }
-      export function watchMemoGeneration() { return () => {}; }
+      export function watchMemoGeneration(uid, onChange) {
+        const entry = { uid, onChange };
+        (window.generationWatchers ||= []).push(entry);
+        return () => { window.generationWatchers = window.generationWatchers.filter(item => item !== entry); };
+      }
       export async function saveStickyNoteText(_, note) {
         window.memoSaveAttempts = (window.memoSaveAttempts ?? 0) + 1;
         if (window.memoGate) await window.memoGate;
@@ -3204,6 +3208,72 @@ async function checkResponsiveWidgets() {
     console.log('PASS detached memo manager titles and save states, cold local drafts, recovery actions, account isolation and installed-host compatibility.');
 
     await page.evaluate(() => { window.memoAuth.currentUser = { uid: 'widget-fixture' }; });
+
+    // Codex review of 4809ff1: a 그뚠 reset while the detached editor holds input that is not kept anywhere (its draft
+    // write failed), or while a Hangul composition is in progress, never loses that input. The editor stops showing the
+    // memo at once and the input goes to the reset's held copies; when even that fails, only a recovery panel (hold
+    // again, copy the input) stays.
+    const notifyReset = () => page.evaluate(() => {
+      for (const watcher of window.generationWatchers || []) if (watcher.uid === 'widget-fixture') watcher.onChange(1800000000000);
+    });
+    const heldDrafts = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('geuttun-held:v2:'))
+      .map(key => JSON.parse(localStorage.getItem(key))).filter(entry => entry.key.startsWith('geuttun-memo-draft:v1:widget-fixture:'))
+      .map(entry => JSON.parse(entry.value).content));
+    const resetNotice = page.getByText('그뚠 데이터가 지워져 편집 중이던 메모를 닫았어요.', { exact: false });
+    await page.evaluate(() => {
+      for (const key of Object.keys(localStorage)) if (key.startsWith('geuttun-held:v2:') || key.startsWith('geuttun-memo-draft:')) localStorage.removeItem(key);
+      window.memoOffline = true; // no account save: the input exists only in the editor (and its failed draft)
+      window.memoBlockStorage = true;
+    });
+    await render(page, 'memo-note', true, { id: 'note-1', creation: false });
+    await editor.waitFor();
+    await editor.fill('리셋 전에 저장하지 못한 입력');
+    await notifyReset();
+    await editor.waitFor({ state: 'detached' });
+    await resetNotice.waitFor();
+    assert.deepEqual(await heldDrafts(), ['리셋 전에 저장하지 못한 입력'], 'input whose draft write failed is held by the reset');
+    assert.equal(await page.getByText('리셋 전에 저장하지 못한 입력', { exact: false }).count(), 0, 'and not shown');
+
+    await page.evaluate(() => { window.memoBlockStorage = false; });
+    await render(page, 'memo-note', true, { id: 'note-2', creation: false });
+    await editor.waitFor();
+    await editor.press('End');
+    const composition = await page.context().newCDPSession(page);
+    await composition.send('Input.imeSetComposition', { text: '조합 중', selectionStart: 4, selectionEnd: 4 });
+    await notifyReset();
+    await editor.waitFor({ state: 'detached' });
+    await composition.detach();
+    await resetNotice.waitFor();
+    assert.ok((await heldDrafts()).some(content => content.includes('조합 중')), 'input of a composition in progress is held');
+    assert.equal(await page.evaluate(() => localStorage.getItem('geuttun-memo-draft:v1:widget-fixture:note-2')), null,
+      'no draft of the older memo stays to come back as a memo of the new generation');
+
+    await page.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key.startsWith('geuttun-held:v2:')) throw new DOMException('Fixture', 'QuotaExceededError');
+        return set.call(this, key, value);
+      };
+      window.allowHeld = () => { Storage.prototype.setItem = set; };
+      window.memoBlockStorage = true;
+      window.memoCopied = undefined;
+    });
+    await render(page, 'memo-note', true, { id: 'note-3', creation: false });
+    await editor.waitFor();
+    await editor.fill('보관도 하지 못한 입력');
+    await notifyReset();
+    const resetPanel = page.getByRole('alert', { name: '리셋 뒤 입력 보관' });
+    await resetPanel.waitFor();
+    assert.equal(await editor.count(), 0, 'the older memo is not shown');
+    assert.equal(await page.getByText('본문 3', { exact: false }).count(), 0, 'nor its body');
+    await resetPanel.getByRole('button', { name: '입력 복사' }).click();
+    await page.waitForFunction(() => window.memoCopied === '보관도 하지 못한 입력');
+    await page.evaluate(() => window.allowHeld());
+    await resetPanel.getByRole('button', { name: '다시 보관' }).click();
+    await resetNotice.waitFor();
+    assert.ok((await heldDrafts()).includes('보관도 하지 못한 입력'), 'holding again keeps the input');
+    await page.evaluate(() => { window.memoBlockStorage = false; window.memoOffline = false; });
+    console.log('PASS a reset during a failed draft write, an IME composition or a failed hold keeps the detached editor\'s input (held, or a recovery panel) without showing the older memo.');
     await render(page, 'todo');
     const task = page.getByRole('checkbox', { name: '완료한 항목' });
     assert.equal(await task.isVisible(), false);

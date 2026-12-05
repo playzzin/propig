@@ -379,8 +379,8 @@ for (const how of ['this tab', 'another tab']) {
   stop();
 }
 const widgetSource = fs.readFileSync(path.join(root, 'src/app/propig/desktop/_components/DesktopMemoWidget.tsx'), 'utf8');
-assert.match(widgetSource, /watchMemoGeneration\(uid, \(\) => \{\s*setResetClosed\(\{ selection: chosenRef\.current \}\);\s*setSelection\(null\);/,
-  'every open editor closes when a newer reset is learnt or applied (verify-desktop-local-memo covers embedded, detached and new)');
+assert.match(widgetSource, /watchMemoGeneration\(uid, generation => \{\s*if \(chosenRef\.current && resetEditor\.current && generation !== null\) resetEditor\.current\(generation\);\s*else closeForReset\(\);/,
+  'every open editor closes when a newer reset is learnt or applied, after holding its input (verify-desktop-local-memo and verify-pc-widgets cover embedded, detached, new, failed writes and IME)');
 console.log('PASS desktop widget: a reset applied here or in another tab filters its list at once and closes the open editor');
 
 // 12. Codex review of 02f3ce8: every list source × every edit state while a reset is involved (docs/memo-performance.md
@@ -452,6 +452,11 @@ for (const source of SOURCES) {
         assert.ok(serverContents().filter(content => content === expected).length <= 1, `${label}: and reaches the server at most once`);
       }
       if (source === 'import') assert.ok(serverContents().filter(content => content === FRESH).length <= 1, `${label}: the copy is imported at most once`);
+      // Every memo document the page wrote is whole (Codex review of 4809ff1: a first write of a memo the server does not
+      // hold was a patch of the edited fields).
+      for (const [key, data] of server) {
+        if (key.startsWith('users/A/stickyNotes/')) assert.ok(data.x !== undefined && data.color !== undefined && data.createdAt !== undefined, `${label}: ${key.split('/').pop()} is whole on the server`);
+      }
       await tab.close();
       console.log(`PASS matrix ${label}`);
     } catch (error) {
@@ -486,6 +491,53 @@ assert.equal(storage.get('sticky_notes:v1:A'), otherTabsSave, 'the other tab\'s 
 await racing.close();
 console.log('PASS another tab\'s save during the hold and rewrite stays');
 
+// 14. Codex review of 4809ff1: what the one-time import uploads belongs to the account whose list the server confirmed
+//     empty. A's page loads A's memo store, the account switches to B (no memo store) before A's server answered: B's
+//     empty list imports nothing, and nothing of A is written under B.
+reset();
+storage.set(seenKey, String(GEN));
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [note('n9', 'A의 메모', 9, GEN)] }));
+serverAnswers = false;
+const switchedAccount = await openTab();
+assert.ok(JSON.stringify(switchedAccount.api.notes).includes('A의 메모'), 'A\'s memo store shows');
+user = { uid: 'B' };
+serverAnswers = true;
+await switchedAccount.rerender();
+await act(async () => { notifyAll(); await drain(); });
+await tick();
+assert.ok(!serverWrites.some(target => target.startsWith('users/B/')), 'nothing is written under B');
+assert.ok(![...server.keys()].some(key => key.startsWith('users/B/')), 'B\'s server list stays empty');
+assert.ok(!JSON.stringify(switchedAccount.api.notes).includes('A의 메모'), 'B\'s screen never shows A\'s memo');
+await switchedAccount.close();
+console.log('PASS account switch before the first answer: the import uploads only the confirmed account\'s own memo store');
+
+// 15. Codex review of 4809ff1: a memo only in the memo store (never on the server), edited before the server answered,
+//     reaches the server as a whole document under its own ID: into an empty server (with the import) and into a server
+//     holding other memos (no import). A patch of the edited field alone would leave a document without its fields.
+const FIELDS = ['content', 'x', 'y', 'w', 'h', 'zIndex', 'color', 'tags', 'isPinned', 'isArchived', 'createdAt'];
+for (const others of [false, true]) {
+  reset();
+  storage.set(seenKey, String(GEN));
+  storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [{ ...note('n9', '이 기기에만 있는 메모', 9, GEN), color: 'sky', tags: ['일'] }] }));
+  if (others) server.set(...fresh('s1', '서버의 다른 메모'));
+  serverAnswers = false;
+  const local = await openTab();
+  await act(async () => { local.api.updateNote('n9', { content: '첫 답 전 편집' }); });
+  await tick(); // the edit's write goes out before the answer
+  serverAnswers = true;
+  await act(async () => { notifyAll(); await drain(); });
+  await tick(); await act(async () => { await drain(); });
+  const saved = server.get('users/A/stickyNotes/n9');
+  const where = others ? 'a server with other memos' : 'an empty server';
+  assert.ok(saved, `${where}: the memo is on the server under its own ID`);
+  for (const field of FIELDS) assert.ok(saved[field] !== undefined, `${where}: the server document has ${field}`);
+  assert.equal(saved.content, '첫 답 전 편집', `${where}: with the edit`);
+  assert.equal(saved.color, 'sky', `${where}: and the stored fields`);
+  assert.equal([...server.keys()].filter(key => server.get(key).content === '첫 답 전 편집').length, 1, `${where}: one document`);
+  await local.close();
+}
+console.log('PASS a memo only in the memo store, edited before the first answer, reaches the server whole under its own ID');
+
 // ---------------------------------------------------------------- lists and documents
 const inventory = fs.readFileSync(path.join(root, 'docs/account-data-inventory.md'), 'utf8');
 const privacy = fs.readFileSync(path.join(root, 'src/app/propig/privacy/page.tsx'), 'utf8');
@@ -495,5 +547,5 @@ for (const [label, text] of [['inventory', inventory], ['privacy draft', privacy
   assert.ok(text.includes('로그아웃'), `${label}: when they are cleared`);
 }
 console.log('PASS both copies and when they go are in the inventory and the privacy draft');
-console.log('18 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
+console.log('20 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
 fs.rmSync(work, { recursive: true, force: true });

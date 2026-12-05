@@ -416,6 +416,21 @@ async function resetEditorFlow(page) {
   await editor(page).waitFor({ state: 'detached' });
   await notice().waitFor();
   assert.ok((await readRows(page, uid)).some(row => row.note.content === '리셋 전에 쓰던 메모'), 'the device copy is not deleted');
+  // Codex review of 4809ff1: input this PC's journal could not keep (its write failed) is held by the reset, never lost
+  // with the closed editor.
+  await mount(page, uid, false, { id, creation: false });
+  await editor(page).waitFor();
+  await denyJournalWrites(page);
+  await editor(page).fill('저널에 쓰지 못한 입력');
+  await page.getByText('이 PC에 저장하지 못했어요.', { exact: false }).waitFor();
+  await notify();
+  await editor(page).waitFor({ state: 'detached' });
+  await notice().waitFor();
+  await page.evaluate(() => window.restoreStorage());
+  const held = await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('geuttun-held:v2:'))
+    .map(key => JSON.parse(localStorage.getItem(key))).filter(entry => entry.key.startsWith('geuttun-memo-draft:'))
+    .map(entry => JSON.parse(entry.value).content));
+  assert.ok(held.includes('저널에 쓰지 못한 입력'), 'the input the journal could not keep is held');
 }
 
 async function main() {
@@ -438,7 +453,7 @@ async function main() {
     await keepNewEditsFlow(await open(context, assets, errors));
     await resetEditorFlow(await open(context, assets, errors));
     assert.deepEqual(errors, []);
-    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits, protected conflict copies and no upload of memos queued before a 그뚠 reset (also when the reset lands after the pass check, or another tab applied it first: the write transaction compares with the generation pinned on the edit; a row from an older version counts as the oldest; edits another tab queued after the reset stay; a reset notice closes embedded and detached editors, existing and new, without showing the older text).');
+    console.log('PASS real Chromium local memo, cold guest restart, archive and pin, account isolation, IME, failed storage and close checkpoint, background replay, multi-window edits, protected conflict copies and no upload of memos queued before a 그뚠 reset (also when the reset lands after the pass check, or another tab applied it first: the write transaction compares with the generation pinned on the edit; a row from an older version counts as the oldest; edits another tab queued after the reset stay; a reset notice closes embedded and detached editors, existing and new, without showing the older text, and holds input the journal could not keep).');
   } finally {
     if (context) await context.close();
     if (path.dirname(directory) === path.resolve(os.tmpdir()) && path.basename(directory).startsWith('propig-local-memo-')) {

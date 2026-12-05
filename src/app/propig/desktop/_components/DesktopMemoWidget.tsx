@@ -6,6 +6,8 @@ import { doc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { useAuth } from '@/contexts/AuthContext';
 import { auth, db, ensureFirestorePersistence } from '@/firebase/config';
 import { saveStickyNoteText, startStickyNoteText, subscribeStickyNotes, watchMemoGeneration } from '@/hooks/useStickyNotes';
+import { recordGeuttunHeld } from '@/app/propig/_lib/deletedAccounts';
+import { holdLocalValue, holdStorageKeys } from '@/app/propig/_lib/geuttunLocalData';
 import { StickyNoteColorSchema, type StickyNote, type StickyNoteColor } from '@/types/stickyNote';
 import { MAX_MEMO_LENGTH, splitMemo } from '@/utils/smartMemo';
 import { applyPinnedAndSort } from '@/utils/stickyNoteUtils';
@@ -92,6 +94,76 @@ function keepDraft(uid: string, draft: Draft, mayHaveLocalDraft: { current: bool
   } catch {
     return false;
   }
+}
+
+/**
+ * A newer 그뚠 reset closed the editor of [draft].id: the input it had ([draft], read from the textarea, so an IME
+ * composition and a draft that could not be written are included) goes to the reset's held copies, asked about like
+ * the reset's own, never to the draft key (it would come back as a memo of the new generation). A draft written for the
+ * memo meanwhile is held too. Returns whether the input is held.
+ */
+function holdResetInput(uid: string, resetAt: number, draft: Draft) {
+  try {
+    const key = draftPrefix(uid) + draft.id;
+    holdStorageKeys(uid, resetAt, [key]);
+    holdLocalValue(uid, resetAt, key, JSON.stringify(draft));
+    recordGeuttunHeld(uid, resetAt, Date.now());
+    window.dispatchEvent(new Event(localDraftChanged));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Called by MemoWidgetAccount when a newer reset is learnt or applied while an editor is open (resetEditor). */
+type ResetHandler = (resetAt: number) => void;
+
+/**
+ * The open editor's part of a reset (docs/memo-performance.md 0.1): it stops showing and saving the older text at once,
+ * holds its input (holdResetInput) and closes; when the input cannot be held, it shows only a recovery panel (hold
+ * again, copy the input) until the person closes it. [capture]: the input that needs keeping, or null.
+ */
+function useResetClose(register: ((handle: ResetHandler) => () => void) | undefined, uid: string, capture: () => Draft | null,
+  onClosed: () => void) {
+  const [unheld, setUnheld] = useState<{ draft: Draft; resetAt: number } | null>(null);
+  const closed = useRef(false);
+  const latest = useRef({ capture, onClosed });
+  useEffect(() => { latest.current = { capture, onClosed }; });
+  useEffect(() => {
+    const handle: ResetHandler = resetAt => {
+      if (closed.current) return;
+      closed.current = true;
+      const draft = latest.current.capture();
+      if (!draft || holdResetInput(uid, resetAt, draft)) latest.current.onClosed();
+      else setUnheld({ draft, resetAt });
+    };
+    return register?.(handle);
+  }, [register, uid]);
+  return { closed, unheld, setUnheld };
+}
+
+function ResetInputPanel({ uid, unheld, onHeld, onClose }: {
+  uid: string; unheld: { draft: Draft; resetAt: number }; onHeld: () => void; onClose: () => void;
+}) {
+  const [message, setMessage] = useState('');
+  const holdAgain = useRef<HTMLButtonElement>(null);
+  useEffect(() => { holdAgain.current?.focus(); }, []);
+  async function copy() {
+    try { await navigator.clipboard.writeText(unheld.draft.content); setMessage('입력한 내용을 복사했어요.'); }
+    catch { setMessage('복사하지 못했어요. 저장 공간을 확보한 뒤 다시 보관해 주세요.'); }
+  }
+  return <section className={styles.message} role="alert" aria-label="리셋 뒤 입력 보관">
+    <p>그뚠 데이터가 지워져 편집 중이던 메모를 닫았어요. 입력하던 내용을 이 기기에 보관하지 못했어요.
+      다시 보관하거나 복사한 뒤 닫아 주세요. 닫으면 이 입력은 남지 않아요.</p>
+    <div className={styles.actions}>
+      <button ref={holdAgain} className={styles.primary} type="button" data-reset-hold=""
+        onClick={() => { if (holdResetInput(uid, unheld.resetAt, unheld.draft)) onHeld(); else setMessage('아직 보관하지 못했어요.'); }}>
+        다시 보관</button>
+      <button className={styles.secondary} type="button" data-reset-copy="" onClick={() => void copy()}>입력 복사</button>
+      <button className={styles.secondary} type="button" data-reset-close="" onClick={onClose}>닫기</button>
+    </div>
+    {message && <p role="status">{message}</p>}
+  </section>;
 }
 
 function memoBridge() {
@@ -273,13 +345,23 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
   // The selection the reset closed (null: the list was showing), or undefined: nothing closed.
   const [resetClosed, setResetClosed] = useState<{ selection: Selection | null } | undefined>(undefined);
   const chosenRef = useRef<Selection | null>(null);
+  // The open editor's handler (useResetClose): it reads its input before anything re-renders, holds it, then closes.
+  const resetEditor = useRef<ResetHandler | null>(null);
+  const registerResetEditor = useCallback((handle: ResetHandler) => {
+    resetEditor.current = handle;
+    return () => { if (resetEditor.current === handle) resetEditor.current = null; };
+  }, []);
+  const closeForReset = useCallback(() => {
+    setResetClosed({ selection: chosenRef.current });
+    setSelection(null);
+  }, []);
   useEffect(() => {
     if (!uid) return;
-    return watchMemoGeneration(uid, () => {
-      setResetClosed({ selection: chosenRef.current });
-      setSelection(null);
+    return watchMemoGeneration(uid, generation => {
+      if (chosenRef.current && resetEditor.current && generation !== null) resetEditor.current(generation);
+      else closeForReset();
     });
-  }, [uid]);
+  }, [closeForReset, uid]);
 
   useEffect(() => {
     if (local) return;
@@ -436,6 +518,7 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
   if (chosen) {
     if (local) return <main className={widgetClass} aria-label="메모 위젯">
       {ready ? <LocalMemoEditor key={chosen.id} uid={uid} selection={chosen} rows={rows ?? []}
+        resetHandler={registerResetEditor} onResetClosed={closeForReset}
         requestId={detached ? flushRequestId : undefined} onList={detached ? openList : closeEditor}
         onCopySaved={id => { reload(); choose({ id, creation: false }); }}
         detached={!!detached} retryCloud={id => void replay(id)} authenticated={canSync} />
@@ -448,6 +531,7 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
           key={chosen.id} uid={uid} selection={chosen} note={selectedNote} recovered={savedDraft}
           createDraft={() => startStickyNoteText(snapshot.notes)} connection={snapshot.status}
           onList={detached ? openList : closeEditor} inline={!detached} flushRequestId={flushRequestId}
+          resetHandler={registerResetEditor} onResetClosed={closeForReset}
           fallback={<>
             <header className={styles.heading}>
               <button className={styles.secondary} type="button" onClick={detached ? openList : closeEditor}>
@@ -552,9 +636,11 @@ function MemoWidgetAccount({ uid, localAuthenticated, detached, openNote, openLi
   );
 }
 
-function LocalMemoEditor({ uid, selection, rows, requestId, onList, onCopySaved, detached, retryCloud, authenticated }: {
+function LocalMemoEditor({ uid, selection, rows, requestId, onList, onCopySaved, detached, retryCloud, authenticated,
+  resetHandler, onResetClosed }: {
   uid: string; selection: Selection; rows: MemoRow[]; requestId?: string; onList?: () => void; detached: boolean;
   onCopySaved: (id: string) => void; retryCloud: (id: string) => void; authenticated: boolean;
+  resetHandler?: (handle: ResetHandler) => () => void; onResetClosed: () => void;
 }) {
   const [target, setTarget] = useState(selection.id);
   const row = rows.find(item => item.note.id === target);
@@ -580,6 +666,15 @@ function LocalMemoEditor({ uid, selection, rows, requestId, onList, onCopySaved,
   const active = useRef(false);
   const ime = useRef(false);
   const closeAttempt = useRef<string | null>(null);
+  // A reset: what the textarea shows (a composition included) is kept unless this PC's journal already has exactly it.
+  const reset = useResetClose(resetHandler, uid, () => {
+    const content = editor.current?.value ?? buffer.current.content;
+    const color = buffer.current.color;
+    if (!existed.current && !content.trim()) return null;
+    if (!ime.current && !jobs.current && !baseBeforeFailure.current && hasLocalMemo(uid, actualId.current, content, color)) return null;
+    return { id: actualId.current, content, color,
+      ...(existed.current && row ? { previousContent: row.note.content, previousColor: row.note.color } : {}) };
+  }, onResetClosed);
   const missing = !row && !selection.creation && !existed.current;
   const title = note.content.split(/[\r\n\u0085\u2028\u2029]/, 1)[0].replace(/\p{Cc}+/gu, ' ').trim();
   const accountMatches = useCallback(() => !auth.currentUser || auth.currentUser.uid === uid, [uid]);
@@ -628,7 +723,7 @@ function LocalMemoEditor({ uid, selection, rows, requestId, onList, onCopySaved,
     failure || row?.conflict ? 'attention' : uid && row?.pending ? 'local' : 'ok', !!row?.pending, !!row?.base, true);
 
   function persist(patch: Partial<Pick<StickyNote, 'content' | 'color' | 'isArchived'>>) {
-    if (!accountMatches() || closeAttempt.current) return work.current;
+    if (!accountMatches() || closeAttempt.current || reset.closed.current) return work.current;
     const number = invalidate();
     const before = buffer.current;
     const next = { ...before, ...patch };
@@ -686,6 +781,7 @@ function LocalMemoEditor({ uid, selection, rows, requestId, onList, onCopySaved,
     setClosing(false);
   }
   useMemoHostCommands(uid, requestId, selection.id, (attempt, reply) => {
+    if (reset.closed.current) { reply('blocked'); return; } // the reset panel keeps the window until it is closed
     if (closeAttempt.current) { if (closeAttempt.current !== attempt) reply('blocked'); return; }
     closeAttempt.current = attempt;
     setClosing(true);
@@ -722,6 +818,7 @@ function LocalMemoEditor({ uid, selection, rows, requestId, onList, onCopySaved,
       else onList?.();
     });
   }
+  if (reset.unheld) return <ResetInputPanel uid={uid} unheld={reset.unheld} onHeld={onResetClosed} onClose={onResetClosed} />;
   if (missing || row?.note.memoType === 'checklist') return <div className={styles.message} role="status">
     <p>{missing ? '이 PC에 이 메모의 사본이 없습니다.' : '체크리스트는 메모장 전체에서 편집할 수 있어요.'}</p>
     {onList && <button type="button" className={styles.secondary} onClick={back}>메모 목록</button>}
@@ -785,6 +882,8 @@ type EditorProps = {
   onList?: () => void;
   inline: boolean;
   flushRequestId?: string;
+  resetHandler?: (handle: ResetHandler) => () => void;
+  onResetClosed: () => void;
 };
 
 function MemoSelection({ fallback, ...props }: EditorProps & { fallback: React.ReactNode }) {
@@ -803,7 +902,8 @@ function MemoSelection({ fallback, ...props }: EditorProps & { fallback: React.R
   return hasEditor ? <MemoEditor {...props} /> : <div ref={fallbackPanel} tabIndex={-1}>{fallback}</div>;
 }
 
-function MemoEditor({ uid, selection, note, recovered, createDraft, connection, onList, inline, flushRequestId }: EditorProps) {
+function MemoEditor({ uid, selection, note, recovered, createDraft, connection, onList, inline, flushRequestId, resetHandler,
+  onResetClosed }: EditorProps) {
   const [draft, setDraft] = useState<Draft>(() => recovered ?? (note ? {
     id: note.id, content: note.content, previousContent: note.content, color: note.color, previousColor: note.color,
   } : { ...createDraft(), id: selection.id, color: 'sun' }));
@@ -829,6 +929,11 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   const closeAttempt = useRef<string | null>(null);
   const composingNow = useRef(false);
   const mounted = useRef(false);
+  // A reset: what the textarea shows (a composition included), when it differs from the memo as opened.
+  const reset = useResetClose(resetHandler, uid, () => {
+    const value = { ...draftRef.current, content: editor.current?.value ?? draftRef.current.content };
+    return hasChanges(value) ? value : null;
+  }, onResetClosed);
   const connected = connection === 'ready';
   const changed = hasChanges(draft);
   const color = StickyNoteColorSchema.catch('sun').parse(draft.color);
@@ -850,6 +955,7 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   }, []);
 
   function persist(value: Draft) {
+    if (reset.closed.current) return false;
     const kept = keepDraft(uid, value, mayHaveLocalDraft);
     const changed = hasChanges(value);
     const preserved = kept || (!changed && !mayHaveLocalDraft.current);
@@ -863,7 +969,7 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   }
 
   function edit(patch: Partial<Draft>) {
-    if (closeAttempt.current) return;
+    if (closeAttempt.current || reset.closed.current) return;
     const next = { ...draftRef.current, ...patch };
     draftRef.current = next;
     setDraft(next);
@@ -888,7 +994,7 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
     const writing = draftRef.current;
     if (!archive && !hasChanges(writing)) return Promise.resolve(true);
     const account = auth.currentUser;
-    if (!connected || composingNow.current || note?.isArchived || account?.uid !== uid) return Promise.resolve(false);
+    if (!connected || composingNow.current || note?.isArchived || account?.uid !== uid || reset.closed.current) return Promise.resolve(false);
     setSaving(true);
     setArchiving(Boolean(archive));
     setFailure('');
@@ -950,6 +1056,7 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
   }
 
   useMemoHostCommands(uid, hostRequest, selection.id, (attemptId, reply) => {
+    if (reset.closed.current) { reply('blocked'); return; } // the reset panel keeps the window until it is closed
     if (closeAttempt.current) {
       if (closeAttempt.current !== attemptId) reply('blocked');
       return;
@@ -1036,6 +1143,7 @@ function MemoEditor({ uid, selection, note, recovered, createDraft, connection, 
     }
   }
 
+  if (reset.unheld) return <ResetInputPanel uid={uid} unheld={reset.unheld} onHeld={onResetClosed} onClose={onResetClosed} />;
   if (archived || (note?.isArchived && !changed)) return <div className={styles.archived}>
     <p role="status">메모를 보관했어요.</p>
     <button className={styles.secondary} type="button" onClick={onList}>메모 목록</button>

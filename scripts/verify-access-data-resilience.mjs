@@ -42,9 +42,11 @@ assert.doesNotMatch(functionsAdminCheck, /Invalid auth token\. Detail:/);
 assert.doesNotMatch(stickyNotes, /withConverter\(stickyNoteConverter\)/);
 assert.doesNotMatch(stickyNotes, /throw new Error\(["']Invalid Note Data["']\)/);
 assert.match(stickyNotes, /parseFirestoreStickyNote[\s\S]*return null;/);
-// The memo store is validated when it loads; the one-time import uploads only that validated list (importCandidatesRef).
+// The memo store is validated when it loads; the one-time import reads this account's store then and uploads only rows
+// that pass the memo schema one by one (readStoredNotes) and belong to the generation (Codex review of 4809ff1).
 assert.match(stickyNotes, /StickyNotesLocalStateV1Schema\.safeParse\(parsedJson\)/);
-assert.match(stickyNotes, /const importable = importCandidatesRef\.current\s*\.filter\(/);
+assert.match(stickyNotes, /const importable = readStoredNotes\(window\.localStorage\.getItem\(getStorageKey\(uid\)\)\)\s*\.filter\(note => inGeneration\(note, generation\)\)/);
+assert.match(stickyNotes, /const note = StickyNoteSchema\.safeParse\(row\);/);
 // Invalid documents are skipped and valid ones kept; documents of another 그뚠 reset generation are left out too
 // (inGeneration, docs/memo-performance.md 0.1).
 assert.match(stickyNotes, /function readStickyNotes\(snapshot: QuerySnapshot, generation: number \| null\)[\s\S]*?if \(note && inGeneration\(note, generation\)\) notes\.push\(note\);[\s\S]*?return notes;/);
