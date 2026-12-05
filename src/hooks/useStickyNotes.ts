@@ -310,6 +310,10 @@ export async function saveStickyNoteText(uid: string, { id, content, previousCon
 // Shared across view remounts: a delete must follow every already-started write.
 const noteWriteChains = new Map<string, Promise<void>>();
 const deletedNoteKeys = new Set<string>();
+/** Memos made (or brought back) in this page, `uid/id`: no other device has them, so their writes need no existence check. */
+const createdNoteKeys = new Set<string>();
+const RETRY_FIRST_DELAY_MS = 2_000;
+const RETRY_MAX_DELAY_MS = 60_000;
 const serializeNoteWrite = (uid: string, id: string, operation: () => Promise<void>) => {
     const key = `${uid}/${id}`;
     const next = (noteWriteChains.get(key) ?? Promise.resolve()).then(operation);
@@ -332,9 +336,9 @@ export function useStickyNotes() {
     /** The reset generation the shown list belongs to (knownGeneration when it was loaded or last emptied). */
     const shownGenerationRef = useRef<number | null>(null);
     /**
-     * The memo IDs the memo listener of [uid] has seen in an answer (any source) or this page has written in full since
-     * it started. A memo outside it may exist only in this browser (the memo store), so its first write is the whole
-     * document, never a patch of the changed fields (flushFirestoreWrites).
+     * The memo IDs the memo listener of [uid] has seen in an answer (any source) or this page's write has confirmed on
+     * the server since it started. A memo outside it may exist only in this browser (the memo store) or only on the
+     * server (another device's version), so its first write decides at commit time (flushFirestoreWrites).
      */
     const serverKnownRef = useRef<{ uid: string | null; ids: Set<string> }>({ uid: null, ids: new Set() });
 
@@ -344,6 +348,10 @@ export function useStickyNotes() {
     const inFlightFirestoreWritesRef = useRef<Set<string>>(new Set());
     const pendingDeletedNoteIdsRef = useRef<Set<string>>(new Set());
     const firestoreWriteTimerRef = useRef<number | null>(null);
+    /** The wait before the next retry of a failed memo write (doubles up to RETRY_MAX_DELAY_MS, reset by a success). */
+    const retryDelayRef = useRef(RETRY_FIRST_DELAY_MS);
+    /** flushFirestoreWrites, for the retry it schedules itself. */
+    const flushAgainRef = useRef<((uid: string) => void) | null>(null);
     const didAutoImportRef = useRef<Record<string, boolean>>({});
     const deletedGenerationsRef = useRef(new Map<string, number>());
     const didAutoImportTagColorsRef = useRef<Record<string, boolean>>({});
@@ -393,23 +401,71 @@ export function useStickyNotes() {
         for (const [id, patch] of entries) {
             if (deleted.has(id)) continue;
             inFlight.add(id);
-            // A memo the server is not known to hold (only in the memo store, or made here) is written whole, the
-            // changed fields merged in: a patch alone would leave a document with only those fields.
-            const local = known.uid === uid && known.ids.has(id) || notesOwnerRef.current !== getStorageKey(uid)
-                ? undefined : notesRef.current.find(note => note.id === id);
-            const data = local ? { ...toFirestoreStickyNote(local), ...patch } : patch;
-            if (known.uid === uid) known.ids.add(id);
             const write = serializeNoteWrite(uid, id, async () => {
                 await ensureFirestorePersistence();
                 if (auth.currentUser?.uid !== uid || deleted.has(id) || deletedNoteKeys.has(`${uid}/${id}`)) return;
-                await setDoc(doc(db, 'users', uid, 'stickyNotes', id),
-                    { ...data, updatedAt: serverTimestamp() }, { merge: true });
+                const ref = doc(db, 'users', uid, 'stickyNotes', id);
+                if (createdNoteKeys.has(`${uid}/${id}`) || known.uid === uid && known.ids.has(id)) {
+                    await setDoc(ref, { ...patch, updatedAt: serverTimestamp() }, { merge: true });
+                    return;
+                }
+                // Not known on the server: the memo may be only in this browser's memo store, or another device may hold
+                // a newer version of it. Decided at commit time: an existing document gets only the changed fields
+                // (its other fields, perhaps changed on another device, stay); a missing one is created whole from this
+                // page's current copy under the same ID. The ID counts as known only once that commit succeeded.
+                await runTransaction(db, async (transaction) => {
+                    if (auth.currentUser?.uid !== uid) throw new Error('계정이 변경되었습니다.');
+                    const saved = await transaction.get(ref);
+                    if (saved.exists()) {
+                        transaction.update(ref, { ...patch, updatedAt: serverTimestamp() });
+                        return;
+                    }
+                    const local = notesOwnerRef.current === getStorageKey(uid)
+                        ? notesRef.current.find(note => note.id === id) : undefined;
+                    if (!local) return; // removed here meanwhile: nothing to create
+                    transaction.set(ref, { ...patch, ...toFirestoreStickyNote(local), updatedAt: serverTimestamp() });
+                });
+                if (known.uid === uid) known.ids.add(id);
             });
             writes.set(id, write);
-            void write.catch(() => setStorageError('Sync failed')).finally(() => inFlight.delete(id));
+            void write.then(() => { retryDelayRef.current = RETRY_FIRST_DELAY_MS; }, () => {
+                setStorageError('Sync failed');
+                // Until a write is confirmed, its changes stay queued (the memo stays protected from older answers) and
+                // go again: after a delay, when the browser is back online, or when the server answers.
+                if (auth.currentUser?.uid !== uid || serverKnownRef.current !== known || deleted.has(id)
+                    || deletedNoteKeys.has(`${uid}/${id}`) || typeof window === 'undefined') return;
+                const queued = pendingFirestoreWritesRef.current;
+                queued.set(id, { ...patch, ...(queued.get(id) ?? {}) });
+                if (firestoreWriteTimerRef.current !== null) return;
+                const delay = retryDelayRef.current;
+                retryDelayRef.current = Math.min(delay * 2, RETRY_MAX_DELAY_MS);
+                firestoreWriteTimerRef.current = window.setTimeout(() => {
+                    firestoreWriteTimerRef.current = null;
+                    flushAgainRef.current?.(uid);
+                }, delay);
+            }).finally(() => inFlight.delete(id));
         }
         return writes;
     }, []);
+    useEffect(() => { flushAgainRef.current = flushFirestoreWrites; }, [flushFirestoreWrites]);
+
+    /** A queued write (a retry) goes at once: the browser is back online or the server answered. */
+    const flushQueuedNow = useCallback((uid: string) => {
+        if (auth.currentUser?.uid !== uid || pendingFirestoreWritesRef.current.size === 0 || typeof window === 'undefined') return;
+        if (firestoreWriteTimerRef.current !== null) {
+            window.clearTimeout(firestoreWriteTimerRef.current);
+            firestoreWriteTimerRef.current = null;
+        }
+        flushFirestoreWrites(uid);
+    }, [flushFirestoreWrites]);
+
+    useEffect(() => {
+        const uid = currentUser?.uid;
+        if (!uid || typeof window === 'undefined') return;
+        const online = () => flushQueuedNow(uid);
+        window.addEventListener?.('online', online);
+        return () => window.removeEventListener?.('online', online);
+    }, [currentUser?.uid, flushQueuedNow]);
 
     // Flush using the owning UID, never the next render's identity. Local edits
     // are already durable; network completion during page exit is best effort.
@@ -684,7 +740,10 @@ export function useStickyNotes() {
                     // Until the server answered once, answers from the device cache only add to the local list: an
                     // empty (or, once filtered, emptied) cache answer proves nothing, and memos of the generation made or
                     // edited here before the first answer must stay.
-                    if (!snapshot.metadata.fromCache) serverAnswered = true;
+                    if (!snapshot.metadata.fromCache && !serverAnswered) {
+                        serverAnswered = true;
+                        queueMicrotask(() => flushQueuedNow(uid));
+                    }
                     snapshot.forEach(document => { known.ids.add(document.id); });
                     // Auto Import Logic (as before #198, plus the generation check): only into a list the server
                     // confirmed empty, the memo store of this listener's account read now, its memos of the generation.
@@ -769,7 +828,7 @@ export function useStickyNotes() {
             unsubscribeNotes?.();
             unsubscribeUserDoc?.();
         };
-    }, [currentUser, mergeSyncedNotes, queueUserDocWrite, setNotes, listenerRun, dropOlderGeneration]);
+    }, [currentUser, mergeSyncedNotes, queueUserDocWrite, setNotes, listenerRun, dropOlderGeneration, flushQueuedNow]);
 
     // A newer reset of this account, learnt in this tab (onKnownReset: before it is applied; onResetApplied: once the
     // applied generation is recorded) or applied by another tab (the storage event of its record), empties the list of
@@ -819,6 +878,7 @@ export function useStickyNotes() {
             };
 
             if (currentUser) {
+                createdNoteKeys.add(`${currentUser.uid}/${next.id}`);
                 queueFirestoreWrite(next.id, {
                     content: next.content, x: next.x, y: next.y, w: next.w, h: next.h,
                     zIndex: next.zIndex, color: next.color, tags: next.tags,
@@ -886,6 +946,7 @@ export function useStickyNotes() {
             ? { ...note, id: rewriteId(currentUser.uid, note.id, deletedGenerationsRef.current.get(note.id)), geuttunGen: writeGeneration(currentUser.uid) }
             : note;
         pendingDeletedNoteIdsRef.current.delete(restored.id);
+        if (currentUser) createdNoteKeys.add(`${currentUser.uid}/${restored.id}`);
         if (currentUser) deletedNoteKeys.delete(`${currentUser.uid}/${restored.id}`);
         setNotes(previous => {
             if (previous.some(existing => existing.id === restored.id)) return previous;

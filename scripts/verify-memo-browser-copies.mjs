@@ -48,6 +48,7 @@ const server = new Map();          // document path -> data
 const listeners = new Set();       // { target, next, tab, metadata, last }
 let serverAnswers = true;          // false: a new listener gets no server answer yet (slow or offline)
 let emptyCacheAnswers = false;     // true: the device cache answers first even when it holds nothing (an empty list)
+let failWrites = 0;                // the next N memo writes fail (offline, a dropped connection), checked once per write
 const serverWrites = [];           // document paths the page wrote
 const deviceCache = new Map();     // tab -> Map(path -> data): what that tab's Firestore cache answers first
 let user = { uid: 'A' };
@@ -85,7 +86,8 @@ globalThis.__copies = {
     queueMicrotask(() => { if (listeners.has(listener) && serverAnswers) deliver(listener, false); });
     return () => listeners.delete(listener);
   },
-  async setDoc(target, data, options) {
+  async setDoc(target, data, options, committed = false) {
+    if (!committed && failWrites > 0 && /\/stickyNotes\//.test(target)) { failWrites -= 1; throw new Error('unavailable'); }
     serverWrites.push(target);
     // Like the app's write wrapper (src/lib/geuttunFirestore.ts): memo writes carry the generation the browser applied.
     if (/^users\/[^/]+\/stickyNotes\//.test(target)) data = { ...data, geuttunGen: Number(storage.get('geuttun-reset-seen:v1:' + target.split('/')[1]) ?? 0) };
@@ -94,7 +96,14 @@ globalThis.__copies = {
   },
   async deleteDoc(target) { server.delete(target); notifyAll(); },
   getDocs: async () => ({ docs: [] }), writeBatch: () => ({ delete() {}, commit: async () => {} }),
-  runTransaction: async () => { throw new Error('not used'); },
+  // A memo write whose document is not known yet checks it at commit time (useStickyNotes flushFirestoreWrites).
+  async runTransaction(_, run) {
+    if (failWrites > 0) { failWrites -= 1; throw new Error('unavailable'); }
+    const writes = [];
+    await run({ get: async target => ({ exists: () => server.has(target), data: () => server.get(target) }),
+      set: (target, data) => writes.push([target, data, undefined]), update: (target, data) => writes.push([target, data, { merge: true }]) });
+    for (const [target, data, options] of writes) await globalThis.__copies.setDoc(target, data, options, true);
+  },
 };
 
 const hookFile = path.join(work, 'hook.cjs');
@@ -134,7 +143,7 @@ async function openTab() {
 }
 function reset() {
   storage.clear(); server.clear(); listeners.clear(); deviceCache.clear(); timers.clear(); storageListeners.clear();
-  user = { uid: 'A' }; serverAnswers = true; failSeenWrites = false; emptyCacheAnswers = false; serverWrites.length = 0;
+  user = { uid: 'A' }; serverAnswers = true; failSeenWrites = false; failWrites = 0; emptyCacheAnswers = false; serverWrites.length = 0;
 }
 /** A memo; [gen]: the reset generation its last server write carried (geuttunGen), undefined: none. */
 const note = (id, content, at = 1, gen) => ({ id, content, x: 120, y: 120, w: 280, h: 240, zIndex: 1, color: 'sun', tags: [], isPinned: false, isArchived: false, createdAt: at, updatedAt: at, ...(gen === undefined ? {} : { geuttunGen: gen }) });
@@ -538,6 +547,47 @@ for (const others of [false, true]) {
 }
 console.log('PASS a memo only in the memo store, edited before the first answer, reaches the server whole under its own ID');
 
+// 16. Codex review of 42733a6: the first write of a memo the listener has not seen decides at commit time.
+//     (a) Another device holds a newer version (colour, tags, position): this page's body edit changes only the body.
+//     (b) The first write fails: the edit stays queued and goes again; the memo the server does not have is created whole
+//         (a later edit never creates it from the changed fields alone).
+reset();
+server.set(...serverNote({ ...note('n5', '다른 기기의 본문', 7), color: 'sky', tags: ['다른 기기'], x: 300, y: 310 }));
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [note('n5', '이 기기의 옛 본문', 1)] }));
+serverAnswers = false;
+const otherDevice = await openTab();
+await act(async () => { otherDevice.api.updateNote('n5', { content: '이 창에서 고친 본문' }); });
+await tick();
+serverAnswers = true;
+await act(async () => { notifyAll(); await drain(); });
+await tick(); await act(async () => { await drain(); });
+const kept = server.get('users/A/stickyNotes/n5');
+assert.equal(kept.content, '이 창에서 고친 본문', 'the body edit reaches the server');
+assert.deepEqual([kept.color, kept.tags, kept.x, kept.y], ['sky', ['다른 기기'], 300, 310], 'the other device\'s colour, tags and position stay');
+await otherDevice.close();
+
+reset();
+server.set(...fresh('s1', '서버의 다른 메모'));
+storage.set('sticky_notes:v1:A', JSON.stringify({ version: 1, notes: [{ ...note('n7', '이 기기에만 있는 메모', 5), color: 'rose', x: 44 }] }));
+serverAnswers = false;
+failWrites = 1;
+const failing = await openTab();
+await act(async () => { failing.api.updateNote('n7', { content: '첫 쓰기가 실패한 편집' }); });
+await tick(); // the first write fails
+assert.ok(!server.has('users/A/stickyNotes/n7'), 'the failed first write left nothing');
+await act(async () => { failing.api.updateNote('n7', { content: '실패 뒤 다시 고친 편집' }); });
+await tick(); await tick();
+serverAnswers = true;
+await act(async () => { notifyAll(); await drain(); });
+await tick(); await act(async () => { await drain(); });
+const created = server.get('users/A/stickyNotes/n7');
+assert.ok(created, 'the memo reaches the server after the failure');
+assert.deepEqual([created.content, created.color, created.x, created.createdAt !== undefined, created.w], ['실패 뒤 다시 고친 편집', 'rose', 44, true, 280],
+  'whole, with the newest edit');
+assert.ok(JSON.stringify(failing.api.notes).includes('실패 뒤 다시 고친 편집'), 'the edit stays on the screen meanwhile');
+await failing.close();
+console.log('PASS a memo the listener has not seen: an existing document keeps the other device\'s fields; after a failed first write it is created whole');
+
 // ---------------------------------------------------------------- lists and documents
 const inventory = fs.readFileSync(path.join(root, 'docs/account-data-inventory.md'), 'utf8');
 const privacy = fs.readFileSync(path.join(root, 'src/app/propig/privacy/page.tsx'), 'utf8');
@@ -547,5 +597,5 @@ for (const [label, text] of [['inventory', inventory], ['privacy draft', privacy
   assert.ok(text.includes('로그아웃'), `${label}: when they are cleared`);
 }
 console.log('PASS both copies and when they go are in the inventory and the privacy draft');
-console.log('20 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
+console.log('21 memo browser copy checks PASS (plus 18 reset matrix cells); real hook + esbuild, in-memory Firestore and storage, no remote access.');
 fs.rmSync(work, { recursive: true, force: true });

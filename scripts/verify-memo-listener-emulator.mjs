@@ -79,7 +79,7 @@ try {
       b.onResolve({ filter: /^firebase\/firestore$/ }, () => ({ path: path.join(root, 'src/lib/geuttunFirestore.ts') }));
       b.onResolve({ filter: /^(@\/firebase\/config|@\/contexts\/AuthContext)$/ }, a => ({ path: a.path, namespace: 'stand-in' }));
       b.onLoad({ filter: /.*/, namespace: 'stand-in' }, a => ({ loader: 'js', contents: a.path === '@/firebase/config'
-        ? 'const b=globalThis.__memoListener; export const db=b.db; export const auth={get currentUser(){return b.user;}}; export const ensureFirestorePersistence=()=>Promise.resolve();'
+        ? 'const b=globalThis.__memoListener; export const db=b.db; export const auth={get currentUser(){return b.user;}}; export const ensureFirestorePersistence=()=>b.failPersistence>0?(b.failPersistence-=1,Promise.reject(new Error("set-up failed"))):Promise.resolve();'
         : 'const b=globalThis.__memoListener; export const useAuth=()=>({currentUser:b.user,loading:false});' }));
       b.onResolve({ filter: /^@\// }, a => {
         const base = path.join(root, 'src', a.path.slice(2));
@@ -123,6 +123,17 @@ try {
   /** Another tab of this browser wrote [key]. */
   const otherTabWrote = key => act(async () => { for (const listener of [...storageListeners]) listener({ key }); });
   const write = (db, uid, id, value) => sdk.setDoc(sdk.doc(db, 'users', uid, 'stickyNotes', id), value);
+  /** Polls the server (another device's read) until [id] matches [ready]; returns its data. */
+  async function onServer(uid, id, ready, timeout = 30_000) {
+    const reader = device(uid);
+    const started = Date.now();
+    for (;;) {
+      const snapshot = await sdk.getDocFromServer(sdk.doc(reader, 'users', uid, 'stickyNotes', id)).catch(() => null);
+      if (snapshot?.exists() && ready(snapshot.data())) return snapshot.data();
+      if (Date.now() - started > timeout) throw new Error(`timed out waiting for ${id} on the server: ${JSON.stringify(snapshot?.data())}`);
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    }
+  }
   const everShown = (tab, uid, text) => tab.shown.some(list => list.includes(text)) || (storage.get(`sticky_notes:v1:${uid}`) ?? '').includes(text);
 
   // ------------------------------------------------------------ an open query's view from before the reset
@@ -329,7 +340,7 @@ try {
     await sdk.enableNetwork(db);
     // The server answered (the import, if any, ran) and every queued write is acknowledged.
     await until(() => tab.api.notes.some(note => note.id === 'n7' && note.content === '첫 답 전 편집'), 'the edit stays');
-    await act(async () => { await sdk.waitForPendingWrites(db); await new Promise(resolve => setTimeout(resolve, 300)); await sdk.waitForPendingWrites(db); });
+    await onServer(uid, 'n7', data => data.content === '첫 답 전 편집');
     await tab.close();
     const check = device(uid);
     const docs = await sdk.getDocsFromServer(sdk.collection(check, 'users', uid, 'stickyNotes'));
@@ -343,6 +354,62 @@ try {
     assert.ok(stored.createdAt !== undefined, `${where}: createdAt on the server`);
     assert.equal(docs.docs.filter(item => item.data().content === '첫 답 전 편집').length, 1, `${where}: one document`);
     console.log(`PASS real SDK: a memo only in the memo store, edited before the first answer, reaches ${where} whole under its own ID`);
+  }
+
+  // ------------------------------------------------------------ the first write of a memo the listener has not seen (42733a6 review)
+  // Another device saved a newer colour, tags and position: this browser's body edit, made before the first answer from
+  // a cold cache, changes only the body.
+  {
+    const uid = 'listener-m';
+    storage.clear();
+    const otherDevice = device(uid);
+    await write(otherDevice, uid, 'n5', { ...memo('다른 기기의 본문', 7), color: 'sky', tags: ['다른 기기'], x: 300, y: 310 });
+    const stale = { id: 'n5', content: '이 기기의 옛 본문', x: 120, y: 120, w: 280, h: 240, zIndex: 1, color: 'sun', tags: [], isPinned: false, isArchived: false, createdAt: 1, updatedAt: 1 };
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [stale] }));
+    const db = device(uid); // no cache: the listener has not seen n5
+    bench.user = { uid };
+    await sdk.disableNetwork(db);
+    const tab = await openTab(db);
+    await until(() => tab.api.notes.some(note => note.id === 'n5'), 'the memo store\'s copy shows');
+    await act(async () => { tab.api.updateNote('n5', { content: '이 창에서 고친 본문' }); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); }); // its write is queued
+    await sdk.enableNetwork(db);
+    const saved = await onServer(uid, 'n5', data => data.content === '이 창에서 고친 본문');
+    await tab.close();
+    assert.deepEqual([saved.color, saved.tags, saved.x, saved.y], ['sky', ['다른 기기'], 300, 310],
+      'the other device\'s colour, tags and position stay');
+    console.log('PASS real SDK: a body edit of a memo the listener has not seen keeps another device\'s colour, tags and position');
+  }
+
+  // The first write fails (here: Firestore set-up fails once); the edit stays queued and the memo the server does not
+  // have is created whole once the write goes again, never from the changed fields alone.
+  {
+    const uid = 'listener-n';
+    storage.clear();
+    const row = { id: 'n8', content: '이 기기에만 있는 메모', x: 44, y: 55, w: 300, h: 200, zIndex: 2, color: 'rose', tags: ['일'], isPinned: false, isArchived: false, createdAt: 5, updatedAt: 5 };
+    storage.set(`sticky_notes:v1:${uid}`, JSON.stringify({ version: 1, notes: [row] }));
+    const db = device(uid);
+    await write(db, uid, 's1', memo('서버의 다른 메모', 2));
+    bench.user = { uid };
+    await sdk.disableNetwork(db);
+    const tab = await openTab(db);
+    await until(() => tab.api.notes.some(note => note.id === 'n8'), 'the memo store\'s memo shows');
+    bench.failPersistence = 1;
+    await act(async () => { tab.api.updateNote('n8', { content: '첫 쓰기가 실패한 편집' }); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
+    assert.equal(bench.failPersistence, 0, 'the first write failed');
+    await act(async () => { tab.api.updateNote('n8', { content: '실패 뒤 다시 고친 편집' }); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
+    await sdk.enableNetwork(db);
+    const saved = await onServer(uid, 'n8', data => data.content === '실패 뒤 다시 고친 편집');
+    assert.ok(tab.api.notes.some(note => note.id === 'n8' && note.content === '실패 뒤 다시 고친 편집'), 'the edit stayed on the screen');
+    await tab.close();
+    for (const [field, value] of Object.entries({ x: 44, y: 55, w: 300, h: 200, zIndex: 2, color: 'rose', isPinned: false, isArchived: false })) {
+      assert.deepEqual(saved[field], value, `${field} on the server after the failed first write`);
+    }
+    assert.deepEqual(saved.tags, ['일']);
+    assert.ok(saved.createdAt !== undefined, 'createdAt on the server');
+    console.log('PASS real SDK: after a failed first write, the memo the server does not have is created whole with the newest edit');
   }
 
   // ------------------------------------------------------------ two tabs, one signs out normally
@@ -369,7 +436,7 @@ try {
     await second.close();
     console.log('PASS real SDK: a normal sign-out in one tab keeps the other tab\'s waiting edit, which reaches the server');
   }
-  console.log('11 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
+  console.log('13 memo listener emulator checks PASS; real hook, wrapper and web SDK, local emulator only.');
 } finally {
   await Promise.all(apps.map(app => deleteApp(app).catch(() => {})));
   emulator.kill();
