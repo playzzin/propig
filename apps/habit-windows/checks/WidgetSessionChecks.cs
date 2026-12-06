@@ -1425,8 +1425,10 @@ internal static partial class WidgetSessionChecks
             var missingKey = NamedButton(local, "4 · 앱");
             var hardwareKey = NamedButton(local, "5 · 단축키");
             Check(webKey.IsEnabled &&
-                !missingKey.IsEnabled && AutomationProperties.GetHelpText(missingKey) == PcMiraBoxDevice.Reader.LocalTargetUnavailable &&
-                !hardwareKey.IsEnabled && AutomationProperties.GetHelpText(hardwareKey).Contains("Stream Dock"),
+                !missingKey.IsEnabled && ToolTipService.GetShowOnDisabled(missingKey) &&
+                AutomationProperties.GetHelpText(missingKey) == PcMiraBoxDevice.Reader.LocalTargetUnavailable &&
+                !hardwareKey.IsEnabled && ToolTipService.GetShowOnDisabled(hardwareKey) &&
+                AutomationProperties.GetHelpText(hardwareKey) == "실물 MiraBox에서 실행할 수 있습니다.",
                 "The fallback keeps individual key reasons available without adding extra lines to the keypad.");
             var grid = Visuals<System.Windows.Controls.Primitives.UniformGrid>(local).Single(item => item.Children.Count == 32);
             Check(grid.Columns == 8 && grid.Rows == 4 && grid.Children[31] is Border { Child: TextBlock { Text: "·" } } &&
