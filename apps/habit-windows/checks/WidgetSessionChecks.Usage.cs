@@ -67,10 +67,13 @@ internal static partial class WidgetSessionChecks
         var quota = new PcProvider("claude", "OK", 25, 60, now.ToUnixTimeMilliseconds(),
             now.AddDays(2).ToUnixTimeMilliseconds(), now.AddMinutes(-2).ToUnixTimeMilliseconds(), "connected");
         var partial = NativeUsageModel.Current(quota, now);
-        Check(partial is { Short: null, Weekly: 60, Status: "OK" } &&
-            NativeUsageModel.Reset(quota.ShortReset, now).Contains("시각 지남") &&
-            NativeUsageModel.Pace(partial, null, now).Contains("하루 약"), "The elapsed quota is removed independently while reset and weekly pace remain.");
-        var stale = NativeUsageModel.Current(quota with { MeasuredAt = now.AddMinutes(-16).ToUnixTimeMilliseconds() }, now);
+        Check(partial is { Short: 100, ShortReset: null, Weekly: 60, Status: "OK" } &&
+            NativeUsageModel.Reset(quota.ShortReset, now).StartsWith("초기화됨") &&
+            NativeUsageModel.Pace(partial, null, now).Contains("하루 약"), "The elapsed quota reads as unused independently while reset and weekly pace remain.");
+        var dimmed = NativeUsageModel.Current(quota with { MeasuredAt = now.AddMinutes(-16).ToUnixTimeMilliseconds() }, now);
+        Check(dimmed is { Status: "OK", Weekly: 60 } && NativeUsageModel.Dimmed(dimmed, now) &&
+            NativeUsageModel.Stamp(dimmed.MeasuredAt, now) == "16분 전 측정", "Readings older than ten minutes are dimmed with their age.");
+        var stale = NativeUsageModel.Current(quota with { MeasuredAt = now.AddHours(-7).ToUnixTimeMilliseconds() }, now);
         Check(stale is { Status: "STALE", Short: null, Weekly: null } && NativeUsageModel.Stamp(stale.MeasuredAt, now).StartsWith("이전 측정") &&
             NativeUsageModel.Current(quota with { AuthStatus = "signed-out" }, now) is { Status: "LOGIN", Weekly: null },
             "Past and signed-out values must never be presented as current limits.");
@@ -79,15 +82,16 @@ internal static partial class WidgetSessionChecks
             "Future stamps are discarded and missing tools have a distinct state.");
         var guidance = new (PcProvider Provider, string Message)[]
         {
-            (quota with { Status = "SETUP" }, "기존 상태줄을 사용 중이면"),
-            (quota with { Status = "WAIT" }, "다음 응답이 끝나면"),
-            (quota with { Status = "STALE" }, "새 한도를 받으려면"),
-            (quota with { Status = "NONE" }, "상태줄에서 제공한 계정 한도가 없습니다"),
+            (quota with { Status = "SETUP" }, "자동 확인 켜기"),
+            (quota with { Status = "WAIT" }, "확인하는 중"),
+            (quota with { Status = "STALE" }, "한 번 실행하면"),
+            (quota with { Status = "NONE" }, "계정 한도가 없습니다"),
+            (quota with { Source = "api-expired" }, "토큰이 만료되어 마지막 값"),
             (quota with { Status = "WAIT", AuthStatus = "signed-out" }, "로그인한 뒤 작업을 실행")
         };
         Check(guidance.All(item => NativeUsageModel.Guidance("claude", NativeUsageModel.Current(item.Provider, now)).Contains(item.Message)),
-            "Claude's login, coexistence and status-line refresh instructions follow the web states.");
-        Console.WriteLine("PASS AI quota projection, remaining windows, reset, stale and Claude status-line guidance.");
+            "Claude's login, automatic check and renewal instructions.");
+        Console.WriteLine("PASS AI quota projection, remaining windows, reset, dimming, stale and Claude automatic-check guidance.");
     }
 
     private sealed class UsageFixture
@@ -110,7 +114,7 @@ internal static partial class WidgetSessionChecks
                 .CreateDelegate<Func<string, Action<PcDeviceLink>, PcDeviceLink>>(controller);
             Hub = new(() => Firebase.Uid, Write, () => Field<Choices>("choices").PcDevices, update,
                 controller.ActivatePanel, Field<CancellationTokenSource>("lifetime").Token,
-                accountSession: Firebase.MemoSessionGuard, sampleUsage: Sample, configureStatusLine: StatusLine);
+                accountSession: Firebase.MemoSessionGuard, sampleUsage: Sample, configureStatusLine: StatusLine, configureClaudeAuto: AutoCheck);
             Field<PcWidgetHub>("pcWidgets").Dispose();
             type.GetField("pcWidgets", UsageFixtureMembers)!.SetValue(controller, Hub);
         }
@@ -128,11 +132,17 @@ internal static partial class WidgetSessionChecks
             return "합성 상태줄 동작을 처리했습니다.";
         }
 
+        private string AutoCheck(bool enabled)
+        {
+            Commands.Add(enabled ? "claude/auto-on" : "claude/auto-off");
+            return "합성 자동 확인 동작을 처리했습니다.";
+        }
+
         private PcUsage Sample()
         {
             Reads++;
             var now = DateTimeOffset.UtcNow;
-            var observed = now.AddMinutes(Stale ? -18 : -1).ToUnixTimeMilliseconds();
+            var observed = (Stale ? now.AddHours(-7) : now.AddMinutes(-1)).ToUnixTimeMilliseconds();
             var shortReset = now.AddMinutes(ShortExpired ? -1 : 15).ToUnixTimeMilliseconds();
             var weeklyReset = now.AddDays(2).ToUnixTimeMilliseconds();
             PcProvider[] providers =
@@ -282,8 +292,8 @@ internal static partial class WidgetSessionChecks
         fixture.Stale = false;
         fixture.ShortExpired = true;
         await Paused(() => window.WindowState = WindowState.Minimized, () => window.WindowState = WindowState.Normal, "minimized");
-        Check(!Text(usage, "5시간 잔여 20%") && Text(usage, "7일 잔여 66%") && Text(usage, "초기화 시각 지남"),
-            "Only the expired window must lose its percentage, with the weekly window and elapsed reset intact.");
+        Check(!Text(usage, "5시간 잔여 20%") && Text(usage, "5시간 잔여 100%") && Text(usage, "7일 잔여 66%") && Text(usage, "초기화됨"),
+            "Only the expired window reads as unused, with the weekly window intact.");
         fixture.ShortExpired = false;
 
         var caption = window.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이 PC 연결 설정"));
@@ -310,7 +320,7 @@ internal static partial class WidgetSessionChecks
         }
         controller.ThemeResources.UpdateSystemColors(null);
         Console.WriteLine("PASS native AI usage inputs keep their themed keyboard outline, Paper boundary and high-contrast caret.");
-        var actions = new[] { "Claude Code 연결", "Claude Code 연결 해제", "Antigravity CLI 연결", "Antigravity CLI 연결 해제" };
+        var actions = new[] { "Claude Code 자동 확인 켜기", "Claude Code 자동 확인 끄기", "Claude Code 상태줄 연결 해제", "Antigravity CLI 연결", "Antigravity CLI 연결 해제" };
         for (var index = 0; index < actions.Length; index++)
         {
             var button = NamedButton(settings, actions[index]);
@@ -320,8 +330,8 @@ internal static partial class WidgetSessionChecks
             var count = index + 1;
             await WaitFor(() => fixture.Commands.Count == count, "Usage controls must support UI Automation invocation.");
         }
-        Check(fixture.Commands.SequenceEqual(["claude/connect", "claude/remove", "antigravity/connect", "antigravity/remove"]),
-            "Only explicitly invoked connect and disconnect gestures reach the synthetic status-line receiver.");
+        Check(fixture.Commands.SequenceEqual(["claude/auto-on", "claude/auto-off", "claude/remove", "antigravity/connect", "antigravity/remove"]),
+            "Only explicitly invoked consent, connect and disconnect gestures reach the synthetic receivers.");
         var share = Visuals<CheckBox>(settings).Single(box => Equals(box.Content, "내 계정의 웹에서 이 PC 보기"));
         share.IsChecked = true;
         share.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent, share));
@@ -339,8 +349,8 @@ internal static partial class WidgetSessionChecks
         catch (HttpRequestException) { }
         var readsBefore = fixture.Reads;
         var oldView = usage;
-        ClickButton(NamedButton(settings, "Claude Code 연결"));
-        Check(fixture.Commands.Count == 4, "An old same-UID generation cannot start another command.");
+        ClickButton(NamedButton(settings, "Claude Code 자동 확인 켜기"));
+        Check(fixture.Commands.Count == 5, "An old same-UID generation cannot start another command.");
         window.RequestClose();
         fixture.CodexWeekly = 19;
         controller.ActivatePanel("usage");

@@ -13,10 +13,29 @@ internal sealed record PcSystem(long UpdatedAt, double? Cpu, double? Ram, double
     public PcHardware? Hardware { get; init; }
 }
 internal sealed record PcSensors(long UpdatedAt, double? CpuTemp, double? GpuTemp, double? Gpu, string? CpuTempSource = null);
-internal sealed record PcProvider(string Id, string Status, double? Short, double? Weekly, long? ShortReset, long? WeeklyReset, long? MeasuredAt = null, string? AuthStatus = null);
+internal sealed record PcProvider(string Id, string Status, double? Short, double? Weekly, long? ShortReset, long? WeeklyReset, long? MeasuredAt = null, string? AuthStatus = null)
+{
+    // Local-only details. They stay on this PC and are removed before web sharing (PcUsage.ForSharing).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PcLimit[]? Limits { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PcSpend? Today { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Source { get; init; }
+}
+// Remaining share of one limit window. Expired: its reset passed, so it is shown as full until the next reading.
+internal sealed record PcLimit(string Id, double Remaining, long? ResetsAt, int? Minutes, string? Model = null, long? Eta = null, bool Expired = false);
+// Today's weighted tokens and the cost they would have at API list prices (null when no model was priced).
+internal sealed record PcSpend(string Date, long Tokens, double? Cost, long Unpriced);
 internal sealed record PcDay(string Date, long? Tokens);
 internal sealed record PcReset(string Granted, string? Expires);
-internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] Daily, PcReset[] Resets, PcDay[]? ClaudeDaily = null);
+internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] Daily, PcReset[] Resets, PcDay[]? ClaudeDaily = null)
+{
+    internal PcUsage ForSharing() => this with
+    {
+        Providers = Providers.Select(provider => provider with { Limits = null, Today = null, Source = null }).ToArray()
+    };
+}
 internal sealed record PcSlot(int Index, string Label, bool Runnable = false);
 internal sealed record PcMiraBox(long UpdatedAt, int Profiles, int Pages, int Keys, PcSlot[] Slots, bool? Online, long? LayoutId);
 internal sealed record PcLocalMiraKey(int Index, string Kind, string? Title, string? Art, string Mode, string? UnavailableReason = null,
@@ -57,7 +76,7 @@ internal sealed record PcSnapshot(int Version, long SampledAt, PcSystem System, 
         SharedItems = items,
         System = items.System ? System : new(SampledAt, null, null, null, null, null, null, [], null),
         Sensors = items.System ? Sensors : null,
-        Usage = items.Usage ? Usage : null,
+        Usage = items.Usage ? Usage?.ForSharing() : null,
         Mirabox = items.Mirabox ? Mirabox : null,
         MiraboxN4 = items.Mirabox ? MiraboxN4 : null
     };
@@ -109,6 +128,8 @@ internal sealed class PcWidgetSampler : IDisposable
     }
 
     internal PcUsage SampleUsage() => ai.Sample();
+
+    internal bool RefreshUsage() => ai.Refresh();
 
     private PcSnapshot Capture(long now)
     {
