@@ -7,83 +7,218 @@ using System.Text.Json;
 
 namespace ProPig.Habits;
 
+// AI usage on this PC, after AgentMeter (MIT License):
+// * Local logs every 15 seconds: Claude Code transcripts and Codex rollouts go into the usage ledger
+//   (tokens, today's cost at API list prices) and Codex rollouts also carry limit snapshots.
+// * Account limits every 3 minutes: Codex through its app-server, Claude Code through Anthropic's usage
+//   endpoint with the user's consent. New log events bring a check forward, at least 60 seconds apart.
+// * Antigravity, and Claude Code without the automatic check, still use the status-line files.
 internal sealed class PcAiUsage : IDisposable
 {
     internal static string DataDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".propig", "pc-widgets");
-    private const long FreshForMs = 15 * 60_000;
+    internal const long MaxAgeMs = 6 * PcUsageLedger.Hour;
+    internal const long LogEvery = 15_000, ApiEvery = 180_000, ApiMinimum = 60_000, ManualMinimum = 15_000;
+    private const long FileEvery = 5_000, LoginEvery = 5 * 60_000, ScanBudget = 128L * 1024 * 1024;
     private readonly object gate = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly string directory;
     private readonly string? codexOverride;
-    private readonly long createdAt = UtcNow();
-    private Task? codexTask, fileTask, claudeTask;
-    private readonly PcClaudeUsage claudeHistory;
+    private readonly Func<long> clock;
+    private readonly long createdAt;
+    private readonly PcUsageLedger ledger;
+    private readonly PcClaudeUsage claudeLogs;
+    private readonly PcCodexLogs codexLogs;
+    private readonly PcClaudeLimits claudeApi;
     private readonly Func<CancellationToken, Task<string>> readClaudeAccount;
-    private string claudeLogin = "checking";
-    private PcDay[]? claudeDays;
-    private long nextCodex, nextFiles, nextClaude;
+    private readonly Task load;
+    private Task? codexTask, fileTask, claudeTask, logTask, loginTask;
+    private long nextCodex, nextFiles, nextClaude, nextLogs, nextLogin, nextPrune;
+    private long lastCodexCall = long.MinValue / 2, lastClaudeCall = long.MinValue / 2, lastManual = long.MinValue / 2;
+    private int codexBackoff = 1, claudeBackoff = 1;
     private bool disposed;
-    private PcProvider codex = State("codex", "WAIT"), claude = State("claude", "WAIT"), antigravity = State("antigravity", "WAIT");
+    private bool? claudeHistory;
+    private string claudeLogin = "checking", codexState = "WAIT", claudeState = "WAIT";
+    private PcProvider claudeLine = State("claude", "WAIT"), antigravity = State("antigravity", "WAIT");
     private PcDay[] daily = [];
     private PcReset[] resets = [];
 
     internal PcAiUsage(string? dataDirectory = null, string? codexExecutable = null, PcClaudeUsage? history = null,
-        Func<CancellationToken, Task<string>>? checkClaudeLogin = null)
+        Func<CancellationToken, Task<string>>? checkClaudeLogin = null, PcCodexLogs? codexHistory = null,
+        PcClaudeLimits? claudeLimits = null, Func<long>? now = null)
     {
         directory = dataDirectory ?? DataDirectory;
         codexOverride = codexExecutable;
-        claudeHistory = history ?? new();
+        claudeLogs = history ?? new();
+        codexLogs = codexHistory ?? new();
+        claudeApi = claudeLimits ?? new();
         readClaudeAccount = checkClaudeLogin ?? PcClaudeAccount.Read;
+        clock = now ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        createdAt = clock();
+        ledger = new(directory);
+        // Show the saved ledger (today's tokens and cost, the last limits) right after the app starts.
+        load = Task.Run(ledger.Load);
     }
 
     internal static string Diagnose()
     {
         using var reader = new PcAiUsage();
-        static string Describe(string status) => status switch
-        {
-            "OK" => "연결됨", "WAIT" => "다음 CLI 사용 후 갱신", "STALE" => "마지막 값이 오래됨 · CLI에서 새 세션 열기",
-            "SETUP" => "AI 사용량 위젯에서 상태줄 연결", "IDE" => "IDE만 확인됨 · CLI 상태줄 필요",
-            "INSTALL" => "CLI 설치 경로를 찾지 못함", "NONE" => "제공된 사용량 없음", _ => "상태 파일 형식과 읽기 권한 확인"
-        };
+        var now = reader.clock();
+        reader.load.Wait(TimeSpan.FromSeconds(5));
+        static string Age(long? at, long now) => at is long t ? $" · {Math.Max(0, (now - t) / 60_000)}분 전 측정" : "";
+        var codex = reader.ledger.Limits("codex");
+        var claude = reader.ledger.Limits("claude");
         var login = PcClaudeAccount.Read(CancellationToken.None).GetAwaiter().GetResult() switch
         {
             "connected" => "로그인됨", "signed-out" => "로그인 필요", _ => "로그인 상태 확인 불가"
         };
-        return string.Join("\n", File.Exists(FindCodex()) ? "Codex CLI 확인 · 사용량 패널에서 백그라운드 조회" : "Codex CLI 경로를 찾지 못함",
-            "Claude Code · " + login + " · 한도 " + Describe(Fresh(reader.ReadStatusLine("claude"), UtcNow()).Status),
-            "Antigravity · " + Describe(Fresh(reader.ReadStatusLine("antigravity"), UtcNow()).Status));
+        var line = reader.ReadStatusLine("claude");
+        return string.Join("\n",
+            (File.Exists(FindCodex()) ? "Codex CLI 확인" : "Codex CLI 경로를 찾지 못함") +
+                (codex == null ? " · 기록된 한도 없음" : " · 한도 기록 있음" + Age(codex.At, now)),
+            "Claude Code · " + login + " · 자동 확인 " + (PcClaudeLimits.Enabled(reader.directory) ? "켜짐" : "꺼짐") +
+                (claude == null ? "" : Age(claude.At, now)) + (line.Status == "OK" ? " · 상태줄 값 있음" : ""),
+            "Antigravity · " + reader.ReadStatusLine("antigravity").Status);
     }
 
     internal static string ConfigureStatusLine(string provider, bool remove = false) =>
         PcAiStatusLine.Configure(provider, remove);
 
+    // A manual refresh: logs now, account limits at least 15 seconds after the previous manual request.
+    internal bool Refresh()
+    {
+        lock (gate)
+        {
+            var now = clock();
+            if (disposed || now - lastManual < ManualMinimum) return false;
+            lastManual = now;
+            nextLogs = nextFiles = now;
+            if (claudeBackoff == 1) nextClaude = Math.Min(nextClaude, Math.Max(now, lastClaudeCall + ManualMinimum));
+            if (codexBackoff == 1) nextCodex = Math.Min(nextCodex, Math.Max(now, lastCodexCall + ManualMinimum));
+            return true;
+        }
+    }
+
+    // For checks: waits for the work started by the last samples.
+    internal Task Idle()
+    {
+        lock (gate) return Task.WhenAll(new[] { load, codexTask, fileTask, claudeTask, logTask, loginTask }.OfType<Task>());
+    }
+
     internal PcUsage Sample()
     {
         lock (gate)
         {
-            var ticks = Environment.TickCount64;
-            if (!disposed && ticks >= nextCodex && codexTask?.IsCompleted != false)
+            var now = clock();
+            if (!disposed)
             {
-                nextCodex = ticks + 5 * 60_000;
-                codexTask = Task.Run(RefreshCodex);
+                if (now >= nextLogs && logTask?.IsCompleted != false)
+                {
+                    nextLogs = now + LogEvery;
+                    logTask = Task.Run(RefreshLogs);
+                }
+                if (now >= nextFiles && fileTask?.IsCompleted != false)
+                {
+                    nextFiles = now + FileEvery;
+                    fileTask = Task.Run(RefreshStatusLines);
+                }
+                if (now >= nextLogin && loginTask?.IsCompleted != false)
+                {
+                    nextLogin = now + LoginEvery;
+                    loginTask = Task.Run(RefreshLogin);
+                }
+                if (now >= nextCodex && codexTask?.IsCompleted != false)
+                {
+                    nextCodex = now + ApiEvery * codexBackoff;
+                    lastCodexCall = now;
+                    codexTask = Task.Run(RefreshCodex);
+                }
+                if (now >= nextClaude && claudeTask?.IsCompleted != false)
+                {
+                    nextClaude = now + ApiEvery * claudeBackoff;
+                    lastClaudeCall = now;
+                    claudeTask = Task.Run(RefreshClaudeLimits);
+                }
             }
-            if (!disposed && ticks >= nextFiles && fileTask?.IsCompleted != false)
-            {
-                nextFiles = ticks + 5_000;
-                fileTask = Task.Run(RefreshStatusLines);
-            }
-            if (!disposed && ticks >= nextClaude && claudeTask?.IsCompleted != false)
-            {
-                nextClaude = ticks + 5 * 60_000;
-                claudeTask = Task.Run(RefreshClaude);
-            }
-            var now = UtcNow();
-            var claudeProvider = claudeLogin == "signed-out" ? State("claude", "LOGIN") : Fresh(claude, now);
-            PcProvider[] providers = [Fresh(codex, now), claudeProvider with { AuthStatus = claudeLogin }, Fresh(antigravity, now)];
+            var loaded = load.IsCompleted;
+            PcProvider[] providers = [Codex(now, loaded), Claude(now, loaded), FromRemaining(antigravity, now)];
             var observed = providers.Max(p => p.MeasuredAt) ?? createdAt;
-            return new(observed, providers, daily, resets, claudeLogin == "signed-out" ? null : claudeDays);
+            var codexDays = daily.Length == 0 && loaded ? ledger.History("codex", 7, now) : daily;
+            PcDay[]? claudeDays = null;
+            if (claudeLogin != "signed-out" && claudeHistory != false && loaded)
+            {
+                var days = ledger.History("claude", 7, now);
+                claudeDays = days.Length == 0 && claudeHistory == null ? null : days;
+            }
+            return new(observed, providers, codexDays, resets, claudeDays);
         }
+    }
+
+    private PcProvider Codex(long now, bool loaded)
+    {
+        var stored = loaded ? ledger.Limits("codex") : null;
+        var today = loaded ? ledger.Today("codex", now) : null;
+        if (stored is { Windows.Length: > 0 } && now - stored.At <= MaxAgeMs && stored.At <= now + 60_000)
+            return FromReadings("codex", stored, now) with { Today = today };
+        var status = stored != null && codexState is "OK" or "WAIT" ? "STALE" : codexState;
+        return State("codex", status, stored?.At) with { Today = today };
+    }
+
+    private PcProvider Claude(long now, bool loaded)
+    {
+        var today = loaded ? ledger.Today("claude", now) : null;
+        if (claudeLogin == "signed-out") return State("claude", "LOGIN") with { AuthStatus = claudeLogin, Today = today };
+        var stored = loaded ? ledger.Limits("claude") : null;
+        var api = stored is { Windows.Length: > 0 } && now - stored.At <= MaxAgeMs && stored.At <= now + 60_000 ? stored : null;
+        var line = claudeLine is { Status: "OK", MeasuredAt: long measured } && now - measured <= MaxAgeMs ? claudeLine : null;
+        PcProvider result;
+        if (api != null && (line == null || api.At >= line.MeasuredAt))
+            // When the token expired after this reading, keep it and say how Claude Code renews it.
+            result = FromReadings("claude", api, now) with { Source = claudeState == "EXPIRED" ? "api-expired" : "api" };
+        else if (line != null) result = FromRemaining(line, now) with { Source = "statusline" };
+        else
+        {
+            var status = claudeState switch
+            {
+                // Without consent an old status-line reading is renewed by turning the automatic check on.
+                "OFF" => claudeLine.Status switch { "OK" => "SETUP", "INSTALL" or "ERROR" or "NONE" or "WAIT" => claudeLine.Status, _ => "SETUP" },
+                "EXPIRED" => "STALE",
+                "NOLOGIN" => "LOGIN",
+                "WAIT" or "OK" or "NONE" when stored != null => "STALE",
+                _ => claudeState
+            };
+            result = State("claude", status, stored?.At ?? claudeLine.MeasuredAt);
+        }
+        return result with { AuthStatus = result.AuthStatus ?? claudeLogin, Today = today };
+    }
+
+    private PcProvider FromReadings(string id, PcUsageLedger.StoredLimits stored, long now)
+    {
+        var limits = stored.Windows.Select(window =>
+        {
+            // A window whose reset passed has reset: show it as unused until the next reading.
+            if (window.ResetsAt is long reset && reset <= now)
+                return new PcLimit(window.Id, 100, null, window.Minutes, window.Model, Expired: true);
+            var forecast = PcUsageForecast.Estimate(window, ledger.Samples(id + ":" + window.Id), now);
+            return new PcLimit(window.Id, Math.Round(100 - window.Used, 1), window.ResetsAt, window.Minutes, window.Model, forecast.Eta);
+        }).ToArray();
+        var five = limits.FirstOrDefault(l => l.Id == "5h");
+        var week = limits.FirstOrDefault(l => l.Id == "7d");
+        return new PcProvider(id, "OK", five?.Remaining, week?.Remaining, five?.ResetsAt, week?.ResetsAt, stored.At)
+            { Limits = limits, Source = stored.Source };
+    }
+
+    // Status-line and app readings carry remaining shares: present them with the same rules.
+    private PcProvider FromRemaining(PcProvider value, long now)
+    {
+        if (value.Status is not ("OK" or "NONE") || value.MeasuredAt is not long observed) return value;
+        if (now - observed > MaxAgeMs || observed > now + 60_000) return State(value.Id, "STALE", observed);
+        if (value.Status == "NONE") return value;
+        var readings = new List<PcLimitReading>();
+        if (value.Short is double s) readings.Add(new("5h", 100 - s, value.ShortReset, 300));
+        if (value.Weekly is double w) readings.Add(new("7d", 100 - w, value.WeeklyReset, 10080));
+        return FromReadings(value.Id, new() { At = observed, Source = value.Source ?? "statusline", Windows = readings.ToArray() }, now)
+            with { AuthStatus = value.AuthStatus };
     }
 
     public void Dispose()
@@ -93,24 +228,83 @@ internal sealed class PcAiUsage : IDisposable
             if (disposed) return;
             disposed = true;
             lifetime.Cancel();
-            var tasks = Task.WhenAll(codexTask ?? Task.CompletedTask, fileTask ?? Task.CompletedTask, claudeTask ?? Task.CompletedTask);
-            _ = tasks.ContinueWith(_ => lifetime.Dispose(), TaskScheduler.Default);
+            var tasks = Task.WhenAll(new[] { load, codexTask, fileTask, claudeTask, logTask, loginTask }.OfType<Task>());
+            _ = tasks.ContinueWith(_ =>
+            {
+                ledger.Save(clock(), force: true);
+                lifetime.Dispose();
+            }, TaskScheduler.Default);
         }
     }
 
-    private async Task RefreshClaude()
+    private void RefreshLogs()
+    {
+        load.Wait(lifetime.Token);
+        var now = clock();
+        var budget = ScanBudget;
+        long? claudeAdded = null;
+        long codexAdded = 0;
+        try { claudeAdded = claudeLogs.Scan(ledger, now, ref budget, lifetime.Token); }
+        catch (OperationCanceledException) { return; }
+        try { codexAdded = codexLogs.Scan(ledger, now, ref budget, lifetime.Token); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        catch (OperationCanceledException) { return; }
+        if (now >= nextPrune) { ledger.Prune(now); nextPrune = now + 10 * PcUsageLedger.Minute; }
+        ledger.Save(now);
+        lock (gate)
+        {
+            claudeHistory = claudeAdded != null;
+            // New activity brings the account check forward, at least a minute after the previous one.
+            if (claudeAdded > 0 && claudeBackoff == 1) nextClaude = Math.Min(nextClaude, Math.Max(now, lastClaudeCall + ApiMinimum));
+            if (codexAdded > 0 && codexBackoff == 1) nextCodex = Math.Min(nextCodex, Math.Max(now, lastCodexCall + ApiMinimum));
+            if (budget <= 0) nextLogs = Math.Min(nextLogs, now + 1000);
+        }
+    }
+
+    private async Task RefreshLogin()
     {
         var auth = await readClaudeAccount(lifetime.Token).ConfigureAwait(false);
         lock (gate) claudeLogin = auth;
-        if (lifetime.IsCancellationRequested || auth == "signed-out") return;
-        try
+    }
+
+    private async Task RefreshClaudeLimits()
+    {
+        await load.ConfigureAwait(false);
+        if (!PcClaudeLimits.Enabled(directory))
         {
-            var history = claudeHistory.Read(DateTimeOffset.Now, lifetime.Token);
-            lock (gate) claudeDays = history;
+            lock (gate) claudeState = "OFF";
+            return;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or OperationCanceledException)
+        var now = clock();
+        PcClaudeLimits.Result result;
+        try { result = await claudeApi.Fetch(now, lifetime.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
+        lock (gate)
         {
-            lock (gate) claudeDays = null;
+            if (result.Outcome == PcClaudeLimits.Outcome.Busy)
+            {
+                // 429: wait two, then four check intervals before asking again.
+                claudeBackoff = Math.Min(claudeBackoff * 2, 4);
+                nextClaude = now + ApiEvery * claudeBackoff;
+            }
+            else
+            {
+                claudeBackoff = 1;
+                nextClaude = Math.Min(nextClaude, now + ApiEvery);
+            }
+            claudeState = result.Outcome switch
+            {
+                PcClaudeLimits.Outcome.Ok => result.Windows.Length == 0 ? "NONE" : "OK",
+                PcClaudeLimits.Outcome.Busy => "BUSY",
+                PcClaudeLimits.Outcome.Expired or PcClaudeLimits.Outcome.Unauthorized => "EXPIRED",
+                PcClaudeLimits.Outcome.NoLogin => "NOLOGIN",
+                _ => "ERROR"
+            };
+        }
+        if (result.Outcome == PcClaudeLimits.Outcome.Ok && result.Windows.Length > 0)
+        {
+            ledger.SetLimits("claude", now, "api", result.Windows);
+            ledger.Save(now);
         }
     }
 
@@ -118,7 +312,14 @@ internal sealed class PcAiUsage : IDisposable
     {
         var c = ReadStatusLine("claude");
         var a = ReadStatusLine("antigravity");
-        lock (gate) { claude = c; antigravity = a; }
+        if (load.IsCompletedSuccessfully)
+            foreach (var line in new[] { c, a })
+                if (line is { Status: "OK", MeasuredAt: long at })
+                {
+                    if (line.Short is double s) ledger.RecordSample(line.Id + ":5h", at, 100 - s);
+                    if (line.Weekly is double w) ledger.RecordSample(line.Id + ":7d", at, 100 - w);
+                }
+        lock (gate) { claudeLine = c; antigravity = a; }
     }
 
     private PcProvider ReadStatusLine(string id)
@@ -132,7 +333,7 @@ internal sealed class PcAiUsage : IDisposable
             var root = doc.RootElement;
             var measured = Integer(root, "measuredAt");
             if (StringValue(root, "status") == "WAIT" && measured == null) return State(id, "WAIT");
-            if (measured is not (>= 1_000_000_000_000 and <= 4_102_444_800_000) || measured > UtcNow() + 60_000)
+            if (measured is not (>= 1_000_000_000_000 and <= 4_102_444_800_000) || measured > clock() + 60_000)
                 return State(id, "ERROR");
             var state = StringValue(root, "status");
             if (state == "NONE") return State(id, "NONE", measured);
@@ -140,7 +341,7 @@ internal sealed class PcAiUsage : IDisposable
             var sh = Percentage(root, "short");
             var wk = Percentage(root, "weekly");
             return sh == null && wk == null ? State(id, "ERROR") :
-                new(id, "OK", sh, wk, Millis(root, "shortReset"), Millis(root, "weeklyReset"), measured);
+                new(id, "OK", sh, wk, Millis(root, "shortReset"), Millis(root, "weeklyReset"), measured) { Source = "statusline" };
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -175,13 +376,14 @@ internal sealed class PcAiUsage : IDisposable
 
     private async Task RefreshCodex()
     {
-        PcProvider provider = State("codex", "ERROR");
+        var status = "ERROR";
         PcReset[] credits = [];
         PcDay[] days = [];
+        PcLimitReading[]? readings = null;
         try
         {
             var exe = codexOverride ?? FindCodex();
-            if (!File.Exists(exe)) { provider = State("codex", "INSTALL"); return; }
+            if (!File.Exists(exe)) { status = "INSTALL"; return; }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(18));
             var cancel = timeout.Token;
@@ -208,14 +410,15 @@ internal sealed class PcAiUsage : IDisposable
                 var result = Field(limits.RootElement, "result");
                 if (result.ValueKind != JsonValueKind.Object)
                 {
-                    provider = State("codex", RpcError(Field(limits.RootElement, "error")));
+                    status = RpcError(Field(limits.RootElement, "error"));
                     return;
                 }
-                var now = UtcNow();
-                provider = ParseCodexLimits(result, now);
+                readings = ParseCodexLimits(result);
+                status = readings.Length == 0 ? "NONE" : "OK";
                 credits = ParseResets(result);
                 // Show the quota immediately, even if token history is slower or unsupported by an older CLI.
-                lock (gate) { codex = provider; resets = credits; daily = []; }
+                Publish(status, readings, credits, []);
+                readings = null;
                 await Send(process, """{"method":"account/usage/read","id":3,"params":{}}""", cancel);
                 using var history = await Reply(process, 3, cancel);
                 days = ParseDaily(Field(history.RootElement, "result"), DateTimeOffset.UtcNow);
@@ -243,7 +446,33 @@ internal sealed class PcAiUsage : IDisposable
         }
         finally
         {
-            lock (gate) { codex = provider; daily = days; resets = credits; }
+            Publish(status, readings, credits, days);
+        }
+    }
+
+    private void Publish(string status, PcLimitReading[]? readings, PcReset[] credits, PcDay[] days)
+    {
+        if (readings is { Length: > 0 } && !lifetime.IsCancellationRequested)
+        {
+            load.Wait();
+            ledger.SetLimits("codex", clock(), "app", readings);
+            codexLogs.ClearHeld();
+        }
+        lock (gate)
+        {
+            codexState = status;
+            if (status == "BUSY")
+            {
+                codexBackoff = Math.Min(codexBackoff * 2, 4);
+                nextCodex = clock() + ApiEvery * codexBackoff;
+            }
+            else
+            {
+                codexBackoff = 1;
+                nextCodex = Math.Min(nextCodex, clock() + ApiEvery);
+            }
+            resets = credits;
+            daily = days;
         }
     }
 
@@ -266,12 +495,11 @@ internal sealed class PcAiUsage : IDisposable
         throw new InvalidDataException();
     }
 
-    private static PcProvider ParseCodexLimits(JsonElement result, long now)
+    internal static PcLimitReading[] ParseCodexLimits(JsonElement result)
     {
         var bucket = Field(Field(result, "rateLimitsByLimitId"), "codex");
         if (bucket.ValueKind != JsonValueKind.Object) bucket = Field(result, "rateLimits");
-        double? sh = null, wk = null;
-        long? sr = null, wr = null;
+        var list = new List<PcLimitReading>();
         foreach (var name in new[] { "primary", "secondary" })
         {
             var window = Field(bucket, name);
@@ -280,11 +508,11 @@ internal sealed class PcAiUsage : IDisposable
             var reset = EpochSeconds(window, "resetsAt");
             switch (Integer(window, "windowDurationMins"))
             {
-                case 300: (sh, sr) = (100 - used, reset); break;
-                case 10080: (wk, wr) = (100 - used, reset); break;
+                case 300: list.Add(new("5h", used.Value, reset, 300)); break;
+                case 10080: list.Add(new("7d", used.Value, reset, 10080)); break;
             }
         }
-        return new("codex", sh == null && wk == null ? "NONE" : "OK", sh, wk, sr, wr, now);
+        return list.ToArray();
     }
 
     private static PcReset[] ParseResets(JsonElement result)
@@ -319,20 +547,6 @@ internal sealed class PcAiUsage : IDisposable
             if (tokens is >= 0 and <= 9_007_199_254_740_991) days[day] = new(date!, tokens);
         }
         return days.Values.ToArray();
-    }
-
-    private static PcProvider Fresh(PcProvider value, long now)
-    {
-        if (value.Status is not ("OK" or "NONE") || value.MeasuredAt is not long observed) return value;
-        if (now - observed > FreshForMs || observed > now + 60_000) return State(value.Id, "STALE", observed);
-        if (value.Status == "NONE") return value;
-        var sh = value.ShortReset <= now ? null : value.Short;
-        var wk = value.WeeklyReset <= now ? null : value.Weekly;
-        return value with
-        {
-            Short = sh, Weekly = wk, ShortReset = sh == null ? null : value.ShortReset,
-            WeeklyReset = wk == null ? null : value.WeeklyReset, Status = sh == null && wk == null ? "STALE" : "OK"
-        };
     }
 
     private static string RpcError(JsonElement error)
@@ -380,7 +594,6 @@ internal sealed class PcAiUsage : IDisposable
     }
 
     private static PcProvider State(string id, string status, long? measured = null) => new(id, status, null, null, null, null, measured);
-    private static long UtcNow() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     private static JsonElement Field(JsonElement j, string name) =>
         j.ValueKind == JsonValueKind.Object && j.TryGetProperty(name, out var value) ? value : default;
     private static string? StringValue(JsonElement j, string name) =>

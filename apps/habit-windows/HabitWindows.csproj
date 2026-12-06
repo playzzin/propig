@@ -17,6 +17,7 @@
     <Resource Include="../../public/widgets/mirabox/*-frames.png" Link="Assets/MiraBox/%(Filename)%(Extension)" />
     <Resource Include="../../public/widgets/weather/*.png" Link="Assets/Weather/%(Filename)%(Extension)" />
     <Content Include="../../public/widgets/weather/Meteocons-LICENSE.txt" Link="Licenses/Meteocons-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Licenses/AgentMeter-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Assets/MiraBox/Codex/*" LogicalName="MiraBox.Codex.%(Filename)%(Extension)" />
     <Resource Include="../../public/icons/justpig-favicon-144.png" Link="Assets/ProPig.png" />
     <EmbeddedResource Include="ConnectComplete.html" LogicalName="ProPig.Habits.ConnectComplete.html" />
