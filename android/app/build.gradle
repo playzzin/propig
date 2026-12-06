@@ -1,4 +1,6 @@
 apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 def signingKeys = ['HABIT_ANDROID_KEYSTORE', 'HABIT_ANDROID_STORE_PASSWORD', 'HABIT_ANDROID_KEY_ALIAS', 'HABIT_ANDROID_KEY_PASSWORD']
 def isSigned = signingKeys.every { System.getenv(it) }
@@ -7,7 +9,10 @@ if (!isSigned && signingKeys.any { System.getenv(it) }) {
 }
 
 android {
-    buildFeatures { buildConfig true }
+    buildFeatures {
+        buildConfig true
+        compose true
+    }
     namespace = "com.propig.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
@@ -16,7 +21,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode Integer.parseInt(System.getenv('HABIT_ANDROID_VERSION_CODE') ?: '3')
-        versionName "1.1.0"
+        versionName "1.2.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -28,6 +33,11 @@ android {
         main.java.srcDir '../habit-store/src/main/java'
         main.res.srcDir '../habit-store/src/main/res'
         androidTest.java.srcDir '../../scripts/mobile-widget-checks/android'
+    }
+    testOptions {
+        // Robolectric renders the Glance widgets and the configuration screen with real resources.
+        unitTests.includeAndroidResources = true
+        unitTests.all { it.systemProperty 'robolectric.logging', 'stdout' }
     }
     if (isSigned) {
         signingConfigs {
@@ -58,6 +68,13 @@ dependencies {
     implementation platform('com.google.firebase:firebase-bom:35.2.0')
     implementation 'com.google.firebase:firebase-auth'
     implementation 'com.google.firebase:firebase-firestore'
+    implementation 'com.google.firebase:firebase-messaging'
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-play-services:$coroutinesVersion"
+    implementation "androidx.glance:glance-appwidget:$glanceVersion"
+    // Glance 1.1 pulls Compose runtime 1.2; the Kotlin 2.4 Compose compiler expects a current runtime.
+    implementation "androidx.compose.runtime:runtime:$composeRuntimeVersion"
+    implementation "androidx.work:work-runtime-ktx:$workVersion"
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:$lifecycleVersion"
     implementation "androidx.credentials:credentials:$androidxCredentialsVersion"
     implementation "androidx.credentials:credentials-play-services-auth:$androidxCredentialsVersion"
     implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.0'
@@ -67,12 +84,23 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.robolectric:robolectric:$robolectricVersion"
+    testImplementation "androidx.test:core-ktx:$androidxTestCoreVersion"
+    testImplementation "androidx.work:work-testing:$workVersion"
+    testImplementation "androidx.glance:glance-appwidget-testing:$glanceVersion"
+    testImplementation "org.jetbrains.kotlinx:kotlinx-coroutines-test:$coroutinesVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
 }
 
 apply from: 'capacitor.build.gradle'
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+    }
+}
 
 try {
     def servicesJSON = file('google-services.json')

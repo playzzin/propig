@@ -14,6 +14,9 @@ const shouldSkipSentry =
   /examplePublicKey|example/i.test(sentryDsn);
 const disabledSentryModule = './src/lib/sentry-disabled.ts';
 const disabledSentryModuleAbsolute = resolve(process.cwd(), disabledSentryModule);
+// docs/account-deletion-device-contract.md 4.2: the app's firebase/firestore is the 그뚠 write-fenced wrapper.
+const geuttunFirestoreModule = './src/lib/geuttunFirestore.ts';
+const geuttunFirestoreModuleAbsolute = resolve(process.cwd(), geuttunFirestoreModule);
 
 const nextConfig: NextConfig = {
   ...(isStaticExport ? {
@@ -28,13 +31,21 @@ const nextConfig: NextConfig = {
     // enabled for the server runtime and disable it only for hosting export.
     unoptimized: isStaticExport,
   },
-  turbopack: shouldSkipSentry
-    ? { resolveAlias: { '@sentry/nextjs': disabledSentryModule } }
-    : {},
+  turbopack: {
+    resolveAlias: {
+      // Every client Firestore write passes the 그뚠 reset fence (src/lib/geuttunFirestore.ts).
+      'firebase/firestore': geuttunFirestoreModule,
+      ...(shouldSkipSentry ? { '@sentry/nextjs': disabledSentryModule } : {}),
+    },
+  },
   // PWA 설정
   // PWA 설정 (Firebase Hosting에서 처리)
   // 웹 매니페스트 설정
   webpack(config, { isServer }) {
+    config.resolve.alias = {
+      ...config.resolve.alias,
+      'firebase/firestore$': geuttunFirestoreModuleAbsolute,
+    };
     if (shouldSkipSentry) {
       config.resolve.alias = {
         ...config.resolve.alias,

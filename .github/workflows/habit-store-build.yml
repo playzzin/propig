@@ -9,7 +9,20 @@ on:
       - 'apps/mobile-shell/**'
       - 'scripts/check-*-dashboard-widget.sh'
       - 'scripts/mobile-widget-checks/**'
+      - 'scripts/check-krx-calendar.mjs'
       - 'apps/habit-windows/**'
+      - 'src/app/propig/desktop/**'
+      - 'src/components/desktop/**'
+      - 'src/firebase/**'
+      - 'src/hooks/useStickyNotes.ts'
+      - 'src/services/todoListService.ts'
+      - 'src/lib/geuttunAndroidDevice.ts'
+      - 'src/app/propig/_lib/mobileDashboardWidget.ts'
+      - 'src/lib/geuttunChangeRequests.ts'
+      - 'src/lib/geuttunTheme.ts'
+      - 'firestore.rules'
+      - 'scripts/check-android-settings-apply.sh'
+      - 'scripts/verify-geuttun-android-apply-emulator.mjs'
       - '.github/workflows/habit-store-build.yml'
   push:
     branches: ['codex/**', develop]
@@ -20,7 +33,20 @@ on:
       - 'apps/mobile-shell/**'
       - 'scripts/check-*-dashboard-widget.sh'
       - 'scripts/mobile-widget-checks/**'
+      - 'scripts/check-krx-calendar.mjs'
       - 'apps/habit-windows/**'
+      - 'src/app/propig/desktop/**'
+      - 'src/components/desktop/**'
+      - 'src/firebase/**'
+      - 'src/hooks/useStickyNotes.ts'
+      - 'src/services/todoListService.ts'
+      - 'src/lib/geuttunAndroidDevice.ts'
+      - 'src/app/propig/_lib/mobileDashboardWidget.ts'
+      - 'src/lib/geuttunChangeRequests.ts'
+      - 'src/lib/geuttunTheme.ts'
+      - 'firestore.rules'
+      - 'scripts/check-android-settings-apply.sh'
+      - 'scripts/verify-geuttun-android-apply-emulator.mjs'
       - '.github/workflows/habit-store-build.yml'
   workflow_dispatch:
     inputs:
@@ -28,20 +54,106 @@ on:
         description: 'Mobile dashboard Firebase Hosting origin (empty uses production)'
         type: string
         required: false
+      windows_verification_only:
+        description: 'Run desktop assets and Windows checks only'
+        type: boolean
+        default: false
+      previous_development_msix_run:
+        description: 'Optional prior run with a development MSIX for an isolated upgrade'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
+  desktop-web:
+    name: Bundle offline widget pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      DISABLE_SENTRY: "true"
+      NEXT_PUBLIC_DISABLE_SENTRY: "true"
+      NEXT_PUBLIC_FIREBASE_API_KEY: ${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY || 'ci-placeholder' }}
+      NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || 'ci-placeholder.firebaseapp.com' }}
+      NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'propig-63524' }}
+      NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ${{ secrets.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || 'propig-63524.firebasestorage.app' }}
+      NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '000000000000' }}
+      NEXT_PUBLIC_FIREBASE_APP_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID || '1:000000000000:web:0000000000000000000000' }}
+      NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID || '' }}
+      NEXT_PUBLIC_FIREBASE_DATABASE_ID: ${{ secrets.NEXT_PUBLIC_FIREBASE_DATABASE_ID || 'pppp' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Stage first-launch desktop assets
+        shell: pwsh
+        run: ./apps/habit-windows/stage-widget-pages.ps1 -Export .next-static-export -Destination "$env:RUNNER_TEMP/widget-pages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-pages
+          path: ${{ runner.temp }}/widget-pages
+          if-no-files-found: error
+          retention-days: 3
+
   windows:
+    needs: desktop-web
     name: Build Windows MSIX
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify Windows REST, deletion consent and memo round trips against isolated emulators
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm install --global firebase-tools@15.37.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build apps/habit-windows/checks/WidgetChecks.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $checks = Get-ChildItem apps/habit-windows/checks/bin/Release -Filter ProPig.WidgetChecks.dll -Recurse | Select-Object -First 1
+          $script = (Resolve-Path apps/habit-windows/checks/Verify-AccountDeletionEmulator.mjs).Path
+          $emulators = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'propig-windows-deletion')
+          $firebaseSdk = node -p "require('./package-lock.json').packages['node_modules/firebase'].version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm install --prefix "$emulators" --no-save --package-lock=false --ignore-scripts "firebase@$firebaseSdk"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item apps/habit-windows/checks/Verify-AccountMemoEmulator.mjs $emulators
+          Copy-Item firestore.rules $emulators
+          @{
+            firestore = @{ database = 'pppp'; rules = 'firestore.rules' }
+            emulators = @{
+              auth = @{ host = '127.0.0.1'; port = 19271 }
+              firestore = @{ host = '127.0.0.1'; port = 8271; websocketPort = 19273 }
+              hub = @{ host = '127.0.0.1'; port = 14671 }
+              logging = @{ host = '127.0.0.1'; port = 14771 }
+              ui = @{ enabled = $false }
+              singleProjectMode = $true
+            }
+          } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $emulators 'firebase.json')
+          Push-Location $emulators
+          try {
+            firebase emulators:exec --only auth,firestore --project demo-propig-windows-deletion "node $script dotnet $($checks.FullName)"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            firebase emulators:exec --only auth,firestore --project demo-propig-windows-memo "node Verify-AccountMemoEmulator.mjs dotnet $($checks.FullName) demo-propig-windows-memo 19271 8271"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
       - name: Verify native widgets on a fresh Windows runner
         shell: pwsh
         run: |
@@ -52,6 +164,50 @@ jobs:
             throw 'The clean-install test requires a Windows runner without the previous widget provider.'
           }
           dotnet run --project apps/habit-windows/checks/WidgetChecks.csproj -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-native-guest-memo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $presetProfile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "propig-layout-presets")
+          dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-session-live presets $presetProfile.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $memoProfile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "propig-memo-close")
+          dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-session-live memo-close $memoProfile.FullName --account
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $restartProfile = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "propig-memo-restart")
+          foreach ($phase in 'memo-prepare', 'memo-restore') {
+            dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-session-live $phase $restartProfile.FullName --account
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          foreach ($testAccount in 'guest','account') {
+            $offline = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "propig-offline-$testAccount")
+            $options = @()
+            if ($testAccount -eq 'account') { $options += '--account' }
+            foreach ($phase in 'offline-manage','offline-restore') {
+              dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-session-live $phase $offline.FullName @options
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
+          foreach ($sessionKind in 'guest', 'account') {
+            $profileDir = Join-Path $env:RUNNER_TEMP "propig-widget-session-$sessionKind"
+            New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
+            $options = @()
+            if ($sessionKind -eq 'account') { $options += '--account' }
+            foreach ($phase in 'manage', 'teardown', 'restore', 'empty') {
+              dotnet run --no-build --project apps/habit-windows/checks/WidgetChecks.csproj -c Release -- --widget-session-live $phase $profileDir @options
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-pages
+          path: ${{ runner.temp }}/widget-pages
+      - name: Verify packaged editor migration and cold offline Windows persistence
+        shell: pwsh
+        run: |
+          $checks = Get-ChildItem apps/habit-windows/checks/bin/Release -Filter ProPig.WidgetChecks.dll -Recurse | Select-Object -First 1
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/widget-pages" -Destination (Join-Path $checks.DirectoryName 'WidgetWeb') -Recurse
+          dotnet $checks.FullName --widget-offline-pages
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package Windows desktop app and widget
         shell: pwsh
         env:
@@ -66,7 +222,7 @@ jobs:
             $settings.PackageName = $env:HABIT_WINDOWS_PACKAGE_NAME
             $settings.Publisher = $env:HABIT_WINDOWS_PUBLISHER
           }
-          ./apps/habit-windows/package.ps1 @settings
+          ./apps/habit-windows/package.ps1 @settings -WidgetPages "$env:RUNNER_TEMP/widget-pages"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
@@ -74,7 +230,48 @@ jobs:
           path: apps/habit-windows/out/ProPig-Habits-x64.msix
           if-no-files-found: error
 
+  windows-upgrade:
+    if: inputs.previous_development_msix_run != ''
+    needs: desktop-web
+    name: Verify installed development MSIX upgrade
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --global --ignore-scripts firebase-tools@15.37.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-pages
+          path: ${{ runner.temp }}/widget-pages
+      - name: Download prior development package
+        uses: actions/download-artifact@v4
+        with:
+          name: propig-windows-msix
+          path: ${{ runner.temp }}/prior-development-msix
+          run-id: ${{ inputs.previous_development_msix_run }}
+          github-token: ${{ github.token }}
+      - name: Verify legacy journal files survive the installed MSIX upgrade
+        shell: pwsh
+        run: |
+          ./apps/habit-windows/checks/Verify-DevelopmentMsixUpgrade.ps1 `
+            -Previous "$env:RUNNER_TEMP/prior-development-msix/ProPig-Habits-x64.msix" `
+            -WidgetPages "$env:RUNNER_TEMP/widget-pages"
+
   android:
+    if: inputs.windows_verification_only != true
     name: Build Android App Bundle
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -87,6 +284,13 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      # 관심 종목 휴장 list (Q13): the rules on fixed dates, so a PR never fails because of today's date.
+      - name: Check the KRX closure list on fixed dates
+        run: node scripts/check-krx-calendar.mjs --self-test
+      # A manual build of main is the Play release candidate (checklist A8/A9): this year's list must be KRX-confirmed.
+      - name: Require this year's KRX closure list to be confirmed for a release build
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: node scripts/check-krx-calendar.mjs --release
       - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
         with:
           distribution: temurin
@@ -111,16 +315,44 @@ jobs:
               }
           }
           GRADLE
-          bash android/gradlew -p android --no-daemon -I "$RUNNER_TEMP/mobile-central.gradle" :app:bundleRelease :app:assembleDebug :app:assembleDebugAndroidTest
+          bash android/gradlew -p android --no-daemon -I "$RUNNER_TEMP/mobile-central.gradle" :app:bundleRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
+      - name: Prepare Firebase emulators for the settings round trip
+        run: |
+          npm install --global firebase-tools@15.37.0
+          cat > "$RUNNER_TEMP/firebase-android-apply.json" <<JSON
+          {
+            "firestore": { "database": "pppp", "rules": "$GITHUB_WORKSPACE/firestore.rules" },
+            "emulators": {
+              "auth": { "host": "127.0.0.1", "port": 9198 },
+              "firestore": { "host": "127.0.0.1", "port": 8198, "websocketPort": 9158 },
+              "hub": { "host": "127.0.0.1", "port": 4498 },
+              "logging": { "host": "127.0.0.1", "port": 4598 },
+              "ui": { "enabled": false },
+              "singleProjectMode": true
+            }
+          }
+          JSON
       - name: Bind and exercise home screen widgets
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 30
           arch: x86_64
           profile: pixel_4
-          script: bash scripts/check-android-dashboard-widget.sh android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          # Then the stage-4 settings round trip against Auth and Firestore emulators on this runner (demo project).
+          script: |
+            bash scripts/check-android-dashboard-widget.sh android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            firebase emulators:exec --only auth,firestore --project demo-propig-android-apply --config "$RUNNER_TEMP/firebase-android-apply.json" "bash scripts/check-android-settings-apply.sh android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+      - name: Upload widget screenshots and unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geuttun-android-widget-checks
+          path: |
+            android/app/build/outputs/widget-shots
+            android/app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: propig-android-packages
@@ -130,6 +362,7 @@ jobs:
           if-no-files-found: error
 
   ios:
+    if: inputs.windows_verification_only != true
     name: Build iPhone app and WidgetKit extension
     runs-on: macos-26
     timeout-minutes: 35

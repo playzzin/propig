@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { getAuth } from 'firebase-admin/auth';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 import { db } from './firestore';
+import { refuseDeletingAccount } from './accountDeletionCallable';
 
 const LOGIN_TIMEOUT_MS = 3 * 60_000;
 const ISSUE_WINDOW_MS = 60_000;
@@ -14,6 +15,17 @@ const options = { region: 'asia-northeast3', timeoutSeconds: 20, memory: '256MiB
 const loginStorage = db.collection('onboardingInvitations').doc('habitDesktopAuth');
 const grants = loginStorage.collection('grants');
 const accounts = loginStorage.collection('accounts');
+
+/**
+ * Desktop sign-in records and tokens are 그뚠 data: refused while either kind of account deletion runs. Read inside
+ * each transaction (accountDeletionLocks) so a grant, a consumed code or a new session never lands after the
+ * deletion started.
+ */
+async function refuseDuringDeletion(transaction: FirebaseFirestore.Transaction, uid: string) {
+    if ((await transaction.get(db.collection('accountDeletionLocks').doc(uid))).exists) {
+        throw new HttpsError('failed-precondition', '그뚠 데이터 삭제가 진행 중입니다.', { reason: 'account-deletion' });
+    }
+}
 
 function digest(value: string): string {
     return createHash('sha256').update(value).digest('base64url');
@@ -44,6 +56,8 @@ async function verifiedSession(request: CallableRequest<unknown>) {
     if (session.uid !== request.auth.uid || !Number.isInteger(session.auth_time)) {
         throw new HttpsError('unauthenticated', '다시 로그인한 뒤 Windows 앱을 연결해 주세요.');
     }
+    // Desktop sign-in records are 그뚠 data: refused during either kind of deletion.
+    await refuseDeletingAccount(session.uid, { geuttun: true });
     return session;
 }
 
@@ -62,6 +76,7 @@ export const createHabitDesktopLogin = onCall<unknown>(options, async request =>
 
     await db.runTransaction(async transaction => {
         const account = await transaction.get(accountRef);
+        await refuseDuringDeletion(transaction, session.uid);
         const now = Date.now();
         const previousWindow = account.get('windowStartedAtMs');
         const withinWindow = typeof previousWindow === 'number' && now - previousWindow < ISSUE_WINDOW_MS;
@@ -113,6 +128,7 @@ export const redeemHabitDesktopLogin = onCall<unknown>({ ...options, cors: false
             !timingSafeEqual(expectedChallenge, Buffer.from(challenge, 'base64url'))) {
             throw invalidCode();
         }
+        await refuseDuringDeletion(transaction, uid);
 
         transaction.delete(ref);
         return { uid, authTime };
@@ -128,6 +144,7 @@ export const redeemHabitDesktopLogin = onCall<unknown>({ ...options, cors: false
         (account.tokensValidAfterTime && Date.parse(account.tokensValidAfterTime) > approval.authTime * 1000)) {
         throw invalidCode();
     }
+    await refuseDeletingAccount(approval.uid, { geuttun: true });
     return { customToken: await auth.createCustomToken(approval.uid, { [DESKTOP_CHANNEL_CLAIM]: 'native' }) };
 });
 
@@ -140,6 +157,7 @@ export const createHabitDesktopWorkspaceSession = onCall<unknown>({ ...options, 
     const accountRef = accounts.doc(digest(session.uid));
     await db.runTransaction(async transaction => {
         const account = await transaction.get(accountRef);
+        await refuseDuringDeletion(transaction, session.uid);
         const now = Date.now();
         const startedAt = account.get('workspaceWindowStartedAtMs');
         const inWindow = typeof startedAt === 'number' && now - startedAt < ISSUE_WINDOW_MS;
@@ -155,5 +173,6 @@ export const createHabitDesktopWorkspaceSession = onCall<unknown>({ ...options, 
     });
 
     // Only the original native credentials can open another renderer session.
+    await refuseDeletingAccount(session.uid, { geuttun: true });
     return { customToken: await getAuth().createCustomToken(session.uid, { [DESKTOP_CHANNEL_CLAIM]: 'workspace' }) };
 });

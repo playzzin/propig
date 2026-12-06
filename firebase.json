@@ -30,6 +30,13 @@
       "!functions/.env",
       "**/node_modules/**"
     ],
+    "redirects": [
+      {
+        "regex": "^/bucket-list/?$",
+        "destination": "/propig",
+        "type": 301
+      }
+    ],
     "rewrites": [
       {
         "source": "/api/analyze-bookmark",

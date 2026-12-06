@@ -1,7 +1,8 @@
 param(
     [string]$PackageName = 'ProPig.Habits.Development',
     [string]$Publisher = 'CN=ProPig Development',
-    [string]$Version = '1.4.1.0',
+    [string]$WidgetPages,
+    [string]$Version = '1.4.4.0',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'out')
 )
 $ErrorActionPreference = 'Stop'
@@ -14,13 +15,25 @@ New-Item -ItemType Directory -Path $staging -Force | Out-Null
 dotnet publish $project --configuration Release --runtime win-x64 --self-contained true --output $staging
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+$offline = Join-Path $staging 'WidgetWeb'
+if ($WidgetPages) {
+    foreach ($asset in 'propig/desktop/memo.html','propig/desktop/todo.html','_next/static') {
+        if (!(Test-Path -LiteralPath (Join-Path $WidgetPages $asset))) { throw "Missing offline widget asset: $asset" }
+    }
+    Copy-Item -LiteralPath $WidgetPages -Destination $offline -Recurse
+} else {
+    & (Join-Path $PSScriptRoot 'stage-widget-pages.ps1') -Export (Join-Path $PSScriptRoot '../../.next-static-export') -Destination $offline
+}
+
 $manifest = [xml]@'
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-         IgnorableNamespaces="uap uap3 rescap">
-  <Identity Name="ProPig.Habits.Development" Publisher="CN=ProPig Development" Version="1.4.1.0" ProcessorArchitecture="x64"/>
+         IgnorableNamespaces="uap uap3 desktop uap10 rescap">
+  <Identity Name="ProPig.Habits.Development" Publisher="CN=ProPig Development" Version="1.4.4.0" ProcessorArchitecture="x64"/>
   <Properties>
     <DisplayName>그뚠뎃</DisplayName>
     <PublisherDisplayName>ProPig</PublisherDisplayName>
@@ -36,6 +49,10 @@ $manifest = [xml]@'
         BackgroundColor="#101821" Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png"/>
       <Extensions>
+        <desktop:Extension Category="windows.startupTask" Executable="ProPig.Habits.exe"
+          EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--startup-widgets">
+          <desktop:StartupTask TaskId="ProPigWidgetsStartup" Enabled="false" DisplayName="그뚠뎃 위젯"/>
+        </desktop:Extension>
         <uap3:Extension Category="windows.protocol">
           <uap3:Protocol Name="propig-widgets" Parameters="&quot;%1&quot;" />
         </uap3:Extension>

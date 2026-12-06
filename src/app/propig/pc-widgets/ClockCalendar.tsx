@@ -14,6 +14,9 @@ const timeFormat = new Intl.DateTimeFormat('ko-KR', {
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'long',
 });
+const shortDateFormat = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'short',
+});
 // Only tick when the displayed minute changes. A suspended widget catches up when it becomes visible.
 function subscribeClock(onChange: () => void) {
   let timer: number;
@@ -44,12 +47,20 @@ function seoulDate(timestamp: number) {
 
 export function ClockFace() {
   const now = useClock();
-  return <div>
-    <p className={styles.label}>한국 표준시</p>
-    <time className={styles.time} dateTime={now === null ? undefined : new Date(now).toISOString()}>
-      {now === null ? '––:––' : timeFormat.format(now)}
-    </time>
-    <div className={styles.date} data-widget-part="date">{now === null ? '날짜 확인 중' : dateFormat.format(now)}</div>
+  return <div className={styles.clockFace}>
+    <div className={styles.clockLine}>
+      <time className={styles.time} dateTime={now === null ? undefined : new Date(now).toISOString()}
+        aria-label={now === null ? '한국 표준시 확인 중' : '한국 표준시 ' + timeFormat.format(now)}>
+        {now === null ? '––:––' : timeFormat.format(now)}
+      </time>
+      <abbr className={styles.zone} title="한국 표준시" aria-hidden="true">KST</abbr>
+    </div>
+    <div className={styles.date} data-widget-part="date">
+      {now === null ? '날짜 확인 중' : <>
+        <span className={styles.fullDate}>{dateFormat.format(now)}</span>
+        <span className={styles.shortDate}>{shortDateFormat.format(now)}</span>
+      </>}
+    </div>
   </div>;
 }
 

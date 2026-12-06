@@ -14,10 +14,13 @@ const source = fs.readFileSync(path.join(root, 'src/services/todoListService.ts'
 const ui = fs.readFileSync(path.join(root, 'src/components/todo-list/TodoListApp.tsx'), 'utf8');
 const timestamp = { kind: 'serverTimestamp' };
 const pending = [];
+const added = [];
 const documents = new Map();
 const ref = (...parts) => ({ path: parts.slice(1).join('/'), withConverter() { return this; } });
 const firestore = {
   doc: ref,
+  collection: ref,
+  addDoc: async (reference, data) => { added.push({ reference, data }); return { id: 'new-task' }; },
   arrayUnion: (...values) => ({ kind: 'union', values }),
   arrayRemove: (...values) => ({ kind: 'remove', values }),
   serverTimestamp: () => timestamp,
@@ -60,6 +63,25 @@ function flush(reverse = false, failure = false) {
 const set = (key, completed) => service.setOccurrenceCompleted('fixture-user', 'task', key, completed);
 const a = '2026-09-08', b = '2026-09-09', c = '2026-09-10';
 let checks = 0;
+const draft = {
+  title: '  첫 번째 할 일  ', note: '', startDate: a, time: '', categoryId: '',
+  recurrenceMode: 'once', weekdays: [], monthDays: [], dates: [],
+};
+await service.create('fixture-user', draft);
+await service.create('fixture-user', { ...draft, categoryId: ' work ', time: '09:30' });
+assert.deepEqual(added.map(({ reference }) => reference.path), Array(2).fill('users/fixture-user/todoListTasks'));
+assert.deepEqual(added.map(({ data }) => [data.title, data.categoryId, data.time, data.startDate, data.recurrence.mode]),
+  [['첫 번째 할 일', '', '', a, 'once'], ['첫 번째 할 일', 'work', '09:30', a, 'once']]);
+assert(added.every(({ data }) => data.createdAt === timestamp && data.updatedAt === timestamp && !data.completedDates.length));
+await assert.rejects(service.create('fixture-user', { ...draft, title: ' ' }), /제목/);
+await assert.rejects(service.create('fixture-user', { ...draft, startDate: '' }), /날짜/);
+assert.equal(added.length, 2, 'invalid input creates neither a task nor a category');
+const edit = service.update('fixture-user', 'task', { ...draft, recurrenceMode: 'daily' });
+const [update] = pending.splice(0);
+assert.equal(update.reference.path, documentPath);
+assert.deepEqual([update.patch.categoryId, update.patch.recurrence.mode, update.patch.updatedAt], ['', 'daily', timestamp]);
+assert(!Object.hasOwn(update.patch, 'completedDates'), 'editing an uncategorized task keeps completed occurrences');
+update.resolve(); await edit; checks++;
 // Negative control: actual old service demonstrates stale-array lost update.
 reset();
 let results = [service.setCompletedDates('fixture-user', 'task', [a]), service.setCompletedDates('fixture-user', 'task', [b])];
@@ -120,5 +142,5 @@ for (const reverse of [false, true]) {
 dashboardContext.uid = null;
 await assert.rejects(dashboardContext.toggle({id:'task', completedDates:[]}, a), /불러온/);
 assert.equal(pending.length,0); checks++;
-console.log(`PASS: ${checks} checks; dashboard and full todo UI; old-service lost-update reproduced; atomic add/remove/mixed both orders, once/anytime/idempotence, UID path, serverTimestamp, auth guard and failure handling.`);
+console.log(`PASS: ${checks} checks; categorized and uncategorized task writes, dashboard and full todo UI; old-service lost-update reproduced; atomic add/remove/mixed both orders, once/anytime/idempotence, UID path, serverTimestamp, auth guard and failure handling.`);
 console.log('Fixture only: no live Firestore, browser, network, paid calls, or full build.');

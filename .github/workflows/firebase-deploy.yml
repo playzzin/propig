@@ -39,8 +39,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -94,6 +92,11 @@ jobs:
       - name: Verify functions
         run: npm run build --prefix functions
 
+      # Every targeted name below must be an exported Cloud Function, and every 그뚠 widget push export must be
+      # listed. Runs before any deploy so a missing or renamed function cannot leave a half-deployed release.
+      - name: Verify targeted function list
+        run: node scripts/verify-firebase-deploy-functions.mjs --built
+
       - name: Install Firebase CLI
         run: npm install --global firebase-tools@15
 
@@ -105,23 +108,14 @@ jobs:
           printf "%s" "$FIREBASE_SERVICE_ACCOUNT" > "$credentials"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$credentials" >> "$GITHUB_ENV"
 
-      - name: Deploy Windows habit login functions
-        env:
-          PREVIOUS_MAIN: ${{ github.event.before }}
+      - name: Deploy desktop login and account market functions
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == push && "$PREVIOUS_MAIN" =~ ^[0-9a-f]{40}$ && "$PREVIOUS_MAIN" != 0000000000000000000000000000000000000000 ]]; then
-            git cat-file -e "$PREVIOUS_MAIN^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$PREVIOUS_MAIN"
-            if git diff --quiet "$PREVIOUS_MAIN" "$GITHUB_SHA" -- firebase.json functions ':!functions/src/shared/koreanMarket.ts'; then
-              echo 'Windows login functions are current. Continuing with Firebase Hosting.'
-              exit 0
-            fi
-          fi
           firebase deploy \
             --project "$FIREBASE_PROJECT_ID" \
-            --only functions:createHabitDesktopLogin,functions:redeemHabitDesktopLogin,functions:createHabitDesktopWorkspaceSession \
+            --only functions:createHabitDesktopLogin,functions:redeemHabitDesktopLogin,functions:createHabitDesktopWorkspaceSession,functions:accountMarket \
             --non-interactive
 
-      - name: Verify Windows habit login functions
+      - name: Verify desktop login and account market functions
         run: |
           origin="https://asia-northeast3-${FIREBASE_PROJECT_ID}.cloudfunctions.net"
           response="$RUNNER_TEMP/habit-login-response.json"
@@ -141,6 +135,39 @@ jobs:
           check_callable createHabitDesktopLogin 401 UNAUTHENTICATED
           check_callable redeemHabitDesktopLogin 403 PERMISSION_DENIED
           check_callable createHabitDesktopWorkspaceSession 401 UNAUTHENTICATED
+          check_callable accountMarket 401 UNAUTHENTICATED
+
+      # 그뚠앱 widget refresh push (docs/geuttun-widget-push.md). Firestore triggers on the pppp database (data and
+      # control-tower change requests) and a one-minute schedule in asia-northeast3. Needs the Firestore rules for pushTargets deployed first and the
+      # Firebase Cloud Messaging API (V1) enabled (docs/geuttun-release-checklist.md).
+      - name: Deploy 그뚠 widget push functions
+        run: |
+          firebase deploy \
+            --project "$FIREBASE_PROJECT_ID" \
+            --only functions:geuttunWidgetPushHabit,functions:geuttunWidgetPushTodo,functions:geuttunWidgetPushMemo,functions:geuttunWidgetPushMarket,functions:geuttunWidgetPushWeather,functions:geuttunWidgetPushSettings,functions:flushGeuttunWidgetPush \
+            --non-interactive
+
+      # Account deletion (docs/account-deletion.md, release checklist A7). The callable deletes or anonymizes the
+      # signed-in user's data after a recent re-authentication; the hourly schedule removes late device writes and
+      # kept records whose retention ended. Deployed before Hosting so the deletion screen never calls a missing function.
+      - name: Deploy account deletion functions
+        run: |
+          firebase deploy \
+            --project "$FIREBASE_PROJECT_ID" \
+            --only functions:accountDeletion,functions:accountDeletionMaintenance \
+            --non-interactive
+
+      - name: Verify account deletion callable
+        run: |
+          origin="https://asia-northeast3-${FIREBASE_PROJECT_ID}.cloudfunctions.net"
+          response="$RUNNER_TEMP/account-deletion-response.json"
+          http_status=$(curl --silent --show-error --max-time 30 --retry 2 \
+            --header 'Content-Type: application/json' --data '{"data":{"op":"status"}}' \
+            --output "$response" --write-out '%{http_code}' "$origin/accountDeletion")
+          if [[ "$http_status" != "401" ]] || ! jq -e '.error.status == "UNAUTHENTICATED"' "$response" > /dev/null; then
+            echo "::error::accountDeletion returned HTTP $http_status, expected HTTP 401 and UNAUTHENTICATED"
+            exit 1
+          fi
 
       - name: Deploy Firebase Hosting
         run: |

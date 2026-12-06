@@ -80,14 +80,14 @@ const rules = await readFile(path.join(root, 'firestore.rules'), 'utf8');
 
 assert.match(
   rules,
-  /match \/ai_generations\/\{imageId\}\s*\{\s*allow read, delete: if isAdmin\(\) \|\| ownsExistingUserId\(\);\s*allow update: if isAdmin\(\) \|\| \(ownsExistingUserId\(\) && ownsIncomingUserId\(\)\);\s*allow create: if isAdmin\(\) \|\| ownsIncomingUserId\(\);/s,
+  /match \/ai_generations\/\{imageId\}\s*\{\s*allow read: if isAdmin\(\) \|\| ownsExistingUserId\(\);\s*allow delete: if \(isAdmin\(\) \|\| ownsExistingUserId\(\)\) && ownerWritable\(resource\.data, 'userId'\);\s*allow update: if \(isAdmin\(\) \|\| \(ownsExistingUserId\(\) && ownsIncomingUserId\(\)\)\) &&\s*ownerWritable\(resource\.data, 'userId'\) && ownerWritable\(request\.resource\.data, 'userId'\);\s*allow create: if \(isAdmin\(\) \|\| ownsIncomingUserId\(\)\) && ownerWritable\(request\.resource\.data, 'userId'\);/s,
   'ai_generations reads and deletes must stay owner-scoped and updates must preserve ownership.',
 );
 
 for (const collectionName of ['video_studio_projects', 'video_studio_clips', 'ai_generations', 'bookmarks', 'categories']) {
   assert.match(
     rules,
-    new RegExp(`match \\/${collectionName}\\/\\{[^}]+\\}\\s*\\{[\\s\\S]*?allow update: if isAdmin\\(\\) \\|\\| \\(ownsExistingUserId\\(\\) && ownsIncomingUserId\\(\\)\\);`),
+    new RegExp(`match \\/${collectionName}\\/\\{[^}]+\\}\\s*\\{[\\s\\S]*?allow update: if \\(isAdmin\\(\\) \\|\\| \\(ownsExistingUserId\\(\\) && ownsIncomingUserId\\(\\)\\)\\) &&\\s*ownerWritable\\(resource\\.data, 'userId'\\)`),
     `${collectionName} updates must not transfer documents into another user's namespace.`,
   );
 }
@@ -105,7 +105,7 @@ assert.doesNotMatch(
 
 assert.match(
   rules,
-  /match \/video_studio_jobs\/\{jobId\}\s*\{\s*allow read: if isAdmin\(\) \|\| ownsExistingUserId\(\);[\s\S]*allow create, update, delete: if isAdmin\(\);/,
+  /match \/video_studio_jobs\/\{jobId\}\s*\{\s*allow read: if isAdmin\(\) \|\| ownsExistingUserId\(\);\s*(?:\/\/[^\n]*\s*)*allow create: if isAdmin\(\) && ownerWritable\(request\.resource\.data, 'userId'\);\s*allow update: if isAdmin\(\) && [^;]*;\s*allow delete: if isAdmin\(\) && ownerWritable\(resource\.data, 'userId'\);/,
   'Paid video jobs must be readable by their owner but writable only through privileged server routes.',
 );
 assert.doesNotMatch(
@@ -126,6 +126,59 @@ for (const collectionName of ['managedArtifacts', 'managedArtifactContents', 'ma
     `The broad admin write fallback must exclude ${collectionName} so its validation rules remain effective.`,
   );
 }
+
+// Account deletion jobs, records and emulator fault switches are written only by Functions (docs/account-deletion.md).
+const broadCollectionRule = rules.slice(rules.indexOf('match /{collection}/{document=**}'));
+for (const collectionName of ['accountDeletions', 'accountDeletionRecords', 'accountDeletionTestFaults', 'accountDeletionLocks']) {
+  assert.match(
+    rules,
+    new RegExp(`match \\/${collectionName}\\/\\{document=\\*\\*\\}\\s*\\{\\s*allow read, write: if false;`),
+    `${collectionName} must be closed to every client, including admins.`,
+  );
+  assert.equal(
+    (broadCollectionRule.match(new RegExp(`collection != '${collectionName}'`, 'g')) || []).length,
+    2,
+    `The broad admin read and write fallbacks must both exclude ${collectionName}.`,
+  );
+}
+assert.match(
+  rules,
+  /match \/aiCostLedger\/\{document=\*\*\}\s*\{\s*allow read: if isAdmin\(\);\s*allow write: if false;/,
+  'The anonymized AI cost ledger is written only by Functions and read only by admins.',
+);
+assert.ok(broadCollectionRule.includes("collection != 'aiCostLedger'"), 'The broad admin write fallback must exclude aiCostLedger.');
+// Account deletion write lock: every client write of a user's data checks it (functions/src/accountDeletionLock.ts).
+const usersBlock = rules.slice(rules.indexOf('match /users/{userId} {'), rules.indexOf('match /driveItems/{itemId} {'));
+// Deletes in the devices subtree are exempt (firestore.rules: a delete cannot bring data back; device removal batches).
+const devicesBegin = usersBlock.indexOf('match /devices/{deviceId} {');
+const devicesEnd = usersBlock.indexOf('// Account theme default for 그뚠 widgets.');
+for (const match of usersBlock.matchAll(/allow [^:]*\b(?:write|create|update|delete)\b[^:]*:[^;]*;/g)) {
+  const statement = match[0];
+  if (/:\s*if false;$/.test(statement)) continue;
+  if (/^allow delete:/.test(statement) && match.index > devicesBegin && match.index < devicesEnd) continue;
+  assert.match(statement, /geuttunWritable\(userId\)|accountWritable\(userId\)/, 'Every users/{uid} write checks the deletion lock: ' + statement.slice(0, 120));
+}
+for (const name of ['driveItems', 'video_studio_projects', 'video_studio_clips', 'video_studio_jobs', 'ai_generations', 'bookmarks', 'categories']) {
+  const begin = rules.indexOf(`match /${name}/{`);
+  const block = rules.slice(begin, rules.indexOf('\n    }', begin));
+  const writes = block.match(/allow [^:]*\b(?:create|update|delete)\b[^:]*:[^;]*;/g) ?? [];
+  assert.ok(writes.length > 0, `${name} has write rules`);
+  // The owner's lock, so an admin cannot write into an account being deleted either.
+  for (const statement of writes) assert.match(statement, /ownerWritable\((?:request\.)?resource\.data, '(?:userId|ownerId)'\)/, `${name} writes check the owner's deletion lock`);
+  assert.ok(broadCollectionRule.includes(`collection != '${name}'`), `The broad admin write fallback must exclude ${name} so its lock applies to admins.`);
+}
+// The 그뚠 fields of the user document are closed during a 그뚠-only deletion, the rest of the document is not; their
+// writes also name the current 그뚠 reset generation (docs/account-deletion-device-contract.md 4.2).
+assert.match(rules, /allow update: if \(isOwner\(userId\) \|\| isAdmin\(\)\) && accountWritable\(userId\) &&\s*\(!request\.resource\.data\.diff\(resource\.data\)\.affectedKeys\(\)\.hasAny\(geuttunUserFields\(\)\) \|\|\s*\(geuttunWritable\(userId\) && geuttunGenCurrent\(userId, request\.resource\.data\)\)\);/,
+  'users/{uid} updates of 그뚠 fields check the 그뚠 lock and the reset generation.');
+assert.match(rules, /allow create: if \(isOwner\(userId\) \|\| isAdmin\(\)\) && accountWritable\(userId\) &&\s*\(!request\.resource\.data\.keys\(\)\.hasAny\(geuttunUserFields\(\)\) \|\|\s*\(geuttunWritable\(userId\) && geuttunGenCurrent\(userId, request\.resource\.data\)\)\);/,
+  'users/{uid} creates with 그뚠 fields check the 그뚠 lock and the reset generation.');
+
+assert.match(
+  rules,
+  /match \/accountState\/\{stateId\}\s*\{\s*allow read: if isOwner\(userId\);\s*allow write: if false;/,
+  'users/{uid}/accountState is written only by the deletion function and read only by its owner.',
+);
 
 for (const collectionName of ['users', 'openrouter_usage']) {
   assert.equal(

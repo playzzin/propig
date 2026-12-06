@@ -5,6 +5,7 @@ import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { db } from '../firestore';
+import { readDeletionLock } from '../accountDeletionLock';
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -23,7 +24,7 @@ type HostResolver = (hostname: string) => Promise<ResolvedAddress[]>;
 
 export type RequestAuthResult =
   | { ok: true; uid: string }
-  | { ok: false; status: 401; message: string };
+  | { ok: false; status: 401 | 423; message: string };
 
 export type RateLimitResult =
   | { allowed: true }
@@ -46,6 +47,10 @@ export async function requireAuthenticatedUser(req: HeaderReadableRequest): Prom
 
   try {
     const decoded = await admin.auth().verifyIdToken(token.trim());
+    // An account being deleted (accountDeletionLocks) cannot start work.
+    if (await readDeletionLock(db, decoded.uid) === 'account') {
+      return { ok: false, status: 423, message: '계정 삭제가 진행 중입니다.' };
+    }
     return { ok: true, uid: decoded.uid };
   } catch {
     return { ok: false, status: 401, message: 'Invalid auth token.' };

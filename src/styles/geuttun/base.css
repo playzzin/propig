@@ -1,0 +1,110 @@
+/* 그뚠 디자인 토큰에서 생성됨. 직접 고치지 말고 design/tokens/geuttun.tokens.json을 고친 뒤 npm run build:tokens를 실행한다. */
+/* 테마와 상관없는 값. [data-geuttun-theme]을 붙인 요소 안에서만 쓰인다. */
+:where([data-geuttun-theme]) {
+  --gt-font-sans: 'Pretendard Variable', Pretendard, 'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, sans-serif;
+  --gt-font-mono: ui-monospace, SFMono-Regular, Consolas, D2Coding, monospace;
+  --gt-font-size-2xs: 10px;
+  --gt-font-size-xs: 11px;
+  --gt-font-size-sm: 12px;
+  --gt-font-size-md: 13px;
+  --gt-font-size-lg: 15px;
+  --gt-font-size-xl: 18px;
+  --gt-font-size-2xl: 22px;
+  --gt-font-size-display: 32px;
+  --gt-font-weight-regular: 400;
+  --gt-font-weight-medium: 500;
+  --gt-font-weight-semibold: 600;
+  --gt-font-weight-bold: 700;
+  --gt-line-height-tight: 1.2;
+  --gt-line-height-normal: 1.45;
+  --gt-line-height-relaxed: 1.65;
+  --gt-space-0: 0;
+  --gt-space-1: 2px;
+  --gt-space-2: 4px;
+  --gt-space-3: 6px;
+  --gt-space-4: 8px;
+  --gt-space-5: 10px;
+  --gt-space-6: 12px;
+  --gt-space-7: 14px;
+  --gt-space-8: 16px;
+  --gt-space-9: 20px;
+  --gt-space-10: 24px;
+  --gt-space-11: 32px;
+  --gt-radius-xs: 3px;
+  --gt-radius-sm: 4px;
+  --gt-radius-md: 6px;
+  --gt-radius-lg: 8px;
+  --gt-radius-xl: 10px;
+  --gt-radius-2xl: 16px;
+  --gt-radius-3xl: 20px;
+  --gt-radius-pill: 999px;
+  --gt-duration-instant: 0ms;
+  --gt-duration-fast: 160ms;
+  --gt-duration-normal: 240ms;
+  --gt-duration-slow: 360ms;
+  --gt-duration-enter: 420ms;
+  --gt-ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --gt-ease-enter: cubic-bezier(0, 0, 0.2, 1);
+  --gt-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --gt-widget-header-height: 36px;
+  --gt-widget-header-padding-x: 9px;
+  --gt-widget-header-padding-right: 8px;
+  --gt-widget-header-gap: 7px;
+  --gt-widget-header-icon-size: 25px;
+  --gt-widget-body-padding-x: 12px;
+  --gt-widget-body-padding-y: 10px;
+  --gt-widget-body-gap: 8px;
+  --gt-widget-footer-height: 32px;
+  --gt-widget-footer-padding-x: 12px;
+  --gt-widget-footer-padding-y: 6px;
+  --gt-widget-radius: 9px;
+  --gt-widget-min-width: 290px;
+  --gt-widget-min-height: 120px;
+}
+
+/* 동작 줄이기: OS 설정 또는 data-geuttun-motion="reduce" */
+@media (prefers-reduced-motion: reduce) {
+  :where([data-geuttun-theme]) {
+    --gt-duration-instant: 0ms;
+    --gt-duration-fast: 0ms;
+    --gt-duration-normal: 0ms;
+    --gt-duration-slow: 0ms;
+    --gt-duration-enter: 0ms;
+  }
+}
+:where([data-geuttun-theme][data-geuttun-motion="reduce"]) {
+  --gt-duration-instant: 0ms;
+  --gt-duration-fast: 0ms;
+  --gt-duration-normal: 0ms;
+  --gt-duration-slow: 0ms;
+  --gt-duration-enter: 0ms;
+}
+
+/* 강조색 덮어쓰기: data-geuttun-accent="<프리셋>" 또는 data-geuttun-accent="custom" + style="--gt-accent-custom: #RRGGBB; --gt-on-accent-custom: #RRGGBB" */
+[data-geuttun-theme][data-geuttun-accent] {
+  --gt-color-accent-soft: color-mix(in srgb, var(--gt-color-accent) 20%, var(--gt-color-surface));
+  --gt-color-accent-border: color-mix(in srgb, var(--gt-color-accent) 55%, var(--gt-color-surface));
+  --gt-chrome-row-selected: color-mix(in srgb, var(--gt-color-accent) 16%, var(--gt-color-surface-raised));
+  --gt-chrome-choice-selected: color-mix(in srgb, var(--gt-color-accent) 20%, var(--gt-color-surface));
+  --gt-chrome-weekday-active: color-mix(in srgb, var(--gt-color-accent) 16%, var(--gt-color-surface));
+  --gt-chrome-record-done: color-mix(in srgb, var(--gt-color-accent) 12%, var(--gt-color-surface));
+  --gt-chrome-record-done-border: color-mix(in srgb, var(--gt-color-accent) 35%, var(--gt-color-surface));
+  --gt-chrome-title-bar-editing: color-mix(in srgb, var(--gt-color-accent) 16%, var(--gt-color-surface));
+}
+
+[data-geuttun-theme="neon-glass"][data-geuttun-accent="mint"] { --gt-accent-custom: #79f0b2; --gt-on-accent-custom: #092219; }
+[data-geuttun-theme="neon-glass"][data-geuttun-accent="sky"] { --gt-accent-custom: #7cc4ff; --gt-on-accent-custom: #041526; }
+[data-geuttun-theme="neon-glass"][data-geuttun-accent="amber"] { --gt-accent-custom: #f7c76d; --gt-on-accent-custom: #2a1a00; }
+[data-geuttun-theme="neon-glass"][data-geuttun-accent="rose"] { --gt-accent-custom: #ff9ab0; --gt-on-accent-custom: #33060f; }
+[data-geuttun-theme="calm"][data-geuttun-accent="mint"] { --gt-accent-custom: #79f0b2; --gt-on-accent-custom: #092219; }
+[data-geuttun-theme="calm"][data-geuttun-accent="sky"] { --gt-accent-custom: #7cc4ff; --gt-on-accent-custom: #041526; }
+[data-geuttun-theme="calm"][data-geuttun-accent="violet"] { --gt-accent-custom: #c49bff; --gt-on-accent-custom: #1b0b33; }
+[data-geuttun-theme="calm"][data-geuttun-accent="amber"] { --gt-accent-custom: #f7c76d; --gt-on-accent-custom: #2a1a00; }
+[data-geuttun-theme="calm"][data-geuttun-accent="rose"] { --gt-accent-custom: #ff9ab0; --gt-on-accent-custom: #33060f; }
+[data-geuttun-theme="paper"][data-geuttun-accent="ocean"] { --gt-accent-custom: #1f5fb8; --gt-on-accent-custom: #ffffff; }
+[data-geuttun-theme="paper"][data-geuttun-accent="plum"] { --gt-accent-custom: #7a3fa8; --gt-on-accent-custom: #ffffff; }
+[data-geuttun-theme="minimal"][data-geuttun-accent="mint"] { --gt-accent-custom: #79f0b2; --gt-on-accent-custom: #092219; }
+[data-geuttun-theme="minimal"][data-geuttun-accent="sky"] { --gt-accent-custom: #7cc4ff; --gt-on-accent-custom: #041526; }
+[data-geuttun-theme="minimal"][data-geuttun-accent="violet"] { --gt-accent-custom: #c49bff; --gt-on-accent-custom: #1b0b33; }
+[data-geuttun-theme="minimal"][data-geuttun-accent="amber"] { --gt-accent-custom: #f7c76d; --gt-on-accent-custom: #2a1a00; }
+[data-geuttun-theme="minimal"][data-geuttun-accent="rose"] { --gt-accent-custom: #ff9ab0; --gt-on-accent-custom: #33060f; }

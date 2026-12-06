@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 그뚠 디자인 토큰에서 생성됨. 직접 고치지 말고 design/tokens/geuttun.tokens.json을 고친 뒤 npm run build:tokens를 실행한다. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <!-- 네온 글래스: 그뚠뎃 위젯의 어두운 유리. Rainmeter Neon Glass처럼 짙은 청록 유리 위에 민트 강조색을 쓴다. -->
+    <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="Geuttun.Base.xaml" />
+    </ResourceDictionary.MergedDictionaries>
+    <sys:String x:Key="GeuttunThemeId">neon-glass</sys:String>
+    <sys:Boolean x:Key="GeuttunThemeIsDark">True</sys:Boolean>
+    <Color x:Key="GeuttunColorBackground">#FF0C181B</Color>
+    <SolidColorBrush x:Key="GeuttunBrushBackground" Color="{StaticResource GeuttunColorBackground}" />
+    <Color x:Key="GeuttunColorSurface">#FF112326</Color>
+    <SolidColorBrush x:Key="GeuttunBrushSurface" Color="{StaticResource GeuttunColorSurface}" />
+    <Color x:Key="GeuttunColorSurfaceRaised">#FF1B3436</Color>
+    <SolidColorBrush x:Key="GeuttunBrushSurfaceRaised" Color="{StaticResource GeuttunColorSurfaceRaised}" />
+    <Color x:Key="GeuttunColorSurfaceSunken">#FF192E32</Color>
+    <SolidColorBrush x:Key="GeuttunBrushSurfaceSunken" Color="{StaticResource GeuttunColorSurfaceSunken}" />
+    <Color x:Key="GeuttunColorSurfaceHover">#FF254145</Color>
+    <SolidColorBrush x:Key="GeuttunBrushSurfaceHover" Color="{StaticResource GeuttunColorSurfaceHover}" />
+    <Color x:Key="GeuttunColorSurfacePressed">#FF375659</Color>
+    <SolidColorBrush x:Key="GeuttunBrushSurfacePressed" Color="{StaticResource GeuttunColorSurfacePressed}" />
+    <Color x:Key="GeuttunColorBorder">#FF375659</Color>
+    <SolidColorBrush x:Key="GeuttunBrushBorder" Color="{StaticResource GeuttunColorBorder}" />
+    <Color x:Key="GeuttunColorBorderSubtle">#FF2D494B</Color>
+    <SolidColorBrush x:Key="GeuttunBrushBorderSubtle" Color="{StaticResource GeuttunColorBorderSubtle}" />
+    <Color x:Key="GeuttunColorBorderStrong">#FF63877D</Color>
+    <SolidColorBrush x:Key="GeuttunBrushBorderStrong" Color="{StaticResource GeuttunColorBorderStrong}" />
+    <Color x:Key="GeuttunColorText">#FFF2F7F4</Color>
+    <SolidColorBrush x:Key="GeuttunBrushText" Color="{StaticResource GeuttunColorText}" />
+    <Color x:Key="GeuttunColorTextSecondary">#FFACC4BC</Color>
+    <SolidColorBrush x:Key="GeuttunBrushTextSecondary" Color="{StaticResource GeuttunColorTextSecondary}" />
+    <Color x:Key="GeuttunColorTextMuted">#FF8AA59E</Color>
+    <SolidColorBrush x:Key="GeuttunBrushTextMuted" Color="{StaticResource GeuttunColorTextMuted}" />
+    <Color x:Key="GeuttunColorAccent">#FF79F0B2</Color>
+    <SolidColorBrush x:Key="GeuttunBrushAccent" Color="{StaticResource GeuttunColorAccent}" />
+    <Color x:Key="GeuttunColorOnAccent">#FF092219</Color>
+    <SolidColorBrush x:Key="GeuttunBrushOnAccent" Color="{StaticResource GeuttunColorOnAccent}" />
+    <Color x:Key="GeuttunColorAccentSoft">#FF224B40</Color>
+    <SolidColorBrush x:Key="GeuttunBrushAccentSoft" Color="{StaticResource GeuttunColorAccentSoft}" />
+    <Color x:Key="GeuttunColorAccentBorder">#FF356552</Color>
+    <SolidColorBrush x:Key="GeuttunBrushAccentBorder" Color="{StaticResource GeuttunColorAccentBorder}" />
+    <Color x:Key="GeuttunColorSuccess">#FF79F0B2</Color>
+    <SolidColorBrush x:Key="GeuttunBrushSuccess" Color="{StaticResource GeuttunColorSuccess}" />
+    <Color x:Key="GeuttunColorWarning">#FFF7C76D</Color>
+    <SolidColorBrush x:Key="GeuttunBrushWarning" Color="{StaticResource GeuttunColorWarning}" />
+    <Color x:Key="GeuttunColorDanger">#FFFF8F8F</Color>
+    <SolidColorBrush x:Key="GeuttunBrushDanger" Color="{StaticResource GeuttunColorDanger}" />
+    <Color x:Key="GeuttunColorDangerSoft">#FF632E3A</Color>
+    <SolidColorBrush x:Key="GeuttunBrushDangerSoft" Color="{StaticResource GeuttunColorDangerSoft}" />
+    <Color x:Key="GeuttunColorInfo">#FF7CC4FF</Color>
+    <SolidColorBrush x:Key="GeuttunBrushInfo" Color="{StaticResource GeuttunColorInfo}" />
+    <Color x:Key="GeuttunColorStatusApplied">#FF79F0B2</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusApplied" Color="{StaticResource GeuttunColorStatusApplied}" />
+    <Color x:Key="GeuttunColorStatusAppliedSoft">#FF22443C</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusAppliedSoft" Color="{StaticResource GeuttunColorStatusAppliedSoft}" />
+    <Color x:Key="GeuttunColorStatusPending">#FF7CC4FF</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusPending" Color="{StaticResource GeuttunColorStatusPending}" />
+    <Color x:Key="GeuttunColorStatusPendingSoft">#FF223D49</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusPendingSoft" Color="{StaticResource GeuttunColorStatusPendingSoft}" />
+    <Color x:Key="GeuttunColorStatusAttention">#FFFFAD6B</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusAttention" Color="{StaticResource GeuttunColorStatusAttention}" />
+    <Color x:Key="GeuttunColorStatusAttentionSoft">#FF373931</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusAttentionSoft" Color="{StaticResource GeuttunColorStatusAttentionSoft}" />
+    <Color x:Key="GeuttunColorStatusError">#FFFF8F8F</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusError" Color="{StaticResource GeuttunColorStatusError}" />
+    <Color x:Key="GeuttunColorStatusErrorSoft">#FF373437</Color>
+    <SolidColorBrush x:Key="GeuttunBrushStatusErrorSoft" Color="{StaticResource GeuttunColorStatusErrorSoft}" />
+    <Color x:Key="GeuttunColorChart1">#FF79F0B2</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChart1" Color="{StaticResource GeuttunColorChart1}" />
+    <Color x:Key="GeuttunColorChart2">#FF7CC4FF</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChart2" Color="{StaticResource GeuttunColorChart2}" />
+    <Color x:Key="GeuttunColorChart3">#FFF7C76D</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChart3" Color="{StaticResource GeuttunColorChart3}" />
+    <Color x:Key="GeuttunColorChart4">#FFC49BFF</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChart4" Color="{StaticResource GeuttunColorChart4}" />
+    <Color x:Key="GeuttunColorChart5">#FFFF8F8F</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChart5" Color="{StaticResource GeuttunColorChart5}" />
+    <Color x:Key="GeuttunColorChart6">#FF5EE0D9</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChart6" Color="{StaticResource GeuttunColorChart6}" />
+    <Color x:Key="GeuttunColorChromeFrameBorder">#FF31494C</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeFrameBorder" Color="{StaticResource GeuttunColorChromeFrameBorder}" />
+    <Color x:Key="GeuttunColorChromeFrameBorderActive">#FF63877D</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeFrameBorderActive" Color="{StaticResource GeuttunColorChromeFrameBorderActive}" />
+    <Color x:Key="GeuttunColorChromeFrameBackground">#FF0C181B</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeFrameBackground" Color="{StaticResource GeuttunColorChromeFrameBackground}" />
+    <Color x:Key="GeuttunColorChromeTitleBar">#FF15282B</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeTitleBar" Color="{StaticResource GeuttunColorChromeTitleBar}" />
+    <Color x:Key="GeuttunColorChromeTitleBarActive">#FF1A3033</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeTitleBarActive" Color="{StaticResource GeuttunColorChromeTitleBarActive}" />
+    <Color x:Key="GeuttunColorChromeTitleBarEditing">#FF24443D</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeTitleBarEditing" Color="{StaticResource GeuttunColorChromeTitleBarEditing}" />
+    <Color x:Key="GeuttunColorChromeTitleBarDivider">#FF2E494B</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeTitleBarDivider" Color="{StaticResource GeuttunColorChromeTitleBarDivider}" />
+    <Color x:Key="GeuttunColorChromeTitleSeparator">#FF42605F</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeTitleSeparator" Color="{StaticResource GeuttunColorChromeTitleSeparator}" />
+    <Color x:Key="GeuttunColorChromeWidgetTitle">#FFDEE9F1</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeWidgetTitle" Color="{StaticResource GeuttunColorChromeWidgetTitle}" />
+    <Color x:Key="GeuttunColorChromeWidgetMark">#FF7899AA</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeWidgetMark" Color="{StaticResource GeuttunColorChromeWidgetMark}" />
+    <Color x:Key="GeuttunColorChromeCaptionGlyph">#FFBFD3E1</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeCaptionGlyph" Color="{StaticResource GeuttunColorChromeCaptionGlyph}" />
+    <Color x:Key="GeuttunColorChromeCaptionHover">#FF254145</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeCaptionHover" Color="{StaticResource GeuttunColorChromeCaptionHover}" />
+    <Color x:Key="GeuttunColorChromeCaptionPressed">#FF375659</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeCaptionPressed" Color="{StaticResource GeuttunColorChromeCaptionPressed}" />
+    <Color x:Key="GeuttunColorChromeCloseHover">#FF632E3A</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeCloseHover" Color="{StaticResource GeuttunColorChromeCloseHover}" />
+    <Color x:Key="GeuttunColorChromeCloseGlyph">#FFFFE1E7</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeCloseGlyph" Color="{StaticResource GeuttunColorChromeCloseGlyph}" />
+    <Color x:Key="GeuttunColorChromeBrandTile">#FF23393A</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeBrandTile" Color="{StaticResource GeuttunColorChromeBrandTile}" />
+    <Color x:Key="GeuttunColorChromeBrandTileBorder">#FF365052</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeBrandTileBorder" Color="{StaticResource GeuttunColorChromeBrandTileBorder}" />
+    <Color x:Key="GeuttunColorChromeDeviceFrame">#FF142131</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeDeviceFrame" Color="{StaticResource GeuttunColorChromeDeviceFrame}" />
+    <Color x:Key="GeuttunColorChromeControlFill">#FF1B3436</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeControlFill" Color="{StaticResource GeuttunColorChromeControlFill}" />
+    <Color x:Key="GeuttunColorChromeRowHover">#FF1B3436</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeRowHover" Color="{StaticResource GeuttunColorChromeRowHover}" />
+    <Color x:Key="GeuttunColorChromeRowSelected">#FF24403F</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeRowSelected" Color="{StaticResource GeuttunColorChromeRowSelected}" />
+    <Color x:Key="GeuttunColorChromeChoiceSelected">#FF224B40</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeChoiceSelected" Color="{StaticResource GeuttunColorChromeChoiceSelected}" />
+    <Color x:Key="GeuttunColorChromeWeekdayActive">#FF21403B</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeWeekdayActive" Color="{StaticResource GeuttunColorChromeWeekdayActive}" />
+    <Color x:Key="GeuttunColorChromeRecordDone">#FF19382E</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeRecordDone" Color="{StaticResource GeuttunColorChromeRecordDone}" />
+    <Color x:Key="GeuttunColorChromeRecordDoneBorder">#FF356552</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeRecordDoneBorder" Color="{StaticResource GeuttunColorChromeRecordDoneBorder}" />
+    <Color x:Key="GeuttunColorChromeCheckFill">#FF192E32</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeCheckFill" Color="{StaticResource GeuttunColorChromeCheckFill}" />
+    <Color x:Key="GeuttunColorChromeToolbarBorder">#FF2D494B</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeToolbarBorder" Color="{StaticResource GeuttunColorChromeToolbarBorder}" />
+    <Color x:Key="GeuttunColorChromeListFocus">#FF60847D</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeListFocus" Color="{StaticResource GeuttunColorChromeListFocus}" />
+    <Color x:Key="GeuttunColorChromeScrollTrack">#FF1C3337</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeScrollTrack" Color="{StaticResource GeuttunColorChromeScrollTrack}" />
+    <Color x:Key="GeuttunColorChromeScrollThumb">#FF678A89</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeScrollThumb" Color="{StaticResource GeuttunColorChromeScrollThumb}" />
+    <Color x:Key="GeuttunColorChromeScrollThumbHover">#FF91BAAD</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeScrollThumbHover" Color="{StaticResource GeuttunColorChromeScrollThumbHover}" />
+    <Color x:Key="GeuttunColorChromeProgressTrack">#FF385457</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeProgressTrack" Color="{StaticResource GeuttunColorChromeProgressTrack}" />
+    <Color x:Key="GeuttunColorChromeFocusRing">#FFFFFFFF</Color>
+    <SolidColorBrush x:Key="GeuttunBrushChromeFocusRing" Color="{StaticResource GeuttunColorChromeFocusRing}" />
+    <Color x:Key="GeuttunGlassSurface0">#FF223D40</Color>
+    <Color x:Key="GeuttunGlassSurface1">#FF152A2D</Color>
+    <Color x:Key="GeuttunGlassSurface2">#FF0C181B</Color>
+    <sys:Double x:Key="GeuttunGlassSurfaceStop0">0</sys:Double>
+    <sys:Double x:Key="GeuttunGlassSurfaceStop1">0.35</sys:Double>
+    <sys:Double x:Key="GeuttunGlassSurfaceStop2">1</sys:Double>
+    <Color x:Key="GeuttunGlassEdge0">#FF526568</Color>
+    <Color x:Key="GeuttunGlassEdge1">#FF34464B</Color>
+    <Color x:Key="GeuttunGlassEdge2">#FF293A40</Color>
+    <sys:Double x:Key="GeuttunGlassEdgeStop0">0</sys:Double>
+    <sys:Double x:Key="GeuttunGlassEdgeStop1">0.47</sys:Double>
+    <sys:Double x:Key="GeuttunGlassEdgeStop2">1</sys:Double>
+    <Color x:Key="GeuttunGlassEdgeActive0">#FF748C92</Color>
+    <Color x:Key="GeuttunGlassEdgeActive1">#FF4B626B</Color>
+    <Color x:Key="GeuttunGlassEdgeActive2">#FF354B55</Color>
+    <sys:Double x:Key="GeuttunGlassEdgeActiveStop0">0</sys:Double>
+    <sys:Double x:Key="GeuttunGlassEdgeActiveStop1">0.45</sys:Double>
+    <sys:Double x:Key="GeuttunGlassEdgeActiveStop2">1</sys:Double>
+    <sys:Double x:Key="GeuttunGlassBlur">18</sys:Double>
+    <sys:Double x:Key="GeuttunGlassOpacity">0.86</sys:Double>
+    <Color x:Key="GeuttunShadowSmColor">#FF000000</Color>
+    <sys:Double x:Key="GeuttunShadowSmOpacity">0.349</sys:Double>
+    <sys:Double x:Key="GeuttunShadowSmBlur">6</sys:Double>
+    <sys:Double x:Key="GeuttunShadowSmDepth">2</sys:Double>
+    <Color x:Key="GeuttunShadowMdColor">#FF000000</Color>
+    <sys:Double x:Key="GeuttunShadowMdOpacity">0.451</sys:Double>
+    <sys:Double x:Key="GeuttunShadowMdBlur">24</sys:Double>
+    <sys:Double x:Key="GeuttunShadowMdDepth">8</sys:Double>
+    <Color x:Key="GeuttunShadowLgColor">#FF000000</Color>
+    <sys:Double x:Key="GeuttunShadowLgOpacity">0.549</sys:Double>
+    <sys:Double x:Key="GeuttunShadowLgBlur">40</sys:Double>
+    <sys:Double x:Key="GeuttunShadowLgDepth">16</sys:Double>
+    <Color x:Key="GeuttunShadowGlowColor">#FF79F0B2</Color>
+    <sys:Double x:Key="GeuttunShadowGlowOpacity">0.349</sys:Double>
+    <sys:Double x:Key="GeuttunShadowGlowBlur">14</sys:Double>
+    <sys:Double x:Key="GeuttunShadowGlowDepth">0</sys:Double>
+</ResourceDictionary>

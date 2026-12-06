@@ -1,0 +1,105 @@
+name: Account deletion emulator
+
+# Account deletion (docs/account-deletion.md) on isolated Auth, Firestore, Storage and Functions emulators with
+# synthetic users: both scopes, refusal without a recent re-authentication, account binding, the write lock, claim
+# versus drain, late AI results, a failure in the middle and the rerun, Auth deleted before the last save, lease
+# ownership, duplicate requests, allow-listed retained records, other users untouched, admin content authors, the
+# full post-deletion sweep, the retention purge and the Firestore rules. No secrets, no Firebase project
+# (demo-propig-account-deletion on 127.0.0.1).
+on:
+  pull_request:
+    paths:
+      - 'functions/src/accountDeletion*.ts'
+      - 'functions/src/videoStudio/processor.ts'
+      - 'functions/src/api/hostingGenerationRoutes.ts'
+      - 'src/app/propig/_lib/geuttunLocalData.ts'
+      - 'src/app/propig/_lib/geuttunResetGuard.ts'
+      - 'scripts/verify-geuttun-local-cleanup.mjs'
+      - 'src/app/propig/_lib/accountGoneSignal.ts'
+      - 'src/app/propig/_lib/deletedAccounts.ts'
+      - 'src/app/propig/account-deletion/accountDeletionClient.ts'
+      - 'scripts/verify-account-deletion-other-device.mjs'
+      - 'scripts/verify-geuttun-hold-faults.mjs'
+      - 'scripts/verify-geuttun-write-guard.mjs'
+      - 'src/app/propig/_lib/geuttunWriteGuard.ts'
+      - 'src/lib/geuttunFirestore.ts'
+      - 'next.config.ts'
+      - 'src/components/propig/PropigCalculator.tsx'
+      - 'src/hooks/useStickyNotes.ts'
+      - 'scripts/verify-account-deletion-other-device-emulator.mjs'
+      - 'functions/src/shared/accountDeletionCatalog.ts'
+      - 'functions/src/firestore.ts'
+      - 'functions/package-lock.json'
+      - 'firestore.rules'
+      - 'storage.rules'
+      - 'scripts/run-account-deletion-emulator.mjs'
+      - 'scripts/verify-account-deletion-emulator.mjs'
+      - '.github/workflows/account-deletion-emulator.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: account-deletion-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: Account deletion on emulators
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix functions
+          npm run build --prefix functions
+          npm install --global firebase-tools@15.37.0
+      - name: Browser-side cleanup scope and reset generation
+        run: node scripts/verify-geuttun-local-cleanup.mjs
+      - name: Deletion made on another device (signals, question, clearing, reset at start)
+        run: node scripts/verify-account-deletion-other-device.mjs
+      - name: Every client write to 그뚠 data passes the reset fence
+        run: node scripts/verify-geuttun-write-guard.mjs
+      - name: Holding under storage failures (each write fails once)
+        run: node scripts/verify-geuttun-hold-faults.mjs
+      - name: Deletion checks on emulators
+        run: node scripts/run-account-deletion-emulator.mjs
+      - name: Two devices on emulators (device A deletes, device B finds it)
+        run: node scripts/run-account-deletion-emulator.mjs scripts/verify-account-deletion-other-device-emulator.mjs
+      - name: Two Chromium profiles (profile B finds a deletion made elsewhere)
+        env:
+          NEXT_PUBLIC_PROPIG_LOCAL_EMULATORS: 'true'
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: demo-propig-local
+          NEXT_PUBLIC_FIREBASE_API_KEY: demo-key
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: demo-propig-local.firebaseapp.com
+          NEXT_PUBLIC_FIREBASE_APP_ID: demo-app
+          NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: demo-propig-local.appspot.com
+          GEUTTUN_QA_BASE_URL: http://127.0.0.1:3471
+          GEUTTUN_QA_OUT: qa-output/account-deletion-other-device
+          ACCOUNT_DELETION_PROJECT: demo-propig-local
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          npx next dev -p 3471 -H 127.0.0.1 > next-dev.log 2>&1 &
+          curl -sf -o /dev/null --retry 60 --retry-delay 5 --retry-all-errors --max-time 600 http://127.0.0.1:3471/propig/account-deletion
+          node scripts/run-account-deletion-emulator.mjs scripts/verify-account-deletion-other-device-browser.mjs
+      - name: Browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: account-deletion-other-device
+          path: qa-output/account-deletion-other-device
+          if-no-files-found: ignore

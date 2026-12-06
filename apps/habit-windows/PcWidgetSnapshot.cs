@@ -1,22 +1,66 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
 
 namespace ProPig.Habits;
 
-internal sealed record PcSystem(long UpdatedAt, double? Cpu, double? Ram, double? Swap, double? Disk, string? CpuName, string? GpuName);
+internal sealed record PcSystem(long UpdatedAt, double? Cpu, double? Ram, double? Swap, double? Disk, string? CpuName, string? GpuName,
+    PcDrive[] Drives, PcNetworkRate? Network)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PcHardware? Hardware { get; init; }
+}
 internal sealed record PcSensors(long UpdatedAt, double? CpuTemp, double? GpuTemp, double? Gpu, string? CpuTempSource = null);
-internal sealed record PcProvider(string Id, string Status, double? Short, double? Weekly, long? ShortReset, long? WeeklyReset, long? MeasuredAt = null);
+internal sealed record PcProvider(string Id, string Status, double? Short, double? Weekly, long? ShortReset, long? WeeklyReset, long? MeasuredAt = null, string? AuthStatus = null);
 internal sealed record PcDay(string Date, long? Tokens);
 internal sealed record PcReset(string Granted, string? Expires);
-internal sealed record PcFlow(double? Balance, string? Reset, string? Recorded);
-internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] Daily, PcReset[] Resets, PcFlow? Flow);
+internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] Daily, PcReset[] Resets, PcDay[]? ClaudeDaily = null);
 internal sealed record PcSlot(int Index, string Label, bool Runnable = false);
 internal sealed record PcMiraBox(long UpdatedAt, int Profiles, int Pages, int Keys, PcSlot[] Slots, bool? Online, long? LayoutId);
+internal sealed record PcLocalMiraKey(int Index, string Kind, string? Title, string? Art, string Mode, string? UnavailableReason = null,
+    string? State = null, string? Detail = null, string? Animation = null, string? Accent = null, string? Group = null);
+internal sealed record PcLocalMiraStatus(string? Codex, string? GitHub, string? GitHubFooter);
+internal sealed record PcLocalMiraPage(string Id, int Number);
+internal sealed record PcLocalMiraProfile(string Id, string? Title, string PreferredPageId, PcLocalMiraPage[] Pages);
+internal sealed record PcLocalMiraLocation(string ProfileId, string PageId);
+internal sealed record PcLocalMiraMonitor(string Id, string Label);
+internal sealed record PcLocalMiraSettings(bool SyncDevice, string? MonitorId, PcLocalMiraMonitor[] Monitors, string? EffectiveMonitorId = null);
+internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage, long? LayoutId, string? ProfileTitle, PcLocalMiraKey[] Slots,
+    PcLocalMiraProfile[] Profiles, PcLocalMiraLocation? DeviceActive, PcLocalMiraLocation? Selected, bool Following)
+{
+    public string Model { get; init; } = "xl";
+    public string? UnavailableReason { get; init; }
+    public string? SyncRevision { get; init; }
+    public PcLocalMiraSettings? Settings { get; init; }
+    public PcLocalMiraStatus? Status { get; init; }
+}
+internal sealed record PcShareItems(bool System, bool Usage, bool Mirabox)
+{
+    internal static readonly PcShareItems All = new(true, true, true);
+}
+
 internal sealed record PcSnapshot(int Version, long SampledAt, PcSystem System, PcSensors? Sensors, PcUsage? Usage, PcMiraBox? Mirabox)
 {
     public string Source => "windows";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PcMiraBox? MiraboxN4 { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Alias { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PcShareItems? SharedItems { get; init; }
+
+    internal PcSnapshot ForSharing(string? alias, PcShareItems items) => this with
+    {
+        Alias = alias,
+        SharedItems = items,
+        System = items.System ? System : new(SampledAt, null, null, null, null, null, null, [], null),
+        Sensors = items.System ? Sensors : null,
+        Usage = items.Usage ? Usage : null,
+        Mirabox = items.Mirabox ? Mirabox : null,
+        MiraboxN4 = items.Mirabox ? MiraboxN4 : null
+    };
 }
 
 internal sealed class PcWidgetSampler : IDisposable
@@ -24,9 +68,12 @@ internal sealed class PcWidgetSampler : IDisposable
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly PcWindowsSensors sensors;
     private readonly PcAiUsage ai = new();
+    private readonly PcSystemResources resources = new();
     private ulong previousIdle, previousTotal;
     private PcSnapshot? last;
     private readonly string? cpuName, gpuName;
+    private Task<PcHardware>? hardwareScan;
+    private ulong? memoryUsableBytes, memoryUsedBytes;
 
     internal PcWidgetSampler()
     {
@@ -46,10 +93,25 @@ internal sealed class PcWidgetSampler : IDisposable
         sensors = new PcWindowsSensors(displayName);
     }
 
-    internal PcSnapshot Sample()
+    internal PcSnapshot Sample(bool includeHardware = false, bool includeUsage = true)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (last != null && now >= last.SampledAt && now - last.SampledAt < 1500) return last;
+        if (last == null || now < last.SampledAt || now - last.SampledAt >= 1500) last = Capture(now);
+        var sample = last with { Usage = includeUsage ? SampleUsage() : null };
+        if (!includeHardware) return sample;
+        hardwareScan ??= Task.Run(PcHardware.Read);
+        var hardware = hardwareScan.IsCompletedSuccessfully ? hardwareScan.Result : new PcHardware();
+        return sample with { System = last.System with { Hardware = hardware with
+        {
+            MemoryUsableBytes = memoryUsableBytes,
+            MemoryUsedBytes = memoryUsedBytes,
+        } } };
+    }
+
+    internal PcUsage SampleUsage() => ai.Sample();
+
+    private PcSnapshot Capture(long now)
+    {
         double? cpu = null, disk = null;
         if (GetSystemTimes(out var idle, out var kernel, out var user))
         {
@@ -61,6 +123,9 @@ internal sealed class PcWidgetSampler : IDisposable
         }
         var memory = new MemoryStatus { Size = (uint)Marshal.SizeOf<MemoryStatus>() };
         var hasMemory = GlobalMemoryStatusEx(ref memory);
+        memoryUsableBytes = hasMemory && memory.TotalPhysical > 0 ? memory.TotalPhysical : null;
+        memoryUsedBytes = memoryUsableBytes != null && memory.FreePhysical <= memory.TotalPhysical
+            ? memory.TotalPhysical - memory.FreePhysical : null;
         try
         {
             var drive = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!);
@@ -68,8 +133,9 @@ internal sealed class PcWidgetSampler : IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         var system = new PcSystem(now, cpu, hasMemory ? Percentage(memory.TotalPhysical, memory.FreePhysical) : null,
-            hasMemory ? Percentage(memory.TotalPage, memory.FreePage) : null, disk, cpuName, gpuName);
-        return last = new(1, now, system, sensors.Sample(), ai.Sample(), PcMiraBoxDevice.Read());
+            hasMemory ? Percentage(memory.TotalPage, memory.FreePage) : null, disk, cpuName, gpuName,
+            resources.Drives(), resources.Network());
+        return new(1, now, system, sensors.Sample(), null, PcMiraBoxDevice.Read()) { MiraboxN4 = PcMiraBoxDevice.Read(MiraBoxFamily.N4) };
     }
 
     public void Dispose()

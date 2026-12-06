@@ -1,0 +1,110 @@
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using ProPig.Habits;
+
+internal static partial class WidgetSessionChecks
+{
+    private static async Task CheckMemoRestart(Application app, HabitApp controller, string phase, string directory)
+    {
+        var closed = new MemoWindowTarget("shopping", false);
+        var kept = new MemoWindowTarget("meeting", true);
+        var evidence = Path.Combine(directory, "memo-restart-bounds.json");
+        var store = new WidgetLayoutStore(directory, null);
+        ProPigWindow[] Notes() => app.Windows.OfType<ProPigWindow>().Where(window =>
+            window.IsVisible && window.Title.EndsWith(" · 그뚠뎃 메모 위젯", StringComparison.Ordinal)).ToArray();
+        ProPigWindow? Find(MemoWindowTarget target) => Notes().SingleOrDefault(window =>
+            MemoView(window) is { IsReady: true } memo && memo.NoteId == target.Id);
+        static int[] Bounds(Window window)
+        {
+            Check(GetWindowRect(new WindowInteropHelper(window).Handle, out var rect), "The memo must have a physical window.");
+            return [rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top];
+        }
+        static void Invoke(Button button) =>
+            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+        void ExitFromMenu()
+        {
+            controller.ActivatePanel("main");
+            app.MainWindow.UpdateLayout();
+            var exit = WidgetActions(app.MainWindow).Items.OfType<MenuItem>().Single(item => Equals(item.Header, "그뚠뎃 종료"));
+            exit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, exit));
+        }
+        if (phase == "memo-prepare")
+        {
+            controller.ActivatePanel("main");
+            var manager = Visuals<WidgetManager>(app.MainWindow).Single(view => view.IsVisible);
+            string Counter() => Visuals<TextBlock>(manager).Single(block => block.Text.StartsWith("열림 ", StringComparison.Ordinal) &&
+                block.Text.EndsWith("숨김 0개", StringComparison.Ordinal)).Text;
+            var initialWindows = app.Windows.OfType<ProPigWindow>().Count(window => window != app.MainWindow && window.IsVisible);
+            Check(Counter() == $"열림 {initialWindows}개 · 숨김 0개",
+                "The manager must show the actual number of open windows.");
+            controller.OpenMemoWindow(closed);
+            controller.OpenMemoWindow(kept);
+            await WaitFor(() => Find(closed) != null && Find(kept) != null, "Both native memo editors must open.");
+            var first = Find(closed)!;
+            var second = Find(kept)!;
+            var work = second.MonitorWorkArea();
+            first.Left = work.Left + 30; first.Top = work.Top + 45; first.Width = 300; first.Height = 245;
+            second.Left = work.Left + 155; second.Top = work.Top + 105; second.Width = 348; second.Height = 268;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var firstBounds = Bounds(first);
+            var keptBounds = Bounds(second);
+            Check(!firstBounds.SequenceEqual(keptBounds), "The two notes should have distinct screen rectangles.");
+            var editor = MemoText(first);
+            controller.ActivatePanel("main");
+            Check(Counter() == $"열림 {initialWindows + 2}개 · 숨김 0개", "Two note instances must add two open windows.");
+            editor.Text = "장보기 목록";
+            await WaitFor(() => Visuals<Button>(manager).Count(b => b.IsVisible && Equals(b.Content, "이 PC에만 저장됨")) == 1,
+                "Only the affected note should offer recovery.");
+            Invoke(NamedButton(manager, first.SurfaceName + " · 이 PC에만 저장됨 · 복구 열기"));
+            await WaitFor(() => first.IsActive, "The manager should activate the affected note.");
+            Check(Visuals<Button>(first).Any(button => button.IsVisible && Equals(button.Content, "내용 복사")) && second.IsVisible,
+                "Recovery must reach the same editor and leave both notes open.");
+            editor.Text = "장보기 목록과 회의";
+            using (File.Open(new AccountMemoStore(directory, FixtureUid).FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Invoke(NamedButton(first, "닫기"));
+                await WaitFor(() => MemoView(first).MemoState.Status == MemoSaveStatus.Attention, "A failed save must keep the first note open.");
+            }
+            Check(store.ReadOrUpdate().MemosToRestore(FixtureUid).ToHashSet().SetEquals([closed, kept]),
+                "A blocked close must keep both notes in the restart set.");
+            var firstLabel = first.SurfaceName;
+            Invoke(NamedButton(first, "닫기"));
+            await WaitFor(() => !first.IsVisible, "The first note must close after saving.");
+            controller.ActivatePanel("main");
+            app.MainWindow.UpdateLayout();
+            var undo = NamedButton(app.MainWindow, firstLabel + " 다시 열기");
+            Invoke(undo);
+            await WaitFor(() => Find(closed) != null, "Undo should reopen the same note ID.");
+            var reopened = Find(closed)!;
+            Check(Bounds(reopened).SequenceEqual(firstBounds) && Find(kept) == second && Notes().Length == 2,
+                "Undo must preserve both windows and restore the closed one's rectangle.");
+            Check(MemoText(reopened).Text == "장보기 목록과 회의", "Undo should show the saved memo text.");
+            Invoke(NamedButton(reopened, "닫기"));
+            await WaitFor(() => !reopened.IsVisible, "The reopened note should close from its own caption.");
+            Check(store.ReadOrUpdate().MemosToRestore(FixtureUid).SequenceEqual([kept]),
+                "Only the second note should be registered before exit.");
+            File.WriteAllText(evidence, JsonSerializer.Serialize(keptBounds));
+            Console.WriteLine($"PASS process {Environment.ProcessId}: undo {closed.Id} at [{string.Join(", ", firstBounds)}]; closed it again; leaving {kept.Id} at [{string.Join(", ", keptBounds)}].");
+        }
+        else
+        {
+            await WaitFor(() => Find(kept) != null, "App startup must open the correct account's remaining note, including its new-draft flag.");
+            var expected = JsonSerializer.Deserialize<int[]>(File.ReadAllText(evidence))!;
+            var actual = Bounds(Find(kept)!);
+            Check(Notes().Length == 1 && actual.SequenceEqual(expected),
+                $"Expected only {kept.Id} at [{string.Join(", ", expected)}], observed {Notes().Length} notes, bounds [{string.Join(", ", actual)}].");
+            var layout = store.ReadOrUpdate();
+            Check(!layout.MemosToRestore("other-account").Any() &&
+                layout.MemosToRestore(FixtureUid).SequenceEqual([kept]),
+                "Restart state must be isolated by account.");
+            Console.WriteLine($"PASS new process {Environment.ProcessId}: only {kept.Id} restored at [{string.Join(", ", actual)}].");
+        }
+        ExitFromMenu();
+    }
+}

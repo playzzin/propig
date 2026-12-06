@@ -18,6 +18,7 @@ class MenuService implements MenuServiceInterface {
   private readonly CURRENT_DATA_VERSION = MENU_SETTINGS_VERSION;
   private readonly RETIRED_MENU_PATHS = new Set([
     '/mandalart',
+    '/bucket-list',
     '/admin/ai-workforce',
     '/admin/image-generator',
     '/corp/company/history',
@@ -587,10 +588,6 @@ class MenuService implements MenuServiceInterface {
       const habitTrackerMigration = this.applyAdminHabitTrackerMenu(nextData);
       nextData = habitTrackerMigration.data;
       changed = changed || habitTrackerMigration.changed;
-
-      const bucketListMigration = this.applyAdminBucketListMenu(nextData);
-      nextData = bucketListMigration.data;
-      changed = changed || bucketListMigration.changed;
 
       const todoListMigration = this.applyAdminTodoListMenu(nextData);
       nextData = todoListMigration.data;
@@ -2072,46 +2069,6 @@ class MenuService implements MenuServiceInterface {
     };
   }
 
-  private applyAdminBucketListMenu(data: SiteDataType): { data: SiteDataType; changed: boolean } {
-    const adminSite = data.admin;
-    if (!adminSite) {
-      return { data, changed: false };
-    }
-
-    const exists = this.siteHasMenuTarget(adminSite, 'admin-15', '/bucket-list');
-    if (exists) {
-      return { data, changed: false };
-    }
-
-    const bucketListMenu: MenuItem = {
-      id: 'admin-15',
-      text: '버킷리스트',
-      path: '/bucket-list',
-      icon: 'bullseye',
-      type: 'link',
-      roles: ['admin', 'user'],
-      position: ['ceo', 'manager', 'staff'],
-      badge: 'NEW',
-    };
-
-    const habitIndex = adminSite.menu.findIndex((item) => item.id === 'admin-14' || item.path === '/habit-tracker');
-    const targetIndex = adminSite.menu.findIndex((item) => item.id === 'admin-divider-1');
-    const insertIndex = habitIndex >= 0 ? habitIndex + 1 : targetIndex >= 0 ? targetIndex : adminSite.menu.length;
-    const nextMenu = [...adminSite.menu];
-    nextMenu.splice(insertIndex, 0, bucketListMenu);
-
-    return {
-      data: {
-        ...data,
-        admin: {
-          ...adminSite,
-          menu: nextMenu,
-        },
-      },
-      changed: true,
-    };
-  }
-
   private applyAdminTodoListMenu(data: SiteDataType): { data: SiteDataType; changed: boolean } {
     const adminSite = data.admin;
     if (!adminSite) {
@@ -2134,11 +2091,10 @@ class MenuService implements MenuServiceInterface {
       badge: 'PLAN',
     };
 
-    const bucketIndex = adminSite.menu.findIndex((item) => item.id === 'admin-15' || item.path === '/bucket-list');
     const habitIndex = adminSite.menu.findIndex((item) => item.id === 'admin-14' || item.path === '/habit-tracker');
     const targetIndex = adminSite.menu.findIndex((item) => item.id === 'admin-divider-1');
     const insertIndex =
-      bucketIndex >= 0 ? bucketIndex + 1 : habitIndex >= 0 ? habitIndex + 1 : targetIndex >= 0 ? targetIndex : adminSite.menu.length;
+      habitIndex >= 0 ? habitIndex + 1 : targetIndex >= 0 ? targetIndex : adminSite.menu.length;
     const nextMenu = [...adminSite.menu];
     nextMenu.splice(insertIndex, 0, todoListMenu);
 

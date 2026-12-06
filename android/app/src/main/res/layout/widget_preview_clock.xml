@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget picker preview (Android 12+). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_preview_background" android:gravity="center_vertical" android:orientation="horizontal" android:padding="12dp">
+    <TextClock android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:format12Hour="h:mm" android:format24Hour="HH:mm" android:textColor="@color/geuttun_color_text" android:textSize="28sp" android:textStyle="bold" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="☀ 21°" android:textColor="@color/geuttun_color_text" android:textSize="18sp" />
+</LinearLayout>

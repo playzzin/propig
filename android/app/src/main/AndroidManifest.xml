@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application
         android:allowBackup="false"
         android:hardwareAccelerated="true"
@@ -20,9 +21,15 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Long-press the app icon: 계정 삭제 (Play account deletion entry point, release checklist A7). -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
         <activity android:name=".HabitsActivity" android:exported="false" />
+        <!-- Home screen widgets (Jetpack Glance). HabitWidget and TodayWidget keep their 1.1 component names so
+             widgets already on home screens survive the update. See docs/geuttun-android-widgets.md.
+             HabitWidget (오늘 습관) is retired: kept only so placed copies show a notice. res/xml/habit_widget.xml asks
+             launchers to hide it from the picker (hide_from_picker, a hint). Removing it would break placed copies. -->
         <receiver android:name=".HabitWidget" android:exported="false" android:label="@string/habit_widget_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/habit_widget" />
@@ -31,6 +38,55 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/today_widget" />
         </receiver>
+        <receiver android:name=".widget.ui.TodoWidgetReceiver" android:exported="false" android:label="@string/widget_todo_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/todo_widget" />
+        </receiver>
+        <receiver android:name=".widget.ui.MemoWidgetReceiver" android:exported="false" android:label="@string/widget_memo_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/memo_widget" />
+        </receiver>
+        <receiver android:name=".widget.ui.ClockWidgetReceiver" android:exported="false" android:label="@string/widget_clock_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/clock_widget" />
+        </receiver>
+        <!-- 관심 종목 shows quotes the dashboard received; the widget itself never calls a market API. -->
+        <receiver android:name=".widget.ui.MarketWidgetReceiver" android:exported="false" android:label="@string/widget_market_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/market_widget" />
+        </receiver>
+        <!-- Re-computes 오늘 after a clock or time zone change and re-registers after an app update. -->
+        <receiver android:name=".widget.WidgetSystemReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_config_title"
+            android:theme="@style/GeuttunWidgetConfig"
+            android:excludeFromRecents="true"
+            android:taskAffinity="">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
+        <activity
+            android:name=".widget.QuickInputActivity"
+            android:exported="false"
+            android:theme="@style/GeuttunQuickInput"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.propig.app.widget.input"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <!-- Data-only refresh messages for the widgets; nothing is shown as a notification. -->
+        <service android:name=".widget.GeuttunMessagingService" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -44,4 +100,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Widget refresh pushes are data-only FCM messages and the app never shows notifications.
+         firebase-messaging declares POST_NOTIFICATIONS; drop it so the app never asks for it
+         (docs/store/geuttun-app-play-listing.md, release checklist A12 b). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
 </manifest>

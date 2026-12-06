@@ -1,10 +1,7 @@
 package com.propig.app;
 
 import android.app.Activity;
-import android.appwidget.AppWidgetManager;
-import android.content.ComponentName;
 import android.graphics.Color;
-import android.os.Build;
 import android.os.Bundle;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -12,7 +9,6 @@ import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.credentials.CredentialManager;
 import androidx.credentials.CredentialManagerCallback;
@@ -28,7 +24,6 @@ import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.ListenerRegistration;
 import com.google.firebase.firestore.MetadataChanges;
 import java.util.List;
-import java.util.Set;
 
 public final class HabitsActivity extends Activity {
     private final FirebaseAuth auth = FirebaseAuth.getInstance();
@@ -68,14 +63,14 @@ public final class HabitsActivity extends Activity {
         if (listener != null) listener.remove();
         workspace = null;
         String uid = Habits.uid();
-        HabitWidget.publish(this, uid, null, null);
+        com.propig.app.widget.WidgetUpdater.requestRefresh(this, "habit");
         render();
         if (uid == null) return;
         listener = Habits.workspace(uid).addSnapshotListener(MetadataChanges.INCLUDE, (data, error) -> {
             if (!Habits.owns(uid)) return;
             workspace = data;
             message = error == null ? null : "기록을 불러오지 못했습니다.";
-            HabitWidget.publish(this, uid, data, message);
+            if (data != null && !data.getMetadata().hasPendingWrites()) com.propig.app.widget.WidgetUpdater.requestRefresh(this, "habit");
             render();
         });
     }
@@ -137,11 +132,10 @@ public final class HabitsActivity extends Activity {
         }
         String date = Habits.today();
         if (workspace != null && workspace.getMetadata().hasPendingWrites()) text("동기화 중", 14, 0xffcad6e1);
-        button("홈 화면 위젯 추가", this::requestWidget);
         if (BuildConfig.DASHBOARD_HOST) button("그뚠앱 대시보드 열기", this::openDashboard);
         else button("로그아웃", () -> {
             auth.signOut();
-            HabitWidget.publish(this, null, null, null);
+            com.propig.app.widget.WidgetUpdater.requestRefresh(this, "habit");
         });
         if (workspace == null) return;
         List<Habits.Item> rows = Habits.items(workspace, date);
@@ -149,8 +143,6 @@ public final class HabitsActivity extends Activity {
             text("웹의 ProPig 습관 트래커에서 체크형 습관을 추가하세요.", 15, 0xffcad6e1);
             return;
         }
-        Set<String> selected = Habits.selected(this, uid, rows);
-        text("위젯에 표시할 습관을 최대 5개 고를 수 있습니다.", 14, 0xffcad6e1);
         for (Habits.Item row : rows) {
             CheckBox check = checkBox(row.name(), row.checked());
             check.setOnCheckedChangeListener((view, value) -> {
@@ -164,19 +156,6 @@ public final class HabitsActivity extends Activity {
                     render();
                 }
             });
-            CheckBox pick = checkBox("위젯 표시 · " + row.name(), selected.contains(row.id()));
-            pick.setTextSize(13);
-            pick.setOnCheckedChangeListener((view, value) -> {
-                if (value && selected.size() >= Habits.WIDGET_LIMIT) {
-                    pick.setChecked(false);
-                    Toast.makeText(this, "위젯에는 다섯 개까지 선택할 수 있습니다.", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (value) selected.add(row.id());
-                else selected.remove(row.id());
-                Habits.saveSelected(this, uid, selected);
-                HabitWidget.publish(this, uid, workspace, null);
-            });
         }
         scroll.post(() -> scroll.scrollTo(0, offset));
     }
@@ -185,17 +164,6 @@ public final class HabitsActivity extends Activity {
         android.content.Intent dashboard = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (dashboard != null) startActivity(dashboard.setAction("com.propig.app.OPEN_DASHBOARD"));
         finish();
-    }
-
-    private void requestWidget() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            AppWidgetManager manager = AppWidgetManager.getInstance(this);
-            if (manager.isRequestPinAppWidgetSupported()) {
-                manager.requestPinAppWidget(new ComponentName(this, HabitWidget.class), null, null);
-                return;
-            }
-        }
-        Toast.makeText(this, "홈 화면의 위젯 메뉴에서 ProPig 습관을 추가하세요.", Toast.LENGTH_LONG).show();
     }
 
     private int dp(int value) { return (int) (getResources().getDisplayMetrics().density * value); }

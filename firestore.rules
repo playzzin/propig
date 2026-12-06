@@ -22,6 +22,62 @@ service cloud.firestore {
       );
     }
 
+    // Account deletion write lock (functions/src/accountDeletionLock.ts). The deletion function writes
+    // accountDeletionLocks/{uid} before it drains or deletes anything and keeps a whole-account lock until its
+    // post-deletion sweep, so tokens issued before the deletion cannot write the data back.
+    function deletionLock(uid) {
+      return /databases/$(database)/documents/accountDeletionLocks/$(uid);
+    }
+
+    // 그뚠 data: closed during a 그뚠-only or a whole-account deletion.
+    function geuttunWritable(uid) {
+      return !exists(deletionLock(uid));
+    }
+
+    // Everything else of the account: closed during a whole-account deletion.
+    function accountWritable(uid) {
+      return !exists(deletionLock(uid)) || get(deletionLock(uid)).data.scope != 'account';
+    }
+
+    // The owner of an owned top-level document (field [field] of [data], the caller when missing) can be written.
+    // Admin writes check the owner too, so no role can write into an account being deleted.
+    function ownerWritable(data, field) {
+      return accountWritable(data.get(field, request.auth.uid));
+    }
+
+    // 그뚠 fields on users/{uid} itself (GEUTTUN_USER_ROOT_FIELDS in functions/src/shared/accountDeletionCatalog.ts).
+    function geuttunUserFields() {
+      return ['stickyNotesTagColors', 'geuttunGen', 'geuttunGenAt'];
+    }
+
+    // 그뚠 reset generation (docs/account-deletion-device-contract.md 4.2 '서버의 세대 확인'). After a 그뚠-only deletion the
+    // server keeps users/{uid}/accountState/geuttunReset. A device writes 그뚠 data with the generation its data was loaded
+    // under (geuttunGen: resetAt in milliseconds, 0 before any reset) and geuttunGenAt = the server time of this write,
+    // which proves both fields were written by this request and not inherited by a partial update. A write that carries
+    // them must name the account's current generation, so a write queued before a reset (the SDK's own offline queue
+    // included) is refused when it reaches the server. Same document for every write of a request: one billed read.
+    function geuttunMarker(uid) {
+      return /databases/$(database)/documents/users/$(uid)/accountState/geuttunReset;
+    }
+
+    // Updated web, Android and Windows clients all send both fields. A1 publishes this setting before A3 enables reset.
+    // The previous false setting accepted old clients' unstamped writes even after a reset.
+    function geuttunGenRequired() {
+      return true;
+    }
+
+    function geuttunGenCurrent(uid, data) {
+      return !exists(geuttunMarker(uid)) ||
+        (data.get('geuttunGenAt', null) == request.time &&
+          data.get('geuttunGen', null) == get(geuttunMarker(uid)).data.resetAt.toMillis()) ||
+        (data.get('geuttunGenAt', null) != request.time && !geuttunGenRequired());
+    }
+
+    // Same list as GEUTTUN_USER_COLLECTIONS in functions/src/shared/accountDeletionCatalog.ts (wildcard part).
+    function geuttunUserCollections() {
+      return ['habitTracker', 'todoListTasks', 'todoListCategories', 'todoWidgetSync', 'stickyNotes', 'geuttunWidgetReceipts', 'pcWidgetSettings', 'pcWidgetDevices', 'bucketListItems', 'bucketListCategories', 'propigStore', 'propigCalculator'];
+    }
+
     function validManagedArtifactActor(actor) {
       return actor is map &&
         actor.keys().hasAll(['uid', 'email', 'displayName']) &&
@@ -166,6 +222,380 @@ service cloud.firestore {
         collectionId == 'emoticonProjects';
     }
 
+    function validDeviceId(deviceId) {
+      return deviceId.matches('^[a-f0-9]{32}$');
+    }
+
+    function validDeviceWidgetId(widgetId) {
+      return widgetId.matches('^[a-z0-9][a-z0-9-]{0,63}$');
+    }
+
+    // Short display text that cannot carry a URL or a Windows/UNC file path.
+    function validDeviceText(value, max) {
+      return value is string && value.size() > 0 && value.size() <= max &&
+        !value.matches('(?s).*([A-Za-z][A-Za-z0-9+.-]*://|[A-Za-z]:[\\\\/]|\\\\\\\\).*');
+    }
+
+    function validDeviceTokens(values, max) {
+      return values is list && values.size() <= max &&
+        values.join(',').matches('^[a-z0-9][a-z0-9._-]{0,63}(,[a-z0-9][a-z0-9._-]{0,63})*$|^$');
+    }
+
+    // 그뚠앱 FCM registration (stage 3-B). The token is a secret of the device, so
+    // only the owner may read it; see docs/geuttun-widget-push.md.
+    function validPushTarget(data) {
+      return data.keys().hasOnly(['platform', 'token', 'appVersion', 'updatedAt']) &&
+        data.keys().hasAll(['platform', 'token', 'appVersion', 'updatedAt']) &&
+        data.platform == 'android' &&
+        data.token is string && data.token.size() >= 32 && data.token.size() <= 4096 &&
+        data.token.matches('^[A-Za-z0-9_:-]+$') &&
+        data.appVersion is string && data.appVersion.matches('^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$') &&
+        data.updatedAt == request.time;
+    }
+
+    // 그뚠 themes and accent presets: src/styles/geuttun/manifest.json. Accent ids are checked
+    // against the theme by the device, which rejects an unknown pairing as `invalid`.
+    function validGeuttunThemeId(value) {
+      return value in ['neon-glass', 'calm', 'paper', 'minimal'];
+    }
+
+    function validGeuttunAccentId(value) {
+      return value is string && value.matches('^[a-z][a-z0-9-]{0,23}$');
+    }
+
+    // Random id a preset gets when it is created and keeps across saves. Recreating a deleted
+    // preset under the same id gives it a new generation, so requests pinned to the old one fail.
+    function validGeuttunPresetGeneration(value) {
+      return value is string && value.matches('^[A-Za-z0-9_-]{16,64}$');
+    }
+
+    function validGeuttunPresetId(value) {
+      return value is string && value.matches('^[A-Za-z0-9_-]{1,64}$');
+    }
+
+    // A missing key or null means "inherit".
+    function validOptionalTheme(data) {
+      return data.get('theme', null) == null || validGeuttunThemeId(data.theme);
+    }
+
+    function validOptionalAccent(data) {
+      return data.get('accent', null) == null || validGeuttunAccentId(data.accent);
+    }
+
+    // Screen rectangles in physical pixels of the Windows virtual desktop (shared by all screens).
+    function validPixelRect(rect) {
+      return rect is map && rect.keys().hasOnly(['x', 'y', 'width', 'height']) &&
+        rect.x is int && rect.x >= -1000000 && rect.x <= 1000000 &&
+        rect.y is int && rect.y >= -1000000 && rect.y <= 1000000 &&
+        rect.width is int && rect.width > 0 && rect.width <= 100000 &&
+        rect.height is int && rect.height > 0 && rect.height <= 100000;
+    }
+
+    // Preset rectangles as 0..1 ratios of the target monitor's work area.
+    function validRatioRect(rect) {
+      return rect is map && rect.keys().hasOnly(['x', 'y', 'width', 'height']) &&
+        rect.x is number && rect.x >= 0 && rect.x <= 1 &&
+        rect.y is number && rect.y >= 0 && rect.y <= 1 &&
+        rect.width is number && rect.width > 0 && rect.width <= 1 &&
+        rect.height is number && rect.height > 0 && rect.height <= 1;
+    }
+
+    // devices/{deviceId}/displays/{displayId}: one document per screen, so a device with many
+    // screens stays far below the rules' 1000-expression limit. displayId is an opaque id the
+    // device derives (never a serial number); name is the value widget copies use as `monitor`.
+    function validDeviceDisplayDoc(data) {
+      return data.keys().hasOnly(['schemaVersion', 'name', 'primary', 'bounds', 'workArea', 'scale', 'updatedAt']) &&
+        data.keys().hasAll(['schemaVersion', 'name', 'primary', 'bounds', 'workArea', 'scale', 'updatedAt']) &&
+        data.schemaVersion == 1 &&
+        data.name is string && data.name.matches('^[A-Za-z0-9_.-]{1,64}$') &&
+        data.primary is bool &&
+        validPixelRect(data.bounds) && validPixelRect(data.workArea) &&
+        data.scale is number && data.scale >= 0.5 && data.scale <= 8 &&
+        data.updatedAt == request.time;
+    }
+
+    // The applied preset of a Windows device: id, generation and version together, or none.
+    function validDevicePreset(data) {
+      return (data.get('presetId', null) == null && data.get('presetVersion', null) == null &&
+          data.get('presetGeneration', null) == null) ||
+        (data.kind == 'windows' && validGeuttunPresetId(data.get('presetId', null)) &&
+          validGeuttunPresetGeneration(data.get('presetGeneration', null)) &&
+          data.get('presetVersion', null) is int && data.presetVersion >= 1);
+    }
+
+    function validDevice(data) {
+      return data.keys().hasOnly([
+          'schemaVersion', 'kind', 'reportedName', 'displayName', 'appVersion', 'osVersion',
+          'lastSeenAt', 'capabilities', 'widgetCount', 'createdAt',
+          'settingsVersion', 'theme', 'accent', 'presetId', 'presetGeneration', 'presetVersion', 'displayCount',
+          'widgetSyncAt'
+        ]) &&
+        data.keys().hasAll(['schemaVersion', 'kind', 'reportedName', 'appVersion', 'osVersion',
+          'lastSeenAt', 'capabilities', 'createdAt']) &&
+        data.schemaVersion == 1 &&
+        data.kind in ['windows', 'android'] &&
+        validDeviceText(data.reportedName, 64) &&
+        (!('displayName' in data) || validDeviceText(data.displayName, 40)) &&
+        data.appVersion is string && data.appVersion.matches('^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$') &&
+        validDeviceText(data.osVersion, 64) &&
+        data.lastSeenAt is timestamp && data.createdAt is timestamp &&
+        validDeviceTokens(data.capabilities, 16) &&
+        (!('widgetCount' in data) || (data.widgetCount is int && data.widgetCount >= 0 && data.widgetCount <= 64)) &&
+        (!('settingsVersion' in data) || (data.settingsVersion is int && data.settingsVersion >= 0)) &&
+        validOptionalTheme(data) && validOptionalAccent(data) && validDevicePreset(data) &&
+        (!('widgetSyncAt' in data) || data.widgetSyncAt is timestamp) &&
+        (!('displayCount' in data) || (data.kind == 'windows' && data.displayCount is int &&
+          data.displayCount >= 0 && data.displayCount <= 16));
+    }
+
+    // settingsVersion is what device change requests compare against (missing = 0). It moves by
+    // exactly one, and must move whenever the device-level theme, accent or preset changes.
+    function deviceSettingsVersion(data) {
+      return data.get('settingsVersion', 0);
+    }
+
+    function validDeviceSettingsVersionStep() {
+      return deviceSettingsVersion(request.resource.data) == deviceSettingsVersion(resource.data) + 1 ||
+        (deviceSettingsVersion(request.resource.data) == deviceSettingsVersion(resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['theme', 'accent', 'presetId', 'presetGeneration', 'presetVersion']));
+    }
+
+    // Stored widget theme override: a missing key inherits.
+    function validThemeOverride(value) {
+      return value is map && value.keys().hasOnly(['theme', 'accent']) &&
+        (!('theme' in value) || validGeuttunThemeId(value.theme)) &&
+        (!('accent' in value) || validGeuttunAccentId(value.accent));
+    }
+
+    // Requested override: null clears it, a null key returns that key to the inherited value.
+    function validThemeOverrideChange(value) {
+      return value == null ||
+        (value is map && value.size() > 0 && value.keys().hasOnly(['theme', 'accent']) &&
+          validOptionalTheme(value) && validOptionalAccent(value));
+    }
+
+    // Placement and option fields shared by widget copies and widget change requests.
+    function validDeviceLayout(data) {
+      return (!('monitor' in data) || data.monitor == null ||
+          (data.monitor is string && data.monitor.matches('^[A-Za-z0-9_.-]{1,64}$'))) &&
+        (!('x' in data) || (data.x is number && data.x >= -100000 && data.x <= 100000)) &&
+        (!('y' in data) || (data.y is number && data.y >= -100000 && data.y <= 100000)) &&
+        (!('width' in data) || (data.width is number && data.width > 0 && data.width <= 20000)) &&
+        (!('height' in data) || (data.height is number && data.height > 0 && data.height <= 20000)) &&
+        validDeviceWidgetOptions(data);
+    }
+
+    function validDeviceWidgetOptions(data) {
+      return (!('layer' in data) || data.layer in ['desktop', 'topmost']) &&
+        (!('locked' in data) || data.locked is bool) &&
+        (!('opacity' in data) || (data.opacity is int && data.opacity >= 10 && data.opacity <= 100)) &&
+        (!('scale' in data) || (data.scale is int && data.scale >= 25 && data.scale <= 400)) &&
+        (!('items' in data) || validDeviceTokens(data.items, 32));
+    }
+
+    function validDeviceWidget(data) {
+      return data.keys().hasOnly([
+          'schemaVersion', 'kind', 'monitor', 'x', 'y', 'width', 'height', 'layer', 'locked',
+          'opacity', 'scale', 'items', 'themeOverride', 'version', 'updatedAt'
+        ]) &&
+        data.keys().hasAll(['schemaVersion', 'kind', 'x', 'y', 'width', 'height', 'layer', 'locked',
+          'opacity', 'scale', 'items', 'version', 'updatedAt']) &&
+        data.schemaVersion in [1, 2] &&
+        data.kind is string && data.kind.matches('^[a-z0-9][a-z0-9-]{0,47}$') &&
+        validDeviceLayout(data) &&
+        (!('themeOverride' in data) || validThemeOverride(data.themeOverride)) &&
+        (data.schemaVersion == 2 || !('themeOverride' in data) || data.themeOverride.size() == 0) &&
+        data.version is int && data.version >= 1 &&
+        data.updatedAt == request.time;
+    }
+
+    // --- Stage 4 change requests (schemaVersion 2) ------------------------------------
+    // See docs/geuttun-3device-widget-plan.md. Each target (the device, or one widget) has a
+    // slot document naming its newest request, so a target never has two open requests.
+    function devicePath(userId, deviceId) {
+      return /databases/$(database)/documents/users/$(userId)/devices/$(deviceId);
+    }
+
+    function changeRequestPath(userId, deviceId, requestId) {
+      return /databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/changeRequests/$(requestId);
+    }
+
+    function changeSlotPath(userId, deviceId, slotId) {
+      return /databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/changeSlots/$(slotId);
+    }
+
+    function changeSlotIdOf(data) {
+      return data.target == 'device' ? 'device' : 'widget-' + data.widgetId;
+    }
+
+    function validChangeRequestId(requestId) {
+      return requestId is string && requestId.matches('^[A-Za-z0-9_-]{1,64}$');
+    }
+
+    // A request stops holding its slot once it is deleted or finished.
+    function changeRequestReleasedAfter(userId, deviceId, requestId) {
+      return !existsAfter(changeRequestPath(userId, deviceId, requestId)) ||
+        !(getAfter(changeRequestPath(userId, deviceId, requestId)).data.status in ['pending', 'applying']);
+    }
+
+    function validWidgetChanges(changes) {
+      return changes.keys().hasOnly(['monitor', 'x', 'y', 'width', 'height', 'layer', 'locked',
+          'opacity', 'scale', 'items', 'themeOverride']) &&
+        validDeviceLayout(changes) &&
+        (!('themeOverride' in changes) || validThemeOverrideChange(changes.themeOverride));
+    }
+
+    // A preset request pins the preset id, generation and version the web showed; all three null
+    // clear the preset.
+    function validDeviceChanges(userId, deviceId, changes) {
+      return changes.keys().hasOnly(['theme', 'accent', 'presetId', 'presetGeneration', 'presetVersion']) &&
+        validOptionalTheme(changes) && validOptionalAccent(changes) &&
+        (('presetId' in changes) == ('presetVersion' in changes)) &&
+        (('presetId' in changes) == ('presetGeneration' in changes)) &&
+        (
+          !('presetId' in changes) ||
+          (changes.presetId == null && changes.presetVersion == null && changes.presetGeneration == null) ||
+          (
+            validGeuttunPresetId(changes.presetId) && changes.presetVersion is int &&
+            validGeuttunPresetGeneration(changes.presetGeneration) &&
+            get(devicePath(userId, deviceId)).data.kind == 'windows' &&
+            exists(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(changes.presetId)) &&
+            get(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(changes.presetId)).data.version == changes.presetVersion &&
+            get(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(changes.presetId)).data.generation == changes.presetGeneration
+          )
+        );
+    }
+
+    function validNewChangeRequest(userId, deviceId, requestId, data) {
+      let slot = changeSlotPath(userId, deviceId, changeSlotIdOf(data));
+      return data.keys().hasOnly(['schemaVersion', 'target', 'widgetId', 'baseVersion', 'changes', 'status', 'requestedAt']) &&
+        data.keys().hasAll(['schemaVersion', 'target', 'baseVersion', 'changes', 'status', 'requestedAt']) &&
+        data.schemaVersion == 2 &&
+        data.status == 'pending' &&
+        data.requestedAt == request.time &&
+        data.baseVersion is int && data.baseVersion >= 0 &&
+        data.changes is map && data.changes.size() > 0 &&
+        (
+          (data.target == 'widget' && data.get('widgetId', null) is string && validDeviceWidgetId(data.widgetId) &&
+            validWidgetChanges(data.changes)) ||
+          (data.target == 'device' && !('widgetId' in data) && validDeviceChanges(userId, deviceId, data.changes))
+        ) &&
+        exists(devicePath(userId, deviceId)) &&
+        existsAfter(slot) && getAfter(slot).data.requestId == requestId &&
+        (!exists(slot) || changeRequestReleasedAfter(userId, deviceId, get(slot).data.requestId));
+    }
+
+    function changeRequestExpiresAt(data) {
+      return data.requestedAt + duration.value(7, 'd');
+    }
+
+    // The applied status and the applied copy go in one commit: before it the target is at the
+    // request's baseVersion, after it at baseVersion + 1 (= appliedVersion), written by this commit
+    // (server timestamp). A device that changed the target meanwhile rejects with `conflict`.
+    function appliedTargetMatches(userId, deviceId, before, appliedVersion) {
+      return appliedVersion == before.baseVersion + 1 && (
+        before.target == 'widget'
+          ? get(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/widgets/$(before.widgetId)).data.version == before.baseVersion &&
+            getAfter(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/widgets/$(before.widgetId)).data.version == appliedVersion &&
+            getAfter(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)/widgets/$(before.widgetId)).data.updatedAt == request.time
+          : deviceSettingsVersion(get(devicePath(userId, deviceId)).data) == before.baseVersion &&
+            deviceSettingsVersion(getAfter(devicePath(userId, deviceId)).data) == appliedVersion &&
+            getAfter(devicePath(userId, deviceId)).data.lastSeenAt == request.time
+      );
+    }
+
+    // pending -> applying -> applied | rejected
+    // pending -> rejected | replaced | expired   (pending never jumps to applied)
+    // Only pending requests expire. A started request is finished by its device, even after a
+    // restart past 7 days, so a saved local result can still be reported.
+    function validChangeRequestTransition(userId, deviceId, requestId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let changed = after.diff(before).affectedKeys();
+      return before.schemaVersion == 2 && (
+        (
+          before.status == 'pending' && after.status == 'applying' &&
+          changed.hasOnly(['status', 'startedAt']) && after.startedAt == request.time &&
+          request.time < changeRequestExpiresAt(before)
+        ) || (
+          before.status == 'pending' && after.status == 'replaced' &&
+          changed.hasOnly(['status', 'resolvedAt', 'replacedBy']) && after.resolvedAt == request.time &&
+          validChangeRequestId(after.replacedBy) && after.replacedBy != requestId &&
+          getAfter(changeSlotPath(userId, deviceId, changeSlotIdOf(before))).data.requestId == after.replacedBy
+        ) || (
+          before.status == 'pending' && after.status == 'expired' &&
+          changed.hasOnly(['status', 'resolvedAt', 'reason']) && after.resolvedAt == request.time &&
+          after.reason == 'expired' && request.time >= changeRequestExpiresAt(before)
+        ) || (
+          before.status in ['pending', 'applying'] && after.status == 'rejected' &&
+          changed.hasOnly(['status', 'resolvedAt', 'reason', 'reasonDetail']) && after.resolvedAt == request.time &&
+          after.reason in ['conflict', 'locked', 'unsupported', 'invalid'] &&
+          (!('reasonDetail' in after) || validDeviceText(after.reasonDetail, 200))
+        ) || (
+          before.status == 'applying' && after.status == 'applied' &&
+          changed.hasOnly(['status', 'resolvedAt', 'appliedVersion']) && after.resolvedAt == request.time &&
+          after.appliedVersion is int &&
+          appliedTargetMatches(userId, deviceId, before, after.appliedVersion)
+        )
+      );
+    }
+
+    // The slot names the newest request of its target and moves only in the commit creating it.
+    function validChangeSlot(userId, deviceId, slotId, data) {
+      return data.keys().hasOnly(['schemaVersion', 'target', 'widgetId', 'requestId', 'updatedAt']) &&
+        data.keys().hasAll(['schemaVersion', 'target', 'requestId', 'updatedAt']) &&
+        data.schemaVersion == 1 &&
+        (
+          (slotId == 'device' && data.target == 'device' && !('widgetId' in data)) ||
+          (data.target == 'widget' && data.get('widgetId', null) is string && validDeviceWidgetId(data.widgetId) &&
+            slotId == 'widget-' + data.widgetId)
+        ) &&
+        validChangeRequestId(data.requestId) &&
+        data.updatedAt == request.time &&
+        existsAfter(changeRequestPath(userId, deviceId, data.requestId)) &&
+        getAfter(changeRequestPath(userId, deviceId, data.requestId)).data.status == 'pending' &&
+        getAfter(changeRequestPath(userId, deviceId, data.requestId)).data.requestedAt == request.time;
+    }
+
+    // --- Account theme default and Windows presets ------------------------------------
+    function validGeuttunThemeSettings(data) {
+      return data.keys().hasOnly(['theme', 'accent', 'updatedAt', 'geuttunGen', 'geuttunGenAt']) &&
+        data.keys().hasAll(['theme', 'updatedAt']) &&
+        validGeuttunThemeId(data.theme) && validOptionalAccent(data) &&
+        data.updatedAt == request.time;
+    }
+
+    // Preset widgets live in geuttunPresets/{presetId}/widgets/{index}: one small document each,
+    // because a list of maps in one document exceeds the rules' 1000-expression limit after a
+    // couple of entries. A save writes the preset and every widget in one commit.
+    function validPresetWidget(data) {
+      return data.keys().hasOnly(['type', 'monitorSlot', 'rect', 'options', 'presetVersion', 'geuttunGen', 'geuttunGenAt']) &&
+        data.keys().hasAll(['type', 'monitorSlot', 'rect', 'presetVersion']) &&
+        data.type is string && data.type.matches('^[a-z0-9][a-z0-9-]{0,47}$') &&
+        data.monitorSlot is int && data.monitorSlot >= 0 && data.monitorSlot <= 7 &&
+        validRatioRect(data.rect) &&
+        (
+          !('options' in data) ||
+          (
+            data.options is map &&
+            data.options.keys().hasOnly(['layer', 'locked', 'opacity', 'scale', 'items', 'themeOverride']) &&
+            validDeviceWidgetOptions(data.options) &&
+            (!('themeOverride' in data.options) || validThemeOverride(data.options.themeOverride))
+          )
+        );
+    }
+
+    function validGeuttunPreset(data) {
+      return data.keys().hasOnly(['name', 'kind', 'generation', 'version', 'widgetCount', 'updatedAt', 'geuttunGen', 'geuttunGenAt']) &&
+        data.keys().hasAll(['name', 'kind', 'generation', 'version', 'widgetCount', 'updatedAt']) &&
+        validDeviceText(data.name, 40) &&
+        validGeuttunPresetGeneration(data.generation) &&
+        data.kind == 'windows' &&
+        data.version is int && data.version >= 1 &&
+        data.widgetCount is int && data.widgetCount >= 0 && data.widgetCount <= 32 &&
+        data.updatedAt == request.time;
+    }
+
     function isRetiredServerProgramCollection(collection) {
       return collection == 'openrouter_daily_costs' ||
         collection == 'emoticonStudioRateLimits' ||
@@ -282,7 +712,16 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read, write: if isOwner(userId) || isAdmin();
+      allow read: if isOwner(userId) || isAdmin();
+      // Account deletion: no writes while a whole-account deletion of this user runs (accountDeletionLocks), and
+      // no writes of its 그뚠 fields while a 그뚠-only deletion runs. Other profile fields stay writable then.
+      allow create: if (isOwner(userId) || isAdmin()) && accountWritable(userId) &&
+        (!request.resource.data.keys().hasAny(geuttunUserFields()) ||
+          (geuttunWritable(userId) && geuttunGenCurrent(userId, request.resource.data)));
+      allow update: if (isOwner(userId) || isAdmin()) && accountWritable(userId) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(geuttunUserFields()) ||
+          (geuttunWritable(userId) && geuttunGenCurrent(userId, request.resource.data)));
+      allow delete: if (isOwner(userId) || isAdmin()) && accountWritable(userId) && geuttunWritable(userId);
 
       match /storyboardArtifactCleanupCandidates/{candidateId} {
         allow read: if isOwner(userId) || isAdmin();
@@ -291,37 +730,200 @@ service cloud.firestore {
 
       match /memoNotifications/{notificationId} {
         allow read: if isOwner(userId);
-        allow update: if isOwner(userId) &&
+        allow update: if (isOwner(userId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt']) &&
-          request.resource.data.readAt == request.time;
+          request.resource.data.readAt == request.time) && geuttunWritable(userId);
         allow create, delete: if false;
       }
 
+      // Account deletion state the server writes (geuttunReset after 그뚠 데이터만 지우기). Devices read it and
+      // ask before clearing local copies (docs/account-deletion-device-contract.md). Only the owner reads it.
+      match /accountState/{stateId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
+      // The callable writes only the connection flag and its timestamp here.
+      match /marketAccount/status {
+        allow get: if isOwner(userId);
+      }
+
+      // Connected 그뚠뎃/그뚠앱 devices. Only the account owner writes: the device
+      // its report and widget copies, the web a display name or a removal.
+      // Operations admins may read and delete for support and account cleanup,
+      // never create or update. Allow-listed keys keep tokens, file paths, key
+      // URLs, serial numbers and memo text out of these documents.
+      // See docs/geuttun-3device-widget-plan.md.
+      // Account deletion: creates and updates in this subtree check the lock (geuttunWritable); deletes do not. A
+      // delete cannot bring data back, and a device removal commits up to 500 deletes in one batch, where a lock
+      // lookup per document made the rules evaluation slow enough to stall the client (change-requests check).
+      match /devices/{deviceId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if (isOwner(userId) && validDeviceId(deviceId) &&
+          validDevice(request.resource.data) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.lastSeenAt == request.time &&
+          request.resource.data.get('widgetSyncAt', request.time) == request.time) && geuttunWritable(userId);
+        allow update: if (isOwner(userId) && validDevice(request.resource.data) &&
+          request.resource.data.kind == resource.data.kind &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          (request.resource.data.lastSeenAt == request.time ||
+            request.resource.data.lastSeenAt == resource.data.lastSeenAt) &&
+          validDeviceSettingsVersionStep() &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['widgetSyncAt']) ||
+            request.resource.data.widgetSyncAt == request.time)) && geuttunWritable(userId);
+        allow delete: if isOwner(userId) || isAdmin();
+
+        match /widgets/{widgetId} {
+          allow read: if isOwner(userId) || isAdmin();
+          allow create: if (isOwner(userId) && validDeviceWidgetId(widgetId) &&
+            validDeviceWidget(request.resource.data) && request.resource.data.version == 1) && geuttunWritable(userId);
+          allow update: if (isOwner(userId) && validDeviceWidget(request.resource.data) &&
+            request.resource.data.version == resource.data.version + 1 &&
+            (resource.data.schemaVersion == 1 || request.resource.data.schemaVersion == 2)) && geuttunWritable(userId);
+          // Stage-1 그뚠뎃 prunes copies it does not know with plain deletes. A schemaVersion 2 copy
+          // may only go together with the device, or in a commit that sets the device's
+          // widgetSyncAt to this commit's server time, which only theme-aware clients write.
+          allow delete: if (isAdmin() || (isOwner(userId) && (
+            resource == null || resource.data.get('schemaVersion', 1) == 1 ||
+            !existsAfter(devicePath(userId, deviceId)) ||
+            getAfter(devicePath(userId, deviceId)).data.get('widgetSyncAt', null) == request.time)));
+        }
+
+        // Windows screens for the web minimap; the device adds, updates and removes its own.
+        match /displays/{displayId} {
+          allow read: if isOwner(userId) || isAdmin();
+          allow create, update: if (isOwner(userId) && displayId.matches('^[A-Za-z0-9_-]{8,64}$') &&
+            getAfter(devicePath(userId, deviceId)).data.kind == 'windows' &&
+            validDeviceDisplayDoc(request.resource.data)) && geuttunWritable(userId);
+          allow delete: if isOwner(userId) || isAdmin();
+        }
+
+        // Stage 4 web control tower: the web requests, the device applies and reports.
+        // Only schemaVersion 2 is created; stage 1 (v1) documents stay readable and deletable.
+        // Contract: docs/geuttun-3device-widget-plan.md, client: src/lib/geuttunChangeRequests.ts.
+        match /changeRequests/{requestId} {
+          allow read: if isOwner(userId) || isAdmin();
+          allow create: if (isOwner(userId) && validChangeRequestId(requestId) &&
+            validNewChangeRequest(userId, deviceId, requestId, request.resource.data)) && geuttunWritable(userId);
+          allow update: if (isOwner(userId) && validChangeRequestTransition(userId, deviceId, requestId)) && geuttunWritable(userId);
+          allow delete: if isOwner(userId) || isAdmin();
+        }
+
+        // One slot per target: `device` or `widget-<widgetId>`.
+        match /changeSlots/{slotId} {
+          allow read: if isOwner(userId) || isAdmin();
+          allow create, update: if (isOwner(userId) &&
+            validChangeSlot(userId, deviceId, slotId, request.resource.data) &&
+            (resource == null || (
+              request.resource.data.requestId != resource.data.requestId &&
+              changeRequestReleasedAfter(userId, deviceId, resource.data.requestId)
+            ))) && geuttunWritable(userId);
+          allow delete: if isOwner(userId) || isAdmin();
+        }
+      }
+
+      // Account theme default for 그뚠 widgets. Only the `theme` document exists.
+      match /geuttunSettings/{settingId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow delete: if (isOwner(userId) || isAdmin()) && geuttunWritable(userId);
+        allow create, update: if (isOwner(userId) && settingId == 'theme' &&
+          validGeuttunThemeSettings(request.resource.data)) && geuttunWritable(userId) &&
+          geuttunGenCurrent(userId, request.resource.data);
+      }
+
+      // Windows widget presets the web can deploy through device change requests.
+      match /geuttunPresets/{presetId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow delete: if (isOwner(userId) || isAdmin()) && geuttunWritable(userId);
+        allow create: if (isOwner(userId) && validGeuttunPresetId(presetId) &&
+          validGeuttunPreset(request.resource.data) && request.resource.data.version == 1) && geuttunWritable(userId) &&
+          geuttunGenCurrent(userId, request.resource.data);
+        allow update: if (isOwner(userId) && validGeuttunPreset(request.resource.data) &&
+          request.resource.data.version == resource.data.version + 1 &&
+          request.resource.data.generation == resource.data.generation) && geuttunWritable(userId) &&
+          geuttunGenCurrent(userId, request.resource.data);
+
+        // Widget {index} (0-based, below widgetCount) of the preset version written in this commit.
+        match /widgets/{index} {
+          allow read: if isOwner(userId) || isAdmin();
+          allow create, update: if (isOwner(userId) && index.matches('^(0|[1-9][0-9]?)$') &&
+            validPresetWidget(request.resource.data) &&
+            getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.updatedAt == request.time &&
+            request.resource.data.presetVersion == getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.version &&
+            int(index) < getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.widgetCount) && geuttunWritable(userId) &&
+            geuttunGenCurrent(userId, request.resource.data);
+          // Owners drop widgets beyond the new widgetCount, or all of them with the preset.
+          allow delete: if (isAdmin() || (isOwner(userId) && (
+            !existsAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)) ||
+            int(index) >= getAfter(/databases/$(database)/documents/users/$(userId)/geuttunPresets/$(presetId)).data.widgetCount))) && geuttunWritable(userId);
+        }
+      }
+
+      // FCM tokens of the account's Android devices. Owner only: operations admins
+      // can neither read nor delete them. Functions send widget refreshes with the
+      // Admin SDK and remove tokens FCM reports as unregistered.
+      match /pushTargets/{deviceId} {
+        allow read: if isOwner(userId);
+        allow delete: if (isOwner(userId)) && geuttunWritable(userId);
+        allow create, update: if (isOwner(userId) && validDeviceId(deviceId) &&
+          validPushTarget(request.resource.data)) && geuttunWritable(userId);
+      }
+
       match /{collectionId}/{document=**} {
-        allow read, write: if (isOwner(userId) || isAdmin()) &&
+        allow read: if (isOwner(userId) || isAdmin()) &&
           !isRetiredUserProgramCollection(collectionId) &&
-          collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications';
+          collectionId != 'marketAccount' && collectionId != 'devices' && collectionId != 'pushTargets' &&
+          collectionId != 'geuttunSettings' && collectionId != 'geuttunPresets' &&
+          collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications' &&
+          collectionId != 'accountState';
+        // Account deletion (accountDeletionLocks): 그뚠 collections are closed during either kind of deletion,
+        // the others during a whole-account deletion. Creates and updates of 그뚠 collections also name the current
+        // reset generation (geuttunGenCurrent); a delete carries no data, see the contract 4.2 table.
+        allow create, update: if (isOwner(userId) || isAdmin()) &&
+          !isRetiredUserProgramCollection(collectionId) &&
+          collectionId != 'marketAccount' && collectionId != 'devices' && collectionId != 'pushTargets' &&
+          collectionId != 'geuttunSettings' && collectionId != 'geuttunPresets' &&
+          collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications' &&
+          collectionId != 'accountState' && (
+          (collectionId in geuttunUserCollections() && geuttunWritable(userId) &&
+            geuttunGenCurrent(userId, request.resource.data)) ||
+          (!(collectionId in geuttunUserCollections()) && accountWritable(userId)));
+        allow delete: if (isOwner(userId) || isAdmin()) &&
+          !isRetiredUserProgramCollection(collectionId) &&
+          collectionId != 'marketAccount' && collectionId != 'devices' && collectionId != 'pushTargets' &&
+          collectionId != 'geuttunSettings' && collectionId != 'geuttunPresets' &&
+          collectionId != 'storyboardArtifactCleanupCandidates' && collectionId != 'memoNotifications' &&
+          collectionId != 'accountState' && (
+          (collectionId in geuttunUserCollections() && geuttunWritable(userId)) ||
+          (!(collectionId in geuttunUserCollections()) && accountWritable(userId)));
       }
     }
 
     match /driveItems/{itemId} {
-      allow read, delete: if isAdmin() || (signedIn() && resource.data.ownerId == request.auth.uid);
-      allow update: if isAdmin() || (signedIn() &&
+      allow read: if isAdmin() || (signedIn() && resource.data.ownerId == request.auth.uid);
+      allow delete: if (isAdmin() || (signedIn() && resource.data.ownerId == request.auth.uid)) && ownerWritable(resource.data, 'ownerId');
+      allow update: if (isAdmin() || (signedIn() &&
         resource.data.ownerId == request.auth.uid &&
-        request.resource.data.ownerId == resource.data.ownerId);
-      allow create: if isAdmin() || (signedIn() && request.resource.data.ownerId == request.auth.uid);
+        request.resource.data.ownerId == resource.data.ownerId)) &&
+        ownerWritable(resource.data, 'ownerId') && ownerWritable(request.resource.data, 'ownerId');
+      allow create: if (isAdmin() || (signedIn() && request.resource.data.ownerId == request.auth.uid)) && ownerWritable(request.resource.data, 'ownerId');
     }
 
     match /video_studio_projects/{projectId} {
-      allow read, delete: if isAdmin() || ownsExistingUserId();
-      allow update: if isAdmin() || (ownsExistingUserId() && ownsIncomingUserId());
-      allow create: if isAdmin() || ownsIncomingUserId();
+      allow read: if isAdmin() || ownsExistingUserId();
+      allow delete: if (isAdmin() || ownsExistingUserId()) && ownerWritable(resource.data, 'userId');
+      allow update: if (isAdmin() || (ownsExistingUserId() && ownsIncomingUserId())) &&
+        ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow create: if (isAdmin() || ownsIncomingUserId()) && ownerWritable(request.resource.data, 'userId');
     }
 
     match /video_studio_clips/{clipId} {
-      allow read, delete: if isAdmin() || ownsExistingUserId();
-      allow update: if isAdmin() || (ownsExistingUserId() && ownsIncomingUserId());
-      allow create: if isAdmin() || ownsIncomingUserId();
+      allow read: if isAdmin() || ownsExistingUserId();
+      allow delete: if (isAdmin() || ownsExistingUserId()) && ownerWritable(resource.data, 'userId');
+      allow update: if (isAdmin() || (ownsExistingUserId() && ownsIncomingUserId())) &&
+        ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow create: if (isAdmin() || ownsIncomingUserId()) && ownerWritable(request.resource.data, 'userId');
     }
 
     match /video_studio_jobs/{jobId} {
@@ -329,37 +931,97 @@ service cloud.firestore {
       // Video jobs can spend the shared provider balance. Every write must go
       // through the authenticated server routes, which validate ownership,
       // worker compatibility, pricing, idempotency and recovery invariants.
-      allow create, update, delete: if isAdmin();
+      allow create: if isAdmin() && ownerWritable(request.resource.data, 'userId');
+      allow update: if isAdmin() && ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow delete: if isAdmin() && ownerWritable(resource.data, 'userId');
     }
 
     match /ai_generations/{imageId} {
-      allow read, delete: if isAdmin() || ownsExistingUserId();
-      allow update: if isAdmin() || (ownsExistingUserId() && ownsIncomingUserId());
-      allow create: if isAdmin() || ownsIncomingUserId();
+      allow read: if isAdmin() || ownsExistingUserId();
+      allow delete: if (isAdmin() || ownsExistingUserId()) && ownerWritable(resource.data, 'userId');
+      allow update: if (isAdmin() || (ownsExistingUserId() && ownsIncomingUserId())) &&
+        ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow create: if (isAdmin() || ownsIncomingUserId()) && ownerWritable(request.resource.data, 'userId');
     }
 
     match /bookmarks/{bookmarkId} {
-      allow read, delete: if isAdmin() || ownsExistingUserId();
-      allow update: if isAdmin() || (ownsExistingUserId() && ownsIncomingUserId());
-      allow create: if isAdmin() || ownsIncomingUserId();
+      allow read: if isAdmin() || ownsExistingUserId();
+      allow delete: if (isAdmin() || ownsExistingUserId()) && ownerWritable(resource.data, 'userId');
+      allow update: if (isAdmin() || (ownsExistingUserId() && ownsIncomingUserId())) &&
+        ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow create: if (isAdmin() || ownsIncomingUserId()) && ownerWritable(request.resource.data, 'userId');
     }
 
     match /categories/{categoryId} {
-      allow read, delete: if isAdmin() || ownsExistingUserId();
-      allow update: if isAdmin() || (ownsExistingUserId() && ownsIncomingUserId());
-      allow create: if isAdmin() || ownsIncomingUserId();
+      allow read: if isAdmin() || ownsExistingUserId();
+      allow delete: if (isAdmin() || ownsExistingUserId()) && ownerWritable(resource.data, 'userId');
+      allow update: if (isAdmin() || (ownsExistingUserId() && ownsIncomingUserId())) &&
+        ownerWritable(resource.data, 'userId') && ownerWritable(request.resource.data, 'userId');
+      allow create: if (isAdmin() || ownsIncomingUserId()) && ownerWritable(request.resource.data, 'userId');
+    }
+
+    // Encrypted service keys are accessed only by the callable's Admin SDK.
+    match /marketAccountCredentials/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Account deletion jobs, records (uid hash and times) and emulator-only fault switches. Functions only,
+    // including for admin clients (docs/account-deletion.md).
+    match /accountDeletions/{document=**} {
+      allow read, write: if false;
+    }
+    match /accountDeletionRecords/{document=**} {
+      allow read, write: if false;
+    }
+    match /accountDeletionTestFaults/{document=**} {
+      allow read, write: if false;
+    }
+    match /accountDeletionLocks/{document=**} {
+      allow read, write: if false;
+    }
+    // Anonymized AI cost entries of deleted accounts. Written only by Functions, like the other accounting data.
+    match /aiCostLedger/{document=**} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Clean-up records for generated content (functions/src/aiCostLedger.ts), Functions only.
+    match /aiResultCleanups/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Per-user widget refresh coalescing state, written only by Functions.
+    match /geuttunWidgetPushQueue/{document=**} {
+      allow read, write: if false;
     }
 
     match /{collection}/{document=**} {
-      allow read: if isAdmin() && collection != 'onboardingInvitations' && collection != 'memoReminderJobs' && collection != 'users';
+      allow read: if isAdmin() && collection != 'onboardingInvitations' && collection != 'memoReminderJobs' &&
+        collection != 'geuttunWidgetPushQueue' &&
+        collection != 'users' && collection != 'marketAccountCredentials' &&
+        collection != 'accountDeletions' && collection != 'accountDeletionRecords' &&
+        collection != 'accountDeletionTestFaults' && collection != 'accountDeletionLocks' &&
+        collection != 'aiResultCleanups';
       allow write: if isAdmin() &&
         collection != 'onboardingInvitations' &&
         collection != 'memoReminderJobs' &&
+        collection != 'geuttunWidgetPushQueue' &&
+        collection != 'marketAccountCredentials' &&
+        collection != 'accountDeletions' &&
+        collection != 'accountDeletionRecords' &&
+        collection != 'accountDeletionTestFaults' &&
+        collection != 'accountDeletionLocks' &&
+        collection != 'aiCostLedger' &&
+        collection != 'aiResultCleanups' &&
         collection != 'aiBudgetPolicies' &&
         collection != 'aiDailyBudgets' &&
         collection != 'aiOperationReservations' &&
         collection != 'users' &&
         collection != 'openrouter_usage' &&
+        // Owned collections: their own rules apply the owner's deletion lock to admins too.
+        collection != 'driveItems' && collection != 'bookmarks' && collection != 'categories' &&
+        collection != 'ai_generations' && collection != 'video_studio_projects' &&
+        collection != 'video_studio_clips' && collection != 'video_studio_jobs' &&
         !isRetiredServerProgramCollection(collection) &&
         collection != 'serverRateLimits' &&
         collection != 'rateLimits' &&

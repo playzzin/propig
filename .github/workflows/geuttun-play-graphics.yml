@@ -1,0 +1,107 @@
+name: Geuttun Play graphics
+
+# 그뚠앱 Google Play 그래픽(docs/store/geuttun-app-play-listing.md §2).
+# check: 저장소에 있는 docs/store/play 이미지가 Play 규격을 지키는지 본다.
+# capture: 에뮬레이터(Pixel 1080×1920, ko-KR, Asia/Seoul, 고정 시각, 예시 데이터)에서 화면을 다시 찍고 문구를 얹어
+#   산출물 geuttun-play-graphics로 올린다. 저장소 이미지를 바꿀 때는 이 산출물의 play/ 폴더를 docs/store/play에 복사한다.
+on:
+  pull_request:
+    paths:
+      - 'docs/store/play/**'
+      - 'assets/icon.png'
+      - 'scripts/capture-geuttun-play-shots.sh'
+      - 'scripts/geuttun-play-graphics.mjs'
+      - 'scripts/check-geuttun-play-graphics.mjs'
+      - 'scripts/use-demo-android-config.mjs'
+      - 'scripts/test-use-demo-android-config.sh'
+      - 'capacitor.config.ts'
+      - 'scripts/test-capture-geuttun-play-network.sh'
+      - 'scripts/mobile-widget-checks/android/com/propig/app/GeuttunPlayShotsTest.kt'
+      - '.github/workflows/geuttun-play-graphics.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check Play graphics in the repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node scripts/check-geuttun-play-graphics.mjs docs/store/play
+      - name: The capture stops unless the emulator is verifiably offline (fake adb)
+        run: bash scripts/test-capture-geuttun-play-network.sh
+      - name: The package check rejects production values in a capture APK (fake APKs)
+        run: bash scripts/test-use-demo-android-config.sh
+
+  capture:
+    name: Capture Play screenshots on an emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install matching Android SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          cmdline-tools-version: '16111833'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Use a demo Firebase project for the capture build (no production values in the APK)
+        run: node scripts/use-demo-android-config.mjs firebase
+      - name: Build the app and the instrumented screenshot test
+        run: |
+          npx --no-install cap sync android
+          # Local WebView (no server.url) and a local auth domain in the packaged Capacitor config.
+          node scripts/use-demo-android-config.mjs capacitor
+          cat > "$RUNNER_TEMP/mobile-central.gradle" <<'GRADLE'
+          beforeProject { project ->
+              [project.buildscript.repositories, project.repositories].each { repositories ->
+                  repositories.maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2') }
+              }
+          }
+          GRADLE
+          bash android/gradlew -p android --no-daemon -I "$RUNNER_TEMP/mobile-central.gradle" :app:assembleDebug :app:assembleDebugAndroidTest
+          node scripts/use-demo-android-config.mjs verify android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+      - name: Enable emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+      - name: Capture the scenes
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          # Android 13: most users are on Android 12 or later, where the widget settings offer the phone wallpaper colours.
+          api-level: 33
+          arch: x86_64
+          # Pixel: 1080×1920 at 420 dpi, the 9:16 portrait size Play recommends.
+          profile: pixel
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -change-locale ko-KR -timezone Asia/Seoul
+          script: bash scripts/capture-geuttun-play-shots.sh android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/play-raw"
+      - name: Add captions, feature graphic and icon
+        run: |
+          node scripts/geuttun-play-graphics.mjs "$RUNNER_TEMP/play-raw" "$RUNNER_TEMP/play"
+          node scripts/check-geuttun-play-graphics.mjs "$RUNNER_TEMP/play"
+      - name: Upload the graphics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geuttun-play-graphics
+          path: |
+            ${{ runner.temp }}/play
+            ${{ runner.temp }}/play-raw
+          if-no-files-found: warn
+          retention-days: 14

@@ -10,7 +10,11 @@ import { getDashboardPlatform } from './mobileDashboardWidget';
 
 type Layout = { order: PropigWidgetId[]; hidden: PropigWidgetId[] };
 type Months = 1 | 3 | 6 | 12;
-type MarketView = { instrument: Instrument; months: Months; mode: ChartMode };
+/**
+ * [revision] is raised by every account write (see `stamp`). It orders the account's selection for the Android
+ * 관심 종목 widget, which only lets a higher revision replace the list it shows (MarketLogic.merge/reconcile).
+ */
+type MarketView = { instrument: Instrument; months: Months; mode: ChartMode; revision: number };
 type State<T> = { value: T; ready: boolean; error: string | null };
 type Change<T> = (current: T) => Partial<T> | null;
 type Migration<T> = { value: T; complete: () => void };
@@ -18,11 +22,13 @@ type Model<T extends object> = {
   document: string; label: string; localKey: string; fallbackKey?: string;
   initial: State<T>; decode: (data: unknown, previous: T) => T;
   migrate?: (uid: string) => Promise<Migration<T> | null>;
+  /** Extra fields written with every account change, computed from the document read in the same transaction. */
+  stamp?: (current: T) => Partial<T>;
 };
 
 const layoutKey = 'propig:widget-layout:v1';
 const defaultLayout: Layout = { order: PROPIG_WIDGET_IDS, hidden: [] };
-const defaultMarket: MarketView = { instrument: indices[0], months: 3, mode: 'line' };
+const defaultMarket: MarketView = { instrument: indices[0], months: 3, mode: 'line', revision: 0 };
 const localEvent = 'propig-dashboard-preference-change';
 const sessionValues = new Map<string, object>(); // Storage-limited guest windows.
 
@@ -63,8 +69,9 @@ function instrumentFrom(value: unknown, previous: Instrument): Instrument | null
 
 function decodeMarket(data: unknown, previous: MarketView): MarketView {
   const raw = fields(data);
+  const revision = typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0;
   return { instrument: instrumentFrom(raw.instrument, previous.instrument) ?? indices[0],
-    months: isMonths(raw.months) ? raw.months : defaultMarket.months, mode: raw.mode === 'candle' ? 'candle' : 'line' };
+    months: isMonths(raw.months) ? raw.months : defaultMarket.months, mode: raw.mode === 'candle' ? 'candle' : 'line', revision };
 }
 
 function platformKey(base: string) {
@@ -137,7 +144,24 @@ async function legacyLayout(uid: string): Promise<Migration<Layout> | null> {
 const layoutModel: Model<Layout> = { document: 'dashboardLayout', label: '위젯 배치', localKey: layoutKey, fallbackKey: layoutKey,
   initial: { value: defaultLayout, ready: false, error: null }, decode: decodeLayout, migrate: legacyLayout };
 const marketModel: Model<MarketView> = { document: 'marketView', label: '차트 설정', localKey: 'propig:market-view:v1',
-  initial: { value: defaultMarket, ready: false, error: null }, decode: decodeMarket };
+  initial: { value: defaultMarket, ready: false, error: null }, decode: decodeMarket,
+  stamp: current => ({ revision: current.revision + 1 }) };
+
+/**
+ * The default layout, except that each widget in [keep] keeps its place and hidden state. 그뚠웹 resets with the
+ * widgets it does not show (programs retired on the web, such as market): the same layout document is used by the
+ * 그뚠뎃 dashboard and 그뚠앱, where those widgets are still placed.
+ */
+export function resetLayoutKeeping(current: Layout, keep: readonly PropigWidgetId[]): Layout {
+  const kept = defaultLayout.order.filter(id => keep.includes(id));
+  if (!kept.length) return defaultLayout;
+  const order = defaultLayout.order.filter(id => !kept.includes(id));
+  for (const id of [...kept].sort((a, b) => current.order.indexOf(a) - current.order.indexOf(b))) {
+    const index = current.order.indexOf(id);
+    order.splice(index < 0 ? order.length : Math.min(index, order.length), 0, id);
+  }
+  return { order, hidden: [...defaultLayout.hidden.filter(id => !kept.includes(id)), ...kept.filter(id => current.hidden.includes(id))] };
+}
 
 function createPreferences<T extends object>(uid: string | null, model: Model<T>) {
   let state = model.initial, confirmed = state.value;
@@ -264,8 +288,12 @@ function createPreferences<T extends object>(uid: string | null, model: Model<T>
         await runTransaction(db, async tx => {
           const latest = await tx.get(ref);
           if (!ownsChanges()) throw new Error('Preference account changed');
-          const patch = change(model.decode(latest.data(), state.value));
-          if (patch) tx.set(ref, { ...patch }, { mergeFields: Object.keys(patch) });
+          const current = model.decode(latest.data(), state.value);
+          const patch = change(current);
+          if (patch) {
+            const stamped = { ...patch, ...model.stamp?.(current) };
+            tx.set(ref, stamped, { mergeFields: Object.keys(stamped) });
+          }
         });
         changes.shift();
       }
@@ -320,7 +348,8 @@ export function useDashboardLayout(uid: string | null) {
       edit(current => current.hidden.includes(id) === hidden ? null :
         { hidden: hidden ? [...current.hidden, id] : current.hidden.filter(item => item !== id) });
     },
-    reset() { edit(() => defaultLayout); },
+    /** Widgets in [keep] are not shown on this host; their place and hidden state survive the reset. */
+    reset(keep: readonly PropigWidgetId[] = []) { edit(current => resetLayoutKeeping(current, keep)); },
   };
 }
 

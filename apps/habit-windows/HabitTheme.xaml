@@ -2,44 +2,139 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:local="clr-namespace:ProPig.Habits"
                     xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework">
-    <SolidColorBrush x:Key="HabitMint" Color="#79F0B2" />
-    <SolidColorBrush x:Key="HabitInk" Color="#092219" />
-    <SolidColorBrush x:Key="HabitText" Color="#F2F7F4" />
-    <SolidColorBrush x:Key="HabitMuted" Color="#ACC4BC" />
-    <SolidColorBrush x:Key="HabitLine" Color="#375659" />
-    <SolidColorBrush x:Key="HabitWidgetSurface" Color="#112326" />
+    <!-- 색은 design/tokens/geuttun.tokens.json에서 생성한 테마 사전에서 가져온다. 기본 테마는 neon-glass다. -->
+    <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="Themes/Geuttun.NeonGlass.xaml" />
+    </ResourceDictionary.MergedDictionaries>
+    <SolidColorBrush x:Key="HabitMint" Color="{StaticResource GeuttunColorAccent}" />
+    <SolidColorBrush x:Key="HabitInk" Color="{StaticResource GeuttunColorOnAccent}" />
+    <SolidColorBrush x:Key="HabitText" Color="{StaticResource GeuttunColorText}" />
+    <SolidColorBrush x:Key="HabitMuted" Color="{StaticResource GeuttunColorTextSecondary}" />
+    <SolidColorBrush x:Key="HabitLine" Color="{StaticResource GeuttunColorBorder}" />
+    <SolidColorBrush x:Key="HabitControlLine" Color="{StaticResource GeuttunColorBorderStrong}" />
+    <SolidColorBrush x:Key="HabitWidgetSurface" Color="{StaticResource GeuttunColorSurface}" />
+    <SolidColorBrush x:Key="HabitChartCpu" Color="{StaticResource GeuttunColorChart2}" />
+    <SolidColorBrush x:Key="HabitChartGpu" Color="{StaticResource GeuttunColorChart4}" />
+    <SolidColorBrush x:Key="HabitChartMemory" Color="{StaticResource GeuttunColorChart1}" />
+    <!-- The hardware deck's artwork and labels use a dark surface. -->
+    <SolidColorBrush x:Key="MiraBoxDefaultSurface" Color="{StaticResource GeuttunColorChromeDeviceFrame}" />
+    <SolidColorBrush x:Key="WidgetDeviceSkinSurface" Color="{StaticResource GeuttunColorChromeDeviceFrame}" />
+    <!-- The fixed-height reflection ends at the WebView's background color. -->
+    <LinearGradientBrush x:Key="WidgetGlassSurface" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,35">
+        <GradientStop Color="{StaticResource GeuttunGlassSurface0}" Offset="{StaticResource GeuttunGlassSurfaceStop0}" />
+        <GradientStop Color="{StaticResource GeuttunGlassSurface1}" Offset="{StaticResource GeuttunGlassSurfaceStop1}" />
+        <GradientStop Color="{StaticResource GeuttunGlassSurface2}" Offset="{StaticResource GeuttunGlassSurfaceStop2}" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="WidgetGlassEdge" StartPoint="0,0" EndPoint="0.75,1">
+        <GradientStop Color="{StaticResource GeuttunGlassEdge0}" Offset="{StaticResource GeuttunGlassEdgeStop0}" />
+        <GradientStop Color="{StaticResource GeuttunGlassEdge1}" Offset="{StaticResource GeuttunGlassEdgeStop1}" />
+        <GradientStop Color="{StaticResource GeuttunGlassEdge2}" Offset="{StaticResource GeuttunGlassEdgeStop2}" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="WidgetGlassActiveEdge" StartPoint="0,0" EndPoint="0.75,1">
+        <GradientStop Color="{StaticResource GeuttunGlassEdgeActive0}" Offset="{StaticResource GeuttunGlassEdgeActiveStop0}" />
+        <GradientStop Color="{StaticResource GeuttunGlassEdgeActive1}" Offset="{StaticResource GeuttunGlassEdgeActiveStop1}" />
+        <GradientStop Color="{StaticResource GeuttunGlassEdgeActive2}" Offset="{StaticResource GeuttunGlassEdgeActiveStop2}" />
+    </LinearGradientBrush>
+
+    <Style x:Key="WidgetFocusOutline" TargetType="Border">
+        <Setter Property="Visibility" Value="Collapsed" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="Margin" Value="-3" />
+        <Setter Property="CornerRadius" Value="9" />
+        <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeFocusRing}" />
+    </Style>
+
+    <Style x:Key="HabitButtonFocusOutline" TargetType="Border" BasedOn="{StaticResource WidgetFocusOutline}" />
+
+    <Style x:Key="WidgetManagerRow" TargetType="ListBoxItem">
+        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Grid>
+                        <Border x:Name="Row" Padding="{TemplateBinding Padding}"
+                                Background="{DynamicResource WidgetManagerRowBackground}"
+                                BorderBrush="{DynamicResource HabitLine}" BorderThickness="0,0,0,1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="{DynamicResource WidgetManagerSelectionGutter}" />
+                                    <ColumnDefinition />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="SelectionMarker" Height="14" Margin="0,0,6,0"
+                                        VerticalAlignment="Center" CornerRadius="1" Visibility="Hidden" IsHitTestVisible="False"
+                                        Background="{DynamicResource WidgetManagerSelectionMarker}" />
+                                <ContentPresenter x:Name="RowContent" Grid.Column="1" />
+                            </Grid>
+                        </Border>
+                        <Border x:Name="FocusRing" Style="{StaticResource WidgetFocusOutline}" Margin="3" CornerRadius="5" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Row" Property="Background" Value="Transparent" />
+                            <Setter TargetName="Row" Property="BorderBrush" Value="Transparent" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource GeuttunBrushChromeRowHover}" />
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource WidgetManagerSelection}" />
+                            <Setter TargetName="SelectionMarker" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WidgetManagerRowName" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+    </Style>
+
+    <Style x:Key="WidgetManagerRowMetadata" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource HabitMuted}" />
+    </Style>
 
     <Style x:Key="ProPigToolbar" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource HabitWidgetSurface}" />
-        <Setter Property="BorderBrush" Value="#2D494B" />
+        <Setter Property="Background" Value="{DynamicResource HabitWidgetSurface}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeToolbarBorder}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
     </Style>
 
     <Style x:Key="HabitButton" TargetType="Button">
-        <Setter Property="Background" Value="#1B3436" />
-        <Setter Property="Foreground" Value="{StaticResource HabitText}" />
-        <Setter Property="BorderBrush" Value="{StaticResource HabitLine}" />
+        <Setter Property="Background" Value="{DynamicResource GeuttunBrushChromeControlFill}" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HabitControlLine}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="10,5" />
         <Setter Property="MinHeight" Value="32" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Frame" Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="8">
-                        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center"
-                                          VerticalAlignment="Center" RecognizesAccessKey="True" />
-                    </Border>
+                    <Grid>
+                        <Border x:Name="Frame" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8">
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" RecognizesAccessKey="True" />
+                        </Border>
+                        <Border x:Name="FocusRing" Style="{DynamicResource HabitButtonFocusOutline}" />
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Frame" Property="BorderBrush" Value="White" />
+                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Frame" Property="Opacity" Value="0.78" />
@@ -54,16 +149,280 @@
     </Style>
 
     <Style x:Key="HabitPrimaryButton" TargetType="Button" BasedOn="{StaticResource HabitButton}">
-        <Setter Property="Background" Value="{StaticResource HabitMint}" />
-        <Setter Property="BorderBrush" Value="{StaticResource HabitMint}" />
-        <Setter Property="Foreground" Value="{StaticResource HabitInk}" />
+        <Setter Property="Background" Value="{DynamicResource HabitMint}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HabitMint}" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitInk}" />
+    </Style>
+
+    <Style x:Key="WidgetManagerButton" TargetType="Button" BasedOn="{StaticResource HabitButton}">
+        <Style.Resources>
+            <Style x:Key="HabitButtonFocusOutline" TargetType="Border" BasedOn="{StaticResource WidgetFocusOutline}">
+                <Setter Property="Margin" Value="2" />
+                <Setter Property="CornerRadius" Value="6" />
+            </Style>
+        </Style.Resources>
+        <Setter Property="Background" Value="{DynamicResource WidgetManagerControlFill}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HabitLine}" />
+        <Setter Property="Padding" Value="7,3" />
+        <Setter Property="MinHeight" Value="28" />
+    </Style>
+
+    <Style x:Key="WidgetManagerWarningButton" TargetType="Button" BasedOn="{StaticResource WidgetManagerButton}">
+        <Setter Property="Background" Value="{DynamicResource WidgetManagerAttentionFill}" />
+        <Setter Property="Foreground" Value="{DynamicResource WidgetManagerAttentionText}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource WidgetManagerStatusOutline}" />
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <TextBlock TextWrapping="Wrap"><Run Text="⚠ " /><Run Text="{Binding Mode=OneWay}" /></TextBlock>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WidgetManagerSearch" TargetType="TextBox">
+        <Setter Property="Padding" Value="7,4" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+        <Setter Property="Background" Value="{DynamicResource HabitWidgetSurface}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HabitControlLine}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Grid>
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="6">
+                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" />
+                        </Border>
+                        <Border x:Name="SearchFocus" Style="{StaticResource WidgetFocusOutline}" Margin="0" CornerRadius="6" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="SearchFocus" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WidgetWeatherCities" TargetType="ComboBox">
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBox">
+                    <Grid>
+                        <ToggleButton Focusable="False" ClickMode="Press"
+                                      IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Field" Background="{DynamicResource GeuttunBrushChromeControlFill}"
+                                            BorderBrush="{DynamicResource HabitControlLine}" BorderThickness="1" CornerRadius="5">
+                                        <Path Data="M 0,0 L 3,3 L 6,0" StrokeThickness="1.2" Stroke="{DynamicResource HabitText}"
+                                              Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <!-- DisplayMemberPath arrives as ItemTemplateSelector; without it the field shows the record's type name. -->
+                        <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                          ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                          ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"
+                                          Margin="8,0,20,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+                        <Border x:Name="CityFocus" IsHitTestVisible="False" Visibility="Collapsed" CornerRadius="5"
+                                BorderThickness="2" BorderBrush="{DynamicResource GeuttunBrushChromeFocusRing}" />
+                        <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}">
+                            <Border Background="{DynamicResource HabitWidgetSurface}" BorderBrush="{DynamicResource HabitLine}"
+                                    BorderThickness="1" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                                <ScrollViewer CanContentScroll="True"><ItemsPresenter /></ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="CityFocus" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="ItemContainerStyle">
+            <Setter.Value>
+                <Style TargetType="ComboBoxItem">
+                    <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+                    <Setter Property="Padding" Value="7,3" />
+                    <Style.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource HabitMint}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HabitInk}" />
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WidgetAppearancePicker" TargetType="ComboBox" BasedOn="{StaticResource WidgetWeatherCities}">
+        <Setter Property="FontFamily" Value="{DynamicResource GeuttunFontSans}" />
+        <Setter Property="MinWidth" Value="148" />
+        <Setter Property="MaxWidth" Value="260" />
+        <Setter Property="MinHeight" Value="30" />
+    </Style>
+
+    <!-- Same field look as the widget text boxes; the stock template draws a white box and a blue calendar icon. -->
+    <Style x:Key="HabitDatePicker" TargetType="DatePicker">
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+        <Setter Property="FontFamily" Value="{DynamicResource GeuttunFontSans}" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="DatePicker">
+                    <Border x:Name="Field" Background="{DynamicResource GeuttunBrushSurfaceSunken}" BorderBrush="{DynamicResource HabitControlLine}"
+                            BorderThickness="1" CornerRadius="5">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <DatePickerTextBox x:Name="PART_TextBox" Foreground="{TemplateBinding Foreground}" CaretBrush="{DynamicResource HabitText}"
+                                               VerticalContentAlignment="Center" Margin="7,0,0,0" Focusable="{TemplateBinding Focusable}">
+                                <DatePickerTextBox.Template>
+                                    <ControlTemplate TargetType="DatePickerTextBox">
+                                        <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Focusable="False"
+                                                      HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
+                                    </ControlTemplate>
+                                </DatePickerTextBox.Template>
+                            </DatePickerTextBox>
+                            <Button x:Name="PART_Button" Grid.Column="1" Focusable="False" Cursor="Hand" Width="30"
+                                    AutomationProperties.Name="달력 열기">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Glyph" Background="Transparent">
+                                            <Path Data="M 1.5,3 H 12.5 V 13 H 1.5 Z M 1.5,6 H 12.5 M 4.5,1 V 4.5 M 9.5,1 V 4.5"
+                                                  Stroke="{DynamicResource HabitMuted}" StrokeThickness="1.2"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                            <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom"
+                                   PlacementTarget="{Binding ElementName=Field}" StaysOpen="False" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeFocusRing}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Field" Property="Opacity" Value="0.55" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WidgetChoice" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+        <Setter Property="Margin" Value="0,0,5,3" />
+        <Setter Property="MinWidth" Value="54" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Grid>
+                        <Border x:Name="ChoiceFrame" Padding="10,7" CornerRadius="7" Background="{DynamicResource GeuttunBrushChromeControlFill}"
+                                BorderBrush="{DynamicResource HabitControlLine}" BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <Border x:Name="FocusRing" Style="{StaticResource WidgetFocusOutline}" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="ChoiceFrame" Property="Background" Value="{DynamicResource GeuttunBrushChromeChoiceSelected}" />
+                            <Setter TargetName="ChoiceFrame" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ChoiceFrame" Property="BorderBrush" Value="{DynamicResource HabitMuted}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ChoiceFrame" Property="Opacity" Value="0.5" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WidgetSettingsTabs" TargetType="TabControl">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabControl">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource HabitLine}" BorderThickness="0,0,0,1"
+                                Padding="14,0,14,4">
+                            <TabPanel IsItemsHost="True" KeyboardNavigation.TabNavigation="Once" />
+                        </Border>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" />
+                    </DockPanel>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WidgetSettingsTab" TargetType="TabItem">
+        <Setter Property="Foreground" Value="{DynamicResource HabitMuted}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabItem">
+                    <Grid Margin="0,0,4,0">
+                        <Border x:Name="TabFrame" Padding="11,7" CornerRadius="6"
+                                Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <Border x:Name="FocusRing" Style="{StaticResource WidgetFocusOutline}" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="TabFrame" Property="Background" Value="{DynamicResource GeuttunBrushChromeChoiceSelected}" />
+                            <Setter TargetName="TabFrame" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
+                            <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="TabFrame" Property="BorderBrush" Value="{DynamicResource HabitMuted}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <Style x:Key="ProPigCaptionButton" TargetType="Button">
         <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="Foreground" Value="{StaticResource HabitMuted}" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitMuted}" />
         <Setter Property="Width" Value="32" />
         <Setter Property="Height" Value="28" />
         <Setter Property="VerticalAlignment" Value="Center" />
@@ -81,50 +440,64 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="ButtonFrame" Property="Background" Value="#254145" />
-                            <Setter TargetName="Glyph" Property="Stroke" Value="{StaticResource HabitText}" />
+                            <Setter TargetName="ButtonFrame" Property="Background" Value="{DynamicResource GeuttunBrushChromeCaptionHover}" />
+                            <Setter TargetName="Glyph" Property="Stroke" Value="{DynamicResource HabitText}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="ButtonFrame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                            <Setter TargetName="ButtonFrame" Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeFocusRing}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="ButtonFrame" Property="Background" Value="#375659" />
+                            <Setter TargetName="ButtonFrame" Property="Background" Value="{DynamicResource GeuttunBrushChromeCaptionPressed}" />
                         </Trigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
                                 <Condition Property="Command" Value="{x:Static SystemCommands.CloseWindowCommand}" />
                                 <Condition Property="IsMouseOver" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="ButtonFrame" Property="Background" Value="#632E3A" />
-                            <Setter TargetName="Glyph" Property="Stroke" Value="#FFE1E7" />
+                            <Setter TargetName="ButtonFrame" Property="Background" Value="{DynamicResource GeuttunBrushChromeCloseHover}" />
+                            <Setter TargetName="Glyph" Property="Stroke" Value="{DynamicResource GeuttunBrushChromeCloseGlyph}" />
                         </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsDesktopWidget, RelativeSource={RelativeSource AncestorType={x:Type local:ProPigWindow}}}" Value="True">
+                <Setter Property="Width" Value="28" />
+                <Setter Property="Height" Value="28" />
+                <Setter Property="Foreground" Value="{DynamicResource GeuttunBrushChromeCaptionGlyph}" />
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
     <Geometry x:Key="ProPigMinimizeGlyph">M 1,6 H 11</Geometry>
     <Geometry x:Key="ProPigMaximizeGlyph">M 1,1 H 11 V 11 H 1 Z</Geometry>
     <Geometry x:Key="ProPigRestoreGlyph">M 4,4 V 1 H 11 V 8 H 8 M 1,4 H 8 V 11 H 1 Z</Geometry>
+    <Geometry x:Key="ProPigCollapseGlyph">M 2,8 L 6,4 L 10,8</Geometry>
+    <Geometry x:Key="ProPigExpandGlyph">M 2,4 L 6,8 L 10,4</Geometry>
     <Geometry x:Key="ProPigCloseGlyph">M 2,2 L 10,10 M 10,2 L 2,10</Geometry>
-
+    <Geometry x:Key="ProPigSettingsGlyph">M 5,.7 H 7 L 7.5,2.2 L 9,2.8 L 10.5,2.5 L 11.4,4.1 L 10.4,5.3 V 6.8 L 11.4,8 L 10.5,9.6 L 9,9.3 L 7.5,10 L 7,11.4 H 5 L 4.5,10 L 3,9.3 L 1.5,9.6 L .6,8 L 1.6,6.8 V 5.3 L .6,4.1 L 1.5,2.5 L 3,2.8 L 4.5,2.2 Z M 8,6 A 2,2 0 1 1 4,6 A 2,2 0 1 1 8,6</Geometry>
+    <Geometry x:Key="ProPigLockGlyph">M 3,5 V 3 A 3,3 0 0 1 9,3 V 5 M 2,5 H 10 V 11 H 2 Z M 6,7 V 9</Geometry>
+    <Geometry x:Key="ProPigOptionsGlyph">M 2,6 H 2.5 M 5.75,6 H 6.25 M 9.5,6 H 10</Geometry>
+    <Geometry x:Key="ProPigPinGlyph">M 3,2 H 9 M 4,2 V 6 L 2,8 H 10 L 8,6 V 2 M 6,8 V 11</Geometry>
+    <Geometry x:Key="ProPigLinkGlyph">M 5,2 H 2 V 10 H 10 V 7 M 7,2 H 10 V 5 M 6,6 L 10,2</Geometry>
     <Style x:Key="ProPigWindowStyle" TargetType="{x:Type local:ProPigWindow}">
         <Setter Property="WindowStyle" Value="None" />
         <Setter Property="ResizeMode" Value="CanResize" />
-        <Setter Property="Background" Value="#0C181B" />
-        <Setter Property="Foreground" Value="{StaticResource HabitText}" />
-        <Setter Property="FontFamily" Value="맑은 고딕" />
+        <Setter Property="Background" Value="{DynamicResource GeuttunBrushBackground}" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
+        <Setter Property="FontFamily" Value="{DynamicResource GeuttunFontSans}" />
+        <Setter Property="ChromeAppearance" Value="{DynamicResource WidgetChromeAppearance}" />
         <Setter Property="UseLayoutRounding" Value="True" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type local:ProPigWindow}">
-                    <Border x:Name="Frame" BorderBrush="#31494C" BorderThickness="1" Padding="{TemplateBinding Padding}"
+                    <Border x:Name="Frame" BorderBrush="{DynamicResource GeuttunBrushChromeFrameBorder}" BorderThickness="1" Padding="{TemplateBinding Padding}"
                             Background="{TemplateBinding Background}" CornerRadius="10">
                         <DockPanel>
                             <Border x:Name="TitleBar" DockPanel.Dock="Top" Height="43"
-                                    Padding="9,0,5,0" Background="#15282B"
-                                    BorderBrush="#2E494B" BorderThickness="0,0,0,1" CornerRadius="9,9,0,0">
+                                    Padding="9,0,5,0" Background="{DynamicResource GeuttunBrushChromeTitleBar}"
+                                    BorderBrush="{DynamicResource GeuttunBrushChromeTitleBarDivider}" BorderThickness="0,0,0,1" CornerRadius="9,9,0,0">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -132,47 +505,151 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Border Width="25" Height="25" CornerRadius="6" Margin="0,0,8,0"
-                                                Background="#23393A" BorderBrush="#365052" BorderThickness="1">
-                                            <Image Source="pack://application:,,,/Assets/ProPig.png" Width="18" Height="18"
+                                        <Border x:Name="BrandIcon" Width="25" Height="25" CornerRadius="6" Margin="0,0,8,0"
+                                                Background="{DynamicResource GeuttunBrushChromeBrandTile}" BorderBrush="{DynamicResource GeuttunBrushChromeBrandTileBorder}" BorderThickness="1">
+                                            <Image Source="Assets/ProPig.png" Width="18" Height="18"
                                                    RenderOptions.BitmapScalingMode="HighQuality" />
                                         </Border>
-                                        <TextBlock Text="그뚠뎃" FontFamily="Segoe UI" FontSize="14" FontWeight="SemiBold"
+                                        <Border x:Name="WidgetMark" Width="6" Height="6" CornerRadius="3" Margin="3,0,8,0"
+                                                Background="{DynamicResource GeuttunBrushChromeWidgetMark}" Visibility="Collapsed" />
+                                        <TextBlock x:Name="BrandLabel" Text="그뚠뎃" FontFamily="Segoe UI" FontSize="14" FontWeight="SemiBold"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
                                     <DockPanel x:Name="SurfaceLabel" Grid.Column="1" Margin="7,0,4,0" VerticalAlignment="Center">
-                                        <Border DockPanel.Dock="Left" Width="1" Height="13" Background="#42605F" Margin="0,0,7,0" />
-                                        <TextBlock Text="{TemplateBinding SurfaceName}"
-                                                   FontSize="12" Foreground="{StaticResource HabitMuted}" TextTrimming="CharacterEllipsis" />
+                                        <Border x:Name="TitleDivider" DockPanel.Dock="Left" Width="1" Height="13" Background="{DynamicResource GeuttunBrushChromeTitleSeparator}" Margin="0,0,7,0" />
+                                        <TextBlock x:Name="SurfaceTitle" Text="{TemplateBinding SurfaceName}"
+                                                   FontSize="12" Foreground="{DynamicResource HabitMuted}" TextTrimming="CharacterEllipsis" />
                                     </DockPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal">
-                                        <Button Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigMinimizeGlyph}"
+                                        <Button x:Name="UnlockButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigLockGlyph}" Command="{x:Static local:ProPigWindow.ToggleLayoutLockCommand}"
+                                                Foreground="{DynamicResource HabitMint}" ToolTip="잠금 풀기" AutomationProperties.Name="잠금 풀기" />
+                                        <Button x:Name="WidgetActionButton" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigOptionsGlyph}" Command="{x:Static local:ProPigWindow.WidgetActionCommand}"
+                                                ToolTip="{TemplateBinding WidgetActionLabel}" AutomationProperties.Name="{TemplateBinding WidgetActionLabel}" />
+                                        <Button x:Name="PinButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigPinGlyph}" Command="{x:Static local:ProPigWindow.ToggleWidgetPinCommand}"
+                                                ToolTip="항상 위 켜기" AutomationProperties.Name="항상 위 켜기" />
+                                        <Button x:Name="CollapseButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigCollapseGlyph}" Command="{x:Static local:ProPigWindow.ToggleWidgetCollapseCommand}"
+                                                ToolTip="창 접기" AutomationProperties.Name="창 접기" />
+                                        <Button x:Name="SettingsButton" Visibility="Collapsed" Style="{StaticResource ProPigCaptionButton}"
+                                                Content="{StaticResource ProPigSettingsGlyph}" Command="{x:Static local:ProPigWindow.WidgetSettingsCommand}"
+                                                ToolTip="위젯 설정" AutomationProperties.Name="위젯 설정" />
+                                        <Button x:Name="MinimizeButton" Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigMinimizeGlyph}"
                                                 Command="{x:Static SystemCommands.MinimizeWindowCommand}" ToolTip="최소화"
                                                 AutomationProperties.Name="최소화" />
                                         <Button x:Name="ResizeButton" Style="{StaticResource ProPigCaptionButton}"
                                                 Content="{StaticResource ProPigMaximizeGlyph}"
                                                 Command="{x:Static SystemCommands.MaximizeWindowCommand}" ToolTip="최대화"
                                                 AutomationProperties.Name="최대화" />
-                                        <Button Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigCloseGlyph}"
-                                                Command="{x:Static SystemCommands.CloseWindowCommand}" ToolTip="닫기"
-                                                AutomationProperties.Name="닫기" />
+                                        <Button x:Name="CloseButton" Style="{StaticResource ProPigCaptionButton}" Content="{StaticResource ProPigCloseGlyph}"
+                                                Command="{x:Static SystemCommands.CloseWindowCommand}"
+                                                ToolTip="{Binding CloseButtonLabel, RelativeSource={RelativeSource TemplatedParent}}"
+                                                AutomationProperties.Name="{Binding CloseButtonLabel, RelativeSource={RelativeSource TemplatedParent}}" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
-                            <AdornerDecorator>
-                                <ContentPresenter />
-                            </AdornerDecorator>
+                            <Grid x:Name="WidgetContent">
+                                <!-- A WebView2 has its own HWND. Keep it physically inside the native resize edges. -->
+                                <AdornerDecorator x:Name="ClientArea" Margin="{x:Static local:ProPigWindow.ResizeContentInset}">
+                                    <ContentPresenter />
+                                </AdornerDecorator>
+                                <Border x:Name="BottomEdge" Height="{x:Static local:ProPigWindow.BottomResizeInset}" Margin="10,0,10,0" VerticalAlignment="Bottom"
+                                        Background="Transparent" shell:WindowChrome.ResizeGripDirection="Bottom" />
+                                <Border x:Name="CornerGrip" Width="28" Height="{x:Static local:ProPigWindow.BottomResizeInset}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                        Background="Transparent" shell:WindowChrome.ResizeGripDirection="BottomRight"
+                                        AutomationProperties.Name="창 크기 조절">
+                                    <Path x:Name="GripMark" Data="M 1,10 L 10,1 M 6,10 L 10,6" Stroke="{DynamicResource HabitMuted}"
+                                          StrokeThickness="1.25" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,3,2" />
+                                </Border>
+                            </Grid>
                         </DockPanel>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="HasWidgetSettings" Value="True">
+                            <Setter TargetName="SettingsButton" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="PinButton" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="CollapseButton" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="BrandLabel" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="TitleDivider" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="SurfaceLabel" Property="Margin" Value="0,0,6,0" />
+                        </Trigger>
                         <Trigger Property="IsActive" Value="True">
-                            <Setter TargetName="Frame" Property="BorderBrush" Value="#63877D" />
-                            <Setter TargetName="TitleBar" Property="Background" Value="#1A3033" />
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeFrameBorderActive}" />
+                            <Setter TargetName="TitleBar" Property="Background" Value="{DynamicResource GeuttunBrushChromeTitleBarActive}" />
+                        </Trigger>
+                        <Trigger Property="IsDesktopWidget" Value="True">
+                            <Setter TargetName="Frame" Property="Background" Value="{DynamicResource WidgetGlassSurface}" />
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource WidgetGlassEdge}" />
+                            <Setter TargetName="Frame" Property="CornerRadius" Value="{x:Static local:ProPigWindow.WidgetCorners}" />
+                            <Setter TargetName="GripMark" Property="Opacity" Value="0.8" />
+                            <Setter TargetName="TitleBar" Property="Height" Value="35" />
+                            <Setter TargetName="TitleBar" Property="Padding" Value="9,0,8,0" />
+                            <Setter TargetName="TitleBar" Property="Background" Value="Transparent" />
+                            <Setter TargetName="TitleBar" Property="BorderThickness" Value="0" />
+                            <Setter TargetName="BrandIcon" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="BrandLabel" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="TitleDivider" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="WidgetMark" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="SurfaceLabel" Property="Margin" Value="0,0,4,0" />
+                            <Setter TargetName="SurfaceTitle" Property="FontSize" Value="13" />
+                            <Setter TargetName="SurfaceTitle" Property="FontWeight" Value="SemiBold" />
+                            <Setter TargetName="SurfaceTitle" Property="Foreground" Value="{DynamicResource GeuttunBrushChromeWidgetTitle}" />
+                            <Setter TargetName="MinimizeButton" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="ResizeButton" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger SourceName="CornerGrip" Property="IsMouseOver" Value="True">
+                            <Setter TargetName="GripMark" Property="Opacity" Value="0.7" />
+                        </Trigger>
+                        <Trigger Property="Topmost" Value="True">
+                            <Setter TargetName="PinButton" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
+                            <Setter TargetName="PinButton" Property="Foreground" Value="{DynamicResource HabitMint}" />
+                            <Setter TargetName="PinButton" Property="ToolTip" Value="항상 위 끄기" />
+                            <Setter TargetName="PinButton" Property="AutomationProperties.Name" Value="항상 위 켜짐 · 끄기" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsDesktopWidget" Value="True" />
+                                <Condition Property="IsActive" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource WidgetGlassActiveEdge}" />
+                            <Setter TargetName="WidgetMark" Property="Background" Value="{DynamicResource HabitMint}" />
+                        </MultiTrigger>
+                        <Trigger Property="WidgetActionLabel" Value="{x:Null}">
+                            <Setter TargetName="WidgetActionButton" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="HasMiraSkinFrame" Value="True">
+                            <Setter TargetName="Frame" Property="Background" Value="{DynamicResource WidgetDeviceSkinSurface}" />
+                            <Setter TargetName="TitleBar" Property="Background" Value="{DynamicResource GeuttunBrushChromeTitleBar}" />
+                        </Trigger>
+                        <Trigger Property="IsEditingLayout" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
+                            <Setter TargetName="TitleBar" Property="Background" Value="{DynamicResource GeuttunBrushChromeTitleBarEditing}" />
+                            <Setter TargetName="WidgetMark" Property="Width" Value="12" />
+                            <Setter TargetName="WidgetMark" Property="Background" Value="{DynamicResource HabitMint}" />
+                            <Setter TargetName="SurfaceTitle" Property="ToolTip" Value="제목줄을 끌어 이동" />
+                            <Setter TargetName="GripMark" Property="Stroke" Value="{DynamicResource HabitMint}" />
+                            <Setter TargetName="GripMark" Property="StrokeThickness" Value="2" />
+                            <Setter TargetName="GripMark" Property="Opacity" Value="1" />
+                        </Trigger>
+                        <Trigger Property="IsLayoutLocked" Value="True">
+                            <Setter TargetName="SurfaceTitle" Property="ToolTip" Value="잠금 버튼을 누르면 이동하거나 크기를 조절할 수 있습니다." />
+                            <Setter TargetName="UnlockButton" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="CornerGrip" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="BottomEdge" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="HasWidgetBackdrop" Value="True">
+                            <Setter TargetName="Frame" Property="Background" Value="{Binding WidgetBackdropBrush, RelativeSource={RelativeSource TemplatedParent}}" />
                         </Trigger>
                         <Trigger Property="SurfaceName" Value="{x:Null}">
                             <Setter TargetName="SurfaceLabel" Property="Visibility" Value="Collapsed" />
                         </Trigger>
                         <Trigger Property="WindowState" Value="Maximized">
+                            <Setter TargetName="ClientArea" Property="Margin" Value="0" />
+                            <Setter TargetName="BottomEdge" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="CornerGrip" Property="Visibility" Value="Collapsed" />
                             <Setter TargetName="Frame" Property="CornerRadius" Value="0" />
                             <Setter TargetName="TitleBar" Property="CornerRadius" Value="0" />
                             <Setter TargetName="ResizeButton" Property="Content" Value="{StaticResource ProPigRestoreGlyph}" />
@@ -180,10 +657,26 @@
                             <Setter TargetName="ResizeButton" Property="ToolTip" Value="이전 크기로 복원" />
                             <Setter TargetName="ResizeButton" Property="AutomationProperties.Name" Value="이전 크기로 복원" />
                         </Trigger>
+                        <Trigger Property="IsWidgetCollapsed" Value="True">
+                            <Setter TargetName="WidgetContent" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="ResizeButton" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="TitleBar" Property="CornerRadius" Value="9" />
+                            <Setter TargetName="CollapseButton" Property="Content" Value="{StaticResource ProPigExpandGlyph}" />
+                            <Setter TargetName="CollapseButton" Property="ToolTip" Value="창 펼치기" />
+                            <Setter TargetName="CollapseButton" Property="AutomationProperties.Name" Value="창 펼치기" />
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsLayoutLocked" Value="True">
+                <Setter Property="ResizeMode" Value="CanMinimize" />
+            </Trigger>
+            <Trigger Property="IsWidgetCollapsed" Value="True">
+                <Setter Property="ResizeMode" Value="CanMinimize" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="HabitScrollPage" TargetType="RepeatButton">
@@ -208,7 +701,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ScrollBar">
                     <Grid Background="Transparent">
-                        <Border Background="#1C3337" Margin="2,0" CornerRadius="4" />
+                        <Border Background="{DynamicResource GeuttunBrushChromeScrollTrack}" Margin="2,0" CornerRadius="4" />
                         <Track x:Name="PART_Track" IsDirectionReversed="True">
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}" Style="{StaticResource HabitScrollPage}" />
@@ -218,16 +711,16 @@
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
                                             <Grid Background="Transparent">
-                                                <Border x:Name="Grip" Margin="3,0" CornerRadius="4" Background="#678A89" />
+                                                <Border x:Name="Grip" Margin="3,0" CornerRadius="4" Background="{DynamicResource GeuttunBrushChromeScrollThumb}" />
                                             </Grid>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
                                                     <Setter TargetName="Grip" Property="Margin" Value="1,0" />
-                                                    <Setter TargetName="Grip" Property="Background" Value="#91BAAD" />
+                                                    <Setter TargetName="Grip" Property="Background" Value="{DynamicResource GeuttunBrushChromeScrollThumbHover}" />
                                                 </Trigger>
                                                 <Trigger Property="IsDragging" Value="True">
                                                     <Setter TargetName="Grip" Property="Margin" Value="1,0" />
-                                                    <Setter TargetName="Grip" Property="Background" Value="{StaticResource HabitMint}" />
+                                                    <Setter TargetName="Grip" Property="Background" Value="{DynamicResource HabitMint}" />
                                                 </Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
@@ -267,7 +760,7 @@
                                    ViewportSize="{TemplateBinding ViewportHeight}" Value="{TemplateBinding VerticalOffset}"
                                    Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"
                                    Style="{StaticResource HabitScrollBar}" />
-                        <Border x:Name="ListFocus" Grid.ColumnSpan="2" BorderBrush="#60847D" BorderThickness="1"
+                        <Border x:Name="ListFocus" Grid.ColumnSpan="2" BorderBrush="{DynamicResource GeuttunBrushChromeListFocus}" BorderThickness="1"
                                 Visibility="Collapsed" IsHitTestVisible="False" />
                     </Grid>
                     <ControlTemplate.Triggers>
@@ -284,43 +777,47 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Foreground" Value="{StaticResource HabitMuted}" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitMuted}" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="MinHeight" Value="32" />
         <Setter Property="Padding" Value="6,4" />
         <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
-                    <Border x:Name="RowFrame" Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                            Padding="{TemplateBinding Padding}" CornerRadius="8">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Border x:Name="Indicator" Width="18" Height="18" Margin="0,0,8,0"
-                                    VerticalAlignment="Center" CornerRadius="5"
-                                    BorderBrush="{StaticResource HabitMuted}" BorderThickness="1">
-                                <TextBlock x:Name="Tick" Text="✓" Visibility="Hidden" FontSize="12"
-                                           FontWeight="Bold" Foreground="{StaticResource HabitInk}"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                            <ContentPresenter Grid.Column="1" VerticalAlignment="Center" />
-                        </Grid>
-                    </Border>
+                    <Grid>
+                        <Border x:Name="RowFrame" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}" CornerRadius="8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="Indicator" Width="18" Height="18" Margin="0,0,8,0"
+                                        VerticalAlignment="Center" CornerRadius="5"
+                                        BorderBrush="{DynamicResource HabitControlLine}" BorderThickness="1">
+                                    <TextBlock x:Name="Tick" Text="✓" Visibility="Hidden" FontSize="12"
+                                               FontWeight="Bold" Foreground="{DynamicResource HabitInk}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <ContentPresenter Grid.Column="1" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <Border x:Name="FocusRing" Style="{StaticResource WidgetFocusOutline}" />
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Indicator" Property="Background" Value="{StaticResource HabitMint}" />
-                            <Setter TargetName="Indicator" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                            <Setter TargetName="Indicator" Property="Background" Value="{DynamicResource HabitMint}" />
+                            <Setter TargetName="Indicator" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
                             <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="RowFrame" Property="BorderBrush" Value="{StaticResource HabitMuted}" />
+                            <Setter TargetName="RowFrame" Property="BorderBrush" Value="{DynamicResource HabitMuted}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="RowFrame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="RowFrame" Property="Opacity" Value="0.58" />
@@ -331,11 +828,16 @@
         </Setter>
     </Style>
 
+    <Style x:Key="WidgetManagerFilter" TargetType="CheckBox" BasedOn="{StaticResource HabitOption}">
+        <Setter Property="MinHeight" Value="27" />
+        <Setter Property="Margin" Value="0,0,8,0" />
+    </Style>
+
     <Style x:Key="HabitRecord" TargetType="CheckBox" BasedOn="{StaticResource HabitOption}">
         <Setter Property="Content" Value="박스 체크" />
-        <Setter Property="Background" Value="#1B3436" />
-        <Setter Property="BorderBrush" Value="{StaticResource HabitLine}" />
-        <Setter Property="Foreground" Value="{StaticResource HabitText}" />
+        <Setter Property="Background" Value="{DynamicResource GeuttunBrushChromeControlFill}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HabitLine}" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitText}" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="MinHeight" Value="34" />
@@ -343,8 +845,8 @@
         <Style.Triggers>
             <Trigger Property="IsChecked" Value="True">
                 <Setter Property="Content" Value="완료됨" />
-                <Setter Property="Background" Value="#19382E" />
-                <Setter Property="BorderBrush" Value="#356552" />
+                <Setter Property="Background" Value="{DynamicResource GeuttunBrushChromeRecordDone}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource GeuttunBrushChromeRecordDoneBorder}" />
             </Trigger>
         </Style.Triggers>
     </Style>
@@ -352,7 +854,7 @@
     <Style x:Key="HabitWeekDay" TargetType="Button" BasedOn="{StaticResource HabitButton}">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="Foreground" Value="{StaticResource HabitMuted}" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitMuted}" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="FontSize" Value="10" />
         <Setter Property="MinHeight" Value="31" />
@@ -360,36 +862,39 @@
     </Style>
 
     <Style x:Key="HabitWeekDayActive" TargetType="Button" BasedOn="{StaticResource HabitWeekDay}">
-        <Setter Property="Background" Value="#21403B" />
-        <Setter Property="Foreground" Value="{StaticResource HabitMint}" />
+        <Setter Property="Background" Value="{DynamicResource GeuttunBrushChromeWeekdayActive}" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitMint}" />
     </Style>
 
     <Style x:Key="HabitWidgetCheck" TargetType="CheckBox">
         <Setter Property="Height" Value="28" />
         <Setter Property="Width" Value="28" />
-        <Setter Property="BorderBrush" Value="{StaticResource HabitLine}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource HabitControlLine}" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
-                    <Border x:Name="CheckFrame" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
-                            Background="#192E32" CornerRadius="6">
-                        <Path x:Name="Tick" Data="M 1,5 L 4,8 L 10,1" Stroke="{StaticResource HabitInk}"
-                              StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden" />
-                    </Border>
+                    <Grid>
+                        <Border x:Name="CheckFrame" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                Background="{DynamicResource GeuttunBrushChromeCheckFill}" CornerRadius="6">
+                            <Path x:Name="Tick" Data="M 1,5 L 4,8 L 10,1" Stroke="{DynamicResource HabitInk}"
+                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden" />
+                        </Border>
+                        <Border x:Name="FocusRing" Style="{StaticResource WidgetFocusOutline}" />
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="CheckFrame" Property="Background" Value="{StaticResource HabitMint}" />
-                            <Setter TargetName="CheckFrame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                            <Setter TargetName="CheckFrame" Property="Background" Value="{DynamicResource HabitMint}" />
+                            <Setter TargetName="CheckFrame" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
                             <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="CheckFrame" Property="BorderBrush" Value="{StaticResource HabitMint}" />
+                            <Setter TargetName="CheckFrame" Property="BorderBrush" Value="{DynamicResource HabitMint}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="CheckFrame" Property="BorderBrush" Value="White" />
+                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="CheckFrame" Property="Opacity" Value="0.72" />
@@ -411,12 +916,12 @@
 
     <Style TargetType="ProgressBar">
         <Setter Property="Height" Value="6" />
-        <Setter Property="Foreground" Value="{StaticResource HabitMint}" />
+        <Setter Property="Foreground" Value="{DynamicResource HabitMint}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ProgressBar">
                     <Grid ClipToBounds="True">
-                        <Border x:Name="PART_Track" Background="#385457" CornerRadius="3" />
+                        <Border x:Name="PART_Track" Background="{DynamicResource GeuttunBrushChromeProgressTrack}" CornerRadius="3" />
                         <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}"
                                 HorizontalAlignment="Left" CornerRadius="3" />
                     </Grid>

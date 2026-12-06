@@ -13,6 +13,12 @@ export const pcPanels = [
 ] as const;
 export type PcPanel = typeof pcPanels[number]['id'];
 export const isPcPanel = (value: unknown): value is PcPanel => pcPanels.some(panel => panel.id === value);
+/**
+ * 그뚠뎃(Windows) 위젯으로만 남은 패널. 그뚠웹 PC 위젯 프로그램(일반 브라우저)은 이 탭을 보여 주지 않고,
+ * ?panel=로 열면 시스템 정보로 바꾼다. Windows 위젯 주소(/propig/desktop/pc-widgets)와 그뚠뎃 대시보드는 그대로 쓴다.
+ */
+export const windowsOnlyPcPanels: readonly PcPanel[] = ['calendar', 'dock', 'market'];
+export const webPcPanels = pcPanels.filter(panel => !windowsOnlyPcPanels.includes(panel.id));
 type PcDrive = { letter: string; totalBytes: number; freeBytes: number };
 type PcNetwork = { receiveBytesPerSecond: number; sendBytesPerSecond: number };
 type PcHardware = {
@@ -43,12 +49,14 @@ export type PcSystem = {
 };
 export type PcSensors = { updatedAt: number; cpuTemp: number | null; gpuTemp: number | null; gpu: number | null; cpuTempSource?: 'firmware' | 'core-temp' };
 type ProviderId = 'codex' | 'claude' | 'antigravity';
+type ClaudeAuthStatus = 'connected' | 'signed-out' | 'unavailable' | 'checking';
+export type PcDay = { date: string; tokens: number | null };
 export type PcUsage = {
   updatedAt: number;
-  providers: { id: ProviderId; status: string; short: number | null; weekly: number | null; shortReset: number | null; weeklyReset: number | null; measuredAt: number | null }[];
-  daily: { date: string; tokens: number | null }[];
+  providers: { id: ProviderId; status: string; short: number | null; weekly: number | null; shortReset: number | null; weeklyReset: number | null; measuredAt: number | null; authStatus?: ClaudeAuthStatus }[];
+  daily: PcDay[];
+  claudeDaily?: PcDay[];
   resets: { granted: string; expires: string | null }[];
-  flow: { balance: number | null; reset: string | null; recorded: string | null } | null;
 };
 export type PcMiraBox = { updatedAt: number; profiles: number; pages: number; keys: number; slots: { index: number; label: string; runnable: boolean }[]; online: boolean | null; layoutId?: number | null };
 export type LocalMiraKey = {
@@ -93,6 +101,23 @@ export type LocalMiraBox = {
   status?: { codex: string | null; gitHub: string | null; gitHubFooter: string | null };
   unavailableReason: 'unsupported-device' | null;
 };
+export type PcDockItem = {
+  id: string; label: string; part: 'web-shortcuts' | 'app-shortcuts' | 'tool-shortcuts'; kind: 'web' | 'app' | 'folder' | 'tool';
+};
+
+export function readPcDock(value: unknown): PcDockItem[] | null {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  return rows(value, 50).flatMap(({id, label, part, kind}) => {
+    if (typeof id !== 'string' || !/^(?:[a-z][a-z0-9-]{0,31}|[0-9a-f]{32})$/.test(id) || seen.has(id) ||
+        typeof label !== 'string' || !label.trim() || label.length > 48 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label) ||
+        (part !== 'web-shortcuts' && part !== 'app-shortcuts' && part !== 'tool-shortcuts') ||
+        (kind !== 'web' && kind !== 'app' && kind !== 'folder' && kind !== 'tool')) return [];
+    seen.add(id);
+    return [{id, label, part, kind}];
+  });
+}
+
 export type PcShareItems = { system: boolean; usage: boolean; mirabox: boolean };
 
 export function readPcShareItems(value: unknown): PcShareItems | null {
@@ -101,7 +126,13 @@ export function readPcShareItems(value: unknown): PcShareItems | null {
     ? {system, usage, mirabox} : null;
 }
 
-export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null; miraboxN4: PcMiraBox | null; sharedItems?: PcShareItems };
+export function readPcAlias(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const alias = value.trim();
+  return alias && alias.length <= 32 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(alias) ? alias : null;
+}
+
+export type PcSnapshot = { version: 1; source: 'windows' | 'legacy'; sampledAt: number; system: PcSystem; sensors: PcSensors | null; usage: PcUsage | null; mirabox: PcMiraBox | null; miraboxN4: PcMiraBox | null; alias?: string; sharedItems?: PcShareItems };
 
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -282,16 +313,36 @@ function readHardware(value: unknown): PcHardware | null {
   };
 }
 
+function readClaudeDays(value: unknown): PcDay[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const byDate = new Map<string, PcDay>();
+  for (const row of rows(value, 31)) {
+    if (!day(row.date)) continue;
+    const time = Date.parse(row.date + 'T00:00:00Z');
+    if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== row.date) continue;
+    const tokens = count(row.tokens, Number.MAX_SAFE_INTEGER);
+    if (byDate.get(row.date)?.tokens != null) continue;
+    byDate.set(row.date, { date: row.date, tokens });
+  }
+  if (value.length && !byDate.size) return undefined;
+  return [...byDate.values()].sort((first, second) => first.date.localeCompare(second.date)).slice(-7);
+}
+
+function isClaudeAuthStatus(value: unknown): value is ClaudeAuthStatus {
+  return value === 'connected' || value === 'signed-out' || value === 'unavailable' || value === 'checking';
+}
+
 function readUsage(value: unknown): PcUsage | null {
   const u = fields(value), updatedAt = epoch(u.updatedAt);
   if (!updatedAt) return null;
-  const flow = fields(u.flow);
+  const claudeDaily = readClaudeDays(u.claudeDaily);
   return { updatedAt, providers: rows(u.providers, 3).flatMap(p => isProvider(p.id) ? [{
     id: p.id, status: typeof p.status === 'string' && /^(OK|WAIT|LOGIN|INSTALL|IDE|NONE|BUSY|ERROR|MANUAL|STALE|SETUP)$/.test(p.status) ? p.status : 'ERROR',
     short: pct(p.short), weekly: pct(p.weekly), shortReset: epoch(p.shortReset), weeklyReset: epoch(p.weeklyReset), measuredAt: epoch(p.measuredAt),
+    ...(p.id === 'claude' && isClaudeAuthStatus(p.authStatus) ? { authStatus: p.authStatus } : {}),
   }] : []), daily: rows(u.daily, 7).flatMap(d => day(d.date) ? [{date: d.date, tokens: num(d.tokens, 0, Number.MAX_SAFE_INTEGER)}] : []),
   resets: rows(u.resets, 16).flatMap(r => { const granted = dateLabel(r.granted); return granted ? [{ granted, expires: dateLabel(r.expires) }] : []; }),
-  flow: u.flow && typeof u.flow === 'object' ? { balance: num(flow.balance, 0, 1e12), reset: dateLabel(flow.reset), recorded: dateLabel(flow.recorded) } : null };
+  ...(claudeDaily === undefined ? {} : { claudeDaily }) };
 }
 
 function readSharedMiraBox(value: unknown, model: MiraModel): PcMiraBox | null {
@@ -324,6 +375,7 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
   if (s.version !== 1 || !sampledAt || !systemAt) return null;
   const standalone = s.source === 'windows';
   const hardware = standalone ? readHardware(sys.hardware) : null;
+  const alias = standalone ? readPcAlias(s.alias) : null;
   const sharedItems = standalone ? readPcShareItems(s.sharedItems) : null;
   const readMira = standalone && sharedItems?.mirabox !== false;
   const cpuTemp = num(sensors.cpuTemp, -50, 180);
@@ -336,5 +388,5 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
       ...(cpuTemp !== null && (source === 'firmware' || source === 'core-temp') ? { cpuTempSource: source } : {}) } : null,
     mirabox: readMira ? readSharedMiraBox(s.mirabox, 'xl') : null,
     miraboxN4: readMira ? readSharedMiraBox(s.miraboxN4, 'n4') : null,
-    usage: standalone ? readUsage(s.usage) : null, ...(sharedItems && {sharedItems}) };
+    usage: standalone ? readUsage(s.usage) : null, ...(alias && {alias}), ...(sharedItems && {sharedItems}) };
 }

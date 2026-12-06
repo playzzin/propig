@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Embedded in the Glance clock widget: TextClock ticks without waking the app. Colours and sizes are set in code.
+     The digits are one non-wrapping view; AM/PM is a separate small view (empty in 24-hour mode). A single
+     "a h:mm" view with maxLines wrapped at the space on narrow widgets and showed only "AM". -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:gravity="center_vertical" android:orientation="vertical" android:paddingStart="4dp">
+    <LinearLayout
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:baselineAligned="true" android:orientation="horizontal">
+        <TextClock android:id="@+id/widget_clock_time"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:format12Hour="h:mm" android:format24Hour="HH:mm" android:includeFontPadding="false"
+            android:singleLine="true" android:ellipsize="none" android:textSize="36sp" android:textStyle="bold" />
+        <TextClock android:id="@+id/widget_clock_ampm"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="4dp" android:format12Hour="a" android:format24Hour=""
+            android:singleLine="true" android:textSize="13sp" android:textStyle="bold" />
+    </LinearLayout>
+    <TextClock android:id="@+id/widget_clock_date"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:format12Hour="M월 d일 EEEE" android:format24Hour="M월 d일 EEEE" android:singleLine="true" android:textSize="12sp" />
+</LinearLayout>

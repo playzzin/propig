@@ -4,6 +4,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { db } from '../firestore';
 import { enforceUserRateLimit } from '../api/security';
+import { refuseDeletingAccount } from '../accountDeletionCallable';
 import { deliverMemoReminder, MEMO_REMINDER_JOBS, saveMemoReminder } from '../memoReminders';
 
 async function accountIsActive(uid: string) {
@@ -18,6 +19,7 @@ export const setMemoReminder = onCall({ region: 'asia-northeast3', timeoutSecond
   if (!request.auth) throw new HttpsError('unauthenticated', '로그인이 필요합니다.');
   const uid = request.auth.uid;
   if (!await accountIsActive(uid)) throw new HttpsError('permission-denied', '활성 계정이 필요합니다.');
+  await refuseDeletingAccount(uid, { geuttun: true });
   const rate = await enforceUserRateLimit({ uid, namespace: 'memo-reminders', maxRequests: 30, windowMs: 60_000 });
   if (!rate.allowed) throw new HttpsError('resource-exhausted', '알림 설정을 너무 자주 변경했습니다. 잠시 뒤 다시 시도해주세요.');
   return saveMemoReminder(db, uid, request.data);

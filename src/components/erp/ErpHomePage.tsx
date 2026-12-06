@@ -44,7 +44,7 @@ import { useQuery } from '@tanstack/react-query';
 import styled, { keyframes } from 'styled-components';
 import { getSwitchableSiteEntries } from '@/constants/accountMenu';
 import { CORP_PAGE_DEFINITIONS } from '@/constants/corpPages';
-import { PROPIG_AVAILABLE_STORE_APPS, PROPIG_STORE_APPS } from '@/constants/propigStore';
+import { isPropigStoreAppOn, isPropigStoreAppOnWeb, PROPIG_AVAILABLE_STORE_APPS, PROPIG_STORE_APPS } from '@/constants/propigStore';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMenuContext } from '@/contexts/MenuContext';
 import { usePropigAppRegistry } from '@/hooks/usePropigAppRegistry';
@@ -270,7 +270,7 @@ const businessModules: ModuleItem[] = [
   },
   {
     title: 'propig 대시보드',
-    summary: '메모, 습관, 버킷리스트, 할 일을 개인 업무 흐름으로 연결합니다.',
+    summary: '메모, 습관, 할 일을 개인 업무 흐름으로 연결합니다.',
     href: '/propig',
     status: '업무',
     domain: 'workflow',
@@ -610,7 +610,7 @@ function createCorpCommandItems(): CommandItem[] {
 }
 
 function createStoreCommandItems(): CommandItem[] {
-  return PROPIG_STORE_APPS.map((app, index) => ({
+  return PROPIG_STORE_APPS.filter((app) => isPropigStoreAppOn(app, 'web')).map((app, index) => ({
     id: `store-${app.id}`,
     title: app.title,
     description: app.summary,
@@ -992,8 +992,8 @@ export default function ErpHomePage() {
     () => countVisibleMenuLinks(siteEntries.find(([siteId]) => siteId === 'admin')?.[1].menu ?? []),
     [siteEntries],
   );
-  const installedAppCount = appRegistry.installedAppIds.length;
-  const availableAppCount = PROPIG_AVAILABLE_STORE_APPS.length;
+  const installedAppCount = appRegistry.installedAppIds.filter(isPropigStoreAppOnWeb).length;
+  const availableAppCount = PROPIG_AVAILABLE_STORE_APPS.filter((app) => isPropigStoreAppOn(app, 'web')).length;
   const isSignedIn = Boolean(currentUser);
   const canViewAdminActivity = Boolean(currentUser && userRole === 'admin');
   const {

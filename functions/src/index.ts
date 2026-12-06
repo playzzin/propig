@@ -26,3 +26,14 @@ export * from './api/hostingApi';
 export * from './triggers/onImageDelete';
 export { setMemoReminder, dispatchMemoReminders } from './triggers/memoReminders';
 export { createHabitDesktopLogin, createHabitDesktopWorkspaceSession, redeemHabitDesktopLogin } from './habitDesktopAuth';
+export { accountMarket } from './marketAccount';
+export {
+    geuttunWidgetPushHabit,
+    geuttunWidgetPushTodo,
+    geuttunWidgetPushMemo,
+    geuttunWidgetPushMarket,
+    geuttunWidgetPushWeather,
+    geuttunWidgetPushSettings,
+    flushGeuttunWidgetPush,
+} from './triggers/geuttunWidgetPush';
+export { accountDeletion, accountDeletionMaintenance } from './accountDeletionFunctions';

@@ -1,7 +1,6 @@
-// 그뚠뎃 메인 창에서 자기 앱 창으로 여는 화면을 확인한다(운영 웹 반영본).
-// - 앱 창 경로는 그뚠뎃(develop의 apps/habit-windows/WidgetManager.cs) WidgetEntry.All MenuPath(습관 보기는 HabitViews)와
-//   같아야 그뚠뎃이 창을 찾는다. main에는 Windows 앱 소스가 없어서 설치된 그뚠뎃의 창 목록을 아래 표로 고정한다.
-//   새 창이나 바뀐 창 ID·제목은 MiraBox 작업환경 복구(WindowLayoutLaunchTargets.WidgetIds)에 영향이 있다.
+// 그뚠웹·그뚠뎃 기능 분리: 상점 목록의 제공처(surfaces)와, 그뚠뎃 메인 창에서 자기 앱 창으로 여는 화면을 확인한다.
+// - 앱 창 경로는 apps/habit-windows/WidgetManager.cs의 WidgetEntry.All MenuPath(습관 보기는 HabitViews)와 같아야
+//   그뚠뎃이 창을 찾는다. 새 창이나 바뀐 창 ID·제목은 MiraBox 작업환경 복구(WindowLayoutLaunchTargets.WidgetIds)에 영향이 있다.
 // - 실제 DesktopWindowLinks를 React 렌더러로 실행해 링크 클릭과 메뉴 이동이 메인 창 대신 앱 창을 여는지 본다.
 //   node scripts/verify-desktop-app-windows.mjs
 import assert from 'node:assert/strict';
@@ -26,13 +25,18 @@ function load(file, modules = {}, globals = {}) {
   return exports;
 }
 
-// 1. 상점 프로그램: 메모장·습관·할일·계산기만 그뚠뎃 앱 창으로 연다.
+// 1. 제공처: 국내 증시만 그뚠웹에서 빠지고, 그뚠앱·그뚠뎃은 모든 프로그램을 쓴다.
 const store = load('src/constants/propigStore.ts');
-for (const app of store.PROPIG_STORE_APPS)
+for (const app of store.PROPIG_STORE_APPS) {
+  assert(Array.isArray(app.surfaces) && app.surfaces.length > 0, `${app.id} names where it is offered`);
   assert(['window', 'main'].includes(app.desktopOpen), `${app.id} says how 그뚠뎃 opens it`);
+  assert(store.isPropigStoreAppOn(app, 'app') && store.isPropigStoreAppOn(app, 'desktop'), `${app.id} stays in 그뚠앱 and 그뚠뎃`);
+  assert.equal(store.isPropigStoreAppOnWeb(app.id), app.id !== 'market', `${app.id} on 그뚠웹`);
+}
+assert.equal(store.isPropigStoreAppOnWeb('unknown'), false);
 assert.deepEqual(plain(store.PROPIG_STORE_APPS.filter(app => app.desktopOpen === 'window').map(app => app.id)),
   ['memos', 'habit', 'todo', 'calculator']);
-console.log('PASS store programs: 메모장·습관·할일·계산기 open as 그뚠뎃 app windows; the rest stay in the main window');
+console.log('PASS store programs: 국내 증시 is off 그뚠웹 only; 메모장·습관·할일·계산기 open as 그뚠뎃 app windows');
 
 // 2. 앱 창 경로는 그뚠뎃이 이미 가진 창의 MenuPath와 같다(새 창·새 제목 없음).
 const windows = load('src/lib/desktopAppWindows.ts', { '@/constants/propigStore': store });
@@ -40,14 +44,20 @@ const expectedPaths = ['/propig/memos', '/habit-tracker', '/todo-list', '/propig
   '/habit-tracker/stats', '/habit-tracker/manage', '/habit-tracker/manual'];
 assert.deepEqual([...windows.DESKTOP_APP_WINDOW_PATHS].sort(), [...expectedPaths].sort());
 
-// 설치된 그뚠뎃(develop WidgetManager.cs WidgetEntry.All·HabitViews)의 창 경로와 창 ID. MiraBox 작업환경 복구가 이 ID를 쓴다.
-const nativeWindows = new Map([
-  ['/propig/memos', 'memo-workspace'], ['/habit-tracker', 'habit-daily'], ['/todo-list', 'todo-planner'],
-  ['/propig/calculator', 'calculator'], ['/sticky-notes', 'sticky-notes'], ['/bookmarks', 'bookmarks'],
-  ['/habit-tracker/stats', 'habit-stats'], ['/habit-tracker/manage', 'habit-manage'], ['/habit-tracker/manual', 'habit-manual'],
-]);
+const manager = fs.readFileSync('apps/habit-windows/WidgetManager.cs', 'utf8');
+const nativeWindows = new Map();
+for (const [, id, label, menuPath] of manager.matchAll(/new\("([a-z-]+)", "([^"]+)", DesktopSurface\.\w+, "(\/[^"]*)"\)/g))
+  nativeWindows.set(menuPath, { id, label });
+for (const [, id, , menuPath] of manager.matchAll(/\("(habit-[a-z]+)", "([a-z]+)", "(\/habit-tracker\/[a-z]+)"\)/g))
+  nativeWindows.set(menuPath, { id, label: '습관 트래커' });
+assert(manager.includes('HabitTracker,'), 'the habit tracker window is in WidgetEntry.All');
 for (const windowPath of windows.DESKTOP_APP_WINDOW_PATHS)
   assert(nativeWindows.has(windowPath), `그뚠뎃 has a window for ${windowPath} (WidgetEntry.All MenuPath or HabitViews)`);
+// MiraBox 작업환경 복구가 쓰는 창 ID. 이 작업은 바꾸지 않는다.
+for (const [windowPath, id] of [['/propig/memos', 'memo-workspace'], ['/todo-list', 'todo-planner'], ['/sticky-notes', 'sticky-notes'],
+  ['/propig/calculator', 'calculator'], ['/bookmarks', 'bookmarks']])
+  assert.equal(nativeWindows.get(windowPath)?.id, id, `${windowPath} keeps window ID ${id}`);
+assert.match(manager, /HabitTracker = new\("habit-daily", "습관 트래커", DesktopSurface\.HabitDaily, "\/habit-tracker"\)/);
 console.log(`PASS ${windows.DESKTOP_APP_WINDOW_PATHS.size} app window paths match existing 그뚠뎃 windows (no new window IDs)`);
 
 const base = 'https://propig.example/propig?windows=dashboard';

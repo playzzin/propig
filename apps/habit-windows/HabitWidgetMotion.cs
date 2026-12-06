@@ -27,22 +27,22 @@ internal sealed class HabitWidgetMotion
 
     internal ProgressBar Progress { get; } = new()
     {
-        Height = 6, Margin = new Thickness(2, 9, 2, 0), Visibility = Visibility.Collapsed,
-        Foreground = new LinearGradientBrush(Color.FromRgb(66, 211, 146), Color.FromRgb(89, 223, 206), 0)
+        Height = 6, Margin = new Thickness(2, 9, 2, 0), Visibility = Visibility.Collapsed
     };
     internal Canvas Particles { get; } = new() { IsHitTestVisible = false, ClipToBounds = true };
     internal Border Message { get; }
 
     internal HabitWidgetMotion()
     {
-        completionText.Foreground = (Brush)Application.Current.FindResource("HabitMint");
+        completionText.SetResourceReference(TextBlock.ForegroundProperty, "HabitText");
+        Progress.SetResourceReference(Control.ForegroundProperty, "HabitMint");
         Message = new Border
         {
             Child = completionText, CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Color.FromRgb(23, 57, 46)),
             Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(2, 7, 2, 0),
             Visibility = Visibility.Collapsed
         };
+        Message.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushAccentSoft");
         AutomationProperties.SetName(Progress, "선택한 날짜의 습관 진행률");
         AutomationProperties.SetLiveSetting(completionText, AutomationLiveSetting.Polite);
         hideMessage.Tick += (_, _) => Dismiss();

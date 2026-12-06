@@ -9,21 +9,32 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace ProPig.Habits;
 
 internal sealed record Habit(string Id, string Name, string Category, uint Color, int Position, bool Checked);
-internal sealed record Session(string Uid, string RefreshToken);
+internal sealed record Session(string Uid, string RefreshToken, string? LastIdToken = null, DateTimeOffset Expires = default);
+internal sealed class FirebaseRefreshException(HttpStatusCode status, bool requiresSignIn, string reason = "")
+    : HttpRequestException("Firebase session refresh was rejected.", null, status)
+{
+    internal bool RequiresSignIn { get; } = requiresSignIn;
+    internal string Reason { get; } = reason;
+}
 
-internal sealed class FirebaseHabits
+internal sealed partial class FirebaseHabits(string dataDirectory,
+    Func<string, CancellationToken, Task<HttpResponseMessage>>? refreshResponse = null,
+    FirebaseEndpoints? endpoints = null, HttpClient? transport = null)
 {
     private const string Project = "propig-63524";
     internal const string WebOrigin = "https://propig-63524.web.app";
     private const string FunctionOrigin = "https://asia-northeast3-propig-63524.cloudfunctions.net";
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient DefaultHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private HttpClient Http => transport ?? DefaultHttp;
     internal static readonly string AppDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProPig", "Habits");
-    private readonly string sessionPath = Path.Combine(AppDirectory, "session.bin");
+    internal string DataDirectory => dataDirectory;
+    private readonly string sessionPath = Path.Combine(dataDirectory, "session.bin");
     private readonly SemaphoreSlim tokenRefresh = new(1, 1);
     private string? apiKey;
     private Session? session;
@@ -58,7 +69,7 @@ internal sealed class FirebaseHabits
         Store(result, fromRefresh: false);
     }
 
-    internal async Task<bool> RestoreAsync()
+    internal async Task<bool> RestoreAsync(Action? localSessionAvailable = null)
     {
         if (!File.Exists(sessionPath)) return false;
         try
@@ -66,6 +77,8 @@ internal sealed class FirebaseHabits
             var bytes = ProtectedData.Unprotect(await File.ReadAllBytesAsync(sessionPath), null, DataProtectionScope.CurrentUser);
             session = JsonSerializer.Deserialize<Session>(bytes);
             sessionRevision++;
+            idToken = session?.LastIdToken;
+            expires = session?.Expires ?? default;
             CryptographicOperations.ZeroMemory(bytes);
         }
         catch (Exception failure) when (failure is CryptographicException or JsonException or IOException)
@@ -74,20 +87,31 @@ internal sealed class FirebaseHabits
             return false;
         }
         if (session is null) return false;
-        try
-        {
-            await TokenAsync();
-            return true;
-        }
-        catch (HttpRequestException failure) when (failure.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        Deletion.Track(session.Uid);
+        if (Deletion.Read(session.Uid).DeletedAt != null)
         {
             SignOut();
+            return false;
+        }
+        localSessionAvailable?.Invoke();
+        try
+        {
+            await WidgetTokenAsync(idToken, null, default);
+            return true;
+        }
+        catch (FirebaseRefreshException failure) when (failure.RequiresSignIn)
+        {
             return false;
         }
     }
 
     internal void SignOut()
     {
+        if (session is { } old)
+        {
+            deletionLocks.TryRemove(old.Uid, out _);
+            pendingDeletionChecks.TryRemove(old.Uid, out _);
+        }
         sessionRevision++;
         session = null;
         idToken = null;
@@ -112,18 +136,25 @@ internal sealed class FirebaseHabits
         return customToken;
     }
 
-    internal async Task<IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>>> LoadAsync(IEnumerable<DateOnly> dates)
+    internal async Task<IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>>> LoadAsync(IEnumerable<DateOnly> dates) =>
+        (await LoadSnapshot(dates)).Rows;
+
+    internal async Task<(IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>> Rows, string? Revision)> LoadSnapshot(IEnumerable<DateOnly> dates)
     {
-        var token = await TokenAsync();
-        using var request = new HttpRequestMessage(HttpMethod.Get, WorkspaceUrl());
+        var uid = Uid ?? throw new InvalidOperationException("Sign in first.");
+        var guard = MemoSessionGuard(uid);
+        var token = await WidgetTokenAsync(null, guard, default);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{services.Firestore}/v1/{WorkspacePath(uid)}");
         request.Headers.Authorization = new("Bearer", token);
         using var response = await Http.SendAsync(request);
+        guard();
         if (response.StatusCode == HttpStatusCode.NotFound)
-            return dates.Distinct().ToDictionary(day => day, _ => (IReadOnlyList<Habit>)Array.Empty<Habit>());
+            return (dates.Distinct().ToDictionary(day => day, _ => (IReadOnlyList<Habit>)Array.Empty<Habit>()), null);
         response.EnsureSuccessStatusCode();
         using var data = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        guard();
         var fields = data.RootElement.GetProperty("fields");
-        return dates.Distinct().ToDictionary(day => day, day => ReadHabits(fields, DateKey(day)));
+        return (dates.Distinct().ToDictionary(day => day, day => ReadHabits(fields, DateKey(day))), data.RootElement.GetProperty("updateTime").GetString());
     }
 
     internal static IReadOnlyList<Habit> ReadHabits(JsonElement fields, string date)
@@ -168,36 +199,39 @@ internal sealed class FirebaseHabits
         return habits;
     }
 
-    internal async Task SaveCheckAsync(string expectedUid, DateOnly day, Habit item, bool value)
+    internal async Task SaveCheckAsync(string expectedUid, DateOnly day, Habit item, bool value, string? revision = null,
+        DateTimeOffset? resetGeneration = null)
     {
-        if (expectedUid != Uid || day > Today) throw new InvalidOperationException("Account or day changed.");
-        var token = await TokenAsync();
-        if (expectedUid != Uid || day > Today) throw new InvalidOperationException("Account or day changed.");
+        if (day > Today) throw new InvalidOperationException("Invalid habit day.");
+        var guard = MemoSessionGuard(expectedUid);
+        var token = await WidgetTokenAsync(null, guard, default);
         var date = DateKey(day);
         var path = $"records.{Field(date)}.{Field(item.Id)}";
-        var query = $"?currentDocument.exists=true&updateMask.fieldPaths={Uri.EscapeDataString(path + ".checked")}"
-            + $"&updateMask.fieldPaths={Uri.EscapeDataString(path + ".updatedAt")}";
-        using var request = new HttpRequestMessage(HttpMethod.Patch, WorkspaceUrl() + query);
-        request.Headers.Authorization = new("Bearer", token);
-        request.Content = JsonContent.Create(new
+        var write = new
         {
-            fields = new
+            update = new
             {
-                records = Map(new Dictionary<string, object>
+                name = WorkspacePath(expectedUid),
+                fields = new
                 {
-                    [date] = Map(new Dictionary<string, object>
+                    records = Map(new Dictionary<string, object>
                     {
-                        [item.Id] = Map(new Dictionary<string, object>
+                        [date] = Map(new Dictionary<string, object>
                         {
-                            ["checked"] = new { booleanValue = value },
-                            ["updatedAt"] = new { stringValue = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture) }
+                            [item.Id] = Map(new Dictionary<string, object>
+                            {
+                                ["checked"] = new { booleanValue = value },
+                                ["updatedAt"] = new { stringValue = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture) }
+                            })
                         })
                     })
-                })
-            }
-        });
-        using var response = await Http.SendAsync(request);
-        response.EnsureSuccessStatusCode();
+                }
+            },
+            updateMask = new { fieldPaths = new[] { path + ".checked", path + ".updatedAt" } },
+            currentDocument = revision == null ? (object)new { exists = true } : new { updateTime = revision }
+        };
+        var rest = ForAccount(expectedUid, token, guard, default, resetGeneration);
+        await rest.Commit([JsonSerializer.SerializeToNode(write)!.AsObject()]);
     }
 
     private static string DateKey(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -206,23 +240,18 @@ internal sealed class FirebaseHabits
 
     internal async Task WritePcSnapshotAsync(string account, Guid device, PcSnapshot? sample, CancellationToken cancel)
     {
-        if (Uid != account) throw new InvalidOperationException("Account changed.");
-        var revision = sessionRevision;
-        var bearer = await TokenAsync(cancel);
-        if (Uid != account || revision != sessionRevision) throw new InvalidOperationException("Account changed.");
-        var url = $"https://firestore.googleapis.com/v1/projects/{Project}/databases/pppp/documents/users/{Uri.EscapeDataString(account)}/pcWidgetDevices/{device:N}";
-        using var request = new HttpRequestMessage(sample == null ? HttpMethod.Delete : HttpMethod.Patch, url);
-        request.Headers.Authorization = new("Bearer", bearer);
-        if (sample != null)
-        {
-            request.Content = JsonContent.Create(new { fields = new {
-                sampledAt = new { integerValue = sample.SampledAt.ToString(CultureInfo.InvariantCulture) },
-                sample = new { stringValue = JsonSerializer.Serialize(sample, PcWidgetSampler.Json) }
-            } });
-        }
-        using var response = await Http.SendAsync(request, cancel);
-        if (sample == null && response.StatusCode == HttpStatusCode.NotFound) return;
-        response.EnsureSuccessStatusCode();
+        var guard = MemoSessionGuard(account);
+        var generation = ResetGeneration(account);
+        var bearer = await WidgetTokenAsync(null, guard, cancel);
+        var rest = ForAccount(account, bearer, guard, cancel, generation);
+        var name = $"{services.Database}/documents/users/{account}/pcWidgetDevices/{device:N}";
+        var write = sample == null ? new JsonObject { ["delete"] = name } :
+            new JsonObject { ["update"] = new JsonObject { ["name"] = name, ["fields"] = new JsonObject
+            {
+                ["sampledAt"] = WindowsControlRest.Encode(JsonValue.Create(sample.SampledAt)),
+                ["sample"] = WindowsControlRest.Encode(JsonValue.Create(JsonSerializer.Serialize(sample, PcWidgetSampler.Json)))
+            } } };
+        await rest.Commit([write]);
     }
 
     private static bool TryMapField(JsonElement fields, string key, out JsonElement result)
@@ -260,11 +289,11 @@ internal sealed class FirebaseHabits
     }
 
     private static string Field(string segment) => "`" + segment.Replace("\\", "\\\\").Replace("`", "\\`") + "`";
-    private string WorkspaceUrl() =>
-        $"https://firestore.googleapis.com/v1/projects/{Project}/databases/pppp/documents/users/{Uri.EscapeDataString(Uid ?? throw new InvalidOperationException())}/habitTracker/workspace";
+    private string WorkspacePath(string uid) => $"{services.Database}/documents/users/{uid}/habitTracker/workspace";
 
     private async Task<string> KeyAsync(CancellationToken cancel = default)
     {
+        if (services.Key is { } testKey) return testKey;
         if (apiKey != null) return apiKey;
         var config = await Http.GetFromJsonAsync<JsonElement>($"{WebOrigin}/__/firebase/init.json", cancellationToken: cancel);
         if (config.GetProperty("projectId").GetString() != Project) throw new InvalidDataException("Unexpected project.");
@@ -272,23 +301,55 @@ internal sealed class FirebaseHabits
         return apiKey ?? throw new InvalidDataException("Firebase configuration is unavailable.");
     }
 
-    private async Task<string> TokenAsync(CancellationToken cancel = default)
+    private Task<string> TokenAsync(CancellationToken cancel = default) => WidgetTokenAsync(null, null, cancel);
+
+    internal async Task<string> WidgetTokenAsync(string? rejected, Action? checkAccount, CancellationToken cancel)
     {
         await tokenRefresh.WaitAsync(cancel);
         try
         {
+            checkAccount?.Invoke();
             var current = session ?? throw new InvalidOperationException("Sign in first.");
-            if (idToken != null && expires > DateTimeOffset.UtcNow.AddMinutes(1)) return idToken;
-            var key = await KeyAsync(cancel);
-            using var body = new FormUrlEncodedContent(new Dictionary<string, string>
+            var revision = sessionRevision;
+            void CheckCurrent()
             {
-                ["grant_type"] = "refresh_token", ["refresh_token"] = current.RefreshToken
-            });
-            using var response = await Http.PostAsync($"https://securetoken.googleapis.com/v1/token?key={Uri.EscapeDataString(key)}", body, cancel);
-            response.EnsureSuccessStatusCode();
-            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
-            if (!ReferenceEquals(session, current) || json.RootElement.GetProperty("user_id").GetString() != current.Uid)
-                throw new InvalidOperationException("Account changed.");
+                cancel.ThrowIfCancellationRequested();
+                checkAccount?.Invoke();
+                if (revision != sessionRevision || !ReferenceEquals(session, current))
+                    throw new OperationCanceledException("Account changed.");
+            }
+            // A write and a watch can reject the same token. Reuse another caller's successful refresh.
+            if (idToken != null && idToken != rejected && expires > DateTimeOffset.UtcNow.AddMinutes(1)) return idToken;
+            var lastId = expires > DateTimeOffset.UtcNow ? current.LastIdToken : null;
+            if (idToken != null && idToken == rejected) idToken = null;
+            using var response = await RefreshAsync(current.RefreshToken, CheckCurrent, cancel);
+            CheckCurrent();
+            var raw = await response.Content.ReadAsStringAsync(cancel);
+            CheckCurrent();
+            if (!response.IsSuccessStatusCode)
+            {
+                var reason = response.StatusCode == HttpStatusCode.BadRequest ? AuthError(raw) : "";
+                if (reason is "TOKEN_EXPIRED" or "INVALID_REFRESH_TOKEN" && lastId != null &&
+                    await LookupDeletedAsync(lastId, CheckCurrent, cancel))
+                    reason = "USER_NOT_FOUND";
+                CheckCurrent();
+                var requiresSignIn = reason is "USER_NOT_FOUND" or "USER_DISABLED" or "TOKEN_EXPIRED" or "INVALID_REFRESH_TOKEN";
+                if (requiresSignIn)
+                {
+                    if (reason == "USER_NOT_FOUND") Deletion.ObserveDeletion(current.Uid, AccountLabel(current.Uid));
+                    try { SignOut(); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        // The deletion marker remains available on restore if Windows held the session file open.
+                    }
+                    if (reason == "USER_DISABLED") AccountUnavailable?.Invoke();
+                    DeletionChanged?.Invoke();
+                }
+                throw new FirebaseRefreshException(response.StatusCode, requiresSignIn, reason);
+            }
+            using var json = JsonDocument.Parse(raw);
+            if (json.RootElement.GetProperty("user_id").GetString() != current.Uid)
+                throw new InvalidDataException("Unexpected Firebase token owner.");
             Store(json.RootElement, fromRefresh: true);
             return idToken ?? throw new InvalidDataException("No ID token.");
         }
@@ -298,14 +359,27 @@ internal sealed class FirebaseHabits
         }
     }
 
+    private async Task<HttpResponseMessage> RefreshAsync(string refreshToken, Action checkCurrent, CancellationToken cancel)
+    {
+        if (refreshResponse != null) return await refreshResponse(refreshToken, cancel);
+        var key = await KeyAsync(cancel);
+        checkCurrent();
+        using var body = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "refresh_token", ["refresh_token"] = refreshToken
+        });
+        return await Http.PostAsync($"{services.SecureToken}/v1/token?key={Uri.EscapeDataString(key)}", body, cancel);
+    }
+
     private void Store(JsonElement data, bool fromRefresh)
     {
         string Required(string field) => data.GetProperty(field).GetString() ?? throw new InvalidDataException(field);
         var nextId = Required(fromRefresh ? "id_token" : "idToken");
         var uid = fromRefresh ? Required("user_id") : FirebaseUserId(nextId);
-        var next = new Session(uid, Required(fromRefresh ? "refresh_token" : "refreshToken"));
         var seconds = int.Parse(Required(fromRefresh ? "expires_in" : "expiresIn"), CultureInfo.InvariantCulture);
-        Directory.CreateDirectory(AppDirectory);
+        var expiry = DateTimeOffset.UtcNow.AddSeconds(seconds);
+        var next = new Session(uid, Required(fromRefresh ? "refresh_token" : "refreshToken"), nextId, expiry);
+        Directory.CreateDirectory(DataDirectory);
         var plain = JsonSerializer.SerializeToUtf8Bytes(next);
         try
         {
@@ -317,9 +391,13 @@ internal sealed class FirebaseHabits
             CryptographicOperations.ZeroMemory(plain);
         }
         session = next;
-        if (!fromRefresh) sessionRevision++;
+        if (!fromRefresh)
+        {
+            sessionRevision++;
+            Deletion.Track(uid);
+        }
         idToken = nextId;
-        expires = DateTimeOffset.UtcNow.AddSeconds(seconds);
+        expires = expiry;
     }
 
     private static string FirebaseUserId(string idToken)
@@ -333,7 +411,7 @@ internal sealed class FirebaseHabits
         return !string.IsNullOrEmpty(uid) ? uid : throw new InvalidDataException("Firebase UID is unavailable.");
     }
 
-    private static async Task<JsonElement> Post(string url, object body, CancellationToken cancel, string? bearer = null)
+    private async Task<JsonElement> Post(string url, object body, CancellationToken cancel, string? bearer = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
         if (bearer != null) request.Headers.Authorization = new("Bearer", bearer);

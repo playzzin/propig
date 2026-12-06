@@ -9,7 +9,9 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
+  Timestamp,
   updateDoc,
   writeBatch,
   type DocumentData,
@@ -18,6 +20,7 @@ import {
   type Query,
   type QueryDocumentSnapshot,
   type SetOptions,
+  type SnapshotMetadata,
   type SnapshotOptions,
   type Unsubscribe,
   type WithFieldValue,
@@ -94,6 +97,29 @@ export function getTodoOccurrencesForDate(tasks: readonly TodoTask[], dateKey: s
     });
 }
 
+// A monthly task on the 31st can go almost two months between occurrences.
+const RECURRING_LOOKBACK_DAYS = 62;
+
+export function getOverdueTodoOccurrences(tasks: readonly TodoTask[], today: string): TodoOccurrence[] {
+  const day = new Date(`${today}T00:00:00Z`);
+  if (!Number.isFinite(day.getTime())) return [];
+  const recentDates = Array.from({ length: RECURRING_LOOKBACK_DAYS }, () => {
+    day.setUTCDate(day.getUTCDate() - 1);
+    return day.toISOString().slice(0, 10);
+  });
+
+  return tasks.flatMap((task) => {
+    const { mode, dates } = task.recurrence;
+    if (mode === 'unscheduled') return [];
+    const completed = new Set(task.completedDates);
+    const unfinished = (date: string) => date < today && !completed.has(date);
+    const dateKey = mode === 'once' ? (unfinished(task.startDate) ? task.startDate : undefined)
+      : mode === 'dates' ? dates.findLast(unfinished)
+        : recentDates.find(date => unfinished(date) && shouldTodoTaskOccurOn(task, date));
+    return dateKey ? [{ task, dateKey, completed: false }] : [];
+  }).sort((a, b) => b.dateKey.localeCompare(a.dateKey) || a.task.time.localeCompare(b.task.time));
+}
+
 export interface TodoTaskDraft {
   title: string;
   note: string;
@@ -104,6 +130,17 @@ export interface TodoTaskDraft {
   weekdays: number[];
   monthDays: number[];
   dates: string[];
+}
+
+export type DesktopTodoChange =
+  | { type: 'task'; task: TodoTask }
+  | { type: 'category'; category: TodoCategoryOption }
+  | { type: 'completion'; task: TodoTask; dateKey: string; completed: boolean };
+
+export type DesktopTodoResult = 'applied' | 'already-applied' | 'conflict';
+
+export function makeDesktopTodoTask(id: string, draft: TodoTaskDraft, createdAt: string): TodoTask {
+  return { id, ...sanitizeDraft(draft), completedDates: [], createdAt, updatedAt: createdAt };
 }
 
 interface TodoTaskDocument {
@@ -234,15 +271,15 @@ function normalizeRecurrence(value: z.infer<typeof TodoRecurrenceSchema> | undef
   };
 }
 
-function normalizeTaskSnapshot(snapshot: QueryDocumentSnapshot<TodoTaskDocument>): TodoTask | null {
-  const parsed = TodoTaskSchema.safeParse(snapshot.data());
+function normalizeTask(id: string, data: unknown): TodoTask | null {
+  const parsed = TodoTaskSchema.safeParse(data);
   if (!parsed.success) return null;
 
   const title = parsed.data.title.trim();
   if (!title) return null;
 
   return {
-    id: snapshot.id,
+    id,
     title,
     note: parsed.data.note?.trim() ?? '',
     categoryId: parsed.data.categoryId?.trim() ?? '',
@@ -255,20 +292,89 @@ function normalizeTaskSnapshot(snapshot: QueryDocumentSnapshot<TodoTaskDocument>
   };
 }
 
-function normalizeCategorySnapshot(snapshot: QueryDocumentSnapshot<TodoCategoryDocument>): TodoCategoryOption | null {
-  const parsed = TodoCategorySchema.safeParse(snapshot.data());
+function normalizeCategory(id: string, data: unknown): TodoCategoryOption | null {
+  const parsed = TodoCategorySchema.safeParse(data);
   if (!parsed.success) return null;
 
   const label = parsed.data.label.trim();
   if (!label) return null;
 
   return {
-    id: snapshot.id,
+    id,
     label,
     color: parsed.data.color && /^#[0-9a-fA-F]{6}$/.test(parsed.data.color) ? parsed.data.color : '#4ade80',
     createdAt: timestampToIso(parsed.data.createdAt),
     updatedAt: timestampToIso(parsed.data.updatedAt),
   };
+}
+
+type TodoWidgetLists = { tasks: TodoTask; categories: TodoCategoryOption };
+const todoWidgetNormalizers: { [K in keyof TodoWidgetLists]: (id: string, item: unknown) => TodoWidgetLists[K] | null } = {
+  tasks: normalizeTask,
+  categories: normalizeCategory,
+};
+export type VerifiedTodoList<Item> = { items: Item[]; verifiedAt: number };
+const CachedTodoList = z.object({
+  verifiedAt: z.number().int().positive().max(8.64e15),
+  items: z.array(z.object({ id: z.string().min(1) }).passthrough()),
+});
+
+function widgetCacheKey(uid: string, list: keyof TodoWidgetLists | 'access') {
+  return `geuttun-todo:v1:${encodeURIComponent(uid)}:${list}`;
+}
+
+export function todoWidgetCacheRevoked(storage: Storage, uid: string): boolean {
+  try { return storage.getItem(widgetCacheKey(uid, 'access')) === 'denied'; }
+  catch { return false; }
+}
+
+export function setTodoWidgetCacheRevoked(storage: Storage, uid: string, revoked: boolean) {
+  try {
+    if (revoked) {
+      storage.removeItem(widgetCacheKey(uid, 'tasks'));
+      storage.removeItem(widgetCacheKey(uid, 'categories'));
+      storage.setItem(widgetCacheKey(uid, 'access'), 'denied');
+    } else {
+      storage.removeItem(widgetCacheKey(uid, 'access'));
+    }
+  } catch { /* The live session still enforces access when storage is unavailable. */ }
+}
+
+export function readTodoWidgetCache<K extends keyof TodoWidgetLists>(
+  storage: Storage, uid: string, list: K,
+): VerifiedTodoList<TodoWidgetLists[K]> | null {
+  try {
+    if (todoWidgetCacheRevoked(storage, uid)) return null;
+    const value = storage.getItem(widgetCacheKey(uid, list));
+    if (value === null) return null;
+    const cached = CachedTodoList.safeParse(JSON.parse(value));
+    if (!cached.success) return null;
+    const normalize = todoWidgetNormalizers[list];
+    const items = cached.data.items.flatMap(item => {
+      const normalized = normalize(item.id, item);
+      return normalized ? [normalized] : [];
+    });
+    if (items.length !== cached.data.items.length) return null;
+    return { items, verifiedAt: cached.data.verifiedAt };
+  } catch {
+    return null;
+  }
+}
+
+export function writeTodoWidgetCache<K extends keyof TodoWidgetLists>(
+  storage: Storage, uid: string, list: K, value: VerifiedTodoList<TodoWidgetLists[K]>,
+) {
+  try {
+    // The quick widget uses scheduling and completion fields only.
+    const items = value.items.map(item => {
+      if (!('note' in item)) return item;
+      const { note: _note, ...summary } = item;
+      return summary;
+    });
+    storage.setItem(widgetCacheKey(uid, list), JSON.stringify({ verifiedAt: value.verifiedAt, items }));
+  } catch {
+    // A blocked or full local cache does not prevent live use.
+  }
 }
 
 function todoTaskCollection(uid: string) {
@@ -350,16 +456,11 @@ function buildRecurrence(draft: TodoTaskDraft): TodoRecurrence {
 
 function sanitizeDraft(draft: TodoTaskDraft): Omit<TodoTaskDocument, 'createdAt' | 'updatedAt' | 'completedDates'> {
   const title = draft.title.trim();
-  const categoryId = draft.categoryId.trim();
   const isUnscheduled = draft.recurrenceMode === 'unscheduled';
   const startDate = isUnscheduled ? '' : draft.startDate.trim();
 
   if (!title) {
     throw new Error('할일 제목을 입력해 주세요.');
-  }
-
-  if (!categoryId) {
-    throw new Error('분류를 먼저 추가하거나 선택해 주세요.');
   }
 
   if (!isUnscheduled && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
@@ -369,7 +470,7 @@ function sanitizeDraft(draft: TodoTaskDraft): Omit<TodoTaskDocument, 'createdAt'
   return {
     title,
     note: draft.note.trim(),
-    categoryId,
+    categoryId: draft.categoryId.trim(),
     startDate,
     time: draft.time.trim(),
     recurrence: buildRecurrence({ ...draft, startDate }),
@@ -378,24 +479,25 @@ function sanitizeDraft(draft: TodoTaskDraft): Omit<TodoTaskDocument, 'createdAt'
 
 interface TodoSubscriptionOptions {
   waitForServer?: boolean;
+  includeMetadataChanges?: boolean;
 }
 
 function subscribeSortedItems<Document extends DocumentData, Item>(
   items: Query<Document>,
   normalize: (snapshot: QueryDocumentSnapshot<Document>) => Item | null,
-  onData: (items: Item[]) => void,
+  onData: (items: Item[], metadata: SnapshotMetadata) => void,
   onError: (error: Error) => void,
-  { waitForServer = false }: TodoSubscriptionOptions,
+  { waitForServer = false, includeMetadataChanges = waitForServer }: TodoSubscriptionOptions,
 ): Unsubscribe {
   let ready = !waitForServer;
   return onSnapshot(
     items,
-    { includeMetadataChanges: waitForServer },
+    { includeMetadataChanges },
     (snapshot) => {
       // An empty initial cache must not be interpreted as missing account data.
       if (waitForServer && !snapshot.metadata.fromCache) ready = true;
       if (!ready) return;
-      onData(snapshot.docs.map(normalize).filter((item): item is Item => item !== null));
+      onData(snapshot.docs.map(normalize).filter((item): item is Item => item !== null), snapshot.metadata);
     },
     (error) => onError(error instanceof Error ? error : new Error(String(error))),
   );
@@ -404,13 +506,13 @@ function subscribeSortedItems<Document extends DocumentData, Item>(
 class TodoListService {
   subscribeTasks(
     uid: string,
-    onData: (items: TodoTask[]) => void,
+    onData: (items: TodoTask[], metadata: SnapshotMetadata) => void,
     onError: (error: Error) => void,
     options: TodoSubscriptionOptions = {},
   ): Unsubscribe {
     return subscribeSortedItems(
       query(todoTaskCollection(uid), orderBy('createdAt', 'desc')),
-      normalizeTaskSnapshot,
+      (snapshot) => normalizeTask(snapshot.id, snapshot.data()),
       onData,
       onError,
       options,
@@ -419,13 +521,13 @@ class TodoListService {
 
   subscribeCategories(
     uid: string,
-    onData: (categories: TodoCategoryOption[]) => void,
+    onData: (categories: TodoCategoryOption[], metadata: SnapshotMetadata) => void,
     onError: (error: Error) => void,
     options: TodoSubscriptionOptions = {},
   ): Unsubscribe {
     return subscribeSortedItems(
       query(todoCategoryCollection(uid), orderBy('createdAt', 'asc')),
-      normalizeCategorySnapshot,
+      (snapshot) => normalizeCategory(snapshot.id, snapshot.data()),
       onData,
       onError,
       options,
@@ -461,6 +563,57 @@ class TodoListService {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     } as WithFieldValue<TodoTaskDocument>);
+  }
+
+  // The cursor and the change commit together. Reopening after a lost reply cannot
+  // recreate a deleted task or reapply a completion another device already changed.
+  /**
+   * [resetCheck]: the 그뚠 reset marker path and a check that throws when the marker read in this transaction is
+   * newer than the reset this device applied (desktopTodoJournal passes geuttunResetGuard's).
+   */
+  async replayDesktopChange(uid: string, clientId: string, sequence: number, change: DesktopTodoChange,
+    stillCurrent: () => boolean,
+    resetCheck?: { path: readonly [string, ...string[]]; assert: (resetAt: unknown) => void }): Promise<DesktopTodoResult> {
+    const cursor = doc(db, 'users', uid, 'todoWidgetSync', clientId);
+    return runTransaction(db, async transaction => {
+      if (!stillCurrent()) throw new Error('할 일 계정 연결이 변경되었습니다.');
+      const last = (await transaction.get(cursor)).data();
+      // Write-time 그뚠 reset check: a change queued before a reset this device has not applied is never replayed.
+      if (resetCheck) resetCheck.assert((await transaction.get(doc(db, ...resetCheck.path))).data()?.resetAt);
+      if (typeof last?.sequence === 'number' && last.sequence >= sequence) {
+        return last.sequence === sequence && last.result === 'conflict' ? 'conflict' : 'already-applied';
+      }
+
+      let result: DesktopTodoResult = 'applied';
+      if (change.type === 'category') {
+        const { id, label, color, createdAt } = change.category;
+        const target = todoCategoryDoc(uid, id);
+        const saved = await transaction.get(target);
+        if (saved.exists()) result = 'conflict';
+        else transaction.set(target, { label, color, createdAt: Timestamp.fromDate(new Date(createdAt)), updatedAt: serverTimestamp() });
+      } else {
+        const { id, title, note, categoryId, time, startDate, recurrence, createdAt } = change.task;
+        const target = todoTaskDoc(uid, id);
+        const saved = await transaction.get(target);
+        if (change.type === 'task') {
+          if (saved.exists()) result = 'conflict';
+          else transaction.set(target, { title, note, categoryId, time, startDate, recurrence, completedDates: uniqueSortedCompletionKeys(change.task.completedDates),
+            createdAt: Timestamp.fromDate(new Date(createdAt)), updatedAt: serverTimestamp() });
+        } else {
+          const current = saved.exists() ? normalizeTask(id, saved.data()) : null;
+          const valid = current && (change.dateKey === TODO_ANYTIME_COMPLETION_KEY
+            ? current.recurrence.mode === 'unscheduled' : shouldTodoTaskOccurOn(current, change.dateKey));
+          if (!valid) result = 'conflict';
+          else if (current.completedDates.includes(change.dateKey) !== change.completed) {
+            transaction.update(target, { completedDates: change.completed ? arrayUnion(change.dateKey) : arrayRemove(change.dateKey),
+              updatedAt: serverTimestamp() });
+          }
+        }
+      }
+      if (!stillCurrent()) throw new Error('할 일 계정 연결이 변경되었습니다.');
+      transaction.set(cursor, { sequence, result, updatedAt: serverTimestamp() });
+      return result;
+    });
   }
 
   async update(uid: string, taskId: string, draft: TodoTaskDraft): Promise<void> {

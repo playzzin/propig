@@ -1,10 +1,14 @@
 import type { MenuItem } from '@/types/menu';
 
-export type PropigStoreAppId = 'memos' | 'habit' | 'bucket' | 'todo' | 'calculator' | 'pc-widgets' | 'market' | 'finance';
+export type PropigStoreAppId = 'memos' | 'habit' | 'todo' | 'calculator' | 'pc-widgets' | 'market' | 'finance';
 export type PropigStoreAppStatus = 'available' | 'planned';
-export type PropigWidgetId = 'memo' | 'habit' | 'bucket' | 'todo' | 'market';
+export type PropigWidgetId = 'memo' | 'habit' | 'todo' | 'market';
+/** 프로그램을 제공하는 곳: 그뚠웹(일반 브라우저), 그뚠앱(Android·iOS), 그뚠뎃(Windows). */
+export type PropigSurface = 'web' | 'app' | 'desktop';
 /** 그뚠뎃 메인 창에서 고르면 여는 곳: 자기 앱 창(window) 또는 메인 창 안 화면(main). */
 export type PropigDesktopOpen = 'window' | 'main';
+
+const EVERYWHERE: readonly PropigSurface[] = ['web', 'app', 'desktop'];
 
 export interface PropigStoreApp {
   id: PropigStoreAppId;
@@ -20,8 +24,13 @@ export interface PropigStoreApp {
   status: PropigStoreAppStatus;
   widgetId?: PropigWidgetId;
   /**
-   * 그뚠뎃 메인 창에서 열 때 'window'는 자기 앱 창으로 연다. 이때 `path`는 그뚠뎃(apps/habit-windows) `WidgetEntry.All`의
-   * MenuPath와 같아야 한다(src/lib/desktopAppWindows.ts).
+   * 이 프로그램을 제공하는 곳. 'web'이 없는 프로그램도 그뚠뎃·그뚠앱은 같은 화면을 계속 쓰므로 목록·등록 정보·
+   * 위젯 배치에서는 빼지 않고, 일반 브라우저 화면에서만 숨긴다(usePlainWebHost).
+   */
+  surfaces: readonly PropigSurface[];
+  /**
+   * 그뚠뎃 메인 창에서 열 때 'window'는 자기 앱 창으로 연다. 이때 `path`는 apps/habit-windows/WidgetManager.cs
+   * `WidgetEntry.All`의 MenuPath와 같아야 한다(src/lib/desktopAppWindows.ts).
    */
   desktopOpen: PropigDesktopOpen;
 }
@@ -40,6 +49,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'MEMO',
     status: 'available',
     widgetId: 'memo',
+    surfaces: EVERYWHERE,
     desktopOpen: 'window',
   },
   {
@@ -55,22 +65,8 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'HABIT',
     status: 'available',
     widgetId: 'habit',
+    surfaces: EVERYWHERE,
     desktopOpen: 'window',
-  },
-  {
-    id: 'bucket',
-    title: '버킷리스트',
-    shortTitle: '버킷',
-    summary: '언젠가 할 목표를 날짜와 상태로 추적합니다.',
-    description: '장기 목표, 진행 상태, 목표일을 한곳에서 관리합니다.',
-    path: '/bucket-list',
-    menuItemId: 'shop-bucket-list',
-    icon: 'bullseye',
-    color: '#f59e0b',
-    badge: 'GOAL',
-    status: 'available',
-    widgetId: 'bucket',
-    desktopOpen: 'main',
   },
   {
     id: 'todo',
@@ -85,6 +81,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'PLAN',
     status: 'available',
     widgetId: 'todo',
+    surfaces: EVERYWHERE,
     desktopOpen: 'window',
   },
   {
@@ -99,6 +96,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     color: '#f472b6',
     badge: 'CALC',
     status: 'available',
+    surfaces: EVERYWHERE,
     desktopOpen: 'window',
   },
   {
@@ -106,13 +104,14 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     title: 'PC 위젯',
     shortTitle: 'PC 위젯',
     summary: 'PC 상태, 날씨, AI 사용량과 MiraBox를 확인합니다.',
-    description: '시계와 달력을 열고, Windows 앱에서 공유한 PC별 측정값을 확인합니다.',
+    description: '시계와 날씨를 보고, Windows 앱에서 공유한 PC별 측정값을 확인합니다.',
     path: '/propig/pc-widgets',
     menuItemId: 'shop-pc-widgets',
     icon: 'desktop',
     color: '#53c5bb',
     badge: 'PC',
     status: 'available',
+    surfaces: EVERYWHERE,
     // 메인 창의 PC 위젯 화면이 측정값과 각 바탕화면 위젯을 여는 버튼을 함께 보여 준다.
     desktopOpen: 'main',
   },
@@ -129,6 +128,8 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     badge: 'KRX',
     status: 'available',
     widgetId: 'market',
+    // 그뚠웹에서는 내렸다. 그뚠뎃 메인 창에서는 종목 검색이 있는 전체 화면으로 연다.
+    surfaces: ['app', 'desktop'],
     desktopOpen: 'main',
   },
   {
@@ -141,6 +142,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
     color: '#a3e635',
     badge: 'SOON',
     status: 'planned',
+    surfaces: EVERYWHERE,
     desktopOpen: 'main',
   },
 ];
@@ -148,7 +150,7 @@ export const PROPIG_STORE_APPS: PropigStoreApp[] = [
 export const PROPIG_AVAILABLE_STORE_APPS = PROPIG_STORE_APPS.filter((app) => app.status === 'available');
 export const PROPIG_AVAILABLE_STORE_APP_IDS = PROPIG_AVAILABLE_STORE_APPS.map((app) => app.id);
 export const DEFAULT_PROPIG_INSTALLED_APP_IDS: PropigStoreAppId[] = ['memos'];
-export const PROPIG_WIDGET_IDS: PropigWidgetId[] = ['memo', 'habit', 'bucket', 'todo', 'market'];
+export const PROPIG_WIDGET_IDS: PropigWidgetId[] = ['memo', 'habit', 'todo', 'market'];
 
 export const PROPIG_STORE_PAGE_MENU_ITEM: MenuItem = {
   id: 'shop-store',
@@ -183,6 +185,15 @@ export function isAvailablePropigStoreAppId(value: unknown): value is PropigStor
 
 export function getPropigStoreAppById(appId: PropigStoreAppId): PropigStoreApp | undefined {
   return PROPIG_STORE_APPS.find((app) => app.id === appId);
+}
+
+export function isPropigStoreAppOn(app: Pick<PropigStoreApp, 'surfaces'>, surface: PropigSurface): boolean {
+  return app.surfaces.includes(surface);
+}
+
+/** False for a program that 그뚠웹 does not offer in an ordinary browser (no 'web' in `surfaces`). Unknown ids are false. */
+export function isPropigStoreAppOnWeb(appId: unknown): boolean {
+  return PROPIG_STORE_APPS.some((app) => app.id === appId && isPropigStoreAppOn(app, 'web'));
 }
 
 export function getPropigStoreAppForWidget(widgetId: PropigWidgetId): PropigStoreApp | undefined {

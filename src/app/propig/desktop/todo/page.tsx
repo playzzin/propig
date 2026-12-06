@@ -1,8 +1,11 @@
 'use client';
 
 import { DesktopSession } from '@/components/desktop/DesktopSession';
-import DesktopTodoWidget from '../_components/DesktopTodoWidget';
+import DesktopTodoWidget, { LocalDesktopTodoWidget, OfflineDesktopTodoWidget } from '../_components/DesktopTodoWidget';
 
 export default function PropigDesktopTodoPage() {
-  return <DesktopSession>{() => <DesktopTodoWidget />}</DesktopSession>;
+  return <DesktopSession localWorkspace={({ uid, authenticated }) => <LocalDesktopTodoWidget uid={uid} authenticated={authenticated} />}
+    offlineTodo={uid => <OfflineDesktopTodoWidget key={uid} uid={uid} />}>
+    {() => <DesktopTodoWidget />}
+  </DesktopSession>;
 }

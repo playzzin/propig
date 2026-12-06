@@ -109,6 +109,20 @@ function getRouteViewState(pathname: string | null, menuTitle: string | null): V
     };
   }
 
+  if (pathname === '/propig/manage' || pathname.startsWith('/propig/manage/')) {
+    return {
+      title: '그뚠 관리',
+      description: '기기별 위젯 배치, 테마, 조합, 요청 기록과 백업을 관리합니다.',
+    };
+  }
+
+  if (pathname === '/propig/account-deletion') {
+    return {
+      title: '계정 삭제',
+      description: '계정 전체 또는 그뚠 데이터만 지우고, 남는 기록과 보관 기간을 확인합니다.',
+    };
+  }
+
   if (pathname.startsWith('/propig/') || pathname.startsWith('/shop/')) {
     return {
       title: '자기관리',
@@ -181,11 +195,6 @@ function getRouteViewState(pathname: string | null, menuTitle: string | null): V
       return {
         title: '할일 일정표',
         description: '반복 일정과 특정 날짜 할일을 캘린더와 일정표로 관리합니다.',
-      };
-    case '/bucket-list':
-      return {
-        title: '버킷리스트',
-        description: 'Cloud Firestore에 저장되는 개인 목표와 달성 기록을 관리합니다.',
       };
     case '/habit-tracker/stats':
       return {
