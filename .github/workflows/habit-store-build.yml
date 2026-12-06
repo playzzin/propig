@@ -63,7 +63,7 @@ on:
         type: string
         required: false
       windows_store_version:
-        description: 'Microsoft Store package version such as 1.4.25.0 (main only; empty builds the development package)'
+        description: 'Microsoft Store package version such as 1.4.25.0 (main or develop; empty builds the development package)'
         type: string
         required: false
 
@@ -231,7 +231,8 @@ jobs:
           # and a version above the one in the Store. Microsoft signs the accepted package, so it stays unsigned here.
           if ($env:STORE_VERSION) {
             if ($env:STORE_VERSION -notmatch '^\d+\.\d+\.\d+\.0$') { throw 'Store versions look like 1.4.25.0 (last part 0).' }
-            if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Store packages are built from main, after its Hosting is live.' }
+            # main, or develop while its app code matches main (a main push redeploys production). Build after Hosting is live.
+            if ($env:GITHUB_REF -notin 'refs/heads/main', 'refs/heads/develop') { throw 'Store packages are built from main or develop.' }
             if (!$env:HABIT_WINDOWS_PACKAGE_NAME) {
               $settings.PackageName = 'heddun.ProPig'
               $settings.Publisher = 'CN=C42B4B74-19CF-45EE-9B4D-7EC672EEA9B3'
