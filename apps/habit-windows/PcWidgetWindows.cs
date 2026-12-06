@@ -15,7 +15,7 @@ internal static class PcWidgetWindows
         (DesktopSurface.MiraBox,"mirabox",PcMiraBoxModel.WidgetName(MiraBoxFamily.XL)),
         (DesktopSurface.MiraBoxN4,"mirabox-n4",PcMiraBoxModel.WidgetName(MiraBoxFamily.N4)),
         (DesktopSurface.Dock,"dock","바로가기 독"),
-        (DesktopSurface.Market,"market","국내 증시")
+        (DesktopSurface.Market,"market",MarketWidget.Title)
     ];
     internal static string? PanelId(DesktopSurface surface) => Panels.FirstOrDefault(p => p.Surface == surface).Id;
 

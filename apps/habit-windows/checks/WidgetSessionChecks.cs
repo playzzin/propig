@@ -1824,7 +1824,7 @@ internal static partial class WidgetSessionChecks
         Window? Find(string title) => app.Windows.Cast<Window>().SingleOrDefault(w => w.Title == title);
         Window? Clock() => Find("그뚠뎃 시계·날씨 위젯");
         Window? Calculator() => Find("그뚠뎃 계산기 위젯");
-        var secondLabel = account ? "시스템 정보" : "국내 증시";
+        var secondLabel = account ? "시스템 정보" : MarketWidget.Title;
         var secondId = account ? "system" : "market";
         Window? SecondWindow() => Find($"그뚠뎃 {secondLabel} 위젯");
         var rectanglesFile = Path.Combine(directory, "test-rectangles.json");

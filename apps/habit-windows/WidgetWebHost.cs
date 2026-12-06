@@ -39,7 +39,7 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
     }
 
     internal async Task<CoreWebView2?> InitializeAsync(string dataDirectory, string folder, string? profile,
-        bool webMessages, CancellationToken cancel = default)
+        bool webMessages, CancellationToken cancel = default, bool appOwnedPage = true)
     {
         browser = WidgetBrowserEnvironment.Acquire(dataDirectory, folder, profile, out var browserProfile);
         var environment = await browser.Environment;
@@ -50,7 +50,7 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
         ProPigWindow.PrepareWebWidgetSurface(View);
         await View.EnsureCoreWebView2Async(environment, options);
         if (disposed || cancel.IsCancellationRequested) return null;
-        await ProPigWindow.ApplyWebWidgetSurface(View);
+        if (appOwnedPage) await ProPigWindow.ApplyWebWidgetSurface(View);
         if (disposed || cancel.IsCancellationRequested) return null;
 
         var core = View.CoreWebView2;
@@ -61,7 +61,12 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
         core.Settings.IsGeneralAutofillEnabled = false;
         core.Settings.IsPasswordAutosaveEnabled = false;
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
-        ProPigWindow.ConfigureWebWidgetMenu(View, core);
+        if (appOwnedPage) ProPigWindow.ConfigureWebWidgetMenu(View, core);
+        else
+        {
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.IsZoomControlEnabled = false;
+        }
         owner = Window.GetWindow(this) as ProPigWindow;
         if (owner != null)
         {
@@ -97,6 +102,7 @@ internal sealed class WidgetWebHost : DockPanel, IDisposable
         status.Text = "⚠ " + message;
         AutomationProperties.SetName(status, message);
         retry.Content = action;
+        AutomationProperties.SetName(retry, action);
         retry.Visibility = notice.Visibility = Visibility.Visible;
     }
 
