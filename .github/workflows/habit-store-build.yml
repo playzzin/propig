@@ -62,6 +62,10 @@ on:
         description: 'Optional prior run with a development MSIX for an isolated upgrade'
         type: string
         required: false
+      windows_store_version:
+        description: 'Microsoft Store package version such as 1.4.25.0 (main or develop; empty builds the development package)'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -213,6 +217,7 @@ jobs:
         env:
           HABIT_WINDOWS_PACKAGE_NAME: ${{ vars.HABIT_WINDOWS_PACKAGE_NAME }}
           HABIT_WINDOWS_PUBLISHER: ${{ vars.HABIT_WINDOWS_PUBLISHER }}
+          STORE_VERSION: ${{ inputs.windows_store_version }}
         run: |
           $settings = @{}
           if ([bool]$env:HABIT_WINDOWS_PACKAGE_NAME -ne [bool]$env:HABIT_WINDOWS_PUBLISHER) {
@@ -222,11 +227,23 @@ jobs:
             $settings.PackageName = $env:HABIT_WINDOWS_PACKAGE_NAME
             $settings.Publisher = $env:HABIT_WINDOWS_PUBLISHER
           }
+          # A Store upload uses the Partner Center identity of product 9P80XDSKT26X (docs/habit-store-widgets-handoff.md)
+          # and a version above the one in the Store. Microsoft signs the accepted package, so it stays unsigned here.
+          if ($env:STORE_VERSION) {
+            if ($env:STORE_VERSION -notmatch '^\d+\.\d+\.\d+\.0$') { throw 'Store versions look like 1.4.25.0 (last part 0).' }
+            # main, or develop while its app code matches main (a main push redeploys production). Build after Hosting is live.
+            if ($env:GITHUB_REF -notin 'refs/heads/main', 'refs/heads/develop') { throw 'Store packages are built from main or develop.' }
+            if (!$env:HABIT_WINDOWS_PACKAGE_NAME) {
+              $settings.PackageName = 'heddun.ProPig'
+              $settings.Publisher = 'CN=C42B4B74-19CF-45EE-9B4D-7EC672EEA9B3'
+            }
+            $settings.Version = $env:STORE_VERSION
+          }
           ./apps/habit-windows/package.ps1 @settings -WidgetPages "$env:RUNNER_TEMP/widget-pages"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: propig-windows-msix
+          name: ${{ inputs.windows_store_version && format('propig-windows-store-msix-{0}', inputs.windows_store_version) || 'propig-windows-msix' }}
           path: apps/habit-windows/out/ProPig-Habits-x64.msix
           if-no-files-found: error
 
