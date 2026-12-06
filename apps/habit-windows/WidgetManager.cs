@@ -66,6 +66,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             "system" => new[] { "메인보드", "마더보드", "Motherboard", "메모리", "RAM", "램", "CPU", "GPU", "온도" },
             "mirabox" => ["미라박스XL", "미라박스엑스엘"],
             "mirabox-n4" => ["미라박스N4", "미라박스엔포"],
+            "market" => ["국내증시", "해외증시", "국내주식", "해외주식", "가상자산"],
             "memo" => ["메모장"],
             "todo" => ["할일일정표"],
             "habit-daily" => ["습관기록", "습관통계", "습관관리", "습관사용설명서"],

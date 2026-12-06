@@ -14,7 +14,7 @@ internal static class PcWidgetWindows
         (DesktopSurface.Calendar,"calendar","달력"), (DesktopSurface.Usage,"usage","AI 사용량"),
         (DesktopSurface.MiraBox,"mirabox","MiraBox XL"), (DesktopSurface.MiraBoxN4,"mirabox-n4","MiraBox N4"),
         (DesktopSurface.Dock,"dock","바로가기 독"),
-        (DesktopSurface.Market,"market","국내 증시")
+        (DesktopSurface.Market,"market",MarketWidget.Title)
     ];
     internal static string? PanelId(DesktopSurface surface) => Panels.FirstOrDefault(p => p.Surface == surface).Id;
 
