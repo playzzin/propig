@@ -80,6 +80,28 @@ internal static partial class PcMiraBoxDevice
             UnavailableReason = local && command == null && hotkey == null ? reason ?? "physical-only" : null };
     }
 
+    private static Key KnobBinding(int index, JsonElement action, bool ownedLocal)
+    {
+        var uuid = Str(action, "UUID") ?? "";
+        var id = Str(action, "ActionID") ?? "";
+        var settings = Field(action, "Settings");
+        var knob = MiraBoxKnob.None;
+        if (ownedLocal && id.Length is > 0 and <= 128 && Str(action, "Controller") == "Knob")
+        {
+            knob = uuid switch
+            {
+                "com.hotspot.streamdock.profile.rotate" when
+                    Str(settings, "DeviceUUID") == "" && Str(settings, "ProfileUUID") == "" => MiraBoxKnob.Scene,
+                "com.hotspot.streamdock.system.volume" when
+                    Field(settings, "actionIdx") is { ValueKind: JsonValueKind.Number } value &&
+                    value.TryGetInt32(out var actionIndex) && actionIndex == 0 => MiraBoxKnob.Volume,
+                _ => MiraBoxKnob.None
+            };
+        }
+        return new(index, "노브", id, uuid, null) { Knob = knob,
+            UnavailableReason = knob == MiraBoxKnob.None ? "physical-only" : null };
+    }
+
     private static string? LocalPath(string? text)
     {
         if (text is not { Length: >= 3 and <= 2048 } || !char.IsAsciiLetter(text[0]) || text[1] != ':'

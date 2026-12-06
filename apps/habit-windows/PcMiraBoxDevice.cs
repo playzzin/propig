@@ -62,7 +62,9 @@ internal static partial class PcMiraBoxDevice
         public string? WebHost { get; init; }
         public PcMiraBoxSpecial.Binding? Special { get; init; }
         public PcMiraBoxHotkey? Hotkey { get; init; }
-        public string Mode => Special != null ? "confirm" : Command != null || Hotkey != null ? "local" : "hardware";
+        public MiraBoxKnob Knob { get; init; }
+        public string Mode => Special != null || Hotkey?.NeedsConfirmation == true ? "confirm"
+            : Command != null || Hotkey != null || Knob != MiraBoxKnob.None ? "local" : "hardware";
     }
     private sealed record Layout(Selection Device, string Page, Key[] Keys)
     {
@@ -117,6 +119,7 @@ internal static partial class PcMiraBoxDevice
         internal bool IsBrowsing { get { lock (gate) return pinned != null; } }
 
         private long Ticks() => clock?.Invoke() ?? Environment.TickCount64;
+        private bool? Connection(Selection device) => presence == null ? PhysicalPresence(device) : presence();
 
         private void Authorize(Layout? available)
         {
@@ -194,12 +197,13 @@ internal static partial class PcMiraBoxDevice
                 var index = profile == null ? -1 : Array.FindIndex(profile.Record.Pages, page => page.Id == pageId);
                 if (profile == null || index < 0)
                     return "이 페이지를 찾을 수 없습니다. 새로고침해 주세요.";
-                var device = ReadSelection(root, true, family);
-                if (device == null || !device.SameDevice(catalogueDevice) || preferences?.Read().SyncDevice == true)
-                    return SyncChanged;
+                var device = ReadLocalSelection(root, family);
+                if (device == null || !device.SameDevice(catalogueDevice)) return SyncChanged;
+                var syncDevice = preferences?.Read().SyncDevice == true;
+                if (syncDevice && Connection(device) == true) return SyncChanged;
                 if (profile.PageIds[index] == profile.Current) pageChoices.Remove(profile.Record.Id);
                 else pageChoices[profile.Record.Id] = profile.PageIds[index];
-                var pin = new PcMiraBoxPin(profile.Id, profile.PageIds[index], Guid.NewGuid());
+                var pin = new PcMiraBoxPin(profile.Id, profile.PageIds[index], Guid.NewGuid(), Virtual: syncDevice);
                 if (preferences != null && device.PinKey is { } key) preferences.SetPin(key, pin);
                 else transientPin = (device, pin);
                 pinned = pin;
@@ -212,7 +216,7 @@ internal static partial class PcMiraBoxDevice
         {
             lock (gate)
             {
-                if (catalogueDevice == null || !catalogueDevice.SameDevice(ReadSelection(root, true, family))) return SyncChanged;
+                if (catalogueDevice == null || !catalogueDevice.SameDevice(ReadLocalSelection(root, family))) return SyncChanged;
                 if (catalogue.FirstOrDefault(profile => profile.Id == catalogueDevice.Profile) is { } active)
                     pageChoices.Remove(active.Record.Id);
                 ClearPin(catalogueDevice);
@@ -263,13 +267,18 @@ internal static partial class PcMiraBoxDevice
             catalogue = [];
             try
             {
-                var device = local ? ReadSelection(root, true, family) : null;
+                var device = local ? ReadLocalSelection(root, family) : null;
                 if (device != null && PcMiraBoxModel.Identify(device.Model)?.Family == family)
                 {
-                    online = presence == null ? PhysicalPresence(device) : presence();
+                    online = Connection(device);
                     var directory = Path.Combine(root, "profiles");
                     var settings = preferences?.Read();
                     var saved = PinFor(device, settings);
+                    if (saved is { Virtual: true } && online == true && settings?.SyncDevice == true)
+                    {
+                        ClearPin(device, saved);
+                        saved = null;
+                    }
                     catalogue = ReadCatalogue(directory, device, saved?.Profile);
                     catalogueDevice = device;
                     var activeProfile = catalogue.FirstOrDefault(profile => profile.Id == device.Profile);
@@ -289,7 +298,7 @@ internal static partial class PcMiraBoxDevice
                     var page = pinned?.Page ?? activeProfile?.Current;
                     var layout = selected != null && page != null
                         ? ReadBoundPage(device, selected.Id, page, pinned == null, includeArt, withFaces: true) : null;
-                    Authorize((allowSpecial || special == null) && online != false && (pinned == null || settings?.SyncDevice == false) ? layout : null);
+                    Authorize((allowSpecial || special == null) && (pinned == null || online != true || settings?.SyncDevice == false) ? layout : null);
                     var (faces, status) = SpecialFaces(layout, allowSpecial, active != null && (pinnedLocation ?? active) == active && online == true, online == true, includeArt);
                     if (controls != null && online == true && device.Serial != null && device.SameDevice(ReadSelection(root, true)))
                     {
@@ -322,7 +331,7 @@ internal static partial class PcMiraBoxDevice
         {
             var faces = layout?.Faces ?? [];
             if (runHotkey == null)
-                faces = faces.Select(face => face.Kind == "단축키" && face.Mode == "local"
+                faces = faces.Select(face => (face.Kind == "단축키" || face.Knob == MiraBoxKnob.Volume) && face.Mode != "hardware"
                     ? face with { Mode = "hardware", UnavailableReason = "physical-only" }
                     : face).ToArray();
             var bindings = layout?.Keys.Where(key => key.Special != null).ToArray() ?? [];
@@ -590,9 +599,22 @@ internal static partial class PcMiraBoxDevice
                     validate, hostMonitor, command.Shortcut, command.LocalTarget?.AppId, command.LocalTarget?.Packaged == true ? activatePackage : null),
                 localOnly, () => monitor.ResolveTarget(preferences == null ? monitorId : preferences.Read().MonitorId, hostMonitor));
 
+        internal Task<string> PressLocalVolume(long layout, int index, string operation, Func<bool> connected)
+        {
+            PcMiraBoxHotkey? volume = operation switch
+            {
+                "down" => new("볼륨 낮추기", 0xae, PcMiraBoxHotkey.Modifiers.None),
+                "mute" => new("음소거 전환", 0xad, PcMiraBoxHotkey.Modifiers.None),
+                "up" => new("볼륨 높이기", 0xaf, PcMiraBoxHotkey.Modifiers.None),
+                _ => null
+            };
+            return volume == null ? Task.FromResult("지원하지 않는 볼륨 동작입니다.")
+                : Run(layout, index, connected, null, null, volume: volume);
+        }
+
         private async Task<string> Run(long layout, int index, Func<bool>? connected, Func<string, bool>? confirm,
             Func<Command, string, Func<string?>, Task<string>>? route, bool localOnly = false,
-            Func<PcMiraBoxMonitor.Display?>? target = null)
+            Func<PcMiraBoxMonitor.Display?>? target = null, PcMiraBoxHotkey? volume = null)
         {
             if (Interlocked.Exchange(ref running, 1) != 0) return "이전 MiraBox 키 요청을 처리 중입니다.";
             try
@@ -606,6 +628,8 @@ internal static partial class PcMiraBoxDevice
                     offered = specialOffers.GetValueOrDefault(key!.Type);
                 }
                 var approvedKey = key!;
+                if ((volume != null) != (approvedKey.Knob == MiraBoxKnob.Volume))
+                    return "이 위치의 볼륨 노브를 확인해 주세요.";
                 if (approvedKey.Special != null && (special == null || target == null || offered == null))
                     return "이 키의 동작은 Stream Dock에서 사용할 수 있습니다.";
                 if (offered?.Problem is { } pluginProblem) return PcMiraBoxSpecial.Explain(pluginProblem);
@@ -613,7 +637,7 @@ internal static partial class PcMiraBoxDevice
                     return OnlineRequired;
                 var needsConfirmation = local ? approvedKey.Mode == "confirm" : confirm != null;
                 if (needsConfirmation && confirm?.Invoke(approvedKey.Special is { } selected
-                    ? $"{selected.Kind} · {selected.Title}" : approvedKey.Label) != true) return "키 실행을 취소했습니다.";
+                    ? $"{selected.Kind} · {selected.Title}" : approvedKey.Hotkey?.Name ?? approvedKey.Label) != true) return "키 실행을 취소했습니다.";
 
                 string? ValidateLaunch()
                 {
@@ -640,7 +664,7 @@ internal static partial class PcMiraBoxDevice
                     return response.Message;
                 }
 
-                if (approvedKey.Hotkey is { } hotkey)
+                if ((volume ?? approvedKey.Hotkey) is { } hotkey)
                     return ValidateLaunch() ?? runHotkey!(hotkey);
 
                 Task<string> placement;
@@ -674,51 +698,56 @@ internal static partial class PcMiraBoxDevice
             if ((local || connected != null) && connected?.Invoke() != true) return disconnected;
             var capacity = family == MiraBoxFamily.N4 ? PcMiraBoxModel.N4Keys + PcMiraBoxModel.N4Knobs : 32;
             if (layout <= 0 || layout != revision || index < 0 || index >= capacity || !local && !confirmed && Ticks() - observedAt > 15_000) return Changed;
-            Selection? selected = null;
-            if (local)
-            {
-                try { selected = ReadSelection(root, true, family); }
-                catch (Exception e) when (Unavailable(e)) { }
-                if (selected == null) return Changed;
-                if (PcMiraBoxModel.Identify(selected.Model)?.Family != family) return UnsupportedDevice;
-            }
             Layout? current;
             bool? online;
-            if (local && pinned is { } pin)
+            if (local)
             {
-                var device = selected;
+                var device = ReadLocalSelection(root, family);
+                if (device == null) return Changed;
+                if (PcMiraBoxModel.Identify(device.Model)?.Family != family) return UnsupportedDevice;
+                if (!device.SameDevice(catalogueDevice)) return Changed;
+                online = Connection(device);
                 var settings = preferences?.Read();
-                if (device == null || !device.SameDevice(catalogueDevice) || settings?.SyncDevice != false || PinFor(device, settings) != pin)
+                if (pinned is { } pin)
                 {
-                    Authorize(null);
-                    return Changed;
+                    if ((online == true && settings?.SyncDevice != false) || PinFor(device, settings) != pin)
+                    {
+                        Authorize(null);
+                        return Changed;
+                    }
+                    current = ReadBoundPage(device, pin.Profile, pin.Page, follow: false);
+                    if (!device.SameDevice(ReadLocalSelection(root, family))) current = null;
                 }
-                online = presence == null ? PhysicalPresence(device) : presence();
-                current = ReadBoundPage(device, pin.Profile, pin.Page, follow: false);
-                if (!device.SameDevice(ReadSelection(root, true, family))) current = null;
+                else
+                {
+                    current = displayed is { } visible && visible.Device == device
+                        ? ReadBoundPage(device, device.Profile, visible.Page, follow: true) : null;
+                    if (device != ReadLocalSelection(root, family)) current = null;
+                }
             }
             else
             {
-                var fresh = Observe(root, family, currentOnly: true, local: local, presence: presence, activeOnly: true);
+                var fresh = Observe(root, family, currentOnly: false, local: false, presence: presence, activeOnly: true);
                 online = fresh?.Online;
                 current = fresh?.Layout;
-                if (current != null && current.Device != ReadSelection(root, local, family)) current = null;
+                if (current != null && current.Device != ReadSelection(root, false, family)) current = null;
             }
             key = current?.Keys.FirstOrDefault(k => k.Index == index);
-            if (online == false || current == null || !current.Matches(displayed))
+            if ((!local && online == false) || current == null || !current.Matches(displayed))
             {
                 var changedTarget = local && current != null && displayed != null && current.Device == displayed.Device && current.Page == displayed.Page &&
                     displayed.Keys.FirstOrDefault(k => k.Index == index)?.Command?.LocalTarget is { } previous &&
                     key?.Command?.LocalTarget != previous;
                 displayed = null;
                 revision = 0;
-                return online == false ? "선택한 MiraBox가 이 PC에서 분리되었습니다." : changedTarget ? LocalTargetChanged : Changed;
+                return !local && online == false ? "선택한 MiraBox가 이 PC에서 분리되었습니다." : changedTarget ? LocalTargetChanged : Changed;
             }
             if (key == null) return "이 위치에는 등록된 키가 없습니다.";
-            if (key.Command == null && key.Special == null && (key.Hotkey == null || runHotkey == null))
+            if (key.Command == null && key.Special == null &&
+                (runHotkey == null || key.Hotkey == null && key.Knob != MiraBoxKnob.Volume))
                 return key.UnavailableReason == "local-target-unavailable" ? LocalTargetUnavailable
                 : "이 키의 동작은 Stream Dock에서 사용할 수 있습니다.";
-            if ((confirmed || local && key.Mode == "local") && online != true)
+            if (!local && confirmed && online != true)
                 return "MiraBox 연결을 확인한 뒤 다시 시도해 주세요.";
             return connected?.Invoke() == false ? disconnected : null;
         }

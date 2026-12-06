@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -6,26 +8,50 @@ using System.Windows.Interop;
 
 namespace ProPig.Habits;
 
-internal sealed record PcMiraBoxHotkey(string Name, ushort Key, PcMiraBoxHotkey.Modifiers With, bool ReturnToApp = false)
+internal sealed record PcMiraBoxHotkey(string Name, ushort Key, PcMiraBoxHotkey.Modifiers With,
+    PcMiraBoxHotkey.Destination Target = PcMiraBoxHotkey.Destination.Windows)
 {
     [Flags]
     internal enum Modifiers { None = 0, Win = 1, Shift = 2, Ctrl = 4, Alt = 8 }
+
+    internal enum Destination { Windows, PreviousApp, Browser, Obs, WorkstationLock }
+
+    internal bool NeedsConfirmation => Target == Destination.WorkstationLock;
 
     private static readonly Dictionary<(ushort, Modifiers), PcMiraBoxHotkey> Supported = new PcMiraBoxHotkey[]
     {
         new("Win+Shift+S", 0x53, Modifiers.Win | Modifiers.Shift),
         new("Win+Shift+R", 0x52, Modifiers.Win | Modifiers.Shift),
-        new("Win+V", 0x56, Modifiers.Win, ReturnToApp: true),
+        new("Win+V", 0x56, Modifiers.Win, Destination.PreviousApp),
         new("Win+E", 0x45, Modifiers.Win),
         new("Ctrl+Shift+Esc", 0x1b, Modifiers.Ctrl | Modifiers.Shift),
         new("Win+S", 0x53, Modifiers.Win),
         new("Win+R", 0x52, Modifiers.Win),
         new("Win+A", 0x41, Modifiers.Win),
-        new("Win+Z", 0x5a, Modifiers.Win, ReturnToApp: true),
+        new("Win+Z", 0x5a, Modifiers.Win, Destination.PreviousApp),
         new("Win+Tab", 0x09, Modifiers.Win),
-        new("Win+.", 0xbe, Modifiers.Win, ReturnToApp: true),
-        new("Win+H", 0x48, Modifiers.Win, ReturnToApp: true)
-    }.ToDictionary(key => (key.Key, key.With));
+        new("Win+.", 0xbe, Modifiers.Win, Destination.PreviousApp),
+        new("Win+H", 0x48, Modifiers.Win, Destination.PreviousApp),
+        new("PC 잠금 (Win+L)", 0x4c, Modifiers.Win, Destination.WorkstationLock),
+        new("Enter", 0x0d, Modifiers.None, Destination.Browser),
+        new("Esc", 0x1b, Modifiers.None, Destination.Browser),
+        new("Page Up", 0x21, Modifiers.None, Destination.Browser),
+        new("Page Down", 0x22, Modifiers.None, Destination.Browser),
+        new("Ctrl+R", 0x52, Modifiers.Ctrl, Destination.Browser)
+    }.Concat(Enumerable.Range(1, 8).Select(number => new PcMiraBoxHotkey($"Ctrl+Alt+Shift+F{number}",
+        (ushort)(0x6f + number), Modifiers.Ctrl | Modifiers.Alt | Modifiers.Shift, Destination.Obs)))
+        .ToDictionary(key => (key.Key, key.With));
+
+    internal ushort[] InputKeys()
+    {
+        var keys = new List<ushort>(5);
+        if (With.HasFlag(Modifiers.Win)) keys.Add(0x5b);
+        if (With.HasFlag(Modifiers.Ctrl)) keys.Add(0xa2);
+        if (With.HasFlag(Modifiers.Alt)) keys.Add(0xa4);
+        if (With.HasFlag(Modifiers.Shift)) keys.Add(0xa0);
+        keys.Add(Key);
+        return keys.ToArray();
+    }
 
     internal static PcMiraBoxHotkey? Read(JsonElement settings)
     {
@@ -109,22 +135,59 @@ internal sealed class PcMiraBoxHotkeyTarget : IDisposable
 
     private void Remember(nint window)
     {
-        if (!Usable(window)) return;
-        GetWindowThreadProcessId(window, out var process);
-        if (process != 0) previous = (window, process);
+        if (ApplicationWindow(window, out var process)) previous = (window, process);
     }
 
-    private bool Usable(nint window) => window != 0 && window != source?.Handle && window != GetShellWindow() &&
-        IsWindowVisible(window) && !IsIconic(window);
+    private static bool ApplicationWindow(nint window, out uint process)
+    {
+        process = 0;
+        return window != 0 && window != GetShellWindow() && IsWindowVisible(window) && !IsIconic(window) &&
+            GetWindowThreadProcessId(window, out process) != 0 && process != 0 && process != (uint)Environment.ProcessId;
+    }
+
+    private static bool IsBrowser(uint id)
+    {
+        try
+        {
+            using var process = Process.GetProcessById((int)id);
+            return process.ProcessName.ToLowerInvariant() is "chrome" or "msedge" or "firefox" or "brave" or "opera"
+                or "vivaldi" or "arc" or "aside";
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception) { return false; }
+    }
+
+    private bool FocusApplication(bool browser)
+    {
+        if (ApplicationWindow(GetForegroundWindow(), out var active)) return !browser || IsBrowser(active);
+        var (window, process) = previous;
+        return ApplicationWindow(window, out var actual) && actual == process && (!browser || IsBrowser(actual)) &&
+            SetForegroundWindow(window) && GetForegroundWindow() == window;
+    }
+
+    private static bool ObsIsRunning()
+    {
+        using var current = Process.GetCurrentProcess();
+        var instances = Process.GetProcessesByName("obs64");
+        try { return instances.Any(process => process.SessionId == current.SessionId && !process.HasExited); }
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception) { return false; }
+        finally
+        {
+            foreach (var process in instances) process.Dispose();
+        }
+    }
 
     internal string Run(PcMiraBoxHotkey key)
     {
         if (source == null || source.IsDisposed) return "MiraBox 위젯 창을 확인해 주세요.";
-        if (key.ReturnToApp && !Usable(GetForegroundWindow()))
+        switch (key.Target)
         {
-            var window = previous.Window;
-            if (!Usable(window) || GetWindowThreadProcessId(window, out var process) == 0 || process != previous.Process ||
-                !SetForegroundWindow(window) || GetForegroundWindow() != window)
+            case PcMiraBoxHotkey.Destination.WorkstationLock:
+                return LockWorkStation() ? "Windows에 PC 잠금을 요청했습니다." : "Windows가 PC 잠금 요청을 받지 못했습니다.";
+            case PcMiraBoxHotkey.Destination.Obs when !ObsIsRunning():
+                return "OBS Studio를 실행한 뒤 이 키를 눌러 주세요.";
+            case PcMiraBoxHotkey.Destination.Browser when !FocusApplication(browser: true):
+                return "조작할 브라우저 창을 선택한 뒤 이 키를 눌러 주세요.";
+            case PcMiraBoxHotkey.Destination.PreviousApp when !FocusApplication(browser: false):
                 return "먼저 사용할 앱이나 입력칸을 선택한 뒤 이 키를 눌러 주세요.";
         }
         if (!Send(key)) return "Windows 단축키를 전달하지 못했습니다. 누른 보조 키를 놓고 다시 시도해 주세요.";
@@ -140,20 +203,15 @@ internal sealed class PcMiraBoxHotkeyTarget : IDisposable
 
     private static bool Send(PcMiraBoxHotkey key)
     {
-        const ushort win = 0x5b, shift = 0xa0, ctrl = 0xa2;
         if (new[] { 0x5b, 0x5c, 0x10, 0x11, 0x12, (int)key.Key }.Any(vk => GetAsyncKeyState(vk) < 0)) return false;
-        var keys = new List<ushort>(4);
-        if (key.With.HasFlag(PcMiraBoxHotkey.Modifiers.Win)) keys.Add(win);
-        if (key.With.HasFlag(PcMiraBoxHotkey.Modifiers.Ctrl)) keys.Add(ctrl);
-        if (key.With.HasFlag(PcMiraBoxHotkey.Modifiers.Shift)) keys.Add(shift);
-        keys.Add(key.Key);
-        var input = keys.Select(k => Keyboard(k, false)).Concat(keys.AsEnumerable().Reverse().Select(k => Keyboard(k, true))).ToArray();
+        var keys = key.InputKeys();
+        var input = keys.Select(k => Keyboard(k, false)).Concat(keys.Reverse().Select(k => Keyboard(k, true))).ToArray();
         var size = Marshal.SizeOf<Input>();
         var sent = SendInput((uint)input.Length, input, size);
         if (sent == input.Length) return true;
         if (sent != 0)
         {
-            var release = keys.Take((int)Math.Min(sent, (uint)keys.Count)).Reverse().Select(k => Keyboard(k, true)).ToArray();
+            var release = keys.Take((int)Math.Min(sent, (uint)keys.Length)).Reverse().Select(k => Keyboard(k, true)).ToArray();
             SendInput((uint)release.Length, release, size);
         }
         return false;
@@ -182,6 +240,7 @@ internal sealed class PcMiraBoxHotkeyTarget : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct MouseInput { internal int X, Y; internal uint Data, Flags, Time; internal nuint Extra; }
 
+    [DllImport("user32.dll")] private static extern bool LockWorkStation();
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern nint GetShellWindow();
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);

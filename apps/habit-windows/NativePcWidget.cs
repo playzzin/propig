@@ -100,6 +100,9 @@ internal sealed class NativePcWidget : IDisposable
             miraPreferences.SetMonitor(monitor == "default" ? null : monitor);
             return "실행 모니터 설정을 저장했습니다.";
         }
+        if (target?.Split('/') is ["mira-volume", var volumeVersion, var volumeSlot, var operation] &&
+            PcWidgetWindows.ValidKey(volumeVersion, volumeSlot, out var volumeLayout, out var volumeIndex))
+            return await localMiraBox.PressLocalVolume(volumeLayout, volumeIndex, operation, current);
         if (target?.Split('/') is ["mira-key", var version, var slot] && PcWidgetWindows.ValidKey(version, slot, out var layout, out var index))
             return await pcWidgets.PressLocalMiraKey(localMiraBox, owner, layout, index,
                 current, miraMonitors, miraPreferences.Read().MonitorId);

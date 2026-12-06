@@ -3,6 +3,24 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+static async Task CheckMiraBoxFixtures(string directory)
+{
+    CheckLayout(directory);
+    await MiraBoxN4Checks.Run(Directory.CreateDirectory(Path.Combine(directory, "n4")).FullName);
+    CheckLocalDeck(Directory.CreateDirectory(Path.Combine(directory, "local")).FullName);
+    CheckMiraBrowsing(Directory.CreateDirectory(Path.Combine(directory, "mira-browsing")).FullName);
+    await MiraBoxStage3Checks.Run(Directory.CreateDirectory(Path.Combine(directory, "mira-stage3")).FullName);
+    await MiraBoxSpecialChecks.Run(Directory.CreateDirectory(Path.Combine(directory, "mira-special")).FullName);
+}
+
+if (args is ["--mirabox-fixtures"])
+{
+    var miraFixture = Directory.CreateTempSubdirectory("propig-mirabox-");
+    try { await CheckMiraBoxFixtures(miraFixture.FullName); }
+    finally { miraFixture.Delete(recursive: true); }
+    return;
+}
+
 if (args is ["--mirabox-hotkeys"])
 {
     var shortcutFixture = Directory.CreateTempSubdirectory("mirabox-shortcut-");
@@ -224,8 +242,8 @@ static void CheckLocalDeck(string root)
     Run(7);
     online = false;
     Run(7);
-    Check(requests.Count == count && reader.ReadLocal() is { HasPage: true, Online: false, LayoutId: null },
-        "Unconfirmed and disconnected devices cannot launch one-click actions.");
+    Check(requests.Count == count + 2 && reader.ReadLocal() is { HasPage: true, Online: false, LayoutId: > 0 },
+        "Known local profiles continue to launch in virtual mode with unknown or disconnected USB hardware.");
 }
 
 static void CheckMiraBrowsing(string root)
@@ -673,12 +691,7 @@ if (args.Contains("--temperature-live"))
 var fixture = Directory.CreateTempSubdirectory("propig-widget-check-");
 try
 {
-    CheckLayout(fixture.FullName);
-    await MiraBoxN4Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "n4")).FullName);
-    CheckLocalDeck(Directory.CreateDirectory(Path.Combine(fixture.FullName, "local")).FullName);
-    CheckMiraBrowsing(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-browsing")).FullName);
-    await MiraBoxStage3Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-stage3")).FullName);
-    await MiraBoxSpecialChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-special")).FullName);
+    await CheckMiraBoxFixtures(fixture.FullName);
     ClaudeUsageChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "claude-history")).FullName);
     await ClaudeStatusRelayChecks.Run();
     await CheckProviders(fixture.FullName);
