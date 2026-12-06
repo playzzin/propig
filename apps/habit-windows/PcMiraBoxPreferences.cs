@@ -10,7 +10,7 @@ internal sealed class PcMiraBoxPreferences
     public Dictionary<string, PcMiraBoxPin>? PinnedScenes { get; set; }
 }
 
-internal sealed record PcMiraBoxPin(string Profile, string Page, Guid Revision);
+internal sealed record PcMiraBoxPin(string Profile, string Page, Guid Revision, bool Virtual = false);
 
 internal sealed class PcMiraBoxPreferenceStore(string directory, string account, MiraBoxFamily family = MiraBoxFamily.XL)
 {

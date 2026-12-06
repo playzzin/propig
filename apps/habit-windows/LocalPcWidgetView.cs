@@ -283,7 +283,8 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         var previousPage = deck?.Selected;
         deck = readMira?.Invoke() ?? miraReader!.ReadLocal();
         if (previousPage != deck.Selected && miraFeedbackTimer?.IsEnabled == true) ClearMiraFeedback();
-        var deviceStatus = deck.Online switch { true => "기기 연결됨", false => "기기 연결 끊김", _ => "기기 연결 미확인" };
+        var deviceStatus = deck.Online == true ? "기기 연결됨" : deck.HasPage ? "가상 모드"
+            : deck.Online == false ? "기기 연결 끊김" : "기기 연결 미확인";
         measured.Text = deviceStatus + " · " + Stamp(DateTimeOffset.FromUnixTimeMilliseconds(deck.UpdatedAt));
         measured.ToolTip = measured.Text;
         // Timestamps and refreshed one-use switch offers do not move keyboard focus.
@@ -304,7 +305,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
 
     private async Task ChoosePage(string profile, string page)
     {
-        if (deck?.Settings?.SyncDevice != true) { await Run($"mira-view/{profile}/{page}"); return; }
+        if (deck?.Settings?.SyncDevice != true || deck.Online != true) { await Run($"mira-view/{profile}/{page}"); return; }
         if (deck.SyncRevision is not { } token || IsRunning) return;
         pendingProfile = profile;
         RenderMira();

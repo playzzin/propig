@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -81,7 +82,7 @@ internal sealed partial class LocalPcWidgetView
         if (config is { MonitorId: not null, EffectiveMonitorId: null }) normal = PcMiraBoxMonitor.Disconnected;
         if (canRun?.Invoke() != true) normal = "Windows 동작을 사용하려면 기존 계정으로 연결해 주세요.";
         var disconnected = deck.Online == false && placement?.IsVisible("connection") != false;
-        if (disconnected) normal = "기기 연결 끊김 · USB 연결을 확인하세요.";
+        if (disconnected && !deck.HasPage) normal = "기기 연결 끊김 · USB 연결을 확인하세요.";
         skin.DevicePanel.Visibility = disconnected && canRun?.Invoke() == true ? Visibility.Visible : Visibility.Collapsed;
         skin.DevicePanel.IsEnabled = !IsRunning;
         skin.Footer.Text = (IsRunning || miraFeedbackTimer?.IsEnabled == true) && result.Text.Length > 0 ? result.Text : normal;
@@ -130,7 +131,7 @@ internal sealed partial class LocalPcWidgetView
         miraAnimations.Clear();
         foreach (var row in new Panel[] { skin.Profiles, skin.ProfileArrows, skin.Pages, skin.Keys, skin.Knobs, skin.Monitors, skin.MonitorArrows })
             row.Children.Clear();
-        var canSelect = deck.Settings is { } config && (!config.SyncDevice || deck.SyncRevision != null);
+        var canSelect = deck.Settings is { } config && (!config.SyncDevice || deck.Online != true || deck.SyncRevision != null);
         RenderProfiles(canSelect);
         RenderPages(canSelect);
         RenderKeys();
@@ -193,7 +194,7 @@ internal sealed partial class LocalPcWidgetView
             var device = profile.Id == current.DeviceActive?.ProfileId;
             var title = profile.Title ?? $"프로필 {i + 1}";
             var name = title + (selected ? " · 선택됨" : "") + (device ? " · 기기 활성" : "");
-            var button = skin!.Chip(title, name, () => current.Settings?.SyncDevice == true && device ? Run("mira-follow") :
+            var button = skin!.Chip(title, name, () => current.Settings?.SyncDevice == true && current.Online == true && device ? Run("mira-follow") :
                 ChoosePage(profile.Id, selected ? current.Selected!.PageId : profile.PreferredPageId), id: profile.Id);
             button.Margin = new Thickness(0, 0, 3, 0);
             button.IsEnabled = canSelect;
@@ -298,12 +299,11 @@ internal sealed partial class LocalPcWidgetView
                 "local-target-unavailable" => PcMiraBoxDevice.Reader.LocalTargetUnavailable,
                 PcMiraBoxSpecial.Missing or PcMiraBoxSpecial.Invalid or PcMiraBoxSpecial.Unresponsive => PcMiraBoxSpecial.Explain(key.UnavailableReason),
                 _ when key.Mode == "hardware" => "실물 MiraBox에서 실행할 수 있습니다.",
-                _ when current.Online != true => $"{skin.DeckTitle.Text} 연결을 확인해 주세요.",
                 _ when current.LayoutId == null => PcMiraBoxDevice.Reader.FollowToRun,
                 _ when key.Kind == "GitHub" && title.StartsWith("PR", StringComparison.Ordinal) => current.Status?.GitHub,
                 _ => null
             };
-            var runnable = current.Online == true && current.LayoutId.HasValue && key.Mode != "hardware";
+            var runnable = current.LayoutId.HasValue && key.Mode != "hardware";
             var button = new Button { Style = (Style)skin!.Resources["Tile"], IsEnabled = runnable, Content = KeyFace(key, title, state),
                 ToolTip = string.Join(" · ", new[] { name, key.Group, state ?? key.Detail, hint }.Where(value => value != null)) };
             ToolTipService.SetShowOnDisabled(button, true);
@@ -325,7 +325,7 @@ internal sealed partial class LocalPcWidgetView
             var slot = PcMiraBoxModel.N4Keys + i;
             var key = keys.GetValueOrDefault(slot);
             var label = $"노브 {i + 1}";
-            var title = key?.Title ?? (key == null ? "비어 있음" : key.Kind);
+            var title = key?.Knob == MiraBoxKnob.Volume ? "시스템 볼륨" : key?.Title ?? (key == null ? "비어 있음" : key.Kind);
             var help = $"{label} · {title}" + (key == null ? "" : " · 기기에서 조작");
             var picture = ReadKeyPng(key?.Art);
             var dial = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11),
@@ -339,13 +339,55 @@ internal sealed partial class LocalPcWidgetView
             labels.Children.Add(MiraBoxSkin.Caption(label, 11));
             if (key != null && title != key.Kind) labels.Children.Add(MiraBoxSkin.Caption(title, 10));
             body.Children.Add(labels);
+            var controls = key == null || key.Mode == "hardware" ? null : KnobControls(current, key, title);
             var plate = new Border { Margin = new Thickness(2.5), CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1), BorderBrush = MiraBoxSkin.Paint(112, 148, 182, 98), Background = (Brush)skin.Resources["TileSurface"],
-                Child = body, ToolTip = help, ClipToBounds = true };
-            AutomationProperties.SetName(plate, help);
+                Child = controls ?? body, ToolTip = controls == null ? help : title, ClipToBounds = true };
+            AutomationProperties.SetName(plate, controls == null ? help : $"{label} · {title}");
             AutomationProperties.SetAutomationId(plate, $"mira-knob-{i}");
             skin.Knobs.Children.Add(plate);
         }
+    }
+
+    private FrameworkElement? KnobControls(PcLocalMiraBox current, PcLocalMiraKey key, string title)
+    {
+        if (current.LayoutId is not long layout) return null;
+        var buttons = new UniformGrid { Rows = 1, Margin = new Thickness(2, 0, 2, 0) };
+        void Add(string glyph, string operation, string name, Func<Task> run)
+        {
+            var id = $"mira-knob-{key.Index}-{operation}";
+            var button = skin!.Chip(glyph, name, run, id: id);
+            button.Margin = new Thickness(1, 0, 1, 0);
+            commands.Add(button);
+            miraControls[id] = button;
+            buttons.Children.Add(button);
+        }
+
+        if (key.Knob == MiraBoxKnob.Volume)
+        {
+            Add("−", "down", "시스템 볼륨 낮추기", () => Run($"mira-volume/{layout}/{key.Index}/down", title));
+            Add("음소거", "mute", "시스템 음소거 전환", () => Run($"mira-volume/{layout}/{key.Index}/mute", title));
+            Add("+", "up", "시스템 볼륨 높이기", () => Run($"mira-volume/{layout}/{key.Index}/up", title));
+        }
+        else if (key.Knob == MiraBoxKnob.Scene && current.Profiles.Length > 1 &&
+            (current.Online != true || current.Settings?.SyncDevice != true || current.SyncRevision != null))
+        {
+            var profiles = current.Profiles;
+            var selected = Array.FindIndex(profiles, profile => profile.Id == current.Selected?.ProfileId);
+            if (selected < 0) return null;
+            var previous = profiles[(selected + profiles.Length - 1) % profiles.Length];
+            var next = profiles[(selected + 1) % profiles.Length];
+            Add("‹", "previous", $"이전 장면 · {previous.Title}", () => ChoosePage(previous.Id, previous.PreferredPageId));
+            Add("›", "next", $"다음 장면 · {next.Title}", () => ChoosePage(next.Id, next.PreferredPageId));
+        }
+        else return null;
+
+        var panel = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        var caption = MiraBoxSkin.Caption(title, 10);
+        DockPanel.SetDock(caption, Dock.Top);
+        panel.Children.Add(caption);
+        panel.Children.Add(buttons);
+        return panel;
     }
 
     private Grid KeyFace(PcLocalMiraKey key, string title, string? state)

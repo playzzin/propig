@@ -1364,12 +1364,12 @@ internal static partial class WidgetSessionChecks
             var deviceSkin = Visuals<MiraBoxSkin>(local).Single();
             deviceOnline = false;
             local.Refresh();
-            Check(deviceSkin.DevicePanel.IsVisible && deviceSkin.DevicePanel.IsEnabled && deviceSkin.Footer.Text.Contains("기기 연결 끊김"),
-                "A confirmed disconnect should show the Stream Dock control panel beside the native status.");
+            Check(deviceSkin.DevicePanel.IsVisible && deviceSkin.DevicePanel.IsEnabled && deviceSkin.StatusText.Text == "가상 모드",
+                "A saved deck keeps its virtual controls and offers to open Stream Dock while disconnected.");
             deviceOnline = null;
             local.Refresh();
-            Check(!deviceSkin.DevicePanel.IsVisible && !deviceSkin.Footer.Text.Contains("기기 연결 끊김"),
-                "Unknown device presence must not be presented as a disconnect.");
+            Check(!deviceSkin.DevicePanel.IsVisible && deviceSkin.StatusText.Text == "가상 모드",
+                "A saved deck remains usable when hardware presence is unknown.");
             deviceOnline = true;
             local.Refresh();
             window.UpdateLayout();
