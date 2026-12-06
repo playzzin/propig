@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 개인정보처리방침 초안(/propig/privacy) 브라우저 검사. Chromium 1440px·390px에서 초안 표시, 가로 넘침,
+// 개인정보처리방침(/propig/privacy) 브라우저 검사. Chromium 1440px·390px에서 초안 표시(운영자 값이 빌 때만), 가로 넘침,
 // #content-area 스크롤, 키보드 포커스 윤곽, axe WCAG 2.1 A/AA(대비 포함)를 확인하고 전체 화면을 찍는다.
 // 외부·에뮬레이터 요청은 모두 막는다.
 //
@@ -38,13 +38,21 @@ try {
     await page.locator('#privacy-title').waitFor();
     const label = `${width}px`;
 
+    // 운영자 값이 비어 있을 때(‘[오너 입력]’)만 초안이다. 초안이면 제목 위에 표시하고, 다 채우면 표시도 대괄호도 없어야 한다.
     const draft = page.locator('[data-privacy-draft="true"]');
-    assert.ok(await draft.isVisible(), `${label}: draft notice visible`);
-    assert.match(await draft.innerText(), /초안 — 공개 전 오너 검토 필요/);
-    assert.ok(await draft.evaluate(node => {
-      const title = document.getElementById('privacy-title');
-      return node.getBoundingClientRect().top < title.getBoundingClientRect().top;
-    }), `${label}: draft notice is above the title`);
+    const article = await page.locator('article').innerText();
+    const isDraft = article.includes('[오너 입력]');
+    if (isDraft) {
+      assert.ok(await draft.isVisible(), `${label}: draft notice visible`);
+      assert.match(await draft.innerText(), /초안 — 공개 전 오너 검토 필요/);
+      assert.ok(await draft.evaluate(node => {
+        const title = document.getElementById('privacy-title');
+        return node.getBoundingClientRect().top < title.getBoundingClientRect().top;
+      }), `${label}: draft notice is above the title`);
+    } else {
+      assert.equal(await draft.count(), 0, `${label}: no draft notice once owner values are filled`);
+      assert.doesNotMatch(article, /\[[^\]]*(오너|확인)[^\]]*\]/, `${label}: no owner brackets left`);
+    }
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 1, `${label}: page scrolls horizontally by ${overflow}px`);
@@ -87,7 +95,7 @@ try {
     await page.setViewportSize({ width, height: Math.min(Math.max(full, height), 16_000) });
     await page.waitForTimeout(200);
     await page.screenshot({ path: join(out, `privacy-${width}.png`), fullPage: true });
-    results.push(`${label}: draft notice on top, no overflow, scrolls, ${seen.size} focus stops with outline, axe AA clean`);
+    results.push(`${label}: ${isDraft ? 'draft notice on top' : 'final, no owner brackets'}, no overflow, scrolls, ${seen.size} focus stops with outline, axe AA clean`);
     await context.close();
   }
 } finally {
