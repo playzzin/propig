@@ -196,6 +196,8 @@ firebase deploy --only firestore:rules --project propig-63524
    Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $windowsPackageDirectory 'ProPig-Habits-x64.msix')
    ```
 
+   Windows SDK가 없는 PC에서는 Actions에서 만든다. `main`에서 `Habit store packages`를 수동 실행한다. `windows_store_version`에 새 버전(예: `1.4.25.0`)을 넣고 `windows_verification_only`를 켠다. 그러면 Store 이름(저장소 변수가 비어 있으면 `heddun.ProPig`와 제품의 Publisher)으로 만든 `propig-windows-store-msix-<버전>` 아티팩트가 나온다. 버전 입력은 `main`에서만 받는다.
+
 4. MakeAppx로 후보 MSIX를 격리 폴더에 풀어 `AppxManifest.xml`의 이름·Publisher·버전·x64·한국어 표시 이름을 대조한다. 실행 파일, `WidgetWeb`의 메모·할 일 페이지와 정적 자산, 시작 작업과 `propig-widgets:` 등록을 확인한다. 커밋, 파일 SHA-256과 대응하는 설치본 기록을 저장한다. Windows App Certification Kit를 실행한 경우 결과도 기록한다.
 5. Store 제출 파일은 Partner Center가 수락한 MSIX를 사용한다. Microsoft Store가 배포본에 서명한다. 로컬 인증서 테스트는 격리 테스트 설치본에서 수행한다. 실제 업그레이드는 같은 패키지 패밀리의 Store 서명 이전 버전과 A10a의 Store 후보로 확인한다. `Get-AppxPackage -Name heddun.ProPig`으로 설치된 버전, Publisher, 패밀리, `SignatureKind`를 기록한다. [Microsoft Store 서명과 검증](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist#signing)
 
