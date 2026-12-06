@@ -1,6 +1,5 @@
+// 그뚠뎃이 WebView2로 띄우는 화면. 예전 메인 창 주소(/propig/desktop, /habit-tracker/desktop)는 메인 화면으로 넘기므로 빠졌다.
 const desktopPaths = new Set([
-  '/habit-tracker/desktop',
-  '/propig/desktop',
   '/propig/desktop/memo',
   '/propig/desktop/todo',
   '/propig/desktop/pc-widgets',
