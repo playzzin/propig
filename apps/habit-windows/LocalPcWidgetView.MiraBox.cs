@@ -306,6 +306,7 @@ internal sealed partial class LocalPcWidgetView
             var runnable = current.Online == true && current.LayoutId.HasValue && key.Mode != "hardware";
             var button = new Button { Style = (Style)skin!.Resources["Tile"], IsEnabled = runnable, Content = KeyFace(key, title, state),
                 ToolTip = string.Join(" · ", new[] { name, key.Group, state ?? key.Detail, hint }.Where(value => value != null)) };
+            ToolTipService.SetShowOnDisabled(button, true);
             AutomationProperties.SetAutomationId(button, $"mira-key-{index}");
             AutomationProperties.SetName(button, state == null ? name : name + " · " + state);
             AutomationProperties.SetHelpText(button, hint ?? state ?? title);
