@@ -27,7 +27,7 @@ const OPERATOR = {
   /** 고충 처리 부서 연락처 */
   grievanceContact: '전자우편 playzzin@gmail.com' as string | null,
   /** 시행일. 오너 결정: 운영에 올리는 날(A3 병합일)로, A3 직전에 넣는다. */
-  effectiveDate: null as string | null,
+  effectiveDate: '2026년 12월 6일' as string | null,
 };
 
 /** 운영자 값이 하나라도 비어 있으면 아직 효력이 없는 초안이다. */
