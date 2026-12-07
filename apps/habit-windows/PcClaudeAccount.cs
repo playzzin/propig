@@ -25,10 +25,20 @@ internal static class PcClaudeAccount
             ? login.ValueKind switch { JsonValueKind.True => "connected", JsonValueKind.False => "signed-out", _ => "unavailable" }
             : "unavailable";
 
-    internal static async Task<string> Read(CancellationToken cancel)
+    internal sealed record Login(string Status, string? Plan = null);
+
+    internal static Login ParseAccount(JsonElement value)
+    {
+        var status = ParseLogin(value);
+        return new(status, status == "connected" ? PcUsagePlans.Claude(value) : null);
+    }
+
+    internal static async Task<string> Read(CancellationToken cancel) => (await ReadAccount(cancel).ConfigureAwait(false)).Status;
+
+    internal static async Task<Login> ReadAccount(CancellationToken cancel)
     {
         var start = FindCli();
-        if (start == null) return "unavailable";
+        if (start == null) return new("unavailable");
         start.UseShellExecute = false;
         start.CreateNoWindow = true;
         start.WorkingDirectory = Environment.SystemDirectory;
@@ -40,20 +50,20 @@ internal static class PcClaudeAccount
         Task? drainError = null;
         try
         {
-            if (!process.Start()) return "unavailable";
+            if (!process.Start()) return new("unavailable");
             process.StandardInput.Close();
             drainError = process.StandardError.BaseStream.CopyToAsync(Stream.Null, deadline.Token);
             var buffer = new byte[16 * 1024];
             var count = await process.StandardOutput.BaseStream.ReadAtLeastAsync(buffer, buffer.Length,
                 throwOnEndOfStream: false, cancellationToken: deadline.Token).ConfigureAwait(false);
-            if (count == buffer.Length) return "unavailable";
+            if (count == buffer.Length) return new("unavailable");
             using var json = JsonDocument.Parse(buffer.AsMemory(0, count), new JsonDocumentOptions { MaxDepth = 8 });
             await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
             // Some CLI versions exit non-zero for a signed-out account and still return valid status JSON.
-            return ParseLogin(json.RootElement);
+            return ParseAccount(json.RootElement);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or
-            OperationCanceledException or Win32Exception or JsonException) { return "unavailable"; }
+            OperationCanceledException or Win32Exception or JsonException) { return new("unavailable"); }
         finally
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }

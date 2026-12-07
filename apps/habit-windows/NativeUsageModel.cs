@@ -5,7 +5,9 @@ namespace ProPig.Habits;
 internal static class NativeUsageModel
 {
     internal static readonly (string Id, string Name, string Note)[] Providers =
-        [("codex", "Codex", "계정 한도"), ("claude", "Claude Code", "계정 한도"), ("antigravity", "Antigravity", "Gemini 모델 그룹")];
+        [("codex", "Codex · GPT", "ChatGPT 계정의 Codex 한도"),
+            ("claude", "Claude Code", "Claude Code 계정 한도"),
+            ("antigravity", "Gemini · Antigravity", "Antigravity의 Gemini 모델 그룹 한도")];
 
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
     // Older readings are dimmed with their age; after six hours they are no longer shown as limits.
@@ -19,22 +21,22 @@ internal static class NativeUsageModel
     {
         if (provider == null) return null;
         if (provider.Id == "claude" && provider.AuthStatus == "signed-out")
-            return provider with { Status = "LOGIN", Short = null, Weekly = null, ShortReset = null, WeeklyReset = null, Limits = null };
+            return provider with { Status = "LOGIN", Plan = null, Short = null, Weekly = null, ShortReset = null, WeeklyReset = null, Limits = null };
         if (provider.Status is not ("OK" or "NONE")) return provider;
         var observed = Time(provider.MeasuredAt);
         if (observed is { } measured && (now - measured > MaxAge || measured > now.AddMinutes(1)))
             return provider with { Status = "STALE", MeasuredAt = measured > now.AddMinutes(1) ? null : provider.MeasuredAt,
                 Short = null, Weekly = null, ShortReset = null, WeeklyReset = null, Limits = null };
         if (provider.Status == "NONE") return provider;
-        // A window whose reset passed has reset: it is shown as unused (and marked) until the next reading.
+        // Preserve the last known measurement but only show its reset state until a new reading.
         var shortExpired = Time(provider.ShortReset) <= now;
         var weeklyExpired = Time(provider.WeeklyReset) <= now;
         return provider with
         {
-            Short = shortExpired ? 100 : provider.Short, ShortReset = shortExpired ? null : provider.ShortReset,
-            Weekly = weeklyExpired ? 100 : provider.Weekly, WeeklyReset = weeklyExpired ? null : provider.WeeklyReset,
+            Short = shortExpired ? null : provider.Short, ShortReset = shortExpired ? null : provider.ShortReset,
+            Weekly = weeklyExpired ? null : provider.Weekly, WeeklyReset = weeklyExpired ? null : provider.WeeklyReset,
             Limits = Windows(provider).Select(limit => Time(limit.ResetsAt) <= now
-                ? limit with { Remaining = 100, ResetsAt = null, Eta = null, Expired = true } : limit).ToArray()
+                ? limit with { Eta = null, Expired = true } : limit).ToArray()
         };
     }
 
@@ -55,7 +57,8 @@ internal static class NativeUsageModel
             300 => "5시간",
             10080 => limit.Model == null && providerId == "claude" ? "7일" : "주간",
             int m and > 0 when m % 1440 == 0 => $"{m / 1440}일",
-            int m and > 0 => $"{Math.Max(1, m / 60)}시간",
+            int m and > 0 when m % 60 == 0 => $"{m / 60}시간",
+            int m and > 0 => m < 60 ? $"{m}분" : $"{m / 60}시간 {m % 60}분",
             _ => limit.Id
         };
         return (limit.Model == null ? span : limit.Model + " " + span) + " 잔여";
@@ -133,6 +136,7 @@ internal static class NativeUsageModel
         "log" => "이 PC의 Codex 기록",
         null when provider?.Id == "claude" => "Claude Code 상태줄에서 수집",
         "statusline" when provider?.Id == "claude" => "Claude Code 상태줄에서 수집",
+        "statusline" => "Antigravity CLI 상태줄에서 수집",
         _ => ""
     };
 
