@@ -425,10 +425,16 @@ internal static partial class WidgetSessionChecks
 
         var upgrade = new DesktopLayout();
         upgrade.SetOpen("dock", null, true);
+        upgrade.SetOpen("dock", "first", true);
         upgrade.SetOpen("calendar", null, true);
         upgrade.Placements["clock"] = new() { Width = 560, Height = 292 };
         upgrade.Placements["calendar"] = new() { HiddenParts = ["weekends"] };
+        upgrade.Placements["dock"] = new() { Width = 300 };
+        upgrade.SetRemotePlacement("first", "dock", new() { Width = 400 });
         upgrade.MergeLegacyClockLayout();
+        Check(upgrade.RemoveRetiredWindows() && !upgrade.RemoveRetiredWindows() &&
+            !upgrade.OpenWidgets["first"].Contains("dock") && upgrade.FindPlacement("first", "dock") == null,
+            "Retiring the shortcut dock removes saved windows and placements from local and account layouts.");
         Check(upgrade.GuestWidgets.SetEquals(["clock"]) &&
             upgrade.Placement("clock") is { Width: 560, Height: 623 } combined && !combined.IsVisible("weekends"),
             "An old clock preset gains room for the calendar and keeps the saved calendar options.");
