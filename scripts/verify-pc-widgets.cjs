@@ -2073,7 +2073,7 @@ async function checkResponsiveWidgets() {
     for (const [part, value] of [['cpu', /0%.*0 °C/], ['gpu', /39.5%/], ['memory', /25%/], ['network', /수신 10 Mbps.*송신 0 Mbps/]]) {
       assert.match(await summary(part).textContent(), value);
       const box = await summary(part).boundingBox();
-      assert(box && box.y + box.height < 274, part + ' appears in the first compact screen');
+      assert(box && box.y + box.height < 274, `${part} bottom is ${box ? box.y + box.height : 'hidden'} in a 274px window`);
     }
     const commit = page.locator('[data-widget-part="commit"]');
     assert(await commit.getByRole('progressbar', { name: '커밋 메모리' }).isVisible());
