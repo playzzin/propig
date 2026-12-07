@@ -1,0 +1,258 @@
+.stage {
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  aspect-ratio: 1.42;
+  overflow: hidden;
+  border: 1px solid #3d6380;
+  border-radius: 15px;
+  background: #092442;
+  box-shadow: inset 0 0 0 4px #0e2a413b, 0 9px 24px #030e204d;
+}
+
+.backdrop, .figure, .actionFrame, .sleepFrame { position: absolute; inset: 0; }
+.backdrop {
+  background:
+    radial-gradient(circle, #b8ddfe5e 0.6px, transparent 1px) 2px 4px / 23px 23px,
+    radial-gradient(ellipse at 52% 63%, color-mix(in srgb, var(--scene-color), #0a2648 73%), #081a31 74%);
+}
+
+.backdrop::after {
+  position: absolute;
+  inset: 24% 9% 12%;
+  transform: rotate(-14deg);
+  border: 1px solid color-mix(in srgb, var(--scene-color), transparent 53%);
+  border-radius: 50%;
+  box-shadow: 0 0 15px #77c5ff28;
+  content: '';
+}
+
+.figure {
+  display: grid;
+  place-items: center;
+  padding: 11px 8px 9px;
+  transform-origin: 50% 78%;
+  animation: enter 680ms cubic-bezier(0.2, 0.85, 0.2, 1) both;
+}
+
+.figure img, .sleepFrame img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.figure img { object-fit: contain; filter: drop-shadow(0 8px 12px #030c1cc4); }
+.stage:is([data-stage-effect='room'], [data-stage-effect='seoul'], [data-stage-effect='nationwide'], [data-stage-effect='growth']) { border-color: #b47d4d; background: #4e2c20; }
+.stage:is([data-stage-effect='room'], [data-stage-effect='seoul'], [data-stage-effect='nationwide'], [data-stage-effect='growth'], [data-stage-effect='dream'], [data-stage-effect='contract'], [data-stage-effect='cash'], [data-stage-effect='wake']) .figure { padding: 0; transform-origin: 55% 54%; }
+.stage:is([data-stage-effect='room'], [data-stage-effect='seoul'], [data-stage-effect='nationwide'], [data-stage-effect='growth'], [data-stage-effect='dream'], [data-stage-effect='contract'], [data-stage-effect='cash'], [data-stage-effect='wake']) .figure img,
+.sleepFrame img { object-fit: cover; object-position: 50% 47%; filter: none; }
+.stage[data-stage-effect='room'] { --action-at: 400ms; }
+.stage[data-stage-effect='room'] .figure { transform-origin: 45% 63%; animation: deskPush 1620ms linear both; }
+.stage[data-stage-effect='seoul'] .figure { animation: firstOrder 1750ms cubic-bezier(0.16, 0.77, 0.27, 1) both; }
+.stage[data-stage-effect='nationwide'] { --action-at: 480ms; }
+.stage[data-stage-effect='nationwide'] .figure { transform-origin: 38% 65%; animation: showNationwide 3800ms linear both; }
+.stage[data-stage-effect='growth'] .figure { animation: growDesk 2350ms ease-out both; }
+.stage:is([data-stage-effect='dream'], [data-stage-effect='contract'], [data-stage-effect='cash']) { border-color: #887fb4; background: #231b4c; }
+.stage[data-stage-effect='dream'] .figure { animation: dreamLift 1450ms 1780ms ease-out both; }
+.actionFrame { pointer-events: none; animation: actionCut 140ms var(--action-at) ease-out both; }
+.stage:is([data-stage-effect='room'], [data-stage-effect='nationwide']) .backdrop {
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at var(--signal-x) 65%, #ffdfa4cf 0%, #eda95948 13%, transparent 27%);
+  mix-blend-mode: screen;
+}
+.stage[data-stage-effect='room'] .backdrop {
+  --signal-x: 42%;
+  opacity: 0.18;
+  animation: deskSignal 1500ms 260ms ease-out both;
+}
+.stage[data-stage-effect='nationwide'] .backdrop { --signal-x: 38%; opacity: 0; animation: powerOn 980ms var(--action-at) ease-out both; }
+.stage:is([data-stage-effect='room'], [data-stage-effect='nationwide']) .backdrop::after { display: none; }
+
+.stage[data-stage-effect='dream'] .backdrop {
+  z-index: 1;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  background: radial-gradient(ellipse at 75% 25%, #a383f595 0%, #7282ff36 21%, transparent 58%);
+  animation: dreamLight 2050ms 120ms ease-in-out both;
+}
+.stage[data-stage-effect='dream'] .backdrop::after { display: none; }
+
+.stage[data-stage-effect='wake'] { --action-at: 1320ms; border-color: #59738e; background: #182438; }
+.stage[data-stage-effect='wake'] .figure { transform-origin: 39% 43%; animation: wakeCut 970ms 1160ms linear both; }
+.stage[data-stage-effect='wake'] .backdrop {
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(145deg, transparent 40%, #060c1b30 70%, #060c1ba8);
+}
+.stage[data-stage-effect='wake'] .backdrop::after { display: none; }
+.sleepFrame {
+  z-index: 2;
+  pointer-events: none;
+  transform-origin: 41% 53%;
+  animation: deskDissolve 1400ms ease-in-out both;
+}
+
+.stage[data-stage-effect='contract'] { --action-at: 440ms; }
+.stage[data-stage-effect='contract'] .figure { transform-origin: 69% 61%; animation: celebrateDeal 1880ms linear both; }
+.stage[data-stage-effect='cash'] { --action-at: 530ms; }
+.stage[data-stage-effect='cash'] .figure { transform-origin: 50% 63%; animation: cashCloseup 2130ms linear both; }
+.stage[data-stage-effect='connect'] .figure { animation-name: rocketChair; animation-duration: 780ms; }
+.stage[data-stage-effect='story'] .figure { animation-name: turnPage; animation-duration: 790ms; }
+
+.smoke {
+  position: absolute;
+  z-index: 3;
+  inset: 40% auto auto 38.6%;
+  width: 34%;
+  height: auto;
+  aspect-ratio: 90 / 120;
+  translate: -54.4% -97.5%;
+  transform-origin: 54.4% 97.5%;
+  overflow: visible;
+  fill: none;
+  stroke: #e7ded9;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  filter: blur(1px);
+  pointer-events: none;
+  animation: smokeDrift 2530ms 1490ms ease-out both;
+}
+
+.smoke path + path { stroke-width: 1.8; opacity: 0.5; }
+.sigh {
+  position: absolute;
+  z-index: 3;
+  inset: 43% auto auto 15%;
+  color: #eeebe5;
+  font-size: clamp(13px, 5.5cqw, 23px);
+  font-weight: 750;
+  text-shadow: 0 2px 7px #07111d;
+  animation: sighOut 1910ms 1540ms ease-out both;
+}
+
+.stage .punchline {
+  position: absolute;
+  z-index: 3;
+  inset: auto 9px 9px auto;
+  padding: clamp(7px, 2.1cqw, 11px) clamp(9px, 3cqw, 15px);
+  border: 1px solid #a6b1bb;
+  border-radius: 9px;
+  background: #101b2bef;
+  box-shadow: 0 6px 13px #03071383;
+  color: #e6eaf0;
+  font-size: clamp(12px, 4.4cqw, 20px);
+  line-height: 1.27;
+  animation: endTitle 660ms 2070ms cubic-bezier(0.18, 0.67, 0.28, 1) both;
+}
+
+.punchline :is(span, strong) { display: block; }
+.punchline strong { color: #ffdb8c; font-weight: 900; }
+
+.reaction {
+  position: absolute;
+  z-index: 3;
+  inset: auto 8px 9px auto;
+  transform: rotate(-4deg);
+  padding: 5px 8px;
+  border: 1px solid #273a55;
+  border-radius: 8px 8px 2px 8px;
+  background: #fff0cd;
+  color: #14243c;
+  box-shadow: 2px 3px #091a30;
+  font-size: clamp(10px, 3cqw, 13px);
+  font-weight: 900;
+  white-space: nowrap;
+  animation: punchline 510ms 590ms cubic-bezier(0.2, 0.92, 0.35, 1) both;
+}
+.stage[data-stage-effect='dream'] .reaction { animation-delay: 1120ms; }
+.stage[data-stage-effect='nationwide'] .reaction { animation-delay: 760ms; }
+
+@keyframes enter {
+  from { opacity: 0; transform: translateY(9%) rotate(-6deg) scale(0.92); }
+  72% { transform: translateY(-2%) rotate(2deg) scale(1.025); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes deskPush {
+  from { transform: scale(1.045); }
+  23% { transform: translate(1%, -0.5%) scale(1.095); }
+  32% { transform: translate(-2%, 1.2%) rotate(-2.6deg) scale(1.14); }
+  51% { transform: rotate(1deg) scale(1.055); }
+  to { transform: scale(1.025); }
+}
+@keyframes actionCut { from { opacity: 1; } to { opacity: 0; } }
+@keyframes deskSignal {
+  0%, 100% { opacity: 0.18; }
+  33% { opacity: 0.9; }
+  54% { opacity: 0.42; }
+  66% { opacity: 0.68; }
+}
+@keyframes firstOrder {
+  from { opacity: 0.63; transform: scale(1.09) translateX(-2%); }
+  38% { opacity: 1; transform: scale(1.02); }
+  to { transform: scale(1.055) translateX(0.8%); }
+}
+@keyframes showNationwide {
+  from { transform: scale(1.08); }
+  12% { transform: translate(-1%, -1.2%) scale(1.15); }
+  15% { transform: translate(2%, 2%) rotate(3.5deg) scale(1.19); }
+  19% { transform: translate(-2%, -1%) rotate(-2.6deg) scale(1.15); }
+  23% { transform: translate(1.2%, 0.8%) rotate(1deg) scale(1.12); }
+  32% { transform: scale(1.09); animation-timing-function: ease-out; }
+  to { transform: none; }
+}
+@keyframes powerOn { from, to { opacity: 0; } 30% { opacity: 0.77; } }
+@keyframes growDesk { from { opacity: 0.65; transform: scale(1.1) translateX(2%); } 31% { opacity: 1; } to { transform: scale(1.01); } }
+@keyframes dreamLift { from { transform: scale(1.24) rotate(5deg); } 52% { transform: rotate(-2deg) scale(1.09); } to { transform: scale(1.025); } }
+@keyframes dreamLight { 0%, 100% { opacity: 0.2; } 47% { opacity: 0.74; } }
+@keyframes deskDissolve {
+  from { opacity: 1; transform: scale(1); }
+  38% { transform: scale(1.028); }
+  74% { opacity: 1; transform: scale(1.01); }
+  to { opacity: 0; transform: translateY(-1%) scale(1.043); }
+}
+@keyframes wakeCut {
+  from { transform: scale(1.075); }
+  23% { transform: translate(1.7%, 2%) rotate(3.4deg) scale(1.19); }
+  45% { transform: translate(-1.6%, -1.6%) rotate(-2.2deg) scale(1.13); }
+  68% { transform: translateY(1%) rotate(1deg) scale(1.065); }
+  to { transform: none; }
+}
+@keyframes smokeDrift {
+  0% { opacity: 0; transform: scale(0.7); }
+  22% { opacity: 0.7; }
+  61% { opacity: 0.39; transform: translate(-11%, -11%) rotate(-11deg) scale(1.23); }
+  100% { opacity: 0; transform: translate(-24%, -35%) rotate(-18deg) scale(1.54); }
+}
+@keyframes sighOut { from { opacity: 0; transform: translate(17%, 7%) scale(0.66); } 35% { opacity: 1; } 70% { opacity: 0.92; } to { opacity: 0; transform: translate(-37%, -77%) rotate(-11deg) scale(1.35); } }
+@keyframes endTitle { from { opacity: 0; transform: translateY(-29px) rotate(12deg) scale(0.78); } 49% { opacity: 1; transform: translateY(4px) rotate(-4deg) scale(1.06); } to { transform: none; } }
+@keyframes rocketChair {
+  from { opacity: 0; transform: translate(-27%, 35%) rotate(-21deg) scale(0.69); }
+  51% { opacity: 1; transform: translate(6%, -7%) rotate(7deg) scale(1.04); }
+  76% { transform: translate(-2%, 2%) rotate(-3deg); }
+  to { transform: none; }
+}
+@keyframes celebrateDeal {
+  from { transform: scale(1.04); }
+  22% { transform: translate(-1%, -0.7%) scale(1.09); }
+  32% { transform: translate(2%, 1.5%) rotate(3.5deg) scale(1.17); }
+  49% { transform: translate(-1%, -0.6%) rotate(-2deg) scale(1.11); }
+  70% { transform: scale(1.045); }
+  to { transform: none; }
+}
+@keyframes cashCloseup {
+  from { transform: scale(1.065); }
+  24% { transform: scale(1.105); }
+  35% { transform: translate(0, 2.3%) rotate(-2.9deg) scale(1.19); }
+  49% { transform: translateY(-1%) rotate(1.7deg) scale(1.13); }
+  66% { transform: rotate(-1deg) scale(1.095); }
+  to { transform: scale(1.015); }
+}
+@keyframes turnPage { from { opacity: 0; transform: perspective(380px) rotateY(-30deg) scale(0.9); } to { opacity: 1; transform: none; } }
+@keyframes punchline { from { opacity: 0; transform: translate(13px, 10px) rotate(-16deg) scale(0.5); } 56% { opacity: 1; transform: rotate(5deg) scale(1.12); } to { opacity: 1; transform: rotate(-4deg); } }
+
+@media (max-width: 780px) {
+  .stage { aspect-ratio: 1.73; border-radius: 12px; }
+  .figure { padding: 7px; }
+  .stage[data-stage-effect='nationwide'] .figure img { object-position: 50% 71%; }
+  .smoke { inset-block-start: 39%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .actionFrame, .sleepFrame, .smoke, .sigh { display: none; }
+}

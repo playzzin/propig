@@ -2,11 +2,11 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
+import CompanyGlobalIntroduction from './CompanyGlobalIntroduction';
 import styles from './CompanyIntroductionExperience.module.css';
 
 const artwork = '/images/corp/introduction-day';
-const film = '/videos/corp/geuttuni-day';
 
 const brands = [
   {
@@ -43,13 +43,6 @@ const brands = [
   },
 ] as const;
 
-const scenes = [
-  { file: 'morning', brand: '전국시스템인력', caption: '아침에 안전모를 쓴 그뚠이가 현장 팀과 인사합니다.' },
-  { file: 'work-log', brand: 'CYENG 청연 ERP', caption: '그뚠이가 현장 작업일지를 ERP 화면에 정리합니다.' },
-  { file: 'widget', brand: '그뚠', caption: '할 일 하나를 체크하자 새 메모 두 장이 튀어나옵니다.' },
-  { file: 'story', brand: '그뚠스토리', caption: '하루의 소동을 웹툰 한 컷에 담으며 웃습니다.' },
-] as const;
-
 const workSteps = [
   { title: '현장을 먼저 봅니다', description: '누가 언제 기록을 남기고, 어디서 같은 일을 반복하는지 살핍니다.' },
   { title: '작게 만들고 확인합니다', description: '작업일지와 위젯처럼 매일 쓰는 화면부터 만들어 사용 흐름을 확인합니다.' },
@@ -57,76 +50,11 @@ const workSteps = [
 ] as const;
 
 export default function CompanyIntroductionExperience() {
-  const player = useRef<HTMLVideoElement>(null);
-  const [filmOpen, setFilmOpen] = useState(false);
-  const [filmError, setFilmError] = useState(false);
   const [selectedBrand, setSelectedBrand] = useState<(typeof brands)[number] | null>(null);
-
-  function playFilm() {
-    const video = player.current;
-    if (!video) return;
-
-    setFilmOpen(true);
-    setFilmError(false);
-    if (video.error) video.load();
-    if (video.currentTime > 0) video.currentTime = 0;
-    void video.play().catch(() => {
-      if (video.error) setFilmError(true);
-    });
-  }
 
   return (
     <main id="content-area" aria-label="회사소개" className={styles.page}>
-      <section id="company-introduction-hero" aria-labelledby="company-introduction-title" className={styles.hero}>
-        <div className={styles.heroGrid}>
-          <div className={styles.heroCopy}>
-            <p className={styles.companyName}>SIMPLYPIG 회사소개</p>
-            <h1 id="company-introduction-title">그뚠이의 하루</h1>
-            <p className={styles.tagline}>현장에서 시작해,<br />일상에 쓰이는 기술을 만듭니다.</p>
-            <p className={styles.heroDescription}>아침 현장부터 저녁 웹툰까지, 그뚠이와 네 브랜드를 만나보세요.</p>
-            <div className={styles.heroActions}>
-              <button type="button" className={styles.playButton} onClick={playFilm} aria-controls="company-introduction-film">
-                <span aria-hidden="true" className={styles.playIcon} />
-                {filmOpen ? '처음부터 재생' : '15초 소개 보기'}
-              </button>
-              <a href="#company-brands" className={styles.textLink}>브랜드 보기 <span aria-hidden="true">↓</span></a>
-            </div>
-            {filmError && <p className={styles.filmError} role="status">영상을 불러오지 못했습니다. 다시 재생하거나 아래 장면 소개를 펼쳐보세요.</p>}
-          </div>
-          <div className={styles.screen}>
-            <video
-              id="company-introduction-film"
-              ref={player}
-              aria-label="그뚠이의 하루 15초 웹툰 모션"
-              controls={filmOpen}
-              playsInline
-              muted
-              preload="none"
-              poster={`${artwork}/morning.webp`}
-              width={1080}
-              height={720}
-              onError={() => setFilmError(true)}
-            >
-              <source src={`${film}.mp4`} type="video/mp4" />
-              <track kind="captions" src={`${film}.vtt`} srcLang="ko" label="한국어" />
-              <a href={`${film}.mp4`}>그뚠이의 하루 영상 열기</a>
-            </video>
-            {!filmOpen && <span className={styles.screenLabel}>15초 웹툰 모션</span>}
-          </div>
-        </div>
-        <details className={styles.storyboard}>
-          <summary>장면으로 보기</summary>
-          <ol>
-            {scenes.map(({ file, brand, caption }) => (
-              <li key={file}>
-                <Image src={`${artwork}/${file}.webp`} alt="" width={768} height={512} sizes="(max-width: 640px) 42vw, 260px" />
-                <strong>{brand}</strong>
-                <p>{caption}</p>
-              </li>
-            ))}
-          </ol>
-        </details>
-      </section>
+      <CompanyGlobalIntroduction />
 
       <section id="company-brands" aria-labelledby="company-brands-title" className={styles.brands}>
         <h2 id="company-brands-title">네 브랜드</h2>
