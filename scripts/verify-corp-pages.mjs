@@ -28,9 +28,10 @@ const pageSpecs = [
   {
     slug: 'company-introduction',
     path: '/corp/company/introduction',
-    requiredTexts: ['그뚠이의 하루', '네 브랜드', '일하는 방식'],
-    screenshotProbe: { label: 'company brands section', selector: '#company-brands', minWidth: 280, minHeight: 180 },
+    requiredTexts: ['대한민국에서,', '세계로!', '네 브랜드', '일하는 방식'],
+    screenshotProbe: { label: 'global introduction heading', selector: '#company-introduction-title' },
     targets: [
+      { label: 'global introduction heading', selector: '#company-introduction-title', text: '세계로!', minWidth: 140, minHeight: 30 },
       { label: 'brands section', selector: '#company-brands', text: '네 브랜드', minWidth: 150, minHeight: 28 },
     ],
   },
@@ -616,10 +617,10 @@ async function verifyCompanyIntroduction(page, viewportName) {
   assert.deepEqual(structure, {
     sections: ['company-introduction-hero', 'company-brands', 'dashboard2-operating'],
     overflow: false,
-    videos: 1,
+    videos: 0,
     oldSections: 0,
   });
-  assert.doesNotMatch(await main.innerText(), /START WITH THE RIGHT SIGNAL|회사통계/);
+  assert.doesNotMatch(await main.innerText(), /START WITH THE RIGHT SIGNAL|회사통계|SIMPLYPIG 회사소개|그뚠이의 하루/);
   assert.deepEqual(await cards.locator('strong').allTextContents(), expectedBrands);
   const renderedCards = await cards.evaluateAll(elements => elements.map(card => {
     const rect = card.getBoundingClientRect();
@@ -642,32 +643,64 @@ async function verifyCompanyIntroduction(page, viewportName) {
   assert.equal(await dashboardBrand.getAttribute('aria-expanded'), 'false');
   assert.ok(await brandDetail.isHidden());
 
-  const film = main.locator('#company-introduction-film');
-  assert.deepEqual(await film.evaluate(video => ({
-    preload: video.preload,
-    autoplay: video.autoplay,
-    playsInline: video.playsInline,
-    paused: video.paused,
-    track: video.querySelector('track[srclang="ko"]')?.getAttribute('src'),
-  })), {
-    preload: 'none',
-    autoplay: false,
-    playsInline: true,
-    paused: true,
-    track: '/videos/corp/geuttuni-day.vtt',
-  });
-  const play = main.getByRole('button', { name: '15초 소개 보기' });
-  await play.click();
-  await page.waitForFunction(() => document.querySelector('#company-introduction-film').currentTime > 0.1, undefined, { timeout: 10_000 });
-  const duration = await film.evaluate(video => { video.pause(); return video.duration; });
-  assert.ok(Math.abs(duration - 15) < 0.05, `${viewportName} introduction film duration was ${duration}s`);
+  const hero = main.locator('#company-introduction-hero');
+  const map = hero.locator('svg[data-global-world-map]');
+  const scene = hero.locator('#company-global-scene');
+  const regionIds = ['africa', 'asia', 'europe', 'north-america', 'oceania', 'origin', 'south-america'];
+  await map.waitFor({ state: 'visible' });
+  for (const [scope, attribute] of [[map, 'data-map-destination'], [hero, 'data-region-select']]) {
+    const ids = await scope.locator(`[${attribute}]`).evaluateAll((elements, key) =>
+      elements.map(element => element.getAttribute(key)).sort(), attribute);
+    assert.deepEqual(ids, regionIds, `${viewportName} global introduction has incomplete ${attribute} choices`);
+  }
+  assert.equal(await map.locator('[data-map-region="europe"]').count(), 1);
+  const attribution = hero.getByRole('link', { name: /MapChart/i });
+  assert.equal(await attribution.getAttribute('href'), 'https://www.mapchart.net/world.html');
+
+  async function assertSelectedRegion(region) {
+    await hero.locator(`#company-global-scene[data-region="${region}"]`).waitFor({ state: 'visible' });
+    const pressed = hero.locator('button[data-region-select][aria-pressed="true"]');
+    assert.equal(await pressed.count(), 1, `${viewportName} must have one selected region`);
+    assert.equal(await pressed.getAttribute('data-region-select'), region);
+    const copy = (await scene.innerText()).trim();
+    assert.ok(copy, `${viewportName} region ${region} must have scene copy`);
+    assert.ok(await hero.locator('[data-scene-art]').isVisible(), `${viewportName} region ${region} must show character artwork`);
+    return copy;
+  }
+
+  const originCopy = await assertSelectedRegion('origin');
+  const openingPlugs = await map.locator('[data-plug-moment]').evaluateAll(elements =>
+    elements.map(element => element.getAttribute('data-plug-moment')));
+  assert.deepEqual(openingPlugs, ['asia', 'europe', 'north-america'], `${viewportName} opening plug sequence`);
+  const europe = hero.getByRole('button', { name: '유럽', exact: true });
+  await europe.press('Enter');
+  const europeCopy = await assertSelectedRegion('europe');
+  assert.notEqual(europeCopy, originCopy, `${viewportName} Europe needs its own scene copy`);
+  assert.equal(await map.locator('[data-plug-moment="europe"]').count(), 1);
+  const asia = map.locator('[data-map-destination="asia"]');
+  if (viewportName === 'mobile') await asia.tap();
+  else await asia.click();
+  const asiaCopy = await assertSelectedRegion('asia');
+  assert.notEqual(asiaCopy, europeCopy, `${viewportName} Asia needs its own scene copy`);
+
+  const korea = hero.getByRole('button', { name: '대한민국', exact: true });
+  await korea.click();
+  await assertSelectedRegion('origin');
+  await hero.getByRole('button', { name: '한 바퀴 보기', exact: true }).click();
+  await hero.locator('#company-global-scene:not([data-region="origin"])').waitFor({ state: 'visible', timeout: 10_000 });
+  await hero.getByRole('button', { name: '둘러보기 멈추기', exact: true }).click();
+  await hero.getByRole('button', { name: '한 바퀴 보기', exact: true }).waitFor();
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.ok(await main.getByRole('button', { name: '처음부터 재생' }).isHidden());
-  await main.locator('#company-introduction-hero summary').click();
-  assert.equal(await main.locator('#company-introduction-hero details[open] li:visible').count(), 4);
-  await main.locator('#company-introduction-hero summary').click();
-  await page.emulateMedia({ reducedMotion: null });
+  try {
+    await korea.press('Space');
+    await assertSelectedRegion('origin');
+    const hasRunningMotion = await hero.evaluate(element => element.getAnimations({ subtree: true })
+      .some(animation => !(animation instanceof CSSTransition) && animation.playState === 'running'));
+    assert.equal(hasRunningMotion, false, `${viewportName} reduced-motion scene still animates`);
+  } finally {
+    await page.emulateMedia({ reducedMotion: null });
+  }
 }
 
 async function verifyProductShowcase(page, viewportName) {
