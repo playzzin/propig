@@ -1,5 +1,5 @@
 import Image from 'next/image';
-import type { CSSProperties } from 'react';
+import CompanyGlobalStoryEffects from './CompanyGlobalStoryEffects';
 import styles from './CompanyGlobalStoryStage.module.css';
 
 export const globalIntroArtwork = '/images/corp/global-intro';
@@ -35,64 +35,57 @@ export function getStoryArtwork(pose: GlobalIntroPose) {
   return `${globalIntroArtwork}/${storyFiles[pose] ?? pose}.webp`;
 }
 
-const papers = [
-  [-19, -17, -72, 80], [-11, -8, 63, 180], [8, -21, 112, 250],
-  [20, -19, -112, 300], [34, -13, 126, 390], [45, -14, -130, 480],
-  [58, 4, 100, 585], [66, 9, -115, 610],
-] as const;
+const actionFiles: Partial<Record<GlobalIntroPose, string>> = {
+  room: 'unfold',
+  nationwide: 'plug',
+  dream: 'flight',
+  contract: 'handshake',
+  cash: 'sweep',
+};
 
-const money = [
-  [-41, -17, -105, 100], [36, -24, 108, 145], [-35, 10, -112, 220],
-  [39, -4, 86, 290], [-23, -35, -98, 355], [23, -33, 36, 420],
-  [31, 18, 135, 480], [-37, 14, -44, 540], [-19, -24, 96, 600],
-  [22, -17, 49, 650], [28, 11, -75, 710],
-] as const;
-
-function FlyingProps({ kind }: { kind: 'contract' | 'cash' }) {
-  const isCash = kind === 'cash';
-  const flight = isCash ? money : papers;
-
-  return (
-    <div className={styles.particles} aria-hidden="true">
-      {flight.map(([x, y, spin, delay], index) => (
-        <span
-          key={delay}
-          className={isCash ? styles.money : styles.paper}
-          data-motion-token={isCash ? (index % 3 === 2 ? 'coin' : 'note') : 'paper'}
-          style={{ '--x': `${x}cqw`, '--y': `${y}cqw`, '--spin': `${spin}deg`, '--delay': `${delay}ms` } as CSSProperties}
-        />
-      ))}
-    </div>
-  );
+export function getStoryActionArtwork(pose: GlobalIntroPose) {
+  const frame = actionFiles[pose];
+  return frame ? `${globalIntroArtwork}/story/action/${frame}.webp` : undefined;
 }
 
 export default function CompanyGlobalStoryStage({ pose, reaction }: { pose: GlobalIntroPose; reaction: string }) {
   const { width, height, description } = poses[pose];
-  const fliesProps = pose === 'contract' || pose === 'cash';
+  const artwork = getStoryArtwork(pose);
+  const actionArtwork = getStoryActionArtwork(pose);
+  const isFlight = pose === 'dream';
 
   return (
     <div className={styles.stage} data-stage-effect={pose}>
       <div className={styles.backdrop} aria-hidden="true" />
-      <div className={styles.figure}>
+      <div className={styles.figure} data-scene-camera>
         <Image
           data-scene-art
-          src={getStoryArtwork(pose)}
+          src={artwork}
           alt={description}
           width={width}
           height={height}
           unoptimized
           loading="eager"
         />
+        {actionArtwork && !isFlight && (
+          <picture data-action-frame className={styles.actionFrame}>
+            <source media="(prefers-reduced-motion: no-preference)" srcSet={actionArtwork} />
+            <Image src={artwork} alt="" width={width} height={height} unoptimized loading="eager" />
+          </picture>
+        )}
       </div>
-      {fliesProps && <FlyingProps kind={pose} />}
+      {pose === 'wake' && (
+        <div className={styles.sleepFrame} data-desk-sleep aria-hidden="true">
+          <Image src={deskSleepArtwork} alt="" width={1000} height={667} unoptimized loading="eager" />
+        </div>
+      )}
+      <CompanyGlobalStoryEffects pose={pose} flightArtwork={isFlight ? actionArtwork : undefined} fallback={artwork} />
       {pose === 'wake' ? (
         <>
-          <div className={styles.sleepFrame} data-desk-sleep aria-hidden="true">
-            <Image src={deskSleepArtwork} alt="" width={1000} height={667} unoptimized loading="eager" />
-          </div>
           <svg className={styles.smoke} data-wake-smoke viewBox="0 0 90 120" aria-hidden="true">
             <path d="M49 117C39 106 21 105 23 87c3-17 23-22 15-40-5-11-20-10-16-34" />
             <path d="M49 117C27 111 12 99 17 83c4-16 18-20 9-34C19 39 9 29 12 8" />
+            <path d="M49 117C52 98 33 98 40 79c5-12 18-19 5-37" />
           </svg>
           <span className={styles.sigh} aria-hidden="true">{reaction}</span>
           <p id="company-intro-punchline" className={styles.punchline}><span>잘되면 세계로~</span>{' '}<strong>안되면 지하로...</strong></p>

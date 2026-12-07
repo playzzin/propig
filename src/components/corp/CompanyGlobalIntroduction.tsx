@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import CompanyGlobalStoryStage, { deskSleepArtwork, getStoryArtwork, globalIntroArtwork } from './CompanyGlobalStoryStage';
+import CompanyGlobalStoryStage, { deskSleepArtwork, getStoryActionArtwork, getStoryArtwork, globalIntroArtwork } from './CompanyGlobalStoryStage';
 import { introChapters, introMaps, type IntroDestination, type IntroMapScope, type IntroRegion } from './companyGlobalIntroStory';
 import styles from './CompanyGlobalIntroduction.module.css';
 
@@ -127,6 +127,11 @@ export default function CompanyGlobalIntroduction() {
     if (next) {
       const nextImage = new window.Image();
       nextImage.src = getStoryArtwork(next.scene.pose);
+      const actionArtwork = getStoryActionArtwork(next.scene.pose);
+      if (actionArtwork && window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+        const actionImage = new window.Image();
+        actionImage.src = actionArtwork;
+      }
       if (next.scene.pose === 'wake') {
         const sleepImage = new window.Image();
         sleepImage.src = deskSleepArtwork;
