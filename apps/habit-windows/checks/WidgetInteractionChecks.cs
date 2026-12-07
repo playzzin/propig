@@ -33,7 +33,22 @@ internal static class WidgetInteractionChecks
             foreach (var phase in new[] { "exercise", "restore" })
                 DesktopLayerChecks.RunOnFixtureDesktop($"--widget-interactions-isolated {phase} \"{profile.FullName}\"");
         }
-        finally { profile.Delete(recursive: true); }
+        finally
+        {
+            // The WebView2 subprocess can hold the disposable profile briefly after its window has closed.
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    profile.Delete(recursive: true);
+                    break;
+                }
+                catch (IOException) when (attempt < 20)
+                {
+                    Thread.Sleep(250);
+                }
+            }
+        }
     }
 
     // Requires the package's desktop-pages artifact under WidgetWeb next to this executable.
