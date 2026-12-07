@@ -107,7 +107,7 @@ function Receive-Limits([byte[]]$bytes, [long]$observed) {
     } else {
         $reportedTier = Read-Field $payload 'plan_tier'
         if ($reportedTier -is [string] -and
-            $reportedTier.Trim() -match '^(free|(?:google )?(?:ai )?(?:plus|pro|ultra)|trial|enterprise)$') {
+            $reportedTier.Trim() -match '^(free|(?:google )?(?:ai )?(?:plus|pro|ultra)|trial|enterprise|antigravity starter quota)$') {
             $plan = $reportedTier.Trim()
         }
         $quota = Read-Field $payload 'quota'

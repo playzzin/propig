@@ -50,6 +50,7 @@ internal static class PcUsagePlans
         "plus" or "ai plus" or "google ai plus" => "Google AI Plus",
         "pro" or "ai pro" or "google ai pro" => "Google AI Pro",
         "ultra" or "ai ultra" or "google ai ultra" => "Google AI Ultra",
+        "antigravity starter quota" => "Antigravity Starter Quota",
         "trial" => "Antigravity Trial",
         "enterprise" => "Antigravity Enterprise",
         _ => null
