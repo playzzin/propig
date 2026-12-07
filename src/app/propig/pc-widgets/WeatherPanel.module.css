@@ -1,24 +1,26 @@
-.panel {
-  container: weatherPanel / inline-size;
+.widget {
   --weather-ink: #eff7f4;
   --weather-muted: #a6bcb7;
   --weather-mint: #a1efcf;
   --weather-line: #304641;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
+  gap: clamp(.85rem, 2.4vw, 1.5rem);
   min-width: 0;
-  padding: clamp(.75rem, 2.6vw, 1.25rem);
+  padding: clamp(.85rem, 2.6vw, 1.4rem);
   border: 1px solid var(--weather-line);
-  border-radius: 1rem;
+  border-radius: 1.15rem;
   color: var(--weather-ink);
-  background: #0c181b;
+  background: radial-gradient(ellipse at 15% 0%, #193630 0, transparent 70%), #0c181b;
   color-scheme: dark;
   font-variant-numeric: tabular-nums;
 }
 
-:global(html[data-widget-chrome='glass']) .panel { border: 0; border-radius: 0; padding: 0; background: transparent; }
-:global(html[data-desktop-widget]) .caption, :global(html[data-widget-chrome='glass']) .caption { display: none; }
+.panel { container: weatherPanel / inline-size; min-width: 0; }
+:global(html[data-widget-chrome='glass']) .widget { border: 0; border-radius: 0; padding: 0; background: transparent; }
 :global(html[data-widget-hidden~='weather'][data-widget-hidden~='forecast']) :is(.weatherHead, .weatherInfo) { display: none; }
-.caption { margin: 0 0 .7rem; font-size: 1rem; font-weight: 680; letter-spacing: -.025em; }
-.overview { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .65rem; }
+.overview { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .65rem; min-height: 5.5rem; }
 .weatherHead { display: grid; justify-items: end; gap: .2rem; }
 .controls, .cityPicker, .refresh, .current, .rain { display: inline-flex; align-items: center; }
 .controls { gap: .28rem; }
@@ -115,6 +117,13 @@
   white-space: nowrap;
 }
 
+@container weatherPanel (min-width: 26rem) {
+  .overview { min-height: 7rem; }
+  .forecast { margin-top: .72rem; padding-top: .6rem; }
+  .weekHeading { margin-bottom: .42rem; }
+  .day { gap: .28rem; padding-block: .43rem; }
+}
+
 @container weatherPanel (max-width: 28rem) {
   .extremes { gap: .08rem; font-size: .72rem; }
 }
@@ -138,4 +147,11 @@
   .month, .rain svg { display: none; }
   .cityPicker > svg { display: none; }
   .city { padding-inline-start: .25rem; }
+}
+
+@media (max-height: 26rem) {
+  .widget { padding: .55rem; }
+  .overview { min-height: 4.15rem; }
+  .forecast { margin-top: .24rem; padding-top: .28rem; }
+  .day { gap: .15rem; padding-block: .22rem; }
 }

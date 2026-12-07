@@ -657,9 +657,6 @@ await WidgetLocalFirstChecks.Run();
 WidgetPlacementChecks.Run();
 await DeviceRegistryChecks.Run();
 WidgetSessionChecks.CheckMenuWidgets();
-Check(PcWidgetActions.IsLocalDockAction("explorer") && !PcWidgetActions.IsLocalDockAction("https://example.invalid/") &&
-    !PcWidgetActions.IsLocalDockAction("share-on") && !PcWidgetActions.IsLocalDockAction("drive"),
-    "Offline Dock action allowlist must exclude URLs, web services and account operations.");
 TemperatureChecks.CheckReadings();
 var adapter = Guid.NewGuid();
 var counters = new PcSystemResources.NetworkCounters(adapter, 1000, 100, 200);

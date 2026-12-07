@@ -810,10 +810,8 @@
   .miraMonitorHeading { flex-direction: row; align-items: baseline; gap: 1px; }
   .localMiraFooter { min-height: 14px; }
 }
-.primaryButton, .textButton, .shortcut {
-  display: inline-flex; align-items: center; justify-content: center; gap: .42rem; color: var(--pc-ink);
-}
 .primaryButton {
+  display: inline-flex; align-items: center; justify-content: center; gap: .42rem; color: var(--pc-ink);
   min-height: 2.5rem;
   padding: .48rem .88rem;
   border-radius: .6rem;
@@ -821,25 +819,7 @@
   background: color-mix(in srgb, var(--pc-accent) 16%, var(--pc-surface));
 }
 .panel .primaryButton { font-weight: 650; }
-.textButton { padding: .4rem .15rem; border: 0; background: transparent; }
-.panel .textButton { font-size: .77rem; }
-.shortcutGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.1rem), 1fr)); gap: .45rem; }
-.shortcut {
-  min-width: 0;
-  min-height: 2.65rem;
-  justify-content: flex-start;
-  padding: .52rem .64rem;
-  border: 1px solid var(--pc-line);
-  border-radius: .55rem;
-  background: color-mix(in srgb, var(--pc-tile) 63%, var(--pc-surface));
-  text-align: left;
-  text-decoration: none;
-  line-height: 1.25;
-}
-.panel .shortcut { font-size: .79rem; }
-.external { margin-left: auto; color: var(--pc-muted); }
-.primaryButton:hover:enabled, .shortcut:hover:not(:disabled) { border-color: var(--pc-accent); }
-.textButton:hover:enabled { text-decoration: underline; text-underline-offset: .18rem; }
+.primaryButton:hover:enabled { border-color: var(--pc-accent); }
 .srOnly {
   position: absolute; width: 1px; height: 1px; padding: 0; border: 0; clip-path: inset(50%); white-space: nowrap; overflow: hidden;
 }

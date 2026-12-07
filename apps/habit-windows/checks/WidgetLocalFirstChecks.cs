@@ -152,7 +152,7 @@ internal static class WidgetLocalFirstChecks
         store.Preferences(model =>
         {
             model.PcDevices[first] = new() { Id = firstPc, Share = true, TrustedViews = ["ai-panel", "dock-controls", "mira-controls", "explorer"] };
-            model.PcDevices[second] = new() { Id = secondPc, Share = true, TrustedViews = ["dock-controls"] };
+            model.PcDevices[second] = new() { Id = secondPc, Share = true, TrustedViews = ["ai-panel"] };
         });
         string? active = first;
         PcDeviceLink Change(string account, Action<PcDeviceLink> adjust) =>
@@ -160,28 +160,29 @@ internal static class WidgetLocalFirstChecks
         using var hub = new PcWidgetHub(() => active, (_, _, _, _) => throw new InvalidOperationException("Trust checks cannot send snapshots."),
             () => store.Preferences().PcDevices, Change, _ => throw new InvalidOperationException("Trust checks cannot open any panel."), default);
 
-        Check(hub.IsTrustedView(first, firstId, "ai-panel") && hub.IsTrustedView(first, firstId, "dock-controls") &&
+        Check(hub.IsTrustedView(first, firstId, "ai-panel") && !hub.IsTrustedView(first, firstId, "dock-controls") &&
             !hub.IsTrustedView(first, null, "ai-panel") && !hub.IsTrustedView(first, secondId, "ai-panel") &&
-            !hub.IsTrustedView(second, secondId, "dock-controls"),
+            !hub.IsTrustedView(second, secondId, "ai-panel"),
             "A stored grant is only effective for the exact currently selected and sharing account/device.");
-        Check(new[] { "mira-controls", "explorer", "task-manager", "ai-panel/extra", "Ai-panel", "dock-item/drive" }
+        Check(new[] { "mira-controls", "explorer", "task-manager", "ai-panel/extra", "Ai-panel", "dock-controls", "dock-item/drive" }
             .All(action => !PcWidgetHub.CanTrustView(action) && !hub.IsTrustedView(first, firstId, action)),
             "Even a stored string cannot bypass confirmation for executable, hardware or unregistered actions.");
         active = second;
-        Check(hub.IsTrustedView(second, secondId, "dock-controls") && !hub.IsTrustedView(second, firstId, "dock-controls") &&
-            !hub.IsTrustedView(first, firstId, "ai-panel") && !hub.IsTrustedView(second, secondId, "ai-panel"),
-            "Switching accounts does not transfer a device or a separate panel grant.");
+        Check(hub.IsTrustedView(second, secondId, "ai-panel") && !hub.IsTrustedView(second, firstId, "ai-panel") &&
+            !hub.IsTrustedView(first, firstId, "ai-panel"),
+            "Switching accounts does not transfer a device grant.");
         active = first;
         Change(first, link => link.TrustedViews.Remove("ai-panel"));
-        Check(!hub.IsTrustedView(first, firstId, "ai-panel") && hub.IsTrustedView(first, firstId, "dock-controls") &&
-            !new WidgetLayoutStore(path, null).Preferences().PcDevices[first].TrustedViews.Contains("ai-panel"),
+        var saved = new WidgetLayoutStore(path, null).Preferences().PcDevices[first].TrustedViews;
+        Check(!hub.IsTrustedView(first, firstId, "ai-panel") && !saved.Contains("ai-panel") && saved.Contains("dock-controls"),
             "Revocation is persisted immediately and leaves unrelated approvals intact.");
+        Change(first, link => link.TrustedViews.Add("ai-panel"));
         Change(first, link => link.Share = false);
-        Check(!hub.IsTrustedView(first, firstId, "dock-controls"), "A disconnected sharing grant is ineffective.");
+        Check(!hub.IsTrustedView(first, firstId, "ai-panel"), "A disconnected sharing grant is ineffective.");
         Change(first, link => { link.Share = true; link.Removing = true; });
-        Check(!hub.IsTrustedView(first, firstId, "dock-controls"), "A device pending removal may not use a remembered grant.");
+        Check(!hub.IsTrustedView(first, firstId, "ai-panel"), "A device pending removal may not use a remembered grant.");
         active = null;
-        Check(!hub.IsTrustedView(second, secondId, "dock-controls"), "Guests may not inherit another owner's grant.");
+        Check(!hub.IsTrustedView(second, secondId, "ai-panel"), "Guests may not inherit another owner's grant.");
     }
 
     private static void CheckWeather(string path)

@@ -1,26 +1,24 @@
 import type { ChangeRequestRecord } from '@/lib/geuttunChangeRequests';
-import { isLegacyWindowsHabitWidget, widgetCopyIssues, windowsWidgetCopies, type WidgetCopyIssue } from '@/lib/geuttunControl';
+import { isLegacyWindowsHabitWidget, isRetiredWidget, widgetCopyIssues, windowsWidgetCopies, type WidgetCopyIssue } from '@/lib/geuttunControl';
 import type { DeviceDisplay, DeviceKind, DeviceRecord, DeviceWidgetRecord } from '@/lib/geuttunDevices';
-import { WINDOWS_RETIRED_BUCKET_ID, isWindowsWidgetId } from './devices/detail/windowsPlacement';
+import { isWindowsWidgetId } from './devices/detail/windowsPlacement';
 
 /**
  * One boundary for widgets 그뚠뎃 retired, used by every manage screen (list, overview, detail,
  * diagnostics) so counts and histories agree:
- * - 버킷리스트 copies (ID `bucket`, or any ID whose kind is `bucket`) and requests sent to them are
- *   not shown or counted.
+ * - Retired widgets and their requests are excluded, including the shortcut dock and the former
+ *   standalone Windows calendar.
  * - Older habit windows (habit, habit-stats/manage/manual) collapse into the one habit tracker:
  *   shown read-only when the device has no current tracker copy, never editable, and their
  *   request history stays under the tracker's name.
- * Android reports its own catalog and is shown as it is.
  * Integrity checks (reported count, stale copies) use the raw copies; only what is shown follows
  * this boundary.
  */
 
-const isRetiredCopy = (widget: Pick<DeviceWidgetRecord, 'id' | 'kind'>) => widget.id === WINDOWS_RETIRED_BUCKET_ID || widget.kind === WINDOWS_RETIRED_BUCKET_ID;
-
 /** Copies the screens show and count (Windows: the current catalog plus a read-only older tracker). */
 export function shownCopies(kind: DeviceKind, widgets: readonly DeviceWidgetRecord[]): DeviceWidgetRecord[] {
-  return kind === 'windows' ? windowsWidgetCopies(widgets) : [...widgets];
+  return kind === 'windows' ? windowsWidgetCopies(widgets) : widgets.filter(widget =>
+    !isRetiredWidget(widget.id, false) && !isRetiredWidget(widget.kind, false));
 }
 
 /** Copies that can be edited (Windows: without the read-only older tracker). */
@@ -38,7 +36,7 @@ export function copyCountText(kind: DeviceKind, widgets: readonly DeviceWidgetRe
 
 /**
  * Requests the screens show and count. On Windows a widget request is hidden when it names a
- * 버킷리스트 copy, or when no copy has its ID and the ID is not in the 그뚠뎃 catalog: a request has
+ * retired copy, or when no copy has its ID and the ID is not in the 그뚠뎃 catalog: a request has
  * no kind, and once a device's sync removes a retired copy under another ID, the ID alone tells
  * that no Windows device can apply it any more.
  *
@@ -49,12 +47,12 @@ export function copyCountText(kind: DeviceKind, widgets: readonly DeviceWidgetRe
  * catalog widgets (memo included) keep their history after the copy is gone.
  */
 export function shownRequests(kind: DeviceKind, requests: readonly ChangeRequestRecord[], widgets: readonly DeviceWidgetRecord[] | null): ChangeRequestRecord[] {
-  if (kind !== 'windows') return [...requests];
+  const windows = kind === 'windows';
   const copies = new Map((widgets ?? []).map(widget => [widget.id, widget]));
   const retired = (id: string) => {
-    if (id === WINDOWS_RETIRED_BUCKET_ID) return true;
+    if (isRetiredWidget(id, windows)) return true;
     const copy = copies.get(id);
-    return copy ? isRetiredCopy(copy) : !isWindowsWidgetId(id);
+    return copy ? isRetiredWidget(copy.kind, windows) : windows && !isWindowsWidgetId(id);
   };
   return requests.filter(request => !(request.target === 'widget' && request.widgetId && retired(request.widgetId)));
 }

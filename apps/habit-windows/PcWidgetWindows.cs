@@ -10,17 +10,18 @@ namespace ProPig.Habits;
 internal static class PcWidgetWindows
 {
     internal static readonly (DesktopSurface Surface, string Id, string Label)[] Panels = [
-        (DesktopSurface.System,"system","시스템 정보"), (DesktopSurface.Clock,"clock","시계·날씨"),
-        (DesktopSurface.Calendar,"calendar","달력"), (DesktopSurface.Usage,"usage","AI 사용량"),
+        (DesktopSurface.System,"system","시스템 정보"), (DesktopSurface.Clock,"clock","시계·날씨·달력"),
+        (DesktopSurface.Usage,"usage","AI 사용량"),
         (DesktopSurface.MiraBox,"mirabox",PcMiraBoxModel.WidgetName(MiraBoxFamily.XL)),
         (DesktopSurface.MiraBoxN4,"mirabox-n4",PcMiraBoxModel.WidgetName(MiraBoxFamily.N4)),
-        (DesktopSurface.Dock,"dock","바로가기 독"),
         (DesktopSurface.Market,"market",MarketWidget.Title)
     ];
-    internal static string? PanelId(DesktopSurface surface) => Panels.FirstOrDefault(p => p.Surface == surface).Id;
+    internal static string? PanelId(DesktopSurface surface) =>
+        surface == DesktopSurface.Calendar ? "clock" : Panels.FirstOrDefault(p => p.Surface == surface).Id;
 
     internal static WidgetEntry? SettingsEntry(string target) =>
-        target.Split('/') is ["settings", var panel] && Panels.Any(p => p.Id == panel) ? WidgetEntry.ById(panel) : null;
+        target.Split('/') is ["settings", var panel] && (panel == WidgetEntry.LegacyCalendarId || Panels.Any(p => p.Id == panel))
+            ? WidgetEntry.ById(panel) : null;
 
     internal static string? FromCommandLine(string[] args)
     {

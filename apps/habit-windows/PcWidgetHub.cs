@@ -6,6 +6,9 @@ using System.Windows;
 
 namespace ProPig.Habits;
 
+// Kept in saved PC preferences for profiles created by older desktop versions.
+internal sealed record PcDockCustom(string Id, string Label, string Kind, string Target);
+
 internal sealed class PcDeviceLink
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -48,43 +51,14 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
         return link.RemovalCompleted ? "complete" : null;
     }
 
-    internal object Read(string account, bool includeHardware, bool includeDock = false, bool includeUsage = true)
+    internal object Read(string account, bool includeHardware, bool includeUsage = true)
     {
         var link = devices().GetValueOrDefault(account);
         return new { sample = WithNotes(link, includeHardware, includeUsage), sharing = link?.Share == true,
             removing = link?.Removing == true, deletionStatus = DeletionStatus(account, link),
-            personalization = new { alias = link?.Alias, shareItems = link?.ShareItems ?? PcShareItems.All, dock = includeDock ? Dock(account) : null },
+            personalization = new { alias = link?.Alias, shareItems = link?.ShareItems ?? PcShareItems.All },
             cloudStatus = link?.Share == true && upload is { } state && state.Account == account && state.Device == link.Id
                 ? state.Status : null };
-    }
-
-    internal PcDockItem[] Dock(string account) => PcDockLayout.Read(activeAccount() == account ? devices().GetValueOrDefault(account) : null)
-        .Where(row => row.Visible).Select(row => row.Item).ToArray();
-
-    internal async Task<string> ExecuteDock(string id, Window? owner, string account, Func<bool> current, bool localOnly)
-    {
-        bool Allowed() => activeAccount() == account && current();
-        if (!Allowed()) return "기존 계정으로 다시 연결해 주세요.";
-        var row = PcDockLayout.Read(devices().GetValueOrDefault(account)).FirstOrDefault(item => item.Item.Id == id && item.Visible);
-        if (row == null) return "저장한 바로가기를 찾을 수 없습니다.";
-        if (localOnly && !row.Item.Offline) return "이 바로가기는 온라인 화면에서 열 수 있습니다.";
-        return row.Custom is { } custom ? PcDockLayout.Launch(custom, Allowed) : await Execute(id, owner, account, Allowed);
-    }
-
-    internal string EditDock(string account, Window? owner, Func<bool> current)
-    {
-        bool Allowed() => activeAccount() == account && current();
-        if (owner == null || !Allowed()) return "이 PC의 바로가기 독에서 다시 시도해 주세요.";
-        var edited = PcDockEditor.Edit(owner, PcDockLayout.Read(devices().GetValueOrDefault(account)));
-        if (edited == null) return "";
-        if (!Allowed()) return "계정 또는 위젯 연결이 변경되어 편집을 취소했습니다.";
-        updateDevice(account, link =>
-        {
-            link.DockOrder = edited.Order;
-            link.HiddenDock = edited.Hidden;
-            link.CustomDock = edited.Custom;
-        });
-        return "바로가기 독을 저장했습니다.";
     }
 
     private PcSnapshot WithNotes(PcDeviceLink? link, bool includeHardware = false, bool includeUsage = true)

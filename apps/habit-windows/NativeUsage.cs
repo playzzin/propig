@@ -90,8 +90,6 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
             AddButton(buttons, name + " 연결 해제", () => Run($"statusline/{id}/remove"));
             connection.Children.Add(buttons);
         }
-        connection.Children.Add(Heading("바로가기 독"));
-        AddButton(connection, "작업 폴더 선택", () => Run("choose-workspace"));
         connection.Children.Add(commandStatus);
         settings = Section("이 PC 연결 설정", connection);
         panel.Children.Add(settings);
