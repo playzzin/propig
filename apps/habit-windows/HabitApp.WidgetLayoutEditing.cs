@@ -98,7 +98,7 @@ internal sealed partial class HabitApp
             MessageBox.Show(main, ShowHiddenBeforeApplying, "그뚠뎃 · 위젯 조합", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        var ids = monitoring ? new[] { "system", "clock" } : new[] { "memo", "todo", "clock" };
+        var ids = monitoring ? new[] { "system", "clock" } : new[] { "memo-workspace", "todo-planner", "clock" };
         var entries = ids.Select(id => WidgetEntry.ById(id)!).Where(entry => entry.CanOpen(firebase.Uid)).ToArray();
         foreach (var entry in entries) OpenManagedWidget(entry, restore: false, activate: true);
         var monitor = ProPigWindow.WidgetMonitors().FirstOrDefault(screen => screen.Handle == ProPigWindow.GetMonitor(main));

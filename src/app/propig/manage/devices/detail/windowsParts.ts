@@ -13,7 +13,7 @@ export const WINDOWS_WIDGET_PARTS: Readonly<Record<string, readonly WindowsPart[
   system: [
     { key: 'motherboard', label: '메인보드' }, { key: 'memory', label: '메모리' }, { key: 'memory-details', label: 'RAM 종류·용량·속도' },
     { key: 'thermal-cards', label: 'CPU·GPU 온도 카드' }, { key: 'cpu', label: 'CPU' }, { key: 'gpu', label: 'GPU' },
-    { key: 'usage-history', label: '최근 30회 사용량 그래프' }, { key: 'commit', label: '커밋 메모리' },
+    { key: 'commit', label: '커밋 메모리' },
     { key: 'operating-system', label: 'Windows 정보' }, { key: 'disks', label: '드라이브 용량' },
     { key: 'network', label: '네트워크 사용량' }, { key: 'speed-test', label: '인터넷 속도 측정' }, { key: 'sensors', label: '센서 출처와 측정 시각' },
   ],

@@ -433,7 +433,7 @@ internal static partial class WidgetSessionChecks
     private static async Task CheckNativeAccountPhase(Application app, HabitApp controller, string phase,
         string profile, AccountMemoStore store, MemoTestTransport transport)
     {
-        ProPigWindow List() => app.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == "빠른 메모");
+        ProPigWindow List() => app.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == "메모장 전체 보기");
         ProPigWindow? Find(string id) => app.Windows.OfType<ProPigWindow>().SingleOrDefault(w =>
             w.Content is ContentControl { Content: NativeMemo memo } && memo.NoteId == id);
         async Task<ProPigWindow> Open(string id, bool creation = false)

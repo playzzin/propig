@@ -36,7 +36,7 @@
 
 :global(html[data-widget-chrome='glass']) :is(.system, .providerList) { gap: .58rem; }
 :global(html[data-widget-chrome='glass']) :is(.chip, .provider) { gap: .55rem; padding: .62rem .72rem; }
-:global(html[data-widget-chrome='glass']) .systemSummary { min-height: 2.4rem; padding: .42rem .62rem; }
+:global(html[data-widget-chrome='glass']) :is(.systemSummary, .commitMeter) { min-height: 2.4rem; padding: .42rem .62rem; }
 :global(html[data-widget-chrome='glass']) .systemContent { padding: .5rem .62rem .58rem; }
 .panel :is(button, a) { font: inherit; }
 .panel button { cursor: pointer; }
@@ -79,71 +79,34 @@
   width: .42rem; height: .42rem; border-radius: 50%; background: var(--pc-accent); content: '';
 }
 .system { display: flex; flex-wrap: wrap; align-items: stretch; gap: .85rem; }
-.system [data-widget-part='cpu'] { --trace-color: #63ddeb; }
-.system [data-widget-part='gpu'] { --trace-color: #b3a2ff; }
-.system [data-widget-part='memory'] { --trace-color: #83c7ff; }
-.system [data-widget-part='commit'] { --trace-color: #e0abd6; }
-.system [data-widget-part='disks'] { --trace-color: #8adec0; }
-.system .meter, .system .emptyMeter { --provider-accent: var(--trace-color, var(--pc-accent)); height: 4px; }
+.system [data-widget-part='cpu'] { --system-accent: #63ddeb; }
+.system [data-widget-part='gpu'] { --system-accent: #b3a2ff; }
+.system [data-widget-part='memory'] { --system-accent: #83c7ff; }
+.system [data-widget-part='commit'] { --system-accent: #e0abd6; }
+.system [data-widget-part='disks'] { --system-accent: #8adec0; }
+.system .meter, .system .emptyMeter { --provider-accent: var(--system-accent, var(--pc-accent)); height: 4px; }
 .thermalTiles { display: flex; min-width: 0; gap: .5rem; }
 .thermalTile {
   flex: 1 1 0;
   min-width: 0;
   padding: clamp(.42rem, 1.8cqi, .95rem);
-  border: 1px solid color-mix(in srgb, var(--trace-color) 36%, var(--pc-line));
+  border: 1px solid color-mix(in srgb, var(--system-accent) 36%, var(--pc-line));
   border-radius: .65rem;
-  background: linear-gradient(130deg, color-mix(in srgb, var(--trace-color) 15%, var(--pc-surface)), var(--pc-surface));
+  background: linear-gradient(130deg, color-mix(in srgb, var(--system-accent) 15%, var(--pc-surface)), var(--pc-surface));
 }
 .thermalReading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 .25rem; }
-.thermalReading > span { color: var(--trace-color); font-size: .73rem; font-weight: 700; letter-spacing: .045em; }
+.thermalReading > span { color: var(--system-accent); font-size: .73rem; font-weight: 700; letter-spacing: .045em; }
 .thermalReading strong { font-size: clamp(1rem, 5cqi, 1.85rem); line-height: 1.15; color: var(--pc-ink); }
-.thermalReading small { font-size: .65em; font-weight: 500; color: var(--trace-color); }
+.thermalReading small { font-size: .65em; font-weight: 500; color: var(--system-accent); }
 .thermalModel {
   display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--pc-muted); font-size: .74rem; line-height: 1.45; margin-top: .18rem;
 }
 :global(html[data-widget-hidden~='cpu'][data-widget-hidden~='gpu']) .thermalTiles { display: none; }
 .summaryRail { grid-column: 1/-1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--pc-muted) 20%, transparent); }
-.summaryRail i { display: block; height: 100%; border-radius: inherit; background: var(--trace-color, var(--pc-accent)); }
+.summaryRail i { display: block; height: 100%; border-radius: inherit; background: var(--system-accent, var(--pc-accent)); }
 .summaryRail[data-empty] { background: transparent; border-bottom: 1px dashed var(--pc-muted); }
-.commitMeter { padding: .45rem .65rem; }
 .systemName { min-width: 0; line-height: 1.2; }
-.systemName:has(.trend) { display: flex; flex-wrap: wrap; align-items: center; gap: .16rem .45rem; }
-.trend {
-  display: flex;
-  align-items: center;
-  gap: .4rem;
-  min-width: 0;
-  height: 2.2rem;
-  color: var(--trace-color, var(--pc-accent));
-}
-.trend svg { display: block; flex: 1 1 0; min-width: 0; height: 100%; overflow: visible; }
-.trendGrid { fill: none; stroke: currentColor; stroke-width: .6; opacity: .24; }
-.trendTrace { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-.trend small { flex: none; color: var(--pc-muted); font-size: .69rem; line-height: 1.2; }
-.trend[data-stale] svg { color: var(--pc-muted); }
-.trend[data-size='large'] { position: relative; height: 4.9rem; padding-bottom: 1.2rem; }
-.trendRange { position: absolute; bottom: 0; left: 0; color: var(--pc-muted); font-size: .71rem; }
-.systemName .trend { width: clamp(2.3rem, 13cqi, 5.6rem); height: .85rem; gap: .15rem; }
-.systemName .trend:has(small) { flex-direction: column; justify-content: center; gap: 0; height: auto; }
-.systemName .trend:has(small) svg { flex: none; width: 100%; height: .58rem; }
-.systemName .trend small { font-size: .61rem; white-space: nowrap; }
-.systemName .trendTrace { stroke-width: 1.4; }
-.system :is(.systemSection, .chip)[data-widget-part]:has(.trend) {
-  background: linear-gradient(105deg, color-mix(in srgb, var(--trace-color) 6%, var(--pc-surface)), var(--pc-surface) 90%);
-  border-color: color-mix(in srgb, var(--trace-color) 18%, var(--pc-line));
-}
-.graphSetting { display: inline-flex; align-items: center; gap: .45rem; color: var(--pc-muted); font-size: .76rem; }
-.graphSetting select {
-  min-height: 2rem;
-  padding-inline: .5rem;
-  border: 1px solid var(--pc-line);
-  border-radius: .45rem;
-  background: var(--pc-tile);
-  color: var(--pc-ink);
-  font: inherit;
-}
-.graphSetting select:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
 .system > * { flex: 1 1 100%; min-width: 0; }
 .system > .chip { flex: 1 1 100%; }
 .systemSection {
@@ -151,13 +114,15 @@
   border-radius: .8rem;
   background: color-mix(in srgb, var(--pc-tile) 64%, var(--pc-surface));
 }
+.systemSummary, .commitMeter {
+  min-height: 2.7rem;
+  padding: .55rem .75rem;
+}
 .systemSummary {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: .45rem;
-  min-height: 2.7rem;
-  padding: .55rem .75rem;
   border-radius: inherit;
   cursor: pointer;
   list-style: none;
@@ -186,6 +151,13 @@
 }
 .memoryPreview { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: .45rem; }
 .memoryUsage { color: var(--pc-muted); font-weight: 500; }
+.system > .chip > .metric > .metricLine, .commitMeter .metricLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.commitMeter .metricLine { padding-inline-end: calc(16px + .45rem); }
+.commitMeter .metricLine > span { color: var(--pc-ink); font-size: inherit; font-weight: 650; }
+.commitMeter .metricLine > strong { color: var(--pc-muted); font-size: .75rem; font-weight: 500; }
 .networkPreview { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: .5rem; }
 .networkPreview > span { white-space: nowrap; }
 .sensorHelp, .providerHelp { margin: 0; color: var(--pc-muted); font-size: .76rem; line-height: 1.45; }
@@ -214,10 +186,6 @@
 }
 .chip { grid-template-columns: minmax(0,1fr); }
 .providerHeader h3 { font-size: 1rem; line-height: 1.3; font-weight: 700; letter-spacing: -.025em; }
-.system > .chip > .metric { align-self: center; }
-@container devicePanel (min-width: 32rem) {
-  .system > .chip:has(.trend) { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: center; }
-}
 .model { font-size: .75rem; line-height: 1.4; }
 .providerList, .block, .metric { display: grid; min-width: 0; }
 .providerList, .block { gap: .62rem; }
@@ -837,7 +805,7 @@
   :global(html[data-desktop-widget]) .titleIcon { width: 1.65rem; height: 1.65rem; }
   :global(html[data-desktop-widget]) .providerList { gap: .48rem; }
   :global(html[data-desktop-widget]) .system > .chip { flex-basis: 9rem; }
-  :global(html[data-desktop-widget]) .systemSummary { min-height: 2.35rem; padding: .4rem .55rem; }
+  :global(html[data-desktop-widget]) :is(.systemSummary, .commitMeter) { min-height: 2.35rem; padding: .4rem .55rem; }
   :global(html[data-desktop-widget]) .system .systemSummary:has(.summaryRail) { row-gap: .16rem; padding-block: .3rem; }
   :global(html[data-desktop-widget]) .system { gap: .32rem; }
   :global(html[data-desktop-widget]) .thermalTile { padding: .3rem .42rem; }
@@ -854,9 +822,6 @@
   .thermalTile { border-color: CanvasText; }
   .summaryRail { border: 1px solid CanvasText; }
   .summaryRail i { background: Highlight; forced-color-adjust: none; }
-  .trend { color: CanvasText; }
-  .trendGrid { stroke: GrayText; }
-  .trendTrace { stroke: Highlight; }
   .dot, .barArea > span { background: Highlight; }
   .meter, .emptyMeter { border: 1px solid CanvasText; }
 }

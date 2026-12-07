@@ -33,8 +33,8 @@ type Bridge = {
 const MarketDashboard = dynamic(() => import('../market/MarketDashboard'));
 const icons = { system: Cpu, clock: Clock3, usage: Gauge, mirabox: Grid2X2, 'mirabox-n4': Grid2X2, market: ChartCandlestick };
 const everydayWidgets = [
-  { label: '할 일', icon: ListTodo, entries: [{ id: 'todo', label: '빠른 할 일' }, { id: 'todo-planner', label: '전체 일정표' }] },
-  { label: '메모', icon: NotebookPen, entries: [{ id: 'memo', label: '빠른 메모' }, { id: 'memo-workspace', label: '메모장 전체 보기' }, { id: 'sticky-notes', label: '스티커 메모' }] },
+  { label: '할 일', icon: ListTodo, entries: [{ id: 'todo-planner', label: '전체 일정표' }] },
+  { label: '메모', icon: NotebookPen, entries: [{ id: 'memo-workspace', label: '메모장 전체 보기' }, { id: 'sticky-notes', label: '스티커 메모' }] },
   { label: '습관', icon: ListChecks, entries: [{ id: 'habit-daily', label: '습관 트래커' }] },
 ];
 const subscribeRoute = () => () => {};
@@ -102,7 +102,7 @@ function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recover
       }
       if (data.type !== 'pc-widget-state') return;
       if (recoverActions && typeof data.result === 'string') finish(data.result);
-      const sample = readPcSnapshot(data.data?.sample);
+    const sample = readPcSnapshot(data.data?.sample, { localUsage: true });
       if (!sample) return;
       const deletion = data.data.deletionStatus;
       const deletionStatus = typeof deletion === 'string' && Object.hasOwn(deletionLabels, deletion) ? deletion as DeletionStatus : null;
@@ -438,7 +438,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     {!localPanel && !desktop && !sample && !loading && <p className={styles.help}>그뚠뎃의 <strong>위젯 → 시스템 정보 → 연결 설정</strong>에서 이 PC를 웹에 공유할 수 있습니다.</p>}
     {omitted && <p className={styles.help} role="status">이 PC의 웹 공유에서 선택하지 않은 항목입니다.</p>}
     {!omitted && <div className={styles.panel}>
-      {panel === 'system' && <SystemPanel key={`${systemScope}/${sample?.source ?? ''}`} browserScope={desktop ? undefined : systemScope}
+      {panel === 'system' && <SystemPanel key={`${systemScope}/${sample?.source ?? ''}`}
         system={sample?.system ?? null} sensors={sample?.sensors ?? null} desktop={desktop}/>}
       {panel === 'clock' && <WeatherPanel externalLinks={!desktop}/>}
       {panel === 'usage' && <><UsagePanel usage={sample?.usage ?? null}/>
