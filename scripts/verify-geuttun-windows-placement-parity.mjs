@@ -54,7 +54,7 @@ check('habit tracker window minimum (HabitApp.Habits) matches WINDOWS_WINDOW_MIN
   assert.deepEqual(web.windowsMinimum('habit-daily'), { width: Number(width), height: Number(height) });
 });
 
-const panels = [...panelsSource.matchAll(/\(DesktopSurface\.(\w+),\s*"([a-z0-9-]+)",\s*"[^"]*"\)/g)].map(([, surface, id]) => ({ surface, id }));
+const panels = [...panelsSource.matchAll(/\(DesktopSurface\.(\w+),\s*"([a-z0-9-]+)",/g)].map(([, surface, id]) => ({ surface, id }));
 
 check('display items (WidgetPresentation.Parts) match WINDOWS_WIDGET_PARTS: keys, Korean names and order', () => {
   const [, body] = match(presentation, /internal static WidgetPart\[\] Parts\(string id\) => id switch\n\s*\{([\s\S]*?)\n\s*_ => \[\]/, 'Parts');

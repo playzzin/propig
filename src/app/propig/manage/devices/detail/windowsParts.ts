@@ -24,7 +24,7 @@ export const WINDOWS_WIDGET_PARTS: Readonly<Record<string, readonly WindowsPart[
   usage: [{ key: 'history', label: '7일 토큰 사용량' }, { key: 'credits', label: 'Codex 초기화권' }],
   mirabox: [{ key: 'connection', label: '기기 연결 상태' }],
   'mirabox-n4': [{ key: 'connection', label: '기기 연결 상태' }],
-  market: [{ key: 'indices', label: '코스피·코스닥 지수' }, { key: 'search', label: '종목 검색 바로가기' }, { key: 'chart', label: '전체 차트 바로가기' }],
+  market: [{ key: 'indices', label: '관심 종목의 코스피·코스닥 지수' }, { key: 'search', label: '관심 종목의 종목 검색' }, { key: 'chart', label: '관심 종목의 전체 차트' }],
   dashboard: [{ key: 'date', label: '오늘 날짜' }, { key: 'progress', label: '오늘 루틴 진행률' }],
   store: [{ key: 'summary', label: '앱 요약' }, { key: 'description', label: '앱 상세 설명' }],
   'memo-workspace': [{ key: 'metadata', label: '목록의 날짜·태그·상태' }],
