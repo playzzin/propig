@@ -889,6 +889,14 @@ internal static partial class WidgetSessionChecks
 
     private static void ClickButton(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
 
+    private static void OpenLocalRecords(ProPigWindow window)
+    {
+        if (window.Content is not ContentControl { Content: DesktopWorkspace }) return;
+        var choice = window.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이 PC에 저장된 기록 보기"));
+        choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, choice));
+        window.UpdateLayout();
+    }
+
     private static MenuItem WidgetActions(Window window)
     {
         var menu = Visuals<Menu>(window).SingleOrDefault(control => control.IsVisible);
