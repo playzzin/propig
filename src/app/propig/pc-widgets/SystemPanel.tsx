@@ -113,7 +113,7 @@ export function SystemPanel({ system, sensors, desktop = false }: {
   );
   const receive = network && formatTransferRate(network.receiveBytesPerSecond);
   const send = network && formatTransferRate(network.sendBytesPerSecond);
-  const networkUsage = <SystemSection desktop={desktop} part="network" title="네트워크 사용량"
+  const networkUsage = <SystemSection desktop={desktop} part="network" title="네트워크"
     preview={network ? <span className={styles.networkPreview}><span>수신 {receive}</span><span>송신 {send}</span></span> : '측정값 없음'}>
     <section className={styles.block} aria-label="PC 네트워크 사용량" data-widget-part={desktop ? undefined : 'network'}>
       {!desktop && <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>}

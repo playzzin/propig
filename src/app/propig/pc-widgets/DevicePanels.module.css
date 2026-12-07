@@ -818,6 +818,11 @@
   :global(html[data-desktop-widget]) .keyFace { min-height: 2.12rem; }
   :global(html[data-desktop-widget]) .shortcut { min-height: 2.1rem; padding: .35rem .5rem; }
 }
+@media (max-height: 18rem) {
+  :global(html[data-desktop-widget]) .thermalTile { padding-block: .2rem; }
+  :global(html[data-desktop-widget]) .thermalModel { display: none; }
+  :global(html[data-desktop-widget]) .systemSection[data-widget-part='network'] .systemSummary { column-gap: .25rem; }
+}
 @media (forced-colors: active) {
   .thermalTile { border-color: CanvasText; }
   .summaryRail { border: 1px solid CanvasText; }
