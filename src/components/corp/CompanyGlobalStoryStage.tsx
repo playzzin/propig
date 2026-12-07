@@ -3,18 +3,19 @@ import type { CSSProperties } from 'react';
 import styles from './CompanyGlobalStoryStage.module.css';
 
 export const globalIntroArtwork = '/images/corp/global-intro';
-export const deskSleepArtwork = `${globalIntroArtwork}/desk-sleep.webp`;
+export const deskSleepArtwork = `${globalIntroArtwork}/story/sleep.webp`;
 
 const poses = {
-  room: { width: 1000, height: 667, description: '어질러진 방의 책상에서 지구를 그린 노트를 펴 놓고 상상에 잠긴 그뚠이' },
+  room: { width: 1000, height: 667, description: '어질러진 방에서 종이 한국 지도를 펼쳐 서울을 가리키는 그뚠이' },
   seoul: { width: 1000, height: 667, description: '서울의 첫 주문을 받고 플러그와 소포를 들어 보이는 그뚠이' },
+  nationwide: { width: 1000, height: 667, description: '그뚠이가 책상 위 서울 모형에 플러그를 꽂자 불빛이 전국의 도시로 퍼지는 모습' },
   growth: { width: 1000, height: 667, description: '전국에서 일이 늘어 상자와 서류를 동시에 받는 그뚠이' },
-  dream: { width: 1000, height: 667, description: '책상 위에 떠오른 지구를 올려다보며 세계를 꿈꾸는 그뚠이' },
+  dream: { width: 1000, height: 667, description: '지구를 두 팔로 안고 사무용 의자째 하늘로 날아오르는 그뚠이' },
   wake: { width: 1000, height: 667, description: '같은 책상에서 몸을 일으킨 그뚠이가 담배를 들고 한숨을 내쉬는 모습' },
   orbit: { width: 760, height: 695, description: '지구를 꼭 안은 그뚠이' },
   build: { width: 525, height: 532, description: '노트북을 두드리는 그뚠이' },
   connect: { width: 625, height: 417, description: '플러그를 들고 뛰어오르는 그뚠이' },
-  contract: { width: 1000, height: 667, description: '꿈속 회의실에서 악수를 청하며 계약서를 공중에 뿌리는 그뚠이' },
+  contract: { width: 1000, height: 667, description: '꿈속 회의실에서 악수하며 계약서를 공중에 뿌리는 그뚠이' },
   cash: { width: 1000, height: 667, description: '꿈속에서 정산을 마치고 지폐와 동전을 금빛 상자에 쓸어 담는 그뚠이' },
   story: { width: 525, height: 525, description: '책에서 별을 꺼내는 그뚠이' },
 };
@@ -22,10 +23,12 @@ const poses = {
 export type GlobalIntroPose = keyof typeof poses;
 
 const storyFiles: Partial<Record<GlobalIntroPose, string>> = {
-  room: 'desk-room',
-  contract: 'dream-deal',
-  cash: 'dream-revenue',
-  wake: 'desk-wake',
+  room: 'story/room',
+  nationwide: 'story/nationwide',
+  dream: 'story/world',
+  contract: 'story/contract',
+  cash: 'story/cash',
+  wake: 'story/wake',
 };
 
 export function getStoryArtwork(pose: GlobalIntroPose) {

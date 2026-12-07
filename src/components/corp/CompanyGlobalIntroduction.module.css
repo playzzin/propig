@@ -57,7 +57,7 @@
 }
 
 .controls { grid-area: controls; min-width: 0; }
-.chapters { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-block-end: 10px; }
+.chapters { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-block-end: 10px; }
 .chapters button {
   position: relative;
   min-height: 40px;
@@ -329,7 +329,7 @@
 }
 
 @media (max-width: 375px) {
-  .chapters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .chapters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

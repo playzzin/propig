@@ -8,6 +8,8 @@ import styles from './CompanyGlobalIntroduction.module.css';
 const artwork = globalIntroArtwork;
 const mapWidth = 895.92;
 const mapHeight = 471.76;
+const nationalRouteStart = 780;
+const nationalRouteInterval = 410;
 
 type ChapterView = {
   kind: 'chapter';
@@ -21,17 +23,17 @@ type IntroView = ChapterView | { kind: 'region'; scope: IntroMapScope; region: I
 
 const startingView: ChapterView = { kind: 'chapter', index: 0, status: 'ready', elapsed: 0, revision: 0 };
 
-function RouteArrow({ origin, destination, index, highlighted }: {
+function RouteArrow({ origin, destination, delay, highlighted }: {
   origin: IntroRegion;
   destination: IntroDestination;
-  index: number;
+  delay: number;
   highlighted: boolean;
 }) {
   const [endX, endY] = destination.point;
   const [bendX, bendY] = destination.bend;
   const direction = Math.atan2(endY - bendY, endX - bendX) * 180 / Math.PI;
   const path = `M${origin.point.join(' ')} Q${bendX} ${bendY} ${endX} ${endY}`;
-  const style = { '--route-color': destination.color, '--route-delay': `${index * 105}ms` } as CSSProperties;
+  const style = { '--route-color': destination.color, '--route-delay': `${delay}ms` } as CSSProperties;
 
   return (
     <g className={styles.route} style={style} data-highlighted={highlighted} data-route-destination={destination.id}>
@@ -109,8 +111,11 @@ export default function CompanyGlobalIntroduction() {
   const isOrigin = selected.id === origin.id;
   const isWake = scene.pose === 'wake';
   const quietMap = scene.pose === 'room' || isWake;
+  const isNationwide = chapter?.id === 'korea';
   const isWorldDream = chapter?.id === 'world';
-  const plugStops = quietMap ? [] : isOrigin ? destinations.slice(0, 3) : [selected];
+  const originStops = isNationwide ? [origin, ...destinations] : destinations.slice(0, 3);
+  const plugStops = quietMap ? [] : isOrigin ? originStops : [selected];
+  const firstPlugDelay = isNationwide ? 90 : isOrigin ? 630 : 190;
   const effect = scene.pose === 'contract' || scene.pose === 'cash' ? scene.pose : undefined;
   const revision = `${chapter?.id ?? selected.id}-${view.revision}`;
   const regionStyle = { '--scene-color': selected.color } as CSSProperties;
@@ -255,7 +260,13 @@ export default function CompanyGlobalIntroduction() {
             {!isOrigin && <use key={revision} href={`${mapFile}#${selected.id}`} className={styles.poseFill} />}
             <g key={`routes-${revision}`} className={styles.routeLayer} data-route-origin={origin.id}>
               {destinations.map((destination, index) => (
-                <RouteArrow key={destination.id} origin={origin} destination={destination} index={index} highlighted={isOrigin || destination.id === selected.id} />
+                <RouteArrow
+                  key={destination.id}
+                  origin={origin}
+                  destination={destination}
+                  delay={isNationwide ? nationalRouteStart + index * nationalRouteInterval : index * 105}
+                  highlighted={isOrigin || destination.id === selected.id}
+                />
               ))}
             </g>
             <g className={styles.destinationLayer}>
@@ -292,7 +303,12 @@ export default function CompanyGlobalIntroduction() {
                   <image href={`${artwork}/launch.webp`} x={-34} y={-35} width={68} height={70} />
                 </g>
               )}
-              {plugStops.map((region, index) => <PlugMoment key={region.id} region={region} delay={isOrigin ? 630 + index * 720 : 190} />)}
+              {plugStops.map((region, index) => {
+                const delay = isNationwide && index > 0
+                  ? nationalRouteStart + 500 + (index - 1) * nationalRouteInterval
+                  : firstPlugDelay + index * 720;
+                return <PlugMoment key={region.id} region={region} delay={delay} />;
+              })}
               {effect && <MapCelebration region={selected} kind={effect} />}
             </g>
           </svg>

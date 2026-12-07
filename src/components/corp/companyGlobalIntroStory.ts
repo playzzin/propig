@@ -92,7 +92,7 @@ const asia: IntroDestination = {
 const europe: IntroDestination = {
   id: 'europe', label: '유럽', color: '#dcbfff', point: [474, 151], bend: [660, 26], pose: 'contract',
   title: '계약서는 꽃가루처럼!',
-  description: '꿈속에서는 해외 시연도 대성공. 그뚠이는 한 손으로 악수를 청하고 다른 손으로 계약서를 꽃가루처럼 뿌립니다.',
+  description: '꿈속에서는 해외 시연도 대성공. 그뚠이는 한 손으로 악수하고 다른 손으로 계약서를 꽃가루처럼 뿌립니다.',
   reaction: '사인 한 번, 종이 여덟 장!',
 };
 
@@ -134,32 +134,31 @@ export const introMaps: Record<IntroMapScope, IntroMap> = {
 
 const room: Scene = {
   pose: 'room', title: '시작은 방구석 책상 하나.',
-  description: '식은 커피와 구겨진 종이 사이. 그뚠이는 노트에 지구를 그리며 이 작은 방에서 세계까지 가는 모습을 상상합니다.',
-  reaction: '여기서 세계까지?',
+  description: '식은 커피와 구겨진 서류 사이에 한국 지도를 펼칩니다. 그뚠이는 서울에 손가락을 올려놓고 이 작은 방에서 세계까지 가는 모습을 상상합니다.',
+  reaction: '서울부터 가볼까?',
 };
 
-const growth: Scene = {
-  pose: 'growth', title: '방은 그대로인데 일이 커졌습니다.',
-  description: '서울에서 시작한 선이 전국으로 뻗습니다. 업무는 늘고 책상은 서류와 상자로 좁아집니다.',
-  reaction: '책상이 먼저 포화!',
+const nationwide: Scene = {
+  pose: 'nationwide', title: '서울에서 딸깍! 전국이 켜집니다.',
+  description: '꿈속의 첫 주문은 서울에서 시작합니다. 서울에 꽂은 플러그에서 경기·인천부터 제주까지 불빛이 번지고 주문 상자가 쌓입니다.',
+  reaction: '책상이 먼저 꽉 찼다!',
 };
 
 const dream: Scene = {
-  pose: 'dream', title: '어라, 지구가 책상 위로 뜹니다.',
-  description: '노트에 그린 지구가 책상 위로 떠오릅니다. 꿈속의 그뚠이는 대한민국 지도를 접고 의자째 해외로 출발합니다.',
+  pose: 'dream', title: '지구를 안고, 의자째 출발!',
+  description: '책상 위 한국 지도가 지구로 커집니다. 그뚠이는 떠오른 지구를 두 팔로 안고 바퀴 달린 의자째 세계로 날아오릅니다.',
   reaction: '이제 진짜 세계로!',
 };
 
 const wake: Scene = {
   pose: 'wake', title: '꿈은 세계로. 방은 그대로.',
-  description: '책상에 엎드려 잠들었던 그뚠이가 눈을 뜹니다. 식은 커피와 지구를 그린 노트는 그대로. 그뚠이는 담배를 물고 길게 한숨을 내쉽니다.',
+  description: '책상에 엎드려 잠들었던 그뚠이가 눈을 뜹니다. 식은 커피 옆에는 아까 펼친 한국 지도와 노트가 그대로 있습니다. 그뚠이는 담배를 물고 길게 한숨을 내쉽니다.',
   reaction: '후우...',
 };
 
 export const introChapters = [
   { id: 'room', label: '방구석', scope: 'korea', region: seoul, scene: room, duration: 2250 },
-  { id: 'seoul', label: '서울', scope: 'korea', region: seoul, scene: seoul, duration: 2200 },
-  { id: 'korea', label: '전국', scope: 'korea', region: seoul, scene: growth, duration: 2750 },
+  { id: 'korea', label: '전국', scope: 'korea', region: seoul, scene: nationwide, duration: 4950 },
   { id: 'world', label: '세계', scope: 'world', region: worldOrigin, scene: dream, duration: 3200 },
   { id: 'contract', label: '계약', scope: 'world', region: europe, scene: europe, duration: 2300 },
   { id: 'cash', label: '정산', scope: 'world', region: northAmerica, scene: northAmerica, duration: 2600 },
