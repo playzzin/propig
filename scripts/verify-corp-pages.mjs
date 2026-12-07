@@ -644,18 +644,32 @@ async function verifyCompanyIntroduction(page, viewportName) {
   assert.ok(await brandDetail.isHidden());
 
   const hero = main.locator('#company-introduction-hero');
-  const map = hero.locator('svg[data-global-world-map]');
+  const map = hero.locator('svg[data-global-intro-map]');
   const scene = hero.locator('#company-global-scene');
-  const regionIds = ['africa', 'asia', 'europe', 'north-america', 'oceania', 'origin', 'south-america'];
-  await map.waitFor({ state: 'visible' });
-  for (const [scope, attribute] of [[map, 'data-map-destination'], [hero, 'data-region-select']]) {
-    const ids = await scope.locator(`[${attribute}]`).evaluateAll((elements, key) =>
-      elements.map(element => element.getAttribute(key)).sort(), attribute);
-    assert.deepEqual(ids, regionIds, `${viewportName} global introduction has incomplete ${attribute} choices`);
+  const regionIds = {
+    korea: ['chungcheong', 'gangwon', 'gyeongsang', 'jeju', 'jeolla', 'metro', 'seoul'],
+    world: ['africa', 'asia', 'europe', 'north-america', 'oceania', 'origin', 'south-america'],
+  };
+  const mapSources = {
+    korea: 'https://www.mapchart.net/asia-detailed.html',
+    world: 'https://www.mapchart.net/world.html',
+  };
+
+  async function assertMapScope(scope) {
+    await hero.locator(`svg[data-global-intro-map][data-map-scope="${scope}"]`).waitFor({ state: 'visible' });
+    const pressed = hero.locator('button[data-map-select][aria-pressed="true"]');
+    assert.equal(await pressed.count(), 1, `${viewportName} must have one selected map`);
+    assert.equal(await pressed.getAttribute('data-map-select'), scope);
+    assert.ok(await hero.locator(`a[href="${mapSources[scope]}"]`).isVisible(), `${viewportName} ${scope} map source is missing`);
   }
-  assert.equal(await map.locator('[data-map-region="europe"]').count(), 1);
-  const attribution = hero.getByRole('link', { name: /MapChart/i });
-  assert.equal(await attribution.getAttribute('href'), 'https://www.mapchart.net/world.html');
+
+  async function assertMapRegions(scope) {
+    for (const [root, attribute] of [[map, 'data-map-region'], [map, 'data-map-destination'], [hero, 'data-region-select']]) {
+      const ids = await root.locator(`[${attribute}]`).evaluateAll((elements, key) =>
+        elements.map(element => element.getAttribute(key)).sort(), attribute);
+      assert.deepEqual(ids, regionIds[scope], `${viewportName} ${scope} map has incomplete ${attribute} choices`);
+    }
+  }
 
   async function assertSelectedRegion(region) {
     await hero.locator(`#company-global-scene[data-region="${region}"]`).waitFor({ state: 'visible' });
@@ -668,13 +682,17 @@ async function verifyCompanyIntroduction(page, viewportName) {
     return copy;
   }
 
-  const chapters = ['room', 'launch', 'connect', 'contract', 'cash', 'world'];
+  const chapters = ['room', 'seoul', 'korea', 'world', 'contract', 'cash', 'wake'];
   const chapterButtons = hero.locator('button[data-chapter-select]');
   assert.deepEqual(await chapterButtons.evaluateAll(buttons =>
     buttons.map(button => button.getAttribute('data-chapter-select'))), chapters);
 
+  function chapterState(chapter) {
+    return main.locator(`#company-introduction-hero[data-intro-chapter="${chapter}"]`);
+  }
+
   async function assertSelectedChapter(chapter) {
-    await main.locator(`#company-introduction-hero[data-intro-chapter="${chapter}"]`).waitFor({ state: 'visible', timeout: 5_000 });
+    await chapterState(chapter).waitFor({ state: 'visible', timeout: 5_000 });
     const pressed = chapterButtons.and(hero.locator('[aria-pressed="true"]'));
     assert.equal(await pressed.count(), 1, `${viewportName} must have one selected intro chapter`);
     assert.equal(await pressed.getAttribute('data-chapter-select'), chapter);
@@ -689,13 +707,36 @@ async function verifyCompanyIntroduction(page, viewportName) {
     assert.equal(hasRunningMotion, false, `${viewportName} ${message}`);
   }
 
+  async function assertKoreaRoutes() {
+    const destinations = await map.locator('[data-route-destination]').evaluateAll(routes =>
+      routes.map(route => route.getAttribute('data-route-destination')).sort());
+    assert.deepEqual(destinations, regionIds.korea.filter(region => region !== 'seoul'), `${viewportName} routes from Seoul`);
+    assert.ok(await map.locator('[data-route-origin="seoul"]').count(), `${viewportName} Seoul route origin is missing`);
+  }
+
   async function assertWorldConnections() {
     const plugs = await map.locator('[data-plug-moment]').evaluateAll(elements =>
       elements.map(element => element.getAttribute('data-plug-moment')));
     assert.deepEqual(plugs, ['asia', 'europe', 'north-america'], `${viewportName} world plug sequence`);
   }
 
-  const originCopy = await assertSelectedRegion('origin');
+  async function assertStageEffect(effect) {
+    const stageEffect = main.locator(`#company-introduction-hero[data-stage-effect="${effect}"], #company-introduction-hero [data-stage-effect="${effect}"]`);
+    assert.ok(await stageEffect.count(), `${viewportName} missing ${effect} stage effect`);
+  }
+
+  async function selectMapMarker(region) {
+    const marker = map.locator(`[data-map-destination="${region}"]`);
+    if (viewportName === 'mobile') await marker.tap();
+    else await marker.click();
+    const copy = await assertSelectedRegion(region);
+    assert.equal(await hero.getAttribute('data-intro-chapter'), null);
+    return copy;
+  }
+
+  await assertMapScope('korea');
+  await assertMapRegions('korea');
+  const originCopy = await assertSelectedRegion('seoul');
   const roomArt = await assertSelectedChapter('room');
   assert.match(roomArt ?? '', /(?:\/|%2F)room\.webp(?:$|[?&])/i);
   assert.equal(await map.locator('[data-plug-moment]').count(), 0, `${viewportName} room chapter should precede the plug sequence`);
@@ -704,24 +745,58 @@ async function verifyCompanyIntroduction(page, viewportName) {
   assert.equal((await tour.innerText()).trim(), '인트로 재생');
   await tour.click();
   const pause = hero.getByRole('button', { name: '일시정지', exact: true });
+  const resume = hero.getByRole('button', { name: '계속 재생', exact: true });
   await pause.waitFor();
-  const launchArt = await assertSelectedChapter('launch');
-  await assertWorldConnections();
+  await chapterState('seoul').waitFor({ state: 'visible', timeout: 3_000 });
   await pause.click();
-  await hero.getByRole('button', { name: '계속 재생', exact: true }).waitFor();
+  await resume.waitFor();
+  const seoulArt = await assertSelectedChapter('seoul');
+  await assertMapScope('korea');
+  await assertKoreaRoutes();
   await waitForAnimationFrame(page);
   await assertNoRunningMotion('paused intro still animates');
   await page.waitForTimeout(2_700);
   await waitForAnimationFrame(page);
-  assert.equal(await hero.getAttribute('data-intro-chapter'), 'launch', `${viewportName} paused intro advanced`);
+  assert.equal(await hero.getAttribute('data-intro-chapter'), 'seoul', `${viewportName} paused intro advanced`);
+  await resume.click();
+  await pause.waitFor();
+  assert.equal(await hero.getAttribute('data-intro-chapter'), 'seoul', `${viewportName} resume restarted the intro`);
 
-  const chapterArt = new Set([roomArt, launchArt]);
-  for (const chapter of chapters.slice(2)) {
+  async function selectChapter(chapter) {
     await hero.locator(`button[data-chapter-select="${chapter}"]`).press('Enter');
-    chapterArt.add(await assertSelectedChapter(chapter));
+    return assertSelectedChapter(chapter);
   }
-  assert.equal(chapterArt.size, chapters.length, `${viewportName} each intro chapter needs its own character artwork`);
+
+  const chapterArt = new Set([roomArt, seoulArt]);
+  chapterArt.add(await selectChapter('korea'));
+  await assertMapScope('korea');
+  await assertKoreaRoutes();
+
+  chapterArt.add(await selectChapter('world'));
+  await assertMapScope('world');
+  await assertMapRegions('world');
   await assertWorldConnections();
+  for (const effect of ['contract', 'cash']) {
+    chapterArt.add(await selectChapter(effect));
+    await assertMapScope('world');
+    await assertStageEffect(effect);
+    assert.equal(await map.locator(`[data-map-effect="${effect}"]`).count(), 1);
+  }
+
+  const wakeArt = await selectChapter('wake');
+  chapterArt.add(wakeArt);
+  assert.match(wakeArt ?? '', /(?:\/|%2F)wake\.webp(?:$|[?&])/i);
+  assert.equal(chapterArt.size, chapters.length, `${viewportName} each intro chapter needs its own character artwork`);
+  await assertStageEffect('wake');
+  const punchline = hero.locator('#company-intro-punchline');
+  assert.ok(await punchline.isVisible());
+  assert.equal((await punchline.innerText()).replace(/\s+/g, ' ').trim(), '잘되면 세계로~ 안되면 지하로...');
+  await assertMapScope('korea');
+  await assertSelectedRegion('seoul');
+
+  const worldButton = hero.locator('button[data-map-select="world"]');
+  await worldButton.press('Enter');
+  await assertMapScope('world');
 
   const europe = hero.getByRole('button', { name: '유럽', exact: true });
   await europe.press('Enter');
@@ -729,28 +804,30 @@ async function verifyCompanyIntroduction(page, viewportName) {
   assert.notEqual(europeCopy, originCopy, `${viewportName} Europe needs its own scene copy`);
   assert.equal(await hero.getAttribute('data-intro-chapter'), null);
   assert.equal(await map.locator('[data-map-effect="contract"]').count(), 1);
-  assert.ok(await main.locator('#company-introduction-hero:is([data-stage-effect="contract"]), #company-introduction-hero [data-stage-effect="contract"]').count());
+  await assertStageEffect('contract');
 
   await hero.locator('button[data-region-select="north-america"]').press('Enter');
   await assertSelectedRegion('north-america');
   assert.equal(await map.locator('[data-map-effect="cash"]').count(), 1);
-  assert.ok(await main.locator('#company-introduction-hero:is([data-stage-effect="cash"]), #company-introduction-hero [data-stage-effect="cash"]').count());
+  await assertStageEffect('cash');
 
-  const asia = map.locator('[data-map-destination="asia"]');
-  if (viewportName === 'mobile') await asia.tap();
-  else await asia.click();
-  const asiaCopy = await assertSelectedRegion('asia');
+  const asiaCopy = await selectMapMarker('asia');
   assert.notEqual(asiaCopy, europeCopy, `${viewportName} Asia needs its own scene copy`);
   assert.equal(await map.locator('[data-plug-moment="asia"]').count(), 1);
 
+  const koreaButton = hero.locator('button[data-map-select="korea"]');
+  await koreaButton.press('Space');
+  await assertMapScope('korea');
+  const jejuCopy = await selectMapMarker('jeju');
+  assert.notEqual(jejuCopy, await selectMapMarker('seoul'), `${viewportName} domestic regions need distinct scenes`);
+
   await page.emulateMedia({ reducedMotion: 'reduce' });
   try {
-    const korea = hero.getByRole('button', { name: '대한민국', exact: true });
-    await korea.press('Space');
-    await assertSelectedRegion('origin');
+    await hero.locator('button[data-region-select="jeju"]').press('Space');
+    await assertSelectedRegion('jeju');
     assert.equal(await hero.getAttribute('data-intro-chapter'), null);
-    await hero.locator('button[data-chapter-select="world"]').press('Enter');
-    await assertSelectedChapter('world');
+    await selectChapter('world');
+    await assertMapScope('world');
     await assertNoRunningMotion('reduced-motion scene still animates');
   } finally {
     await page.emulateMedia({ reducedMotion: null });

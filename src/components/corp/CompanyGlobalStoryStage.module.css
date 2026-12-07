@@ -36,9 +36,14 @@
 }
 
 .figure img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; filter: drop-shadow(0 8px 12px #030c1cc4); }
-.stage[data-stage-effect='room'] { border-color: #b47d4d; background: #4e2c20; }
-.stage[data-stage-effect='room'] .figure { padding: 0; transform-origin: 55% 58%; animation: deskPush 2550ms ease-out both; }
-.stage[data-stage-effect='room'] .figure img { object-fit: cover; object-position: 51% 53%; filter: none; }
+.stage:is([data-stage-effect='room'], [data-stage-effect='seoul'], [data-stage-effect='growth']) { border-color: #b47d4d; background: #4e2c20; }
+.stage:is([data-stage-effect='room'], [data-stage-effect='seoul'], [data-stage-effect='growth'], [data-stage-effect='dream'], [data-stage-effect='wake']) .figure { padding: 0; transform-origin: 55% 54%; }
+.stage:is([data-stage-effect='room'], [data-stage-effect='seoul'], [data-stage-effect='growth'], [data-stage-effect='dream'], [data-stage-effect='wake']) .figure img { object-fit: cover; object-position: 50% 47%; filter: none; }
+.stage[data-stage-effect='room'] .figure { animation: deskPush 2250ms ease-out both; }
+.stage[data-stage-effect='seoul'] .figure { animation: firstOrder 1750ms cubic-bezier(0.16, 0.77, 0.27, 1) both; }
+.stage[data-stage-effect='growth'] .figure { animation: growDesk 2350ms ease-out both; }
+.stage[data-stage-effect='dream'] { border-color: #887fb4; background: #231b4c; }
+.stage[data-stage-effect='dream'] .figure { animation: dreamLift 2750ms ease-out both; }
 .stage[data-stage-effect='room'] .backdrop {
   z-index: 1;
   pointer-events: none;
@@ -48,14 +53,23 @@
 }
 .stage[data-stage-effect='room'] .backdrop::after { display: none; }
 
-.stage[data-stage-effect='launch'] .figure { animation: rocketChair 1540ms cubic-bezier(0.22, 0.8, 0.3, 1) both; }
-.stage[data-stage-effect='launch'] .backdrop::after {
-  inset: -40%;
-  border: 0;
-  border-radius: 0;
-  background: repeating-linear-gradient(-33deg, transparent 0 26px, #72d5ff2b 28px 29px, transparent 31px 45px);
-  animation: speedLines 1220ms 150ms ease-out both;
+.stage[data-stage-effect='dream'] .backdrop {
+  z-index: 1;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  background: radial-gradient(ellipse at 75% 25%, #a383f595 0%, #7282ff36 21%, transparent 58%);
+  animation: dreamLight 2050ms 120ms ease-in-out both;
 }
+.stage[data-stage-effect='dream'] .backdrop::after { display: none; }
+
+.stage[data-stage-effect='wake'] { border-color: #59738e; background: #182438; }
+.stage[data-stage-effect='wake'] .figure { animation: wakeCut 1030ms ease-out both; }
+.stage[data-stage-effect='wake'] .backdrop {
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(145deg, transparent 40%, #060c1b30 70%, #060c1ba8);
+}
+.stage[data-stage-effect='wake'] .backdrop::after { display: none; }
 
 .stage[data-stage-effect='contract'] .figure { animation: throwPapers 900ms cubic-bezier(0.21, 0.82, 0.26, 1) both; }
 .stage[data-stage-effect='cash'] .figure { animation: collectCash 1270ms ease-in-out both; }
@@ -97,6 +111,53 @@
   background: radial-gradient(circle at 35% 27%, #fff0b0 0%, #e3a544 58%, #ae6735 100%);
 }
 
+.smoke {
+  position: absolute;
+  z-index: 2;
+  inset: -10% auto auto 26%;
+  width: 13%;
+  height: 47%;
+  transform-origin: 52% 100%;
+  overflow: visible;
+  fill: none;
+  stroke: #e4f3ff;
+  stroke-width: 5;
+  stroke-linecap: round;
+  filter: blur(2.2px);
+  pointer-events: none;
+  animation: smokeDrift 2450ms 530ms ease-out both;
+}
+
+.smoke path + path { stroke-width: 3; opacity: 0.65; }
+.sigh {
+  position: absolute;
+  z-index: 2;
+  inset: 24% auto auto 47%;
+  color: #e5edf7;
+  font-size: clamp(11px, 4.4cqw, 18px);
+  font-weight: 750;
+  text-shadow: 0 2px 7px #07111d;
+  animation: sighOut 1800ms 660ms ease-out both;
+}
+
+.stage .punchline {
+  position: absolute;
+  z-index: 3;
+  inset: auto 9px 9px auto;
+  padding: clamp(7px, 2.1cqw, 11px) clamp(9px, 3cqw, 15px);
+  border: 1px solid #a6b1bb;
+  border-radius: 9px;
+  background: #101b2bef;
+  box-shadow: 0 6px 13px #03071383;
+  color: #e6eaf0;
+  font-size: clamp(12px, 4.4cqw, 20px);
+  line-height: 1.27;
+  animation: endTitle 560ms 1230ms cubic-bezier(0.18, 0.68, 0.25, 1) both;
+}
+
+.punchline :is(span, strong) { display: block; }
+.punchline strong { color: #ffdb8c; font-weight: 900; }
+
 .reaction {
   position: absolute;
   z-index: 2;
@@ -129,13 +190,29 @@
   54% { opacity: 0.42; }
   66% { opacity: 0.68; }
 }
+@keyframes firstOrder {
+  from { opacity: 0.63; transform: scale(1.09) translateX(-2%); }
+  38% { opacity: 1; transform: scale(1.02); }
+  to { transform: scale(1.055) translateX(0.8%); }
+}
+@keyframes growDesk { from { opacity: 0.65; transform: scale(1.1) translateX(2%); } 31% { opacity: 1; } to { transform: scale(1.01); } }
+@keyframes dreamLift { from { opacity: 0.54; transform: scale(1.1) translateY(2%); } 40% { opacity: 1; } to { transform: scale(1.025); } }
+@keyframes dreamLight { 0%, 100% { opacity: 0.2; } 47% { opacity: 0.74; } }
+@keyframes wakeCut { from { opacity: 0.38; transform: scale(1.1); } 23% { opacity: 1; } to { transform: scale(1); } }
+@keyframes smokeDrift {
+  0% { opacity: 0; transform: translate(1%, 4%) scale(0.74); }
+  23% { opacity: 0.61; }
+  61% { opacity: 0.36; transform: translate(-11%, -10%) rotate(-13deg) scale(1.12); }
+  100% { opacity: 0; transform: translate(-25%, -35%) rotate(-21deg) scale(1.32); }
+}
+@keyframes sighOut { from { opacity: 0; transform: translate(-8%, 0) scale(0.75); } 35% { opacity: 1; } 70% { opacity: 0.94; } to { opacity: 0; transform: translate(58%, -38%) scale(1.08); } }
+@keyframes endTitle { from { opacity: 0; transform: translateY(12px) rotate(-3deg); } to { opacity: 1; transform: none; } }
 @keyframes rocketChair {
   from { opacity: 0; transform: translate(-27%, 35%) rotate(-21deg) scale(0.69); }
   51% { opacity: 1; transform: translate(6%, -7%) rotate(7deg) scale(1.04); }
   76% { transform: translate(-2%, 2%) rotate(-3deg); }
   to { transform: none; }
 }
-@keyframes speedLines { from { opacity: 0; transform: translate(-8%, 12%); } 33% { opacity: 1; } to { opacity: 0.32; transform: translate(13%, -11%); } }
 @keyframes throwPapers {
   from { opacity: 0.25; transform: translateY(12%) rotate(9deg) scale(0.88); }
   35% { transform: translateY(4%) rotate(6deg) scale(0.95); }
@@ -166,8 +243,9 @@
 @media (max-width: 780px) {
   .stage { aspect-ratio: 1.73; border-radius: 12px; }
   .figure { padding: 7px; }
+  .smoke { inset-block-start: -14%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .particles { display: none; }
+  .particles, .smoke, .sigh { display: none; }
 }
