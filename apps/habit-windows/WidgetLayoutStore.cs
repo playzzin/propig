@@ -150,9 +150,19 @@ internal sealed class DesktopLayout : WidgetSelection
 
         static void OpenCurrentWidget(HashSet<string>? saved)
         {
-            saved?.Remove(WidgetEntry.RetiredDockId);
             if (saved?.Remove(WidgetEntry.LegacyCalendarId) == true) saved.Add("clock");
         }
+    }
+
+    internal bool RemoveRetiredWindows()
+    {
+        var changed = GuestWidgets.RemoveWhere(WidgetEntry.IsRemovedWidgetId) != 0;
+        foreach (var saved in OpenWidgets.Values)
+            changed |= saved?.RemoveWhere(WidgetEntry.IsRemovedWidgetId) > 0;
+        foreach (var placements in new[] { Placements }.Concat(RemotePlacements?.Values ?? Enumerable.Empty<Dictionary<string, DesktopWidgetPlacement>>()))
+            foreach (var id in placements.Keys.Where(WidgetEntry.IsRemovedWidgetId).ToArray())
+                changed |= placements.Remove(id);
+        return changed;
     }
 
     private static void CombineClockPlacement(Dictionary<string, DesktopWidgetPlacement> items)
@@ -290,7 +300,7 @@ internal sealed partial class WidgetLayoutStore
                 stored.PlacementOwner = PlacementOwner;
                 stored.MergeLegacyHabitLayout();
                 stored.MergeLegacyClockLayout();
-                return stored;
+                if (!stored.RemoveRetiredWindows()) return stored;
             }
         }
         var document = state.ReadOrUpdate(Import, value =>
@@ -301,6 +311,7 @@ internal sealed partial class WidgetLayoutStore
             layout.PlacementOwner = PlacementOwner;
             layout.MergeLegacyHabitLayout();
             layout.MergeLegacyClockLayout();
+            layout.RemoveRetiredWindows();
             change?.Invoke(layout);
             if (layout.OfferStarterLayout && (layout.GuestWidgets.Count != 0 || layout.OpenWidgets.Count != 0 || layout.OpenMemos.Count != 0))
                 layout.OfferStarterLayout = false;

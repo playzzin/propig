@@ -336,12 +336,14 @@ internal static partial class WidgetSessionChecks
             !WidgetEntry.ToRestore(signedIn, FixtureUid).Any(entry => entry.OpensInMainWindow),
             "Saved layouts that name 대시보드·상점·안내 still read, and those screens reopen in the main window, not as widgets.");
         Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
-            .SetEquals(["clock", "market", "system", "mirabox", "mirabox-n4", "memo", "todo", "habit-daily"]),
+            .SetEquals(["clock", "market", "system", "mirabox", "mirabox-n4", "memo-workspace", "todo-planner", "habit-daily"]),
             "Private menu windows must stay out of guest restore.");
         Check(WidgetEntry.ById("calendar")?.Id == "clock" && WidgetEntry.ById("dock") == null &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:settings/calendar"]) == "settings/calendar" &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:dock"]) == null &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:dock/dock-controls"]) == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/chrome"]) == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/mira-controls"]) == "dock/mira-controls" &&
             WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig/pc-widgets?panel=dock") == null,
             "Calendar links must reach the single combined widget and shortcut dock links must be retired.");
         foreach (var panel in PcWidgetWindows.Panels)
@@ -354,7 +356,10 @@ internal static partial class WidgetSessionChecks
         }
         Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig?windows=dashboard")?.Id == "dashboard" &&
             WidgetEntry.ForMenu("/propig/memos")?.Id == "memo-workspace" && WidgetEntry.ForMenu("/todo-list")?.Id == "todo-planner" &&
-            WidgetEntry.ForMenu("/habit-tracker")?.Id == "habit-daily", "Detach the full menu without replacing its quick widget.");
+            WidgetEntry.ForMenu("/habit-tracker")?.Id == "habit-daily", "Open each full workspace from its menu path.");
+        Check(WidgetEntry.ById("todo")?.Id == "todo-planner" && WidgetEntry.ById("memo")?.Id == "memo-workspace" &&
+            !WidgetEntry.All.Any(entry => WidgetEntry.IsRemovedWidgetId(entry.Id)),
+            "Old entry points reuse the full windows and the quick widgets are not listed.");
         CheckHabitTrackerWindow();
         Check(WidgetEntry.ById("bucket") == null && WidgetEntry.ForMenu("/bucket-list") == null &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:bucket"]) == null,
@@ -850,10 +855,10 @@ internal static partial class WidgetSessionChecks
         var existing = system.WidgetBounds;
         Apply("코딩 모드");
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        Check(WindowFor("memo").IsVisible && WindowFor("todo").IsVisible && clock.WidgetBounds == locked &&
+        Check(WindowFor("memo-workspace").IsVisible && WindowFor("todo-planner").IsVisible && clock.WidgetBounds == locked &&
             existing == system.WidgetBounds, "Coding leaves the other group's windows and the locked clock in place.");
         var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
-        Check(new[] { "clock", "memo", "todo", "system" }.All(id => layout.GuestWidgets.Contains(id) &&
+        Check(new[] { "clock", "memo-workspace", "todo-planner", "system" }.All(id => layout.GuestWidgets.Contains(id) &&
             layout.Placement(id).MonitorAnchor is { IsValid: true }), "Both combinations save their windows and monitor anchors.");
         main.Width = main.MinWidth;
         main.Height = main.MinHeight;
@@ -947,7 +952,14 @@ internal static partial class WidgetSessionChecks
             .Single(block => block.Text.Contains(fragment, StringComparison.Ordinal)).Text;
         var ramReading = Visuals<TextBlock>(Local("system")).Single(block => AutomationProperties.GetName(block) == "메모리 사용률");
         await WaitFor(() => ramReading.Text.EndsWith('%'), "RAM must receive a local measurement without an account server.");
-        Check(Visuals<SystemUsageTrace>(Local("system")).Count() == 3, "All local usage graphs must be present.");
+        var meters = Local("system");
+        Check(new[] { "CPU", "GPU", "메모리", "커밋 메모리" }.All(name =>
+            Visuals<TextBlock>(meters).Any(value => AutomationProperties.GetName(value) == name + " 사용률" &&
+                DockPanel.GetDock(value) == Dock.Right)),
+            "Each system meter must display its percentage on the right.");
+        Check(Visuals<SystemMeterBar>(meters).Count() >= 4 &&
+            !WidgetPresentation.Parts("system").Any(part => part.Key == "usage-history"),
+            "The four straight meters must replace the usage history graphs.");
         Check(Text("mirabox", "기기 연결") is "기기 연결됨" or "기기 연결 끊김" or "기기 연결 미확인",
             "MiraBox must report its local connection state without an account server.");
         var clock = Find(WidgetEntry.ById("clock")!);
@@ -1026,8 +1038,8 @@ internal static partial class WidgetSessionChecks
         app.Shutdown();
     }
 
-    private const string GuestMemoTitle = "그뚠뎃 빠른 메모 위젯";
-    private const string GuestTodoTitle = "그뚠뎃 빠른 할 일 위젯";
+    private const string GuestMemoTitle = "그뚠뎃 메모장 전체 보기 위젯";
+    private const string GuestTodoTitle = "그뚠뎃 할 일 일정표 전체 보기 위젯";
     private const string PcVisibilityTitle = "ProPig PC visibility fixture";
     private const string MiraSessionTitle = "ProPig MiraBox session fixture";
     private const string OfflineTodoTitle = "ProPig offline Todo fixture";
@@ -1248,7 +1260,7 @@ internal static partial class WidgetSessionChecks
         Check(!MemoCount(1) && !MemoCount(0), "The empty memo group should disappear.");
         Console.WriteLine("PASS native account memo catalog, title search, find, caption write failure and retry, and stale close isolation.");
         var layout = new WidgetLayoutStore(directory, null);
-        foreach (var id in new[] { "memo", "todo", "habit", "system", "clock" })
+        foreach (var id in new[] { "memo-workspace", "todo-planner", "habit", "system", "clock" })
         {
             var entry = WidgetEntry.ById(id)!.Canonical;
             controller.ActivatePanel(id);
@@ -1748,7 +1760,7 @@ internal static partial class WidgetSessionChecks
     private static async Task CheckGuestPersonalWindows(Application app, HabitApp controller)
     {
         const string habitsTitle = "그뚠뎃 습관 트래커 위젯";
-        foreach (var (entry, title) in new[] { ("memo", GuestMemoTitle), ("todo", GuestTodoTitle), ("habit", habitsTitle) })
+        foreach (var (entry, title) in new[] { ("memo-workspace", GuestMemoTitle), ("todo-planner", GuestTodoTitle), ("habit", habitsTitle) })
         {
             controller.ActivatePanel(entry);
             var window = app.Windows.OfType<ProPigWindow>().Single(candidate => candidate.Title == title);
@@ -1761,7 +1773,7 @@ internal static partial class WidgetSessionChecks
                     Check(!Visuals<WebView2>(window).Any() && window.Content is ScrollViewer, "Guest habits remain a local WPF view.");
                     continue;
                 }
-                if (entry == "memo")
+                if (entry == "memo-workspace")
                 {
                     await WaitFor(() => Visuals<NativeMemo>(window).Single().IsReady, "The native guest launcher must start offline.");
                     Check(!Visuals<WebView2>(window).Any(), "The guest memo launcher must not host a WebView.");
@@ -1949,8 +1961,8 @@ internal static partial class WidgetSessionChecks
             Check(filters.Length == 3 && filters[0].IsChecked == true &&
                 filters.Select(button => (string)button.Content).SequenceEqual(["내 위젯", "바탕화면 위젯", "앱 창"]),
                 "My Widgets is the default of the three manager views.");
-            Check(VisibleEntries().Select(entry => entry.Id).ToHashSet().SetEquals(account ? ["memo", "todo"] : ["clock", "calendar"]),
-                "An empty desktop suggests two widgets appropriate for the current account.");
+            Check(VisibleEntries().Select(entry => entry.Id).ToHashSet().SetEquals(account ? ["memo-workspace", "todo-planner"] : ["clock"]),
+                "An empty desktop suggests full workspaces or the combined clock.");
             search.Text = "메인보드";
             Check(VisibleEntries().Select(entry => entry.Id).SequenceEqual(["system"]), "My Widgets search finds another installable widget.");
             search.Clear();
@@ -1995,9 +2007,9 @@ internal static partial class WidgetSessionChecks
             search.Clear();
             if (account)
             {
-                var everyday = listed.Where(entry => entry.Category == "바탕화면 위젯 · 빠른 기록과 계획").ToArray();
-                Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo", "memo"]),
-                    "The Windows catalog must list the everyday widgets in order.");
+                var everyday = listed.Where(entry => entry.HasOfflineRecords).ToArray();
+                Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo-planner", "memo-workspace"]),
+                    "The Windows catalog lists the two full workspaces in order.");
                 foreach (var entry in everyday)
                 {
                     var everydayRow = list.Items.Cast<ListBoxItem>().Single(item => Equals(item.Tag, entry));
@@ -2123,7 +2135,7 @@ internal static partial class WidgetSessionChecks
                 var configuredPlacement = noteLayout.Placement(firstTarget.PlacementId(FixtureUid));
                 Check(configuredPlacement.ScalePercent == 125 && configuredPlacement.Window.LockPosition &&
                     !configuredPlacement.IsVisible(WidgetPresentation.Toolbar) && !configuredPlacement.IsVisible("memo-editor-status") &&
-                    noteLayout.Placement("memo").ScalePercent == 100 &&
+                    noteLayout.Placement("memo-workspace").ScalePercent == 100 &&
                     noteLayout.Placement(firstTarget.PlacementId("other")).ScalePercent == 100 &&
                     noteLayout.Placement(secondTarget.PlacementId(FixtureUid)).ScalePercent == 100,
                     "Memo options persist under the existing account and note key only.");

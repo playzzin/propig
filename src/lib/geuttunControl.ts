@@ -34,7 +34,7 @@ import {
 } from './geuttunTheme';
 
 const LEGACY_WINDOWS_HABIT_IDS = ['habit', 'habit-stats', 'habit-manage', 'habit-manual'];
-const RETIRED_WINDOWS_WIDGET_IDS = ['bucket', 'calendar', 'dock'];
+const RETIRED_WINDOWS_WIDGET_IDS = ['bucket', 'calendar', 'dock', 'todo', 'memo'];
 const HABIT_TRACKER_ID = 'habit-daily';
 
 export function isRetiredWidget(id: string, windows: boolean): boolean {
