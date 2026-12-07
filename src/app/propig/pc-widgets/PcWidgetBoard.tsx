@@ -3,15 +3,14 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
-import { CalendarDays, ChartCandlestick, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, RefreshCw, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, MonitorUp, NotebookPen, PanelsTopLeft, Settings2 } from 'lucide-react';
+import { ChartCandlestick, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, RefreshCw, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, MonitorUp, NotebookPen, Settings2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
 import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
-import { CalendarPanel } from './ClockCalendar';
 import { WeatherPanel } from './WeatherPanel';
 import { UsageNotes } from './UsageNotes';
-import { DockPanel, MiraBoxPanel, StandaloneMiraBoxPanel, SystemPanel, UsagePanel, type MiraPress } from './DevicePanels';
-import { isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readLocalMiraBox, readPcAlias, readPcDock, readPcShareItems, readPcSnapshot, type LocalMiraBox, type MiraModel, type PcDockItem, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
+import { MiraBoxPanel, StandaloneMiraBoxPanel, SystemPanel, UsagePanel, type MiraPress } from './DevicePanels';
+import { isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readLocalMiraBox, readPcAlias, readPcShareItems, readPcSnapshot, type LocalMiraBox, type MiraModel, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
 import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
@@ -23,7 +22,7 @@ const deletionLabels = {
   complete: '웹에서 이 PC의 측정값을 삭제했어요.',
 };
 type DeletionStatus = keyof typeof deletionLabels;
-type Personalization = { alias: string | null; shareItems: PcShareItems; dock: PcDockItem[] | null };
+type Personalization = { alias: string | null; shareItems: PcShareItems };
 type Native = { requestId: string; sample: PcSnapshot; sharing: boolean; removing: boolean; deletionStatus: DeletionStatus | null;
   cloudStatus: string; result: string; localMiraBox: LocalMiraBox | null; personalization: Personalization | null };
 type Bridge = {
@@ -32,14 +31,18 @@ type Bridge = {
   removeEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
 };
 const MarketDashboard = dynamic(() => import('../market/MarketDashboard'));
-const icons = { system: Cpu, clock: Clock3, calendar: CalendarDays, usage: Gauge, mirabox: Grid2X2, 'mirabox-n4': Grid2X2, dock: PanelsTopLeft, market: ChartCandlestick };
+const icons = { system: Cpu, clock: Clock3, usage: Gauge, mirabox: Grid2X2, 'mirabox-n4': Grid2X2, market: ChartCandlestick };
 const everydayWidgets = [
   { label: '할 일', icon: ListTodo, entries: [{ id: 'todo', label: '빠른 할 일' }, { id: 'todo-planner', label: '전체 일정표' }] },
   { label: '메모', icon: NotebookPen, entries: [{ id: 'memo', label: '빠른 메모' }, { id: 'memo-workspace', label: '메모장 전체 보기' }, { id: 'sticky-notes', label: '스티커 메모' }] },
   { label: '습관', icon: ListChecks, entries: [{ id: 'habit-daily', label: '습관 트래커' }] },
 ];
 const subscribeRoute = () => () => {};
-const initialPanel = (): PcPanel => { const p = new URLSearchParams(window.location.search).get('panel'); return isPcPanel(p) ? p : 'system'; };
+const initialPanel = (): PcPanel => {
+  const panel = new URLSearchParams(window.location.search).get('panel');
+  if (panel === 'calendar') return 'clock';
+  return isPcPanel(panel) ? panel : 'system';
+};
 const serverPanel = (): PcPanel => 'system';
 const hasNativeSettings = () => (window as Window & { __geuttunCaptionSettings?: boolean }).__geuttunCaptionSettings === true;
 const noNativeSettings = () => false;
@@ -105,9 +108,7 @@ function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recover
       const deletionStatus = typeof deletion === 'string' && Object.hasOwn(deletionLabels, deletion) ? deletion as DeletionStatus : null;
       const preferences = data.data.personalization;
       const shareItems = readPcShareItems(preferences?.shareItems);
-      const personalization = shareItems ? { alias: readPcAlias(preferences?.alias), shareItems,
-        dock: readPcDock(preferences?.dock),
-      } : null;
+      const personalization = shareItems ? { alias: readPcAlias(preferences?.alias), shareItems } : null;
       setState(previous => ({ requestId, sample, personalization, sharing: data.data.sharing === true, removing: data.data.removing === true,
         deletionStatus,
         localMiraBox: standaloneMira ? readLocalMiraBox(data.localMiraBox, standaloneMira) : null,
@@ -242,7 +243,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const desktop = Boolean(requestId);
   const entry = useSyncExternalStore(subscribeRoute, initialPanel, serverPanel);
   const [selected, setPanel] = useState<PcPanel | null>(null);
-  // 그뚠웹(일반 브라우저)에는 달력·바로가기 독·국내 증시가 없다. Windows 위젯과 그뚠뎃 대시보드만 연다.
+  // 국내 증시는 Windows 위젯과 그뚠뎃 대시보드에서 연다.
   const windowsHost = desktop || isWindowsDashboard;
   const tabs = windowsHost ? pcPanels : webPcPanels;
   const requested = selected ?? entry;
@@ -256,7 +257,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       window.history.replaceState(window.history.state, '', url);
     }
   }
-  const localPanel = panel === 'clock' || panel === 'calendar' || panel === 'market';
+  const localPanel = panel === 'clock' || panel === 'market';
   const compactSystem = desktop && panel === 'system';
   const [deviceId, chooseDevice] = useState('');
   const [settings, setSettings] = useState(false);
@@ -268,7 +269,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const miraModel = panel === 'mirabox-n4' ? 'n4' : panel === 'mirabox' ? 'xl' : undefined;
   const standaloneMira = desktop ? miraModel : undefined;
   const {native, waiting, syncWaiting, pendingPress, result, resultPress, action, refresh, windowAction} = useNativeWidget(panel === 'market' ? undefined : requestId,
-    standaloneMira, !!miraModel || panel === 'dock');
+    standaloneMira, !!miraModel);
   const mira = native?.localMiraBox?.model === miraModel ? native?.localMiraBox : null;
   const localMiraView = !!standaloneMira && (standaloneMira === 'n4' || !native || !!mira || miraSettingsRequest > 0);
   const deletionStatus = native?.deletionStatus ?? (native?.removing
@@ -431,8 +432,6 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
         {([['claude','Claude Code'], ['antigravity','Antigravity CLI']] as const).map(([id,name]) =>
           <div className={styles.actions} key={id}><button type="button" disabled={waiting} onClick={() => action('statusline/'+id+'/connect')}>{name} 연결</button>
             <button type="button" disabled={waiting} aria-label={name+' 연결 해제'} onClick={() => action('statusline/'+id+'/remove')}>연결 해제</button></div>)}
-        <h3>바로가기 독</h3>
-        <button type="button" disabled={waiting} onClick={() => action('choose-workspace')}>작업 폴더 선택</button>
       </>}
     </section>}
     {!localPanel && sample?.source === 'legacy' && <p className={styles.help}>이 PC는 이전 버전으로 연결되어 있습니다. 독립형 위젯을 사용하려면 그뚠뎃을 업데이트해 주세요.</p>}
@@ -440,10 +439,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     {omitted && <p className={styles.help} role="status">이 PC의 웹 공유에서 선택하지 않은 항목입니다.</p>}
     {!omitted && <div className={styles.panel}>
       {panel === 'system' && <SystemPanel key={`${systemScope}/${sample?.source ?? ''}`} browserScope={desktop ? undefined : systemScope}
-        system={sample?.system ?? null} sensors={sample?.sensors ?? null} desktop={desktop}
-        onSensorHelp={desktop || isWindowsDashboard ? () => launch('core-temp-info') : undefined}/>}
+        system={sample?.system ?? null} sensors={sample?.sensors ?? null} desktop={desktop}/>}
       {panel === 'clock' && <WeatherPanel externalLinks={!desktop}/>}
-      {panel === 'calendar' && <CalendarPanel/>}
       {panel === 'usage' && <><UsagePanel usage={sample?.usage ?? null}/>
         {desktop && onPc && <UsageNotes key={requestId} action={action} waiting={waiting} usage={sample?.usage ?? null}/>}</>}
       {miraModel && (localMiraView
@@ -465,8 +462,6 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
         : <MiraBoxPanel model={miraModel} mirabox={(miraModel === 'n4' ? sample?.miraboxN4 : sample?.mirabox) ?? null}
             onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}
             waiting={waiting} result={result}/>)}
-      {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop} waiting={waiting} result={result}
-        items={native?.personalization?.dock} onEdit={native?.personalization?.dock ? () => action('dock-edit') : undefined}/>}
       {panel === 'market' && <MarketDashboard compact={desktop}/>}
     </div>}
     {!localMiraView && native?.result && <p className={styles.help} role="status">{native.result}</p>}

@@ -8,6 +8,11 @@ import styles from './DevicePanels.module.css';
 
 const rateFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
 const capacityUnits = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+const cpuTempSources: Record<NonNullable<PcSensors['cpuTempSource']>, string> = {
+  'amd-ryzen': 'AMD Ryzen 센서',
+  firmware: 'Windows CPU 온도 영역',
+  'core-temp': 'Core Temp · 최고 측정 온도',
+};
 
 function formatCapacity(bytes: number) {
   let unit = 0;
@@ -60,8 +65,8 @@ function formatPercent(value: number | null | undefined) {
   return amount === null ? null : `${numberFormat.format(amount)}%`;
 }
 
-export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, browserScope }: {
-  system: PcSystem | null; sensors: PcSensors | null; onSensorHelp?: () => void; desktop?: boolean; browserScope?: string;
+export function SystemPanel({ system, sensors, desktop = false, browserScope }: {
+  system: PcSystem | null; sensors: PcSensors | null; desktop?: boolean; browserScope?: string;
 }) {
   const now = usePanelClock();
   const graphs = useGraphSize(desktop ? undefined : browserScope);
@@ -84,11 +89,7 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
   ].filter(Boolean).join(' · ');
   const cpuHelp = sensors?.cpuTemp == null && (desktop || system?.cpuName) && (
     <p className={styles.sensorHelp} data-widget-part="cpu">
-      {system || sensors ? 'CPU 온도를 읽지 못했습니다. 측정할 PC에서 Core Temp를 실행해 주세요. '
-        : '아직 CPU 센서 수신 전입니다. PC 연결을 확인해 주세요. '}
-      {onSensorHelp
-        ? <button className={styles.textButton} type="button" onClick={onSensorHelp}>Core Temp 공식 사이트</button>
-        : <a href="https://www.alcpu.com/CoreTemp/" target="_blank" rel="noreferrer">Core Temp 공식 사이트</a>}
+      {system || sensors ? '이 PC에서 CPU 센서 값을 받지 못했습니다.' : 'CPU 센서 값을 기다리는 중입니다.'}
     </p>
   );
   const installedMemory = hardware?.memoryInstalledBytes ? formatCapacity(hardware.memoryInstalledBytes) : null;
@@ -206,7 +207,7 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
       <SystemSection desktop={desktop} part="speed-test" title="인터넷 속도 측정"><InternetSpeedTest /></SystemSection>
       <SystemSection desktop={desktop} part="sensors" title="센서 출처와 측정 시각">
         <dl className={styles.sources} data-widget-part={desktop ? undefined : 'sensors'}>
-          {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{sensors.cpuTempSource === 'firmware' ? 'Windows CPU 온도 영역' : 'Core Temp · 최고 측정 온도'}</dd></div>}
+          {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{cpuTempSources[sensors.cpuTempSource]}</dd></div>}
           <div><dt>Windows 리소스</dt><dd><Stamp value={system?.updatedAt} now={now} staleAfter={2 * minute} /></dd></div>
           <div><dt>하드웨어 센서</dt><dd><Stamp value={sensors?.updatedAt} now={now} staleAfter={30_000} /></dd></div>
         </dl>

@@ -48,7 +48,6 @@ const panels = load('DevicePanels.tsx', {
   './SystemPanel': load('SystemPanel.tsx', { ...controls, './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory }),
   './UsagePanel': load('UsagePanel.tsx', controls),
   './MiraBoxPanel': load('MiraBoxPanel.tsx', { ...controls, './pcSnapshot': contract }),
-  './DockPanel': load('DockPanel.tsx', controls),
 });
 const sourceTime = Date.parse('2024-02-29T14:59:00Z'); // 23:59 on leap day in Korea
 const layoutId = 1_812_365_004_517;
@@ -146,7 +145,7 @@ function workstationReadings(fields) {
 
 function checkDecoder() {
   const { readPcSnapshot, isPcPanel, pcPanels } = contract;
-  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'calendar', 'usage', 'mirabox', 'mirabox-n4', 'dock', 'market']);
+  assert.deepEqual(pcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'mirabox', 'mirabox-n4', 'market']);
   assert.deepEqual(contract.webPcPanels.map(({ id }) => id), ['system', 'clock', 'usage', 'mirabox', 'mirabox-n4']);
   assert(pcPanels.every(({ id }) => isPcPanel(id)));
   assert.equal(isPcPanel('unknown'), false);
@@ -158,6 +157,7 @@ function checkDecoder() {
   assert.equal(snapshot.sensors.cpuTempSource, undefined);
   const sensorReading = (temp, source) => readPcSnapshot({ ...fixture, sensors: { ...fixture.sensors, cpuTemp: temp, cpuTempSource: source } }).sensors;
   assert.equal(sensorReading(57.5, 'core-temp').cpuTempSource, 'core-temp');
+  assert.equal(sensorReading(46.3, 'amd-ryzen').cpuTempSource, 'amd-ryzen');
   assert.equal(sensorReading(0, 'firmware').cpuTempSource, 'firmware');
   assert.equal(sensorReading(null, 'core-temp').cpuTempSource, undefined);
   assert.equal(sensorReading(57.5, 'unknown').cpuTempSource, undefined);
@@ -616,7 +616,7 @@ async function checkPanels(sample) {
   assert.match(renderToString(element(clock.ClockFace)), /––:––/);
   let view;
   const events = [];
-  function render(snapshot, desktop = false) {
+  function render(snapshot) {
     return element(React.Fragment, null,
       element(clock.ClockFace),
       element(clock.CalendarPanel),
@@ -624,8 +624,7 @@ async function checkPanels(sample) {
       element(panels.UsagePanel, { usage: snapshot.usage }),
       element(panels.MiraBoxPanel, {
         mirabox: snapshot.mirabox, onAction: id => events.push(id), onPress: (index, revision) => events.push([index, revision]),
-      }),
-      element(panels.DockPanel, { desktop, onAction: desktop ? id => events.push(id) : undefined }));
+      }));
   }
   await act(async () => { view = create(render(sample)); });
   try {
@@ -658,11 +657,11 @@ async function checkPanels(sample) {
     const traffic = system.findByProps({ 'aria-label': 'PC 네트워크 사용량' });
     assert.deepEqual(traffic.findAllByType('dt').map(renderedText), ['수신', '송신']);
     assert.deepEqual(traffic.findAllByType('dd').map(renderedText), ['10 Mbps', '0 Mbps']);
-    await act(async () => view.update(render({ ...sample, sensors: { ...sample.sensors, cpuTemp: 57.5, cpuTempSource: 'core-temp' } })));
-    assert.match(renderedText(system), /57.5 °C/);
-    assert.match(renderedText(system), /Core Temp · 최고 측정 온도/);
+    await act(async () => view.update(render({ ...sample, sensors: { ...sample.sensors, cpuTemp: 46.3, cpuTempSource: 'amd-ryzen' } })));
+    assert.match(renderedText(system), /46.3 °C/);
+    assert.match(renderedText(system), /AMD Ryzen 센서/);
     await act(async () => view.update(render({ ...sample, sensors: null })));
-    assert.match(renderedText(system), /CPU 온도를 읽지 못했습니다.*Core Temp를 실행/);
+    assert.match(renderedText(system), /이 PC에서 CPU 센서 값을 받지 못했습니다/);
     await act(async () => view.update(render(sample)));
     assert.equal(system.findByProps({ 'aria-label': '메모리 측정값 없음' }).props.role, 'img');
     assert.equal(usage.findByProps({ 'aria-label': '5시간 잔여' }).props.value, 0);
@@ -686,34 +685,6 @@ async function checkPanels(sample) {
     assert.deepEqual(events, ['mira-controls']);
     await act(async () => view.update(render({ ...sample, mirabox: { ...sample.mirabox, layoutId: null } })));
     assert(mira.findAllByType('li').every(slot => slot.findAllByType('button').length === 0), 'a legacy layout can be viewed without executing keys');
-    const dock = view.root.findByType(panels.DockPanel);
-    for (const token of ['web-shortcuts', 'app-shortcuts', 'tool-shortcuts']) assert(marked(dock, token).length > 0, token);
-    assert(dock.findAllByType('button').every(button => button.props.disabled));
-    assert(dock.findAllByType('a').some(link => link.props.href === 'https://chatgpt.com/'));
-    let edited;
-    const custom = 'a'.repeat(32);
-    const orderedDock = contract.readPcDock([
-      {id:custom, label:'내 문서', part:'tool-shortcuts', kind:'folder', target:'private path'},
-      {id:'gemini', label:'Gemini', part:'web-shortcuts', kind:'web'},
-      {id:custom, label:'Duplicate', part:'tool-shortcuts', kind:'folder'},
-    ]);
-    assert.deepEqual(orderedDock.map(item => item.id), [custom, 'gemini']);
-    assert(!JSON.stringify(orderedDock).includes('private path'));
-    await act(async () => { edited = create(element(panels.DockPanel, { desktop: true, items: orderedDock,
-      onEdit: () => events.push('dock-edit'), onAction: id => events.push(id) })); });
-    try {
-      const buttons = edited.root.findAllByType('button');
-      assert.deepEqual(buttons.map(renderedText), ['바로가기 편집', '내 문서', 'Gemini']);
-      await act(async () => buttons[1].props.onClick());
-      assert.equal(events.pop(), 'dock-item/' + custom);
-      await act(async () => buttons[0].props.onClick());
-      assert.equal(events.pop(), 'dock-edit');
-    } finally { await act(async () => edited.unmount()); }
-    await act(async () => view.update(render(sample, true)));
-    for (const name of ['ChatGPT', 'Gemini']) {
-      await act(async () => dock.findAllByType('button').find(button => renderedText(button) === name).props.onClick());
-    }
-    assert.deepEqual(events.slice(-2), ['chatgpt', 'gemini'], 'native web shortcuts use the approved host actions');
 
     now += 60_000;
     await act(async () => document.dispatchEvent(new Event('visibilitychange')));
@@ -1232,7 +1203,7 @@ async function checkAccountAndBridge() {
     await act(async () => view.update(element(Board)));
     assert.match(renderedText(view.root), /로그인하면/);
     assert(accounts[1].stopped);
-    await act(async () => choosePanel('시계·날씨').props.onClick());
+    await act(async () => choosePanel('시계·날씨·달력').props.onClick());
     assert.match(renderedText(view.root), /독립 예보/);
     assert.doesNotMatch(renderedText(view.root), /로그인하면|PC가 없습니다/);
     const tabLabels = () => view.root.findByType('nav').findAllByType('button').map(renderedText);
@@ -1262,8 +1233,8 @@ async function checkAccountAndBridge() {
         assert.equal(window.location.hash, '#pc');
         assert.equal(activeHistory.state.nextRoute, 'pc-widgets');
       }
-      await act(async () => choosePanel('달력').props.onClick());
-      assert.match(renderedText(view.root), /2024년/);
+      await act(async () => choosePanel('시계·날씨·달력').props.onClick());
+      assert.match(renderedText(view.root), /독립 예보/);
       await act(async () => choosePanel('국내 증시').props.onClick());
       assert.match(renderedText(view.root), /시세 데이터 연결/);
       assert.doesNotMatch(renderedText(view.root), /로그인하면|PC 목록을/);
@@ -1279,7 +1250,7 @@ async function checkAccountAndBridge() {
       assert.equal(current(), '시스템 정보', 'a Windows-only panel falls back to the system panel on 그뚠웹');
       assert.doesNotMatch(renderedText(view.root), /시세 데이터 연결|코스피/);
       const beforeWebSelection = window.location.href;
-      await act(async () => choosePanel('시계·날씨').props.onClick());
+      await act(async () => choosePanel('시계·날씨·달력').props.onClick());
       assert.equal(window.location.href, beforeWebSelection, 'ordinary web panel selection keeps its existing URL');
     } finally {
       window.location = previousLocation;
@@ -1500,75 +1471,64 @@ async function checkAccountAndBridge() {
     expire();
   };
   const statusText = () => renderedText(view.root.findByProps({role: 'status'}));
+  const state = {...localMira, updatedAt: Date.now()};
+  const key = () => view.root.findByProps({'aria-label': '8번 키, 테스트 링크 실행'});
+  const disabled = () => key().props['aria-disabled'];
   try {
-    for (const panel of ['mirabox', 'dock']) {
-      window.location.search = `?panel=${panel}`;
-      window.__geuttunPcWidgetActionIds = true;
-      const mira = panel === 'mirabox';
-      const state = {...localMira, updatedAt: Date.now()};
-      const button = () => mira
-        ? view.root.findByProps({'aria-label': '8번 키, 테스트 링크 실행'})
-        : view.root.findAllByType('button').find(button => renderedText(button) === 'Chrome');
-      const disabled = () => mira ? button().props['aria-disabled'] : button().props.disabled;
-      const feedback = value => view.root.findAllByType('li').filter(li => li.props['data-feedback'] === value);
-      await act(async () => { view = create(element(Board, { requestId: first })); });
-      try {
-        await act(async () => response(first, fixture, state));
-        const click = button().props.onClick;
-        const before = messages.length;
-        await act(async () => { click(); click(); });
-        assert.equal(messages.length, before + 1, `${panel}: two immediate clicks emit one request`);
-        const previous = messages.at(-1);
-        assert.equal(previous.actionId, 1);
-        assert.equal(disabled(), true);
-        if (mira) {
-          assert.equal(feedback('pending').length, 1);
-          assert.match(feedback('pending')[0].props.title, /테스트 링크/);
-          assert.equal(feedback('result').length, 0);
-          assert.match(statusText(), /테스트 링크 · 실행을 요청하고/);
-        }
-        await act(async () => response(first, fixture, state, 'Uncorrelated reply'));
-        assert.equal(disabled(), true);
-        await act(async () => expireAction());
-        assert.match(statusText(), /Windows 응답을 받지 못했습니다.*실행된 창/);
-        assert.equal(disabled(), false);
-        assert.equal(messages.length, before + 1, `${panel}: timeout does not relaunch`);
-        await act(async () => button().props.onClick());
-        const current = messages.at(-1);
-        assert.equal(current.actionId, 2);
-        await act(async () => { replyTo(previous, 'Late first result'); replyTo({...current, requestId: second}, 'Another document'); });
-        assert.equal(disabled(), true);
-        assert.doesNotMatch(statusText(), /Late|Another/);
-        await act(async () => replyTo(current, mira ? '2 · 왼쪽에서 창을 확인했습니다.' : 'Matching result'));
-        assert.equal(disabled(), false);
-        const expected = mira ? /테스트 링크 · 2 · 왼쪽에서 창을 확인했습니다\./ : /Matching result/;
-        assert.match(statusText(), expected);
-        if (mira) {
-          assert.equal(feedback('pending').length, 0);
-          assert.equal(feedback('result').length, 1);
-          assert.match(feedback('result')[0].props.title, /테스트 링크/);
-        }
-        assert.equal(actionDeadline.size, 0);
-        await act(async () => replyTo(previous, 'Another late result'));
-        assert.match(statusText(), expected);
-      } finally { await act(async () => view.unmount()); }
-    }
-
-    delete window.__geuttunPcWidgetActionIds;
-    window.location.search = '?panel=dock';
+    window.location.search = '?panel=mirabox';
+    window.__geuttunPcWidgetActionIds = true;
     await act(async () => { view = create(element(Board, { requestId: first })); });
     try {
-      const chrome = () => view.root.findAllByType('button').find(button => renderedText(button) === 'Chrome');
-      await act(async () => response(first, fixture));
-      await act(async () => chrome().props.onClick());
+      const feedback = value => view.root.findAllByType('li').filter(li => li.props['data-feedback'] === value);
+      await act(async () => response(first, fixture, state));
+      const click = key().props.onClick;
+      const before = messages.length;
+      await act(async () => { click(); click(); });
+      assert.equal(messages.length, before + 1, 'two immediate clicks emit one request');
+      const previous = messages.at(-1);
+      assert.equal(previous.actionId, 1);
+      assert.equal(disabled(), true);
+      assert.equal(feedback('pending').length, 1);
+      assert.match(feedback('pending')[0].props.title, /테스트 링크/);
+      assert.equal(feedback('result').length, 0);
+      assert.match(statusText(), /테스트 링크 · 실행을 요청하고/);
+      await act(async () => response(first, fixture, state, 'Uncorrelated reply'));
+      assert.equal(disabled(), true);
+      await act(async () => expireAction());
+      assert.match(statusText(), /Windows 응답을 받지 못했습니다.*실행된 창/);
+      assert.equal(disabled(), false);
+      assert.equal(messages.length, before + 1, 'timeout does not relaunch');
+      await act(async () => key().props.onClick());
+      const current = messages.at(-1);
+      assert.equal(current.actionId, 2);
+      await act(async () => { replyTo(previous, 'Late first result'); replyTo({...current, requestId: second}, 'Another document'); });
+      assert.equal(disabled(), true);
+      assert.doesNotMatch(statusText(), /Late|Another/);
+      await act(async () => replyTo(current, '2 · 왼쪽에서 창을 확인했습니다.'));
+      assert.equal(disabled(), false);
+      const expected = /테스트 링크 · 2 · 왼쪽에서 창을 확인했습니다\./;
+      assert.match(statusText(), expected);
+      assert.equal(feedback('pending').length, 0);
+      assert.equal(feedback('result').length, 1);
+      assert.match(feedback('result')[0].props.title, /테스트 링크/);
+      assert.equal(actionDeadline.size, 0);
+      await act(async () => replyTo(previous, 'Another late result'));
+      assert.match(statusText(), expected);
+    } finally { await act(async () => view.unmount()); }
+
+    delete window.__geuttunPcWidgetActionIds;
+    await act(async () => { view = create(element(Board, { requestId: first })); });
+    try {
+      await act(async () => response(first, fixture, state));
+      await act(async () => key().props.onClick());
       assert.equal(messages.at(-1).actionId, undefined, 'legacy host keeps the version-one action shape');
       await act(async () => expireAction());
       assert.match(statusText(), /다시 열어 주세요/);
-      assert.equal(chrome().props.disabled, true, 'an untagged late reply cannot be attributed to a subsequent request');
-      await act(async () => response(first, fixture, null, 'Original result'));
+      assert.equal(disabled(), true, 'an untagged late reply cannot be attributed to a subsequent request');
+      await act(async () => response(first, fixture, state, 'Original result'));
       assert.match(statusText(), /Original result/);
-      assert.equal(chrome().props.disabled, false);
-      await act(async () => chrome().props.onClick());
+      assert.equal(disabled(), false);
+      await act(async () => key().props.onClick());
       assert.equal(actionDeadline.size, 1);
     } finally { await act(async () => view.unmount()); }
     assert.equal(actionDeadline.size, 0);
@@ -2604,7 +2564,10 @@ async function checkResponsiveWidgets() {
           for (const control of panel.querySelectorAll('select, button, summary')) {
             const rect = control.getBoundingClientRect();
             const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-            if (rect.bottom > innerHeight + 1 || !control.contains(hit)) issues.push(control.getAttribute('aria-label') || control.textContent);
+            if (rect.bottom > innerHeight + 1 || !control.contains(hit)) {
+              const label = control.getAttribute('aria-label') || control.textContent;
+              issues.push(`${label} at ${Math.round(rect.top)}–${Math.round(rect.bottom)} of ${innerHeight}, hit ${hit?.tagName ?? 'none'}`);
+            }
           }
         }
         return issues;
@@ -2620,18 +2583,19 @@ async function checkResponsiveWidgets() {
     await render(page, 'pc-board');
     const week = await checkWeek(page, seoulWeek);
     await checkSizes('clock forecast', '[data-widget-part="forecast"] ol > li', 7, 7);
-    // The WPF small, default and wide presets leave these inner WebView areas after the frame.
-    const presetClients = [[378, 234], [540, 244], [690, 256]];
+    // Combined widget sizes after accounting for the Windows frame, plus legacy short windows.
+    const presetClients = [[318, 442], [392, 575], [538, 584]];
     // Also cover saved widths and their 125% WebView zoom equivalents.
-    for (const [width, height] of [...presetClients, [560, 244], [306, 341], [240, 300], [245, 273], [192, 240]]) {
+    for (const [width, height] of [...presetClients, [378, 234], [560, 244], [306, 341], [240, 300], [245, 273], [192, 240]]) {
       await page.setViewportSize({ width, height });
       await checkWeekViewport(week, true);
       if (presetClients.some(([presetWidth]) => width === presetWidth)) {
-        const overflow = await week.evaluate(list => {
-          const board = list.closest('main[data-compact]');
-          return board.scrollHeight - board.clientHeight;
-        });
-        assert(overflow <= 1, 'The collapsed forecast details must fit without a vertical scrollbar in the ' + width + 'px preset');
+        const calendar = page.getByRole('region', { name: '달력', exact: true });
+        await calendar.getByRole('button', { name: '다음 달' }).click();
+        await calendar.getByRole('heading', { name: '2026년 12월' }).waitFor();
+        await calendar.getByRole('button', { name: '오늘', exact: true }).click();
+        assert.equal(await calendar.locator('[aria-current="date"]').count(), 1, 'return from the next month to today');
+        await week.evaluate(list => { list.closest('main').scrollTop = 0; });
       }
     }
     await page.setViewportSize({ width: 560, height: 244 });
@@ -2671,7 +2635,7 @@ async function checkResponsiveWidgets() {
     await publicClock.getByRole('status').filter({ hasText: '오프라인 · 저장된 예보' }).waitFor();
     const archived = await checkWeek(publicClock, seoulWeek, { archived: true });
     await checkWeekViewport(archived, false);
-    assert.equal(await publicClock.getByRole('button', { name: '시계·날씨', exact: true }).getAttribute('aria-current'), 'page');
+    assert.equal(await publicClock.getByRole('button', { name: '시계·날씨·달력', exact: true }).getAttribute('aria-current'), 'page');
     await publicClock.getByText('예보 정보', { exact: true }).click();
     assert(await publicClock.getByRole('link', { name: 'Bright Sky' }).isVisible());
     await publicClock.close();

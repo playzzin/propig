@@ -150,7 +150,8 @@ internal sealed class LocalSystemMonitor : StackPanel
         motherboard.Text = hw.BoardModel == null ? "확인 중" : $"{hw.BoardManufacturer} {hw.BoardModel}".Trim();
         windows.Text = $"{hw.OsArchitecture}  ·  빌드 {hw.OsBuild}";
         sensors.Text = sensor == null ? "측정 대기" : $"{DateTimeOffset.FromUnixTimeMilliseconds(sensor.UpdatedAt).ToLocalTime():HH:mm:ss}" +
-            (sensor.CpuTempSource switch { "firmware" => "  ·  Windows 펌웨어", "core-temp" => "  ·  Core Temp", _ => "" });
+            (sensor.CpuTempSource switch { "amd-ryzen" => "  ·  AMD Ryzen", "firmware" => "  ·  Windows 펌웨어",
+                "core-temp" => "  ·  Core Temp", _ => "" });
         UpdateDrives(pc.Drives);
     }
 
@@ -190,23 +191,16 @@ internal sealed class LocalSystemMonitor : StackPanel
 
     private static string Diagnose(PcSensors? sensors, PcHardware? hardware)
     {
-        var running = System.Diagnostics.Process.GetProcessesByName("Core Temp");
-        bool coreRunning;
-        try { coreRunning = running.Length > 0; }
-        finally { foreach (var process in running) process.Dispose(); }
-        var installed = new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
-            .Any(folder => System.IO.File.Exists(System.IO.Path.Combine(Environment.GetFolderPath(folder), "Core Temp", "Core Temp.exe")));
         var cpu = sensors?.CpuTempSource switch
         {
+            "amd-ryzen" => "AMD Ryzen 드라이버에서 CPU 온도를 읽고 있습니다.",
             "firmware" => "Windows CPU 온도 영역에서 측정 중",
             "core-temp" => "Core Temp 공유 메모리에서 측정 중",
-            _ => "Windows CPU 온도 영역 미확인 · 메인보드의 UEFI에서 온도를 확인할 수 있습니다."
+            _ => "이 PC에서 사용할 수 있는 CPU 온도 센서를 찾지 못했습니다."
         };
-        var source = coreRunning ? "Core Temp 실행 중" + (PcCoreTemperature.Read() == null ? " · 공유 메모리 접근과 프로그램 권한을 확인하세요." : " · 공유 메모리 정상")
-            : installed ? "Core Temp 설치됨 · 온도 수집을 원하면 앱을 실행하세요." : "Core Temp 실행 및 기본 설치 경로를 찾지 못했습니다.";
         var board = hardware?.BoardModel != null && hardware.MemoryModules.HasValue ? "메인보드·RAM 읽기 정상" :
             "메인보드·RAM 일부 정보 미확인 · Windows Management Instrumentation 서비스와 제조사 SMBIOS 정보를 확인하세요.";
-        return string.Join("\n", cpu, source, board, PcAiUsage.Diagnose());
+        return string.Join("\n", cpu, board, PcAiUsage.Diagnose());
     }
 
     private sealed class SensorTile : Border

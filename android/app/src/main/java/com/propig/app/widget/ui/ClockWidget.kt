@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceModifier
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.AndroidRemoteViews
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
@@ -23,6 +25,7 @@ import androidx.glance.semantics.contentDescription
 import androidx.glance.semantics.semantics
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
+import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import com.propig.app.R
 import com.propig.app.widget.AndroidWidgetContract
@@ -34,6 +37,7 @@ import com.propig.app.widget.WidgetRepository
 import com.propig.app.widget.WidgetState
 import com.propig.app.widget.WidgetStore
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -71,11 +75,12 @@ fun ClockContent(
         state is WidgetState.Failed -> "날씨를 불러오지 못했어요"
         else -> "날씨 불러오는 중"
     }
-    WidgetFrame(palette, if (showWeather) "시계와 날씨 위젯. $weatherText" else "시계 위젯") {
+    WidgetFrame(palette, if (showWeather) "시계·날씨·달력 위젯. $weatherText" else "시계·달력 위젯") {
         val timeSize = when (size) {
             WidgetSize.SMALL -> 22f
             WidgetSize.SQUARE -> 28f
-            else -> 38f
+            WidgetSize.WIDE -> 38f
+            WidgetSize.LARGE -> 34f
         }
         Row(modifier = GlanceModifier.fillMaxWidth().defaultWeight().clickable(open), verticalAlignment = Alignment.CenterVertically) {
             // 2x1 is about 110dp wide: digits first, no AM/PM, and only the temperature beside them.
@@ -102,22 +107,64 @@ fun ClockContent(
         if (showWeather && size.hasActions && weather == null) {
             Text(weatherText, maxLines = 1, modifier = GlanceModifier.padding(4.dp), style = TextStyle(color = palette.textSecondary, fontSize = 12.sp))
         }
+        if (size.hasActions) {
+            Spacer(GlanceModifier.height(4.dp))
+            ClockCalendar(palette, LocalDate.parse(WidgetLogic.today(now)), month = size == WidgetSize.LARGE)
+        }
         if (showForecast && size == WidgetSize.LARGE && weather != null) {
-            Spacer(GlanceModifier.height(8.dp))
+            Spacer(GlanceModifier.height(5.dp))
             val format = SimpleDateFormat("H시", Locale.KOREAN)
             val next = weather.hours.filter { it.time > now }.filterIndexed { index, _ -> index % 3 == 0 }.take(6)
-            Row(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+            Row(modifier = GlanceModifier.fillMaxWidth()) {
                 next.forEach { item ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = GlanceModifier.defaultWeight()
                         .semantics { contentDescription = "${format.format(Date(item.time))} ${WidgetLogic.weatherLabel(item.icon)} ${item.temperature?.roundToInt() ?: "—"}도" }) {
-                        Text(format.format(Date(item.time)), style = TextStyle(color = palette.textSecondary, fontSize = 11.sp))
-                        Text(WidgetLogic.weatherSymbol(item.icon), style = TextStyle(color = palette.text, fontSize = 16.sp))
-                        Text(item.temperature?.let { "${it.roundToInt()}°" } ?: "—", style = TextStyle(color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium))
+                        Text(format.format(Date(item.time)), maxLines = 1, style = TextStyle(color = palette.textSecondary, fontSize = 10.sp))
+                        Text("${WidgetLogic.weatherSymbol(item.icon)} ${item.temperature?.let { "${it.roundToInt()}°" } ?: "—"}",
+                            maxLines = 1, style = TextStyle(color = palette.text, fontSize = 10.sp, fontWeight = FontWeight.Medium))
                     }
                 }
             }
         }
         if ((showWeather || showForecast) && ready != null && size != WidgetSize.SMALL) StatusLine(palette, ready.offline, ready.updatedAt, ready.notice)
+    }
+}
+
+@Composable
+private fun ClockCalendar(palette: WidgetPalette, today: LocalDate, month: Boolean) {
+    val start = if (month) today.withDayOfMonth(1) else today
+    val firstSunday = start.minusDays((start.dayOfWeek.value % 7).toLong())
+    val weeks = if (month) (start.dayOfWeek.value % 7 + start.lengthOfMonth() + 6) / 7 else 1
+    val caption = if (month) "${today.year}년 ${today.monthValue}월" else "이번 주"
+    Column(GlanceModifier.fillMaxWidth().background(palette.surface).cornerRadius(8.dp)
+        .padding(horizontal = 4.dp, vertical = 3.dp).semantics { contentDescription = "$caption 달력" }) {
+        if (month) Text(caption, modifier = GlanceModifier.padding(start = 4.dp, bottom = 2.dp),
+            style = TextStyle(color = palette.text, fontSize = 11.sp, fontWeight = FontWeight.Bold))
+        Row(GlanceModifier.fillMaxWidth()) {
+            listOf("일", "월", "화", "수", "목", "금", "토").forEach { weekday ->
+                Text(weekday, modifier = GlanceModifier.defaultWeight(),
+                    style = TextStyle(color = palette.textSecondary, fontSize = 9.sp, textAlign = TextAlign.Center))
+            }
+        }
+        repeat(weeks) { week ->
+            Row(GlanceModifier.fillMaxWidth()) {
+                repeat(7) { column ->
+                    val day = firstSunday.plusDays((week * 7 + column).toLong())
+                    val isToday = day == today
+                    val label = "${day.monthValue}월 ${day.dayOfMonth}일"
+                    val cell = GlanceModifier.defaultWeight().padding(horizontal = 2.dp)
+                        .semantics { contentDescription = if (isToday) "오늘 $label" else label }
+                    Text(day.dayOfMonth.toString(), maxLines = 1,
+                        modifier = if (isToday) cell.background(palette.accent).cornerRadius(4.dp) else cell,
+                        style = TextStyle(color = when {
+                            isToday -> palette.onAccent
+                            month && day.month != today.month -> palette.textSecondary
+                            else -> palette.text
+                        }, fontSize = 10.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                            textAlign = TextAlign.Center))
+                }
+            }
+        }
     }
 }
 

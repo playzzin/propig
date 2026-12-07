@@ -99,8 +99,6 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
         AddButton(antigravityButtons, "Antigravity CLI 연결", () => Run("statusline/antigravity/connect"));
         AddButton(antigravityButtons, "Antigravity CLI 연결 해제", () => Run("statusline/antigravity/remove"));
         connection.Children.Add(antigravityButtons);
-        connection.Children.Add(Heading("바로가기 독"));
-        AddButton(connection, "작업 폴더 선택", () => Run("choose-workspace"));
         connection.Children.Add(commandStatus);
         settings = Section("이 PC 연결 설정", connection);
         panel.Children.Add(settings);

@@ -73,8 +73,14 @@ internal sealed class PcWindowsSensors(string? displayName, int refreshMilliseco
         catch (Exception error) when (error is EntryPointNotFoundException or DllNotFoundException or ExternalException) { }
         finally
         {
-            var temperatureSource = cpuTemp.HasValue ? "firmware" : null;
-            if (!cpuTemp.HasValue && PcCoreTemperature.Read() is double coreTemperature)
+            string? temperatureSource = null;
+            if (PcAmdTemperature.Read() is double amdTemperature)
+            {
+                cpuTemp = amdTemperature;
+                temperatureSource = "amd-ryzen";
+            }
+            else if (cpuTemp.HasValue) temperatureSource = "firmware";
+            else if (PcCoreTemperature.Read() is double coreTemperature)
             {
                 cpuTemp = coreTemperature;
                 temperatureSource = "core-temp";
