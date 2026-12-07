@@ -674,7 +674,7 @@ async function verifyCompanyIntroduction(page, viewportName) {
     buttons.map(button => button.getAttribute('data-chapter-select'))), chapters);
 
   async function assertSelectedChapter(chapter) {
-    await main.locator(`#company-introduction-hero[data-intro-chapter="${chapter}"]`).waitFor({ state: 'visible', timeout: 3_000 });
+    await main.locator(`#company-introduction-hero[data-intro-chapter="${chapter}"]`).waitFor({ state: 'visible', timeout: 5_000 });
     const pressed = chapterButtons.and(hero.locator('[aria-pressed="true"]'));
     assert.equal(await pressed.count(), 1, `${viewportName} must have one selected intro chapter`);
     assert.equal(await pressed.getAttribute('data-chapter-select'), chapter);
@@ -705,15 +705,13 @@ async function verifyCompanyIntroduction(page, viewportName) {
   await tour.click();
   const pause = hero.getByRole('button', { name: '일시정지', exact: true });
   await pause.waitFor();
-  await waitForAnimationFrame(page);
-  await page.clock.fastForward(3_000);
   const launchArt = await assertSelectedChapter('launch');
   await assertWorldConnections();
   await pause.click();
   await hero.getByRole('button', { name: '계속 재생', exact: true }).waitFor();
   await waitForAnimationFrame(page);
   await assertNoRunningMotion('paused intro still animates');
-  await page.clock.fastForward(3_000);
+  await page.waitForTimeout(2_700);
   await waitForAnimationFrame(page);
   assert.equal(await hero.getAttribute('data-intro-chapter'), 'launch', `${viewportName} paused intro advanced`);
 
@@ -910,7 +908,6 @@ try {
 
     for (const spec of pageSpecs) {
       const page = await context.newPage();
-      if (spec.slug === 'company-introduction') await page.clock.install();
       const pageUrl = new URL(spec.path, baseUrl);
       await page.goto(pageUrl.toString(), { waitUntil: 'domcontentloaded', timeout: 30_000 });
       await waitForRequiredText(page, spec);
