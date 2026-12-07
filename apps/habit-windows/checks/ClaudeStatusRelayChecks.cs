@@ -131,7 +131,9 @@ internal static class ClaudeStatusRelayChecks
         {
             Expect(known.RootElement.GetProperty("short").GetDouble() == 100, "Concurrent no-limit sessions must not displace a real update.");
             Expect(known.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet()
-                .SetEquals(["short","weekly","shortReset","weeklyReset","measuredAt","status"]), "Only public quota fields can be saved.");
+                .SetEquals(["short", "weekly", "shortReset", "weeklyReset", "measuredAt", "status", "planTier"]) &&
+                known.RootElement.GetProperty("planTier").ValueKind == JsonValueKind.Null,
+                "The Claude receipt is limited to quota fields and never includes a plan from the status line.");
         }
         Expect(Directory.GetFiles(data).Select(Path.GetFileName).Order().SequenceEqual(new[] { "claude.json", PcAiStatusLine.ScriptName }.Order()) &&
             !File.ReadAllText(receipt).Contains(warningProbe, StringComparison.Ordinal), "Only the sanitized provider receipt and receiver may persist.");

@@ -82,7 +82,7 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
         var connection = new StackPanel();
         connection.Children.Add(hub.ConnectionSettings(account, CanRun));
         connection.Children.Add(Heading("AI 사용량 연결"));
-        connection.Children.Add(Label("Codex는 로그인한 CLI의 한도를 읽습니다. Claude Code와 Antigravity의 계정 한도는 상태줄이 갱신합니다.", muted: true));
+        connection.Children.Add(Label("Codex는 로그인한 ChatGPT 계정의 Codex 한도를 읽습니다. Claude Code와 Gemini는 각각 연결한 CLI의 상태줄에서 한도를 읽습니다.", muted: true));
         foreach (var (id, name) in new[] { ("claude", "Claude Code"), ("antigravity", "Antigravity CLI") })
         {
             var buttons = new WrapPanel();
@@ -306,33 +306,64 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
     private sealed class ProviderCard
     {
         internal string Id { get; }
-        internal StackPanel Body { get; } = new() { Margin = new Thickness(0, 8, 0, 0) };
+        internal Border Body { get; }
+        private readonly TextBlock plan = Label("");
         private readonly TextBlock state = Label("", muted: true), auth = Label("", muted: true), guide = Label("", muted: true);
         private readonly TextBlock stamp = Label("", muted: true), pace = Label("", muted: true), source = Label("", muted: true);
-        private readonly LimitCard shortQuota = new("5시간 잔여");
-        private readonly LimitCard weeklyQuota;
+        private readonly TextBlock resetPending = Label("", muted: true);
+        private readonly StackPanel quotas = new();
+        private readonly List<LimitCard> cards = [];
 
         internal ProviderCard(string id, string name, string note)
         {
             Id = id;
+            var heading = Heading(name);
+            heading.FontSize = 16;
+            plan.FontWeight = FontWeights.SemiBold;
+            var local = new StackPanel();
+            local.Children.Add(heading);
+            local.Children.Add(Label(note, muted: true));
+            local.Children.Add(plan);
+            foreach (var row in new UIElement[] { state, quotas, resetPending, auth, source, pace, guide, stamp })
+                local.Children.Add(row);
+            Body = new Border { Padding = new Thickness(12, 8, 12, 10), Margin = new Thickness(0, 8, 0, 0),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = local };
+            Body.SetResourceReference(BorderBrushProperty, "HabitLine");
+            Body.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeControlFill");
             AutomationProperties.SetAutomationId(Body, "usage-" + id);
-            weeklyQuota = new(id == "claude" ? "7일 잔여" : "주간 잔여");
-            Body.Children.Add(Heading(name + " · " + note));
-            foreach (var row in new UIElement[] { state, shortQuota.Body, weeklyQuota.Body, auth, source, pace, guide, stamp })
-                Body.Children.Add(row);
         }
 
         internal void Show(PcProvider? raw, long? updated, DateTimeOffset now)
         {
             var provider = NativeUsageModel.Current(raw, now);
+            plan.Text = provider?.Plan ?? "구독 플랜 미확인";
             state.Text = NativeUsageModel.State(Id, provider);
             var available = provider?.Status is "OK" or "MANUAL";
-            shortQuota.Show(available && (Id != "codex" || provider?.Short != null), provider?.Short, provider?.ShortReset, now);
-            weeklyQuota.Show(available, provider?.Weekly, provider?.WeeklyReset, now);
+            var limits = available ? NativeUsageModel.Windows(provider!) : [];
+            while (cards.Count > limits.Length)
+            {
+                quotas.Children.RemoveAt(cards.Count - 1);
+                cards.RemoveAt(cards.Count - 1);
+            }
+            while (cards.Count < limits.Length)
+            {
+                var card = new LimitCard();
+                cards.Add(card);
+                quotas.Children.Add(card.Body);
+            }
+            for (var i = 0; i < limits.Length; i++)
+                cards[i].Show(NativeUsageModel.LimitLabel(Id, limits[i]), limits[i], now);
+            var expired = raw != null && raw.AuthStatus != "signed-out" && raw.Status is "OK" or "STALE" &&
+                NativeUsageModel.Windows(raw).Any(limit => limit.ResetsAt <= now.ToUnixTimeMilliseconds());
+            Text(resetPending, expired ? "초기화 시각 지남 · 다음 측정 대기" : "");
             Text(guide, NativeUsageModel.Guidance(Id, provider));
             Text(auth, Id == "claude" ? NativeUsageModel.ClaudeAuth(provider?.AuthStatus) : "");
-            Text(source, Id == "claude" && available
-                ? "Claude Code 상태줄에서 수집" + (provider?.MeasuredAt == null ? " · 측정 시각 미제공" : "") : "");
+            Text(source, !available ? "" : provider?.Status == "MANUAL" ? "IDE에서 확인한 값 · 직접 입력" : Id switch
+            {
+                "codex" => "Codex 계정 조회",
+                "claude" => "Claude Code 상태줄에서 수집",
+                _ => "Antigravity CLI 상태줄에서 수집"
+            });
             Text(pace, available ? NativeUsageModel.Pace(provider!, updated, now) : "");
             Text(stamp, NativeUsageModel.Stamp(provider?.MeasuredAt, now));
         }
@@ -343,23 +374,28 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
             label.Visibility = value.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        private sealed class LimitCard(string name)
+        private sealed class LimitCard
         {
             private readonly TextBlock text = Label("");
             private readonly TextBlock reset = Label("", muted: true);
             private readonly ProgressBar bar = Meter();
-            internal StackPanel Body { get; } = new();
+            internal StackPanel Body { get; } = new() { Margin = new Thickness(0, 3, 0, 0) };
 
-            internal void Show(bool visible, double? amount, long? next, DateTimeOffset now)
+            internal LimitCard()
             {
-                if (Body.Children.Count == 0) { Body.Children.Add(text); Body.Children.Add(bar); Body.Children.Add(reset); }
-                Body.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-                if (!visible) return;
-                text.Text = name + " " + (amount is double value ? NativeUsageModel.Format(value) + "%" : "—");
-                bar.Visibility = amount.HasValue ? Visibility.Visible : Visibility.Collapsed;
-                bar.Value = Math.Clamp(amount ?? 0, 0, 100);
+                Body.Children.Add(text);
+                Body.Children.Add(bar);
+                Body.Children.Add(reset);
+            }
+
+            internal void Show(string name, PcLimit limit, DateTimeOffset now)
+            {
+                text.Text = name + " " + NativeUsageModel.Format(limit.Remaining) + "%";
+                bar.Value = Math.Clamp(limit.Remaining, 0, 100);
+                bar.SetResourceReference(ForegroundProperty, limit.Remaining <= 5 ? "GeuttunBrushStatusError" :
+                    limit.Remaining <= 20 ? "GeuttunBrushStatusAttention" : "HabitMint");
                 AutomationProperties.SetName(bar, text.Text);
-                Text(reset, NativeUsageModel.Reset(next, now));
+                Text(reset, NativeUsageModel.Reset(limit.ResetsAt, now));
             }
         }
     }

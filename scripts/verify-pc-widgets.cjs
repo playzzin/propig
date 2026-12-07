@@ -42,10 +42,9 @@ const forecast = load('forecast.ts');
 const notes = load('UsageNotes.tsx');
 const speedTest = load('measureInternetSpeed.ts');
 const speedTestView = load('InternetSpeedTest.tsx', { './measureInternetSpeed': speedTest });
-const systemHistory = load('SystemUsageHistory.tsx');
 const controls = { './DevicePanelControls': load('DevicePanelControls.tsx') };
 const panels = load('DevicePanels.tsx', {
-  './SystemPanel': load('SystemPanel.tsx', { ...controls, './InternetSpeedTest': speedTestView, './SystemUsageHistory': systemHistory }),
+  './SystemPanel': load('SystemPanel.tsx', { ...controls, './InternetSpeedTest': speedTestView }),
   './UsagePanel': load('UsagePanel.tsx', controls),
   './MiraBoxPanel': load('MiraBoxPanel.tsx', { ...controls, './pcSnapshot': contract }),
 });
@@ -396,32 +395,6 @@ function renderedText(node) {
   return (node.children ?? []).map(renderedText).join('');
 }
 
-async function checkSystemHistory() {
-  const { appendReading, SystemUsageHistory } = systemHistory;
-  let points = [];
-  for (let i = 1; i <= 35; i++) points = appendReading(points, i * 4000, i);
-  assert.equal(points.length, 30);
-  assert.equal(points[0].value, 6);
-  assert.strictEqual(appendReading(points, 35 * 4000, 35), points);
-  assert.strictEqual(appendReading(points, 4000, 88), points);
-  const chart = (time, value, size = 'standard') => element(SystemUsageHistory,
-    { label: 'CPU', at: time, now: time, value, gapMs: 30_000, size });
-  let view;
-  await act(async () => { view = create(chart(4000, 0)); });
-  try {
-    await act(async () => view.update(chart(8000, null)));
-    await act(async () => view.update(chart(12000, 35)));
-    await act(async () => view.update(chart(16000, 40)));
-    await act(async () => view.update(chart(80000, 70)));
-    const trace = view.root.findByType('svg').findAllByType('path').at(-1).props.d;
-    assert.equal((trace.match(/M/g) || []).length, 3, 'missing and interrupted measurements start new segments');
-    assert.equal((trace.match(/L/g) || []).length, 1);
-    assert.match(view.root.findByType('svg').props['aria-label'], /최저 0%.*최고 70%/);
-    await act(async () => view.update(chart(80000, 70, 'hidden')));
-    assert.equal(view.root.findAllByType('svg').length, 0);
-  } finally { await act(async () => view.unmount()); }
-}
-
 async function checkInternetSpeedTest() {
   const previousFetch = globalThis.fetch;
   const previousClock = Object.getOwnPropertyDescriptor(performance, 'now');
@@ -563,7 +536,7 @@ async function checkClaudeUsage() {
     assert.equal(quota().findAllByType('small').filter(item => renderedText(item).includes('리셋')).length, 2);
     assert.match(renderedText(quota()), /측정 시점 기준 하루 약 16%p 사용 가능/);
     assert.match(renderedText(quota()), /CLI 로그인 확인됨/);
-    assert.match(renderedText(quota()), /Claude Code 상태줄에서 수집/);
+    assert.match(renderedText(quota()), /측정 PC에서 수신/);
     assert.equal(quota().findByType('time').props.dateTime, new Date(sourceTime).toISOString());
     assert.equal(history().findByProps({ 'aria-label': '날짜별 Claude 토큰 사용량' }).findAllByType('li').length, 7);
     assert.match(renderedText(history()), /측정 PC의 Claude Code 세션 기록 · PC 현지 날짜 기준/);
@@ -583,12 +556,12 @@ async function checkClaudeUsage() {
     }
     await update({ status: 'WAIT', authStatus: 'connected' }, null);
     assert.match(renderedText(quota()), /수집 대기.*CLI 로그인 확인됨/);
-    assert.match(renderedText(quota()), /다음 응답/);
+    assert.match(renderedText(quota()), /계정의 한도를 확인/);
     assert.equal(quota().findAllByType('progress').length, 0);
     assert.match(renderedText(history()), /일별 토큰을 확인하지 못했습니다/);
     await update({ status: 'SETUP', authStatus: 'connected' }, []);
     assert.match(renderedText(quota()), /상태줄 연결 필요/);
-    assert.match(renderedText(quota()), /기존 상태줄/);
+    assert.match(renderedText(quota()), /자동 확인을 켜/);
     assert.match(renderedText(history()), /일별 집계 기록이 없습니다/);
     await update({ status: 'STALE', authStatus: 'signed-out', measuredAt: sourceTime - 20 * 60_000 }, claudeUsage.claudeDaily);
     assert.match(renderedText(quota()), /CLI 로그아웃 상태/);
@@ -603,7 +576,7 @@ async function checkClaudeUsage() {
     assert.equal(quota().findAllByType('progress').length, 0, 'an old cloud measurement is not presented as current quota');
     await update({ ...claudeUsage.providers[1], shortReset: sourceTime - 1 }, undefined);
     assert.equal(quota().findAllByType('progress').length, 1, 'an elapsed 5h window does not invalidate a still-active 7d window');
-    assert(quota().findByProps({ 'aria-label': '5시간 잔여 측정값 없음' }));
+    assert.match(renderedText(quota()), /5시간 잔여 · 초기화 후 측정 대기/);
     await update({ ...claudeUsage.providers[1], authStatus: undefined, measuredAt: null });
     assert.match(renderedText(quota()), /측정 시각 미제공/);
     assert.doesNotMatch(renderedText(quota()), /하루 약|로그인 확인됨/);
@@ -634,10 +607,11 @@ async function checkPanels(sample) {
     const usage = view.root.findByType(panels.UsagePanel);
     const system = view.root.findByType(panels.SystemPanel);
     const marked = (panel, token) => panel.findAll(node => typeof node.type === 'string' && node.props['data-widget-part'] === token);
-    for (const [panel, tokens] of [[system, ['cpu', 'gpu', 'memory', 'thermal-cards', 'usage-history', 'commit', 'disks', 'network', 'speed-test', 'sensors']],
+    for (const [panel, tokens] of [[system, ['cpu', 'gpu', 'memory', 'thermal-cards', 'commit', 'disks', 'network', 'speed-test', 'sensors']],
       [calendar, ['weekends', 'adjacent-dates']], [weather, ['date']], [usage, ['credits', 'history']], [mira, ['connection']]]) {
       for (const token of tokens) assert(marked(panel, token).length > 0, `widget settings require content marked ${token}`);
     }
+    assert.equal(marked(system, 'usage-history').length, 0);
     assert.equal(heading(calendar), '2024년 2월');
     assert.equal(calendar.findByProps({ 'aria-current': 'date' }).props.dateTime, '2024-02-29');
     assert.equal(calendar.findAllByType('td').length, 42);
@@ -1089,9 +1063,8 @@ async function checkAccountAndBridge() {
     assert.equal(messages.length, 0, 'a normal page cannot send native requests');
     const everyday = view.root.findByProps({ 'aria-labelledby': 'everyday-widgets-title' });
     assert.deepEqual(everyday.findAllByType('a').map(link => link.props.href), [
-      'propig-widgets:todo', 'propig-widgets:todo-planner', 'propig-widgets:memo',
-      'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit-daily',
-    ], 'the PC widget page launches each independent everyday widget');
+      'propig-widgets:todo-planner', 'propig-widgets:memo-workspace', 'propig-widgets:sticky-notes', 'propig-widgets:habit-daily',
+    ], 'the PC widget page launches the full workspaces and no retired quick widgets');
     // Launch buttons say what opens where (docs/geuttun-design-rules.md): the filled primary opens the widget, the
     // outlined secondary opens its settings, and the connection status sits beside them.
     const launchLink = target => view.root.findAllByType('a').find(link => link.props.href === 'propig-widgets:' + target);
@@ -1724,7 +1697,6 @@ async function checkMenuWidgets(store) {
 
 async function main() {
   const sample = checkDecoder();
-  await checkSystemHistory();
   const store = load('../../../constants/propigStore.ts');
   assert(store.isAvailablePropigStoreAppId('market'));
   assert(store.PROPIG_WIDGET_IDS.includes('market'));
@@ -1987,7 +1959,7 @@ async function checkResponsiveWidgets() {
       return page;
     }
     const page = await open(), web = await open();
-    const sample = { system: workstationReadings({ drives, network, hardware, ram: 25 }), sensors: fixture.sensors, mirabox: fixture.mirabox,
+    const sample = { system: workstationReadings({ drives, network, hardware, ram: 25, swap: 42 }), sensors: fixture.sensors, mirabox: fixture.mirabox,
       usage: contract.readPcSnapshot({ ...fixture, usage: claudeUsage }).usage,
       localMira: contract.readLocalMiraBox({...localMira, updatedAt: Date.now()}) };
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
@@ -2101,8 +2073,15 @@ async function checkResponsiveWidgets() {
     for (const [part, value] of [['cpu', /0%.*0 °C/], ['gpu', /39.5%/], ['memory', /25%/], ['network', /수신 10 Mbps.*송신 0 Mbps/]]) {
       assert.match(await summary(part).textContent(), value);
       const box = await summary(part).boundingBox();
-      assert(box && box.y + box.height < 274, part + ' appears in the first compact screen');
+      assert(box && box.y + box.height < 274, `${part} bottom is ${box ? box.y + box.height : 'hidden'} in a 274px window`);
     }
+    const commit = page.locator('[data-widget-part="commit"]');
+    assert(await commit.getByRole('progressbar', { name: '커밋 메모리' }).isVisible());
+    const commitPercent = await commit.getByText('42%', { exact: true }).boundingBox();
+    const memoryPercent = await summary('memory').getByText('25%', { exact: true }).boundingBox();
+    assert(commitPercent && commitPercent.y + commitPercent.height < 274, 'commit memory appears in the first compact screen');
+    assert(memoryPercent && Math.abs(commitPercent.x + commitPercent.width - memoryPercent.x - memoryPercent.width) <= 1,
+      'memory and commit memory percentages share a right edge');
     assert.equal(await page.locator('details[open]').count(), 0, 'hardware details start folded');
     await checkSizes('system summaries', 'details[data-widget-part="cpu"],details[data-widget-part="gpu"]', 1, 1);
     await summary('cpu').focus();

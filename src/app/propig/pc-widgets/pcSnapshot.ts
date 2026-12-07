@@ -49,10 +49,32 @@ export type PcSystem = {
 export type PcSensors = { updatedAt: number; cpuTemp: number | null; gpuTemp: number | null; gpu: number | null; cpuTempSource?: 'amd-ryzen' | 'firmware' | 'core-temp' };
 type ProviderId = 'codex' | 'claude' | 'antigravity';
 type ClaudeAuthStatus = 'connected' | 'signed-out' | 'unavailable' | 'checking';
+type UsageSource = 'app' | 'log' | 'api' | 'api-expired' | 'statusline' | 'cli' | 'ide';
 export type PcDay = { date: string; tokens: number | null };
+export type PcLimitWindow = {
+  id: string;
+  remaining: number;
+  resetsAt: number | null;
+  minutes: number | null;
+  model?: string;
+  expired?: true;
+};
+type PcUsageProvider = {
+  id: ProviderId;
+  status: string;
+  short: number | null;
+  weekly: number | null;
+  shortReset: number | null;
+  weeklyReset: number | null;
+  measuredAt: number | null;
+  authStatus?: ClaudeAuthStatus;
+  plan?: string;
+  limits?: PcLimitWindow[];
+  source?: UsageSource;
+};
 export type PcUsage = {
   updatedAt: number;
-  providers: { id: ProviderId; status: string; short: number | null; weekly: number | null; shortReset: number | null; weeklyReset: number | null; measuredAt: number | null; authStatus?: ClaudeAuthStatus }[];
+  providers: PcUsageProvider[];
   daily: PcDay[];
   claudeDaily?: PcDay[];
   resets: { granted: string; expires: string | null }[];
@@ -314,15 +336,53 @@ function isClaudeAuthStatus(value: unknown): value is ClaudeAuthStatus {
   return value === 'connected' || value === 'signed-out' || value === 'unavailable' || value === 'checking';
 }
 
-function readUsage(value: unknown): PcUsage | null {
+const usagePlans: Record<ProviderId, ReadonlySet<string>> = {
+  codex: new Set(['ChatGPT Free', 'ChatGPT Go', 'ChatGPT Plus', 'ChatGPT Pro', 'ChatGPT Pro Lite', 'ChatGPT Pro Max', 'ChatGPT Team',
+    'ChatGPT Business', 'ChatGPT Enterprise', 'ChatGPT Edu', 'ChatGPT Edu Plus', 'ChatGPT Edu Pro', 'API 키', '외부 공급자']),
+  claude: new Set(['Claude Free', 'Claude Pro', 'Claude Max', 'Claude Max 5×', 'Claude Max 20×', 'Claude Team',
+    'Claude Enterprise', 'API 키', '외부 공급자']),
+  antigravity: new Set(['Google AI Free', 'Google AI Plus', 'Google AI Pro', 'Google AI Ultra', 'Antigravity Trial', 'Antigravity Enterprise']),
+};
+const usageSources: Record<ProviderId, readonly UsageSource[]> = {
+  codex: ['app', 'log'],
+  claude: ['api', 'api-expired', 'statusline'],
+  antigravity: ['statusline', 'cli', 'ide'],
+};
+
+function readUsageLimits(value: unknown): PcLimitWindow[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const limits = new Map<string, PcLimitWindow>();
+  for (const row of rows(value, 24)) {
+    const id = row.id;
+    const remaining = pct(row.remaining);
+    if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(id) || limits.has(id) || remaining === null) continue;
+    const name = hardwareLabel(row.model, 64);
+    const model = name && /^[\p{L}\p{N}][\p{L}\p{N} ._()+×-]*$/u.test(name) ? name : null;
+    limits.set(id, {
+      id, remaining, resetsAt: epoch(row.resetsAt), minutes: count(row.minutes, 366 * 24 * 60) || null,
+      ...(model && { model }), ...(row.expired === true && { expired: true }),
+    });
+  }
+  return [...limits.values()];
+}
+
+function readUsage(value: unknown, local: boolean): PcUsage | null {
   const u = fields(value), updatedAt = epoch(u.updatedAt);
   if (!updatedAt) return null;
   const claudeDaily = readClaudeDays(u.claudeDaily);
-  return { updatedAt, providers: rows(u.providers, 3).flatMap(p => isProvider(p.id) ? [{
-    id: p.id, status: typeof p.status === 'string' && /^(OK|WAIT|LOGIN|INSTALL|IDE|NONE|BUSY|ERROR|MANUAL|STALE|SETUP)$/.test(p.status) ? p.status : 'ERROR',
-    short: pct(p.short), weekly: pct(p.weekly), shortReset: epoch(p.shortReset), weeklyReset: epoch(p.weeklyReset), measuredAt: epoch(p.measuredAt),
-    ...(p.id === 'claude' && isClaudeAuthStatus(p.authStatus) ? { authStatus: p.authStatus } : {}),
-  }] : []), daily: rows(u.daily, 7).flatMap(d => day(d.date) ? [{date: d.date, tokens: num(d.tokens, 0, Number.MAX_SAFE_INTEGER)}] : []),
+  const providers = rows(u.providers, 3).flatMap((p): PcUsageProvider[] => {
+    if (!isProvider(p.id)) return [];
+    const plan = local && typeof p.plan === 'string' && usagePlans[p.id].has(p.plan) ? p.plan : null;
+    const source = local ? usageSources[p.id].find(source => source === p.source) : undefined;
+    const limits = local ? readUsageLimits(p.limits) : undefined;
+    return [{
+      id: p.id, status: typeof p.status === 'string' && /^(OK|WAIT|LOGIN|INSTALL|IDE|NONE|BUSY|ERROR|MANUAL|STALE|SETUP)$/.test(p.status) ? p.status : 'ERROR',
+      short: pct(p.short), weekly: pct(p.weekly), shortReset: epoch(p.shortReset), weeklyReset: epoch(p.weeklyReset), measuredAt: epoch(p.measuredAt),
+      ...(p.id === 'claude' && isClaudeAuthStatus(p.authStatus) ? { authStatus: p.authStatus } : {}),
+      ...(plan && { plan }), ...(source && { source }), ...(limits && { limits }),
+    }];
+  });
+  return { updatedAt, providers, daily: rows(u.daily, 7).flatMap(d => day(d.date) ? [{date: d.date, tokens: num(d.tokens, 0, Number.MAX_SAFE_INTEGER)}] : []),
   resets: rows(u.resets, 16).flatMap(r => { const granted = dateLabel(r.granted); return granted ? [{ granted, expires: dateLabel(r.expires) }] : []; }),
   ...(claudeDaily === undefined ? {} : { claudeDaily }) };
 }
@@ -347,7 +407,7 @@ function readSharedMiraBox(value: unknown, model: MiraModel): PcMiraBox | null {
     layoutId: count(m.layoutId, Number.MAX_SAFE_INTEGER) || null, slots: [...slots.values()] };
 }
 
-export function readPcSnapshot(input: unknown): PcSnapshot | null {
+export function readPcSnapshot(input: unknown, { localUsage = false }: { localUsage?: boolean } = {}): PcSnapshot | null {
   if (typeof input === 'string') {
     if (input.length > 32768) return null;
     try { input = JSON.parse(input); } catch { return null; }
@@ -371,5 +431,5 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
         ? { cpuTempSource: source } : {}) } : null,
     mirabox: readMira ? readSharedMiraBox(s.mirabox, 'xl') : null,
     miraboxN4: readMira ? readSharedMiraBox(s.miraboxN4, 'n4') : null,
-    usage: standalone ? readUsage(s.usage) : null, ...(alias && {alias}), ...(sharedItems && {sharedItems}) };
+    usage: standalone ? readUsage(s.usage, localUsage) : null, ...(alias && {alias}), ...(sharedItems && {sharedItems}) };
 }

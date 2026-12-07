@@ -33,7 +33,7 @@ internal static class WidgetInteractionChecks
             foreach (var phase in new[] { "exercise", "restore" })
                 DesktopLayerChecks.RunOnFixtureDesktop($"--widget-interactions-isolated {phase} \"{profile.FullName}\"");
         }
-        finally { profile.Delete(recursive: true); }
+        finally { DeleteProfile(profile); }
     }
 
     // Requires the package's desktop-pages artifact under WidgetWeb next to this executable.
@@ -50,14 +50,16 @@ internal static class WidgetInteractionChecks
                 DesktopLayerChecks.RunOnInteractiveFixtureDesktop(arguments);
             else DesktopLayerChecks.RunOnFixtureDesktop(arguments);
         }
-        finally
+        finally { DeleteProfile(profile); }
+    }
+
+    private static void DeleteProfile(DirectoryInfo profile)
+    {
+        // The WebView2 browser can release its profile handles after the host has exited.
+        for (var attempt = 0; ; attempt++)
         {
-            // The WebView2 browser can release its profile handles after the host has exited.
-            for (var attempt = 0; ; attempt++)
-            {
-                try { profile.Delete(recursive: true); break; }
-                catch (IOException) when (attempt < 50) { Thread.Sleep(100); }
-            }
+            try { profile.Delete(recursive: true); break; }
+            catch (IOException) when (attempt < 50) { Thread.Sleep(100); }
         }
     }
 

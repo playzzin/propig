@@ -23,7 +23,8 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal const string RetiredBucketId = "bucket";
     internal const string LegacyCalendarId = "calendar";
     internal const string RetiredDockId = "dock";
-    internal static bool IsRetiredWidgetId(string? id) => id is RetiredBucketId or LegacyCalendarId or RetiredDockId;
+    internal static bool IsRemovedWidgetId(string? id) => id is "todo" or "memo" or RetiredDockId;
+    internal static bool IsRetiredWidgetId(string? id) => id is RetiredBucketId or LegacyCalendarId || IsRemovedWidgetId(id);
     internal static bool IsLegacyHabitId(string? id) => id == LegacyTodayHabitId || HabitViews.Any(view => view.Id == id);
     internal static bool IsHabitView(string? view) => view == "daily" || HabitViews.Any(item => item.View == view);
     internal WidgetEntry Canonical => HabitView == null ? this : this with { HabitView = null };
@@ -34,8 +35,6 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal string OpenActionLabel(bool open, bool hidden) =>
         Label + (hidden ? " · 숨김 · 다시 표시" : open ? " · 창 찾기" : " · 열기");
     internal static readonly WidgetEntry[] All = [
-        new("todo", "빠른 할 일", DesktopSurface.Todo),
-        new("memo", "빠른 메모", DesktopSurface.Memo),
         new("todo-planner", "할 일 일정표 전체 보기", DesktopSurface.TodoPlanner, "/todo-list"),
         new("memo-workspace", "메모장 전체 보기", DesktopSurface.MemoWorkspace, "/propig/memos"),
         new("sticky-notes", "스티커 메모", DesktopSurface.StickyNotes, "/sticky-notes"),
@@ -57,9 +56,10 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     internal static IEnumerable<WidgetEntry> Listed => All.Where(entry => !entry.OpensInMainWindow);
 
     internal bool UsesMenuPage => MenuPath != null && Surface != DesktopSurface.Market;
+    internal bool HasOfflineRecords => Surface is DesktopSurface.MemoWorkspace or DesktopSurface.TodoPlanner;
     internal bool IsFullScreenTool => UsesMenuPage;
     internal string Category => IsFullScreenTool ? "앱 창 · 메모장, 할 일, 습관 같은 큰 화면"
-        : Id is "todo" or "memo" ? "바탕화면 위젯 · 빠른 기록과 계획" : "바탕화면 위젯 · PC와 생활 정보";
+        : "바탕화면 위젯 · PC와 생활 정보";
 
     internal static string SearchText(string value) => string.Concat(value.Where(c => !char.IsWhiteSpace(c)));
 
@@ -71,20 +71,29 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             "mirabox" => ["미라박스XL", "미라박스엑스엘"],
             "mirabox-n4" => ["미라박스N4", "미라박스엔포"],
             "market" => ["국내증시", "해외증시", "국내주식", "해외주식", "가상자산"],
-            "memo" => ["메모장"],
-            "todo" => ["할일일정표"],
             "habit-daily" => ["습관기록", "습관통계", "습관관리", "습관사용설명서"],
             _ => []
         }).Any(alias => alias.Contains(query, StringComparison.OrdinalIgnoreCase));
 
-    internal static string? CurrentId(string? id) => id == LegacyCalendarId ? "clock" : id;
+    internal static string? CurrentId(string? id) => id switch
+    {
+        LegacyCalendarId => "clock",
+        "todo" => "todo-planner",
+        "memo" => "memo-workspace",
+        _ => id
+    };
     internal static WidgetEntry? ById(string? id) => id == LegacyTodayHabitId ? HabitTracker with { HabitView = "daily" } :
         All.FirstOrDefault(entry => entry.Id == CurrentId(id)) ?? LegacyHabit(view => view.Id == id);
-    internal static WidgetEntry ForSurface(DesktopSurface surface) =>
-        All.First(entry => entry.Surface == (surface == DesktopSurface.Calendar ? DesktopSurface.Clock : surface));
+    internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == (surface switch
+    {
+        DesktopSurface.Calendar => DesktopSurface.Clock,
+        DesktopSurface.Todo => DesktopSurface.TodoPlanner,
+        DesktopSurface.Memo => DesktopSurface.MemoWorkspace,
+        _ => surface
+    }));
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) ||
         Id == HabitTracker.Id && HabitView is null or "daily" ||
-        Surface is DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
+        HasOfflineRecords || Surface is DesktopSurface.Market or DesktopSurface.Memo;
 
     internal static WidgetEntry? ForMenu(string path, string? pcPanel = null)
     {
@@ -636,7 +645,7 @@ internal sealed class WidgetManager : DockPanel
                 row.Recovery.Visibility = warning == null ? Visibility.Collapsed : Visibility.Visible;
                 AutomationProperties.SetName(row.Recovery, $"{label} · {warning} · 복구 열기");
             }
-            var starter = signedIn ? entry.Id is "memo" or "todo" : entry.Id == "clock";
+            var starter = signedIn ? entry.HasOfflineRecords : entry.Id == "clock";
             var show = (!browse || fullScreenFilter == entry.IsFullScreenTool)
                 && (!browse || openOnly.IsChecked != true || active) && (listing || active || opened == 0 && starter)
                 && (entry.MatchesSearch(query) || entry.IsMemoInstance &&

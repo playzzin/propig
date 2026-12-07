@@ -114,7 +114,7 @@ internal sealed partial class HabitApp
     internal async void ActivatePanel(string id)
     {
         if (id == "main") { ShowManager(); return; }
-        if (WidgetEntry.IsRetiredWidgetId(id) && id != WidgetEntry.LegacyCalendarId) return;
+        if (WidgetEntry.IsRetiredWidgetId(id) && WidgetEntry.CurrentId(id) == id) return;
         if (!SessionRestored) { pendingPanel = id; ShowMain(); return; }
         var settingsEntry = PcWidgetWindows.SettingsEntry(id);
         if ((settingsEntry ?? WidgetEntry.ById(id)) is { } entry && entry.CanOpen(firebase.Uid))
@@ -144,7 +144,8 @@ internal sealed partial class HabitApp
             return;
         }
         var parts = id.Split('/');
-        if (parts.Length is 2 or 3 && parts[0] == "dock" && PcWidgetActions.Names.TryGetValue(parts[^1], out var label))
+        if (parts.Length is 2 or 3 && parts[0] == "dock" && PcWidgetWindows.IsWebAction(parts[^1]) &&
+            PcWidgetActions.Names.TryGetValue(parts[^1], out var label))
         {
             if (externalDockAction) return;
             externalDockAction = true;

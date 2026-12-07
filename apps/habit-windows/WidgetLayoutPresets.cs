@@ -140,6 +140,13 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
                     WidgetEntry.MergeLegacyHabitWindows(preset.Windows, window => window.IsValid);
                     if (preset.Windows?.GetValueOrDefault(WidgetEntry.LegacyCalendarId) is { IsValid: true } calendar)
                         preset.Windows.TryAdd("clock", calendar);
+                    if (preset.Windows != null)
+                    {
+                        var hadWindows = preset.Windows.Count > 0;
+                        foreach (var id in preset.Windows.Keys.Where(WidgetEntry.IsRemovedWidgetId).ToArray())
+                            preset.Windows.Remove(id);
+                        if (hadWindows && preset.Windows.Count == 0 && preset.Name != PreviousName) continue;
+                    }
                     presets.Add(preset);
                 }
             }

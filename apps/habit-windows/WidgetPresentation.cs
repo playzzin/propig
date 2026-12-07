@@ -84,7 +84,7 @@ internal static class WidgetPresentation
         "todo" => [new("todo-date", "오늘 날짜"), new("todo-completed", "완료한 할 일"), new("todo-anytime", "상시 할 일"), new("todo-details", "할 일 목록에 시간·분류 표시")],
         "system" => [new("motherboard", "메인보드"), new("memory", "메모리"), new("memory-details", "RAM 종류·용량·속도"),
             new("thermal-cards", "CPU·GPU 온도 카드"), new("cpu", "CPU"), new("gpu", "GPU"),
-            new("usage-history", "최근 30회 사용량 그래프"), new("commit", "커밋 메모리"),
+            new("commit", "커밋 메모리"),
             new("operating-system", "Windows 정보"), new("disks", "드라이브 용량"),
             new("network", "네트워크 사용량"), new("speed-test", "인터넷 속도 측정"), new("sensors", "센서 출처와 측정 시각")],
         "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보"),
@@ -108,8 +108,8 @@ internal static class WidgetPresentation
     internal static readonly (string Label, string[] Visible)[] SystemViews =
     [
         ("하드웨어 요약", ["motherboard", "memory", "memory-details", "thermal-cards", "cpu"]),
-        ("레인미터", ["thermal-cards", "cpu", "gpu", "memory", "usage-history", "commit", "disks"]),
-        ("성능 중심", ["cpu", "gpu", "memory", "network", "usage-history"]),
+        ("레인미터", ["thermal-cards", "cpu", "gpu", "memory", "commit", "disks"]),
+        ("성능 중심", ["cpu", "gpu", "memory", "network"]),
         ("저장 공간·통신", ["disks", "network", "speed-test"]),
         (FullSystemView, Parts("system").Select(part => part.Key).ToArray()),
     ];
