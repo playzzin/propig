@@ -2,6 +2,8 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -68,7 +70,7 @@ internal sealed partial class LocalPcWidgetView
             "Codex 연결 끊김" => MiraBoxSkin.Paint(255, 166, 171),
             _ => MiraBoxSkin.Muted
         };
-        var active = deck.Slots.Count(key => key.Mode != "hardware");
+        var active = deck.Slots.Count(key => key.Mode != "hardware" || key.CanSeekVideo);
         var footer = new List<string>(3);
         if (active > 0) footer.Add($"{active}개 실행 가능");
         if (deck.Slots.Length > active) footer.Add($"{deck.Slots.Length - active}개는 Stream Dock에서 실행");
@@ -323,6 +325,11 @@ internal sealed partial class LocalPcWidgetView
         {
             var slot = PcMiraBoxModel.N4Keys + i;
             var key = keys.GetValueOrDefault(slot);
+            if (slot == PcMiraBoxVideoSeek.Slot && (key == null || key.CanSeekVideo))
+            {
+                skin.Knobs.Children.Add(VideoSeekKnob(i));
+                continue;
+            }
             var label = $"노브 {i + 1}";
             var title = key?.Title ?? (key == null ? "비어 있음" : key.Kind);
             var help = $"{label} · {title}" + (key == null ? "" : " · 기기에서 조작");
@@ -345,6 +352,44 @@ internal sealed partial class LocalPcWidgetView
             AutomationProperties.SetAutomationId(plate, $"mira-knob-{i}");
             skin.Knobs.Children.Add(plate);
         }
+    }
+
+    private FrameworkElement VideoSeekKnob(int index)
+    {
+        var plate = new Border { Margin = new Thickness(2.5), Padding = new Thickness(2, 0, 2, 0),
+            CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), BorderBrush = MiraBoxSkin.Cyan,
+            Background = (Brush)skin!.Resources["TileSurface"], ToolTip = "노브 3 · 영상 탐색" };
+        AutomationProperties.SetName(plate, "노브 3 · 영상 탐색");
+        AutomationProperties.SetAutomationId(plate, $"mira-knob-{index}");
+        var contents = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var caption = MiraBoxSkin.Caption("노브 3 · 영상", 10);
+        caption.SetBinding(VisibilityProperty, new Binding(nameof(MiraBoxSkin.HasKeyDetailRoom))
+        {
+            Source = skin, Converter = new BooleanToVisibilityConverter()
+        });
+        contents.Children.Add(caption);
+        var actions = new UniformGrid { Rows = 1, Height = 20 };
+        contents.Children.Add(actions);
+        plate.Child = contents;
+
+        void Add(string glyph, string direction, string target)
+        {
+            var name = $"영상 {PcMiraBoxVideoSeek.Seconds}초 {direction}";
+            var button = skin.Chip($"{glyph}{PcMiraBoxVideoSeek.Seconds}", name, () => Run(target), id: target);
+            button.Margin = new Thickness(1, 0, 1, 0);
+            commands.Add(button);
+            miraControls[target] = button;
+            actions.Children.Add(button);
+        }
+        Add("−", "뒤로", PcMiraBoxVideoSeek.Backward);
+        Add("+", "앞으로", PcMiraBoxVideoSeek.Forward);
+        plate.MouseWheel += async (_, e) =>
+        {
+            if (e.Delta == 0) return;
+            e.Handled = true;
+            await Run(e.Delta > 0 ? PcMiraBoxVideoSeek.Forward : PcMiraBoxVideoSeek.Backward);
+        };
+        return plate;
     }
 
     private Grid KeyFace(PcLocalMiraKey key, string title, string? state)

@@ -30,9 +30,10 @@ $manifest = [xml]@'
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
          xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:uap7="http://schemas.microsoft.com/appx/manifest/uap/windows10/7"
          xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-         IgnorableNamespaces="uap uap3 desktop uap10 rescap">
+         IgnorableNamespaces="uap uap3 desktop uap7 uap10 rescap">
   <Identity Name="ProPig.Habits.Development" Publisher="CN=ProPig Development" Version="1.4.4.0" ProcessorArchitecture="x64"/>
   <Properties>
     <DisplayName>그뚠뎃</DisplayName>
@@ -61,6 +62,7 @@ $manifest = [xml]@'
   </Applications>
   <Capabilities>
     <Capability Name="internetClient"/>
+    <uap7:Capability Name="globalMediaControl"/>
     <rescap:Capability Name="runFullTrust"/>
   </Capabilities>
 </Package>
