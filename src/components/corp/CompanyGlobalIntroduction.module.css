@@ -234,7 +234,9 @@
 .hero .attribution { margin-block-start: 7px; color: #a8c4d6; font-size: 11px; text-align: end; }
 .attribution a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
-.hero[data-paused='true'] * { animation-play-state: paused !important; }
+.hero[data-paused='true'] *,
+.hero[data-paused='true'] *::before,
+.hero[data-paused='true'] *::after { animation-play-state: paused !important; }
 
 @keyframes chapterProgress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
