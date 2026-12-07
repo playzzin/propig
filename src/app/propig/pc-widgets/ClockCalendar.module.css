@@ -9,6 +9,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+.panel[data-integrated] {
+  --bg-card: #142925;
+  --bg-elevated: #233f35;
+  --text-main: var(--weather-ink);
+  --text-muted: var(--weather-muted);
+  --border-medium: var(--weather-line);
+  --primary-light: var(--weather-mint);
+  padding: .9rem;
+  border-radius: .85rem;
+  background: color-mix(in srgb, var(--bg-card) 82%, transparent);
+}
+
+.panel[data-integrated] .calendar time[aria-current='date'] {
+  color: #102820;
+  background: var(--weather-mint);
+}
+
 :global(html[data-widget-chrome='glass']) .panel {
   padding: 0;
   border: 0;

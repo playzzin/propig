@@ -1,9 +1,12 @@
-# 국내 증시 웹·Windows 위젯
+# 증시·코인 Windows 위젯과 국내 증시 대시보드
 
 ## 사용 경로
 
+- Windows의 **위젯 관리 → 증시·코인**에서 **국내**, **해외**, **코인**을 선택하면 Npay 증권의 공개 시세 화면이 위젯 안에서 열린다. 그뚠뎃 로그인, Npay 가입, API 키 없이 조회할 수 있다. 시세와 기준 시각은 제공처의 표시를 따른다. [국내 증시](https://m.stock.naver.com/domestic/home/capitalization/total?domesticStockExchange=KRX) · [해외 증시](https://m.stock.naver.com/worldstock/home/USA/marketValue/total) · [코인 시세](https://m.stock.naver.com/crypto)
+- Windows 위젯의 **관심 종목** 탭은 기존 KRX 연결, 저장된 종목과 시세, 차트를 연다. 다음 키 연결 절차는 이 탭과 기존 대시보드에 적용된다.
+
 - 그뚠웹(일반 브라우저)은 국내 증시를 더 이상 제공하지 않는다. 상점·좌측 메뉴·대시보드·PC 위젯 탭에서 숨기고 `/propig/market`은 `/propig`로 보낸다. 계정의 등록 정보(`registration.installedAppIds`의 `market`)와 위젯 배치(`dashboardLayout`)는 지우지 않는다(`surfaces`에 `'web'` 없음, `usePlainWebHost`).
-- 그뚠뎃 대시보드와 그뚠앱에서는 **상점 → 국내 증시 → 등록**으로 대시보드에 주식 위젯을 추가하고, **PC 위젯 → 국내 증시**나 `/propig/market`(그뚠앱 관심 종목 위젯이 여는 화면)에서 종목을 조회한다.
+- 그뚠뎃 대시보드와 그뚠앱에서는 **상점 → 국내 증시 → 등록**으로 대시보드에 주식 위젯을 추가한다. `/propig/market`은 그뚠앱 관심 종목 위젯이 여는 화면이다.
 - 그뚠뎃 본창의 국내 증시 카드에서 검색과 차트를 사용한다. **바탕화면에 띄우기**를 누르면 독립 위젯이 열린다. 바탕화면 창의 위치와 크기는 Windows PC별로 저장한다.
 - 공공데이터포털에서 지수시세정보와 주식시세정보 이용을 신청한다. 두 항목의 승인이 끝나면 본인의 서비스 키를 **공공데이터포털 인증키**에 입력하고 **연결**을 누른다. [지수시세정보](https://www.data.go.kr/data/15094807/openapi.do) · [주식시세정보](https://www.data.go.kr/data/15094808/openapi.do)
 - 코스피·코스닥 버튼으로 지수 차트를 바꾸거나 종목명·6자리 코드로 국내 상장 주식을 찾는다. 1개월·3개월·6개월·1년, 종가선·캔들을 전환할 수 있다. 종가는 원 단위 주가와 포인트 단위 지수를 구분한다.
@@ -19,10 +22,10 @@
 
 ## 데이터와 연결
 
-- 웹과 Windows 본창·바탕화면 위젯은 같은 MarketDashboard와 V2 시세 파서를 사용한다. 기기 연결은 웹 워커에서 금융위원회 API를 조회한다. 계정 연결은 서울 리전의 `accountMarket` 함수가 인증된 사용자별로 조회한다. 화면에 표시되는 기준 거래일은 종가의 거래일이다. [금융위원회 금융공공데이터 FAQ](https://www.fsc.go.kr/in060501)
+- 대시보드와 Windows 위젯의 KRX 관심 종목은 같은 V2 시세를 사용한다. 기기 연결은 웹 워커에서 금융위원회 API를 조회한다. 계정 연결은 서울 리전의 `accountMarket` 함수가 인증된 사용자별로 조회한다. 표시되는 기준 거래일은 종가의 거래일이다. [금융위원회 금융공공데이터 FAQ](https://www.fsc.go.kr/in060501)
 - 서비스 키는 공식 시세 API에 보내는 HTTPS 요청에 사용한다. 연결을 기억하면 Web Crypto로 생성한 내보내기 불가 AES-GCM 키와 인증키 암호문을 해당 출처의 IndexedDB에 저장한다. 화면에는 데이터 출처와 포털 이용 조건을 확인할 수 있는 링크가 있다. 금융위원회 공지상 현재 공공누리 4유형은 2026년 12월 17일부터 기존 API에도 1유형으로 일괄 변경될 예정이다. [금융위원회 이용 조건 변경 공지](https://www.data.go.kr/bbs/ntc/selectNotice.do?originId=NOTICE_0000000005172)
 - 계정 연결의 인증키는 이름이 `pppp`인 Firestore의 `marketAccountCredentials/{uid}`에 AES-256-GCM으로 암호화해 보관한다. 함수는 Secret Manager의 `MARKET_ACCOUNT_ENCRYPTION_KEY`(32바이트의 Base64 값)를 사용한다. 일반 배포에서 같은 값을 유지하며, 키 교체에는 기존 암호문 이전이 필요하다. 클라이언트는 본인의 `users/{uid}/marketAccount/status`를 구독하고 인증키 교체·해제 시 모든 화면이 갱신된다.
-- 새 Windows 패키지는 로그인한 시장 위젯을 전용 경로 `/propig/desktop/market?account=1`에서 연다. 그뚠뎃의 기존 로그인 세션을 메모리에 연결하며 시세 위젯에는 PC 동작 권한을 부여하지 않는다. 게스트의 공개 경로는 `/propig/desktop/market`이다.
+- Windows의 KRX 관심 종목은 계정 상태에 따라 `/propig/desktop/market?account=1` 또는 게스트 경로 `/propig/desktop/market`을 연다. 계정 화면은 그뚠뎃의 기존 로그인 세션을 메모리에 연결하며 시세 위젯에는 PC 동작 권한을 부여하지 않는다.
 - TradingView 무료 임베드에서는 KRX의 삼성전자와 에코프로비엠이 TradingView 사이트 전용 심볼로 표시됐다. 공식 발급 키로 개인 열람이 가능한 금융위원회 API를 사용했다. [TradingView 위젯 지원 안내](https://www.tradingview.com/widget-docs/faq/)
 
 ## 검증과 남은 확인

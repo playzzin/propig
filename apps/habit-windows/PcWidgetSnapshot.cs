@@ -20,7 +20,8 @@ internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] D
 internal sealed record PcSlot(int Index, string Label, bool Runnable = false);
 internal sealed record PcMiraBox(long UpdatedAt, int Profiles, int Pages, int Keys, PcSlot[] Slots, bool? Online, long? LayoutId);
 internal sealed record PcLocalMiraKey(int Index, string Kind, string? Title, string? Art, string Mode, string? UnavailableReason = null,
-    string? State = null, string? Detail = null, string? Animation = null, string? Accent = null, string? Group = null);
+    string? State = null, string? Detail = null, string? Animation = null, string? Accent = null, string? Group = null,
+    MiraBoxKnob Knob = MiraBoxKnob.None);
 internal sealed record PcLocalMiraStatus(string? Codex, string? GitHub, string? GitHubFooter);
 internal sealed record PcLocalMiraPage(string Id, int Number);
 internal sealed record PcLocalMiraProfile(string Id, string? Title, string PreferredPageId, PcLocalMiraPage[] Pages);

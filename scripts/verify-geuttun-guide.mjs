@@ -156,7 +156,7 @@ const retiredHabitName = readFileSync(path.join(root, 'android/app/src/main/res/
   .match(/<string name="habit_widget_name">([^<]+)<\/string>/)?.[1];
 check('Android widget list matches the five widgets', () => {
   assert.equal(retiredHabitName, '오늘 습관 (제공 종료)');
-  assert.ok(text.includes('오늘 할 일, 고정 메모, 오늘 요약, 시계·날씨, 관심 종목 5종'), 'five Android widgets');
+  assert.ok(text.includes('오늘 할 일, 고정 메모, 오늘 요약, 시계·날씨·달력, 관심 종목 5종'), 'five Android widgets');
   assert.ok(text.includes('‘오늘 습관’ 위젯은 더 이상 제공되지 않습니다'), 'retired 오늘 습관 note');
   // The picker flag is only a launcher hint (docs/geuttun-android-widgets.md), so the guide must not promise it is gone.
   assert.ok(text.includes(`런처에 따라 ‘${retiredHabitName}’로 남아 보일 수 있으며`), 'launcher hint note uses the Android label');

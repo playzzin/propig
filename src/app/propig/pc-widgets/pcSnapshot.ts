@@ -5,10 +5,9 @@ export const miraDecks = {
 export type MiraModel = keyof typeof miraDecks;
 
 export const pcPanels = [
-  { id: 'system', label: '시스템 정보' }, { id: 'clock', label: '시계·날씨' },
-  { id: 'calendar', label: '달력' }, { id: 'usage', label: 'AI 사용량' },
+  { id: 'system', label: '시스템 정보' }, { id: 'clock', label: '시계·날씨·달력' },
+  { id: 'usage', label: 'AI 사용량' },
   { id: 'mirabox', label: miraDecks.xl.label }, { id: 'mirabox-n4', label: miraDecks.n4.label },
-  { id: 'dock', label: '바로가기 독' },
   { id: 'market', label: '국내 증시' },
 ] as const;
 export type PcPanel = typeof pcPanels[number]['id'];
@@ -17,7 +16,7 @@ export const isPcPanel = (value: unknown): value is PcPanel => pcPanels.some(pan
  * 그뚠뎃(Windows) 위젯으로만 남은 패널. 그뚠웹 PC 위젯 프로그램(일반 브라우저)은 이 탭을 보여 주지 않고,
  * ?panel=로 열면 시스템 정보로 바꾼다. Windows 위젯 주소(/propig/desktop/pc-widgets)와 그뚠뎃 대시보드는 그대로 쓴다.
  */
-export const windowsOnlyPcPanels: readonly PcPanel[] = ['calendar', 'dock', 'market'];
+export const windowsOnlyPcPanels: readonly PcPanel[] = ['market'];
 export const webPcPanels = pcPanels.filter(panel => !windowsOnlyPcPanels.includes(panel.id));
 type PcDrive = { letter: string; totalBytes: number; freeBytes: number };
 type PcNetwork = { receiveBytesPerSecond: number; sendBytesPerSecond: number };
@@ -47,7 +46,7 @@ export type PcSystem = {
   network?: PcNetwork | null;
   hardware?: PcHardware;
 };
-export type PcSensors = { updatedAt: number; cpuTemp: number | null; gpuTemp: number | null; gpu: number | null; cpuTempSource?: 'firmware' | 'core-temp' };
+export type PcSensors = { updatedAt: number; cpuTemp: number | null; gpuTemp: number | null; gpu: number | null; cpuTempSource?: 'amd-ryzen' | 'firmware' | 'core-temp' };
 type ProviderId = 'codex' | 'claude' | 'antigravity';
 type ClaudeAuthStatus = 'connected' | 'signed-out' | 'unavailable' | 'checking';
 export type PcDay = { date: string; tokens: number | null };
@@ -101,23 +100,6 @@ export type LocalMiraBox = {
   status?: { codex: string | null; gitHub: string | null; gitHubFooter: string | null };
   unavailableReason: 'unsupported-device' | null;
 };
-export type PcDockItem = {
-  id: string; label: string; part: 'web-shortcuts' | 'app-shortcuts' | 'tool-shortcuts'; kind: 'web' | 'app' | 'folder' | 'tool';
-};
-
-export function readPcDock(value: unknown): PcDockItem[] | null {
-  if (!Array.isArray(value)) return null;
-  const seen = new Set<string>();
-  return rows(value, 50).flatMap(({id, label, part, kind}) => {
-    if (typeof id !== 'string' || !/^(?:[a-z][a-z0-9-]{0,31}|[0-9a-f]{32})$/.test(id) || seen.has(id) ||
-        typeof label !== 'string' || !label.trim() || label.length > 48 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label) ||
-        (part !== 'web-shortcuts' && part !== 'app-shortcuts' && part !== 'tool-shortcuts') ||
-        (kind !== 'web' && kind !== 'app' && kind !== 'folder' && kind !== 'tool')) return [];
-    seen.add(id);
-    return [{id, label, part, kind}];
-  });
-}
-
 export type PcShareItems = { system: boolean; usage: boolean; mirabox: boolean };
 
 export function readPcShareItems(value: unknown): PcShareItems | null {
@@ -385,7 +367,8 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
     drives: standalone ? readDrives(sys.drives) : [], network: standalone ? readNetwork(sys.network) : null,
     ...(hardware && { hardware }) },
     sensors: standalone && sensorAt ? { updatedAt: sensorAt, cpuTemp, gpuTemp: num(sensors.gpuTemp, -50, 180), gpu: pct(sensors.gpu),
-      ...(cpuTemp !== null && (source === 'firmware' || source === 'core-temp') ? { cpuTempSource: source } : {}) } : null,
+      ...(cpuTemp !== null && (source === 'amd-ryzen' || source === 'firmware' || source === 'core-temp')
+        ? { cpuTempSource: source } : {}) } : null,
     mirabox: readMira ? readSharedMiraBox(s.mirabox, 'xl') : null,
     miraboxN4: readMira ? readSharedMiraBox(s.miraboxN4, 'n4') : null,
     usage: standalone ? readUsage(s.usage) : null, ...(alias && {alias}), ...(sharedItems && {sharedItems}) };

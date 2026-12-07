@@ -122,7 +122,6 @@ internal sealed partial class HabitApp
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
 
-        // 그뚠웹은 국내 증시를 더 이상 제공하지 않으므로 증시 위젯에는 웹으로 여는 동작이 없다.
         if (!market && memo == null) window.AddWidgetAction("앱 열기", ShowDashboard);
         var body = new ContentControl
         {
@@ -132,7 +131,8 @@ internal sealed partial class HabitApp
         window.Content = body;
 
         IDisposable? renderer = null;
-        if (uid != null && !market && surface != DesktopSurface.Calendar && PcWidgetWindows.PanelId(surface) != null)
+        if (market) window.AddWidgetAction("공개 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
+        if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
             window.AddDeviceSettings(PcMiraBoxModel.IsDeck(surface) ? "MiraBox 로컬 설정" : "이 PC 연결 설정", () =>
             {
                 if (renderer is NativePcWidget native) native.View.OpenSettings();
@@ -224,16 +224,10 @@ internal sealed partial class HabitApp
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;
             }
-            else if (surface == DesktopSurface.Calendar)
-            {
-                var native = new NativeCalendar(window);
-                renderer = native;
-                body.Content = native;
-                window.ApplyNativePresentation = native.ApplyPresentation;
-            }
             else if (market)
             {
-                var native = new NativeMarket(window, firebase, uid, createWidgetSession, ReconnectWorkspace);
+                var native = new MarketWidget(firebase.DataDirectory,
+                    () => new NativeMarket(window, firebase, uid, createWidgetSession, ReconnectWorkspace));
                 renderer = native;
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;

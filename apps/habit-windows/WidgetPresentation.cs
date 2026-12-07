@@ -36,8 +36,7 @@ internal static class WidgetPresentation
     {
         "memo" or "memo-note" => new(338, 418),
         "todo" => new(330, 430),
-        "clock" => new(560, 292),
-        "calendar" => new(306, 392),
+        "clock" => new(414, 623),
         "system" => new(344, 462),
         "mirabox" => new(818, 528),
         "mirabox-n4" => new(600, 390),
@@ -50,7 +49,7 @@ internal static class WidgetPresentation
     {
         Size small = entry.Id switch
         {
-            "clock" => new(400, 282),
+            "clock" => new(340, 490),
             "mirabox" => new(578, 374),
             "mirabox-n4" => new(440, 300),
             _ => new(288, 324)
@@ -68,8 +67,7 @@ internal static class WidgetPresentation
 
     private static Size WideSize(WidgetEntry entry) => entry.Id switch
     {
-        "clock" => new(712, 304),
-        "calendar" => new(470, 470),
+        "clock" => new(560, 632),
         "system" => new(520, 510),
         "mirabox" => new(1019, 657),
         "mirabox-n4" => new(800, 515),
@@ -89,12 +87,11 @@ internal static class WidgetPresentation
             new("usage-history", "최근 30회 사용량 그래프"), new("commit", "커밋 메모리"),
             new("operating-system", "Windows 정보"), new("disks", "드라이브 용량"),
             new("network", "네트워크 사용량"), new("speed-test", "인터넷 속도 측정"), new("sensors", "센서 출처와 측정 시각")],
-        "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보")],
-        "calendar" => [new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
+        "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보"),
+            new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
         "usage" => [new("history", "7일 토큰 사용량"), new("credits", "Codex 초기화권")],
         "mirabox" or "mirabox-n4" => [new("connection", "기기 연결 상태")],
-        "dock" => [new("web-shortcuts", "웹 서비스"), new("app-shortcuts", "Windows 앱"), new("tool-shortcuts", "폴더와 도구")],
-        "market" => [new("indices", "코스피·코스닥 지수"), new("search", "종목 검색 바로가기"), new("chart", "전체 차트 바로가기")],
+        "market" => [new("indices", "관심 종목의 코스피·코스닥 지수"), new("search", "관심 종목의 종목 검색"), new("chart", "관심 종목의 전체 차트")],
         "dashboard" => [new("date", "오늘 날짜"), new("progress", "오늘 루틴 진행률")],
         "store" => [new("summary", "앱 요약"), new("description", "앱 상세 설명")],
         "memo-workspace" => [new("metadata", "목록의 날짜·태그·상태")],
