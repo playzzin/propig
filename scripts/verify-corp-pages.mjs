@@ -28,7 +28,7 @@ const pageSpecs = [
   {
     slug: 'company-introduction',
     path: '/corp/company/introduction',
-    requiredTexts: ['대한민국에서,', '세계로!', '네 브랜드', '일하는 방식'],
+    requiredTexts: ['방구석에서,', '세계로!', '네 브랜드', '일하는 방식'],
     screenshotProbe: { label: 'global introduction heading', selector: '#company-introduction-title' },
     targets: [
       { label: 'global introduction heading', selector: '#company-introduction-title', text: '세계로!', minWidth: 140, minHeight: 30 },
@@ -668,36 +668,92 @@ async function verifyCompanyIntroduction(page, viewportName) {
     return copy;
   }
 
+  const chapters = ['room', 'launch', 'connect', 'contract', 'cash', 'world'];
+  const chapterButtons = hero.locator('button[data-chapter-select]');
+  assert.deepEqual(await chapterButtons.evaluateAll(buttons =>
+    buttons.map(button => button.getAttribute('data-chapter-select'))), chapters);
+
+  async function assertSelectedChapter(chapter) {
+    await main.locator(`#company-introduction-hero[data-intro-chapter="${chapter}"]`).waitFor({ state: 'visible', timeout: 3_000 });
+    const pressed = chapterButtons.and(hero.locator('[aria-pressed="true"]'));
+    assert.equal(await pressed.count(), 1, `${viewportName} must have one selected intro chapter`);
+    assert.equal(await pressed.getAttribute('data-chapter-select'), chapter);
+    const art = hero.locator('img[data-scene-art]');
+    assert.ok(await art.evaluate(async image => { await image.decode(); return image.naturalWidth > 0; }));
+    return art.getAttribute('src');
+  }
+
+  async function assertNoRunningMotion(message) {
+    const hasRunningMotion = await hero.evaluate(element => element.getAnimations({ subtree: true })
+      .some(animation => !(animation instanceof CSSTransition) && animation.playState === 'running'));
+    assert.equal(hasRunningMotion, false, `${viewportName} ${message}`);
+  }
+
+  async function assertWorldConnections() {
+    const plugs = await map.locator('[data-plug-moment]').evaluateAll(elements =>
+      elements.map(element => element.getAttribute('data-plug-moment')));
+    assert.deepEqual(plugs, ['asia', 'europe', 'north-america'], `${viewportName} world plug sequence`);
+  }
+
   const originCopy = await assertSelectedRegion('origin');
-  const openingPlugs = await map.locator('[data-plug-moment]').evaluateAll(elements =>
-    elements.map(element => element.getAttribute('data-plug-moment')));
-  assert.deepEqual(openingPlugs, ['asia', 'europe', 'north-america'], `${viewportName} opening plug sequence`);
+  const roomArt = await assertSelectedChapter('room');
+  assert.match(roomArt ?? '', /(?:\/|%2F)room\.webp(?:$|[?&])/i);
+  assert.equal(await map.locator('[data-plug-moment]').count(), 0, `${viewportName} room chapter should precede the plug sequence`);
+
+  const tour = hero.locator('#company-global-tour');
+  assert.equal((await tour.innerText()).trim(), '인트로 재생');
+  await tour.click();
+  const pause = hero.getByRole('button', { name: '일시정지', exact: true });
+  await pause.waitFor();
+  await waitForAnimationFrame(page);
+  await page.clock.fastForward(3_000);
+  const launchArt = await assertSelectedChapter('launch');
+  await assertWorldConnections();
+  await pause.click();
+  await hero.getByRole('button', { name: '계속 재생', exact: true }).waitFor();
+  await waitForAnimationFrame(page);
+  await assertNoRunningMotion('paused intro still animates');
+  await page.clock.fastForward(3_000);
+  await waitForAnimationFrame(page);
+  assert.equal(await hero.getAttribute('data-intro-chapter'), 'launch', `${viewportName} paused intro advanced`);
+
+  const chapterArt = new Set([roomArt, launchArt]);
+  for (const chapter of chapters.slice(2)) {
+    await hero.locator(`button[data-chapter-select="${chapter}"]`).press('Enter');
+    chapterArt.add(await assertSelectedChapter(chapter));
+  }
+  assert.equal(chapterArt.size, chapters.length, `${viewportName} each intro chapter needs its own character artwork`);
+  await assertWorldConnections();
+
   const europe = hero.getByRole('button', { name: '유럽', exact: true });
   await europe.press('Enter');
   const europeCopy = await assertSelectedRegion('europe');
   assert.notEqual(europeCopy, originCopy, `${viewportName} Europe needs its own scene copy`);
-  assert.equal(await map.locator('[data-plug-moment="europe"]').count(), 1);
+  assert.equal(await hero.getAttribute('data-intro-chapter'), null);
+  assert.equal(await map.locator('[data-map-effect="contract"]').count(), 1);
+  assert.ok(await main.locator('#company-introduction-hero:is([data-stage-effect="contract"]), #company-introduction-hero [data-stage-effect="contract"]').count());
+
+  await hero.locator('button[data-region-select="north-america"]').press('Enter');
+  await assertSelectedRegion('north-america');
+  assert.equal(await map.locator('[data-map-effect="cash"]').count(), 1);
+  assert.ok(await main.locator('#company-introduction-hero:is([data-stage-effect="cash"]), #company-introduction-hero [data-stage-effect="cash"]').count());
+
   const asia = map.locator('[data-map-destination="asia"]');
   if (viewportName === 'mobile') await asia.tap();
   else await asia.click();
   const asiaCopy = await assertSelectedRegion('asia');
   assert.notEqual(asiaCopy, europeCopy, `${viewportName} Asia needs its own scene copy`);
-
-  const korea = hero.getByRole('button', { name: '대한민국', exact: true });
-  await korea.click();
-  await assertSelectedRegion('origin');
-  await hero.getByRole('button', { name: '한 바퀴 보기', exact: true }).click();
-  await hero.locator('#company-global-scene:not([data-region="origin"])').waitFor({ state: 'visible', timeout: 10_000 });
-  await hero.getByRole('button', { name: '둘러보기 멈추기', exact: true }).click();
-  await hero.getByRole('button', { name: '한 바퀴 보기', exact: true }).waitFor();
+  assert.equal(await map.locator('[data-plug-moment="asia"]').count(), 1);
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   try {
+    const korea = hero.getByRole('button', { name: '대한민국', exact: true });
     await korea.press('Space');
     await assertSelectedRegion('origin');
-    const hasRunningMotion = await hero.evaluate(element => element.getAnimations({ subtree: true })
-      .some(animation => !(animation instanceof CSSTransition) && animation.playState === 'running'));
-    assert.equal(hasRunningMotion, false, `${viewportName} reduced-motion scene still animates`);
+    assert.equal(await hero.getAttribute('data-intro-chapter'), null);
+    await hero.locator('button[data-chapter-select="world"]').press('Enter');
+    await assertSelectedChapter('world');
+    await assertNoRunningMotion('reduced-motion scene still animates');
   } finally {
     await page.emulateMedia({ reducedMotion: null });
   }
@@ -854,6 +910,7 @@ try {
 
     for (const spec of pageSpecs) {
       const page = await context.newPage();
+      if (spec.slug === 'company-introduction') await page.clock.install();
       const pageUrl = new URL(spec.path, baseUrl);
       await page.goto(pageUrl.toString(), { waitUntil: 'domcontentloaded', timeout: 30_000 });
       await waitForRequiredText(page, spec);
