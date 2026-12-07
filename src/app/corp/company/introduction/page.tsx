@@ -3,7 +3,7 @@ import CompanyIntroductionExperience from '@/components/corp/CompanyIntroduction
 
 export const metadata: Metadata = {
   title: '회사소개 | SIMPLYPIG',
-  description: '그뚠이의 하루로 보는 SIMPLYPIG의 네 브랜드와 일하는 방식.',
+  description: '방구석에서 세계로. 서울에서 전국과 세계를 꿈꾸는 그뚠이의 이야기와 SIMPLYPIG의 네 브랜드를 만나보세요.',
   alternates: { canonical: '/corp/company/introduction' },
 };
 
