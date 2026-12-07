@@ -129,7 +129,7 @@ async function runViewport(browser, viewport) {
     // The personal timeline now belongs to CEO introduction. Check the current
     // company page's actual content instead of an obsolete generic section count.
     for (const [selector, text] of [
-      ['#company-introduction-hero', '그뚠이의 하루'],
+      ['#company-introduction-hero', '세계로!'],
       ['#company-brands', '네 브랜드'],
       ['#dashboard2-operating', '일하는 방식'],
     ]) {

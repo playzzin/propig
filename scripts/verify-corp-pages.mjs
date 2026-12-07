@@ -28,9 +28,10 @@ const pageSpecs = [
   {
     slug: 'company-introduction',
     path: '/corp/company/introduction',
-    requiredTexts: ['그뚠이의 하루', '네 브랜드', '일하는 방식'],
-    screenshotProbe: { label: 'company brands section', selector: '#company-brands', minWidth: 280, minHeight: 180 },
+    requiredTexts: ['방구석에서,', '세계로!', '네 브랜드', '일하는 방식'],
+    screenshotProbe: { label: 'global introduction heading', selector: '#company-introduction-title' },
     targets: [
+      { label: 'global introduction heading', selector: '#company-introduction-title', text: '세계로!', minWidth: 140, minHeight: 30 },
       { label: 'brands section', selector: '#company-brands', text: '네 브랜드', minWidth: 150, minHeight: 28 },
     ],
   },
@@ -616,10 +617,10 @@ async function verifyCompanyIntroduction(page, viewportName) {
   assert.deepEqual(structure, {
     sections: ['company-introduction-hero', 'company-brands', 'dashboard2-operating'],
     overflow: false,
-    videos: 1,
+    videos: 0,
     oldSections: 0,
   });
-  assert.doesNotMatch(await main.innerText(), /START WITH THE RIGHT SIGNAL|회사통계/);
+  assert.doesNotMatch(await main.innerText(), /START WITH THE RIGHT SIGNAL|회사통계|SIMPLYPIG 회사소개|그뚠이의 하루/);
   assert.deepEqual(await cards.locator('strong').allTextContents(), expectedBrands);
   const renderedCards = await cards.evaluateAll(elements => elements.map(card => {
     const rect = card.getBoundingClientRect();
@@ -642,32 +643,297 @@ async function verifyCompanyIntroduction(page, viewportName) {
   assert.equal(await dashboardBrand.getAttribute('aria-expanded'), 'false');
   assert.ok(await brandDetail.isHidden());
 
-  const film = main.locator('#company-introduction-film');
-  assert.deepEqual(await film.evaluate(video => ({
-    preload: video.preload,
-    autoplay: video.autoplay,
-    playsInline: video.playsInline,
-    paused: video.paused,
-    track: video.querySelector('track[srclang="ko"]')?.getAttribute('src'),
-  })), {
-    preload: 'none',
-    autoplay: false,
-    playsInline: true,
-    paused: true,
-    track: '/videos/corp/geuttuni-day.vtt',
+  const hero = main.locator('#company-introduction-hero');
+  const map = hero.locator('svg[data-global-intro-map]');
+  const scene = hero.locator('#company-global-scene');
+  const regionIds = {
+    korea: ['chungcheong', 'gangwon', 'gyeongsang', 'jeju', 'jeolla', 'metro', 'seoul'],
+    world: ['africa', 'asia', 'europe', 'north-america', 'oceania', 'origin', 'south-america'],
+  };
+  const mapSources = {
+    korea: 'https://www.mapchart.net/asia-detailed.html',
+    world: 'https://www.mapchart.net/world.html',
+  };
+
+  async function assertMapScope(scope) {
+    await hero.locator(`svg[data-global-intro-map][data-map-scope="${scope}"]`).waitFor({ state: 'visible' });
+    const pressed = hero.locator('button[data-map-select][aria-pressed="true"]');
+    assert.equal(await pressed.count(), 1, `${viewportName} must have one selected map`);
+    assert.equal(await pressed.getAttribute('data-map-select'), scope);
+    assert.ok(await hero.locator(`a[href="${mapSources[scope]}"]`).isVisible(), `${viewportName} ${scope} map source is missing`);
+  }
+
+  async function assertMapRegions(scope) {
+    for (const [root, attribute] of [[map, 'data-map-region'], [map, 'data-map-destination'], [hero, 'data-region-select']]) {
+      const ids = await root.locator(`[${attribute}]`).evaluateAll((elements, key) =>
+        elements.map(element => element.getAttribute(key)).sort(), attribute);
+      assert.deepEqual(ids, regionIds[scope], `${viewportName} ${scope} map has incomplete ${attribute} choices`);
+    }
+  }
+
+  async function assertSelectedRegion(region) {
+    await hero.locator(`#company-global-scene[data-region="${region}"]`).waitFor({ state: 'visible' });
+    const pressed = hero.locator('button[data-region-select][aria-pressed="true"]');
+    assert.equal(await pressed.count(), 1, `${viewportName} must have one selected region`);
+    assert.equal(await pressed.getAttribute('data-region-select'), region);
+    const copy = (await scene.innerText()).trim();
+    assert.ok(copy, `${viewportName} region ${region} must have scene copy`);
+    assert.ok(await hero.locator('[data-scene-art]').isVisible(), `${viewportName} region ${region} must show character artwork`);
+    return copy;
+  }
+
+  const chapterMotion = {
+    room: { cue: 'unfold', file: 'unfold.webp' },
+    korea: { cue: 'power', file: 'plug.webp' },
+    world: { cue: 'orbit', file: 'flight.webp', image: 'img[data-flight-art]' },
+    contract: { cue: 'deal', file: 'handshake.webp' },
+    cash: { cue: 'windfall', file: 'sweep.webp' },
+    wake: { cue: 'wake' },
+  };
+  const chapters = Object.keys(chapterMotion);
+  const chapterButtons = hero.locator('button[data-chapter-select]');
+  const stage = hero.locator('#company-global-stage');
+  assert.deepEqual(await chapterButtons.evaluateAll(buttons =>
+    buttons.map(button => button.getAttribute('data-chapter-select'))), chapters);
+
+  function chapterState(chapter) {
+    return main.locator(`#company-introduction-hero[data-intro-chapter="${chapter}"]`);
+  }
+
+  async function readDecodedArtwork(art) {
+    const source = await art.evaluate(async image => {
+      await image.decode();
+      return image.naturalWidth > 0 ? image.currentSrc : null;
+    });
+    assert.ok(source, `${viewportName} intro artwork did not decode`);
+    return source;
+  }
+
+  function assertArtworkFile(source, file) {
+    assert.ok(source?.endsWith(`/${file}`), `${viewportName} expected artwork ${file}, got ${source}`);
+  }
+
+  async function assertChapterMotion(chapter, reducedMotion) {
+    const { cue, file, image = 'picture[data-action-frame] img' } = chapterMotion[chapter];
+    const cueLayer = stage.locator(`[data-motion-cue="${cue}"]`);
+    if (reducedMotion) {
+      assert.ok(await cueLayer.isHidden(), `${viewportName} reduced motion should hide the ${cue} cue`);
+      return;
+    }
+
+    await cueLayer.waitFor({ state: 'attached', timeout: 5_000 });
+    assert.equal(await cueLayer.getAttribute('aria-hidden'), 'true', `${viewportName} ${cue} cue must be decorative`);
+    if (!file) return;
+
+    const motionArt = stage.locator(image);
+    assertArtworkFile(await readDecodedArtwork(motionArt), `story/action/${file}`);
+    assert.ok(await motionArt.evaluate(art => art.alt === '' || art.closest('[aria-hidden="true"]') !== null),
+      `${viewportName} ${file} motion artwork must be decorative`);
+  }
+
+  async function assertSelectedChapter(chapter, reducedMotion = false) {
+    await chapterState(chapter).waitFor({ state: 'visible', timeout: 5_000 });
+    const pressed = chapterButtons.and(hero.locator('[aria-pressed="true"]'));
+    assert.equal(await pressed.count(), 1, `${viewportName} must have one selected intro chapter`);
+    assert.equal(await pressed.getAttribute('data-chapter-select'), chapter);
+    await assertChapterMotion(chapter, reducedMotion);
+    return readDecodedArtwork(hero.locator('img[data-scene-art]'));
+  }
+
+  async function assertNoRunningMotion(message) {
+    const hasRunningMotion = await hero.evaluate(element => element.getAnimations({ subtree: true })
+      .some(animation => !(animation instanceof CSSTransition) && animation.playState === 'running'));
+    assert.equal(hasRunningMotion, false, `${viewportName} ${message}`);
+  }
+
+  async function assertKoreaRoutes() {
+    const destinations = await map.locator('[data-route-destination]').evaluateAll(routes =>
+      routes.map(route => route.getAttribute('data-route-destination')).sort());
+    assert.deepEqual(destinations, regionIds.korea.filter(region => region !== 'seoul'), `${viewportName} routes from Seoul`);
+    assert.ok(await map.locator('[data-route-origin="seoul"]').count(), `${viewportName} Seoul route origin is missing`);
+    await assertMapPlugs(['seoul', 'metro', 'gangwon', 'chungcheong', 'gyeongsang', 'jeolla', 'jeju']);
+
+    const delays = await map.evaluate(element => {
+      const seoulPlug = element.querySelector('[data-plug-moment="seoul"]');
+      const firstRoute = element.querySelector('[data-route-destination]');
+      return {
+        seoul: Number.parseFloat(getComputedStyle(seoulPlug).getPropertyValue('--plug-delay')),
+        firstRoute: Number.parseFloat(getComputedStyle(firstRoute).getPropertyValue('--route-delay')),
+      };
+    });
+    assert.ok(delays.seoul >= 0 && delays.firstRoute > delays.seoul,
+      `${viewportName} Seoul must connect before the first route shoots across the map`);
+  }
+
+  async function assertMapPlugs(expected) {
+    const plugs = await map.locator('[data-plug-moment]').evaluateAll(elements =>
+      elements.map(element => element.getAttribute('data-plug-moment')));
+    assert.deepEqual(plugs, expected, `${viewportName} ${await map.getAttribute('data-map-scope')} plug sequence`);
+  }
+
+  async function assertStageEffect(effect) {
+    const stageEffect = main.locator(`#company-introduction-hero[data-stage-effect="${effect}"], #company-introduction-hero [data-stage-effect="${effect}"]`);
+    assert.ok(await stageEffect.count(), `${viewportName} missing ${effect} stage effect`);
+  }
+
+  async function selectMapMarker(region) {
+    const marker = map.locator(`[data-map-destination="${region}"]`);
+    if (viewportName === 'mobile') await marker.tap();
+    else await marker.click();
+    const copy = await assertSelectedRegion(region);
+    assert.equal(await hero.getAttribute('data-intro-chapter'), null);
+    return copy;
+  }
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await assertMapScope('korea');
+  await assertMapRegions('korea');
+  const originCopy = await assertSelectedRegion('seoul');
+  const roomArt = await assertSelectedChapter('room');
+  assertArtworkFile(roomArt, 'story/room.webp');
+  assert.equal(await map.locator('[data-plug-moment]').count(), 0, `${viewportName} room chapter should precede the plug sequence`);
+
+  const tour = hero.locator('#company-global-tour');
+  assert.equal((await tour.innerText()).trim(), '인트로 재생');
+  await tour.click();
+  const pause = hero.getByRole('button', { name: '일시정지', exact: true });
+  const resume = hero.getByRole('button', { name: '계속 재생', exact: true });
+  await pause.waitFor();
+  await chapterState('korea').waitFor({ state: 'visible', timeout: 3_000 });
+  await pause.click();
+  await resume.waitFor();
+  const koreaArt = await assertSelectedChapter('korea');
+  assertArtworkFile(koreaArt, 'story/nationwide.webp');
+  await assertMapScope('korea');
+  await assertKoreaRoutes();
+  await waitForAnimationFrame(page);
+  await assertNoRunningMotion('paused intro still animates');
+  const koreaDurationMs = await hero.locator('button[data-chapter-select="korea"] [aria-hidden="true"][style*="animation-duration"]')
+    .evaluate(progress => {
+      const duration = progress.style.animationDuration;
+      const value = Number.parseFloat(duration);
+      return duration.endsWith('ms') ? value : value * 1000;
+    });
+  assert.ok(Number.isFinite(koreaDurationMs) && koreaDurationMs > 0, `${viewportName} Korea chapter progress has no duration`);
+  await page.waitForTimeout(koreaDurationMs + 200);
+  await waitForAnimationFrame(page);
+  assert.equal(await hero.getAttribute('data-intro-chapter'), 'korea', `${viewportName} paused intro advanced`);
+  await resume.click();
+  await pause.waitFor();
+  assert.equal(await hero.getAttribute('data-intro-chapter'), 'korea', `${viewportName} resume restarted the intro`);
+
+  async function selectChapter(chapter, reducedMotion = false) {
+    await hero.locator(`button[data-chapter-select="${chapter}"]`).press('Enter');
+    return assertSelectedChapter(chapter, reducedMotion);
+  }
+
+  const chapterArt = new Set([roomArt, koreaArt]);
+  assertArtworkFile(await selectChapter('korea'), 'story/nationwide.webp');
+  await assertMapScope('korea');
+  await assertKoreaRoutes();
+
+  const worldArt = await selectChapter('world');
+  assertArtworkFile(worldArt, 'story/world.webp');
+  chapterArt.add(worldArt);
+  await assertMapScope('world');
+  await assertMapRegions('world');
+  await assertMapPlugs(['asia', 'europe', 'north-america']);
+  for (const effect of ['contract', 'cash']) {
+    const art = await selectChapter(effect);
+    assertArtworkFile(art, `story/${effect}.webp`);
+    chapterArt.add(art);
+    await assertMapScope('world');
+    await assertStageEffect(effect);
+    assert.equal(await map.locator(`[data-map-effect="${effect}"]`).count(), 1);
+  }
+
+  const sleepLayer = hero.locator('[data-desk-sleep]');
+  const smoke = hero.locator('[data-wake-smoke]');
+  const punchline = hero.locator('#company-intro-punchline');
+  await hero.locator('button[data-chapter-select="wake"]').press('Enter');
+  await sleepLayer.waitFor({ state: 'attached' });
+  const firstFrame = await hero.evaluate(element => {
+    const sleep = element.querySelector('[data-desk-sleep]');
+    const endingText = element.querySelector('#company-intro-punchline');
+    return {
+      sleepOpacity: Number(getComputedStyle(sleep).opacity),
+      endingTextOpacity: endingText ? Number(getComputedStyle(endingText).opacity) : 0,
+    };
   });
-  const play = main.getByRole('button', { name: '15초 소개 보기' });
-  await play.click();
-  await page.waitForFunction(() => document.querySelector('#company-introduction-film').currentTime > 0.1, undefined, { timeout: 10_000 });
-  const duration = await film.evaluate(video => { video.pause(); return video.duration; });
-  assert.ok(Math.abs(duration - 15) < 0.05, `${viewportName} introduction film duration was ${duration}s`);
+  assert.ok(firstFrame.sleepOpacity >= 0.95, `${viewportName} ending must first show the sleeping desk artwork`);
+  assert.ok(firstFrame.endingTextOpacity < 0.05, `${viewportName} ending text appeared before the wake transition`);
+
+  const sleepArt = sleepLayer.locator('img');
+  assertArtworkFile(await readDecodedArtwork(sleepArt), 'story/sleep.webp');
+  assert.ok(await sleepArt.evaluate(image => image.alt === '' || image.closest('[aria-hidden="true"]') !== null),
+    `${viewportName} sleeping artwork must be decorative`);
+  const wakeArt = await assertSelectedChapter('wake');
+  chapterArt.add(wakeArt);
+  assertArtworkFile(wakeArt, 'story/wake.webp');
+  assert.equal(chapterArt.size, chapters.length, `${viewportName} each intro chapter needs its own character artwork`);
+  await assertStageEffect('wake');
+  await page.waitForFunction(() => {
+    const sleep = document.querySelector('#company-introduction-hero [data-desk-sleep]');
+    const endingText = document.querySelector('#company-intro-punchline');
+    return sleep && endingText && Number(getComputedStyle(sleep).opacity) < 0.05
+      && Number(getComputedStyle(endingText).opacity) >= 0.95;
+  }, undefined, { timeout: 6_000 });
+  assert.ok(await punchline.isVisible());
+  assert.equal((await punchline.innerText()).replace(/\s+/g, ' ').trim(), '잘되면 세계로~ 안되면 지하로...');
+  await assertMapScope('korea');
+  await assertSelectedRegion('seoul');
+
+  const worldButton = hero.locator('button[data-map-select="world"]');
+  await worldButton.press('Enter');
+  await assertMapScope('world');
+
+  const europe = hero.getByRole('button', { name: '유럽', exact: true });
+  await europe.press('Enter');
+  const europeCopy = await assertSelectedRegion('europe');
+  assert.notEqual(europeCopy, originCopy, `${viewportName} Europe needs its own scene copy`);
+  assert.equal(await hero.getAttribute('data-intro-chapter'), null);
+  assert.equal(await map.locator('[data-map-effect="contract"]').count(), 1);
+  await assertStageEffect('contract');
+
+  await hero.locator('button[data-region-select="north-america"]').press('Enter');
+  await assertSelectedRegion('north-america');
+  assert.equal(await map.locator('[data-map-effect="cash"]').count(), 1);
+  await assertStageEffect('cash');
+
+  const asiaCopy = await selectMapMarker('asia');
+  assert.notEqual(asiaCopy, europeCopy, `${viewportName} Asia needs its own scene copy`);
+  assert.equal(await map.locator('[data-plug-moment="asia"]').count(), 1);
+
+  const koreaButton = hero.locator('button[data-map-select="korea"]');
+  await koreaButton.press('Space');
+  await assertMapScope('korea');
+  const jejuCopy = await selectMapMarker('jeju');
+  assert.notEqual(jejuCopy, await selectMapMarker('seoul'), `${viewportName} domestic regions need distinct scenes`);
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.ok(await main.getByRole('button', { name: '처음부터 재생' }).isHidden());
-  await main.locator('#company-introduction-hero summary').click();
-  assert.equal(await main.locator('#company-introduction-hero details[open] li:visible').count(), 4);
-  await main.locator('#company-introduction-hero summary').click();
-  await page.emulateMedia({ reducedMotion: null });
+  try {
+    await hero.locator('button[data-region-select="jeju"]').press('Space');
+    await assertSelectedRegion('jeju');
+    assert.equal(await hero.getAttribute('data-intro-chapter'), null);
+    for (const chapter of ['room', 'korea', 'contract', 'cash']) {
+      await selectChapter(chapter, true);
+    }
+    await selectChapter('world', true);
+    await assertMapScope('world');
+    await assertNoRunningMotion('reduced-motion scene still animates');
+    assertArtworkFile(await selectChapter('wake', true), 'story/wake.webp');
+    assert.ok(await hero.locator('img[data-scene-art]').isVisible());
+    for (const [overlay, name] of [[sleepLayer, 'sleeping desk artwork'], [smoke, 'smoke']]) {
+      const hidden = await overlay.isHidden() || await overlay.evaluate(element => Number(getComputedStyle(element).opacity) < 0.05);
+      assert.ok(hidden, `${viewportName} reduced motion should hide ${name}`);
+    }
+    assert.ok(await punchline.isVisible());
+    assert.ok(await punchline.evaluate(element => Number(getComputedStyle(element).opacity) >= 0.95),
+      `${viewportName} reduced motion should show the ending text immediately`);
+    await assertNoRunningMotion('reduced-motion ending still animates');
+  } finally {
+    await page.emulateMedia({ reducedMotion: null });
+  }
 }
 
 async function verifyProductShowcase(page, viewportName) {
