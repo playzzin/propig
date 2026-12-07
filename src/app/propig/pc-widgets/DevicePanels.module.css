@@ -805,9 +805,9 @@
   :global(html[data-desktop-widget]) .titleIcon { width: 1.65rem; height: 1.65rem; }
   :global(html[data-desktop-widget]) .providerList { gap: .48rem; }
   :global(html[data-desktop-widget]) .system > .chip { flex-basis: 9rem; }
-  :global(html[data-desktop-widget]) :is(.systemSummary, .commitMeter) { min-height: 2.35rem; padding: .4rem .55rem; }
-  :global(html[data-desktop-widget]) .system .systemSummary:has(.summaryRail) { row-gap: .16rem; padding-block: .3rem; }
-  :global(html[data-desktop-widget]) .system { gap: .32rem; }
+  :global(html[data-desktop-widget]) :is(.systemSummary, .commitMeter) { min-height: 2.15rem; padding: .28rem .55rem; }
+  :global(html[data-desktop-widget]) .systemSummary:has(.summaryRail) { row-gap: .16rem; }
+  :global(html[data-desktop-widget]) .system { gap: .22rem; }
   :global(html[data-desktop-widget]) .thermalTile { padding: .3rem .42rem; }
   :global(html[data-desktop-widget]) .thermalModel { font-size: .65rem; margin-top: .06rem; }
   :global(html[data-desktop-widget]) .systemContent { padding: .45rem .55rem .55rem; }

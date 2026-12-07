@@ -1959,7 +1959,7 @@ async function checkResponsiveWidgets() {
       return page;
     }
     const page = await open(), web = await open();
-    const sample = { system: workstationReadings({ drives, network, hardware, ram: 25 }), sensors: fixture.sensors, mirabox: fixture.mirabox,
+    const sample = { system: workstationReadings({ drives, network, hardware, ram: 25, swap: 42 }), sensors: fixture.sensors, mirabox: fixture.mirabox,
       usage: contract.readPcSnapshot({ ...fixture, usage: claudeUsage }).usage,
       localMira: contract.readLocalMiraBox({...localMira, updatedAt: Date.now()}) };
     async function render(target, id, desktop = true, note = { id: 'note-0', creation: false }) {
@@ -2075,6 +2075,13 @@ async function checkResponsiveWidgets() {
       const box = await summary(part).boundingBox();
       assert(box && box.y + box.height < 274, part + ' appears in the first compact screen');
     }
+    const commit = page.locator('[data-widget-part="commit"]');
+    assert(await commit.getByRole('progressbar', { name: '커밋 메모리' }).isVisible());
+    const commitPercent = await commit.getByText('42%', { exact: true }).boundingBox();
+    const memoryPercent = await summary('memory').getByText('25%', { exact: true }).boundingBox();
+    assert(commitPercent && commitPercent.y + commitPercent.height < 274, 'commit memory appears in the first compact screen');
+    assert(memoryPercent && Math.abs(commitPercent.x + commitPercent.width - memoryPercent.x - memoryPercent.width) <= 1,
+      'memory and commit memory percentages share a right edge');
     assert.equal(await page.locator('details[open]').count(), 0, 'hardware details start folded');
     await checkSizes('system summaries', 'details[data-widget-part="cpu"],details[data-widget-part="gpu"]', 1, 1);
     await summary('cpu').focus();
