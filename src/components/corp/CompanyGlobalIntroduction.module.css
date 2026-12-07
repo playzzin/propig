@@ -318,8 +318,11 @@
   .copy .company { font-size: 10px; }
   .copy .instructions { font-size: 12px; line-height: 1.5; }
   .art { margin: 0; aspect-ratio: 0.99; }
+  .orbit { inset-inline: 7%; }
   .reaction { font-size: 9px; padding: 3px 5px; inset-block-end: 2%; }
   .mapFrame { border-radius: 11px; padding: 4px; }
+  .plugMascot { scale: 1.2; }
+  .plugFlash text { font-size: 26px; }
   .regionList { margin-block: 8px; }
   .regionList button { font-size: 11px; }
   .scene { min-height: 109px; padding: 9px 10px 11px; }
