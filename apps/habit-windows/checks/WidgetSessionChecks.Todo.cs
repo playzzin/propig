@@ -122,6 +122,7 @@ internal static partial class WidgetSessionChecks
     {
         controller.ActivatePanel("todo");
         var window = app.Windows.OfType<ProPigWindow>().Single(item => item.SurfaceName == "할 일 일정표 전체 보기");
+        OpenLocalRecords(window);
         await WaitFor(() => TodoView(window).IsReady, "The production WPF Todo entry point did not open.");
         window.UpdateLayout();
         Check(!Visuals<WebView2>(window).Any(), "The ready Todo window still hosts WebView2.");

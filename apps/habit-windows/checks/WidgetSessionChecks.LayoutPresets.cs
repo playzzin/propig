@@ -174,6 +174,7 @@ internal static partial class WidgetSessionChecks
                 Open("clock");
                 Save(MonitorLayout);
                 var listWindow = Open("memo-workspace");
+                OpenLocalRecords(listWindow);
                 var existing = Widgets().ToHashSet();
                 var note = new MemoWindowTarget("preset-fixture-note", false);
                 controller.OpenMemoWindow(note);
@@ -198,6 +199,7 @@ internal static partial class WidgetSessionChecks
                     store.ReadOrUpdate().MemosToRestore(FixtureUid).Contains(note),
                     "A layout switch must leave the same detached memo, its unsaved editor and its physical rectangle intact.");
                 var reopened = Open("memo-workspace");
+                OpenLocalRecords(reopened);
                 await WaitFor(() => MemoView(reopened).IsReady, "The native list must reopen.");
                 Check(Visuals<Button>(MemoView(reopened)).Any(control => AutomationProperties.GetName(control) == "빠른 메모 편집 열기"),
                     "Reopening the omitted list must display the durable local note.");

@@ -452,7 +452,8 @@ internal static partial class WidgetSessionChecks
         bool Synced(string id) => store.ReadJournal().AccountRevisions!.GetValueOrDefault(id) is { Pending: false, Conflict: false, Base: not null };
         controller.ActivatePanel("memo");
         var list = List();
-        await WaitFor(() => MemoView(list).IsReady, "Native account memo list was not ready.");
+        OpenLocalRecords(list);
+        await WaitFor(() => Visuals<NativeMemo>(list).Any(view => view.IsReady), "Native account memo list was not ready.");
         Check(!Visuals<WebView2>(list).Any(), "The resident account list must be WPF.");
         switch (phase)
         {
