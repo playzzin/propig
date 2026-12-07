@@ -92,14 +92,14 @@ const asia: IntroDestination = {
 const europe: IntroDestination = {
   id: 'europe', label: '유럽', color: '#dcbfff', point: [474, 151], bend: [660, 26], pose: 'contract',
   title: '계약서는 꽃가루처럼!',
-  description: '꿈속에서 시연을 마치자 계약서가 쏟아집니다. 그뚠이는 한 장씩 사인하랬더니 공중에 다 뿌립니다.',
+  description: '꿈속에서는 해외 시연도 대성공. 그뚠이는 한 손으로 악수를 청하고 다른 손으로 계약서를 꽃가루처럼 뿌립니다.',
   reaction: '사인 한 번, 종이 여덟 장!',
 };
 
 const northAmerica: IntroDestination = {
   id: 'north-america', label: '북아메리카', shortLabel: '북미', color: '#8fe6ff', point: [185, 190], bend: [458, -83], pose: 'cash',
   title: '정산 끝! 지폐는 상자로.',
-  description: '꿈속 정산 화면에는 자릿수가 끝없이 늘어납니다. 그뚠이는 날아오는 지폐를 양팔로 쓸어 담습니다.',
+  description: '꿈속 정산표의 숫자가 자꾸 늘어납니다. 그뚠이는 날아오는 지폐와 동전을 금빛 상자에 양팔로 쓸어 담습니다.',
   reaction: '한 장도 놓치면 안 돼!',
 };
 
@@ -134,8 +134,8 @@ export const introMaps: Record<IntroMapScope, IntroMap> = {
 
 const room: Scene = {
   pose: 'room', title: '시작은 방구석 책상 하나.',
-  description: '서울의 작은 작업실. 노트북을 켜고 현장에서 겪은 불편을 하나씩 고칩니다.',
-  reaction: '일단 엔터부터!',
+  description: '식은 커피와 구겨진 종이 사이. 그뚠이는 노트에 지구를 그리며 이 작은 방에서 세계까지 가는 모습을 상상합니다.',
+  reaction: '여기서 세계까지?',
 };
 
 const growth: Scene = {
@@ -146,13 +146,13 @@ const growth: Scene = {
 
 const dream: Scene = {
   pose: 'dream', title: '어라, 지구가 책상 위로 뜹니다.',
-  description: '대한민국 지도가 세계지도로 펼쳐집니다. 그뚠이는 반쯤 잠든 채 의자째 해외로 출발합니다.',
+  description: '노트에 그린 지구가 책상 위로 떠오릅니다. 꿈속의 그뚠이는 대한민국 지도를 접고 의자째 해외로 출발합니다.',
   reaction: '이제 진짜 세계로!',
 };
 
 const wake: Scene = {
   pose: 'wake', title: '꿈은 세계로. 방은 그대로.',
-  description: '꿈에서 깨니 꾸깃한 서류와 식은 커피뿐. 그뚠이는 담배 한 모금에 한숨을 내쉬고 다시 노트북을 봅니다.',
+  description: '책상에 엎드려 잠들었던 그뚠이가 눈을 뜹니다. 식은 커피와 지구를 그린 노트는 그대로. 그뚠이는 담배를 물고 길게 한숨을 내쉽니다.',
   reaction: '후우...',
 };
 
@@ -163,5 +163,5 @@ export const introChapters = [
   { id: 'world', label: '세계', scope: 'world', region: worldOrigin, scene: dream, duration: 3200 },
   { id: 'contract', label: '계약', scope: 'world', region: europe, scene: europe, duration: 2300 },
   { id: 'cash', label: '정산', scope: 'world', region: northAmerica, scene: northAmerica, duration: 2600 },
-  { id: 'wake', label: '현실', scope: 'korea', region: seoul, scene: wake, duration: 3750 },
+  { id: 'wake', label: '현실', scope: 'korea', region: seoul, scene: wake, duration: 4550 },
 ] as const;

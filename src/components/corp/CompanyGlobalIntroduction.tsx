@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import CompanyGlobalStoryStage, { globalIntroArtwork } from './CompanyGlobalStoryStage';
+import CompanyGlobalStoryStage, { deskSleepArtwork, getStoryArtwork, globalIntroArtwork } from './CompanyGlobalStoryStage';
 import { introChapters, introMaps, type IntroDestination, type IntroMapScope, type IntroRegion } from './companyGlobalIntroStory';
 import styles from './CompanyGlobalIntroduction.module.css';
 
@@ -121,7 +121,11 @@ export default function CompanyGlobalIntroduction() {
     const next = introChapters[view.index + 1];
     if (next) {
       const nextImage = new window.Image();
-      nextImage.src = `${artwork}/${next.scene.pose}.webp`;
+      nextImage.src = getStoryArtwork(next.scene.pose);
+      if (next.scene.pose === 'wake') {
+        const sleepImage = new window.Image();
+        sleepImage.src = deskSleepArtwork;
+      }
       if (next.scope !== current.scope) {
         const nextMap = new window.Image();
         nextMap.src = `${artwork}/${introMaps[next.scope].file}`;

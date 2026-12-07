@@ -691,14 +691,25 @@ async function verifyCompanyIntroduction(page, viewportName) {
     return main.locator(`#company-introduction-hero[data-intro-chapter="${chapter}"]`);
   }
 
+  async function readDecodedArtwork(art) {
+    const source = await art.evaluate(async image => {
+      await image.decode();
+      return image.naturalWidth > 0 ? image.getAttribute('src') : null;
+    });
+    assert.ok(source, `${viewportName} intro artwork did not decode`);
+    return source;
+  }
+
+  function assertArtworkFile(source, file) {
+    assert.ok(source?.endsWith(`/${file}`), `${viewportName} expected artwork ${file}, got ${source}`);
+  }
+
   async function assertSelectedChapter(chapter) {
     await chapterState(chapter).waitFor({ state: 'visible', timeout: 5_000 });
     const pressed = chapterButtons.and(hero.locator('[aria-pressed="true"]'));
     assert.equal(await pressed.count(), 1, `${viewportName} must have one selected intro chapter`);
     assert.equal(await pressed.getAttribute('data-chapter-select'), chapter);
-    const art = hero.locator('img[data-scene-art]');
-    assert.ok(await art.evaluate(async image => { await image.decode(); return image.naturalWidth > 0; }));
-    return art.getAttribute('src');
+    return readDecodedArtwork(hero.locator('img[data-scene-art]'));
   }
 
   async function assertNoRunningMotion(message) {
@@ -738,7 +749,7 @@ async function verifyCompanyIntroduction(page, viewportName) {
   await assertMapRegions('korea');
   const originCopy = await assertSelectedRegion('seoul');
   const roomArt = await assertSelectedChapter('room');
-  assert.match(roomArt ?? '', /(?:\/|%2F)room\.webp(?:$|[?&])/i);
+  assertArtworkFile(roomArt, 'desk-room.webp');
   assert.equal(await map.locator('[data-plug-moment]').count(), 0, `${viewportName} room chapter should precede the plug sequence`);
 
   const tour = hero.locator('#company-global-tour');
@@ -776,19 +787,47 @@ async function verifyCompanyIntroduction(page, viewportName) {
   await assertMapScope('world');
   await assertMapRegions('world');
   await assertWorldConnections();
-  for (const effect of ['contract', 'cash']) {
-    chapterArt.add(await selectChapter(effect));
+  for (const [effect, file] of [['contract', 'dream-deal.webp'], ['cash', 'dream-revenue.webp']]) {
+    const art = await selectChapter(effect);
+    assertArtworkFile(art, file);
+    chapterArt.add(art);
     await assertMapScope('world');
     await assertStageEffect(effect);
     assert.equal(await map.locator(`[data-map-effect="${effect}"]`).count(), 1);
   }
 
-  const wakeArt = await selectChapter('wake');
+  const sleepLayer = hero.locator('[data-desk-sleep]');
+  const smoke = hero.locator('[data-wake-smoke]');
+  const punchline = hero.locator('#company-intro-punchline');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await hero.locator('button[data-chapter-select="wake"]').press('Enter');
+  await sleepLayer.waitFor({ state: 'attached' });
+  const firstFrame = await hero.evaluate(element => {
+    const sleep = element.querySelector('[data-desk-sleep]');
+    const endingText = element.querySelector('#company-intro-punchline');
+    return {
+      sleepOpacity: Number(getComputedStyle(sleep).opacity),
+      endingTextOpacity: endingText ? Number(getComputedStyle(endingText).opacity) : 0,
+    };
+  });
+  assert.ok(firstFrame.sleepOpacity >= 0.95, `${viewportName} ending must first show the sleeping desk artwork`);
+  assert.ok(firstFrame.endingTextOpacity < 0.05, `${viewportName} ending text appeared before the wake transition`);
+
+  const sleepArt = sleepLayer.locator('img');
+  assertArtworkFile(await readDecodedArtwork(sleepArt), 'desk-sleep.webp');
+  assert.ok(await sleepArt.evaluate(image => image.alt === '' || image.closest('[aria-hidden="true"]') !== null),
+    `${viewportName} sleeping artwork must be decorative`);
+  const wakeArt = await assertSelectedChapter('wake');
   chapterArt.add(wakeArt);
-  assert.match(wakeArt ?? '', /(?:\/|%2F)wake\.webp(?:$|[?&])/i);
+  assertArtworkFile(wakeArt, 'desk-wake.webp');
   assert.equal(chapterArt.size, chapters.length, `${viewportName} each intro chapter needs its own character artwork`);
   await assertStageEffect('wake');
-  const punchline = hero.locator('#company-intro-punchline');
+  await page.waitForFunction(() => {
+    const sleep = document.querySelector('#company-introduction-hero [data-desk-sleep]');
+    const endingText = document.querySelector('#company-intro-punchline');
+    return sleep && endingText && Number(getComputedStyle(sleep).opacity) < 0.05
+      && Number(getComputedStyle(endingText).opacity) >= 0.95;
+  }, undefined, { timeout: 6_000 });
   assert.ok(await punchline.isVisible());
   assert.equal((await punchline.innerText()).replace(/\s+/g, ' ').trim(), '잘되면 세계로~ 안되면 지하로...');
   await assertMapScope('korea');
@@ -829,6 +868,16 @@ async function verifyCompanyIntroduction(page, viewportName) {
     await selectChapter('world');
     await assertMapScope('world');
     await assertNoRunningMotion('reduced-motion scene still animates');
+    assertArtworkFile(await selectChapter('wake'), 'desk-wake.webp');
+    assert.ok(await hero.locator('img[data-scene-art]').isVisible());
+    for (const [overlay, name] of [[sleepLayer, 'sleeping desk artwork'], [smoke, 'smoke']]) {
+      const hidden = await overlay.isHidden() || await overlay.evaluate(element => Number(getComputedStyle(element).opacity) < 0.05);
+      assert.ok(hidden, `${viewportName} reduced motion should hide ${name}`);
+    }
+    assert.ok(await punchline.isVisible());
+    assert.ok(await punchline.evaluate(element => Number(getComputedStyle(element).opacity) >= 0.95),
+      `${viewportName} reduced motion should show the ending text immediately`);
+    await assertNoRunningMotion('reduced-motion ending still animates');
   } finally {
     await page.emulateMedia({ reducedMotion: null });
   }
