@@ -5,7 +5,9 @@ namespace ProPig.Habits;
 internal static class NativeUsageModel
 {
     internal static readonly (string Id, string Name, string Note)[] Providers =
-        [("codex", "Codex", "계정 한도"), ("claude", "Claude Code", "계정 한도"), ("antigravity", "Antigravity", "Gemini 모델 그룹")];
+        [("codex", "Codex · GPT", "ChatGPT 계정의 Codex 한도"),
+            ("claude", "Claude Code", "Claude Code 계정 한도"),
+            ("antigravity", "Gemini · Antigravity", "Antigravity의 Gemini 모델 그룹 한도")];
 
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
     private static readonly TimeSpan Freshness = TimeSpan.FromMinutes(15);
@@ -15,17 +17,37 @@ internal static class NativeUsageModel
     {
         if (provider == null) return null;
         if (provider.Id == "claude" && provider.AuthStatus == "signed-out")
-            return provider with { Status = "LOGIN", Short = null, Weekly = null, ShortReset = null, WeeklyReset = null };
+            return provider with { Status = "LOGIN", Plan = null, Short = null, Weekly = null, ShortReset = null, WeeklyReset = null, Limits = null };
         if (provider.Status is not ("OK" or "NONE")) return provider;
         var observed = Time(provider.MeasuredAt);
         if (observed is { } measured && (now - measured > Freshness || measured > now.AddMinutes(1)))
             return provider with { Status = "STALE", MeasuredAt = measured > now.AddMinutes(1) ? null : provider.MeasuredAt,
-                Short = null, Weekly = null };
+                Short = null, Weekly = null, Limits = null, Plan = null };
         if (provider.Status == "NONE") return provider;
-        var shortLimit = Time(provider.ShortReset) <= now ? null : provider.Short;
-        var weekly = Time(provider.WeeklyReset) <= now ? null : provider.Weekly;
-        return provider with { Short = shortLimit, Weekly = weekly, Status = shortLimit == null && weekly == null ? "STALE" : "OK" };
+        var active = Windows(provider).Where(limit => !(Time(limit.ResetsAt) <= now)).ToArray();
+        return provider with { Limits = active,
+            Short = active.FirstOrDefault(limit => limit.Id == "5h")?.Remaining,
+            Weekly = active.FirstOrDefault(limit => limit.Id == "7d")?.Remaining,
+            Status = active.Length == 0 ? "STALE" : "OK" };
     }
+
+    internal static PcLimit[] Windows(PcProvider provider)
+    {
+        if (provider.Limits != null) return provider.Limits;
+        var windows = new List<PcLimit>();
+        if (provider.Short is double shortValue) windows.Add(new("5h", shortValue, provider.ShortReset, 300));
+        if (provider.Weekly is double weekly) windows.Add(new("7d", weekly, provider.WeeklyReset, 10_080));
+        return windows.ToArray();
+    }
+
+    internal static string LimitLabel(string provider, PcLimit limit) => (limit.Minutes switch
+    {
+        10_080 => provider == "claude" ? "7일" : "주간",
+        int minutes when minutes % 1440 == 0 => $"{minutes / 1440}일",
+        int minutes when minutes % 60 == 0 => $"{minutes / 60}시간",
+        int minutes => $"{minutes}분",
+        _ => "계정"
+    }) + " 잔여";
 
     internal static string State(string id, PcProvider? provider) => provider?.Status switch
     {
@@ -54,7 +76,7 @@ internal static class NativeUsageModel
         var cli = id switch { "codex" => "Codex CLI", "claude" => "Claude Code", _ => "Antigravity CLI" };
         return provider?.Status switch
         {
-            "OK" or "MANUAL" => provider.Short == null && provider.Weekly == null ? "현재 표시할 잔여 한도가 없습니다." : "",
+            "OK" or "MANUAL" => Windows(provider).Length == 0 ? "표시할 잔여 한도가 없습니다." : "",
             "INSTALL" => $"이 PC에 {cli}를 설치하고 로그인해 주세요.",
             "LOGIN" => $"{cli}에서 로그인해 주세요.",
             "SETUP" => $"이 PC 연결 설정에서 {cli} 상태줄을 연결해 주세요.",

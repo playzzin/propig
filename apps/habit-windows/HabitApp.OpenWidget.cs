@@ -185,9 +185,21 @@ internal sealed partial class HabitApp
         }
         void ShowLocalRecords()
         {
+            if (localRecords) return;
             localRecords = true;
             AttachRenderer();
         }
+
+        void ShowConnectedRecords()
+        {
+            if (renderer is NativeMemo list && !list.SaveBeforeTransition() ||
+                renderer is NativeTodo todo && !todo.SaveBeforeClose()) return;
+            localRecords = false;
+            AttachRenderer();
+        }
+
+        if (entry.HasOfflineRecords && uid != null)
+            window.AddWidgetAction("이 PC에 저장된 기록 보기", ShowLocalRecords);
 
         void AttachRenderer()
         {
@@ -211,7 +223,8 @@ internal sealed partial class HabitApp
             {
                 var account = uid == null ? null : AccountTodos(uid);
                 var store = account?.Store ?? new TodoStore(firebase.DataDirectory, null);
-                var native = new NativeTodo(window, firebase.DataDirectory, store, account, null,
+                var native = new NativeTodo(window, firebase.DataDirectory, store, account,
+                    account == null ? null : ShowConnectedRecords,
                     account == null ? null : ReconnectWorkspace) { IsEnabled = !memoTransition };
                 renderer = native;
                 body.Content = native;
@@ -222,7 +235,8 @@ internal sealed partial class HabitApp
                 var account = uid == null ? null : AccountMemos(uid);
                 var store = (LocalMemoStore?)account?.Store ?? (guestMemoStore ??= new GuestMemoStore(firebase.DataDirectory));
                 var native = new NativeMemo(window, firebase.DataDirectory, store, memo, OpenMemoWindow,
-                    () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.MemoWorkspace)), copyMemoText, account, null,
+                    () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.MemoWorkspace)), copyMemoText, account,
+                    memo == null && account != null ? ShowConnectedRecords : null,
                     account == null ? null : ReconnectWorkspace) { IsEnabled = !memoTransition };
                 renderer = native;
                 TrackMemo(native);

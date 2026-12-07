@@ -19,11 +19,11 @@ internal sealed class PcAiUsage : IDisposable
     private readonly long createdAt = UtcNow();
     private Task? codexTask, fileTask, claudeTask;
     private readonly PcClaudeUsage claudeHistory;
-    private readonly Func<CancellationToken, Task<string>> readClaudeAccount;
-    private string claudeLogin = "checking";
+    private readonly Func<CancellationToken, Task<PcClaudeAccount.Login>> readClaudeAccount;
+    private PcClaudeAccount.Login claudeLogin = new("checking");
     private PcDay[]? claudeDays;
     private long nextCodex, nextFiles, nextClaude;
-    private bool disposed;
+    private bool disposed, refreshedReceiver;
     private PcProvider codex = State("codex", "WAIT"), claude = State("claude", "WAIT"), antigravity = State("antigravity", "WAIT");
     private PcDay[] daily = [];
     private PcReset[] resets = [];
@@ -34,7 +34,8 @@ internal sealed class PcAiUsage : IDisposable
         directory = dataDirectory ?? DataDirectory;
         codexOverride = codexExecutable;
         claudeHistory = history ?? new();
-        readClaudeAccount = checkClaudeLogin ?? PcClaudeAccount.Read;
+        readClaudeAccount = checkClaudeLogin == null ? PcClaudeAccount.ReadAccount :
+            async cancel => new(await checkClaudeLogin(cancel).ConfigureAwait(false));
     }
 
     internal static string Diagnose()
@@ -79,10 +80,11 @@ internal sealed class PcAiUsage : IDisposable
                 claudeTask = Task.Run(RefreshClaude);
             }
             var now = UtcNow();
-            var claudeProvider = claudeLogin == "signed-out" ? State("claude", "LOGIN") : Fresh(claude, now);
-            PcProvider[] providers = [Fresh(codex, now), claudeProvider with { AuthStatus = claudeLogin }, Fresh(antigravity, now)];
+            var claudeProvider = claudeLogin.Status == "signed-out" ? State("claude", "LOGIN") : Fresh(claude, now);
+            PcProvider[] providers = [Fresh(codex, now),
+                claudeProvider with { AuthStatus = claudeLogin.Status, Plan = claudeLogin.Plan }, Fresh(antigravity, now)];
             var observed = providers.Max(p => p.MeasuredAt) ?? createdAt;
-            return new(observed, providers, daily, resets, claudeLogin == "signed-out" ? null : claudeDays);
+            return new(observed, providers, daily, resets, claudeLogin.Status == "signed-out" ? null : claudeDays);
         }
     }
 
@@ -102,7 +104,7 @@ internal sealed class PcAiUsage : IDisposable
     {
         var auth = await readClaudeAccount(lifetime.Token).ConfigureAwait(false);
         lock (gate) claudeLogin = auth;
-        if (lifetime.IsCancellationRequested || auth == "signed-out") return;
+        if (lifetime.IsCancellationRequested || auth.Status == "signed-out") return;
         try
         {
             var history = claudeHistory.Read(DateTimeOffset.Now, lifetime.Token);
@@ -116,6 +118,11 @@ internal sealed class PcAiUsage : IDisposable
 
     private void RefreshStatusLines()
     {
+        if (!refreshedReceiver)
+        {
+            refreshedReceiver = true;
+            PcAiStatusLine.RefreshInstalledReceiver(directory);
+        }
         var c = ReadStatusLine("claude");
         var a = ReadStatusLine("antigravity");
         lock (gate) { claude = c; antigravity = a; }
@@ -135,12 +142,14 @@ internal sealed class PcAiUsage : IDisposable
             if (measured is not (>= 1_000_000_000_000 and <= 4_102_444_800_000) || measured > UtcNow() + 60_000)
                 return State(id, "ERROR");
             var state = StringValue(root, "status");
-            if (state == "NONE") return State(id, "NONE", measured);
+            var plan = id == "antigravity" ? PcUsagePlans.Gemini(StringValue(root, "planTier")) : null;
+            if (state == "NONE") return State(id, "NONE", measured) with { Plan = plan, Source = "statusline" };
             if (state != "OK") return State(id, "ERROR");
             var sh = Percentage(root, "short");
             var wk = Percentage(root, "weekly");
             return sh == null && wk == null ? State(id, "ERROR") :
-                new(id, "OK", sh, wk, Millis(root, "shortReset"), Millis(root, "weeklyReset"), measured);
+                new PcProvider(id, "OK", sh, wk, Millis(root, "shortReset"), Millis(root, "weeklyReset"), measured)
+                    { Plan = plan, Source = "statusline" };
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -206,16 +215,23 @@ internal sealed class PcAiUsage : IDisposable
                 await Send(process, """{"method":"account/rateLimits/read","id":2,"params":{}}""", cancel);
                 using var limits = await Reply(process, 2, cancel);
                 var result = Field(limits.RootElement, "result");
-                if (result.ValueKind != JsonValueKind.Object)
-                {
-                    provider = State("codex", RpcError(Field(limits.RootElement, "error")));
-                    return;
-                }
                 var now = UtcNow();
-                provider = ParseCodexLimits(result, now);
-                credits = ParseResets(result);
+                if (result.ValueKind == JsonValueKind.Object)
+                {
+                    provider = ParseCodexLimits(result, now);
+                    credits = ParseResets(result);
+                }
+                else provider = State("codex", RpcError(Field(limits.RootElement, "error")), now);
                 // Show the quota immediately, even if token history is slower or unsupported by an older CLI.
                 lock (gate) { codex = provider; resets = credits; daily = []; }
+                if (provider.Plan == null && provider.Status != "LOGIN")
+                {
+                    await Send(process, """{"method":"account/read","id":4,"params":{"refreshToken":false}}""", cancel);
+                    using var account = await Reply(process, 4, cancel);
+                    provider = provider with { Plan = PcUsagePlans.CodexAccount(Field(Field(account.RootElement, "result"), "account")) };
+                    lock (gate) codex = provider;
+                }
+                if (result.ValueKind != JsonValueKind.Object) return;
                 await Send(process, """{"method":"account/usage/read","id":3,"params":{}}""", cancel);
                 using var history = await Reply(process, 3, cancel);
                 days = ParseDaily(Field(history.RootElement, "result"), DateTimeOffset.UtcNow);
@@ -266,25 +282,30 @@ internal sealed class PcAiUsage : IDisposable
         throw new InvalidDataException();
     }
 
-    private static PcProvider ParseCodexLimits(JsonElement result, long now)
+    internal static PcProvider ParseCodexLimits(JsonElement result, long now)
     {
         var bucket = Field(Field(result, "rateLimitsByLimitId"), "codex");
         if (bucket.ValueKind != JsonValueKind.Object) bucket = Field(result, "rateLimits");
-        double? sh = null, wk = null;
-        long? sr = null, wr = null;
+        if (StringValue(bucket, "limitId") is { } id && id != "codex") return State("codex", "NONE", now);
+        var windows = new Dictionary<int, PcLimit>();
         foreach (var name in new[] { "primary", "secondary" })
         {
             var window = Field(bucket, name);
             var used = Percentage(window, "usedPercent");
-            if (used == null) continue;
+            if (used == null || Integer(window, "windowDurationMins") is not long duration || duration is < 1 or > 525_600) continue;
             var reset = EpochSeconds(window, "resetsAt");
-            switch (Integer(window, "windowDurationMins"))
-            {
-                case 300: (sh, sr) = (100 - used, reset); break;
-                case 10080: (wk, wr) = (100 - used, reset); break;
-            }
+            windows.TryAdd((int)duration, new(duration switch { 300 => "5h", 10080 => "7d", _ => $"{duration}m" },
+                100 - used.Value, reset, (int)duration));
         }
-        return new("codex", sh == null && wk == null ? "NONE" : "OK", sh, wk, sr, wr, now);
+        var shortWindow = windows.GetValueOrDefault(300);
+        var week = windows.GetValueOrDefault(10080);
+        return new PcProvider("codex", windows.Count == 0 ? "NONE" : "OK",
+            shortWindow?.Remaining, week?.Remaining, shortWindow?.ResetsAt, week?.ResetsAt, now)
+        {
+            Limits = windows.Values.OrderBy(window => window.Minutes).ToArray(),
+            Plan = PcUsagePlans.Codex(StringValue(bucket, "planType")),
+            Source = "app"
+        };
     }
 
     private static PcReset[] ParseResets(JsonElement result)
@@ -328,10 +349,11 @@ internal sealed class PcAiUsage : IDisposable
         if (value.Status == "NONE") return value;
         var sh = value.ShortReset <= now ? null : value.Short;
         var wk = value.WeeklyReset <= now ? null : value.Weekly;
+        var active = value.Limits?.Any(window => window.ResetsAt == null || window.ResetsAt > now) == true;
         return value with
         {
             Short = sh, Weekly = wk, ShortReset = sh == null ? null : value.ShortReset,
-            WeeklyReset = wk == null ? null : value.WeeklyReset, Status = sh == null && wk == null ? "STALE" : "OK"
+            WeeklyReset = wk == null ? null : value.WeeklyReset, Status = sh == null && wk == null && !active ? "STALE" : "OK"
         };
     }
 

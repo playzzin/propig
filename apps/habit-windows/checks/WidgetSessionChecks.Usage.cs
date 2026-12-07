@@ -137,9 +137,10 @@ internal static partial class WidgetSessionChecks
             var weeklyReset = now.AddDays(2).ToUnixTimeMilliseconds();
             PcProvider[] providers =
             [
-                Partial ? new("codex", "INSTALL", null, null, null, null) : new("codex", "OK", 16, CodexWeekly, shortReset, weeklyReset, observed),
+                Partial ? new("codex", "INSTALL", null, null, null, null) :
+                    new PcProvider("codex", "OK", 16, CodexWeekly, shortReset, weeklyReset, observed) { Plan = "ChatGPT Pro" },
                 Partial ? new("claude", "ERROR", null, null, null, null, AuthStatus: "unavailable") :
-                    new("claude", "OK", 20, 66, shortReset, weeklyReset, observed, "connected"),
+                    new PcProvider("claude", "OK", 20, 66, shortReset, weeklyReset, observed, "connected") { Plan = "Claude Max" },
                 Automatic ? new("antigravity", "OK", 55, 80, shortReset, weeklyReset, observed) :
                     new("antigravity", "IDE", null, null, null, null)
             ];
@@ -190,7 +191,7 @@ internal static partial class WidgetSessionChecks
         Check(Math.Abs(window.ActualWidth - 240) < 2 && Math.Abs(window.ActualHeight - 326) < 2 &&
             ((FrameworkElement)usage.Content).LayoutTransform is ScaleTransform { ScaleX: 1.25 } &&
             !Visuals<WebView2>(window).Any() && Text(usage, "주간 잔여 42%") && Text(usage, "Claude Code 최근 7일 토큰") &&
-            Text(usage, "Claude Code 상태줄에서 수집") &&
+            Text(usage, "Claude Code 상태줄에서 수집") && Text(usage, "ChatGPT Pro") && Text(usage, "Claude Max") &&
             !Section(usage, "Codex 초기화권").IsVisible && !Text(usage, "주간 잔여 98%"),
             "Narrow account usage must render native quotas, history, scope and saved presentation settings.");
         if (phase != "usage-open")

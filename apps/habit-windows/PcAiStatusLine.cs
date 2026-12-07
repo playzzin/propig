@@ -7,6 +7,7 @@ namespace ProPig.Habits;
 internal static class PcAiStatusLine
 {
     internal const string ScriptName = "Submit-ProPigAiStatus.ps1";
+    private const string InstallMutex = @"Local\ProPig.StatusLine.Install";
     private sealed record Relay(string Original, string File, string[] Arguments);
     private static readonly JsonDocumentOptions DocumentOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = 64 };
     private static readonly JsonReaderOptions ReaderOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = 64 };
@@ -107,7 +108,7 @@ internal static class PcAiStatusLine
         var display = provider == "claude" ? "Claude Code" : "Antigravity CLI";
         var command = Command(provider);
         var manual = $"\n설정 파일: {settings}\n상태줄 명령: {command}";
-        using var edit = new Mutex(false, @"Local\ProPig.StatusLine.Install");
+        using var edit = new Mutex(false, InstallMutex);
         var held = false;
         try
         {
@@ -120,15 +121,8 @@ internal static class PcAiStatusLine
                 Directory.CreateDirectory(dataDirectory);
                 var scriptPath = Path.Combine(dataDirectory, ScriptName);
                 if (!IsRegularPath(scriptPath)) return "ProPig 상태줄 도구 경로를 확인해 주세요.";
-                var script = File.ReadAllBytes(bundledScript);
-                using var installed = OpenExisting(scriptPath);
-                var previous = Contents(installed);
-                if (previous == null || !script.AsSpan().SequenceEqual(previous))
-                {
-                    if (previous != null && !Encoding.UTF8.GetString(previous).StartsWith("# ProPig status-line receiver", StringComparison.Ordinal))
-                        return "도구 경로에 다른 파일이 있습니다. 기존 파일을 유지했습니다.\n" + scriptPath;
-                    Commit(scriptPath, previous, script);
-                }
+                if (!InstallReceiver(scriptPath, bundledScript, existingOnly: false))
+                    return "도구 경로에 다른 파일이 있습니다. 기존 파일을 유지했습니다.\n" + scriptPath;
             }
             if (!IsRegularPath(settings)) return "이 CLI 설정은 연결된 파일입니다. 설정을 직접 관리해 주세요." + manual;
             using var handle = OpenExisting(settings);
@@ -205,6 +199,34 @@ internal static class PcAiStatusLine
             return "CLI 설정을 적용하지 못했습니다. 파일 형식과 쓰기 권한을 확인해 주세요." + manual;
         }
         finally { if (held) edit.ReleaseMutex(); }
+    }
+
+    internal static void RefreshInstalledReceiver(string directory)
+    {
+        var installed = Path.Combine(directory, ScriptName);
+        var source = Path.Combine(AppContext.BaseDirectory, ScriptName);
+        if (!File.Exists(installed) || !File.Exists(source) || !IsRegularPath(installed)) return;
+        using var edit = new Mutex(false, InstallMutex);
+        var held = false;
+        try
+        {
+            try { held = edit.WaitOne(TimeSpan.FromSeconds(2)); }
+            catch (AbandonedMutexException) { held = true; }
+            if (held) InstallReceiver(installed, source, existingOnly: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        finally { if (held) edit.ReleaseMutex(); }
+    }
+
+    private static bool InstallReceiver(string path, string source, bool existingOnly)
+    {
+        var script = File.ReadAllBytes(source);
+        using var installed = OpenExisting(path);
+        var previous = Contents(installed);
+        if (existingOnly && previous == null || script.AsSpan().SequenceEqual(previous)) return true;
+        if (previous != null && !Encoding.UTF8.GetString(previous).StartsWith("# ProPig status-line receiver", StringComparison.Ordinal)) return false;
+        Commit(path, previous, script);
+        return true;
     }
 
     // Replace just the command's JSON string. Padding, unknown fields, comments and encoding are owned by the CLI.
