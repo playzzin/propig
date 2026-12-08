@@ -99,8 +99,6 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
         AddButton(antigravityButtons, "Antigravity CLI 연결", () => Run("statusline/antigravity/connect"));
         AddButton(antigravityButtons, "Antigravity CLI 연결 해제", () => Run("statusline/antigravity/remove"));
         connection.Children.Add(antigravityButtons);
-        connection.Children.Add(Heading("바로가기 독"));
-        AddButton(connection, "작업 폴더 선택", () => Run("choose-workspace"));
         connection.Children.Add(commandStatus);
         settings = Section("이 PC 연결 설정", connection);
         panel.Children.Add(settings);
@@ -317,7 +315,8 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
     private sealed class ProviderCard
     {
         internal string Id { get; }
-        internal StackPanel Body { get; } = new() { Margin = new Thickness(0, 8, 0, 0) };
+        internal Border Body { get; }
+        private readonly TextBlock plan = Label("");
         private readonly TextBlock state = Label("", muted: true), auth = Label("", muted: true), guide = Label("", muted: true);
         private readonly TextBlock stamp = Label("", muted: true), pace = Label("", muted: true), source = Label("", muted: true);
         private readonly TextBlock spend = Label("");
@@ -327,15 +326,23 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
         internal ProviderCard(string id, string name, string note)
         {
             Id = id;
+            var heading = Heading(name);
+            heading.FontSize = 16;
+            plan.FontWeight = FontWeights.SemiBold;
+            var container = new StackPanel { Children = { heading, Label(note, muted: true), plan } };
+            Body = new Border { Padding = new Thickness(12, 8, 12, 10), Margin = new Thickness(0, 8, 0, 0),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = container };
+            Body.SetResourceReference(BorderBrushProperty, "HabitLine");
+            Body.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeControlFill");
             AutomationProperties.SetAutomationId(Body, "usage-" + id);
-            Body.Children.Add(Heading(name + " · " + note));
             foreach (var row in new UIElement[] { state, quotas, spend, auth, source, pace, guide, stamp })
-                Body.Children.Add(row);
+                container.Children.Add(row);
         }
 
         internal void Show(PcProvider? raw, long? updated, DateTimeOffset now)
         {
             var provider = NativeUsageModel.Current(raw, now);
+            plan.Text = provider?.Plan ?? "구독 플랜 미확인";
             state.Text = NativeUsageModel.State(Id, provider);
             var available = provider?.Status is "OK" or "MANUAL";
             var windows = available ? NativeUsageModel.Windows(provider!) : [];
@@ -388,11 +395,12 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
             {
                 var level = NativeUsageModel.Severity(limit, now);
                 // The level is written out, not only coloured.
-                text.Text = name + " " + NativeUsageModel.Format(limit.Remaining) + "%" + level switch
+                text.Text = limit.Expired ? name : name + " " + NativeUsageModel.Format(limit.Remaining) + "%" + level switch
                 {
                     NativeUsageModel.Level.Danger => " · 위험", NativeUsageModel.Level.Warning => " · 주의", _ => ""
                 };
                 bar.Value = Math.Clamp(limit.Remaining, 0, 100);
+                bar.Visibility = limit.Expired ? Visibility.Collapsed : Visibility.Visible;
                 bar.SetResourceReference(ForegroundProperty, level switch
                 {
                     NativeUsageModel.Level.Danger => "GeuttunBrushStatusError",

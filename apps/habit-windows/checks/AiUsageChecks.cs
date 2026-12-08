@@ -163,9 +163,9 @@ internal static class AiUsageChecks
         };
         var current = NativeUsageModel.Current(provider, now)!;
         var windows = NativeUsageModel.Windows(current);
-        Check(current is { Short: 100, ShortReset: null, Weekly: 60 } && windows[0] is { Remaining: 100, Expired: true, ResetsAt: null } &&
+        Check(current is { Short: null, ShortReset: null, Weekly: 60 } && windows[0] is { Remaining: 20, Expired: true } &&
             NativeUsageModel.Reset(null, now, expired: true).StartsWith("초기화됨"),
-            "A window whose reset passed reads as unused and is marked until the next reading.");
+            "A passed reset is marked without reporting an unmeasured balance.");
         Check(NativeUsageModel.Reset(ms + 3 * 24 * Hour, now) == "3일 후 초기화" &&
             NativeUsageModel.Reset(ms + 26 * Hour + 5 * Minute, now) == "26시간 5분 후 초기화" &&
             NativeUsageModel.Reset(ms + 9 * Minute, now) == "9분 후 초기화",
@@ -272,8 +272,8 @@ internal static class AiUsageChecks
             "The credentials file is only read, never refreshed or rewritten.");
         clock += 2 * Minute;
         var expired = usage.Sample().Providers.Single(p => p.Id == "claude");
-        Check(expired.Limits!.Single(l => l.Id == "5h") is { Expired: true, Remaining: 100 } && expired.Short == 100,
-            "After its reset time a window reads as unused until the next reading.");
+        Check(expired.Limits!.Single(l => l.Id == "5h") is { Expired: true, Remaining: 75 } && expired.Short == null,
+            "After reset the last observation is flagged as expired and omitted from the shared legacy percentage.");
 
         Credentials(clock - Minute);
         var requests = fake.Requests;

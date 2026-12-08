@@ -2,12 +2,16 @@ import type { ReactNode } from 'react';
 import { Activity, ChevronDown, Cpu, HardDrive } from 'lucide-react';
 import type { PcSensors, PcSystem } from './pcSnapshot';
 import { InternetSpeedTest } from './InternetSpeedTest';
-import { SystemUsageHistory, useGraphSize, type GraphSize } from './SystemUsageHistory';
 import { Meter, PanelHeading, Stamp, minute, numberFormat, percent, usePanelClock } from './DevicePanelControls';
 import styles from './DevicePanels.module.css';
 
 const rateFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
 const capacityUnits = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+const cpuTempSources: Record<NonNullable<PcSensors['cpuTempSource']>, string> = {
+  'amd-ryzen': 'AMD Ryzen 센서',
+  firmware: 'Windows CPU 온도 영역',
+  'core-temp': 'Core Temp · 최고 측정 온도',
+};
 
 function formatCapacity(bytes: number) {
   let unit = 0;
@@ -25,14 +29,14 @@ function formatTransferRate(bytesPerSecond: number) {
   return `${rateFormat.format(mbps)} Mbps`;
 }
 
-function SystemSection({ desktop, part, title, preview, trend, load, children }: {
-  desktop: boolean; part: string; title: string; preview?: ReactNode; trend?: ReactNode; load?: number | null; children: ReactNode;
+function SystemSection({ desktop, part, title, preview, load, children }: {
+  desktop: boolean; part: string; title: string; preview?: ReactNode; load?: number | null; children: ReactNode;
 }) {
   if (!desktop) return children;
   return (
     <details className={styles.systemSection} data-widget-part={part}>
       <summary className={styles.systemSummary}>
-        <span className={styles.systemName}>{title}{trend}</span>
+        <span className={styles.systemName}>{title}</span>
         {preview && <span className={styles.systemPreview}>{preview}</span>}
         <span className={`${styles.srOnly} ${styles.expandDetails}`}>세부 정보 펼치기</span>
         <span className={`${styles.srOnly} ${styles.collapseDetails}`}>세부 정보 접기</span>
@@ -60,15 +64,10 @@ function formatPercent(value: number | null | undefined) {
   return amount === null ? null : `${numberFormat.format(amount)}%`;
 }
 
-export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, browserScope }: {
-  system: PcSystem | null; sensors: PcSensors | null; onSensorHelp?: () => void; desktop?: boolean; browserScope?: string;
+export function SystemPanel({ system, sensors, desktop = false }: {
+  system: PcSystem | null; sensors: PcSensors | null; desktop?: boolean;
 }) {
   const now = usePanelClock();
-  const graphs = useGraphSize(desktop ? undefined : browserScope);
-  function graph(label: string, load: number | null | undefined, at: number | undefined) {
-    return <SystemUsageHistory label={label} value={percent(load)} at={at} now={now}
-      gapMs={desktop ? 30_000 : 150_000} size={desktop ? 'standard' : graphs.size} />;
-  }
   const drives = system?.drives ?? [];
   const primaryDrive = drives.find(drive => drive.letter === 'C:');
   const diskLoad = primaryDrive ? 100 * (1 - primaryDrive.freeBytes / primaryDrive.totalBytes) : system?.disk ?? null;
@@ -84,11 +83,7 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
   ].filter(Boolean).join(' · ');
   const cpuHelp = sensors?.cpuTemp == null && (desktop || system?.cpuName) && (
     <p className={styles.sensorHelp} data-widget-part="cpu">
-      {system || sensors ? 'CPU 온도를 읽지 못했습니다. 측정할 PC에서 Core Temp를 실행해 주세요. '
-        : '아직 CPU 센서 수신 전입니다. PC 연결을 확인해 주세요. '}
-      {onSensorHelp
-        ? <button className={styles.textButton} type="button" onClick={onSensorHelp}>Core Temp 공식 사이트</button>
-        : <a href="https://www.alcpu.com/CoreTemp/" target="_blank" rel="noreferrer">Core Temp 공식 사이트</a>}
+      {system || sensors ? '이 PC에서 CPU 센서 값을 받지 못했습니다.' : 'CPU 센서 값을 기다리는 중입니다.'}
     </p>
   );
   const installedMemory = hardware?.memoryInstalledBytes ? formatCapacity(hardware.memoryInstalledBytes) : null;
@@ -97,7 +92,7 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
   const memoryUsage = formatPercent(system?.ram);
   const memory = (
     <SystemSection desktop={desktop} part="memory" title="메모리 (RAM)" load={system?.ram ?? null}
-      trend={graph('메모리', system?.ram, system?.updatedAt)} preview={
+      preview={
       <span className={styles.memoryPreview}>
         {memorySpecs && <span data-widget-part="memory-details">{memorySpecs}</span>}
         <span className={styles.memoryUsage}>{memoryUsage ?? '사용률 —'}</span>
@@ -113,13 +108,12 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
       ]} />}
       <div className={desktop ? styles.block : styles.chip} data-widget-part={desktop ? undefined : 'memory'}>
         <Meter label="메모리" value={system?.ram} />
-        {!desktop && graph('메모리', system?.ram, system?.updatedAt)}
       </div>
     </SystemSection>
   );
   const receive = network && formatTransferRate(network.receiveBytesPerSecond);
   const send = network && formatTransferRate(network.sendBytesPerSecond);
-  const networkUsage = <SystemSection desktop={desktop} part="network" title="네트워크 사용량"
+  const networkUsage = <SystemSection desktop={desktop} part="network" title="네트워크"
     preview={network ? <span className={styles.networkPreview}><span>수신 {receive}</span><span>송신 {send}</span></span> : '측정값 없음'}>
     <section className={styles.block} aria-label="PC 네트워크 사용량" data-widget-part={desktop ? undefined : 'network'}>
       {!desktop && <div className={styles.blockHeading}><h3><Activity size={16} aria-hidden="true" />PC 네트워크 사용량</h3></div>}
@@ -134,13 +128,7 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
   </SystemSection>;
   return (
     <section className={`${styles.panel} ${styles.system}`} aria-label="시스템 정보">
-      <div className={styles.headingRow}><PanelHeading icon={Cpu} title="시스템 정보" />
-        {!desktop && <label className={styles.graphSetting}>사용량 그래프
-          <select value={graphs.size} onChange={event => graphs.choose(event.target.value as GraphSize)}>
-            <option value="standard">기본</option><option value="large">크게</option><option value="hidden">숨김</option>
-          </select>
-        </label>}
-      </div>
+      <div className={styles.headingRow}><PanelHeading icon={Cpu} title="시스템 정보" /></div>
       <div className={styles.thermalTiles} data-widget-part="thermal-cards" role="group" aria-label="CPU와 GPU 온도">
         {chips.map(({ part, title, name, temp }) => <div className={styles.thermalTile} key={part} data-widget-part={part}>
           <div className={styles.thermalReading}>
@@ -156,20 +144,20 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
       </div>
       {chips.map(({ part, title, name, load, temp }) => (
         <SystemSection key={part} desktop={desktop} part={part} title={title} load={load ?? null}
-          trend={graph(title, load, part === 'gpu' ? sensors?.updatedAt ?? system?.updatedAt : system?.updatedAt)}
           preview={<>{formatPercent(load) ?? '사용률 —'}<span className={styles.srOnly}> · {temp == null ? '온도 미제공' : `${numberFormat.format(temp)} °C`}</span></>}>
           <div className={desktop ? styles.block : styles.chip} data-widget-part={desktop ? undefined : part}>
             {desktop && (name || (part === 'cpu' && cpuTopology)) && <p className={styles.model}>
               {[name, part === 'cpu' ? cpuTopology : null].filter(Boolean).join(' · ')}
             </p>}
             <Meter label={`${title} 사용률`} value={load} />
-            {!desktop && graph(title, load, part === 'gpu' ? sensors?.updatedAt ?? system?.updatedAt : system?.updatedAt)}
           </div>
         </SystemSection>
       ))}
       {memory}
+      <div data-widget-part="commit" className={desktop ? `${styles.systemSection} ${styles.commitMeter}` : styles.chip}>
+        <Meter label="커밋 메모리" value={system?.swap} />
+      </div>
       {desktop && networkUsage}
-      <div data-widget-part="commit" className={styles.commitMeter}><Meter label="커밋 메모리" value={system?.swap} /></div>
       <SystemSection desktop={desktop} part="disks" title="저장 공간" load={diskLoad}
         preview={primaryDrive ? `C: · ${formatPercent(diskLoad)}` : drives.length ? `드라이브 ${drives.length}개` : formatPercent(diskLoad)}>
         {drives.length === 0 ? (
@@ -206,7 +194,7 @@ export function SystemPanel({ system, sensors, onSensorHelp, desktop = false, br
       <SystemSection desktop={desktop} part="speed-test" title="인터넷 속도 측정"><InternetSpeedTest /></SystemSection>
       <SystemSection desktop={desktop} part="sensors" title="센서 출처와 측정 시각">
         <dl className={styles.sources} data-widget-part={desktop ? undefined : 'sensors'}>
-          {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{sensors.cpuTempSource === 'firmware' ? 'Windows CPU 온도 영역' : 'Core Temp · 최고 측정 온도'}</dd></div>}
+          {sensors?.cpuTempSource && <div><dt>CPU 온도 센서</dt><dd>{cpuTempSources[sensors.cpuTempSource]}</dd></div>}
           <div><dt>Windows 리소스</dt><dd><Stamp value={system?.updatedAt} now={now} staleAfter={2 * minute} /></dd></div>
           <div><dt>하드웨어 센서</dt><dd><Stamp value={sensors?.updatedAt} now={now} staleAfter={30_000} /></dd></div>
         </dl>

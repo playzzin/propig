@@ -34,7 +34,12 @@ import {
 } from './geuttunTheme';
 
 const LEGACY_WINDOWS_HABIT_IDS = ['habit', 'habit-stats', 'habit-manage', 'habit-manual'];
+const RETIRED_WINDOWS_WIDGET_IDS = ['bucket', 'calendar', 'dock', 'todo', 'memo'];
 const HABIT_TRACKER_ID = 'habit-daily';
+
+export function isRetiredWidget(id: string, windows: boolean): boolean {
+  return windows ? RETIRED_WINDOWS_WIDGET_IDS.includes(id) : id === 'dock';
+}
 
 export function isLegacyWindowsHabitWidget(widget: Pick<DeviceWidgetRecord, 'id' | 'kind'>): boolean {
   return LEGACY_WINDOWS_HABIT_IDS.includes(widget.id) || LEGACY_WINDOWS_HABIT_IDS.includes(widget.kind);
@@ -47,10 +52,10 @@ function compareHabitCopies(a: DeviceWidgetRecord, b: DeviceWidgetRecord) {
 
 /** The current Windows catalog, with a read-only fallback for an older tracker copy. */
 export function windowsWidgetCopies(widgets: readonly DeviceWidgetRecord[]): DeviceWidgetRecord[] {
-  const current = widgets.filter(widget =>
-    widget.id !== 'bucket' && widget.kind !== 'bucket' && !isLegacyWindowsHabitWidget(widget));
+  const supported = widgets.filter(widget => !isRetiredWidget(widget.id, true) && !isRetiredWidget(widget.kind, true));
+  const current = supported.filter(widget => !isLegacyWindowsHabitWidget(widget));
   if (!current.some(widget => widget.kind === HABIT_TRACKER_ID)) {
-    const legacy = widgets.filter(isLegacyWindowsHabitWidget).sort(compareHabitCopies)[0];
+    const legacy = supported.filter(isLegacyWindowsHabitWidget).sort(compareHabitCopies)[0];
     if (legacy) current.push(legacy);
   }
   return current;

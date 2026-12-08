@@ -43,7 +43,7 @@ check('plan minimum (WindowsControlPlan.Place) matches WINDOWS_PLAN_MINIMUM', ()
 
 check('desktop widget window minimum (HabitApp.OpenWidget) is the plan minimum', () => {
   const [, width, height] = match(openWidget, /const int minWidth = (\d+), minHeight = (\d+);/, 'OpenWidget minimum');
-  assert.deepEqual(web.windowsMinimum('calendar'), { width: Math.max(240, Number(width)), height: Math.max(230, Number(height)) });
+  assert.deepEqual(web.windowsMinimum('clock'), { width: Math.max(240, Number(width)), height: Math.max(230, Number(height)) });
   assert.deepEqual({ width: Number(width), height: Number(height) }, web.WINDOWS_PLAN_MINIMUM, 'a larger desktop window minimum needs a table entry');
 });
 
@@ -63,7 +63,7 @@ check('display items (WidgetPresentation.Parts) match WINDOWS_WIDGET_PARTS: keys
     const parts = [...list.matchAll(/new\("([a-z0-9-]+)", "([^"]+)"\)/g)].map(([, key, label]) => ({ key, label }));
     for (const [, id] of ids.matchAll(/"([a-z0-9-]+)"/g)) fromCs[id] = parts;
   }
-  assert.ok(Object.keys(fromCs).length >= 20, 'read the Parts table');
+  assert.ok(Object.keys(fromCs).length >= 18, 'read the Parts table');
   assert.deepEqual(JSON.parse(JSON.stringify(partsModule.WINDOWS_WIDGET_PARTS)), fromCs);
 });
 
@@ -133,7 +133,7 @@ check('150% work area: a 1010 DIP width is applied at 1000', () => {
 check('habit tracker stops at 260 × 250; other widgets at 240 × 230', () => {
   assert.deepEqual(web.fitWindowsPlacement({ monitor: 'DISPLAY2', x: 0, y: 400, width: 240, height: 230 }, 'habit-daily', screens),
     { monitor: 'DISPLAY2', x: 0, y: 400, width: 260, height: 250 });
-  assert.deepEqual(web.fitWindowsPlacement({ monitor: 'DISPLAY2', x: 0, y: 400, width: 200, height: 200 }, 'calendar', screens),
+  assert.deepEqual(web.fitWindowsPlacement({ monitor: 'DISPLAY2', x: 0, y: 400, width: 200, height: 200 }, 'clock', screens),
     { monitor: 'DISPLAY2', x: 0, y: 400, width: 240, height: 230 });
 });
 
@@ -180,7 +180,7 @@ check('a merge with a newer pending height is fitted once (x only from the user;
 });
 
 check('absolute placement (no screen name): x 890 at the 125% right edge is applied at 880', () => {
-  const fitted = web.fitWindowsPlacement({ monitor: null, x: 890, y: 300, width: 320, height: 240 }, 'calendar', screens);
+  const fitted = web.fitWindowsPlacement({ monitor: null, x: 890, y: 300, width: 320, height: 240 }, 'clock', screens);
   assert.deepEqual(fitted, { monitor: null, x: 880, y: 300, width: 320, height: 240 });
 });
 

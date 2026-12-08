@@ -22,8 +22,10 @@ internal sealed record PcProvider(string Id, string Status, double? Short, doubl
     public PcSpend? Today { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Source { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Plan { get; init; }
 }
-// Remaining share of one limit window. Expired: its reset passed, so it is shown as full until the next reading.
+// Remaining share as last observed. Show an expired window's reset state until a new reading.
 internal sealed record PcLimit(string Id, double Remaining, long? ResetsAt, int? Minutes, string? Model = null, long? Eta = null, bool Expired = false);
 // Today's weighted tokens and the cost they would have at API list prices (null when no model was priced).
 internal sealed record PcSpend(string Date, long Tokens, double? Cost, long Unpriced);
@@ -33,7 +35,7 @@ internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] D
 {
     internal PcUsage ForSharing() => this with
     {
-        Providers = Providers.Select(provider => provider with { Limits = null, Today = null, Source = null }).ToArray()
+        Providers = Providers.Select(provider => provider with { Limits = null, Today = null, Source = null, Plan = null }).ToArray()
     };
 }
 internal sealed record PcSlot(int Index, string Label, bool Runnable = false);

@@ -331,8 +331,8 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
             if (request.Number("baseVersion") != plan.BaseVersion ||
                 WidgetEntry.IsLegacyHabitId(plan.WidgetId) || plan.Placements.Keys.Any(WidgetEntry.IsLegacyHabitId))
                 throw new ControlRejected("conflict");
-            if (plan.WidgetId == WidgetEntry.RetiredBucketId ||
-                plan.Placements.ContainsKey(WidgetEntry.RetiredBucketId) || plan.Open?.Contains(WidgetEntry.RetiredBucketId) == true)
+            if (WidgetEntry.IsRetiredWidgetId(plan.WidgetId) ||
+                plan.Placements.Keys.Any(WidgetEntry.IsRetiredWidgetId) || plan.Open?.Any(WidgetEntry.IsRetiredWidgetId) == true)
                 throw new ControlRejected("unsupported");
             if (plan.WidgetId == null && device.Number("settingsVersion") != plan.BaseVersion)
                 throw new ControlRejected("conflict");

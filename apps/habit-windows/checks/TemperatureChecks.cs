@@ -67,6 +67,6 @@ internal static class TemperatureChecks
             }
             if (count < 2) await Task.Delay(400);
         }
-        if (count < 2) throw new InvalidOperationException("Could not obtain two fresh CPU temperatures from Windows or Core Temp.");
+        if (count < 2) throw new InvalidOperationException("Could not obtain two fresh CPU temperatures.");
     }
 }

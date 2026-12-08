@@ -9,6 +9,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH,
 try {
   for (const width of [390, 1366]) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
+    await context.addInitScript(() => localStorage.setItem('propig-memos:default-view', 'doodle'));
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -27,7 +28,14 @@ try {
       assert(fonts.loadedSubset, 'Variable subset font did not actually load');
       assert(!fonts.urls.some(url => /\/static\/woff2?\//.test(url)), 'Full weight font downloaded');
       if (route.endsWith('/memos')) {
-        for (const title of width > 720 ? ['스티커 모드', '낙서장 모드', '목록 모드'] : ['낙서장 모드', '스티커 모드']) {
+        await page.getByTitle('목록 모드', { exact: true }).waitFor();
+        assert.equal(await page.getByTitle('목록 모드', { exact: true }).getAttribute('aria-pressed'), 'true');
+        assert.equal(await page.getByTitle('낙서장 모드', { exact: true }).count(), 0);
+        await page.getByRole('button', { name: '메모 보기 설정' }).click();
+        const settings = page.getByRole('region', { name: '메모장 기본 보기 관리' });
+        await settings.getByRole('button', { name: '목록', exact: true }).waitFor();
+        assert.equal(await settings.getByRole('button').count(), 2);
+        for (const title of ['스티커 모드', '목록 모드']) {
           await page.getByTitle(title, { exact: true }).click();
           await page.getByRole('status').filter({ hasText: '메모장을 불러오는 중' }).waitFor({ state: 'hidden' });
         }

@@ -40,8 +40,8 @@ export const WINDOWS_DECK_IDS: readonly string[] = ['mirabox', 'mirabox-n4'];
 
 /** WidgetEntry.All with PcWidgetWindows.Panels: the widget IDs a Windows device applies requests to. */
 export const WINDOWS_WIDGET_IDS: readonly string[] = [
-  'todo', 'memo', 'todo-planner', 'memo-workspace', 'sticky-notes', 'habit-daily',
-  'system', 'clock', 'calendar', 'usage', 'mirabox', 'mirabox-n4', 'dock', 'market',
+  'todo-planner', 'memo-workspace', 'sticky-notes', 'habit-daily',
+  'system', 'clock', 'usage', 'mirabox', 'mirabox-n4', 'market',
   'calculator', 'bookmarks', 'dashboard', 'store', 'guide',
 ];
 

@@ -16,25 +16,23 @@ namespace ProPig.Habits;
 internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
 {
     internal static bool Supports(DesktopSurface? surface) =>
-        surface is DesktopSurface.Clock or DesktopSurface.System or DesktopSurface.Dock || PcMiraBoxModel.IsDeck(surface);
+        surface is DesktopSurface.Clock or DesktopSurface.System || PcMiraBoxModel.IsDeck(surface);
 
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
     private readonly DesktopSurface surface;
     private readonly Func<string, Task<string>>? execute;
     private readonly Func<bool>? canRun;
     private readonly Func<PcLocalMiraBox>? readMira;
-    private readonly Func<PcDockItem[]>? readDock;
-    private readonly WrapPanel? dockArea;
-    private PcDockItem[]? dockItems;
-    private readonly List<Button> dockCommands = [];
     private readonly StackPanel content = new() { Margin = new Thickness(12, 9, 12, 10) };
     private readonly Dictionary<string, FrameworkElement> parts = new();
     private readonly TextBlock connection = Notice(), result = Notice(), measured = Notice();
     private readonly DispatcherTimer timer;
     private readonly List<Button> commands = [];
     private readonly Dictionary<int, Button> miraKeyButtons = new();
-    private readonly TextBlock? clock, date;
+    private readonly TextBlock? clock, seconds, date;
     private readonly NativeWeatherPanel? weatherPanel;
+    private readonly Border? calendarCard;
+    private NativeCalendar? calendar;
     private readonly MiraBoxSkin? skin;
     private readonly StackPanel? miraCommands;
     private readonly Expander? settings;
@@ -62,46 +60,54 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
     internal bool IsRunning { get; private set; }
 
     internal LocalPcWidgetView(DesktopSurface surface, Func<string, Task<string>>? execute = null,
-        Func<bool>? canRun = null, Func<PcLocalMiraBox>? readMira = null, PcMiraBoxDevice.Reader? miraReader = null, Func<PcDockItem[]>? readDock = null,
+        Func<bool>? canRun = null, Func<PcLocalMiraBox>? readMira = null, PcMiraBoxDevice.Reader? miraReader = null,
         string? dataDirectory = null, string? account = null, FirebaseHabits? weatherAccount = null)
     {
         this.surface = surface;
         this.execute = execute;
         this.canRun = canRun;
         this.readMira = readMira;
-        this.readDock = readDock;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         Content = content;
         AutomationProperties.SetName(this, "이 PC의 위젯 화면");
-        if (surface == DesktopSurface.Dock)
-        {
-            content.Children.Add(connection);
-        }
-        if (surface == DesktopSurface.Dock || PcMiraBoxModel.IsDeck(surface))
-        {
-            localWarning = Notice();
-            if (surface == DesktopSurface.Dock) content.Children.Add(localWarning);
-            if (surface == DesktopSurface.Dock) content.Children.Add(result);
-        }
+        if (PcMiraBoxModel.IsDeck(surface)) localWarning = Notice();
         if (surface == DesktopSurface.Clock)
         {
             Style = (Style)FindResource("HabitScrollViewer");
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             clock = Label();
-            clock.FontSize = 28;
+            clock.FontSize = 38;
             clock.FontWeight = FontWeights.SemiBold;
             clock.Margin = new Thickness(0);
+            clock.TextWrapping = TextWrapping.NoWrap;
+            AutomationProperties.SetName(clock, "한국 표준시");
             date = Label();
-            date.VerticalAlignment = VerticalAlignment.Center;
-            date.Margin = new Thickness(10, 0, 0, 0);
+            date.FontSize = 12;
+            date.Margin = new Thickness(1, 3, 0, 0);
+            date.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             parts.Add("date", date);
-            var clockHeader = new WrapPanel { Margin = new Thickness(0, 0, 0, 3), Children = { clock, date } };
-            content.Children.Add(clockHeader);
-            weatherPanel = new NativeWeatherPanel(dataDirectory ?? FirebaseHabits.AppDirectory, account, weatherAccount, canRun);
+            var clockZone = Label("KST");
+            clockZone.FontSize = 11;
+            clockZone.Margin = new Thickness(0);
+            clockZone.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            seconds = Label();
+            seconds.FontSize = 12;
+            seconds.Margin = new Thickness(0);
+            seconds.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+            AutomationProperties.SetName(seconds, "초");
+            var clockDetail = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0),
+                Children = { seconds, clockZone } };
+            var timeLine = new Viewbox { StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left,
+                Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { clock, clockDetail } } };
+            var clockHeader = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { timeLine, date } };
+            weatherPanel = new NativeWeatherPanel(dataDirectory ?? FirebaseHabits.AppDirectory, account, weatherAccount, canRun, clockHeader);
             content.Children.Add(weatherPanel);
-            content.Children.Add(connection);
-            settings = Settings("이 PC 연결 설정", Label("공유할 항목을 이 PC에서 선택할 수 있습니다."));
+            calendarCard = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Margin = new Thickness(0, 9, 0, 0) };
+            calendarCard.SetResourceReference(Border.BackgroundProperty, "HabitWidgetSurface");
+            calendarCard.SetResourceReference(Border.BorderBrushProperty, "HabitLine");
+            content.Children.Add(calendarCard);
+            settings = Settings("이 PC 연결 설정", connection);
         }
         else if (surface == DesktopSurface.System)
         {
@@ -113,14 +119,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             var controls = new StackPanel { Children = { connection } };
             settings = Settings("이 PC 연결 설정", controls);
             settings.Header = new TextBlock { Text = "이 PC 연결 설정", Foreground = (Brush)FindResource("HabitText") };
-        }
-        else if (surface == DesktopSurface.Dock)
-        {
-            Style = (Style)FindResource("HabitScrollViewer");
-            content.Children.Add(Button("바로가기 편집", () => Run("dock-edit"), command: true));
-            dockArea = new WrapPanel();
-            content.Children.Add(dockArea);
-            settings = Settings("이 PC 연결 설정", Button("작업 폴더 선택", () => Run("choose-workspace"), command: true));
         }
         else if (PcMiraBoxModel.IsDeck(surface))
         {
@@ -173,6 +171,12 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         Loaded += (_, _) =>
         {
             owner = Window.GetWindow(this) as ProPigWindow;
+            if (calendarCard != null && calendar == null && owner != null)
+            {
+                calendar = new NativeCalendar(owner, integrated: true);
+                calendarCard.Child = calendar;
+                if (placement != null) calendar.ApplyPresentation(placement);
+            }
             if (skin != null && owner?.HasMiraSkinFrame == true)
                 skin.DeckTitle.Visibility = skin.Gear.Visibility = skin.Dismiss.Visibility = Visibility.Collapsed;
             if (owner != null) owner.WidgetCollapseChanged += UpdatePolling;
@@ -213,8 +217,8 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
             control.Visibility = value.IsVisible(key) ? Visibility.Visible : Visibility.Collapsed;
         if (skin != null) { skin.ScaleContent(WidgetPresentation.ValidScale(value.ScalePercent)); UpdateMiraHeader(); }
         weatherPanel?.ApplyPresentation(value);
+        calendar?.ApplyPresentation(value);
         systemMonitor?.ApplyPresentation(value);
-        if (dockArea != null) RefreshDock();
     }
 
     private bool Expanded => !disposed && IsLoaded && IsVisible && owner?.IsWidgetCollapsed != true;
@@ -231,7 +235,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         }
         if (timer.IsEnabled) return;
         Refresh();
-        if (surface != DesktopSurface.Dock) timer.Start();
+        timer.Start();
     }
 
     internal void Refresh()
@@ -241,12 +245,12 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         {
             case DesktopSurface.Clock:
                 var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9));
-                clock!.Text = now.ToString("HH:mm:ss", Korean) + " KST";
+                clock!.Text = now.ToString("HH:mm", Korean);
+                seconds!.Text = now.ToString("ss", Korean);
                 date!.Text = now.ToString("M월 d일 dddd", Korean);
                 weatherPanel!.Refresh(now);
                 break;
             case DesktopSurface.System: RefreshSystemDetails(); break;
-            case DesktopSurface.Dock: RefreshDock(); break;
             case DesktopSurface.MiraBox:
             case DesktopSurface.MiraBoxN4: RefreshMira(); break;
         }
@@ -311,24 +315,6 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         RenderMira();
         try { await Run($"mira-sync/{token}/{profile}/{page}"); }
         finally { pendingProfile = null; if (!disposed) RenderMira(); }
-    }
-
-    private void RefreshDock()
-    {
-        var next = (readDock?.Invoke() ?? PcDockLayout.Read(null).Select(row => row.Item).ToArray())
-            .Where(item => placement?.IsVisible(item.Part) != false).ToArray();
-        if (dockItems?.SequenceEqual(next) == true) return;
-        dockItems = next;
-        foreach (var button in dockCommands) commands.Remove(button);
-        dockCommands.Clear();
-        dockArea!.Children.Clear();
-        foreach (var item in next)
-        {
-            var button = Button(item.Label, () => Run("dock-item/" + item.Id), command: true);
-            button.IsEnabled = canRun?.Invoke() == true && !IsRunning;
-            dockCommands.Add(button);
-            dockArea.Children.Add(button);
-        }
     }
 
     private Expander Settings(string heading, FrameworkElement contents)
@@ -431,6 +417,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         miraWatcher?.Dispose();
         if (owner != null) owner.WidgetCollapseChanged -= UpdatePolling;
         weatherPanel?.Dispose();
+        calendar?.Dispose();
         systemMonitor?.Pause();
         system?.Dispose();
     }

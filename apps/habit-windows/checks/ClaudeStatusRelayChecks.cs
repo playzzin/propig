@@ -131,7 +131,9 @@ internal static class ClaudeStatusRelayChecks
         {
             Expect(known.RootElement.GetProperty("short").GetDouble() == 100, "Concurrent no-limit sessions must not displace a real update.");
             Expect(known.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet()
-                .SetEquals(["short","weekly","shortReset","weeklyReset","measuredAt","status"]), "Only public quota fields can be saved.");
+                .SetEquals(["short", "weekly", "shortReset", "weeklyReset", "measuredAt", "status", "planTier"]) &&
+                known.RootElement.GetProperty("planTier").ValueKind == JsonValueKind.Null,
+                "The Claude receipt is limited to quota fields and never includes a plan from the status line.");
         }
         Expect(Directory.GetFiles(data).Select(Path.GetFileName).Order().SequenceEqual(new[] { "claude.json", PcAiStatusLine.ScriptName }.Order()) &&
             !File.ReadAllText(receipt).Contains(warningProbe, StringComparison.Ordinal), "Only the sanitized provider receipt and receiver may persist.");
@@ -177,6 +179,24 @@ internal static class ClaudeStatusRelayChecks
         using var gemini = JsonDocument.Parse(File.ReadAllText(settings));
         Expect(gemini.RootElement.GetProperty("statusLine").GetProperty("stack_with_default").GetBoolean(),
             "The existing Antigravity status-line schema remains supported.");
+        var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var receiver = Path.Combine(data, PcAiStatusLine.ScriptName);
+        var geminiPayload = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            plan_tier = "Antigravity Starter Quota",
+            quota = new Dictionary<string, object>
+            {
+                ["gemini-weekly"] = new { remaining_fraction = 0.8, reset_time = DateTimeOffset.UtcNow.AddDays(4).ToString("O") }
+            }
+        });
+        var geminiResult = await Invoke($"\"{shell}\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"{receiver}\" -Provider antigravity",
+            geminiPayload, root);
+        Expect(geminiResult.Exit == 0, "The Antigravity receiver runs from the installed status-line script.");
+        using var geminiReceipt = JsonDocument.Parse(File.ReadAllText(Path.Combine(data, "antigravity.json")));
+        Expect(PcUsagePlans.Gemini(geminiReceipt.RootElement.GetProperty("planTier").GetString()) == "Antigravity Starter Quota" &&
+            geminiReceipt.RootElement.GetProperty("weekly").GetDouble() == 80 &&
+            geminiReceipt.RootElement.GetProperty("short").ValueKind == JsonValueKind.Null,
+            "Antigravity Starter Quota keeps its actual plan label and weekly quota.");
         Setup(true, "antigravity");
     }
 }
