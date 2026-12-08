@@ -95,12 +95,15 @@ internal static partial class WidgetSessionChecks
         else Check(!File.Exists(sessionPath), "Use a disposable profile.");
         Check(Directory.Exists(Path.Combine(AppContext.BaseDirectory, "WidgetWeb")), "Stage the actual packaged editor pages.");
         var layout = new WidgetLayoutStore(directory, null);
+        var hasSeparateCalendarAndDock = WidgetEntry.All.Any(entry => entry.Id == "dock");
         var entries = memoOnly ? [WidgetEntry.ById("memo")!] : account
             ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "market", "mirabox", "mirabox-n4" }
+                .Where(id => hasSeparateCalendarAndDock || id is not ("dock" or "calendar"))
                 .Select(id => WidgetEntry.ById(id)!).ToArray()
             : WidgetEntry.All.Where(entry => !entry.IsFullScreenTool && entry.CanOpen(null)).ToArray();
         var noteIds = memoOnly ? Enumerable.Range(1, 9).Select(i => $"benchmark-note-{i}").ToArray() : [];
-        Check(entries.Length + noteIds.Length == 10, "Expected ten supported resident windows.");
+        var windowCount = memoOnly ? 10 : (account ? 7 : 8) + (hasSeparateCalendarAndDock ? 2 : 0);
+        Check(entries.Length + noteIds.Length == windowCount, $"Expected {windowCount} supported resident windows.");
         if (!restoring)
         {
             Check(!Directory.EnumerateFileSystemEntries(directory).Any(only => Path.GetFileName(only) != ".benchmark-owner"),
@@ -272,7 +275,7 @@ internal static partial class WidgetSessionChecks
                             AverageWorkingSetMiB = samples.Average(item => item.WorkingSetBytes) / 1048576,
                             AveragePrivateMiB = samples.Average(item => item.PrivateBytes) / 1048576,
                         }, new JsonSerializerOptions { WriteIndented = true }));
-                        Console.WriteLine($"PASS {setup}, PID {host.Id}: 10 ready, {browsers.Count} browser root(s), focus unchanged={unchanged}.");
+                        Console.WriteLine($"PASS {setup}, PID {host.Id}: {windowCount} ready, {browsers.Count} browser root(s), focus unchanged={unchanged}.");
                     }
                     catch (Exception error) { failure = error; }
                     finally { app.Shutdown(); }

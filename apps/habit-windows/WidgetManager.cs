@@ -21,6 +21,9 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
     ];
     internal const string LegacyTodayHabitId = "habit";
     internal const string RetiredBucketId = "bucket";
+    internal const string LegacyCalendarId = "calendar";
+    internal const string RetiredDockId = "dock";
+    internal static bool IsRetiredWidgetId(string? id) => id is RetiredBucketId or LegacyCalendarId or RetiredDockId;
     internal static bool IsLegacyHabitId(string? id) => id == LegacyTodayHabitId || HabitViews.Any(view => view.Id == id);
     internal static bool IsHabitView(string? view) => view == "daily" || HabitViews.Any(item => item.View == view);
     internal WidgetEntry Canonical => HabitView == null ? this : this with { HabitView = null };
@@ -64,6 +67,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         SearchText(Label).Contains(query, StringComparison.OrdinalIgnoreCase) || (Id switch
         {
             "system" => new[] { "메인보드", "마더보드", "Motherboard", "메모리", "RAM", "램", "CPU", "GPU", "온도" },
+            "clock" => ["시계날씨", "월간달력", "날씨예보"],
             "mirabox" => ["미라박스XL", "미라박스엑스엘"],
             "mirabox-n4" => ["미라박스N4", "미라박스엔포"],
             "memo" => ["메모장"],
@@ -72,19 +76,22 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
             _ => []
         }).Any(alias => alias.Contains(query, StringComparison.OrdinalIgnoreCase));
 
+    internal static string? CurrentId(string? id) => id == LegacyCalendarId ? "clock" : id;
     internal static WidgetEntry? ById(string? id) => id == LegacyTodayHabitId ? HabitTracker with { HabitView = "daily" } :
-        All.FirstOrDefault(entry => entry.Id == id) ?? LegacyHabit(view => view.Id == id);
-    internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
+        All.FirstOrDefault(entry => entry.Id == CurrentId(id)) ?? LegacyHabit(view => view.Id == id);
+    internal static WidgetEntry ForSurface(DesktopSurface surface) =>
+        All.First(entry => entry.Surface == (surface == DesktopSurface.Calendar ? DesktopSurface.Clock : surface));
     internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) ||
         Id == HabitTracker.Id && HabitView is null or "daily" ||
-        Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
+        Surface is DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
 
     internal static WidgetEntry? ForMenu(string path, string? pcPanel = null)
     {
         path = path.TrimEnd('/');
         if (path == "/propig/pc-widgets")
         {
-            var panel = PcWidgetWindows.Panels.FirstOrDefault(panel => panel.Id == pcPanel);
+            if (pcPanel == RetiredDockId) return null;
+            var panel = PcWidgetWindows.Panels.FirstOrDefault(panel => panel.Id == CurrentId(pcPanel));
             return ForSurface(panel.Id == null ? DesktopSurface.System : panel.Surface);
         }
         if (path == "/shop") path = "/propig";
@@ -335,7 +342,7 @@ internal sealed class WidgetManager : DockPanel
             view.Checked += (_, _) => Refresh();
             views.Children.Add(view);
         }
-        foreach (var (title, monitoring) in new[] { ("코딩 모드 · 메모, 할 일, 시계", false), ("모니터링 모드 · 시스템, 시계, 독", true) })
+        foreach (var (title, monitoring) in new[] { ("코딩 모드 · 메모, 할 일, 시계", false), ("모니터링 모드 · 시스템, 시계", true) })
         {
             var item = new MenuItem { Header = title };
             item.Click += (_, _) => applyPreset(monitoring);
@@ -628,7 +635,7 @@ internal sealed class WidgetManager : DockPanel
                 row.Recovery.Visibility = warning == null ? Visibility.Collapsed : Visibility.Visible;
                 AutomationProperties.SetName(row.Recovery, $"{label} · {warning} · 복구 열기");
             }
-            var starter = signedIn ? entry.Id is "memo" or "todo" : entry.Id is "clock" or "calendar";
+            var starter = signedIn ? entry.Id is "memo" or "todo" : entry.Id == "clock";
             var show = (!browse || fullScreenFilter == entry.IsFullScreenTool)
                 && (!browse || openOnly.IsChecked != true || active) && (listing || active || opened == 0 && starter)
                 && (entry.MatchesSearch(query) || entry.IsMemoInstance &&

@@ -24,7 +24,7 @@ internal static class WidgetInteractionChecks
         try
         {
             File.WriteAllText(Path.Combine(profile.FullName, "widget.json"), """
-                { "GuestWidgets": ["clock", "system", "dock"], "DesktopWidgets": {
+                { "GuestWidgets": ["clock", "system", "market"], "DesktopWidgets": {
                   "Clock": { "Width": 410, "Height": 300, "ScalePercent": 85,
                     "Window": { "AlwaysOnTop": true, "OpacityPercent": 85 } },
                   "System": { "Width": 350, "Height": 300, "Window": { "LockPosition": true } }
@@ -33,7 +33,22 @@ internal static class WidgetInteractionChecks
             foreach (var phase in new[] { "exercise", "restore" })
                 DesktopLayerChecks.RunOnFixtureDesktop($"--widget-interactions-isolated {phase} \"{profile.FullName}\"");
         }
-        finally { profile.Delete(recursive: true); }
+        finally
+        {
+            // The WebView2 subprocess can hold the disposable profile briefly after its window has closed.
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    profile.Delete(recursive: true);
+                    break;
+                }
+                catch (IOException) when (attempt < 20)
+                {
+                    Thread.Sleep(250);
+                }
+            }
+        }
     }
 
     // Requires the package's desktop-pages artifact under WidgetWeb next to this executable.
@@ -345,7 +360,7 @@ internal static class WidgetInteractionChecks
 
         var manager = app.MainWindow;
         var system = Widget(app, "system");
-        var dock = Widget(app, "dock");
+        var market = Widget(app, "market");
         await Idle(app);
         Check(saved.Window is { ClickThrough: false, DimOnHover: false, AlwaysOnTop: true, OpacityPercent: 85 } &&
             saved.ScalePercent == 85 && PassesClicks(clock) == false && Alpha(clock) == 217 && system.IsLayoutLocked,
@@ -357,7 +372,7 @@ internal static class WidgetInteractionChecks
 
         await EnableOptions("clock");
         await EnableOptions("system");
-        await EnableOptions("dock");
+        await EnableOptions("market");
         var bounds = ProPigWindow.WidgetScreenBounds(clock);
         using var behind = new HwndSource(new("Mouse target fixture")
         {
@@ -403,8 +418,8 @@ internal static class WidgetInteractionChecks
         controller.ActivatePanel("main");
         await Idle(app);
         Click(Visuals<Button>(manager).Single(button => Equals(button.Content, "배치 편집")));
-        Check(clock.IsEditingLayout && system.IsEditingLayout && dock.IsEditingLayout && !PassesClicks(clock) &&
-            !PassesClicks(system) && !PassesClicks(dock) && GetAncestor(NativeHit(client), 2) == Handle(clock),
+        Check(clock.IsEditingLayout && system.IsEditingLayout && market.IsEditingLayout && !PassesClicks(clock) &&
+            !PassesClicks(system) && !PassesClicks(market) && GetAncestor(NativeHit(client), 2) == Handle(clock),
             "Management edit must recover native pointer input even if all widgets pass clicks through.");
         var original = clock.WidgetBounds;
         var receiver = FindWindowEx(-3, 0, null, "ProPig.WidgetVisibilityHotkey");
@@ -416,13 +431,13 @@ internal static class WidgetInteractionChecks
             Check(GetCapture() == clockHandle, "The fixture must hold a native widget capture while moving the draft.");
             clock.Left += 25;
             SendMessage(receiver, 0x0312, 1, 0);
-            Check(clock.IsVisible && system.IsVisible && dock.IsVisible && clock.IsEditingLayout && GetCapture() == clockHandle,
+            Check(clock.IsVisible && system.IsVisible && market.IsVisible && clock.IsEditingLayout && GetCapture() == clockHandle,
                 "The group shortcut must leave the edited windows and drag capture in place.");
             Check(!controller.GroupVisibilityAction().Enabled, "The corresponding tray action must be disabled during editing.");
         }
         finally { ReleaseCapture(); }
         manager.Close();
-        Check(clock.WidgetBounds == original && !clock.IsEditingLayout && PassesClicks(clock) && PassesClicks(system) && PassesClicks(dock),
+        Check(clock.WidgetBounds == original && !clock.IsEditingLayout && PassesClicks(clock) && PassesClicks(system) && PassesClicks(market),
             "Closing the manager must cancel the draft and restore every click-through preference.");
 
         controller.ActivatePanel("main");
@@ -430,7 +445,7 @@ internal static class WidgetInteractionChecks
         await Idle(app);
         var ownedSettings = Settings(app);
         Check(ReferenceEquals(ownedSettings.Owner, clock), "The group visibility fixture must include settings owned by a widget.");
-        dock.Hide();
+        market.Hide();
         clock.SetWidgetCollapsed(true);
         system.WindowState = WindowState.Minimized;
         await Idle(app);
@@ -445,20 +460,20 @@ internal static class WidgetInteractionChecks
         Check(controller.GroupVisibilityAction().Enabled && controller.GroupVisibilityAction().Label.Contains(WidgetVisibilityHotkey.Shortcut) &&
             !controller.GroupVisibilityAction().Label.Contains("사용 중"), "The default shortcut must register and appear in the tray label.");
         SendMessage(receiver, 0x0312, 1, 0);
-        Check(!clock.IsVisible && !system.IsVisible && !dock.IsVisible && manager.IsVisible && login.IsVisible && ownedSettings.IsVisible && !tracker.IsSampling,
+        Check(!clock.IsVisible && !system.IsVisible && !market.IsVisible && manager.IsVisible && login.IsVisible && ownedSettings.IsVisible && !tracker.IsSampling,
             "The hotkey must hide only visible desktop widgets, stop cursor sampling and leave main and settings windows visible.");
         SendMessage(receiver, 0x0312, 1, 0);
         Check(clock.IsVisible && clock.IsWidgetCollapsed && clock.WidgetBounds == storedBounds && PassesClicks(clock) &&
-            system.IsVisible && system.WindowState == WindowState.Minimized && system.IsLayoutLocked && !dock.IsVisible && GetFocus() == foreground,
-            $"Restoring the group must preserve masking, position, fold, minimize, lock and focus. Clock {clock.IsVisible}/{clock.IsWidgetCollapsed}/{clock.WidgetBounds == storedBounds}/{PassesClicks(clock)}, system {system.IsVisible}/{system.WindowState}/{system.IsLayoutLocked}, dock {dock.IsVisible}, focus {GetFocus() == foreground}.");
+            system.IsVisible && system.WindowState == WindowState.Minimized && system.IsLayoutLocked && !market.IsVisible && GetFocus() == foreground,
+            $"Restoring the group must preserve masking, position, fold, minimize, lock and focus. Clock {clock.IsVisible}/{clock.IsWidgetCollapsed}/{clock.WidgetBounds == storedBounds}/{PassesClicks(clock)}, system {system.IsVisible}/{system.WindowState}/{system.IsLayoutLocked}, market {market.IsVisible}, focus {GetFocus() == foreground}.");
 
         controller.ToggleWidgetVisibility();
         system.RequestClose();
         await Idle(app);
         controller.EditWidgetsFromTray();
         await Idle(app);
-        Check(clock.IsVisible && clock.IsEditingLayout && !PassesClicks(clock) && !app.Windows.OfType<Window>().Contains(system) && !dock.IsVisible,
-            $"Editing from a hidden group must recover only its remaining windows. Clock {clock.IsVisible}/{clock.IsEditingLayout}/{PassesClicks(clock)}, system in session {app.Windows.OfType<Window>().Contains(system)}, dock {dock.IsVisible}.");
+        Check(clock.IsVisible && clock.IsEditingLayout && !PassesClicks(clock) && !app.Windows.OfType<Window>().Contains(system) && !market.IsVisible,
+            $"Editing from a hidden group must recover only its remaining windows. Clock {clock.IsVisible}/{clock.IsEditingLayout}/{PassesClicks(clock)}, system in session {app.Windows.OfType<Window>().Contains(system)}, market {market.IsVisible}.");
         Click(Visuals<Button>(manager).Single(button => Equals(button.Content, "배치 완료")));
         Check(!clock.IsEditingLayout && PassesClicks(clock), "Committing edit must restore click-through.");
         saved = store.ReadOrUpdate().Placement("clock");

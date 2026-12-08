@@ -132,7 +132,7 @@ internal sealed partial class HabitApp
         window.Content = body;
 
         IDisposable? renderer = null;
-        if (uid != null && !market && surface != DesktopSurface.Calendar && PcWidgetWindows.PanelId(surface) != null)
+        if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
             window.AddDeviceSettings(PcMiraBoxModel.IsDeck(surface) ? "MiraBox 로컬 설정" : "이 PC 연결 설정", () =>
             {
                 if (renderer is NativePcWidget native) native.View.OpenSettings();
@@ -221,13 +221,6 @@ internal sealed partial class HabitApp
                     account == null ? null : ReconnectWorkspace) { IsEnabled = !memoTransition };
                 renderer = native;
                 TrackMemo(native);
-                body.Content = native;
-                window.ApplyNativePresentation = native.ApplyPresentation;
-            }
-            else if (surface == DesktopSurface.Calendar)
-            {
-                var native = new NativeCalendar(window);
-                renderer = native;
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;
             }

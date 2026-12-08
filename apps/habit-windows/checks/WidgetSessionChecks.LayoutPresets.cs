@@ -147,7 +147,7 @@ internal static partial class WidgetSessionChecks
                     store.ReadPresets(null).Any(item => item.Name == WidgetLayoutPreset.PreviousName) && active.PresetSwitchId == null,
                     "Cold start after a v1 rewrite must use live geometry and retain sidecar presets including the previous layout.");
                 Apply(WidgetLayoutPreset.PreviousName);
-                Check(Find("dock") != null && Find("habit-daily") == null, "The previous layout must actually apply after a v1 rewrite and cold start.");
+                Check(Find("system") != null && Find("habit-daily") == null, "The previous layout must actually apply after a v1 rewrite and cold start.");
                 Console.WriteLine("PASS isolated cold offline relaunch after a pre-preset v1 rewrite, named presets, original anchor and previous layout.");
                 return;
             case "layout-account":
@@ -207,24 +207,23 @@ internal static partial class WidgetSessionChecks
 
         Check(phase == "layout-sample-switch" && StarterVisible() && !Widgets().Any(), "The sample run starts clean with an opt-in card.");
         Starter()!.IsExpanded = true;
-        ClickButton(MainButton("모니터링 모드 · 시스템, 시계, 독"));
+        ClickButton(MainButton("모니터링 모드 · 시스템, 시계"));
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         var existingClock = Find("clock")!;
-        Check(!StarterVisible() && Widgets().Count() == 3 && Find("system") != null && Find("dock") != null &&
-            !Widgets().SelectMany(Visuals<WebView2>).Any(), "Monitoring sample must open exactly the three native widgets.");
+        Check(!StarterVisible() && Widgets().Count() == 2 && Find("system") != null &&
+            !Widgets().SelectMany(Visuals<WebView2>).Any(), "Monitoring sample must open exactly the two native widgets.");
         foreach (var widget in Widgets()) Check(widget.MonitorWorkArea().Contains(widget.WidgetBounds), "Sample widget is outside its work area.");
         foreach (var monitor in ProPigWindow.WidgetMonitors())
             Console.WriteLine($"Layout fixture display {monitor.Device}: {monitor.WorkPixels.Width}x{monitor.WorkPixels.Height} work pixels, {monitor.Scale:P0} DPI.");
         var original = existingClock.WidgetBounds;
         Save(MonitorLayout);
         Find("system")!.RequestClose();
-        Find("dock")!.RequestClose();
         Open("habit-daily");
         var work = existingClock.MonitorWorkArea();
         var moved = new Rect(work.Left + 22, work.Top + 60, 370, 263);
         existingClock.RestoreWidgetGeometry(moved, null, work, false);
         controller.ActivatePanel("settings/clock");
-        var settings = app.Windows.Cast<Window>().Single(window => window.Title == "시계·날씨 · 위젯 설정");
+        var settings = app.Windows.Cast<Window>().Single(window => window.Title == "시계·날씨·달력 · 위젯 설정");
         settings.UpdateLayout();
         var tabs = Visuals<TabControl>(settings).Single();
         tabs.SelectedItem = tabs.Items.OfType<TabItem>().Single(tab => Equals(tab.Header, "모양"));
@@ -247,17 +246,17 @@ internal static partial class WidgetSessionChecks
         });
         controller.ToggleWidgetVisibility();
         Apply(MonitorLayout, "모두 다시 표시");
-        Check(Widgets().All(window => !window.IsVisible) && Find("habit-daily") != null && Find("dock") == null &&
+        Check(Widgets().All(window => !window.IsVisible) && Find("habit-daily") != null && Find("system") == null &&
             controller.GroupVisibilityAction().Label.Contains("숨긴 위젯 모두 표시"),
             "Applying a preset must keep the complete hidden group and avoid opening new windows.");
         controller.ToggleWidgetVisibility();
         Check(Widgets().All(window => window.IsVisible), "Showing the group must restore the entire previous layout.");
         Apply(MonitorLayout);
         Check(ReferenceEquals(existingClock, Find("clock")) && existingClock.WidgetBounds == original && Find("habit-daily") == null &&
-            Find("system") != null && Find("dock") != null && store.ReadOrUpdate().Placement("clock").ScalePercent == 100,
+            Find("system") != null && store.ReadOrUpdate().Placement("clock").ScalePercent == 100,
             "Applying the first layout must restore the existing clock and change the membership and scale.");
         Apply(WidgetLayoutPreset.PreviousName);
-        Check(Find("habit-daily") != null && Find("dock") == null && existingClock.WidgetBounds == movedActual,
+        Check(Find("habit-daily") != null && Find("system") == null && existingClock.WidgetBounds == movedActual,
             "The automatic pre-switch layout must restore the prior live windows and geometry.");
         Apply(MonitorLayout);
         var locked = Find("system")!;
@@ -274,16 +273,16 @@ internal static partial class WidgetSessionChecks
             presets.Add(new("손상된 배치", new() { ["clock"] = daily.Windows["clock"] with { Width = -20 } }));
         });
         Apply("손상된 배치", "위치 정보를 읽을 수 없습니다");
-        Check(Widgets().Count() == 3 && existingClock.WidgetBounds == original, "An invalid saved size must not change any live window.");
+        Check(Widgets().Count() == 2 && existingClock.WidgetBounds == original, "An invalid saved size must not change any live window.");
         Edit((dialog, list) =>
         {
             list.SelectedItem = Pick(list, "손상된 배치");
             Press(dialog, "선택한 배치 삭제");
-            Check(!list.Items.Cast<WidgetLayoutPreset>().Any(item => item.Name == "손상된 배치") && Widgets().Count() == 3,
+            Check(!list.Items.Cast<WidgetLayoutPreset>().Any(item => item.Name == "손상된 배치") && Widgets().Count() == 2,
                 "Deleting a preset must not close actual windows.");
         });
         Apply(DailyLayout);
-        Check(Find("system") == locked && locked.IsLayoutLocked && locked.WidgetBounds == lockedBounds && Find("dock") == null &&
+        Check(Find("system") == locked && locked.IsLayoutLocked && locked.WidgetBounds == lockedBounds &&
             Find("habit-daily") != null && existingClock.MonitorWorkArea().Contains(existingClock.WidgetBounds),
             "Disconnected preset targets must land on screen without moving or closing a locked window.");
         var fallback = ProPigWindow.WidgetScreenBounds(existingClock);
