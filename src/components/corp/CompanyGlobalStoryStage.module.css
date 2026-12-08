@@ -158,10 +158,87 @@
   font-size: clamp(10px, 3cqw, 13px);
   font-weight: 900;
   white-space: nowrap;
-  animation: punchline 510ms 590ms cubic-bezier(0.2, 0.92, 0.35, 1) both;
+  animation:
+    punchline 510ms 590ms cubic-bezier(0.2, 0.92, 0.35, 1) both,
+    reactionBob 2400ms 1300ms ease-in-out infinite;
 }
 .stage[data-stage-effect='dream'] .reaction { animation-delay: 1120ms; }
 .stage[data-stage-effect='nationwide'] .reaction { animation-delay: 760ms; }
+
+@property --wipe-r {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+.wipe {
+  position: absolute;
+  z-index: 6;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 50%, transparent 0 var(--wipe-r), color-mix(in srgb, var(--scene-color, #ffda84), #fff 35%) calc(var(--wipe-r) + 0.5%) calc(var(--wipe-r) + 2.5%), #061529 calc(var(--wipe-r) + 3%));
+  animation: irisOpen 620ms cubic-bezier(0.55, 0.06, 0.32, 1) both;
+}
+
+.flashFrame {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 3px var(--scene-color, #ffda84), inset 0 0 26px color-mix(in srgb, var(--scene-color, #ffda84), transparent 45%);
+  opacity: 0;
+  animation: frameFlash 900ms 420ms ease-out both;
+}
+
+.badge {
+  position: absolute;
+  z-index: 4;
+  inset: 9px auto auto 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--scene-color, #ffda84), transparent 30%);
+  border-radius: 999px;
+  background: #07162bd9;
+  color: #fff3cf;
+  font-size: clamp(10px, 2.7cqw, 12px);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px #02081499;
+  animation: badgeSlide 2100ms 260ms cubic-bezier(0.2, 0.85, 0.25, 1) both;
+}
+.badge::before {
+  width: 7px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--scene-color, #ffda84);
+  box-shadow: 0 0 8px var(--scene-color, #ffda84);
+  content: '';
+  animation: badgeDot 700ms ease-in-out infinite alternate;
+}
+
+@keyframes irisOpen {
+  from { --wipe-r: 0%; opacity: 1; }
+  82% { opacity: 1; }
+  to { --wipe-r: 78%; opacity: 0; }
+}
+@keyframes frameFlash { from { opacity: 0; } 25% { opacity: 0.9; } to { opacity: 0; } }
+@keyframes badgeSlide {
+  from { opacity: 0; transform: translateX(-120%) skewX(-12deg); }
+  16% { opacity: 1; transform: translateX(6%) skewX(4deg); }
+  24% { transform: none; }
+  82% { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-140%); }
+}
+@keyframes badgeDot { from { scale: 0.7; } to { scale: 1.15; } }
+@keyframes reactionBob {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 0 -3px; }
+}
 
 @keyframes enter {
   from { opacity: 0; transform: translateY(9%) rotate(-6deg) scale(0.92); }
@@ -254,5 +331,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .actionFrame, .sleepFrame, .smoke, .sigh { display: none; }
+  .actionFrame, .sleepFrame, .smoke, .sigh, .wipe, .flashFrame, .badge { display: none; }
 }

@@ -48,7 +48,7 @@ export function getStoryActionArtwork(pose: GlobalIntroPose) {
   return frame ? `${globalIntroArtwork}/story/action/${frame}.webp` : undefined;
 }
 
-export default function CompanyGlobalStoryStage({ pose, reaction }: { pose: GlobalIntroPose; reaction: string }) {
+export default function CompanyGlobalStoryStage({ pose, reaction, badge }: { pose: GlobalIntroPose; reaction: string; badge?: string }) {
   const { width, height, description } = poses[pose];
   const artwork = getStoryArtwork(pose);
   const actionArtwork = getStoryActionArtwork(pose);
@@ -91,6 +91,9 @@ export default function CompanyGlobalStoryStage({ pose, reaction }: { pose: Glob
           <p id="company-intro-punchline" className={styles.punchline}><span>잘되면 세계로~</span>{' '}<strong>안되면 지하로...</strong></p>
         </>
       ) : <span className={styles.reaction} aria-hidden="true">{reaction}</span>}
+      {badge && <span className={styles.badge} data-chapter-badge aria-hidden="true">{badge}</span>}
+      <span className={styles.wipe} data-scene-wipe aria-hidden="true" />
+      <span className={styles.flashFrame} aria-hidden="true" />
     </div>
   );
 }
