@@ -786,6 +786,7 @@ async function verifyCompanyIntroduction(page, viewportName) {
   }
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await hero.locator('button[data-chapter-select="room"]').press('Enter');
   await assertMapScope('korea');
   await assertMapRegions('korea');
   const originCopy = await assertSelectedRegion('seoul');
