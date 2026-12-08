@@ -445,7 +445,7 @@ static async Task CheckProviders(string root)
     File.WriteAllText(Path.Combine(data, "claude.json"), JsonSerializer.Serialize(new {status="OK", measuredAt=now, @short=0, weekly=93}));
     File.WriteAllText(Path.Combine(data, "antigravity.json"), JsonSerializer.Serialize(new {status="OK", measuredAt=now-86_400_000, weekly=64}));
     using var isolated = new PcAiUsage(data, Path.Combine(root, "no-codex-installed.exe"),
-        new PcClaudeUsage(root), _ => Task.FromResult("connected"));
+        new PcClaudeUsage(root), _ => Task.FromResult("connected"), new PcCodexLogs(Path.Combine(root, "no-codex-home")));
     var sample = isolated.Sample();
     for (var i = 0; i < 25 && sample.Providers.Any(p => p.Status == "WAIT"); i++)
     {
@@ -469,8 +469,63 @@ if (args is ["--ai-usage-live"])
         sample = usage.Sample();
     }
     foreach (var provider in sample.Providers.Where(x => x.Id is "codex" or "claude"))
-        Console.WriteLine($"{provider.Id} login={provider.AuthStatus ?? "n/a"} quota={provider.Status} remaining5h={provider.Short?.ToString() ?? "n/a"} remaining7d={provider.Weekly?.ToString() ?? "n/a"}");
+    {
+        Console.WriteLine($"{provider.Id} login={provider.AuthStatus ?? "n/a"} quota={provider.Status} source={provider.Source ?? "n/a"} remaining5h={provider.Short?.ToString() ?? "n/a"} remaining7d={provider.Weekly?.ToString() ?? "n/a"}");
+        foreach (var limit in provider.Limits ?? [])
+            Console.WriteLine($"  {limit.Id} {limit.Model ?? ""} remaining={limit.Remaining} reset={limit.ResetsAt?.ToString() ?? "n/a"} eta={limit.Eta?.ToString() ?? "n/a"} expired={limit.Expired}");
+        Console.WriteLine($"  today={NativeUsageModel.Spend(provider.Today)}");
+    }
     Console.WriteLine($"Claude local observed days={sample.ClaudeDaily?.Length ?? 0} observed tokens={(sample.ClaudeDaily?.Sum(x => x.Tokens))?.ToString() ?? "n/a"}");
+    return;
+}
+if (args is ["--ai-usage-preview", var previewSeconds] && int.TryParse(previewSeconds, out var previewLimit) && previewLimit is > 0 and <= 900)
+{
+    // Manual check: the real AI usage widget with this PC's live values, without an account,
+    // without publishing and without touching any status-line setting.
+    var ui = new Thread(() =>
+    {
+        ProPig.Habits.HabitApp.EnablePerMonitorDpi();
+        var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+            { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml", UriKind.Absolute) });
+        using var lifetime = new CancellationTokenSource();
+        var devices = new Dictionary<string, PcDeviceLink>();
+        using var hub = new PcWidgetHub(() => "preview", (_, _, _, _) => Task.CompletedTask, () => devices,
+            (account, change) => { var link = devices.GetValueOrDefault(account) ?? new(); change(link); return devices[account] = link; },
+            _ => { }, lifetime.Token, canPublish: _ => false,
+            configureStatusLine: (_, _) => "미리보기에서는 상태줄 설정을 바꾸지 않습니다.");
+        var window = new ProPigWindow("AI 사용량 미리보기", 340, 640, "usage");
+        using var usage = new NativeUsage(window, hub, "preview", () => { }, () => true);
+        window.Content = new System.Windows.Controls.ContentControl
+        {
+            Content = usage, HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch,
+            VerticalContentAlignment = System.Windows.VerticalAlignment.Stretch
+        };
+        window.ApplyNativePresentation = usage.ApplyPresentation;
+        window.Closed += (_, _) => app.Shutdown();
+        var close = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(previewLimit) };
+        close.Tick += (_, _) => { close.Stop(); window.Close(); };
+        close.Start();
+        window.Show();
+        app.Run();
+    });
+    ui.SetApartmentState(ApartmentState.STA);
+    ui.Start();
+    ui.Join();
+    return;
+}
+if (args is ["--ai-usage-checks"])
+{
+    // The AI usage collection without the desktop session checks.
+    var usageFixture = Directory.CreateTempSubdirectory("propig-ai-usage-check-");
+    try
+    {
+        ClaudeUsageChecks.Run(Directory.CreateDirectory(Path.Combine(usageFixture.FullName, "claude-history")).FullName);
+        await AiUsageChecks.Run(Directory.CreateDirectory(Path.Combine(usageFixture.FullName, "ai-usage")).FullName);
+        await CheckProviders(usageFixture.FullName);
+        Console.WriteLine("PASS AI usage checks.");
+    }
+    finally { usageFixture.Delete(recursive: true); }
     return;
 }
 if (args is ["--desktop-layer-live"])
@@ -690,6 +745,7 @@ try
 {
     await CheckMiraBoxFixtures(fixture.FullName);
     ClaudeUsageChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "claude-history")).FullName);
+    await AiUsageChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "ai-usage")).FullName);
     await ClaudeStatusRelayChecks.Run();
     await CheckProviders(fixture.FullName);
     await WidgetDataSafetyChecks.Run(fixture.FullName);
