@@ -72,6 +72,15 @@
   100% { transform: translate(0, 0); }
 }
 
+.ambient[data-time='day'] {
+  background:
+    radial-gradient(ellipse 60% 50% at 82% 10%, #fff6d6cc 0%, transparent 70%),
+    linear-gradient(180deg, #5fb4f2 0%, #8fcdf8 40%, #c4e6fb 72%, #e8f5fd 100%);
+}
+.ambient[data-time='day'] .aurora { display: none; }
+.ambient[data-time='day'] .vignette { background: radial-gradient(ellipse 130% 100% at 50% 60%, transparent 62%, #2a5d8a33 100%); }
+.ambient[data-time='day'] .grain { opacity: 0.04; mix-blend-mode: soft-light; }
+
 @media (max-width: 780px) {
   .aurora { filter: blur(30px); }
   .grain { display: none; }
