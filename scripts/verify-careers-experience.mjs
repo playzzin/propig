@@ -33,25 +33,51 @@ function observe(page) {
 }
 
 async function inspectJobs(browser, viewport) {
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
   const page = await context.newPage();
   const observed = observe(page);
-  const response = await page.goto(`${baseUrl}/corp/careers/jobs?track=creative`, {
+  const response = await page.goto(`${baseUrl}/corp/careers/jobs`, {
     waitUntil: 'domcontentloaded',
     timeout: 30_000,
   });
   assert.equal(response?.status(), 200);
-  await page.locator('#career-track-creative-panel:visible').waitFor({ state: 'visible' });
+  const main = page.locator('main#content-area:visible');
+  await main.getByRole('heading', { name: '신입직 모집', exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelectorAll('#content-area').length === 1);
-  await page.locator('#career-track-creative-tab').focus();
-  await page.keyboard.press('ArrowRight');
-  await page.locator('#career-track-operations-tab[aria-selected="true"]').waitFor();
+
+  const posters = main.getByRole('button', { name: /공고 자세히 보기/ });
+  const jobs = [
+    { id: 'rookie', title: '신입직' },
+    { id: 'career', title: '경력직' },
+    { id: 'tech', title: '기술직' },
+    { id: 'girlfriend', title: '여자친구' },
+  ];
+  assert.equal(await posters.count(), jobs.length);
+  for (const { id, title } of jobs) {
+    const poster = posters.filter({ has: page.getByText(title, { exact: true }) });
+    await poster.press('Enter');
+    await main.getByRole('heading', { name: `${title} 모집`, exact: true }).waitFor();
+    assert.equal(await poster.getAttribute('aria-pressed'), 'true');
+    const photos = main.getByRole('group', { name: '공고 사진 넘기기' }).getByRole('button');
+    assert.equal(await photos.count(), 4);
+    await photos.last().click();
+    const activePhoto = main.getByRole('img', { name: new RegExp(`${title} 그뚠이:`) });
+    assert.equal(await activePhoto.getAttribute('src'), `/images/corp/careers/gddooni/${id}-4.webp`);
+    assert.ok(await activePhoto.evaluate(async image => { await image.decode(); return image.naturalWidth > 0; }));
+  }
+
+  const law = main.getByRole('region', { name: '그뚠이 연애법' });
+  const epilogue = law.getByRole('group', { name: '연애법 장 선택' }).getByRole('button').last();
+  await epilogue.click();
+  assert.equal(await epilogue.getAttribute('aria-pressed'), 'true');
 
   const evidence = await page.evaluate(() => {
     const tooSmall = Array.from(document.querySelector('#content-area').querySelectorAll('a[href],button,summary,input,select,textarea'))
-      .filter((element) => element instanceof HTMLElement && element.offsetParent !== null)
+      .filter((element) => element instanceof HTMLElement && element.offsetParent !== null
+        && !element.matches(':disabled, [aria-disabled="true"]'))
       .map((element) => {
-        const rect = element.getBoundingClientRect();
+        const label = element instanceof HTMLInputElement ? element.labels?.[0] : null;
+        const rect = (label ?? element).getBoundingClientRect();
         return { text: element.textContent?.trim() || element.getAttribute('aria-label') || '', width: rect.width, height: rect.height };
       })
       .filter((item) => item.width < 40 || item.height < 40);
