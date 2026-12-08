@@ -605,8 +605,8 @@ async function verifyCeoHistoryTab(page, viewportName) {
 
 async function verifyCompanyIntroduction(page, viewportName) {
   const main = page.locator('main#content-area');
-  const expectedBrands = ['CYENG 청연 ERP', '전국시스템인력', '그뚠', '그뚠스토리'];
-  const cards = main.locator('#company-brands button');
+  const expectedBrands = ['CYENG 청연 ERP', '전국시스템', '그뚠앱', '그뚠스토리'];
+  const cards = main.locator('#company-brands button[aria-controls="company-brand-detail"]');
   await cards.last().waitFor();
   const structure = await main.evaluate(element => ({
     sections: Array.from(element.children, section => section.id),
@@ -623,8 +623,7 @@ async function verifyCompanyIntroduction(page, viewportName) {
   assert.doesNotMatch(await main.innerText(), /START WITH THE RIGHT SIGNAL|회사통계|SIMPLYPIG 회사소개|그뚠이의 하루/);
   assert.deepEqual(await cards.locator('strong').allTextContents(), expectedBrands);
   const renderedCards = await cards.evaluateAll(elements => elements.map(card => {
-    const rect = card.getBoundingClientRect();
-    return { top: rect.top, left: rect.left };
+    return { top: card.offsetTop, left: card.offsetLeft };
   }));
   const expectedRows = viewportName === 'mobile' ? 2 : 1;
   assert.equal(new Set(renderedCards.map(rect => rect.top)).size, expectedRows, `${viewportName} brand rows`);
@@ -634,11 +633,15 @@ async function verifyCompanyIntroduction(page, viewportName) {
     assert.ok(await image.evaluate(async logo => { await logo.decode(); return logo.naturalWidth > 0; }));
   }
 
-  const dashboardBrand = cards.nth(2);
   const brandDetail = main.locator('#company-brand-detail');
+  await brandDetail.locator('[aria-label="청연 ERP 소개 모션그래픽"]').waitFor();
+  await cards.nth(1).click();
+  await brandDetail.locator('[aria-label="전국시스템 플랫폼 소개 모션그래픽"]').waitFor();
+
+  const dashboardBrand = cards.nth(2);
   await dashboardBrand.click();
   assert.equal(await dashboardBrand.getAttribute('aria-expanded'), 'true');
-  assert.ok(await brandDetail.getByRole('link', { name: '그뚠 열기' }).isVisible());
+  assert.ok(await brandDetail.getByRole('link', { name: '그뚠앱 열기' }).isVisible());
   await dashboardBrand.click();
   assert.equal(await dashboardBrand.getAttribute('aria-expanded'), 'false');
   assert.ok(await brandDetail.isHidden());
