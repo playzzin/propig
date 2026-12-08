@@ -31,6 +31,7 @@ const TAU = Math.PI * 2;
 const palette: Rgb[] = [[255, 214, 120], [255, 138, 182], [126, 226, 255], [176, 255, 196], [206, 168, 255], [255, 255, 236]];
 const containerColors = ['#7c3a35', '#2d5674', '#a07936', '#3b664b', '#5e4675', '#8a5a2e'];
 const panSpeed = [4, 9, 16] as const;
+const carColors = ['#e85d5d', '#f5f5f5', '#3b6fd6', '#2c2c2c', '#f2c14e', '#7a8a99'];
 const layerSpec = [
   { min: 0.035, max: 0.085, tall: 0.1, tallMax: 0.13, wMin: 12, wMax: 28, gapMin: 0, gapMax: 3, side: 0, win: [1, 1.2, 1.6, 2.4] },
   { min: 0.05, max: 0.115, tall: 0.12, tallMax: 0.19, wMin: 15, wMax: 34, gapMin: 1, gapMax: 6, side: 0.12, win: [1.3, 1.6, 1.9, 2.5] },
@@ -105,7 +106,7 @@ function bodyPath(g: CanvasRenderingContext2D, b: Building, top: number) {
   g.closePath();
 }
 
-export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: string }) {
+export default function CompanyGlobalAmbient({ accent = '#ffda84', time = 'night' }: { accent?: string; time?: 'night' | 'day' }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const targetColor = useRef<Rgb>(toRgb(accent));
 
@@ -120,6 +121,8 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
     const ctx = context;
 
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const day = time === 'day';
+    const C = (night: string, light: string) => (day ? light : night);
     const color: Rgb = [...targetColor.current];
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
     const rand = seeded(9071);
@@ -151,6 +154,10 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
     const ships: Ship[] = [];
     const cars: Car[] = [];
     const glints = Array.from({ length: 46 }, () => ({ x: rand(), y: rand(), w: 4 + rand() * 14, phase: rand() * TAU }));
+    const clouds = Array.from({ length: 7 }, () => ({ x: rand() * 1.3 - 0.2, y: 0.08 + rand() * 0.42, s: 0.6 + rand() * 0.9, speed: 5 + rand() * 9 }));
+    const birds = Array.from({ length: 6 }, () => ({ x: rand(), y: 0.1 + rand() * 0.32, speed: 22 + rand() * 24, phase: rand() * TAU, size: 4 + rand() * 3 }));
+    const balloons: { x: number; y: number; vy: number; size: number; phase: number; color: Rgb }[] = [];
+    let nextBalloon = 0.6;
     let nextMeteor = 3;
     let nextRocket = 0.3;
     let nextSweep = 1;
@@ -174,7 +181,7 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
       g.translate(left, 0);
       if (b.side > 0 && b.facade !== 'tower') {
         const lift = b.side * 0.45;
-        g.fillStyle = layer === 2 ? '#03060e' : '#08101f';
+        g.fillStyle = layer === 2 ? C('#03060e', '#4b6380') : C('#08101f', '#5f7895');
         g.beginPath();
         g.moveTo(b.w, top + b.h);
         g.lineTo(b.w, top);
@@ -183,7 +190,7 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
         g.closePath();
         g.fill();
         if (b.roof !== 'slant') {
-          g.fillStyle = layer === 2 ? '#22355a' : '#1d2c4c';
+          g.fillStyle = layer === 2 ? C('#22355a', '#dbe7f2') : C('#1d2c4c', '#cfdeec');
           g.beginPath();
           g.moveTo(0, top);
           g.lineTo(b.side, top - lift);
@@ -196,15 +203,15 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
 
       const face = g.createLinearGradient(0, top, 0, top + b.h);
       if (layer === 0) {
-        face.addColorStop(0, '#1d2d57');
-        face.addColorStop(1, '#14224a');
+        face.addColorStop(0, C('#1d2d57', '#b4cbe1'));
+        face.addColorStop(1, C('#14224a', '#a3bdd6'));
       } else if (b.facade === 'glass' || b.facade === 'tower') {
-        face.addColorStop(0, layer === 2 ? '#1c3360' : '#1c2f58');
-        face.addColorStop(0.55, layer === 2 ? '#0e1c3a' : '#132447');
-        face.addColorStop(1, layer === 2 ? '#060c1b' : '#0c1733');
+        face.addColorStop(0, layer === 2 ? C('#1c3360', '#9cc3e4') : C('#1c2f58', '#a9c8e3'));
+        face.addColorStop(0.55, layer === 2 ? C('#0e1c3a', '#6f9bc4') : C('#132447', '#86abcd'));
+        face.addColorStop(1, layer === 2 ? C('#060c1b', '#4b759f') : C('#0c1733', '#6a90b6'));
       } else {
-        face.addColorStop(0, layer === 2 ? '#222b44' : '#1f2945');
-        face.addColorStop(1, layer === 2 ? '#090d18' : '#0f162b');
+        face.addColorStop(0, layer === 2 ? C('#222b44', '#ddd4c5') : C('#1f2945', '#d8d1c5'));
+        face.addColorStop(1, layer === 2 ? C('#090d18', '#a69c8c') : C('#0f162b', '#b3ab9e'));
       }
       bodyPath(g, b, top);
       g.fillStyle = face;
@@ -215,36 +222,36 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
       g.clip();
       if (layer > 0) {
         if (b.facade !== 'concrete') {
-          g.fillStyle = 'rgba(150, 196, 255, 0.07)';
+          g.fillStyle = C('rgba(150, 196, 255, 0.07)', 'rgba(255, 255, 255, 0.2)');
           for (let x = 1.5; x < b.w; x += layer === 2 ? 3.2 : 2.6) g.fillRect(x, top, 0.6, b.h);
           const sheen = g.createLinearGradient(0, top, b.w, top + b.h * 0.6);
           sheen.addColorStop(0, 'rgba(160, 205, 255, 0)');
-          sheen.addColorStop(0.45, 'rgba(160, 205, 255, 0.1)');
+          sheen.addColorStop(0.45, C('rgba(160, 205, 255, 0.1)', 'rgba(255, 255, 255, 0.5)'));
           sheen.addColorStop(0.55, 'rgba(160, 205, 255, 0)');
           g.fillStyle = sheen;
           g.fillRect(0, top - 20, b.w, b.h + 20);
         } else {
-          g.fillStyle = 'rgba(255, 255, 255, 0.035)';
+          g.fillStyle = C('rgba(255, 255, 255, 0.035)', 'rgba(70, 55, 40, 0.07)');
           for (let y = top + 6; y < top + b.h; y += 7) g.fillRect(0, y, b.w, 0.7);
         }
-        g.fillStyle = 'rgba(170, 205, 255, 0.14)';
+        g.fillStyle = C('rgba(170, 205, 255, 0.14)', 'rgba(255, 255, 255, 0.5)');
         g.fillRect(0, top, 0.8, b.h);
       }
       for (let index = b.offset; index < b.offset + b.count; index += 1) {
         const lit = bake && target[index];
         g.fillStyle = lit
-          ? (tone[index] === 0 ? 'rgba(190, 225, 255, 0.55)' : 'rgba(255, 214, 140, 0.6)')
-          : layer === 2 ? 'rgba(40, 62, 104, 0.5)' : 'rgba(36, 56, 96, 0.4)';
+          ? (tone[index] === 0 ? C('rgba(190, 225, 255, 0.55)', 'rgba(236, 247, 255, 0.8)') : C('rgba(255, 214, 140, 0.6)', 'rgba(208, 230, 250, 0.75)'))
+          : layer === 2 ? C('rgba(40, 62, 104, 0.5)', 'rgba(52, 92, 132, 0.42)') : C('rgba(36, 56, 96, 0.4)', 'rgba(70, 110, 150, 0.3)');
         g.fillRect(winX[index]!, winY[index]! + top - b.roofExtra, winW[index]!, winH[index]!);
       }
       const shade = g.createLinearGradient(0, top + b.h * 0.6, 0, top + b.h);
       shade.addColorStop(0, 'rgba(2, 6, 14, 0)');
-      shade.addColorStop(1, 'rgba(2, 6, 14, 0.45)');
+      shade.addColorStop(1, C('rgba(2, 6, 14, 0.45)', 'rgba(40, 60, 90, 0.22)'));
       g.fillStyle = shade;
       g.fillRect(0, top, b.w, b.h);
       g.restore();
 
-      g.strokeStyle = layer === 2 ? 'rgba(190, 215, 255, 0.22)' : 'rgba(170, 200, 255, 0.14)';
+      g.strokeStyle = layer === 2 ? C('rgba(190, 215, 255, 0.22)', 'rgba(255, 255, 255, 0.75)') : C('rgba(170, 200, 255, 0.14)', 'rgba(255, 255, 255, 0.55)');
       g.lineWidth = 0.8;
       g.beginPath();
       if (b.facade === 'tower') {
@@ -259,7 +266,7 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
       }
       g.stroke();
 
-      g.fillStyle = layer === 0 ? '#1b2a52' : '#121d36';
+      g.fillStyle = layer === 0 ? C('#1b2a52', '#9fb6cc') : C('#121d36', '#7d8fa3');
       if (b.roof === 'flat' && layer > 0) {
         const units = 1 + Math.floor((b.w / 14) % 3);
         for (let unit = 0; unit < units; unit += 1) {
@@ -271,19 +278,19 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
         g.ellipse(b.w * 0.7 + 1.5, top - 4.5, 1.5, 0.7, 0, 0, TAU);
         g.fill();
       } else if (b.roof === 'step') {
-        g.fillStyle = layer === 0 ? '#1b2a52' : '#16233f';
+        g.fillStyle = layer === 0 ? C('#1b2a52', '#9fb6cc') : C('#16233f', '#8ea4ba');
         g.fillRect(b.w * 0.18, top - b.roofExtra * 0.55, b.w * 0.64, b.roofExtra * 0.55);
         g.fillRect(b.w * 0.34, top - b.roofExtra, b.w * 0.32, b.roofExtra * 0.45);
       } else if (b.roof === 'antenna') {
         g.fillRect(b.w * 0.25, top - 3, b.w * 0.5, 3);
-        g.strokeStyle = layer === 0 ? '#22325e' : '#1a2848';
+        g.strokeStyle = layer === 0 ? C('#22325e', '#8aa0b6') : C('#1a2848', '#5d6f82');
         g.lineWidth = 1;
         g.beginPath();
         g.moveTo(b.w * 0.5, top - 3);
         g.lineTo(b.w * 0.5, top - b.roofExtra);
         g.stroke();
       } else if (b.roof === 'spire') {
-        g.fillStyle = layer === 2 ? '#1a2a4c' : '#18264a';
+        g.fillStyle = layer === 2 ? C('#1a2a4c', '#8fa9c4') : C('#18264a', '#9db4cb');
         g.beginPath();
         g.moveTo(b.w * 0.38, top);
         g.lineTo(b.w * 0.5, top - b.roofExtra);
@@ -377,8 +384,8 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
         paintBuilding(strip.g, b, b.x, farHeight - b.h, true);
       }
       const haze = strip.g.createLinearGradient(0, 0, 0, farHeight);
-      haze.addColorStop(0, 'rgba(26, 46, 92, 0.15)');
-      haze.addColorStop(1, 'rgba(26, 46, 92, 0.55)');
+      haze.addColorStop(0, C('rgba(26, 46, 92, 0.15)', 'rgba(225, 238, 250, 0.15)'));
+      haze.addColorStop(1, C('rgba(26, 46, 92, 0.55)', 'rgba(225, 238, 250, 0.5)'));
       strip.g.fillStyle = haze;
       strip.g.fillRect(0, 0, worldW, farHeight);
       farStrip = strip.sprite;
@@ -614,7 +621,7 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
         for (const [bx, by, phase] of b.beacons) beacons.push([x + bx, top - b.roofExtra + by, phase]);
       }
       const tones: Rgb[] = [[186, 226, 255], [255, 212, 138], [255, 168, 112]];
-      for (let bucket = 0; bucket < 15; bucket += 1) {
+      for (let bucket = 0; bucket < 15 && !day; bucket += 1) {
         const shade = tones[Math.floor(bucket / 5)]!;
         const strength = ((bucket % 5) + 1) / 5;
         ctx.fillStyle = rgba(shade, strength * (layer === 2 ? 0.95 : 0.6));
@@ -627,7 +634,7 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
         ctx.fillRect(x, y - 0.5, w, 1);
       }
       for (const [x, y, phase] of beacons) {
-        const blink = still ? 0.8 : Math.max(0, Math.sin(time * 2.4 + phase)) ** 6;
+        const blink = (still ? 0.8 : Math.max(0, Math.sin(time * 2.4 + phase)) ** 6) * (day ? 0.55 : 1);
         if (blink < 0.02) continue;
         const glow = ctx.createRadialGradient(x, y, 0, x, y, 7);
         glow.addColorStop(0, `rgba(255, 96, 96, ${0.95 * blink})`);
@@ -641,7 +648,7 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
       const glow = ctx.createLinearGradient(0, skylineTop - base * 0.12, 0, groundY);
       glow.addColorStop(0, rgba(color, 0));
       glow.addColorStop(0.6, rgba(color, 0.08));
-      glow.addColorStop(1, 'rgba(255, 168, 108, 0.24)');
+      glow.addColorStop(1, C('rgba(255, 168, 108, 0.24)', 'rgba(255, 246, 225, 0.35)'));
       ctx.fillStyle = glow;
       ctx.fillRect(0, skylineTop - base * 0.12, width, groundY - skylineTop + base * 0.12);
 
@@ -653,26 +660,32 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
       }
       const hazeTop = groundY - base * 0.2;
       const haze = ctx.createLinearGradient(0, hazeTop, 0, groundY);
-      haze.addColorStop(0, 'rgba(16, 34, 72, 0)');
-      haze.addColorStop(1, 'rgba(16, 34, 72, 0.5)');
+      haze.addColorStop(0, C('rgba(16, 34, 72, 0)', 'rgba(220, 235, 250, 0)'));
+      haze.addColorStop(1, C('rgba(16, 34, 72, 0.5)', 'rgba(220, 235, 250, 0.55)'));
       ctx.fillStyle = haze;
       ctx.fillRect(0, hazeTop, width, groundY - hazeTop);
 
       drawLayer(1, time);
       const mist = ctx.createLinearGradient(0, groundY - base * 0.08, 0, groundY);
-      mist.addColorStop(0, 'rgba(20, 40, 80, 0)');
-      mist.addColorStop(1, 'rgba(20, 40, 80, 0.35)');
+      mist.addColorStop(0, C('rgba(20, 40, 80, 0)', 'rgba(225, 238, 250, 0)'));
+      mist.addColorStop(1, C('rgba(20, 40, 80, 0.35)', 'rgba(225, 238, 250, 0.45)'));
       ctx.fillStyle = mist;
       ctx.fillRect(0, groundY - base * 0.08, width, base * 0.08);
       drawLayer(2, time);
 
-      ctx.fillStyle = '#060c19';
+      ctx.fillStyle = C('#060c19', '#7b8a99');
       ctx.fillRect(0, groundY, width, waterTop - groundY + 1);
-      ctx.fillStyle = 'rgba(160, 190, 230, 0.16)';
+      ctx.fillStyle = C('rgba(160, 190, 230, 0.16)', 'rgba(255, 255, 255, 0.6)');
       ctx.fillRect(0, groundY, width, 0.7);
       const lampGap = 24;
       const lampShift = wrap(pan[2]!, lampGap);
       for (let x = -lampShift; x < width + lampGap; x += lampGap) {
+        if (day) {
+          ctx.fillStyle = '#4c5d70';
+          ctx.fillRect(x - 0.5, groundY - 7, 1, 7);
+          ctx.fillRect(x - 1.5, groundY - 7.5, 3, 1.2);
+          continue;
+        }
         const lamp = ctx.createRadialGradient(x, groundY - 2.5, 0, x, groundY - 2.5, 6);
         lamp.addColorStop(0, 'rgba(255, 214, 150, 0.85)');
         lamp.addColorStop(1, 'rgba(255, 190, 120, 0)');
@@ -681,6 +694,11 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
       }
       for (const car of cars) {
         const y = groundY + (car.lane ? 3.4 : 1.8);
+        if (day) {
+          ctx.fillStyle = carColors[Math.floor(car.speed) % carColors.length]!;
+          ctx.fillRect(car.x, y - 1, 3.4, 1.8);
+          continue;
+        }
         ctx.fillStyle = car.lane ? 'rgba(255, 246, 220, 0.95)' : 'rgba(255, 80, 80, 0.9)';
         ctx.fillRect(car.x, y - 0.6, 2.2, 1.2);
       }
@@ -707,7 +725,7 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
 
     function drawWater(time: number) {
       const riverH = height - waterTop;
-      ctx.fillStyle = '#040a18';
+      ctx.fillStyle = C('#040a18', '#4b8cc2');
       ctx.fillRect(0, waterTop, width, riverH);
       const stretch = 1.5;
       const bandTop = Math.max(0, waterTop - riverH * stretch - 4);
@@ -730,8 +748,8 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
       }
       ctx.globalAlpha = 1;
       const deep = ctx.createLinearGradient(0, waterTop, 0, height);
-      deep.addColorStop(0, 'rgba(6, 16, 38, 0.35)');
-      deep.addColorStop(1, 'rgba(3, 8, 20, 0.8)');
+      deep.addColorStop(0, C('rgba(6, 16, 38, 0.35)', 'rgba(70, 150, 210, 0.35)'));
+      deep.addColorStop(1, C('rgba(3, 8, 20, 0.8)', 'rgba(20, 80, 135, 0.6)'));
       ctx.fillStyle = deep;
       ctx.fillRect(0, waterTop, width, riverH);
       for (const flash of flashes) {
@@ -746,7 +764,7 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
         const shimmer = still ? 0.5 : 0.5 + 0.5 * Math.sin(time * 2.2 + glint.phase);
         const x = wrap(glint.x * width - pan[2]! * 1.2, width + 40) - 20;
         const y = waterTop + 3 + glint.y * (riverH - 5);
-        ctx.fillStyle = `rgba(190, 220, 255, ${0.18 * shimmer})`;
+        ctx.fillStyle = day ? `rgba(255, 255, 255, ${0.55 * shimmer})` : `rgba(190, 220, 255, ${0.18 * shimmer})`;
         ctx.fillRect(x, y, glint.w * (0.5 + glint.y), 0.8);
       }
       ctx.fillStyle = 'rgba(150, 190, 240, 0.22)';
@@ -956,6 +974,119 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
       }
     }
 
+    function updateDaySky(time: number, dt: number) {
+      for (const cloud of clouds) {
+        cloud.x += (cloud.speed * dt) / Math.max(1, width);
+        if (cloud.x > 1.25) cloud.x = -0.3;
+      }
+      for (const bird of birds) {
+        bird.x += (bird.speed * dt) / Math.max(1, width);
+        if (bird.x > 1.1) {
+          bird.x = -0.1;
+          bird.y = 0.08 + rand() * 0.32;
+        }
+      }
+      if (time > nextBalloon) {
+        balloons.push({
+          x: width * (0.05 + rand() * 0.9), y: groundY + 10, vy: 26 + rand() * 22, size: 7 + rand() * 6,
+          phase: rand() * TAU, color: palette[Math.floor(rand() * palette.length)] ?? palette[0]!,
+        });
+        nextBalloon = time + 1.4 + rand() * 1.8;
+      }
+      for (let index = balloons.length - 1; index >= 0; index -= 1) {
+        const balloon = balloons[index]!;
+        balloon.y -= balloon.vy * dt;
+        balloon.x -= panSpeed[1] * dt * 0.5;
+        if (balloon.y < -40) balloons.splice(index, 1);
+      }
+    }
+
+    function drawDaySky(time: number) {
+      const sunX = width * 0.82 + pointer.x * 6;
+      const sunY = Math.max(40, skylineTop * 0.26) + pointer.y * 4;
+      const sun = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, 120);
+      sun.addColorStop(0, 'rgba(255, 252, 230, 0.95)');
+      sun.addColorStop(0.18, 'rgba(255, 236, 160, 0.85)');
+      sun.addColorStop(0.32, 'rgba(255, 230, 160, 0.25)');
+      sun.addColorStop(1, 'rgba(255, 230, 160, 0)');
+      ctx.fillStyle = sun;
+      ctx.fillRect(sunX - 120, sunY - 120, 240, 240);
+      ctx.save();
+      ctx.translate(sunX, sunY);
+      ctx.rotate(still ? 0 : time * 0.05);
+      ctx.fillStyle = 'rgba(255, 244, 200, 0.18)';
+      for (let ray = 0; ray < 12; ray += 1) {
+        ctx.rotate(TAU / 12);
+        ctx.beginPath();
+        ctx.moveTo(-5, 26);
+        ctx.lineTo(5, 26);
+        ctx.lineTo(0, 96);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+
+      for (const cloud of clouds) {
+        const x = cloud.x * width + pointer.x * 8 * cloud.s;
+        const y = cloud.y * skylineTop + pointer.y * 4;
+        const r = 18 * cloud.s;
+        ctx.fillStyle = 'rgba(160, 196, 230, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(x + r * 0.2, y + r * 0.55, r * 2.1, r * 0.5, 0, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.beginPath();
+        ctx.ellipse(x - r, y + r * 0.2, r * 1.1, r * 0.7, 0, 0, TAU);
+        ctx.ellipse(x, y - r * 0.25, r * 1.25, r * 1.05, 0, 0, TAU);
+        ctx.ellipse(x + r * 1.15, y + r * 0.1, r * 1.05, r * 0.8, 0, 0, TAU);
+        ctx.ellipse(x + r * 0.1, y + r * 0.45, r * 2, r * 0.55, 0, 0, TAU);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = 'rgba(40, 60, 84, 0.75)';
+      ctx.lineWidth = 1.4;
+      ctx.lineCap = 'round';
+      for (const bird of birds) {
+        const x = bird.x * width;
+        const y = bird.y * skylineTop + Math.sin(time * 1.3 + bird.phase) * 6;
+        const flap = still ? 0.4 : Math.sin(time * 9 + bird.phase) * 0.8;
+        const s = bird.size;
+        ctx.beginPath();
+        ctx.moveTo(x - s, y - s * 0.3 * flap);
+        ctx.quadraticCurveTo(x - s * 0.45, y - s * 0.8 * flap - 1, x, y);
+        ctx.quadraticCurveTo(x + s * 0.45, y - s * 0.8 * flap - 1, x + s, y - s * 0.3 * flap);
+        ctx.stroke();
+      }
+
+      for (const balloon of balloons) {
+        const sway = Math.sin(time * 1.6 + balloon.phase) * 6;
+        const x = balloon.x + sway;
+        const y = balloon.y;
+        const r = balloon.size;
+        ctx.strokeStyle = 'rgba(80, 90, 110, 0.55)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(x, y + r * 1.2);
+        ctx.quadraticCurveTo(x - sway * 0.6, y + r * 2.4, x + sway * 0.3, y + r * 3.6);
+        ctx.stroke();
+        const body = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r * 1.2);
+        body.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+        body.addColorStop(0.25, rgba(balloon.color, 1));
+        body.addColorStop(1, rgba([balloon.color[0] * 0.7, balloon.color[1] * 0.7, balloon.color[2] * 0.7], 1));
+        ctx.fillStyle = body;
+        ctx.beginPath();
+        ctx.ellipse(x, y, r * 0.9, r * 1.15, 0, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = rgba(balloon.color, 1);
+        ctx.beginPath();
+        ctx.moveTo(x - 2, y + r * 1.2);
+        ctx.lineTo(x + 2, y + r * 1.2);
+        ctx.lineTo(x, y + r * 1.05);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
     function drawSky(time: number) {
       const compact = width < 700;
       for (const star of stars) {
@@ -1014,13 +1145,19 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
       pointer.y += (pointer.ty - pointer.y) * Math.min(1, dt * 3);
       if (!still) {
         updateTraffic(dt);
-        updateFireworks(clock, dt);
-        updateWindows(clock, dt);
+        if (day) updateDaySky(clock, dt);
+        else {
+          updateFireworks(clock, dt);
+          updateWindows(clock, dt);
+        }
         updatePlanes(clock, dt);
       }
       ctx.clearRect(0, 0, width, height);
-      drawSky(clock);
-      drawFireworks(clock);
+      if (day) drawDaySky(clock);
+      else {
+        drawSky(clock);
+        drawFireworks(clock);
+      }
       drawCity(clock);
       drawWater(clock);
       drawShips(clock);
@@ -1077,10 +1214,10 @@ export default function CompanyGlobalAmbient({ accent = '#ffda84' }: { accent?: 
       window.removeEventListener('pointermove', follow);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [time]);
 
   return (
-    <div className={styles.ambient} aria-hidden="true">
+    <div className={styles.ambient} data-time={time} aria-hidden="true">
       <span className={styles.aurora} />
       <span className={styles.aurora} data-second />
       <canvas ref={canvasRef} className={styles.sky} />
