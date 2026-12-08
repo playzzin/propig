@@ -15,11 +15,15 @@ namespace ProPig.Habits;
 
 internal static partial class PcMiraBoxDevice
 {
-    private static Selection? ReadSelection(string root, bool local, MiraBoxFamily? family = null)
+    private static Selection? ReadSelection(string root, bool local, MiraBoxFamily? family = null) =>
+        ReadSelection(root, local, family, out _);
+
+    private static Selection? ReadSelection(string root, bool local, MiraBoxFamily? family, out string config)
     {
+        config = "";
         var configDirectory = Path.Combine(root, "config");
         if (local && (!PlainDirectory(root) || !PlainDirectory(configDirectory))) return null;
-        var config = Encoding.UTF8.GetString(ReadBytes(Path.Combine(configDirectory, "StreamDockConfig.ini"), 131072)).TrimStart('\uFEFF');
+        config = Encoding.UTF8.GetString(ReadBytes(Path.Combine(configDirectory, "StreamDockConfig.ini"), 131072)).TrimStart('\uFEFF');
         const string devices = "StreamDockCurrentDevice", serialKey = @"\SerialNumber";
         var model = Setting(config, devices, "Device");
         if (model == null || !Regex.IsMatch(model, @"\A[A-Za-z0-9 _\[\]-]{1,64}\z")) return null;

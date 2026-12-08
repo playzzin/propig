@@ -92,6 +92,8 @@ internal sealed class NativePcWidget : IDisposable
         }
         if (target?.Split('/') is ["mira-sync", var offer, var syncProfile, var syncPage])
             return await localMiraBox.SyncLocalPage(offer, syncProfile, syncPage, () => current() && miraPreferences.Read().SyncDevice);
+        if (surface == DesktopSurface.MiraBoxN4 && target?.Split('/') is ["mira-swipe", var revision, var direction])
+            return await localMiraBox.SwipeLocal(revision, direction, current);
         if (target?.Split('/') is ["mira-monitor", var monitor])
         {
             if (monitor != "default" && !miraMonitors.HasDisplay(monitor)) return "선택한 모니터를 찾지 못했습니다. 목록에서 다시 선택해 주세요.";

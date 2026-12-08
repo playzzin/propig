@@ -77,7 +77,7 @@ internal static partial class PcMiraBoxDevice
         }
     }
 
-    internal sealed class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
+    internal sealed partial class Reader(string root, Action<ProcessStartInfo> dispatch, bool local = false,
         Func<bool?>? presence = null, Func<long>? clock = null, IPcMiraBoxControls? controls = null,
         PcMiraBoxPreferenceStore? preferences = null, Func<string, uint>? activatePackage = null, PcMiraBoxSpecial? special = null,
         MiraBoxFamily family = MiraBoxFamily.XL)
@@ -238,6 +238,7 @@ internal static partial class PcMiraBoxDevice
                 catalogueDevice = null;
                 catalogue = [];
                 syncOffer = null;
+                swipeOffer = null;
             }
         }
 
@@ -246,6 +247,7 @@ internal static partial class PcMiraBoxDevice
             lock (gate)
             {
                 syncOffer = null;
+                swipeOffer = null;
                 Authorize(null);
             }
         }
@@ -261,7 +263,8 @@ internal static partial class PcMiraBoxDevice
             catalogue = [];
             try
             {
-                var device = local ? ReadSelection(root, true, family) : null;
+                var config = "";
+                var device = local ? ReadSelection(root, true, family, out config) : null;
                 if (device != null && PcMiraBoxModel.Identify(device.Model)?.Family == family)
                 {
                     online = presence == null ? PhysicalPresence(device) : presence();
@@ -303,15 +306,18 @@ internal static partial class PcMiraBoxDevice
                     }
                     return new(time, online, layout != null, displayed == null ? null : revision, selected?.Record.Title, faces,
                         catalogue.Select(profile => profile.Record).ToArray(), active, pinnedLocation ?? active, pinned == null)
-                        { SyncRevision = syncOffer?.Id, Status = status };
+                        { SyncRevision = syncOffer?.Id, Status = status,
+                            Swipe = PrepareSwipe(device, config, settings, selected, page, active, online == true && layout != null && allowSpecial) };
                 }
                 if (device != null)
                 {
+                    swipeOffer = null;
                     Authorize(null);
                     return new(time, null, false, null, null, [], [], null, null, true) { UnavailableReason = "unsupported-device" };
                 }
             }
             catch (Exception e) when (Unavailable(e)) { }
+            swipeOffer = null;
             Authorize(null);
             return new(time, online, false, null, null, [], [], null, null, pinned == null);
         }
