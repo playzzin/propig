@@ -29,7 +29,8 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
     Func<string, Action<PcDeviceLink>, PcDeviceLink> updateDevice, Action<string> openPanel, CancellationToken lifetime,
     TimeProvider? clock = null, Func<Window?, int, string, bool>? confirmMiraKey = null,
     Func<string, Action>? accountSession = null, Func<PcUsage>? sampleUsage = null,
-    Func<string, bool, string>? configureStatusLine = null, Func<string, bool>? canPublish = null) : IDisposable
+    Func<string, bool, string>? configureStatusLine = null, Func<string, bool>? canPublish = null,
+    Func<bool, string>? configureClaudeAuto = null) : IDisposable
 {
     internal PcWidgetHub(FirebaseHabits firebase, Func<Dictionary<string, PcDeviceLink>> devices,
         Func<string, Action<PcDeviceLink>, PcDeviceLink> updateDevice, Action<string> openPanel, CancellationToken lifetime)
@@ -78,6 +79,8 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
 
     private PcUsage SampleUsage() => sampleUsage?.Invoke() ?? sampler.Value.SampleUsage();
 
+    private bool RefreshUsage() => sampleUsage != null || sampler.Value.RefreshUsage();
+
     private static PcUsage WithManualUsage(PcUsage usage, PcProvider? manual) =>
         manual is { } note && !usage.Providers.Any(provider => provider.Id == "antigravity" && provider.Status == "OK")
             ? usage with { Providers = [.. usage.Providers.Where(provider => provider.Id != "antigravity"), note] }
@@ -111,6 +114,14 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
         }
         if (action?.Split('/') is ["statusline", var provider, var operation] && provider is "claude" or "antigravity" && operation is "connect" or "remove")
             return (configureStatusLine ?? PcAiUsage.ConfigureStatusLine)(provider, operation == "remove");
+        if (action?.Split('/') is ["claude-auto", var choice] && choice is "on" or "off")
+        {
+            var message = (configureClaudeAuto ?? (enabled => PcClaudeLimits.SetConsent(enabled)))(choice == "on");
+            RefreshUsage();
+            return message;
+        }
+        if (action == "usage-refresh")
+            return RefreshUsage() ? "사용량을 다시 확인합니다." : "방금 확인했습니다. 잠시 뒤 다시 눌러 주세요.";
         if (action?.Split('/') is ["note", "antigravity", var first, var second])
         {
             var clear = first == "-" && second == "-";

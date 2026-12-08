@@ -524,11 +524,12 @@ internal static partial class WidgetSessionChecks
         {
             new WidgetLayoutStore(directory, null).ReadOrUpdate(layout =>
             {
-                var calendar = layout.Placement("calendar");
-                calendar.Left = SystemParameters.VirtualScreenLeft - 500;
-                calendar.Top = SystemParameters.VirtualScreenTop - 500;
-                calendar.Width = 300;
-                calendar.Height = 360;
+                // The third widget (not the clock or the second widget) starts off-screen.
+                var offscreen = layout.Placement(account ? "market" : "system");
+                offscreen.Left = SystemParameters.VirtualScreenLeft - 500;
+                offscreen.Top = SystemParameters.VirtualScreenTop - 500;
+                offscreen.Width = 300;
+                offscreen.Height = 360;
             });
         }
         if (phase == "offline-restore")
@@ -1679,7 +1680,7 @@ internal static partial class WidgetSessionChecks
     }
 
     private static async Task CheckLayoutEditing(WidgetManager manager, HabitApp controller, ProPigWindow clock,
-        ProPigWindow other, string otherId, string directory)
+        ProPigWindow other, string otherId, string thirdId, string thirdLabel, string directory)
     {
         var store = new WidgetLayoutStore(directory, null);
         Button Button(string label) => Visuals<Button>(manager).Single(button => Equals(button.Content, label));
@@ -1729,17 +1730,17 @@ internal static partial class WidgetSessionChecks
             "Done merges just the changed anchored rectangles, including expanded height.");
         clock.SetWidgetCollapsed(false);
         ClickButton(edit);
-        controller.ActivatePanel("calendar");
-        var calendar = Application.Current.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == "달력");
-        Check(calendar.IsEditingLayout, "A newly opened widget joins an active layout edit.");
-        calendar.Width += 27;
-        calendar.RequestClose();
+        controller.ActivatePanel(thirdId);
+        var third = Application.Current.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == thirdLabel);
+        Check(third.IsEditingLayout, "A newly opened widget joins an active layout edit.");
+        third.Width += 27;
+        third.RequestClose();
         other.Width += 45;
         Application.Current.MainWindow.Close();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        Check(!other.IsEditingLayout && Same(other.WidgetBounds, otherChanged) && !calendar.IsLoaded &&
-            !Application.Current.Windows.OfType<ProPigWindow>().Any(w => w.SurfaceName == "달력"),
-            $"Manager close must cancel the draft: editing={other.IsEditingLayout}, geometry={other.WidgetBounds}, expected={otherChanged}, calendar loaded={calendar.IsLoaded}.");
+        Check(!other.IsEditingLayout && Same(other.WidgetBounds, otherChanged) && !third.IsLoaded &&
+            !Application.Current.Windows.OfType<ProPigWindow>().Any(w => w.SurfaceName == thirdLabel),
+            $"Manager close must cancel the draft: editing={other.IsEditingLayout}, geometry={other.WidgetBounds}, expected={otherChanged}, {thirdId} loaded={third.IsLoaded}.");
         controller.ActivatePanel("main");
         Console.WriteLine("PASS WPF draft isolation across timer/native/setting saves, folded multi-window commit, cancel and manager close.");
     }
@@ -1810,6 +1811,9 @@ internal static partial class WidgetSessionChecks
         var secondLabel = account ? "시스템 정보" : MarketWidget.Title;
         var secondId = account ? "system" : "market";
         Window? SecondWindow() => Find($"그뚠뎃 {secondLabel} 위젯");
+        var thirdLabel = account ? MarketWidget.Title : "시스템 정보";
+        var thirdId = account ? "market" : "system";
+        Window? ThirdWindow() => Find($"그뚠뎃 {thirdLabel} 위젯");
         var rectanglesFile = Path.Combine(directory, "test-rectangles.json");
         static int[] PixelBounds(Window window)
         {
@@ -2280,7 +2284,9 @@ internal static partial class WidgetSessionChecks
             var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                 { RoutedEvent = Control.MouseDoubleClickEvent, Source = row };
             list.RaiseEvent(click);
-            Check(Clock() is { Width: 400, Height: 282 } && Equals(action.Content, "창 찾기"),
+            var compactSize = WidgetPresentation.Sizes(WidgetEntry.ForSurface(DesktopSurface.Clock))[0].Size;
+            Check(Clock() is { } compactClock && compactClock.Width == compactSize.Width && compactClock.Height == compactSize.Height &&
+                Equals(action.Content, "창 찾기"),
                 "Double-click must use the saved compact size and update the row action.");
             var openedClock = Clock();
             list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
@@ -2293,7 +2299,7 @@ internal static partial class WidgetSessionChecks
             Check(openOnly.IsVisible, "The desktop catalog offers open-only filtering.");
             openOnly.IsChecked = true;
             Press(openOnly);
-            Check(row.Visibility == Visibility.Visible && list.Items.Cast<ListBoxItem>().First(item => item.Tag is WidgetEntry { Id: "calendar" }).Visibility == Visibility.Collapsed,
+            Check(row.Visibility == Visibility.Visible && list.Items.Cast<ListBoxItem>().First(item => item.Tag is WidgetEntry entry && entry.Id == thirdId).Visibility == Visibility.Collapsed,
                 "Open-only filtering must use actual live windows.");
             openOnly.IsChecked = false;
             Press(openOnly);
@@ -2396,29 +2402,29 @@ internal static partial class WidgetSessionChecks
             Check(!clockWindow.IsWidgetCollapsed && content.IsVisible &&
                 Math.Abs(clockWindow.ActualHeight - expanded.Height) < 2 && AutomationProperties.GetName(fold) == "창 접기",
                 "Unfolding must restore the same content and height.");
-            Click(Item("달력"));
-            var calendar = Find("그뚠뎃 달력 위젯")!;
-            var fixedPlacement = new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement("calendar");
-            var pixels = PixelBounds(calendar);
-            Check(Math.Abs(fixedPlacement.Left.GetValueOrDefault() - calendar.Left) < 2 &&
-                Math.Abs(fixedPlacement.Top.GetValueOrDefault() - calendar.Top) < 2 &&
+            Click(Item(thirdLabel));
+            var third = ThirdWindow()!;
+            var fixedPlacement = new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement(thirdId);
+            var pixels = PixelBounds(third);
+            Check(Math.Abs(fixedPlacement.Left.GetValueOrDefault() - third.Left) < 2 &&
+                Math.Abs(fixedPlacement.Top.GetValueOrDefault() - third.Top) < 2 &&
                 System.Windows.Forms.Screen.AllScreens.Any(display => display.WorkingArea.Contains(pixels[0], pixels[1])),
                 "Opening an off-screen widget must immediately store its recovered position.");
-            Click(Item("달력"));
-            Check(Find("그뚠뎃 달력 위젯") == calendar && Equals(Item("달력").Header, "달력 · 창 찾기") && Clock() != null,
-                "Repeated menu activation finds the same calendar and leaves the clock available.");
+            Click(Item(thirdLabel));
+            Check(ThirdWindow() == third && Equals(Item(thirdLabel).Header, thirdLabel + " · 창 찾기") && Clock() != null,
+                "Repeated menu activation finds the same widget and leaves the clock available.");
             Click(Item("열린 위젯 모두 접기"));
-            ((ProPigWindow)calendar).RequestClose();
-            Click(Item("달력"));
-            var newCalendar = (ProPigWindow)Find("그뚠뎃 달력 위젯")!;
-            newCalendar.SetWidgetCollapsed(true);
+            ((ProPigWindow)third).RequestClose();
+            Click(Item(thirdLabel));
+            var newThird = (ProPigWindow)ThirdWindow()!;
+            newThird.SetWidgetCollapsed(true);
             Click(Item("이전 상태로 복원"));
-            Check(!clockWindow.IsWidgetCollapsed && newCalendar != calendar && newCalendar.IsWidgetCollapsed,
+            Check(!clockWindow.IsWidgetCollapsed && newThird != third && newThird.IsWidgetCollapsed,
                 "Restoring a group must ignore a newly opened instance with the same widget ID.");
-            newCalendar.RequestClose();
+            newThird.RequestClose();
             Click(Item(secondLabel));
             var second = SecondWindow()!;
-            await CheckLayoutEditing(manager, controller, clockWindow, (ProPigWindow)second, secondId, directory);
+            await CheckLayoutEditing(manager, controller, clockWindow, (ProPigWindow)second, secondId, thirdId, thirdLabel, directory);
             second.Left = SystemParameters.WorkArea.Left + 117;
             second.Top = SystemParameters.WorkArea.Top + 83;
             second.Width = 410;
