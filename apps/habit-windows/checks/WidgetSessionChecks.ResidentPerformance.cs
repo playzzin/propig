@@ -293,18 +293,20 @@ internal static partial class WidgetSessionChecks
         EventManager.RegisterClassHandler(typeof(WebView2), FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
         {
             var view = (WebView2)sender;
-            if (Window.GetWindow(view) is not ProPigWindow { SurfaceName: "달력" or "국내 증시" or "습관 트래커" } window) return;
-            var uri = FirebaseHabits.WebOrigin + (window.SurfaceName switch
+            if (Window.GetWindow(view) is not ProPigWindow { SurfaceName: "달력" or "국내 증시" or "증시·코인" or "습관 트래커" } window) return;
+            var uri = window.SurfaceName switch
             {
-                "달력" => "/propig/desktop/pc-widgets?public=calendar",
-                "습관 트래커" => "/propig/desktop/menu?widget=habit-daily",
-                _ => "/propig/desktop/market"
-            });
+                "달력" => FirebaseHabits.WebOrigin + "/propig/desktop/pc-widgets?public=calendar",
+                "습관 트래커" => FirebaseHabits.WebOrigin + "/propig/desktop/menu?widget=habit-daily",
+                "증시·코인" => "https://m.stock.naver.com/domestic/home/capitalization/total?domesticStockExchange=KRX",
+                _ => FirebaseHabits.WebOrigin + "/propig/desktop/market",
+            };
             view.CoreWebView2InitializationCompleted += (_, initialization) =>
             {
                 if (!initialization.IsSuccess) return;
                 var core = view.CoreWebView2;
-                core.AddWebResourceRequestedFilter(FirebaseHabits.WebOrigin + "/propig/desktop/*", CoreWebView2WebResourceContext.Document);
+                var filter = new Uri(uri).GetLeftPart(UriPartial.Authority) + "/*";
+                core.AddWebResourceRequestedFilter(filter, CoreWebView2WebResourceContext.Document);
                 core.WebResourceRequested += (_, request) =>
                 {
                     if (request.Request.Uri != uri) return;
