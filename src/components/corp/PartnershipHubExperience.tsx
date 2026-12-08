@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  ArrowDownRight,
   ArrowRight,
   BadgeCheck,
   BarChart3,
@@ -40,6 +39,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { CORP_PAGE_DEFINITIONS } from '@/constants/corpPages';
 import { PartnershipInquiryComposer } from './PartnershipInquiryComposer';
+import { PartnershipStoryHero } from './PartnershipStoryHero';
 import {
   AdvertisingScene,
   BriefCta,
@@ -64,7 +64,6 @@ import {
   ChemistryQuestion,
   ChemistryResult,
   ChemistrySection,
-  Constellation,
   ContactButton,
   DayStep,
   EvidenceSection,
@@ -78,19 +77,13 @@ import {
   FormatGrid,
   FitColumn,
   FitGrid,
-  Hero,
-  HeroActions,
-  HeroCopy,
-  HeroLead,
   HeroMarquee,
-  HeroTitle,
   HumanBrief,
   HundredDays,
   InvestmentLetter,
   JourneyRail,
   JourneySection,
   JourneyStep,
-  Kicker,
   LetterMark,
   LevelCard,
   LevelGrid,
@@ -101,7 +94,6 @@ import {
   PageInner,
   PanelLists,
   PanelTop,
-  PrimaryAction,
   ProgressFill,
   ProgressTrack,
   PromiseCard,
@@ -119,11 +111,7 @@ import {
   SpendGrid,
   SponsorshipScene,
   SkipLink,
-  StageCaption,
-  StageCenter,
-  StageNode,
   StoryAside,
-  TextAction,
   ThesisCard,
   ThesisGrid,
 } from './PartnershipHubExperience.styles';
@@ -655,41 +643,11 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
     <Page ref={pageRef} id="content-area" aria-labelledby="partnership-hub-title" data-partnership-hub>
       <SkipLink href="#partnership-inquiry">제휴 문의 작성으로 건너뛰기</SkipLink>
       <PageInner>
-        <Hero data-reveal>
-          <HeroCopy>
-            <Kicker><Handshake size={17} aria-hidden="true" />PRO PIG · OPEN PARTNERSHIP HOUSE</Kicker>
-            <HeroTitle id="partnership-hub-title">
-              같이 해볼까요?
-              <em>단, 서로의 사정부터 듣고요.</em>
-            </HeroTitle>
-            <HeroLead>
-              제휴는 네 칸짜리 메뉴가 아니라 한 사람과 한 사람이 같은 문제 앞에 서는 일이라고 믿습니다.
-              사업·광고·투자·후원을 한 공간에 모아, 지금 우리에게 필요한 관계부터 편하게 골라보세요.
-            </HeroLead>
-            <HeroActions>
-              <PrimaryAction type="button" onClick={scrollToInquiry}>
-                제휴 브리프 5분 작성 <ArrowDownRight size={18} aria-hidden="true" />
-              </PrimaryAction>
-              <TextAction href={getGeneralPartnershipMailto()}>
-                일단 이야기부터 <Mail size={17} aria-hidden="true" />
-              </TextAction>
-            </HeroActions>
-          </HeroCopy>
-
-          <Constellation aria-label="사업, 광고, 투자, 후원이 하나의 제휴로 연결되는 구조">
-            <StageCenter><Handshake size={31} aria-hidden="true" /><strong>우리</strong><span>같은 문제 앞에 서기</span></StageCenter>
-            {CHAPTERS.map((chapter, index) => {
-              const Icon = chapter.icon;
-              return (
-                <StageNode key={chapter.id} $accent={chapter.accent} $index={index}>
-                  <Icon size={19} aria-hidden="true" />
-                  <span>{chapter.label}</span>
-                </StageNode>
-              );
-            })}
-            <StageCaption>계약서보다 먼저 · 이해 → 실험 → 신뢰</StageCaption>
-          </Constellation>
-        </Hero>
+        <PartnershipStoryHero
+          initialChapter={initialChapter}
+          onInquiry={scrollToInquiry}
+          mailHref={getGeneralPartnershipMailto()}
+        />
 
         <HeroMarquee aria-label="제휴 원칙">
           <span>사업은 같이 벌 방법</span><i aria-hidden="true" />
