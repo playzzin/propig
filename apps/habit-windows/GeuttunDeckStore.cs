@@ -30,6 +30,10 @@ internal sealed record GeuttunDeckState(int Version, string ActivePageId, List<G
     // True pauses switching profiles by the focused app. Older apps keep it as an unknown field.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? AutoProfilesPaused { get; set; }
+    // The profile an app switch left, restored when an unconnected app comes to the front. Any other profile
+    // change clears it, so a choice the user makes becomes the new place to return to.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AutoProfileReturnId { get; set; }
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtraFields { get; set; }
 }
@@ -76,7 +80,8 @@ internal sealed partial class GeuttunDeckStore
     internal GeuttunDeckState Read() => displayed = Load();
 
     private GeuttunDeckState Load(Action<GeuttunDeckState>? change = null, Func<bool>? shouldWrite = null,
-        Action<GeuttunDeckState>? afterWrite = null, bool replayingHistory = false, bool snapshotWhileEditing = true)
+        Action<GeuttunDeckState>? afterWrite = null, bool replayingHistory = false, bool snapshotWhileEditing = true,
+        bool keepProfileHistory = false)
     {
         lock (history)
         {
@@ -90,7 +95,8 @@ internal sealed partial class GeuttunDeckStore
                 profile = ActiveProfile(state);
                 // Use the file ID and Windows change time to reuse the last verified fingerprint.
                 // Fall back to hashing when the file system cannot report a change time.
-                if (history.Profile != null && (history.Profile != profile || beforeRead == null ||
+                // An app switch keeps the undo list of the profile it leaves: replays still require that profile.
+                if (history.Profile != null && ((!keepProfileHistory && history.Profile != profile) || beforeRead == null ||
                     beforeRead != history.Revision || !HistoryFileMatches() || history.Fingerprint == null ||
                     (!replayingHistory && beforeRead.Value.Identity is not { Changed: not 0 } &&
                         history.Fingerprint != ReadFileFingerprint())))
@@ -113,7 +119,7 @@ internal sealed partial class GeuttunDeckStore
             }
             void Written(GeuttunDeckState state)
             {
-                if (ActiveProfile(state) != profile) history.Clear();
+                if (!keepProfileHistory && ActiveProfile(state) != profile) history.Clear();
                 afterWrite?.Invoke(state);
                 if (history.Profile == null) return;
                 var revision = ReadHistoryRevision();

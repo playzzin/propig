@@ -273,16 +273,19 @@ internal sealed partial class GeuttunDeckView : UserControl
         }
     }
 
-    private void Say(string message, bool warning = false, bool retry = false)
+    private bool feedbackWarning;
+
+    private void Say(string message, bool warning = false, bool retry = false, bool announce = true)
     {
         if (message.Length == 0) message = RestingStatus();
+        feedbackWarning = warning;
         Feedback.Text = message;
         FitStatusText();
         Feedback.ToolTip = message;
         Feedback.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : message.StartsWith("✓") ? "GeuttunBrushStatusApplied" : "HabitMuted");
         Footer.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Retry.Visibility = warning && retry ? Visibility.Visible : Visibility.Collapsed;
-        if (message.Length > 0)
+        if (announce && message.Length > 0)
             UIElementAutomationPeer.CreatePeerForElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 

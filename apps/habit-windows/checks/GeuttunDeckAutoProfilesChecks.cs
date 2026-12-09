@@ -67,6 +67,17 @@ internal static class GeuttunDeckAutoProfilesChecks
         store.SetKey(store.Read().ActivePageId, 0, binding);
         var manual = store.ActiveProfile(store.AddProfile("수동 선택"));
         store.SelectProfile(home);
+        store.SetKey(store.Read().ActivePageId, 1, binding);
+        Check(store.HistoryLabel(store.Read()) != null, "The fixture has an undo entry in the home profile.");
+        store.SelectProfileForApp(reading, home);
+        Check(store.Read().AutoProfileReturnId == home, "An app switch saves the profile to return to.");
+        Check(store.HistoryLabel(store.SelectProfileForApp(home, null)) != null && store.Read().AutoProfileReturnId == null,
+            "Switching away for an app and back keeps the home profile's undo list.");
+        store.SelectProfileForApp(reading, home);
+        Check(store.Read().AutoProfileReturnId == home && store.SelectProfile(home).AutoProfileReturnId == null,
+            "A profile the user chooses clears the saved return profile.");
+        store.ApplyHistory(redo: false);
+        store.SelectProfile(home);
 
         var view = new GeuttunDeckView(store, () => current, _ => throw new InvalidOperationException("Unexpected widget launch."),
             new GeuttunDeckLauncher(start: _ => throw new InvalidOperationException("Unexpected process launch.")))
@@ -129,6 +140,9 @@ internal static class GeuttunDeckAutoProfilesChecks
                 Unmapped with { ClassName = "Shell_SecondaryTrayWnd" },
                 Unmapped with { ClassName = "MultitaskingViewFrame" },
                 Unmapped with { ClassName = "TaskSwitcherWnd" },
+                Unmapped with { ClassName = "XamlExplorerHostIslandWindow", ImagePath = @"C:\Windows\explorer.exe" },
+                Unmapped with { ClassName = "TopLevelWindowForOverflowXamlIsland" },
+                Unmapped with { ImagePath = @"C:\Windows\SystemApps\LockApp.exe" },
                 Unmapped with { ClassName = "Windows.UI.Core.CoreWindow", ImagePath = @"C:\Windows\StartMenuExperienceHost.exe" },
                 Unmapped with { ImagePath = null }
             })
@@ -145,6 +159,7 @@ internal static class GeuttunDeckAutoProfilesChecks
 
             foreground.Show(Code);
             WaitForProfile(development);
+            Check(store.Read().AutoProfileReturnId == home, "The return profile is saved with the switch.");
             foreground.Show(Unmapped);
             WaitForProfile(home);
             foreground.Show(Code);
@@ -152,6 +167,9 @@ internal static class GeuttunDeckAutoProfilesChecks
             var profiles = (ComboBox)view.FindName("XlProfiles");
             profiles.SelectedItem = profiles.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, manual));
             WaitForProfile(manual);
+            foreground.Show(Code);
+            Wait(380);
+            Check(Active() == manual, "Coming back to the app that was in front does not undo a manual choice.");
             foreground.Show(Unmapped);
             Wait(380);
             Check(Active() == manual, "A manual choice replaces the original return profile.");

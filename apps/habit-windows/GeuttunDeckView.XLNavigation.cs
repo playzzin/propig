@@ -35,6 +35,7 @@ internal sealed partial class GeuttunDeckView
 
         Loaded += (_, _) =>
         {
+            autoProfiles?.Disconnect();
             autoProfiles = new(Dispatcher, store, AutoProfilesSource, () => IsLoaded && current(), AutoProfileSwitchBlocked,
                 ApplyAutomaticProfile, error => { if (IsLoaded) Say("! " + ErrorText(error), warning: true); });
         };
@@ -79,7 +80,10 @@ internal sealed partial class GeuttunDeckView
         var active = store.ActiveProfile(updated);
         var name = store.Profiles(updated).First(profile => profile.Id == active).Name;
         var message = $"{app.Name} 앱 → ‘{name}’ 프로필";
-        if (Feedback.Text != message) Say(message);
+        // Keep a warning (for example from a key run) in place; the profile box already shows the new profile.
+        if (feedbackWarning && Feedback.Text.Length > 0) return;
+        // Announce only while the user is in this window, not over the app that just came to the front.
+        if (Feedback.Text != message) Say(message, announce: Window.GetWindow(this)?.IsActive == true);
         autoProfileMessage = message;
         autoProfileFeedback.Stop();
         autoProfileFeedback.Start();

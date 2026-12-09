@@ -13,7 +13,9 @@ internal readonly record struct GeuttunDeckForegroundWindow(uint ProcessId, stri
 {
     internal bool IsAppWindow => ProcessId != 0 && ProcessId != Environment.ProcessId && ClassName is not
         (null or "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "TaskListThumbnailWnd" or
-         "TaskSwitcherWnd" or "MultitaskingViewFrame" or "ForegroundStaging" or "Shell_InputSwitchTopLevelWindow");
+         "TaskSwitcherWnd" or "MultitaskingViewFrame" or "ForegroundStaging" or "Shell_InputSwitchTopLevelWindow" or
+         // Windows 11 Alt+Tab, Task View and the tray overflow.
+         "XamlExplorerHostIslandWindow" or "TopLevelWindowForOverflowXamlIsland");
 
     internal GeuttunDeckApp? App()
     {
@@ -21,7 +23,7 @@ internal readonly record struct GeuttunDeckForegroundWindow(uint ProcessId, stri
         var file = Path.GetFileName(path);
         var exe = GeuttunDeckStore.AppName(file);
         return exe is null or "startmenuexperiencehost.exe" or "shellexperiencehost.exe" or "searchhost.exe" or
-            "searchapp.exe" or "searchui.exe" or "applicationframehost.exe"
+            "searchapp.exe" or "searchui.exe" or "applicationframehost.exe" or "lockapp.exe"
             ? null : new(exe, Path.GetFileNameWithoutExtension(file));
     }
 }
@@ -50,7 +52,8 @@ internal sealed class GeuttunDeckAutoProfiles
     private readonly DispatcherTimer timer;
     private IDisposable? subscription;
     private GeuttunDeckState? layout;
-    private string? returnProfile;
+    // The app in front when the user chose a profile: it does not override that choice until another app comes forward.
+    private string? heldApp;
     private long foregroundAt;
     private bool pending;
 
@@ -91,9 +94,9 @@ internal sealed class GeuttunDeckAutoProfiles
         }
         else if (previous != null && store.ActiveProfile(previous) != store.ActiveProfile(updated))
         {
-            // Profile choices, including newly created profiles, set the next return point.
-            // Our own writes update layout before the view repaints.
-            returnProfile = null;
+            // Profile choices, including newly created profiles, set the next return point (the store clears the
+            // saved one). Our own writes update layout before the view repaints.
+            heldApp = LatestApp?.Exe;
             pending = false;
             Schedule(OwnerCheck);
         }
@@ -114,7 +117,7 @@ internal sealed class GeuttunDeckAutoProfiles
         subscription = null;
         old?.Dispose();
         layout = null;
-        returnProfile = null;
+        heldApp = null;
         pending = false;
         if (LatestApp == null) return;
         LatestApp = null;
@@ -140,6 +143,11 @@ internal sealed class GeuttunDeckAutoProfiles
         {
             LatestApp = app;
             LatestAppChanged?.Invoke();
+        }
+        if (heldApp != null)
+        {
+            if (heldApp == app.Exe) return;
+            heldApp = null;
         }
         // Our window and shell overlays leave the last eligible app available when editing ends.
         foregroundAt = Stopwatch.GetTimestamp();
@@ -182,8 +190,8 @@ internal sealed class GeuttunDeckAutoProfiles
         pending = false;
         timer.Interval = OwnerCheck;
         var active = store.ActiveProfile(displayed);
-        if (returnProfile != null && !store.Profiles(displayed).Any(profile => profile.Id == returnProfile))
-            returnProfile = null;
+        var returnProfile = displayed.AutoProfileReturnId is { } saved && store.Profiles(displayed).Any(profile => profile.Id == saved)
+            ? saved : null;
         var match = store.ProfileForApp(displayed, app.Exe);
         var target = match ?? returnProfile;
         if (target == null || target == active) return;
@@ -193,15 +201,27 @@ internal sealed class GeuttunDeckAutoProfiles
             // Respect manual changes or a pause written since this view last loaded its layout.
             var latest = store.Read();
             if (latest.AutoProfilesPaused == true || store.ActiveProfile(latest) != active ||
-                store.ProfileForApp(latest, app.Exe) != match || !store.Profiles(latest).Any(profile => profile.Id == target)) return;
+                store.ProfileForApp(latest, app.Exe) != match || latest.AutoProfileReturnId != displayed.AutoProfileReturnId ||
+                !store.Profiles(latest).Any(profile => profile.Id == target))
+            {
+                // Another window or app instance changed the file: decide again from what it holds now.
+                layout = latest;
+                if (latest.AutoProfilesPaused != true && store.ActiveProfile(latest) == active)
+                {
+                    pending = true;
+                    timer.Interval = Debounce;
+                }
+                // A profile chosen elsewhere holds like a choice made here.
+                else if (store.ActiveProfile(latest) != active) heldApp = app.Exe;
+                return;
+            }
             if (!CanUseCurrentStore())
             {
                 Disconnect();
                 return;
             }
 
-            var updated = store.SelectProfile(target);
-            returnProfile = match == null ? null : returnProfile ?? active;
+            var updated = store.SelectProfileForApp(target, match == null ? null : returnProfile ?? active);
             layout = updated;
             switched(updated, app);
         }
@@ -216,6 +236,9 @@ internal sealed class GeuttunDeckWindowsForegroundSource : IGeuttunDeckForegroun
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint DwmwaCloaked = 14;
     private const int ErrorInsufficientBuffer = 122;
+    private const uint GwOwner = 4;
+    private const int GwlExStyle = -20;
+    private const long WsExToolWindow = 0x80;
 
     public IDisposable? Watch(Action<GeuttunDeckForegroundWindow> changed)
     {
@@ -230,7 +253,9 @@ internal sealed class GeuttunDeckWindowsForegroundSource : IGeuttunDeckForegroun
         var apps = new Dictionary<string, (GeuttunDeckApp App, string ImagePath)>(StringComparer.Ordinal);
         EnumWindows((window, _) =>
         {
-            if (IsWindowVisible(window) && !IsIconic(window) &&
+            // Minimized apps are still open; owned and tool windows (palettes, overlays, popups) are not apps of their own.
+            if (IsWindowVisible(window) && GetWindow(window, GwOwner) == 0 &&
+                (GetWindowLongPtr(window, GwlExStyle) & WsExToolWindow) == 0 &&
                 (DwmGetWindowAttribute(window, DwmwaCloaked, out var cloaked, sizeof(uint)) != 0 || cloaked == 0))
             {
                 var info = ReadWindow(window);
@@ -319,7 +344,10 @@ internal sealed class GeuttunDeckWindowsForegroundSource : IGeuttunDeckForegroun
 
         private void OnEvent(nint handle, uint eventId, nint window, int objectId, int childId, uint thread, uint time)
         {
-            if (hook != 0 && hook == handle) changed(ReadWindow(window));
+            if (hook == 0 || hook != handle) return;
+            // An exception cannot cross this native callback: it would end the process. Skip the event instead.
+            try { changed(ReadWindow(window)); }
+            catch (Exception error) when (error is not (OutOfMemoryException or StackOverflowException)) { }
         }
 
         public void Dispose()
@@ -341,7 +369,8 @@ internal sealed class GeuttunDeckWindowsForegroundSource : IGeuttunDeckForegroun
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
-    [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern long GetWindowLongPtr(nint window, int index);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, nint data);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint parent, WindowCallback callback, nint data);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);

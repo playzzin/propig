@@ -79,6 +79,7 @@ internal sealed partial class GeuttunDeckStore
         state.Pages = next.Pages!;
         profiles[index] = next with {ActivePageId = null, Pages = null};
         state.ActiveProfileId = next.Id;
+        state.AutoProfileReturnId = null;
     }
 
     internal GeuttunDeckState SelectProfile(string id)
@@ -91,6 +92,20 @@ internal sealed partial class GeuttunDeckStore
             Activate(state, ProfileIndex(state, id));
             changed = true;
         }, () => changed, snapshotWhileEditing: false);
+    }
+
+    // Switch for the app in front. returnProfile is where an unconnected app goes back to (null after returning).
+    internal GeuttunDeckState SelectProfileForApp(string id, string? returnProfile)
+    {
+        bool changed = false;
+        return displayed = Load(state =>
+        {
+            if (id == ActiveProfile(state)) return;
+            PrepareProfiles(state);
+            Activate(state, ProfileIndex(state, id));
+            state.AutoProfileReturnId = returnProfile;
+            changed = true;
+        }, () => changed, snapshotWhileEditing: false, keepProfileHistory: true);
     }
 
     internal GeuttunDeckState AddProfile(string name) => AddOrDuplicateProfile(null, name);

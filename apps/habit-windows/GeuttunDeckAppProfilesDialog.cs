@@ -80,7 +80,8 @@ internal static class GeuttunDeckAppProfilesDialog
 
         void ShowError(string message)
         {
-            if (error.Text == message) return;
+            // The same failure again is announced again, so a repeated save attempt is not met with silence.
+            if (error.Text == message && message.Length == 0) return;
             error.Text = message;
             error.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (message.Length > 0)
