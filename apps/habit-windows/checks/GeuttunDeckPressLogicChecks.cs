@@ -78,7 +78,7 @@ internal static class GeuttunDeckPressLogicChecks
         var destination = store.AddPage("소환 완료").ActivePageId;
         store.SetKey(home, 0, new GeuttunDeckKey("소환 연속 동작", "sequence", "", "#42566A", "note")
         {
-            Steps = new([new("widget", "calendar"), new("page", destination, 600)])
+            Steps = new([new("widget", "clock"), new("page", destination, 600)])
         });
 
         var work = ProPigWindow.WidgetMonitors().First(monitor => monitor.Primary).WorkPixels;
@@ -102,8 +102,8 @@ internal static class GeuttunDeckPressLogicChecks
             Check(AutomationProperties.GetName(key).Contains("소환 연속 동작", StringComparison.Ordinal),
                 "The visit displays the sequence on its starting page.");
             Click(key);
-            var calendar = FindWindow(GeuttunDeckStore.WidgetTargets["calendar"])
-                ?? throw new InvalidOperationException("The first step did not open the calendar.");
+            var calendar = FindWindow(GeuttunDeckStore.WidgetTargets["clock"])
+                ?? throw new InvalidOperationException("The first step did not open the clock.");
             SetActiveWindow(new WindowInteropHelper(calendar).Handle);
             Pump();
             Check(!window.IsActive && window.IsVisible && view.IsSequenceRunning && store.Read().ActivePageId == home,
@@ -132,7 +132,7 @@ internal static class GeuttunDeckPressLogicChecks
     private sealed class DeckFixture : IDisposable
     {
         private const string Failure = "검사 대상이 닫혔습니다.";
-        private static readonly GeuttunDeckKey Base = new("검사 키", "widget", "memo", "#42566A", "note");
+        private static readonly GeuttunDeckKey Base = new("검사 키", "widget", "memo-workspace", "#42566A", "note");
 
         private readonly ManualClock clock = new();
         private readonly GeuttunDeckStore store;
@@ -161,7 +161,7 @@ internal static class GeuttunDeckPressLogicChecks
                 OpenWidgetOnMonitor = (target, _, _) =>
                 {
                     Record(target);
-                    return target == "todo" && failTodo ? "! " + Failure : "✓ 위젯을 열었습니다.";
+                    return target == "todo-planner" && failTodo ? "! " + Failure : "✓ 위젯을 열었습니다.";
                 },
                 ToggleAudio = (target, current) =>
                 {
@@ -189,10 +189,10 @@ internal static class GeuttunDeckPressLogicChecks
             store.SetKey(home, 0, Base with { Hold = new("audio", "speaker") });
             store.SetKey(home, 1, Base with { Target = "clock", Double = new("audio", "mic") });
             store.SetKey(home, 2, Base);
-            store.SetKey(home, 3, Sequence("작업 순서", new("widget", "memo", 100), new("page", next, 200),
-                new("next-page", ""), new("widget", "todo", 300), new("previous-page", "", 100), new("layouts", "")));
-            store.SetKey(home, 4, Sequence("중단 검사", new("widget", "memo"), new("widget", "todo", 600)));
-            store.SetKey(home, 5, Sequence("실패 검사", new("widget", "memo"), new("widget", "todo"), new("layouts", "")));
+            store.SetKey(home, 3, Sequence("작업 순서", new("widget", "memo-workspace", 100), new("page", next, 200),
+                new("next-page", ""), new("widget", "todo-planner", 300), new("previous-page", "", 100), new("layouts", "")));
+            store.SetKey(home, 4, Sequence("중단 검사", new("widget", "memo-workspace"), new("widget", "todo-planner", 600)));
+            store.SetKey(home, 5, Sequence("실패 검사", new("widget", "memo-workspace"), new("widget", "todo-planner"), new("layouts", "")));
             store.SetKey(home, 6, Base with { Hold = new("audio", "speaker"), Double = new("audio", "mic") });
             store.SetKey(home, 7, Sequence("실행 중 중단", new("web", "https://example.test/fixture"), new("layouts", "")));
             store.SetKey(home, 8, Base with { Hold = new("hotkey", "Enter") });
@@ -262,23 +262,23 @@ internal static class GeuttunDeckPressLogicChecks
             Advance(hold - 1);
             MouseUp(0);
             Advance(1);
-            Calls("memo");
+            Calls("memo-workspace");
             Check(view.HandleSlotPressKey(0, Key.Enter, ModifierKeys.Shift, repeat: false) &&
                 view.HandleSlotPressKey(0, Key.Enter, ModifierKeys.Shift, repeat: true), "Shift+Enter is a non-repeating hold gesture.");
-            Calls("memo");
+            Calls("memo-workspace");
             view.HandleSlotPressKeyUp(0, Key.Enter, ModifierKeys.Shift);
-            Calls("memo");
+            Calls("memo-workspace");
             view.HandleSlotPressKeyUp(0, Key.LeftShift, ModifierKeys.None);
-            Calls("memo", "speaker");
+            Calls("memo-workspace", "speaker");
 
             var touch = new FixtureTouch(Slot(0));
             Check(touch.Down(), "The held key captures touch on the input route.");
             Advance(hold - 1);
-            Calls("memo", "speaker");
+            Calls("memo-workspace", "speaker");
             Advance(1);
-            Calls("memo", "speaker", "speaker");
+            Calls("memo-workspace", "speaker", "speaker");
             touch.Up();
-            Calls("memo", "speaker", "speaker");
+            Calls("memo-workspace", "speaker", "speaker");
 
             calls.Clear();
             Tap(1);
@@ -331,11 +331,11 @@ internal static class GeuttunDeckPressLogicChecks
 
             calls.Clear();
             Tap(2);
-            Calls("memo");
+            Calls("memo-workspace");
             Tap(2);
-            Calls("memo", "memo");
+            Calls("memo-workspace", "memo-workspace");
             Advance(hold + twice);
-            Calls("memo", "memo");
+            Calls("memo-workspace", "memo-workspace");
 
             calls.Clear();
             Tap(1);
@@ -392,9 +392,9 @@ internal static class GeuttunDeckPressLogicChecks
             MouseDown(2);
             Calls("clock");
             MouseUp(2);
-            Calls("clock", "memo");
+            Calls("clock", "memo-workspace");
             Advance((int)GeuttunDeckView.DoublePressWindow.TotalMilliseconds);
-            Calls("clock", "memo");
+            Calls("clock", "memo-workspace");
 
             calls.Clear();
             openWeb = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -455,7 +455,7 @@ internal static class GeuttunDeckPressLogicChecks
             Advance(99);
             Calls();
             Advance(1);
-            Calls("memo");
+            Calls("memo-workspace");
             Check(status.Text.Contains("2/6 작업 페이지", StringComparison.Ordinal), "Progress names the upcoming step.");
             Advance(199);
             Check(store.Read().ActivePageId == home, "A page step waits its own delay.");
@@ -463,13 +463,13 @@ internal static class GeuttunDeckPressLogicChecks
             Check(store.Read().ActivePageId == last && status.Text.Contains("4/6", StringComparison.Ordinal),
                 "Explicit page and next page steps run from the current page while the source stays guarded.");
             Advance(299);
-            Calls("memo");
+            Calls("memo-workspace");
             Advance(1);
-            Calls("memo", "todo");
+            Calls("memo-workspace", "todo-planner");
             Advance(99);
             Check(store.Read().ActivePageId == last, "Previous page also waits.");
             Advance(1);
-            Calls("memo", "todo", "layouts");
+            Calls("memo-workspace", "todo-planner", "layouts");
             Check(calls.Select(call => call.Time - started).SequenceEqual([100L, 600L, 700L]) &&
                 store.Read().ActivePageId == next &&
                 ((ComboBox)view.FindName("Pages")).SelectedItem is ComboBoxItem { Tag: string shown } && shown == next &&
@@ -483,8 +483,8 @@ internal static class GeuttunDeckPressLogicChecks
             calls.Clear();
             failTodo = true;
             Click(Slot(5));
-            Calls("memo", "todo");
-            Check(status.Text.Contains($"2/3단계 ‘{GeuttunDeckStore.WidgetTargets["todo"]}’에서 멈췄습니다", StringComparison.Ordinal) &&
+            Calls("memo-workspace", "todo-planner");
+            Check(status.Text.Contains($"2/3단계 ‘{GeuttunDeckStore.WidgetTargets["todo-planner"]}’에서 멈췄습니다", StringComparison.Ordinal) &&
                 status.Text.Contains(Failure, StringComparison.Ordinal) && GeuttunDeckView.GetKeyFeedback(Slot(5)) == "warning",
                 $"Failure stops the sequence at the failing step with its reason: '{status.Text}'.");
             failTodo = false;
@@ -493,20 +493,20 @@ internal static class GeuttunDeckPressLogicChecks
             {
                 calls.Clear();
                 Click(Slot(4));
-                Calls("memo");
+                Calls("memo-workspace");
                 Check(status.Text.Contains("2/2", StringComparison.Ordinal), "The second step is waiting.");
             }
             void Canceled()
             {
                 Advance(1000);
-                Calls("memo");
+                Calls("memo-workspace");
             }
 
             StartWaiting();
             MouseDown(4);
             Canceled();
             MouseUp(4);
-            Calls("memo");
+            Calls("memo-workspace");
 
             StartWaiting();
             Check(Down(Slot(4), Key.Escape), "The view handles Esc during a sequence.");
@@ -605,7 +605,7 @@ internal static class GeuttunDeckPressLogicChecks
             Pump();
             Slot(4).Focus();
             Click(Slot(4));
-            Calls("memo");
+            Calls("memo-workspace");
             Check(status.Text.Contains("2/2", StringComparison.Ordinal), "The sequence shows progress before opening the editor.");
 
             Exception? error = null;
@@ -627,7 +627,7 @@ internal static class GeuttunDeckPressLogicChecks
             Check(checkedEditor && status.Text == "! 연속 동작: 중단했습니다.",
                 "Closing the editor leaves the sequence cancellation status in place.");
             Advance(1000);
-            Calls("memo");
+            Calls("memo-workspace");
             host.Width = 1020;
             Pump();
             Console.WriteLine("PASS XL editor cancellation: F2 replaces stale sequence progress and stops remaining steps.");
@@ -662,7 +662,7 @@ internal static class GeuttunDeckPressLogicChecks
             Choose(Field<ComboBox>("길게 누르면 · 음소거 대상"), "mic");
             Choose(twice, "previous-page");
             Choose(Field<ComboBox>("단계 동작"), "widget");
-            Choose(Field<ComboBox>("1단계 · 위젯"), "todo");
+            Choose(Field<ComboBox>("1단계 · 위젯"), "todo-planner");
             Field<Slider>("실행 전 대기 시간(초)").Value = .3;
             Click(Field<Button>("단계 추가"));
             Choose(Field<ComboBox>("단계 동작"), "page");
@@ -687,7 +687,7 @@ internal static class GeuttunDeckPressLogicChecks
             var saved = KeyAt(12);
             Check(saved is { Action: "sequence" } && saved.Hold == new GeuttunDeckStep("audio", "mic") &&
                 saved.Double == new GeuttunDeckStep("previous-page", "") && saved.Steps == new GeuttunDeckSteps(
-                    [new("page", next, 1200), new("widget", "todo", 300)]) &&
+                    [new("page", next, 1200), new("widget", "todo-planner", 300)]) &&
                 store.HistoryLabel(store.Read()) == "‘연속 동작’ 연속 동작 편집", "The inspector saves the entire draft in one labeled edit.");
             var afterUndo = store.ApplyHistory(redo: false, store.Read())?.State ?? throw new InvalidOperationException("Missing sequence edit history.");
             Check(!afterUndo.Pages.Single(page => page.Id == home).Keys.ContainsKey(12), "One undo removes all parts of the edited key.");

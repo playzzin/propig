@@ -74,7 +74,7 @@ internal static class GeuttunDeckCatalogDragChecks
         store.SelectPage(page);
         var original = new GeuttunDeckKey("내 연속 동작", "sequence", "", "#40586A", "globe",
             Hold: new("audio", "speaker"), Double: new("audio", "mic"),
-            Steps: new([new("widget", "clock"), new("widget", "memo", 300)]));
+            Steps: new([new("widget", "clock"), new("widget", "memo-workspace", 300)]));
         store.SetKey(page, 15, original);
         store.SetKey(page, 7, original);
         var outside = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
