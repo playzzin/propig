@@ -172,7 +172,7 @@ export function SponsorshipBoard({ step }: { step: number }) {
     <div className={styles.boardBody}>
       <div className={styles.sponsorGrid}>
         <div className={styles.donut}>
-          <svg viewBox="0 0 120 120" role="img" aria-label="후원금 사용 비율: 식대 40%, 담배값 26%, 생활비 22%, 기타 12%">
+          <svg viewBox="0 0 120 120" role="img" aria-label="후원금 사용 비율: 식대 90%, 담배값 5%, 생활비 3%, 기타 2%">
             <circle className={styles.donutTrack} cx="60" cy="60" r="46" pathLength={100} />
             {sponsorshipSpending.map((item, index) => (
               <circle
@@ -212,7 +212,7 @@ export function SponsorshipBoard({ step }: { step: number }) {
         <li className={styles.receiptTotal}><span>합계</span><b>{won(sponsorshipTotal)}</b></li>
       </ol>
       {step === 1 && <Pop step={step} text="+₩100,000 ♥" at={{ insetInline: 'auto 10%', insetBlock: '10% auto' }} />}
-      {step === 2 && <Pop step={step} text="식대 1위 🍙" tone="bad" at={{ insetInline: 'auto 8%', insetBlock: '6% auto' }} />}
+      {step === 2 && <Pop step={step} text="식대 90% 🍙" tone="bad" at={{ insetInline: 'auto 8%', insetBlock: '6% auto' }} />}
       <span className={styles.stamp} data-tone="pink" aria-hidden="true">다 씀</span>
       <span className={styles.flashBad} aria-hidden="true" />
     </div>
