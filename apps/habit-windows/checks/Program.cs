@@ -14,6 +14,7 @@ if (GeuttunDeckLiveFaceChecks.TryRun(args)) return;
 if (GeuttunDeckLiveRecordChecks.TryRun(args)) return;
 if (GeuttunDeckBackgroundChecks.TryRun(args)) return;
 if (GeuttunDeckKeyLogicChecks.Run(args)) return;
+if (GeuttunDeckPressLogicChecks.Run(args)) return;
 if (args is ["--xl-editor-flow" or "--xl-editor-flow-child"])
 {
     if (args[0].EndsWith("-child", StringComparison.Ordinal)) DesktopLayerChecks.RunSta(() => GeuttunDeckEditorFlowChecks.Run(true));

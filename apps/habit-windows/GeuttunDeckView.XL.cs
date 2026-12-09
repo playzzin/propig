@@ -24,6 +24,13 @@ internal sealed partial class GeuttunDeckView
     private Button? litKey;
     private bool launching;
     private int revision;
+    private const string SequenceCanceled = "! 연속 동작: 중단했습니다.";
+    private sealed record SequenceRun(PressSource Source, CancellationTokenSource Cancel)
+    {
+        internal string? Progress { get; set; }
+    }
+    private SequenceRun? sequenceRun;
+    private string? SequenceProgress => sequenceRun is { Cancel.IsCancellationRequested: false } run ? run.Progress : null;
     private int keySize = 1;
     private int wheelDelta;
     private bool wheelPages;
@@ -101,6 +108,7 @@ internal sealed partial class GeuttunDeckView
 
     private void UnloadXL()
     {
+        RefreshPressContext(unloading: true);
         SystemEvents.DisplaySettingsChanged -= ScreensChanged;
         if (liveWindow != null) liveWindow.StateChanged -= XLLiveWindowStateChanged;
         liveWindow = null;
@@ -197,47 +205,158 @@ internal sealed partial class GeuttunDeckView
         if (phase != "busy") keyLight.Start();
     }
 
-    private async Task RunXL(GeuttunDeckPage page, int slot, GeuttunDeckKey key)
+    private async Task RunXL(PressSource press, GeuttunDeckStep? step, string? variant)
     {
-        if (launching || !IsLoaded || !current() || state == null) return;
+        if (launching || !SamePressSource(press) || state == null) return;
         var generation = revision;
-        var profile = store.ActiveProfile(state);
-        var index = state.Pages.FindIndex(p => p.Id == page.Id);
-        var turn = key.Action is "next-page" or "previous-page" or "page";
-        var destination = key.Action == "page" ? key.Target : turn ? state.Pages[(index + (key.Action == "next-page" ? 1 : -1) + state.Pages.Count) % state.Pages.Count].Id : page.Id;
-        var source = buttons[slot];
-        bool SameView() => IsLoaded && current() && generation == revision && Page?.Id == page.Id &&
-            state != null && store.ActiveProfile(state) == profile && Page.Keys.GetValueOrDefault(slot) == key;
+        var key = press.Key;
+        var action = step?.Action ?? key.Action;
+        var index = state.Pages.FindIndex(page => page.Id == press.Page);
+        var turn = action is "next-page" or "previous-page" or "page";
+        var destination = action == "page" ? step?.Target ?? key.Target : turn
+            ? state.Pages[(index + (action == "next-page" ? 1 : -1) + state.Pages.Count) % state.Pages.Count].Id : press.Page;
+        var source = buttons[press.Slot];
+        bool SameView() => generation == revision && SamePressSource(press);
+        string Caption(string status, bool warning) => variant == null ? status :
+            $"{(warning ? "!" : "✓")} {variant}: {ResultDetail(status, GeuttunDeckEditor.StepName(step!, state?.Pages ?? []))}";
         launching = true;
         Light(source, "busy");
-        Say($"… {key.Title} 실행 중");
+        Say($"… {(variant == null ? "" : variant + ": ")}{key.Title} 실행 중");
         try
         {
             var monitor = Window.GetWindow(this) is { } owner ? ProPigWindow.GetMonitor(owner) : 0;
-            var status = await store.RunAsync(page.Id, slot, SameView, openWidget, key, launcher, monitor);
+            var status = await store.RunAsync(press.Page, press.Slot, SameView, openWidget, key, launcher, monitor, step);
             if (!SameView()) return;
             var latest = store.Read();
-            var sourcePage = latest.Pages.FirstOrDefault(p => p.Id == page.Id);
-            var warning = !status.StartsWith("✓", StringComparison.Ordinal);
-            if (store.ActiveProfile(latest) != profile || sourcePage?.Keys.GetValueOrDefault(slot) != key ||
-                latest.ActivePageId != (warning ? page.Id : destination))
+            var warning = !status.StartsWith('✓');
+            if (!store.SourceKeyMatches(latest, press.Profile, press.Page, press.Slot, key) ||
+                latest.ActivePageId != (warning ? press.Page : destination))
             {
-                // A second view/process changed the binding or profile. Never draw its predecessor's result here.
-                state = latest; Display(); Say(""); return;
+                state = latest;
+                Display();
+                Say("");
+                return;
             }
             if (turn && !warning) { state = latest; Display(); }
-            else Light(source, warning ? "warning" : "ok");
-            Say(status, warning);
+            if (!turn || warning || variant != null && Page?.Id == press.Page)
+                Light(source, warning ? "warning" : "ok");
+            Say(Caption(status, warning), warning);
         }
         catch (Exception error) when (ExpectedError(error) || error is System.ComponentModel.Win32Exception)
         {
-            if (SameView()) { Light(source, "warning"); Say("! " + ErrorText(error), warning: true); }
+            if (SameView())
+            {
+                Light(source, "warning");
+                Say(Caption("! " + ErrorText(error), warning: true), warning: true);
+            }
         }
         finally
         {
             launching = false;
             if (ReferenceEquals(litKey, source) && GetKeyFeedback(source) == "busy") ExtinguishKey();
         }
+    }
+
+    private bool CancelSequenceFrom(PressSource source) => sequenceRun?.Source == source && CancelSequence(announce: true);
+
+    private bool CancelSequence(bool announce = false)
+    {
+        if (sequenceRun is not { } run) return false;
+        if (!run.Cancel.IsCancellationRequested)
+        {
+            run.Cancel.Cancel();
+            if (announce)
+            {
+                ExtinguishKey();
+                Say(SequenceCanceled, warning: true);
+            }
+        }
+        return true;
+    }
+
+    private void PaintSequenceProgress()
+    {
+        if (sequenceRun is not { } run || SequenceProgress is not { } message) return;
+        if (Page?.Id == run.Source.Page) Light(buttons[run.Source.Slot], "busy");
+        Say(message);
+    }
+
+    private async Task RunSequenceXL(PressSource source)
+    {
+        if (launching || !SamePressSource(source) || source.Key.Steps is not { Count: > 0 } steps) return;
+        using var cancel = new CancellationTokenSource();
+        var run = new SequenceRun(source, cancel);
+        sequenceRun = run;
+        launching = true;
+
+        bool ViewCurrent() => !cancel.IsCancellationRequested && SamePressSource(source, requireActivePage: false);
+        var currentKey = store.WatchSourceKey(source.Profile, source.Page, source.Slot, source.Key, ViewCurrent);
+        void RequireCurrent()
+        {
+            if (!currentKey()) throw new OperationCanceledException();
+        }
+
+        var result = $"✓ 연속 동작: {steps.Count}단계를 실행했습니다.";
+        var stepNumber = 1;
+        var stepName = source.Key.Title;
+        string Failure(string reason) => $"! 연속 동작: {stepNumber}/{steps.Count}단계 ‘{stepName}’에서 멈췄습니다: {reason}";
+        try
+        {
+            var monitor = Window.GetWindow(this) is { } owner ? ProPigWindow.GetMonitor(owner) : 0;
+            for (var i = 0; i < steps.Count; i++)
+            {
+                // Give queued input a chance to cancel even when each step runs synchronously with no delay.
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                stepNumber = i + 1;
+                var step = steps[i];
+                stepName = GeuttunDeckEditor.StepName(step, state?.Pages ?? []);
+                RequireCurrent();
+                run.Progress = $"… {source.Key.Title} · {stepNumber}/{steps.Count} {stepName}";
+                PaintSequenceProgress();
+                if (step.Delay > 0) await Task.Delay(TimeSpan.FromMilliseconds(step.Delay), KeyClock, cancel.Token);
+                RequireCurrent();
+                var status = await store.RunAsync(source.Page, source.Slot, ViewCurrent, openWidget,
+                    source.Key, launcher, monitor, step, followActivePage: true);
+                RequireCurrent();
+                if (status.StartsWith('✓')) continue;
+                result = Failure(ResultDetail(status, "동작을 실행할 수 없습니다."));
+                break;
+            }
+        }
+        catch (OperationCanceledException) { result = SequenceCanceled; }
+        catch (Exception error) when (ExpectedError(error) || error is System.ComponentModel.Win32Exception)
+        {
+            result = Failure(ErrorText(error));
+        }
+        finally
+        {
+            sequenceRun = null;
+            launching = false;
+            if (litKey == buttons[source.Slot] && GetKeyFeedback(litKey) == "busy") ExtinguishKey();
+        }
+
+        if (!CanPressKeys) return;
+        WithFeedback(() =>
+        {
+            var latest = store.Read();
+            var sameKey = store.SourceKeyMatches(latest, source.Profile, source.Page, source.Slot, source.Key);
+            // Keep the running key in view while steps turn pages. Show the saved destination when the run ends.
+            if (!sameKey || latest.ActivePageId != state?.ActivePageId)
+            {
+                state = latest;
+                Display();
+            }
+            var status = sameKey ? result : SequenceCanceled;
+            var warning = status.StartsWith('!');
+            if (sameKey && Page?.Id == source.Page) Light(buttons[source.Slot], warning ? "warning" : "ok");
+            if (Feedback.Text != status) Say(status, warning);
+        });
+    }
+
+    private static string ResultDetail(string status, string fallback)
+    {
+        var detail = status.TrimStart('✓', '!', ' ');
+        return detail.Length == 0 ? fallback : detail;
     }
 
     private static string CompactTitle(GeuttunDeckKey key)

@@ -86,6 +86,7 @@ internal sealed partial class GeuttunDeckView
     {
         if (editorDialogOpen) return false;
         editorDialogOpen = true;
+        RefreshPressContext();
         FitInspector();
         try { return show(); }
         finally { editorDialogOpen = false; FitInspector(); }
@@ -109,7 +110,7 @@ internal sealed partial class GeuttunDeckView
         var slot = new GeuttunDeckEditor.EditorSlot(SlotName(index), expected, key =>
         {
             if (!IsLoaded || !current() || !editing) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
-            state = store.ApplySlotChanges(profile, pageId, [new(index, expected, key)]);
+            state = store.ApplySlotChanges(profile, pageId, [new(index, expected, key)], label: GeuttunDeckEditor.LogicEditLabel(expected, key));
         }, null);
 
         void Saved(bool advance)
