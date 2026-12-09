@@ -145,6 +145,8 @@ internal sealed partial class HabitApp
             return;
         }
         if (id == WidgetEntry.RetiredBucketId || PcWidgetWindows.IsRetiredTarget(id)) return;
+        // Device keys repeat; a press during startup is dropped rather than queued.
+        if (id.StartsWith(XLRemotePrefix, StringComparison.Ordinal)) { RunXLRemote(id); return; }
         if (!SessionRestored) { QueueStartupPanel(id); ShowMain(); return; }
         var settingsEntry = PcWidgetWindows.SettingsEntry(id);
         if ((settingsEntry ?? WidgetEntry.ById(id)) is { } entry && entry.CanOpen(firebase.Uid))
