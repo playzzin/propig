@@ -83,7 +83,8 @@ internal sealed partial class HabitApp
     {
         ApplyWidgetTheme();
         if (plan == null) return;
-        RetireXLSummon();
+        // Only a plan that places the XL needs it back home first.
+        if (plan.LocalBefore.ContainsKey(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL).Id)) RetireXLSummon();
         var wasSuspending = suspendingWidgets;
         var wasApplying = applyingSavedLayout;
         suspendingWidgets = true;

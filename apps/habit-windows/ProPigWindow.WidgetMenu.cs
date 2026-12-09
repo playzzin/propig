@@ -12,6 +12,7 @@ internal sealed partial class ProPigWindow
         nameof(IsLayoutLocked), typeof(bool), typeof(ProPigWindow), new PropertyMetadata(false));
     public static readonly DependencyProperty IsLayoutLockedProperty = IsLayoutLockedPropertyKey.DependencyProperty;
     public bool IsLayoutLocked => (bool)GetValue(IsLayoutLockedProperty);
+    internal event Action<ProPigWindow>? SizeMoveStarted;
 
     internal void AddWidgetMenu(WidgetEntry entry, Action manage, Action<WidgetSettingsTab> configure, Action pin,
         Action toggleLock, Action<Size> resize, Func<IEnumerable<Window>> peers, Action movedOrResized)
@@ -70,7 +71,8 @@ internal sealed partial class ProPigWindow
         {
             sizes.IsEnabled = !IsLayoutLocked;
             layoutLock.Header = IsLayoutLocked ? "잠금 풀기" : "위치 잠금";
-            alwaysOnTop.IsChecked = Topmost;
+            // A summoned XL is temporarily topmost. The menu shows the saved preference.
+            alwaysOnTop.IsChecked = presentation?.Window is { } saved ? saved.AlwaysOnTop : Topmost;
             collapse.Header = IsWidgetCollapsed ? "창 펼치기" : "창 접기";
         };
         context.Closed += (_, _) =>
@@ -100,6 +102,7 @@ internal sealed partial class ProPigWindow
                     handled = true;
                 }
                 if (message is wmCancelMode or wmExitSizeMove or 0x0215 /* WM_CAPTURECHANGED */) guides.Hide();
+                if (message == 0x0231 /* WM_ENTERSIZEMOVE */) SizeMoveStarted?.Invoke(this);
                 if (message == wmExitSizeMove) movedOrResized();
                 if (message == wmMoving && !IsLayoutLocked && SnapMovingWidget(position, peers(), guides))
                 {

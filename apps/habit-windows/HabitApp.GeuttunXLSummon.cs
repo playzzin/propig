@@ -12,6 +12,9 @@ internal sealed partial class HabitApp
 {
     private GeuttunXLSummonHotkey? xlSummonHotkey;
     private XLSummon? xlSummon;
+    // A visit to a closed XL that had to stay open for an editor while the app rearranged windows.
+    // It is not part of the saved arrangement until the user opens the XL directly.
+    private ProPigWindow? lingeringVisit;
 
     private sealed class XLSummon(ProPigWindow window, bool opened)
     {
@@ -20,6 +23,7 @@ internal sealed partial class HabitApp
         internal WidgetGeometry? Home;
         internal bool WasVisible, WasMinimized, WasMaximized, WasCollapsed, WasGroupHidden, WasFolded;
         internal Rect Placed;
+        internal string? Account;
         internal bool Moving, Ending, KeepPosition;
     }
 
@@ -52,8 +56,8 @@ internal sealed partial class HabitApp
         if (exiting || suspendingWidgets || applyingSavedLayout || !SessionRestored || editingLayout || ActiveCleanupPending()) return;
         if (xlSummon is { } active)
         {
-            // An editor draft or a key's confirmation keeps the visit. Bring it forward instead of closing it.
-            if (HoldsDraft(active.Window)) { RevealStartWindow(active.Window); return; }
+            // An editor draft, key edit mode or a key's confirmation keeps the visit. Bring it forward instead of closing it.
+            if (HoldsDraft(active.Window) || DeckView(active.Window)?.IsEditing == true) { RevealStartWindow(active.Window); return; }
             var wasFront = active.Window.IsVisible && active.Window.IsActive;
             EndXLSummon(restore: true);
             if (wasFront) return;
@@ -79,8 +83,10 @@ internal sealed partial class HabitApp
             Home = WidgetGeometry.Read(window), WasVisible = !opened && window.IsVisible,
             WasMinimized = window.WindowState == WindowState.Minimized, WasMaximized = window.WidgetWasMaximized,
             WasCollapsed = window.IsWidgetCollapsed, WasGroupHidden = groupHiddenWidgets.Contains(window),
-            WasFolded = foldedTogether.Contains(window), Moving = true
+            WasFolded = foldedTogether.Contains(window), Moving = true, Account = firebase.Uid
         };
+        // A window minimized from maximized reports Minimized; Windows still remembers to restore it maximized.
+        if (summon.WasMinimized && RestoresMaximized(window)) summon.WasMaximized = true;
         xlSummon = summon;
         try
         {
@@ -90,12 +96,13 @@ internal sealed partial class HabitApp
             if (window.WindowState != WindowState.Normal) window.WindowState = WindowState.Normal;
             MoveBesidePointer(window, pointer);
             window.SummonTopmost = true;
-            summon.Placed = window.WidgetBounds;
+            summon.Placed = ProPigWindow.WidgetScreenBounds(window);
         }
         finally { summon.Moving = false; }
         window.Deactivated += SummonDeactivated;
         window.KeyDown += SummonKeyDown;
         window.Closed += SummonClosed;
+        window.SizeMoveStarted += SummonSizeMoveStarted;
         RevealStartWindow(window);
     }
 
@@ -129,16 +136,45 @@ internal sealed partial class HabitApp
         window.MoveToWidgetMonitor(monitor, bounds);
     }
 
-    // Called when Windows ends a user move or resize of a widget window.
+    // Windows starts a user move or resize. Compare against this, so a size picked from the widget
+    // menu during the visit and a later caption click are not mistaken for a drag.
+    private void SummonSizeMoveStarted(ProPigWindow window)
+    {
+        if (IsSummoned(window)) xlSummon!.Placed = ProPigWindow.WidgetScreenBounds(window);
+    }
+
+    // Called when Windows ends a user move or resize of a widget window. Bounds are physical pixels.
     private void SummonMovedOrResized(ProPigWindow window)
     {
         if (!IsSummoned(window) || xlSummon!.Moving) return;
-        var now = window.WidgetBounds;
-        var placed = xlSummon.Placed;
-        // A click on the caption also ends a size-move loop. Only a real change becomes the new home.
-        if (Math.Abs(now.Left - placed.Left) < 1 && Math.Abs(now.Top - placed.Top) < 1 &&
-            Math.Abs(now.Width - placed.Width) < 1 && Math.Abs(now.Height - placed.Height) < 1) return;
+        if (ProPigWindow.WidgetScreenBounds(window) == xlSummon.Placed) return;
         EndXLSummon(restore: false);
+    }
+
+    private static bool RestoresMaximized(ProPigWindow window)
+    {
+        var placement = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
+        var handle = new WindowInteropHelper(window).Handle;
+        return handle != 0 && GetWindowPlacement(handle, ref placement) && (placement.Flags & 2) != 0; // WPF_RESTORETOMAXIMIZED
+    }
+
+    // Show All during a visit makes the XL part of the shown desktop again.
+    private void ShowingHiddenWidgets()
+    {
+        if (xlSummon is { Ending: false, WasGroupHidden: true } summon) { summon.WasGroupHidden = false; summon.WasVisible = true; }
+    }
+
+    private bool IsLingeringVisit(ProPigWindow window) => lingeringVisit == window;
+
+    private void PromoteLingeringVisit()
+    {
+        if (lingeringVisit is not { } window) return;
+        lingeringVisit = null;
+        if (window.IsLoaded && WidgetWindow(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL)) == window)
+        {
+            changedActive[(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL), firebase.Uid)] = true;
+            FlushPlacement();
+        }
     }
 
     private void SummonDeactivated(object? sender, EventArgs e)
@@ -147,7 +183,8 @@ internal sealed partial class HabitApp
         // Owned editors and key confirmations take focus from the XL. Keep the visit while they are in use.
         window.Dispatcher.BeginInvoke(() =>
         {
-            if (!IsSummoned(window) || window.IsActive || HoldsDraft(window)) return;
+            // Key edit mode (for example the second click of a key swap) also keeps the visit.
+            if (!IsSummoned(window) || window.IsActive || HoldsDraft(window) || DeckView(window)?.IsEditing == true) return;
             EndXLSummon(restore: true);
         }, System.Windows.Threading.DispatcherPriority.Input);
     }
@@ -169,6 +206,7 @@ internal sealed partial class HabitApp
         summon.Window.Deactivated -= SummonDeactivated;
         summon.Window.KeyDown -= SummonKeyDown;
         summon.Window.Closed -= SummonClosed;
+        summon.Window.SizeMoveStarted -= SummonSizeMoveStarted;
         if (xlSummon == summon) xlSummon = null;
     }
 
@@ -176,7 +214,10 @@ internal sealed partial class HabitApp
     // leave it visible. keepOpen: an explicit request turns a visit to a closed XL into a normal open.
     private void SettleXLSummon(bool keepOpen)
     {
+        if (keepOpen) PromoteLingeringVisit();
         if (xlSummon is not { Ending: false } summon) return;
+        // A visit from another account (revoked or switched meanwhile) is never promoted to this one.
+        if (summon.Account != firebase.Uid) { EndXLSummon(restore: true); return; }
         summon.Ending = true;
         var window = summon.Window;
         try
@@ -186,6 +227,11 @@ internal sealed partial class HabitApp
             if (!summon.Opened && summon.Home is { } home) ReturnHome(window, home, summon.WasMaximized);
             else if (summon.Opened && trackedPlacements.GetValueOrDefault(window)?.Observed is { } saved) ReturnHome(window, saved, false);
             if (summon.Opened && keepOpen) changedActive[(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL), firebase.Uid)] = true;
+            else if (summon.Opened)
+            {
+                lingeringVisit = window;
+                window.Closed += (_, _) => { if (lingeringVisit == window) lingeringVisit = null; };
+            }
         }
         finally
         {
@@ -259,5 +305,12 @@ internal sealed partial class HabitApp
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
+    [StructLayout(LayoutKind.Sequential)] private struct WindowPlacement
+    {
+        public int Length, Flags, ShowCommand;
+        public NativePoint MinPosition, MaxPosition;
+        public int Left, Top, Right, Bottom;
+    }
+    [DllImport("user32.dll")] private static extern bool GetWindowPlacement(nint window, ref WindowPlacement placement);
     [DllImport("user32.dll")] private static extern nint MonitorFromPoint(NativePoint point, uint flags);
 }

@@ -183,7 +183,7 @@ internal sealed partial class HabitApp
         var windows = new Dictionary<string, WidgetPresetPlacement>(StringComparer.Ordinal);
         foreach (var entry in WidgetEntry.All)
         {
-            if (WidgetWindow(entry) is not ProPigWindow window) continue;
+            if (WidgetWindow(entry) is not ProPigWindow window || IsLingeringVisit(window)) continue;
             WidgetGeometry? visitHome = null;
             if (SummonHome(window, out visitHome, out var notArranged) && notArranged) continue;
             if ((visitHome ?? WidgetGeometry.Read(window)) is not { } geometry)
