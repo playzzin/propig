@@ -253,9 +253,9 @@ internal static class GeuttunDeckEditor
         restore = Command("기본 아이콘 사용", () => { image = null; ShowIcon(); });
         var pickImage = Command("이미지 선택…", () =>
         {
-            var files = new OpenFileDialog { Title = "키 아이콘 이미지 선택", Filter = "PNG 또는 JPEG 이미지|*.png;*.jpg;*.jpeg", CheckFileExists = true };
+            var files = new OpenFileDialog { Title = "키 아이콘 이미지 선택", Filter = pages == null ? "PNG 또는 JPEG 이미지|*.png;*.jpg;*.jpeg" : "키 이미지|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.ico", CheckFileExists = true };
             if (files.ShowDialog(window) != true) return;
-            TrySave(() => { image = GeuttunDeckArtwork.Import(files.FileName); ShowIcon(); error.Text = ""; }, error);
+            TrySave(() => { image = GeuttunDeckArtwork.Import(files.FileName, legacyFormats: pages != null); ShowIcon(); error.Text = ""; }, error);
         });
         pictureButtons.Children.Add(pickImage);
         pictureButtons.Children.Add(restore);

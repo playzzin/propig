@@ -12,13 +12,54 @@ internal static class GeuttunDeckLegacyProfileChecks
         var thread = new Thread(() =>
         {
             var test = Directory.CreateTempSubdirectory("propig-xl-legacy-fixture-");
-            try { Check(test.FullName); }
+            try { Check(test.FullName); CheckLegacyPictures(test.FullName); }
             catch (Exception ex) { error = ex; }
             finally { test.Delete(recursive: true); }
         });
         thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
         if (error != null) throw new InvalidOperationException("XL legacy fixture failed.", error);
         Console.WriteLine("PASS selected offline XL profile import, editable inactive plugins, shortcuts, thumbnails, validation and source preservation.");
+    }
+
+    private static void CheckLegacyPictures(string test)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(test, "art.sdProfile")).FullName;
+        var images = Directory.CreateDirectory(Path.Combine(root, "Images")).FullName;
+        var actions = new Dictionary<string, object>();
+        void Add(int slot, string name, string site = "example.invalid") => actions[$"{slot},0"] = new
+        {
+            UUID = "com.hotspot.streamdock.system.website", Settings = new { path = "https://" + site + "/", openInBrowser = true },
+            States = new[] { new {Title = "이미지", Image = name} }
+        };
+        int index = 0;
+        foreach (var (brand, host) in new[] { ("google", "www.google.com"), ("youtube", "www.youtube.com"), ("propig", "propig-63524.web.app") })
+        {
+            using var original = typeof(GeuttunDeckLegacyProfileChecks).Assembly.GetManifestResourceStream("DeckFixture." + brand + ".gif")!;
+            using (var target = File.Create(Path.Combine(images, brand + ".gif"))) original.CopyTo(target);
+            Add(index++, brand + ".gif", host);
+        }
+        var gif = new GifBitmapEncoder();
+        BitmapFrame Face(byte r, byte g) => BitmapFrame.Create(BitmapSource.Create(1, 1, 96, 96, PixelFormats.Rgb24, null, new byte[] {r,g,0}, 3));
+        gif.Frames.Add(Face(255, 0)); gif.Frames.Add(Face(0, 255));
+        using (var target = File.Create(Path.Combine(images, "my.gif"))) gif.Save(target);
+        var bmp = new BmpBitmapEncoder(); bmp.Frames.Add(Face(255, 0));
+        using (var target = File.Create(Path.Combine(images, "my.bmp"))) bmp.Save(target);
+        using (var target = File.Create(Path.Combine(images, "my.ico"))) System.Drawing.SystemIcons.Application.Save(target);
+        Add(3, "my.gif", "google.com"); Add(4, "my.bmp"); Add(5, "my.ico"); Add(6, "google.gif");
+        Write(Path.Combine(root, "manifest.json"), new {DeviceUUID = "XL", Actions = actions});
+        var keys = GeuttunDeckLegacyProfile.Read(root).Pages[0].Keys;
+        Require(Enumerable.Range(0, 3).All(i => keys[i].Image == null && GeuttunDeckBrandFace.Brand(keys[i]) != null),
+            "The distributed GIFs map to native animations only on the matching web hosts.");
+        Require(Enumerable.Range(3, 4).All(i => GeuttunDeckArtwork.IsThumbnail(keys[i].Image)), "GIF, BMP and ICO survive import; own artwork takes priority.");
+        var first = new FormatConvertedBitmap(GeuttunDeckArtwork.Preview(keys[3].Image), PixelFormats.Rgb24, null, 0);
+        var rgb = new byte[3]; first.CopyPixels(rgb, 3, 0);
+        Require(rgb[0] > 220 && rgb[1] < 30, "Animated custom GIFs preserve their first frame as a static face.");
+        var later = new GeuttunDeckStore(test, "picture-copy", GeuttunDeckKind.XL);
+        var data = GeuttunDeckLegacyProfile.Read(root);
+        later.AddImportedProfile(data.Name, data.Pages, data.ActivePageId);
+        var saved = later.Read(); Require(saved.Pages[0].Keys[5].Image == keys[5].Image, "Copied ICO remains embedded.");
+        using var invalid = new MemoryStream(new byte[] {0,0,1,0,200,0,0,0});
+        try { GeuttunDeckArtwork.Import(invalid, legacyFormats: true); throw new Exception("Truncated ICO accepted."); } catch (InvalidDataException) { }
     }
 
     private static void Check(string test)

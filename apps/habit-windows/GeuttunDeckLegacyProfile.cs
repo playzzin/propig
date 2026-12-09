@@ -124,7 +124,6 @@ internal static class GeuttunDeckLegacyProfile
             ? states[index >= 0 && index < states.GetArrayLength() ? index : 0] : default;
         var uuid = Text(action, "UUID");
         var codex = uuid?.StartsWith(CodexPrefix, StringComparison.Ordinal) == true ? CodexFaces.Value.GetValueOrDefault(uuid) : null;
-        var image = ReadImage(Text(state, "Image"), root, folder, budget) ?? codex?.Art.Value;
         string? color = Text(state, "BackgroundColor") ?? Text(action, "BackgroundColor") ?? codex?.Accent ?? Text(state, "Color");
         if (color is not {Length: 7} || color[0] != '#' || !color.Skip(1).All(char.IsAsciiHexDigit)) color = "#25413D";
         var settings = Field(action, "Settings");
@@ -172,7 +171,9 @@ internal static class GeuttunDeckLegacyProfile
             : uuid?.StartsWith(GitHubPrefix, StringComparison.Ordinal) == true ? "GitHub · " + uuid[GitHubPrefix.Length..] : null;
         var title = Label(new[] {Text(state, "Title"), hint, codex?.Caption, Text(action, "Name"), fallback}.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)),
             $"키 {slot + 1}", PcDockLayout.LabelLimit);
-        return new(title, kind, target, color.ToUpperInvariant(), icon, image);
+        var key = new GeuttunDeckKey(title, kind, target, color.ToUpperInvariant(), icon);
+        var image = ReadImage(Text(state, "Image"), root, folder, budget, GeuttunDeckBrandFace.Brand(key));
+        return key with { Image = image == "" ? null : image ?? codex?.Art.Value };
     }
 
     private static bool HasArguments(JsonElement settings)
@@ -192,29 +193,31 @@ internal static class GeuttunDeckLegacyProfile
             (profile.ValueKind == JsonValueKind.Undefined || profile.ValueKind == JsonValueKind.String && (profile.GetString() == "" || IdOrNull(profile.GetString()) == root));
     }
 
-    private static string? ReadImage(string? image, string root, string folder, Budget budget)
+    private static string? ReadImage(string? image, string root, string folder, Budget budget, string? brand)
     {
         if (image is not {Length: > 0 and <= 160} || image is "." or ".." ||
             !image.All(c => char.IsLetterOrDigit(c) || c is ' ' or '_' or '.' or '-') ||
-            Path.GetExtension(image).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg") || IsReserved(image)) return null;
+            !GeuttunDeckArtwork.CanImportExtension(Path.GetExtension(image), legacyFormats: true) || IsReserved(image)) return null;
         foreach (var location in folder == root ? new[] {folder} : new[] {folder, root})
         {
             var candidate = Path.Combine(location, "Images", image);
-            if (budget.Images.TryGetValue(candidate, out var known))
+            string cacheKey = candidate + "\0" + brand;
+            if (budget.Images.TryGetValue(cacheKey, out var known))
             {
                 if (known != null) return known;
                 continue;
             }
             FileStream file;
             try { file = OpenChecked(candidate); }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { budget.Images[candidate] = null; continue; }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { budget.Images[cacheKey] = null; continue; }
             using (file)
             {
                 if (file.Length is < 1 or > ImageLimit || (budget.ImageBytes += file.Length) > TotalImageLimit)
                     throw Bad("프로필의 이미지 용량을 초과했습니다.");
-                try { budget.Images[candidate] = GeuttunDeckArtwork.Import(file); }
-                catch (InvalidDataException) { budget.Images[candidate] = null; continue; }
-                return budget.Images[candidate];
+                try { budget.Images[cacheKey] = Path.GetExtension(image).Equals(".gif", StringComparison.OrdinalIgnoreCase) &&
+                    GeuttunDeckArtwork.IsBundledGif(file, brand) ? "" : GeuttunDeckArtwork.Import(file, legacyFormats: true); }
+                catch (InvalidDataException) { budget.Images[cacheKey] = null; continue; }
+                return budget.Images[cacheKey];
             }
         }
         return null;
