@@ -184,7 +184,9 @@ internal sealed partial class HabitApp
         foreach (var entry in WidgetEntry.All)
         {
             if (WidgetWindow(entry) is not ProPigWindow window) continue;
-            if (WidgetGeometry.Read(window) is not { } geometry)
+            WidgetGeometry? visitHome = null;
+            if (SummonHome(window, out visitHome, out var notArranged) && notArranged) continue;
+            if ((visitHome ?? WidgetGeometry.Read(window)) is not { } geometry)
                 throw new LayoutActionException("열린 위젯의 위치를 읽지 못했습니다. 창을 표시한 후 다시 시도해 주세요.");
             var bounds = geometry.Bounds;
             windows.Add(entry.Id, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height, geometry.Monitor,
@@ -195,6 +197,7 @@ internal sealed partial class HabitApp
 
     private void ApplySavedLayout(string? uid, string name)
     {
+        RetireXLSummon();
         if (groupHiddenWidgets.Count != 0) throw new LayoutActionException(ShowHiddenBeforeApplying);
         foreach (var window in trackedPlacements.Keys) RememberBounds(window);
         if (!FlushPlacement()) throw new LayoutActionException("현재 배치를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");

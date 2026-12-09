@@ -83,6 +83,7 @@ internal sealed partial class HabitApp
     {
         ApplyWidgetTheme();
         if (plan == null) return;
+        RetireXLSummon();
         var wasSuspending = suspendingWidgets;
         var wasApplying = applyingSavedLayout;
         suspendingWidgets = true;

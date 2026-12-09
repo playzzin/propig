@@ -97,6 +97,7 @@ internal static class XLStartScreenChecks
 internal static partial class WidgetSessionChecks
 {
     [DllImport("user32.dll", EntryPoint = "GetActiveWindow")] private static extern nint XLActiveOnThread();
+    [DllImport("user32.dll")] private static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
 
     internal static void ExerciseXLStart(string directory, string phase)
     {
@@ -247,6 +248,24 @@ internal static partial class WidgetSessionChecks
             Check(XL()==null && !OpenFor(null),"Ending a visit to a closed XL must close it again without changing the saved list.");
             await Task.Delay(700);
             Check(Saved()==saved,"Opening and closing a summoned XL must preserve its saved placement.");
+
+            controller.ToggleXLSummon(middle);
+            Check(XL() is {IsVisible:true} && !OpenFor(null),"A second visit to the closed XL must again be temporary.");
+            await SendManual();
+            var kept = XL();
+            Check(kept is {IsVisible:true} && !kept.Topmost && Near(Dips(kept),home) && OpenFor(null),
+                "Launching the app during a visit must keep the XL open at its saved place.");
+            Escape(kept!);
+            Check(XL() is {IsVisible:true} && Near(Dips(kept!),home),"After a launch the XL is a normal window that Esc does not move.");
+
+            controller.ToggleXLSummon(middle);
+            var visited = Dips(kept!);
+            kept!.Left += 40;
+            SendMessage(new WindowInteropHelper(kept).Handle, 0x0232, 0, 0); // WM_EXITSIZEMOVE, as after a user drag
+            Escape(kept);
+            Check(Math.Abs(Dips(kept).Left-(visited.Left+40))<3 && !kept.Topmost,"Dragging a summoned XL must keep it where the user dropped it.");
+            await Task.Delay(700);
+            Check(Saved().Item1 is double left && Math.Abs(left-(visited.Left+40))<3,"A dragged visit must become the XL's saved placement.");
         }
         async Task Exercise()
         {

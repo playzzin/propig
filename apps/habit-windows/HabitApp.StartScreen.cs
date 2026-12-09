@@ -63,6 +63,7 @@ internal sealed partial class HabitApp
         }
         pendingStartScreen = false;
         if (choices.StartInManager || ActiveCleanupPending()) { ShowManager(); return; }
+        SettleXLSummon(keepOpen: true);
         var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
         if (WidgetWindow(entry) is ProPigWindow xl) RevealStartWindow(xl);
         else OpenManagedWidget(entry, activate: true);

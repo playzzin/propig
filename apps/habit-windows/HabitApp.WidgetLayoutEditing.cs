@@ -45,6 +45,7 @@ internal sealed partial class HabitApp
 
     private void BeginLayoutEdit()
     {
+        RetireXLSummon();
         RestoreGroupVisibility();
         if (editingLayout || trackedPlacements.Count == 0) return;
         foreach (var window in trackedPlacements.Keys) RememberBounds(window);

@@ -189,6 +189,7 @@ internal sealed partial class HabitApp
 
     private void CloseDesktopWidgets()
     {
+        EndXLSummon(restore: true);
         suspendingWidgets = true;
         try
         {
@@ -263,6 +264,8 @@ internal sealed partial class HabitApp
         // Habit stats, manage and manual open (or find) the one habit tracker window and switch it to that view.
         var habitView = entry.HabitView;
         entry = entry.Canonical;
+        // A direct request for the XL turns a visit into a normal open at the XL's own place.
+        if (activate && GeuttunDeckRoutes.IsDeck(entry.Surface)) SettleXLSummon(keepOpen: true);
         // The sign-in flow reopens public windows; guest-only local selections belong to the guest layout.
         if (!restore && !activate && (entry.Surface is DesktopSurface.System or DesktopSurface.Dock || GeuttunDeckRoutes.IsDeck(entry.Surface))) return;
         if (entry == WidgetEntry.HabitTracker && firebase.Uid == null) OpenGuestHabitTracker(activate, restore);
@@ -311,6 +314,7 @@ internal sealed partial class HabitApp
 
     private void SuspendAccountWidgets()
     {
+        EndXLSummon(restore: true);
         _ = StopAccountMemos();
         _ = StopAccountTodos();
         foldedTogether.Clear();
@@ -654,7 +658,7 @@ internal sealed partial class HabitApp
             () => SetWindowOptions(target, options => options with { LockPosition = !options.LockPosition }),
             size => ResizeWidget(target, size),
             () => WidgetWindows().Where(peer => peer != window && peer.IsVisible && peer.WindowState == WindowState.Normal),
-            () => { RememberBounds(window); FlushPlacement(); });
+            () => { SummonMovedOrResized(window); RememberBounds(window); FlushPlacement(); });
         window.IsEditingLayout = editingLayout;
         window.ApplyPresentation(initial);
         ApplyWindowControlTheme(window, initial);

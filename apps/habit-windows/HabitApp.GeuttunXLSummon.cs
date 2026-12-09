@@ -1,31 +1,26 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media;
+using System.Windows.Interop;
 
 namespace ProPig.Habits;
 
 // A summoned XL is a temporary visit: it appears beside the pointer and then returns to what the
-// user had before. The saved placement is never overwritten by the temporary position.
+// user had before. The pre-visit window state is kept apart from the placement tracker, so no
+// layout transaction ever records the temporary spot.
 internal sealed partial class HabitApp
 {
     private GeuttunXLSummonHotkey? xlSummonHotkey;
     private XLSummon? xlSummon;
 
-    private sealed class XLSummon(ProPigWindow window, bool opened, bool visible, bool minimized, bool collapsed, bool topmost,
-        bool maximized, bool groupHidden)
+    private sealed class XLSummon(ProPigWindow window, bool opened)
     {
-        internal bool WasMaximized { get; } = maximized;
-        internal bool WasGroupHidden { get; } = groupHidden;
         internal ProPigWindow Window { get; } = window;
         internal bool Opened { get; } = opened;
-        internal bool WasVisible { get; } = visible;
-        internal bool WasMinimized { get; } = minimized;
-        internal bool WasCollapsed { get; } = collapsed;
-        internal bool WasTopmost { get; } = topmost;
-        internal bool Moving;
-        internal bool Ending;
-        internal bool KeepPosition;
+        internal WidgetGeometry? Home;
+        internal bool WasVisible, WasMinimized, WasMaximized, WasCollapsed, WasGroupHidden, WasFolded;
+        internal Rect Placed;
+        internal bool Moving, Ending, KeepPosition;
     }
 
     private void StartXLSummonHotkey() => xlSummonHotkey ??= new GeuttunXLSummonHotkey(ToggleXLSummon);
@@ -37,21 +32,36 @@ internal sealed partial class HabitApp
     // The temporary spot beside the pointer is never recorded as the XL's saved placement.
     private bool HoldsSummonPlacement(ProPigWindow window) => xlSummon is { KeepPosition: false } summon && summon.Window == window;
 
+    // Presets describe where the user keeps windows, so a visit contributes its pre-visit home.
+    // skip: the XL was closed or hidden before the visit and is not part of the arrangement.
+    private bool SummonHome(ProPigWindow window, out WidgetGeometry? home, out bool skip)
+    {
+        home = null;
+        skip = false;
+        if (xlSummon is not { Ending: false } summon || summon.Window != window) return false;
+        skip = summon.Opened || !summon.WasVisible;
+        home = summon.Home;
+        return true;
+    }
+
     internal void ToggleXLSummon() => ToggleXLSummon(null);
 
     // Checks pass a physical pointer position because only the input desktop owns the real cursor.
     internal void ToggleXLSummon((int X, int Y)? pointer)
     {
-        if (exiting || suspendingWidgets || !SessionRestored || editingLayout || ActiveCleanupPending()) return;
+        if (exiting || suspendingWidgets || applyingSavedLayout || !SessionRestored || editingLayout || ActiveCleanupPending()) return;
         if (xlSummon is { } active)
         {
-            if (active.Window.IsVisible && active.Window.IsActive) { EndXLSummon(restore: true); return; }
+            // An editor draft or a key's confirmation keeps the visit. Bring it forward instead of closing it.
+            if (HoldsDraft(active.Window)) { RevealStartWindow(active.Window); return; }
+            var wasFront = active.Window.IsVisible && active.Window.IsActive;
             EndXLSummon(restore: true);
+            if (wasFront) return;
         }
         var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
-        if (WidgetWindow(entry) is ProPigWindow existing && (Editing(existing) || existing.IsLayoutLocked))
+        if (WidgetWindow(entry) is ProPigWindow existing && (HoldsDraft(existing) || DeckView(existing)?.IsEditing == true || existing.IsLayoutLocked))
         {
-            // Never move a window holding an edit draft or a locked position. Bring it forward instead.
+            // Never move a window in key editing or with a locked position. Bring it forward instead.
             RevealStartWindow(existing);
             return;
         }
@@ -64,28 +74,34 @@ internal sealed partial class HabitApp
             if (WidgetWindow(entry) is not ProPigWindow created) return;
             window = created;
         }
-        var summon = new XLSummon(window, opened, !opened && window.IsVisible, window.WindowState == WindowState.Minimized,
-            window.IsWidgetCollapsed, window.Topmost, window.WidgetWasMaximized, groupHiddenWidgets.Contains(window));
+        var summon = new XLSummon(window, opened)
+        {
+            Home = WidgetGeometry.Read(window), WasVisible = !opened && window.IsVisible,
+            WasMinimized = window.WindowState == WindowState.Minimized, WasMaximized = window.WidgetWasMaximized,
+            WasCollapsed = window.IsWidgetCollapsed, WasGroupHidden = groupHiddenWidgets.Contains(window),
+            WasFolded = foldedTogether.Contains(window), Moving = true
+        };
         xlSummon = summon;
-        summon.Moving = true;
         try
         {
             if (!window.IsVisible) window.Show();
-            if (window.WindowState != WindowState.Normal) window.WindowState = WindowState.Normal;
             window.SetWidgetCollapsed(false);
+            // Unfolding can re-maximize. A visit is always a normal window beside the pointer.
+            if (window.WindowState != WindowState.Normal) window.WindowState = WindowState.Normal;
             MoveBesidePointer(window, pointer);
-            window.Topmost = true;
+            window.SummonTopmost = true;
+            summon.Placed = window.WidgetBounds;
         }
         finally { summon.Moving = false; }
         window.Deactivated += SummonDeactivated;
-        window.LocationChanged += SummonMoved;
         window.KeyDown += SummonKeyDown;
         window.Closed += SummonClosed;
         RevealStartWindow(window);
     }
 
-    private static bool Editing(ProPigWindow window) =>
-        window.OwnedWindows.OfType<Window>().Any(owned => owned.IsVisible) || DeckView(window)?.IsEditing == true;
+    private static bool HoldsDraft(ProPigWindow window) =>
+        window.OwnedWindows.OfType<Window>().Any(owned => owned.IsVisible) || ComponentDispatcher.IsThreadModal ||
+        new WindowInteropHelper(window).Handle is var handle && handle != 0 && !IsWindowEnabled(handle);
 
     private static GeuttunDeckView? DeckView(DependencyObject root)
     {
@@ -113,29 +129,32 @@ internal sealed partial class HabitApp
         window.MoveToWidgetMonitor(monitor, bounds);
     }
 
+    // Called when Windows ends a user move or resize of a widget window.
+    private void SummonMovedOrResized(ProPigWindow window)
+    {
+        if (!IsSummoned(window) || xlSummon!.Moving) return;
+        var now = window.WidgetBounds;
+        var placed = xlSummon.Placed;
+        // A click on the caption also ends a size-move loop. Only a real change becomes the new home.
+        if (Math.Abs(now.Left - placed.Left) < 1 && Math.Abs(now.Top - placed.Top) < 1 &&
+            Math.Abs(now.Width - placed.Width) < 1 && Math.Abs(now.Height - placed.Height) < 1) return;
+        EndXLSummon(restore: false);
+    }
+
     private void SummonDeactivated(object? sender, EventArgs e)
     {
         if (sender is not ProPigWindow window || !IsSummoned(window)) return;
-        // Owned editors and menus take focus from the XL. Keep the visit open while they are in use.
+        // Owned editors and key confirmations take focus from the XL. Keep the visit while they are in use.
         window.Dispatcher.BeginInvoke(() =>
         {
-            // A confirmation box from a key disables the XL until it is answered.
-            if (!IsSummoned(window) || window.IsActive || Editing(window) || System.Windows.Interop.ComponentDispatcher.IsThreadModal ||
-                !IsWindowEnabled(new System.Windows.Interop.WindowInteropHelper(window).Handle)) return;
+            if (!IsSummoned(window) || window.IsActive || HoldsDraft(window)) return;
             EndXLSummon(restore: true);
         }, System.Windows.Threading.DispatcherPriority.Input);
     }
 
-    private void SummonMoved(object? sender, EventArgs e)
-    {
-        // A drag by the user turns the visit into the XL's new home.
-        if (sender is ProPigWindow window && IsSummoned(window) && !xlSummon!.Moving && Mouse.LeftButton == MouseButtonState.Pressed)
-            EndXLSummon(restore: false);
-    }
-
     private void SummonKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || e.Key != Key.Escape || sender is not ProPigWindow window || !IsSummoned(window) || Editing(window)) return;
+        if (e.Handled || e.Key != Key.Escape || sender is not ProPigWindow window || !IsSummoned(window) || HoldsDraft(window)) return;
         e.Handled = true;
         EndXLSummon(restore: true);
     }
@@ -148,10 +167,49 @@ internal sealed partial class HabitApp
     private void Detach(XLSummon summon)
     {
         summon.Window.Deactivated -= SummonDeactivated;
-        summon.Window.LocationChanged -= SummonMoved;
         summon.Window.KeyDown -= SummonKeyDown;
         summon.Window.Closed -= SummonClosed;
         if (xlSummon == summon) xlSummon = null;
+    }
+
+    // Before the app rearranges, opens or retires windows, put a visiting XL back where it lives and
+    // leave it visible. keepOpen: an explicit request turns a visit to a closed XL into a normal open.
+    private void SettleXLSummon(bool keepOpen)
+    {
+        if (xlSummon is not { Ending: false } summon) return;
+        summon.Ending = true;
+        var window = summon.Window;
+        try
+        {
+            summon.Moving = true;
+            window.SummonTopmost = false;
+            if (!summon.Opened && summon.Home is { } home) ReturnHome(window, home, summon.WasMaximized);
+            else if (summon.Opened && trackedPlacements.GetValueOrDefault(window)?.Observed is { } saved) ReturnHome(window, saved, false);
+            if (summon.Opened && keepOpen) changedActive[(WidgetEntry.ForSurface(DesktopSurface.GeuttunXL), firebase.Uid)] = true;
+        }
+        finally
+        {
+            summon.Moving = false;
+            Detach(summon);
+        }
+        if (summon.Opened && keepOpen) FlushPlacement();
+    }
+
+    // The app is about to rearrange or retire windows. End the visit, but never discard an open editor.
+    private void RetireXLSummon()
+    {
+        if (xlSummon is not { Ending: false } summon) return;
+        if (HoldsDraft(summon.Window)) SettleXLSummon(keepOpen: false);
+        else EndXLSummon(restore: true);
+    }
+
+    private void ReturnHome(ProPigWindow window, WidgetGeometry home, bool maximized)
+    {
+        var monitors = ProPigWindow.WidgetMonitors();
+        var saved = WidgetMonitor.Restore(new DesktopWidgetPlacement { Left = home.Bounds.Left, Top = home.Bounds.Top,
+            MonitorAnchor = home.Monitor }, monitors);
+        window.RestoreWidgetGeometry(home.Bounds, home.Monitor, saved?.Monitor.Work ?? Rect.Empty, maximized);
+        if (trackedPlacements.TryGetValue(window, out var track)) track.Observed = home;
     }
 
     private void EndXLSummon(bool restore)
@@ -161,7 +219,7 @@ internal sealed partial class HabitApp
         var window = summon.Window;
         try
         {
-            window.Topmost = summon.WasTopmost;
+            window.SummonTopmost = false;
             if (!restore)
             {
                 // Keep the user's chosen spot. The placement tracker saves it like any other move.
@@ -177,21 +235,19 @@ internal sealed partial class HabitApp
                 return;
             }
             summon.Moving = true;
-            if (trackedPlacements.GetValueOrDefault(window)?.Observed is { } home)
+            if (summon.Home is { } home) ReturnHome(window, home, summon.WasMaximized);
+            if (summon.WasCollapsed)
             {
-                var monitors = ProPigWindow.WidgetMonitors();
-                var saved = WidgetMonitor.Restore(new DesktopWidgetPlacement { Left = home.Bounds.Left, Top = home.Bounds.Top,
-                    MonitorAnchor = home.Monitor }, monitors);
-                window.RestoreWidgetGeometry(home.Bounds, home.Monitor, saved?.Monitor.Work ?? Rect.Empty, summon.WasMaximized);
+                window.SetWidgetCollapsed(true);
+                if (summon.WasFolded) foldedTogether.Add(window);
             }
-            if (summon.WasCollapsed) window.SetWidgetCollapsed(true);
+            if (summon.WasMinimized) window.WindowState = WindowState.Minimized;
             if (!summon.WasVisible)
             {
                 window.Hide();
                 // Showing the XL took it out of the group hidden by Ctrl+Alt+Shift+F11. Put it back.
                 if (summon.WasGroupHidden && groupHiddenWidgets.Add(window)) RefreshWidgetVisibility();
             }
-            else if (summon.WasMinimized) window.WindowState = WindowState.Minimized;
         }
         finally
         {
