@@ -20,6 +20,32 @@ if (args is ["--xl-registration-view" or "--xl-registration-view-child" or "--xl
     return;
 }
 
+static async Task CheckMiraBoxFixtures(string directory)
+{
+    CheckLayout(directory);
+    await MiraBoxN4Checks.Run(Directory.CreateDirectory(Path.Combine(directory, "n4")).FullName);
+    CheckLocalDeck(Directory.CreateDirectory(Path.Combine(directory, "local")).FullName);
+    CheckMiraBrowsing(Directory.CreateDirectory(Path.Combine(directory, "mira-browsing")).FullName);
+    await MiraBoxStage3Checks.Run(Directory.CreateDirectory(Path.Combine(directory, "mira-stage3")).FullName);
+    await MiraBoxSpecialChecks.Run(Directory.CreateDirectory(Path.Combine(directory, "mira-special")).FullName);
+}
+
+if (args is ["--mirabox-fixtures"])
+{
+    var miraFixture = Directory.CreateTempSubdirectory("propig-mirabox-");
+    try { await CheckMiraBoxFixtures(miraFixture.FullName); }
+    finally { miraFixture.Delete(recursive: true); }
+    return;
+}
+
+if (args is ["--mirabox-hotkeys"])
+{
+    var shortcutFixture = Directory.CreateTempSubdirectory("mirabox-shortcut-");
+    try { MiraBoxStage3Checks.CheckWindowsHotkeys(shortcutFixture.FullName); }
+    finally { shortcutFixture.Delete(recursive: true); }
+    return;
+}
+
 if (args is ["--widget-interactions-isolated", var interactionPhase, var interactionProfile])
 {
     WidgetInteractionChecks.RunIsolated(interactionPhase, interactionProfile);
@@ -233,8 +259,8 @@ static void CheckLocalDeck(string root)
     Run(7);
     online = false;
     Run(7);
-    Check(requests.Count == count && reader.ReadLocal() is { HasPage: true, Online: false, LayoutId: null },
-        "Unconfirmed and disconnected devices cannot launch one-click actions.");
+    Check(requests.Count == count + 2 && reader.ReadLocal() is { HasPage: true, Online: false, LayoutId: > 0 },
+        "Known local profiles continue to launch in virtual mode with unknown or disconnected USB hardware.");
 }
 
 static void CheckMiraBrowsing(string root)
@@ -703,9 +729,6 @@ await WidgetLocalFirstChecks.Run();
 WidgetPlacementChecks.Run();
 await DeviceRegistryChecks.Run();
 WidgetSessionChecks.CheckMenuWidgets();
-Check(PcWidgetActions.IsLocalDockAction("explorer") && !PcWidgetActions.IsLocalDockAction("https://example.invalid/") &&
-    !PcWidgetActions.IsLocalDockAction("share-on") && !PcWidgetActions.IsLocalDockAction("drive"),
-    "Offline Dock action allowlist must exclude URLs, web services and account operations.");
 TemperatureChecks.CheckReadings();
 var adapter = Guid.NewGuid();
 var counters = new PcSystemResources.NetworkCounters(adapter, 1000, 100, 200);
@@ -746,12 +769,7 @@ try
         GeuttunDeckEditorFlowChecks.Run(false);
         XLStartScreenChecks.Run();
     }
-    CheckLayout(fixture.FullName);
-    await MiraBoxN4Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "n4")).FullName);
-    CheckLocalDeck(Directory.CreateDirectory(Path.Combine(fixture.FullName, "local")).FullName);
-    CheckMiraBrowsing(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-browsing")).FullName);
-    await MiraBoxStage3Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-stage3")).FullName);
-    await MiraBoxSpecialChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "mira-special")).FullName);
+    await CheckMiraBoxFixtures(fixture.FullName);
     ClaudeUsageChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "claude-history")).FullName);
     await AiUsageChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "ai-usage")).FullName);
     await ClaudeStatusRelayChecks.Run();

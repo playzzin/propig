@@ -203,7 +203,7 @@ internal sealed partial class DesktopWorkspace
         if (!IsConnectedDocument(id, document) || pcWidgets == null || web.CoreWebView2 is not { } core) return;
         if (AccountUid == null) return;
         var json = JsonSerializer.Serialize(new { type = "pc-widget-state", version = ProtocolVersion, requestId = id,
-            data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System, includeDock: surface == DesktopSurface.Dock, includeUsage: surface == DesktopSurface.Usage),
+            data = pcWidgets.Read(AccountUid, includeHardware: surface == DesktopSurface.System, includeUsage: surface == DesktopSurface.Usage),
             result }, PcWidgetSampler.Json);
         if (!IsConnectedDocument(id, document)) return;
         try { core.PostWebMessageAsJson(json); }
