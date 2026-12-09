@@ -132,6 +132,8 @@ internal sealed partial class HabitApp
     private Button? configureMenuWidget;
     private Choices choices = new();
     private IReadOnlyDictionary<DateOnly, IReadOnlyList<Habit>> records = new Dictionary<DateOnly, IReadOnlyList<Habit>>();
+    // The account whose habit book filled records. Live XL keys only show records of that owner.
+    private (bool Known, string? Uid) recordsOwner;
     private DateOnly date = FirebaseHabits.Today;
     private DateOnly? widgetDate;
     private DateOnly? widgetWeekEnd;
@@ -372,6 +374,7 @@ internal sealed partial class HabitApp
         if (firebase.Uid != owner) return;
         date = FirebaseHabits.Today;
         records = HabitLedger.Rows(book, days);
+        recordsOwner = (true, owner);
         loaded = true;
         status = owner == null ? "이 PC에 저장 · 게스트" : "이 PC에 저장됨 · 동기화 대기";
     }

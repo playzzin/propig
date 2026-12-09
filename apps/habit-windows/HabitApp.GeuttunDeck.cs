@@ -38,35 +38,44 @@ internal sealed partial class HabitApp
         bool Owner() => current() && firebase.Uid == uid;
         GeuttunDeckLiveFace.Reading? Habits()
         {
-            if (!Owner() || !loaded || date != FirebaseHabits.Today) return null;
+            if (!Owner() || !loaded || recordsOwner != (true, uid) || date != FirebaseHabits.Today) return null;
             var today = HabitsOn(FirebaseHabits.Today);
             return GeuttunDeckLiveFace.Habits(today.Count(habit => habit.Checked), today.Count);
         }
-        GeuttunDeckLiveFace.Reading? Todos()
+        // Checked on the UI thread; the returned read runs in the background.
+        Func<GeuttunDeckLiveFace.Reading?>? Todos()
         {
             if (!Owner()) return null;
             // The account store is read only while its sync is running; the deck never starts or stops sync.
-            var store = uid == null ? new TodoStore(directory, null)
-                : accountTodoSync is { } sync && sync.Store.Uid == uid ? sync.Store : null;
-            if (store is not { Exists: true }) return null;
-            var journal = store.Read();
-            if (journal.Revoked || !Owner()) return null;
+            var sync = uid == null ? null : accountTodoSync is { } running && running.Store.Uid == uid ? running : null;
+            var store = uid == null ? new TodoStore(directory, null) : sync?.Store;
+            if (store is not { Exists: true } || sync?.Denied == true) return null;
             var key = DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-            var remaining = journal.Tasks.Count(task =>
-                task.IsAnytime ? !task.CompletedDates.Contains(QuickTodo.Anytime) : task.Occurs(key) && !task.CompletedDates.Contains(key));
-            return GeuttunDeckLiveFace.Todos(remaining);
+            return () =>
+            {
+                var journal = store.Read();
+                if (journal.Revoked || sync?.Denied == true) return null;
+                // Like the to-do widget: changes waiting to sync count, and the key counts today's schedule.
+                var remaining = journal.WithPending().Tasks.Count(task => task.Occurs(key) && !task.CompletedDates.Contains(key));
+                return GeuttunDeckLiveFace.Todos(remaining);
+            };
         }
         GeuttunDeckLiveFace.Reading? Usage()
         {
-            if (uid == null || !Owner() || pcWidgets.ReadNativeUsage(uid, Owner) is not { } sample) return null;
+            if (uid == null || !Owner() || pcWidgets.LastNativeUsage(uid) is not { } usage) return null;
             var now = DateTimeOffset.UtcNow;
+            // Every 5-hour window the AI usage widget shows, including per-model and manually entered ones.
             var tightest = NativeUsageModel.Providers
-                .Select(item => (item.Name, Provider: NativeUsageModel.Current(sample.Usage.Providers.FirstOrDefault(p => p.Id == item.Id), now)))
-                .Where(item => item.Provider is { Status: "OK", Short: double })
-                .OrderBy(item => item.Provider!.Short).FirstOrDefault();
+                .Select(item => (item.Name, Provider: NativeUsageModel.Current(usage.Providers.FirstOrDefault(p => p.Id == item.Id), now)))
+                .Where(item => item.Provider is { Status: "OK" or "MANUAL" })
+                .SelectMany(item => NativeUsageModel.Windows(item.Provider!)
+                    .Where(limit => limit.Id != "7d" && (limit.Id == "5h" || limit.Minutes is > 0 and <= 300))
+                    .Select(limit => (item.Name, limit.Remaining)))
+                .OrderBy(item => item.Remaining).FirstOrDefault();
+            if (tightest.Name == null) return null;
             // Keys are small: use a short provider name on the face; the screen reader hears the same name.
             var name = tightest.Name switch { "Claude Code" => "Claude", "Antigravity" => "Gemini", var other => other };
-            return tightest.Provider == null ? null : GeuttunDeckLiveFace.AiUsage(name, tightest.Provider.Short);
+            return GeuttunDeckLiveFace.AiUsage(name, tightest.Remaining);
         }
         return new(Habits, Todos, Usage);
     }

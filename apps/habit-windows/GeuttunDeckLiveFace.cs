@@ -52,14 +52,14 @@ internal sealed class GeuttunDeckLiveFace
         : new($"{done}/{total}\n습관", done == total ? $"오늘 습관 {total}개 모두 완료" : $"오늘 습관 {total}개 중 {done}개 완료");
 
     internal static Reading Todos(int remaining) =>
-        remaining == 0 ? new("완료\n할 일", "오늘 남은 할 일 없음") : new($"{remaining}\n남음", $"오늘 남은 할 일 {remaining}개");
+        remaining == 0 ? new("완료\n할 일", "오늘 일정 중 남은 할 일 없음") : new($"{remaining}\n남음", $"오늘 일정 중 남은 할 일 {remaining}개");
 
-    // remaining: percent of the most constrained short window, as the AI usage widget reports it.
+    // remaining: percent left in the most constrained 5-hour window, as the AI usage widget reports it.
     internal static Reading? AiUsage(string? provider, double? remaining)
     {
         if (provider == null || remaining is not double left || !double.IsFinite(left)) return null;
         var percent = Math.Clamp(left, 0, 100).ToString("0", Korean) + "%";
-        return new($"{provider}\n{percent}", $"{provider} 한도 {percent} 남음");
+        return new($"{provider}\n{percent}", $"{provider} 5시간 한도 {percent} 남음");
     }
 
     internal static Reading Clock(DateTime now)
@@ -120,9 +120,10 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     private long nextSystemSample;
 
     private readonly GeuttunDeckLiveSources? sources;
+    private readonly HashSet<string> records = new(StringComparer.Ordinal);
     private GeuttunDeckLiveFace.Reading? habits, todos, ai;
-    private bool readRecords;
     private long nextHabits, nextTodos, nextAi;
+    private Task<GeuttunDeckLiveFace.Reading?>? todoRead;
 
     internal GeuttunDeckLiveSampler(Func<bool> canRead, Action update, Func<DateTime>? localTime = null, GeuttunDeckLiveSources? sources = null)
     {
@@ -130,7 +131,8 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         this.sources = sources;
         timer.Tick += (_, _) =>
         {
-            if (canRead()) Sample();
+            // The visibility check reads account state. A failure there stops the faces instead of the app.
+            if (Guarded(canRead)) Sample();
             else Stop();
             update();
         };
@@ -138,36 +140,27 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
 
     internal bool IsRunning => timer.IsEnabled;
 
+    // For checks: the background to-do read in flight, if any.
+    internal Task? PendingRead => todoRead;
+
     internal GeuttunDeckLiveFace.Reading? ReadingFor(string target) => target switch
     {
         "clock" => clock, "calendar" => calendar, "system" => usage,
         "habit-daily" => habits, "todo" => todos, "usage" => ai, _ => null
     };
 
-    internal void Start(bool sampleSystem, bool sampleRecords = false)
+    // recordTargets: the record keys on screen; only their sources are read.
+    internal void Start(bool sampleSystem, IEnumerable<string>? recordTargets = null)
     {
-        sampleRecords &= sources != null;
-        if (timer.IsEnabled && readSystem == sampleSystem && readRecords == sampleRecords) return;
+        var wanted = sources == null ? [] : (recordTargets ?? []).Where(GeuttunDeckLiveFace.ReadsRecords).ToHashSet(StringComparer.Ordinal);
+        if (timer.IsEnabled && readSystem == sampleSystem && records.SetEquals(wanted)) return;
         if (readSystem && !sampleSystem) PauseSystem();
-        if (readRecords && !sampleRecords) PauseRecords();
+        foreach (var target in records.Except(wanted).ToArray()) Forget(target);
+        records.Clear();
+        records.UnionWith(wanted);
         readSystem = sampleSystem;
-        readRecords = sampleRecords;
         Sample();
         timer.Start();
-    }
-
-    // Habits live in memory; to-dos are a local file; AI usage reuses the widget's sampler.
-    private static GeuttunDeckLiveFace.Reading? Guarded(Func<GeuttunDeckLiveFace.Reading?> read)
-    {
-        try { return read(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
-        { return null; }
-    }
-
-    private void PauseRecords()
-    {
-        habits = todos = ai = null;
-        nextHabits = nextTodos = nextAi = 0;
     }
 
     internal void Stop()
@@ -177,8 +170,29 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         clock = calendar = null;
         if (readSystem) PauseSystem();
         readSystem = false;
-        if (readRecords) PauseRecords();
-        readRecords = false;
+        foreach (var target in records) Forget(target);
+        records.Clear();
+    }
+
+    // For checks: take a reading now, as the timer would.
+    internal void SampleNow() => Sample();
+
+    private void Forget(string target)
+    {
+        switch (target)
+        {
+            case "habit-daily": habits = null; nextHabits = 0; break;
+            case "todo": todos = null; nextTodos = 0; todoRead = null; break;
+            case "usage": ai = null; nextAi = 0; break;
+        }
+    }
+
+    private static T? Guarded<T>(Func<T> read)
+    {
+        try { return read(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or
+            System.Text.Json.JsonException or InvalidOperationException or OperationCanceledException or TimeoutException)
+        { return default; }
     }
 
     private void PauseSystem()
@@ -205,11 +219,22 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             // CPU use needs two readings. Take the second one soon so a summoned XL shows values quickly.
             nextSystemSample = ticks + (pc.Cpu == null ? 500 : 2_000);
         }
-        if (readRecords && sources is { } read)
+        if (sources is not { } read) return;
+        // Habits are in memory and AI usage is the widget's last reading: both are cheap on this thread.
+        if (records.Contains("habit-daily") && ticks >= nextHabits) { habits = Guarded(read.Habits); nextHabits = ticks + 2_000; }
+        if (records.Contains("usage") && ticks >= nextAi) { ai = Guarded(read.Usage); nextAi = ticks + 5_000; }
+        if (!records.Contains("todo")) return;
+        // The to-do file can be locked by sync for a moment: read it away from the UI thread.
+        if (todoRead is { IsCompleted: true } done)
         {
-            if (ticks >= nextHabits) { habits = Guarded(read.Habits); nextHabits = ticks + 2_000; }
-            if (ticks >= nextTodos) { todos = Guarded(read.Todos); nextTodos = ticks + 10_000; }
-            if (ticks >= nextAi) { ai = Guarded(read.Usage); nextAi = ticks + 20_000; }
+            todos = done.Status == TaskStatus.RanToCompletion ? done.Result : null;
+            todoRead = null;
+        }
+        if (todoRead == null && ticks >= nextTodos)
+        {
+            nextTodos = ticks + 10_000;
+            if (Guarded(read.Todos) is { } background) todoRead = Task.Run(() => Guarded(background));
+            else todos = null;
         }
     }
 
@@ -221,7 +246,8 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     }
 }
 
-// The app supplies readers for the signed-in user's records. Each reader returns null when the
-// account changed, the data is unavailable, or there is nothing to show; the key then shows its icon.
+// The app supplies readers for the signed-in user's records. Each returns null when the account changed,
+// the data is unavailable, or there is nothing to show; the key then shows its icon. Todos runs on the UI
+// thread and returns the file read to run in the background.
 internal sealed record GeuttunDeckLiveSources(Func<GeuttunDeckLiveFace.Reading?> Habits,
-    Func<GeuttunDeckLiveFace.Reading?> Todos, Func<GeuttunDeckLiveFace.Reading?> Usage);
+    Func<Func<GeuttunDeckLiveFace.Reading?>?> Todos, Func<GeuttunDeckLiveFace.Reading?> Usage);

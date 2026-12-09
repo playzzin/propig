@@ -125,7 +125,7 @@ internal sealed partial class GeuttunDeckView
         if (liveSampler == null) return;
         if (visible && liveFaces.Count > 0 && current())
             liveSampler.Start(liveFaces.Values.Any(face => face.Target == "system"),
-                liveFaces.Values.Any(face => GeuttunDeckLiveFace.ReadsRecords(face.Target)));
+                liveFaces.Values.Select(face => face.Target));
         else liveSampler.Stop();
         PaintXLLiveFaces();
     }
