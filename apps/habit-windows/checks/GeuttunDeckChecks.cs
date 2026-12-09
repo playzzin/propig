@@ -12,6 +12,7 @@ internal static class GeuttunDeckChecks
         {
             CheckModel(root.FullName);
             CheckEarlierLayouts(root.FullName);
+            CheckAccountCleanup(root.FullName);
             // WPF image codecs may require an STA even when the default console checks run on a worker.
             Exception? failure = null;
             var worker = new Thread(() =>
@@ -58,6 +59,28 @@ internal static class GeuttunDeckChecks
         var previous = new PcSnapshot(1, 1, new(1, null, null, null, null, null, null, [], null), null, null, snapshot) { MiraboxN4 = snapshot };
         Require(previous.ForSharing(null, new(true, true, true)) is { Mirabox: null, MiraboxN4: null, SharedItems.Mirabox: false },
             "Even old opt-ins cannot publish either deck.");
+    }
+
+    private static void CheckAccountCleanup(string root)
+    {
+        var path = Path.Combine(root, "cleanup");
+        GeuttunDeckStore Saved(string? id, GeuttunDeckKind model)
+        {
+            var deck = new GeuttunDeckStore(path, id, model);
+            deck.AddPage("저장한 페이지");
+            return deck;
+        }
+        var guest = Saved(null, GeuttunDeckKind.XL);
+        var other = Saved("another", GeuttunDeckKind.XL);
+        var xl = Saved("member", GeuttunDeckKind.XL);
+        var n4 = Saved("member", GeuttunDeckKind.N4);
+        var cleanup = new WindowsAccountCleanup(path);
+        Require(cleanup.HasCopies("member"), "A stored key layout counts as local account data.");
+        var legacy = Directory.CreateDirectory(Path.Combine(path, "MemoWebView", "EBWebView", "Default"));
+        var result = cleanup.Run(new(Guid.NewGuid(), "member", DateTimeOffset.UtcNow, Keep: false), anotherKnownOwner: false);
+        Require(result.Failed.Length == 0 && result.LegacyRetained && Directory.Exists(legacy.FullName) &&
+            !File.Exists(xl.FilePath) && !File.Exists(n4.FilePath) && File.Exists(other.FilePath) && File.Exists(guest.FilePath),
+            "Consented local cleanup removes only this account's decks and keeps guest, other owners and unassigned data.");
     }
 
     private static void Require(bool value, string message)

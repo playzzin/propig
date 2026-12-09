@@ -51,7 +51,8 @@ internal static class GeuttunDeckEditor
         return text;
     }
 
-    private static ProPigWindow Dialog(Window owner, string title, double width, double height) => new(title, width, height)
+    private static ProPigWindow Dialog(Window owner, string title, double width, double height) =>
+        new(title, width, height, owner is ProPigWindow { SurfaceName: { } name } ? $"{name} · {title}" : title)
     {
         Owner = owner, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
         MaxHeight = Math.Max(300, SystemParameters.WorkArea.Height - 14), MaxWidth = Math.Max(290, SystemParameters.WorkArea.Width - 14)
