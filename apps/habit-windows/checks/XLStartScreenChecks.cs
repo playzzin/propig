@@ -51,7 +51,7 @@ internal static class XLStartScreenChecks
         foreach (var value in new[]{"{}", """{"StartScreen":false}""", """{"StartScreen":"future"}""", """{"StartScreen":["main"]}"""})
             if (JsonSerializer.Deserialize<Choices>(value)!.StartInManager) throw new InvalidOperationException("Legacy or unknown preferences should open XL.");
         foreach (var phases in new[] { new[] {"manual","manager"}, ["auto"], ["explicit"], ["settings"],
-                    ["delayed-account"], ["delayed-success"], ["delayed-revoked"], ["delayed-close"], ["delayed-hot"] })
+                    ["delayed-account"], ["delayed-success"], ["delayed-revoked"], ["delayed-close"], ["delayed-hot"], ["summon"] })
         {
             var profile = Directory.CreateTempSubdirectory(Prefix);
             try
@@ -97,6 +97,7 @@ internal static class XLStartScreenChecks
 internal static partial class WidgetSessionChecks
 {
     [DllImport("user32.dll", EntryPoint = "GetActiveWindow")] private static extern nint XLActiveOnThread();
+    [DllImport("user32.dll")] private static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
 
     internal static void ExerciseXLStart(string directory, string phase)
     {
@@ -118,7 +119,7 @@ internal static partial class WidgetSessionChecks
                 return gate.Task.WaitAsync(cancel);
             }, firebaseEndpoints: new(local, "projects/demo-xl-start/databases/pppp", local, local, "unused", local));
         Rect? expectedBounds = null;
-        if (phase == "manual")
+        if (phase is "manual" or "summon")
         {
             var monitor = ProPigWindow.WidgetMonitors().First(m => m.Primary);
             var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
@@ -181,6 +182,108 @@ internal static partial class WidgetSessionChecks
             await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             Check(child.ExitCode==0,"Secondary launcher did not complete.");
             await WaitFor(()=>forwards==before+1,"The pipe did not deliver exactly one manual launch.");
+        }
+        Rect Dips(ProPigWindow window)
+        {
+            var pixels = ProPigWindow.WidgetScreenBounds(window);
+            var primary = ProPigWindow.WidgetMonitors().First(m => m.Primary);
+            return new Rect(pixels.X/primary.Scale,pixels.Y/primary.Scale,pixels.Width/primary.Scale,pixels.Height/primary.Scale);
+        }
+        bool Near(Rect a, Rect b) => Math.Abs(a.Left-b.Left)<3 && Math.Abs(a.Top-b.Top)<3 && Math.Abs(a.Width-b.Width)<3 && Math.Abs(a.Height-b.Height)<3;
+        (double?, double?, double?, double?) Saved()
+        {
+            var p = new WidgetLayoutStore(directory,null).ReadOrUpdate().Placement("geuttun-xl");
+            return (p.Left, p.Top, p.Width, p.Height);
+        }
+        void Escape(ProPigWindow window) => window.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(window)!, 0, System.Windows.Input.Key.Escape) { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
+        async Task ExerciseSummon()
+        {
+            await WaitFor(()=>HasKey(XL(),XLStartScreenChecks.GuestKey),"The summon fixture must start from the saved guest XL.");
+            var xl = XL()!;
+            var home = Dips(xl);
+            Check(expectedBounds is {} want && Near(home,want),"The summon fixture must start at the saved placement.");
+            await Task.Delay(700);
+            var saved = Saved();
+            var primary = ProPigWindow.WidgetMonitors().First(m => m.Primary);
+            var work = primary.WorkPixels;
+            foreach (var (fx, fy) in new[] { (0.5, 0.5), (0.98, 0.98), (0.02, 0.03) })
+            {
+                int px = (int)(work.Left + work.Width*fx), py = (int)(work.Top + work.Height*fy);
+                controller.ToggleXLSummon((px,py));
+                Check(ReferenceEquals(xl,XL()) && xl.IsVisible && xl.Topmost,"A summon must reuse the open XL above other windows.");
+                var shown = Dips(xl);
+                var inside = primary.Work;
+                Check(shown.Left>=inside.Left-1 && shown.Top>=inside.Top-1 && shown.Right<=inside.Right+1 && shown.Bottom<=inside.Bottom+1,
+                    "A summoned XL must stay fully inside the pointer monitor's work area.");
+                var pointer = new Point(px/primary.Scale, py/primary.Scale);
+                var centred = new Point(shown.Left+shown.Width/2, shown.Top+shown.Height/2);
+                if (fx == 0.5) Check(Math.Abs(centred.X-pointer.X)<3 && Math.Abs(centred.Y-pointer.Y)<3,"An unconstrained summon must centre the XL on the pointer.");
+                else Check(shown.Contains(pointer),"A summon near the screen edge must still place the XL under the pointer.");
+                await Task.Delay(700);
+                Check(Saved()==saved,"The temporary summon position must never be saved as the XL placement.");
+                Escape(xl);
+                Check(ReferenceEquals(xl,XL()) && xl.IsVisible && !xl.Topmost && Near(Dips(xl),home),"Esc must return the XL to its saved placement.");
+            }
+            var middle = ((int)(work.Left + work.Width/2), (int)(work.Top + work.Height/2));
+            controller.ToggleWidgetVisibility();
+            Check(!xl.IsVisible,"The group hide shortcut must hide the XL fixture.");
+            controller.ToggleXLSummon(middle);
+            Check(xl.IsVisible,"A group-hidden XL must still answer a summon.");
+            Escape(xl);
+            Check(!xl.IsVisible,"Ending the visit must hide the XL again.");
+            controller.ToggleWidgetVisibility();
+            Check(xl.IsVisible && Near(Dips(xl),home),"Showing hidden widgets must bring the XL back to its saved placement.");
+            controller.ActivatePanel("calendar");
+            await WaitFor(()=>Calendar(),"The fixture needs a second widget in the hidden group.");
+            controller.ToggleWidgetVisibility();
+            Check(!xl.IsVisible && !Calendar(),"Both widgets must be group-hidden.");
+            controller.ToggleXLSummon(middle);
+            controller.ToggleWidgetVisibility();
+            Check(Calendar(),"Show All during a visit must show the other hidden widgets.");
+            Escape(xl);
+            Check(xl.IsVisible && Near(Dips(xl),home),"Show All during a visit must leave the XL shown at home afterwards.");
+            xl.WindowState = WindowState.Maximized;
+            controller.ToggleWidgetVisibility();
+            controller.ToggleXLSummon(middle);
+            Escape(xl);
+            controller.ToggleWidgetVisibility();
+            Check(xl.IsVisible && xl.WindowState==WindowState.Maximized,"A hidden maximized XL must show maximized again after a visit.");
+            xl.WindowState = WindowState.Normal;
+            Check(Near(Dips(xl),home),"Leaving maximized must return the XL to its saved placement.");
+            xl.WindowState = WindowState.Minimized;
+            controller.ToggleXLSummon(middle);
+            Check(xl.WindowState==WindowState.Normal && xl.IsVisible,"A minimized XL must be summoned in its normal state.");
+            Escape(xl);
+            Check(xl.WindowState==WindowState.Minimized,"Ending a summon must minimize the XL again.");
+            xl.WindowState = WindowState.Normal;
+            xl.RequestClose();
+            Check(XL()==null && !OpenFor(null),"Closing the XL must clear its saved open state.");
+            controller.ToggleXLSummon(middle);
+            var visit = XL();
+            Check(visit is {IsVisible:true} && visit.Topmost && !OpenFor(null),"Summoning a closed XL must not mark it open for the next sign-in.");
+            Escape(visit!);
+            Check(XL()==null && !OpenFor(null),"Ending a visit to a closed XL must close it again without changing the saved list.");
+            await Task.Delay(700);
+            Check(Saved()==saved,"Opening and closing a summoned XL must preserve its saved placement.");
+
+            controller.ToggleXLSummon(middle);
+            Check(XL() is {IsVisible:true} && !OpenFor(null),"A second visit to the closed XL must again be temporary.");
+            await SendManual();
+            var kept = XL();
+            Check(kept is {IsVisible:true} && !kept.Topmost && Near(Dips(kept),home) && OpenFor(null),
+                "Launching the app during a visit must keep the XL open at its saved place.");
+            Escape(kept!);
+            Check(XL() is {IsVisible:true} && Near(Dips(kept!),home),"After a launch the XL is a normal window that Esc does not move.");
+
+            controller.ToggleXLSummon(middle);
+            var visited = Dips(kept!);
+            kept!.Left += 40;
+            SendMessage(new WindowInteropHelper(kept).Handle, 0x0232, 0, 0); // WM_EXITSIZEMOVE, as after a user drag
+            Escape(kept);
+            Check(Math.Abs(Dips(kept).Left-(visited.Left+40))<3 && !kept.Topmost,"Dragging a summoned XL must keep it where the user dropped it.");
+            await Task.Delay(700);
+            Check(Saved().Item1 is double left && Math.Abs(left-(visited.Left+40))<3,"A dragged visit must become the XL's saved placement.");
         }
         async Task Exercise()
         {
@@ -262,6 +365,7 @@ internal static partial class WidgetSessionChecks
                 await WaitFor(()=>HasKey(XL(),XLStartScreenChecks.GuestKey),"Selecting XL must take effect for the next hot launch.");
                 return;
             }
+            if(phase=="summon") { await ExerciseSummon(); return; }
             Check(phase=="manual","Unknown XL startup check phase.");
             await WaitFor(()=>HasKey(XL(),XLStartScreenChecks.GuestKey),"Bare manual launch must open the saved guest XL.");
             var xl=XL()!;

@@ -51,10 +51,27 @@ internal sealed partial class ProPigWindow
         ApplyWindowOptions();
     }
 
+    private bool summonTopmost, topmostBeforeSummon;
+
+    // A summoned XL stays above other windows for the visit only. The saved Always on Top option is
+    // reapplied when the visit ends, including a change the user made during it.
+    internal bool SummonTopmost
+    {
+        get => summonTopmost;
+        set
+        {
+            if (summonTopmost == value) return;
+            if (value) topmostBeforeSummon = Topmost;
+            summonTopmost = value;
+            if (presentation?.Window == null) Topmost = value || topmostBeforeSummon;
+            else ApplyWindowOptions();
+        }
+    }
+
     private void ApplyWindowOptions()
     {
-        if (presentation?.Window is not { } options) return;
-        Topmost = options.AlwaysOnTop;
+        if (presentation?.Window is not { } options) { if (summonTopmost) Topmost = true; return; }
+        Topmost = options.AlwaysOnTop || summonTopmost;
         if (ShowInTaskbar == options.HideFromTaskbar) ShowInTaskbar = !options.HideFromTaskbar;
         if (!TracksHover) hoverDimmed = false;
         HoverTrackingChanged?.Invoke(this);

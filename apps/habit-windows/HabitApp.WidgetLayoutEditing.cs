@@ -35,7 +35,7 @@ internal sealed partial class HabitApp
 
     private bool RememberBounds(ProPigWindow window)
     {
-        if (applyingSavedLayout || !trackedPlacements.TryGetValue(window, out var placement) ||
+        if (applyingSavedLayout || HoldsSummonPlacement(window) || !trackedPlacements.TryGetValue(window, out var placement) ||
             WidgetGeometry.Read(window) is not { } geometry || placement.Observed == geometry) return false;
         placement.Observed = geometry;
         if (editingLayout) return false;
@@ -45,6 +45,7 @@ internal sealed partial class HabitApp
 
     private void BeginLayoutEdit()
     {
+        RetireXLSummon();
         RestoreGroupVisibility();
         if (editingLayout || trackedPlacements.Count == 0) return;
         foreach (var window in trackedPlacements.Keys) RememberBounds(window);

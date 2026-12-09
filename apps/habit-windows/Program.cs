@@ -397,6 +397,7 @@ internal sealed partial class HabitApp
         workspaceRefresh.Stop();
         lifetime.Cancel();
         widgetVisibilityHotkey?.Dispose();
+        xlSummonHotkey?.Dispose();
         tray?.Dispose();
         widgetHover.Dispose();
         widgetLayer.Dispose();

@@ -17,6 +17,9 @@ internal sealed partial class GeuttunDeckView
     public static string? GetKeyFeedback(DependencyObject item) => item.GetValue(KeyFeedbackProperty) as string;
 
     private readonly GeuttunDeckLauncher launcher;
+    private readonly Dictionary<int, GeuttunDeckLiveFace> liveFaces = [];
+    private GeuttunDeckLiveSampler? liveSampler;
+    private Window? liveWindow;
     private readonly DispatcherTimer keyLight = new() { Interval = TimeSpan.FromMilliseconds(1650) };
     private Button? litKey;
     private bool launching;
@@ -25,6 +28,8 @@ internal sealed partial class GeuttunDeckView
     private int wheelDelta;
     private bool wheelPages;
     private bool choosingXL;
+
+    internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
 
     private void ConfigureXL()
     {
@@ -76,14 +81,19 @@ internal sealed partial class GeuttunDeckView
                 {
                     buttons[i].Margin = new Thickness(keySize == 0 ? 1 : 2);
                     var key = page.Keys.GetValueOrDefault(i);
+                    liveFaces.GetValueOrDefault(i)?.RestoreAutomation();
                     buttons[i].Content = XLFace(i, key, key == null || SystemParameters.HighContrast ? null : buttons[i].Background as SolidColorBrush);
                 }
         };
+        IsVisibleChanged += XLLiveVisibilityChanged;
         keyLight.Tick += (_, _) => ExtinguishKey();
     }
 
     private void LoadXL()
     {
+        liveWindow = Window.GetWindow(this);
+        if (liveWindow != null) liveWindow.StateChanged += XLLiveWindowStateChanged;
+        liveSampler = new(() => XLVisible && current(), PaintXLLiveFaces);
         SystemEvents.DisplaySettingsChanged += ScreensChanged;
         ReadScreens();
     }
@@ -91,9 +101,37 @@ internal sealed partial class GeuttunDeckView
     private void UnloadXL()
     {
         SystemEvents.DisplaySettingsChanged -= ScreensChanged;
+        if (liveWindow != null) liveWindow.StateChanged -= XLLiveWindowStateChanged;
+        liveWindow = null;
+        liveSampler?.Dispose();
+        liveSampler = null;
+        PaintXLLiveFaces();
+        liveFaces.Clear();
         EndRegistrationSession();
         ClearKeyResult();
         wheelDelta = 0;
+    }
+
+    private bool XLVisible => IsLoaded && IsVisible &&
+        liveWindow is { IsVisible: true, WindowState: not WindowState.Minimized };
+
+    private void XLLiveVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => UpdateXLLiveActivity();
+    private void XLLiveWindowStateChanged(object? sender, EventArgs args) => UpdateXLLiveActivity();
+
+    private void UpdateXLLiveActivity()
+    {
+        var visible = XLVisible;
+        if (!visible) ExtinguishKey();
+        if (liveSampler == null) return;
+        if (visible && liveFaces.Count > 0 && current())
+            liveSampler.Start(liveFaces.Values.Any(face => face.Target == "system"));
+        else liveSampler.Stop();
+        PaintXLLiveFaces();
+    }
+
+    private void PaintXLLiveFaces()
+    {
+        foreach (var face in liveFaces.Values) face.Update(liveSampler?.ReadingFor(face.Target));
     }
 
     private void ScreensChanged(object? sender, EventArgs args)
@@ -151,6 +189,7 @@ internal sealed partial class GeuttunDeckView
     private void Light(Button button, string phase)
     {
         ExtinguishKey();
+        if (!XLVisible) return;
         litKey = button;
         SetKeyFeedback(button, phase);
         if (phase != "busy") keyLight.Start();
@@ -208,8 +247,8 @@ internal sealed partial class GeuttunDeckView
             return key.Title;
         return key.Target switch
         {
-            "clock" => "시계", "system" => "시스템", "memo" => "메모", "todo" => "할 일", "usage" => "사용량",
-            "bookmarks" => "북마크", "market" => "증시", "dock" => "독", _ => key.Title
+            "clock" => "시계", "system" => "시스템", "memo-workspace" => "메모", "todo-planner" => "할 일", "usage" => "사용량",
+            "bookmarks" => "북마크", "market" => "증시", _ => key.Title
         };
     }
 
@@ -222,6 +261,7 @@ internal sealed partial class GeuttunDeckView
 
     private UIElement XLFace(int slot, GeuttunDeckKey? key, SolidColorBrush? color)
     {
+        liveFaces.Remove(slot);
         var grid = new Grid { ClipToBounds = true, Margin = new Thickness(keySize == 0 ? 0 : 1) };
         var ink = color == null ? null : GeuttunDeckEditor.OnColor(color);
         var small = keySize < 2;
@@ -248,9 +288,12 @@ internal sealed partial class GeuttunDeckView
                     RenderOptions.SetBitmapScalingMode(symbol, BitmapScalingMode.HighQuality);
                 }
             }
-            grid.Children.Add(new Viewbox { Child = symbol, MaxWidth = (key.Image == null && brand == null ? 34 : 64) * scale,
+            var box = new Viewbox { Child = symbol, MaxWidth = (key.Image == null && brand == null ? 34 : 64) * scale,
                 MaxHeight = (key.Image == null && brand == null ? 34 : 64) * scale, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
-                Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center });
+                Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center };
+            grid.Children.Add(box);
+            if (GeuttunDeckLiveFace.Supports(key))
+                liveFaces[slot] = new(key.Target, buttons[slot], box, keySize, scale, ink);
             if (showCaption)
             {
                 var caption = new TextBlock { Text = small ? CompactTitle(key) : key.Title, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
@@ -268,6 +311,8 @@ internal sealed partial class GeuttunDeckView
             if (ink != null) number.Foreground = ink; else number.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
             grid.Children.Add(number);
         }
+        // Both Display and the size-band update build the slots in order.
+        if (slot == buttons.Count - 1) UpdateXLLiveActivity();
         return grid;
     }
 }

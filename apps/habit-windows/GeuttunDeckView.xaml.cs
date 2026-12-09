@@ -82,6 +82,7 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private static string SlotName(int slot) => $"{slot + 1}번 키";
     internal void OpenEditor() => SetEditing(true);
+    internal bool IsEditing => editing;
 
     internal void ApplyPresentation(DesktopWidgetPlacement placement)
     {

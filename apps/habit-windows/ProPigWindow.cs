@@ -405,6 +405,13 @@ internal sealed partial class ProPigWindow : Window
         SourceInitialized += (_, _) => PositionOnMonitor(monitor, bounds);
     }
 
+    internal void MoveToWidgetMonitor(WidgetMonitor monitor, Rect bounds)
+    {
+        Width = bounds.Width;
+        Height = bounds.Height;
+        PositionOnMonitor(monitor, bounds);
+    }
+
     // Mixed scaling can map the same WPF coordinates onto two physical displays.
     private void PositionOnMonitor(WidgetMonitor monitor, Rect bounds, bool clamp = true)
     {

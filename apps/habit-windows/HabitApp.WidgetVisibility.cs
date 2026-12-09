@@ -53,13 +53,18 @@ internal sealed partial class HabitApp
     private void RestoreGroupVisibility()
     {
         if (groupHiddenWidgets.Count == 0) return;
+        ShowingHiddenWidgets();
         foreach (var window in groupHiddenWidgets.ToArray())
         {
             groupHiddenWidgets.Remove(window);
             var activate = window.ShowActivated;
+            // WPF refuses to show a maximized window without activating it. Show it normal, then maximize.
+            var maximized = window.WindowState == WindowState.Maximized;
+            if (maximized) window.WindowState = WindowState.Normal;
             window.ShowActivated = false;
             try { window.Show(); }
             finally { window.ShowActivated = activate; }
+            if (maximized) window.WindowState = WindowState.Maximized;
         }
         RefreshWidgetVisibility();
     }

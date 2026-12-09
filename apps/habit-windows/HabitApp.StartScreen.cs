@@ -63,6 +63,7 @@ internal sealed partial class HabitApp
         }
         pendingStartScreen = false;
         if (choices.StartInManager || ActiveCleanupPending()) { ShowManager(); return; }
+        SettleXLSummon(keepOpen: true);
         var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
         if (WidgetWindow(entry) is ProPigWindow xl) RevealStartWindow(xl);
         else OpenManagedWidget(entry, activate: true);
@@ -120,9 +121,13 @@ internal sealed partial class HabitApp
                 System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(error)?.RaiseAutomationEvent(
                     System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
         };
+        var summon = new TextBlock { Text = XLSummonDescription, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 3, 0, 0) };
+        summon.SetResourceReference(TextBlock.ForegroundProperty,
+            xlSummonHotkey?.RegistrationError == null ? "HabitMuted" : "GeuttunBrushStatusAttention");
+        AutomationProperties.SetName(summon, "그뚠XL 호출 단축키: " + XLSummonDescription);
         return new StackPanel { Margin = new Thickness(0, 2, 0, 3), Children =
         {
-            new WrapPanel { Children = { label, selector } }, error
+            new WrapPanel { Children = { label, selector } }, error, summon
         }};
     }
 }
