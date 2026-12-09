@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (GeuttunDeckMonitorChecks.TryRun(args)) return;
 if (GeuttunDeckLiveChecks.TryRun(args)) return;
 
 if (args is ["--widget-interactions-isolated", var interactionPhase, var interactionProfile])

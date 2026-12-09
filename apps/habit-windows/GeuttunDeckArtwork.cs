@@ -22,10 +22,21 @@ internal static class GeuttunDeckArtwork
             Path.GetExtension(path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg"))
             throw new InvalidDataException("이 PC의 PNG 또는 JPEG 이미지를 선택해 주세요.");
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (file.Length is < 8 or > MaxInputBytes) throw new InvalidDataException("이미지는 4MB까지 선택할 수 있습니다.");
-        using var input = new MemoryStream((int)file.Length);
-        file.CopyTo(input);
-        var bytes = input.GetBuffer().AsSpan(0, (int)input.Length);
+        return Import(file);
+    }
+
+    // Called with an already verified local file handle or a fixed resource from this assembly.
+    // No file or URL is opened here and the caller retains ownership of the input stream.
+    internal static string Import(Stream file)
+    {
+        if (!file.CanRead || !file.CanSeek || file.Length is < 8 or > MaxInputBytes)
+            throw new InvalidDataException("이미지는 4MB까지 선택할 수 있습니다.");
+        file.Position = 0;
+        byte[] data = new byte[(int)file.Length];
+        file.ReadExactly(data);
+        if (file.ReadByte() != -1) throw new InvalidDataException("읽는 동안 이미지 파일의 크기가 변경되었습니다.");
+        using var input = new MemoryStream(data, writable: false);
+        var bytes = data.AsSpan();
         if (!bytes.StartsWith(PngHeader) && !bytes.StartsWith((ReadOnlySpan<byte>)[0xff, 0xd8, 0xff]))
             throw new InvalidDataException("PNG 또는 JPEG 형식의 이미지를 선택해 주세요.");
 

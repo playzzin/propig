@@ -351,7 +351,7 @@ internal sealed partial class ProPigWindow : Window
 
     internal static IReadOnlyList<WidgetMonitor> WidgetMonitors(bool identifyDisplays = false)
     {
-        var ids = identifyDisplays ? PcMiraBoxMonitor.ReadDisplays().ToDictionary(display => display.Handle, display => display.Id) : null;
+        var ids = identifyDisplays ? WindowsLaunchMonitor.ReadDisplays().ToDictionary(display => display.Handle, display => display.Id) : null;
         var monitors = new List<WidgetMonitor>();
         EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
         {

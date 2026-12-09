@@ -103,6 +103,13 @@ internal sealed record WindowsLaunchTarget(string Executable, string? Folder, st
 
     internal readonly record struct FileIdentity(uint Volume, ulong Index, long Changed, ulong Size, long Created);
 
+    internal static FileIdentity? ReadFileIdentity(string path)
+    {
+        using var handle = OpenLocal(path);
+        return TryIdentity(handle, out var id, out var attributes) &&
+            (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 ? id : null;
+    }
+
     private static bool TryIdentity(SafeFileHandle handle, out FileIdentity identity, out FileAttributes attributes)
     {
         identity = default;
@@ -171,7 +178,7 @@ internal sealed record WindowsLaunchTarget(string Executable, string? Folder, st
                     if (working?.Folder == null) return null;
                     target = target with { WorkingDirectory = working.Folder, WorkingIdentity = working.Identity };
                 }
-                target = target with { Arguments = args.Length == 0 ? null : rawArgs, AppId = PcMiraBoxMonitor.ShortcutAppId(path) };
+                target = target with { Arguments = args.Length == 0 ? null : rawArgs, AppId = WindowsLaunchMonitor.ShortcutAppId(path) };
             }
             return target with { Shortcut = path, ShortcutHash = hash, ShortcutIdentity = identity };
         }

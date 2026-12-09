@@ -117,13 +117,13 @@ internal static class GeuttunDeckEditor
         }
     }
 
-    internal static bool PageName(Window owner, string caption, string initial, Action<string> apply)
+    internal static bool PageName(Window owner, string caption, string initial, Action<string> apply, string fieldLabel = "페이지 이름")
     {
         var window = Dialog(owner, caption, 375, 235);
         window.MinHeight = 215;
         var panel = new StackPanel { Margin = new Thickness(16, 8, 16, 12) };
-        Label(panel, "페이지 이름");
-        var input = Field("페이지 이름", initial, GeuttunDeckStore.PageNameLimit);
+        Label(panel, fieldLabel);
+        var input = Field(fieldLabel, initial, GeuttunDeckStore.PageNameLimit);
         panel.Children.Add(input);
         var error = Validation();
         panel.Children.Add(error);
@@ -144,7 +144,7 @@ internal static class GeuttunDeckEditor
         return window.ShowDialog() == true;
     }
 
-    internal static bool Edit(Window owner, string slotName, GeuttunDeckKey? original, Action<GeuttunDeckKey?> apply)
+    internal static bool Edit(Window owner, string slotName, GeuttunDeckKey? original, Action<GeuttunDeckKey?> apply, IReadOnlyList<GeuttunDeckPage>? pages = null)
     {
         var window = Dialog(owner, slotName + " 편집", 418, 575);
         var body = new DockPanel { Margin = new Thickness(14, 3, 14, 10) };
@@ -164,18 +164,21 @@ internal static class GeuttunDeckEditor
         var title = Field("키 이름", original?.Title ?? "", 48);
         form.Children.Add(title);
         Label(form, "누를 때 실행할 동작");
-        var action = Choices("키 동작", Actions, original?.Action ?? "widget");
+        var choices = pages == null ? Actions : Actions.Concat([("page", "지정한 페이지로 이동"), ("hotkey", "Windows · 브라우저 · OBS 단축키"), ("layouts", "저장한 위젯 배치 열기"), ("none", "동작 미지정")]).ToArray();
+        var action = Choices("키 동작", choices, original?.Action ?? "widget");
         form.Children.Add(action);
         var targetLabel = Label(form, "위젯");
         var targets = new DockPanel();
         form.Children.Add(targets);
         var widget = Choices("열 위젯", GeuttunDeckStore.WidgetTargets.Select(kv => (kv.Key, kv.Value)), original?.Target);
+        var page = Choices("이동할 페이지", (pages ?? []).Select(p => (p.Id, p.Name)), original?.Target);
+        var hotkey = Choices("사용할 단축키", GeuttunDeckHotkey.Names.Select(id => (id, id)), original?.Target);
         var address = Field("동작 대상", "", 2048);
         var browse = Command("찾아보기…", () =>
         {
             if (Selection(action) == "app")
             {
-                var picker = new OpenFileDialog { Title = "Windows 앱 선택", Filter = "Windows 실행 파일|*.exe", CheckFileExists = true };
+                var picker = new OpenFileDialog { Title = "Windows 앱 선택", Filter = pages == null ? "Windows 실행 파일|*.exe" : "Windows 앱 및 바로가기|*.exe;*.lnk", CheckFileExists = true, DereferenceLinks = false };
                 if (picker.ShowDialog(window) == true)
                 {
                     address.Text = picker.FileName;
@@ -201,10 +204,12 @@ internal static class GeuttunDeckEditor
             if (lastAction is "app" or "folder" or "web") drafts[lastAction] = address.Text;
             lastAction = Selection(action);
             targets.Children.Clear();
-            var navigation = lastAction is "next-page" or "previous-page";
+            var navigation = lastAction is "next-page" or "previous-page" or "none" or "layouts";
             targets.Visibility = targetLabel.Visibility = navigation ? Visibility.Collapsed : Visibility.Visible;
             if (navigation) return;
             if (lastAction == "widget") { targetLabel.Text = "위젯"; targets.Children.Add(widget); return; }
+            if (lastAction == "page") { targetLabel.Text = "페이지"; targets.Children.Add(page); return; }
+            if (lastAction == "hotkey") { targetLabel.Text = "단축키"; targets.Children.Add(hotkey); return; }
             targetLabel.Text = lastAction switch { "web" => "웹 주소", "app" => "실행 파일", _ => "폴더" };
             address.Text = drafts.GetValueOrDefault(lastAction) ?? "";
             if (lastAction is "app" or "folder") targets.Children.Add(browse);
@@ -283,7 +288,7 @@ internal static class GeuttunDeckEditor
         var accept = Command("저장", () =>
         {
             var kind = Selection(action);
-            var target = kind switch { "widget" => Selection(widget), "next-page" or "previous-page" => "", _ => address.Text.Trim() };
+            var target = kind switch { "widget" => Selection(widget), "hotkey" => Selection(hotkey), "page" => Selection(page), "next-page" or "previous-page" or "none" or "layouts" => "", _ => address.Text.Trim() };
             var key = new GeuttunDeckKey(title.Text.Trim(), kind, target, color.Text.Trim(), Selection(symbol), image);
             if (TrySave(() => apply(key), error)) window.DialogResult = true;
         }, primary: true);

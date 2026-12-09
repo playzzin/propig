@@ -1,0 +1,249 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ProPig.Habits;
+
+// Only inactive profiles store page payloads here. The active profile uses the existing
+// top-level ActivePageId and Pages so every editor and launch check reads the same data.
+internal sealed record GeuttunDeckProfile(string Id, string Name,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ActivePageId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<GeuttunDeckPage>? Pages = null);
+
+internal sealed partial class GeuttunDeckStore
+{
+    internal const int MaxProfiles = 12;
+    internal const int ProfileNameLimit = PageNameLimit;
+    private const string OriginalProfile = "default";
+    private const string MissingProfile = "프로필이 변경되었습니다. 목록에서 다시 선택해 주세요.";
+    private const int MaxFileBytes = 40 * 1024 * 1024;
+
+    internal string ActiveProfile(GeuttunDeckState state)
+    {
+        RequireXL();
+        return state.ActiveProfileId ?? OriginalProfile;
+    }
+
+    internal IReadOnlyList<(string Id, string Name)> Profiles(GeuttunDeckState state)
+    {
+        RequireXL();
+        return state.Profiles is {} profiles ? profiles.Select(p => (p.Id, p.Name)).ToArray() : [(OriginalProfile, "기본 프로필")];
+    }
+
+    private void RequireXL()
+    {
+        if (Model != GeuttunXL.Model) throw new InvalidOperationException("그뚠XL에서 사용할 수 있는 프로필 설정입니다.");
+    }
+
+    private static string ProfileName(string name) => ValidName(name) ? name.Trim()
+        : throw new ArgumentException($"프로필 이름은 1~{ProfileNameLimit}자로 입력해 주세요.");
+
+    private static string NewId() => Guid.NewGuid().ToString("N");
+    private static int ProfileIndex(GeuttunDeckState state, string id)
+    {
+        var index = state.Profiles!.FindIndex(p => p.Id == id);
+        return index >= 0 ? index : throw new InvalidOperationException(MissingProfile);
+    }
+
+    private static void PrepareProfiles(GeuttunDeckState state)
+    {
+        if (state.Version == 2) return;
+        state.Version = 2;
+        state.ActiveProfileId = OriginalProfile;
+        state.Profiles = [new(OriginalProfile, "기본 프로필")];
+    }
+
+    private static void Activate(GeuttunDeckState state, int index)
+    {
+        var profiles = state.Profiles!;
+        var next = profiles[index];
+        if (state.ActiveProfileId == next.Id) return;
+        var old = ProfileIndex(state, state.ActiveProfileId!);
+        profiles[old] = profiles[old] with {ActivePageId = state.ActivePageId, Pages = state.Pages};
+        state.ActivePageId = next.ActivePageId!;
+        state.Pages = next.Pages!;
+        profiles[index] = next with {ActivePageId = null, Pages = null};
+        state.ActiveProfileId = next.Id;
+    }
+
+    internal GeuttunDeckState SelectProfile(string id)
+    {
+        RequireXL();
+        bool changed = false;
+        return displayed = Load(state =>
+        {
+            if (id == ActiveProfile(state)) return;
+            PrepareProfiles(state);
+            Activate(state, ProfileIndex(state, id));
+            changed = true;
+        }, () => changed);
+    }
+
+    internal GeuttunDeckState AddProfile(string name) => AddOrDuplicateProfile(null, name);
+    internal GeuttunDeckState DuplicateProfile(string id, string name) => AddOrDuplicateProfile(id, name);
+
+    internal void InspectImport(GeuttunDeckTransferData data)
+    {
+        RequireXL();
+        _ = ProfileName(data.Name);
+        ValidatePages(data.Pages, data.ActivePageId, new(StringComparer.Ordinal));
+    }
+
+    internal GeuttunDeckState AddImportedProfile(string name, IReadOnlyList<GeuttunDeckPage> pages, string activePageId)
+    {
+        RequireXL();
+        var title = ProfileName(name);
+        if (pages is not {Count: >= 1 and <= MaxPages}) throw new InvalidDataException("가져올 프로필의 페이지 수를 확인해 주세요.");
+        var (newPages, selected) = CopyPages(pages.ToList(), activePageId);
+        return displayed = Load(state =>
+        {
+            PrepareProfiles(state);
+            InsertProfile(state, title, selected, newPages);
+        });
+    }
+
+    private (List<GeuttunDeckPage> Pages, string Selected) CopyPages(List<GeuttunDeckPage> from, string activePage)
+    {
+        ValidatePages(from, activePage, new(StringComparer.Ordinal));
+        var ids = from.ToDictionary(page => page.Id, _ => NewId(), StringComparer.Ordinal);
+        var copied = from.Select(page => page with
+        {
+            Id = ids[page.Id],
+            Keys = page.Keys.ToDictionary(pair => pair.Key, pair => pair.Value.Action == "page"
+                ? pair.Value with {Target = ids[pair.Value.Target]} : pair.Value)
+        }).ToList();
+        return (copied, ids[activePage]);
+    }
+
+    private static void InsertProfile(GeuttunDeckState state, string title, string activePage, List<GeuttunDeckPage> pages)
+    {
+        var profiles = state.Profiles!;
+        if (profiles.Count >= MaxProfiles) throw new InvalidOperationException($"프로필은 {MaxProfiles}개까지 만들 수 있습니다.");
+        profiles.Add(new(NewId(), title, activePage, pages));
+        Activate(state, profiles.Count - 1);
+    }
+
+    private GeuttunDeckState AddOrDuplicateProfile(string? source, string name)
+    {
+        RequireXL();
+        var title = ProfileName(name);
+        return displayed = Load(state =>
+        {
+            PrepareProfiles(state);
+            if (source == null)
+            {
+                string id = NewId();
+                InsertProfile(state, title, id, [new(id, "페이지 1", new())]);
+            }
+            else
+            {
+                var from = state.Profiles![ProfileIndex(state, source)];
+                var (pages, selected) = CopyPages(from.Pages ?? state.Pages, from.ActivePageId ?? state.ActivePageId);
+                InsertProfile(state, title, selected, pages);
+            }
+        });
+    }
+
+    internal GeuttunDeckState RenameProfile(string id, string name)
+    {
+        RequireXL();
+        var title = ProfileName(name);
+        return displayed = Load(state =>
+        {
+            PrepareProfiles(state);
+            var index = ProfileIndex(state, id);
+            state.Profiles![index] = state.Profiles[index] with {Name = title};
+        });
+    }
+
+    internal GeuttunDeckState RemoveProfile(string id)
+    {
+        RequireXL();
+        return displayed = Load(state =>
+        {
+            PrepareProfiles(state);
+            var profiles = state.Profiles!;
+            var index = ProfileIndex(state, id);
+            if (profiles.Count == 1) throw new InvalidOperationException("그뚠XL에 프로필이 하나 이상 필요합니다.");
+            if (state.ActiveProfileId == id) Activate(state, index + 1 < profiles.Count ? index + 1 : index - 1);
+            profiles.RemoveAt(index);
+        });
+    }
+
+    // Validate both versions before any mutation, including inactive pages. Unknown versions,
+    // mixed schemas and malformed profiles are left on disk for recovery.
+    private void ValidateProfiles(GeuttunDeckState state)
+    {
+        if (!ValidMonitor(state.SelectedMonitorId) || Model != GeuttunXL.Model && state.SelectedMonitorId != null) throw InvalidProfiles();
+        var pageIds = new HashSet<string>(StringComparer.Ordinal);
+        if (state.Version == 1)
+        {
+            if (state.Profiles != null || state.ActiveProfileId != null) throw InvalidProfiles();
+            ValidatePages(state.Pages, state.ActivePageId, pageIds);
+            return;
+        }
+        if (state.Version != 2 || Model != GeuttunXL.Model)
+            throw new InvalidDataException("이 버전에서 열 수 없는 덱 설정입니다.");
+        if (state.Profiles is not {Count: >= 1 and <= MaxProfiles}) throw InvalidProfiles();
+        ValidatePages(state.Pages, state.ActivePageId, pageIds);
+        bool active = false;
+        var profileIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var profile in state.Profiles)
+        {
+            if (profile == null || !ValidId(profile.Id) || !profileIds.Add(profile.Id) || !ValidName(profile.Name)) throw InvalidProfiles();
+            if (profile.Id == state.ActiveProfileId)
+            {
+                if (profile.Pages != null || profile.ActivePageId != null) throw InvalidProfiles();
+                active = true;
+            }
+            else ValidatePages(profile.Pages, profile.ActivePageId, pageIds);
+        }
+        if (!active) throw InvalidProfiles();
+    }
+
+    private static bool ValidId(string? id) => id is {Length: >= 1 and <= 64} &&
+        id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    private static InvalidDataException InvalidProfiles() => new("덱의 프로필 목록을 읽을 수 없습니다.");
+
+    private void ValidatePages(List<GeuttunDeckPage>? pages, string? activePage, HashSet<string> ids)
+    {
+        if (pages is not {Count: >= 1 and <= MaxPages}) throw new InvalidDataException("덱 페이지 목록을 확인해 주세요.");
+        bool active = false;
+        var localIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var page in pages)
+        {
+            if (page is null || !ValidId(page.Id) || !ids.Add(page.Id) || !ValidName(page.Name) ||
+                page.Keys == null || page.Keys.Count > Capacity ||
+                page.Keys.Any(pair => pair.Key < 0 || pair.Key >= Capacity || !ValidKey(pair.Value)))
+                throw new InvalidDataException("덱의 페이지 또는 키 설정을 읽을 수 없습니다.");
+            active |= page.Id == activePage;
+            localIds.Add(page.Id);
+        }
+        if (!active) throw new InvalidDataException("열려 있던 덱 페이지를 찾을 수 없습니다.");
+        if (pages.SelectMany(p => p.Keys.Values).Any(k => k.Action == "page" && !localIds.Contains(k.Target)))
+            throw new InvalidDataException("같은 프로필의 페이지를 키 대상으로 선택해 주세요.");
+    }
+
+    // A copied set of large artwork must never produce a file that the next launch refuses.
+    // JsonSerializer writes straight into a counter without allocating a second layout in memory.
+    private sealed class SizeCounter : Stream
+    {
+        private long bytes;
+        public override bool CanRead => false;
+        public override bool CanWrite => true;
+        public override bool CanSeek => false;
+        public override long Length => bytes;
+        public override long Position { get => bytes; set => throw new NotSupportedException(); }
+        public override void Write(byte[] buffer, int offset, int count) => Account(count);
+        public override void Write(ReadOnlySpan<byte> buffer) => Account(buffer.Length);
+        private void Account(int count)
+        {
+            if ((bytes += count) > MaxFileBytes) throw new InvalidDataException("덱 설정 파일이 너무 큽니다. 일부 키 이미지를 제거해 주세요.");
+        }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+}

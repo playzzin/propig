@@ -193,10 +193,7 @@ internal sealed partial class HabitApp
                 var kind = surface == DesktopSurface.GeuttunXL ? GeuttunDeckKind.XL : GeuttunDeckKind.N4;
                 bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
                     firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed && desktopWidgets.GetValueOrDefault(surface) == window;
-                var deck = new GeuttunDeckView(new GeuttunDeckStore(firebase.DataDirectory, uid, kind), Current, id =>
-                {
-                    if (Current() && WidgetEntry.ById(id) is { } target && target.CanOpen(uid)) OpenMenuWidget(target);
-                });
+                var deck = CreateIndependentDeck(window, firebase.DataDirectory, uid, kind, Current);
                 body.Content = deck;
                 window.ApplyNativePresentation = deck.ApplyPresentation;
             }

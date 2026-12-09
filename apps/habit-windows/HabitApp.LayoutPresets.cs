@@ -77,15 +77,17 @@ internal sealed partial class HabitApp
         return button;
     }
 
-    private void ShowSavedLayouts()
+    private void ShowSavedLayouts() => ShowSavedLayouts(main);
+
+    private void ShowSavedLayouts(Window owner)
     {
         if (!SessionRestored || exiting) return;
         var uid = firebase.Uid;
         var dialog = new ProPigWindow("저장한 배치", 475, 442)
         {
-            Owner = main, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = owner, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             MinWidth = 340, MinHeight = 270,
-            Height = Math.Min(442, ((ProPigWindow)main).MonitorWorkArea().Height)
+            Height = Math.Min(442, ((ProPigWindow)owner).MonitorWorkArea().Height)
         };
         var name = new TextBox
         {

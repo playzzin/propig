@@ -119,11 +119,13 @@ internal static partial class WidgetSessionChecks
                 page.Name == pageName && page.Keys[slot-1] == new GeuttunDeckKey(title, "next-page", "", color, "star"),
                 "The edited XL page, slot, action, color and icon must survive restoration.");
         }
-        void CheckN4(GeuttunDeckView view)
+        void CheckN4(GeuttunDeckView view, bool customized)
         {
             var pages = (ComboBox)view.FindName("Pages");
             Check(Selected(view) == "홈" && !pages.Items.OfType<ComboBoxItem>().Any(p => Equals(p.Content, pageName)) &&
-                ns.Read().Pages.All(p => p.Name != pageName) && !File.Exists(ns.FilePath),
+                ns.Read().Pages.All(p => p.Name != pageName) && File.Exists(ns.FilePath) == customized &&
+                (!customized || AutomationProperties.GetName(Visuals<Button>(view).Single(b =>
+                    AutomationProperties.GetAutomationId(b) == "GeuttunDeckSlot12")).Contains("N4 전용 노브")),
                 "Editing XL must not change the default N4 window or write its independent file.");
         }
         await WaitFor(() => WindowFor("geuttun-xl") is { IsVisible: true } && WindowFor("geuttun-n4") is { IsVisible: true },
@@ -132,7 +134,7 @@ internal static partial class WidgetSessionChecks
         var nw = WindowFor("geuttun-n4")!;
         var xl = Native(xw, 32);
         var n4 = Native(nw, 14);
-        CheckN4(n4);
+        CheckN4(n4, restore);
         if (!restore)
         {
             controller.ActivatePanel("mirabox");
@@ -168,13 +170,50 @@ internal static partial class WidgetSessionChecks
             xl = Native(WindowFor("geuttun-xl")!, 32);
         }
         CheckEdited(xl);
-        CheckN4(n4);
-
-        async Task EditDialog(Action open, Action<Window> edit)
+        CheckN4(n4, restore);
+        var screen = (ComboBox)xl.FindName("MonitorChoices");
+        if (screen.Items.Count > 1)
         {
+            if (!restore)
+            {
+                screen.SelectedIndex = 1;
+                Check(xs.Read().SelectedMonitorId != null, "Choosing a real screen persists its stable identity.");
+            }
+            else Check(screen.SelectedIndex == 1 && xs.Read().SelectedMonitorId != null,
+                "XL restores the selected launch screen after a process restart.");
+        }
+        if (!restore)
+        {
+            ClickButton(NamedButton(n4, "키 편집"));
+            var knob = Visuals<Button>(n4).Single(b => AutomationProperties.GetAutomationId(b) == "GeuttunDeckSlot12");
+            await EditDialog(() => ClickButton(knob), d =>
+            {
+                Field<TextBox>(d, "키 이름").Text = "N4 전용 노브";
+                Choose(d, "키 동작", "previous-page");
+            }, nw);
+            ClickButton(NamedButton(n4, "편집 완료"));
+            CheckN4(n4, true);
+            CheckEdited(xl);
+            var current = ProPigWindow.GetMonitor(nw);
+            if (ProPigWindow.WidgetMonitors(true).FirstOrDefault(m => m.Handle != current && m.StableId != null) is {} alternate)
+            {
+                nw.ApplyPresentation(new() { Window = new() { LockPosition = true } });
+                Check(HabitApp.PlaceDeckWidget(nw, alternate.StableId, current).StartsWith('!') && ProPigWindow.GetMonitor(nw) == current,
+                    "A locked widget keeps its physical screen.");
+                nw.ApplyPresentation(new());
+                Check(HabitApp.PlaceDeckWidget(nw, alternate.StableId, current).StartsWith('✓') && ProPigWindow.GetMonitor(nw) == alternate.Handle,
+                    "An explicit selection moves only the requested internal widget to its actual physical screen.");
+                Check(HabitApp.PlaceDeckWidget(nw, new string('0', 32), current).StartsWith('!') && ProPigWindow.GetMonitor(nw) == current,
+                    "A detached preference falls back to the deck screen for this launch.");
+            }
+        }
+
+        async Task EditDialog(Action open, Action<Window> edit, Window? parent = null)
+        {
+            parent ??= xw;
             var pending = app.Dispatcher.InvokeAsync(open, DispatcherPriority.Background);
-            await WaitFor(() => app.Windows.OfType<Window>().Any(w => w.Owner == xw && w.IsVisible), "Expected an XL-owned editor dialog.");
-            var dialog = app.Windows.OfType<Window>().Single(w => w.Owner == xw && w.IsVisible);
+            await WaitFor(() => app.Windows.OfType<Window>().Any(w => w.Owner == parent && w.IsVisible), "Expected an XL-owned editor dialog.");
+            var dialog = app.Windows.OfType<Window>().Single(w => w.Owner == parent && w.IsVisible);
             try { dialog.UpdateLayout(); edit(dialog); ClickButton(NamedButton(dialog, "저장")); }
             finally { if (dialog.IsVisible) dialog.Close(); }
             await pending.Task.WaitAsync(TimeSpan.FromSeconds(3));

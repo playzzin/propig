@@ -28,12 +28,14 @@ internal sealed partial class GeuttunDeckView : UserControl
     private Point? dragStart;
     private Point? swipeStart;
 
-    internal GeuttunDeckView(GeuttunDeckStore store, Func<bool> current, Action<string> openWidget)
+    internal GeuttunDeckView(GeuttunDeckStore store, Func<bool> current, Action<string> openWidget, GeuttunDeckLauncher? launcher = null)
     {
         this.store = store;
         this.current = current;
         this.openWidget = openWidget;
+        this.launcher = launcher ?? new GeuttunDeckLauncher();
         InitializeComponent();
+        if (IsXL) ConfigureXL();
         Edit.Click += (_, _) => SetEditing(!editing);
         PageMenu.Click += (_, _) => ShowPageMenu();
         Previous.Click += (_, _) => Step(-1);
@@ -56,7 +58,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         Pages.SelectionChanged += (_, _) =>
         {
             if (!refreshing && Pages.SelectedItem is ComboBoxItem { Tag: string id } && id != Page?.Id)
-                Change(() => store.SelectPage(id));
+                SelectPageFromView(id);
         };
         Retry.Click += (_, _) => LoadState();
         Keys.Rows = store.Model.Rows;
@@ -74,8 +76,8 @@ internal sealed partial class GeuttunDeckView : UserControl
             (IsKnob(i) ? Knobs : Keys).Children.Add(button);
             buttons.Add(button);
         }
-        Loaded += (_, _) => { SystemParameters.StaticPropertyChanged += SystemColorsChanged; LoadState(); };
-        Unloaded += (_, _) => SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
+        Loaded += (_, _) => { SystemParameters.StaticPropertyChanged += SystemColorsChanged; if (IsXL) LoadXL(); LoadState(); };
+        Unloaded += (_, _) => { SystemParameters.StaticPropertyChanged -= SystemColorsChanged; if (IsXL) UnloadXL(); };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape && editing)
@@ -122,14 +124,15 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private Button CreateSlot(int slot)
     {
-        var button = new Button { Tag = slot, Style = (Style)FindResource("DeckSlot") };
+        var button = new Button { Tag = slot, Style = (Style)FindResource(IsXL ? "XlSlot" : "DeckSlot") };
         AutomationProperties.SetAutomationId(button, $"GeuttunDeckSlot{slot + 1}");
-        button.Click += (_, _) =>
+        button.Click += async (_, _) =>
         {
             if (!current() || Page is not { } page) return;
             var binding = page.Keys.GetValueOrDefault(slot);
             if (moving != null) Swap(moving, slot, binding);
-            else if (editing || binding == null) EditSlot(slot);
+            else if (editing || binding == null || IsXL && binding.Action == "none") EditSlot(slot);
+            else if (IsXL) await RunXL(page, slot, binding);
             else WithFeedback(() =>
             {
                 var status = store.Run(page.Id, slot, current, openWidget, binding);
@@ -234,17 +237,19 @@ internal sealed partial class GeuttunDeckView : UserControl
             moving = null;
             try { state = store.Read(); Display(); }
             catch (Exception readError) when (ExpectedError(readError)) { state = null; Display(); }
-            Say("! " + ErrorText(e), warning: true);
+            Say("! " + ErrorText(e), warning: true, retry: true);
         }
     }
 
-    private void Say(string message, bool warning = false)
+    private void Say(string message, bool warning = false, bool retry = false)
     {
+        if (IsXL && message.Length == 0) message = RestingStatus();
         Feedback.Text = message;
+        if (IsXL) FitStatusText();
         Feedback.ToolTip = message;
-        Feedback.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : "HabitMuted");
+        Feedback.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : IsXL && message.StartsWith("✓") ? "GeuttunBrushStatusApplied" : "HabitMuted");
         Footer.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        Retry.Visibility = warning ? Visibility.Visible : Visibility.Collapsed;
+        Retry.Visibility = warning && (!IsXL || retry) ? Visibility.Visible : Visibility.Collapsed;
         if (message.Length > 0)
             UIElementAutomationPeer.FromElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
@@ -252,6 +257,7 @@ internal sealed partial class GeuttunDeckView : UserControl
     private void Display()
     {
         var page = Page;
+        if (IsXL) ClearKeyResult();
         refreshing = true;
         try
         {
@@ -266,6 +272,7 @@ internal sealed partial class GeuttunDeckView : UserControl
                 }
         }
         finally { refreshing = false; }
+        if (IsXL) PaintXLNavigation();
         var turn = state?.Pages.Count > 1;
         Previous.IsEnabled = Next.IsEnabled = TouchPrevious.IsEnabled = TouchNext.IsEnabled = turn;
         TouchPage.Text = $"{Pages.SelectedIndex + 1} / {Pages.Items.Count}";
@@ -282,13 +289,14 @@ internal sealed partial class GeuttunDeckView : UserControl
             var button = buttons[i];
             button.IsEnabled = page != null;
             var name = SlotName(i) + (key == null ? " · 빈 자리" : " · " + key.Title);
+            if (IsXL && key?.Action == "none") name += " · 동작 미지정";
             AutomationProperties.SetName(button, name);
-            button.ToolTip = name + (editing || key == null ? " · 편집" : " · 실행 (F2로 편집)");
+            button.ToolTip = name + (editing || key == null || (IsXL && key.Action == "none") ? " · 편집" : " · 실행 (F2로 편집)");
             button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "HabitMint" : "HabitControlLine");
             var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;
             if (color != null && !IsKnob(i)) button.Background = color;
             else button.SetResourceReference(BackgroundProperty, key == null || IsKnob(i) ? "GeuttunBrushSurfaceSunken" : "GeuttunBrushSurfaceRaised");
-            button.Content = KeyFace(key, IsKnob(i), showLabels || editing, scale, color);
+            button.Content = IsXL ? XLFace(i, key, color) : KeyFace(key, IsKnob(i), showLabels || editing, scale, color);
         }
     }
 
@@ -341,7 +349,7 @@ internal sealed partial class GeuttunDeckView : UserControl
     {
         if (state is not { Pages.Count: > 1 } saved || Page is not { } page) return;
         var index = saved.Pages.IndexOf(page);
-        Change(() => store.SelectPage(saved.Pages[(index + delta + saved.Pages.Count) % saved.Pages.Count].Id));
+        SelectPageFromView(saved.Pages[(index + delta + saved.Pages.Count) % saved.Pages.Count].Id);
     }
 
     private static void AddMenuItem(ContextMenu menu, string name, Action click, bool enabled = true)
@@ -391,7 +399,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         {
             if (!current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
             state = store.SetKey(page.Id, slot, key, previous);
-        });
+        }, IsXL ? state?.Pages : null);
         if (!current()) return;
         if (saved) { Display(); Say("✓ 키를 저장했습니다."); }
         buttons[slot].Focus();

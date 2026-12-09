@@ -7,6 +7,10 @@ internal static class GeuttunDeckChecks
 {
     internal static void Run()
     {
+        GeuttunDeckProfileChecks.Run();
+        GeuttunDeckLegacyProfileChecks.Run();
+        GeuttunDeckExperienceChecks.Run();
+        GeuttunXLStarterChecks.Run();
         var root = Directory.CreateTempSubdirectory("propig-deck-check-");
         try
         {
