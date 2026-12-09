@@ -87,8 +87,8 @@ internal static class MiraBoxN4Checks
         var snapshot = new PcSnapshot(1, 1, new(1, null, null, null, null, null, null, [], null), null, null, sample) { MiraboxN4 = sample };
         Check(snapshot.ForSharing(null, new(true, true, false)) is { Mirabox: null, MiraboxN4: null }, "Share-off must clear both decks.");
         var link = "propig-widgets:press-n4/" + Guid.NewGuid().ToString("N") + "/42/";
-        Check(PcWidgetWindows.FromCommandLine([link + "9"]) != null && PcWidgetWindows.FromCommandLine([link + "10"]) == null,
-            "Only N4 LCD positions are eligible for protocol activation.");
+        Check(PcWidgetWindows.FromCommandLine([link + "9"]) == null && PcWidgetWindows.FromCommandLine([link + "10"]) == null,
+            "Old hardware key URLs cannot dispatch to the independent N4.");
         online = false;
         n4.PressLocal(n4.ReadLocal(false).LayoutId ?? revision, 0, () => true, _ => true);
         Check(requests.Count == 1 && shared.Read() is { Online: false, LayoutId: null }, "A disconnected N4 must not dispatch.");

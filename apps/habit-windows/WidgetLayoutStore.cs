@@ -134,6 +134,16 @@ internal sealed class DesktopLayout : WidgetSelection
         WidgetEntry.MergeLegacyHabitPlacements(Placements);
     }
 
+    internal void MigrateDecks()
+    {
+        GeuttunDeckRoutes.Migrate(GuestWidgets);
+        if (OpenWidgets != null)
+            foreach (var open in OpenWidgets.Values) GeuttunDeckRoutes.Migrate(open);
+        GeuttunDeckRoutes.Migrate(Placements);
+        if (RemotePlacements != null)
+            foreach (var owned in RemotePlacements.Values) GeuttunDeckRoutes.Migrate(owned);
+    }
+
     internal DesktopWidgetPlacement Placement(string id)
     {
         var placement = FindPlacement(id);
@@ -177,6 +187,9 @@ internal sealed class DesktopLayout : WidgetSelection
             if (entry.Surface is DesktopSurface surface && old.DesktopWidgets?.GetValueOrDefault(surface) is { } placement)
                 layout.Placements[entry.Id] = placement;
         }
+        foreach (var pair in GeuttunDeckRoutes.Legacy)
+            if (old.DesktopWidgets?.GetValueOrDefault(pair.OldSurface) is { } placement)
+                layout.Placements.TryAdd(pair.Current, placement);
         return layout;
     }
 }
@@ -246,6 +259,7 @@ internal sealed partial class WidgetLayoutStore
             {
                 stored.PlacementOwner = PlacementOwner;
                 stored.MergeLegacyHabitLayout();
+                stored.MigrateDecks();
                 return stored;
             }
         }
@@ -256,6 +270,7 @@ internal sealed partial class WidgetLayoutStore
                 value.Layouts[identity] = layout = previousLayout.ReadOrUpdate(() => DesktopLayout.FromLegacy(value.Preferences), replaceInvalid: true);
             layout.PlacementOwner = PlacementOwner;
             layout.MergeLegacyHabitLayout();
+            layout.MigrateDecks();
             change?.Invoke(layout);
             if (layout.OfferStarterLayout && (layout.GuestWidgets.Count != 0 || layout.OpenWidgets.Count != 0 || layout.OpenMemos.Count != 0))
                 layout.OfferStarterLayout = false;

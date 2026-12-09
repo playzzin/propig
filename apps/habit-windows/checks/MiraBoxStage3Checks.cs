@@ -95,7 +95,7 @@ internal static class MiraBoxStage3Checks
             Press(2);
             Check(starts is [var start] && start.FileName == exe && start.WorkingDirectory == folder && !start.UseShellExecute &&
                 start.ArgumentList.SequenceEqual(["--label", "two words", "", "a & b"]) &&
-                PcMiraBoxTarget.Resolve(appLink)?.AppId == FixtureGroup,
+                WindowsLaunchTarget.Resolve(appLink)?.AppId == FixtureGroup,
                 "The shortcut launches its validated exe with an explicit argv, local working directory and authored window identity.");
             Press(3);
             Check(starts.Last().ArgumentList.SequenceEqual([folder]), "The folder shortcut launches the validated folder rather than the link.");
@@ -104,7 +104,7 @@ internal static class MiraBoxStage3Checks
                 var namespaceLink = Path.Combine(root, "apps folder namespace.lnk");
                 CreateAppsFolderShortcut(namespaceLink);
                 Check(keys[7].Mode == "local", "A registered AppsFolder app can also be the target of an authored shortcut.");
-                Check(PcMiraBoxTarget.Resolve(namespaceLink)?.AppId == SettingsApp, "A native shell-namespace shortcut resolves the exact registered app.");
+                Check(WindowsLaunchTarget.Resolve(namespaceLink)?.AppId == SettingsApp, "A native shell-namespace shortcut resolves the exact registered app.");
                 Press(6);
                 Press(7);
                 Check(starts.TakeLast(2).All(info => info.FileName == explorer && !info.UseShellExecute &&
@@ -421,7 +421,7 @@ internal static class MiraBoxStage3Checks
         var appWindow = () => FindWindow(null, ProbeTitle(token, 1));
         var folderWindow = () => PcMiraBoxMonitor.ExplorerFolders().SingleOrDefault(item => item.Value == folder).Key;
         var package = new[] { SettingsApp, CalculatorApp }.FirstOrDefault(app =>
-            PcMiraBoxTarget.Resolve(@"shell:AppsFolder\" + app) != null && PcMiraBoxMonitor.VisibleAppWindows(app).Length == 0);
+            WindowsLaunchTarget.Resolve(@"shell:AppsFolder\" + app) != null && PcMiraBoxMonitor.VisibleAppWindows(app).Length == 0);
         nint packagedWindow = 0;
         try
         {
@@ -433,7 +433,7 @@ internal static class MiraBoxStage3Checks
             File.WriteAllText(Path.Combine(profile.FullName, "manifest.json"),
                 JsonSerializer.Serialize(new { DeviceUUID = "XL", DeviceSerialNumber = "TEST", Name = "Live fixture", Actions = actions }));
             var reader = new PcMiraBoxDevice.Reader(root, _ => throw new InvalidOperationException("A display is required."),
-                local: true, presence: () => true, activatePackage: PcMiraBoxTarget.ActivatePackage);
+                local: true, presence: () => true, activatePackage: WindowsLaunchTarget.ActivatePackage);
             async Task<string> Press(int index) => await reader.PressLocalOnMonitor(reader.ReadLocal().LayoutId!.Value, index,
                 () => true, _ => false, monitor, target.Id);
             var appResult = await Press(0);
@@ -443,7 +443,7 @@ internal static class MiraBoxStage3Checks
             Check(folderResult == $"{target.Label}에서 창을 확인했습니다." && folderWindow() != 0 &&
                 System.Windows.Forms.Screen.FromHandle(folderWindow()).DeviceName == target.DeviceName, "The real exact Explorer folder reached the planned monitor. " + folderResult);
             Console.WriteLine($"PASS local shortcut and Explorer folder opened on {target.DeviceName}.");
-            Check(PcMiraBoxTarget.Resolve(SettingsTarget)?.AppId == SettingsApp, "Windows Settings must resolve to its actual AppsFolder registration.");
+            Check(WindowsLaunchTarget.Resolve(SettingsTarget)?.AppId == SettingsApp, "Windows Settings must resolve to its actual AppsFolder registration.");
             if (package != null)
             {
                 var result = await Press(2);

@@ -6,7 +6,7 @@ import { PROPIG_AVAILABLE_STORE_APPS } from '@/constants/propigStore';
  *
  * Each path must equal a `MenuPath` in `WidgetEntry.All` (or a habit view path in `WidgetEntry.HabitViews`) in
  * apps/habit-windows/WidgetManager.cs, which is how 그뚠뎃 finds the window. Only windows that already exist are listed,
- * so window IDs and titles do not change (MiraBox workspace restore finds 그뚠뎃 windows by title).
+ * so existing window IDs, launch links and titles remain stable.
  */
 const OTHER_WINDOW_PATHS = [
   '/sticky-notes',

@@ -84,7 +84,7 @@ internal sealed partial class HabitApp
                     RestoreWindowsControlScope();
                     foreach (var entry in WidgetEntry.ToRestore(savedLayout, restoring)
                         .Where(entry => entry.Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Usage ||
-                            LocalPcWidgetView.Supports(entry.Surface)))
+                            LocalPcWidgetView.Supports(entry.Surface) || GeuttunDeckRoutes.IsDeck(entry.Surface)))
                         OpenDesktopWidget(entry.Surface!.Value, entry.Label, activate: false, restore: true);
                 });
             }
@@ -133,16 +133,6 @@ internal sealed partial class HabitApp
             return;
         }
         pendingPanel = null;
-        if (id.Split('/') is [var press, var device, var revision, var slot] && press is "press" or "press-n4" && PcWidgetWindows.ValidKey(revision,slot,out var layout,out var key))
-        {
-            ShowMain();
-            var surface = press == "press-n4" ? DesktopSurface.MiraBoxN4 : DesktopSurface.MiraBox;
-            OpenDesktopWidget(surface, WidgetEntry.ForSurface(surface).Label);
-            var owner = desktopWidgets.GetValueOrDefault(surface) ?? main;
-            var message = pcWidgets.PressKey(owner, uid, layout, key, device, () => !exiting && owner.IsLoaded, PcMiraBoxModel.ForSurface(surface));
-            MessageBox.Show(owner,message,"그뚠뎃 · MiraBox");
-            return;
-        }
         var parts = id.Split('/');
         if (parts.Length is 2 or 3 && parts[0] == "dock" && PcWidgetActions.Names.TryGetValue(parts[^1], out var label))
         {
@@ -244,7 +234,7 @@ internal sealed partial class HabitApp
         var habitView = entry.HabitView;
         entry = entry.Canonical;
         // The sign-in flow reopens public windows; guest-only local selections belong to the guest layout.
-        if (!restore && !activate && entry.Surface is DesktopSurface.System or DesktopSurface.Dock or DesktopSurface.MiraBox or DesktopSurface.MiraBoxN4) return;
+        if (!restore && !activate && (entry.Surface is DesktopSurface.System or DesktopSurface.Dock || GeuttunDeckRoutes.IsDeck(entry.Surface))) return;
         if (entry == WidgetEntry.HabitTracker && firebase.Uid == null) OpenGuestHabitTracker(activate, restore);
         else if (entry.Surface is DesktopSurface surface) OpenDesktopWidget(surface, entry.Label, activate, restore);
         if (habitView != null && desktopWidgets.GetValueOrDefault(DesktopSurface.HabitDaily)?.Content is ContentControl { Content: DesktopWorkspace habits })

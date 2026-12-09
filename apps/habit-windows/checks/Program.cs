@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (GeuttunDeckLiveChecks.TryRun(args)) return;
+
 if (args is ["--widget-interactions-isolated", var interactionPhase, var interactionProfile])
 {
     WidgetInteractionChecks.RunIsolated(interactionPhase, interactionProfile);
@@ -720,6 +722,8 @@ if (args.Contains("--temperature-live"))
 var fixture = Directory.CreateTempSubdirectory("propig-widget-check-");
 try
 {
+    GeuttunDeckChecks.Run();
+    if (args.Length == 0) GeuttunDeckLiveChecks.Run();
     CheckLayout(fixture.FullName);
     await MiraBoxN4Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "n4")).FullName);
     CheckLocalDeck(Directory.CreateDirectory(Path.Combine(fixture.FullName, "local")).FullName);

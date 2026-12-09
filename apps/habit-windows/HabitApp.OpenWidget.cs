@@ -132,8 +132,10 @@ internal sealed partial class HabitApp
         window.Content = body;
 
         IDisposable? renderer = null;
-        if (uid != null && !market && surface != DesktopSurface.Calendar && PcWidgetWindows.PanelId(surface) != null)
-            window.AddDeviceSettings(PcMiraBoxModel.IsDeck(surface) ? "MiraBox 로컬 설정" : "이 PC 연결 설정", () =>
+        if (GeuttunDeckRoutes.IsDeck(surface))
+            window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor());
+        else if (uid != null && !market && surface != DesktopSurface.Calendar && PcWidgetWindows.PanelId(surface) != null)
+            window.AddDeviceSettings("이 PC 연결 설정", () =>
             {
                 if (renderer is NativePcWidget native) native.View.OpenSettings();
                 else if (renderer is NativeUsage usage) usage.OpenSettings();
@@ -186,7 +188,19 @@ internal sealed partial class HabitApp
         {
             renderer?.Dispose();
             window.ApplyNativePresentation = null;
-            if (LocalPcWidgetView.Supports(surface))
+            if (GeuttunDeckRoutes.IsDeck(surface))
+            {
+                var kind = surface == DesktopSurface.GeuttunXL ? GeuttunDeckKind.XL : GeuttunDeckKind.N4;
+                bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
+                    firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed && desktopWidgets.GetValueOrDefault(surface) == window;
+                var deck = new GeuttunDeckView(new GeuttunDeckStore(firebase.DataDirectory, uid, kind), Current, id =>
+                {
+                    if (Current() && WidgetEntry.ById(id) is { } target && target.CanOpen(uid)) OpenMenuWidget(target);
+                });
+                body.Content = deck;
+                window.ApplyNativePresentation = deck.ApplyPresentation;
+            }
+            else if (LocalPcWidgetView.Supports(surface))
             {
                 var native = new NativePcWidget(window, firebase, uid, surface, pcWidgets, sessionReady: () => SessionRestored);
                 renderer = native;

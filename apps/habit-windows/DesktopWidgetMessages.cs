@@ -22,7 +22,7 @@ internal enum DesktopSurface
     Todo, System, Clock, Calendar, Usage, MiraBox, Dock,
     Market,
     Dashboard, Store, MemoWorkspace, StickyNotes, TodoPlanner, HabitDaily, HabitStats, HabitManage,
-    HabitManual, Bucket, Calculator, Bookmarks, Guide, MiraBoxN4
+    HabitManual, Bucket, Calculator, Bookmarks, Guide, MiraBoxN4, GeuttunXL, GeuttunN4
 }
 
 internal sealed class MarketWidgetBridge(bool snapshotOnly, Func<bool> isCurrent, Action<NativeMarketSnapshot> received,

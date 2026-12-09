@@ -64,18 +64,22 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         SearchText(Label).Contains(query, StringComparison.OrdinalIgnoreCase) || (Id switch
         {
             "system" => new[] { "메인보드", "마더보드", "Motherboard", "메모리", "RAM", "램", "CPU", "GPU", "온도" },
-            "mirabox" => ["미라박스XL", "미라박스엑스엘"],
-            "mirabox-n4" => ["미라박스N4", "미라박스엔포"],
+            "geuttun-xl" => ["그뚠엑스엘", "MiraBox XL", "미라박스XL", "미라박스엑스엘"],
+            "geuttun-n4" => ["그뚠엔포", "MiraBox N4", "미라박스N4", "미라박스엔포"],
             "memo" => ["메모장"],
             "todo" => ["할일일정표"],
             "habit-daily" => ["습관기록", "습관통계", "습관관리", "습관사용설명서"],
             _ => []
         }).Any(alias => alias.Contains(query, StringComparison.OrdinalIgnoreCase));
 
-    internal static WidgetEntry? ById(string? id) => id == LegacyTodayHabitId ? HabitTracker with { HabitView = "daily" } :
-        All.FirstOrDefault(entry => entry.Id == id) ?? LegacyHabit(view => view.Id == id);
+    internal static WidgetEntry? ById(string? id)
+    {
+        id = GeuttunDeckRoutes.CurrentId(id);
+        return id == LegacyTodayHabitId ? HabitTracker with { HabitView = "daily" } :
+            All.FirstOrDefault(entry => entry.Id == id) ?? LegacyHabit(view => view.Id == id);
+    }
     internal static WidgetEntry ForSurface(DesktopSurface surface) => All.First(entry => entry.Surface == surface);
-    internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) ||
+    internal bool CanOpen(string? uid) => uid != null || LocalPcWidgetView.Supports(Surface) || GeuttunDeckRoutes.IsDeck(Surface) ||
         Id == HabitTracker.Id && HabitView is null or "daily" ||
         Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Memo or DesktopSurface.Todo;
 
@@ -84,6 +88,7 @@ internal sealed record WidgetEntry(string Id, string Label, DesktopSurface? Surf
         path = path.TrimEnd('/');
         if (path == "/propig/pc-widgets")
         {
+            pcPanel = GeuttunDeckRoutes.CurrentId(pcPanel);
             var panel = PcWidgetWindows.Panels.FirstOrDefault(panel => panel.Id == pcPanel);
             return ForSurface(panel.Id == null ? DesktopSurface.System : panel.Surface);
         }

@@ -21,6 +21,8 @@ internal sealed class WindowsAccountCleanup(string root)
         yield return Path.Combine(root, "bucket-native-v1", profile + ".json");
         yield return Path.Combine(root, "market-native-v1", profile + ".json");
         if (!whole) yield break;
+        yield return GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.XL);
+        yield return GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.N4);
         yield return Path.Combine(root, "mirabox-" + profile + ".json");
         yield return Path.Combine(root, "mirabox-n4-" + profile + ".json");
     }

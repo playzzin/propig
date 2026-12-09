@@ -18,10 +18,9 @@ internal sealed partial class ProPigWindow
     {
         widgetEntry = entry;
         if (PcMiraBoxModel.IsDeck(entry.Surface))
-        {
             SetValue(HasMiraSkinFramePropertyKey, true);
+        if (HasMiraSkinFrame || GeuttunDeckRoutes.IsDeck(entry.Surface))
             Loaded += (_, _) => FitToMonitorWorkArea();
-        }
         SetValue(HasWidgetSettingsProperty, true);
         CommandBindings.Add(new CommandBinding(WidgetSettingsCommand, (_, _) => configure(WidgetSettingsTab.Display)));
         CommandBindings.Add(new CommandBinding(ToggleWidgetCollapseCommand, (_, _) => SetWidgetCollapsed(!IsWidgetCollapsed)));

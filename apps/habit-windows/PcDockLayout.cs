@@ -63,7 +63,7 @@ internal static class PcDockLayout
         (kind == "web" ? WebTarget(target) != null : kind is "app" or "folder" && Path.IsPathFullyQualified(target));
 
     internal static bool CanAdd(string kind, string target) => ValidTargetShape(kind, target) &&
-        (kind == "web" || PcMiraBoxTarget.Resolve(target) is { } resolved && (kind == "folder") == (resolved.Folder != null));
+        (kind == "web" || WindowsLaunchTarget.Resolve(target) is { } resolved && (kind == "folder") == (resolved.Folder != null));
 
     internal static string Launch(PcDockCustom entry, Func<bool> current)
     {
@@ -72,10 +72,10 @@ internal static class PcDockLayout
             if (!current()) return "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
             if (entry.Kind == "web" && WebTarget(entry.Target) is { } url)
                 Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })?.Dispose();
-            else if (PcMiraBoxTarget.Resolve(entry.Target) is { } target && (entry.Kind == "folder") == (target.Folder != null))
+            else if (WindowsLaunchTarget.Resolve(entry.Target) is { } target && (entry.Kind == "folder") == (target.Folder != null))
             {
                 if (!current()) return "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
-                if (target is { Packaged: true, AppId: { } appId }) PcMiraBoxTarget.ActivatePackage(appId);
+                if (target is { Packaged: true, AppId: { } appId }) WindowsLaunchTarget.ActivatePackage(appId);
                 else Process.Start(target.StartInfo())?.Dispose();
             }
             else return "저장한 바로가기 대상을 찾을 수 없습니다.";

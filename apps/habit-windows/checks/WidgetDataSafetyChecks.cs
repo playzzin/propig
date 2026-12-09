@@ -158,7 +158,7 @@ internal static class WidgetDataSafetyChecks
         Check(published is { Alias: "Studio / PC", SharedItems: { System: false, Usage: true, Mirabox: false },
             System: { CpuName: null, GpuName: null, Cpu: null, Ram: null, Drives.Length: 0, Hardware: null, Network: null },
             Sensors: null, Mirabox: null }, "The upload contains the alias and only selected measurement categories.");
-        Check(completed.PressKey(null, first, 1, 0, firstId.ToString("N")).Contains("선택한 PC"),
+        Check(PcWidgetWindows.FromCommandLine([$"propig-widgets:press/{firstId:N}/1/0"]) == null,
             "A link from an older web copy cannot run a MiraBox key after MiraBox sharing is turned off.");
         choices = file.ReadOrUpdate(() => new());
         var builtIn = PcDockLayout.Read(new() { HiddenDock = ["chrome"] });

@@ -138,6 +138,7 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
                 {
                     // Preserve the old keys for older builds. Only the canonical tracker is applied.
                     WidgetEntry.MergeLegacyHabitWindows(preset.Windows, window => window.IsValid);
+                    GeuttunDeckRoutes.Migrate(preset.Windows);
                     presets.Add(preset);
                 }
             }
