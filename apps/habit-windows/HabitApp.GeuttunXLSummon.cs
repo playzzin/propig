@@ -12,8 +12,11 @@ internal sealed partial class HabitApp
     private GeuttunXLSummonHotkey? xlSummonHotkey;
     private XLSummon? xlSummon;
 
-    private sealed class XLSummon(ProPigWindow window, bool opened, bool visible, bool minimized, bool collapsed, bool topmost)
+    private sealed class XLSummon(ProPigWindow window, bool opened, bool visible, bool minimized, bool collapsed, bool topmost,
+        bool maximized, bool groupHidden)
     {
+        internal bool WasMaximized { get; } = maximized;
+        internal bool WasGroupHidden { get; } = groupHidden;
         internal ProPigWindow Window { get; } = window;
         internal bool Opened { get; } = opened;
         internal bool WasVisible { get; } = visible;
@@ -62,7 +65,7 @@ internal sealed partial class HabitApp
             window = created;
         }
         var summon = new XLSummon(window, opened, !opened && window.IsVisible, window.WindowState == WindowState.Minimized,
-            window.IsWidgetCollapsed, window.Topmost);
+            window.IsWidgetCollapsed, window.Topmost, window.WidgetWasMaximized, groupHiddenWidgets.Contains(window));
         xlSummon = summon;
         summon.Moving = true;
         try
@@ -179,10 +182,15 @@ internal sealed partial class HabitApp
                 var monitors = ProPigWindow.WidgetMonitors();
                 var saved = WidgetMonitor.Restore(new DesktopWidgetPlacement { Left = home.Bounds.Left, Top = home.Bounds.Top,
                     MonitorAnchor = home.Monitor }, monitors);
-                window.RestoreWidgetGeometry(home.Bounds, home.Monitor, saved?.Monitor.Work ?? Rect.Empty, false);
+                window.RestoreWidgetGeometry(home.Bounds, home.Monitor, saved?.Monitor.Work ?? Rect.Empty, summon.WasMaximized);
             }
             if (summon.WasCollapsed) window.SetWidgetCollapsed(true);
-            if (!summon.WasVisible) window.Hide();
+            if (!summon.WasVisible)
+            {
+                window.Hide();
+                // Showing the XL took it out of the group hidden by Ctrl+Alt+Shift+F11. Put it back.
+                if (summon.WasGroupHidden && groupHiddenWidgets.Add(window)) RefreshWidgetVisibility();
+            }
             else if (summon.WasMinimized) window.WindowState = WindowState.Minimized;
         }
         finally

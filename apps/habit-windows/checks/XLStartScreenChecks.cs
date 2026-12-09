@@ -224,6 +224,14 @@ internal static partial class WidgetSessionChecks
                 Check(ReferenceEquals(xl,XL()) && xl.IsVisible && !xl.Topmost && Near(Dips(xl),home),"Esc must return the XL to its saved placement.");
             }
             var middle = ((int)(work.Left + work.Width/2), (int)(work.Top + work.Height/2));
+            controller.ToggleWidgetVisibility();
+            Check(!xl.IsVisible,"The group hide shortcut must hide the XL fixture.");
+            controller.ToggleXLSummon(middle);
+            Check(xl.IsVisible,"A group-hidden XL must still answer a summon.");
+            Escape(xl);
+            Check(!xl.IsVisible,"Ending the visit must hide the XL again.");
+            controller.ToggleWidgetVisibility();
+            Check(xl.IsVisible && Near(Dips(xl),home),"Showing hidden widgets must bring the XL back to its saved placement.");
             xl.WindowState = WindowState.Minimized;
             controller.ToggleXLSummon(middle);
             Check(xl.WindowState==WindowState.Normal && xl.IsVisible,"A minimized XL must be summoned in its normal state.");
