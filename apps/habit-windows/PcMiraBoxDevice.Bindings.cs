@@ -75,6 +75,21 @@ internal static partial class PcMiraBoxDevice
             UnavailableReason = local && command == null ? reason ?? "physical-only" : null };
     }
 
+    private static bool IsVideoSeekKnob(JsonElement action)
+    {
+        if (Str(action, "UUID") != "com.hotspot.streamdock.system.hotkey" || Str(action, "Controller") != "Knob" ||
+            Field(Field(action, "Settings"), "Hotkeys") is not { ValueKind: JsonValueKind.Array } hotkeys ||
+            hotkeys.GetArrayLength() != 3) return false;
+        return IsPlainArrow(hotkeys[0], 0x25) && IsPlainArrow(hotkeys[1], 0x27);
+
+        static bool IsPlainArrow(JsonElement hotkey, int arrow) =>
+            Field(hotkey, "VKeyCode") is { ValueKind: JsonValueKind.Number } key && key.TryGetInt32(out var value) && value == arrow &&
+            Field(hotkey, "VKeyCodes") is { ValueKind: JsonValueKind.Array } keys && keys.GetArrayLength() == 1 &&
+            keys[0].ValueKind == JsonValueKind.Number && keys[0].TryGetInt32(out var first) && first == arrow &&
+            Field(hotkey, "KeyModifiers") is { ValueKind: JsonValueKind.Number } modifiers &&
+            modifiers.TryGetInt32(out var flags) && flags is 0 or 65536;
+    }
+
     private static string? LocalPath(string? text)
     {
         if (text is not { Length: >= 3 and <= 2048 } || !char.IsAsciiLetter(text[0]) || text[1] != ':'

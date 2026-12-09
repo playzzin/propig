@@ -71,6 +71,8 @@ internal sealed class NativePcWidget : IDisposable
         if (PcMiraBoxModel.IsDeck(surface))
         {
             if (target == "mira-controls") return PcMiraBoxDevice.OpenControls();
+            if (surface == DesktopSurface.MiraBoxN4 && target is PcMiraBoxVideoSeek.Backward or PcMiraBoxVideoSeek.Forward)
+                return await PcMiraBoxVideoSeek.Move(target == PcMiraBoxVideoSeek.Forward, Current);
             return await RunMiraAction(target, Current) ?? "지원하지 않는 동작입니다.";
         }
         return "지원하지 않는 동작입니다.";

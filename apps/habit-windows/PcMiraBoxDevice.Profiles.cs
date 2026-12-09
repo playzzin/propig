@@ -102,7 +102,12 @@ internal static partial class PcMiraBoxDevice
                 : Binding(index, action.Value, local, ownedLocal);
             key = key with { BindingHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(action.Value.GetRawText()))) };
             keys.Add(key);
-            if (withFaces) faces.Add(Face(key, action.Value, dir, pageDir, withArt));
+            if (withFaces)
+                faces.Add(Face(key, action.Value, dir, pageDir, withArt) with
+                {
+                    CanSeekVideo = local && model.Family == MiraBoxFamily.N4 && index == PcMiraBoxVideoSeek.Slot &&
+                        (key.Type.Length == 0 && key.Id.Length == 0 || ownedLocal && IsVideoSeekKnob(action.Value))
+                });
         }
         return new(device, page, keys.OrderBy(k => k.Index).ToArray()) { Faces = faces.ToArray() };
     }

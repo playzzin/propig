@@ -94,6 +94,25 @@ internal static class MiraBoxN4Checks
         Check(requests.Count == 1 && shared.Read() is { Online: false, LayoutId: null }, "A disconnected N4 must not dispatch.");
         Select("XL", "N4\\SerialNumber=second");
         Check(!n4.ReadLocal(false).HasPage && shared.Read() == null, "An ambiguous inactive N4 family must not pick a device silently.");
+        Select("N4ProE");
+        static object Hotkey(int key, int modifiers = 65536) => new { VKeyCode = key, VKeyCodes = new[] { key }, KeyModifiers = modifiers };
+        static object Dial(object left) => new { UUID = "com.hotspot.streamdock.system.hotkey", Controller = "Knob",
+            ActionID = "video", Settings = new { Hotkeys = new[] { left, Hotkey(0x27), Hotkey(-1) } } };
+        actions["2,0"] = Dial(Hotkey(0x25));
+        Profile("narrow", "N4ProE", "N", actions);
+        Check(n4.ReadLocal(false).Slots.Single(key => key.Index == PcMiraBoxVideoSeek.Slot).CanSeekVideo,
+            "The matching hardware setting also shows the virtual video controls without USB.");
+        actions["2,0"] = Dial(Hotkey(0x25, 0x02000000));
+        Profile("narrow", "N4ProE", "N", actions);
+        Check(!n4.ReadLocal(false).Slots.Single(key => key.Index == PcMiraBoxVideoSeek.Slot).CanSeekVideo,
+            "A custom third dial must retain its own presentation.");
+        var end = TimeSpan.FromSeconds(60);
+        Check(PcMiraBoxVideoSeek.TargetTicks(TimeSpan.FromSeconds(2), TimeSpan.Zero, end, TimeSpan.Zero, 1, false) == 0 &&
+            PcMiraBoxVideoSeek.TargetTicks(TimeSpan.FromSeconds(59), TimeSpan.Zero, end, TimeSpan.Zero, 1, true) == end.Ticks &&
+            PcMiraBoxVideoSeek.TargetTicks(TimeSpan.FromSeconds(20), TimeSpan.Zero, end, TimeSpan.FromSeconds(2), 1.5, true) ==
+                TimeSpan.FromSeconds(28).Ticks &&
+            PcMiraBoxVideoSeek.TargetTicks(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, 1, true) == null,
+            "A seek must use the current playhead, stay inside the range, and require a seekable timeline.");
         Console.WriteLine("PASS N4 upper/lower LCD mapping, hardware knobs, same-device sync, simultaneous XL, sharing and independent preferences.");
     }
 }
