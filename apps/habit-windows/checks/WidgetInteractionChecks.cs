@@ -59,7 +59,8 @@ internal static class WidgetInteractionChecks
         for (var attempt = 0; ; attempt++)
         {
             try { profile.Delete(recursive: true); break; }
-            catch (IOException) when (attempt < 50) { Thread.Sleep(100); }
+            // A file still being released can also report access denied until its last handle closes.
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException && attempt < 50) { Thread.Sleep(100); }
         }
     }
 
