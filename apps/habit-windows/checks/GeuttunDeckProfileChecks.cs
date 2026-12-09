@@ -11,10 +11,11 @@ internal static class GeuttunDeckProfileChecks
         try
         {
             var xl = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.XL);
-            var n4 = new GeuttunDeckStore(root.FullName, null, GeuttunDeckKind.N4);
+            var retired = Path.Combine(Path.GetDirectoryName(xl.FilePath)!, "n4.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(retired)!);
+            File.WriteAllText(retired, "archived personal keys");
             var other = new GeuttunDeckStore(root.FullName, "fixture-owner", GeuttunDeckKind.XL);
-            var n4Page = n4.AddPage("N4");
-            var n4Bytes = File.ReadAllBytes(n4.FilePath);
+            var n4Bytes = File.ReadAllBytes(retired);
             var guest = xl.Read();
             string home = guest.ActivePageId, original = xl.ActiveProfile(guest);
             Equal(!File.Exists(xl.FilePath) && xl.Profiles(guest).Single() == (original, "기본 프로필"), "Listing v1 profiles must not create a file.");
@@ -84,9 +85,7 @@ internal static class GeuttunDeckProfileChecks
             Equal(reopen.Profiles(reopen.Read()).Count == GeuttunDeckStore.MaxProfiles, "The cap is enforced without removing an existing profile.");
 
             CheckDamaged(reopen);
-            Reject<InvalidOperationException>(() => n4.AddProfile("XL 기능"));
-            Reject<InvalidOperationException>(() => n4.DuplicateProfile(original, "복사"));
-            Equal(n4.Read().ActivePageId == n4Page.ActivePageId && n4Bytes.AsSpan().SequenceEqual(File.ReadAllBytes(n4.FilePath)),
+            Equal(n4Bytes.AsSpan().SequenceEqual(File.ReadAllBytes(retired)),
                 "An XL profile operation never writes or upgrades N4.");
             Equal(!File.Exists(other.FilePath) && other.Profiles(other.Read()).Count == 1, "Profile catalogs are isolated per account.");
         }

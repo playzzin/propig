@@ -40,7 +40,6 @@ internal static class WidgetPresentation
         "calendar" => new(306, 392),
         "system" => new(344, 462),
         "geuttun-xl" => new(818, 528),
-        "geuttun-n4" => new(600, 390),
         "market" => new(560, 560),
         _ when entry.UsesMenuPage => new(690, 565),
         _ => new(332, 430)
@@ -52,7 +51,6 @@ internal static class WidgetPresentation
         {
             "clock" => new(400, 282),
             "geuttun-xl" => new(578, 374),
-            "geuttun-n4" => new(440, 300),
             _ => new(288, 324)
         };
         return [("작게", small), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
@@ -72,7 +70,6 @@ internal static class WidgetPresentation
         "calendar" => new(470, 470),
         "system" => new(520, 510),
         "geuttun-xl" => new(1019, 657),
-        "geuttun-n4" => new(800, 515),
         "market" => new(900, 680),
         _ when entry.IsFullScreenTool => new(900, 680),
         _ => new(510, 570),
@@ -92,7 +89,7 @@ internal static class WidgetPresentation
         "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보")],
         "calendar" => [new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
         "usage" => [new("history", "7일 토큰 사용량"), new("credits", "Codex 초기화권")],
-        "geuttun-xl" or "geuttun-n4" => [new("key-labels", "키 이름"), new("page-name", "페이지 이름")],
+        "geuttun-xl" => [new("key-labels", "키 이름"), new("page-name", "페이지 이름")],
         "dock" => [new("web-shortcuts", "웹 서비스"), new("app-shortcuts", "Windows 앱"), new("tool-shortcuts", "폴더와 도구")],
         "market" => [new("indices", "코스피·코스닥 지수"), new("search", "종목 검색 바로가기"), new("chart", "전체 차트 바로가기")],
         "dashboard" => [new("date", "오늘 날짜"), new("progress", "오늘 루틴 진행률")],

@@ -190,7 +190,7 @@ internal sealed partial class HabitApp
             window.ApplyNativePresentation = null;
             if (GeuttunDeckRoutes.IsDeck(surface))
             {
-                var kind = surface == DesktopSurface.GeuttunXL ? GeuttunDeckKind.XL : GeuttunDeckKind.N4;
+                const GeuttunDeckKind kind = GeuttunDeckKind.XL;
                 bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
                     firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed && desktopWidgets.GetValueOrDefault(surface) == window;
                 var deck = CreateIndependentDeck(window, firebase.DataDirectory, uid, kind, Current);

@@ -28,19 +28,42 @@ internal static class GeuttunDeckLiveChecks
         return true;
     }
 
+    private static string RetiredData(string root) => Path.Combine(root, "GeuttunDecks", PublicWidgetView.AccountProfileName(null), "n4.json");
+
     internal static void Run()
     {
         var profile = Directory.CreateTempSubdirectory(Prefix);
         try
         {
             File.WriteAllText(Path.Combine(profile.FullName, Marker), profile.Name);
+            var old = System.Text.Json.JsonSerializer.Deserialize<Choices>(
+                """{"GuestWidgets":["clock","mirabox-n4","geuttun-n4"],"DesktopWidgets":{"Clock":{"Width":641},"GeuttunN4":{"Width":519},"MiraBoxN4":{"Width":470}}}""")!;
+            var mixed = DesktopLayout.FromLegacy(old);
+            mixed.MigrateDecks();
+            if (!mixed.GuestWidgets.SetEquals(["clock"]) || mixed.FindPlacement("clock")?.Width != 641 ||
+                mixed.FindPlacement("geuttun-n4")?.Width != 519 || mixed.FindPlacement("mirabox-n4")?.Width != 470)
+                throw new InvalidOperationException("An old N4 surface must remain readable without loss of other window geometry.");
+            var state = new WidgetLayoutStore(profile.FullName, null);
+            state.ReadOrUpdate(layout =>
+            {
+                layout.GuestWidgets.UnionWith(["geuttun-n4", "mirabox-n4"]);
+                layout.Placements["geuttun-n4"] = new() {Width = 523};
+            });
+            var retired = RetiredData(profile.FullName);
+            Directory.CreateDirectory(Path.GetDirectoryName(retired)!);
+            File.WriteAllText(retired, """{"Version":1,"ActivePageId":"home","Pages":[{"Id":"home","Name":"기존 N4 키","Keys":{}}]}""");
+            var bytes = File.ReadAllBytes(retired);
             foreach (var step in new[] { "edit", "restore" })
             {
                 try { DesktopLayerChecks.RunOnFixtureDesktop($"--widget-native-decks {step} \"{profile.FullName}\"", 60000); }
                 catch (Exception error) when (File.Exists(Path.Combine(profile.FullName, ".failure")))
                 { throw new InvalidOperationException(File.ReadAllText(Path.Combine(profile.FullName, ".failure")), error); }
             }
-            Console.WriteLine("Independent XL/N4 guest Windows: native slots, editing, reopen and two-process restoration passed.");
+            var saved = state.ReadOrUpdate();
+            if (saved.GuestWidgets.Any(GeuttunDeckRoutes.IsRetired) || saved.FindPlacement("geuttun-n4")?.Width != 523 ||
+                !File.ReadAllBytes(retired).AsSpan().SequenceEqual(bytes))
+                throw new InvalidOperationException("Retire only N4 open flags; keep its saved coordinates and key file.");
+            Console.WriteLine("PASS native XL editing and two-process restoration. Retired N4 links and startup records open no window and preserve key data.");
         }
         finally { profile.Delete(recursive: true); }
     }
@@ -64,7 +87,7 @@ internal static partial class WidgetSessionChecks
                 { sessionRequests++; throw new InvalidOperationException("Local decks cannot request a web session."); });
                 if (!restore)
                 {
-                    // Both shortcuts can be clicked while the first launch is still restoring its session.
+                    // An older shortcut can arrive while startup is still restoring the valid XL window.
                     controller.QueueStartupPanel("mirabox");
                     controller.QueueStartupPanel("geuttun-xl");
                     controller.QueueStartupPanel("geuttun-n4");
@@ -110,7 +133,6 @@ internal static partial class WidgetSessionChecks
         Button Slot(GeuttunDeckView view) => Visuals<Button>(view).Single(b => AutomationProperties.GetAutomationId(b) == $"GeuttunDeckSlot{slot}");
         string? Selected(GeuttunDeckView view) => (((ComboBox)view.FindName("Pages")).SelectedItem as ComboBoxItem)?.Content as string;
         var xs = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL);
-        var ns = new GeuttunDeckStore(directory, null, GeuttunDeckKind.N4);
         void CheckEdited(GeuttunDeckView view)
         {
             var saved = xs.Read();
@@ -119,28 +141,15 @@ internal static partial class WidgetSessionChecks
                 page.Name == pageName && page.Keys[slot-1] == new GeuttunDeckKey(title, "next-page", "", color, "star"),
                 "The edited XL page, slot, action, color and icon must survive restoration.");
         }
-        void CheckN4(GeuttunDeckView view, bool customized)
-        {
-            var pages = (ComboBox)view.FindName("Pages");
-            Check(Selected(view) == "홈" && !pages.Items.OfType<ComboBoxItem>().Any(p => Equals(p.Content, pageName)) &&
-                ns.Read().Pages.All(p => p.Name != pageName) && File.Exists(ns.FilePath) == customized &&
-                (!customized || AutomationProperties.GetName(Visuals<Button>(view).Single(b =>
-                    AutomationProperties.GetAutomationId(b) == "GeuttunDeckSlot12")).Contains("N4 전용 노브")),
-                "Editing XL must not change the default N4 window or write its independent file.");
-        }
-        await WaitFor(() => WindowFor("geuttun-xl") is { IsVisible: true } && WindowFor("geuttun-n4") is { IsVisible: true },
-            restore ? "Both decks must reopen at app startup without manual activation." : "Both product activation routes must open in guest mode.");
+        await WaitFor(() => WindowFor("geuttun-xl") is {IsVisible: true}, "XL should be open after initial activation or saved-session restoration.");
         var xw = WindowFor("geuttun-xl")!;
-        var nw = WindowFor("geuttun-n4")!;
         var xl = Native(xw, 32);
-        var n4 = Native(nw, 14);
-        CheckN4(n4, restore);
+        Check(!app.Windows.OfType<Window>().Any(w => w.Title.Contains("N4", StringComparison.OrdinalIgnoreCase)),
+            "A retired N4 startup record must not create a window.");
         if (!restore)
         {
             controller.ActivatePanel("mirabox");
-            controller.ActivatePanel("mirabox-n4");
-            Check(ReferenceEquals(WindowFor("geuttun-xl"), xw) && ReferenceEquals(WindowFor("geuttun-n4"), nw),
-                "Compatibility routes must reuse the corresponding XL/N4 window.");
+            Check(ReferenceEquals(WindowFor("geuttun-xl"), xw), "The old XL route reuses XL.");
             ClickButton(NamedButton(xl, "키 편집"));
             var more = (Button)xl.FindName("PageMenu");
             ClickButton(more);
@@ -163,14 +172,19 @@ internal static partial class WidgetSessionChecks
             ClickButton((Button)xl.FindName("Previous"));
             CheckEdited(xl);
             xw.RequestClose();
-            await WaitFor(() => WindowFor("geuttun-xl") == null && nw.IsVisible, "Closing XL must leave N4 open.");
+            await WaitFor(() => WindowFor("geuttun-xl") == null, "XL must close.");
+            var openBefore = app.Windows.OfType<Window>().Where(w => w.IsVisible).ToArray();
+            foreach (var route in new[] {"mirabox-n4", "geuttun-n4", "settings/mirabox-n4", "settings/geuttun-n4"})
+                controller.ActivatePanel(route);
+            Check(app.Windows.OfType<Window>().Where(w => w.IsVisible).SequenceEqual(openBefore),
+                "Retired N4 links cannot open XL, the main window, or settings.");
             controller.ActivatePanel("mirabox");
             await WaitFor(() => WindowFor("geuttun-xl") is { IsVisible: true }, "XL must be reopenable through the former route.");
-            Check(!ReferenceEquals(xw, WindowFor("geuttun-xl")) && ReferenceEquals(nw, WindowFor("geuttun-n4")), "Only XL should have a new window.");
-            xl = Native(WindowFor("geuttun-xl")!, 32);
+            Check(!ReferenceEquals(xw, WindowFor("geuttun-xl")), "Reopening creates a new XL window.");
+            xw = WindowFor("geuttun-xl")!;
+            xl = Native(xw, 32);
         }
         CheckEdited(xl);
-        CheckN4(n4, restore);
         var screen = (ComboBox)xl.FindName("MonitorChoices");
         if (screen.Items.Count > 1)
         {
@@ -184,26 +198,16 @@ internal static partial class WidgetSessionChecks
         }
         if (!restore)
         {
-            ClickButton(NamedButton(n4, "키 편집"));
-            var knob = Visuals<Button>(n4).Single(b => AutomationProperties.GetAutomationId(b) == "GeuttunDeckSlot12");
-            await EditDialog(() => ClickButton(knob), d =>
-            {
-                Field<TextBox>(d, "키 이름").Text = "N4 전용 노브";
-                Choose(d, "키 동작", "previous-page");
-            }, nw);
-            ClickButton(NamedButton(n4, "편집 완료"));
-            CheckN4(n4, true);
-            CheckEdited(xl);
-            var current = ProPigWindow.GetMonitor(nw);
+            var current = ProPigWindow.GetMonitor(xw);
             if (ProPigWindow.WidgetMonitors(true).FirstOrDefault(m => m.Handle != current && m.StableId != null) is {} alternate)
             {
-                nw.ApplyPresentation(new() { Window = new() { LockPosition = true } });
-                Check(HabitApp.PlaceDeckWidget(nw, alternate.StableId, current).StartsWith('!') && ProPigWindow.GetMonitor(nw) == current,
+                xw.ApplyPresentation(new() { Window = new() { LockPosition = true } });
+                Check(HabitApp.PlaceDeckWidget(xw, alternate.StableId, current).StartsWith('!') && ProPigWindow.GetMonitor(xw) == current,
                     "A locked widget keeps its physical screen.");
-                nw.ApplyPresentation(new());
-                Check(HabitApp.PlaceDeckWidget(nw, alternate.StableId, current).StartsWith('✓') && ProPigWindow.GetMonitor(nw) == alternate.Handle,
+                xw.ApplyPresentation(new());
+                Check(HabitApp.PlaceDeckWidget(xw, alternate.StableId, current).StartsWith('✓') && ProPigWindow.GetMonitor(xw) == alternate.Handle,
                     "An explicit selection moves only the requested internal widget to its actual physical screen.");
-                Check(HabitApp.PlaceDeckWidget(nw, new string('0', 32), current).StartsWith('!') && ProPigWindow.GetMonitor(nw) == current,
+                Check(HabitApp.PlaceDeckWidget(xw, new string('0', 32), current).StartsWith('!') && ProPigWindow.GetMonitor(xw) == current,
                     "A detached preference falls back to the deck screen for this launch.");
             }
         }

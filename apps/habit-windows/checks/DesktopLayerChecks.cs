@@ -12,6 +12,15 @@ using ProPig.Habits;
 
 internal static class DesktopLayerChecks
 {
+    internal static void RunSta(Action action)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() => { try { action(); } catch (Exception error) { failure = error; } });
+        thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+
     private const string FixtureDesktopPrefix = "ProPig.WidgetChecks.";
 
     internal static void Run(bool exerciseExplorer = true)

@@ -151,6 +151,7 @@ internal sealed partial class HabitApp
     [STAThread]
     public static void Main(string[] args)
     {
+        if (PcWidgetWindows.IsRetiredActivation(args)) return;
         var applicationId = DesktopShortcut.CurrentApplicationId();
         var startup = WidgetStartup.IsWidgetStartup(args, applicationId != null);
         var panel = PcWidgetWindows.FromCommandLine(args);

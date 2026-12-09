@@ -25,12 +25,9 @@ internal sealed partial class HabitApp
             OpenSavedLayouts = () => { if (current()) ShowSavedLayouts(owner); }
         };
         var view = new GeuttunDeckView(store, current, Open);
-        if (kind == GeuttunDeckKind.XL)
-        {
-            view.Loaded += (_, _) => shortcuts ??= new GeuttunDeckHotkeyTarget(owner);
-            view.Unloaded += (_, _) => { shortcuts?.Dispose(); shortcuts = null; };
-            GeuttunDeckTransfer.Attach(owner, view, store, current);
-        }
+        view.Loaded += (_, _) => shortcuts ??= new GeuttunDeckHotkeyTarget(owner);
+        view.Unloaded += (_, _) => { shortcuts?.Dispose(); shortcuts = null; };
+        GeuttunDeckTransfer.Attach(owner, view, store, current);
         return view;
     }
 

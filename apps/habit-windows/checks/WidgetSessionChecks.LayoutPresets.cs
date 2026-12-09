@@ -338,6 +338,15 @@ internal static partial class WidgetSessionChecks
             ["habit"] = new(100, 50, 320, 478, null),
             ["bucket"] = new(50, 50, 350, 450, null),
         } };
+        foreach (var retiredId in new[] {"geuttun-n4", "mirabox-n4"})
+        {
+            var only = new WidgetLayoutPreset("이전 N4", new() { [retiredId] = oldPreset.Windows["clock"] });
+            var mixed = oldPreset with {Windows = new(oldPreset.Windows) { [retiredId] = oldPreset.Windows["clock"] }};
+            Check(!only.CanApply(null) && mixed.CanApply(null) &&
+                WidgetLayoutPreset.Read(WidgetLayoutPreset.Write(null, "guest", [mixed]), "guest")
+                    .Single().Windows[retiredId] == oldPreset.Windows["clock"],
+                "A retired-only preset cannot close the current windows. A mixed preset keeps its other widgets and archived geometry.");
+        }
         var onlyBucket = new WidgetLayoutPreset("옛 버킷리스트", new() { ["bucket"] = replace.Windows["bucket"] });
         Check(!onlyBucket.CanApply(null), "A retired-only preset cannot replace the active layout with an empty one.");
         store.ReadOrUpdate(layout =>

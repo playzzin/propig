@@ -20,19 +20,12 @@ internal sealed partial class GeuttunDeckStore
 
     internal string ActiveProfile(GeuttunDeckState state)
     {
-        RequireXL();
         return state.ActiveProfileId ?? OriginalProfile;
     }
 
     internal IReadOnlyList<(string Id, string Name)> Profiles(GeuttunDeckState state)
     {
-        RequireXL();
         return state.Profiles is {} profiles ? profiles.Select(p => (p.Id, p.Name)).ToArray() : [(OriginalProfile, "기본 프로필")];
-    }
-
-    private void RequireXL()
-    {
-        if (Model != GeuttunXL.Model) throw new InvalidOperationException("그뚠XL에서 사용할 수 있는 프로필 설정입니다.");
     }
 
     private static string ProfileName(string name) => ValidName(name) ? name.Trim()
@@ -68,7 +61,6 @@ internal sealed partial class GeuttunDeckStore
 
     internal GeuttunDeckState SelectProfile(string id)
     {
-        RequireXL();
         bool changed = false;
         return displayed = Load(state =>
         {
@@ -84,14 +76,12 @@ internal sealed partial class GeuttunDeckStore
 
     internal void InspectImport(GeuttunDeckTransferData data)
     {
-        RequireXL();
         _ = ProfileName(data.Name);
         ValidatePages(data.Pages, data.ActivePageId, new(StringComparer.Ordinal));
     }
 
     internal GeuttunDeckState AddImportedProfile(string name, IReadOnlyList<GeuttunDeckPage> pages, string activePageId)
     {
-        RequireXL();
         var title = ProfileName(name);
         if (pages is not {Count: >= 1 and <= MaxPages}) throw new InvalidDataException("가져올 프로필의 페이지 수를 확인해 주세요.");
         var (newPages, selected) = CopyPages(pages.ToList(), activePageId);
@@ -125,7 +115,6 @@ internal sealed partial class GeuttunDeckStore
 
     private GeuttunDeckState AddOrDuplicateProfile(string? source, string name)
     {
-        RequireXL();
         var title = ProfileName(name);
         return displayed = Load(state =>
         {
@@ -146,7 +135,6 @@ internal sealed partial class GeuttunDeckStore
 
     internal GeuttunDeckState RenameProfile(string id, string name)
     {
-        RequireXL();
         var title = ProfileName(name);
         return displayed = Load(state =>
         {
@@ -158,7 +146,6 @@ internal sealed partial class GeuttunDeckStore
 
     internal GeuttunDeckState RemoveProfile(string id)
     {
-        RequireXL();
         return displayed = Load(state =>
         {
             PrepareProfiles(state);
@@ -174,7 +161,7 @@ internal sealed partial class GeuttunDeckStore
     // mixed schemas and malformed profiles are left on disk for recovery.
     private void ValidateProfiles(GeuttunDeckState state)
     {
-        if (!ValidMonitor(state.SelectedMonitorId) || Model != GeuttunXL.Model && state.SelectedMonitorId != null) throw InvalidProfiles();
+        if (!ValidMonitor(state.SelectedMonitorId)) throw InvalidProfiles();
         var pageIds = new HashSet<string>(StringComparer.Ordinal);
         if (state.Version == 1)
         {
@@ -182,7 +169,7 @@ internal sealed partial class GeuttunDeckStore
             ValidatePages(state.Pages, state.ActivePageId, pageIds);
             return;
         }
-        if (state.Version != 2 || Model != GeuttunXL.Model)
+        if (state.Version != 2)
             throw new InvalidDataException("이 버전에서 열 수 없는 덱 설정입니다.");
         if (state.Profiles is not {Count: >= 1 and <= MaxProfiles}) throw InvalidProfiles();
         ValidatePages(state.Pages, state.ActivePageId, pageIds);

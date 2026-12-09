@@ -336,7 +336,7 @@ internal static partial class WidgetSessionChecks
             !WidgetEntry.ToRestore(signedIn, FixtureUid).Any(entry => entry.OpensInMainWindow),
             "Saved layouts that name 대시보드·상점·안내 still read, and those screens reopen in the main window, not as widgets.");
         Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
-            .SetEquals(["clock", "calendar", "market", "system", "dock", "geuttun-xl", "geuttun-n4", "memo", "todo", "habit-daily"]),
+            .SetEquals(["clock", "calendar", "market", "system", "dock", "geuttun-xl", "memo", "todo", "habit-daily"]),
             "Private menu windows must stay out of guest restore.");
         foreach (var panel in PcWidgetWindows.Panels)
         {
@@ -375,7 +375,7 @@ internal static partial class WidgetSessionChecks
         var wide = new Dictionary<string, Size>
         {
             ["clock"] = new(712, 304), ["calendar"] = new(470, 470), ["system"] = new(520, 510), ["geuttun-xl"] = new(1019, 657),
-            ["geuttun-n4"] = new(800, 515), ["todo-planner"] = new(900, 680)
+            ["todo-planner"] = new(900, 680)
         };
         foreach (var (id, size) in wide)
             Check(WidgetPresentation.Sizes(WidgetEntry.ById(id)!).Single(choice => choice.Label == "넓게").Size == size,
@@ -676,27 +676,32 @@ internal static partial class WidgetSessionChecks
 
     private static async Task CheckDeckWindows(Application app, HabitApp controller)
     {
-        foreach (var (oldId, id, slots) in new[] { ("mirabox", "geuttun-xl", 32), ("mirabox-n4", "geuttun-n4", 14) })
+        const string oldId = "mirabox", id = "geuttun-xl";
+        const int slots = 32;
+        foreach (var retired in new[] {"mirabox-n4", "geuttun-n4", "settings/mirabox-n4", "settings/geuttun-n4"})
         {
-            var entry = WidgetEntry.ById(oldId)!;
-            Check(entry.Id == id, "The old shortcut opens its matching local deck.");
-            controller.ActivatePanel(oldId);
-            var window = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == $"그뚠뎃 {entry.Label} 위젯");
-            var small = WidgetPresentation.Sizes(entry).Single(p => p.Label == "작게").Size;
-            window.Width = small.Width;
-            window.Height = small.Height;
-            await WaitFor(() => Visuals<GeuttunDeckView>(window).Any(v => v.IsVisible), "Expected local deck " + id);
-            window.UpdateLayout();
-            var keys = Visuals<Button>(window).Where(b => AutomationProperties.GetAutomationId(b)
-                .StartsWith("GeuttunDeckSlot", StringComparison.Ordinal)).ToArray();
-            Check(keys.Length == slots && keys.All(b => b.IsVisible && b.ActualHeight > 12 && b.ActualWidth > 12)
-                && !Visuals<WebView2>(window).Any() && !Visuals<MiraBoxSkin>(window).Any(), "Local keys must fit without a device or browser: " + id);
-            controller.ActivatePanel(id);
-            Check(app.Windows.OfType<ProPigWindow>().Count(w => w.Title == window.Title) == 1, "The new and older routes find the same window.");
+            var before = app.Windows.OfType<Window>().Where(w => w.IsVisible).ToArray();
+            controller.ActivatePanel(retired);
+            Check(before.SequenceEqual(app.Windows.OfType<Window>().Where(w => w.IsVisible)), "A retired route cannot open or show another window.");
         }
-        Check(app.Windows.OfType<ProPigWindow>().Count(w => w.IsVisible && Visuals<GeuttunDeckView>(w).Any()) == 2,
-            "XL and N4 remain open together.");
-        Console.WriteLine("PASS XL and N4 open using both generations of links in independent native windows.");
+        var entry = WidgetEntry.ById(oldId)!;
+        Check(entry.Id == id, "The old shortcut opens its matching local deck.");
+        controller.ActivatePanel(oldId);
+        var window = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == $"그뚠뎃 {entry.Label} 위젯");
+        var small = WidgetPresentation.Sizes(entry).Single(p => p.Label == "작게").Size;
+        window.Width = small.Width;
+        window.Height = small.Height;
+        await WaitFor(() => Visuals<GeuttunDeckView>(window).Any(v => v.IsVisible), "Expected local deck " + id);
+        window.UpdateLayout();
+        var keys = Visuals<Button>(window).Where(b => AutomationProperties.GetAutomationId(b)
+            .StartsWith("GeuttunDeckSlot", StringComparison.Ordinal)).ToArray();
+        Check(keys.Length == slots && keys.All(b => b.IsVisible && b.ActualHeight > 12 && b.ActualWidth > 12)
+            && !Visuals<WebView2>(window).Any() && !Visuals<MiraBoxSkin>(window).Any(), "Local keys must fit without a device or browser: " + id);
+        controller.ActivatePanel(id);
+        Check(app.Windows.OfType<ProPigWindow>().Count(w => w.Title == window.Title) == 1, "The new and older routes find the same window.");
+        Check(app.Windows.OfType<ProPigWindow>().Count(w => w.IsVisible && Visuals<GeuttunDeckView>(w).Any()) == 1,
+            "Only XL has a registered local deck window.");
+        Console.WriteLine("PASS XL opens through both generations of links and retired N4 routes open nothing.");
     }
 
     private static async Task CheckManagerPresets(Application app, HabitApp controller, string directory)
@@ -892,10 +897,10 @@ internal static partial class WidgetSessionChecks
         ProPigWindow Find(WidgetEntry entry) => app.Windows.OfType<ProPigWindow>()
             .Single(window => window.Title == $"그뚠뎃 {entry.Label} 위젯");
         LocalPcWidgetView Local(string id) => Visuals<LocalPcWidgetView>(Find(WidgetEntry.ById(id)!)).Single();
-        Check(entries.Select(entry => entry.Id).ToHashSet().SetEquals(["clock", "system", "dock", "geuttun-xl", "geuttun-n4"]),
+        Check(entries.Select(entry => entry.Id).ToHashSet().SetEquals(["clock", "system", "dock", "geuttun-xl"]),
             "Exactly five resident windows use a native renderer.");
         await WaitFor(() => entries.All(entry => GeuttunDeckRoutes.IsDeck(entry.Surface) ? Visuals<GeuttunDeckView>(Find(entry)).Any(v => v.IsVisible) : Visuals<LocalPcWidgetView>(Find(entry)).Any(v => v.IsVisible)),
-            "All five resident windows must show their local renderer when the proxy blocks the network.");
+            "All resident windows must show their local renderer when the proxy blocks the network.");
         foreach (var entry in entries)
         {
             Check(!Visuals<WebView2>(Find(entry)).Any() && !Visuals<Button>(Find(entry)).Any(button =>

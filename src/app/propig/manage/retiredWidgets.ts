@@ -1,7 +1,7 @@
 import type { ChangeRequestRecord } from '@/lib/geuttunChangeRequests';
-import { isLegacyWindowsHabitWidget, widgetCopyIssues, windowsWidgetCopies, type WidgetCopyIssue } from '@/lib/geuttunControl';
+import { isLegacyWindowsHabitWidget, isRetiredWindowsWidget, widgetCopyIssues, windowsWidgetCopies, type WidgetCopyIssue } from '@/lib/geuttunControl';
 import type { DeviceDisplay, DeviceKind, DeviceRecord, DeviceWidgetRecord } from '@/lib/geuttunDevices';
-import { WINDOWS_RETIRED_BUCKET_ID, isWindowsWidgetId } from './devices/detail/windowsPlacement';
+import { isWindowsWidgetId } from './devices/detail/windowsPlacement';
 
 /**
  * One boundary for widgets 그뚠뎃 retired, used by every manage screen (list, overview, detail,
@@ -16,7 +16,7 @@ import { WINDOWS_RETIRED_BUCKET_ID, isWindowsWidgetId } from './devices/detail/w
  * this boundary.
  */
 
-const isRetiredCopy = (widget: Pick<DeviceWidgetRecord, 'id' | 'kind'>) => widget.id === WINDOWS_RETIRED_BUCKET_ID || widget.kind === WINDOWS_RETIRED_BUCKET_ID;
+const isRetiredCopy = (widget: Pick<DeviceWidgetRecord, 'id' | 'kind'>) => isRetiredWindowsWidget(widget.id) || isRetiredWindowsWidget(widget.kind);
 
 /** Copies the screens show and count (Windows: the current catalog plus a read-only older tracker). */
 export function shownCopies(kind: DeviceKind, widgets: readonly DeviceWidgetRecord[]): DeviceWidgetRecord[] {
@@ -52,7 +52,7 @@ export function shownRequests(kind: DeviceKind, requests: readonly ChangeRequest
   if (kind !== 'windows') return [...requests];
   const copies = new Map((widgets ?? []).map(widget => [widget.id, widget]));
   const retired = (id: string) => {
-    if (id === WINDOWS_RETIRED_BUCKET_ID) return true;
+    if (isRetiredWindowsWidget(id)) return true;
     const copy = copies.get(id);
     return copy ? isRetiredCopy(copy) : !isWindowsWidgetId(id);
   };

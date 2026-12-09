@@ -109,7 +109,7 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
     internal static bool ValidName(string? name) => name is { Length: > 0 and <= MaxNameLength } &&
         name == name.Trim() && !name.Any(char.IsControl);
 
-    private static bool CanApplyWindow(string id) => id != WidgetEntry.RetiredBucketId && !WidgetEntry.IsLegacyHabitId(id);
+    private static bool CanApplyWindow(string id) => id != WidgetEntry.RetiredBucketId && !GeuttunDeckRoutes.IsRetired(id) && !WidgetEntry.IsLegacyHabitId(id);
 
     internal bool CanApply(string? uid)
     {
@@ -133,7 +133,7 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
             try
             {
                 if (item.Deserialize<WidgetLayoutPreset>() is { } preset &&
-                    preset.Windows?.Any(row => row.Key != WidgetEntry.RetiredBucketId && row.Value is { HasFiniteNumbers: false }) != true &&
+                    preset.Windows?.Any(row => row.Key != WidgetEntry.RetiredBucketId && !GeuttunDeckRoutes.IsRetired(row.Key) && row.Value is { HasFiniteNumbers: false }) != true &&
                     ValidName(preset.Name) && names.Add(preset.Name))
                 {
                     // Preserve the old keys for older builds. Only the canonical tracker is applied.

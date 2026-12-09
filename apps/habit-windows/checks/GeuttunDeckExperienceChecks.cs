@@ -72,10 +72,7 @@ internal static class GeuttunDeckExperienceChecks
             damaged["Version"] = 99;
             File.WriteAllText(portable, damaged.ToJsonString());
             Reject<InvalidDataException>(() => GeuttunDeckTransfer.Read(portable));
-            var n4 = new GeuttunDeckStore(temp.FullName, "member", GeuttunDeckKind.N4);
-            Reject<InvalidOperationException>(() => n4.SetMonitor(monitor));
-            Reject<ArgumentException>(() => n4.SetKey(n4.Read().ActivePageId, 0, hotkey));
-            Need(!File.Exists(n4.FilePath), "XL-specific operations never initialize N4.");
+            Need(!File.Exists(Path.Combine(Path.GetDirectoryName(store.FilePath)!, "n4.json")), "XL never creates a retired N4 layout.");
         }
         finally { temp.Delete(recursive: true); }
         Console.WriteLine("PASS XL portable files, guarded shortcuts, selected screens, navigation and internal widget actions.");

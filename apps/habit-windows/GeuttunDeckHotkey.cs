@@ -8,7 +8,7 @@ using System.Windows.Interop;
 
 namespace ProPig.Habits;
 
-internal sealed record GeuttunDeckHotkey(string Name, ushort Key, GeuttunDeckHotkey.Modifiers With,
+internal sealed partial record GeuttunDeckHotkey(string Name, ushort Key, GeuttunDeckHotkey.Modifiers With,
     GeuttunDeckHotkey.Destination Target = GeuttunDeckHotkey.Destination.Windows)
 {
     [Flags]
@@ -16,7 +16,7 @@ internal sealed record GeuttunDeckHotkey(string Name, ushort Key, GeuttunDeckHot
 
     internal enum Destination { Windows, PreviousApp, Browser, Obs, WorkstationLock }
 
-    internal bool NeedsConfirmation => Target == Destination.WorkstationLock;
+    internal bool NeedsConfirmation => Target == Destination.WorkstationLock || Key == 0x73 && With == Modifiers.Alt;
 
     private static readonly Dictionary<(ushort, Modifiers), GeuttunDeckHotkey> Supported = new GeuttunDeckHotkey[]
     {
@@ -43,7 +43,8 @@ internal sealed record GeuttunDeckHotkey(string Name, ushort Key, GeuttunDeckHot
         .ToDictionary(key => (key.Key, key.With));
 
     internal static IReadOnlyList<string> Names { get; } = Supported.Values.Select(k => k.Name).ToArray();
-    internal static GeuttunDeckHotkey? Named(string? name) => Supported.Values.FirstOrDefault(k => k.Name == name);
+    internal static GeuttunDeckHotkey? Named(string? name) =>
+        Supported.Values.FirstOrDefault(k => k.Name == name) ?? ParseChord(name);
 
     internal ushort[] InputKeys()
     {
@@ -72,7 +73,7 @@ internal sealed record GeuttunDeckHotkey(string Name, ushort Key, GeuttunDeckHot
             if (Number(Field(empty, "VKeyCode")) != -1 || !CodesMatch(Field(empty, "VKeyCodes"), -1) ||
                 !ReadModifiers(empty, out var inactive) || inactive != Modifiers.None) return null;
         }
-        return Supported.GetValueOrDefault(((ushort)key, modifiers));
+        return Compose((ushort)key, modifiers);
     }
 
     private static bool ReadModifiers(JsonElement key, out Modifiers result)
@@ -106,7 +107,7 @@ internal sealed record GeuttunDeckHotkey(string Name, ushort Key, GeuttunDeckHot
         value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : null;
 }
 
-// A native widget can replay its fixed shortcuts. For input-related shortcuts,
+// A user-invoked shortcut targets Windows or a verified application. For application shortcuts,
 // restore the application that had focus before this widget was activated.
 internal sealed class GeuttunDeckHotkeyTarget : IDisposable
 {
@@ -185,9 +186,10 @@ internal sealed class GeuttunDeckHotkeyTarget : IDisposable
         if (!current()) return "! 계정이나 키가 바뀌어 취소했습니다.";
         if (key.NeedsConfirmation)
         {
-            if (MessageBox.Show(owner, "지금 이 PC를 잠글까요?", "그뚠XL · PC 잠금",
+            bool locking = key.Target == GeuttunDeckHotkey.Destination.WorkstationLock;
+            if (MessageBox.Show(owner, locking ? "지금 이 PC를 잠글까요?" : "이전에 사용하던 창에 닫기 단축키를 보낼까요?", locking ? "그뚠XL · PC 잠금" : "그뚠XL · 창 닫기",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes || !current())
-                return "! PC 잠금을 취소했습니다.";
+                return "! 단축키 실행을 취소했습니다.";
         }
         switch (key.Target)
         {

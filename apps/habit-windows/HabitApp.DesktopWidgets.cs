@@ -114,7 +114,7 @@ internal sealed partial class HabitApp
 
     internal void QueueStartupPanel(string? id)
     {
-        if (id == null) return;
+        if (id == null || PcWidgetWindows.IsRetiredTarget(id)) return;
         if (WidgetEntry.ById(id) is { } entry && GeuttunDeckRoutes.IsDeck(entry.Surface))
         {
             if (!pendingDecks.Contains(entry.Id)) pendingDecks.Add(entry.Id);
@@ -125,7 +125,7 @@ internal sealed partial class HabitApp
     internal async void ActivatePanel(string id)
     {
         if (id == "main") { ShowManager(); return; }
-        if (id == WidgetEntry.RetiredBucketId) return;
+        if (id == WidgetEntry.RetiredBucketId || PcWidgetWindows.IsRetiredTarget(id)) return;
         if (!SessionRestored) { QueueStartupPanel(id); ShowMain(); return; }
         var settingsEntry = PcWidgetWindows.SettingsEntry(id);
         if ((settingsEntry ?? WidgetEntry.ById(id)) is { } entry && entry.CanOpen(firebase.Uid))

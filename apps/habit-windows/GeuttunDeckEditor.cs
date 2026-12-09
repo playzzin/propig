@@ -144,7 +144,7 @@ internal static class GeuttunDeckEditor
         return window.ShowDialog() == true;
     }
 
-    internal static bool Edit(Window owner, string slotName, GeuttunDeckKey? original, Action<GeuttunDeckKey?> apply, IReadOnlyList<GeuttunDeckPage>? pages = null)
+    internal static bool Edit(Window owner, string slotName, GeuttunDeckKey? original, Action<GeuttunDeckKey?> apply, IReadOnlyList<GeuttunDeckPage>? pages = null, string? initialAction = null)
     {
         var window = Dialog(owner, slotName + " 편집", 418, 575);
         var body = new DockPanel { Margin = new Thickness(14, 3, 14, 10) };
@@ -164,44 +164,58 @@ internal static class GeuttunDeckEditor
         var title = Field("키 이름", original?.Title ?? "", 48);
         form.Children.Add(title);
         Label(form, "누를 때 실행할 동작");
-        var choices = pages == null ? Actions : Actions.Concat([("page", "지정한 페이지로 이동"), ("hotkey", "Windows · 브라우저 · OBS 단축키"), ("layouts", "저장한 위젯 배치 열기"), ("none", "동작 미지정")]).ToArray();
-        var action = Choices("키 동작", choices, original?.Action ?? "widget");
+        var choices = Actions.Concat([("file", "파일 열기"), ("reveal", "파일 위치 열기"), ("page", "지정한 페이지로 이동"), ("hotkey", "Windows · 브라우저 · OBS 단축키"), ("layouts", "저장한 위젯 배치 열기"), ("none", "동작 미지정")]).ToArray();
+        var action = Choices("키 동작", choices, initialAction ?? original?.Action ?? "widget");
         form.Children.Add(action);
         var targetLabel = Label(form, "위젯");
         var targets = new DockPanel();
         form.Children.Add(targets);
         var widget = Choices("열 위젯", GeuttunDeckStore.WidgetTargets.Select(kv => (kv.Key, kv.Value)), original?.Target);
         var page = Choices("이동할 페이지", (pages ?? []).Select(p => (p.Id, p.Name)), original?.Target);
-        var hotkey = Choices("사용할 단축키", GeuttunDeckHotkey.Names.Select(id => (id, id)), original?.Target);
+        string autoTitle = "";
+        void SuggestTitle(string value)
+        {
+            if (string.IsNullOrWhiteSpace(title.Text) || title.Text == autoTitle) { autoTitle = value; title.Text = value; }
+        }
+        var hotkey = new GeuttunDeckShortcutField(original?.Action == "hotkey" ? original.Target : null, SuggestTitle);
         var address = Field("동작 대상", "", 2048);
+        var lastAction = "";
+        var drafts = new Dictionary<string, string>();
+        Action<GeuttunDeckKey>? suggestArtwork = null;
         var browse = Command("찾아보기…", () =>
         {
-            if (Selection(action) == "app")
+            string? path = null;
+            if (Selection(action) == "folder")
             {
-                var picker = new OpenFileDialog { Title = "Windows 앱 선택", Filter = pages == null ? "Windows 실행 파일|*.exe" : "Windows 앱 및 바로가기|*.exe;*.lnk", CheckFileExists = true, DereferenceLinks = false };
-                if (picker.ShowDialog(window) == true)
-                {
-                    address.Text = picker.FileName;
-                    if (string.IsNullOrWhiteSpace(title.Text)) title.Text = Path.GetFileNameWithoutExtension(picker.FileName);
-                }
+                var picker = new OpenFolderDialog { Title = "열 폴더 선택" };
+                if (picker.ShowDialog(window) == true) path = picker.FolderName;
             }
             else
             {
-                var picker = new OpenFolderDialog { Title = "열 폴더 선택" };
-                if (picker.ShowDialog(window) == true)
-                {
-                    address.Text = picker.FolderName;
-                    if (string.IsNullOrWhiteSpace(title.Text)) title.Text = Path.GetFileName(Path.TrimEndingDirectorySeparator(picker.FolderName));
-                }
+                var app = Selection(action) == "app";
+                var picker = new OpenFileDialog { Title = app ? "Windows 앱 또는 바로가기 선택" : "열 파일이나 링크 선택",
+                    Filter = app ? "앱 · 바로가기|*.exe;*.lnk|모든 파일|*.*" : "모든 파일|*.*", CheckFileExists = true, DereferenceLinks = false };
+                if (picker.ShowDialog(window) == true) path = picker.FileName;
             }
+            if (path == null) return;
+            TrySave(() =>
+            {
+                var draft = Selection(action) == "reveal" && WindowsLaunchTarget.ResolveContainingFolder(path) != null
+                    ? new GeuttunDeckKey(Path.GetFileName(path), "reveal", path, "#51412C", "folder")
+                    : GeuttunDeckDropTargets.FromPath(path);
+                drafts[draft.Action] = draft.Target;
+                action.SelectedItem = action.Items.OfType<ComboBoxItem>().Single(i => Equals(i.Tag, draft.Action));
+                address.Text = draft.Target;
+                SuggestTitle(draft.Title);
+                suggestArtwork?.Invoke(draft);
+                error.Text = "";
+            }, error);
         });
         DockPanel.SetDock(browse, Dock.Right);
-        var lastAction = "";
-        var drafts = new Dictionary<string, string>();
         if (original != null) drafts[original.Action] = original.Target;
         void ShowTarget()
         {
-            if (lastAction is "app" or "folder" or "web") drafts[lastAction] = address.Text;
+            if (lastAction is "app" or "folder" or "web" or "file" or "reveal") drafts[lastAction] = address.Text;
             lastAction = Selection(action);
             targets.Children.Clear();
             var navigation = lastAction is "next-page" or "previous-page" or "none" or "layouts";
@@ -210,9 +224,9 @@ internal static class GeuttunDeckEditor
             if (lastAction == "widget") { targetLabel.Text = "위젯"; targets.Children.Add(widget); return; }
             if (lastAction == "page") { targetLabel.Text = "페이지"; targets.Children.Add(page); return; }
             if (lastAction == "hotkey") { targetLabel.Text = "단축키"; targets.Children.Add(hotkey); return; }
-            targetLabel.Text = lastAction switch { "web" => "웹 주소", "app" => "실행 파일", _ => "폴더" };
+            targetLabel.Text = lastAction switch { "web" => "웹 주소", "app" => "실행 파일 또는 바로가기", "file" => "열 파일", "reveal" => "위치를 열 파일", _ => "폴더" };
             address.Text = drafts.GetValueOrDefault(lastAction) ?? "";
-            if (lastAction is "app" or "folder") targets.Children.Add(browse);
+            if (lastAction is "app" or "folder" or "file" or "reveal") targets.Children.Add(browse);
             targets.Children.Add(address);
         }
         action.SelectionChanged += (_, _) => ShowTarget();
@@ -253,9 +267,9 @@ internal static class GeuttunDeckEditor
         restore = Command("기본 아이콘 사용", () => { image = null; ShowIcon(); });
         var pickImage = Command("이미지 선택…", () =>
         {
-            var files = new OpenFileDialog { Title = "키 아이콘 이미지 선택", Filter = pages == null ? "PNG 또는 JPEG 이미지|*.png;*.jpg;*.jpeg" : "키 이미지|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.ico", CheckFileExists = true };
+            var files = new OpenFileDialog { Title = "키 아이콘 이미지 선택", Filter = "키 이미지|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.ico", CheckFileExists = true };
             if (files.ShowDialog(window) != true) return;
-            TrySave(() => { image = GeuttunDeckArtwork.Import(files.FileName, legacyFormats: pages != null); ShowIcon(); error.Text = ""; }, error);
+            TrySave(() => { image = GeuttunDeckArtwork.Import(files.FileName, legacyFormats: true); ShowIcon(); error.Text = ""; }, error);
         });
         pictureButtons.Children.Add(pickImage);
         pictureButtons.Children.Add(restore);
@@ -270,6 +284,22 @@ internal static class GeuttunDeckEditor
                 : Graphic(Selection(symbol), 20, fill == null ? null : OnColor(fill), Selection(action) == "previous-page");
             restore.Visibility = image != null ? Visibility.Visible : Visibility.Collapsed;
             symbol.IsEnabled = image == null;
+        }
+        // A newly picked target gets the same artwork as a drop. Preserve the user's styling on an existing key.
+        if (original == null)
+        {
+            var autoColor = color.Text; var autoIcon = Selection(symbol); string? autoImage = image;
+            suggestArtwork = draft =>
+            {
+                if (color.Text == autoColor) color.Text = autoColor = draft.Color;
+                if (Selection(symbol) == autoIcon)
+                {
+                    autoIcon = draft.Icon;
+                    symbol.SelectedItem = symbol.Items.OfType<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, autoIcon));
+                }
+                if (image == autoImage) image = autoImage = draft.Image;
+                ShowIcon();
+            };
         }
         color.TextChanged += (_, _) => ShowIcon();
         symbol.SelectionChanged += (_, _) => ShowIcon();
@@ -288,7 +318,13 @@ internal static class GeuttunDeckEditor
         var accept = Command("저장", () =>
         {
             var kind = Selection(action);
-            var target = kind switch { "widget" => Selection(widget), "hotkey" => Selection(hotkey), "page" => Selection(page), "next-page" or "previous-page" or "none" or "layouts" => "", _ => address.Text.Trim() };
+            var target = kind switch { "widget" => Selection(widget), "hotkey" => hotkey.Value, "page" => Selection(page), "next-page" or "previous-page" or "none" or "layouts" => "", _ => address.Text.Trim() };
+            if (kind == "hotkey" && target.Length == 0) { error.Text = "! 사용할 단축키를 먼저 입력해 주세요."; return; }
+            if (string.IsNullOrWhiteSpace(title.Text))
+            {
+                if (kind == "web") TrySave(() => SuggestTitle(GeuttunDeckDropTargets.FromText(target).Title), error);
+                if (kind == "hotkey") SuggestTitle(target);
+            }
             var key = new GeuttunDeckKey(title.Text.Trim(), kind, target, color.Text.Trim(), Selection(symbol), image);
             if (TrySave(() => apply(key), error)) window.DialogResult = true;
         }, primary: true);

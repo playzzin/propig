@@ -63,7 +63,7 @@ check('display items (WidgetPresentation.Parts) match WINDOWS_WIDGET_PARTS: keys
     const parts = [...list.matchAll(/new\("([a-z0-9-]+)", "([^"]+)"\)/g)].map(([, key, label]) => ({ key, label }));
     for (const [, id] of ids.matchAll(/"([a-z0-9-]+)"/g)) fromCs[id] = parts;
   }
-  assert.ok(Object.keys(fromCs).length >= 20, 'read the Parts table');
+  assert.ok(Object.hasOwn(fromCs, 'system') && Object.hasOwn(fromCs, 'geuttun-xl') && !Object.hasOwn(fromCs, 'geuttun-n4'), 'the active Parts table excludes the retired deck');
   assert.deepEqual(JSON.parse(JSON.stringify(partsModule.WINDOWS_WIDGET_PARTS)), fromCs);
 });
 

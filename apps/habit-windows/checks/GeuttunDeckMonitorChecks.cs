@@ -1,8 +1,8 @@
+using System.Runtime.ExceptionServices;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 using ProPig.Habits;
@@ -19,7 +19,7 @@ internal static class GeuttunDeckMonitorChecks
         if (args is ["--widget-deck-monitors-isolated", var directory])
         {
             var profile = Inspect(directory);
-            try { Sta(() => GuestDesktop(profile.FullName)); }
+            try { DesktopLayerChecks.RunSta(() => GuestDesktop(profile.FullName)); }
             catch (Exception error) { File.WriteAllText(Path.Combine(profile.FullName, "failure"), error.ToString()); throw; }
             return true;
         }
@@ -27,7 +27,7 @@ internal static class GeuttunDeckMonitorChecks
         if (args.Length == 0 && Environment.GetEnvironmentVariable(ProfileKey) is { } owned && DesktopLayerChecks.OnFixtureDesktop())
         {
             var profile = Inspect(owned);
-            if (Environment.GetEnvironmentVariable(ModeKey) == "window") Sta(() => Probe(profile.FullName));
+            if (Environment.GetEnvironmentVariable(ModeKey) == "window") DesktopLayerChecks.RunSta(() => Probe(profile.FullName));
             return true;
         }
         return false;
@@ -54,14 +54,6 @@ internal static class GeuttunDeckMonitorChecks
             p.Name.StartsWith(Prefix, StringComparison.Ordinal) && !p.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
             File.ReadAllText(Path.Combine(p.FullName, Marker)) == p.Name, "An isolated test desktop and its own temporary directory are required.");
         return p;
-    }
-
-    private static void Sta(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() => { try { action(); } catch (Exception error) { failure = error; } });
-        thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
-        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     private static void GuestDesktop(string root)

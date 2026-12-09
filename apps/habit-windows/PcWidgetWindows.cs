@@ -12,7 +12,7 @@ internal static class PcWidgetWindows
     internal static readonly (DesktopSurface Surface, string Id, string Label)[] Panels = [
         (DesktopSurface.System,"system","시스템 정보"), (DesktopSurface.Clock,"clock","시계·날씨"),
         (DesktopSurface.Calendar,"calendar","달력"), (DesktopSurface.Usage,"usage","AI 사용량"),
-        (DesktopSurface.GeuttunXL,"geuttun-xl","그뚠XL"), (DesktopSurface.GeuttunN4,"geuttun-n4","그뚠N4"),
+        (DesktopSurface.GeuttunXL,"geuttun-xl","그뚠XL"),
         (DesktopSurface.Dock,"dock","바로가기 독"),
         (DesktopSurface.Market,"market","국내 증시")
     ];
@@ -20,6 +20,13 @@ internal static class PcWidgetWindows
 
     internal static WidgetEntry? SettingsEntry(string target) =>
         target.Split('/') is ["settings", var panel] && Panels.Any(p => p.Id == GeuttunDeckRoutes.CurrentId(panel)) ? WidgetEntry.ById(panel) : null;
+
+    internal static bool IsRetiredTarget(string? target) => GeuttunDeckRoutes.IsRetired(target) ||
+        target?.Split('/') is ["settings", var id] && GeuttunDeckRoutes.IsRetired(id);
+
+    internal static bool IsRetiredActivation(string[] args) => args is [var uri] &&
+        uri.StartsWith("propig-widgets:", StringComparison.OrdinalIgnoreCase) &&
+        IsRetiredTarget(uri["propig-widgets:".Length..].ToLowerInvariant());
 
     internal static string? FromCommandLine(string[] args)
     {

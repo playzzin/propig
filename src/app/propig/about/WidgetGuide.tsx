@@ -15,7 +15,7 @@ const features = [
   { icon: Cpu, title: '시스템 정보', detail: 'Windows PC의 CPU, 메모리, 디스크 사용량을 확인하고 같은 계정의 웹에서도 보세요.' },
   { icon: CloudSun, title: '시계와 날씨', detail: '한국 시간과 선택한 도시의 날씨를 웹과 바탕화면 위젯에서 확인하세요.' },
   { icon: BarChart3, title: '국내 증시', detail: '그뚠뎃 바탕화면 위젯과 그뚠앱 관심 종목 위젯에서 공공데이터포털 키를 연결해 코스피·코스닥 지수와 원하는 종목의 일별 시세를 보세요.' },
-  { icon: Grid3X3, title: '그뚠XL · 그뚠N4', detail: 'Windows에서 키 이름과 아이콘을 꾸미고 자주 쓰는 위젯·앱·폴더를 한 번에 여세요. 두 덱은 기기 없이도 각각 사용할 수 있어요.' },
+  { icon: Grid3X3, title: '그뚠XL', detail: '파일·폴더·웹 링크를 키에 놓거나 단축키를 등록하세요. 별도 기기 없이 사용하고, 앱을 열 모니터도 고를 수 있어요.' },
 ];
 
 const androidShots = [

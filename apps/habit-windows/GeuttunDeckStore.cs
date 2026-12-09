@@ -4,9 +4,10 @@ using System.Text.Json.Serialization;
 
 namespace ProPig.Habits;
 
-internal enum GeuttunDeckKind { XL, N4 }
+internal enum GeuttunDeckKind { XL }
 
 internal sealed record GeuttunDeckKey(string Title, string Action, string Target, string Color, string Icon, string? Image = null);
+internal sealed record GeuttunDeckSlotChange(int Slot, GeuttunDeckKey? Expected, GeuttunDeckKey? Value);
 internal sealed record GeuttunDeckPage(string Id, string Name, Dictionary<int, GeuttunDeckKey> Keys);
 internal sealed record GeuttunDeckState(int Version, string ActivePageId, List<GeuttunDeckPage> Pages)
 {
@@ -67,7 +68,7 @@ internal sealed partial class GeuttunDeckStore
         void Update(GeuttunDeckState state)
         {
             change!(state);
-            if (Model == GeuttunXL.Model) ValidateProfiles(state);
+            ValidateProfiles(state);
             if (state.Version == 2 && (shouldWrite == null || shouldWrite()))
             {
                 using var counter = new SizeCounter();
@@ -88,11 +89,13 @@ internal sealed partial class GeuttunDeckStore
             "widget" => WidgetTargets.ContainsKey(key.Target),
             "web" => PcDockLayout.CanAdd("web", key.Target),
             "app" => LocalPathShape(key.Target) && (Path.GetExtension(key.Target).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
-                Model == GeuttunXL.Model && Path.GetExtension(key.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase)),
-            "none" or "layouts" => Model == GeuttunXL.Model && key.Target.Length == 0,
-            "hotkey" => Model == GeuttunXL.Model && GeuttunDeckHotkey.Named(key.Target) != null,
+                Path.GetExtension(key.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase)),
+            "none" or "layouts" => key.Target.Length == 0,
+            "hotkey" => GeuttunDeckHotkey.Named(key.Target) != null,
+            "file" => GeuttunDeckDropTargets.IsFileShape(key.Target),
+            "reveal" => GeuttunDeckDropTargets.IsLocalShape(key.Target) && Path.GetFileName(key.Target).Length > 0,
             "folder" => LocalPathShape(key.Target),
-            "page" => Model == GeuttunXL.Model && ValidId(key.Target),
+            "page" => ValidId(key.Target),
             "next-page" or "previous-page" => key.Target.Length == 0,
             _ => false
         };
@@ -118,25 +121,42 @@ internal sealed partial class GeuttunDeckStore
     private GeuttunDeckState SetKeyCore(string pageId, int slot, GeuttunDeckKey? key, GeuttunDeckKey? expected, bool compare)
     {
         CheckSlot(slot);
-        if (key != null)
-        {
-            if (!ValidKey(key)) throw new ArgumentException("키 이름, 아이콘, 색상과 동작 대상을 확인해 주세요.");
-            key = key with { Title = key.Title.Trim(), Color = key.Color.ToUpperInvariant() };
-        }
         return displayed = Load(state =>
         {
             var keys = Page(state, pageId).Keys;
             var existing = keys.GetValueOrDefault(slot);
             if (compare && existing != expected) throw new InvalidOperationException(Changed);
-            if (key == null) { keys.Remove(slot); return; }
-            if (key.Action is "app" or "folder" && (existing?.Action != key.Action || existing.Target != key.Target) &&
-                !(Model == GeuttunXL.Model ? GeuttunDeckLauncher.CanUseTarget(key.Action, key.Target) : PcDockLayout.CanAdd(key.Action, key.Target)))
-                throw new ArgumentException("이 PC에서 열 수 있는 앱 또는 폴더를 선택해 주세요.");
-            if (Model == GeuttunXL.Model && (key.Action is "hotkey" or "page" or "none" or "layouts" ||
-                key.Action == "app" && Path.GetExtension(key.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase)))
-                PrepareProfiles(state);
-            keys[slot] = key;
+            WriteSlot(state, keys, slot, existing, key, restoring: false);
         });
+    }
+
+    internal GeuttunDeckState ApplySlotChanges(string profileId, string pageId, IReadOnlyList<GeuttunDeckSlotChange> changes, bool restoring = false)
+    {
+        if (changes.Count == 0 || changes.Count > Capacity || changes.Select(c => c.Slot).Distinct().Count() != changes.Count)
+            throw new ArgumentException("등록할 키 위치를 다시 선택해 주세요.");
+        foreach (var change in changes) CheckSlot(change.Slot);
+        return displayed = Load(state =>
+        {
+            if (ActiveProfile(state) != profileId || state.ActivePageId != pageId) throw new InvalidOperationException(Changed);
+            var keys = Page(state, pageId).Keys;
+            if (changes.Any(c => keys.GetValueOrDefault(c.Slot) != c.Expected)) throw new InvalidOperationException(Changed);
+            // WidgetSettingsFile writes only after the entire update and its schema validation succeed.
+            foreach (var change in changes) WriteSlot(state, keys, change.Slot, change.Expected, change.Value, restoring);
+        });
+    }
+
+    private void WriteSlot(GeuttunDeckState state, Dictionary<int, GeuttunDeckKey> keys, int slot, GeuttunDeckKey? existing,
+        GeuttunDeckKey? key, bool restoring)
+    {
+        if (key == null) { keys.Remove(slot); return; }
+        if (!ValidKey(key)) throw new ArgumentException("키 이름, 아이콘, 색상과 동작 대상을 확인해 주세요.");
+        if (!restoring && (key.Action is "app" or "folder" or "file" or "reveal") && (existing?.Action != key.Action || existing.Target != key.Target) &&
+            !GeuttunDeckLauncher.CanUseTarget(key.Action, key.Target))
+            throw new ArgumentException("이 PC에서 열 수 있는 앱, 파일 또는 폴더를 선택해 주세요.");
+        if (key.Action is "hotkey" or "page" or "none" or "layouts" or "file" or "reveal" ||
+            key.Action == "app" && Path.GetExtension(key.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
+            PrepareProfiles(state);
+        keys[slot] = key with {Title = key.Title.Trim(), Color = key.Color.ToUpperInvariant()};
     }
 
     internal GeuttunDeckState SwapKeys(string pageId, int from, int to) => SwapCore(pageId, from, to, null, null, false);
@@ -192,7 +212,6 @@ internal sealed partial class GeuttunDeckStore
 
     internal GeuttunDeckState SetMonitor(string? id)
     {
-        RequireXL();
         if (!ValidMonitor(id)) throw new ArgumentException("모니터를 다시 선택해 주세요.");
         bool write = false;
         return displayed = Load(s => { write = s.SelectedMonitorId != id; if (write) { PrepareProfiles(s); s.SelectedMonitorId = id; } }, () => write);

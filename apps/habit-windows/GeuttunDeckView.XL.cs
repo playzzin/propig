@@ -16,7 +16,6 @@ internal sealed partial class GeuttunDeckView
     public static void SetKeyFeedback(DependencyObject item, string? value) => item.SetValue(KeyFeedbackProperty, value);
     public static string? GetKeyFeedback(DependencyObject item) => item.GetValue(KeyFeedbackProperty) as string;
 
-    private bool IsXL => store.Model is GeuttunXL;
     private readonly GeuttunDeckLauncher launcher;
     private readonly DispatcherTimer keyLight = new() { Interval = TimeSpan.FromMilliseconds(1650) };
     private Button? litKey;
@@ -29,20 +28,6 @@ internal sealed partial class GeuttunDeckView
 
     private void ConfigureXL()
     {
-        Navigation.Visibility = Visibility.Collapsed;
-        XlHeader.Visibility = XlPager.Visibility = Chassis.Visibility = MonitorRow.Visibility = Visibility.Visible;
-        DeckBody.Margin = new Thickness(5);
-        void Place(Panel old, Grid next, FrameworkElement control, int column)
-        {
-            old.Children.Remove(control);
-            Grid.SetColumn(control, column);
-            next.Children.Add(control);
-        }
-        Place(Navigation, XlHeader, Edit, 5);
-        Place(Navigation, XlPager, Previous, 2);
-        Place(Navigation, XlPager, Next, 4);
-        Place(Navigation, XlPager, Pages, 1);
-        Place(Navigation, XlPager, PageMenu, 5);
         foreach (var arrow in new[] { Previous, Next })
         {
             arrow.Style = (Style)FindResource("XlChip");
@@ -106,6 +91,7 @@ internal sealed partial class GeuttunDeckView
     private void UnloadXL()
     {
         SystemEvents.DisplaySettingsChanged -= ScreensChanged;
+        EndRegistrationSession();
         ClearKeyResult();
         wheelDelta = 0;
     }
@@ -144,9 +130,7 @@ internal sealed partial class GeuttunDeckView
     private string RestingStatus()
     {
         if (Page is not { } page) return "";
-        var unassigned = page.Keys.Values.Count(key => key.Action == "none");
-        return unassigned > 0 ? $"동작 설정 {page.Keys.Count - unassigned}개 · 미지정 {unassigned}개" :
-            page.Keys.Count == store.Capacity ? $"동작 설정 {page.Keys.Count}개" : $"동작 설정 {page.Keys.Count}개 · 빈 키를 눌러 추가";
+        return page.Keys.Count == store.Capacity ? "키를 바꾸려면 파일·링크를 놓거나 우클릭하세요." : "파일·폴더·링크를 키에 놓거나 Ctrl+V로 등록하세요.";
     }
 
     private void ExtinguishKey()

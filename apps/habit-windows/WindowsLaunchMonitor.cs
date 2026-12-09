@@ -40,17 +40,24 @@ internal partial class WindowsLaunchMonitor(Func<WindowsLaunchMonitor.Display[]>
 
     internal async Task<Report> LaunchObservedAsync(ProcessStartInfo launch, string kind, string? id,
         Action<ProcessStartInfo> startNormally, Func<bool> stillConnected, Func<string?>? validateLaunch = null,
-        nint hostMonitor = 0, string? shortcut = null, string? appId = null, Func<string, uint>? activatePackage = null, bool strictOwnership = false)
+        nint hostMonitor = 0, string? shortcut = null, string? appId = null, Func<string, uint>? activatePackage = null, bool strictOwnership = false,
+        Func<IDisposable?>? pinTarget = null)
     {
         const string cancelled = "계정 또는 위젯 연결이 변경되어 요청을 취소했습니다.";
         const string unknown = "실행을 요청했습니다. 열린 창의 위치를 확인하지 못했습니다.";
         var packaged = activatePackage != null && appId != null;
         string? Validate() => !stillConnected() ? cancelled : validateLaunch?.Invoke();
+        T Dispatch<T>(Func<T> operation)
+        {
+            if (pinTarget == null) return operation();
+            using var pinned = pinTarget() ?? throw new FileNotFoundException();
+            return operation();
+        }
         string OpenNormally(string message)
         {
             if (Validate() is string error) return error;
             if (packaged) activatePackage!(appId!);
-            else startNormally(launch);
+            else Dispatch(() => { startNormally(launch); return true; });
             return message;
         }
 
@@ -65,6 +72,7 @@ internal partial class WindowsLaunchMonitor(Func<WindowsLaunchMonitor.Display[]>
         launch = prepared.Launch;
         kind = prepared.Kind;
 
+        if (kind == "시스템 폴더") return OpenNormally("파일 탐색기에 내 PC 열기를 요청했습니다. 새 창을 확인할 수 없어 위치는 변경하지 않았습니다.");
         var request = launch;
         string? folder = null;
         Uri? browserPage = null;
@@ -103,15 +111,24 @@ internal partial class WindowsLaunchMonitor(Func<WindowsLaunchMonitor.Display[]>
         if (Validate() is string finalError) return finalError;
         if (place != null)
         {
-            var placed = await place(request, target, stillConnected);
+            var placed = await Dispatch(() => place(request, target, stillConnected));
             if (id != null && !HasDisplay(id)) return InterruptedPlacement;
             return placed && stillConnected() && HasDisplay(target.Id) ? Observed(target) : unknown;
         }
 
         var launchTime = DateTime.UtcNow;
-        using var started = packaged ? null : Process.Start(request);
-        var process = packaged ? ReadProcess(activatePackage!(appId!)) :
-            started == null ? null : ReadProcess((uint)started.Id, started.SafeHandle.DangerousGetHandle());
+        using var started = packaged ? null : Dispatch(() => Process.Start(request));
+        AppProcess? process;
+        try
+        {
+            process = packaged ? ReadProcess(activatePackage!(appId!)) :
+                started == null ? null : ReadProcess((uint)started.Id, started.SafeHandle.DangerousGetHandle());
+        }
+        catch (Exception error) when (kind == "파일" && error is InvalidOperationException or Win32Exception) { process = null; }
+        // A document association can open a tab or delegate to an existing process. Its newly visible window
+        // cannot be tied to this particular file. Only observe the single new process proven to be this launch.
+        if (kind == "파일" && !NewDocumentProcess(launchTime, process?.Started))
+            return "파일 열기를 요청했습니다. 연결 앱의 새 창을 확인하지 못해 창 위치는 변경하지 않았습니다.";
         if (kind == "앱") appId ??= process?.AppId;
         var observation = new TaskCompletionSource<Placement>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var timeout = new CancellationTokenSource();
@@ -144,6 +161,8 @@ internal partial class WindowsLaunchMonitor(Func<WindowsLaunchMonitor.Display[]>
         catch (TimeoutException) { return id != null && !HasDisplay(id) ? InterruptedPlacement : unknown; }
         finally { timeout.Cancel(); }
     }
+
+    internal static bool NewDocumentProcess(DateTime launchTime, DateTime? created) => created is { } time && time >= launchTime;
 
     private const string InterruptedPlacement = "실행 중 선택한 모니터 연결이 끊겼습니다. 열린 창 위치를 확인해 주세요.";
 

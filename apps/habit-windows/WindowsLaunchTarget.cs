@@ -12,7 +12,7 @@ using System.Text.RegularExpressions;
 namespace ProPig.Habits;
 
 // Local to the desktop reader. None of these launch values become key or snapshot fields.
-internal sealed record WindowsLaunchTarget(string Executable, string? Folder, string? AppId, string? Package,
+internal sealed partial record WindowsLaunchTarget(string Executable, string? Folder, string? AppId, string? Package,
     string? Arguments, string? WorkingDirectory, WindowsLaunchTarget.FileIdentity Identity)
 {
     private const string AppsFolder = @"shell:AppsFolder\";
@@ -42,32 +42,40 @@ internal sealed record WindowsLaunchTarget(string Executable, string? Folder, st
 
     internal ProcessStartInfo StartInfo()
     {
+        if (Document is string document) return new(document) { UseShellExecute = true, Verb = "open" };
         var start = new ProcessStartInfo(Executable) { UseShellExecute = false, WorkingDirectory = WorkingDirectory ?? "" };
-        if (Folder != null) start.ArgumentList.Add(Folder);
+        if (ComputerFolder) start.ArgumentList.Add("shell:MyComputerFolder");
+        else if (Folder != null) start.ArgumentList.Add(Folder);
         else if (Packaged) start.ArgumentList.Add(AppsFolder + AppId);
         else if (Arguments != null) foreach (var argument in ParseArguments(Arguments)) start.ArgumentList.Add(argument);
         return start;
     }
 
-    internal static WindowsLaunchTarget? Resolve(string? value)
+    internal static WindowsLaunchTarget? Resolve(string? value) => ResolveCore(value, deck: false);
+
+    internal static WindowsLaunchTarget? ResolveDeckPath(string value) => GeuttunDeckDropTargets.IsLocalShape(value)
+        ? ResolveCore(value, deck: true) : null;
+
+    private static WindowsLaunchTarget? ResolveCore(string? value, bool deck)
     {
         if (value is not { Length: > 0 and <= 2048 } || value.Any(char.IsControl)) return null;
         try
         {
-            var expanded = Environment.ExpandEnvironmentVariables(value.Trim());
-            return AppIdFromPath(expanded) is { } app ? RegisteredApp(app) : ResolvePath(expanded, allowShortcut: true);
+            var expanded = deck ? value : Environment.ExpandEnvironmentVariables(value.Trim());
+            return AppIdFromPath(expanded) is { } app ? RegisteredApp(app) : ResolvePath(expanded, allowShortcut: true, deck);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
             COMException or InvalidOperationException or NotSupportedException or Win32Exception or System.Security.SecurityException or
             Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { return null; }
     }
 
-    private static WindowsLaunchTarget? ResolvePath(string value, bool allowShortcut)
+    private static WindowsLaunchTarget? ResolvePath(string value, bool allowShortcut, bool deck = false)
     {
-        var path = LocalPath(value);
+        if (deck && !GeuttunDeckDropTargets.IsLocalShape(value)) return null;
+        var path = LocalPath(value, allowPercent: deck);
         if (path == null) return null;
         using var handle = OpenLocal(path);
-        if (!TryIdentity(handle, out var identity, out var attributes)) return null;
+        if (!TryIdentity(handle, out var identity, out var attributes) || deck && NeedsRecall(attributes)) return null;
         if (attributes.HasFlag(FileAttributes.ReparsePoint))
             return AliasApp(path, handle) is { } appId && RegisteredApp(appId) is { } alias ? alias with { Alias = path, Identity = identity } : null;
         if (attributes.HasFlag(FileAttributes.Directory))
@@ -75,14 +83,18 @@ internal sealed record WindowsLaunchTarget(string Executable, string? Folder, st
         if (Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) && GetBinaryType(path, out var type) && type is 0 or 6)
             return new(path, null, null, null, null, Path.GetDirectoryName(path), identity);
         if (allowShortcut && Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
-            return ResolveShortcut(path, identity);
-        return null;
+            return ResolveShortcut(path, identity, deck);
+        if (!deck) return null;
+        if (Path.GetExtension(path).Equals(".url", StringComparison.OrdinalIgnoreCase))
+            return ReadInternetShortcut(path, identity);
+        return GeuttunDeckDropTargets.IsDocumentShape(path) && ReadableDocument(path, identity)
+            ? new WindowsLaunchTarget(path, null, null, null, null, null, identity) { Document = path } : null;
     }
 
-    private static string? LocalPath(string value)
+    private static string? LocalPath(string value, bool allowPercent = false)
     {
         if (value.Length is < 3 or > 2048 || !char.IsAsciiLetter(value[0]) || value[1] != ':' || value[2] is not ('\\' or '/') ||
-            value.AsSpan(2).ContainsAny(":\"<>|*?%") || value.Any(char.IsControl)) return null;
+            value.AsSpan(2).ContainsAny(":\"<>|*?") || !allowPercent && value.Contains('%') || value.Any(char.IsControl)) return null;
         if (value[3..].Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries).Any(part =>
             part is not ("." or "..") && part[^1] is '.' or ' ')) return null;
         var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
@@ -128,12 +140,12 @@ internal sealed record WindowsLaunchTarget(string Executable, string? Folder, st
         return true;
     }
 
-    private static WindowsLaunchTarget? ResolveShortcut(string path, FileIdentity identity)
+    private static WindowsLaunchTarget? ResolveShortcut(string path, FileIdentity identity, bool deck)
     {
         if (identity.Size is < 76 or > 1024 * 1024) return null;
         // Keep the file stable while Windows reads its metadata. The hash also fingerprints authored settings.
-        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (!TryIdentity(stream.SafeFileHandle, out var opened, out _) || opened != identity) return null;
+        using var stream = deck ? OpenMetadataFile(path, identity) : File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream == null || !TryIdentity(stream.SafeFileHandle, out var opened, out _) || opened != identity) return null;
         var hash = Convert.ToHexString(SHA256.HashData(stream));
         var link = (IShellLink)new ShellLink();
         try
@@ -150,25 +162,28 @@ internal sealed record WindowsLaunchTarget(string Executable, string? Folder, st
             WindowsLaunchTarget? target;
             if (rawPath.Length == 0)
             {
-                target = args.Length == 0 && ShortcutApp(link) is { } id ? RegisteredApp(id) : null;
+                target = args.Length == 0 && deck && IsComputerFolder(link) ? Computer() :
+                    args.Length == 0 && ShortcutApp(link) is { } id ? RegisteredApp(id) : null;
             }
+            else if (deck && args.Length == 0 && IsComputerName(rawPath)) target = Computer();
             else if (AppIdFromPath(rawPath) is { } id)
             {
                 target = args.Length == 0 ? RegisteredApp(id) : null;
             }
             else
             {
-                target = ResolvePath(rawPath, allowShortcut: false);
+                target = ResolvePath(rawPath, allowShortcut: false, deck);
                 if (target?.Executable.Equals(Explorer, StringComparison.OrdinalIgnoreCase) == true && target.Folder == null && args.Length != 0)
                 {
                     if (args is not [var explorerArgument]) return null;
-                    target = AppIdFromPath(explorerArgument) is { } explorerApp ? RegisteredApp(explorerApp) :
+                    target = deck && IsComputerName(explorerArgument) ? Computer() :
+                        AppIdFromPath(explorerArgument) is { } explorerApp ? RegisteredApp(explorerApp) :
                         ResolvePath(Environment.ExpandEnvironmentVariables(explorerArgument), allowShortcut: false) is { Folder: not null } folder ? folder : null;
                     args = [];
                 }
             }
-            if (target == null || (target.Folder != null || target.Packaged) && args.Length != 0) return null;
-            if (target.Folder == null && !target.Packaged)
+            if (target == null || (deck || target.Folder != null || target.Packaged) && args.Length != 0) return null;
+            if (target.Folder == null && !target.Packaged && target.Document == null && target.InternetAddress == null && !target.ComputerFolder)
             {
                 buffer.Clear();
                 link.GetWorkingDirectory(buffer, buffer.Capacity);

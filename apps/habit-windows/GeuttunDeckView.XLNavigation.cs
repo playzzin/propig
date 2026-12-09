@@ -15,8 +15,8 @@ internal sealed partial class GeuttunDeckView
 
     internal event Action? ImportProfileRequested;
     internal event Action? ExportProfileRequested;
-    internal void ReloadProfiles() { if (IsXL && current()) LoadState(); }
-    internal void ShowProfileStatus(string message) { if (IsXL && current()) Say(message, message.StartsWith('!')); }
+    internal void ReloadProfiles() { if (current()) LoadState(); }
+    internal void ShowProfileStatus(string message) { if (current()) Say(message, message.StartsWith('!')); }
 
     private void FitXL()
     {
@@ -93,7 +93,7 @@ internal sealed partial class GeuttunDeckView
     private void SelectPageFromView(string id)
     {
         var target = state?.Pages.FindIndex(p => p.Id == id) ?? -1;
-        var message = !IsXL || state == null || target < 0 ? "" : showPageName
+        var message = state == null || target < 0 ? "" : showPageName
             ? $"✓ {state.Pages[target].Name} · {target + 1}/{state.Pages.Count} 페이지"
             : $"✓ {target + 1}/{state.Pages.Count} 페이지";
         Change(() => store.SelectPage(id), message);

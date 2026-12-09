@@ -10,7 +10,7 @@ internal static class GeuttunXLStarterChecks
         try
         {
             var xl = new GeuttunDeckStore(profile.FullName, null, GeuttunDeckKind.XL);
-            var n4 = new GeuttunDeckStore(profile.FullName, null, GeuttunDeckKind.N4);
+            string retired = Path.Combine(Path.GetDirectoryName(xl.FilePath)!, "n4.json");
             var originalId = xl.ActiveProfile(xl.Read());
             var mine = xl.AddPage("내가 만든 페이지");
             var myKey = new GeuttunDeckKey("내 키", "widget", "calculator", "#125A6C", "star");
@@ -52,8 +52,7 @@ internal static class GeuttunXLStarterChecks
             var second = GeuttunXLStarter.Add(reopened);
             Check(reopened.Profiles(second).Count == 3 && reopened.ActiveProfile(second) != firstId &&
                 !second.Pages.Select(p => p.Id).Intersect(first.Pages.Select(p => p.Id)).Any(), "Repeating the action must allocate a separate copy.");
-            try { GeuttunXLStarter.Add(n4); throw new Exception("N4 must not accept the XL starter."); } catch (InvalidOperationException) { }
-            Check(!File.Exists(n4.FilePath) && !File.Exists(GeuttunDeckStore.PathFor(profile.FullName, "fixture-account", GeuttunDeckKind.XL)),
+            Check(!File.Exists(retired) && !File.Exists(GeuttunDeckStore.PathFor(profile.FullName, "fixture-account", GeuttunDeckKind.XL)),
                 "Other models and accounts must remain untouched.");
             for (int i = reopened.Profiles(second).Count; i < GeuttunDeckStore.MaxProfiles; i++) reopened.AddProfile("자료 " + i);
             var full = File.ReadAllBytes(reopened.FilePath);

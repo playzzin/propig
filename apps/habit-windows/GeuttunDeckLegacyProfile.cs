@@ -150,6 +150,8 @@ internal static class GeuttunDeckLegacyProfile
                     if ((string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase) || string.Equals(ext, ".lnk", StringComparison.OrdinalIgnoreCase)) &&
                         !CommandHosts.Contains(baseName))
                         (kind, target, icon, hint) = ("app", path!, "app", baseName);
+                    else if (!string.IsNullOrEmpty(ext) && GeuttunDeckDropTargets.IsFileShape(path!))
+                        (kind, target, icon, hint) = ("file", path!, "note", baseName);
                     else if (string.IsNullOrEmpty(ext))
                         (kind, target, icon, hint) = ("folder", path!, "folder", baseName);
                     break;

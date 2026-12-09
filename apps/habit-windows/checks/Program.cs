@@ -5,6 +5,12 @@ using ProPig.Habits;
 
 if (GeuttunDeckMonitorChecks.TryRun(args)) return;
 if (GeuttunDeckLiveChecks.TryRun(args)) return;
+if (args is ["--xl-registration-view" or "--xl-registration-view-child" or "--xl-shortcut-view" or "--xl-shortcut-view-child"])
+{
+    Action<bool> run = args[0].StartsWith("--xl-shortcut", StringComparison.Ordinal) ? GeuttunDeckShortcutViewChecks.Run : GeuttunDeckRegistrationViewChecks.Run;
+    if (args[0].EndsWith("-child", StringComparison.Ordinal)) DesktopLayerChecks.RunSta(() => run(true)); else run(false);
+    return;
+}
 
 if (args is ["--widget-interactions-isolated", var interactionPhase, var interactionProfile])
 {
@@ -724,7 +730,12 @@ var fixture = Directory.CreateTempSubdirectory("propig-widget-check-");
 try
 {
     GeuttunDeckChecks.Run();
-    if (args.Length == 0) GeuttunDeckLiveChecks.Run();
+    if (args.Length == 0)
+    {
+        GeuttunDeckLiveChecks.Run();
+        GeuttunDeckRegistrationViewChecks.Run(false);
+        GeuttunDeckShortcutViewChecks.Run(false);
+    }
     CheckLayout(fixture.FullName);
     await MiraBoxN4Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "n4")).FullName);
     CheckLocalDeck(Directory.CreateDirectory(Path.Combine(fixture.FullName, "local")).FullName);

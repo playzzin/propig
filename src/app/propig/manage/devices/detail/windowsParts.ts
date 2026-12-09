@@ -21,7 +21,6 @@ export const WINDOWS_WIDGET_PARTS: Readonly<Record<string, readonly WindowsPart[
   calendar: [{ key: 'weekends', label: '주말' }, { key: 'adjacent-dates', label: '이전·다음 달 날짜' }],
   usage: [{ key: 'history', label: '7일 토큰 사용량' }, { key: 'credits', label: 'Codex 초기화권' }],
   'geuttun-xl': [{ key: 'key-labels', label: '키 이름' }, { key: 'page-name', label: '페이지 이름' }],
-  'geuttun-n4': [{ key: 'key-labels', label: '키 이름' }, { key: 'page-name', label: '페이지 이름' }],
   dock: [{ key: 'web-shortcuts', label: '웹 서비스' }, { key: 'app-shortcuts', label: 'Windows 앱' }, { key: 'tool-shortcuts', label: '폴더와 도구' }],
   market: [{ key: 'indices', label: '코스피·코스닥 지수' }, { key: 'search', label: '종목 검색 바로가기' }, { key: 'chart', label: '전체 차트 바로가기' }],
   dashboard: [{ key: 'date', label: '오늘 날짜' }, { key: 'progress', label: '오늘 루틴 진행률' }],

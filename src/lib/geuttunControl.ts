@@ -45,10 +45,12 @@ function compareHabitCopies(a: DeviceWidgetRecord, b: DeviceWidgetRecord) {
   return rank(a) - rank(b);
 }
 
+export const isRetiredWindowsWidget = (id: string) => ['bucket', 'geuttun-n4', 'mirabox-n4'].includes(id);
+
 /** The current Windows catalog, with a read-only fallback for an older tracker copy. */
 export function windowsWidgetCopies(widgets: readonly DeviceWidgetRecord[]): DeviceWidgetRecord[] {
   const current = widgets.filter(widget =>
-    widget.id !== 'bucket' && widget.kind !== 'bucket' && !isLegacyWindowsHabitWidget(widget));
+    !isRetiredWindowsWidget(widget.id) && !isRetiredWindowsWidget(widget.kind) && !isLegacyWindowsHabitWidget(widget));
   if (!current.some(widget => widget.kind === HABIT_TRACKER_ID)) {
     const legacy = widgets.filter(isLegacyWindowsHabitWidget).sort(compareHabitCopies)[0];
     if (legacy) current.push(legacy);
