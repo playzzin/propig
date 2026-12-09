@@ -93,7 +93,7 @@ internal sealed partial class GeuttunDeckView
     {
         liveWindow = Window.GetWindow(this);
         if (liveWindow != null) liveWindow.StateChanged += XLLiveWindowStateChanged;
-        liveSampler = new(() => XLVisible && current(), PaintXLLiveFaces);
+        liveSampler = new(() => XLVisible && current(), PaintXLLiveFaces, sources: store.LiveData);
         SystemEvents.DisplaySettingsChanged += ScreensChanged;
         ReadScreens();
     }
@@ -124,7 +124,8 @@ internal sealed partial class GeuttunDeckView
         if (!visible) ExtinguishKey();
         if (liveSampler == null) return;
         if (visible && liveFaces.Count > 0 && current())
-            liveSampler.Start(liveFaces.Values.Any(face => face.Target == "system"));
+            liveSampler.Start(liveFaces.Values.Any(face => face.Target == "system"),
+                liveFaces.Values.Any(face => GeuttunDeckLiveFace.ReadsRecords(face.Target)));
         else liveSampler.Stop();
         PaintXLLiveFaces();
     }

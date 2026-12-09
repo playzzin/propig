@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -42,7 +43,24 @@ internal sealed class GeuttunDeckLiveFace
     }
 
     internal static bool Supports(GeuttunDeckKey? key) =>
-        key is { Action: "widget", Image: null, Target: "clock" or "calendar" or "system" };
+        key is { Action: "widget", Image: null, Target: "clock" or "calendar" or "system" or "habit-daily" or "todo" or "usage" };
+
+    // Targets read from the user's own records. They need a data source from the app.
+    internal static bool ReadsRecords(string target) => target is "habit-daily" or "todo" or "usage";
+
+    internal static Reading? Habits(int done, int total) => total <= 0 ? null
+        : new($"{done}/{total}\n습관", done == total ? $"오늘 습관 {total}개 모두 완료" : $"오늘 습관 {total}개 중 {done}개 완료");
+
+    internal static Reading Todos(int remaining) =>
+        remaining == 0 ? new("완료\n할 일", "오늘 남은 할 일 없음") : new($"{remaining}\n남음", $"오늘 남은 할 일 {remaining}개");
+
+    // remaining: percent of the most constrained short window, as the AI usage widget reports it.
+    internal static Reading? AiUsage(string? provider, double? remaining)
+    {
+        if (provider == null || remaining is not double left || !double.IsFinite(left)) return null;
+        var percent = Math.Clamp(left, 0, 100).ToString("0", Korean) + "%";
+        return new($"{provider}\n{percent}", $"{provider} 한도 {percent} 남음");
+    }
 
     internal static Reading Clock(DateTime now)
     {
@@ -101,9 +119,15 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     private bool readSystem;
     private long nextSystemSample;
 
-    internal GeuttunDeckLiveSampler(Func<bool> canRead, Action update, Func<DateTime>? localTime = null)
+    private readonly GeuttunDeckLiveSources? sources;
+    private GeuttunDeckLiveFace.Reading? habits, todos, ai;
+    private bool readRecords;
+    private long nextHabits, nextTodos, nextAi;
+
+    internal GeuttunDeckLiveSampler(Func<bool> canRead, Action update, Func<DateTime>? localTime = null, GeuttunDeckLiveSources? sources = null)
     {
         this.localTime = localTime ?? (() => DateTime.Now);
+        this.sources = sources;
         timer.Tick += (_, _) =>
         {
             if (canRead()) Sample();
@@ -116,16 +140,34 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
 
     internal GeuttunDeckLiveFace.Reading? ReadingFor(string target) => target switch
     {
-        "clock" => clock, "calendar" => calendar, "system" => usage, _ => null
+        "clock" => clock, "calendar" => calendar, "system" => usage,
+        "habit-daily" => habits, "todo" => todos, "usage" => ai, _ => null
     };
 
-    internal void Start(bool sampleSystem)
+    internal void Start(bool sampleSystem, bool sampleRecords = false)
     {
-        if (timer.IsEnabled && readSystem == sampleSystem) return;
+        sampleRecords &= sources != null;
+        if (timer.IsEnabled && readSystem == sampleSystem && readRecords == sampleRecords) return;
         if (readSystem && !sampleSystem) PauseSystem();
+        if (readRecords && !sampleRecords) PauseRecords();
         readSystem = sampleSystem;
+        readRecords = sampleRecords;
         Sample();
         timer.Start();
+    }
+
+    // Habits live in memory; to-dos are a local file; AI usage reuses the widget's sampler.
+    private static GeuttunDeckLiveFace.Reading? Guarded(Func<GeuttunDeckLiveFace.Reading?> read)
+    {
+        try { return read(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
+        { return null; }
+    }
+
+    private void PauseRecords()
+    {
+        habits = todos = ai = null;
+        nextHabits = nextTodos = nextAi = 0;
     }
 
     internal void Stop()
@@ -135,6 +177,8 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         clock = calendar = null;
         if (readSystem) PauseSystem();
         readSystem = false;
+        if (readRecords) PauseRecords();
+        readRecords = false;
     }
 
     private void PauseSystem()
@@ -161,6 +205,12 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             // CPU use needs two readings. Take the second one soon so a summoned XL shows values quickly.
             nextSystemSample = ticks + (pc.Cpu == null ? 500 : 2_000);
         }
+        if (readRecords && sources is { } read)
+        {
+            if (ticks >= nextHabits) { habits = Guarded(read.Habits); nextHabits = ticks + 2_000; }
+            if (ticks >= nextTodos) { todos = Guarded(read.Todos); nextTodos = ticks + 10_000; }
+            if (ticks >= nextAi) { ai = Guarded(read.Usage); nextAi = ticks + 20_000; }
+        }
     }
 
     public void Dispose()
@@ -170,3 +220,8 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         system = null;
     }
 }
+
+// The app supplies readers for the signed-in user's records. Each reader returns null when the
+// account changed, the data is unavailable, or there is nothing to show; the key then shows its icon.
+internal sealed record GeuttunDeckLiveSources(Func<GeuttunDeckLiveFace.Reading?> Habits,
+    Func<GeuttunDeckLiveFace.Reading?> Todos, Func<GeuttunDeckLiveFace.Reading?> Usage);

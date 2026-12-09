@@ -22,13 +22,53 @@ internal sealed partial class HabitApp
                 return PlaceDeckWidget(target, selected, host);
             },
             SendHotkey = (key, valid) => shortcuts?.Run(key, valid) ?? "! 그뚠XL을 다시 열어 주세요.",
-            OpenSavedLayouts = () => { if (current()) ShowSavedLayouts(owner); }
+            OpenSavedLayouts = () => { if (current()) ShowSavedLayouts(owner); },
+            LiveData = DeckLiveData(directory, uid, current)
         };
         var view = new GeuttunDeckView(store, current, Open);
         view.Loaded += (_, _) => shortcuts ??= new GeuttunDeckHotkeyTarget(owner);
         view.Unloaded += (_, _) => { shortcuts?.Dispose(); shortcuts = null; };
         GeuttunDeckTransfer.Attach(owner, view, store, current);
         return view;
+    }
+
+    // Live keys read what the matching widgets already show, without starting sync or remote calls.
+    private GeuttunDeckLiveSources DeckLiveData(string directory, string? uid, Func<bool> current)
+    {
+        bool Owner() => current() && firebase.Uid == uid;
+        GeuttunDeckLiveFace.Reading? Habits()
+        {
+            if (!Owner() || !loaded || date != FirebaseHabits.Today) return null;
+            var today = HabitsOn(FirebaseHabits.Today);
+            return GeuttunDeckLiveFace.Habits(today.Count(habit => habit.Checked), today.Count);
+        }
+        GeuttunDeckLiveFace.Reading? Todos()
+        {
+            if (!Owner()) return null;
+            // The account store is read only while its sync is running; the deck never starts or stops sync.
+            var store = uid == null ? new TodoStore(directory, null)
+                : accountTodoSync is { } sync && sync.Store.Uid == uid ? sync.Store : null;
+            if (store == null) return null;
+            var journal = store.Read();
+            if (journal.Revoked || !Owner()) return null;
+            var key = DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            var remaining = journal.Tasks.Count(task =>
+                task.IsAnytime ? !task.CompletedDates.Contains(QuickTodo.Anytime) : task.Occurs(key) && !task.CompletedDates.Contains(key));
+            return GeuttunDeckLiveFace.Todos(remaining);
+        }
+        GeuttunDeckLiveFace.Reading? Usage()
+        {
+            if (uid == null || !Owner() || pcWidgets.ReadNativeUsage(uid, Owner) is not { } sample) return null;
+            var now = DateTimeOffset.UtcNow;
+            var tightest = NativeUsageModel.Providers
+                .Select(item => (item.Name, Provider: NativeUsageModel.Current(sample.Usage.Providers.FirstOrDefault(p => p.Id == item.Id), now)))
+                .Where(item => item.Provider is { Status: "OK", Short: double })
+                .OrderBy(item => item.Provider!.Short).FirstOrDefault();
+            // Keys are small: use a short provider name on the face; the screen reader hears the same name.
+            var name = tightest.Name switch { "Claude Code" => "Claude", "Antigravity" => "Gemini", var other => other };
+            return tightest.Provider == null ? null : GeuttunDeckLiveFace.AiUsage(name, tightest.Provider.Short);
+        }
+        return new(Habits, Todos, Usage);
     }
 
     internal static string PlaceDeckWidget(ProPigWindow target, string? selected, nint host)
