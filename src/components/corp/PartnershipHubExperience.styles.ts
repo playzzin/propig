@@ -471,6 +471,158 @@ export const ChapterNavButton = styled(Link)<{ $accent: string; $active: boolean
   }
 `;
 
+/* 사업·광고·투자·후원 아코디언 — 위 히어로 박스와 같은 폭·모서리·테두리 */
+export const TypeAccordion = styled.div`
+  min-width: 0;
+  display: grid;
+  gap: clamp(14px, 2vw, 22px);
+  scroll-margin-top: 24px;
+`;
+
+export const TypeItem = styled.article<{ $accent: string }>`
+  --chapter-accent: ${({ $accent }) => $accent};
+  position: relative;
+  min-width: 0;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-top: 5px solid var(--chapter-accent);
+  border-radius: 34px;
+  background-color: #101412;
+  overflow: hidden;
+  scroll-margin-top: 20px;
+  transition: border-color 220ms ease, box-shadow 220ms ease;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 260px;
+    pointer-events: none;
+    background-image: radial-gradient(70% 100% at 12% 0%, color-mix(in srgb, var(--chapter-accent) 16%, transparent), transparent 70%);
+    opacity: .7;
+    transition: opacity 260ms ease;
+  }
+
+  &[data-open='true'] {
+    border-color: color-mix(in srgb, var(--chapter-accent) 46%, rgba(255, 255, 255, .14));
+    box-shadow: 0 26px 70px rgba(0, 0, 0, .38);
+    &::before { opacity: 1; }
+  }
+
+  > h2 { position: relative; z-index: 1; margin: 0; font: inherit; }
+
+  @media (max-width: 720px) { border-radius: 24px; }
+`;
+
+export const TypeButton = styled.button`
+  width: 100%;
+  min-height: clamp(150px, 15vw, 210px);
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(14px, 2.4vw, 34px);
+  padding: clamp(26px, 4vw, 54px) clamp(22px, 5vw, 72px);
+  border: 0;
+  color: ${paper};
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  touch-action: manipulation;
+  ${focusRing}
+
+  .type-number {
+    color: var(--chapter-accent);
+    font-size: clamp(34px, 5vw, 72px);
+    font-weight: 950;
+    line-height: 1;
+    letter-spacing: -.04em;
+    opacity: .9;
+  }
+
+  .type-icon {
+    width: clamp(54px, 6vw, 78px);
+    aspect-ratio: 1;
+    display: grid;
+    place-items: center;
+    border: 1px solid color-mix(in srgb, var(--chapter-accent) 50%, transparent);
+    border-radius: 22px;
+    color: var(--chapter-accent);
+    background-color: color-mix(in srgb, var(--chapter-accent) 12%, transparent);
+    transition: transform 260ms cubic-bezier(.22, 1, .36, 1);
+  }
+
+  .type-copy { min-width: 0; display: grid; gap: 6px; }
+  .type-copy small { color: var(--chapter-accent); font-size: 12px; font-weight: 900; letter-spacing: .14em; }
+  .type-copy strong { color: #fffdf7; font-size: clamp(28px, 3.6vw, 48px); font-weight: 950; line-height: 1.12; word-break: keep-all; }
+  .type-copy em { color: rgba(243, 240, 232, .86); font-size: clamp(16px, 1.6vw, 21px); font-style: normal; font-weight: 750; word-break: keep-all; }
+  .type-copy > span { color: rgba(243, 240, 232, .58); font-size: clamp(14px, 1.2vw, 16px); font-weight: 550; line-height: 1.7; word-break: keep-all; }
+
+  .type-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px 12px 20px;
+    border: 1px solid rgba(255, 255, 255, .18);
+    border-radius: 999px;
+    color: rgba(243, 240, 232, .8);
+    font-size: 14px;
+    font-weight: 850;
+    white-space: nowrap;
+    transition: color 200ms ease, border-color 200ms ease, background-color 200ms ease;
+  }
+  .type-toggle svg { transition: transform 320ms cubic-bezier(.22, 1, .36, 1); }
+
+  &:hover .type-icon { transform: rotate(-6deg) scale(1.06); }
+  &:hover .type-toggle,
+  &[aria-expanded='true'] .type-toggle {
+    color: ${ink};
+    border-color: var(--chapter-accent);
+    background-color: var(--chapter-accent);
+  }
+  &[aria-expanded='true'] .type-toggle svg { transform: rotate(180deg); }
+
+  @media (max-width: 860px) {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: 'num copy' 'icon copy' 'toggle toggle';
+    align-items: start;
+    .type-number { grid-area: num; }
+    .type-icon { grid-area: icon; }
+    .type-copy { grid-area: copy; }
+    .type-toggle { grid-area: toggle; justify-self: start; }
+  }
+
+  @media (max-width: 520px) {
+    grid-template-areas: 'num icon' 'copy copy' 'toggle toggle';
+    grid-template-columns: auto 1fr;
+    .type-icon { justify-self: end; }
+    .type-toggle { justify-self: stretch; justify-content: space-between; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .type-icon, .type-toggle svg { transition: none; }
+  }
+`;
+
+export const TypePanel = styled.div`
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 460ms cubic-bezier(.22, 1, .36, 1);
+
+  &[data-open='true'] { grid-template-rows: 1fr; }
+  > div { min-height: 0; overflow: hidden; }
+
+  /* 펼친 안쪽 장(章)은 바깥 박스 안에 들어가므로 테두리·모서리를 겹치지 않게 정리 */
+  > div > section {
+    border: 0;
+    border-top: 1px dashed rgba(255, 255, 255, .14);
+    border-radius: 0;
+    background-color: transparent;
+    padding-top: clamp(40px, 5vw, 72px);
+    scroll-margin-top: 20px;
+  }
+
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+`;
+
 export const Chapter = styled.section<{ $accent: string }>`
   ${sectionShell}
   --chapter-accent: ${({ $accent }) => $accent};
