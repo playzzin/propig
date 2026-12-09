@@ -1,0 +1,137 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+
+namespace ProPig.Habits;
+
+internal static partial class GeuttunDeckEditor
+{
+    private sealed record ActionKind(string Id, string Name, string Group, string Keywords, string Example);
+    private static readonly ActionKind[] Catalog =
+    [
+        new("widget","그뚠뎃 위젯 열기","그뚠뎃","시계 날씨 메모 할 일 달력 시스템","아래에서 열 위젯을 선택하세요."),
+        new("layouts","저장한 위젯 배치 열기","그뚠뎃","레이아웃 작업 환경","저장한 위젯 배치 목록을 엽니다."),
+        new("web","웹 주소 열기","파일·앱·웹","링크 브라우저 사이트 URL HTTP HTTPS","https://로 시작하는 웹 주소를 입력하세요."),
+        new("app","Windows 앱 열기","파일·앱·웹","프로그램 실행 바로가기 exe lnk","이 PC의 앱 또는 Windows 바로가기를 선택하세요."),
+        new("file","파일 열기","파일·앱·웹","문서 이미지 사진 자료","연결된 프로그램으로 열 파일을 선택하세요."),
+        new("folder","폴더 열기","파일·앱·웹","디렉터리 탐색기","파일 탐색기에서 열 폴더를 선택하세요."),
+        new("reveal","파일 위치 열기","파일·앱·웹","디렉터리 탐색기 경로","위치를 볼 파일을 선택하세요."),
+        new("hotkey","키보드 단축키","키보드","기록 키 조합 Windows 브라우저 OBS Ctrl Alt Shift Win","키보드로 조합을 입력하거나 목록에서 고르세요."),
+        new("page","지정한 페이지로 이동","페이지","특정 페이지 전환 이동","이 프로필에서 이동할 페이지를 선택하세요."),
+        new("next-page","다음 페이지","페이지","다음으로 넘기기 전환","이 프로필의 다음 페이지로 이동합니다."),
+        new("previous-page","이전 페이지","페이지","뒤로 이동 전환","이 프로필의 이전 페이지로 이동합니다."),
+        new("none","동작 미지정","기타","없음 비우기 빈 키","동작 없이 키 이름과 모양만 저장합니다.")
+    ];
+    private static ActionKind Kind(string id) => Catalog.FirstOrDefault(k=>k.Id==id) ?? Catalog[^1];
+    private sealed record Pick(string Action, string? Target, string Name, string Group, string Words);
+
+    private static ComboBox ActionChoices(string selected)
+    {
+        var combo = Choices("키 동작", Catalog.Select(k => (k.Id, k.Name)), selected);
+        var options = combo.Items.OfType<ComboBoxItem>().ToList();
+        combo.Items.Clear();
+        foreach (var item in options) item.Uid = Kind((string)item.Tag).Group;
+        // Real collection-view groups keep headings out of the selectable action list.
+        var label = new FrameworkElementFactory(typeof(TextBlock));
+        label.SetBinding(TextBlock.TextProperty, new Binding("Name"));
+        label.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
+        label.SetValue(TextBlock.FontSizeProperty, 11d);
+        label.SetValue(FrameworkElement.MarginProperty, new Thickness(6,6,3,1));
+        label.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");
+        combo.GroupStyle.Add(new GroupStyle {HeaderTemplate = new DataTemplate { VisualTree=label }});
+        var grouped = new ListCollectionView(options);
+        grouped.GroupDescriptions.Add(new PropertyGroupDescription(nameof(FrameworkElement.Uid)));
+        combo.ItemsSource = grouped;
+        combo.SelectedItem = options.FirstOrDefault(i => Equals(i.Tag, selected)) ?? options[0];
+        return combo;
+    }
+
+    private static void AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select)
+    {
+        var index = Catalog.Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group))
+            .Concat(GeuttunDeckStore.WidgetTargets.Select(kv => new Pick("widget", kv.Key, kv.Value, "위젯 열기", kv.Value+" 위젯 그뚠뎃 "+kv.Key)))
+            .Concat(pages.Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
+            .Concat(GeuttunDeckHotkey.Names.Select(name => new Pick("hotkey", name, name, "단축키", name+" 키보드 단축키")))
+            .ToArray();
+        var field = Field("동작 또는 대상 검색", "", 80);
+        var box = new Grid { Margin = new Thickness(0,0,0,4) };
+        box.Children.Add(field);
+        var example = new TextBlock { Text = "동작·대상 검색  (시계, 폴더, Ctrl+C 등)", Margin = new Thickness(8,0,5,0),
+            VerticalAlignment=VerticalAlignment.Center, IsHitTestVisible=false, TextTrimming=TextTrimming.CharacterEllipsis };
+        example.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");
+        AutomationProperties.SetHelpText(field, "시계, 폴더, Ctrl+C 같은 이름으로 찾을 수 있습니다.");
+        box.Children.Add(example); parent.Children.Add(box);
+        var buttons = new StackPanel();
+        var scroll = new ScrollViewer { Content=buttons, MaxHeight=135, VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled, Focusable=false, Visibility=Visibility.Collapsed };
+        var note = new TextBlock { FontSize=11, Margin=new Thickness(2,0,0,3),Visibility=Visibility.Collapsed };
+        note.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");
+        AutomationProperties.SetLiveSetting(note,AutomationLiveSetting.Polite);
+        parent.Children.Add(note); parent.Children.Add(scroll);
+        bool composing = false;
+        field.AddHandler(TextCompositionManager.PreviewTextInputStartEvent,
+            new TextCompositionEventHandler((_, _) => composing=true), true);
+        field.AddHandler(TextCompositionManager.PreviewTextInputUpdateEvent,
+            new TextCompositionEventHandler((_, _) => composing=true), true);
+        field.AddHandler(TextCompositionManager.TextInputEvent,
+            new TextCompositionEventHandler((_, _) => composing=false), true);
+        field.LostKeyboardFocus += (_,_)=>composing=false;
+        void Choose(Pick value)
+        {
+            field.Clear();
+            select(value);
+        }
+        void Update()
+        {
+            var query=field.Text.Trim();
+            example.Visibility=field.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
+            buttons.Children.Clear();
+            if(query.Length==0){ note.Visibility=scroll.Visibility=Visibility.Collapsed; return; }
+            var tokens = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            var matches=index.Where(row=>tokens.All(t=>row.Words.Contains(t,StringComparison.OrdinalIgnoreCase))).ToList();
+            if (GeuttunDeckHotkey.Named(query) is { } shortcut && matches.All(p=>p.Action!="hotkey"||p.Target!=shortcut.Name))
+                matches.Add(new("hotkey",shortcut.Name,shortcut.Name,"단축키",shortcut.Name));
+            foreach(var row in matches.OrderBy(x=>x.Name.Equals(query,StringComparison.OrdinalIgnoreCase)?0:x.Name.StartsWith(query,StringComparison.OrdinalIgnoreCase)?1:2))
+            {
+                var button = Command(row.Name+" · "+row.Group,()=>Choose(row));
+                button.Padding=new Thickness(7,3,7,3);button.Margin=new Thickness(0,1,3,1);
+                button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+                var content=new DockPanel();
+                var group = new TextBlock {Text=row.Group,FontSize=11,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,0,0)};
+                group.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");
+                DockPanel.SetDock(group,Dock.Right);content.Children.Add(group);
+                content.Children.Add(new TextBlock {Text=row.Name,TextTrimming=TextTrimming.CharacterEllipsis,FontWeight=FontWeights.SemiBold});
+                button.Content=content;
+                AutomationProperties.SetAutomationId(button,"XLActionResult-"+row.Action+"-"+(row.Target??"action"));
+                buttons.Children.Add(button);
+            }
+            note.Visibility=Visibility.Visible; scroll.Visibility=matches.Count==0?Visibility.Collapsed:Visibility.Visible;
+            note.Text=matches.Count==0?"검색 결과가 없습니다. 아래에서 동작을 직접 고를 수 있습니다.":$"검색 결과 {matches.Count}개";
+        }
+        field.TextChanged+=(_,_)=>Update();
+        field.PreviewKeyDown+=(_,e)=>
+        {
+            if(composing || e.Key==Key.ImeProcessed || Keyboard.Modifiers!=ModifierKeys.None) return;
+            if (string.IsNullOrWhiteSpace(field.Text)) { if(e.Key==Key.Enter)e.Handled=true; return; }
+            if(e.Key==Key.Escape){field.Clear();e.Handled=true;}
+            else if(e.Key==Key.Down && buttons.Children.Count>0){((Button)buttons.Children[0]).Focus();e.Handled=true;}
+            else if(e.Key==Key.Enter)
+            {
+                if(buttons.Children.Count>0)((Button)buttons.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                e.Handled=true; // Searching never activates the form's default Save button.
+            }
+        };
+        buttons.PreviewKeyDown+=(_,e)=>
+        {
+            if(e.Key==Key.Escape){field.Clear();field.Focus();e.Handled=true;}
+            else if(e.Key is Key.Up or Key.Down && Keyboard.FocusedElement is Button focused)
+            {
+                var at=buttons.Children.IndexOf(focused)+(e.Key==Key.Up?-1:1);
+                if(at<0)field.Focus();else if(at<buttons.Children.Count)((Button)buttons.Children[at]).Focus();
+                e.Handled=true;
+            }
+        };
+    }
+}

@@ -3,8 +3,15 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (XLStartScreenChecks.TryRun(args)) return;
 if (GeuttunDeckMonitorChecks.TryRun(args)) return;
 if (GeuttunDeckLiveChecks.TryRun(args)) return;
+if (args is ["--xl-editor-flow" or "--xl-editor-flow-child"])
+{
+    if (args[0].EndsWith("-child", StringComparison.Ordinal)) DesktopLayerChecks.RunSta(() => GeuttunDeckEditorFlowChecks.Run(true));
+    else GeuttunDeckEditorFlowChecks.Run(false);
+    return;
+}
 if (args is ["--xl-registration-view" or "--xl-registration-view-child" or "--xl-shortcut-view" or "--xl-shortcut-view-child"])
 {
     Action<bool> run = args[0].StartsWith("--xl-shortcut", StringComparison.Ordinal) ? GeuttunDeckShortcutViewChecks.Run : GeuttunDeckRegistrationViewChecks.Run;
@@ -735,6 +742,8 @@ try
         GeuttunDeckLiveChecks.Run();
         GeuttunDeckRegistrationViewChecks.Run(false);
         GeuttunDeckShortcutViewChecks.Run(false);
+        GeuttunDeckEditorFlowChecks.Run(false);
+        XLStartScreenChecks.Run();
     }
     CheckLayout(fixture.FullName);
     await MiraBoxN4Checks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "n4")).FullName);

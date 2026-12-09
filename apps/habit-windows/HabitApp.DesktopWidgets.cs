@@ -70,7 +70,8 @@ internal sealed partial class HabitApp
         tray = new WidgetTray(main.Title, ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys),
             IsWidgetOpen, IsWidgetHidden, FindOrOpen,
             GroupFoldAction, ToggleGroupFold, GroupVisibilityAction, ToggleWidgetVisibility, EditWidgetsFromTray, ExitApp);
-        if (!startup) ShowMain();
+        if (!startup && !pendingStartScreen) ShowMain();
+        if (pendingStartScreen && choices.StartInManager) { pendingStartScreen = false; ShowManager(); }
         var createShortcut = CreateDesktopShortcut(showResult: false, preserveMissing: choices.DesktopShortcutCreated);
         await Run(async () =>
         {
@@ -86,6 +87,8 @@ internal sealed partial class HabitApp
                         .Where(entry => entry.Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Usage ||
                             LocalPcWidgetView.Supports(entry.Surface) || GeuttunDeckRoutes.IsDeck(entry.Surface)))
                         OpenDesktopWidget(entry.Surface!.Value, entry.Label, activate: false, restore: true);
+                    localStartOwner = restoring;
+                    if (pendingStartScreen) PresentEarlyStartScreen();
                 });
             }
             finally
@@ -94,7 +97,9 @@ internal sealed partial class HabitApp
                 if (!exiting)
                 {
                     if (restoring != null && restoring != firebase.Uid) SuspendAccountWidgets();
+                    CompleteEarlyStartScreen();
                     if (!ActiveCleanupPending()) RestoreWidgets();
+                    else if (pendingStartScreen) { pendingStartScreen = false; ShowManager(); }
                 }
             }
             if (!exiting)
@@ -115,6 +120,12 @@ internal sealed partial class HabitApp
     internal void QueueStartupPanel(string? id)
     {
         if (id == null || PcWidgetWindows.IsRetiredTarget(id)) return;
+        if (id == PcWidgetWindows.StartScreen)
+        {
+            if (pendingPanel == null && pendingDecks.Count == 0) pendingStartScreen = true;
+            return;
+        }
+        pendingStartScreen = false;
         if (WidgetEntry.ById(id) is { } entry && GeuttunDeckRoutes.IsDeck(entry.Surface))
         {
             if (!pendingDecks.Contains(entry.Id)) pendingDecks.Add(entry.Id);
@@ -124,7 +135,14 @@ internal sealed partial class HabitApp
 
     internal async void ActivatePanel(string id)
     {
-        if (id == "main") { ShowManager(); return; }
+        if (id == PcWidgetWindows.StartScreen) { ShowStartScreen(); return; }
+        if (id == "main")
+        {
+            pendingStartScreen = false;
+            if (pendingPanel == "main") pendingPanel = null;
+            ShowManager();
+            return;
+        }
         if (id == WidgetEntry.RetiredBucketId || PcWidgetWindows.IsRetiredTarget(id)) return;
         if (!SessionRestored) { QueueStartupPanel(id); ShowMain(); return; }
         var settingsEntry = PcWidgetWindows.SettingsEntry(id);
@@ -283,6 +301,7 @@ internal sealed partial class HabitApp
         foreach (var memo in savedLayout.MemosToRestore(firebase.Uid).ToArray())
             OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: false, restore: true, memo: memo);
         manager.Refresh();
+        if (pendingStartScreen) ShowStartScreen();
         var requested = pendingPanel;
         foreach (var id in pendingDecks.ToArray()) ActivatePanel(id);
         pendingDecks.Clear();
@@ -304,6 +323,7 @@ internal sealed partial class HabitApp
 
     private void ShowManager()
     {
+        pendingStartScreen = false;
         manager.ShowHome();
         NavigateMain(dashboard: false);
     }

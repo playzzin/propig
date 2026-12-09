@@ -27,12 +27,13 @@ internal sealed partial class GeuttunDeckView : UserControl
     private Move? dragging;
     private Point? dragStart;
 
-    internal GeuttunDeckView(GeuttunDeckStore store, Func<bool> current, Action<string> openWidget, GeuttunDeckLauncher? launcher = null, Func<IDataObject?>? readClipboard = null)
+    internal GeuttunDeckView(GeuttunDeckStore store, Func<bool> current, Action<string> openWidget, GeuttunDeckLauncher? launcher = null, Func<IDataObject?>? readClipboard = null, Action<IDataObject>? writeClipboard = null)
     {
         this.store = store;
         this.current = current;
         this.openWidget = openWidget;
         this.readClipboard = readClipboard ?? Clipboard.GetDataObject;
+        this.writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, copy: false));
         this.launcher = launcher ?? new GeuttunDeckLauncher();
         InitializeComponent();
         ConfigureXL();
@@ -250,7 +251,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             if (key?.Action == "none") name += " · 동작 미지정";
             AutomationProperties.SetName(button, name);
             button.ToolTip = name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") + (editing || key == null || key.Action == "none" ? " · 편집" : " · 실행 (F2로 편집)");
-            AutomationProperties.SetHelpText(button, "파일·폴더·링크 또는 단축키를 놓거나 Ctrl+V로 등록합니다. F2로 편집합니다.");
+            AutomationProperties.SetHelpText(button, "파일·폴더·링크 또는 단축키를 놓아 등록합니다. Ctrl+C로 키 복사, Ctrl+V로 붙여넣기, F2로 편집합니다.");
             button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "HabitMint" : "HabitControlLine");
             var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;
             if (color != null) button.Background = color;
@@ -309,17 +310,33 @@ internal sealed partial class GeuttunDeckView : UserControl
         if (!current() || Page is not { } page || Window.GetWindow(this) is not { } owner) return;
         if (RegistrationInProgress || state == null) return;
         var profile = store.ActiveProfile(state);
-        var previous = page.Keys.GetValueOrDefault(slot);
+        var pageId = page.Id;
+        var last = slot;
         moving = null;
-        var saved = GeuttunDeckEditor.Edit(owner, SlotName(slot), previous, key =>
+        GeuttunDeckEditor.EditorSlot Step(int index, GeuttunDeckPage snapshot, bool manualRegistration)
         {
-            if (!current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
-            GeuttunDeckSlotChange[] changes = [new(slot, previous, key)];
-            state = store.ApplySlotChanges(profile, page.Id, changes);
-            if (initialAction != null && previous != key) undo = new(profile, page.Id, changes);
-        }, state?.Pages, initialAction);
-        if (!current()) return;
-        if (saved) { Display(); Say("✓ 키를 저장했습니다."); }
-        buttons[slot].Focus();
+            var expected = snapshot.Keys.GetValueOrDefault(index);
+            return new(SlotName(index), expected, key =>
+            {
+                if (!IsLoaded || !current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
+                GeuttunDeckSlotChange[] changes = [new(index, expected, key)];
+                state = store.ApplySlotChanges(profile, pageId, changes);
+                if (manualRegistration && expected != key) undo = new(profile, pageId, changes);
+                expected = key == null ? null : state.Pages.Single(p => p.Id == pageId).Keys.GetValueOrDefault(index);
+                last = index;
+            }, index + 1 >= buttons.Count ? null : () =>
+            {
+                if (!IsLoaded || !current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
+                var latest = store.Read();
+                if (store.ActiveProfile(latest) != profile || latest.ActivePageId != pageId) throw new InvalidOperationException("프로필 또는 페이지가 바뀌었습니다.");
+                state = latest;
+                last = index + 1;
+                return Step(index + 1, latest.Pages.Single(p => p.Id == pageId), false);
+            });
+        }
+        var saved = GeuttunDeckEditor.Edit(owner, Step(slot, page, initialAction != null), state.Pages, initialAction);
+        if (!IsLoaded || !current()) return;
+        if (saved) { WithFeedback(() => { state = store.Read(); Display(); Say("✓ 키를 저장했습니다."); }); }
+        buttons[last].Focus();
     }
 }

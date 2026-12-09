@@ -11,7 +11,7 @@ internal sealed partial class GeuttunDeckView
 {
     private sealed record RegisterAt(string Profile, string Page, int Revision, int Slot, Dictionary<int, GeuttunDeckKey> Keys);
     private sealed record KeyBatch(string Profile, string Page, GeuttunDeckSlotChange[] Changes);
-    private sealed record Confirmation(RegisterAt At, GeuttunDeckSlotChange[] Changes);
+    private sealed record Confirmation(RegisterAt At, GeuttunDeckSlotChange[] Changes, bool ExistingBinding);
     public static readonly DependencyProperty DropHintProperty = DependencyProperty.RegisterAttached(
         "DropHint", typeof(string), typeof(GeuttunDeckView));
     public static void SetDropHint(DependencyObject element, string? value) => element.SetValue(DropHintProperty, value);
@@ -31,7 +31,7 @@ internal sealed partial class GeuttunDeckView
         {
             if (confirmation is not { } pending) return;
             HideConfirmation();
-            CommitRegistration(pending.At, pending.Changes);
+            CommitRegistration(pending.At, pending.Changes, pending.ExistingBinding);
             if (IsLoaded && current()) buttons[pending.At.Slot].Focus();
         };
         KeepKey.Click += (_, _) => CancelConfirmation();
@@ -51,6 +51,8 @@ internal sealed partial class GeuttunDeckView
         }
         menu.Items.Add(add);
         AddMenuItem(menu, "키보드 단축키 기록…", () => EditSlot(slot, "hotkey"));
+        if (Page?.Keys.ContainsKey(slot) == true)
+            AddMenuItem(menu, "키 복사 (Ctrl+C)", () => CopyBinding(slot));
         AddMenuItem(menu, "붙여넣어 등록 (Ctrl+V)", () => _ = RegisterFrom(slot, readClipboard));
         menu.Items.Add(new Separator());
     }
@@ -64,6 +66,11 @@ internal sealed partial class GeuttunDeckView
     private void WireRegistration(Button button, int slot)
     {
         bool Focused() => current() && IsLoaded && ReferenceEquals(Keyboard.FocusedElement, button);
+        button.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (_, e) =>
+        {
+            if (Focused()) CopyBinding(slot);
+            e.Handled = true;
+        }, (_, e) => { e.CanExecute = Focused() && !launching && !RegistrationInProgress && Page?.Keys.ContainsKey(slot) == true; e.Handled = true; }));
         button.CommandBindings.Add(new CommandBinding(ApplicationCommands.Paste, (_, e) =>
         {
             if (Focused()) _ = RegisterFrom(slot, readClipboard);
@@ -137,26 +144,18 @@ internal sealed partial class GeuttunDeckView
         {
             var data = source();
             if (data == null) throw new ArgumentException(ClipboardHint);
+            if (data.GetDataPresent(BindingFormat, false))
+            {
+                OfferCopiedBinding(at, data);
+                return;
+            }
             var entries = GeuttunDeckDropData.Capture(data);
             if (!SameRegistration(at)) return;
             Say("… 등록할 키 확인 중");
             var keys = await ResolveEntries(entries, pending.Token);
             if (!SameRegistration(at) || pending.IsCancellationRequested) return;
             var changes = GeuttunDeckDropData.Plan(keys, entries.Length > 1, slot, buttons.Count, at.Keys);
-            if (changes is [{ Expected: { } old, Value: { } replacement }])
-            {
-                if (old == replacement) { Say("이미 같은 키가 등록되어 있습니다."); return; }
-                confirmation = new(at, changes);
-                var purpose = replacement.Action == "reveal" ? " (파일 위치 열기)" : "";
-                ReplacementText.Text = $"{SlotName(slot)}를 교체할까요?  ‘{old.Title}’ → ‘{replacement.Title}’{purpose}";
-                RegistrationPrompt.Visibility = Visibility.Visible;
-                AutomationProperties.SetName(ReplacementText, ReplacementText.Text);
-                UIElementAutomationPeer.FromElement(ReplacementText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-                KeepKey.Focus(); // Enter cannot inadvertently confirm a replacement.
-                Say("기존 키는 교체를 선택할 때까지 유지됩니다.");
-                return;
-            }
-            CommitRegistration(at, changes);
+            OfferRegistration(at, changes);
         }
         catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
         catch (Exception error) when (RegistrationError(error))
@@ -195,12 +194,31 @@ internal sealed partial class GeuttunDeckView
         return result.Task;
     }
 
-    private void CommitRegistration(RegisterAt at, GeuttunDeckSlotChange[] changes)
+    private void OfferRegistration(RegisterAt at, GeuttunDeckSlotChange[] changes, bool existingBinding = false)
+    {
+        if (!SameRegistration(at)) return;
+        if (changes is [{ Expected: { } old, Value: { } replacement }])
+        {
+            if (old == replacement) { Say("이미 같은 키가 등록되어 있습니다."); return; }
+            confirmation = new(at, changes, existingBinding);
+            var purpose = replacement.Action == "reveal" ? " (파일 위치 열기)" : "";
+            ReplacementText.Text = $"{SlotName(at.Slot)}를 교체할까요?  ‘{old.Title}’ → ‘{replacement.Title}’{purpose}";
+            RegistrationPrompt.Visibility = Visibility.Visible;
+            AutomationProperties.SetName(ReplacementText, ReplacementText.Text);
+            UIElementAutomationPeer.FromElement(ReplacementText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            KeepKey.Focus(); // Enter cannot inadvertently confirm a replacement.
+            Say("기존 키는 교체를 선택할 때까지 유지됩니다.");
+            return;
+        }
+        CommitRegistration(at, changes, existingBinding);
+    }
+
+    private void CommitRegistration(RegisterAt at, GeuttunDeckSlotChange[] changes, bool existingBinding)
     {
         if (!SameRegistration(at)) return;
         try
         {
-            state = store.ApplySlotChanges(at.Profile, at.Page, changes);
+            state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring: existingBinding);
             undo = new(at.Profile, at.Page, changes);
             Display();
             var locations = changes.Count(c => c.Value?.Action == "reveal");
@@ -249,9 +267,10 @@ internal sealed partial class GeuttunDeckView
 
     private void RefreshRegistration()
     {
+        if (copiedBinding != null && (state == null || copiedBinding.Profile != store.ActiveProfile(state))) copiedBinding = null;
         ClearDropHint(); resolving?.Cancel(); resolving = null; HideConfirmation();
         UndoRegistration.Visibility = CanUndo() ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void EndRegistrationSession() { undo = null; RefreshRegistration(); }
+    private void EndRegistrationSession() { copiedBinding = null; undo = null; RefreshRegistration(); }
 }

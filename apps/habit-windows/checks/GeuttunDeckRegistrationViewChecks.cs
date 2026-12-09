@@ -1,5 +1,6 @@
 using System.IO;
 using System.Reflection;
+using Ole = System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
@@ -25,9 +26,10 @@ internal static class GeuttunDeckRegistrationViewChecks
         var old = new GeuttunDeckKey("기존 시계", "widget", "clock", "#244533", "clock");
         store.SetKey(page,1,old);
         var calls = 0; var clipboardReads=0; bool current = true;
-        var clip = Data(DataFormats.UnicodeText, "https://example.test/paste");
+        IDataObject clip = Data(DataFormats.UnicodeText, "https://example.test/paste");
+        var clipboardWrites = 0;
         var view = new GeuttunDeckView(store, () => current, _ => calls++,
-            new GeuttunDeckLauncher(start: _ => calls++), () => { clipboardReads++; return clip; });
+            new GeuttunDeckLauncher(start: _ => calls++), () => { clipboardReads++; return clip; }, data => { clipboardWrites++; clip = data; });
         var host = new Window { Width=670,Height=420,Content=view,ShowInTaskbar=false,Title="XL registration fixture" };
         host.Show();host.Activate();Pump();
         T Named<T>(string name) where T:FrameworkElement => (T)view.FindName(name);
@@ -86,6 +88,53 @@ internal static class GeuttunDeckRegistrationViewChecks
             Check(clipboardReads==1 && Get(7)?.Target=="https://example.test/paste","A single clipboard read registers on the focused key.");
             ApplicationCommands.Undo.Execute(null,Slot(7));Check(Get(7)==null,"Focused Ctrl+Z uses the same undo transaction.");
 
+            void Copy(int slot)
+            {
+                Check(Slot(slot).Focus(), "Focus the source key."); Pump();
+                Check(ApplicationCommands.Copy.CanExecute(null, Slot(slot)), "Copy enabled on an assigned focused key.");
+                ApplicationCommands.Copy.Execute(null, Slot(slot)); Pump();
+            }
+            void Paste(int slot)
+            {
+                Check(Slot(slot).Focus(), "Focus the destination key."); Pump();
+                ApplicationCommands.Paste.Execute(null, Slot(slot)); Pump();
+            }
+            var referenceProfile = store.ActiveProfile(store.Read());
+            var sourceKey = new GeuttunDeckKey("테스트 자료", "file", path, "#334455", "note", GeuttunDeckDropTargets.FromPath(path).Image);
+            store.SetKey(page, 11, sourceKey);
+            var copyPage = store.AddPage("복사 대상").ActivePageId;
+            store.SelectPage(page); view.ReloadProfiles(); Pump();
+            Copy(11);
+            MemoryStream? token = null;
+            Check(clipboardWrites == 1 && clip.GetFormats(false) is ["ProPig.XL.KeyReference.v1"] &&
+                clip.TryGetData<MemoryStream>("ProPig.XL.KeyReference.v1",false,out token) && token?.Length == 16,
+                "An opaque reference, never a path, URL, image or title, leaves the view.");
+            // Re-wrap the provider as OLE IDataObject, as a Windows clipboard reader sees it.
+            // This exercises HGLOBAL transfer without replacing anything on the user's clipboard.
+            clip = new DataObject(new OleProvider((Ole.IDataObject)clip));
+            Check(clip.GetDataPresent("ProPig.XL.KeyReference.v1",false) &&
+                clip.TryGetData<MemoryStream>("ProPig.XL.KeyReference.v1",false,out var wire) && wire != null &&
+                wire.ToArray().AsSpan().SequenceEqual(token!.ToArray()), "Opaque references survive OLE transport.");
+            File.Delete(path);
+            store.SelectPage(copyPage); view.ReloadProfiles(); Pump();
+            GeuttunDeckKey? Copied(int index) => store.Read().Pages.Single(p=>p.Id==copyPage).Keys.GetValueOrDefault(index);
+            Paste(2); Check(Copied(2) == sourceKey && calls == 0 && undo.IsVisible,"Copy target and appearance across pages even while its file is absent.");
+            Press(undo); Check(Copied(2) == null, "Undo removes only the pasted key.");
+            store.SetKey(copyPage, 2, old); view.ReloadProfiles(); Pump(); Paste(2);
+            Check(prompt.IsVisible && Copied(2)==old, "Key paste asks before replacing.");
+            Press(Named<Button>("KeepKey")); Check(Copied(2)==old, "Cancel preserves the existing action.");
+            Paste(2); Press(Named<Button>("ReplaceKey")); Check(Copied(2)==sourceKey, "Explicit replacement restores the full key.");
+            Press(undo); Check(Copied(2)==old,"Undo restores the previous binding.");
+            store.AddProfile("별개 프로필"); view.ReloadProfiles(); Pump();
+            Paste(2); Check(status.Text.StartsWith('!') && !prompt.IsVisible, "References never cross profiles.");
+            store.SelectProfile(referenceProfile); store.SelectPage(page); view.ReloadProfiles(); Pump();
+            Paste(11); Check(status.Text.StartsWith('!') && !prompt.IsVisible,"Re-entering the previous profile does not revive a stale reference.");
+            var alien = new DataObject(); alien.SetData("ProPig.XL.KeyReference.v1", new MemoryStream(new byte[16]), false);
+            clip = alien; Paste(9); Check(Get(9)==null && status.Text.StartsWith('!'),"An unrecognised clipboard marker is harmless.");
+            clip = Data(DataFormats.UnicodeText, "https://example.test/later"); Paste(9);
+            Until(()=>Get(9)?.Target=="https://example.test/later","An external copy takes precedence normally after a deck copy.");
+            Check(calls==0, "Copy and paste never run the target.");
+
             // A delayed OLE provider can re-enter message processing. The captured page/account may no longer own the result.
             var restorePage=store.AddPage("다른 페이지").ActivePageId;store.SelectPage(page);view.ReloadProfiles();Pump();
             var pending=view.RegisterFrom(8,()=>{store.SelectPage(restorePage);view.ReloadProfiles();return web;});
@@ -99,7 +148,7 @@ internal static class GeuttunDeckRegistrationViewChecks
             bool refused=false;
             try {GeuttunDeckDropData.Capture(Data("text/uri-list","file://some-host/share/a.txt"));}catch(ArgumentException){refused=true;}
             Check(refused&&calls==0,"Network file URIs are declined and registering has no launch side effects.");
-            Console.WriteLine("PASS XL WPF file, folder and browser drops, no hover reads, confirmation, atomic undo, focused paste and stale session/page checks.");
+            Console.WriteLine("PASS XL WPF drops, OLE copy/paste across pages, no payload disclosure, replacement/undo, focus and stale session/profile checks.");
         }
         catch { Console.WriteLine("WPF status: "+status.Text+" / fileKey="+Get(0)+" / prompt="+prompt.IsVisible);throw; }
         finally {host.Close();app.Shutdown();dir.Delete(true);}
@@ -122,6 +171,19 @@ internal static class GeuttunDeckRegistrationViewChecks
     }
     private static void Pump()=>Dispatcher.CurrentDispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
     private static void Check(bool value,string label){if(!value)throw new InvalidOperationException(label);}
+    private sealed class OleProvider(Ole.IDataObject inner) : Ole.IDataObject
+    {
+        public void GetData(ref Ole.FORMATETC format, out Ole.STGMEDIUM medium) => inner.GetData(ref format, out medium);
+        public void GetDataHere(ref Ole.FORMATETC format, ref Ole.STGMEDIUM medium) => inner.GetDataHere(ref format, ref medium);
+        public int QueryGetData(ref Ole.FORMATETC format) => inner.QueryGetData(ref format);
+        public int GetCanonicalFormatEtc(ref Ole.FORMATETC input, out Ole.FORMATETC output) => inner.GetCanonicalFormatEtc(ref input, out output);
+        public void SetData(ref Ole.FORMATETC format, ref Ole.STGMEDIUM medium, bool release) => throw new NotSupportedException();
+        public Ole.IEnumFORMATETC EnumFormatEtc(Ole.DATADIR direction) => inner.EnumFormatEtc(direction);
+        public int DAdvise(ref Ole.FORMATETC format, Ole.ADVF flags, Ole.IAdviseSink sink, out int connection) => inner.DAdvise(ref format,flags,sink,out connection);
+        public void DUnadvise(int connection) => inner.DUnadvise(connection);
+        public int EnumDAdvise(out Ole.IEnumSTATDATA? data) => inner.EnumDAdvise(out data);
+    }
+
     private sealed class MetadataOnly : IDataObject
     {
         internal int Reads;

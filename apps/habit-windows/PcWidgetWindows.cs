@@ -1,3 +1,5 @@
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Globalization;
 using System.IO;
@@ -28,11 +30,16 @@ internal static class PcWidgetWindows
         uri.StartsWith("propig-widgets:", StringComparison.OrdinalIgnoreCase) &&
         IsRetiredTarget(uri["propig-widgets:".Length..].ToLowerInvariant());
 
+    internal const string StartScreen = "open-app";
+    internal static string? LaunchTarget(string[] args, bool automatic) => automatic || IsRetiredActivation(args) ? null :
+        FromCommandLine(args) ?? (args.Length == 0 ? StartScreen : "main");
+
     internal static string? FromCommandLine(string[] args)
     {
         const string scheme = "propig-widgets:";
         if (args.Length != 1 || args[0].Length > 140 || !args[0].StartsWith(scheme,StringComparison.Ordinal)) return null;
         var target = args[0][scheme.Length..];
+        if (target is "main" or StartScreen) return target;
         if (WidgetEntry.ById(target) != null || SettingsEntry(target) != null) return target;
         var parts = target.Split('/');
         if (parts is ["dock", var deviceId, var named] && Guid.TryParseExact(deviceId, "N", out _) && PcWidgetActions.Names.ContainsKey(named)) return target;
@@ -69,12 +76,19 @@ internal static class PcWidgetWindows
             {
                 using var pipe = new NamedPipeClientStream(".",pipeName,PipeDirection.Out,PipeOptions.CurrentUserOnly);
                 pipe.Connect(3500);
+                // An interactive second launch may hand its normal foreground permission to the verified
+                // same-user pipe server. Windows still decides whether activation is permitted.
+                if (panel == StartScreen && GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) && server != 0)
+                    AllowSetForegroundWindow(server);
                 var bytes = Encoding.ASCII.GetBytes(panel ?? "main");
                 pipe.WriteByte((byte)bytes.Length);
                 pipe.Write(bytes);
             }
             catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException) { }
         }
+        [DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
+        [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(uint processId);
+
         internal void Listen(Dispatcher dispatcher, Action<string> open)
         {
             _ = ListenAsync(dispatcher,open,stop.Token);

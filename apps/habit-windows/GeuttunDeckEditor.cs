@@ -7,7 +7,7 @@ using Microsoft.Win32;
 
 namespace ProPig.Habits;
 
-internal static class GeuttunDeckEditor
+internal static partial class GeuttunDeckEditor
 {
     private static readonly (string Id, string Name, string Glyph)[] Symbols =
     [
@@ -17,11 +17,6 @@ internal static class GeuttunDeckEditor
         ("chart", "차트", "\uE9EC")
     ];
 
-    private static readonly (string Id, string Name)[] Actions =
-    [
-        ("widget", "그뚠뎃 위젯 열기"), ("web", "웹 주소 열기"), ("app", "Windows 앱 열기"),
-        ("folder", "폴더 열기"), ("next-page", "다음 페이지"), ("previous-page", "이전 페이지")
-    ];
     private static readonly (string Name, string Color)[] Swatches =
     [
         ("민트", "#79E4B5"), ("하늘", "#75BCFF"), ("라일락", "#BC9BFA"),
@@ -144,17 +139,52 @@ internal static class GeuttunDeckEditor
         return window.ShowDialog() == true;
     }
 
-    internal static bool Edit(Window owner, string slotName, GeuttunDeckKey? original, Action<GeuttunDeckKey?> apply, IReadOnlyList<GeuttunDeckPage>? pages = null, string? initialAction = null)
+    internal sealed record EditorSlot(string Name, GeuttunDeckKey? Original, Action<GeuttunDeckKey?> Save, Func<EditorSlot>? Next);
+
+    internal static bool Edit(Window owner, EditorSlot first, IReadOnlyList<GeuttunDeckPage> pages, string? initialAction = null)
     {
-        var window = Dialog(owner, slotName + " 편집", 418, 575);
+        var window = Dialog(owner, first.Name + " 편집", 450, 640);
+        bool anySaved = false;
+        void Bind(EditorSlot slot, string? kind)
+        {
+            window.Title = slot.Name + " 편집";
+            window.SurfaceName = owner is ProPigWindow { SurfaceName: { } name } ? $"{name} · {window.Title}" : window.Title;
+            BuildForm(window, slot, pages, kind, advance =>
+            {
+                anySaved = true;
+                if (!advance) { window.DialogResult = true; return; }
+                try { Bind(slot.Next!(), null); }
+                catch (Exception error) when (GeuttunDeckView.ExpectedError(error))
+                { throw new InvalidOperationException("현재 키는 저장했습니다. 다음 키를 열 수 없습니다. " + GeuttunDeckView.ErrorText(error), error); }
+            });
+        }
+        Bind(first, initialAction);
+        window.ShowDialog();
+        return anySaved;
+    }
+
+    private static void BuildForm(ProPigWindow window, EditorSlot slot, IReadOnlyList<GeuttunDeckPage> pages, string? initialAction, Action<bool> finish)
+    {
+        var original = slot.Original;
         var body = new DockPanel { Margin = new Thickness(14, 3, 14, 10) };
         var footer = new StackPanel();
         DockPanel.SetDock(footer, Dock.Bottom);
         body.Children.Add(footer);
         var error = Validation();
+        var errorStyle = new Style(typeof(TextBlock));
+        var empty = new Trigger { Property = TextBlock.TextProperty, Value = "" };
+        empty.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Collapsed));
+        errorStyle.Triggers.Add(empty);
+        error.Style = errorStyle;
         footer.Children.Add(error);
-        var buttons = new DockPanel { LastChildFill = false };
+        var buttons = new Grid();
+        buttons.RowDefinitions.Add(new() { Height = GridLength.Auto }); buttons.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        buttons.ColumnDefinitions.Add(new()); buttons.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        buttons.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); buttons.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         footer.Children.Add(buttons);
+        var preview = new KeyPreview(slot.Name);
+        DockPanel.SetDock(preview, Dock.Top);
+        body.Children.Add(preview);
         var form = new StackPanel { Margin = new Thickness(0, 0, 4, 6) };
         body.Children.Add(new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
@@ -164,20 +194,30 @@ internal static class GeuttunDeckEditor
         var title = Field("키 이름", original?.Title ?? "", 48);
         form.Children.Add(title);
         Label(form, "누를 때 실행할 동작");
-        var choices = Actions.Concat([("file", "파일 열기"), ("reveal", "파일 위치 열기"), ("page", "지정한 페이지로 이동"), ("hotkey", "Windows · 브라우저 · OBS 단축키"), ("layouts", "저장한 위젯 배치 열기"), ("none", "동작 미지정")]).ToArray();
-        var action = Choices("키 동작", choices, initialAction ?? original?.Action ?? "widget");
+        var search = new StackPanel();
+        form.Children.Add(search);
+        var action = ActionChoices(initialAction ?? original?.Action ?? "widget");
         form.Children.Add(action);
         var targetLabel = Label(form, "위젯");
         var targets = new DockPanel();
         form.Children.Add(targets);
         var widget = Choices("열 위젯", GeuttunDeckStore.WidgetTargets.Select(kv => (kv.Key, kv.Value)), original?.Target);
-        var page = Choices("이동할 페이지", (pages ?? []).Select(p => (p.Id, p.Name)), original?.Target);
+        var page = Choices("이동할 페이지", pages.Select(p => (p.Id, p.Name)), original?.Target);
         string autoTitle = "";
         void SuggestTitle(string value)
         {
             if (string.IsNullOrWhiteSpace(title.Text) || title.Text == autoTitle) { autoTitle = value; title.Text = value; }
         }
-        var hotkey = new GeuttunDeckShortcutField(original?.Action == "hotkey" ? original.Target : null, SuggestTitle);
+        Action paint = () => { };
+        GeuttunDeckShortcutField MakeHotkey(string? value)
+        {
+            var field = new GeuttunDeckShortcutField(value, name => { SuggestTitle(name); paint(); });
+            field.AddHandler(System.Windows.Controls.Primitives.Selector.SelectionChangedEvent,
+                new SelectionChangedEventHandler((_, _) => paint()), true);
+            field.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler((_, _) => paint()), true);
+            return field;
+        }
+        var hotkey = MakeHotkey(original?.Action == "hotkey" ? original.Target : null);
         var address = Field("동작 대상", "", 2048);
         var lastAction = "";
         var drafts = new Dictionary<string, string>();
@@ -229,8 +269,29 @@ internal static class GeuttunDeckEditor
             if (lastAction is "app" or "folder" or "file" or "reveal") targets.Children.Add(browse);
             targets.Children.Add(address);
         }
-        action.SelectionChanged += (_, _) => ShowTarget();
+        string Target(string kind) => kind switch { "widget" => Selection(widget), "hotkey" => hotkey.Value, "page" => Selection(page),
+            "next-page" or "previous-page" or "none" or "layouts" => "", _ => address.Text.Trim() };
+        action.SelectionChanged += (_, _) => { ShowTarget(); paint(); };
         ShowTarget();
+        AddSearch(search, pages, pick =>
+        {
+            static void Choose(ComboBox field, string id) =>
+                field.SelectedItem = field.Items.OfType<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, id));
+            if (pick.Target != null)
+            {
+                if (pick.Action == "widget") Choose(widget, pick.Target);
+                else if (pick.Action == "page") Choose(page, pick.Target);
+                else if (pick.Action == "hotkey") hotkey = MakeHotkey(pick.Target);
+                SuggestTitle(pick.Name);
+            }
+            if (Selection(action) == pick.Action) ShowTarget(); else Choose(action, pick.Action);
+            paint();
+            if (pick.Action == "widget") widget.Focus();
+            else if (pick.Action == "page") page.Focus();
+            else if (pick.Action == "hotkey") hotkey.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.First));
+            else if (targets.IsVisible) address.Focus();
+            else action.Focus();
+        });
 
         Label(form, "키 색상");
         var colors = new WrapPanel();
@@ -254,10 +315,6 @@ internal static class GeuttunDeckEditor
         Label(form, "아이콘");
         var graphics = new DockPanel();
         form.Children.Add(graphics);
-        var preview = new Border { Width = 44, Height = 39, Margin = new Thickness(0, 0, 9, 0), CornerRadius = new CornerRadius(5) };
-        preview.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceSunken");
-        DockPanel.SetDock(preview, Dock.Left);
-        graphics.Children.Add(preview);
         var symbol = Choices("기본 아이콘", Symbols.Select(s => (s.Id, s.Name)), original?.Icon);
         graphics.Children.Add(symbol);
         string? image = original?.Image;
@@ -275,13 +332,15 @@ internal static class GeuttunDeckEditor
         pictureButtons.Children.Add(restore);
         void ShowIcon()
         {
-            var raw = color.Text.Trim();
-            SolidColorBrush? fill = raw.Length == 7 && raw[0] == '#' && raw.Skip(1).All(char.IsAsciiHexDigit) && !SystemParameters.HighContrast
-                ? (SolidColorBrush)new BrushConverter().ConvertFromString(raw)! : null;
-            if (fill == null) preview.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushSurfaceSunken"); else preview.Background = fill;
-            var bitmap = GeuttunDeckArtwork.Preview(image);
-            preview.Child = bitmap != null ? new Image { Source = bitmap, Stretch = Stretch.Uniform, Margin = new Thickness(2) }
-                : Graphic(Selection(symbol), 20, fill == null ? null : OnColor(fill), Selection(action) == "previous-page");
+            var kind = Selection(action);
+            var target = Target(kind);
+            var readable = kind switch
+            {
+                "widget" => (widget.SelectedItem as ComboBoxItem)?.Content as string ?? "",
+                "page" => (page.SelectedItem as ComboBoxItem)?.Content as string ?? "",
+                _ => target
+            };
+            preview.Update(new(title.Text, kind, target, color.Text.Trim(), Selection(symbol), image), readable);
             restore.Visibility = image != null ? Visibility.Visible : Visibility.Collapsed;
             symbol.IsEnabled = image == null;
         }
@@ -301,6 +360,11 @@ internal static class GeuttunDeckEditor
                 ShowIcon();
             };
         }
+        paint = ShowIcon;
+        title.TextChanged += (_, _) => paint();
+        address.TextChanged += (_, _) => paint();
+        page.SelectionChanged += (_, _) => paint();
+        widget.SelectionChanged += (_, _) => paint();
         color.TextChanged += (_, _) => ShowIcon();
         symbol.SelectionChanged += (_, _) => ShowIcon();
         ShowIcon();
@@ -309,33 +373,46 @@ internal static class GeuttunDeckEditor
             var clear = Command("키 비우기", () =>
             {
                 if (MessageBox.Show(window, $"‘{original.Title}’ 키를 비울까요?", "키 비우기", MessageBoxButton.YesNo,
-                    MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes && TrySave(() => apply(null), error))
-                    window.DialogResult = true;
+                    MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) TrySave(() => { slot.Save(null); finish(false); }, error);
             });
-            DockPanel.SetDock(clear, Dock.Left);
-            buttons.Children.Add(clear);
+            clear.HorizontalAlignment = HorizontalAlignment.Left; buttons.Children.Add(clear);
         }
-        var accept = Command("저장", () =>
+        void Save(bool advance)
         {
+            if (advance && slot.Next == null) return;
             var kind = Selection(action);
-            var target = kind switch { "widget" => Selection(widget), "hotkey" => hotkey.Value, "page" => Selection(page), "next-page" or "previous-page" or "none" or "layouts" => "", _ => address.Text.Trim() };
+            var target = Target(kind);
             if (kind == "hotkey" && target.Length == 0) { error.Text = "! 사용할 단축키를 먼저 입력해 주세요."; return; }
             if (string.IsNullOrWhiteSpace(title.Text))
             {
-                if (kind == "web") TrySave(() => SuggestTitle(GeuttunDeckDropTargets.FromText(target).Title), error);
+                if (kind == "web") { if (!TrySave(() => SuggestTitle(GeuttunDeckDropTargets.FromText(target).Title), error)) return; }
                 if (kind == "hotkey") SuggestTitle(target);
             }
             var key = new GeuttunDeckKey(title.Text.Trim(), kind, target, color.Text.Trim(), Selection(symbol), image);
-            if (TrySave(() => apply(key), error)) window.DialogResult = true;
-        }, primary: true);
-        accept.IsDefault = true;
-        DockPanel.SetDock(accept, Dock.Right);
-        buttons.Children.Add(accept);
+            TrySave(() => { slot.Save(key); finish(advance); }, error);
+        }
         var cancel = Command("취소", () => window.DialogResult = false);
         cancel.IsCancel = true;
-        DockPanel.SetDock(cancel, Dock.Right);
-        buttons.Children.Add(cancel);
-        window.Loaded += (_, _) => { title.Focus(); title.SelectAll(); };
-        return window.ShowDialog() == true;
+        var accept = Command("저장", () => Save(false), primary: true);
+        accept.IsDefault = true;
+        var next = Command("저장 후 다음 키", () => Save(true));
+        next.IsEnabled = slot.Next != null;
+        next.ToolTip = next.IsEnabled ? "현재 키를 저장하고 다음 번호의 키를 편집합니다." : "마지막 키입니다. 저장을 눌러 편집을 마치세요.";
+        ToolTipService.SetShowOnDisabled(next, true);
+        AutomationProperties.SetHelpText(next, (string)next.ToolTip);
+        cancel.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(accept, 2); Grid.SetColumn(next, 3);
+        buttons.Children.Add(cancel); buttons.Children.Add(accept); buttons.Children.Add(next);
+        void FitButtons()
+        {
+            var narrow = original != null && buttons.ActualWidth < 320;
+            Grid.SetColumn(cancel, narrow ? 3 : 1);
+            Grid.SetRow(accept, narrow ? 1 : 0); Grid.SetRow(next, narrow ? 1 : 0);
+        }
+        buttons.SizeChanged += (_, _) => FitButtons();
+        FitButtons();
+        void FocusName() { if (title.IsVisible) { title.Focus(); title.SelectAll(); } }
+        if (window.IsLoaded) window.Dispatcher.BeginInvoke(FocusName, System.Windows.Threading.DispatcherPriority.Loaded);
+        else title.Loaded += (_, _) => FocusName();
     }
 }

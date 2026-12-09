@@ -133,7 +133,10 @@ internal sealed partial class HabitApp
 
         IDisposable? renderer = null;
         if (GeuttunDeckRoutes.IsDeck(surface))
+        {
             window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor());
+            window.AddWidgetAction("위젯 관리", ShowManager);
+        }
         else if (uid != null && !market && surface != DesktopSurface.Calendar && PcWidgetWindows.PanelId(surface) != null)
             window.AddDeviceSettings("이 PC 연결 설정", () =>
             {
@@ -184,12 +187,30 @@ internal sealed partial class HabitApp
                 manager.Refresh();
             };
         }
+        void ResumeInitialDeck()
+        {
+            if (!exiting && !ActiveCleanupPending() && firebase.Uid == uid && desktopWidgets.GetValueOrDefault(surface) == window)
+                AttachRenderer();
+        }
         void AttachRenderer()
         {
             renderer?.Dispose();
             window.ApplyNativePresentation = null;
             if (GeuttunDeckRoutes.IsDeck(surface))
             {
+                if (!SessionRestored)
+                {
+                    var status = Text("계정을 확인하고 있습니다. 확인이 끝나면 그뚠XL 키가 표시됩니다.", 15);
+                    status.HorizontalAlignment = HorizontalAlignment.Center;
+                    status.VerticalAlignment = VerticalAlignment.Center;
+                    status.Margin = new Thickness(18);
+                    AutomationProperties.SetAutomationId(status, "GeuttunXLStartupStatus");
+                    AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+                    body.Content = status;
+                    initialDeckSessionReady -= ResumeInitialDeck;
+                    initialDeckSessionReady += ResumeInitialDeck;
+                    return;
+                }
                 const GeuttunDeckKind kind = GeuttunDeckKind.XL;
                 bool Current() => !exiting && !suspendingWidgets && SessionRestored && !ActiveCleanupPending() &&
                     firebase.Uid == uid && window.IsVisible && !window.IsWidgetCollapsed && desktopWidgets.GetValueOrDefault(surface) == window;
@@ -268,6 +289,16 @@ internal sealed partial class HabitApp
         };
         window.Closed += (_, _) =>
         {
+            if (GeuttunDeckRoutes.IsDeck(surface))
+            {
+                initialDeckSessionReady -= ResumeInitialDeck;
+                if (!SessionRestored && window.UnloadRequested && ReferenceEquals(earlyStartWindow, window))
+                {
+                    pendingStartScreen = false;
+                    earlyStartWindow = null;
+                    earlyOpenedNew = false;
+                }
+            }
             if (memo != null && window.UnloadRequested && IsCurrentMemoWindow())
             {
                 var reopen = hasAccountCopy ? memo with { Creation = false } : memo;

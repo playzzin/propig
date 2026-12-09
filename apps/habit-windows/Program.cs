@@ -50,6 +50,14 @@ internal sealed class Choices : WidgetSelection
     public double? Top { get; set; }
     public double? Width { get; set; }
     public double? Height { get; set; }
+    [JsonPropertyName("StartScreen")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? StoredStartScreen { get; set; }
+    internal bool StartInManager
+    {
+        get => StoredStartScreen is { ValueKind: JsonValueKind.String } id && id.GetString() == "main";
+        set => StoredStartScreen = value ? JsonSerializer.SerializeToElement("main") : null;
+    }
     public bool DesktopShortcutCreated { get; set; }
     public Dictionary<DesktopSurface, DesktopWidgetPlacement> DesktopWidgets { get; set; } = new();
     public Dictionary<string, PcDeviceLink> PcDevices { get; set; } = new();
@@ -154,7 +162,7 @@ internal sealed partial class HabitApp
         if (PcWidgetWindows.IsRetiredActivation(args)) return;
         var applicationId = DesktopShortcut.CurrentApplicationId();
         var startup = WidgetStartup.IsWidgetStartup(args, applicationId != null);
-        var panel = PcWidgetWindows.FromCommandLine(args);
+        var panel = PcWidgetWindows.LaunchTarget(args, startup);
         using var activation = new PcWidgetWindows.Activation(applicationId);
         if (!activation.Primary)
         {

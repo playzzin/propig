@@ -96,6 +96,7 @@ internal sealed partial class HabitApp
         bool activeCleanupNeedsAction() => ActiveCleanupPending() ||
             firebase.Deletion.Read().Values.Any(state => state.Cleanup.Count != 0 || state.DeletedAt != null && state.Kept == null);
         footer.Children.Add(actions);
+        footer.Children.Add(StartScreenSelector());
         if (shortcutNotice != null) footer.Children.Add(ShortcutNotice());
         manager.SetApplicationMenu(CreateWidgetActions("위젯 및 앱 동작"));
         manager.SetStarterLayout(MakeStarterLayout());

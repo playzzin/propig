@@ -1,0 +1,308 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Wpf;
+using ProPig.Habits;
+
+internal static class XLStartScreenChecks
+{
+    private const string Prefix = "propig-xl-start-", Marker = ".xl-start-fixture";
+    internal const string Uid = "local-xl-start-owner";
+    internal const string GuestKey = "게스트 키 검사", AccountKey = "계정 키 검사";
+
+    internal static bool TryRun(string[] args)
+    {
+        if (args is ["--xl-start-screen"]) { Run(); return true; }
+        if (args is not ["--xl-start-screen", var phase, var path]) return false;
+        var directory = new DirectoryInfo(Path.GetFullPath(path));
+        if (!DesktopLayerChecks.OnFixtureDesktop() || !string.Equals(directory.Parent?.FullName,
+                Path.TrimEndingDirectorySeparator(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase) ||
+            !directory.Name.StartsWith(Prefix, StringComparison.Ordinal) || directory.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+            File.ReadAllText(Path.Combine(path, Marker)) != directory.Name) throw new InvalidOperationException("Disposable desktop and profile required.");
+        if (phase == "forward")
+        {
+            using var sender = new PcWidgetWindows.Activation(directory.Name);
+            if (sender.Primary) throw new InvalidOperationException("The second instance did not find the fixture's original process.");
+            sender.Forward(PcWidgetWindows.LaunchTarget([], automatic: false));
+            return true;
+        }
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(path, "WidgetBrowser"));
+        try { DesktopLayerChecks.RunSta(() => WidgetSessionChecks.ExerciseXLStart(path, phase)); }
+        catch (Exception error) { File.WriteAllText(Path.Combine(path, ".failure"), error.ToString()); throw; }
+        return true;
+    }
+
+    internal static void Run()
+    {
+        bool Route(string[] args, bool automatic, string? expected) => PcWidgetWindows.LaunchTarget(args, automatic) == expected;
+        if (!Route([],false,PcWidgetWindows.StartScreen) || !Route([],true,null) || !Route(["--startup-widgets"],true,null) ||
+            !Route(["propig-widgets:main"],false,"main") || !Route(["propig-widgets:calendar"],false,"calendar") ||
+            !Route(["propig-widgets:settings/calendar"],false,"settings/calendar") || !Route(["propig-widgets:mirabox-n4"],false,null) ||
+            !Route(["--unknown"],false,"main")) throw new InvalidOperationException("Bare starts and explicit activation routes must stay distinct.");
+        foreach (var value in new[]{"{}", """{"StartScreen":false}""", """{"StartScreen":"future"}""", """{"StartScreen":["main"]}"""})
+            if (JsonSerializer.Deserialize<Choices>(value)!.StartInManager) throw new InvalidOperationException("Legacy or unknown preferences should open XL.");
+        foreach (var phases in new[] { new[] {"manual","manager"}, ["auto"], ["explicit"], ["settings"],
+                    ["delayed-account"], ["delayed-success"], ["delayed-revoked"], ["delayed-close"], ["delayed-hot"] })
+        {
+            var profile = Directory.CreateTempSubdirectory(Prefix);
+            try
+            {
+                var root = profile.FullName;
+                File.WriteAllText(Path.Combine(root, Marker), profile.Name);
+                File.WriteAllText(Path.Combine(root, "widget.json"), """{"DesktopShortcutCreated":true,"Habits":{"fixture":["keep"]}}""");
+                var layout = new WidgetLayoutStore(root,null);
+                layout.ReadOrUpdate(l =>
+                {
+                    var xl = l.Placement("geuttun-xl");
+                    xl.Width = 843; xl.Height = 429;
+                    if (phases[0] == "auto") WidgetEntry.ForSurface(DesktopSurface.Calendar).SetOpen(l,null,true);
+                });
+                var stores = new[] {new GeuttunDeckStore(root,null,GeuttunDeckKind.XL),new GeuttunDeckStore(root,Uid,GeuttunDeckKind.XL)};
+                foreach (var (store,title) in stores.Zip(new[]{GuestKey,AccountKey}))
+                {
+                    store.SetKey(store.Read().ActivePageId,0,new(title,"next-page","","#125A6C","star"));
+                }
+                var bytes = stores.Select(s => File.ReadAllBytes(s.FilePath)).ToArray();
+                var modified = stores.Select(s => File.GetLastWriteTimeUtc(s.FilePath)).ToArray();
+                if (phases[0].StartsWith("delayed",StringComparison.Ordinal))
+                {
+                    var session = JsonSerializer.SerializeToUtf8Bytes(new Session(Uid,"fixture-only-refresh"));
+                    File.WriteAllBytes(Path.Combine(root,"session.bin"),ProtectedData.Protect(session,null,DataProtectionScope.CurrentUser));
+                }
+                foreach (var phase in phases)
+                {
+                    try { DesktopLayerChecks.RunOnFixtureDesktop($"--xl-start-screen {phase} \"{root}\"",60_000); }
+                    catch (Exception error) when (File.Exists(Path.Combine(root,".failure")))
+                    { throw new InvalidOperationException(File.ReadAllText(Path.Combine(root,".failure")),error); }
+                    Console.WriteLine($"PASS isolated Windows XL startup: {phase}.");
+                }
+                if (!stores.Select((s,i)=>File.GetLastWriteTimeUtc(s.FilePath) == modified[i] && File.ReadAllBytes(s.FilePath).SequenceEqual(bytes[i])).All(v=>v) ||
+                    !layout.Preferences().Habits["fixture"].SequenceEqual(["keep"]) || Directory.Exists(Path.Combine(root,"WidgetBrowser")))
+                    throw new InvalidOperationException("Startup must preserve deck bytes, timestamps, legacy habits and native-only rendering.");
+            }
+            finally { profile.Delete(true); }
+        }
+    }
+}
+
+internal static partial class WidgetSessionChecks
+{
+    internal static void ExerciseXLStart(string directory, string phase)
+    {
+        HabitApp.EnablePerMonitorDpi();
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary
+        { Source = new Uri("pack://application:,,,/ProPig.Habits;component/HabitTheme.xaml") });
+        var gate = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int requests = 0, forwards = 0, webSessions = 0;
+        // Keep all fixture service requests on a loopback listener owned by this disposable process.
+        using var localService = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        localService.Start();
+        var local = $"http://127.0.0.1:{((IPEndPoint)localService.LocalEndpoint).Port}";
+        var controller = new HabitApp(directory, (_,_)=>{ webSessions++; throw new InvalidOperationException("No remote sessions in native start checks."); },
+            refreshResponse: (token,cancel) =>
+            {
+                Check(token == "fixture-only-refresh","The test must never refresh a real account.");
+                Interlocked.Increment(ref requests);
+                return gate.Task.WaitAsync(cancel);
+            }, firebaseEndpoints: new(local, "projects/demo-xl-start/databases/pppp", local, local, "unused", local));
+        Rect? expectedBounds = null;
+        if (phase == "manual")
+        {
+            var monitor = ProPigWindow.WidgetMonitors().First(m => m.Primary);
+            var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
+            var bounds = WidgetMonitor.Fit(monitor.Work, new Rect(new Point(monitor.Work.Left + 47, monitor.Work.Top + 63),
+                WidgetPresentation.FitSize(entry, new Size(843,429), monitor.Work.Size)));
+            expectedBounds = bounds;
+            new WidgetLayoutStore(directory,null).ReadOrUpdate(layout =>
+            {
+                var position = layout.Placement(entry.Id);
+                position.Left = bounds.Left; position.Top = bounds.Top;
+                position.MonitorAnchor = new(monitor.Device, bounds.Left-monitor.Work.Left, bounds.Top-monitor.Work.Top);
+            });
+        }
+        var delayed = phase.StartsWith("delayed",StringComparison.Ordinal);
+        var automatic = phase is "auto" or "delayed-hot";
+        var args = phase switch { "explicit" => new[]{"propig-widgets:calendar"}, "settings" => ["propig-widgets:settings/calendar"],
+            _ when automatic => ["--startup-widgets"], _ => Array.Empty<string>() };
+        controller.QueueStartupPanel(PcWidgetWindows.LaunchTarget(args,automatic));
+        controller.Attach(app,automatic);
+        int mainShows = 0;
+        app.MainWindow.IsVisibleChanged += (_,_)=>{ if(app.MainWindow.IsVisible) mainShows++; };
+        using var receiver = new PcWidgetWindows.Activation(new DirectoryInfo(directory).Name);
+        Check(receiver.Primary,"The fixture must be the primary process in its isolated scope.");
+        receiver.Listen(app.Dispatcher,id=>{ forwards++; controller.ActivatePanel(id); });
+        Exception? failure = null;
+        app.Startup += (_,_)=>app.Dispatcher.InvokeAsync(async () =>
+        {
+            try { await Exercise(); Check(webSessions == 0,"XL and calendar startup cannot require a web session."); }
+            catch(Exception error) { failure = error; }
+            finally { gate.TrySetCanceled(); app.Shutdown(); }
+        },DispatcherPriority.ApplicationIdle);
+        app.Run();
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+
+        ProPigWindow? XL() => app.Windows.OfType<ProPigWindow>().SingleOrDefault(w=>w.SurfaceName=="그뚠XL");
+        bool Calendar() => app.Windows.OfType<ProPigWindow>().Any(w=>w.SurfaceName=="달력" && w.IsVisible);
+        bool OpenFor(string? owner) => WidgetEntry.ToRestore(new WidgetLayoutStore(directory,null).ReadOrUpdate(),owner).Any(e=>e.Id=="geuttun-xl");
+        ComboBox Preference() { app.MainWindow.UpdateLayout(); return Visuals<ComboBox>(app.MainWindow).Single(c=>AutomationProperties.GetName(c)=="앱 시작 화면"); }
+        bool HasKey(ProPigWindow? window,string title) => window is { IsVisible:true } &&
+            Visuals<Button>(window).Any(b=>AutomationProperties.GetAutomationId(b)=="GeuttunDeckSlot1" && AutomationProperties.GetName(b).Contains(title));
+        async Task SendManual()
+        {
+            var before=forwards;
+            var exe=Environment.ProcessPath!;
+            var info = new ProcessStartInfo(exe){ UseShellExecute=false, CreateNoWindow=true };
+            if (string.Equals(Path.GetFileNameWithoutExtension(exe),"dotnet",StringComparison.OrdinalIgnoreCase))
+                info.ArgumentList.Add(typeof(XLStartScreenChecks).Assembly.Location);
+            foreach(var arg in new[]{"--xl-start-screen","forward",directory}) info.ArgumentList.Add(arg);
+            using var child=Process.Start(info) ?? throw new InvalidOperationException("Cannot launch secondary fixture process.");
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Check(child.ExitCode==0,"Secondary launcher did not complete.");
+            await WaitFor(()=>forwards==before+1,"The pipe did not deliver exactly one manual launch.");
+        }
+        async Task Exercise()
+        {
+            if(delayed)
+            {
+                await WaitFor(()=>requests==1 && !controller.SessionRestored,"The synthetic token refresh did not stop at the gate.");
+                if (automatic)
+                {
+                    Check(XL()==null && mainShows==0,"Unattended restoration cannot show an unrequested XL.");
+                    await SendManual();
+                }
+                await WaitFor(()=>XL() is {IsVisible:true},"A direct launch must show an XL before the refresh gate is released.");
+                var early=XL()!;
+                early.UpdateLayout();
+                Check(Visuals<TextBlock>(early).Any(t=>t.IsVisible && AutomationProperties.GetAutomationId(t)=="GeuttunXLStartupStatus") &&
+                    !Visuals<GeuttunDeckView>(early).Any() && !Visuals<WebView2>(early).Any() && mainShows==0 &&
+                    !OpenFor(null) && !OpenFor(XLStartScreenChecks.Uid),
+                    "Before refresh, the native XL window must explain its status without binding keys or committing a speculative open.");
+                await SendManual();
+                Check(!controller.SessionRestored && ReferenceEquals(early,XL()),"Repeated activation during refresh must reuse the status window.");
+                if(phase=="delayed-close") { early.RequestClose(); Check(XL()==null,"A pending XL must be closable."); }
+                if(phase=="delayed-success") gate.SetResult(new(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new
+                    { user_id = XLStartScreenChecks.Uid, id_token = "test-id", refresh_token = "fixture-only-refresh", expires_in = "3600" }))
+                });
+                else if(phase=="delayed-account") gate.SetException(new HttpRequestException("Isolated offline refresh"));
+                else gate.SetResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+                { Content=new StringContent("""{"error":{"message":"USER_DISABLED"}}""") });
+                await WaitFor(()=>controller.SessionRestored,"The initial restore did not settle.");
+                if(phase=="delayed-close")
+                    Check(XL()==null && !OpenFor(null) && !OpenFor(XLStartScreenChecks.Uid),"A user-closed pending window must stay closed.");
+                else if(phase is "delayed-account" or "delayed-success")
+                {
+                    await WaitFor(()=>HasKey(XL(),XLStartScreenChecks.AccountKey),"The resolved account did not display its own key.");
+                    Check(ReferenceEquals(early,XL()) && !HasKey(XL(),XLStartScreenChecks.GuestKey) && OpenFor(XLStartScreenChecks.Uid) && !OpenFor(null),
+                        "The stable locally known owner must keep the same single window and its own saved key.");
+                    if (phase == "delayed-account")
+                    {
+                        controller.ActivatePanel("main");
+                        app.MainWindow.UpdateLayout();
+                        var signOut = Visuals<Button>(app.MainWindow).Single(b => b.IsVisible && Equals(b.Content, "로그아웃"));
+                        ClickButton(signOut);
+                        await WaitFor(() => !File.Exists(Path.Combine(directory, "session.bin")), "The fixture account did not sign out.");
+                        Check(XL() == null && OpenFor(XLStartScreenChecks.Uid) && !OpenFor(null),
+                            "A later sign-out must restore the guest layout without replaying the manual start request.");
+                    }
+                }
+                else
+                {
+                    await WaitFor(()=>HasKey(XL(),XLStartScreenChecks.GuestKey),"Rejected account must restore guest XL only.");
+                    Check(!early.IsVisible && !ReferenceEquals(early,XL()) && !HasKey(XL(),XLStartScreenChecks.AccountKey) &&
+                        OpenFor(null) && !OpenFor(XLStartScreenChecks.Uid) && !File.Exists(Path.Combine(directory,"session.bin")),
+                        "Revocation must retire the account window without committing its open flag or reusing its content.");
+                }
+                return;
+            }
+            await WaitFor(()=>controller.SessionRestored,"Guest restore did not finish.");
+            if(phase=="auto")
+            {
+                Check(Calendar() && XL()==null && mainShows==0,"Windows startup must restore just the saved windows."); return;
+            }
+            if(phase=="explicit")
+            {
+                Check(Calendar() && XL()==null,"An explicit widget shortcut must not open XL."); return;
+            }
+            if(phase=="settings")
+            {
+                Check(app.Windows.OfType<Window>().Any(w=>w.IsVisible && w.Title.Contains("설정")) && XL()==null,
+                    "An explicit widget settings shortcut must retain its settings-only target."); return;
+            }
+            if(phase=="manager")
+            {
+                Check(app.MainWindow.IsVisible && Preference().SelectedIndex==1 && XL()==null,
+                    "The saved manager start preference must survive a process restart without opening XL.");
+                Preference().SelectedIndex=0;
+                app.MainWindow.Close();
+                await SendManual();
+                await WaitFor(()=>HasKey(XL(),XLStartScreenChecks.GuestKey),"Selecting XL must take effect for the next hot launch.");
+                return;
+            }
+            Check(phase=="manual","Unknown XL startup check phase.");
+            await WaitFor(()=>HasKey(XL(),XLStartScreenChecks.GuestKey),"Bare manual launch must open the saved guest XL.");
+            var xl=XL()!;
+            Check(mainShows==0 && !Visuals<WebView2>(xl).Any(),"Bare manual launch must not flash the old manager or initialize WebView.");
+            var pixels = ProPigWindow.WidgetScreenBounds(xl);
+            var scale = ProPigWindow.WidgetMonitors().First(m => m.Primary).Scale;
+            var actual = new Rect(pixels.X/scale,pixels.Y/scale,pixels.Width/scale,pixels.Height/scale);
+            Check(expectedBounds is {} want &&
+                Math.Abs(actual.Left-want.Left)<3 && Math.Abs(actual.Top-want.Top)<3 &&
+                Math.Abs(actual.Width-want.Width)<3 && Math.Abs(actual.Height-want.Height)<3,
+                "The first launch must use the preexisting monitor anchor, position and fitted size.");
+            xl.SetWidgetCollapsed(true);
+            xl.Hide();
+            await SendManual();
+            Check(ReferenceEquals(xl,XL()) && xl.IsVisible && !xl.IsWidgetCollapsed && xl.WindowState!=WindowState.Minimized,
+                "A secondary no-argument process must bring back the single hidden/folded XL.");
+            xl.WindowState=WindowState.Minimized;
+            await SendManual();
+            Check(ReferenceEquals(xl,XL()) && xl.WindowState!=WindowState.Minimized,"A minimized XL must also be revealed.");
+            var manage=xl.ContextMenu!.Items.OfType<MenuItem>().Single(i=>Equals(i.Header,"위젯 관리…"));
+            manage.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,manage));
+            Check(app.MainWindow.IsVisible && Preference().SelectedIndex==0,"XL must offer a direct route to the manager.");
+            await SendManual();
+            Check(ReferenceEquals(XL(),xl) && xl.IsActive && !app.MainWindow.IsActive,
+                "Reactivation must raise XL above the already active manager on its UI thread.");
+            var draft = new TextBox { Text = "작성 중인 검사 초안" };
+            var editor = new Window { Owner = xl, Title = "격리된 XL 편집 대화상자", ShowInTaskbar = false,
+                Width = 320, Height = 160, Content = draft };
+            var modal = app.Dispatcher.InvokeAsync(() => editor.ShowDialog(), DispatcherPriority.Background);
+            await WaitFor(() => editor.IsVisible, "The fixture's XL-owned editor did not open.");
+            try
+            {
+                await SendManual();
+                Check(ReferenceEquals(XL(),xl) && editor.IsVisible && editor.IsActive && draft.Text == "작성 중인 검사 초안",
+                    "Reactivating XL must preserve and raise its owned editor without losing the draft.");
+            }
+            finally { editor.Close(); }
+            await modal.Task;
+            xl.RequestClose();
+            Check(XL()==null && !app.Dispatcher.HasShutdownStarted && !OpenFor(null),"Closing XL must leave the app running and remember the closed state.");
+            var choice=Preference();
+            var path=Path.Combine(directory,"widget-state.json");
+            var old=File.ReadAllBytes(path);
+            using(new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            {
+                choice.SelectedIndex=1;
+                Check(choice.SelectedIndex==0 && Visuals<TextBlock>(app.MainWindow).Any(t=>t.IsVisible && t.Text.Contains("시작 화면을 저장하지 못했습니다")),
+                    "On write failure, keep the prior selection and give a visible retry message.");
+            }
+            Check(File.ReadAllBytes(path).SequenceEqual(old),"A failed preference save cannot change previous state bytes.");
+            choice.SelectedIndex=1;
+            Check(new WidgetLayoutStore(directory,null).Preferences().StartInManager,"The existing local settings store must persist a successful selection.");
+            app.MainWindow.Close();
+            await SendManual();
+            Check(app.MainWindow.IsVisible && XL()==null,"Manual reactivation must honor the chosen manager without reopening a closed XL.");
+        }
+    }
+}
