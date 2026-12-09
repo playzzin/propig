@@ -142,12 +142,44 @@ internal static class GeuttunDeckDropTargetChecks
     private static string MakeLink(string directory, string name, string target, string args = "")
     {
         var path = Path.Combine(directory, name + ".lnk");
-        var shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
-        object? link = null;
-        try { dynamic item = link = ((dynamic)shell).CreateShortcut(path); item.TargetPath = target; item.Arguments = args; item.Save(); }
-        finally { if (link != null) Marshal.ReleaseComObject(link); Marshal.ReleaseComObject(shell); }
+        // Use the same Unicode shell interfaces as Explorer. WScript.Shell can reject Korean fixture
+        // names on Windows hosts with a different system code page, before the app opens the shortcut.
+        Marshal.ThrowExceptionForHR(SHParseDisplayName(target, 0, out var pidl, 0, out _));
+        try
+        {
+            var link = new FixtureShellLink();
+            try
+            {
+                var item = (IFixtureShellLinkW)link;
+                item.SetIdList(pidl);
+                if (args.Length > 0) item.SetArguments(args);
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(path, true);
+            }
+            finally { Marshal.ReleaseComObject(link); }
+        }
+        finally { Marshal.FreeCoTaskMem(pidl); }
         return path;
     }
+
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class FixtureShellLink;
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IFixtureShellLinkW
+    {
+        void GetPath(nint path, int length, nint data, uint flags);
+        void GetIdList(out nint pidl);
+        void SetIdList(nint pidl);
+        void GetDescription(nint text, int length);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string description);
+        void GetWorkingDirectory(nint path, int length);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string path);
+        void GetArguments(nint text, int length);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string arguments);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SHParseDisplayName(string name, nint context, out nint pidl, uint attributes, out uint outputAttributes);
 
     private static void Require(bool ok, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
     { if (!ok) throw new Exception($"XL drop check failed at line {line}."); }
