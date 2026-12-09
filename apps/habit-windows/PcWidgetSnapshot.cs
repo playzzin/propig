@@ -17,6 +17,8 @@ internal sealed record PcProvider(string Id, string Status, double? Short, doubl
 {
     // Local-only details. They stay on this PC and are removed before web sharing (PcUsage.ForSharing).
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Plan { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PcLimit[]? Limits { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PcSpend? Today { get; init; }
@@ -33,13 +35,14 @@ internal sealed record PcUsage(long UpdatedAt, PcProvider[] Providers, PcDay[] D
 {
     internal PcUsage ForSharing() => this with
     {
-        Providers = Providers.Select(provider => provider with { Limits = null, Today = null, Source = null }).ToArray()
+        Providers = Providers.Select(provider => provider with { Plan = null, Limits = null, Today = null, Source = null }).ToArray()
     };
 }
 internal sealed record PcSlot(int Index, string Label, bool Runnable = false);
 internal sealed record PcMiraBox(long UpdatedAt, int Profiles, int Pages, int Keys, PcSlot[] Slots, bool? Online, long? LayoutId);
 internal sealed record PcLocalMiraKey(int Index, string Kind, string? Title, string? Art, string Mode, string? UnavailableReason = null,
-    string? State = null, string? Detail = null, string? Animation = null, string? Accent = null, string? Group = null);
+    string? State = null, string? Detail = null, string? Animation = null, string? Accent = null, string? Group = null,
+    MiraBoxKnob Knob = MiraBoxKnob.None);
 internal sealed record PcLocalMiraStatus(string? Codex, string? GitHub, string? GitHubFooter);
 internal sealed record PcLocalMiraPage(string Id, int Number);
 internal sealed record PcLocalMiraProfile(string Id, string? Title, string PreferredPageId, PcLocalMiraPage[] Pages);

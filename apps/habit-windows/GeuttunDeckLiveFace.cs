@@ -43,7 +43,10 @@ internal sealed class GeuttunDeckLiveFace
     }
 
     internal static bool Supports(GeuttunDeckKey? key) =>
-        key is { Action: "widget", Image: null, Target: "clock" or "calendar" or "system" or "habit-daily" or "todo" or "usage" };
+        key is { Action: "widget", Image: null } && LiveTarget(key.Target) is "clock" or "calendar" or "system" or "habit-daily" or "todo" or "usage";
+
+    // The to-do planner key (the current widget) and an older "todo" key both show today's to-dos.
+    internal static string LiveTarget(string target) => target == "todo-planner" ? "todo" : target;
 
     // Targets read from the user's own records. They need a data source from the app.
     internal static bool ReadsRecords(string target) => target is "habit-daily" or "todo" or "usage";

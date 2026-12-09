@@ -13,17 +13,8 @@ internal static class PcWidgetActions
         ["chrome"]="Chrome", ["codex"]="Codex", ["claude"]="Claude", ["antigravity"]="Antigravity",
         ["kakaotalk"]="카카오톡", ["explorer"]="파일 탐색기", ["workspace"]="작업 폴더", ["downloads"]="다운로드 폴더",
         ["drive"]="Google Drive", ["ai-panel"]="AI 사용량 패널", ["task-manager"]="작업 관리자", ["windows-settings"]="Windows 설정",
-        ["taskbar"]="작업 표시줄 자동 숨김 전환", ["taskbar-all"]="작업 표시줄 항상 표시", ["dock-controls"]="바로가기 독",
-        ["core-temp-info"]="Core Temp 공식 사이트"
+        ["taskbar"]="작업 표시줄 자동 숨김 전환", ["taskbar-all"]="작업 표시줄 항상 표시"
     };
-    internal static readonly string[] LocalApps = ["chrome", "codex", "claude", "antigravity", "kakaotalk"];
-    internal static readonly string[] LocalTools = ["explorer", "workspace", "downloads", "task-manager",
-        "windows-settings", "taskbar", "taskbar-all"];
-    internal static string DockName(string id) => id switch { "chatgpt" => "ChatGPT", "gemini" => "Gemini", _ => Names[id] };
-
-    internal static bool IsLocalDockAction(string? id) => id == "choose-workspace" ||
-        LocalApps.Contains(id) || LocalTools.Contains(id);
-
     private static string Folder(Environment.SpecialFolder folder) => Environment.GetFolderPath(folder);
 
     internal static string Execute(string? id, Window? owner, Action<string> openPanel, Func<bool>? current = null)
@@ -33,9 +24,7 @@ internal static class PcWidgetActions
             var explorer = Path.Combine(Folder(Environment.SpecialFolder.Windows), "explorer.exe");
             switch (id)
             {
-                case "dock-controls": openPanel("dock"); break;
                 case "ai-panel": openPanel("usage"); break;
-                case "core-temp-info": Open("https://www.alcpu.com/CoreTemp/"); break;
                 case "chrome": Run(Installed("chrome.exe", @"Google\Chrome\Application\chrome.exe")); break;
                 case "claude": Run(Installed("Claude.exe", @"AnthropicClaude\Claude.exe", @"Programs\Claude\Claude.exe", @"Claude\Claude.exe")); break;
                 case "antigravity": Run(Installed("Antigravity.exe", @"Programs\Antigravity\Antigravity.exe", @"Programs\Antigravity IDE\Antigravity IDE.exe")); break;

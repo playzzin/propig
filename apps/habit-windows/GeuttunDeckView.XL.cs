@@ -248,8 +248,8 @@ internal sealed partial class GeuttunDeckView
             return key.Title;
         return key.Target switch
         {
-            "clock" => "시계", "system" => "시스템", "memo" => "메모", "todo" => "할 일", "usage" => "사용량",
-            "bookmarks" => "북마크", "market" => "증시", "dock" => "독", _ => key.Title
+            "clock" => "시계", "system" => "시스템", "memo-workspace" => "메모", "todo-planner" => "할 일", "usage" => "사용량",
+            "bookmarks" => "북마크", "market" => "증시", _ => key.Title
         };
     }
 
@@ -294,7 +294,7 @@ internal sealed partial class GeuttunDeckView
                 Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center };
             grid.Children.Add(box);
             if (GeuttunDeckLiveFace.Supports(key))
-                liveFaces[slot] = new(key.Target, buttons[slot], box, keySize, scale, ink);
+                liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale, ink);
             if (showCaption)
             {
                 var caption = new TextBlock { Text = small ? CompactTitle(key) : key.Title, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,

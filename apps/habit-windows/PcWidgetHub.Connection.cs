@@ -8,7 +8,7 @@ namespace ProPig.Habits;
 internal sealed partial class PcWidgetHub
 {
     // These fixed destinations reveal an app panel. No executable argument, path or device binding comes from the URL.
-    internal static bool CanTrustView(string action) => action is "ai-panel" or "dock-controls";
+    internal static bool CanTrustView(string action) => action == "ai-panel";
     internal bool MatchesSharedDevice(string uid, string id) => activeAccount() == uid &&
         devices().GetValueOrDefault(uid) is { Share: true, Removing: false } link && link.Id.ToString("N") == id;
     internal bool IsTrustedView(string uid, string? device, string action) => device != null && CanTrustView(action) &&
@@ -40,11 +40,8 @@ internal sealed partial class PcWidgetHub
         var refreshing = false;
         alias.TextChanged += (_, _) => { if (!refreshing) aliasDirty = true; };
         panel.Children.Add(new TextBlock { Text = "이 PC를 선택한 웹 화면에서 확인 없이 열기", TextWrapping = TextWrapping.Wrap });
-        var trusted = new Dictionary<string, CheckBox>();
-        foreach (var action in new[] { "ai-panel", "dock-controls" })
-        {
-            var option = trusted[action] = Option(PcWidgetActions.Names[action]);
-        }
+        const string trustedAction = "ai-panel";
+        var trusted = Option(PcWidgetActions.Names[trustedAction]);
         var connectionStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(connectionStatus);
         var retry = Button("웹 측정값 삭제 다시 시도");
@@ -59,18 +56,15 @@ internal sealed partial class PcWidgetHub
         sharing.Click += (_, _) => Apply(() => ChangeSharing(uid, sharing.IsChecked == true ? "share-on" : "share-off"));
         system.Click += (_, _) => SetItem(items => items with { System = system.IsChecked == true });
         usage.Click += (_, _) => SetItem(items => items with { Usage = usage.IsChecked == true });
-        foreach (var (action, option) in trusted)
+        trusted.Click += (_, _) => Apply(() =>
         {
-            option.Click += (_, _) => Apply(() =>
+            updateDevice(uid, value =>
             {
-                updateDevice(uid, value =>
-                {
-                    value.TrustedViews ??= new();
-                    if (option.IsChecked == true) value.TrustedViews.Add(action); else value.TrustedViews.Remove(action);
-                });
-                return "원격 확인 설정을 저장했습니다.";
+                value.TrustedViews ??= new();
+                if (trusted.IsChecked == true) value.TrustedViews.Add(trustedAction); else value.TrustedViews.Remove(trustedAction);
             });
-        }
+            return "원격 확인 설정을 저장했습니다.";
+        });
         retry.Click += (_, _) => Apply(() => ChangeSharing(uid, "share-delete-retry"));
         panel.Children.Add(status);
         panel.Loaded += (_, _) => { ConnectionChanged += Update; Update(uid); };
@@ -95,11 +89,8 @@ internal sealed partial class PcWidgetHub
             sharing.IsChecked = link?.Share == true;
             sharing.IsEnabled = link?.Removing != true;
             (system.IsChecked, usage.IsChecked) = (items.System, items.Usage);
-            foreach (var (action, option) in trusted)
-            {
-                option.IsChecked = link?.TrustedViews?.Contains(action) == true;
-                option.IsEnabled = link?.Share == true && !link.Removing;
-            }
+            trusted.IsChecked = link?.TrustedViews?.Contains(trustedAction) == true;
+            trusted.IsEnabled = link?.Share == true && !link.Removing;
             var removal = DeletionStatus(uid, link);
             retry.Visibility = removal is "failed" or "pending" ? Visibility.Visible : Visibility.Collapsed;
             connectionStatus.Text = removal switch

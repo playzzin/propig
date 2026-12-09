@@ -141,7 +141,7 @@ internal static class GeuttunDeckLegacyProfile
                     if (path.StartsWith(WidgetProtocol, StringComparison.OrdinalIgnoreCase) &&
                         GeuttunDeckStore.WidgetTargets.TryGetValue(path[WidgetProtocol.Length..], out var widget))
                         (kind, target, hint) = ("widget", path[WidgetProtocol.Length..], widget);
-                    else if (PcDockLayout.CanAdd("web", path) && path.IndexOfAny(['\\', '"']) < 0)
+                    else if (GeuttunDeckTargets.CanAdd("web", path) && path.IndexOfAny(['\\', '"']) < 0)
                         (kind, target, icon, hint) = ("web", path, "globe", new Uri(path).Host);
                     break;
                 case Prefix + "system.open" when DrivePath(path) && !HasArguments(settings):
@@ -172,7 +172,7 @@ internal static class GeuttunDeckLegacyProfile
         string? fallback = uuid?.StartsWith(CodexPrefix, StringComparison.Ordinal) == true ? "Codex · " + uuid[CodexPrefix.Length..]
             : uuid?.StartsWith(GitHubPrefix, StringComparison.Ordinal) == true ? "GitHub · " + uuid[GitHubPrefix.Length..] : null;
         var title = Label(new[] {Text(state, "Title"), hint, codex?.Caption, Text(action, "Name"), fallback}.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)),
-            $"키 {slot + 1}", PcDockLayout.LabelLimit);
+            $"키 {slot + 1}", GeuttunDeckTargets.LabelLimit);
         var key = new GeuttunDeckKey(title, kind, target, color.ToUpperInvariant(), icon);
         var image = ReadImage(Text(state, "Image"), root, folder, budget, GeuttunDeckBrandFace.Brand(key));
         return key with { Image = image == "" ? null : image ?? codex?.Art.Value };

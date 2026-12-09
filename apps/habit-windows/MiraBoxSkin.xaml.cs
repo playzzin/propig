@@ -19,7 +19,7 @@ internal partial class MiraBoxSkin : UserControl
 
     internal void UseFamily(MiraBoxFamily family)
     {
-        DeckTitle.Text = family == MiraBoxFamily.N4 ? "MiraBox N4" : "MiraBox XL";
+        DeckTitle.Text = PcMiraBoxModel.WidgetName(family);
         if (family != MiraBoxFamily.N4) return;
         Keys.Columns = 5;
         Keys.Rows = 2;

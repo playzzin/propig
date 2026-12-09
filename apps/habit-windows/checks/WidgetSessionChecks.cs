@@ -336,8 +336,17 @@ internal static partial class WidgetSessionChecks
             !WidgetEntry.ToRestore(signedIn, FixtureUid).Any(entry => entry.OpensInMainWindow),
             "Saved layouts that name 대시보드·상점·안내 still read, and those screens reopen in the main window, not as widgets.");
         Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
-            .SetEquals(["clock", "calendar", "market", "system", "dock", "geuttun-xl", "memo", "todo", "habit-daily"]),
+            .SetEquals(["clock", "market", "system", "geuttun-xl", "memo-workspace", "todo-planner", "habit-daily"]),
             "Private menu windows must stay out of guest restore.");
+        Check(WidgetEntry.ById("calendar")?.Id == "clock" && WidgetEntry.ById("dock") == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:settings/calendar"]) == "settings/calendar" &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:dock"]) == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/dock-controls"]) == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/chrome"]) == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/mira-controls"]) == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/ai-panel"]) == "dock/ai-panel" &&
+            WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig/pc-widgets?panel=dock") == null,
+            "Calendar links must reach the single combined widget and shortcut dock links must be retired.");
         foreach (var panel in PcWidgetWindows.Panels)
         {
             Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig/pc-widgets?panel=" + panel.Id)?.Surface == panel.Surface,
@@ -348,7 +357,10 @@ internal static partial class WidgetSessionChecks
         }
         Check(WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig?windows=dashboard")?.Id == "dashboard" &&
             WidgetEntry.ForMenu("/propig/memos")?.Id == "memo-workspace" && WidgetEntry.ForMenu("/todo-list")?.Id == "todo-planner" &&
-            WidgetEntry.ForMenu("/habit-tracker")?.Id == "habit-daily", "Detach the full menu without replacing its quick widget.");
+            WidgetEntry.ForMenu("/habit-tracker")?.Id == "habit-daily", "Open each full workspace from its menu path.");
+        Check(WidgetEntry.ById("todo")?.Id == "todo-planner" && WidgetEntry.ById("memo")?.Id == "memo-workspace" &&
+            !WidgetEntry.All.Any(entry => WidgetEntry.IsRemovedWidgetId(entry.Id)),
+            "Old entry points reuse the full windows and the quick widgets are not listed.");
         CheckHabitTrackerWindow();
         Check(WidgetEntry.ById("bucket") == null && WidgetEntry.ForMenu("/bucket-list") == null &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:bucket"]) == null,
@@ -374,15 +386,15 @@ internal static partial class WidgetSessionChecks
             "Quick Todo snapshots must use a separate persistent Windows account profile.");
         var wide = new Dictionary<string, Size>
         {
-            ["clock"] = new(712, 304), ["calendar"] = new(470, 470), ["system"] = new(520, 510), ["geuttun-xl"] = new(1019, 657),
+            ["clock"] = new(560, 632), ["system"] = new(520, 510), ["geuttun-xl"] = new(1019, 657),
             ["todo-planner"] = new(900, 680)
         };
         foreach (var (id, size) in wide)
             Check(WidgetPresentation.Sizes(WidgetEntry.ById(id)!).Single(choice => choice.Label == "넓게").Size == size,
                 "The wide preset must fit the surface: " + id);
         var clockSizes = WidgetPresentation.Sizes(WidgetEntry.ForSurface(DesktopSurface.Clock)).Select(preset => preset.Size).ToArray();
-        Check(clockSizes.All(size => size.Width > size.Height) && clockSizes[0].Width < clockSizes[1].Width &&
-            clockSizes[1].Width < clockSizes[2].Width, "Every clock preset must make room for a horizontal week.");
+        Check(clockSizes.All(size => size.Height >= 490) && clockSizes[0].Width < clockSizes[1].Width &&
+            clockSizes[1].Width < clockSizes[2].Width, "Every clock preset must make room for the forecast and calendar.");
         Check(DesktopWorkspace.EntryPath(DesktopSurface.Memo) == "/propig/desktop/memo?launcher=1" &&
             quickMemoStorage.Profile != null && quickMemoStorage != memoStorage &&
             quickMemoStorage != DesktopWorkspace.StorageFor(DesktopSurface.Memo, "other"),
@@ -400,7 +412,6 @@ internal static partial class WidgetSessionChecks
         var legacy = Path.Combine(directory, "widget.json");
         var clock = WidgetEntry.ForSurface(DesktopSurface.Clock);
         var system = WidgetEntry.ForSurface(DesktopSurface.System);
-        var calendar = WidgetEntry.ForSurface(DesktopSurface.Calendar);
         system.SetOpen(choices, "first", true);
         clock.SetOpen(choices, "first", true);
         choices.DesktopWidgets[DesktopSurface.Calendar] = new() { Left = 123, Width = 350 };
@@ -410,7 +421,24 @@ internal static partial class WidgetSessionChecks
         var saved = store.ReadOrUpdate();
         Check(WidgetEntry.ToRestore(saved, "first").ToHashSet().SetEquals([system, clock]) &&
             !WidgetEntry.ToRestore(saved, "second").Any() && saved.Placement("calendar").Left == 123 &&
-            saved.Placement("habit-daily").Width == 348, "Migrate active widgets and positions without activating a closed calendar.");
+            saved.Placement("clock").Left == 123 && saved.Placement("habit-daily").Width == 348,
+            "Migrate active widgets and use the calendar geometry when the clock has none.");
+
+        var upgrade = new DesktopLayout();
+        upgrade.SetOpen("dock", null, true);
+        upgrade.SetOpen("dock", "first", true);
+        upgrade.SetOpen("calendar", null, true);
+        upgrade.Placements["clock"] = new() { Width = 560, Height = 292 };
+        upgrade.Placements["calendar"] = new() { HiddenParts = ["weekends"] };
+        upgrade.Placements["dock"] = new() { Width = 300 };
+        upgrade.SetRemotePlacement("first", "dock", new() { Width = 400 });
+        upgrade.MergeLegacyClockLayout();
+        Check(upgrade.RemoveRetiredWindows() && !upgrade.RemoveRetiredWindows() &&
+            !upgrade.OpenWidgets["first"].Contains("dock") && upgrade.FindPlacement("first", "dock") == null,
+            "Retiring the shortcut dock removes saved windows and placements from local and account layouts.");
+        Check(upgrade.GuestWidgets.SetEquals(["clock"]) &&
+            upgrade.Placement("clock") is { Width: 560, Height: 623 } combined && !combined.IsVisible("weekends"),
+            "An old clock preset gains room for the calendar and keeps the saved calendar options.");
 
         File.WriteAllText(legacy, "{}"); // An older running build saves its own preferences.
         using (var state = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "widget-state.json"))))
@@ -433,11 +461,11 @@ internal static partial class WidgetSessionChecks
         Parallel.Invoke(
             () => Save(store, layout => layout.Placement("system").Left = 222),
             () => Save(otherWriter, layout => layout.Placement("clock").Width = 444),
-            () => Save(otherWriter, layout => calendar.SetOpen(layout, "second", true)));
+            () => Save(otherWriter, layout => layout.SetOpen("calendar", "second", true)));
         new WidgetLayoutStore(directory, null).ReadOrUpdate(layout => clock.SetOpen(layout, null, false));
         saved = store.ReadOrUpdate();
         Check(WidgetEntry.ToRestore(saved, "first").ToHashSet().SetEquals([system, clock]) &&
-            WidgetEntry.ToRestore(saved, "second").SequenceEqual([calendar]) &&
+            WidgetEntry.ToRestore(saved, "second").SequenceEqual([clock]) &&
             WidgetEntry.ToRestore(saved, null).ToHashSet().SetEquals([memo, clock]) && saved.Placement("system").Left == 222 &&
             saved.Placement("clock").Width == 444, "Concurrent moves, older settings and an unpackaged build must preserve the Store layout.");
 
@@ -497,11 +525,12 @@ internal static partial class WidgetSessionChecks
         {
             new WidgetLayoutStore(directory, null).ReadOrUpdate(layout =>
             {
-                var calendar = layout.Placement("calendar");
-                calendar.Left = SystemParameters.VirtualScreenLeft - 500;
-                calendar.Top = SystemParameters.VirtualScreenTop - 500;
-                calendar.Width = 300;
-                calendar.Height = 360;
+                // The third widget (not the clock or the second widget) starts off-screen.
+                var offscreen = layout.Placement(account ? "market" : "system");
+                offscreen.Left = SystemParameters.VirtualScreenLeft - 500;
+                offscreen.Top = SystemParameters.VirtualScreenTop - 500;
+                offscreen.Width = 300;
+                offscreen.Height = 360;
             });
         }
         if (phase == "offline-restore")
@@ -806,19 +835,18 @@ internal static partial class WidgetSessionChecks
         Apply("모니터링 모드");
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         var system = WindowFor("system");
-        var dock = WindowFor("dock");
-        Check(clock.WidgetBounds == locked && system.IsVisible && dock.IsVisible &&
-            system.MonitorWorkArea().Contains(system.WidgetBounds) && dock.MonitorWorkArea().Contains(dock.WidgetBounds),
+        Check(clock.WidgetBounds == locked && system.IsVisible &&
+            system.MonitorWorkArea().Contains(system.WidgetBounds),
             "Monitoring opens native widgets on screen and preserves the locked clock.");
-        Check(!new[] { clock, system, dock }.SelectMany(Visuals<WebView2>).Any(),
+        Check(!new[] { clock, system }.SelectMany(Visuals<WebView2>).Any(),
             "The monitoring combination must not construct a WebView2.");
-        var existing = (system.WidgetBounds, dock.WidgetBounds);
+        var existing = system.WidgetBounds;
         Apply("코딩 모드");
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        Check(WindowFor("memo").IsVisible && WindowFor("todo").IsVisible && clock.WidgetBounds == locked &&
-            existing == (system.WidgetBounds, dock.WidgetBounds), "Coding leaves the other group's windows and the locked clock in place.");
+        Check(WindowFor("memo-workspace").IsVisible && WindowFor("todo-planner").IsVisible && clock.WidgetBounds == locked &&
+            existing == system.WidgetBounds, "Coding leaves the other group's windows and the locked clock in place.");
         var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
-        Check(new[] { "clock", "memo", "todo", "system", "dock" }.All(id => layout.GuestWidgets.Contains(id) &&
+        Check(new[] { "clock", "memo-workspace", "todo-planner", "system" }.All(id => layout.GuestWidgets.Contains(id) &&
             layout.Placement(id).MonitorAnchor is { IsValid: true }), "Both combinations save their windows and monitor anchors.");
         main.Width = main.MinWidth;
         main.Height = main.MinHeight;
@@ -848,6 +876,14 @@ internal static partial class WidgetSessionChecks
     }
 
     private static void ClickButton(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+
+    private static void OpenLocalRecords(ProPigWindow window)
+    {
+        if (window.Content is not ContentControl { Content: DesktopWorkspace }) return;
+        var choice = window.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "이 PC에 저장된 기록 보기"));
+        choice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, choice));
+        window.UpdateLayout();
+    }
 
     private static MenuItem WidgetActions(Window window)
     {
@@ -897,10 +933,10 @@ internal static partial class WidgetSessionChecks
         ProPigWindow Find(WidgetEntry entry) => app.Windows.OfType<ProPigWindow>()
             .Single(window => window.Title == $"그뚠뎃 {entry.Label} 위젯");
         LocalPcWidgetView Local(string id) => Visuals<LocalPcWidgetView>(Find(WidgetEntry.ById(id)!)).Single();
-        Check(entries.Select(entry => entry.Id).ToHashSet().SetEquals(["clock", "system", "dock", "geuttun-xl"]),
-            "Exactly five resident windows use a native renderer.");
+        Check(entries.Select(entry => entry.Id).ToHashSet().SetEquals(["clock", "system", "geuttun-xl"]),
+            "Exactly three resident windows use a native renderer.");
         await WaitFor(() => entries.All(entry => GeuttunDeckRoutes.IsDeck(entry.Surface) ? Visuals<GeuttunDeckView>(Find(entry)).Any(v => v.IsVisible) : Visuals<LocalPcWidgetView>(Find(entry)).Any(v => v.IsVisible)),
-            "All resident windows must show their local renderer when the proxy blocks the network.");
+            "All PC information windows must show their local renderer when the proxy blocks the network.");
         foreach (var entry in entries)
         {
             Check(!Visuals<WebView2>(Find(entry)).Any() && !Visuals<Button>(Find(entry)).Any(button =>
@@ -912,13 +948,20 @@ internal static partial class WidgetSessionChecks
             .Single(block => block.Text.Contains(fragment, StringComparison.Ordinal)).Text;
         var ramReading = Visuals<TextBlock>(Local("system")).Single(block => AutomationProperties.GetName(block) == "메모리 사용률");
         await WaitFor(() => ramReading.Text.EndsWith('%'), "RAM must receive a local measurement without an account server.");
-        Check(Visuals<SystemUsageTrace>(Local("system")).Count() == 3, "All local usage graphs must be present.");
+        var meters = Local("system");
+        Check(new[] { "CPU", "GPU", "메모리", "커밋 메모리" }.All(name =>
+            Visuals<TextBlock>(meters).Any(value => AutomationProperties.GetName(value) == name + " 사용률" &&
+                DockPanel.GetDock(value) == Dock.Right)),
+            "Each system meter must display its percentage on the right.");
+        Check(Visuals<SystemMeterBar>(meters).Count() >= 4 &&
+            !WidgetPresentation.Parts("system").Any(part => part.Key == "usage-history"),
+            "The four straight meters must replace the usage history graphs.");
         Check(entries.Where(e => GeuttunDeckRoutes.IsDeck(e.Surface)).All(e =>
             !Visuals<MiraBoxSkin>(Find(e)).Any()), "Guests and signed-in users have the same independent deck editor offline.");
         var clock = Find(WidgetEntry.ById("clock")!);
         var system = Find(WidgetEntry.ById("system")!);
-        string ClockTime() => Visuals<TextBlock>(Local("clock")).Single(block =>
-            block.Text.Length == 12 && block.Text.EndsWith(" KST", StringComparison.Ordinal)).Text;
+        string ClockTime() => string.Join(":", Visuals<TextBlock>(Local("clock")).Where(block =>
+            AutomationProperties.GetName(block) is "한국 표준시" or "초").Select(block => block.Text));
         var forecastRow = Visuals<UniformGrid>(Local("clock")).Single(grid => AutomationProperties.GetName(grid) == "7일 예보");
         var cells = forecastRow.Children.Cast<Border>().ToArray();
         var today = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9)).Date;
@@ -953,40 +996,12 @@ internal static partial class WidgetSessionChecks
         var prefs = new GeuttunDeckStore(directory, FixtureUid, GeuttunDeckKind.XL);
         if (account)
         {
-            var dock = Local("dock");
-            string[] DockLabels() => Visuals<Button>(dock).Where(button => button.IsVisible)
-                .Select(AutomationProperties.GetName).ToArray();
-            const string customName = "격리 웹 바로가기";
-            Check(DockLabels().Contains("파일 탐색기") == (phase == "offline-manage"),
-                "Dock visibility must restore from this account's earlier session.");
-            if (phase == "offline-restore") Check(Array.IndexOf(DockLabels(), customName) is int index && index >= 0 &&
-                index < Array.IndexOf(DockLabels(), "작업 표시줄 항상 표시"),
-                "The custom shortcut and edited order survive an offline restart.");
             Check(prefs.Read().ActivePageId == (phase == "offline-restore" ? "tools" : "home"), "Deck pages persist across offline processes.");
             if (phase == "offline-manage")
             {
                 var xl = Find(WidgetEntry.ById("geuttun-xl")!);
                 ClickButton(Visuals<Button>(xl).Single(button => AutomationProperties.GetAutomationId(button) == "GeuttunDeckSlot32"));
                 await WaitFor(() => prefs.Read().ActivePageId == "tools", "The offline XL page key must work without a device.");
-                var editorClick = app.Dispatcher.InvokeAsync(() => ClickButton(NamedButton(dock, "바로가기 편집")));
-                await WaitFor(() => app.Windows.OfType<ProPigWindow>().Any(window => window.Title == "바로가기 독 편집"),
-                    "The offline dock must open its native editor.");
-                var editor = app.Windows.OfType<ProPigWindow>().Single(window => window.Title == "바로가기 독 편집");
-                var list = Visuals<ListBox>(editor).Single();
-                list.Items.Cast<ListBoxItem>().Select(item => (CheckBox)item.Content).Single(item => Equals(item.Content, "파일 탐색기")).IsChecked = false;
-                var add = app.Dispatcher.InvokeAsync(() => ClickButton(Visuals<Button>(editor).Single(button => Equals(button.Content, "웹 주소 추가"))));
-                await WaitFor(() => app.Windows.OfType<ProPigWindow>().Any(window => window.Title == "바로가기 추가"), "The editor opens its native add form.");
-                var form = app.Windows.OfType<ProPigWindow>().Single(window => window.Title == "바로가기 추가");
-                Visuals<TextBox>(form).Single(input => AutomationProperties.GetName(input) == "웹 주소").Text = "https://example.invalid/private-dock-fixture";
-                Visuals<TextBox>(form).Single(input => AutomationProperties.GetName(input) == "표시 이름").Text = customName;
-                ClickButton(Visuals<Button>(form).Single(button => Equals(button.Content, "추가")));
-                await add.Task;
-                ClickButton(Visuals<Button>(editor).Single(button => Equals(button.Content, "위로")));
-                ClickButton(Visuals<Button>(editor).Single(button => Equals(button.Content, "저장")));
-                await editorClick.Task;
-                await WaitFor(() => DockLabels().Contains(customName) && !DockLabels().Contains("파일 탐색기") &&
-                    Array.IndexOf(DockLabels(), customName) < Array.IndexOf(DockLabels(), "작업 표시줄 항상 표시"),
-                    "Adding, hiding and reordering from the offline editor updates the dock.");
             }
             else
             {
@@ -1006,17 +1021,15 @@ internal static partial class WidgetSessionChecks
         }
         else
         {
-            var explorer = NamedButton(Local("dock"), "파일 탐색기");
             var guestDeck = Find(WidgetEntry.ById("geuttun-xl")!);
-            Check(!explorer.IsEnabled && !NamedButton(Local("dock"), "바로가기 편집").IsEnabled &&
-                NamedButton(guestDeck, "키 편집").IsEnabled, "A guest can customize its local deck while account-gated tools stay disabled.");
+            Check(NamedButton(guestDeck, "키 편집").IsEnabled, "A guest can customize its local deck without an account.");
         }
         Console.WriteLine($"PASS packaged native renderers under blocked proxy: {(account ? "last account" : "guest")} {phase}");
         app.Shutdown();
     }
 
-    private const string GuestMemoTitle = "그뚠뎃 빠른 메모 위젯";
-    private const string GuestTodoTitle = "그뚠뎃 빠른 할 일 위젯";
+    private const string GuestMemoTitle = "그뚠뎃 메모장 전체 보기 위젯";
+    private const string GuestTodoTitle = "그뚠뎃 할 일 일정표 전체 보기 위젯";
     private const string PcVisibilityTitle = "ProPig PC visibility fixture";
     private const string MiraSessionTitle = "ProPig MiraBox session fixture";
     private const string OfflineTodoTitle = "ProPig offline Todo fixture";
@@ -1237,7 +1250,7 @@ internal static partial class WidgetSessionChecks
         Check(!MemoCount(1) && !MemoCount(0), "The empty memo group should disappear.");
         Console.WriteLine("PASS native account memo catalog, title search, find, caption write failure and retry, and stale close isolation.");
         var layout = new WidgetLayoutStore(directory, null);
-        foreach (var id in new[] { "memo", "todo", "habit", "system", "clock" })
+        foreach (var id in new[] { "memo-workspace", "todo-planner", "habit", "system", "clock" })
         {
             var entry = WidgetEntry.ById(id)!.Canonical;
             controller.ActivatePanel(id);
@@ -1341,12 +1354,12 @@ internal static partial class WidgetSessionChecks
             var deviceSkin = Visuals<MiraBoxSkin>(local).Single();
             deviceOnline = false;
             local.Refresh();
-            Check(deviceSkin.DevicePanel.IsVisible && deviceSkin.DevicePanel.IsEnabled && deviceSkin.Footer.Text.Contains("기기 연결 끊김"),
-                "A confirmed disconnect should show the Stream Dock control panel beside the native status.");
+            Check(deviceSkin.DevicePanel.IsVisible && deviceSkin.DevicePanel.IsEnabled && deviceSkin.StatusText.Text == "가상 모드",
+                "A saved deck keeps its virtual controls and offers to open Stream Dock while disconnected.");
             deviceOnline = null;
             local.Refresh();
-            Check(!deviceSkin.DevicePanel.IsVisible && !deviceSkin.Footer.Text.Contains("기기 연결 끊김"),
-                "Unknown device presence must not be presented as a disconnect.");
+            Check(!deviceSkin.DevicePanel.IsVisible && deviceSkin.StatusText.Text == "가상 모드",
+                "A saved deck remains usable when hardware presence is unknown.");
             deviceOnline = true;
             local.Refresh();
             window.UpdateLayout();
@@ -1399,8 +1412,10 @@ internal static partial class WidgetSessionChecks
             var missingKey = NamedButton(local, "4 · 앱");
             var hardwareKey = NamedButton(local, "5 · 단축키");
             Check(webKey.IsEnabled &&
-                !missingKey.IsEnabled && AutomationProperties.GetHelpText(missingKey) == PcMiraBoxDevice.Reader.LocalTargetUnavailable &&
-                !hardwareKey.IsEnabled && AutomationProperties.GetHelpText(hardwareKey).Contains("Stream Dock"),
+                !missingKey.IsEnabled && ToolTipService.GetShowOnDisabled(missingKey) &&
+                AutomationProperties.GetHelpText(missingKey) == PcMiraBoxDevice.Reader.LocalTargetUnavailable &&
+                !hardwareKey.IsEnabled && ToolTipService.GetShowOnDisabled(hardwareKey) &&
+                AutomationProperties.GetHelpText(hardwareKey) == "실물 MiraBox에서 실행할 수 있습니다.",
                 "The fallback keeps individual key reasons available without adding extra lines to the keypad.");
             var grid = Visuals<System.Windows.Controls.Primitives.UniformGrid>(local).Single(item => item.Children.Count == 32);
             Check(grid.Columns == 8 && grid.Rows == 4 && grid.Children[31] is Border { Child: TextBlock { Text: "·" } } &&
@@ -1517,24 +1532,11 @@ internal static partial class WidgetSessionChecks
         var firebase = new FirebaseHabits(directory);
         try { await firebase.RestoreAsync(); }
         catch (HttpRequestException) { }
-        Check(firebase.Uid == FixtureUid, "The native dock must use the isolated account.");
-        var launches = new List<string>();
-        DispatcherFrame? held = null;
-        void Launch(string panel)
-        {
-            launches.Add(panel);
-            if (launches.Count != 1) return;
-            held = new DispatcherFrame();
-            var guard = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-            guard.Tick += (_, _) => held.Continue = false;
-            guard.Start();
-            try { Dispatcher.PushFrame(held); }
-            finally { guard.Stop(); }
-        }
+        Check(firebase.Uid == FixtureUid, "The combined clock must use the isolated account.");
         using var hub = new PcWidgetHub(() => FixtureUid, (_, _, _, _) => throw new InvalidOperationException("Fixture cannot write remotely."),
-            () => [], (_, _) => throw new InvalidOperationException("Fixture cannot change sharing."), Launch, CancellationToken.None);
+            () => [], (_, _) => throw new InvalidOperationException("Fixture cannot change sharing."), _ => { }, CancellationToken.None);
         var window = new ProPigWindow(PcVisibilityTitle, 360, 340) { ShowActivated = false, ShowInTaskbar = false };
-        using var native = new NativePcWidget(window, firebase, FixtureUid, DesktopSurface.Dock, hub);
+        using var native = new NativePcWidget(window, firebase, FixtureUid, DesktopSurface.Clock, hub);
         window.Content = native.View;
         window.ApplyNativePresentation = native.View.ApplyPresentation;
         try
@@ -1542,32 +1544,17 @@ internal static partial class WidgetSessionChecks
             window.UseWidgetFrame();
             window.Show();
             var local = native.View;
-            await WaitFor(() => local.IsVisible && Visuals<Button>(local).Any(button =>
-                AutomationProperties.GetName(button) == "AI 사용량 패널"), "The native dock must render its usage shortcut.");
-            Check(!Visuals<WebView2>(window).Any(), "A local dock must never create a browser or message bridge.");
+            await WaitFor(() => local.IsVisible && Visuals<NativeCalendar>(local).SingleOrDefault()?.IsVisible == true,
+                "The combined clock must render its native calendar.");
+            Check(!Visuals<WebView2>(window).Any(), "A resident clock must never create a browser or message bridge.");
             window.SetWidgetCollapsed(true);
-            ClickButton(NamedButton(local, "AI 사용량 패널"));
-            Check(!local.IsVisible && launches.Count == 0, "Collapsed windows reject shortcut execution.");
+            Check(!local.IsVisible, "The full clock and calendar fold together.");
             window.SetWidgetCollapsed(false);
             native.View.OpenSettings();
             window.UpdateLayout();
             Check(local.IsVisible && Visuals<Expander>(local).Any(expander => expander.IsVisible && expander.IsExpanded),
                 "The native connection settings remain reachable after expansion.");
-            var first = window.Dispatcher.InvokeAsync(() => ClickButton(NamedButton(local, "AI 사용량 패널")));
-            await WaitFor(() => held != null, "The fixture holds the first action in a modal loop.");
-            try
-            {
-                ClickButton(NamedButton(local, "AI 사용량 패널"));
-                local.Refresh();
-                Check(local.IsRunning && launches.SequenceEqual(["usage"]), "One native action is allowed during a pending shortcut.");
-            }
-            finally { held!.Continue = false; }
-            await first.Task;
-            await WaitFor(() => !local.IsRunning, "Closing the modal loop completes the native action.");
-            ClickButton(NamedButton(local, "AI 사용량 패널"));
-            await WaitFor(() => launches.SequenceEqual(["usage", "usage"]) && !local.IsRunning,
-                "A new click runs after the previous native operation completes.");
-            Console.WriteLine("PASS native dock settings, folded action protection and single in-flight shortcut execution.");
+            Console.WriteLine("PASS unified clock visibility, native calendar and connection settings.");
         }
         finally { window.Close(); }
         await CheckPublicCalendarNavigation(directory);
@@ -1668,7 +1655,7 @@ internal static partial class WidgetSessionChecks
     }
 
     private static async Task CheckLayoutEditing(WidgetManager manager, HabitApp controller, ProPigWindow clock,
-        ProPigWindow other, string otherId, string directory)
+        ProPigWindow other, string otherId, string thirdId, string thirdLabel, string directory)
     {
         var store = new WidgetLayoutStore(directory, null);
         Button Button(string label) => Visuals<Button>(manager).Single(button => Equals(button.Content, label));
@@ -1718,17 +1705,17 @@ internal static partial class WidgetSessionChecks
             "Done merges just the changed anchored rectangles, including expanded height.");
         clock.SetWidgetCollapsed(false);
         ClickButton(edit);
-        controller.ActivatePanel("calendar");
-        var calendar = Application.Current.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == "달력");
-        Check(calendar.IsEditingLayout, "A newly opened widget joins an active layout edit.");
-        calendar.Width += 27;
-        calendar.RequestClose();
+        controller.ActivatePanel(thirdId);
+        var third = Application.Current.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == thirdLabel);
+        Check(third.IsEditingLayout, "A newly opened widget joins an active layout edit.");
+        third.Width += 27;
+        third.RequestClose();
         other.Width += 45;
         Application.Current.MainWindow.Close();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        Check(!other.IsEditingLayout && Same(other.WidgetBounds, otherChanged) && !calendar.IsLoaded &&
-            !Application.Current.Windows.OfType<ProPigWindow>().Any(w => w.SurfaceName == "달력"),
-            $"Manager close must cancel the draft: editing={other.IsEditingLayout}, geometry={other.WidgetBounds}, expected={otherChanged}, calendar loaded={calendar.IsLoaded}.");
+        Check(!other.IsEditingLayout && Same(other.WidgetBounds, otherChanged) && !third.IsLoaded &&
+            !Application.Current.Windows.OfType<ProPigWindow>().Any(w => w.SurfaceName == thirdLabel),
+            $"Manager close must cancel the draft: editing={other.IsEditingLayout}, geometry={other.WidgetBounds}, expected={otherChanged}, {thirdId} loaded={third.IsLoaded}.");
         controller.ActivatePanel("main");
         Console.WriteLine("PASS WPF draft isolation across timer/native/setting saves, folded multi-window commit, cancel and manager close.");
     }
@@ -1763,7 +1750,7 @@ internal static partial class WidgetSessionChecks
     private static async Task CheckGuestPersonalWindows(Application app, HabitApp controller)
     {
         const string habitsTitle = "그뚠뎃 습관 트래커 위젯";
-        foreach (var (entry, title) in new[] { ("memo", GuestMemoTitle), ("todo", GuestTodoTitle), ("habit", habitsTitle) })
+        foreach (var (entry, title) in new[] { ("memo-workspace", GuestMemoTitle), ("todo-planner", GuestTodoTitle), ("habit", habitsTitle) })
         {
             controller.ActivatePanel(entry);
             var window = app.Windows.OfType<ProPigWindow>().Single(candidate => candidate.Title == title);
@@ -1776,7 +1763,7 @@ internal static partial class WidgetSessionChecks
                     Check(!Visuals<WebView2>(window).Any() && window.Content is ScrollViewer, "Guest habits remain a local WPF view.");
                     continue;
                 }
-                if (entry == "memo")
+                if (entry == "memo-workspace")
                 {
                     await WaitFor(() => Visuals<NativeMemo>(window).Single().IsReady, "The native guest launcher must start offline.");
                     Check(!Visuals<WebView2>(window).Any(), "The guest memo launcher must not host a WebView.");
@@ -1794,11 +1781,14 @@ internal static partial class WidgetSessionChecks
     {
         var main = app.MainWindow;
         Window? Find(string title) => app.Windows.Cast<Window>().SingleOrDefault(w => w.Title == title);
-        Window? Clock() => Find("그뚠뎃 시계·날씨 위젯");
+        Window? Clock() => Find("그뚠뎃 시계·날씨·달력 위젯");
         Window? Calculator() => Find("그뚠뎃 계산기 위젯");
-        var secondLabel = account ? "시스템 정보" : "국내 증시";
+        var secondLabel = account ? "시스템 정보" : MarketWidget.Title;
         var secondId = account ? "system" : "market";
         Window? SecondWindow() => Find($"그뚠뎃 {secondLabel} 위젯");
+        var thirdLabel = account ? MarketWidget.Title : "시스템 정보";
+        var thirdId = account ? "market" : "system";
+        Window? ThirdWindow() => Find($"그뚠뎃 {thirdLabel} 위젯");
         var rectanglesFile = Path.Combine(directory, "test-rectangles.json");
         static int[] PixelBounds(Window window)
         {
@@ -1964,8 +1954,8 @@ internal static partial class WidgetSessionChecks
             Check(filters.Length == 3 && filters[0].IsChecked == true &&
                 filters.Select(button => (string)button.Content).SequenceEqual(["내 위젯", "바탕화면 위젯", "앱 창"]),
                 "My Widgets is the default of the three manager views.");
-            Check(VisibleEntries().Select(entry => entry.Id).ToHashSet().SetEquals(account ? ["memo", "todo"] : ["clock", "calendar"]),
-                "An empty desktop suggests two widgets appropriate for the current account.");
+            Check(VisibleEntries().Select(entry => entry.Id).ToHashSet().SetEquals(account ? ["memo-workspace", "todo-planner"] : ["clock"]),
+                "An empty desktop suggests full workspaces or the combined clock.");
             search.Text = "메인보드";
             Check(VisibleEntries().Select(entry => entry.Id).SequenceEqual(["system"]), "My Widgets search finds another installable widget.");
             search.Clear();
@@ -2010,9 +2000,9 @@ internal static partial class WidgetSessionChecks
             search.Clear();
             if (account)
             {
-                var everyday = listed.Where(entry => entry.Category == "바탕화면 위젯 · 빠른 기록과 계획").ToArray();
-                Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo", "memo"]),
-                    "The Windows catalog must list the everyday widgets in order.");
+                var everyday = listed.Where(entry => entry.HasOfflineRecords).ToArray();
+                Check(everyday.Select(entry => entry.Id).SequenceEqual(["todo-planner", "memo-workspace"]),
+                    "The Windows catalog lists the two full workspaces in order.");
                 foreach (var entry in everyday)
                 {
                     var everydayRow = list.Items.Cast<ListBoxItem>().Single(item => Equals(item.Tag, entry));
@@ -2138,7 +2128,7 @@ internal static partial class WidgetSessionChecks
                 var configuredPlacement = noteLayout.Placement(firstTarget.PlacementId(FixtureUid));
                 Check(configuredPlacement.ScalePercent == 125 && configuredPlacement.Window.LockPosition &&
                     !configuredPlacement.IsVisible(WidgetPresentation.Toolbar) && !configuredPlacement.IsVisible("memo-editor-status") &&
-                    noteLayout.Placement("memo").ScalePercent == 100 &&
+                    noteLayout.Placement("memo-workspace").ScalePercent == 100 &&
                     noteLayout.Placement(firstTarget.PlacementId("other")).ScalePercent == 100 &&
                     noteLayout.Placement(secondTarget.PlacementId(FixtureUid)).ScalePercent == 100,
                     "Memo options persist under the existing account and note key only.");
@@ -2242,7 +2232,7 @@ internal static partial class WidgetSessionChecks
             list.UpdateLayout();
             var action = Visuals<Button>(row).Single(b => Equals(b.Content, "열기"));
             await InvokeRowAction(row, "설정");
-            var settings = Find("시계·날씨 · 위젯 설정")!;
+            var settings = Find("시계·날씨·달력 · 위젯 설정")!;
             SettingsTab(settings, "창 동작");
             var compact = Visuals<RadioButton>(settings).Single(option => Equals(option.Content, "작게"));
             Press(compact);
@@ -2269,7 +2259,9 @@ internal static partial class WidgetSessionChecks
             var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
                 { RoutedEvent = Control.MouseDoubleClickEvent, Source = row };
             list.RaiseEvent(click);
-            Check(Clock() is { Width: 400, Height: 282 } && Equals(action.Content, "창 찾기"),
+            var compactSize = WidgetPresentation.Sizes(WidgetEntry.ForSurface(DesktopSurface.Clock))[0].Size;
+            Check(Clock() is { } compactClock && compactClock.Width == compactSize.Width && compactClock.Height == compactSize.Height &&
+                Equals(action.Content, "창 찾기"),
                 "Double-click must use the saved compact size and update the row action.");
             var openedClock = Clock();
             list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
@@ -2282,7 +2274,7 @@ internal static partial class WidgetSessionChecks
             Check(openOnly.IsVisible, "The desktop catalog offers open-only filtering.");
             openOnly.IsChecked = true;
             Press(openOnly);
-            Check(row.Visibility == Visibility.Visible && list.Items.Cast<ListBoxItem>().First(item => item.Tag is WidgetEntry { Id: "calendar" }).Visibility == Visibility.Collapsed,
+            Check(row.Visibility == Visibility.Visible && list.Items.Cast<ListBoxItem>().First(item => item.Tag is WidgetEntry entry && entry.Id == thirdId).Visibility == Visibility.Collapsed,
                 "Open-only filtering must use actual live windows.");
             openOnly.IsChecked = false;
             Press(openOnly);
@@ -2310,7 +2302,7 @@ internal static partial class WidgetSessionChecks
             Click(wide);
             Click(sizeMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "작게")));
             Click(Command("창 동작 설정"));
-            var behaviorEditor = Find("시계·날씨 · 위젯 설정")!;
+            var behaviorEditor = Find("시계·날씨·달력 · 위젯 설정")!;
             behaviorEditor.UpdateLayout();
             Check(Visuals<TabControl>(behaviorEditor).Single().SelectedItem is TabItem { Header: "창 동작" } &&
                 !Visuals<RadioButton>(behaviorEditor).Single(option => Equals(option.Content, "작게")).IsEnabled &&
@@ -2343,7 +2335,7 @@ internal static partial class WidgetSessionChecks
             clockWindow.Width = 320;
             ((IInvokeProvider)new ButtonAutomationPeer(caption).GetPattern(PatternInterface.Invoke)).Invoke();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            settings = Find("시계·날씨 · 위젯 설정")!;
+            settings = Find("시계·날씨·달력 · 위젯 설정")!;
             Check(settings.Owner == clockWindow, "The caption should open settings on the originating widget.");
             SettingsTab(settings, "모양");
             RadioButton OpacityOption(int percent) => Visuals<RadioButton>(settings)
@@ -2377,7 +2369,7 @@ internal static partial class WidgetSessionChecks
             ClickButton(action);
             Check(Clock() == clockWindow && clockWindow.IsWidgetCollapsed && AutomationProperties.GetName(row).Contains(" · 접힘"),
                 "Finding a folded window preserves its state and exposes its separate expand action.");
-            ClickButton(NamedButton(row, "시계·날씨 펼치기"));
+            ClickButton(NamedButton(row, "시계·날씨·달력 펼치기"));
             Check(!clockWindow.IsWidgetCollapsed, "The manager expands the same window.");
             clockWindow.SetWidgetCollapsed(true);
             toggleCollapse.Invoke();
@@ -2385,29 +2377,29 @@ internal static partial class WidgetSessionChecks
             Check(!clockWindow.IsWidgetCollapsed && content.IsVisible &&
                 Math.Abs(clockWindow.ActualHeight - expanded.Height) < 2 && AutomationProperties.GetName(fold) == "창 접기",
                 "Unfolding must restore the same content and height.");
-            Click(Item("달력"));
-            var calendar = Find("그뚠뎃 달력 위젯")!;
-            var fixedPlacement = new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement("calendar");
-            var pixels = PixelBounds(calendar);
-            Check(Math.Abs(fixedPlacement.Left.GetValueOrDefault() - calendar.Left) < 2 &&
-                Math.Abs(fixedPlacement.Top.GetValueOrDefault() - calendar.Top) < 2 &&
+            Click(Item(thirdLabel));
+            var third = ThirdWindow()!;
+            var fixedPlacement = new WidgetLayoutStore(directory, null).ReadOrUpdate().Placement(thirdId);
+            var pixels = PixelBounds(third);
+            Check(Math.Abs(fixedPlacement.Left.GetValueOrDefault() - third.Left) < 2 &&
+                Math.Abs(fixedPlacement.Top.GetValueOrDefault() - third.Top) < 2 &&
                 System.Windows.Forms.Screen.AllScreens.Any(display => display.WorkingArea.Contains(pixels[0], pixels[1])),
                 "Opening an off-screen widget must immediately store its recovered position.");
-            Click(Item("달력"));
-            Check(Find("그뚠뎃 달력 위젯") == calendar && Equals(Item("달력").Header, "달력 · 창 찾기") && Clock() != null,
-                "Repeated menu activation finds the same calendar and leaves the clock available.");
+            Click(Item(thirdLabel));
+            Check(ThirdWindow() == third && Equals(Item(thirdLabel).Header, thirdLabel + " · 창 찾기") && Clock() != null,
+                "Repeated menu activation finds the same widget and leaves the clock available.");
             Click(Item("열린 위젯 모두 접기"));
-            ((ProPigWindow)calendar).RequestClose();
-            Click(Item("달력"));
-            var newCalendar = (ProPigWindow)Find("그뚠뎃 달력 위젯")!;
-            newCalendar.SetWidgetCollapsed(true);
+            ((ProPigWindow)third).RequestClose();
+            Click(Item(thirdLabel));
+            var newThird = (ProPigWindow)ThirdWindow()!;
+            newThird.SetWidgetCollapsed(true);
             Click(Item("이전 상태로 복원"));
-            Check(!clockWindow.IsWidgetCollapsed && newCalendar != calendar && newCalendar.IsWidgetCollapsed,
+            Check(!clockWindow.IsWidgetCollapsed && newThird != third && newThird.IsWidgetCollapsed,
                 "Restoring a group must ignore a newly opened instance with the same widget ID.");
-            newCalendar.RequestClose();
+            newThird.RequestClose();
             Click(Item(secondLabel));
             var second = SecondWindow()!;
-            await CheckLayoutEditing(manager, controller, clockWindow, (ProPigWindow)second, secondId, directory);
+            await CheckLayoutEditing(manager, controller, clockWindow, (ProPigWindow)second, secondId, thirdId, thirdLabel, directory);
             second.Left = SystemParameters.WorkArea.Left + 117;
             second.Top = SystemParameters.WorkArea.Top + 83;
             second.Width = 410;
