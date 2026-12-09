@@ -25,9 +25,10 @@ internal sealed partial class GeuttunDeckView
 
     private void ConfigureInspector()
     {
-        SizeChanged += (_, _) => FitInspector();
+        SizeChanged += (_, _) => RefreshInspector();
         InspectorHost.SizeChanged += (_, _) => FitInspectorScroll();
         ConfigureInspectorInput();
+        ConfigureMultiInspector();
         InspectorUndo.Click += (_, _) => ApplyLayoutHistory(redo: false);
         InspectorRedo.Click += (_, _) => ApplyLayoutHistory(redo: true);
     }
@@ -43,7 +44,8 @@ internal sealed partial class GeuttunDeckView
 
     private void FocusInspectorDeck()
     {
-        if (SelectedInspectorKey()?.Focus() != true) Focus();
+        var key = selectionLead is { } lead ? buttons[lead] : SelectedInspectorKey();
+        if (key?.Focus() != true) Focus();
     }
 
     private void FitInspector()
@@ -67,7 +69,7 @@ internal sealed partial class GeuttunDeckView
     private void FitInspectorScroll()
     {
         // At short heights the history and form footer scroll with the fields.
-        var wholePanel = InspectorHost.ActualHeight < 200;
+        var wholePanel = HasMultiSelection || InspectorHost.ActualHeight < 200;
         InspectorViewport.VerticalScrollBarVisibility = wholePanel ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
         if (inspector is { } selected)
             selected.Form.Scroll.VerticalScrollBarVisibility = wholePanel ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
@@ -77,6 +79,7 @@ internal sealed partial class GeuttunDeckView
     {
         var selected = UsesInspector ? SelectedInspectorKey() : null;
         foreach (var key in buttons) SetInspectorSelected(key, ReferenceEquals(key, selected));
+        PaintKeySelection();
     }
 
     private bool ShowEditorDialog(Func<bool> show)
@@ -90,11 +93,9 @@ internal sealed partial class GeuttunDeckView
 
     private void SelectInspectorSlot(int index, string? initialAction = null, bool focusName = false)
     {
-        if (!IsInspectorSlot(index) || initialAction != null)
-        {
-            if (!BindInspector(index, initialAction)) return;
-            PaintInspectorSelection();
-        }
+        if ((!IsInspectorSlot(index) || initialAction != null) && !BindInspector(index, initialAction)) return;
+        PaintMultiInspector();
+        PaintInspectorSelection();
         if (focusName) FocusInspectorName();
     }
 
@@ -113,7 +114,11 @@ internal sealed partial class GeuttunDeckView
 
         void Saved(bool advance)
         {
-            if (advance && UsesInspector) BindInspector(index + 1);
+            if (advance && UsesInspector)
+            {
+                SetKeySelection([index + 1], index + 1, index + 1);
+                BindInspector(index + 1);
+            }
             Display();
             Say("✓ 키를 저장했습니다.");
             if (advance)
@@ -153,7 +158,15 @@ internal sealed partial class GeuttunDeckView
 
     private void RefreshInspector(bool discard = false)
     {
-        if (inspector is { } selected)
+        if (HasMultiSelection)
+        {
+            if (inspector != null) CloseInspector();
+        }
+        else if (UsesInspector && !HasUnsavedDraft && selectionLead is { } lead && !IsInspectorSlot(lead))
+        {
+            BindInspector(lead);
+        }
+        else if (inspector is { } selected)
         {
             var samePage = OnInspectorPage(selected, state);
             var sameKey = samePage && Page!.Keys.GetValueOrDefault(selected.Index) == selected.Expected;
@@ -178,7 +191,9 @@ internal sealed partial class GeuttunDeckView
                 CloseInspector();
             }
         }
+        PaintMultiInspector();
         FitInspector();
+        FitInspectorScroll();
         PaintInspectorSelection();
     }
 

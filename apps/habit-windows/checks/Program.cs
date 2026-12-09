@@ -7,6 +7,7 @@ if (XLStartScreenChecks.TryRun(args)) return;
 if (GeuttunDeckInspectorChecks.TryRun(args)) return;
 if (GeuttunDeckMonitorChecks.TryRun(args)) return;
 if (GeuttunDeckHistoryChecks.TryRun(args)) return;
+if (GeuttunDeckSelectionChecks.TryRun(args)) return;
 if (GeuttunDeckLiveChecks.TryRun(args)) return;
 if (GeuttunDeckLiveFaceChecks.TryRun(args)) return;
 if (GeuttunDeckLiveRecordChecks.TryRun(args)) return;

@@ -58,21 +58,28 @@ internal sealed partial class GeuttunDeckView : UserControl
             buttons.Add(button);
         }
         Loaded += (_, _) => { SystemParameters.StaticPropertyChanged += SystemColorsChanged; LoadXL(); LoadState(); };
-        Unloaded += (_, _) => { SystemParameters.StaticPropertyChanged -= SystemColorsChanged; UnloadXL(); };
+        Unloaded += (_, _) =>
+        {
+            SystemParameters.StaticPropertyChanged -= SystemColorsChanged;
+            ResetKeySelection();
+            ResetBatchPrompt();
+            UnloadXL();
+        };
         base.PreviewKeyDown += (_, e) =>
         {
             if (e.Handled || editorDialogOpen || HandleLayoutHistoryKey(e)) return;
-            if (e.Key == Key.ImeProcessed || InspectorOwnsInput(e.OriginalSource as DependencyObject)) return;
+            if (e.Key == Key.ImeProcessed) return;
             if (e.Key == Key.Escape && confirmation != null)
             {
-                CancelConfirmation();
+                if (!FinishBatchPrompt(accept: false)) CancelConfirmation();
                 e.Handled = true;
                 return;
             }
+            if (InspectorOwnsInput(e.OriginalSource as DependencyObject)) return;
             if (e.Key == Key.Escape && editing)
             {
                 if (moving != null) { moving = null; Display(); EditingHint(); }
-                else SetEditing(false);
+                else if (!CollapseKeySelection()) SetEditing(false);
                 e.Handled = true;
             }
             else if (e.Key == Key.F2 && Keyboard.FocusedElement is Button { Tag: int slot } && buttons.Contains((Button)Keyboard.FocusedElement))
@@ -107,22 +114,28 @@ internal sealed partial class GeuttunDeckView : UserControl
         if (!current() || editorDialogOpen || !value && !ResolveUnsavedDraft()) return;
         editing = value;
         moving = null;
-        if (!value) CloseInspector();
+        if (!value)
+        {
+            ResetKeySelection();
+            CloseInspector();
+        }
         FitInspector();
         LoadState();
         if (value && state != null) EditingHint();
     }
 
-    private void EditingHint() => Say("키를 눌러 편집하고, 키를 끌어 자리를 바꾸세요. 파일·링크를 놓으면 등록됩니다.");
+    private void EditingHint() => Say("Ctrl+클릭으로 키를 고르고 Shift+클릭으로 범위를 선택하세요. Ctrl+A로 모두 선택합니다.");
 
     private Button CreateSlot(int slot)
     {
-        var button = new Button { Tag = slot, Style = (Style)FindResource("XlSlot") };
+        var button = new SlotButton { Tag = slot, Style = (Style)FindResource("XlSlot") };
         AutomationProperties.SetAutomationId(button, $"GeuttunDeckSlot{slot + 1}");
         button.Click += async (_, _) =>
         {
             if (!current() || RegistrationInProgress || Page is not { } page) return;
             if (moving is { } source) Swap(source, slot);
+            else if (editing && Keyboard.Modifiers == ModifierKeys.Control) ToggleKeySelection(slot);
+            else if (editing && Keyboard.Modifiers == ModifierKeys.Shift) SelectKeyRectangle(selectionAnchor ?? slot, slot);
             else if (editing || page.Keys.GetValueOrDefault(slot) is not { Action: not "none" } binding) EditSlot(slot);
             else await RunXL(page, slot, binding);
         };
@@ -137,10 +150,11 @@ internal sealed partial class GeuttunDeckView : UserControl
             if (Page?.Keys.ContainsKey(slot) == true)
                 AddMenuItem(menu, "자리 바꾸기", () => BeginMove(slot));
         };
-        button.PreviewMouseLeftButtonDown += (_, e) => dragStart = e.GetPosition(this);
+        button.PreviewMouseLeftButtonDown += (_, e) => dragStart = Keyboard.Modifiers == ModifierKeys.None ? e.GetPosition(this) : null;
         button.PreviewMouseMove += (_, e) =>
         {
-            if (!editing || !current() || e.LeftButton != MouseButtonState.Pressed || dragStart is not Point p ||
+            if (!editing || !current() || RegistrationInProgress || Keyboard.Modifiers != ModifierKeys.None ||
+                e.LeftButton != MouseButtonState.Pressed || dragStart is not Point p ||
                 Page is not { } page || !page.Keys.TryGetValue(slot, out var key)) return;
             var here = e.GetPosition(this);
             if (Math.Abs(here.X - p.X) < SystemParameters.MinimumHorizontalDragDistance &&
@@ -151,6 +165,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             finally { dragging = null; ClearDropHint(); }
             e.Handled = true;
         };
+        BindSelectionCopy(button);
         WireRegistration(button, slot);
         return button;
     }
@@ -262,11 +277,13 @@ internal sealed partial class GeuttunDeckView : UserControl
         Footer.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Retry.Visibility = warning && retry ? Visibility.Visible : Visibility.Collapsed;
         if (message.Length > 0)
-            UIElementAutomationPeer.FromElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            UIElementAutomationPeer.CreatePeerForElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private void Display()
     {
+        SyncSelectionPage();
+        ResetBatchPrompt();
         var page = Page;
         ClearKeyResult();
         RefreshRegistration();
@@ -303,7 +320,10 @@ internal sealed partial class GeuttunDeckView : UserControl
             if (key?.Action == "none") name += " · 동작 미지정";
             AutomationProperties.SetName(button, name);
             button.ToolTip = name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") + (editing || key == null || key.Action == "none" ? " · 편집" : " · 실행 (F2로 편집)");
-            AutomationProperties.SetHelpText(button, "파일·폴더·링크 또는 단축키를 놓아 등록합니다. Ctrl+C로 키 복사, Ctrl+V로 붙여넣기, F2로 편집합니다.");
+            var help = "파일·폴더·링크 또는 단축키를 놓아 등록합니다. Ctrl+C로 키 복사, Ctrl+V로 붙여넣기, F2로 편집합니다.";
+            AutomationProperties.SetHelpText(button, editing
+                ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help
+                : help);
             button.SetResourceReference(BorderBrushProperty, moving?.Slot == i ? "HabitMint" : "HabitControlLine");
             var color = key == null || SystemParameters.HighContrast ? null : (SolidColorBrush)new BrushConverter().ConvertFromString(key.Color)!;
             if (color != null) button.Background = color;
@@ -361,7 +381,10 @@ internal sealed partial class GeuttunDeckView : UserControl
     private void EditSlot(int slot, string? initialAction = null, bool focusName = false)
     {
         if (!IsLoaded || !current() || editorDialogOpen || RegistrationInProgress || Window.GetWindow(this) is not { } owner) return;
+        var location = CurrentSelectionPage();
         if ((!UsesInspector || initialAction != null || !IsInspectorSlot(slot)) && !ResolveUnsavedDraft()) return;
+        if (editing && (location == null || location != CurrentSelectionPage())) return;
+        if (editing && SetKeySelection([slot], slot, slot)) AnnounceKeySelection();
         if (UsesInspector)
         {
             moving = null;
@@ -395,8 +418,11 @@ internal sealed partial class GeuttunDeckView : UserControl
                 return Step(index + 1, latest.Pages.Single(p => p.Id == pageId), false);
             });
         }
+        PaintMultiInspector();
+        PaintInspectorSelection();
         var saved = ShowEditorDialog(() => GeuttunDeckEditor.Edit(owner, Step(slot, page, initialAction != null), state.Pages, initialAction));
         if (!IsLoaded || !current()) return;
+        if (editing && CurrentSelectionPage() == location && SetKeySelection([last], last, last)) PaintInspectorSelection();
         if (saved) { WithFeedback(() => { state = store.Read(); Display(); Say("✓ 키를 저장했습니다."); }); }
         buttons[last].Focus();
     }
