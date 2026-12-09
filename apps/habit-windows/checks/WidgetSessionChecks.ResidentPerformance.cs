@@ -97,7 +97,7 @@ internal static partial class WidgetSessionChecks
         var layout = new WidgetLayoutStore(directory, null);
         var hasSeparateCalendarAndDock = WidgetEntry.All.Any(entry => entry.Id == "dock");
         var entries = memoOnly ? [WidgetEntry.ById("memo")!] : account
-            ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "market", "mirabox", "mirabox-n4" }
+            ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "market", "geuttun-xl", "geuttun-n4" }
                 .Where(id => hasSeparateCalendarAndDock || id is not ("dock" or "calendar"))
                 .Select(id => WidgetEntry.ById(id)!).ToArray()
             : WidgetEntry.All.Where(entry => !entry.IsFullScreenTool && entry.CanOpen(null)).ToArray();

@@ -329,7 +329,8 @@ internal sealed class WindowsControls(WindowsControlRest rest, DeviceUpload job,
             if (device?.Text("createdAt") != plan.CreatedAt || request?.Text("status") != "applying")
                 throw new ControlRejected("conflict");
             if (request.Number("baseVersion") != plan.BaseVersion ||
-                WidgetEntry.IsLegacyHabitId(plan.WidgetId) || plan.Placements.Keys.Any(WidgetEntry.IsLegacyHabitId))
+                WidgetEntry.IsLegacyHabitId(plan.WidgetId) || plan.Placements.Keys.Any(WidgetEntry.IsLegacyHabitId) ||
+                GeuttunDeckRoutes.IsLegacy(plan.WidgetId) || plan.Placements.Keys.Any(GeuttunDeckRoutes.IsLegacy))
                 throw new ControlRejected("conflict");
             if (WidgetEntry.IsRetiredWidgetId(plan.WidgetId) ||
                 plan.Placements.Keys.Any(WidgetEntry.IsRetiredWidgetId) || plan.Open?.Any(WidgetEntry.IsRetiredWidgetId) == true)

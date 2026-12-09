@@ -336,14 +336,15 @@ internal static partial class WidgetSessionChecks
             !WidgetEntry.ToRestore(signedIn, FixtureUid).Any(entry => entry.OpensInMainWindow),
             "Saved layouts that name 대시보드·상점·안내 still read, and those screens reopen in the main window, not as widgets.");
         Check(WidgetEntry.ToRestore(signedIn, null).Select(entry => entry.Id).ToHashSet()
-            .SetEquals(["clock", "market", "system", "mirabox", "mirabox-n4", "memo-workspace", "todo-planner", "habit-daily"]),
+            .SetEquals(["clock", "market", "system", "geuttun-xl", "geuttun-n4", "memo-workspace", "todo-planner", "habit-daily"]),
             "Private menu windows must stay out of guest restore.");
         Check(WidgetEntry.ById("calendar")?.Id == "clock" && WidgetEntry.ById("dock") == null &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:settings/calendar"]) == "settings/calendar" &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:dock"]) == null &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:dock/dock-controls"]) == null &&
             PcWidgetWindows.FromCommandLine(["propig-widgets:dock/chrome"]) == null &&
-            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/mira-controls"]) == "dock/mira-controls" &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/mira-controls"]) == null &&
+            PcWidgetWindows.FromCommandLine(["propig-widgets:dock/ai-panel"]) == "dock/ai-panel" &&
             WidgetEntry.FromDashboardUrl(FirebaseHabits.WebOrigin + "/propig/pc-widgets?panel=dock") == null,
             "Calendar links must reach the single combined widget and shortcut dock links must be retired.");
         foreach (var panel in PcWidgetWindows.Panels)
@@ -385,8 +386,8 @@ internal static partial class WidgetSessionChecks
             "Quick Todo snapshots must use a separate persistent Windows account profile.");
         var wide = new Dictionary<string, Size>
         {
-            ["clock"] = new(560, 632), ["system"] = new(520, 510), ["mirabox"] = new(1019, 657),
-            ["mirabox-n4"] = new(800, 515), ["todo-planner"] = new(900, 680)
+            ["clock"] = new(560, 632), ["system"] = new(520, 510), ["geuttun-xl"] = new(1019, 657),
+            ["geuttun-n4"] = new(800, 515), ["todo-planner"] = new(900, 680)
         };
         foreach (var (id, size) in wide)
             Check(WidgetPresentation.Sizes(WidgetEntry.ById(id)!).Single(choice => choice.Label == "넓게").Size == size,
@@ -645,9 +646,9 @@ internal static partial class WidgetSessionChecks
                             app.Shutdown();
                         }
                         else if (memoRestart) await CheckMemoRestart(app, controller, phase, directory);
-                        else if (phase == "mira-n4-live")
+                        else if (phase is "decks-live" or "mira-n4-live")
                         {
-                            await CheckInstalledMiraWindows(app, controller, directory);
+                            await CheckDeckWindows(app, controller);
                             app.Shutdown();
                         }
                         else if (phase == "presets")
@@ -702,54 +703,29 @@ internal static partial class WidgetSessionChecks
     private static NativeMemo MemoView(Window window) => Visuals<NativeMemo>(window).Single();
     private static TextBox MemoText(Window window) => Visuals<TextBox>(MemoView(window)).Single();
 
-    // Opt-in read-only acceptance with both physical devices, using an isolated guest layout.
-    private static async Task CheckInstalledMiraWindows(Application app, HabitApp controller, string directory)
+    private static async Task CheckDeckWindows(Application app, HabitApp controller)
     {
-        foreach (var id in new[] { "mirabox", "mirabox-n4" })
+        foreach (var (oldId, id, slots) in new[] { ("mirabox", "geuttun-xl", 32), ("mirabox-n4", "geuttun-n4", 14) })
         {
-            var entry = WidgetEntry.ById(id)!;
-            var family = PcMiraBoxModel.ForSurface(entry.Surface!.Value);
-            var deck = PcMiraBoxDevice.CreateLocalReader(family: family).ReadLocal();
-            Check(deck is { HasPage: true, Online: true } && deck.Slots.Length > 0, "Expected a registered USB device and readable page for " + id);
-            controller.ActivatePanel(id);
+            var entry = WidgetEntry.ById(oldId)!;
+            Check(entry.Id == id, "The old shortcut opens its matching local deck.");
+            controller.ActivatePanel(oldId);
             var window = app.Windows.OfType<ProPigWindow>().Single(w => w.Title == $"그뚠뎃 {entry.Label} 위젯");
             var small = WidgetPresentation.Sizes(entry).Single(p => p.Label == "작게").Size;
             window.Width = small.Width;
             window.Height = small.Height;
-            await WaitFor(() => Visuals<MiraBoxSkin>(window).Any(skin => skin.IsVisible && skin.Keys.Children.Count > 0),
-                "Expected the installed profile in the local renderer for " + id);
+            await WaitFor(() => Visuals<GeuttunDeckView>(window).Any(v => v.IsVisible), "Expected local deck " + id);
             window.UpdateLayout();
-            var skin = Visuals<MiraBoxSkin>(window).Single();
-            Check(skin.Keys.Children.Count == (family == MiraBoxFamily.N4 ? 10 : 32) &&
-                skin.Knobs.Children.Count == (family == MiraBoxFamily.N4 ? 4 : 0), "Unexpected device geometry for " + id);
-            var populated = deck.Slots.Where(slot => slot.Index < skin.Keys.Children.Count).ToArray();
-            foreach (var slot in populated)
-            {
-                var button = (Button)skin.Keys.Children[slot.Index];
-                Check(AutomationProperties.GetName(button).Contains(slot.Title ?? slot.Kind, StringComparison.Ordinal) &&
-                    (slot.Art == null || Visuals<Image>(button).Any(image => image.Source != null)), "Missing original key face for " + id);
-            }
-            if (family == MiraBoxFamily.N4)
-            {
-                Rect Bounds(FrameworkElement element) => element.TransformToAncestor(skin).TransformBounds(new Rect(element.RenderSize));
-                var top = Bounds((FrameworkElement)skin.Keys.Children[0]);
-                var lower = Bounds((FrameworkElement)skin.Keys.Children[9]);
-                var knob = Bounds((FrameworkElement)skin.Knobs.Children[3]);
-                Check(top.Top < lower.Top && lower.Bottom <= knob.Top + 1 && knob.Bottom <= Bounds(skin.Monitors).Top + 1 &&
-                    knob.Width > 20 && knob.Height > 10 && knob.Right <= skin.ActualWidth + 1, "Small N4 clip or row ordering regression.");
-                var dpi = VisualTreeHelper.GetDpi(window);
-                var image = new RenderTargetBitmap((int)Math.Ceiling(window.ActualWidth * dpi.DpiScaleX),
-                    (int)Math.Ceiling(window.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-                image.Render(window);
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(image));
-                using var file = File.Create(Path.Combine(directory, "n4-small.png"));
-                encoder.Save(file);
-            }
-            Console.WriteLine($"PASS {id} USB online, WPF {small.Width}x{small.Height}, profiles={deck.Profiles.Length}, page keys=[{string.Join(",", populated.Select(k => k.Index + 1).Order())}], titles={populated.Count(k => k.Title != null)}, art={populated.Count(k => k.Art != null)}, knobs={skin.Knobs.Children.Count}.");
+            var keys = Visuals<Button>(window).Where(b => AutomationProperties.GetAutomationId(b)
+                .StartsWith("GeuttunDeckSlot", StringComparison.Ordinal)).ToArray();
+            Check(keys.Length == slots && keys.All(b => b.IsVisible && b.ActualHeight > 12 && b.ActualWidth > 12)
+                && !Visuals<WebView2>(window).Any() && !Visuals<MiraBoxSkin>(window).Any(), "Local keys must fit without a device or browser: " + id);
+            controller.ActivatePanel(id);
+            Check(app.Windows.OfType<ProPigWindow>().Count(w => w.Title == window.Title) == 1, "The new and older routes find the same window.");
         }
-        Check(app.Windows.OfType<ProPigWindow>().Count(window => window.HasMiraSkinFrame && window.IsVisible) == 2,
-            "XL and N4 must remain open simultaneously.");
+        Check(app.Windows.OfType<ProPigWindow>().Count(w => w.IsVisible && Visuals<GeuttunDeckView>(w).Any()) == 2,
+            "XL and N4 remain open together.");
+        Console.WriteLine("PASS XL and N4 open using both generations of links in independent native windows.");
     }
 
     private static async Task CheckManagerPresets(Application app, HabitApp controller, string directory)
@@ -939,7 +915,7 @@ internal static partial class WidgetSessionChecks
 
     private static async Task CheckOfflineFirstLaunch(Application app, HabitApp controller, string phase, string directory, bool account)
     {
-        var entries = WidgetEntry.All.Where(entry => LocalPcWidgetView.Supports(entry.Surface)).ToArray();
+        var entries = WidgetEntry.All.Where(entry => LocalPcWidgetView.Supports(entry.Surface) || GeuttunDeckRoutes.IsDeck(entry.Surface)).ToArray();
         var store = new WidgetLayoutStore(directory, null);
         if (phase == "offline-manage")
         {
@@ -952,9 +928,9 @@ internal static partial class WidgetSessionChecks
         ProPigWindow Find(WidgetEntry entry) => app.Windows.OfType<ProPigWindow>()
             .Single(window => window.Title == $"그뚠뎃 {entry.Label} 위젯");
         LocalPcWidgetView Local(string id) => Visuals<LocalPcWidgetView>(Find(WidgetEntry.ById(id)!)).Single();
-        Check(entries.Select(entry => entry.Id).ToHashSet().SetEquals(["clock", "system", "mirabox", "mirabox-n4"]),
-            "Exactly four PC information windows use the shared native renderer.");
-        await WaitFor(() => entries.All(entry => Visuals<LocalPcWidgetView>(Find(entry)).Single().IsVisible),
+        Check(entries.Select(entry => entry.Id).ToHashSet().SetEquals(["clock", "system", "geuttun-xl", "geuttun-n4"]),
+            "Exactly four resident windows use a native renderer.");
+        await WaitFor(() => entries.All(entry => GeuttunDeckRoutes.IsDeck(entry.Surface) ? Visuals<GeuttunDeckView>(Find(entry)).Any(v => v.IsVisible) : Visuals<LocalPcWidgetView>(Find(entry)).Any(v => v.IsVisible)),
             "All PC information windows must show their local renderer when the proxy blocks the network.");
         foreach (var entry in entries)
         {
@@ -975,8 +951,8 @@ internal static partial class WidgetSessionChecks
         Check(Visuals<SystemMeterBar>(meters).Count() >= 4 &&
             !WidgetPresentation.Parts("system").Any(part => part.Key == "usage-history"),
             "The four straight meters must replace the usage history graphs.");
-        Check(Text("mirabox", "기기 연결") is "기기 연결됨" or "기기 연결 끊김" or "기기 연결 미확인",
-            "MiraBox must report its local connection state without an account server.");
+        Check(entries.Where(e => GeuttunDeckRoutes.IsDeck(e.Surface)).All(e =>
+            !Visuals<MiraBoxSkin>(Find(e)).Any()), "Guests and signed-in users have the same independent deck editor offline.");
         var clock = Find(WidgetEntry.ById("clock")!);
         var system = Find(WidgetEntry.ById("system")!);
         string ClockTime() => string.Join(":", Visuals<TextBlock>(Local("clock")).Where(block =>
@@ -1012,18 +988,15 @@ internal static partial class WidgetSessionChecks
         system.SetWidgetCollapsed(false);
         Check(ClockTime() != initialTime && Text("system", "이 PC 측정") != initialSample,
             "Expanding must refresh the clock and system information immediately.");
-        var prefs = new PcMiraBoxPreferenceStore(directory, FixtureUid);
+        var prefs = new GeuttunDeckStore(directory, FixtureUid, GeuttunDeckKind.XL);
         if (account)
         {
-            Check(prefs.Read().SyncDevice == (phase == "offline-restore"), "MiraBox preferences must persist across offline processes.");
+            Check(prefs.Read().ActivePageId == (phase == "offline-restore" ? "tools" : "home"), "Deck pages persist across offline processes.");
             if (phase == "offline-manage")
             {
-                var mira = Find(WidgetEntry.ById("mirabox")!);
-                var deviceSettings = mira.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "MiraBox 로컬 설정"));
-                deviceSettings.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, deviceSettings));
-                mira.UpdateLayout();
-                ClickButton(NamedButton(Local("mirabox"), "기기 동기화 켜기"));
-                await WaitFor(() => prefs.Read().SyncDevice, "A safe MiraBox settings command must run for the current protected account.");
+                var xl = Find(WidgetEntry.ById("geuttun-xl")!);
+                ClickButton(Visuals<Button>(xl).Single(button => AutomationProperties.GetAutomationId(button) == "GeuttunDeckSlot32"));
+                await WaitFor(() => prefs.Read().ActivePageId == "tools", "The offline XL page key must work without a device.");
             }
             else
             {
@@ -1037,17 +1010,14 @@ internal static partial class WidgetSessionChecks
                 Check(Find(WidgetEntry.ById("clock")!).Content != clock.Content &&
                     WidgetEntry.ToRestore(store.ReadOrUpdate(), FixtureUid).ToHashSet().SetEquals(entries) &&
                     WidgetEntry.ToRestore(store.ReadOrUpdate(), "replacement-account").Count() == 0 &&
-                    prefs.Read().SyncDevice && !new PcMiraBoxPreferenceStore(directory, "replacement-account").Read().SyncDevice,
+                    prefs.Read().ActivePageId == "tools" && new GeuttunDeckStore(directory, "replacement-account", GeuttunDeckKind.XL).Read().ActivePageId == "home",
                     "Guest and replacement accounts cannot inherit the last account's open windows or device preferences.");
             }
         }
         else
         {
-            var guestDeck = Find(WidgetEntry.ById("mirabox")!);
-            Local("mirabox").OpenSettings();
-            guestDeck.UpdateLayout();
-            Check(!NamedButton(Local("mirabox"), "Stream Dock 제어판").IsEnabled,
-                "A new guest can open the windows but cannot launch account-gated commands.");
+            var guestDeck = Find(WidgetEntry.ById("geuttun-xl")!);
+            Check(NamedButton(guestDeck, "키 편집").IsEnabled, "A guest can customize its local deck without an account.");
         }
         Console.WriteLine($"PASS packaged native renderers under blocked proxy: {(account ? "last account" : "guest")} {phase}");
         app.Shutdown();
@@ -1369,7 +1339,7 @@ internal static partial class WidgetSessionChecks
         try
         {
             window.UseWidgetFrame();
-            window.AddWidgetMenu(WidgetEntry.ForSurface(DesktopSurface.MiraBox), () => { }, _ => { }, () => { }, () => { }, _ => { }, () => [], () => { });
+            window.AddWidgetMenu(new WidgetEntry("legacy-xl-fixture", "MiraBox XL", DesktopSurface.MiraBox), () => { }, _ => { }, () => { }, () => { }, _ => { }, () => [], () => { });
             window.ApplyPresentation(new DesktopWidgetPlacement());
             window.Show();
             var local = Visuals<LocalPcWidgetView>(window).Single();
@@ -1916,7 +1886,7 @@ internal static partial class WidgetSessionChecks
                 var work = deck.MonitorWorkArea();
                 var expected = WidgetPresentation.FitSize(xl, new Size(818, 528), work.Size);
                 Check(deck.WidgetBounds.Size == expected && work.Contains(deck.WidgetBounds),
-                    "MiraBox fits the 802×514 skin inside the resize edges and the monitor work area.");
+                    "The local XL deck fits its landscape preset inside the work area.");
                 var dpi = VisualTreeHelper.GetDpi(deck);
                 var deckPixels = PixelBounds(deck);
                 Check(Math.Abs(deckPixels[2] - expected.Width * dpi.DpiScaleX) <= 1 &&
@@ -1924,8 +1894,8 @@ internal static partial class WidgetSessionChecks
                     "The landscape dimensions map to the monitor's physical pixel scale.");
                 deck.UpdateLayout();
                 var frame = (FrameworkElement)deck.Template.FindName("TitleBar", deck);
-                Check(deck.HasMiraSkinFrame && frame.IsVisible && deck.ContextMenu.Items.OfType<MenuItem>().Any(item =>
-                    Equals(item.Header, "MiraBox 로컬 설정")), "The dedicated deck shares the widget caption and retains device settings.");
+                Check(!deck.HasMiraSkinFrame && frame.IsVisible && deck.ContextMenu.Items.OfType<MenuItem>().Any(item =>
+                    Equals(item.Header, "키 편집")), "The independent deck exposes the key editor from the normal caption.");
                 deck.SetWidgetCollapsed(true);
                 deck.UpdateLayout();
                 var deckPin = (Button)deck.Template.FindName("PinButton", deck);

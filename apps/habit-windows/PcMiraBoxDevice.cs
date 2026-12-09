@@ -31,7 +31,7 @@ internal static partial class PcMiraBoxDevice
     internal static Reader CreateLocalReader(PcMiraBoxPreferenceStore? preferences = null, MiraBoxFamily family = MiraBoxFamily.XL,
         Func<PcMiraBoxHotkey, string>? runHotkey = null) =>
         new(VendorHome, Start, local: true, controls: new PcMiraBoxStreamDock(VendorApps), preferences: preferences,
-            activatePackage: PcMiraBoxTarget.ActivatePackage, special: preferences == null ? null : new(VendorHome,
+            activatePackage: WindowsLaunchTarget.ActivatePackage, special: preferences == null ? null : new(VendorHome,
                 Folder(Environment.SpecialFolder.LocalApplicationData), Folder(Environment.SpecialFolder.ApplicationData)), family: family, runHotkey: runHotkey);
     internal static string OpenControls()
     {
@@ -45,7 +45,7 @@ internal static partial class PcMiraBoxDevice
         internal string? PinKey => Serial == null ? null :
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{Model}/{Serial}")));
     }
-    private sealed record Command(string Target, string? Argument = null, bool Shell = false, string? Shortcut = null, PcMiraBoxTarget? LocalTarget = null)
+    private sealed record Command(string Target, string? Argument = null, bool Shell = false, string? Shortcut = null, WindowsLaunchTarget? LocalTarget = null)
     {
         internal ProcessStartInfo StartInfo()
         {

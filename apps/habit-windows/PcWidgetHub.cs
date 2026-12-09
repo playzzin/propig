@@ -57,7 +57,7 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
         var link = devices().GetValueOrDefault(account);
         return new { sample = WithNotes(link, includeHardware, includeUsage), sharing = link?.Share == true,
             removing = link?.Removing == true, deletionStatus = DeletionStatus(account, link),
-            personalization = new { alias = link?.Alias, shareItems = link?.ShareItems ?? PcShareItems.All },
+            personalization = new { alias = link?.Alias, shareItems = (link?.ShareItems ?? PcShareItems.All) with { Mirabox = false } },
             cloudStatus = link?.Share == true && upload is { } state && state.Account == account && state.Device == link.Id
                 ? state.Status : null };
     }
@@ -108,7 +108,7 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
             SavePersonalization(account, link =>
             {
                 link.Alias = alias.Length == 0 ? null : alias;
-                link.ShareItems = new(mask[0] == '1', mask[1] == '1', mask[2] == '1');
+                link.ShareItems = new(mask[0] == '1', mask[1] == '1', false);
             });
             return "PC 별칭과 공유 항목을 저장했습니다.";
         }
@@ -161,17 +161,6 @@ internal sealed partial class PcWidgetHub(Func<string?> activeAccount, Func<stri
         upload = null;
         _ = RefreshAccount(account, force: true);
         return share ? "웹 공유를 켰습니다." : "";
-    }
-
-    internal string PressKey(Window? owner, string account, long layout, int index, string? device = null, Func<bool>? connected = null,
-        MiraBoxFamily family = MiraBoxFamily.XL)
-    {
-        bool SameDevice() => connected?.Invoke() != false && activeAccount() == account && (device == null || devices().TryGetValue(account,out var link)
-            && link.Share && link.ShareItems?.Mirabox != false && link.Id.ToString("N") == device);
-        if (!SameDevice()) return "웹에서 선택한 PC와 계정을 이 Windows 앱에서 열어 주세요.";
-        if (PcMiraBoxDevice.Read(family)?.LayoutId != layout)
-            return "키 배치가 변경되었거나 최신 측정값이 없습니다. 현재 페이지를 확인해 주세요.";
-        return PcMiraBoxDevice.PressConfirmed(family, layout, index, SameDevice, label => ConfirmKey(owner, index, label));
     }
 
     internal Task<string> PressLocalMiraKey(PcMiraBoxDevice.Reader reader, Window? owner, long layout, int index, Func<bool> connected,

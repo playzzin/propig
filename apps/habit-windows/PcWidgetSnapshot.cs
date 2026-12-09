@@ -60,7 +60,7 @@ internal sealed record PcLocalMiraBox(long UpdatedAt, bool? Online, bool HasPage
 }
 internal sealed record PcShareItems(bool System, bool Usage, bool Mirabox)
 {
-    internal static readonly PcShareItems All = new(true, true, true);
+    internal static readonly PcShareItems All = new(true, true, false);
 }
 
 internal sealed record PcSnapshot(int Version, long SampledAt, PcSystem System, PcSensors? Sensors, PcUsage? Usage, PcMiraBox? Mirabox)
@@ -76,12 +76,12 @@ internal sealed record PcSnapshot(int Version, long SampledAt, PcSystem System, 
     internal PcSnapshot ForSharing(string? alias, PcShareItems items) => this with
     {
         Alias = alias,
-        SharedItems = items,
+        SharedItems = items with { Mirabox = false },
         System = items.System ? System : new(SampledAt, null, null, null, null, null, null, [], null),
         Sensors = items.System ? Sensors : null,
         Usage = items.Usage ? Usage?.ForSharing() : null,
-        Mirabox = items.Mirabox ? Mirabox : null,
-        MiraboxN4 = items.Mirabox ? MiraboxN4 : null
+        Mirabox = null,
+        MiraboxN4 = null
     };
 }
 
@@ -159,7 +159,7 @@ internal sealed class PcWidgetSampler : IDisposable
         var system = new PcSystem(now, cpu, hasMemory ? Percentage(memory.TotalPhysical, memory.FreePhysical) : null,
             hasMemory ? Percentage(memory.TotalPage, memory.FreePage) : null, disk, cpuName, gpuName,
             resources.Drives(), resources.Network());
-        return new(1, now, system, sensors.Sample(), null, PcMiraBoxDevice.Read()) { MiraboxN4 = PcMiraBoxDevice.Read(MiraBoxFamily.N4) };
+        return new(1, now, system, sensors.Sample(), null, null);
     }
 
     public void Dispose()

@@ -136,6 +136,16 @@ internal sealed class DesktopLayout : WidgetSelection
         WidgetEntry.MergeLegacyHabitPlacements(Placements);
     }
 
+    internal void MigrateDecks()
+    {
+        GeuttunDeckRoutes.Migrate(GuestWidgets);
+        if (OpenWidgets != null)
+            foreach (var open in OpenWidgets.Values) GeuttunDeckRoutes.Migrate(open);
+        GeuttunDeckRoutes.Migrate(Placements);
+        if (RemotePlacements != null)
+            foreach (var owned in RemotePlacements.Values) GeuttunDeckRoutes.Migrate(owned);
+    }
+
     internal void MergeLegacyClockLayout()
     {
         OpenCurrentWidget(GuestWidgets);
@@ -230,6 +240,9 @@ internal sealed class DesktopLayout : WidgetSelection
         }
         if (old.DesktopWidgets?.GetValueOrDefault(DesktopSurface.Calendar) is { } calendar)
             layout.Placements[WidgetEntry.LegacyCalendarId] = calendar;
+        foreach (var pair in GeuttunDeckRoutes.Legacy)
+            if (old.DesktopWidgets?.GetValueOrDefault(pair.OldSurface) is { } placement)
+                layout.Placements.TryAdd(pair.Current, placement);
         return layout;
     }
 }
@@ -300,6 +313,7 @@ internal sealed partial class WidgetLayoutStore
                 stored.PlacementOwner = PlacementOwner;
                 stored.MergeLegacyHabitLayout();
                 stored.MergeLegacyClockLayout();
+                stored.MigrateDecks();
                 if (!stored.RemoveRetiredWindows()) return stored;
             }
         }
@@ -311,6 +325,7 @@ internal sealed partial class WidgetLayoutStore
             layout.PlacementOwner = PlacementOwner;
             layout.MergeLegacyHabitLayout();
             layout.MergeLegacyClockLayout();
+            layout.MigrateDecks();
             layout.RemoveRetiredWindows();
             change?.Invoke(layout);
             if (layout.OfferStarterLayout && (layout.GuestWidgets.Count != 0 || layout.OpenWidgets.Count != 0 || layout.OpenMemos.Count != 0))

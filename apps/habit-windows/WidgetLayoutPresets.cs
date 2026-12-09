@@ -138,6 +138,7 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
                 {
                     // Preserve the old keys for older builds and apply the current window IDs.
                     WidgetEntry.MergeLegacyHabitWindows(preset.Windows, window => window.IsValid);
+                    GeuttunDeckRoutes.Migrate(preset.Windows);
                     if (preset.Windows?.GetValueOrDefault(WidgetEntry.LegacyCalendarId) is { IsValid: true } calendar)
                         preset.Windows.TryAdd("clock", calendar);
                     if (preset.Windows != null)

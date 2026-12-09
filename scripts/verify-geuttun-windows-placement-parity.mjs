@@ -1,9 +1,9 @@
 // 그뚠웹 관제탑 미니맵의 배치 보정이 그뚠뎃(WPF)과 같은지 검사한다(앱·에뮬레이터 불필요).
-// 1. C# 원본에서 최소 크기, MiraBox 판정, 위젯 카탈로그와 은퇴·구형 습관 ID를 읽어 웹 표와 비교한다.
+// 1. C# 원본에서 최소 크기, Geuttun 판정, 위젯 카탈로그와 은퇴·구형 습관 ID를 읽어 웹 표와 비교한다.
 // 2. 보정 규칙(최소 크기 → FitSize → 작업 영역 안으로 Fit → 물리 픽셀 격자 반올림)이 C#에 그대로 있는지 본다.
 //    규칙 문장이 바뀌면 실패하므로, 그때 src/app/propig/manage/devices/detail/windowsPlacement.ts를 함께 고친다.
 // 3. 웹 구현으로 검토에서 재현한 경우를 계산한다: 125% 오른쪽 끝, 150% 작업 영역 폭, 습관 트래커 최소, 반올림,
-//    화면 이름 없는 절대 배치, 대기 축과 합친 뒤의 보정, C#이 거절하는 MiraBox 극단 비율.
+//    화면 이름 없는 절대 배치, 대기 축과 합친 뒤의 보정, C#이 거절하는 Geuttun 극단 비율.
 //   node scripts/verify-geuttun-windows-placement-parity.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -32,7 +32,7 @@ const openWidget = await cs('HabitApp.OpenWidget.cs');
 const habits = await cs('HabitApp.Habits.cs');
 const presentation = await cs('WidgetPresentation.cs');
 const layoutStore = await cs('WidgetLayoutStore.cs');
-const miraBox = await cs('PcMiraBoxModel.cs');
+const deckRoutes = await cs('GeuttunDeckRoutes.cs');
 const manager = await cs('WidgetManager.cs');
 const panelsSource = await cs('PcWidgetWindows.cs');
 
@@ -67,8 +67,8 @@ check('display items (WidgetPresentation.Parts) match WINDOWS_WIDGET_PARTS: keys
   assert.deepEqual(JSON.parse(JSON.stringify(partsModule.WINDOWS_WIDGET_PARTS)), fromCs);
 });
 
-check('MiraBox decks (PcMiraBoxModel.IsDeck) match WINDOWS_DECK_IDS', () => {
-  const [, body] = match(miraBox, /internal static bool IsDeck\(DesktopSurface\? surface\) => surface is ([^;]+);/, 'IsDeck');
+check('Geuttun decks (GeuttunDeckRoutes.IsDeck) match WINDOWS_DECK_IDS', () => {
+  const [, body] = match(deckRoutes, /internal static bool IsDeck\(DesktopSurface\? surface\) => surface is ([^;]+);/, 'IsDeck');
   const surfaces = [...body.matchAll(/DesktopSurface\.(\w+)/g)].map(([, name]) => name);
   const ids = surfaces.map(surface => panels.find(panel => panel.surface === surface)?.id);
   assert.ok(ids.every(Boolean), 'every deck surface is a panel');
@@ -100,7 +100,7 @@ check('placement rules in C# are the ones windowsPlacement.ts ports', () => {
   match(plan, /var rect = new Rect\(PixelDip\(fitted\.X\), PixelDip\(fitted\.Y\), PixelDip\(fitted\.Width\), PixelDip\(fitted\.Height\)\);/, 'Place: PixelDip on every edge');
   match(plan, /double PixelDip\(double value\) => Math\.Round\(value \* target\.Monitor\.Scale\) \/ target\.Monitor\.Scale;/, 'PixelDip: Math.Round (half to even) on the physical grid');
   match(plan, /Place\(placement, entry, target, new Rect\(work\.X \+ x, work\.Y \+ y, width, height\), false, primaryScale\);/, 'monitor placement: DIP from the work area origin');
-  match(presentation, /if \(!PcMiraBoxModel\.IsDeck\(entry\.Surface\)\)\n\s*return new\(Math\.Min\(requested\.Width, work\.Width\), Math\.Min\(requested\.Height, work\.Height\)\);/, 'FitSize: at most the work area');
+  match(presentation, /if \(!GeuttunDeckRoutes\.IsDeck\(entry\.Surface\)\)\n\s*return new\(Math\.Min\(requested\.Width, work\.Width\), Math\.Min\(requested\.Height, work\.Height\)\);/, 'FitSize: at most the work area');
   match(presentation, /var scale = Math\.Min\(1, Math\.Min\(work\.Width \/ requested\.Width, work\.Height \/ requested\.Height\)\);\n\s*return new\(requested\.Width \* scale, requested\.Height \* scale\);/, 'FitSize: decks scale down whole');
   match(layoutStore, /internal static Rect Fit\(Rect work, Rect bounds\) => new\(\n\s*Math\.Clamp\(bounds\.Left, work\.Left, Math\.Max\(work\.Left, work\.Right - bounds\.Width\)\),\n\s*Math\.Clamp\(bounds\.Top, work\.Top, Math\.Max\(work\.Top, work\.Bottom - bounds\.Height\)\),/, 'WidgetMonitor.Fit: clamp inside the work area');
   match(plan, /if \(size\.Width < minimum\.Width \|\| size\.Height < minimum\.Height\) throw new ControlRejected\("invalid"\);/, 'Place: invalid below the minimum after FitSize');
@@ -142,8 +142,8 @@ check('125% pixel grid: 50 DIP is stored as 49.6 (62.5 px rounds to 62)', () => 
   assert.deepEqual(fitted, { monitor: 'DISPLAY1', x: 49.6, y: 40, width: 320, height: 249.6 });
 });
 
-check('MiraBox keeps its proportions when the work area is smaller', () => {
-  const fitted = web.fitWindowsPlacement({ monitor: 'DISPLAY1', x: 0, y: 0, width: 2400, height: 1200 }, 'mirabox', screens);
+check('Geuttun keeps its proportions when the work area is smaller', () => {
+  const fitted = web.fitWindowsPlacement({ monitor: 'DISPLAY1', x: 0, y: 0, width: 2400, height: 1200 }, 'geuttun-xl', screens);
   assert.equal(fitted.width, 1200);
   assert.equal(fitted.height, 600);
 });
@@ -200,11 +200,11 @@ check('after merging a pending width, x is fitted again (x 609.6 with width 800 
   assert.deepEqual(web.fitMergedPlacement({ width: 1300 }, copy, 'clock', screens), { width: 1200, x: 0, y: 150.4 }, 'fitted axes the user did not send are added (y 150 is 150.4 on the 125% grid)');
 });
 
-check('MiraBox: an input C# rejects (2400 × 240 into 800 × 400) is rejected, not shown as 800 × 80', () => {
+check('Geuttun: an input C# rejects (2400 × 240 into 800 × 400) is rejected, not shown as 800 × 80', () => {
   const small = { name: 'SMALL', primary: true, scale: 1, bounds: { x: 0, y: 0, width: 800, height: 400 }, workArea: { x: 0, y: 0, width: 800, height: 400 } };
-  assert.equal(web.fitWindowsPlacement({ monitor: 'SMALL', x: 0, y: 0, width: 2400, height: 240 }, 'mirabox', [small]), null);
-  assert.equal(web.fitMergedPlacement({ width: 2400, height: 240 }, { monitor: 'SMALL', x: 0, y: 0, width: 800, height: 400 }, 'mirabox', [small]), null);
-  assert.deepEqual(web.fitWindowsPlacement({ monitor: 'SMALL', x: 0, y: 0, width: 1600, height: 800 }, 'mirabox', [small]),
+  assert.equal(web.fitWindowsPlacement({ monitor: 'SMALL', x: 0, y: 0, width: 2400, height: 240 }, 'geuttun-xl', [small]), null);
+  assert.equal(web.fitMergedPlacement({ width: 2400, height: 240 }, { monitor: 'SMALL', x: 0, y: 0, width: 800, height: 400 }, 'geuttun-xl', [small]), null);
+  assert.deepEqual(web.fitWindowsPlacement({ monitor: 'SMALL', x: 0, y: 0, width: 1600, height: 800 }, 'geuttun-xl', [small]),
     { monitor: 'SMALL', x: 0, y: 0, width: 800, height: 400 }, 'a proportional fit that stays above the minimum is kept');
 });
 

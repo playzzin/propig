@@ -12,8 +12,8 @@ using System.Text.RegularExpressions;
 namespace ProPig.Habits;
 
 // Local to the desktop reader. None of these launch values become key or snapshot fields.
-internal sealed record PcMiraBoxTarget(string Executable, string? Folder, string? AppId, string? Package,
-    string? Arguments, string? WorkingDirectory, PcMiraBoxTarget.FileIdentity Identity)
+internal sealed record WindowsLaunchTarget(string Executable, string? Folder, string? AppId, string? Package,
+    string? Arguments, string? WorkingDirectory, WindowsLaunchTarget.FileIdentity Identity)
 {
     private const string AppsFolder = @"shell:AppsFolder\";
     private const string AppsFolderPidl = @"::{4234d49b-0245-4df3-b780-3893943456e1}\";
@@ -49,7 +49,7 @@ internal sealed record PcMiraBoxTarget(string Executable, string? Folder, string
         return start;
     }
 
-    internal static PcMiraBoxTarget? Resolve(string? value)
+    internal static WindowsLaunchTarget? Resolve(string? value)
     {
         if (value is not { Length: > 0 and <= 2048 } || value.Any(char.IsControl)) return null;
         try
@@ -62,7 +62,7 @@ internal sealed record PcMiraBoxTarget(string Executable, string? Folder, string
             Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { return null; }
     }
 
-    private static PcMiraBoxTarget? ResolvePath(string value, bool allowShortcut)
+    private static WindowsLaunchTarget? ResolvePath(string value, bool allowShortcut)
     {
         var path = LocalPath(value);
         if (path == null) return null;
@@ -121,7 +121,7 @@ internal sealed record PcMiraBoxTarget(string Executable, string? Folder, string
         return true;
     }
 
-    private static PcMiraBoxTarget? ResolveShortcut(string path, FileIdentity identity)
+    private static WindowsLaunchTarget? ResolveShortcut(string path, FileIdentity identity)
     {
         if (identity.Size is < 76 or > 1024 * 1024) return null;
         // Keep the file stable while Windows reads its metadata. The hash also fingerprints authored settings.
@@ -140,7 +140,7 @@ internal sealed record PcMiraBoxTarget(string Executable, string? Folder, string
             var rawArgs = buffer.ToString();
             if (rawArgs.Length > 8192 || rawArgs.Any(char.IsControl)) return null;
             var args = ParseArguments(rawArgs);
-            PcMiraBoxTarget? target;
+            WindowsLaunchTarget? target;
             if (rawPath.Length == 0)
             {
                 target = args.Length == 0 && ShortcutApp(link) is { } id ? RegisteredApp(id) : null;
@@ -202,7 +202,7 @@ internal sealed record PcMiraBoxTarget(string Executable, string? Folder, string
     private static string? AppIdFromPath(string? value) => value?.StartsWith(AppsFolder, StringComparison.OrdinalIgnoreCase) == true
         ? value[AppsFolder.Length..] : null;
 
-    private static PcMiraBoxTarget? RegisteredApp(string id)
+    private static WindowsLaunchTarget? RegisteredApp(string id)
     {
         if (id.Length > 255 || !AppIdShape.IsMatch(id)) return null;
         object? shell = null, folder = null, item = null;

@@ -15,7 +15,7 @@ const features = [
   { icon: Cpu, title: '시스템 정보', detail: 'Windows PC의 CPU, 메모리, 디스크 사용량을 확인하고 같은 계정의 웹에서도 보세요.' },
   { icon: CloudSun, title: '시계와 날씨', detail: '한국 시간과 선택한 도시의 날씨를 웹과 바탕화면 위젯에서 확인하세요.' },
   { icon: BarChart3, title: '국내 증시', detail: '그뚠뎃 바탕화면 위젯과 그뚠앱 관심 종목 위젯에서 공공데이터포털 키를 연결해 코스피·코스닥 지수와 원하는 종목의 일별 시세를 보세요.' },
-  { icon: Grid3X3, title: 'MiraBox 하드웨어 연동', detail: '연결된 Stream Dock의 프로필과 키를 확인하고, 지원되는 동작을 Windows에서 확인 후 실행하세요.' },
+  { icon: Grid3X3, title: '그뚠XL · 그뚠N4', detail: 'Windows에서 키 이름과 아이콘을 꾸미고 자주 쓰는 위젯·앱·폴더를 한 번에 여세요. 두 덱은 기기 없이도 각각 사용할 수 있어요.' },
 ];
 
 const androidShots = [
@@ -248,7 +248,7 @@ export default function WidgetGuide({ desktop = false }: { desktop?: boolean }) 
                 <li>위젯 배치 사본: 위젯 종류, 위치·크기, 불투명도, 표시 항목, 테마 (Windows는 모니터 크기·배율도)</li>
                 <li>계정 기본 테마, 저장한 조합, 관제탑 요청 기록</li>
                 <li data-widget-part="mobile">Android 위젯을 새로 고치기 위한 푸시 토큰. 앱에서는 계정 본인만 읽을 수 있고, 푸시를 보내는 서버 함수가 씁니다</li>
-                <li>‘PC 공유’를 켠 경우에만: 고른 범위의 PC 측정값(시스템·센서·네트워크, AI 사용량, MiraBox 연결 요약)</li>
+                <li>‘PC 공유’를 켠 경우에만: 고른 범위의 PC 측정값(시스템·센서·네트워크, AI 사용량)</li>
               </ul>
             </div>
             <div className={styles.panel}>

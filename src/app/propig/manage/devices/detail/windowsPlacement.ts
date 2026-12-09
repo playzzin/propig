@@ -5,7 +5,7 @@
 //   screen that holds its centre, in primary-screen DIP.
 // - WindowsControlPlan.Place: the plan minimum (240 × 230 DIP), FitSize, invalid below the minimum,
 //   Fit into the work area, and PixelDip (round to the physical pixel grid, half to even).
-// - WidgetPresentation.FitSize: a size no larger than the work area; MiraBox decks scale down whole.
+// - WidgetPresentation.FitSize: a size no larger than the work area; Geuttun decks scale down whole.
 // - Window minimums: HabitApp.OpenWidget (240 × 230), HabitApp.Habits for the habit tracker (260 × 250).
 // - The widget catalog (WidgetManager.WidgetEntry.All, PcWidgetWindows.Panels): the only IDs a
 //   Windows device applies requests to, plus the older habit IDs it maps to the tracker.
@@ -35,13 +35,13 @@ export const WINDOWS_WINDOW_MINIMUMS: Readonly<Record<string, Size>> = {
   'habit-daily': { width: 260, height: 250 },
 };
 
-/** Widgets WidgetPresentation.FitSize scales down whole (PcMiraBoxModel.IsDeck). */
-export const WINDOWS_DECK_IDS: readonly string[] = ['mirabox', 'mirabox-n4'];
+/** Widgets WidgetPresentation.FitSize scales down whole (GeuttunDeckRoutes.IsDeck). */
+export const WINDOWS_DECK_IDS: readonly string[] = ['geuttun-xl', 'geuttun-n4'];
 
 /** WidgetEntry.All with PcWidgetWindows.Panels: the widget IDs a Windows device applies requests to. */
 export const WINDOWS_WIDGET_IDS: readonly string[] = [
   'todo-planner', 'memo-workspace', 'sticky-notes', 'habit-daily',
-  'system', 'clock', 'usage', 'mirabox', 'mirabox-n4', 'market',
+  'system', 'clock', 'usage', 'geuttun-xl', 'geuttun-n4', 'market',
   'calculator', 'bookmarks', 'dashboard', 'store', 'guide',
 ];
 
@@ -73,7 +73,7 @@ const tidy = (value: number) => Math.round(value * 1e6) / 1e6;
 /**
  * WindowsControlPlan.Place on one screen. `raw` is in that screen's DIP (absolute). Returns the
  * rectangle the PC stores, or null where Place throws ControlRejected("invalid"): the size after
- * FitSize is below the plan minimum (a MiraBox deck scaled down to fit a much wider or taller work
+ * FitSize is below the plan minimum (a Geuttun deck scaled down to fit a much wider or taller work
  * area).
  */
 function place(raw: Rect, kind: string, screen: WindowsScreen): Rect | null {
