@@ -1,5 +1,4 @@
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -278,57 +277,33 @@ internal static class GeuttunDeckHistoryChecks
 
             Need(slot.Focus(), "An XL key has keyboard focus.");
             var composition = new TextComposition(InputManager.Current, slot, "한");
-            void RaiseComposition(RoutedEvent type) =>
-                slot.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition) { RoutedEvent = type });
-            RaiseComposition(TextCompositionManager.PreviewTextInputStartEvent);
-            Need(!ApplicationCommands.Undo.CanExecute(null, slot), "XL undo is unavailable during composition.");
-            RaiseComposition(TextCompositionManager.TextInputEvent);
-            Need(ApplicationCommands.Undo.CanExecute(null, slot), "The key can undo after composition.");
-            ApplicationCommands.Undo.Execute(null, slot);
+            slot.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+                { RoutedEvent = TextCompositionManager.PreviewTextInputStartEvent });
+            Need(GeuttunDeckInspectorChecks.SendKey(slot, Key.Z, ModifierKeys.Control, imeProcessed: true) &&
+                store.Read().Pages[0].Keys[10] == added, "An IME-processed Ctrl+Z does not undo the layout.");
+            Need(GeuttunDeckInspectorChecks.SendKey(slot, Key.Z, ModifierKeys.Control),
+                "Undo works after the composition is canceled without a TextInput event.");
             Need(store.Read().Pages[0].Keys.Count == original.Pages[0].Keys.Count && feedback.Text.Contains("되돌렸습니다"),
                 "The slot's undo restores XL and announces the action.");
             Need(view.Focus() && ApplicationCommands.Redo.CanExecute(null, view), "The focused deck itself supports redo.");
-            ApplicationCommands.Redo.Execute(null, view);
-            Need(store.Read().Pages[0].Keys[10] == added && feedback.Text.Contains("다시 실행했습니다"),
+            Need(GeuttunDeckInspectorChecks.SendKey(view, Key.Y, ModifierKeys.Control, imeProcessed: true) &&
+                !store.Read().Pages[0].Keys.ContainsKey(10), "An IME-processed Ctrl+Y does not redo the layout.");
+            Need(GeuttunDeckInspectorChecks.SendKey(view, Key.Y, ModifierKeys.Control) &&
+                store.Read().Pages[0].Keys[10] == added && feedback.Text.Contains("다시 실행했습니다"),
                 "Redo from the deck restores the key and announces the action.");
 
             ApplicationCommands.Undo.Execute(null, view);
-            Need(field.Focus() && !ShiftRedo(field) && !store.Read().Pages[0].Keys.ContainsKey(10),
-                "Ctrl+Shift+Z does not claim textbox input.");
-            Need(view.Focus() && ShiftRedo(view) && store.Read().Pages[0].Keys[10] == added,
+            Need(field.Focus(), "Focus the textbox again.");
+            GeuttunDeckInspectorChecks.SendKey(field, Key.Z, ModifierKeys.Control | ModifierKeys.Shift);
+            Need(!store.Read().Pages[0].Keys.ContainsKey(10), "Ctrl+Shift+Z in a textbox does not redo the layout.");
+            Need(view.Focus() && GeuttunDeckInspectorChecks.SendKey(view, Key.Z, ModifierKeys.Control | ModifierKeys.Shift) &&
+                store.Read().Pages[0].Keys[10] == added,
                 "Ctrl+Shift+Z repeats the edit from deck focus.");
             Console.WriteLine("PASS XL WPF undo/redo on keys and deck, Ctrl+Shift+Z, TextBox Ctrl+Z and IME composition isolation.");
             CheckRestoreMenu(host, view, store, added);
         }
         finally { host.Close(); app.Shutdown(); root.Delete(recursive: true); }
     }
-
-    private static bool ShiftRedo(FrameworkElement target)
-    {
-        // Use the private fixture thread's keyboard table to exercise preview routing.
-        var original = new byte[256];
-        Need(GetKeyboardState(original), "Read fixture keyboard state.");
-        var local = (byte[])original.Clone();
-        local[0x10] = local[0xa0] = 128;
-        local[0x11] = local[0xa2] = 128;
-        try
-        {
-            Need(SetKeyboardState(local) && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift), "Set fixture modifiers.");
-            var input = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target), Environment.TickCount, Key.Z)
-                { RoutedEvent = Keyboard.PreviewKeyDownEvent, Source = target };
-            target.RaiseEvent(input);
-            return input.Handled;
-        }
-        finally { Need(SetKeyboardState(original), "Restore fixture keyboard state."); }
-    }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetKeyboardState([Out] byte[] state);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetKeyboardState(byte[] state);
 
     private static void CheckRestoreMenu(Window host, GeuttunDeckView view, GeuttunDeckStore store, GeuttunDeckKey added)
     {

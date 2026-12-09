@@ -14,6 +14,23 @@ internal sealed partial class GeuttunDeckView
     private bool screenReadFailed;
     private bool choosingSnapshot;
 
+    // ConfigureXL registers the deck's page gestures here. Inspector keys stay on their WPF input route.
+    private new event KeyEventHandler? PreviewKeyDown;
+
+    private void ConfigureXLNavigation()
+    {
+        ConfigureXL();
+        base.PreviewKeyDown += (sender, e) =>
+        {
+            if (!editorDialogOpen && !InspectorOwnsInput(e.OriginalSource as DependencyObject))
+                PreviewKeyDown?.Invoke(sender, e);
+        };
+    }
+
+    // The profile selector wires this callback in ConfigureXL.
+    private void Change(Func<GeuttunDeckState> selectProfile) =>
+        ChangeLayout(selectProfile, "", profile: (XlProfiles.SelectedItem as ComboBoxItem)?.Tag as string);
+
     internal event Action? ImportProfileRequested;
     internal event Action? ExportProfileRequested;
     internal void ReloadProfiles() { if (current()) LoadState(); }
@@ -97,7 +114,7 @@ internal sealed partial class GeuttunDeckView
         var message = state == null || target < 0 ? "" : showPageName
             ? $"✓ {state.Pages[target].Name} · {target + 1}/{state.Pages.Count} 페이지"
             : $"✓ {target + 1}/{state.Pages.Count} 페이지";
-        Change(() => store.SelectPage(id), message);
+        ChangeLayout(() => store.SelectPage(id), message, page: id);
     }
 
     private void ReadScreens()
@@ -177,7 +194,7 @@ internal sealed partial class GeuttunDeckView
     {
         if (target.Missing || state == null || !current() ||
             string.Equals(state.SelectedMonitorId, target.Id, StringComparison.OrdinalIgnoreCase)) return;
-        Change(() => store.SetMonitor(target.Id), "✓ 실행 화면 · " + target.Label);
+        ApplyDeckChange(() => store.SetMonitor(target.Id), "✓ 실행 화면 · " + target.Label);
     }
 
     private void ShowProfileMenu()
@@ -187,26 +204,26 @@ internal sealed partial class GeuttunDeckView
         var id = store.ActiveProfile(state);
         var name = profiles.First(p => p.Id == id).Name;
         var menu = new ContextMenu { PlacementTarget = ProfileMenu, Placement = PlacementMode.Bottom };
-        void Name(string title, string initial, Func<string, GeuttunDeckState> save)
+        void Name(string title, string initial, Func<string, GeuttunDeckState> save, bool changesProfile = false)
         {
-            if (!current()) return;
-            if (GeuttunDeckEditor.PageName(owner, title, initial, value =>
+            if (!current() || changesProfile && !ResolveUnsavedDraft()) return;
+            if (ShowEditorDialog(() => GeuttunDeckEditor.PageName(owner, title, initial, value =>
             {
                 if (!current() || store.ActiveProfile(store.Read()) != id) throw new InvalidOperationException("프로필 또는 계정이 바뀌었습니다.");
                 state = save(value);
-            }, "프로필 이름") && current())
+            }, "프로필 이름")) && current())
             {
                 moving = null;
                 Display();
                 Say("✓ 프로필을 저장했습니다.");
             }
         }
-        AddMenuItem(menu, "프로필 추가…", () => Name("프로필 추가", "", store.AddProfile), profiles.Count < GeuttunDeckStore.MaxProfiles);
+        AddMenuItem(menu, "프로필 추가…", () => Name("프로필 추가", "", store.AddProfile, changesProfile: true), profiles.Count < GeuttunDeckStore.MaxProfiles);
         AddMenuItem(menu, "빠른 작업 추가", () =>
         {
-            if (current()) Change(() => GeuttunXLStarter.Add(store), "✓ Windows · 브라우저 · OBS 빠른 작업을 새 프로필에 추가했습니다.");
+            if (current()) ChangeLayout(() => GeuttunXLStarter.Add(store), "✓ Windows · 브라우저 · OBS 빠른 작업을 새 프로필에 추가했습니다.");
         }, profiles.Count < GeuttunDeckStore.MaxProfiles);
-        AddMenuItem(menu, "현재 프로필 복제…", () => Name("프로필 복제", (name.Length > 28 ? name[..28] : name) + " 복사", value => store.DuplicateProfile(id, value)), profiles.Count < GeuttunDeckStore.MaxProfiles);
+        AddMenuItem(menu, "현재 프로필 복제…", () => Name("프로필 복제", (name.Length > 28 ? name[..28] : name) + " 복사", value => store.DuplicateProfile(id, value), changesProfile: true), profiles.Count < GeuttunDeckStore.MaxProfiles);
         AddMenuItem(menu, "프로필 이름 변경…", () => Name("프로필 이름 변경", name, value => store.RenameProfile(id, value)));
         menu.Items.Add(new Separator());
         if (ImportProfileRequested != null) AddMenuItem(menu, "프로필 가져오기…", () => { if (current()) ImportProfileRequested?.Invoke(); });
@@ -217,7 +234,7 @@ internal sealed partial class GeuttunDeckView
         {
             if (current() && MessageBox.Show(owner, $"‘{name}’ 프로필과 안에 있는 페이지 및 키를 삭제할까요?", "프로필 삭제",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes && current())
-                Change(() => store.RemoveProfile(id), "✓ 프로필을 삭제했습니다.");
+                ChangeLayout(() => store.RemoveProfile(id), "✓ 프로필을 삭제했습니다.");
         }, profiles.Count > 1);
         menu.IsOpen = true;
     }
@@ -273,7 +290,7 @@ internal sealed partial class GeuttunDeckView
             choices.SelectedIndex = 0;
             dialog.Loaded += (_, _) => (choices.SelectedItem as ListBoxItem)?.Focus();
             if (dialog.ShowDialog() == true && Available() && choices.SelectedItem is ListBoxItem { Tag: GeuttunDeckSnapshot snapshotToRestore })
-                Change(() => store.RestoreSnapshot(snapshotToRestore), $"✓ ‘{snapshotToRestore.RestoredName}’ 프로필로 복원했습니다.");
+                ChangeLayout(() => store.RestoreSnapshot(snapshotToRestore), $"✓ ‘{snapshotToRestore.RestoredName}’ 프로필로 복원했습니다.");
         }
         catch (Exception error) when (RegistrationError(error))
         {

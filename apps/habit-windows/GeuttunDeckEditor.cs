@@ -1,7 +1,9 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Win32;
 
@@ -108,9 +110,15 @@ internal static partial class GeuttunDeckEditor
         try { apply(); return true; }
         catch (Exception e) when (GeuttunDeckView.ExpectedError(e))
         {
-            error.Text = "! " + GeuttunDeckView.ErrorText(e);
+            ShowValidation(error, "! " + GeuttunDeckView.ErrorText(e));
             return false;
         }
+    }
+
+    private static void ShowValidation(TextBlock error, string message)
+    {
+        error.Text = message;
+        UIElementAutomationPeer.FromElement(error)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     internal static bool PageName(Window owner, string caption, string initial, Action<string> apply, string fieldLabel = "페이지 이름")
@@ -172,7 +180,7 @@ internal static partial class GeuttunDeckEditor
 
     internal enum DraftChoice { Save, Discard, Cancel }
 
-    internal static DraftChoice ConfirmDraft(Window owner, string slot, Style chipStyle)
+    internal static DraftChoice ConfirmDraft(Window owner, string slot, Style chipStyle, bool canSave)
     {
         var window = Dialog(owner, "저장하지 않은 변경", 360, 170);
         var choice = DraftChoice.Cancel;
@@ -182,9 +190,13 @@ internal static partial class GeuttunDeckEditor
             window.DialogResult = true;
         }, secondaryStyle: chipStyle);
         var body = new StackPanel { Margin = new Thickness(14, 8, 14, 10) };
-        body.Children.Add(new TextBlock { Text = $"{slot}의 변경 사항을 저장할까요?", TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(new TextBlock
+        {
+            Text = canSave ? $"{slot}의 변경 사항을 저장할까요?" : $"{slot}의 초안을 유지하려면 취소를 선택하세요.",
+            TextWrapping = TextWrapping.Wrap
+        });
         var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
-        buttons.Children.Add(Pick("저장", DraftChoice.Save));
+        if (canSave) buttons.Children.Add(Pick("저장", DraftChoice.Save));
         buttons.Children.Add(Pick("저장 안 함", DraftChoice.Discard));
         var cancel = Pick("취소", DraftChoice.Cancel);
         cancel.IsCancel = true;
@@ -196,8 +208,16 @@ internal static partial class GeuttunDeckEditor
         return choice;
     }
 
+    private sealed class KeyFieldsScrollViewer : ScrollViewer
+    {
+        protected override void OnMouseWheel(MouseWheelEventArgs e)
+        {
+            if (VerticalScrollBarVisibility != ScrollBarVisibility.Disabled) base.OnMouseWheel(e);
+        }
+    }
+
     internal sealed record KeyForm(FrameworkElement Content, ScrollViewer Scroll, TextBox NameField, Func<bool> HasDraft,
-        Func<bool> SaveDraft, Action RefreshPreview)
+        Func<bool> SaveDraft, Action RefreshPreview, Action<bool> SetSaveAvailable)
     {
         internal void FocusName()
         {
@@ -236,7 +256,7 @@ internal static partial class GeuttunDeckEditor
             body.Children.Add(preview);
         }
         var form = new StackPanel { Margin = new Thickness(0, 0, 4, 6) };
-        var scroll = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        var scroll = new KeyFieldsScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         body.Children.Add(scroll);
         var search = new StackPanel();
@@ -433,9 +453,10 @@ internal static partial class GeuttunDeckEditor
         var baseline = Draft();
         if (initialAction != null) Choose(action, initialAction);
         ShowIcon();
+        Button? clear = null;
         if (original != null)
         {
-            var clear = FormCommand("키 비우기", () =>
+            clear = FormCommand("키 비우기", () =>
             {
                 if (MessageBox.Show(owner, $"‘{original.Title}’ 키를 비울까요?", "키 비우기", MessageBoxButton.YesNo,
                     MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
@@ -451,7 +472,7 @@ internal static partial class GeuttunDeckEditor
             var draft = Draft();
             if (draft.Action == "hotkey" && draft.Target.Length == 0)
             {
-                error.Text = "! 사용할 단축키를 먼저 입력해 주세요.";
+                ShowValidation(error, "! 사용할 단축키를 먼저 입력해 주세요.");
                 return false;
             }
             if (string.IsNullOrWhiteSpace(draft.Title))
@@ -492,6 +513,11 @@ internal static partial class GeuttunDeckEditor
         }
         buttons.SizeChanged += (_, _) => FitButtons();
         FitButtons();
-        return new KeyForm(body, scroll, title, () => Draft() != baseline, SaveDraft, ShowIcon);
+        return new KeyForm(body, scroll, title, () => Draft() != baseline, SaveDraft, ShowIcon, available =>
+        {
+            accept.IsEnabled = available;
+            next.IsEnabled = available && advance != null;
+            if (clear != null) clear.IsEnabled = available;
+        });
     }
 }
