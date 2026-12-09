@@ -45,6 +45,47 @@ internal static partial class PcMiraBoxDevice
         return selected == null ? null : new(model, serial, selected);
     }
 
+    private static Selection? ReadLocalSelection(string root, MiraBoxFamily family)
+    {
+        var configDirectory = Path.Combine(root, "config");
+        var profiles = Path.Combine(root, "profiles");
+        if (!PlainDirectory(root) || !PlainDirectory(profiles)) return null;
+        var configFile = Path.Combine(configDirectory, "StreamDockConfig.ini");
+        var configured = PlainDirectory(configDirectory) && File.Exists(configFile)
+            ? ReadSelection(root, true, family) : null;
+        if (configured != null && PcMiraBoxModel.Identify(configured.Model)?.Family == family) return configured;
+
+        const string serialSuffix = @"\SerialNumber";
+        var config = PlainDirectory(configDirectory) && File.Exists(configFile)
+            ? Encoding.UTF8.GetString(ReadBytes(configFile, 131072)).TrimStart('\uFEFF') : "";
+        var registrations = Section(config, "StreamDockCurrentDevice")
+            .Where(item => item.Key.EndsWith(serialSuffix, StringComparison.OrdinalIgnoreCase))
+            .Select(item => (Model: item.Key[..^serialSuffix.Length], Serial: item.Value))
+            .Where(item => PcMiraBoxModel.Identify(item.Model)?.Family == family)
+            .Distinct().Take(2).ToArray();
+        if (registrations.Length > 1) return configured;
+        if (configured != null && Setting(config, "StreamDockCurrentDevice", configured.Model + serialSuffix) != null) return configured;
+
+        // Stored profiles can outlive Stream Dock's active-device record. Only use an unambiguous device.
+        Selection? saved = null;
+        foreach (var directory in Directory.EnumerateDirectories(profiles, "*.sdProfile").Order(StringComparer.Ordinal).Take(256))
+        {
+            var id = ProfileId(Path.GetFileName(directory));
+            using var manifest = Manifest(directory);
+            if (id == null || manifest == null) continue;
+            var profile = manifest.RootElement;
+            var model = Str(profile, "DeviceUUID");
+            var serial = Str(profile, "DeviceSerialNumber");
+            if (model == null || PcMiraBoxModel.Identify(model)?.Family != family || serial == null ||
+                !Regex.IsMatch(serial, @"\A[A-Za-z0-9_-]{1,80}\z") || CurrentPage(profile, id) == null) continue;
+            if (registrations.Length == 1 && (model, serial) != registrations[0]) continue;
+            var entry = new Selection(model, serial, id);
+            if (saved != null && !saved.SameDevice(entry)) return configured;
+            saved ??= entry;
+        }
+        return saved ?? configured;
+    }
+
     private static bool OwnedProfile(JsonElement profile, Selection device, string id)
     {
         var owner = Str(profile, "DeviceSerialNumber");
@@ -98,7 +139,7 @@ internal static partial class PcMiraBoxDevice
             var index = PcMiraBoxModel.Slot(model.Family, x, y);
             if (index < 0 || !seen.Add(index)) return null;
             var key = model.Family == MiraBoxFamily.N4 && index >= PcMiraBoxModel.N4Keys
-                ? new Key(index, "노브", Str(action.Value, "ActionID") ?? "", Str(action.Value, "UUID") ?? "", null) { UnavailableReason = "physical-only" }
+                ? KnobBinding(index, action.Value, ownedLocal)
                 : Binding(index, action.Value, local, ownedLocal);
             key = key with { BindingHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(action.Value.GetRawText()))) };
             keys.Add(key);
@@ -246,7 +287,7 @@ internal static partial class PcMiraBoxDevice
         var localName = key.Command?.LocalTarget is { } target ? Path.GetFileNameWithoutExtension((target.Folder ?? target.Executable).TrimEnd('\\', '/')) : null;
         var title = DisplayTitle(Str(state, "Title")) ?? DisplayTitle(webTitle) ?? DisplayTitle(localName) ?? DisplayTitle(Str(action, "Name"));
         return new(key.Index, key.Label, title, art, key.Mode, key.UnavailableReason,
-            Animation: animation);
+            Animation: animation, Detail: key.Hotkey?.Name, Knob: key.Knob);
     }
 
     private static string? DisplayTitle(string? value)

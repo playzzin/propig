@@ -5,7 +5,7 @@ import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { Droplet, MapPin, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
-import { ClockFace } from './ClockCalendar';
+import { CalendarPanel, ClockFace } from './ClockCalendar';
 import {
   describeForecast, forecastCacheKey, forecastCities, forecastHour, forecastIsFresh, koreanDate,
   loadForecast, readCachedForecast, startOfKoreanDay, type ForecastCity, type WeatherForecast, type WeatherIcon,
@@ -178,7 +178,6 @@ function WeatherCard({ city, externalLinks, choose, syncMessage }: {
     : now - current.time >= forecastHour ? '마지막 예보' : '현재 시각 예보';
   return (
     <section className={styles.panel} aria-label="시계와 날씨">
-      <h2 className={styles.caption}>시계<span className={styles.weatherInfo}> · 날씨</span></h2>
       <div className={styles.overview}>
         <ClockFace />
         <div className={styles.weatherHead}>
@@ -306,5 +305,10 @@ function CityPreference({ uid, externalLinks }: { uid?: string; externalLinks: b
 export function WeatherPanel({ externalLinks = true }: { externalLinks?: boolean }) {
   const { currentUser } = useAuth();
   const uid = currentUser?.uid;
-  return <CityPreference key={uid ? 'user.' + uid : 'guest'} uid={uid} externalLinks={externalLinks} />;
+  return (
+    <section className={styles.widget} aria-label="시계·날씨·달력">
+      <CityPreference key={uid ? 'user.' + uid : 'guest'} uid={uid} externalLinks={externalLinks} />
+      <CalendarPanel integrated />
+    </section>
+  );
 }

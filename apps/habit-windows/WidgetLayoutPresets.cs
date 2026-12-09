@@ -109,7 +109,7 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
     internal static bool ValidName(string? name) => name is { Length: > 0 and <= MaxNameLength } &&
         name == name.Trim() && !name.Any(char.IsControl);
 
-    private static bool CanApplyWindow(string id) => id != WidgetEntry.RetiredBucketId && !GeuttunDeckRoutes.IsRetired(id) && !WidgetEntry.IsLegacyHabitId(id);
+    private static bool CanApplyWindow(string id) => !WidgetEntry.IsRetiredWidgetId(id) && !GeuttunDeckRoutes.IsRetired(id) && !WidgetEntry.IsLegacyHabitId(id);
 
     internal bool CanApply(string? uid)
     {
@@ -133,12 +133,21 @@ internal sealed record WidgetLayoutPreset(string Name, Dictionary<string, Widget
             try
             {
                 if (item.Deserialize<WidgetLayoutPreset>() is { } preset &&
-                    preset.Windows?.Any(row => row.Key != WidgetEntry.RetiredBucketId && !GeuttunDeckRoutes.IsRetired(row.Key) && row.Value is { HasFiniteNumbers: false }) != true &&
+                    preset.Windows?.Any(row => !WidgetEntry.IsRetiredWidgetId(row.Key) && !GeuttunDeckRoutes.IsRetired(row.Key) && row.Value is { HasFiniteNumbers: false }) != true &&
                     ValidName(preset.Name) && names.Add(preset.Name))
                 {
-                    // Preserve the old keys for older builds. Only the canonical tracker is applied.
+                    // Preserve the old keys for older builds and apply the current window IDs.
                     WidgetEntry.MergeLegacyHabitWindows(preset.Windows, window => window.IsValid);
                     GeuttunDeckRoutes.Migrate(preset.Windows);
+                    if (preset.Windows?.GetValueOrDefault(WidgetEntry.LegacyCalendarId) is { IsValid: true } calendar)
+                        preset.Windows.TryAdd("clock", calendar);
+                    if (preset.Windows != null)
+                    {
+                        var hadWindows = preset.Windows.Count > 0;
+                        foreach (var id in preset.Windows.Keys.Where(WidgetEntry.IsRemovedWidgetId).ToArray())
+                            preset.Windows.Remove(id);
+                        if (hadWindows && preset.Windows.Count == 0 && preset.Name != PreviousName) continue;
+                    }
                     presets.Add(preset);
                 }
             }

@@ -34,8 +34,8 @@ internal sealed partial class GeuttunDeckStore
     internal static IReadOnlyList<string> IconIds { get; } =
         Array.AsReadOnly<string>(["grid", "clock", "star", "folder", "globe", "app", "music", "note", "arrow", "chart"]);
     internal static IReadOnlyDictionary<string, string> WidgetTargets { get; } = WidgetEntry.Listed
-        .Where(entry => entry.Id is "system" or "clock" or "calendar" or "usage" or "calculator" or "memo" or
-            "todo" or "dock" or "market" or "habit-daily" or "bookmarks")
+        .Where(entry => entry.Id is "system" or "clock" or "usage" or "calculator" or "memo-workspace" or
+            "todo-planner" or "market" or "habit-daily" or "bookmarks")
         .ToDictionary(entry => entry.Id, entry => entry.Label, StringComparer.Ordinal);
 
     private const string Changed = "페이지나 키가 변경되었습니다. 현재 배치에서 다시 선택해 주세요.";
@@ -119,16 +119,16 @@ internal sealed partial class GeuttunDeckStore
 
     internal bool TakeSnapshotWarning() => snapshots.TakeWarning();
 
-    private static bool ValidName(string? name) => name is { Length: <= PageNameLimit } && PcDockLayout.ValidLabel(name);
+    private static bool ValidName(string? name) => name is { Length: <= PageNameLimit } && GeuttunDeckTargets.ValidLabel(name);
     private bool ValidKey(GeuttunDeckKey? key)
     {
-        if (key == null || !PcDockLayout.ValidLabel(key.Title) || !IconIds.Contains(key.Icon) ||
+        if (key == null || !GeuttunDeckTargets.ValidLabel(key.Title) || !IconIds.Contains(key.Icon) ||
             key.Color is not { Length: 7 } || key.Color[0] != '#' || !key.Color.Skip(1).All(char.IsAsciiHexDigit) ||
             key.Image != null && !GeuttunDeckArtwork.IsThumbnail(key.Image) || key.Target == null) return false;
         return key.Action switch
         {
-            "widget" => WidgetTargets.ContainsKey(key.Target),
-            "web" => PcDockLayout.CanAdd("web", key.Target),
+            "widget" => WidgetEntry.CurrentId(key.Target) is { } widget && WidgetTargets.ContainsKey(widget),
+            "web" => GeuttunDeckTargets.CanAdd("web", key.Target),
             "app" => LocalPathShape(key.Target) && (Path.GetExtension(key.Target).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
                 Path.GetExtension(key.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase)),
             "none" or "layouts" => key.Target.Length == 0,

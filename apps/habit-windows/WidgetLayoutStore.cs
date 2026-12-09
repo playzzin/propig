@@ -78,6 +78,8 @@ internal sealed class DesktopLayout : WidgetSelection
     public Dictionary<string, WindowsControlState>? RemoteControls { get; set; }
     internal string? PlacementOwner { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CombinedClockLayout { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OfferStarterLayout { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     // Migration source for the earlier candidate. Older v1 desktop builds can rewrite it.
@@ -144,6 +146,55 @@ internal sealed class DesktopLayout : WidgetSelection
             foreach (var owned in RemotePlacements.Values) GeuttunDeckRoutes.Migrate(owned);
     }
 
+    internal void MergeLegacyClockLayout()
+    {
+        OpenCurrentWidget(GuestWidgets);
+        foreach (var saved in OpenWidgets?.Values ?? Enumerable.Empty<HashSet<string>>())
+            OpenCurrentWidget(saved);
+        if (CombinedClockLayout) return;
+
+        CombineClockPlacement(Placements);
+        if (RemotePlacements != null)
+            foreach (var owned in RemotePlacements.Values) CombineClockPlacement(owned);
+        CombinedClockLayout = true;
+
+        static void OpenCurrentWidget(HashSet<string>? saved)
+        {
+            if (saved?.Remove(WidgetEntry.LegacyCalendarId) == true) saved.Add("clock");
+        }
+    }
+
+    internal bool RemoveRetiredWindows()
+    {
+        var changed = GuestWidgets.RemoveWhere(WidgetEntry.IsRemovedWidgetId) != 0;
+        foreach (var saved in OpenWidgets.Values)
+            changed |= saved?.RemoveWhere(WidgetEntry.IsRemovedWidgetId) > 0;
+        foreach (var placements in new[] { Placements }.Concat(RemotePlacements?.Values ?? Enumerable.Empty<Dictionary<string, DesktopWidgetPlacement>>()))
+            foreach (var id in placements.Keys.Where(WidgetEntry.IsRemovedWidgetId).ToArray())
+                changed |= placements.Remove(id);
+        return changed;
+    }
+
+    private static void CombineClockPlacement(Dictionary<string, DesktopWidgetPlacement> items)
+    {
+        var calendar = items.GetValueOrDefault(WidgetEntry.LegacyCalendarId);
+        if (items.GetValueOrDefault("clock") is not { } clock)
+        {
+            if (calendar != null) items["clock"] = JsonSerializer.SerializeToElement(calendar).Deserialize<DesktopWidgetPlacement>()!;
+            return;
+        }
+        if (calendar != null)
+            foreach (var part in new[] { "weekends", "adjacent-dates" })
+                if (!calendar.IsVisible(part)) clock.SetVisible(part, false);
+
+        if (clock.Window?.LockPosition == true || clock.ControlAbsolute != null ||
+            clock.Width is not double width || clock.Height is not double height) return;
+        // The old size buttons made windows just tall enough for the forecast. Keep custom bounds.
+        (double Width, double Height)[] previousSizes = [(400, 282), (560, 292), (712, 304)];
+        var preset = Array.FindIndex(previousSizes, size => Math.Abs(size.Width - width) <= 1 && Math.Abs(size.Height - height) <= 1);
+        if (preset >= 0) clock.Height = WidgetPresentation.Sizes(WidgetEntry.ForSurface(DesktopSurface.Clock))[preset].Size.Height;
+    }
+
     internal DesktopWidgetPlacement Placement(string id)
     {
         var placement = FindPlacement(id);
@@ -192,6 +243,8 @@ internal sealed class DesktopLayout : WidgetSelection
             layout.Placements.TryAdd("geuttun-n4", retired);
         if (old.DesktopWidgets?.GetValueOrDefault(DesktopSurface.MiraBoxN4) is {} oldRetired)
             layout.Placements.TryAdd("mirabox-n4", oldRetired);
+        if (old.DesktopWidgets?.GetValueOrDefault(DesktopSurface.Calendar) is { } calendar)
+            layout.Placements[WidgetEntry.LegacyCalendarId] = calendar;
         foreach (var pair in GeuttunDeckRoutes.Legacy)
             if (old.DesktopWidgets?.GetValueOrDefault(pair.OldSurface) is { } placement)
                 layout.Placements.TryAdd(pair.Current, placement);
@@ -264,8 +317,9 @@ internal sealed partial class WidgetLayoutStore
             {
                 stored.PlacementOwner = PlacementOwner;
                 stored.MergeLegacyHabitLayout();
+                stored.MergeLegacyClockLayout();
                 stored.MigrateDecks();
-                return stored;
+                if (!stored.RemoveRetiredWindows()) return stored;
             }
         }
         var document = state.ReadOrUpdate(Import, value =>
@@ -275,7 +329,9 @@ internal sealed partial class WidgetLayoutStore
                 value.Layouts[identity] = layout = previousLayout.ReadOrUpdate(() => DesktopLayout.FromLegacy(value.Preferences), replaceInvalid: true);
             layout.PlacementOwner = PlacementOwner;
             layout.MergeLegacyHabitLayout();
+            layout.MergeLegacyClockLayout();
             layout.MigrateDecks();
+            layout.RemoveRetiredWindows();
             change?.Invoke(layout);
             if (layout.OfferStarterLayout && (layout.GuestWidgets.Count != 0 || layout.OpenWidgets.Count != 0 || layout.OpenMemos.Count != 0))
                 layout.OfferStarterLayout = false;

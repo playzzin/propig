@@ -12,7 +12,7 @@ enum class WidgetKind(val id: String, val scope: String, val title: String) {
     TODO("todo", "todo", "오늘 할 일"),
     MEMO("memo", "memo", "고정 메모"),
     SUMMARY("summary", "summary", "오늘 요약"),
-    CLOCK("clock", "weather", "시계·날씨"),
+    CLOCK("clock", "weather", "시계·날씨·달력"),
     MARKET("market", "market", "관심 종목");
 
     /** Data scopes this widget reads. The summary is computed from the to-do and habit data. */

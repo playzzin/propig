@@ -79,7 +79,7 @@ function WidgetSet() {
         <Meter label="이번 주 달성률" value={Math.round((habitCount / 7) * 100)} />
       </Widget>
 
-      <Widget title="시계·날씨" footer={<span>서울 · 10분 전 갱신</span>}>
+      <Widget title="시계·날씨·달력" footer={<span>서울 · 10분 전 갱신</span>}>
         <p className={styles.clockTime}>09:41</p>
         <p className={styles.clockDate}>12월 2일 수요일</p>
         <p className={styles.weather}>

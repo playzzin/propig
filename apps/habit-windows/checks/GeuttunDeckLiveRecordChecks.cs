@@ -23,6 +23,9 @@ internal static class GeuttunDeckLiveRecordChecks
             "AI usage keys show the tightest 5-hour limit and never an invalid value.");
         Check(GeuttunDeckLiveFace.Supports(new("습관", "widget", "habit-daily", "#000000", "star")) &&
             GeuttunDeckLiveFace.Supports(new("할 일", "widget", "todo", "#000000", "star")) &&
+            GeuttunDeckLiveFace.Supports(new("할 일", "widget", "todo-planner", "#000000", "star")) &&
+            GeuttunDeckLiveFace.LiveTarget("todo-planner") == "todo" &&
+            !GeuttunDeckLiveFace.Supports(new("메모", "widget", "memo-workspace", "#000000", "note")) &&
             GeuttunDeckLiveFace.Supports(new("AI", "widget", "usage", "#000000", "star")) &&
             !GeuttunDeckLiveFace.Supports(new("AI", "widget", "usage", "#000000", "star", "data:image/png;base64,AA==")) &&
             !GeuttunDeckLiveFace.Supports(new("메모", "widget", "memo", "#000000", "note")),

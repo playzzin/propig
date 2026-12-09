@@ -59,7 +59,7 @@ internal static class GeuttunDeckDropTargets
         while (elements.MoveNext())
         {
             var element = elements.GetTextElement();
-            if (text.Length + element.Length > PcDockLayout.LabelLimit) break;
+            if (text.Length + element.Length > GeuttunDeckTargets.LabelLimit) break;
             if (element.EnumerateRunes().Any(r => Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format or
                 UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)) continue;
             text.Append(element);
@@ -73,7 +73,7 @@ internal static class GeuttunDeckDropTargets
     internal static Uri? Web(string value) => value is { Length: > 0 and <= 2048 } && !value.Contains('\\') &&
         !value.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) &&
         (value.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) &&
-        PcDockLayout.CanAdd("web", value) && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.AbsoluteUri.Length <= 2048 ? uri : null;
+        GeuttunDeckTargets.CanAdd("web", value) && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.AbsoluteUri.Length <= 2048 ? uri : null;
 
     // Pure shape checks are suitable for reading saved layouts when a drive is absent. No file, registry or network access.
     internal static bool IsFileShape(string path) => IsLocalShape(path) && (Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase) || IsDocumentShape(path));

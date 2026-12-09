@@ -21,7 +21,7 @@ internal sealed class GeuttunDeckLauncher(WindowsLaunchMonitor? monitors = null,
         .Select(screen => new GeuttunDeckDisplay(screen.Id, screen.Label, screen.Primary)).ToArray();
 
     internal static bool CanUseTarget(string action, string target) => action == "web"
-        ? PcDockLayout.CanAdd("web", target)
+        ? GeuttunDeckTargets.CanAdd("web", target)
         : Resolve(action, target) != null;
 
     private static WindowsLaunchTarget? Resolve(string action, string path) =>
@@ -49,7 +49,7 @@ internal sealed class GeuttunDeckLauncher(WindowsLaunchMonitor? monitors = null,
             ProcessStartInfo request;
             string kind;
             WindowsLaunchTarget? local = null;
-            if (key.Action == "web" && PcDockLayout.CanAdd("web", key.Target))
+            if (key.Action == "web" && GeuttunDeckTargets.CanAdd("web", key.Target))
             {
                 request = new(new Uri(key.Target).AbsoluteUri) { UseShellExecute = true };
                 kind = "웹";

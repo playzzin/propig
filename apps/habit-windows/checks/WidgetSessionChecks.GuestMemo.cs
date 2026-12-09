@@ -68,7 +68,7 @@ internal static partial class WidgetSessionChecks
         }
 
         controller.ActivatePanel("memo");
-        var list = app.Windows.OfType<ProPigWindow>().Single(window => window.SurfaceName == "빠른 메모");
+        var list = app.Windows.OfType<ProPigWindow>().Single(window => window.SurfaceName == "메모장 전체 보기");
         await WaitFor(() => Memo(list).IsReady, "The WPF memo launcher must open from the catalog.");
         Click(Visuals<Button>(list).Single(button => Equals(button.Content, "새 메모")));
         var original = Notes().Single();
@@ -313,7 +313,7 @@ internal static partial class WidgetSessionChecks
 
         Check(ids.All(id => FindGuestMemoWindow(app, id) == null), "No detached memo should be active at startup in this phase.");
         controller.ActivatePanel("memo");
-        var launcher = app.Windows.OfType<ProPigWindow>().Single(window => window.SurfaceName == "빠른 메모");
+        var launcher = app.Windows.OfType<ProPigWindow>().Single(window => window.SurfaceName == "메모장 전체 보기");
         Button[] Rows(string id)
         {
             launcher.UpdateLayout();
