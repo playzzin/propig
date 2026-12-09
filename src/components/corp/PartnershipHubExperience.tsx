@@ -8,6 +8,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   CircleAlert,
   CircleDollarSign,
   ClipboardCheck,
@@ -36,10 +37,10 @@ import {
   Target,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { CORP_PAGE_DEFINITIONS } from '@/constants/corpPages';
-import { PartnershipInquiryComposer } from './PartnershipInquiryComposer';
 import { PartnershipStoryHero } from './PartnershipStoryHero';
+import { findProductById } from './productCatalogData';
 import {
   AdvertisingScene,
   BriefCta,
@@ -55,10 +56,11 @@ import {
   ChapterIntro,
   ChapterLabel,
   ChapterLead,
-  ChapterNav,
-  ChapterNavButton,
-  ChapterNavInner,
   ChapterTitle,
+  TypeAccordion,
+  TypeButton,
+  TypeItem,
+  TypePanel,
   ChemistryCopy,
   ChemistryPanel,
   ChemistryQuestion,
@@ -437,13 +439,14 @@ function getChapterIndex(chapterId: PartnershipChapterId): number {
   return CHAPTERS.findIndex((chapter) => chapter.id === chapterId);
 }
 
-function getPartnershipMailto(chapterId: PartnershipChapterId): string {
+function getPartnershipMailto(chapterId: PartnershipChapterId, productName?: string): string {
   const chapter = CHAPTERS.find((item) => item.id === chapterId) ?? CHAPTERS[0];
-  const subject = `[PRO PIG 제휴] ${chapter.label} 문의`;
+  const subject = `[PRO PIG 제휴] ${productName || chapter.label} 문의`;
   const body = [
     '안녕하세요. PRO PIG 제휴 페이지를 보고 연락드립니다.',
     '',
     `관심 있는 제휴: ${chapter.label}`,
+    ...(productName ? [`관심 제품·서비스: ${productName}`] : []),
     '1. 저희는 누구인가요?',
     '2. 함께 해결하고 싶은 문제는 무엇인가요?',
     '3. 기대하는 결과는 무엇인가요?',
@@ -473,7 +476,7 @@ function getGeneralPartnershipMailto(): string {
   return `mailto:support@propig.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
-function PartnershipBriefBoard({ chapterId }: { chapterId: PartnershipChapterId }) {
+function PartnershipBriefBoard({ chapterId, productName }: { chapterId: PartnershipChapterId; productName?: string }) {
   const brief = PARTNERSHIP_BRIEFS[chapterId];
   const chapter = CHAPTERS.find((item) => item.id === chapterId) ?? CHAPTERS[0];
   const titleId = `partnership-${chapterId}-brief-title`;
@@ -486,7 +489,7 @@ function PartnershipBriefBoard({ chapterId }: { chapterId: PartnershipChapterId 
           <h3 id={titleId}>{brief.title}</h3>
           <p>{brief.description}</p>
         </div>
-        <BriefCta href={getPartnershipMailto(chapterId)}>
+        <BriefCta href={getPartnershipMailto(chapterId, productName)}>
           <Send size={17} aria-hidden="true" />{brief.ctaLabel}<ArrowRight size={16} aria-hidden="true" />
         </BriefCta>
       </BriefHeader>
@@ -517,12 +520,67 @@ function PartnershipBriefBoard({ chapterId }: { chapterId: PartnershipChapterId 
   );
 }
 
+/** 사업·광고·투자·후원: 큰 박스 버튼을 누르면 내용이 펼쳐지는 아코디언 */
+function PartnershipTypeItem({
+  chapter,
+  open,
+  onToggle,
+  children,
+}: {
+  chapter: ChapterDefinition;
+  open: boolean;
+  onToggle: (chapterId: PartnershipChapterId) => void;
+  children: ReactNode;
+}) {
+  const Icon = chapter.icon;
+  const buttonId = `partnership-type-button-${chapter.id}`;
+  const panelId = `partnership-type-panel-${chapter.id}`;
+  return (
+    <TypeItem id={`partnership-type-${chapter.id}`} $accent={chapter.accent} data-open={open}>
+      <h2>
+        <TypeButton type="button" id={buttonId} aria-expanded={open} aria-controls={panelId} onClick={() => onToggle(chapter.id)}>
+          <span className="type-number">{chapter.number}</span>
+          <span className="type-icon"><Icon size={28} aria-hidden="true" /></span>
+          <span className="type-copy">
+            <small>{chapter.eyebrow}</small>
+            <strong>{chapter.label} 제휴</strong>
+            <em>{chapter.title}</em>
+            <span>{chapter.summary}</span>
+          </span>
+          <span className="type-toggle"><span>{open ? '접기' : '자세히 보기'}</span><ChevronDown size={26} aria-hidden="true" /></span>
+        </TypeButton>
+      </h2>
+      <TypePanel id={panelId} role="region" aria-labelledby={buttonId} data-open={open} inert={!open || undefined}>
+        <div>{children}</div>
+      </TypePanel>
+    </TypeItem>
+  );
+}
+
 export function PartnershipHubExperience({ initialChapter = 'business' }: PartnershipHubExperienceProps) {
   const pageRef = useRef<HTMLElement | null>(null);
   const initialScrollCompleteRef = useRef(false);
-  const [activeChapter, setActiveChapter] = useState<PartnershipChapterId>(initialChapter);
+  const [openChapter, setOpenChapter] = useState<PartnershipChapterId | null>(
+    // 기본 주소(사업)로 들어오면 네 상자를 모두 접어 두고, 광고·투자·후원 주소로 들어오면 그 상자만 펼친다
+    initialChapter === 'business' ? null : initialChapter,
+  );
   const [activeBusinessModelId, setActiveBusinessModelId] = useState(BUSINESS_MODELS[0].id);
   const [chemistryChecks, setChemistryChecks] = useState<Set<string>>(() => new Set());
+  const [productId, setProductId] = useState('');
+  const productName = findProductById(productId)?.name;
+  const contactHref = productName
+    ? getPartnershipMailto(openChapter ?? initialChapter, productName)
+    : getGeneralPartnershipMailto();
+
+  useEffect(() => {
+    const readProduct = () => setProductId(new URLSearchParams(window.location.search).get('product') ?? '');
+    const frame = window.requestAnimationFrame(readProduct);
+    window.addEventListener('popstate', readProduct);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('popstate', readProduct);
+    };
+  }, [initialChapter]);
 
   const activeBusinessModel =
     BUSINESS_MODELS.find((model) => model.id === activeBusinessModelId) ?? BUSINESS_MODELS[0];
@@ -530,22 +588,31 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
   const chemistryResult = CHEMISTRY_RESULTS[chemistryChecks.size];
 
   const scrollToChapter = useCallback((chapterId: PartnershipChapterId, smooth = true) => {
-    const target = document.getElementById(`partnership-${chapterId}`);
+    const target = document.getElementById(`partnership-type-${chapterId}`);
     if (!target) return;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     target.scrollIntoView({ behavior: smooth && !reducedMotion ? 'smooth' : 'auto', block: 'start' });
-    setActiveChapter(chapterId);
   }, []);
 
+  const toggleChapter = useCallback((chapterId: PartnershipChapterId) => {
+    const opening = openChapter !== chapterId;
+    setOpenChapter(opening ? chapterId : null);
+    if (!opening) return;
+    const route = CHAPTERS.find((chapter) => chapter.id === chapterId)?.route;
+    if (route) window.history.replaceState(window.history.state, '', `${route}${window.location.search}`);
+    // 위에서 열려 있던 항목이 접히는 동안 화면이 밀리므로, 접힘이 끝난 뒤 연 항목 머리로 맞춘다
+    window.setTimeout(() => scrollToChapter(chapterId), 480);
+  }, [openChapter, scrollToChapter]);
+
   const scrollToInquiry = useCallback(() => {
-    const target = document.getElementById('partnership-inquiry');
+    const target = document.getElementById('partnership-types');
     if (!target) return;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
     window.requestAnimationFrame(() => {
-      document.getElementById('partnership-organization')?.focus({ preventScroll: true });
+      document.getElementById(`partnership-type-button-${openChapter ?? 'business'}`)?.focus({ preventScroll: true });
     });
-  }, []);
+  }, [openChapter]);
 
   useEffect(() => {
     const root = pageRef.current;
@@ -580,29 +647,6 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
       observer.disconnect();
       root.removeAttribute('data-motion-ready');
     };
-  }, []);
-
-  useEffect(() => {
-    const root = pageRef.current;
-    if (!root || !('IntersectionObserver' in window)) return;
-
-    const chapters = CHAPTERS.map((chapter) =>
-      document.getElementById(`partnership-${chapter.id}`),
-    ).filter((chapter): chapter is HTMLElement => Boolean(chapter));
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((left, right) => right.intersectionRatio - left.intersectionRatio)[0];
-        const chapterId = visible?.target.getAttribute('data-chapter') as PartnershipChapterId | null;
-        if (chapterId) setActiveChapter(chapterId);
-      },
-      { root, rootMargin: '-18% 0px -62% 0px', threshold: [0.05, 0.2, 0.45] },
-    );
-
-    chapters.forEach((chapter) => observer.observe(chapter));
-    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
@@ -641,12 +685,13 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
 
   return (
     <Page ref={pageRef} id="content-area" aria-labelledby="partnership-hub-title" data-partnership-hub>
-      <SkipLink href="#partnership-inquiry">제휴 문의 작성으로 건너뛰기</SkipLink>
+      <SkipLink href="#partnership-types">제휴 유형으로 건너뛰기</SkipLink>
       <PageInner>
         <PartnershipStoryHero
           initialChapter={initialChapter}
           onInquiry={scrollToInquiry}
-          mailHref={getGeneralPartnershipMailto()}
+          mailHref={contactHref}
+          productName={productName}
         />
 
         <HeroMarquee aria-label="제휴 원칙">
@@ -656,29 +701,9 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
           <span>후원은 같이 계속할 방법</span>
         </HeroMarquee>
 
-        <PartnershipInquiryComposer initialChapter={initialChapter} />
+        <TypeAccordion id="partnership-types" aria-label="제휴 유형">
 
-        <ChapterNav aria-label="제휴 유형 바로가기">
-          <ChapterNavInner>
-            {CHAPTERS.map((chapter) => {
-              const Icon = chapter.icon;
-              const isActive = activeChapter === chapter.id;
-              return (
-                <ChapterNavButton
-                  key={chapter.id}
-                  id={`partnership-nav-${chapter.id}`}
-                  href={chapter.route}
-                  $accent={chapter.accent}
-                  $active={isActive}
-                  aria-current={initialChapter === chapter.id ? 'page' : undefined}
-                >
-                  <span>{chapter.number}</span><Icon size={18} aria-hidden="true" /><strong>{chapter.label}</strong>
-                </ChapterNavButton>
-              );
-            })}
-          </ChapterNavInner>
-        </ChapterNav>
-
+        <PartnershipTypeItem chapter={CHAPTERS[0]!} open={openChapter === 'business'} onToggle={toggleChapter}>
         <Chapter
           id="partnership-business"
           data-chapter="business"
@@ -699,7 +724,7 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
             <small>첫 만남부터 “시너지”를 세 번 이상 말하면 조금 긴장합니다.</small>
           </StoryAside>
 
-          <PartnershipBriefBoard chapterId="business" />
+          <PartnershipBriefBoard chapterId="business" productName={productName} />
 
           <BusinessLab>
             <BusinessTabs role="tablist" aria-label="사업 제휴 방식">
@@ -747,7 +772,9 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
             </BusinessPanel>
           </BusinessLab>
         </Chapter>
+        </PartnershipTypeItem>
 
+        <PartnershipTypeItem chapter={CHAPTERS[1]!} open={openChapter === 'advertising'} onToggle={toggleChapter}>
         <Chapter
           id="partnership-advertising"
           data-chapter="advertising"
@@ -761,7 +788,7 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
             <ChapterLead>사람은 광고를 보기 위해 하루를 시작하지 않습니다. 그래서 끼어드는 광고보다 기억하고 싶은 이야기, 친구에게 한 번쯤 말하고 싶은 장면을 만듭니다.</ChapterLead>
           </ChapterIntro>
 
-          <PartnershipBriefBoard chapterId="advertising" />
+          <PartnershipBriefBoard chapterId="advertising" productName={productName} />
 
           <AdvertisingScene>
             <HumanBrief>
@@ -794,7 +821,9 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
             ))}
           </JourneyRail>
         </Chapter>
+        </PartnershipTypeItem>
 
+        <PartnershipTypeItem chapter={CHAPTERS[2]!} open={openChapter === 'investment'} onToggle={toggleChapter}>
         <Chapter
           id="partnership-investment"
           data-chapter="investment"
@@ -808,7 +837,7 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
             <ChapterLead>투자는 통장에 찍히는 숫자보다 오래 남는 관계입니다. 박수만 보내는 분보다 나쁜 소식에도 더 좋은 질문으로 다음 결정을 함께 만드는 파트너를 기다립니다.</ChapterLead>
           </ChapterIntro>
 
-          <PartnershipBriefBoard chapterId="investment" />
+          <PartnershipBriefBoard chapterId="investment" productName={productName} />
 
           <InvestmentLetter>
             <LetterMark><HeartHandshake size={31} aria-hidden="true" /></LetterMark>
@@ -830,7 +859,9 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
             {INVESTMENT_DAYS.map(([day, title, body]) => <DayStep key={day}><span>{day}</span><h3>{title}</h3><p>{body}</p></DayStep>)}
           </HundredDays>
         </Chapter>
+        </PartnershipTypeItem>
 
+        <PartnershipTypeItem chapter={CHAPTERS[3]!} open={openChapter === 'sponsorship'} onToggle={toggleChapter}>
         <Chapter
           id="partnership-sponsorship"
           data-chapter="sponsorship"
@@ -844,7 +875,7 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
             <ChapterLead>운영자가 밥 먹고, 월세 내고, 커피 마시며 서비스를 계속 만지는 데 보탭니다. 투명성은 높이고 품격은 일부러 조금 낮춘 솔직한 후원 안내입니다.</ChapterLead>
           </ChapterIntro>
 
-          <PartnershipBriefBoard chapterId="sponsorship" />
+          <PartnershipBriefBoard chapterId="sponsorship" productName={productName} />
 
           <SponsorshipScene>
             <Receipt aria-label="후원금 사용 영수증">
@@ -867,6 +898,8 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
             {SUPPORT_LOOP.map(([number, title, body]) => <LoopStep key={number}><span>{number}</span><div><h3>{title}</h3><p>{body}</p></div><ArrowRight size={18} aria-hidden="true" /></LoopStep>)}
           </LoopRail>
         </Chapter>
+        </PartnershipTypeItem>
+        </TypeAccordion>
 
         <ChemistrySection aria-labelledby="partnership-chemistry-title" data-reveal>
           <ChemistryCopy>
@@ -962,7 +995,7 @@ export function PartnershipHubExperience({ initialChapter = 'business' }: Partne
             <p>“예산은 작지만 같이 웃을 일을 만들고 싶어요.” “아직 숫자는 작지만 오래 풀고 싶은 문제가 있어요.” 같은 솔직한 이야기부터 환영합니다.</p>
           </FinalCopy>
           <div>
-            <ContactButton href={getGeneralPartnershipMailto()}><Mail size={20} aria-hidden="true" /><span><small>다섯 줄 질문이 자동으로 준비됩니다</small><strong>우리 이야기 시작하기</strong></span><ArrowRight size={20} aria-hidden="true" /></ContactButton>
+            <ContactButton href={contactHref}><Mail size={20} aria-hidden="true" /><span><small>다섯 줄 질문이 자동으로 준비됩니다</small><strong>우리 이야기 시작하기</strong></span><ArrowRight size={20} aria-hidden="true" /></ContactButton>
             <p><Gift size={16} aria-hidden="true" />사업·광고·투자·후원 중 이름을 못 정했어도 괜찮습니다.</p>
           </div>
         </FinalSection>

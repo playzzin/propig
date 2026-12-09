@@ -11,6 +11,7 @@ const { chromium } = require('playwright-core');
 const baseUrl = process.env.PARTNERSHIP_URL || process.env.BASE_URL || 'http://127.0.0.1:3002';
 const partnershipPath = '/corp/partnership/business';
 const catalogProductIds = {
+  iot: ['iot-deskterior-setup', 'iot-smart-dashboard', 'iot-routine-automation', 'iot-energy-security'],
   'web-app': [
     'web-product-starter', 'web-mobile-app', 'web-iot-sensor', 'web-data-pipeline',
     'web-operations-dashboard', 'web-customer-portal', 'web-ai-assistant',
@@ -61,13 +62,11 @@ async function readSupportMail(link) {
 async function verifyProductContext(page, inquiryPath, productName) {
   const response = await page.goto(new URL(inquiryPath, baseUrl).href, { waitUntil: 'domcontentloaded' });
   assert.equal(response?.status(), 200, inquiryPath);
-  const composer = page.locator('[data-inquiry-ready="true"]:visible');
-  const context = composer.getByRole('status').filter({ hasText: '제품소개에서 이어온 상담' });
-  assert.equal(await context.locator('strong').innerText(), productName, inquiryPath);
-  const mail = await readSupportMail(composer.getByRole('link', { name: /작성한 내용으로 메일 열기/ }));
+  const contact = page.getByRole('link', { name: `${productName} 문의`, exact: true });
+  const mail = await readSupportMail(contact);
   assert.equal(mail.get('subject'), `[PRO PIG 제휴] ${productName} 문의`);
   assert.ok(mail.get('body')?.includes(`관심 제품·서비스: ${productName}`));
-  return composer;
+  return contact;
 }
 
 async function verifyCatalogRoutes(catalogPage, inquiryPage, mobile) {
@@ -128,33 +127,35 @@ async function verifyViewport(browser, viewport) {
   });
 
   const productId = 'partner-onboarding';
-  const composer = await verifyProductContext(page, `${partnershipPath}?product=${productId}`, creEditorNames[productId]);
-  assert.equal(await page.getByRole('link', { name: '제휴 문의 작성으로 건너뛰기' }).getAttribute('href'), '#partnership-inquiry');
-  assert.equal(await page.locator('#partnership-nav-advertising').getAttribute('href'), '/corp/partnership/advertising');
-  assert.equal(await page.locator('#partnership-nav-business').getAttribute('aria-current'), 'page');
+  const contact = await verifyProductContext(page, `${partnershipPath}?product=${productId}`, creEditorNames[productId]);
+  assert.equal(await page.getByRole('link', { name: '제휴 유형으로 건너뛰기' }).getAttribute('href'), '#partnership-types');
+  assert.equal(await page.locator('#partnership-inquiry').count(), 0);
+  const accordion = page.locator('#partnership-types');
+  const chapters = ['business', 'advertising', 'investment', 'sponsorship'];
+  const triggers = accordion.locator('button[id^="partnership-type-button-"]');
+  assert.deepEqual(await triggers.evaluateAll(buttons => buttons.map(button => button.id)),
+    chapters.map(chapter => `partnership-type-button-${chapter}`));
+  assert.equal(await triggers.and(page.locator('[aria-expanded="false"]')).count(), chapters.length);
 
-  const heroAction = page.getByRole('button', { name: '제휴 브리프 5분 작성' });
-  await heroAction.click();
-  await page.waitForFunction(() => document.activeElement?.id === 'partnership-organization');
+  await page.getByRole('button', { name: '제휴 유형 살펴보기', exact: true }).first().click();
+  await page.waitForFunction(() => document.activeElement?.id === 'partnership-type-button-business');
 
-  await page.locator('#partnership-organization').fill('테스트 파트너 팀');
-  await page.locator('#partnership-contact').fill('담당자 test@example.com');
-  await page.locator('#partnership-problem').fill('반복되는 파트너 온보딩 업무를 줄이고 싶습니다.');
-  await page.locator('#partnership-outcome').fill('파트너가 같은 운영 기준으로 일하게 만들고 싶습니다.');
-  await page.locator('#partnership-timing').fill('다음 분기, 예산은 협의가 필요합니다.');
-  await page.locator('#partnership-resources').fill('기존 운영 문서와 담당 인력');
-
-  await assert.doesNotReject(() => composer.getByText('5 / 5 준비', { exact: true }).waitFor({ state: 'visible' }));
-  const mailLink = composer.getByRole('link', { name: /작성한 내용으로 메일 열기/ });
-  const mail = await readSupportMail(mailLink);
-  assert.ok(mail.get('body')?.includes(`관심 제품·서비스: ${creEditorNames[productId]}`));
-  assert.match(mail.get('body') ?? '', /테스트 파트너 팀/);
-  assert.match(mail.get('body') ?? '', /반복되는 파트너 온보딩 업무/);
-
-  await composer.getByRole('button', { name: '광고 제휴' }).click();
-  assert.equal(await composer.getByRole('button', { name: '광고 제휴' }).getAttribute('aria-pressed'), 'true');
-  const advertisingMail = await readSupportMail(mailLink);
-  assert.match(advertisingMail.get('body') ?? '', /관심 있는 제휴: 광고 제휴/);
+  for (const chapter of chapters) {
+    const trigger = accordion.locator(`#partnership-type-button-${chapter}`);
+    await trigger.click();
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+    assert.equal(await triggers.and(page.locator('[aria-expanded="true"]')).count(), 1);
+    const panelId = `partnership-type-panel-${chapter}`;
+    assert.equal(await trigger.getAttribute('aria-controls'), panelId);
+    assert.equal(await accordion.locator(`#${panelId}`).getAttribute('inert'), null);
+    assert.equal(new URL(page.url()).pathname, `/corp/partnership/${chapter}`);
+    assert.equal(new URL(page.url()).searchParams.get('product'), productId);
+  }
+  const sponsorshipMail = await readSupportMail(contact);
+  assert.match(sponsorshipMail.get('body') ?? '', /관심 있는 제휴: 후원/);
+  assert.ok(sponsorshipMail.get('body')?.includes(`관심 제품·서비스: ${creEditorNames[productId]}`));
+  await accordion.locator('#partnership-type-button-sponsorship').click();
+  assert.equal(await triggers.and(page.locator('[aria-expanded="true"]')).count(), 0);
 
   const dimensions = await page.evaluate(() => ({
     viewport: window.innerWidth,
@@ -174,7 +175,7 @@ async function verifyViewport(browser, viewport) {
   if (process.env.PARTNERSHIP_SCREENSHOT_DIR) {
     const screenshotDirectory = path.resolve(process.env.PARTNERSHIP_SCREENSHOT_DIR);
     await mkdir(screenshotDirectory, { recursive: true });
-    await composer.scrollIntoViewIfNeeded();
+    await accordion.scrollIntoViewIfNeeded();
     await page.screenshot({
       path: path.join(screenshotDirectory, `partnership-inquiry-${viewport.width}.png`),
       fullPage: false,
@@ -185,7 +186,7 @@ async function verifyViewport(browser, viewport) {
   const productRoutes = await verifyCatalogRoutes(catalogPage, page, mobile);
   assert.deepEqual(errors, [], `Browser errors: ${errors.join('\n')}`);
   await context.close();
-  return { viewport, productRoutes, productContext: true, briefReady: true, overflow: false };
+  return { viewport, productRoutes, productContext: true, accordion: true, overflow: false };
 }
 
 const response = await fetch(new URL(partnershipPath, baseUrl), { signal: AbortSignal.timeout(10_000) });

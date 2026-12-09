@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Code2,
   Film,
+  House,
   ShieldCheck,
   ShoppingBag,
   Target,
@@ -27,6 +28,7 @@ const CATEGORY_ICONS: Record<ProductCategoryId, LucideIcon> = {
   automation: Workflow,
   media: Film,
   partner: ShoppingBag,
+  iot: House,
 };
 
 const TOTAL_PRODUCT_COUNT = PRODUCT_CATEGORIES.reduce((total, category) => total + category.products.length, 0);
@@ -600,9 +602,13 @@ const ActiveCategoryMark = styled.div<{ $accent: string }>`
 const CategoryTabs = styled.div`
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
   margin-top: 26px;
+
+  @media (max-width: 1100px) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 
   @media (max-width: 840px) {
     grid-template-columns: repeat(2, minmax(0, 1fr));

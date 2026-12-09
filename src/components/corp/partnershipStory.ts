@@ -91,7 +91,7 @@ export const PARTNERSHIP_STORY: readonly PartnershipStoryChapter[] = [
     frames: [
       { reaction: '후원… 부탁드립니다 ㅠㅠ', caption: '호소', alt: '작은 방에서 라이브 방송 카메라를 향해 두 손 모아 후원을 호소하는 그뚠이', action: 'zoomIn', effect: 'live' },
       { reaction: '감사합니다… ㅠㅠ', caption: '도착', alt: '후원 봉투를 두 손으로 받고 울컥한 그뚠이', action: 'bounce', effect: 'hearts' },
-      { reaction: '식비가… 제일 많이 드네?', caption: '계산', alt: '편의점에서 계산기를 두드리며 식비를 계산하는 그뚠이와 넘치는 장바구니', action: 'panLeft', effect: 'calc' },
+      { reaction: '식비가… 90%?!', caption: '계산', alt: '편의점에서 계산기를 두드리며 식비를 계산하는 그뚠이와 넘치는 장바구니', action: 'panLeft', effect: 'calc' },
       { reaction: '그냥… 다 썼습니다.', caption: '완판', alt: '계산대에서 긴 영수증을 우승 깃발처럼 든 그뚠이', action: 'crash', effect: 'receipt' },
     ],
     punchline: '후원은… 그냥 다 씁니다.',
@@ -102,27 +102,25 @@ export const PARTNERSHIP_STORY: readonly PartnershipStoryChapter[] = [
 export const PARTNERSHIP_FRAME_TIMING = [2100, 2100, 2300, 4200] as const;
 
 export const sponsorshipSpending = [
-  { label: '식대', share: 40, color: '#ffcf5a', note: '삼각김밥·제육·치킨' },
-  { label: '담배값', share: 26, color: '#fb8da1', note: '하루 한 갑의 위로' },
-  { label: '생활비', share: 22, color: '#7dd3fc', note: '월세·전기·통신' },
-  { label: '기타', share: 12, color: '#b9a4ff', note: '커피·PC방' },
+  { label: '식대', share: 90, color: '#ffcf5a', note: '삼각김밥·제육·치킨·국밥' },
+  { label: '담배값', share: 5, color: '#fb8da1', note: '하루 한 갑의 위로' },
+  { label: '생활비', share: 3, color: '#7dd3fc', note: '전기·통신 보탬' },
+  { label: '기타', share: 2, color: '#b9a4ff', note: '커피 한 잔' },
 ] as const;
 
 export const sponsorshipReceipt = [
   ['삼각김밥·컵라면', 4000],
-  ['담배 1갑', 4500],
   ['제육볶음 정식', 9000],
   ['김밥·떡볶이', 12300],
-  ['전기·통신비', 14000],
-  ['담배 2갑', 9000],
-  ['치킨 반 마리', 9500],
-  ['아이스 아메리카노', 4500],
-  ['에너지 음료', 2200],
-  ['월세 보탬', 8000],
-  ['담배 2갑 (또)', 9000],
+  ['치킨 한 마리', 19000],
+  ['국밥 특', 11000],
   ['바나나우유·빵', 3000],
-  ['라이터', 3500],
-  ['PC방·야식', 7500],
+  ['편의점 도시락 2개', 11400],
+  ['짜장·탕수육 세트', 20300],
+  ['담배 1갑', 4500],
+  ['라이터', 500],
+  ['전기·통신비 보탬', 3000],
+  ['아이스 아메리카노', 2000],
 ] as const;
 
 export const sponsorshipTotal = 100000;
