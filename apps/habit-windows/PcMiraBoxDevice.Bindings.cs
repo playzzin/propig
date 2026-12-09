@@ -43,7 +43,7 @@ internal static partial class PcMiraBoxDevice
             label = "앱";
             if (ownedLocal && valid)
             {
-                if (PcMiraBoxTarget.Resolve(Str(settings, "path")) is { } target)
+                if (WindowsLaunchTarget.Resolve(Str(settings, "path")) is { } target)
                 {
                     if (target.Folder != null) label = "폴더";
                     command = new(target.Executable, LocalTarget: target);

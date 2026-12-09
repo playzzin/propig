@@ -38,7 +38,7 @@ const pageSpecs = [
   {
     slug: 'product-introduction',
     path: '/corp/company/product-introduction',
-    requiredTexts: ['제품소개', 'PRODUCT CATALOG', '웹제품 스타터', '크리에디터', 'CY 모바일 현장일보 웹앱', 'CY 실제 구동'],
+    requiredTexts: ['제품소개', 'PRODUCT CATALOG', '데스크테리어 IoT 구축', '웹·앱 개발', '크리에디터'],
     screenshotProbe: { label: 'business panorama', selector: '#product-business-panorama', minWidth: 280, minHeight: 180 },
     visualReadySelector: '#product-film-title',
     targets: [
@@ -66,10 +66,10 @@ const pageSpecs = [
   {
     slug: 'ceo-intro',
     path: '/corp/company/ceo-intro',
-    requiredTexts: ['대표인사말', '사진을 눌러 그뚠이의 이야기를 들어보세요.', '대표이력서', '창업배경', '대표통계', '연혁도'],
-    screenshotProbe: { label: 'ceo greeting character', selector: 'img.portrait-image', minLuminanceRange: 20, minContrastPixelRatio: 0.002 },
+    requiredTexts: ['대표인사말', '그뚠이 원맨쇼', '대표이력서', '창업배경', '대표통계', '연혁도'],
+    screenshotProbe: { label: 'ceo greeting character', selector: 'img[alt="금색 재킷을 입고 마이크를 든 그뚠이 대표"]', minLuminanceRange: 20, minContrastPixelRatio: 0.002 },
     targets: [
-      { label: 'ceo greeting prompt', selector: '.portrait-hint', text: '사진을 눌러 그뚠이의 이야기를 들어보세요.', minWidth: 160, minHeight: 16 },
+      { label: 'ceo show stage', selector: '[data-act="opening"]', text: '그뚠이 원맨쇼', minWidth: 160, minHeight: 100 },
       { label: 'ceo greeting tab', selector: 'button', text: '대표인사말', minWidth: 100, minHeight: 34 },
       { label: 'ceo resume tab', selector: 'button', text: '대표이력서', minWidth: 100, minHeight: 34 },
     ],
@@ -448,38 +448,38 @@ async function verifyStaffDrawerAccessibility(page, viewportName, screenshotPath
 }
 
 async function verifyCeoProfileSwitch(page, viewportName) {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.reload({ waitUntil: 'domcontentloaded' });
   const tabs = page.getByRole('tablist', { name: '대표소개서 탭 선택' });
   assert.deepEqual(await tabs.getByRole('tab').evaluateAll((items) => items.map((item) => item.querySelector('strong')?.textContent)),
     ['대표인사말', '대표이력서', '창업배경', '대표통계', '연혁도'], `${viewportName} CEO tab order changed`);
   assert.equal(await tabs.getByRole('tab', { name: /대표인사말/ }).getAttribute('aria-selected'), 'true');
-  const greetingPhoto = page.locator('button[data-greeting-stage]');
-  const speech = page.locator('#ceo-greeting-speech');
-  assert.equal(await speech.isVisible(), false, `${viewportName} greeting speech should open on click`);
-  assert.equal(await page.locator('.greeting-letter').isVisible(), false);
-  await greetingPhoto.click();
-  assert.equal(await speech.isVisible(), true);
-  assert.ok((await speech.innerText()).includes('슈퍼 뚠뚠이 입니다'));
-  assert.equal(await speech.locator('#ceo-greeting-title').isVisible(), true);
-  assert.equal(await speech.locator('.greeting-body > p').count(), 4);
-  assert.ok((await speech.locator('.greeting-letter').innerText()).includes('함께해 주셔서 감사합니다.'));
-  for (let stage = 2; stage <= 5; stage += 1) {
-    await greetingPhoto.click();
-    assert.equal(await greetingPhoto.getAttribute('data-greeting-stage'), String(stage));
-    assert.ok((await greetingPhoto.locator('img').getAttribute('src')).includes(`vision-stage-${stage}`));
-  }
-  await greetingPhoto.click();
-  assert.equal(await greetingPhoto.getAttribute('data-greeting-stage'), '1');
-  await page.keyboard.press('Escape');
-  assert.equal(await speech.isVisible(), false);
-  assert.equal(await page.locator('.greeting-letter').isVisible(), false);
-  assert.equal(await greetingPhoto.evaluate((button) => document.activeElement === button), true);
-  await greetingPhoto.click();
-  const signature = speech.getByRole('img', { name: '그뚠이 손글씨 사인' });
+  const greeting = page.locator('section[aria-label="대표인사말"]');
+  const stage = greeting.locator('[data-act]');
+  await stage.scrollIntoViewIfNeeded();
+  await greeting.locator('[data-act="opening"][data-playing="true"]').waitFor();
+  const star = stage.getByRole('img', { name: '금색 재킷을 입고 마이크를 든 그뚠이 대표' });
+  await star.evaluate(image => image.decode());
+  await greeting.getByRole('button', { name: '일시정지', exact: true }).click();
+  assert.equal(await stage.getAttribute('data-playing'), 'false');
+  await stage.focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await stage.getAttribute('data-act'), 'roles');
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await greeting.locator('[data-act][data-reduced="true"]').waitFor();
+  await greeting.getByRole('button', { name: /엔딩/ }).click();
+  assert.equal(await stage.getAttribute('data-act'), 'ending');
+  await stage.locator('img[src="/images/corp/ceo-show/ceo-rooftop.webp"]').evaluate(image => image.decode());
+  await stage.getByRole('button', { name: '진지한 인사말 읽기' }).click();
+  assert.equal(await greeting.locator('#ceo-greeting-title').isVisible(), true);
+  const signature = greeting.getByRole('img', { name: '그뚠이 손글씨 사인' });
   await signature.scrollIntoViewIfNeeded();
   await page.waitForFunction(() => {
     const image = document.querySelector('img[alt="그뚠이 손글씨 사인"]');
     return image?.complete && image.naturalWidth > 0;
   });
+  await page.emulateMedia({ reducedMotion: null });
   await tabs.getByRole('tab', { name: /대표이력서/ }).click();
   assert.equal(await page.locator('#dashboard2-intro .ceo-hero-badge, #dashboard2-intro .ceo-hero-title, #dashboard2-intro .ceo-hero-description').count(), 0,
     `${viewportName} CEO resume should have no promotional header`);
@@ -596,7 +596,7 @@ async function verifyCeoHistoryTab(page, viewportName) {
   assert.equal(await historySection.count(), 0, `${viewportName} history unmounts when leaving the tab`);
   await page.keyboard.press('End');
   await page.getByRole('heading', { name: '그뚠이 연혁', exact: true }).waitFor();
-  assert.equal(await historyTab.evaluate((tab) => document.activeElement === tab), true);
+  await page.waitForFunction(() => document.activeElement?.id === 'ceo-document-tab-history');
   await page.keyboard.press('ArrowLeft');
   assert.equal(await tabs.getByRole('tab', { name: /대표통계/ }).getAttribute('aria-selected'), 'true');
   await page.keyboard.press('Home');
@@ -605,8 +605,8 @@ async function verifyCeoHistoryTab(page, viewportName) {
 
 async function verifyCompanyIntroduction(page, viewportName) {
   const main = page.locator('main#content-area');
-  const expectedBrands = ['CYENG 청연 ERP', '전국시스템인력', '그뚠', '그뚠스토리'];
-  const cards = main.locator('#company-brands button');
+  const expectedBrands = ['CYENG 청연 ERP', '전국시스템', '그뚠앱', '그뚠스토리'];
+  const cards = main.locator('#company-brands button[aria-controls="company-brand-detail"]');
   await cards.last().waitFor();
   const structure = await main.evaluate(element => ({
     sections: Array.from(element.children, section => section.id),
@@ -623,8 +623,7 @@ async function verifyCompanyIntroduction(page, viewportName) {
   assert.doesNotMatch(await main.innerText(), /START WITH THE RIGHT SIGNAL|회사통계|SIMPLYPIG 회사소개|그뚠이의 하루/);
   assert.deepEqual(await cards.locator('strong').allTextContents(), expectedBrands);
   const renderedCards = await cards.evaluateAll(elements => elements.map(card => {
-    const rect = card.getBoundingClientRect();
-    return { top: rect.top, left: rect.left };
+    return { top: card.offsetTop, left: card.offsetLeft };
   }));
   const expectedRows = viewportName === 'mobile' ? 2 : 1;
   assert.equal(new Set(renderedCards.map(rect => rect.top)).size, expectedRows, `${viewportName} brand rows`);
@@ -634,11 +633,15 @@ async function verifyCompanyIntroduction(page, viewportName) {
     assert.ok(await image.evaluate(async logo => { await logo.decode(); return logo.naturalWidth > 0; }));
   }
 
-  const dashboardBrand = cards.nth(2);
   const brandDetail = main.locator('#company-brand-detail');
+  await brandDetail.locator('[aria-label="청연 ERP 소개 모션그래픽"]').waitFor();
+  await cards.nth(1).click();
+  await brandDetail.locator('[aria-label="전국시스템 플랫폼 소개 모션그래픽"]').waitFor();
+
+  const dashboardBrand = cards.nth(2);
   await dashboardBrand.click();
   assert.equal(await dashboardBrand.getAttribute('aria-expanded'), 'true');
-  assert.ok(await brandDetail.getByRole('link', { name: '그뚠 열기' }).isVisible());
+  assert.ok(await brandDetail.getByRole('link', { name: '그뚠앱 열기' }).isVisible());
   await dashboardBrand.click();
   assert.equal(await dashboardBrand.getAttribute('aria-expanded'), 'false');
   assert.ok(await brandDetail.isHidden());
@@ -786,6 +789,7 @@ async function verifyCompanyIntroduction(page, viewportName) {
   }
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await hero.locator('button[data-chapter-select="room"]').press('Enter');
   await assertMapScope('korea');
   await assertMapRegions('korea');
   const originCopy = await assertSelectedRegion('seoul');
@@ -946,8 +950,27 @@ async function verifyProductShowcase(page, viewportName) {
   assert.deepEqual(structure.sections, ['product-business-panorama', 'company-introduction-execution', 'catalog']);
   assert.equal(structure.overflow, false, `${viewportName} product introduction overflow`);
   assert.equal(structure.nestedMain, 0);
-  assert.equal(await page.locator('[id^="product-film-chapter-"]').count(), 4);
-  assert.equal(await page.locator('[data-product-motion-artwork]').count(), 1);
+  const reel = page.locator('#product-business-panorama');
+  const chapterButtons = reel.locator('button[data-chapter-index]');
+  assert.deepEqual(await chapterButtons.evaluateAll(buttons => buttons.map(button => button.querySelector('strong')?.textContent)),
+    ['데스크테리어 IoT', '업무자동화', '웹·앱 개발', '생성형 콘텐츠', '크리에디터']);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  try {
+    await page.locator('#product-business-panorama[data-reduced-motion="true"]').waitFor();
+    await chapterButtons.nth(0).click();
+    await reel.locator('[data-iot-scene="iot-morning"]').waitFor();
+    await chapterButtons.nth(2).click();
+    const comic = reel.getByRole('figure', { name: /^에러 지옥:/ });
+    assert.equal(await comic.locator('[data-slot]').count(), 4);
+    await comic.locator('img[src="/images/corp/products/dev-toon/s1-p1.webp"]').evaluate(image => image.decode());
+    await reel.getByRole('button', { name: '완성작 공개', exact: true }).click();
+    const portfolio = reel.getByRole('figure', { name: /^완성작 공개:/ });
+    await portfolio.locator('[data-device="laptop"]').first().waitFor();
+    await chapterButtons.nth(1).click();
+    assert.equal(await reel.locator('[data-product-motion-artwork]').count(), 1);
+  } finally {
+    await page.emulateMedia({ reducedMotion: null });
+  }
   const automationTab = page.locator('#company-execution-tab-automation');
   await automationTab.scrollIntoViewIfNeeded();
   await automationTab.click();
@@ -972,11 +995,13 @@ async function verifyProductShowcase(page, viewportName) {
   }
   await page.waitForFunction(() => location.hash === '#product-catalog' && document.activeElement?.id === 'product-catalog');
   await page.keyboard.press('Tab');
-  assert.equal(await page.locator('#product-category-tab-web-app').evaluate(tab => document.activeElement === tab), true);
+  assert.equal(await page.locator('#product-category-tab-iot').evaluate(tab => document.activeElement === tab), true);
+  await page.locator('#product-category-tab-web-app').click();
 
   const cyCards = page.locator('[data-product-id^="cy-"][data-product-accordion]');
   assert.equal(await cyCards.locator('img').count(), 0, 'Closed CY cards do not mount images.');
   const cyCard = cyCards.filter({ has: page.getByText('CY 모바일 현장일보 웹앱', { exact: true }) });
+  assert.equal(await cyCard.getByText('CY 실제 구동', { exact: true }).isVisible(), true);
   await cyCard.getByRole('button').click();
   const quote = cyCard.getByRole('link', { name: 'CY 상품 견적 요청', exact: true });
   const primaryImage = cyCard.locator('figure img').first();
@@ -998,7 +1023,7 @@ async function verifyCompanyRouteNavigation(context, viewport) {
   const page = await context.newPage();
   const runtimeErrors = [];
   const routeSpecs = [
-    { path: '/corp/company/ceo-intro', text: '사진을 눌러 그뚠이의 이야기를 들어보세요.' },
+    { path: '/corp/company/ceo-intro', text: '그뚠이 원맨쇼' },
     { path: '/corp/company/staff-intro', text: 'CEO 중심 협업 네트워크' },
     { path: '/corp/company/product-introduction', text: 'PRODUCT CATALOG' },
     { path: '/corp/company/introduction', text: 'SIMPLYPIG' },
@@ -1087,6 +1112,7 @@ try {
 
     for (const spec of pageSpecs) {
       const page = await context.newPage();
+      if (spec.slug === 'ceo-intro') await page.emulateMedia({ reducedMotion: 'reduce' });
       const pageUrl = new URL(spec.path, baseUrl);
       await page.goto(pageUrl.toString(), { waitUntil: 'domcontentloaded', timeout: 30_000 });
       await waitForRequiredText(page, spec);

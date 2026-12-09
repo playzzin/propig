@@ -9,8 +9,9 @@ import { db } from '@/firebase/config';
 import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
 import { WeatherPanel } from './WeatherPanel';
 import { UsageNotes } from './UsageNotes';
-import { MiraBoxPanel, StandaloneMiraBoxPanel, SystemPanel, UsagePanel, type MiraPress } from './DevicePanels';
-import { isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readLocalMiraBox, readPcAlias, readPcShareItems, readPcSnapshot, type LocalMiraBox, type MiraModel, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
+import { SystemPanel } from './SystemPanel';
+import { UsagePanel } from './UsagePanel';
+import { findGeuttunDeck, isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readPcAlias, readPcShareItems, readPcSnapshot, type GeuttunDeck, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
 import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
@@ -24,14 +25,14 @@ const deletionLabels = {
 type DeletionStatus = keyof typeof deletionLabels;
 type Personalization = { alias: string | null; shareItems: PcShareItems };
 type Native = { requestId: string; sample: PcSnapshot; sharing: boolean; removing: boolean; deletionStatus: DeletionStatus | null;
-  cloudStatus: string; result: string; localMiraBox: LocalMiraBox | null; personalization: Personalization | null };
+  cloudStatus: string; result: string; personalization: Personalization | null };
 type Bridge = {
   postMessage: (data: object) => void;
   addEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
   removeEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
 };
 const MarketDashboard = dynamic(() => import('../market/MarketDashboard'));
-const icons = { system: Cpu, clock: Clock3, usage: Gauge, mirabox: Grid2X2, 'mirabox-n4': Grid2X2, market: ChartCandlestick };
+const icons = { system: Cpu, clock: Clock3, usage: Gauge, 'geuttun-xl': Grid2X2, 'geuttun-n4': Grid2X2, market: ChartCandlestick };
 const everydayWidgets = [
   { label: '할 일', icon: ListTodo, entries: [{ id: 'todo-planner', label: '전체 일정표' }] },
   { label: '메모', icon: NotebookPen, entries: [{ id: 'memo-workspace', label: '메모장 전체 보기' }, { id: 'sticky-notes', label: '스티커 메모' }] },
@@ -41,26 +42,24 @@ const subscribeRoute = () => () => {};
 const initialPanel = (): PcPanel => {
   const panel = new URLSearchParams(window.location.search).get('panel');
   if (panel === 'calendar') return 'clock';
-  return isPcPanel(panel) ? panel : 'system';
+  return findGeuttunDeck(panel)?.id ?? (isPcPanel(panel) ? panel : 'system');
 };
-const serverPanel = (): PcPanel => 'system';
+const serverPanel = (): PcPanel | null => null;
 const hasNativeSettings = () => (window as Window & { __geuttunCaptionSettings?: boolean }).__geuttunCaptionSettings === true;
 const noNativeSettings = () => false;
 const bridge = () => (window as Window & {chrome?: {webview?: Bridge}}).chrome?.webview;
 const hasNativeVisibility = () => (window as Window & { __geuttunPcWidgetVisibility?: boolean }).__geuttunPcWidgetVisibility === true;
 const hasNativeActionIds = () => (window as Window & { __geuttunPcWidgetActionIds?: boolean }).__geuttunPcWidgetActionIds === true;
-const hasMiraSkinFrame = () => (window as Window & { __geuttunMiraSkinFrame?: boolean }).__geuttunMiraSkinFrame === true;
 const actionTimeout = 30_000;
 const missingActionResult = 'Windows 응답을 받지 못했습니다. 확인 창이나 실행된 창에서 동작 결과를 확인해 주세요.';
 
-function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recoverActions = false) {
+function useNativeWidget(requestId?: string, recoverActions = false) {
   const [state, setState] = useState<Native | null>(null);
-  const [pendingAction, setPending] = useState<{ requestId: string; target: string; press?: MiraPress } | null>(null);
-  const [actionResult, setActionResult] = useState<{ requestId: string; message: string; press?: MiraPress } | null>(null);
-  const pending = pendingAction?.requestId === requestId ? pendingAction?.target ?? null : null;
-  const waiting = pending !== null;
+  const [pendingRequest, setPending] = useState<string | null>(null);
+  const [actionResult, setActionResult] = useState<{ requestId: string; message: string } | null>(null);
+  const waiting = !!requestId && pendingRequest === requestId;
   const nextActionId = useRef(0);
-  const inFlight = useRef<{ requestId: string; actionId?: number; timer: number; press?: MiraPress } | null>(null);
+  const inFlight = useRef<{ requestId: string; actionId?: number; timer: number } | null>(null);
   const send = useCallback((target?: string) => {
     if (!requestId) return;
     bridge()?.postMessage({ version: 1, requestId, type: target ? 'pc-widget-action' : 'pc-widget-read', ...(target && {target}) });
@@ -72,7 +71,6 @@ function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recover
     let expanded = !nativeVisibility;
     let interval: number | undefined;
     const syncPolling = () => {
-      if (standaloneMira) document.documentElement.toggleAttribute('data-mira-collapsed', !expanded || document.visibilityState === 'hidden');
       if (!expanded || document.visibilityState === 'hidden') {
         window.clearInterval(interval);
         interval = undefined;
@@ -94,7 +92,7 @@ function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recover
         window.clearTimeout(active.timer);
         inFlight.current = null;
         setPending(null);
-        setActionResult({requestId, message: result, press: active.press});
+        setActionResult({requestId, message: result});
       };
       if (data.type === 'pc-widget-action-result') {
         if (recoverActions && typeof data.actionId === 'number' && typeof data.result === 'string') finish(data.result, data.actionId);
@@ -111,7 +109,6 @@ function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recover
       const personalization = shareItems ? { alias: readPcAlias(preferences?.alias), shareItems } : null;
       setState(previous => ({ requestId, sample, personalization, sharing: data.data.sharing === true, removing: data.data.removing === true,
         deletionStatus,
-        localMiraBox: standaloneMira ? readLocalMiraBox(data.localMiraBox, standaloneMira) : null,
         cloudStatus: typeof data.data.cloudStatus === 'string' ? data.data.cloudStatus : '',
         result: !recoverActions && typeof data.result === 'string' ? data.result : previous?.requestId === requestId ? previous.result : '' }));
       if (!recoverActions && typeof data.result === 'string') setPending(null);
@@ -129,27 +126,26 @@ function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recover
         inFlight.current = null;
       }
       document.removeEventListener('visibilitychange', syncPolling);
-      if (standaloneMira) document.documentElement.removeAttribute('data-mira-collapsed');
     };
-  }, [requestId, send, standaloneMira, recoverActions]);
-  const action = (target: string, press?: MiraPress) => {
+  }, [requestId, send, recoverActions]);
+  const action = (target: string) => {
     if (!requestId) return;
     if (!recoverActions) {
-      setPending({requestId, target});
+      setPending(requestId);
       send(target);
       return;
     }
     if (inFlight.current?.requestId === requestId) return;
     const host = bridge();
     if (!host) {
-      setActionResult({requestId, message: 'Windows 위젯에 연결할 수 없습니다. 위젯을 다시 열어 주세요.', press});
+      setActionResult({requestId, message: 'Windows 위젯에 연결할 수 없습니다. 위젯을 다시 열어 주세요.'});
       return;
     }
     const actionId = hasNativeActionIds() ? ++nextActionId.current : undefined;
-    const active = {requestId, actionId, press, timer: window.setTimeout(() => {
+    const active = {requestId, actionId, timer: window.setTimeout(() => {
       if (inFlight.current !== active) return;
       setActionResult({requestId, message: actionId === undefined
-        ? `${missingActionResult} 계속하려면 위젯을 다시 열어 주세요.` : missingActionResult, press});
+        ? `${missingActionResult} 계속하려면 위젯을 다시 열어 주세요.` : missingActionResult});
       // Untagged old hosts can only complete the outstanding action in this document.
       if (actionId !== undefined) {
         inFlight.current = null;
@@ -157,7 +153,7 @@ function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recover
       }
     }, actionTimeout)};
     inFlight.current = active;
-    setPending({requestId, target, press});
+    setPending(requestId);
     setActionResult(null);
     try {
       host.postMessage({version: 1, requestId, type: 'pc-widget-action', target, ...(actionId !== undefined && {actionId})});
@@ -165,18 +161,11 @@ function useNativeWidget(requestId?: string, standaloneMira?: MiraModel, recover
       window.clearTimeout(active.timer);
       inFlight.current = null;
       setPending(null);
-      setActionResult({requestId, message: missingActionResult, press});
+      setActionResult({requestId, message: missingActionResult});
     }
   };
-  const refresh = () => {
-    if (inFlight.current?.requestId !== requestId) setActionResult(null);
-    setState(previous => previous?.requestId === requestId && previous ? { ...previous, result: '' } : previous);
-    send();
-  };
-  const feedback = actionResult?.requestId === requestId ? actionResult : null;
-  return { native: state?.requestId === requestId ? state : null, waiting, syncWaiting: pending?.startsWith('mira-sync/'),
-    pendingPress: pendingAction?.requestId === requestId ? pendingAction?.press : undefined,
-    result: feedback?.message, resultPress: feedback?.press, action, refresh, windowAction: send };
+  return { native: state?.requestId === requestId ? state : null, waiting, action,
+    result: actionResult?.requestId === requestId ? actionResult?.message : undefined };
 }
 
 function useCloudDevices(uid: string | undefined) {
@@ -203,11 +192,11 @@ function useCloudDevices(uid: string | undefined) {
 const shareOptions = [
   { id: 'system', label: '시스템 정보와 센서' },
   { id: 'usage', label: 'AI 사용량' },
-  { id: 'mirabox', label: 'MiraBox XL·N4 키 종류' },
 ] as const;
 
 function shareMask(items: PcShareItems) {
-  return shareOptions.map(({id}) => items[id] ? '1' : '0').join('');
+  // Installed hosts accept three flags. The retired hardware-sharing flag stays off.
+  return shareOptions.map(({id}) => items[id] ? '1' : '0').join('') + '0';
 }
 
 function PcSharingSettings({personalization, waiting, save, shareControl}: {
@@ -217,7 +206,8 @@ function PcSharingSettings({personalization, waiting, save, shareControl}: {
   const [alias, setAlias] = useState(personalization.alias ?? '');
   const [items, setItems] = useState(personalization.shareItems);
   const mask = shareMask(items);
-  const changed = alias.trim() !== (personalization.alias ?? '') || mask !== shareMask(personalization.shareItems);
+  const hadHardwareSharing = personalization.shareItems.mirabox;
+  const changed = hadHardwareSharing || alias.trim() !== (personalization.alias ?? '') || mask !== shareMask(personalization.shareItems);
   return <><form className={styles.personalization} onSubmit={event => {
     event.preventDefault();
     save('pc-personalize/' + mask + '/' + encodeURIComponent(alias.trim()));
@@ -232,10 +222,25 @@ function PcSharingSettings({personalization, waiting, save, shareControl}: {
         {label}
       </label>)}
     </fieldset>
+    {hadHardwareSharing && <p className={styles.help}>이전 기기의 키 공유 설정이 남아 있습니다. PC 설정을 저장하면 키 공유가 해제됩니다.</p>}
     <button type="submit" disabled={waiting || !changed}>
       PC 설정 저장
     </button>
   </form>{shareControl(changed)}</>;
+}
+
+export function DeckLauncher({deck}: { deck: GeuttunDeck }) {
+  return <section className={styles.launch} aria-label={deck.label} data-dashboard={isWindowsDashboard || undefined}>
+    <p className={styles.launchHint}>{deck.controls}의 동작과 모양을 Windows용 그뚠뎃에서 편집할 수 있습니다. 키 배치는 이 PC에 저장됩니다.</p>
+    <div className={styles.launchActions}>
+      <a className={styles.primary} href={'propig-widgets:' + deck.id}>
+        <MonitorUp size={16} aria-hidden="true"/>{isWindowsDashboard ? '바탕화면에' : '이 PC에서'} {deck.label} 열기
+      </a>
+      <a className={styles.secondary} href={'propig-widgets:settings/' + deck.id}>
+        <Settings2 size={16} aria-hidden="true"/>{deck.label} 위젯 설정
+      </a>
+    </div>
+  </section>;
 }
 
 export default function PcWidgetBoard({requestId}: { requestId?: string }) {
@@ -246,7 +251,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   // 국내 증시는 Windows 위젯과 그뚠뎃 대시보드에서 연다.
   const windowsHost = desktop || isWindowsDashboard;
   const tabs = windowsHost ? pcPanels : webPcPanels;
-  const requested = selected ?? entry;
+  const requested = selected ?? entry ?? 'system';
   const panel: PcPanel = windowsHost || !windowsOnlyPcPanels.includes(requested) ? requested : 'system';
   const panelLabel = pcPanels.find(p => p.id === panel)?.label;
   function selectPanel(next: PcPanel) {
@@ -257,38 +262,29 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       window.history.replaceState(window.history.state, '', url);
     }
   }
-  const localPanel = panel === 'clock' || panel === 'market';
+  const deck = findGeuttunDeck(panel);
+  const localPanel = !!deck || panel === 'clock' || panel === 'market';
   const compactSystem = desktop && panel === 'system';
   const [deviceId, chooseDevice] = useState('');
   const [settings, setSettings] = useState(false);
-  const [miraSettingsRequest, setMiraSettingsRequest] = useState(0);
   const connectionHeading = useRef<HTMLHeadingElement>(null);
   const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
-  const skinFrame = useSyncExternalStore(subscribeRoute, hasMiraSkinFrame, noNativeSettings);
   const [now, setNow] = useState(0);
-  const miraModel = panel === 'mirabox-n4' ? 'n4' : panel === 'mirabox' ? 'xl' : undefined;
-  const standaloneMira = desktop ? miraModel : undefined;
-  const {native, waiting, syncWaiting, pendingPress, result, resultPress, action, refresh, windowAction} = useNativeWidget(panel === 'market' ? undefined : requestId,
-    standaloneMira, !!miraModel);
-  const mira = native?.localMiraBox?.model === miraModel ? native?.localMiraBox : null;
-  const localMiraView = !!standaloneMira && (standaloneMira === 'n4' || !native || !!mira || miraSettingsRequest > 0);
+  const {native, waiting, action} = useNativeWidget(!entry || deck || panel === 'market' ? undefined : requestId);
   const deletionStatus = native?.deletionStatus ?? (native?.removing
     ? native.cloudStatus.startsWith('웹과 연결하지 못했습니다.') ? 'failed' : 'pending' : null);
   const sharingStatus = deletionStatus ? deletionLabels[deletionStatus] : native?.cloudStatus;
-  const cloud = useCloudDevices(desktop || localPanel ? undefined : currentUser?.uid);
+  // The server cannot see the query on a static export. Wait for the browser route before subscribing.
+  const cloud = useCloudDevices(!entry || desktop || localPanel ? undefined : currentUser?.uid);
   useEffect(() => {
-    if (!desktop || !nativeSettings) return;
-    const open = (event: Event) => {
-      if (standaloneMira && event instanceof CustomEvent && event.detail === 'mirabox-local') {
-        setMiraSettingsRequest(value => value + 1);
-        return;
-      }
+    if (!desktop || !nativeSettings || deck) return;
+    const open = () => {
       setSettings(true);
       connectionHeading.current?.focus();
     };
     window.addEventListener('geuttun-pc-connection-settings', open);
     return () => window.removeEventListener('geuttun-pc-connection-settings', open);
-  }, [desktop, nativeSettings, standaloneMira]);
+  }, [desktop, nativeSettings, deck]);
   useEffect(() => {
     if (settings && nativeSettings) connectionHeading.current?.focus();
   }, [settings, nativeSettings]);
@@ -303,7 +299,7 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
   const systemScope = desktop ? requestId : `${currentUser?.uid ?? ''}/${device?.id ?? ''}`;
   const onPc = sample?.source === 'windows';
   const sharedItems = desktop ? undefined : sample?.sharedItems;
-  const shareItem = miraModel ? 'mirabox' : panel === 'system' || panel === 'usage' ? panel : undefined;
+  const shareItem = panel === 'system' || panel === 'usage' ? panel : undefined;
   const omitted = shareItem && sharedItems && !sharedItems[shareItem];
   const fresh = !!sample && now - sample.sampledAt <= 180_000;
   const stamp = sample && new Date(sample.sampledAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul'});
@@ -345,14 +341,6 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     cached: `측정 뒤 ${elapsed} · 서버에서 새 값을 받으면 바뀝니다`,
     recent: '그때까지 그뚠뎃이 이 PC에서 공유하고 있었습니다',
   }[link ?? 'checking'], fromCache && link !== 'cached' ? cacheNote : null].filter(Boolean).join(' · ');
-  const launch = (id: string) => {
-    if (desktop) action(id);
-    else window.location.href = 'propig-widgets:dock/' + (device ? device.id + '/' : '') + id;
-  };
-  const pressKey = (index: number, layoutId: number) => {
-    if (desktop) action('key/' + layoutId + '/' + index);
-    else if (device) window.location.href = 'propig-widgets:' + (miraModel === 'n4' ? 'press-n4/' : 'press/') + device.id + '/' + layoutId + '/' + index;
-  };
   const shareControl = (hasUnsavedChanges: boolean) => native?.removing ? (
     <button type="button" disabled={waiting || deletionStatus === 'deleting'}
       onClick={() => action(native.deletionStatus ? 'share-delete-retry' : 'share-off')}>웹 사본 삭제 다시 시도</button>
@@ -364,10 +352,10 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     </button>
   );
   return <main className={styles.board} data-compact={desktop || undefined} data-compact-system={compactSystem || undefined}
-    data-local-mira={localMiraView || undefined} data-geuttun-theme={desktop ? undefined : 'neon-glass'}>
-    {!localMiraView && (!desktop || !nativeSettings) && <header className={styles.heading}>
+    data-geuttun-theme={desktop ? undefined : 'neon-glass'}>
+    {(!desktop || !nativeSettings) && <header className={styles.heading}>
       <div className={styles.title}><Monitor size={22} aria-hidden="true"/><h1>PC 위젯</h1></div>
-      {desktop && panel !== 'market' && <div className={styles.actions}>
+      {desktop && !deck && panel !== 'market' && <div className={styles.actions}>
         <button type="button" className={styles.option} aria-expanded={settings} onClick={() => setSettings(!settings)}>
           <Settings2 size={16} aria-hidden="true"/>{compactSystem ? 'PC 연결 설정' : '연결 설정'}
         </button>
@@ -391,7 +379,8 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       {tabs.map(p => {const Icon = icons[p.id]; return <button type="button" key={p.id} aria-current={p.id === panel ? 'page' : undefined} onClick={() => selectPanel(p.id)}>
         <Icon size={17} aria-hidden="true"/>{p.label}</button>;})}
     </nav>}
-    {!desktop && <div className={styles.launch} data-dashboard={isWindowsDashboard || undefined}>
+    {deck && <DeckLauncher deck={deck}/>}
+    {!desktop && !deck && <div className={styles.launch} data-dashboard={isWindowsDashboard || undefined}>
       {!localPanel && <div className={styles.connection} data-tone={tone} data-connection={link ?? (emptyCache ? 'empty-cached' : undefined)}
         data-source={cloud ? (fromCache ? 'cache' : 'server') : undefined}>
         <p role="status"><ToneIcon size={16} aria-hidden="true"/><span className={styles.connectionText}>{connection}</span>
@@ -410,21 +399,21 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
       </div>
       {!isWindowsDashboard && <p className={styles.launchHint}>그뚠뎃이 설치된 이 PC에서 바탕화면 위젯과 설정 창으로 열립니다.</p>}
     </div>}
-    {desktop && !localPanel && !localMiraView && (!compactSystem || !fresh) && <div className={styles.status}>
+    {desktop && !localPanel && (!compactSystem || !fresh) && <div className={styles.status}>
       <span className={styles.dot} data-live={fresh || undefined}/>{status}
       {cloud?.devices.length === 1 && device?.sample.alias && <strong>{device.sample.alias}</strong>}
       {cloud && cloud.devices.length > 1 && <select aria-label="표시할 PC" value={device?.id ?? ''} onChange={e => chooseDevice(e.target.value)}>
         {cloud.devices.map(row => <option key={row.id} value={row.id}>{row.sample.alias || 'PC · ' + row.id.slice(-6).toUpperCase()}</option>)}
       </select>}
     </div>}
-    {desktop && settings && panel !== 'market' && <section className={styles.settings} aria-label="PC 연결 설정">
+    {desktop && !deck && settings && panel !== 'market' && <section className={styles.settings} aria-label="PC 연결 설정">
       <h2 tabIndex={-1} ref={connectionHeading}>이 PC 연결</h2>
       {nativeSettings && <button type="button" onClick={() => setSettings(false)}>연결 설정 닫기</button>}
       <p>웹 공유를 켜면 약 1분마다 내 계정에 측정값을 보냅니다.</p>
       {native?.personalization ? <PcSharingSettings
         key={JSON.stringify([native.personalization.alias, native.personalization.shareItems])}
         personalization={native.personalization} waiting={waiting} save={action} shareControl={shareControl}/>
-        : <><p>공유 데이터는 시스템 정보, AI 사용량, MiraBox XL·N4 키 종류입니다.</p>{shareControl(false)}</>}
+        : <><p>시스템 정보와 AI 사용량을 공유합니다.</p>{shareControl(false)}</>}
       {sharingStatus && <p role={deletionStatus === 'failed' ? 'alert' : 'status'}>{sharingStatus}</p>}
       {onPc && <>
         <h3>AI 사용량 연결</h3>
@@ -437,33 +426,14 @@ export default function PcWidgetBoard({requestId}: { requestId?: string }) {
     {!localPanel && sample?.source === 'legacy' && <p className={styles.help}>이 PC는 이전 버전으로 연결되어 있습니다. 독립형 위젯을 사용하려면 그뚠뎃을 업데이트해 주세요.</p>}
     {!localPanel && !desktop && !sample && !loading && <p className={styles.help}>그뚠뎃의 <strong>위젯 → 시스템 정보 → 연결 설정</strong>에서 이 PC를 웹에 공유할 수 있습니다.</p>}
     {omitted && <p className={styles.help} role="status">이 PC의 웹 공유에서 선택하지 않은 항목입니다.</p>}
-    {!omitted && <div className={styles.panel}>
+    {!omitted && !deck && <div className={styles.panel}>
       {panel === 'system' && <SystemPanel key={`${systemScope}/${sample?.source ?? ''}`}
         system={sample?.system ?? null} sensors={sample?.sensors ?? null} desktop={desktop}/>}
       {panel === 'clock' && <WeatherPanel externalLinks={!desktop}/>}
       {panel === 'usage' && <><UsagePanel usage={sample?.usage ?? null}/>
         {desktop && onPc && <UsageNotes key={requestId} action={action} waiting={waiting} usage={sample?.usage ?? null}/>}</>}
-      {miraModel && (localMiraView
-        ? <StandaloneMiraBoxPanel model={miraModel} deck={mira ?? null} missingLocalDeck={!!native && !mira}
-            result={result} resultPress={resultPress} pendingPress={pendingPress}
-            waiting={waiting} syncWaiting={syncWaiting} settings={settings} localSettingsRequest={miraSettingsRequest}
-            onSettings={nativeSettings ? undefined : () => setSettings(!settings)}
-            onClose={skinFrame ? () => windowAction('mira-window-close') : undefined}
-            onWindowSettings={skinFrame ? () => windowAction('mira-window-settings') : undefined}
-            onRefresh={refresh} onPress={(index, layoutId, name) => action(`mira-key/${layoutId}/${index}`, {index, layoutId, name})}
-            onBrowse={(profileId, pageId) => {
-              if (!mira?.settings?.syncDevice) action(`mira-view/${profileId}/${pageId}`);
-              else if (mira.syncRevision) action(`mira-sync/${mira.syncRevision}/${profileId}/${pageId}`);
-            }}
-            onSyncChange={enabled => action(enabled ? 'mira-sync-on' : 'mira-sync-off')}
-            onMonitorChange={id => action(`mira-monitor/${id || 'default'}`)}
-            onFollow={() => action('mira-follow')}
-            onControls={onPc ? () => action('mira-controls') : undefined}/>
-        : <MiraBoxPanel model={miraModel} mirabox={(miraModel === 'n4' ? sample?.miraboxN4 : sample?.mirabox) ?? null}
-            onAction={onPc ? launch : undefined} onPress={onPc ? pressKey : undefined}
-            waiting={waiting} result={result}/>)}
       {panel === 'market' && <MarketDashboard compact={desktop}/>}
     </div>}
-    {!localMiraView && native?.result && <p className={styles.help} role="status">{native.result}</p>}
+    {native?.result && <p className={styles.help} role="status">{native.result}</p>}
   </main>;
 }

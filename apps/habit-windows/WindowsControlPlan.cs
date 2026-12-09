@@ -132,7 +132,7 @@ internal static class WindowsControlPlanning
         if (request.Text("target") == "widget")
         {
             // The request slot and version belong to the retired copy. Firestore acknowledges only that ID.
-            if (WidgetEntry.IsLegacyHabitId(widgetId)) throw new ControlRejected("conflict");
+            if (WidgetEntry.IsLegacyHabitId(widgetId) || GeuttunDeckRoutes.IsLegacy(widgetId)) throw new ControlRejected("conflict");
             if (WidgetEntry.IsRetiredWidgetId(widgetId)) throw new ControlRejected("unsupported");
             if (widgetId == null || WidgetEntry.ById(widgetId) is not { } entry ||
                 !copies.TryGetValue(widgetId, out var copy) ||
@@ -172,6 +172,7 @@ internal static class WindowsControlPlanning
                 foreach (var row in presetRows.OrderBy(row => row.Text("type") switch
                 {
                     WidgetEntry.LegacyTodayHabitId or WidgetEntry.LegacyCalendarId => 1,
+                    var type when GeuttunDeckRoutes.IsLegacy(type) => 1,
                     var type when WidgetEntry.IsLegacyHabitId(type) => 2,
                     _ => 0,
                 }))
@@ -194,9 +195,9 @@ internal static class WindowsControlPlanning
                     Keys(opts, Options);
                     // A saved preset holds a complete override, unlike the patch in a widget request.
                     if (opts.ContainsKey("themeOverride")) next.ControlTheme = null;
-                    if (type == WidgetEntry.LegacyTodayHabitId && opts.ContainsKey("items"))
+                    if ((type == WidgetEntry.LegacyTodayHabitId || GeuttunDeckRoutes.IsLegacy(type)) && opts.ContainsKey("items"))
                     {
-                        // The compact widget's controls have no matching display parts in the tracker.
+                        // Retired views used different display items. Keep their shared layout options.
                         opts = (JsonObject)opts.DeepClone();
                         opts.Remove("items");
                     }
@@ -225,7 +226,7 @@ internal static class WindowsControlPlanning
                     throw new ControlRejected("unsupported");
 
                 // A pending preset can resume before the next ordinary device report.
-                foreach (var id in copies.Keys.Where(id => WidgetEntry.IsRetiredWidgetId(id) || WidgetEntry.IsLegacyHabitId(id)))
+                foreach (var id in copies.Keys.Where(id => WidgetEntry.IsRetiredWidgetId(id) || WidgetEntry.IsLegacyHabitId(id) || GeuttunDeckRoutes.IsLegacy(id)))
                     Track(id);
                 open = placements.Keys.ToArray();
                 foreach (var old in WidgetEntry.ToRestore(layout, uid).Where(entry => !placements.ContainsKey(entry.Id)))

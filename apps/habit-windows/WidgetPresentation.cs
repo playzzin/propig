@@ -38,8 +38,8 @@ internal static class WidgetPresentation
         "todo" => new(330, 430),
         "clock" => new(414, 623),
         "system" => new(344, 462),
-        "mirabox" => new(818, 528),
-        "mirabox-n4" => new(600, 390),
+        "geuttun-xl" => new(818, 528),
+        "geuttun-n4" => new(600, 390),
         "market" => new(560, 560),
         _ when entry.UsesMenuPage => new(690, 565),
         _ => new(332, 430)
@@ -50,8 +50,8 @@ internal static class WidgetPresentation
         Size small = entry.Id switch
         {
             "clock" => new(340, 490),
-            "mirabox" => new(578, 374),
-            "mirabox-n4" => new(440, 300),
+            "geuttun-xl" => new(578, 374),
+            "geuttun-n4" => new(440, 300),
             _ => new(288, 324)
         };
         return [("작게", small), ("기본", DefaultSize(entry)), ("넓게", WideSize(entry))];
@@ -59,7 +59,7 @@ internal static class WidgetPresentation
 
     internal static Size FitSize(WidgetEntry entry, Size requested, Size work)
     {
-        if (!PcMiraBoxModel.IsDeck(entry.Surface))
+        if (!GeuttunDeckRoutes.IsDeck(entry.Surface))
             return new(Math.Min(requested.Width, work.Width), Math.Min(requested.Height, work.Height));
         var scale = Math.Min(1, Math.Min(work.Width / requested.Width, work.Height / requested.Height));
         return new(requested.Width * scale, requested.Height * scale);
@@ -69,8 +69,8 @@ internal static class WidgetPresentation
     {
         "clock" => new(560, 632),
         "system" => new(520, 510),
-        "mirabox" => new(1019, 657),
-        "mirabox-n4" => new(800, 515),
+        "geuttun-xl" => new(1019, 657),
+        "geuttun-n4" => new(800, 515),
         "market" => new(900, 680),
         _ when entry.IsFullScreenTool => new(900, 680),
         _ => new(510, 570),
@@ -90,7 +90,7 @@ internal static class WidgetPresentation
         "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보"),
             new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
         "usage" => [new("history", "7일 토큰 사용량"), new("credits", "Codex 초기화권")],
-        "mirabox" or "mirabox-n4" => [new("connection", "기기 연결 상태")],
+        "geuttun-xl" or "geuttun-n4" => [new("key-labels", "키 이름"), new("page-name", "페이지 이름")],
         "market" => [new("indices", "관심 종목의 코스피·코스닥 지수"), new("search", "관심 종목의 종목 검색"), new("chart", "관심 종목의 전체 차트")],
         "dashboard" => [new("date", "오늘 날짜"), new("progress", "오늘 루틴 진행률")],
         "store" => [new("summary", "앱 요약"), new("description", "앱 상세 설명")],
@@ -158,9 +158,6 @@ internal static class WidgetPresentation
     {
         var hidden = Parts(entry.Id).Where(part => !placement.IsVisible(part.Key)).Select(part => part.Key).ToArray();
         var rules = string.Join("\n", hidden.Select(key => $"[data-widget-part=\"{key}\"]{{display:none!important}}"));
-        // Previously published MiraBox renderers supply their own window controls. Keep the device actions in the skin.
-        if (PcMiraBoxModel.IsDeck(entry.Surface))
-            rules += """section[aria-label="MiraBox"] header :is(h2,button[aria-label="위젯 설정"],button[aria-label="미라박스 닫기"]){display:none!important}""";
         return $$"""
             (() => {
                 const root = document.documentElement;

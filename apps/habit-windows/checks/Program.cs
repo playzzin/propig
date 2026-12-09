@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using ProPig.Habits;
 
+if (GeuttunDeckLiveChecks.TryRun(args)) return;
+
 static async Task CheckMiraBoxFixtures(string directory)
 {
     CheckLayout(directory);
@@ -743,6 +745,8 @@ if (args.Contains("--temperature-live"))
 var fixture = Directory.CreateTempSubdirectory("propig-widget-check-");
 try
 {
+    GeuttunDeckChecks.Run();
+    if (args.Length == 0) GeuttunDeckLiveChecks.Run();
     await CheckMiraBoxFixtures(fixture.FullName);
     ClaudeUsageChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "claude-history")).FullName);
     await AiUsageChecks.Run(Directory.CreateDirectory(Path.Combine(fixture.FullName, "ai-usage")).FullName);

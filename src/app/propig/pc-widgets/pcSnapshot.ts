@@ -4,10 +4,17 @@ export const miraDecks = {
 } as const;
 export type MiraModel = keyof typeof miraDecks;
 
+export const geuttunDecks = [
+  { id: 'geuttun-xl', legacyId: 'mirabox', label: '그뚠XL', controls: '키 32개' },
+  { id: 'geuttun-n4', legacyId: 'mirabox-n4', label: '그뚠N4', controls: '키 10개와 노브 버튼 4개' },
+] as const;
+export type GeuttunDeck = typeof geuttunDecks[number];
+export const findGeuttunDeck = (id: string | null) => geuttunDecks.find(deck => deck.id === id || deck.legacyId === id);
+
 export const pcPanels = [
   { id: 'system', label: '시스템 정보' }, { id: 'clock', label: '시계·날씨·달력' },
   { id: 'usage', label: 'AI 사용량' },
-  { id: 'mirabox', label: miraDecks.xl.label }, { id: 'mirabox-n4', label: miraDecks.n4.label },
+  ...geuttunDecks,
   { id: 'market', label: '국내 증시' },
 ] as const;
 export type PcPanel = typeof pcPanels[number]['id'];
@@ -126,8 +133,8 @@ export type PcShareItems = { system: boolean; usage: boolean; mirabox: boolean }
 
 export function readPcShareItems(value: unknown): PcShareItems | null {
   const {system, usage, mirabox} = fields(value);
-  return typeof system === 'boolean' && typeof usage === 'boolean' && typeof mirabox === 'boolean'
-    ? {system, usage, mirabox} : null;
+  return typeof system === 'boolean' && typeof usage === 'boolean' && (mirabox === undefined || typeof mirabox === 'boolean')
+    ? {system, usage, mirabox: mirabox === true} : null;
 }
 
 export function readPcAlias(value: unknown): string | null {

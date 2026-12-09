@@ -20,6 +20,8 @@ internal sealed class WindowsAccountCleanup(string root)
         yield return Path.Combine(root, "weather-native-v1", "city-account-" + hash + ".json");
         yield return Path.Combine(root, "bucket-native-v1", profile + ".json");
         yield return Path.Combine(root, "market-native-v1", profile + ".json");
+        yield return GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.XL);
+        yield return GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.N4);
         if (!whole) yield break;
         yield return Path.Combine(root, "mirabox-" + profile + ".json");
         yield return Path.Combine(root, "mirabox-n4-" + profile + ".json");
@@ -219,6 +221,12 @@ internal sealed class WindowsAccountCleanup(string root)
         var files = Files(uid, whole: true).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var profiles = Profiles(uid).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (File.Exists(Path.Combine(root, "guest-memos.json"))) return true;
+        var decks = Path.Combine(root, "GeuttunDecks");
+        if (!IsOwnedPath(decks)) return true;
+        if (Directory.Exists(decks))
+            foreach (var profile in Directory.EnumerateDirectories(decks))
+                if (Path.GetFileName(profile) != PublicWidgetView.AccountProfileName(uid) &&
+                    (!IsOwnedPath(profile) || Directory.EnumerateFileSystemEntries(profile).Any())) return true;
         foreach (var dir in new[] { "account-memos", "NativeTodo", "HabitRecords", "bucket-native-v1", "market-native-v1" })
         {
             var path = Path.Combine(root, dir);

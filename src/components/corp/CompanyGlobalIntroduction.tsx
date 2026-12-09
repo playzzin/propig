@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useSystem } from '@/contexts/SystemContext';
+import CompanyGlobalAmbient from './CompanyGlobalAmbient';
+import CompanyMaedungIntro from './CompanyMaedungIntro';
 import CompanyGlobalStoryStage, { deskSleepArtwork, getStoryActionArtwork, getStoryArtwork, globalIntroArtwork } from './CompanyGlobalStoryStage';
 import { introChapters, introMaps, type IntroDestination, type IntroMapScope, type IntroRegion } from './companyGlobalIntroStory';
 import styles from './CompanyGlobalIntroduction.module.css';
@@ -39,6 +42,7 @@ function RouteArrow({ origin, destination, delay, highlighted }: {
     <g className={styles.route} style={style} data-highlighted={highlighted} data-route-destination={destination.id}>
       <path className={styles.routeTrail} d={path} />
       <path className={styles.routeLine} d={path} pathLength={1} />
+      <path className={styles.routeComet} d={path} pathLength={1} />
       <g transform={`translate(${endX} ${endY}) rotate(${direction})`}>
         <path className={styles.routeTip} d="M-22 -6 -9 0 -22 6 -18 0Z" />
       </g>
@@ -96,9 +100,35 @@ function MapCelebration({ region, kind }: { region: IntroRegion; kind: 'contract
   );
 }
 
+function AnimatedLetters({ text, offset = 0 }: { text: string; offset?: number }) {
+  return Array.from(text).map((letter, index) => (
+    <span key={`${letter}-${index}`} className={styles.letter} style={{ '--i': index + offset } as CSSProperties}>
+      {letter}
+    </span>
+  ));
+}
+
+function PaperPlane() {
+  return (
+    <svg className={styles.plane} viewBox="0 0 40 32" aria-hidden="true">
+      <path className={styles.planeBody} d="M2 15 38 2 26 30 19 19Z" />
+      <path className={styles.planeFold} d="M38 2 19 19 17 27 13 18Z" />
+    </svg>
+  );
+}
+
+function pauseView(current: IntroView, startedAt: number | null): IntroView {
+  if (current.kind !== 'chapter' || current.status !== 'playing') return current;
+  const elapsed = startedAt === null ? 0 : window.performance.now() - startedAt;
+  return { ...current, status: 'paused', elapsed: current.elapsed + elapsed };
+}
+
 export default function CompanyGlobalIntroduction() {
   const [view, setView] = useState<IntroView>(startingView);
   const beganAt = useRef<number | null>(null);
+  const heroRef = useRef<HTMLElement>(null);
+  const autoStarted = useRef(false);
+  const autoPaused = useRef(false);
   const chapter = view.kind === 'chapter' ? introChapters[view.index] : undefined;
   const scope = view.kind === 'region' ? view.scope : introChapters[view.index].scope;
   const { origin, destinations, file, caption } = introMaps[scope];
@@ -119,6 +149,20 @@ export default function CompanyGlobalIntroduction() {
   const effect = scene.pose === 'contract' || scene.pose === 'cash' ? scene.pose : undefined;
   const revision = `${chapter?.id ?? selected.id}-${view.revision}`;
   const regionStyle = { '--scene-color': selected.color } as CSSProperties;
+  const chapterIndex = view.kind === 'chapter' ? view.index : -1;
+  const isTouring = view.kind === 'chapter' && view.status !== 'ready';
+  const badge = chapter ? `${String(chapterIndex + 1).padStart(2, '0')} · ${chapter.label}` : selected.label;
+  const { settings } = useSystem();
+  const companyLogo = settings.envLogos?.corp ?? settings.logoUrl;
+  const showCompanyReel = view.kind === 'chapter' && view.status === 'complete' && chapter?.id === 'wake';
+  const sceneCopy = showCompanyReel
+    ? {
+      region: '회사 소개 · 그냥돼지',
+      title: '그냥돼지, Maedung Entertainer입니다.',
+      description: '방구석에서 꾼 꿈을 현장의 도구와 이야기로 만듭니다. 청연 ERP, 전국시스템인력, 그뚠, 그뚠스토리 네 브랜드로 일하는 하루를 조금 더 재미있게 바꿉니다.',
+    }
+    : { region: chapter ? `${chapter.label} · ${selected.label}` : selected.label, title: scene.title, description: scene.description };
+  const titleWords = sceneCopy.title.split(' ');
 
   useEffect(() => {
     if (view.kind !== 'chapter') return;
@@ -157,18 +201,75 @@ export default function CompanyGlobalIntroduction() {
     };
   }, [view]);
 
+  useEffect(() => {
+    const hero = heroRef.current;
+    if (!hero || !('IntersectionObserver' in window)) return;
+    if (!window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry) return;
+      if (entry.isIntersecting && entry.intersectionRatio >= 0.4) {
+        if (!autoStarted.current) {
+          autoStarted.current = true;
+          setView(current => (
+            current.kind === 'chapter' && current.status === 'ready' && current.index === 0
+              ? { ...current, status: 'playing' }
+              : current
+          ));
+        } else if (autoPaused.current) {
+          autoPaused.current = false;
+          setView(current => (current.kind === 'chapter' && current.status === 'paused' ? { ...current, status: 'playing' } : current));
+        }
+        return;
+      }
+      if (entry.intersectionRatio < 0.15) {
+        const startedAt = beganAt.current;
+        setView(current => {
+          const next = pauseView(current, startedAt);
+          if (next !== current) autoPaused.current = true;
+          return next;
+        });
+      }
+    }, { threshold: [0, 0.15, 0.4, 0.6] });
+
+    observer.observe(hero);
+    return () => observer.disconnect();
+  }, []);
+
+  function tiltStage(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== 'mouse') return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - box.left) / box.width;
+    const y = (event.clientY - box.top) / box.height;
+    const target = event.currentTarget.style;
+    target.setProperty('--tilt-x', `${((x - 0.5) * 9).toFixed(2)}deg`);
+    target.setProperty('--tilt-y', `${((0.5 - y) * 7).toFixed(2)}deg`);
+    target.setProperty('--glare-x', `${(x * 100).toFixed(1)}%`);
+    target.setProperty('--glare-y', `${(y * 100).toFixed(1)}%`);
+  }
+
+  function resetTilt(event: PointerEvent<HTMLDivElement>) {
+    const target = event.currentTarget.style;
+    ['--tilt-x', '--tilt-y', '--glare-x', '--glare-y'].forEach(name => target.removeProperty(name));
+  }
+
   function selectRegion(region: IntroRegion, regionScope = scope) {
+    autoStarted.current = true;
+    autoPaused.current = false;
     setView(current => ({ kind: 'region', scope: regionScope, region, revision: current.revision + 1 }));
   }
 
   function selectChapter(index: number) {
+    autoStarted.current = true;
+    autoPaused.current = false;
     setView(current => ({ ...startingView, index, revision: current.revision + 1 }));
   }
 
   function toggleTour() {
+    autoStarted.current = true;
+    autoPaused.current = false;
     if (view.kind === 'chapter' && view.status === 'playing') {
-      const elapsed = beganAt.current === null ? 0 : window.performance.now() - beganAt.current;
-      setView({ ...view, status: 'paused', elapsed: view.elapsed + elapsed });
+      setView(pauseView(view, beganAt.current));
       return;
     }
     if (view.kind === 'chapter' && view.status === 'paused') {
@@ -180,31 +281,45 @@ export default function CompanyGlobalIntroduction() {
 
   return (
     <section
+      ref={heroRef}
       id="company-introduction-hero"
       className={styles.hero}
       aria-labelledby="company-introduction-title"
       data-intro-chapter={chapter?.id}
       data-paused={isPaused}
+      data-tour-state={view.kind === 'chapter' ? view.status : 'explore'}
       style={regionStyle}
     >
+      <CompanyGlobalAmbient accent={selected.color} />
       <div className={styles.intro}>
         <div className={styles.copy}>
           <p className={styles.company}>SIMPLYPIG</p>
-          <h1 id="company-introduction-title">방구석에서, <span>세계로!</span></h1>
+          <h1 id="company-introduction-title" aria-label="방구석에서, 세계로!">
+            <span className={styles.titleLine} aria-hidden="true"><AnimatedLetters text="방구석에서," /></span>{' '}
+            <span className={styles.titleDream} aria-hidden="true">
+              <AnimatedLetters text="세계로!" offset={6} />
+              <PaperPlane />
+            </span>
+          </h1>
           <p className={styles.instructions}>서울의 작은 방에서 전국으로. 꿈이 어디까지 커지는지 그뚠이를 따라가 보세요.</p>
         </div>
-        <div id="company-global-stage" className={styles.art}>
-          <CompanyGlobalStoryStage key={revision} pose={scene.pose} reaction={scene.reaction} />
+        <div id="company-global-stage" className={styles.art} onPointerMove={tiltStage} onPointerLeave={resetTilt}>
+          <div className={styles.tilt}>
+            <CompanyGlobalStoryStage key={revision} pose={scene.pose} reaction={scene.reaction} badge={badge} />
+          </div>
         </div>
         <div className={styles.controls}>
           <div className={styles.chapters} role="group" aria-label="인트로 장면 선택">
             {introChapters.map((item, index) => {
               const current = chapter?.id === item.id;
+              const done = isTouring && index < chapterIndex;
               return (
                 <button
                   key={item.id}
                   type="button"
                   data-chapter-select={item.id}
+                  data-done={done || undefined}
+                  style={{ '--i': index } as CSSProperties}
                   aria-pressed={current}
                   aria-controls="company-global-stage company-global-scene"
                   onClick={() => selectChapter(index)}
@@ -229,13 +344,14 @@ export default function CompanyGlobalIntroduction() {
 
       <div className={styles.explorer}>
         <div className={styles.mapToolbar}>
-          <p>{caption}</p>
+          <p>{showCompanyReel ? '그냥돼지 · Maedung Entertainer' : caption}</p>
           <div className={styles.mapChoices} role="group" aria-label="지도 범위 선택">
             <button type="button" data-map-select="korea" aria-pressed={scope === 'korea'} aria-controls="company-global-map" onClick={() => selectRegion(introMaps.korea.origin, 'korea')}>전국 지도</button>
             <button type="button" data-map-select="world" aria-pressed={scope === 'world'} aria-controls="company-global-map" onClick={() => selectRegion(introMaps.world.origin, 'world')}>세계 지도</button>
           </div>
         </div>
-        <div id="company-global-map" className={styles.mapFrame} data-map-state={quietMap ? 'waiting' : 'active'} data-wake={isWake}>
+        <div id="company-global-map" className={styles.mapFrame} data-map-state={quietMap ? 'waiting' : 'active'} data-wake={isWake} data-company-reel={showCompanyReel || undefined}>
+          <span key={`sweep-${revision}`} className={styles.mapSweep} aria-hidden="true" />
           <svg
             key={scope}
             data-global-intro-map
@@ -251,13 +367,16 @@ export default function CompanyGlobalIntroduction() {
               </pattern>
             </defs>
             <g className={styles.land}>
-              {regions.map(region => (
+              {regions.map((region, index) => (
                 <use
                   key={region.id}
                   href={`${mapFile}#${region.id}`}
                   data-map-region={region.id}
                   data-selected={region.id === selected.id}
-                  style={{ '--region-color': region.color } as CSSProperties}
+                  style={{
+                    '--region-color': region.color,
+                    '--land-delay': `${index === 0 ? 90 : nationalRouteStart + 500 + (index - 1) * nationalRouteInterval}ms`,
+                  } as CSSProperties}
                   onClick={() => selectRegion(region)}
                 />
               ))}
@@ -285,6 +404,7 @@ export default function CompanyGlobalIntroduction() {
                   onClick={() => selectRegion(region)}
                 >
                   <circle className={styles.hitArea} r={23} />
+                  {(region.id === selected.id || region.id === origin.id) && <circle className={styles.pinPing} r={12} />}
                   <circle className={styles.pinHalo} r={12} />
                   <rect className={styles.socket} x={-7} y={-6} width={14} height={12} rx={3} />
                   <path className={styles.socketSlots} d="M-2.5 -2v4M2.5 -2v4" />
@@ -317,6 +437,7 @@ export default function CompanyGlobalIntroduction() {
               {effect && <MapCelebration region={selected} kind={effect} />}
             </g>
           </svg>
+          {showCompanyReel && <CompanyMaedungIntro logoUrl={companyLogo} onShowMap={() => selectRegion(introMaps.korea.origin, 'korea')} />}
         </div>
 
         <div className={styles.regionList} role="group" aria-label={scope === 'korea' ? '전국 지도 지역 선택' : '세계지도 지역 선택'}>
@@ -338,10 +459,17 @@ export default function CompanyGlobalIntroduction() {
         </div>
 
         <div id="company-global-scene" className={styles.scene} data-region={selected.id} aria-live={isPlaying ? 'off' : 'polite'} aria-atomic="true">
-          <div key={revision} className={styles.sceneCopy}>
-            <p className={styles.sceneRegion}>{chapter ? `${chapter.label} · ${selected.label}` : selected.label}</p>
-            <h2>{scene.title}</h2>
-            <p className={styles.sceneDescription}>{scene.description}</p>
+          <div key={showCompanyReel ? 'company-reel' : revision} className={styles.sceneCopy}>
+            <p className={styles.sceneRegion}>{sceneCopy.region}</p>
+            <h2 aria-label={sceneCopy.title}>
+              {titleWords.map((word, index) => (
+                <Fragment key={`${word}-${index}`}>
+                  {index > 0 && ' '}
+                  <span className={styles.word} style={{ '--i': index } as CSSProperties} aria-hidden="true">{word}</span>
+                </Fragment>
+              ))}
+            </h2>
+            <p className={styles.sceneDescription}>{sceneCopy.description}</p>
           </div>
         </div>
         <p className={styles.attribution}>

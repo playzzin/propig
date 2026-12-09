@@ -12,15 +12,16 @@ internal static class PcWidgetWindows
     internal static readonly (DesktopSurface Surface, string Id, string Label)[] Panels = [
         (DesktopSurface.System,"system","시스템 정보"), (DesktopSurface.Clock,"clock","시계·날씨·달력"),
         (DesktopSurface.Usage,"usage","AI 사용량"),
-        (DesktopSurface.MiraBox,"mirabox",PcMiraBoxModel.WidgetName(MiraBoxFamily.XL)),
-        (DesktopSurface.MiraBoxN4,"mirabox-n4",PcMiraBoxModel.WidgetName(MiraBoxFamily.N4)),
+        // Keep the released window titles (그뚠뎃 그뚠xl 위젯): Stream Dock workspace restore finds windows by title.
+        (DesktopSurface.GeuttunXL,"geuttun-xl",PcMiraBoxModel.WidgetName(MiraBoxFamily.XL)),
+        (DesktopSurface.GeuttunN4,"geuttun-n4",PcMiraBoxModel.WidgetName(MiraBoxFamily.N4)),
         (DesktopSurface.Market,"market",MarketWidget.Title)
     ];
     internal static string? PanelId(DesktopSurface surface) =>
         surface == DesktopSurface.Calendar ? "clock" : Panels.FirstOrDefault(p => p.Surface == surface).Id;
 
     internal static WidgetEntry? SettingsEntry(string target) =>
-        target.Split('/') is ["settings", var panel] && (panel == WidgetEntry.LegacyCalendarId || Panels.Any(p => p.Id == panel))
+        target.Split('/') is ["settings", var panel] && (panel == WidgetEntry.LegacyCalendarId || Panels.Any(p => p.Id == GeuttunDeckRoutes.CurrentId(panel)))
             ? WidgetEntry.ById(panel) : null;
 
     internal static string? FromCommandLine(string[] args)
@@ -32,11 +33,10 @@ internal static class PcWidgetWindows
         var parts = target.Split('/');
         if (parts is ["dock", var deviceId, var named] && Guid.TryParseExact(deviceId, "N", out _) && IsWebAction(named)) return target;
         if (parts is ["dock", var action] && IsWebAction(action)) return target;
-        return parts is [var press, var device, var version, var slot] && press is "press" or "press-n4" && Guid.TryParseExact(device,"N",out _)
-            && ValidKey(version,slot,out _,out var index) && (press == "press" || index < PcMiraBoxModel.N4Keys) ? target : null;
+        return null;
     }
 
-    internal static bool IsWebAction(string action) => action is "mira-controls" or "ai-panel";
+    internal static bool IsWebAction(string action) => action is "ai-panel";
 
     internal static bool ValidKey(string version, string slot, out long layout, out int index)
     {

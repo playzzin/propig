@@ -31,7 +31,6 @@ internal sealed partial class PcWidgetHub
         var sharing = Option("내 계정의 웹에서 이 PC 보기");
         var system = Option("시스템 정보 공유");
         var usage = Option("AI 사용량 공유");
-        var deck = Option("MiraBox 상태 공유");
         var alias = new TextBox { MaxLength = 32, Margin = new Thickness(0, 2, 0, 3), Padding = new Thickness(5, 2, 5, 2) };
         System.Windows.Automation.AutomationProperties.SetName(alias, "웹에 표시할 PC 별칭");
         panel.Children.Add(new TextBlock { Text = "웹에 표시할 PC 별칭" });
@@ -57,7 +56,6 @@ internal sealed partial class PcWidgetHub
         sharing.Click += (_, _) => Apply(() => ChangeSharing(uid, sharing.IsChecked == true ? "share-on" : "share-off"));
         system.Click += (_, _) => SetItem(items => items with { System = system.IsChecked == true });
         usage.Click += (_, _) => SetItem(items => items with { Usage = usage.IsChecked == true });
-        deck.Click += (_, _) => SetItem(items => items with { Mirabox = deck.IsChecked == true });
         trusted.Click += (_, _) => Apply(() =>
         {
             updateDevice(uid, value =>
@@ -77,7 +75,7 @@ internal sealed partial class PcWidgetHub
 
         void SetItem(Func<PcShareItems, PcShareItems> change) => Apply(() =>
         {
-            SavePersonalization(uid, link => link.ShareItems = change(link.ShareItems ?? PcShareItems.All));
+            SavePersonalization(uid, link => link.ShareItems = change((link.ShareItems ?? PcShareItems.All) with { Mirabox = false }));
             return "공유 항목을 저장했습니다.";
         });
         void Update(string changed)
@@ -90,7 +88,7 @@ internal sealed partial class PcWidgetHub
             refreshing = false;
             sharing.IsChecked = link?.Share == true;
             sharing.IsEnabled = link?.Removing != true;
-            (system.IsChecked, usage.IsChecked, deck.IsChecked) = (items.System, items.Usage, items.Mirabox);
+            (system.IsChecked, usage.IsChecked) = (items.System, items.Usage);
             trusted.IsChecked = link?.TrustedViews?.Contains(trustedAction) == true;
             trusted.IsEnabled = link?.Share == true && !link.Removing;
             var removal = DeletionStatus(uid, link);
