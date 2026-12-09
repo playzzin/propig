@@ -39,9 +39,25 @@ internal sealed partial class GeuttunDeckStore
         return index >= 0 ? index : throw new InvalidOperationException(MissingProfile);
     }
 
+    // Version 3 is version 2 with page backgrounds. Older apps refuse it instead of rewriting the file
+    // without the pictures; once the last background is removed the file goes back to version 2.
+    internal const int BackgroundVersion = 3;
+
+    private static void MarkBackgrounds(GeuttunDeckState state)
+    {
+        var any = state.Pages.Any(page => page?.Background != null) ||
+            state.Profiles?.Any(profile => profile?.Pages?.Any(page => page?.Background != null) == true) == true;
+        if (any)
+        {
+            PrepareProfiles(state);
+            state.Version = BackgroundVersion;
+        }
+        else if (state.Version == BackgroundVersion) state.Version = 2;
+    }
+
     private static void PrepareProfiles(GeuttunDeckState state)
     {
-        if (state.Version == 2) return;
+        if (state.Version >= 2) return;
         state.Version = 2;
         state.ActiveProfileId = OriginalProfile;
         state.Profiles = [new(OriginalProfile, DefaultProfileName)];
@@ -150,7 +166,7 @@ internal sealed partial class GeuttunDeckStore
             ValidateProfiles(saved);
             return [DescribeLayout(stamp, OriginalProfile, DefaultProfileName, true, saved.Pages, saved.ActivePageId)];
         }
-        if (version != 2 || !root.TryGetProperty(nameof(GeuttunDeckState.Profiles), out var rows) ||
+        if (version is not (2 or BackgroundVersion) || !root.TryGetProperty(nameof(GeuttunDeckState.Profiles), out var rows) ||
             rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() is < 1 or > MaxProfiles)
             throw InvalidProfiles();
 
@@ -270,7 +286,7 @@ internal sealed partial class GeuttunDeckStore
             ValidatePages(state.Pages, state.ActivePageId, pageIds);
             return;
         }
-        if (state.Version != 2)
+        if (state.Version is not (2 or BackgroundVersion))
             throw new InvalidDataException("이 버전에서 열 수 없는 덱 설정입니다.");
         if (state.Profiles is not {Count: >= 1 and <= MaxProfiles}) throw InvalidProfiles();
         ValidatePages(state.Pages, state.ActivePageId, pageIds);

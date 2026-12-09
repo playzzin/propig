@@ -21,6 +21,8 @@ internal static partial class GeuttunDeckArtwork
             path[2] is not ('\\' or '/') || path.AsSpan(2).Contains(':') ||
             Path.GetExtension(path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg" or ".bmp"))
             throw new InvalidDataException("PNG, JPEG 또는 BMP 그림을 선택해 주세요.");
+        if (new DriveInfo(path[..3]).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+            throw new InvalidDataException("이 PC의 드라이브에 있는 그림을 선택해 주세요.");
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         return ImportBackground(file);
     }
@@ -33,6 +35,10 @@ internal static partial class GeuttunDeckArtwork
         var data = new byte[(int)file.Length];
         file.ReadExactly(data);
         if (file.ReadByte() != -1) throw new InvalidDataException("읽는 동안 그림 파일의 크기가 변경되었습니다.");
+        // Let only PNG, JPEG and BMP reach WIC, whatever the file is called.
+        if (!(data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ||
+            data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) || data.AsSpan().StartsWith("BM"u8)))
+            throw new InvalidDataException("PNG, JPEG 또는 BMP 그림을 선택해 주세요.");
         try
         {
             using var input = new MemoryStream(data, writable: false);
@@ -81,13 +87,37 @@ internal static partial class GeuttunDeckArtwork
         }
     }
 
+    // Stored data is decoded on the UI thread, so its frame must be no larger than an import produces.
+    // The frame header sits in the first few kilobytes; only that prefix is decoded here.
     internal static bool IsBackground(string? encoded)
     {
         if (encoded is not { Length: >= 16 } || encoded.Length > (MaxBackgroundBytes + 2) / 3 * 4 ||
             !Base64.IsValid(encoded, out var length) || length is < 8 or > MaxBackgroundBytes) return false;
-        Span<byte> header = stackalloc byte[3];
-        return Convert.TryFromBase64Chars(encoded.AsSpan(0, 4), header, out var read) && read == 3 &&
-            header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff;
+        var prefix = encoded.AsSpan(0, Math.Min(encoded.Length, 64 * 1024 / 3 * 4 - 4) / 4 * 4);
+        var header = new byte[prefix.Length / 4 * 3];
+        if (!Convert.TryFromBase64Chars(prefix, header, out var read)) return false;
+        return JpegFrameSize(header.AsSpan(0, read)) is var (width, height) &&
+            width is > 0 and <= BackgroundWidth && height is > 0 and <= BackgroundHeight;
+    }
+
+    private static (int Width, int Height)? JpegFrameSize(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8) return null;
+        var i = 2;
+        while (i + 3 < data.Length)
+        {
+            if (data[i] != 0xFF) return null;
+            var marker = data[i + 1];
+            if (marker == 0xFF) { i++; continue; }
+            if (marker is 0x01 or (>= 0xD0 and <= 0xD7)) { i += 2; continue; }
+            if (marker is 0xD9 or 0xDA) return null; // image data before any frame header
+            var size = data[i + 2] << 8 | data[i + 3];
+            if (size < 2) return null;
+            if (marker is >= 0xC0 and <= 0xCF and not (0xC4 or 0xC8 or 0xCC))
+                return i + 8 < data.Length ? (data[i + 7] << 8 | data[i + 8], data[i + 5] << 8 | data[i + 6]) : null;
+            i += 2 + size;
+        }
+        return null;
     }
 
     internal static BitmapSource? BackgroundPreview(string? encoded)
@@ -106,9 +136,12 @@ internal static partial class GeuttunDeckArtwork
         }
     }
 
-    // Average relative luminance (0-1) behind each key when the picture fills an area of this aspect
-    // ratio, cropped at the centre like ImageBrush UniformToFill. Slots are numbered row by row.
-    internal static double[] SlotLuminance(BitmapSource picture, int columns, int rows, double areaAspect)
+    internal const int SlotCells = 4;
+
+    // The picture behind each key when it fills an area of this aspect ratio, cropped at the centre like
+    // ImageBrush UniformToFill: per slot (row by row), the average sRGB colour of a 4x4 grid of cells, so a
+    // bright patch behind a caption is not averaged away by the rest of the key.
+    internal static Color[][] SlotColors(BitmapSource picture, int columns, int rows, double areaAspect)
     {
         var small = new FormatConvertedBitmap(picture, PixelFormats.Bgra32, null, 0);
         int width = small.PixelWidth, height = small.PixelHeight;
@@ -118,25 +151,33 @@ internal static partial class GeuttunDeckArtwork
         double cropWidth = width, cropHeight = height;
         if ((double)width / height > aspect) cropWidth = height * aspect; else cropHeight = width / aspect;
         double left = (width - cropWidth) / 2, top = (height - cropHeight) / 2;
-        var result = new double[columns * rows];
-        for (var slot = 0; slot < result.Length; slot++)
-        {
-            int column = slot % columns, row = slot / columns;
-            int x0 = (int)(left + cropWidth * column / columns), x1 = (int)(left + cropWidth * (column + 1) / columns);
-            int y0 = (int)(top + cropHeight * row / rows), y1 = (int)(top + cropHeight * (row + 1) / rows);
-            int stepX = Math.Max(1, (x1 - x0) / 12), stepY = Math.Max(1, (y1 - y0) / 12);
-            double sum = 0; var count = 0;
-            for (var y = y0; y < Math.Max(y0 + 1, y1) && y < height; y += stepY)
-                for (var x = x0; x < Math.Max(x0 + 1, x1) && x < width; x += stepX)
-                {
-                    var i = (y * width + x) * 4;
-                    sum += Luminance(Color.FromRgb(pixels[i + 2], pixels[i + 1], pixels[i]));
-                    count++;
-                }
-            result[slot] = count == 0 ? 0 : sum / count;
-        }
+        int cellColumns = columns * SlotCells, cellRows = rows * SlotCells;
+        var result = new Color[columns * rows][];
+        for (var slot = 0; slot < result.Length; slot++) result[slot] = new Color[SlotCells * SlotCells];
+        for (var cellRow = 0; cellRow < cellRows; cellRow++)
+            for (var cellColumn = 0; cellColumn < cellColumns; cellColumn++)
+            {
+                int x0 = (int)(left + cropWidth * cellColumn / cellColumns), x1 = (int)(left + cropWidth * (cellColumn + 1) / cellColumns);
+                int y0 = (int)(top + cropHeight * cellRow / cellRows), y1 = (int)(top + cropHeight * (cellRow + 1) / cellRows);
+                int stepX = Math.Max(1, (x1 - x0) / 6), stepY = Math.Max(1, (y1 - y0) / 6);
+                long r = 0, g = 0, b = 0, count = 0;
+                for (var y = y0; y < Math.Max(y0 + 1, y1) && y < height; y += stepY)
+                    for (var x = x0; x < Math.Max(x0 + 1, x1) && x < width; x += stepX)
+                    {
+                        var i = (y * width + x) * 4;
+                        b += pixels[i]; g += pixels[i + 1]; r += pixels[i + 2];
+                        count++;
+                    }
+                var slot = cellRow / SlotCells * columns + cellColumn / SlotCells;
+                result[slot][cellRow % SlotCells * SlotCells + cellColumn % SlotCells] = count == 0 ? Colors.Black :
+                    Color.FromRgb((byte)(r / count), (byte)(g / count), (byte)(b / count));
+            }
         return result;
     }
+
+    // Average luminance behind each key, for checks and summaries.
+    internal static double[] SlotLuminance(BitmapSource picture, int columns, int rows, double areaAspect) =>
+        SlotColors(picture, columns, rows, areaAspect).Select(cells => cells.Average(Luminance)).ToArray();
 
     internal static double Luminance(Color color)
     {

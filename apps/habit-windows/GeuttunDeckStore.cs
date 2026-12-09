@@ -91,13 +91,11 @@ internal sealed partial class GeuttunDeckStore
                 }
 
                 change!(state);
+                MarkBackgrounds(state);
                 ValidateProfiles(state);
                 if (shouldWrite?.Invoke() == false) return;
-                if (state.Version == 2)
-                {
-                    using var counter = new SizeCounter();
-                    JsonSerializer.Serialize(counter, state);
-                }
+                // Refuse before replacing the file: a layout over the limit could not be opened again.
+                using (var counter = new SizeCounter()) JsonSerializer.Serialize(counter, state);
                 snapshots.BeforeWrite(snapshotWhileEditing);
                 // Replays still verify the original bytes after validation and backup, just
                 // before replacing the file. The revision also detects a replace during the read.

@@ -39,7 +39,9 @@ internal sealed class GeuttunDeckHistory
                 return page with
                 {
                     Keys = page.Keys.ToDictionary(pair => pair.Key, pair =>
-                        old?.Keys.GetValueOrDefault(pair.Key) is { } key && key == pair.Value ? key : pair.Value)
+                        old?.Keys.GetValueOrDefault(pair.Key) is { } key && key == pair.Value ? key : pair.Value),
+                    // Each read makes a new copy of the picture string; keep one copy per distinct background.
+                    Background = old?.Background is { } kept && kept == page.Background ? kept : page.Background
                 };
             }).ToArray();
             return new(state.Version, state.ActivePageId, state.SelectedMonitorId, pages);
@@ -186,8 +188,8 @@ internal sealed partial class GeuttunDeckStore
 
     private static void RestoreLayout(GeuttunDeckState state, GeuttunDeckHistory.Layout expected, GeuttunDeckHistory.Layout target)
     {
-        if (target.Version == 2) PrepareProfiles(state);
-        else if (expected.Version == 2 && state.SelectedMonitorId == target.SelectedMonitorId &&
+        if (target.Version >= 2) PrepareProfiles(state);
+        else if (expected.Version >= 2 && state.SelectedMonitorId == target.SelectedMonitorId &&
             state.Profiles is [{ Id: OriginalProfile, Name: DefaultProfileName }])
         {
             // Undo a schema promotion only if the newer schema contains no unrelated settings.

@@ -22,7 +22,7 @@ internal static class GeuttunDeckTransfer
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is < 2 or > Limit) throw new InvalidDataException("프로필 크기는 40MB까지 지원합니다.");
         var transfer = JsonSerializer.Deserialize<Portable>(stream);
-        if (transfer is not { Format: Format, Version: 1, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxPages } ||
+        if (transfer is not { Format: Format, Version: 1 or 2, Pages.Count: >= 1 and <= GeuttunDeckStore.MaxPages } ||
             transfer.Pages.Any(p => p?.Keys == null || p.Keys.Values.Any(k => k == null)))
             throw new InvalidDataException("그뚠XL에서 내보낸 프로필을 선택해 주세요.");
         return new(transfer.Name, transfer.Pages, transfer.ActivePageId, transfer.Pages.Sum(p => p.Keys.Values.Count(k => k.Action == "none")));
@@ -35,7 +35,8 @@ internal static class GeuttunDeckTransfer
             throw new InvalidDataException("파일 이름의 끝을 .geuttun-xl.json으로 지정해 주세요.");
         var snapshot = store.Read();
         var profile = store.Profiles(snapshot).Single(p => p.Id == store.ActiveProfile(snapshot));
-        var transfer = new Portable(Format, 1, profile.Name, snapshot.ActivePageId, snapshot.Pages);
+        var transfer = new Portable(Format, snapshot.Pages.Any(page => page.Background != null) ? 2 : 1,
+            profile.Name, snapshot.ActivePageId, snapshot.Pages);
         var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {

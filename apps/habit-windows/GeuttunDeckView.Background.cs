@@ -18,7 +18,7 @@ internal sealed partial class GeuttunDeckView
     private Border? backdrop;
     private string? backdropImage;
     private BitmapSource? backdropPicture;
-    private double[]? slotLight;
+    private Color[][]? slotLight;
     private double slotAspect;
     private double backdropDim;
     private bool choosingBackground;
@@ -42,7 +42,7 @@ internal sealed partial class GeuttunDeckView
         var aspect = Keys.ActualWidth > 0 && Keys.ActualHeight > 0 ? Keys.ActualWidth / Keys.ActualHeight : 2;
         if (backdropImage != background.Image || slotLight == null || Math.Abs(aspect - slotAspect) > 0.05)
         {
-            slotLight = GeuttunDeckArtwork.SlotLuminance(picture, 8, 4, aspect);
+            slotLight = GeuttunDeckArtwork.SlotColors(picture, 8, 4, aspect);
             slotAspect = aspect;
         }
         backdropImage = background.Image;
@@ -60,11 +60,33 @@ internal sealed partial class GeuttunDeckView
         backdrop.Visibility = Visibility.Visible;
     }
 
+    // The key template draws an opaque socket under each key cap. Over a picture it must let the picture through.
+    private static void PaintSocket(Button button, bool overPicture)
+    {
+        button.ApplyTemplate();
+        if (button.Template?.FindName("Socket", button) is not Border socket) return;
+        if (overPicture) socket.Background = Brushes.Transparent;
+        else if (socket.ReadLocalValue(Border.BackgroundProperty) == Brushes.Transparent)
+            socket.SetResourceReference(Border.BackgroundProperty, "GeuttunBrushBackground");
+    }
+
+    // Window resizes that keep the key size band still change which part of the picture each key covers.
+    private void RefreshBackgroundAspect()
+    {
+        if (slotLight == null || Page is not { } page || Keys.ActualWidth <= 0 || Keys.ActualHeight <= 0 ||
+            Math.Abs(Keys.ActualWidth / Keys.ActualHeight - slotAspect) <= 0.05) return;
+        PreparePageBackground();
+        for (var slot = 0; slot < buttons.Count; slot++) ApplyBackgroundTile(slot, page.Keys.GetValueOrDefault(slot));
+    }
+
     private void ApplyBackgroundTile(int slot, GeuttunDeckKey? key)
     {
-        if (slotLight == null || backdropPicture == null || slot >= slotLight.Length) return;
+        if (slot >= buttons.Count) return;
         var button = buttons[slot];
-        var under = slotLight[slot] * (1 - backdropDim);
+        var overPicture = slotLight != null && backdropPicture != null && slot < slotLight.Length;
+        PaintSocket(button, overPicture);
+        if (!overPicture) return;
+        var under = slotLight![slot];
         if (key == null)
         {
             // In edit mode a light veil keeps the "+" of empty keys readable on any picture.
@@ -72,18 +94,34 @@ internal sealed partial class GeuttunDeckView
             return;
         }
         if (!TileColor(key.Color, out var color)) return;
-        var solid = !CaptionReadable(color, under);
+        var solid = !CaptionReadable(color, under, backdropDim);
         if (solid) SolidBackgroundTiles++;
         button.Background = new SolidColorBrush(solid ? color : Color.FromArgb(TileAlpha, color.R, color.G, color.B));
     }
 
-    // The caption colour is chosen for the solid key colour; check it still reads on the blended tile.
-    internal static bool CaptionReadable(Color key, double luminanceUnder)
+    // The caption colour is chosen for the solid key colour; check it still reads wherever it may sit on the
+    // blended tile. WPF blends in sRGB: the dark veil, then the translucent tile, then the key's sheen.
+    internal static bool CaptionReadable(Color key, IReadOnlyList<Color> under, double dim)
     {
-        var ink = GeuttunDeckEditor.OnColor(new SolidColorBrush(key)) == Brushes.Black ? 0 : 1;
+        var ink = GeuttunDeckEditor.OnColor(new SolidColorBrush(key)) == Brushes.Black ? 0d : 1d;
         var alpha = TileAlpha / 255d;
-        var tile = alpha * GeuttunDeckArtwork.Luminance(key) + (1 - alpha) * Math.Clamp(luminanceUnder, 0, 1);
-        return GeuttunDeckArtwork.Contrast(ink, tile) >= MinimumCaptionContrast;
+        foreach (var cell in under)
+        {
+            byte Blend(byte tile, byte picture) => (byte)Math.Round(alpha * tile + (1 - alpha) * picture * (1 - dim));
+            var blended = Color.FromRgb(Blend(key.R, cell.R), Blend(key.G, cell.G), Blend(key.B, cell.B));
+            // Sheen: up to #18FFFFFF at the top edge, #22000000 at the bottom edge.
+            var light = GeuttunDeckArtwork.Luminance(Over(blended, 255, 0x18));
+            var dark = GeuttunDeckArtwork.Luminance(Over(blended, 0, 0x22));
+            if (Math.Min(GeuttunDeckArtwork.Contrast(ink, light), GeuttunDeckArtwork.Contrast(ink, dark)) < MinimumCaptionContrast)
+                return false;
+        }
+        return true;
+
+        static Color Over(Color color, byte paint, byte alpha)
+        {
+            byte Mix(byte value) => (byte)Math.Round(value + (paint - value) * alpha / 255d);
+            return Color.FromRgb(Mix(color.R), Mix(color.G), Mix(color.B));
+        }
     }
 
     private static bool TileColor(string text, out Color color)
@@ -149,8 +187,8 @@ internal sealed partial class GeuttunDeckView
     internal static int SolidTilesFor(GeuttunDeckPage page, GeuttunDeckBackground background)
     {
         if (GeuttunDeckArtwork.BackgroundPreview(background.Image) is not { } picture) return 0;
-        var light = GeuttunDeckArtwork.SlotLuminance(picture, 8, 4, 2);
-        return page.Keys.Count(pair => pair.Key < light.Length && TileColor(pair.Value.Color, out var color) &&
-            !CaptionReadable(color, light[pair.Key] * (1 - background.Dim)));
+        var under = GeuttunDeckArtwork.SlotColors(picture, 8, 4, 2);
+        return page.Keys.Count(pair => pair.Key < under.Length && TileColor(pair.Value.Color, out var color) &&
+            !CaptionReadable(color, under[pair.Key], background.Dim));
     }
 }
