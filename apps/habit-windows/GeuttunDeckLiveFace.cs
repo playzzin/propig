@@ -158,7 +158,8 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         {
             var (pc, _) = (system ??= new LocalPcSystem()).Read();
             usage = GeuttunDeckLiveFace.Usage(pc.Cpu, pc.Ram);
-            nextSystemSample = ticks + 2_000;
+            // CPU use needs two readings. Take the second one soon so a summoned XL shows values quickly.
+            nextSystemSample = ticks + (pc.Cpu == null ? 500 : 2_000);
         }
     }
 
