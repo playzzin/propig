@@ -54,6 +54,8 @@
                                 <ContentPresenter Margin="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
                             </Grid>
                         </Border>
+                        <Border x:Name="SelectedRing" Visibility="Collapsed" IsHitTestVisible="False" Margin="4"
+                                CornerRadius="5" BorderThickness="2" BorderBrush="{DynamicResource GeuttunBrushChromeFocusRing}"/>
                         <Border x:Name="FocusRing" Visibility="Collapsed" IsHitTestVisible="False" Margin="1"
                                 CornerRadius="7" BorderThickness="2" BorderBrush="{DynamicResource GeuttunBrushChromeFocusRing}"/>
                         <Border x:Name="DropOutline" IsHitTestVisible="False" Visibility="Collapsed" BorderThickness="2" CornerRadius="7" Margin="1"
@@ -75,6 +77,9 @@
                             <Setter TargetName="Sheen" Property="Background" Value="#22000000"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/></Trigger>
+                        <Trigger Property="local:GeuttunDeckView.InspectorSelected" Value="True">
+                            <Setter TargetName="SelectedRing" Property="Visibility" Value="Visible"/>
+                        </Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="add"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="+"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="occupied"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="↳"/></Trigger>
                         <Trigger Property="local:GeuttunDeckView.DropHint" Value="swap"><Setter TargetName="DropOutline" Property="Visibility" Value="Visible"/><Setter TargetName="DropMark" Property="Text" Value="↔"/></Trigger>
@@ -133,17 +138,47 @@
                     ToolTip="페이지 추가, 이름 변경, 삭제" AutomationProperties.Name="페이지 관리"/>
         </Grid>
         <Grid Grid.Row="2">
-          <Border x:Name="Chassis" BorderThickness="1" CornerRadius="12" BorderBrush="{DynamicResource GeuttunBrushBorderStrong}">
-              <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint=".65,1">
-                  <GradientStop Offset="0" Color="{DynamicResource GeuttunColorSurfaceHover}"/>
-                  <GradientStop Offset=".25" Color="{DynamicResource GeuttunColorSurface}"/>
-                  <GradientStop Offset="1" Color="{DynamicResource GeuttunColorBackground}"/>
-              </LinearGradientBrush></Border.Background>
-              <Border Margin="2" CornerRadius="10" BorderBrush="{DynamicResource GeuttunBrushBorderSubtle}" BorderThickness="1"/>
-          </Border>
-          <Grid x:Name="DeckBody" Margin="5" KeyboardNavigation.DirectionalNavigation="Contained">
-              <UniformGrid x:Name="Keys" AutomationProperties.Name="그뚠 XL 키" />
-          </Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Grid>
+              <Border x:Name="Chassis" BorderThickness="1" CornerRadius="12" BorderBrush="{DynamicResource GeuttunBrushBorderStrong}">
+                  <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint=".65,1">
+                      <GradientStop Offset="0" Color="{DynamicResource GeuttunColorSurfaceHover}"/>
+                      <GradientStop Offset=".25" Color="{DynamicResource GeuttunColorSurface}"/>
+                      <GradientStop Offset="1" Color="{DynamicResource GeuttunColorBackground}"/>
+                  </LinearGradientBrush></Border.Background>
+                  <Border Margin="2" CornerRadius="10" BorderBrush="{DynamicResource GeuttunBrushBorderSubtle}" BorderThickness="1"/>
+              </Border>
+              <Grid x:Name="DeckBody" Margin="5" KeyboardNavigation.DirectionalNavigation="Contained">
+                  <UniformGrid x:Name="Keys" AutomationProperties.Name="그뚠 XL 키" />
+              </Grid>
+            </Grid>
+            <GroupBox x:Name="InspectorHost" Grid.Column="1" Width="326" Margin="8,0,0,0" Padding="10,5,10,6"
+                      Visibility="Collapsed" Background="{DynamicResource GeuttunBrushSurface}" Foreground="{DynamicResource HabitText}"
+                      BorderBrush="{DynamicResource GeuttunBrushBorderStrong}" BorderThickness="1"
+                      AutomationProperties.Name="XL 키 편집 패널" AutomationProperties.AutomationId="XLKeyInspector">
+                <GroupBox.Template>
+                    <ControlTemplate TargetType="GroupBox">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="10">
+                            <ContentPresenter/>
+                        </Border>
+                    </ControlTemplate>
+                </GroupBox.Template>
+                <DockPanel>
+                    <TextBlock x:Name="InspectorNotice" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,2,0,4"
+                               Text="현재 배치의 키가 바뀌었습니다. 초안을 확인한 뒤 되돌리거나 다른 키를 선택하세요."
+                               TextWrapping="Wrap" Foreground="{DynamicResource GeuttunBrushStatusAttention}"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <Grid>
+                        <TextBlock x:Name="InspectorEmpty" Text="편집할 키를 선택하세요." Margin="0,10,0,0"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource HabitMuted}"/>
+                        <ContentPresenter x:Name="InspectorContent"/>
+                    </Grid>
+                </DockPanel>
+            </GroupBox>
         </Grid>
         <Grid x:Name="MonitorRow" Grid.Row="3" Margin="3,5,3,1">
             <Grid.ColumnDefinitions>
