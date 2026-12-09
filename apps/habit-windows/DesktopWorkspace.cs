@@ -317,9 +317,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
             !IsWorkspacePage(core.Source)) return;
         pcSettingsPending = false;
         const string eventName = "geuttun-pc-connection-settings";
-        var script = PcMiraBoxModel.IsDeck(surface)
-            ? $"window.dispatchEvent(new CustomEvent('{eventName}', {{ detail: 'mirabox-local' }}))"
-            : $"window.dispatchEvent(new Event('{eventName}'))";
+        var script = $"window.dispatchEvent(new Event('{eventName}'))";
         try { await core.ExecuteScriptAsync(script); }
         catch (Exception error) when (error is InvalidOperationException or COMException) { }
     }

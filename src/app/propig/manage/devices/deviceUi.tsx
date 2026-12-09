@@ -15,7 +15,7 @@ export const widgetLabels: Record<string, string> = {
   todo: '빠른 할 일', bucket: '버킷리스트', memo: '빠른 메모', habit: '오늘 습관', 'todo-planner': '할 일 일정표',
   'memo-workspace': '메모장', 'sticky-notes': '스티커 메모', 'habit-daily': '습관 트래커', 'habit-stats': '습관 통계',
   'habit-manage': '습관 관리', 'habit-manual': '습관 사용 설명서', system: '시스템 정보', clock: '시계·날씨', calendar: '달력',
-  usage: 'AI 사용량', mirabox: 'MiraBox XL', 'mirabox-n4': 'MiraBox N4', dock: '바로가기 독', market: '국내 증시',
+  usage: 'AI 사용량', 'geuttun-xl': '그뚠XL', 'geuttun-n4': '그뚠N4', mirabox: 'MiraBox XL (이전 버전)', 'mirabox-n4': 'MiraBox N4 (이전 버전)', dock: '바로가기 독', market: '국내 증시',
   calculator: '계산기', summary: '오늘 요약', bookmarks: '스마트 북마크', dashboard: '대시보드', store: '상점', guide: '기기별 위젯 안내',
 };
 

@@ -191,7 +191,7 @@ internal static partial class WidgetThemeChecks
         skin.UseFamily(MiraBoxFamily.N4);
         var mira = new ProPigWindow("MiraBox N4 fixture", 610, 390, "MiraBox N4") { Content = skin, ShowActivated = false };
         mira.UseWidgetFrame();
-        mira.AddWidgetMenu(WidgetEntry.ById("mirabox-n4")!, () => { }, _ => { }, () => { }, () => { }, _ => { }, () => [], () => { });
+        mira.AddWidgetMenu(new WidgetEntry("legacy-n4-fixture", "MiraBox N4", DesktopSurface.MiraBoxN4), () => { }, _ => { }, () => { }, () => { }, _ => { }, () => [], () => { });
         mira.ApplyPresentation(new DesktopWidgetPlacement());
         mira.Show();
         var bounds = (clock.WidgetBounds, system.WidgetBounds);

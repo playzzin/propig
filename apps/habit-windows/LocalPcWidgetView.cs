@@ -16,7 +16,7 @@ namespace ProPig.Habits;
 internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
 {
     internal static bool Supports(DesktopSurface? surface) =>
-        surface is DesktopSurface.Clock or DesktopSurface.System or DesktopSurface.Dock || PcMiraBoxModel.IsDeck(surface);
+        surface is DesktopSurface.Clock or DesktopSurface.System or DesktopSurface.Dock;
 
     private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
     private readonly DesktopSurface surface;
@@ -124,7 +124,7 @@ internal sealed partial class LocalPcWidgetView : ScrollViewer, IDisposable
         }
         else if (PcMiraBoxModel.IsDeck(surface))
         {
-            this.miraReader = miraReader ?? PcMiraBoxDevice.CreateLocalReader(family: PcMiraBoxModel.ForSurface(surface));
+            this.miraReader = miraReader ?? throw new ArgumentException("A legacy fixture must provide its reader.", nameof(miraReader));
             miraFeedbackTimer = new DispatcherTimer(DispatcherPriority.Background);
             miraFeedbackTimer.Tick += (_, _) => { ClearMiraFeedback(); UpdateCommands(); };
             miraAnimationTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(60) };

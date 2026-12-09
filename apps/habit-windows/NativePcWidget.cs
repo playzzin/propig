@@ -29,11 +29,11 @@ internal sealed class NativePcWidget : IDisposable
         this.account = account;
         this.surface = surface;
         this.pcWidgets = pcWidgets;
-        if (PcMiraBoxModel.IsDeck(surface) && account != null)
+        if (PcMiraBoxModel.IsDeck(surface) && account != null && createMiraReader != null)
         {
             var family = PcMiraBoxModel.ForSurface(surface);
             miraPreferences = new(firebase.DataDirectory, account, family);
-            localMiraBox = createMiraReader?.Invoke(miraPreferences) ?? PcMiraBoxDevice.CreateLocalReader(miraPreferences, family);
+            localMiraBox = createMiraReader(miraPreferences);
             miraMonitors = miraMonitor ?? new();
         }
         View = new LocalPcWidgetView(surface, Execute, CanRun,

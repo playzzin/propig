@@ -96,7 +96,7 @@ internal static partial class WidgetSessionChecks
         Check(Directory.Exists(Path.Combine(AppContext.BaseDirectory, "WidgetWeb")), "Stage the actual packaged editor pages.");
         var layout = new WidgetLayoutStore(directory, null);
         var entries = memoOnly ? [WidgetEntry.ById("memo")!] : account
-            ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "market", "mirabox", "mirabox-n4" }
+            ? new[] { "habit-daily", "todo", "calendar", "clock", "system", "dock", "market", "geuttun-xl", "geuttun-n4" }
                 .Select(id => WidgetEntry.ById(id)!).ToArray()
             : WidgetEntry.All.Where(entry => !entry.IsFullScreenTool && entry.CanOpen(null)).ToArray();
         var noteIds = memoOnly ? Enumerable.Range(1, 9).Select(i => $"benchmark-note-{i}").ToArray() : [];

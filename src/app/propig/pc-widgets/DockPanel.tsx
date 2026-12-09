@@ -1,6 +1,6 @@
 import {
   Activity, AppWindow, ArrowUpRight, Blocks, Bot, ChartNoAxesCombined, Cloud, Download, ExternalLink, Folder, FolderOpen,
-  Globe, Grid2X2, Keyboard, LayoutGrid, MessageCircle, Monitor, PanelBottom, Settings, Sparkles, SquareTerminal, type LucideIcon,
+  Globe, Grid2X2, LayoutGrid, MessageCircle, Monitor, PanelBottom, Settings, Sparkles, SquareTerminal, type LucideIcon,
 } from 'lucide-react';
 import type { PcDockItem } from './pcSnapshot';
 import { PanelHeading } from './DevicePanelControls';
@@ -29,7 +29,6 @@ const pcShortcuts: Shortcut[] = [
   { id: 'windows-settings', label: 'Windows 설정', icon: Settings },
   { id: 'taskbar', label: '작업 표시줄 자동 숨김 전환', icon: PanelBottom },
   { id: 'taskbar-all', label: '작업 표시줄 항상 표시', icon: Monitor },
-  { id: 'mira-controls', label: 'MiraBox 컨트롤', icon: Keyboard },
 ];
 
 const dockIcons = new Map([...webShortcuts, drive, ...appShortcuts, ...pcShortcuts].map(item => [item.id, item.icon]));
@@ -56,7 +55,7 @@ export function DockPanel({ onAction, desktop = false, waiting, result, items, o
   desktop?: boolean; waiting?: boolean; result?: string; items?: PcDockItem[] | null; onEdit?: () => void;
 }) {
   const launch = waiting ? undefined : onAction;
-  const ordered = desktop && items ? items.map(item => ({
+  const ordered = desktop && items ? items.filter(item => item.id !== 'mira-controls').map(item => ({
     ...item, icon: dockIcons.get(item.id) ?? kindIcons[item.kind],
   })) : null;
   const web = desktop ? webShortcuts : [...webShortcuts, drive];
