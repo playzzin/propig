@@ -43,6 +43,7 @@ internal sealed class GeuttunDeckLiveFace
     }
 
     internal static bool Supports(GeuttunDeckKey? key) =>
+        key is { Action: "audio", Target: var target } && GeuttunDeckAudio.Name(target) != null ||
         key is { Action: "widget", Image: null, Target: "clock" or "calendar" or "system" or "habit-daily" or "todo" or "usage" };
 
     // Targets read from the user's own records. They need a data source from the app.
@@ -79,8 +80,20 @@ internal sealed class GeuttunDeckLiveFace
         return new($"CPU {cpuText}\nRAM {ramText}", $"CPU {cpuText}, 메모리 {ramText}");
     }
 
+    internal static Reading? Audio(string target, GeuttunDeckAudioState state)
+    {
+        if (GeuttunDeckAudio.Name(target) is not { } name) return null;
+        return state switch
+        {
+            GeuttunDeckAudioState.On => new($"{name}\n켜짐", $"{name} 음소거 해제됨"),
+            GeuttunDeckAudioState.Muted => new($"{name}\n꺼짐", $"{name} 음소거됨"),
+            _ => new($"{name}\n없음", $"{name} 상태를 확인할 수 없음")
+        };
+    }
+
     internal void Update(Reading? value)
     {
+        value ??= Audio(Target, GeuttunDeckAudioState.Unavailable);
         if (displayed == value) return;
         displayed = value;
         if (value is { } reading)
@@ -120,7 +133,8 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     private long nextSystemSample;
 
     private readonly GeuttunDeckLiveSources? sources;
-    private readonly HashSet<string> records = new(StringComparer.Ordinal);
+    private readonly HashSet<string> targets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (GeuttunDeckAudioState State, Task<GeuttunDeckAudioState> Pending)> audio = new(StringComparer.Ordinal);
     private GeuttunDeckLiveFace.Reading? habits, todos, ai;
     private long nextHabits, nextTodos, nextAi;
     private Task<GeuttunDeckLiveFace.Reading?>? todoRead;
@@ -146,18 +160,22 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     internal GeuttunDeckLiveFace.Reading? ReadingFor(string target) => target switch
     {
         "clock" => clock, "calendar" => calendar, "system" => usage,
-        "habit-daily" => habits, "todo" => todos, "usage" => ai, _ => null
+        "habit-daily" => habits, "todo" => todos, "usage" => ai,
+        "speaker" or "mic" when targets.Contains(target) => GeuttunDeckLiveFace.Audio(target, audio.GetValueOrDefault(target).State),
+        _ => null
     };
 
-    // recordTargets: the record keys on screen; only their sources are read.
-    internal void Start(bool sampleSystem, IEnumerable<string>? recordTargets = null)
+    // Only read the sources of the live keys on screen.
+    internal void Start(bool sampleSystem, IEnumerable<string>? faceTargets = null)
     {
-        var wanted = sources == null ? [] : (recordTargets ?? []).Where(GeuttunDeckLiveFace.ReadsRecords).ToHashSet(StringComparer.Ordinal);
-        if (timer.IsEnabled && readSystem == sampleSystem && records.SetEquals(wanted)) return;
+        var wanted = sources == null ? [] : (faceTargets ?? [])
+            .Where(target => GeuttunDeckLiveFace.ReadsRecords(target) || GeuttunDeckAudio.Name(target) != null)
+            .ToHashSet(StringComparer.Ordinal);
+        if (timer.IsEnabled && readSystem == sampleSystem && targets.SetEquals(wanted)) return;
         if (readSystem && !sampleSystem) PauseSystem();
-        foreach (var target in records.Except(wanted).ToArray()) Forget(target);
-        records.Clear();
-        records.UnionWith(wanted);
+        foreach (var target in targets.Except(wanted)) Forget(target);
+        targets.Clear();
+        targets.UnionWith(wanted);
         readSystem = sampleSystem;
         Sample();
         timer.Start();
@@ -170,8 +188,8 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
         clock = calendar = null;
         if (readSystem) PauseSystem();
         readSystem = false;
-        foreach (var target in records) Forget(target);
-        records.Clear();
+        foreach (var target in targets) Forget(target);
+        targets.Clear();
     }
 
     // For checks: take a reading now, as the timer would.
@@ -184,6 +202,7 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             case "habit-daily": habits = null; nextHabits = 0; break;
             case "todo": todos = null; nextTodos = 0; todoRead = null; break;
             case "usage": ai = null; nextAi = 0; break;
+            case "speaker" or "mic": audio.Remove(target); break;
         }
     }
 
@@ -220,10 +239,22 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
             nextSystemSample = ticks + (pc.Cpu == null ? 500 : 2_000);
         }
         if (sources is not { } read) return;
+        if (read.Audio is { } readAudio)
+        {
+            foreach (var target in targets)
+            {
+                if (GeuttunDeckAudio.Name(target) == null) continue;
+                var pending = audio.GetValueOrDefault(target).Pending;
+                if (pending is { IsCompleted: false }) continue;
+                var state = pending is { Status: TaskStatus.RanToCompletion } ? pending.Result : GeuttunDeckAudioState.Unavailable;
+                audio[target] = (state, readAudio(target));
+            }
+        }
+
         // Habits are in memory and AI usage is the widget's last reading: both are cheap on this thread.
-        if (records.Contains("habit-daily") && ticks >= nextHabits) { habits = Guarded(read.Habits); nextHabits = ticks + 2_000; }
-        if (records.Contains("usage") && ticks >= nextAi) { ai = Guarded(read.Usage); nextAi = ticks + 5_000; }
-        if (!records.Contains("todo")) return;
+        if (targets.Contains("habit-daily") && ticks >= nextHabits) { habits = Guarded(read.Habits); nextHabits = ticks + 2_000; }
+        if (targets.Contains("usage") && ticks >= nextAi) { ai = Guarded(read.Usage); nextAi = ticks + 5_000; }
+        if (!targets.Contains("todo")) return;
         // The to-do file can be locked by sync for a moment: read it away from the UI thread.
         if (todoRead is { IsCompleted: true } done)
         {
@@ -246,8 +277,8 @@ internal sealed class GeuttunDeckLiveSampler : IDisposable
     }
 }
 
-// The app supplies readers for the signed-in user's records. Each returns null when the account changed,
-// the data is unavailable, or there is nothing to show; the key then shows its icon. Todos runs on the UI
-// thread and returns the file read to run in the background.
+// Record readers return null when there is no account data to show. Todos supplies a background file read.
+// Audio schedules an endpoint read on the MTA and returns Unavailable when it cannot confirm the state.
 internal sealed record GeuttunDeckLiveSources(Func<GeuttunDeckLiveFace.Reading?> Habits,
-    Func<Func<GeuttunDeckLiveFace.Reading?>?> Todos, Func<GeuttunDeckLiveFace.Reading?> Usage);
+    Func<Func<GeuttunDeckLiveFace.Reading?>?> Todos, Func<GeuttunDeckLiveFace.Reading?> Usage,
+    Func<string, Task<GeuttunDeckAudioState>>? Audio = null);
