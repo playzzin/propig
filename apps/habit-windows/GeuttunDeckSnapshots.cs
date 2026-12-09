@@ -7,6 +7,8 @@ namespace ProPig.Habits;
 
 internal sealed record GeuttunDeckSnapshot(DateTimeOffset SavedAt, string ProfileName, int PageCount, int KeyCount)
 {
+    internal string ProfileId { get; init; } = "default";
+    internal bool IsActive { get; init; } = true;
     internal string LocalTime => SavedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
     internal string RestoredName => "복원 · " + SavedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
     internal string Counts => $"페이지 {PageCount}개 · 키 {KeyCount}개";
@@ -15,6 +17,7 @@ internal sealed record GeuttunDeckSnapshot(DateTimeOffset SavedAt, string Profil
 internal sealed class GeuttunDeckSnapshots
 {
     private const int Limit = 20;
+    private static readonly TimeSpan TemporaryLifetime = TimeSpan.FromMinutes(5);
     private const string TimestampFormat = "yyyyMMdd'T'HHmmss'.'fffffff'Z'";
     private static readonly ConcurrentDictionary<string, Session> Sessions = new(StringComparer.OrdinalIgnoreCase);
 
@@ -40,6 +43,16 @@ internal sealed class GeuttunDeckSnapshots
 
     internal static string FolderFor(string deckFile) => Path.Combine(Path.GetDirectoryName(deckFile)!, "snapshots");
 
+    internal static void Forget(string deckFilePath)
+    {
+        if (!Sessions.TryGetValue(Path.GetFullPath(deckFilePath), out var session)) return;
+        lock (session)
+        {
+            session.LastAttempt = null;
+            session.WarningPending = session.WarningReported = false;
+        }
+    }
+
     // Called under the deck file mutex, before replacing the live file.
     internal void BeforeWrite(bool whileEditing)
     {
@@ -55,16 +68,29 @@ internal sealed class GeuttunDeckSnapshots
                 CheckDirectory();
                 RejectRedirect(filePath);
                 Directory.CreateDirectory(directory);
-                var stamp = clock.GetUtcNow();
+                var existing = OrderedSnapshots();
+                var wallTime = clock.GetUtcNow();
+                var stamp = wallTime;
                 while (File.Exists(PathFor(stamp))) stamp = stamp.AddTicks(1);
                 var temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
                 try
                 {
                     File.Copy(filePath, temporary);
+                    // Persist the creation order separately from the displayed wall time.
+                    // Leave a gap even on file systems with coarse time resolution.
+                    var writtenAt = wallTime.UtcDateTime;
+                    if (existing.Length > 0 && writtenAt < existing[0].File.LastWriteTimeUtc.AddSeconds(2))
+                        writtenAt = existing[0].File.LastWriteTimeUtc.AddSeconds(2);
+                    File.SetLastWriteTimeUtc(temporary, writtenAt);
                     File.Move(temporary, PathFor(stamp));
                 }
-                finally { File.Delete(temporary); }
-                foreach (var expired in Dates().Skip(Limit)) File.Delete(PathFor(expired));
+                finally { TryDelete(temporary); }
+
+                // Rotation considers only the files present before this write.
+                foreach (var expired in existing.Skip(Limit - 1)) TryDelete(expired.File.FullName);
+                var cutoff = wallTime.UtcDateTime - TemporaryLifetime;
+                foreach (var orphan in new DirectoryInfo(directory).EnumerateFiles("*.tmp"))
+                    if (orphan.LastWriteTimeUtc < cutoff) TryDelete(orphan.FullName);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or SecurityException)
             {
@@ -87,12 +113,28 @@ internal sealed class GeuttunDeckSnapshots
     internal DateTimeOffset[] Dates()
     {
         CheckDirectory();
+        return OrderedSnapshots().Select(snapshot => snapshot.Stamp).ToArray();
+    }
+
+    private (DateTimeOffset Stamp, FileInfo File)[] OrderedSnapshots()
+    {
         if (!Directory.Exists(directory)) return [];
-        return Directory.EnumerateFiles(directory, "*.json")
-            .Select(path => DateTimeOffset.TryParseExact(Path.GetFileNameWithoutExtension(path), TimestampFormat,
-                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var stamp)
-                ? stamp : (DateTimeOffset?)null)
-            .OfType<DateTimeOffset>().OrderDescending().ToArray();
+        var files = new List<(DateTimeOffset Stamp, FileInfo File)>();
+        foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*.json"))
+            if (DateTimeOffset.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), TimestampFormat,
+                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var stamp))
+                files.Add((stamp, file));
+        return files.OrderByDescending(snapshot => snapshot.File.LastWriteTimeUtc)
+            .ThenByDescending(snapshot => snapshot.File.Name, StringComparer.Ordinal).ToArray();
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or SecurityException)
+        {
+            // A menu can still be reading a snapshot. Retry on the next rotation.
+        }
     }
 
     internal FileStream Open(DateTimeOffset stamp)

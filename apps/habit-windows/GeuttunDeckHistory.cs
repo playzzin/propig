@@ -13,6 +13,15 @@ internal sealed class GeuttunDeckHistory
     private static readonly ConcurrentDictionary<string, GeuttunDeckHistory> Files = new(StringComparer.OrdinalIgnoreCase);
     internal static GeuttunDeckHistory For(string path) => Files.GetOrAdd(Path.GetFullPath(path), _ => new());
 
+    internal static void Forget(string deckFilePath)
+    {
+        if (!Files.TryGetValue(Path.GetFullPath(deckFilePath), out var history)) return;
+        // Existing stores share this holder, including stores that reopen a view.
+        lock (history) history.Clear();
+    }
+
+    internal readonly record struct FileRevision(WindowsLaunchTarget.FileIdentity? Identity, long Length, DateTime WriteTime);
+
     internal sealed record Entry(string Label, Layout Before, Layout After, bool Registration)
     {
         internal bool Registration { get; set; } = Registration;
@@ -50,6 +59,7 @@ internal sealed class GeuttunDeckHistory
     private int cursor;
     internal string? Profile { get; private set; }
     internal string? Fingerprint { get; set; }
+    internal FileRevision? Revision { get; set; }
     internal Layout? Current => Peek(false)?.After ?? Peek(true)?.Before;
 
     internal Entry? Peek(bool redo)
@@ -74,6 +84,7 @@ internal sealed class GeuttunDeckHistory
         entries.Clear();
         cursor = 0;
         Profile = Fingerprint = null;
+        Revision = null;
     }
 }
 
@@ -82,12 +93,21 @@ internal sealed partial class GeuttunDeckStore
     private const string HistoryChanged = "XL 배치 파일이 변경되어 되돌리기 기록을 지웠습니다. 최신 배치를 확인해 주세요.";
     private readonly GeuttunDeckHistory history;
 
+    private GeuttunDeckHistory.FileRevision? ReadHistoryRevision()
+    {
+        var info = new FileInfo(FilePath);
+        return info.Exists ? new(WindowsLaunchTarget.ReadFileIdentity(FilePath), info.Length, info.LastWriteTimeUtc) : null;
+    }
+
+    private bool HistoryFileMatches() =>
+        history.Revision is { } expected && ReadHistoryRevision() == expected;
+
     private string? ReadFileFingerprint()
     {
         try
         {
             using var reader = File.OpenRead(FilePath);
-            return Convert.ToHexString(SHA256.HashData(reader));
+            return reader.Length <= MaxFileBytes ? Convert.ToHexString(SHA256.HashData(reader)) : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -122,7 +142,7 @@ internal sealed partial class GeuttunDeckStore
         lock (history)
         {
             return history.Profile == ActiveProfile(state) && history.Peek(redo) is { } entry &&
-                (!registrationOnly || entry.Registration) ? entry.Label : null;
+                (!registrationOnly || entry.Registration) && HistoryFileMatches() ? entry.Label : null;
         }
     }
 
@@ -130,7 +150,8 @@ internal sealed partial class GeuttunDeckStore
     {
         lock (history)
         {
-            if (history.Profile == ActiveProfile(state) && history.Peek(redo: false) is { } entry && entry.After.Matches(state))
+            if (history.Profile == ActiveProfile(state) && history.Peek(redo: false) is { } entry &&
+                HistoryFileMatches() && entry.After.Matches(state))
                 entry.Registration = true;
         }
     }
@@ -155,7 +176,8 @@ internal sealed partial class GeuttunDeckStore
                 }, afterWrite: _ => history.Advance(redo), replayingHistory: true);
                 return (displayed = saved, entry.Label);
             }
-            catch (Exception error) when (!loaded && error is (JsonException or InvalidDataException))
+            catch (Exception error) when (!loaded && error is
+                (JsonException or InvalidDataException or FileNotFoundException or DirectoryNotFoundException))
             {
                 throw StaleHistory();
             }

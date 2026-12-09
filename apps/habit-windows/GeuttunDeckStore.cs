@@ -71,12 +71,17 @@ internal sealed partial class GeuttunDeckStore
             var info = new FileInfo(FilePath);
             if (info.Exists && info.Length > MaxFileBytes)
                 throw new InvalidDataException("덱 설정 파일이 너무 큽니다.");
+            var beforeRead = change != null && history.Profile != null ? ReadHistoryRevision() : null;
             string? profile = null;
             void Update(GeuttunDeckState state)
             {
                 profile = ActiveProfile(state);
-                if (history.Profile != null && (history.Profile != profile ||
-                    history.Fingerprint == null || history.Fingerprint != ReadFileFingerprint()))
+                // Use the file ID and Windows change time to reuse the last verified fingerprint.
+                // Fall back to hashing when the file system cannot report a change time.
+                if (history.Profile != null && (history.Profile != profile || beforeRead == null ||
+                    beforeRead != history.Revision || !HistoryFileMatches() || history.Fingerprint == null ||
+                    (!replayingHistory && beforeRead.Value.Identity is not { Changed: not 0 } &&
+                        history.Fingerprint != ReadFileFingerprint())))
                 {
                     if (replayingHistory) throw StaleHistory();
                     history.Clear();
@@ -91,15 +96,20 @@ internal sealed partial class GeuttunDeckStore
                     JsonSerializer.Serialize(counter, state);
                 }
                 snapshots.BeforeWrite(snapshotWhileEditing);
-                // Account tools use the same named file mutex. Also detect direct edits that
-                // landed during validation or backup, before allowing history to write.
-                if (replayingHistory && history.Fingerprint != ReadFileFingerprint()) throw StaleHistory();
+                // Replays still verify the original bytes after validation and backup, just
+                // before replacing the file. The revision also detects a replace during the read.
+                if (replayingHistory && (history.Fingerprint != ReadFileFingerprint() || !HistoryFileMatches()))
+                    throw StaleHistory();
             }
             void Written(GeuttunDeckState state)
             {
                 if (ActiveProfile(state) != profile) history.Clear();
                 afterWrite?.Invoke(state);
-                if (history.Profile != null) history.Fingerprint = ReadFileFingerprint();
+                if (history.Profile == null) return;
+                var revision = ReadHistoryRevision();
+                var fingerprint = revision == null ? null : ReadFileFingerprint();
+                if (fingerprint == null || ReadHistoryRevision() != revision) history.Clear();
+                else (history.Revision, history.Fingerprint) = (revision, fingerprint);
             }
             return file.ReadOrUpdate(Model.Defaults, change == null ? null : Update,
                 inspect: ValidateProfiles, afterWrite: Written, shouldWrite: shouldWrite);
