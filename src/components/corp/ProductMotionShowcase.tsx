@@ -21,6 +21,8 @@ const NEXT_SCENE_PRELOAD_MS = 3000;
 type PlaybackFrame = { index: number; step: ShowreelStep; elapsedMs: number; cycle: number; tourCycle: number };
 const INITIAL_FRAME: PlaybackFrame = { index: 0, step: SHOWREEL_STEPS[0], elapsedMs: 0, cycle: 0, tourCycle: 0 };
 const FIRST_AD_HREF = `/corp/company/product-introduction?ad=${RESELLER_EPISODES[0].id}#reseller-film`;
+// 장면 구성 요소는 챕터 순서와 상관없이 고정 번호로 그린다.
+const EXPLORER_CHAPTER = { 'web-app': 0, automation: 1, media: 2, partner: 3, iot: 4 } as const;
 const CHAPTER_RANGES = new Map(CHAPTERS.map(({ id }) => {
   const start = SHOWREEL_STEPS.findIndex(step => step.chapterId === id);
   const duration = SHOWREEL_STEPS.filter(step => step.chapterId === id).reduce((sum, step) => sum + step.durationMs, 0);
@@ -71,7 +73,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   const chapter = CHAPTERS.findIndex(item => item.id === frame.step.chapterId);
   const current = CHAPTERS[chapter];
   const episode = frame.step.platform === undefined ? undefined : RESELLER_EPISODES[frame.step.platform];
-  const projectDevelopment = current.id === 'web-app';
+  const webJourney = current.id === 'web-app';
   const title = episode ? [episode.label, `${episode.item} 편`] : current.title;
   const categoryHref = `#${current.id}`;
   const nextStep = SHOWREEL_STEPS[(frame.index + 1) % SHOWREEL_STEPS.length];
@@ -233,14 +235,10 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
   };
 
   const togglePlayback = () => {
-    if (!playing && staticScene) moveTo(frame.step, true, projectDevelopment ? timelineRef.current.elapsedMs : 0);
+    if (!playing && staticScene) moveTo(frame.step, true, webJourney ? timelineRef.current.elapsedMs : 0);
     else setPlaying(value => !value);
   };
   const pauseForContent = () => setPlaying(false);
-  const inspectProjectDemo = () => {
-    setPlaying(false);
-    setStaticScene(true);
-  };
   const selectFilmShot = (elapsedMs: number) => {
     const next = { ...timelineRef.current, elapsedMs };
     timelineRef.current = next;
@@ -269,7 +267,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
     document.getElementById(`product-film-chapter-${index}`)?.focus();
   };
 
-  const introduction = <Story data-product-story data-project-intro={projectDevelopment || undefined}>
+  const introduction = <Story data-product-story data-project-intro={webJourney || undefined}>
     <div>
       <h3>{title[0]} <em>{title[1]}</em></h3>
       <p>{episode?.teaser ?? current.description}</p>
@@ -373,7 +371,7 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
               <ProductServiceExplorer
                 introduction={introduction}
                 renderNavigation={renderNavigation}
-                chapter={chapter}
+                chapter={EXPLORER_CHAPTER[current.id]}
                 playing={running}
                 reducedMotion={reducedMotion || staticScene}
                 cycle={frame.cycle}
@@ -381,12 +379,12 @@ export default function ProductMotionShowcase({ onCatalogLink }: { onCatalogLink
                 selection={{ variant: frame.step.variant ?? 0, platform: frame.step.platform }}
                 onSelectShot={selectFilmShot}
                 onToggleFilmPlayback={reducedMotion ? undefined : togglePlayback}
-                onInspectProjectDemo={inspectProjectDemo}
                 onSelectionChange={selection => {
                   if (current.id === 'partner' && selection.variant === 1) selectAd(selection.platform ?? 0);
-                  else seek({ chapterId: current.id, ...selection }, projectDevelopment ? false : playing);
+                  else seek({ chapterId: current.id, ...selection });
                 }}
                 onInteract={pauseForContent}
+                onPlayVariant={variant => seek({ chapterId: current.id, variant }, !reducedMotion)}
               />
             )}
           </Stage>
@@ -608,8 +606,10 @@ const ChapterGrid = styled.div`
   display: grid;
   gap: 6px;
   @container product-showreel (max-width: 760px) {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 4px;
+    > button { grid-column: span 2; }
+    > button:nth-child(n + 4) { grid-column: span 3; }
   }
 `;
 const ChapterDetails = styled.div`

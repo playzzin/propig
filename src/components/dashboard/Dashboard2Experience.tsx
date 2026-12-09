@@ -408,7 +408,7 @@ const ceoHeroAccordionItems: CeoHeroAccordionItem[] = [
       <>
         <div className="resume-quotes">
           <p><span>생존 본능</span><b>뚠뚠하지만 비겁해서<br />도망이 빠르다.</b><small>몸은 중량급, 위기 감지 후 퇴장은 경량급.</small></p>
-          <p><span>본인 피셜 · 성격 어록</span><b>강자에게 지랄하고,<br />약자에게 더 지랄하고.</b><small>입담에는 브레이크가 없는 편.</small></p>
+          <p><span>본인 피셜 · 성격 어록</span><b>귀찮아서 시작을 안 할 뿐,<br />시작하면 1px까지 집착한다.</b><small>시동 거는 데 3주, 한번 걸리면 새벽 4시까지 완벽주의 모드.</small></p>
         </div>
         <ol className="resume-principles" aria-label="그뚠이의 업무 삼박자">
           <li><span>계획은</span><b>장엄하게</b></li>
