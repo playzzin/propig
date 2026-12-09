@@ -32,7 +32,7 @@ internal static class GeuttunDeckDropTargetChecks
         var docLink = MakeLink(root, "회의", doc);
         var appLink = MakeLink(root, "내 앱", app);
         var argLink = MakeLink(root, "인수", app, "--unused");
-        static void Same(GeuttunDeckKey key, string action, string value) => Require(key.Action == action && key.Target == value && PcDockLayout.ValidLabel(key.Title));
+        static void Same(GeuttunDeckKey key, string action, string value) => Require(key.Action == action && key.Target == value && GeuttunDeckTargets.ValidLabel(key.Title));
         Same(GeuttunDeckDropTargets.FromPath(doc), "file", doc);
         Same(GeuttunDeckDropTargets.FromText($"\"{doc}\""), "file", doc);
         Same(GeuttunDeckDropTargets.FromPath(folder), "folder", folder);

@@ -12,7 +12,6 @@ import {
   LayoutDashboard,
   ListTodo,
   NotebookPen,
-  PanelBottom,
   StickyNote,
   TrendingUp,
   type LucideIcon,
@@ -22,7 +21,7 @@ import type { WidgetPlacement } from '@/lib/geuttunControl';
 const WIDGET_ICONS: Record<string, LucideIcon> = {
   clock: Clock3, calendar: CalendarDays, memo: StickyNote, 'sticky-notes': StickyNote, 'memo-workspace': NotebookPen,
   todo: ListTodo, 'todo-planner': CalendarRange, system: Cpu, usage: Gauge, market: TrendingUp, calculator: Calculator,
-  dock: PanelBottom, bookmarks: Bookmark, summary: LayoutDashboard, dashboard: LayoutDashboard, 'habit-daily': CalendarCheck,
+  bookmarks: Bookmark, summary: LayoutDashboard, dashboard: LayoutDashboard, 'habit-daily': CalendarCheck,
   'geuttun-xl': Keyboard,
   mirabox: Keyboard,
 };

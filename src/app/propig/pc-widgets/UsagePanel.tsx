@@ -1,6 +1,6 @@
 import { ChartNoAxesCombined } from 'lucide-react';
-import type { PcDay, PcUsage } from './pcSnapshot';
-import { Meter, PanelHeading, Stamp, dateFormat, minute, numberFormat, percent, timestamp, usePanelClock } from './DevicePanelControls';
+import type { PcDay, PcLimitWindow, PcUsage } from './pcSnapshot';
+import { Meter, PanelHeading, Stamp, dateFormat, minute, numberFormat, timestamp, usePanelClock } from './DevicePanelControls';
 import styles from './DevicePanels.module.css';
 
 type Provider = PcUsage['providers'][number];
@@ -10,9 +10,9 @@ const day = 24 * 60 * minute;
 const usageFreshness = 15 * minute;
 
 const providers = [
-  { id: 'codex', name: 'Codex', note: '계정 한도' },
-  { id: 'claude', name: 'Claude', note: 'Claude Code 계정 한도' },
-  { id: 'antigravity', name: 'Antigravity', note: 'Gemini 모델 그룹' },
+  { id: 'codex', name: 'Codex · GPT', note: 'Codex 계정 한도' },
+  { id: 'claude', name: 'Claude Code', note: 'Anthropic 계정 한도' },
+  { id: 'antigravity', name: 'Gemini · Antigravity', note: 'Antigravity 모델 한도' },
 ] as const;
 
 const providerStates = new Map([
@@ -29,33 +29,74 @@ const claudeAuthLabel = {
   checking: 'CLI 로그인 확인 중',
 } as const;
 
-function currentClaudeQuota(provider: Provider | undefined, now: number): Provider | undefined {
-  if (!provider || !now || (provider.status !== 'OK' && provider.status !== 'NONE')) return provider;
+function currentProvider(provider: Provider | undefined, now: number): Provider | undefined {
+  if (!provider) return undefined;
+  if (provider.authStatus === 'signed-out') return { ...provider, status: 'LOGIN', plan: undefined };
   const measured = timestamp(provider.measuredAt);
-  if (measured !== null && (now - measured > usageFreshness || measured > now + minute)) {
-    return { ...provider, status: 'STALE', measuredAt: measured > now + minute ? null : provider.measuredAt };
+  if (!now || measured === null) return provider;
+  if (measured > now + minute) return { ...provider, status: 'STALE', measuredAt: null, plan: undefined };
+  if ((provider.status === 'OK' || provider.status === 'NONE') && now - measured > usageFreshness) {
+    return { ...provider, status: 'STALE' };
   }
-  if (provider.status === 'NONE') return provider;
-  const short = (timestamp(provider.shortReset) ?? Infinity) <= now ? null : provider.short;
-  const weekly = (timestamp(provider.weeklyReset) ?? Infinity) <= now ? null : provider.weekly;
-  if (short === provider.short && weekly === provider.weekly) return provider;
-  return { ...provider, short, weekly, status: short === null && weekly === null ? 'STALE' : 'OK' };
+  return provider;
 }
 
-function missingUsageHelp(id: typeof providers[number]['id'], provider: Provider | undefined) {
+function reportedWindows(provider: Provider | undefined): PcLimitWindow[] {
+  if (!provider || (provider.status !== 'OK' && !(provider.id === 'antigravity' && provider.status === 'MANUAL'))) return [];
+  if (provider.limits) return provider.limits;
+  const limits: PcLimitWindow[] = [];
+  if (provider.short !== null) limits.push({ id: '5h', remaining: provider.short, resetsAt: provider.shortReset, minutes: 300 });
+  if (provider.weekly !== null) limits.push({ id: '7d', remaining: provider.weekly, resetsAt: provider.weeklyReset, minutes: 10_080 });
+  return limits;
+}
+
+function elapsed(limit: PcLimitWindow, now: number) {
+  return limit.expired === true || (timestamp(limit.resetsAt) ?? Infinity) <= now;
+}
+
+function windowLabel(id: Provider['id'], limit: PcLimitWindow) {
+  const { minutes, model } = limit;
+  let period = '';
+  if (minutes === 10_080) period = id === 'claude' ? '7일' : '주간';
+  else if (minutes !== null) {
+    if (minutes % 1440 === 0) period = `${minutes / 1440}일`;
+    else {
+      const hours = Math.floor(minutes / 60);
+      const remainder = minutes % 60;
+      period = [hours > 0 && `${hours}시간`, remainder > 0 && `${remainder}분`].filter(Boolean).join(' ');
+    }
+  }
+  return [model, period, period ? '잔여' : '잔여 한도'].filter(Boolean).join(' ');
+}
+
+function usageSource(provider: Provider) {
+  if (provider.status === 'MANUAL') return 'Antigravity 화면에서 직접 기록';
+  switch (provider.source) {
+    case 'app': return 'Codex 계정에서 조회';
+    case 'log': return '측정 PC의 Codex 기록';
+    case 'api': return 'Anthropic 계정에서 조회';
+    case 'api-expired': return 'Anthropic 계정의 이전 측정';
+    case 'statusline': return provider.id === 'claude' ? 'Claude Code 상태줄에서 수집' : 'Antigravity 상태줄에서 수집';
+    case 'cli': return 'Antigravity CLI에서 조회';
+    case 'ide': return 'Antigravity IDE에서 조회';
+    default: return '측정 PC에서 수신';
+  }
+}
+
+function missingUsageHelp(id: Provider['id'], provider: Provider | undefined, hasWindows: boolean) {
   const cli = id === 'codex' ? 'Codex CLI' : id === 'claude' ? 'Claude Code' : 'Antigravity CLI';
   if (id === 'claude') {
     if (provider?.authStatus === 'signed-out' && provider.status !== 'OK') {
       return '측정할 PC의 Claude Code에 로그인한 뒤 작업을 실행해 주세요.';
     }
-    if (provider?.status === 'WAIT') return 'Claude Code의 다음 응답이 끝나면 상태줄에서 계정 한도를 받습니다.';
-    if (provider?.status === 'SETUP') return '이 PC 연결 설정에서 Claude Code 상태줄을 연결해 주세요. 기존 상태줄을 사용 중이면 연결 버튼에서 함께 사용하는 방법을 확인할 수 있습니다.';
+    if (provider?.status === 'WAIT') return '이 PC에 연결된 Claude Code 계정의 한도를 확인하는 중입니다.';
+    if (provider?.status === 'SETUP') return '이 PC 연결 설정에서 Claude Code 자동 확인을 켜 주세요.';
     if (provider?.status === 'STALE') return '새 한도를 받으려면 연결한 Claude Code에서 작업을 실행해 주세요.';
-    if (provider?.status === 'NONE') return 'Claude Code 상태줄에서 제공한 계정 한도가 없습니다.';
+    if (provider?.status === 'NONE') return '연결된 Claude Code 계정에서 제공한 한도가 없습니다.';
   }
   switch (provider?.status) {
     case 'OK':
-    case 'MANUAL': return provider.short === null && provider.weekly === null ? '현재 표시할 잔여 한도가 없습니다. CLI에서 확인해 주세요.' : null;
+    case 'MANUAL': return hasWindows ? null : '현재 표시할 잔여 한도가 없습니다.';
     case 'INSTALL': return `측정할 PC에 ${cli}를 설치하고 로그인해 주세요.`;
     case 'LOGIN': return `${cli}에서 다시 로그인해 주세요.`;
     case 'SETUP': return `이 PC 연결 설정에서 ${cli} 상태줄을 연결해 주세요.`;
@@ -81,13 +122,13 @@ function resetText(reset: number | null | undefined, now: number) {
   return `${when} 리셋 · ${until} 후`;
 }
 
-function weeklyPace(provider: Provider, sampledAt: number | null, now: number) {
-  const reset = timestamp(provider.weeklyReset);
+function weeklyPace(weekly: PcLimitWindow | undefined, sampledAt: number | null | undefined, now: number) {
+  if (!weekly || elapsed(weekly, now)) return null;
+  const reset = timestamp(weekly.resetsAt);
   const sample = timestamp(sampledAt);
-  const amount = percent(provider.weekly);
-  if (!reset || !sample || amount === null || reset <= sample || reset <= now) return null;
+  if (!reset || !sample || reset <= sample) return null;
   const window = reset - sample;
-  const pace = numberFormat.format(amount * Math.min(1, day / window));
+  const pace = numberFormat.format(weekly.remaining * Math.min(1, day / window));
   return window < day ? `리셋까지 사용 가능 ${pace}%p` : `측정 시점 기준 하루 약 ${pace}%p 사용 가능`;
 }
 
@@ -128,35 +169,42 @@ export function UsagePanel({ usage }: { usage: PcUsage | null }) {
     <section className={styles.panel} aria-label="AI 사용량">
       <div className={styles.headingRow}>
         <PanelHeading icon={ChartNoAxesCombined} title="AI 사용량" />
-        <Stamp value={usage?.updatedAt} now={now} staleAfter={15 * minute} />
+        <Stamp value={usage?.updatedAt} now={now} staleAfter={usageFreshness} />
       </div>
       <div className={styles.providerList}>
         {providers.map(({ id, name, note }) => {
-          const reported = usage?.providers.find(item => item.id === id);
-          const provider = id === 'claude' ? currentClaudeQuota(reported, now) : reported;
-          const available = provider && (provider.status === 'OK' || (provider.status === 'MANUAL' && id !== 'claude'));
-          const help = missingUsageHelp(id, provider);
-          const status = (provider && id === 'claude' ? claudeStates.get(provider.status) : undefined) ?? (
-            provider ? providerStates.get(provider.status) ?? '상태 미확인' : '수집 전'
-          );
-          const pace = available && usage && id !== 'antigravity'
-            ? weeklyPace(provider, id === 'claude' ? provider.measuredAt : provider.measuredAt ?? usage.updatedAt, now)
-            : null;
+          const provider = currentProvider(usage?.providers.find(item => item.id === id), now);
+          const windows = reportedWindows(provider);
+          const help = missingUsageHelp(id, provider, windows.length > 0);
+          const allExpired = windows.length > 0 && windows.every(limit => elapsed(limit, now));
+          const status = provider
+            ? (id === 'claude' ? claudeStates.get(provider.status) : undefined) ?? providerStates.get(provider.status) ?? '상태 미확인'
+            : '수집 전';
+          const weekly = id === 'antigravity' ? undefined : windows.find(limit => limit.minutes === 10_080 && !limit.model);
+          const pace = weeklyPace(weekly, provider?.measuredAt ?? (id === 'codex' ? usage?.updatedAt : undefined), now);
+          const plan = provider?.plan;
+          const connection = plan === 'API 키' || plan === '외부 공급자';
+          const planLabel = connection ? '연결 방식' : provider?.status === 'STALE' && plan ? '마지막 확인 플랜' : '구독 플랜';
+          const source = provider && (provider.source || plan || windows.length > 0) ? usageSource(provider) : null;
           return (
             <div className={styles.provider} key={id} data-provider={id}>
               <div className={styles.providerHeader}>
                 <h3>{name}<small>{note}</small></h3>
-                <span className={styles.providerState}>{status}</span>
+                <span className={styles.providerState}>{allExpired ? '갱신 대기' : status}</span>
               </div>
-              {available && (
+              <div className={styles.metricLine}><span>{planLabel}</span><strong>{plan ?? '미확인'}</strong></div>
+              {windows.length > 0 && (
                 <div className={styles.quotaGrid}>
-                  {(id !== 'codex' || provider.short !== null) &&
-                    <Meter label="5시간 잔여" value={provider.short} detail={resetText(provider.shortReset, now)} />}
-                  <Meter label={id === 'claude' ? '7일 잔여' : '주간 잔여'} value={provider.weekly} detail={resetText(provider.weeklyReset, now)} />
+                  {windows.map(limit => {
+                    const label = windowLabel(id, limit);
+                    return elapsed(limit, now)
+                      ? <p className={styles.providerHelp} key={limit.id}>{label} · 초기화 후 측정 대기</p>
+                      : <Meter key={limit.id} label={label} value={limit.remaining} detail={resetText(limit.resetsAt, now)} />;
+                  })}
                 </div>
               )}
               {id === 'claude' && provider?.authStatus && <p className={styles.usageSource}>{claudeAuthLabel[provider.authStatus]}</p>}
-              {id === 'claude' && available && <p className={styles.usageSource}>Claude Code 상태줄에서 수집{provider.measuredAt === null && ' · 측정 시각 미제공'}</p>}
+              {source && <p className={styles.usageSource}>{source}{provider?.measuredAt === null && ' · 측정 시각 미제공'}</p>}
               {pace && <p className={styles.pace}>{pace}</p>}
               {help && <p className={styles.providerHelp}>{help}</p>}
               {provider?.measuredAt && <Stamp value={provider.measuredAt} now={now} staleAfter={usageFreshness}/>}

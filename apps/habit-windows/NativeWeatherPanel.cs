@@ -27,6 +27,9 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
     private readonly TextBlock currentDegrees = Label(size: 23), currentSummary = Label(size: 11, resource: "HabitMuted"),
         heading = Label("7일 예보", 13), status = Label(size: 11, resource: "HabitMuted");
     private readonly StackPanel current, forecastSection;
+    private readonly DockPanel conditions, update;
+    private readonly Expander info;
+    private readonly bool hasClock;
     private readonly UniformGrid week = new() { Rows = 1, Columns = 7, Margin = new Thickness(0, 2, 0, 4) };
     private NativeWeatherForecast.City city;
     private NativeWeatherForecast.Reading? reading, paintedReading;
@@ -41,12 +44,14 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
     private bool unsavedSelection;
     private bool paused = true, disposed, enabled = true, failed, loading;
 
-    internal NativeWeatherPanel(string dataDirectory, string? account, FirebaseHabits? weatherAccount = null, Func<bool>? accountReady = null)
+    internal NativeWeatherPanel(string dataDirectory, string? account, FirebaseHabits? weatherAccount = null,
+        Func<bool>? accountReady = null, FrameworkElement? clockHeader = null)
     {
         source = new(dataDirectory);
         this.account = account;
         this.weatherAccount = weatherAccount;
         this.accountReady = accountReady;
+        hasClock = clockHeader != null;
         city = source.ReadCity(account, out var pending);
         if (pending) preferenceNotice = "이 PC에 저장됨 · 지역 동기화 대기";
         cities = new ComboBox
@@ -73,19 +78,42 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         retry.Click += RetryClicked;
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         DockPanel.SetDock(retry, Dock.Right);
-        var update = new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { retry, status } };
+        update = new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { retry, status } };
 
-        var info = new Expander
+        info = new Expander
         {
             Header = Label("예보 정보", 11, "HabitMuted"),
             Margin = new Thickness(0, 2, 0, 0),
             Content = Label("정오에 가장 가까운 예보와 시간별 최고·최저 기온, 최대 강수확률입니다.\n독일 기상청(DWD) · Bright Sky · CC BY 4.0 (creativecommons.org/licenses/by/4.0/)", 11, "HabitMuted")
         };
-        var conditions = new DockPanel();
-        DockPanel.SetDock(cities, Dock.Right);
-        conditions.Children.Add(cities);
-        conditions.Children.Add(current);
-        Children.Add(conditions);
+        conditions = new DockPanel();
+        if (clockHeader != null)
+        {
+            var overview = new Grid();
+            overview.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            overview.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var summary = new StackPanel { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            cities.Margin = new Thickness(0, 0, 0, 2);
+            cities.HorizontalAlignment = HorizontalAlignment.Right;
+            summary.Children.Add(cities);
+            summary.Children.Add(current);
+            conditions.Children.Add(summary);
+            Grid.SetColumn(conditions, 1);
+            overview.Children.Add(clockHeader);
+            overview.Children.Add(conditions);
+            var hero = new Border { Child = overview, Padding = new Thickness(10, 8, 10, 8),
+                CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1) };
+            hero.SetResourceReference(Border.BackgroundProperty, "HabitWidgetSurface");
+            hero.SetResourceReference(Border.BorderBrushProperty, "HabitLine");
+            Children.Add(hero);
+        }
+        else
+        {
+            DockPanel.SetDock(cities, Dock.Right);
+            conditions.Children.Add(cities);
+            conditions.Children.Add(current);
+            Children.Add(conditions);
+        }
         Children.Add(forecastSection);
         Children.Add(update);
         Children.Add(info);
@@ -102,7 +130,8 @@ internal sealed class NativeWeatherPanel : StackPanel, IDisposable
         current.Visibility = showCurrent ? Visibility.Visible : Visibility.Collapsed;
         forecastSection.Visibility = showForecast ? Visibility.Visible : Visibility.Collapsed;
         enabled = showCurrent || showForecast;
-        Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        conditions.Visibility = update.Visibility = info.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        Visibility = enabled || hasClock ? Visibility.Visible : Visibility.Collapsed;
         if (!enabled)
         {
             CancelRequest();

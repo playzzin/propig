@@ -161,23 +161,14 @@ internal static class WidgetDataSafetyChecks
         Check(PcWidgetWindows.FromCommandLine([$"propig-widgets:press/{firstId:N}/1/0"]) == null,
             "A link from an older web copy cannot run a MiraBox key after MiraBox sharing is turned off.");
         choices = file.ReadOrUpdate(() => new());
-        var builtIn = PcDockLayout.Read(new() { HiddenDock = ["chrome"] });
-        Check(builtIn.Any(row => row.Item.Id == "chrome" && !row.Visible) && builtIn[0].Item.Id == "chatgpt",
-            "Old hidden lists retain their visibility and default ordering.");
         var customDock = new PcDockCustom(Guid.NewGuid().ToString("N"), "Dock fixture", "web", "https://example.invalid/private-dock-target");
         Update(first, link => { link.HiddenDock = ["chrome"]; link.CustomDock = [customDock]; link.DockOrder = [customDock.Id, "gemini"]; });
         choices = file.ReadOrUpdate(() => new());
-        Check(completed.Dock(first).Take(2).Select(item => item.Id).SequenceEqual([customDock.Id, "gemini"]) &&
-            !completed.Dock(first).Any(item => item.Id == "chrome") && !completed.Dock(second).Any(item => item.Id == customDock.Id),
-            "Custom order and visibility remain isolated to their account after reload.");
-        Check(!System.Text.Json.JsonSerializer.Serialize(completed.Read(first, includeHardware: false, includeDock: true), PcWidgetSampler.Json)
-                .Contains("private-dock-target") && !PcDockLayout.CanAdd("web", "javascript:alert(1)") &&
-            !PcDockLayout.CanAdd("web", "https://user:secret@example.invalid") && PcDockLayout.CanAdd("folder", directory),
-            "The bridge has display metadata only and custom targets use bounded validated types.");
-        Check((await completed.ExecuteDock(customDock.Id, null, second, () => true, localOnly: false)).Contains("계정") &&
-            (await completed.ExecuteDock(customDock.Id, null, first, () => true, localOnly: true)).Contains("온라인") &&
-            (await completed.ExecuteDock("chrome", null, first, () => true, localOnly: false)).Contains("찾을 수 없"),
-            "Retired, hidden, and offline-only scopes restrict what the renderer can dispatch.");
+        Check(choices.PcDevices[first] is { CustomDock: [{ } savedDock], HiddenDock: ["chrome"], DockOrder: [_, "gemini"] } &&
+            savedDock == customDock && choices.PcDevices[first].DockOrder![0] == customDock.Id &&
+            choices.PcDevices[second].CustomDock == null, "The retired dock preferences remain stored per account.");
+        Check(!System.Text.Json.JsonSerializer.Serialize(completed.Read(first, includeHardware: false), PcWidgetSampler.Json)
+                .Contains("private-dock-target"), "Legacy shortcut destinations never enter the bridge.");
         Check(choices.PcDevices[first] is { Alias: "Studio / PC", ShareItems.System: false } &&
             choices.PcDevices[second] is { Alias: null, ShareItems: null }, "PC preferences persist per account.");
     }
