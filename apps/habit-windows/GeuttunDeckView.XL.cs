@@ -72,6 +72,7 @@ internal sealed partial class GeuttunDeckView
         SizeChanged += (_, _) => { if (IsLoaded && state != null) FitXL(); };
         Keys.SizeChanged += (_, _) =>
         {
+            RefreshBackgroundAspect();
             var side = Math.Min(Keys.ActualWidth / 8, Keys.ActualHeight / 4);
             var band = side < 40 ? 0 : side < 60 ? 1 : 2;
             if (band == keySize) return;
@@ -263,6 +264,8 @@ internal sealed partial class GeuttunDeckView
     private UIElement XLFace(int slot, GeuttunDeckKey? key, SolidColorBrush? color)
     {
         liveFaces.Remove(slot);
+        if (slot == 0) PreparePageBackground();
+        ApplyBackgroundTile(slot, key);
         var grid = new Grid { ClipToBounds = true, Margin = new Thickness(keySize == 0 ? 0 : 1) };
         var ink = color == null ? null : GeuttunDeckEditor.OnColor(color);
         var small = keySize < 2;

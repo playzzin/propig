@@ -8,7 +8,10 @@ internal enum GeuttunDeckKind { XL }
 
 internal sealed record GeuttunDeckKey(string Title, string Action, string Target, string Color, string Icon, string? Image = null);
 internal sealed record GeuttunDeckSlotChange(int Slot, GeuttunDeckKey? Expected, GeuttunDeckKey? Value);
-internal sealed record GeuttunDeckPage(string Id, string Name, Dictionary<int, GeuttunDeckKey> Keys);
+// Image: a JPEG stored inline (base64) and drawn once across the whole 8x4 key area. Dim: 0-0.8 dark veil for contrast.
+internal sealed record GeuttunDeckBackground(string Image, double Dim);
+internal sealed record GeuttunDeckPage(string Id, string Name, Dictionary<int, GeuttunDeckKey> Keys,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckBackground? Background = null);
 internal sealed record GeuttunDeckState(int Version, string ActivePageId, List<GeuttunDeckPage> Pages)
 {
     public int Version { get; set; } = Version;
@@ -88,13 +91,11 @@ internal sealed partial class GeuttunDeckStore
                 }
 
                 change!(state);
+                MarkBackgrounds(state);
                 ValidateProfiles(state);
                 if (shouldWrite?.Invoke() == false) return;
-                if (state.Version == 2)
-                {
-                    using var counter = new SizeCounter();
-                    JsonSerializer.Serialize(counter, state);
-                }
+                // Refuse before replacing the file: a layout over the limit could not be opened again.
+                using (var counter = new SizeCounter()) JsonSerializer.Serialize(counter, state);
                 snapshots.BeforeWrite(snapshotWhileEditing);
                 // Replays still verify the original bytes after validation and backup, just
                 // before replacing the file. The revision also detects a replace during the read.
@@ -172,7 +173,7 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal GeuttunDeckState ApplySlotChanges(string profileId, string pageId, IReadOnlyList<GeuttunDeckSlotChange> changes,
-        bool restoring = false, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Edit)
+        bool restoring = false, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Edit, string? label = null)
     {
         if (changes.Count == 0 || changes.Count > Capacity || changes.Select(c => c.Slot).Distinct().Count() != changes.Count)
             throw new ArgumentException("등록할 키 위치를 다시 선택해 주세요.");
@@ -184,7 +185,8 @@ internal sealed partial class GeuttunDeckStore
             if (changes.Any(c => keys.GetValueOrDefault(c.Slot) != c.Expected)) throw new InvalidOperationException(Changed);
             // WidgetSettingsFile writes only after the entire update and its schema validation succeed.
             foreach (var change in changes) WriteSlot(state, keys, change.Slot, change.Expected, change.Value, restoring);
-            return BatchLabel(kind, changes, keys);
+            // A selection batch names what the user asked for, even when some keys were already equal.
+            return label ?? BatchLabel(kind, changes, keys);
         }, registration: kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste);
     }
 
@@ -247,6 +249,21 @@ internal sealed partial class GeuttunDeckStore
         state.Pages[state.Pages.IndexOf(page)] = page with { Name = CheckedName(name) };
         return $"‘{page.Name}’ 페이지 이름 변경";
     });
+
+    internal const double MaxBackgroundDim = 0.8;
+
+    // expected guards against a change made meanwhile by another view or process.
+    internal GeuttunDeckState SetPageBackground(string pageId, GeuttunDeckBackground? expected, GeuttunDeckBackground? value) => EditLayout(state =>
+    {
+        var page = Page(state, pageId);
+        if (page.Background != expected) throw new InvalidOperationException(Changed);
+        if (value != null && !ValidBackground(value)) throw new InvalidDataException("배경 그림을 저장할 수 없습니다. 다른 그림을 선택해 주세요.");
+        state.Pages[state.Pages.IndexOf(page)] = page with { Background = value };
+        return value == null ? $"‘{page.Name}’ 배경 지우기" : expected?.Image == value.Image ? $"‘{page.Name}’ 배경 밝기 변경" : $"‘{page.Name}’ 배경 설정";
+    });
+
+    private static bool ValidBackground(GeuttunDeckBackground? background) => background is { } value &&
+        double.IsFinite(value.Dim) && value.Dim is >= 0 and <= MaxBackgroundDim && GeuttunDeckArtwork.IsBackground(value.Image);
 
     private static string CheckedName(string name) => ValidName(name) ? name.Trim() :
         throw new ArgumentException($"페이지 이름은 1~{PageNameLimit}자로 입력해 주세요.");

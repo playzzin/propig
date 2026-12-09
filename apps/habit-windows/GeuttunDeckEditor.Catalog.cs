@@ -27,6 +27,31 @@ internal static partial class GeuttunDeckEditor
     private static ActionKind Kind(string id) => Catalog.FirstOrDefault(k=>k.Id==id) ?? Catalog[^1];
     private sealed record Pick(string Action, string? Target, string Name, string Group, string Words);
 
+    internal sealed record CatalogPlacement(string Title, GeuttunDeckKey? Key);
+
+    internal static CatalogPlacement? FindCatalogPlacement(GeuttunDeckCatalogDrag.ActionId id, IReadOnlyList<GeuttunDeckPage> pages)
+    {
+        var kind = Catalog.FirstOrDefault(action => action.Id == id.Action);
+        if (kind == null) return null;
+        GeuttunDeckKey DefaultKey(string title, string target) =>
+            new(title, kind.Id, target, Swatches[0].Color, Symbols[0].Id);
+
+        if (id.Target is not { } target)
+        {
+            var key = kind.Id is "layouts" or "next-page" or "previous-page" or "none" ? DefaultKey(kind.Name, "") : null;
+            return new(kind.Name, key);
+        }
+
+        var name = kind.Id switch
+        {
+            "widget" => GeuttunDeckStore.WidgetTargets.GetValueOrDefault(target),
+            "page" => pages.FirstOrDefault(page => page.Id == target)?.Name,
+            "hotkey" when GeuttunDeckHotkey.Named(target)?.Name == target => target,
+            _ => null
+        };
+        return name == null ? null : new(name, DefaultKey(name, target));
+    }
+
     private static ComboBox ActionChoices(string selected)
     {
         var combo = Choices("키 동작", Catalog.Select(k => (k.Id, k.Name)), selected);
@@ -51,15 +76,19 @@ internal static partial class GeuttunDeckEditor
     private static void Choose(ComboBox field, string id) =>
         field.SelectedItem = field.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, id));
 
-    private static void AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select, Style? inspectorChip)
+    private static Action<IReadOnlyList<GeuttunDeckPage>> AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages,
+        Action<Pick> select, Style? inspectorChip)
     {
         var docked = inspectorChip != null;
         var actions = Catalog.Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
-        var index = actions
-            .Concat(GeuttunDeckStore.WidgetTargets.Select(kv => new Pick("widget", kv.Key, kv.Value, "위젯 열기", kv.Value+" 위젯 그뚠뎃 "+kv.Key)))
-            .Concat(pages.Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
+        var widgets = GeuttunDeckStore.WidgetTargets.Select(kv => new Pick("widget", kv.Key, kv.Value, "위젯 열기",
+            kv.Value+" 위젯 그뚠뎃 "+kv.Key)).ToArray();
+        Pick[] Index(IReadOnlyList<GeuttunDeckPage> availablePages) => actions
+            .Concat(widgets)
+            .Concat(availablePages.Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
             .Concat(GeuttunDeckHotkey.Names.Select(name => new Pick("hotkey", name, name, "단축키", name+" 키보드 단축키")))
             .ToArray();
+        var index = Index(pages);
         var field = Field("동작 또는 대상 검색", "", 80);
         var box = new Grid { Margin = new Thickness(0,0,0,4) };
         box.Children.Add(field);
@@ -106,6 +135,12 @@ internal static partial class GeuttunDeckEditor
             content.Children.Add(new TextBlock { Text = row.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold });
             button.Content = content;
             AutomationProperties.SetAutomationId(button, "XLActionResult-" + row.Action + "-" + (row.Target ?? "action"));
+            if (docked || GeuttunDeckCatalogDrag.EditorFor(parent) != null)
+            {
+                AutomationProperties.SetAcceleratorKey(button, "Ctrl+Enter");
+                AutomationProperties.SetHelpText(button, "키에 끌어다 놓거나 Ctrl+Enter로 선택한 키에 적용합니다.");
+            }
+            GeuttunDeckCatalogDrag.Wire(button, new(row.Action, row.Target));
             buttons.Children.Add(button);
             results.Add(button);
         }
@@ -120,10 +155,11 @@ internal static partial class GeuttunDeckEditor
             if (query.Length == 0)
             {
                 note.Visibility = Visibility.Collapsed;
-                scroll.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
-                if (docked)
+                var browse = docked || GeuttunDeckCatalogDrag.EditorFor(parent) != null;
+                scroll.Visibility = browse ? Visibility.Visible : Visibility.Collapsed;
+                if (browse)
                 {
-                    foreach (var group in actions.GroupBy(row => row.Group))
+                    foreach (var group in actions.Concat(widgets).GroupBy(row => row.Group))
                     {
                         var heading = Label(buttons, group.Key);
                         heading.Margin = new Thickness(2, 3, 0, 1);
@@ -169,6 +205,12 @@ internal static partial class GeuttunDeckEditor
                 e.Handled = true;
             }
         };
+        if (!docked) parent.Loaded += (_, _) => Update();
         Update();
+        return availablePages =>
+        {
+            index = Index(availablePages);
+            Update();
+        };
     }
 }
