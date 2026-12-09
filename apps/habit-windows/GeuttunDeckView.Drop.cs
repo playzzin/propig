@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace ProPig.Habits;
 
@@ -20,17 +21,6 @@ internal sealed partial class GeuttunDeckView
     private readonly Func<IDataObject?> readClipboard;
     private CancellationTokenSource? resolving;
     private Confirmation? confirmation;
-    // The modal editor still calls this after saving, to expose the store's entry in the footer.
-    private (string Profile, string Page, GeuttunDeckSlotChange[] Changes) undo
-    {
-        set
-        {
-            if (state is { } saved && store.ActiveProfile(saved) == value.Profile && Page is { } page && page.Id == value.Page &&
-                value.Changes.Any(change => page.Keys.GetValueOrDefault(change.Slot) != change.Expected))
-                store.ShowRegistrationUndo(saved);
-        }
-    }
-    private bool composingHistoryInput;
     private Button? dropOver;
     private bool RegistrationInProgress => resolving != null || confirmation != null;
     private const string ClipboardHint = "파일·폴더·링크나 Ctrl+C 같은 단축키를 복사한 다음 등록할 키에서 Ctrl+V를 누르세요.";
@@ -53,13 +43,6 @@ internal sealed partial class GeuttunDeckView
 
         Focusable = true;
         IsTabStop = false;
-        var beginComposition = new TextCompositionEventHandler((_, _) => composingHistoryInput = true);
-        AddHandler(TextCompositionManager.PreviewTextInputStartEvent, beginComposition, handledEventsToo: true);
-        AddHandler(TextCompositionManager.PreviewTextInputUpdateEvent, beginComposition, handledEventsToo: true);
-        AddHandler(TextCompositionManager.TextInputEvent,
-            new TextCompositionEventHandler((_, _) => composingHistoryInput = false), handledEventsToo: true);
-        LostKeyboardFocus += (_, _) => composingHistoryInput = false;
-
         void BindHistory(RoutedCommand command, bool redo)
         {
             CommandBindings.Add(new CommandBinding(command, (_, e) =>
@@ -97,20 +80,30 @@ internal sealed partial class GeuttunDeckView
         menu.Items.Add(new Separator());
     }
 
-    private bool HandleRegistrationKey(KeyEventArgs e)
+    private bool HandleLayoutHistoryKey(KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && confirmation != null) { CancelConfirmation(); return e.Handled = true; }
-        if (!HistoryKeyFocus() || !CanUseLayoutHistory() || e.Key != Key.Z ||
-            Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift) || store.HistoryLabel(state!, redo: true) == null)
-            return false;
-        ApplyLayoutHistory(redo: true);
-        return e.Handled = true;
+        var ime = e.Key == Key.ImeProcessed;
+        var key = ime ? e.ImeProcessedKey : e.Key;
+        var mods = Keyboard.Modifiers;
+        var redo = key == Key.Y && mods == ModifierKeys.Control ||
+            key == Key.Z && mods == (ModifierKeys.Control | ModifierKeys.Shift);
+        if ((!redo && (key != Key.Z || mods != ModifierKeys.Control)) || !HistoryKeyFocus()) return false;
+        e.Handled = true;
+        if (!ime) ApplyLayoutHistory(redo);
+        return true;
     }
 
-    private bool HistoryKeyFocus() => !composingHistoryInput &&
-        (ReferenceEquals(Keyboard.FocusedElement, this) || Keyboard.FocusedElement is Button button && buttons.Contains(button));
+    private bool HistoryKeyFocus()
+    {
+        var focus = Keyboard.FocusedElement;
+        if (ReferenceEquals(focus, this) || focus is Button button && buttons.Contains(button)) return true;
+        var source = focus as DependencyObject;
+        return InspectorOwnsInput(source) && InputAncestor<TextBox>(source) is not { IsReadOnly: false } &&
+            InputAncestor<GeuttunDeckShortcutField>(source) == null;
+    }
 
-    private bool CanUseLayoutHistory() => IsLoaded && current() && state != null && !launching && !RegistrationInProgress && dragging == null;
+    private bool CanUseLayoutHistory() => IsLoaded && current() && state != null && !editorDialogOpen &&
+        !launching && !RegistrationInProgress && dragging == null;
 
     private void WireRegistration(Button button, int slot)
     {
@@ -163,7 +156,14 @@ internal sealed partial class GeuttunDeckView
             e.Handled = true;
             ClearDropHint();
             if (e.Effects == DragDropEffects.None) return;
-            if (swap && dragging is { } source) Swap(source, slot, Page?.Keys.GetValueOrDefault(slot));
+            if (swap && dragging is { } source)
+            {
+                var generation = revision;
+                _ = Dispatcher.InvokeAsync(() =>
+                {
+                    if (generation == revision) Swap(source, slot);
+                }, DispatcherPriority.Background);
+            }
             else _ = RegisterFrom(slot, () => e.Data, GeuttunDeckBatchKind.Registration); // Capture strings before OLE Drop returns.
         };
     }
@@ -277,7 +277,14 @@ internal sealed partial class GeuttunDeckView
 
     private void ApplyLayoutHistory(bool redo)
     {
-        if (!CanUseLayoutHistory()) return;
+        if (!CanUseLayoutHistory() || store.HistoryLabel(state!, redo) == null) return;
+        var panelHadFocus = InspectorHost.IsKeyboardFocusWithin;
+        if (!ResolveUnsavedDraft() || !CanUseLayoutHistory()) return;
+        if (store.HistoryLabel(state!, redo) == null)
+        {
+            if (redo) Say("새 변경을 저장했습니다. 다시 실행할 작업이 없습니다.");
+            return;
+        }
         try
         {
             if (store.ApplyHistory(redo, state) is not { } change) return;
@@ -285,6 +292,7 @@ internal sealed partial class GeuttunDeckView
             moving = null;
             Display();
             Say($"✓ {change.Label} · {(redo ? "다시 실행했습니다." : "되돌렸습니다.")}");
+            if (panelHadFocus && !InspectorHost.IsKeyboardFocusWithin && !InspectorHost.Focus()) FocusInspectorDeck();
         }
         catch (Exception error) when (RegistrationError(error))
         {
@@ -316,8 +324,10 @@ internal sealed partial class GeuttunDeckView
         ClearDropHint(); resolving?.Cancel(); resolving = null; HideConfirmation();
         var label = state == null ? null : store.HistoryLabel(state, registrationOnly: true);
         UndoRegistration.Visibility = label != null ? Visibility.Visible : Visibility.Collapsed;
-        UndoRegistration.ToolTip = label == null ? null : $"실행 취소 (Ctrl+Z) · {label}";
-        AutomationProperties.SetName(UndoRegistration, label == null ? "실행 취소" : $"{label} 실행 취소");
+        UndoRegistration.ToolTip = label == null ? null : $"등록 취소 (Ctrl+Z) · {label}";
+        AutomationProperties.SetHelpText(UndoRegistration, label ?? "");
+        PaintHistoryButton(InspectorUndo, redo: false, "실행 취소 (Ctrl+Z)");
+        PaintHistoryButton(InspectorRedo, redo: true, "다시 실행 (Ctrl+Y)");
         if (IsLoaded && current() && store.TakeSnapshotWarning())
             _ = Dispatcher.InvokeAsync(() =>
             {
@@ -325,5 +335,13 @@ internal sealed partial class GeuttunDeckView
             });
     }
 
-    private void EndRegistrationSession() { copiedBinding = null; composingHistoryInput = false; RefreshRegistration(); }
+    private void PaintHistoryButton(Button button, bool redo, string shortcut)
+    {
+        var label = state == null ? null : store.HistoryLabel(state, redo);
+        button.IsEnabled = label != null;
+        button.ToolTip = label == null ? null : $"{shortcut} · {label}";
+        AutomationProperties.SetHelpText(button, label ?? "");
+    }
+
+    private void EndRegistrationSession() { copiedBinding = null; RefreshRegistration(); }
 }
