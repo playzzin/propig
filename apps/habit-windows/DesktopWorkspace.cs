@@ -331,6 +331,8 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
             PcWidgetWindows.FromCommandLine([args.Uri]) is string target)
         {
             args.Cancel = true;
+            // Device commands come from the registered protocol only, never from script in the dashboard page.
+            if (target.StartsWith(HabitApp.XLRemotePrefix, StringComparison.Ordinal)) return;
             if (PcWidgetWindows.SettingsEntry(target) is { } settingsEntry)
             {
                 if (args.IsUserInitiated && openPcPanel != null && CurrentMenu == settingsEntry) openPcPanel(target);

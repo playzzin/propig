@@ -69,11 +69,20 @@ internal sealed partial class GeuttunDeckView : UserControl
         {
             if (e.Handled || editorDialogOpen || HandleLayoutHistoryKey(e)) return;
             if (e.Key == Key.ImeProcessed) return;
-            if (e.Key == Key.Escape && confirmation != null)
+            if (e.Key == Key.Escape)
             {
-                if (!FinishBatchPrompt(accept: false)) CancelConfirmation();
-                e.Handled = true;
-                return;
+                if (confirmation != null)
+                {
+                    if (!FinishBatchPrompt(accept: false)) CancelConfirmation();
+                    e.Handled = true;
+                    return;
+                }
+                if (IsXLDropDownOpen) return;
+                if (!editing && CancelSequence(announce: true))
+                {
+                    e.Handled = true;
+                    return;
+                }
             }
             if (InspectorOwnsInput(e.OriginalSource as DependencyObject)) return;
             if (e.Key == Key.Escape && editing)
@@ -130,14 +139,15 @@ internal sealed partial class GeuttunDeckView : UserControl
     {
         var button = new SlotButton { Tag = slot, Style = (Style)FindResource("XlSlot") };
         AutomationProperties.SetAutomationId(button, $"GeuttunDeckSlot{slot + 1}");
-        button.Click += async (_, _) =>
+        WirePressLogic(button, slot);
+        button.Click += (_, _) =>
         {
-            if (!current() || RegistrationInProgress || Page is not { } page) return;
+            if (CompleteSlotPress(slot) || !current() || RegistrationInProgress || Page == null || !FlushOtherTaps(slot)) return;
             if (moving is { } source) Swap(source, slot);
             else if (editing && Keyboard.Modifiers == ModifierKeys.Control) ToggleKeySelection(slot);
             else if (editing && Keyboard.Modifiers == ModifierKeys.Shift) SelectKeyRectangle(selectionAnchor ?? slot, slot);
-            else if (editing || page.Keys.GetValueOrDefault(slot) is not { Action: not "none" } binding) EditSlot(slot);
-            else await RunXL(page, slot, binding);
+            else if (PressSourceAt(slot) is { } press) ActivateTap(press);
+            else EditSlot(slot);
         };
         var menu = new ContextMenu();
         button.ContextMenu = menu;
@@ -223,7 +233,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             state = latest;
             Display();
             if (editing) EditingHint();
-            else Say("");
+            else Say(SequenceProgress ?? "");
         });
     }
 
@@ -245,7 +255,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             state = change();
             moving = null;
             Display();
-            Say(message);
+            Say(SequenceProgress ?? message);
         });
     }
 
@@ -267,16 +277,19 @@ internal sealed partial class GeuttunDeckView : UserControl
         }
     }
 
-    private void Say(string message, bool warning = false, bool retry = false)
+    private bool feedbackWarning;
+
+    private void Say(string message, bool warning = false, bool retry = false, bool announce = true)
     {
         if (message.Length == 0) message = RestingStatus();
+        feedbackWarning = warning;
         Feedback.Text = message;
         FitStatusText();
         Feedback.ToolTip = message;
         Feedback.SetResourceReference(TextBlock.ForegroundProperty, warning ? "GeuttunBrushStatusAttention" : message.StartsWith("✓") ? "GeuttunBrushStatusApplied" : "HabitMuted");
         Footer.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Retry.Visibility = warning && retry ? Visibility.Visible : Visibility.Collapsed;
-        if (message.Length > 0)
+        if (announce && message.Length > 0)
             UIElementAutomationPeer.CreatePeerForElement(Feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
@@ -285,6 +298,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         SyncSelectionPage();
         ResetBatchPrompt();
         var page = Page;
+        RefreshPressContext();
         ClearKeyResult();
         RefreshRegistration();
         refreshing = true;
@@ -319,8 +333,19 @@ internal sealed partial class GeuttunDeckView : UserControl
             var name = SlotName(i) + (key == null ? " · 빈 자리" : " · " + key.Title);
             if (key?.Action == "none") name += " · 동작 미지정";
             AutomationProperties.SetName(button, name);
-            button.ToolTip = name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") + (editing || key == null || key.Action == "none" ? " · 편집" : " · 실행 (F2로 편집)");
-            var help = "파일·폴더·링크 또는 단축키를 놓아 등록합니다. Ctrl+C로 키 복사, Ctrl+V로 붙여넣기, F2로 편집합니다.";
+            var gestures = "";
+            if (!editing && key?.Hold != null)
+            {
+                gestures += " · 길게 누르기 또는 Shift+Enter";
+                // Let the deck handle touch hold instead of promoting it to a right-click.
+                Stylus.SetIsPressAndHoldEnabled(button, false);
+            }
+            else button.ClearValue(Stylus.IsPressAndHoldEnabledProperty);
+            if (!editing && key?.Double != null) gestures += " · 두 번 누르기";
+            if (!editing && key?.Action == "sequence") gestures += " · 다시 누르거나 Esc로 중단";
+            button.ToolTip = name + (key?.Action == "reveal" ? " · 파일 위치 열기" : "") +
+                (editing || key == null || key.Action == "none" ? " · 편집" : " · 실행 (F2로 편집)") + gestures;
+            var help = "파일·폴더·링크 또는 단축키를 놓아 등록합니다. Ctrl+C로 키 복사, Ctrl+V로 붙여넣기, F2로 편집합니다." + gestures;
             AutomationProperties.SetHelpText(button, editing
                 ? "Ctrl+클릭으로 개별 키, Shift+클릭 또는 Shift+방향키로 범위, Ctrl+A로 모든 키를 선택합니다. " + help
                 : help);
@@ -331,6 +356,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             button.Content = XLFace(i, key, color);
         }
         RefreshInspector();
+        PaintSequenceProgress();
     }
 
     private void Step(int delta)
@@ -379,7 +405,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         }
     }
 
-    private void EditSlot(int slot, string? initialAction = null, bool focusName = false)
+    private void EditSlot(int slot, string? initialAction = null, bool focusName = false, bool replaceExisting = false)
     {
         if (!IsLoaded || !current() || editorDialogOpen || RegistrationInProgress || Window.GetWindow(this) is not { } owner) return;
         var location = CurrentSelectionPage();
@@ -389,7 +415,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         if (UsesInspector)
         {
             moving = null;
-            SelectInspectorSlot(slot, initialAction, focusName);
+            SelectInspectorSlot(slot, initialAction, focusName, replaceExisting);
             return;
         }
         if (Page is not { } page || state == null) return;
@@ -400,11 +426,12 @@ internal sealed partial class GeuttunDeckView : UserControl
         GeuttunDeckEditor.EditorSlot Step(int index, GeuttunDeckPage snapshot, bool manualRegistration)
         {
             var expected = snapshot.Keys.GetValueOrDefault(index);
-            return new(SlotName(index), expected, key =>
+            var replacing = replaceExisting && index == slot;
+            return new(SlotName(index), replacing ? null : expected, key =>
             {
                 if (!IsLoaded || !current()) throw new InvalidOperationException("창 또는 계정이 바뀌었습니다.");
                 GeuttunDeckSlotChange[] changes = [new(index, expected, key)];
-                state = store.ApplySlotChanges(profile, pageId, changes);
+                state = store.ApplySlotChanges(profile, pageId, changes, label: GeuttunDeckEditor.LogicEditLabel(replacing ? null : expected, key));
                 var savedKey = state.Pages.Single(p => p.Id == pageId).Keys.GetValueOrDefault(index);
                 if (manualRegistration && expected != savedKey) store.ShowRegistrationUndo(state);
                 expected = savedKey;

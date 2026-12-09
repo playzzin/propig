@@ -65,7 +65,7 @@ internal sealed partial class GeuttunDeckView
             !data.TryGetData<MemoryStream>(BindingFormat, false, out var stream) || stream == null || stream.Length != 16 ||
             new Guid(stream.ToArray()) != copy.Token)
             throw new ArgumentException("이 창의 현재 프로필에서 키를 다시 복사하세요.");
-        if (copy.Keys.Any(entry => entry.Key.Action == "page" && state?.Pages.Any(p => p.Id == entry.Key.Target) != true))
+        if (copy.Keys.Any(entry => entry.Key.PageLinks().Any(link => state?.Pages.Any(p => p.Id == link) != true)))
             throw new ArgumentException("이 키가 가리키던 페이지가 없습니다. 다른 키를 복사하세요.");
         // Previously validated local keys remain copyable when the drive containing their target is disconnected.
         // Store validation still verifies the active profile, destination page and expected contents atomically.

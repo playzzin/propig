@@ -6,9 +6,11 @@ namespace ProPig.Habits;
 
 // Only inactive profiles store page payloads here. The active profile uses the existing
 // top-level ActivePageId and Pages so every editor and launch check reads the same data.
+// Apps: lower-case program file names ("code.exe") whose windows switch the XL to this profile.
 internal sealed record GeuttunDeckProfile(string Id, string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ActivePageId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<GeuttunDeckPage>? Pages = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<GeuttunDeckPage>? Pages = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Apps = null);
 
 internal sealed partial class GeuttunDeckStore
 {
@@ -39,20 +41,23 @@ internal sealed partial class GeuttunDeckStore
         return index >= 0 ? index : throw new InvalidOperationException(MissingProfile);
     }
 
-    // Version 3 is version 2 with page backgrounds. Older apps refuse it instead of rewriting the file
-    // without the pictures; once the last background is removed the file goes back to version 2.
+    // Versions above 2 carry fields older apps would drop on rewrite, so those apps refuse the file instead.
+    // 3 adds page backgrounds; 4 adds long/double press actions, sequence steps and per-app profiles (an app
+    // that reads 3 would drop them). A file is marked with the lowest version that holds what it contains.
     internal const int BackgroundVersion = 3;
+    internal const int ExtendedVersion = 4;
 
-    private static void MarkBackgrounds(GeuttunDeckState state)
+    private static bool KnownVersion(int version) => version is 2 or BackgroundVersion or ExtendedVersion;
+
+    private static void MarkExtensions(GeuttunDeckState state)
     {
-        var any = state.Pages.Any(page => page?.Background != null) ||
-            state.Profiles?.Any(profile => profile?.Pages?.Any(page => page?.Background != null) == true) == true;
-        if (any)
-        {
-            PrepareProfiles(state);
-            state.Version = BackgroundVersion;
-        }
-        else if (state.Version == BackgroundVersion) state.Version = 2;
+        IEnumerable<GeuttunDeckPage> pages = state.Pages.Concat(state.Profiles?.SelectMany(profile => profile?.Pages ?? []) ?? [])
+            .Where(page => page != null);
+        var keyLogic = state.Profiles?.Any(profile => profile?.Apps != null) == true ||
+            pages.Any(page => page.Keys?.Values.Any(key => key != null && key.HasExtensions()) == true);
+        var version = keyLogic ? ExtendedVersion : pages.Any(page => page.Background != null) ? BackgroundVersion : 2;
+        if (version > 2) PrepareProfiles(state);
+        if (version > 2 || state.Version > 2) state.Version = version;
     }
 
     private static void PrepareProfiles(GeuttunDeckState state)
@@ -74,6 +79,7 @@ internal sealed partial class GeuttunDeckStore
         state.Pages = next.Pages!;
         profiles[index] = next with {ActivePageId = null, Pages = null};
         state.ActiveProfileId = next.Id;
+        state.AutoProfileReturnId = null;
     }
 
     internal GeuttunDeckState SelectProfile(string id)
@@ -86,6 +92,20 @@ internal sealed partial class GeuttunDeckStore
             Activate(state, ProfileIndex(state, id));
             changed = true;
         }, () => changed, snapshotWhileEditing: false);
+    }
+
+    // Switch for the app in front. returnProfile is where an unconnected app goes back to (null after returning).
+    internal GeuttunDeckState SelectProfileForApp(string id, string? returnProfile)
+    {
+        bool changed = false;
+        return displayed = Load(state =>
+        {
+            if (id == ActiveProfile(state)) return;
+            PrepareProfiles(state);
+            Activate(state, ProfileIndex(state, id));
+            state.AutoProfileReturnId = returnProfile;
+            changed = true;
+        }, () => changed, snapshotWhileEditing: false, keepProfileHistory: true);
     }
 
     internal GeuttunDeckState AddProfile(string name) => AddOrDuplicateProfile(null, name);
@@ -166,7 +186,7 @@ internal sealed partial class GeuttunDeckStore
             ValidateProfiles(saved);
             return [DescribeLayout(stamp, OriginalProfile, DefaultProfileName, true, saved.Pages, saved.ActivePageId)];
         }
-        if (version is not (2 or BackgroundVersion) || !root.TryGetProperty(nameof(GeuttunDeckState.Profiles), out var rows) ||
+        if (!KnownVersion(version) || !root.TryGetProperty(nameof(GeuttunDeckState.Profiles), out var rows) ||
             rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() is < 1 or > MaxProfiles)
             throw InvalidProfiles();
 
@@ -216,8 +236,7 @@ internal sealed partial class GeuttunDeckStore
         var copied = from.Select(page => page with
         {
             Id = ids[page.Id],
-            Keys = page.Keys.ToDictionary(pair => pair.Key, pair => pair.Value.Action == "page"
-                ? pair.Value with {Target = ids[pair.Value.Target]} : pair.Value)
+            Keys = page.Keys.ToDictionary(pair => pair.Key, pair => pair.Value.MapPageLinks(id => ids[id]))
         }).ToList();
         return (copied, ids[activePage]);
     }
@@ -286,7 +305,7 @@ internal sealed partial class GeuttunDeckStore
             ValidatePages(state.Pages, state.ActivePageId, pageIds);
             return;
         }
-        if (state.Version is not (2 or BackgroundVersion))
+        if (!KnownVersion(state.Version))
             throw new InvalidDataException("이 버전에서 열 수 없는 덱 설정입니다.");
         if (state.Profiles is not {Count: >= 1 and <= MaxProfiles}) throw InvalidProfiles();
         ValidatePages(state.Pages, state.ActivePageId, pageIds);
@@ -303,6 +322,7 @@ internal sealed partial class GeuttunDeckStore
             else ValidatePages(profile.Pages, profile.ActivePageId, pageIds);
         }
         if (!active) throw InvalidProfiles();
+        ValidateProfileApps(state);
     }
 
     private static bool ValidId(string? id) => id is {Length: >= 1 and <= 64} &&
@@ -326,7 +346,7 @@ internal sealed partial class GeuttunDeckStore
             localIds.Add(page.Id);
         }
         if (!active) throw new InvalidDataException("열려 있던 덱 페이지를 찾을 수 없습니다.");
-        if (pages.SelectMany(p => p.Keys.Values).Any(k => k.Action == "page" && !localIds.Contains(k.Target)))
+        if (pages.SelectMany(p => p.Keys.Values).Any(k => k.PageLinks().Any(link => !localIds.Contains(link))))
             throw new InvalidDataException("같은 프로필의 페이지를 키 대상으로 선택해 주세요.");
     }
 

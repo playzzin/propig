@@ -46,6 +46,11 @@ internal static class PcWidgetWindows
         var parts = target.Split('/');
         if (parts is ["dock", var deviceId, var named] && Guid.TryParseExact(deviceId, "N", out _) && IsWebAction(named)) return target;
         if (parts is ["dock", var action] && IsWebAction(action)) return target;
+        // Physical Stream Dock keys: summon the XL or turn its pages (see HabitApp.GeuttunXLRemote).
+        if (parts is ["geuttun-xl", "summon"]) return target;
+        if (parts is ["geuttun-xl", "page", var page] && (page is "next" or "previous" ||
+            int.TryParse(page, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number is >= 1 and <= GeuttunDeckStore.MaxPages &&
+            page == number.ToString(CultureInfo.InvariantCulture))) return target;
         return null;
     }
 
@@ -82,7 +87,8 @@ internal static class PcWidgetWindows
                 pipe.Connect(3500);
                 // An interactive second launch may hand its normal foreground permission to the verified
                 // same-user pipe server. Windows still decides whether activation is permitted.
-                if (panel == StartScreen && GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) && server != 0)
+                if ((panel == StartScreen || panel?.StartsWith("geuttun-xl/", StringComparison.Ordinal) == true) &&
+                    GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) && server != 0)
                     AllowSetForegroundWindow(server);
                 var bytes = Encoding.ASCII.GetBytes(panel ?? "main");
                 pipe.WriteByte((byte)bytes.Length);

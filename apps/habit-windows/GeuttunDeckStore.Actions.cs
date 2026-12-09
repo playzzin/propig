@@ -16,29 +16,44 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal Task<string> RunAsync(string pageId, int slot, Func<bool> current, Action<string> openWidget,
-        GeuttunDeckKey? expectedKey, GeuttunDeckLauncher launcher, nint hostMonitor) =>
-        Dispatch(pageId, slot, current, openWidget, expectedKey, launcher, hostMonitor);
+        GeuttunDeckKey? expectedKey, GeuttunDeckLauncher launcher, nint hostMonitor,
+        GeuttunDeckStep? step = null, bool followActivePage = false) =>
+        Dispatch(pageId, slot, current, openWidget, expectedKey, launcher, hostMonitor, step, followActivePage);
 
-    private async Task<string> Dispatch(string pageId, int slot, Func<bool> current, Action<string> openWidget,
-        GeuttunDeckKey? key, GeuttunDeckLauncher? launcher, nint hostMonitor)
+    internal bool SourceKeyMatches(GeuttunDeckState state, string profile, string pageId, int slot, GeuttunDeckKey key) =>
+        ActiveProfile(state) == profile &&
+        state.Pages.FirstOrDefault(page => page.Id == pageId)?.Keys.GetValueOrDefault(slot) == key;
+
+    internal Func<bool> WatchSourceKey(string profile, string pageId, int slot, GeuttunDeckKey key, Func<bool> current) =>
+        WatchState(current, state => SourceKeyMatches(state, profile, pageId, slot, key));
+
+    private Func<bool> WatchState(Func<bool> current, Func<GeuttunDeckState, bool> matches)
     {
-        if (key == null || slot < 0 || slot >= Capacity || !current()) return "! " + Changed;
-        var profile = displayed?.ActiveProfileId;
-        var monitor = displayed?.SelectedMonitorId;
-        bool Matches(GeuttunDeckState state) => state.ActivePageId == pageId && state.ActiveProfileId == profile &&
-            state.SelectedMonitorId == monitor && Page(state, pageId).Keys.GetValueOrDefault(slot) == key;
-        // The launch observer can ask many times per second. Recheck the guard every time, but only
-        // reparse thumbnail data when Windows reports a different file identity or content change.
+        // The launch observer checks frequently. Read the layout again only when the file identity changes.
         WindowsLaunchTarget.FileIdentity? verified = null;
-        bool Current()
+        return () =>
         {
             if (!current()) return false;
             var identity = WindowsLaunchTarget.ReadFileIdentity(FilePath);
             if (identity != null && identity == verified) return true;
-            if (!Matches(Load())) return false;
+            if (!matches(Load())) return false;
             verified = identity != null && identity == WindowsLaunchTarget.ReadFileIdentity(FilePath) ? identity : null;
             return true;
-        }
+        };
+    }
+
+    private async Task<string> Dispatch(string pageId, int slot, Func<bool> current, Action<string> openWidget,
+        GeuttunDeckKey? sourceKey, GeuttunDeckLauncher? launcher, nint hostMonitor,
+        GeuttunDeckStep? step = null, bool followActivePage = false)
+    {
+        if (sourceKey == null || slot < 0 || slot >= Capacity || !current()) return "! " + Changed;
+        var key = step == null ? sourceKey : sourceKey.As(step);
+        var profile = displayed == null ? OriginalProfile : ActiveProfile(displayed);
+        var monitor = displayed?.SelectedMonitorId;
+        bool Matches(GeuttunDeckState state) => (followActivePage || state.ActivePageId == pageId) &&
+            state.SelectedMonitorId == monitor && SourceKeyMatches(state, profile, pageId, slot, sourceKey);
+        var guard = WatchState(current, Matches);
+        bool Current() => guard();
         try
         {
             if (key.Action is "page" or "next-page" or "previous-page")
@@ -47,7 +62,7 @@ internal sealed partial class GeuttunDeckStore
                 {
                     if (!current() || !Matches(state)) throw new InvalidOperationException(Changed);
                     var delta = key.Action == "next-page" ? 1 : -1;
-                    var next = (state.Pages.FindIndex(p => p.Id == pageId) + delta + state.Pages.Count) % state.Pages.Count;
+                    var next = (state.Pages.FindIndex(p => p.Id == state.ActivePageId) + delta + state.Pages.Count) % state.Pages.Count;
                     state.ActivePageId = key.Action == "page" ? Page(state, key.Target).Id : state.Pages[next].Id;
                 }, snapshotWhileEditing: false);
                 return "✓ " + Page(displayed, displayed.ActivePageId).Name;
@@ -66,6 +81,8 @@ internal sealed partial class GeuttunDeckStore
                     return "✓ 저장한 위젯 배치를 열었습니다.";
                 case "hotkey" when GeuttunDeckHotkey.Named(key.Target) is {} shortcut && SendHotkey != null:
                     return SendHotkey(shortcut, Current);
+                case "audio" when ToggleAudio != null:
+                    return ToggleAudio(key.Target, Current);
                 case "app" or "web" or "folder" or "file" or "reveal":
                     if (launcher != null) return await launcher.RunAsync(key, monitor, hostMonitor, Current);
                     if (key.Action is "file" or "reveal") return "! 파일 키는 열린 XL 창에서 실행해 주세요.";

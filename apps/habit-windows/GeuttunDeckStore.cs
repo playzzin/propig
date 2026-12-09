@@ -6,7 +6,11 @@ namespace ProPig.Habits;
 
 internal enum GeuttunDeckKind { XL }
 
-internal sealed record GeuttunDeckKey(string Title, string Action, string Target, string Color, string Icon, string? Image = null);
+// Hold and Double run another action on a long or double press. Steps belong to a "sequence" key only.
+internal sealed record GeuttunDeckKey(string Title, string Action, string Target, string Color, string Icon, string? Image = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckStep? Hold = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckStep? Double = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GeuttunDeckSteps? Steps = null);
 internal sealed record GeuttunDeckSlotChange(int Slot, GeuttunDeckKey? Expected, GeuttunDeckKey? Value);
 // Image: a JPEG stored inline (base64) and drawn once across the whole 8x4 key area. Dim: 0-0.8 dark veil for contrast.
 internal sealed record GeuttunDeckBackground(string Image, double Dim);
@@ -23,6 +27,13 @@ internal sealed record GeuttunDeckState(int Version, string ActivePageId, List<G
     public List<GeuttunDeckProfile>? Profiles { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SelectedMonitorId { get; set; }
+    // True pauses switching profiles by the focused app. Older apps keep it as an unknown field.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoProfilesPaused { get; set; }
+    // The profile an app switch left, restored when an unconnected app comes to the front. Any other profile
+    // change clears it, so a choice the user makes becomes the new place to return to.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AutoProfileReturnId { get; set; }
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtraFields { get; set; }
 }
@@ -58,6 +69,8 @@ internal sealed partial class GeuttunDeckStore
     internal Func<string, string?, nint, string>? OpenWidgetOnMonitor { get; init; }
     internal Action? OpenSavedLayouts { get; init; }
     internal Func<GeuttunDeckHotkey, Func<bool>, string>? SendHotkey { get; init; }
+    // Toggles the default speaker ("speaker") or microphone ("mic") mute and reports the result.
+    internal Func<string, Func<bool>, string>? ToggleAudio { get; init; }
     internal int Capacity => Model.Capacity;
     internal string FilePath { get; }
     internal static string PathFor(string directory, string? account, GeuttunDeckKind kind) =>
@@ -67,7 +80,8 @@ internal sealed partial class GeuttunDeckStore
     internal GeuttunDeckState Read() => displayed = Load();
 
     private GeuttunDeckState Load(Action<GeuttunDeckState>? change = null, Func<bool>? shouldWrite = null,
-        Action<GeuttunDeckState>? afterWrite = null, bool replayingHistory = false, bool snapshotWhileEditing = true)
+        Action<GeuttunDeckState>? afterWrite = null, bool replayingHistory = false, bool snapshotWhileEditing = true,
+        bool keepProfileHistory = false)
     {
         lock (history)
         {
@@ -81,7 +95,8 @@ internal sealed partial class GeuttunDeckStore
                 profile = ActiveProfile(state);
                 // Use the file ID and Windows change time to reuse the last verified fingerprint.
                 // Fall back to hashing when the file system cannot report a change time.
-                if (history.Profile != null && (history.Profile != profile || beforeRead == null ||
+                // An app switch keeps the undo list of the profile it leaves: replays still require that profile.
+                if (history.Profile != null && ((!keepProfileHistory && history.Profile != profile) || beforeRead == null ||
                     beforeRead != history.Revision || !HistoryFileMatches() || history.Fingerprint == null ||
                     (!replayingHistory && beforeRead.Value.Identity is not { Changed: not 0 } &&
                         history.Fingerprint != ReadFileFingerprint())))
@@ -91,7 +106,7 @@ internal sealed partial class GeuttunDeckStore
                 }
 
                 change!(state);
-                MarkBackgrounds(state);
+                MarkExtensions(state);
                 ValidateProfiles(state);
                 if (shouldWrite?.Invoke() == false) return;
                 // Refuse before replacing the file: a layout over the limit could not be opened again.
@@ -104,7 +119,7 @@ internal sealed partial class GeuttunDeckStore
             }
             void Written(GeuttunDeckState state)
             {
-                if (ActiveProfile(state) != profile) history.Clear();
+                if (!keepProfileHistory && ActiveProfile(state) != profile) history.Clear();
                 afterWrite?.Invoke(state);
                 if (history.Profile == null) return;
                 var revision = ReadHistoryRevision();
@@ -125,22 +140,33 @@ internal sealed partial class GeuttunDeckStore
         if (key == null || !GeuttunDeckTargets.ValidLabel(key.Title) || !IconIds.Contains(key.Icon) ||
             key.Color is not { Length: 7 } || key.Color[0] != '#' || !key.Color.Skip(1).All(char.IsAsciiHexDigit) ||
             key.Image != null && !GeuttunDeckArtwork.IsThumbnail(key.Image) || key.Target == null) return false;
-        return key.Action switch
-        {
-            "widget" => WidgetEntry.CurrentId(key.Target) is { } widget && WidgetTargets.ContainsKey(widget),
-            "web" => GeuttunDeckTargets.CanAdd("web", key.Target),
-            "app" => LocalPathShape(key.Target) && (Path.GetExtension(key.Target).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
-                Path.GetExtension(key.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase)),
-            "none" or "layouts" => key.Target.Length == 0,
-            "hotkey" => GeuttunDeckHotkey.Named(key.Target) != null,
-            "file" => GeuttunDeckDropTargets.IsFileShape(key.Target),
-            "reveal" => GeuttunDeckDropTargets.IsLocalShape(key.Target) && Path.GetFileName(key.Target).Length > 0,
-            "folder" => LocalPathShape(key.Target),
-            "page" => ValidId(key.Target),
-            "next-page" or "previous-page" => key.Target.Length == 0,
-            _ => false
-        };
+        if (key.Hold != null && !ValidStep(key.Hold, delay: false) || key.Double != null && !ValidStep(key.Double, delay: false)) return false;
+        if (key.Action == "sequence")
+            return key.Target.Length == 0 && key.Steps is { Count: >= 1 and <= GeuttunDeckSteps.MaxSteps } &&
+                key.Steps.All(step => ValidStep(step, delay: true));
+        return key.Steps == null && ValidAction(key.Action, key.Target);
     }
+
+    private static bool ValidStep(GeuttunDeckStep? step, bool delay) => step is { Action: not null, Target: not null } &&
+        GeuttunDeckKeyLogic.StepAction(step.Action) && ValidAction(step.Action, step.Target) &&
+        (delay ? step.Delay is >= 0 and <= GeuttunDeckSteps.MaxDelay : step.Delay == 0);
+
+    private static bool ValidAction(string action, string target) => action switch
+    {
+        "widget" => WidgetEntry.CurrentId(target) is { } widget && WidgetTargets.ContainsKey(widget),
+        "web" => GeuttunDeckTargets.CanAdd("web", target),
+        "app" => LocalPathShape(target) && (Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
+            Path.GetExtension(target).Equals(".lnk", StringComparison.OrdinalIgnoreCase)),
+        "none" or "layouts" => target.Length == 0,
+        "hotkey" => GeuttunDeckHotkey.Named(target) != null,
+        "file" => GeuttunDeckDropTargets.IsFileShape(target),
+        "reveal" => GeuttunDeckDropTargets.IsLocalShape(target) && Path.GetFileName(target).Length > 0,
+        "folder" => LocalPathShape(target),
+        "page" => ValidId(target),
+        "next-page" or "previous-page" => target.Length == 0,
+        "audio" => target is "speaker" or "mic",
+        _ => false
+    };
 
     private static bool LocalPathShape(string path) => path.Length is >= 3 and <= 2048 &&
         char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/' &&
@@ -195,12 +221,14 @@ internal sealed partial class GeuttunDeckStore
     {
         if (key == null) { keys.Remove(slot); return; }
         if (!ValidKey(key)) throw new ArgumentException("키 이름, 아이콘, 색상과 동작 대상을 확인해 주세요.");
-        if (!restoring && (key.Action is "app" or "folder" or "file" or "reveal") && (existing?.Action != key.Action || existing.Target != key.Target) &&
-            !GeuttunDeckLauncher.CanUseTarget(key.Action, key.Target))
+        // New local targets, including long/double press and sequence steps, must exist on this PC.
+        var known = existing?.Actions().Select(step => (step.Action, step.Target)).ToHashSet() ?? [];
+        if (!restoring && key.Actions().Any(step => step.Action is "app" or "folder" or "file" or "reveal" &&
+                !known.Contains((step.Action, step.Target)) && !GeuttunDeckLauncher.CanUseTarget(step.Action, step.Target)))
             throw new ArgumentException("이 PC에서 열 수 있는 앱, 파일 또는 폴더를 선택해 주세요.");
         key = key with { Title = key.Title.Trim(), Color = key.Color.ToUpperInvariant() };
         if (key == existing) return;
-        if (key.Action is "hotkey" or "page" or "none" or "layouts" or "file" or "reveal" ||
+        if (key.Action is "hotkey" or "page" or "none" or "layouts" or "file" or "reveal" or "sequence" or "audio" || key.HasExtensions() ||
             key.Action == "app" && Path.GetExtension(key.Target).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
             PrepareProfiles(state);
         keys[slot] = key;
@@ -274,8 +302,8 @@ internal sealed partial class GeuttunDeckStore
         if (state.Pages.Count == 1) throw new InvalidOperationException("덱에 페이지가 하나 이상 필요합니다.");
         state.Pages.RemoveAt(index);
         foreach (var remaining in state.Pages)
-            foreach (var (slot, key) in remaining.Keys.Where(k => k.Value.Action == "page" && k.Value.Target == pageId).ToArray())
-                remaining.Keys[slot] = key with { Action = "none", Target = "" };
+            foreach (var (slot, key) in remaining.Keys.Where(k => k.Value.PageLinks().Contains(pageId)).ToArray())
+                remaining.Keys[slot] = key.WithoutPage(pageId);
         if (state.ActivePageId == pageId) state.ActivePageId = state.Pages[Math.Min(index, state.Pages.Count - 1)].Id;
         return "페이지 삭제";
     });
