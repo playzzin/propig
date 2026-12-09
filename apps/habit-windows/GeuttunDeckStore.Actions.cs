@@ -66,6 +66,8 @@ internal sealed partial class GeuttunDeckStore
                     return "✓ 저장한 위젯 배치를 열었습니다.";
                 case "hotkey" when GeuttunDeckHotkey.Named(key.Target) is {} shortcut && SendHotkey != null:
                     return SendHotkey(shortcut, Current);
+                case "audio" when ToggleAudio != null:
+                    return ToggleAudio(key.Target, Current);
                 case "app" or "web" or "folder" or "file" or "reveal":
                     if (launcher != null) return await launcher.RunAsync(key, monitor, hostMonitor, Current);
                     if (key.Action is "file" or "reveal") return "! 파일 키는 열린 XL 창에서 실행해 주세요.";
