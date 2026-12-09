@@ -53,10 +53,11 @@ internal static partial class GeuttunDeckEditor
         MaxHeight = Math.Max(300, SystemParameters.WorkArea.Height - 14), MaxWidth = Math.Max(290, SystemParameters.WorkArea.Width - 14)
     };
 
-    private static Button Command(string label, Action run, bool primary = false)
+    private static Button Command(string label, Action run, bool primary = false, Style? secondaryStyle = null)
     {
         var button = new Button { Content = label, Margin = new Thickness(2), Padding = new Thickness(8, 4, 8, 4) };
-        button.SetResourceReference(FrameworkElement.StyleProperty, primary ? "HabitPrimaryButton" : "HabitButton");
+        if (!primary && secondaryStyle != null) button.Style = secondaryStyle;
+        else button.SetResourceReference(FrameworkElement.StyleProperty, primary ? "HabitPrimaryButton" : "HabitButton");
         AutomationProperties.SetName(button, label);
         button.Click += (_, _) => run();
         return button;
@@ -149,24 +150,70 @@ internal static partial class GeuttunDeckEditor
         {
             window.Title = slot.Name + " 편집";
             window.SurfaceName = owner is ProPigWindow { SurfaceName: { } name } ? $"{name} · {window.Title}" : window.Title;
-            BuildForm(window, slot, pages, kind, advance =>
+            void Advance()
             {
                 anySaved = true;
-                if (!advance) { window.DialogResult = true; return; }
                 try { Bind(slot.Next!(), null); }
                 catch (Exception error) when (GeuttunDeckView.ExpectedError(error))
                 { throw new InvalidOperationException("현재 키는 저장했습니다. 다음 키를 열 수 없습니다. " + GeuttunDeckView.ErrorText(error), error); }
-            });
+            }
+            var form = BuildForm(window, slot, pages, kind,
+                saved: () => { anySaved = true; window.DialogResult = true; },
+                advance: slot.Next == null ? null : Advance,
+                cancel: () => window.DialogResult = false);
+            window.Content = form.Content;
+            if (window.IsLoaded) window.Dispatcher.BeginInvoke(form.FocusName, System.Windows.Threading.DispatcherPriority.Loaded);
+            else form.NameField.Loaded += (_, _) => form.FocusName();
         }
         Bind(first, initialAction);
         window.ShowDialog();
         return anySaved;
     }
 
-    private static void BuildForm(ProPigWindow window, EditorSlot slot, IReadOnlyList<GeuttunDeckPage> pages, string? initialAction, Action<bool> finish)
+    internal enum DraftChoice { Save, Discard, Cancel }
+
+    internal static DraftChoice ConfirmDraft(Window owner, string slot, Style chipStyle)
+    {
+        var window = Dialog(owner, "저장하지 않은 변경", 360, 170);
+        var choice = DraftChoice.Cancel;
+        Button Pick(string label, DraftChoice result) => Command(label, () =>
+        {
+            choice = result;
+            window.DialogResult = true;
+        }, secondaryStyle: chipStyle);
+        var body = new StackPanel { Margin = new Thickness(14, 8, 14, 10) };
+        body.Children.Add(new TextBlock { Text = $"{slot}의 변경 사항을 저장할까요?", TextWrapping = TextWrapping.Wrap });
+        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+        buttons.Children.Add(Pick("저장", DraftChoice.Save));
+        buttons.Children.Add(Pick("저장 안 함", DraftChoice.Discard));
+        var cancel = Pick("취소", DraftChoice.Cancel);
+        cancel.IsCancel = true;
+        buttons.Children.Add(cancel);
+        body.Children.Add(buttons);
+        window.Content = body;
+        window.Loaded += (_, _) => cancel.Focus();
+        window.ShowDialog();
+        return choice;
+    }
+
+    internal sealed record KeyForm(FrameworkElement Content, ScrollViewer Scroll, TextBox NameField, Func<bool> HasDraft,
+        Func<bool> SaveDraft, Action RefreshPreview)
+    {
+        internal void FocusName()
+        {
+            if (!NameField.IsVisible) return;
+            NameField.Focus();
+            NameField.SelectAll();
+        }
+    }
+
+    internal static KeyForm BuildForm(Window owner, EditorSlot slot, IReadOnlyList<GeuttunDeckPage> pages, string? initialAction,
+        Action saved, Action? advance, Action cancel, Style? inspectorChip = null)
     {
         var original = slot.Original;
-        var body = new DockPanel { Margin = new Thickness(14, 3, 14, 10) };
+        var docked = inspectorChip != null;
+        var body = new DockPanel { Margin = docked ? new Thickness(0) : new Thickness(14, 3, 14, 10) };
+        Button FormCommand(string label, Action run, bool primary = false) => Command(label, run, primary, inspectorChip);
         var footer = new StackPanel();
         DockPanel.SetDock(footer, Dock.Bottom);
         body.Children.Add(footer);
@@ -183,20 +230,30 @@ internal static partial class GeuttunDeckEditor
         buttons.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); buttons.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         footer.Children.Add(buttons);
         var preview = new KeyPreview(slot.Name);
-        DockPanel.SetDock(preview, Dock.Top);
-        body.Children.Add(preview);
+        if (!docked)
+        {
+            DockPanel.SetDock(preview, Dock.Top);
+            body.Children.Add(preview);
+        }
         var form = new StackPanel { Margin = new Thickness(0, 0, 4, 6) };
-        body.Children.Add(new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
-        window.Content = body;
-
-        Label(form, "키 이름");
-        var title = Field("키 이름", original?.Title ?? "", 48);
-        form.Children.Add(title);
-        Label(form, "누를 때 실행할 동작");
+        var scroll = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        body.Children.Add(scroll);
         var search = new StackPanel();
-        form.Children.Add(search);
-        var action = ActionChoices(initialAction ?? original?.Action ?? "widget");
+        if (docked)
+        {
+            form.Children.Add(preview);
+            form.Children.Add(search);
+        }
+
+        var nameLabel = Label(form, "키 이름");
+        var title = Field("키 이름", original?.Title ?? "", 48);
+        AutomationProperties.SetLabeledBy(title, nameLabel);
+        form.Children.Add(title);
+        var actionLabel = Label(form, "누를 때 실행할 동작");
+        if (!docked) form.Children.Add(search);
+        var action = ActionChoices(original?.Action ?? "widget");
+        AutomationProperties.SetLabeledBy(action, actionLabel);
         form.Children.Add(action);
         var targetLabel = Label(form, "위젯");
         var targets = new DockPanel();
@@ -219,23 +276,25 @@ internal static partial class GeuttunDeckEditor
         }
         var hotkey = MakeHotkey(original?.Action == "hotkey" ? original.Target : null);
         var address = Field("동작 대상", "", 2048);
+        foreach (var field in new FrameworkElement[] { widget, page, address })
+            AutomationProperties.SetLabeledBy(field, targetLabel);
         var lastAction = "";
         var drafts = new Dictionary<string, string>();
         Action<GeuttunDeckKey>? suggestArtwork = null;
-        var browse = Command("찾아보기…", () =>
+        var browse = FormCommand("찾아보기…", () =>
         {
             string? path = null;
             if (Selection(action) == "folder")
             {
                 var picker = new OpenFolderDialog { Title = "열 폴더 선택" };
-                if (picker.ShowDialog(window) == true) path = picker.FolderName;
+                if (picker.ShowDialog(owner) == true) path = picker.FolderName;
             }
             else
             {
                 var app = Selection(action) == "app";
                 var picker = new OpenFileDialog { Title = app ? "Windows 앱 또는 바로가기 선택" : "열 파일이나 링크 선택",
                     Filter = app ? "앱 · 바로가기|*.exe;*.lnk|모든 파일|*.*" : "모든 파일|*.*", CheckFileExists = true, DereferenceLinks = false };
-                if (picker.ShowDialog(window) == true) path = picker.FileName;
+                if (picker.ShowDialog(owner) == true) path = picker.FileName;
             }
             if (path == null) return;
             TrySave(() =>
@@ -275,8 +334,6 @@ internal static partial class GeuttunDeckEditor
         ShowTarget();
         AddSearch(search, pages, pick =>
         {
-            static void Choose(ComboBox field, string id) =>
-                field.SelectedItem = field.Items.OfType<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, id));
             if (pick.Target != null)
             {
                 if (pick.Action == "widget") Choose(widget, pick.Target);
@@ -291,18 +348,19 @@ internal static partial class GeuttunDeckEditor
             else if (pick.Action == "hotkey") hotkey.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.First));
             else if (targets.IsVisible) address.Focus();
             else action.Focus();
-        });
+        }, inspectorChip);
 
-        Label(form, "키 색상");
+        var colorLabel = Label(form, "키 색상");
         var colors = new WrapPanel();
         form.Children.Add(colors);
         var color = Field("키 색상 코드", original?.Color ?? Swatches[0].Color, 7);
+        AutomationProperties.SetLabeledBy(color, colorLabel);
         colors.Children.Add(color);
         color.Width = 88;
         color.Margin = new Thickness(0, 2, 4, 2);
         foreach (var swatch in Swatches)
         {
-            var pick = Command(swatch.Name, () => color.Text = swatch.Color);
+            var pick = FormCommand(swatch.Name, () => color.Text = swatch.Color);
             pick.Padding = new Thickness(4);
             pick.Width = 31;
             pick.MinHeight = 30;
@@ -312,35 +370,40 @@ internal static partial class GeuttunDeckEditor
             colors.Children.Add(pick);
         }
 
-        Label(form, "아이콘");
+        var iconLabel = Label(form, "아이콘");
         var graphics = new DockPanel();
         form.Children.Add(graphics);
         var symbol = Choices("기본 아이콘", Symbols.Select(s => (s.Id, s.Name)), original?.Icon);
+        AutomationProperties.SetLabeledBy(symbol, iconLabel);
         graphics.Children.Add(symbol);
         string? image = original?.Image;
         var pictureButtons = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
         form.Children.Add(pictureButtons);
         Button restore = null!;
-        restore = Command("기본 아이콘 사용", () => { image = null; ShowIcon(); });
-        var pickImage = Command("이미지 선택…", () =>
+        restore = FormCommand("기본 아이콘 사용", () => { image = null; ShowIcon(); });
+        var pickImage = FormCommand("이미지 선택…", () =>
         {
             var files = new OpenFileDialog { Title = "키 아이콘 이미지 선택", Filter = "키 이미지|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.ico", CheckFileExists = true };
-            if (files.ShowDialog(window) != true) return;
+            if (files.ShowDialog(owner) != true) return;
             TrySave(() => { image = GeuttunDeckArtwork.Import(files.FileName, legacyFormats: true); ShowIcon(); error.Text = ""; }, error);
         });
         pictureButtons.Children.Add(pickImage);
         pictureButtons.Children.Add(restore);
-        void ShowIcon()
+        GeuttunDeckKey Draft()
         {
             var kind = Selection(action);
-            var target = Target(kind);
-            var readable = kind switch
+            return new(title.Text, kind, Target(kind), color.Text, Selection(symbol), image);
+        }
+        void ShowIcon()
+        {
+            var draft = Draft();
+            var readable = draft.Action switch
             {
                 "widget" => (widget.SelectedItem as ComboBoxItem)?.Content as string ?? "",
                 "page" => (page.SelectedItem as ComboBoxItem)?.Content as string ?? "",
-                _ => target
+                _ => draft.Target
             };
-            preview.Update(new(title.Text, kind, target, color.Text.Trim(), Selection(symbol), image), readable);
+            preview.Update(draft with { Color = draft.Color.Trim() }, readable);
             restore.Visibility = image != null ? Visibility.Visible : Visibility.Collapsed;
             symbol.IsEnabled = image == null;
         }
@@ -367,52 +430,68 @@ internal static partial class GeuttunDeckEditor
         widget.SelectionChanged += (_, _) => paint();
         color.TextChanged += (_, _) => ShowIcon();
         symbol.SelectionChanged += (_, _) => ShowIcon();
+        var baseline = Draft();
+        if (initialAction != null) Choose(action, initialAction);
         ShowIcon();
         if (original != null)
         {
-            var clear = Command("키 비우기", () =>
+            var clear = FormCommand("키 비우기", () =>
             {
-                if (MessageBox.Show(window, $"‘{original.Title}’ 키를 비울까요?", "키 비우기", MessageBoxButton.YesNo,
-                    MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) TrySave(() => { slot.Save(null); finish(false); }, error);
+                if (MessageBox.Show(owner, $"‘{original.Title}’ 키를 비울까요?", "키 비우기", MessageBoxButton.YesNo,
+                    MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                    TrySave(() => { slot.Save(null); baseline = Draft(); saved(); }, error);
             });
-            clear.HorizontalAlignment = HorizontalAlignment.Left; buttons.Children.Add(clear);
+            clear.HorizontalAlignment = HorizontalAlignment.Left;
+            buttons.Children.Add(clear);
         }
-        void Save(bool advance)
+
+        bool SaveDraft()
         {
-            if (advance && slot.Next == null) return;
-            var kind = Selection(action);
-            var target = Target(kind);
-            if (kind == "hotkey" && target.Length == 0) { error.Text = "! 사용할 단축키를 먼저 입력해 주세요."; return; }
-            if (string.IsNullOrWhiteSpace(title.Text))
+            error.Text = "";
+            var draft = Draft();
+            if (draft.Action == "hotkey" && draft.Target.Length == 0)
             {
-                if (kind == "web") { if (!TrySave(() => SuggestTitle(GeuttunDeckDropTargets.FromText(target).Title), error)) return; }
-                if (kind == "hotkey") SuggestTitle(target);
+                error.Text = "! 사용할 단축키를 먼저 입력해 주세요.";
+                return false;
             }
-            var key = new GeuttunDeckKey(title.Text.Trim(), kind, target, color.Text.Trim(), Selection(symbol), image);
-            TrySave(() => { slot.Save(key); finish(advance); }, error);
+            if (string.IsNullOrWhiteSpace(draft.Title))
+            {
+                if (draft.Action == "web" && !TrySave(() => SuggestTitle(GeuttunDeckDropTargets.FromText(draft.Target).Title), error))
+                    return false;
+                if (draft.Action == "hotkey") SuggestTitle(draft.Target);
+            }
+            draft = Draft();
+            if (!TrySave(() => slot.Save(draft with { Title = draft.Title.Trim(), Color = draft.Color.Trim() }), error))
+                return false;
+            baseline = draft;
+            return true;
         }
-        var cancel = Command("취소", () => window.DialogResult = false);
-        cancel.IsCancel = true;
-        var accept = Command("저장", () => Save(false), primary: true);
-        accept.IsDefault = true;
-        var next = Command("저장 후 다음 키", () => Save(true));
-        next.IsEnabled = slot.Next != null;
-        next.ToolTip = next.IsEnabled ? "현재 키를 저장하고 다음 번호의 키를 편집합니다." : "마지막 키입니다. 저장을 눌러 편집을 마치세요.";
+        void SaveThen(Action finish)
+        {
+            if (SaveDraft()) TrySave(finish, error);
+        }
+
+        var dismiss = FormCommand(docked ? "되돌리기" : "취소", cancel);
+        dismiss.IsCancel = !docked;
+        var accept = FormCommand("저장", () => SaveThen(saved), primary: true);
+        accept.IsDefault = !docked;
+        var next = FormCommand("저장 후 다음 키", () => { if (advance != null) SaveThen(advance); });
+        next.IsEnabled = advance != null;
+        next.ToolTip = next.IsEnabled ? "현재 키를 저장하고 다음 번호의 키를 편집합니다." : "마지막 키입니다.";
+        if (!docked && !next.IsEnabled) next.ToolTip = "마지막 키입니다. 저장을 눌러 편집을 마치세요.";
         ToolTipService.SetShowOnDisabled(next, true);
         AutomationProperties.SetHelpText(next, (string)next.ToolTip);
-        cancel.HorizontalAlignment = HorizontalAlignment.Right;
+        dismiss.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetColumn(accept, 2); Grid.SetColumn(next, 3);
-        buttons.Children.Add(cancel); buttons.Children.Add(accept); buttons.Children.Add(next);
+        buttons.Children.Add(dismiss); buttons.Children.Add(accept); buttons.Children.Add(next);
         void FitButtons()
         {
             var narrow = original != null && buttons.ActualWidth < 320;
-            Grid.SetColumn(cancel, narrow ? 3 : 1);
+            Grid.SetColumn(dismiss, narrow ? 3 : 1);
             Grid.SetRow(accept, narrow ? 1 : 0); Grid.SetRow(next, narrow ? 1 : 0);
         }
         buttons.SizeChanged += (_, _) => FitButtons();
         FitButtons();
-        void FocusName() { if (title.IsVisible) { title.Focus(); title.SelectAll(); } }
-        if (window.IsLoaded) window.Dispatcher.BeginInvoke(FocusName, System.Windows.Threading.DispatcherPriority.Loaded);
-        else title.Loaded += (_, _) => FocusName();
+        return new KeyForm(body, scroll, title, () => Draft() != baseline, SaveDraft, ShowIcon);
     }
 }

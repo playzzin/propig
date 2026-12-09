@@ -4,6 +4,7 @@ using System.Text.Json;
 using ProPig.Habits;
 
 if (XLStartScreenChecks.TryRun(args)) return;
+if (GeuttunDeckInspectorChecks.TryRun(args)) return;
 if (GeuttunDeckMonitorChecks.TryRun(args)) return;
 if (GeuttunDeckLiveChecks.TryRun(args)) return;
 if (GeuttunDeckLiveFaceChecks.TryRun(args)) return;

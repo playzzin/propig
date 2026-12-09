@@ -36,6 +36,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         this.writeClipboard = writeClipboard ?? (data => Clipboard.SetDataObject(data, copy: false));
         this.launcher = launcher ?? new GeuttunDeckLauncher();
         InitializeComponent();
+        ConfigureInspector();
         ConfigureXL();
         ConfigureRegistration();
         Edit.Click += (_, _) => SetEditing(!editing);
@@ -60,6 +61,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         Unloaded += (_, _) => { SystemParameters.StaticPropertyChanged -= SystemColorsChanged; UnloadXL(); };
         PreviewKeyDown += (_, e) =>
         {
+            if (e.Handled || e.Key == Key.ImeProcessed || InspectorHost.IsKeyboardFocusWithin) return;
             if (HandleRegistrationKey(e)) return;
             if (e.Key == Key.Escape && editing)
             {
@@ -69,7 +71,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             }
             else if (e.Key == Key.F2 && Keyboard.FocusedElement is Button { Tag: int slot } && buttons.Contains((Button)Keyboard.FocusedElement))
             {
-                EditSlot(slot);
+                EditSlot(slot, focusName: true);
                 e.Handled = true;
             }
         };
@@ -77,7 +79,9 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void SystemColorsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(SystemParameters.HighContrast) && state != null) Display();
+        if (e.PropertyName != nameof(SystemParameters.HighContrast)) return;
+        if (state != null) Display();
+        inspector?.Form.RefreshPreview();
     }
 
     private static string SlotName(int slot) => $"{slot + 1}번 키";
@@ -94,9 +98,11 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void SetEditing(bool value)
     {
-        if (!current()) return;
+        if (!current() || !value && !ResolveInspectorDraft()) return;
         editing = value;
         moving = null;
+        if (!value) CloseInspector();
+        FitInspector();
         LoadState();
         if (value && state != null) EditingHint();
     }
@@ -174,6 +180,11 @@ internal sealed partial class GeuttunDeckView : UserControl
     private void Change(Func<GeuttunDeckState> change, string message = "")
     {
         if (!current()) return;
+        if (!ResolveInspectorDraft())
+        {
+            Display(); // Restore a page or profile selector that requested the canceled change.
+            return;
+        }
         WithFeedback(() =>
         {
             state = change();
@@ -259,6 +270,7 @@ internal sealed partial class GeuttunDeckView : UserControl
             else button.SetResourceReference(BackgroundProperty, key == null ? "GeuttunBrushSurfaceSunken" : "GeuttunBrushSurfaceRaised");
             button.Content = XLFace(i, key, color);
         }
+        RefreshInspector();
     }
 
     private void Step(int delta)
@@ -292,7 +304,7 @@ internal sealed partial class GeuttunDeckView : UserControl
 
     private void EditPageName(Window owner, GeuttunDeckPage? page)
     {
-        if (!current()) return;
+        if (!current() || page == null && !ResolveInspectorDraft()) return;
         var title = page == null ? "페이지 추가" : "페이지 이름 변경";
         if (GeuttunDeckEditor.PageName(owner, title, page?.Name ?? "", name =>
         {
@@ -306,10 +318,16 @@ internal sealed partial class GeuttunDeckView : UserControl
         }
     }
 
-    private void EditSlot(int slot, string? initialAction = null)
+    private void EditSlot(int slot, string? initialAction = null, bool focusName = false)
     {
-        if (!current() || Page is not { } page || Window.GetWindow(this) is not { } owner) return;
-        if (RegistrationInProgress || state == null) return;
+        if (!current() || RegistrationInProgress || Window.GetWindow(this) is not { } owner) return;
+        if (UsesInspector)
+        {
+            moving = null;
+            SelectInspectorSlot(slot, initialAction, focusName);
+            return;
+        }
+        if (!ResolveInspectorDraft() || Page is not { } page || state == null) return;
         var profile = store.ActiveProfile(state);
         var pageId = page.Id;
         var last = slot;
