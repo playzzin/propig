@@ -184,6 +184,7 @@ internal sealed partial class HabitApp
         CloseWorkspace();
         SuspendAccountWidgets();
         showDashboard = false;
+        if (firebase.Uid is { } signedOut) ForgetDeckEdits(signedOut);
         firebase.SignOut();
         connection = AccountConnection.Idle;
         RestoreWidgets();

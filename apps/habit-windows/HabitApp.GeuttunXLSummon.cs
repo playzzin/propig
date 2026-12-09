@@ -107,6 +107,7 @@ internal sealed partial class HabitApp
     }
 
     private static bool HoldsDraft(ProPigWindow window) =>
+        DeckView(window)?.HasUnsavedDraft == true ||
         window.OwnedWindows.OfType<Window>().Any(owned => owned.IsVisible) || ComponentDispatcher.IsThreadModal ||
         new WindowInteropHelper(window).Handle is var handle && handle != 0 && !IsWindowEnabled(handle);
 
@@ -191,7 +192,8 @@ internal sealed partial class HabitApp
 
     private void SummonKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || e.Key != Key.Escape || sender is not ProPigWindow window || !IsSummoned(window) || HoldsDraft(window)) return;
+        if (e.Handled || e.Key != Key.Escape || sender is not ProPigWindow window || !IsSummoned(window) || HoldsDraft(window) ||
+            DeckView(window)?.IsEditing == true) return;
         e.Handled = true;
         EndXLSummon(restore: true);
     }

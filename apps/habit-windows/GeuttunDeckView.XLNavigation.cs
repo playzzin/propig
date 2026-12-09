@@ -246,7 +246,8 @@ internal sealed partial class GeuttunDeckView
         choosingSnapshot = true;
         try
         {
-            var snapshots = await Task.Run(store.ListSnapshots);
+            // Every profile a snapshot holds can come back, not only the one active when it was taken.
+            var snapshots = await Task.Run(() => store.ListSnapshots(includeInactiveProfiles: true));
             if (!Available()) return;
             if (snapshots.Count == 0)
             {
@@ -263,7 +264,7 @@ internal sealed partial class GeuttunDeckView
             var choices = new ListBox();
             AutomationProperties.SetName(choices, "이전 배치 목록");
             foreach (var snapshot in snapshots)
-                choices.Items.Add(new ListBoxItem { Tag = snapshot, Content = $"{snapshot.LocalTime} · {snapshot.Counts}" });
+                choices.Items.Add(new ListBoxItem { Tag = snapshot, Content = $"{snapshot.LocalTime} · ‘{snapshot.ProfileName}’{(snapshot.IsActive ? " (사용 중이던 프로필)" : "")} · {snapshot.Counts}" });
             var footer = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
             var preview = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
             AutomationProperties.SetLiveSetting(preview, AutomationLiveSetting.Polite);
@@ -290,7 +291,7 @@ internal sealed partial class GeuttunDeckView
             choices.SelectedIndex = 0;
             dialog.Loaded += (_, _) => (choices.SelectedItem as ListBoxItem)?.Focus();
             if (dialog.ShowDialog() == true && Available() && choices.SelectedItem is ListBoxItem { Tag: GeuttunDeckSnapshot snapshotToRestore })
-                ChangeLayout(() => store.RestoreSnapshot(snapshotToRestore), $"✓ ‘{snapshotToRestore.RestoredName}’ 프로필로 복원했습니다.");
+                ChangeLayout(() => store.RestoreSnapshot(snapshotToRestore, snapshotToRestore.ProfileId), $"✓ ‘{snapshotToRestore.RestoredName}’ 프로필로 복원했습니다.");
         }
         catch (Exception error) when (RegistrationError(error))
         {

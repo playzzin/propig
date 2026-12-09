@@ -32,6 +32,13 @@ internal sealed partial class HabitApp
         return view;
     }
 
+    private void ForgetDeckEdits(string uid)
+    {
+        var path = GeuttunDeckStore.PathFor(firebase.DataDirectory, uid, GeuttunDeckKind.XL);
+        GeuttunDeckHistory.Forget(path);
+        GeuttunDeckSnapshots.Forget(path);
+    }
+
     // Live keys read what the matching widgets already show, without starting sync or remote calls.
     private GeuttunDeckLiveSources DeckLiveData(string directory, string? uid, Func<bool> current)
     {
