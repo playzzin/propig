@@ -19,8 +19,8 @@ internal sealed class GeuttunDeckStore
     internal static IReadOnlyList<string> IconIds { get; } =
         Array.AsReadOnly<string>(["grid", "clock", "star", "folder", "globe", "app", "music", "note", "arrow", "chart"]);
     internal static IReadOnlyDictionary<string, string> WidgetTargets { get; } = WidgetEntry.Listed
-        .Where(entry => entry.Id is "system" or "clock" or "calendar" or "usage" or "calculator" or "memo" or
-            "todo" or "dock" or "market" or "habit-daily" or "bookmarks")
+        .Where(entry => entry.Id is "system" or "clock" or "usage" or "calculator" or "memo-workspace" or
+            "todo-planner" or "market" or "habit-daily" or "bookmarks")
         .ToDictionary(entry => entry.Id, entry => entry.Label, StringComparer.Ordinal);
 
     private const string Changed = "페이지나 키가 변경되었습니다. 현재 배치에서 다시 선택해 주세요.";
@@ -69,16 +69,16 @@ internal sealed class GeuttunDeckStore
         if (!ids.Contains(state.ActivePageId)) throw new InvalidDataException("열려 있던 덱 페이지를 찾을 수 없습니다.");
     }
 
-    private static bool ValidName(string? name) => name is { Length: <= PageNameLimit } && PcDockLayout.ValidLabel(name);
+    private static bool ValidName(string? name) => name is { Length: <= PageNameLimit } && GeuttunDeckTargets.ValidLabel(name);
     private static bool ValidKey(GeuttunDeckKey? key)
     {
-        if (key == null || !PcDockLayout.ValidLabel(key.Title) || !IconIds.Contains(key.Icon) ||
+        if (key == null || !GeuttunDeckTargets.ValidLabel(key.Title) || !IconIds.Contains(key.Icon) ||
             key.Color is not { Length: 7 } || key.Color[0] != '#' || !key.Color.Skip(1).All(char.IsAsciiHexDigit) ||
             key.Image != null && !GeuttunDeckArtwork.IsThumbnail(key.Image) || key.Target == null) return false;
         return key.Action switch
         {
-            "widget" => WidgetTargets.ContainsKey(key.Target),
-            "web" => PcDockLayout.CanAdd("web", key.Target),
+            "widget" => WidgetEntry.CurrentId(key.Target) is { } widget && WidgetTargets.ContainsKey(widget),
+            "web" => GeuttunDeckTargets.CanAdd("web", key.Target),
             "app" => LocalPathShape(key.Target) && Path.GetExtension(key.Target).Equals(".exe", StringComparison.OrdinalIgnoreCase),
             "folder" => LocalPathShape(key.Target),
             "next-page" or "previous-page" => key.Target.Length == 0,
@@ -118,7 +118,7 @@ internal sealed class GeuttunDeckStore
             if (compare && existing != expected) throw new InvalidOperationException(Changed);
             if (key == null) { keys.Remove(slot); return; }
             if (key.Action is "app" or "folder" && (existing?.Action != key.Action || existing.Target != key.Target) &&
-                !PcDockLayout.CanAdd(key.Action, key.Target))
+                !GeuttunDeckTargets.CanAdd(key.Action, key.Target))
                 throw new ArgumentException("이 PC에서 열 수 있는 앱 또는 폴더를 선택해 주세요.");
             keys[slot] = key;
         });
@@ -201,7 +201,7 @@ internal sealed class GeuttunDeckStore
                 openWidget(expectedKey.Target);
                 return "";
             }
-            return PcDockLayout.Launch(new("", expectedKey.Title, expectedKey.Action, expectedKey.Target), StillCurrent);
+            return GeuttunDeckTargets.Launch(expectedKey.Action, expectedKey.Target, StillCurrent);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {

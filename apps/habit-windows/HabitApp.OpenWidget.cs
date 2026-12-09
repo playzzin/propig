@@ -62,7 +62,7 @@ internal sealed partial class HabitApp
         }
         if (blocked == null)
         {
-            if (desktopWidgets.GetValueOrDefault(DesktopSurface.Todo) is ProPigWindow todoWindow &&
+            if (desktopWidgets.GetValueOrDefault(DesktopSurface.TodoPlanner) is ProPigWindow todoWindow &&
                 todoWindow.Content is ContentControl { Content: NativeTodo todo } && !todo.SaveBeforeClose())
             {
                 if (reveal) todoWindow.RevealWidget();
@@ -82,7 +82,7 @@ internal sealed partial class HabitApp
     {
         memoTransition = active;
         foreach (var view in MemoViews()) view.IsEnabled = !active;
-        if (desktopWidgets.GetValueOrDefault(DesktopSurface.Todo)?.Content is ContentControl { Content: NativeTodo todo })
+        if (desktopWidgets.GetValueOrDefault(DesktopSurface.TodoPlanner)?.Content is ContentControl { Content: NativeTodo todo })
             todo.IsEnabled = !active;
     }
 
@@ -92,6 +92,7 @@ internal sealed partial class HabitApp
         var market = surface == DesktopSurface.Market;
         var uid = firebase.Uid;
         var entry = memo == null ? WidgetEntry.ForSurface(surface) : WidgetEntry.DetachedMemo;
+        var localRecords = entry.HasOfflineRecords && uid == null;
         if (lifetime.IsCancellationRequested || ActiveCleanupPending() || !entry.CanOpen(uid)) return;
         var existing = memo == null ? desktopWidgets.GetValueOrDefault(surface) : memoWindows.GetValueOrDefault(memo.Id);
         if (existing != null)
@@ -122,7 +123,6 @@ internal sealed partial class HabitApp
         window.ShowActivated = activate;
         RestoreWidgetPosition(window, entry, placement, memo != null);
 
-        // 그뚠웹은 국내 증시를 더 이상 제공하지 않으므로 증시 위젯에는 웹으로 여는 동작이 없다.
         if (!market && memo == null) window.AddWidgetAction("앱 열기", ShowDashboard);
         var body = new ContentControl
         {
@@ -132,9 +132,10 @@ internal sealed partial class HabitApp
         window.Content = body;
 
         IDisposable? renderer = null;
+        if (market) window.AddWidgetAction("공개 시세 새로고침", () => (renderer as MarketWidget)?.Refresh());
         if (GeuttunDeckRoutes.IsDeck(surface))
             window.AddWidgetAction("키 편집", () => (body.Content as GeuttunDeckView)?.OpenEditor());
-        else if (uid != null && !market && surface != DesktopSurface.Calendar && PcWidgetWindows.PanelId(surface) != null)
+        else if (uid != null && !market && PcWidgetWindows.PanelId(surface) != null)
             window.AddDeviceSettings("이 PC 연결 설정", () =>
             {
                 if (renderer is NativePcWidget native) native.View.OpenSettings();
@@ -184,6 +185,24 @@ internal sealed partial class HabitApp
                 manager.Refresh();
             };
         }
+        void ShowLocalRecords()
+        {
+            if (localRecords) return;
+            localRecords = true;
+            AttachRenderer();
+        }
+
+        void ShowConnectedRecords()
+        {
+            if (renderer is NativeMemo list && !list.SaveBeforeTransition() ||
+                renderer is NativeTodo todo && !todo.SaveBeforeClose()) return;
+            localRecords = false;
+            AttachRenderer();
+        }
+
+        if (entry.HasOfflineRecords && uid != null)
+            window.AddWidgetAction("이 PC에 저장된 기록 보기", ShowLocalRecords);
+
         void AttachRenderer()
         {
             renderer?.Dispose();
@@ -214,40 +233,34 @@ internal sealed partial class HabitApp
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;
             }
-            else if (surface == DesktopSurface.Todo)
+            else if (surface == DesktopSurface.TodoPlanner && localRecords)
             {
                 var account = uid == null ? null : AccountTodos(uid);
                 var store = account?.Store ?? new TodoStore(firebase.DataDirectory, null);
                 var native = new NativeTodo(window, firebase.DataDirectory, store, account,
-                    account == null ? null : () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.TodoPlanner)),
+                    account == null ? null : ShowConnectedRecords,
                     account == null ? null : ReconnectWorkspace) { IsEnabled = !memoTransition };
                 renderer = native;
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;
             }
-            else if (surface == DesktopSurface.Memo)
+            else if (memo != null || surface == DesktopSurface.MemoWorkspace && localRecords)
             {
                 var account = uid == null ? null : AccountMemos(uid);
                 var store = (LocalMemoStore?)account?.Store ?? (guestMemoStore ??= new GuestMemoStore(firebase.DataDirectory));
                 var native = new NativeMemo(window, firebase.DataDirectory, store, memo, OpenMemoWindow,
-                    () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.Memo)), copyMemoText, account,
-                    account == null ? null : () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.MemoWorkspace)),
+                    () => OpenMenuWidget(WidgetEntry.ForSurface(DesktopSurface.MemoWorkspace)), copyMemoText, account,
+                    memo == null && account != null ? ShowConnectedRecords : null,
                     account == null ? null : ReconnectWorkspace) { IsEnabled = !memoTransition };
                 renderer = native;
                 TrackMemo(native);
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;
             }
-            else if (surface == DesktopSurface.Calendar)
-            {
-                var native = new NativeCalendar(window);
-                renderer = native;
-                body.Content = native;
-                window.ApplyNativePresentation = native.ApplyPresentation;
-            }
             else if (market)
             {
-                var native = new NativeMarket(window, firebase, uid, createWidgetSession, ReconnectWorkspace);
+                var native = new MarketWidget(firebase.DataDirectory,
+                    () => new NativeMarket(window, firebase, uid, createWidgetSession, ReconnectWorkspace));
                 renderer = native;
                 body.Content = native;
                 window.ApplyNativePresentation = native.ApplyPresentation;
@@ -256,7 +269,8 @@ internal sealed partial class HabitApp
             {
                 var view = new DesktopWorkspace(firebase, uid, surface, AttachRenderer, ReconnectWorkspace,
                     recordsChanged: NotifyHabitWrite, openWidget: OpenMenuWidget, pcWidgets: pcWidgets,
-                    openMemo: OpenMemoWindow, memo: memo, createWorkspaceSession: createWidgetSession);
+                    openMemo: OpenMemoWindow, memo: memo, createWorkspaceSession: createWidgetSession,
+                    showOfflineRecords: entry.HasOfflineRecords ? ShowLocalRecords : null);
                 renderer = view;
                 TrackMemo(view);
                 body.Content = view;
@@ -265,7 +279,7 @@ internal sealed partial class HabitApp
         }
 
         if (memo != null) window.Closing += CloseMemo;
-        if (surface == DesktopSurface.Todo) window.Closing += (_, args) =>
+        if (surface == DesktopSurface.TodoPlanner) window.Closing += (_, args) =>
         {
             if (!exiting && !suspendingWidgets && renderer is NativeTodo todo && !todo.SaveBeforeClose()) args.Cancel = true;
         };

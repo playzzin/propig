@@ -133,7 +133,7 @@ internal static class WindowsControlPlanning
         {
             // The request slot and version belong to the retired copy. Firestore acknowledges only that ID.
             if (WidgetEntry.IsLegacyHabitId(widgetId) || GeuttunDeckRoutes.IsLegacy(widgetId)) throw new ControlRejected("conflict");
-            if (widgetId == WidgetEntry.RetiredBucketId) throw new ControlRejected("unsupported");
+            if (WidgetEntry.IsRetiredWidgetId(widgetId)) throw new ControlRejected("unsupported");
             if (widgetId == null || WidgetEntry.ById(widgetId) is not { } entry ||
                 !copies.TryGetValue(widgetId, out var copy) ||
                 layout.OpenWidgets.GetValueOrDefault(uid)?.Contains(widgetId) != true ||
@@ -168,17 +168,17 @@ internal static class WindowsControlPlanning
                 if (!canReplace) throw new ControlRejected("locked");
                 if (displays.Count == 0) throw new ControlRejected("invalid");
                 displaySignature = DisplaySignature(displays);
-                // Prefer the canonical tracker, then today's habit, then other former tracker windows.
+                // Prefer current windows to their former standalone entries.
                 foreach (var row in presetRows.OrderBy(row => row.Text("type") switch
                 {
-                    WidgetEntry.LegacyTodayHabitId => 1,
+                    WidgetEntry.LegacyTodayHabitId or WidgetEntry.LegacyCalendarId => 1,
                     var type when GeuttunDeckRoutes.IsLegacy(type) => 1,
                     var type when WidgetEntry.IsLegacyHabitId(type) => 2,
                     _ => 0,
                 }))
                 {
                     var type = row.Text("type");
-                    if (type == WidgetEntry.RetiredBucketId) continue;
+                    if (WidgetEntry.IsRetiredWidgetId(type) && type != WidgetEntry.LegacyCalendarId) continue;
                     if (type == null || WidgetEntry.ById(type) is not { } entry || !entry.CanOpen(uid))
                         throw new ControlRejected("unsupported");
                     var id = entry.Id;
@@ -201,6 +201,13 @@ internal static class WindowsControlPlanning
                         opts = (JsonObject)opts.DeepClone();
                         opts.Remove("items");
                     }
+                    if (type == WidgetEntry.LegacyCalendarId && opts["items"] is JsonArray)
+                    {
+                        // A standalone calendar preset did not describe clock and weather visibility.
+                        opts = (JsonObject)opts.DeepClone();
+                        var items = (JsonArray)opts["items"]!;
+                        foreach (var part in new[] { "date", "weather", "forecast" }) items.Add(part);
+                    }
                     ApplyWidgetOptions(id, next, opts);
                     var slot = row.Number("monitorSlot");
                     if (slot is < 0 or >= 8) throw new ControlRejected("invalid");
@@ -219,7 +226,7 @@ internal static class WindowsControlPlanning
                     throw new ControlRejected("unsupported");
 
                 // A pending preset can resume before the next ordinary device report.
-                foreach (var id in copies.Keys.Where(id => id == WidgetEntry.RetiredBucketId || WidgetEntry.IsLegacyHabitId(id) || GeuttunDeckRoutes.IsLegacy(id)))
+                foreach (var id in copies.Keys.Where(id => WidgetEntry.IsRetiredWidgetId(id) || WidgetEntry.IsLegacyHabitId(id) || GeuttunDeckRoutes.IsLegacy(id)))
                     Track(id);
                 open = placements.Keys.ToArray();
                 foreach (var old in WidgetEntry.ToRestore(layout, uid).Where(entry => !placements.ContainsKey(entry.Id)))

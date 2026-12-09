@@ -36,8 +36,7 @@ internal static class WidgetPresentation
     {
         "memo" or "memo-note" => new(338, 418),
         "todo" => new(330, 430),
-        "clock" => new(560, 292),
-        "calendar" => new(306, 392),
+        "clock" => new(414, 623),
         "system" => new(344, 462),
         "geuttun-xl" => new(818, 528),
         "geuttun-n4" => new(600, 390),
@@ -50,7 +49,7 @@ internal static class WidgetPresentation
     {
         Size small = entry.Id switch
         {
-            "clock" => new(400, 282),
+            "clock" => new(340, 490),
             "geuttun-xl" => new(578, 374),
             "geuttun-n4" => new(440, 300),
             _ => new(288, 324)
@@ -68,8 +67,7 @@ internal static class WidgetPresentation
 
     private static Size WideSize(WidgetEntry entry) => entry.Id switch
     {
-        "clock" => new(712, 304),
-        "calendar" => new(470, 470),
+        "clock" => new(560, 632),
         "system" => new(520, 510),
         "geuttun-xl" => new(1019, 657),
         "geuttun-n4" => new(800, 515),
@@ -86,15 +84,14 @@ internal static class WidgetPresentation
         "todo" => [new("todo-date", "오늘 날짜"), new("todo-completed", "완료한 할 일"), new("todo-anytime", "상시 할 일"), new("todo-details", "할 일 목록에 시간·분류 표시")],
         "system" => [new("motherboard", "메인보드"), new("memory", "메모리"), new("memory-details", "RAM 종류·용량·속도"),
             new("thermal-cards", "CPU·GPU 온도 카드"), new("cpu", "CPU"), new("gpu", "GPU"),
-            new("usage-history", "최근 30회 사용량 그래프"), new("commit", "커밋 메모리"),
+            new("commit", "커밋 메모리"),
             new("operating-system", "Windows 정보"), new("disks", "드라이브 용량"),
             new("network", "네트워크 사용량"), new("speed-test", "인터넷 속도 측정"), new("sensors", "센서 출처와 측정 시각")],
-        "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보")],
-        "calendar" => [new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
+        "clock" => [new("date", "날짜"), new("weather", "현재 날씨"), new("forecast", "7일 예보"),
+            new("weekends", "주말"), new("adjacent-dates", "이전·다음 달 날짜")],
         "usage" => [new("history", "7일 토큰 사용량"), new("credits", "Codex 초기화권")],
         "geuttun-xl" or "geuttun-n4" => [new("key-labels", "키 이름"), new("page-name", "페이지 이름")],
-        "dock" => [new("web-shortcuts", "웹 서비스"), new("app-shortcuts", "Windows 앱"), new("tool-shortcuts", "폴더와 도구")],
-        "market" => [new("indices", "코스피·코스닥 지수"), new("search", "종목 검색 바로가기"), new("chart", "전체 차트 바로가기")],
+        "market" => [new("indices", "관심 종목의 코스피·코스닥 지수"), new("search", "관심 종목의 종목 검색"), new("chart", "관심 종목의 전체 차트")],
         "dashboard" => [new("date", "오늘 날짜"), new("progress", "오늘 루틴 진행률")],
         "store" => [new("summary", "앱 요약"), new("description", "앱 상세 설명")],
         "memo-workspace" => [new("metadata", "목록의 날짜·태그·상태")],
@@ -111,8 +108,8 @@ internal static class WidgetPresentation
     internal static readonly (string Label, string[] Visible)[] SystemViews =
     [
         ("하드웨어 요약", ["motherboard", "memory", "memory-details", "thermal-cards", "cpu"]),
-        ("레인미터", ["thermal-cards", "cpu", "gpu", "memory", "usage-history", "commit", "disks"]),
-        ("성능 중심", ["cpu", "gpu", "memory", "network", "usage-history"]),
+        ("레인미터", ["thermal-cards", "cpu", "gpu", "memory", "commit", "disks"]),
+        ("성능 중심", ["cpu", "gpu", "memory", "network"]),
         ("저장 공간·통신", ["disks", "network", "speed-test"]),
         (FullSystemView, Parts("system").Select(part => part.Key).ToArray()),
     ];

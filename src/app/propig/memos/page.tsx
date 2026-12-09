@@ -7,14 +7,12 @@ import dynamic from 'next/dynamic';
 const MemoLoading = () => <div role="status" aria-live="polite">메모장을 불러오는 중…</div>;
 const SmartMemoWorkspace = dynamic(() => import('@/components/propig/memos/SmartMemoWorkspace'), { loading: MemoLoading });
 const StickyNotesBoard = dynamic(() => import('@/components/StickyNotesBoard'), { loading: MemoLoading });
-const DoodlePad = dynamic(() => import('@/components/propig/DoodlePad'), { loading: MemoLoading });
-
-type MemoViewMode = 'list' | 'sticker' | 'doodle';
+type MemoViewMode = 'list' | 'sticker';
 
 const MEMO_DEFAULT_VIEW_STORAGE_KEY = 'propig-memos:default-view';
 
 function isMemoViewMode(value: string | null): value is MemoViewMode {
-  return value === 'list' || value === 'sticker' || value === 'doodle';
+  return value === 'list' || value === 'sticker';
 }
 
 function getStoredMemoDefaultView(): MemoViewMode {
@@ -85,16 +83,6 @@ export default function PropigMemosPage() {
                 <i className="fa-solid fa-note-sticky" aria-hidden="true" />
                 <span>스티커</span>
               </ModeButton>
-              <ModeButton
-                type="button"
-                $active={effectiveViewMode === 'doodle'}
-                onClick={() => changeViewMode('doodle')}
-                aria-pressed={effectiveViewMode === 'doodle'}
-                title="낙서장 모드"
-              >
-                <i className="fa-solid fa-pen" aria-hidden="true" />
-                <span>낙서장</span>
-              </ModeButton>
             </ModeBar>
 
             <ManageButton
@@ -137,15 +125,6 @@ export default function PropigMemosPage() {
                   <i className="fa-solid fa-note-sticky" aria-hidden="true" />
                   <span>스티커</span>
                 </DefaultModeButton>
-                <DefaultModeButton
-                  type="button"
-                  $active={effectiveDefaultViewMode === 'doodle'}
-                  onClick={() => changeDefaultViewMode('doodle')}
-                  aria-pressed={effectiveDefaultViewMode === 'doodle'}
-                >
-                  <i className="fa-solid fa-pen" aria-hidden="true" />
-                  <span>낙서장</span>
-                </DefaultModeButton>
               </DefaultModeGrid>
             </MemoManagementPanel>
           ) : null}
@@ -153,7 +132,6 @@ export default function PropigMemosPage() {
           <MemoModeBody>
             {effectiveViewMode === 'list' ? <SmartMemoWorkspace /> : null}
             {effectiveViewMode === 'sticker' ? <StickyNotesBoard /> : null}
-            {effectiveViewMode === 'doodle' ? <DoodlePad /> : null}
           </MemoModeBody>
         </MemoPageShell>
       </div>
@@ -310,7 +288,7 @@ const ManagementCopy = styled.div`
 
 const DefaultModeGrid = styled.div`
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 
   @media (max-width: 480px) {

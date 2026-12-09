@@ -76,7 +76,7 @@ function Save-Measurement([string]$dir, $row, [bool]$awaitingResponse) {
                 if ($null -ne $previous.measuredAt -and $age -ge 0 -and $age -lt 60000 -and
                     $row.status -ceq $previous.status -and $row.short -eq $previous.short -and
                     $row.weekly -eq $previous.weekly -and $row.shortReset -eq $previous.shortReset -and
-                    $row.weeklyReset -eq $previous.weeklyReset) { return }
+                    $row.weeklyReset -eq $previous.weeklyReset -and $row.planTier -eq $previous.planTier) { return }
             }
         } catch { }
     }
@@ -98,12 +98,18 @@ function Save-Measurement([string]$dir, $row, [bool]$awaitingResponse) {
 function Receive-Limits([byte[]]$bytes, [long]$observed) {
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $payload = ConvertFrom-Json -InputObject ($utf8.GetString($bytes).TrimStart([char]0xFEFF))
+    $plan = $null
     if ($Provider -eq 'claude') {
         $limits = Read-Field $payload 'rate_limits'
         $short = Read-ClaudeWindow (Read-Field $limits 'five_hour') $observed
         $week = Read-ClaudeWindow (Read-Field $limits 'seven_day') $observed
         $label = 'Claude'
     } else {
+        $reportedTier = Read-Field $payload 'plan_tier'
+        if ($reportedTier -is [string] -and
+            $reportedTier.Trim() -match '^(free|(?:google )?(?:ai )?(?:plus|pro|ultra)|trial|enterprise)$') {
+            $plan = $reportedTier.Trim()
+        }
         $quota = Read-Field $payload 'quota'
         # Accept only group IDs that explicitly describe the Gemini group and indicated window.
         $short = Read-GeminiWindow $quota @('gemini-5h','gemini-5-hour','gemini-five-hour') $observed
@@ -120,7 +126,7 @@ function Receive-Limits([byte[]]$bytes, [long]$observed) {
             $awaitingResponse = $Provider -eq 'claude' -and $null -eq $limits -and
                 $null -eq (Read-Field (Read-Field $payload 'context_window') 'current_usage')
             Save-Measurement $PSScriptRoot ([ordered]@{status=$state; measuredAt=$observed; short=$short.Remaining;
-                weekly=$week.Remaining; shortReset=$short.Reset; weeklyReset=$week.Reset}) $awaitingResponse
+                weekly=$week.Remaining; shortReset=$short.Reset; weeklyReset=$week.Reset; planTier=$plan}) $awaitingResponse
         }
     } finally {
         if ($held) { $mutex.ReleaseMutex() }

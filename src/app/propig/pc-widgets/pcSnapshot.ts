@@ -12,10 +12,9 @@ export type GeuttunDeck = typeof geuttunDecks[number];
 export const findGeuttunDeck = (id: string | null) => geuttunDecks.find(deck => deck.id === id || deck.legacyId === id);
 
 export const pcPanels = [
-  { id: 'system', label: '시스템 정보' }, { id: 'clock', label: '시계·날씨' },
-  { id: 'calendar', label: '달력' }, { id: 'usage', label: 'AI 사용량' },
+  { id: 'system', label: '시스템 정보' }, { id: 'clock', label: '시계·날씨·달력' },
+  { id: 'usage', label: 'AI 사용량' },
   ...geuttunDecks,
-  { id: 'dock', label: '바로가기 독' },
   { id: 'market', label: '국내 증시' },
 ] as const;
 export type PcPanel = typeof pcPanels[number]['id'];
@@ -24,7 +23,7 @@ export const isPcPanel = (value: unknown): value is PcPanel => pcPanels.some(pan
  * 그뚠뎃(Windows) 위젯으로만 남은 패널. 그뚠웹 PC 위젯 프로그램(일반 브라우저)은 이 탭을 보여 주지 않고,
  * ?panel=로 열면 시스템 정보로 바꾼다. Windows 위젯 주소(/propig/desktop/pc-widgets)와 그뚠뎃 대시보드는 그대로 쓴다.
  */
-export const windowsOnlyPcPanels: readonly PcPanel[] = ['calendar', 'dock', 'market'];
+export const windowsOnlyPcPanels: readonly PcPanel[] = ['market'];
 export const webPcPanels = pcPanels.filter(panel => !windowsOnlyPcPanels.includes(panel.id));
 type PcDrive = { letter: string; totalBytes: number; freeBytes: number };
 type PcNetwork = { receiveBytesPerSecond: number; sendBytesPerSecond: number };
@@ -54,13 +53,35 @@ export type PcSystem = {
   network?: PcNetwork | null;
   hardware?: PcHardware;
 };
-export type PcSensors = { updatedAt: number; cpuTemp: number | null; gpuTemp: number | null; gpu: number | null; cpuTempSource?: 'firmware' | 'core-temp' };
+export type PcSensors = { updatedAt: number; cpuTemp: number | null; gpuTemp: number | null; gpu: number | null; cpuTempSource?: 'amd-ryzen' | 'firmware' | 'core-temp' };
 type ProviderId = 'codex' | 'claude' | 'antigravity';
 type ClaudeAuthStatus = 'connected' | 'signed-out' | 'unavailable' | 'checking';
+type UsageSource = 'app' | 'log' | 'api' | 'api-expired' | 'statusline' | 'cli' | 'ide';
 export type PcDay = { date: string; tokens: number | null };
+export type PcLimitWindow = {
+  id: string;
+  remaining: number;
+  resetsAt: number | null;
+  minutes: number | null;
+  model?: string;
+  expired?: true;
+};
+type PcUsageProvider = {
+  id: ProviderId;
+  status: string;
+  short: number | null;
+  weekly: number | null;
+  shortReset: number | null;
+  weeklyReset: number | null;
+  measuredAt: number | null;
+  authStatus?: ClaudeAuthStatus;
+  plan?: string;
+  limits?: PcLimitWindow[];
+  source?: UsageSource;
+};
 export type PcUsage = {
   updatedAt: number;
-  providers: { id: ProviderId; status: string; short: number | null; weekly: number | null; shortReset: number | null; weeklyReset: number | null; measuredAt: number | null; authStatus?: ClaudeAuthStatus }[];
+  providers: PcUsageProvider[];
   daily: PcDay[];
   claudeDaily?: PcDay[];
   resets: { granted: string; expires: string | null }[];
@@ -108,23 +129,6 @@ export type LocalMiraBox = {
   status?: { codex: string | null; gitHub: string | null; gitHubFooter: string | null };
   unavailableReason: 'unsupported-device' | null;
 };
-export type PcDockItem = {
-  id: string; label: string; part: 'web-shortcuts' | 'app-shortcuts' | 'tool-shortcuts'; kind: 'web' | 'app' | 'folder' | 'tool';
-};
-
-export function readPcDock(value: unknown): PcDockItem[] | null {
-  if (!Array.isArray(value)) return null;
-  const seen = new Set<string>();
-  return rows(value, 50).flatMap(({id, label, part, kind}) => {
-    if (typeof id !== 'string' || !/^(?:[a-z][a-z0-9-]{0,31}|[0-9a-f]{32})$/.test(id) || seen.has(id) ||
-        typeof label !== 'string' || !label.trim() || label.length > 48 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label) ||
-        (part !== 'web-shortcuts' && part !== 'app-shortcuts' && part !== 'tool-shortcuts') ||
-        (kind !== 'web' && kind !== 'app' && kind !== 'folder' && kind !== 'tool')) return [];
-    seen.add(id);
-    return [{id, label, part, kind}];
-  });
-}
-
 export type PcShareItems = { system: boolean; usage: boolean; mirabox: boolean };
 
 export function readPcShareItems(value: unknown): PcShareItems | null {
@@ -339,15 +343,53 @@ function isClaudeAuthStatus(value: unknown): value is ClaudeAuthStatus {
   return value === 'connected' || value === 'signed-out' || value === 'unavailable' || value === 'checking';
 }
 
-function readUsage(value: unknown): PcUsage | null {
+const usagePlans: Record<ProviderId, ReadonlySet<string>> = {
+  codex: new Set(['ChatGPT Free', 'ChatGPT Go', 'ChatGPT Plus', 'ChatGPT Pro', 'ChatGPT Pro Lite', 'ChatGPT Pro Max', 'ChatGPT Team',
+    'ChatGPT Business', 'ChatGPT Enterprise', 'ChatGPT Edu', 'ChatGPT Edu Plus', 'ChatGPT Edu Pro', 'API 키', '외부 공급자']),
+  claude: new Set(['Claude Free', 'Claude Pro', 'Claude Max', 'Claude Max 5×', 'Claude Max 20×', 'Claude Team',
+    'Claude Enterprise', 'API 키', '외부 공급자']),
+  antigravity: new Set(['Google AI Free', 'Google AI Plus', 'Google AI Pro', 'Google AI Ultra', 'Antigravity Trial', 'Antigravity Enterprise']),
+};
+const usageSources: Record<ProviderId, readonly UsageSource[]> = {
+  codex: ['app', 'log'],
+  claude: ['api', 'api-expired', 'statusline'],
+  antigravity: ['statusline', 'cli', 'ide'],
+};
+
+function readUsageLimits(value: unknown): PcLimitWindow[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const limits = new Map<string, PcLimitWindow>();
+  for (const row of rows(value, 24)) {
+    const id = row.id;
+    const remaining = pct(row.remaining);
+    if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(id) || limits.has(id) || remaining === null) continue;
+    const name = hardwareLabel(row.model, 64);
+    const model = name && /^[\p{L}\p{N}][\p{L}\p{N} ._()+×-]*$/u.test(name) ? name : null;
+    limits.set(id, {
+      id, remaining, resetsAt: epoch(row.resetsAt), minutes: count(row.minutes, 366 * 24 * 60) || null,
+      ...(model && { model }), ...(row.expired === true && { expired: true }),
+    });
+  }
+  return [...limits.values()];
+}
+
+function readUsage(value: unknown, local: boolean): PcUsage | null {
   const u = fields(value), updatedAt = epoch(u.updatedAt);
   if (!updatedAt) return null;
   const claudeDaily = readClaudeDays(u.claudeDaily);
-  return { updatedAt, providers: rows(u.providers, 3).flatMap(p => isProvider(p.id) ? [{
-    id: p.id, status: typeof p.status === 'string' && /^(OK|WAIT|LOGIN|INSTALL|IDE|NONE|BUSY|ERROR|MANUAL|STALE|SETUP)$/.test(p.status) ? p.status : 'ERROR',
-    short: pct(p.short), weekly: pct(p.weekly), shortReset: epoch(p.shortReset), weeklyReset: epoch(p.weeklyReset), measuredAt: epoch(p.measuredAt),
-    ...(p.id === 'claude' && isClaudeAuthStatus(p.authStatus) ? { authStatus: p.authStatus } : {}),
-  }] : []), daily: rows(u.daily, 7).flatMap(d => day(d.date) ? [{date: d.date, tokens: num(d.tokens, 0, Number.MAX_SAFE_INTEGER)}] : []),
+  const providers = rows(u.providers, 3).flatMap((p): PcUsageProvider[] => {
+    if (!isProvider(p.id)) return [];
+    const plan = local && typeof p.plan === 'string' && usagePlans[p.id].has(p.plan) ? p.plan : null;
+    const source = local ? usageSources[p.id].find(source => source === p.source) : undefined;
+    const limits = local ? readUsageLimits(p.limits) : undefined;
+    return [{
+      id: p.id, status: typeof p.status === 'string' && /^(OK|WAIT|LOGIN|INSTALL|IDE|NONE|BUSY|ERROR|MANUAL|STALE|SETUP)$/.test(p.status) ? p.status : 'ERROR',
+      short: pct(p.short), weekly: pct(p.weekly), shortReset: epoch(p.shortReset), weeklyReset: epoch(p.weeklyReset), measuredAt: epoch(p.measuredAt),
+      ...(p.id === 'claude' && isClaudeAuthStatus(p.authStatus) ? { authStatus: p.authStatus } : {}),
+      ...(plan && { plan }), ...(source && { source }), ...(limits && { limits }),
+    }];
+  });
+  return { updatedAt, providers, daily: rows(u.daily, 7).flatMap(d => day(d.date) ? [{date: d.date, tokens: num(d.tokens, 0, Number.MAX_SAFE_INTEGER)}] : []),
   resets: rows(u.resets, 16).flatMap(r => { const granted = dateLabel(r.granted); return granted ? [{ granted, expires: dateLabel(r.expires) }] : []; }),
   ...(claudeDaily === undefined ? {} : { claudeDaily }) };
 }
@@ -372,7 +414,7 @@ function readSharedMiraBox(value: unknown, model: MiraModel): PcMiraBox | null {
     layoutId: count(m.layoutId, Number.MAX_SAFE_INTEGER) || null, slots: [...slots.values()] };
 }
 
-export function readPcSnapshot(input: unknown): PcSnapshot | null {
+export function readPcSnapshot(input: unknown, { localUsage = false }: { localUsage?: boolean } = {}): PcSnapshot | null {
   if (typeof input === 'string') {
     if (input.length > 32768) return null;
     try { input = JSON.parse(input); } catch { return null; }
@@ -392,8 +434,9 @@ export function readPcSnapshot(input: unknown): PcSnapshot | null {
     drives: standalone ? readDrives(sys.drives) : [], network: standalone ? readNetwork(sys.network) : null,
     ...(hardware && { hardware }) },
     sensors: standalone && sensorAt ? { updatedAt: sensorAt, cpuTemp, gpuTemp: num(sensors.gpuTemp, -50, 180), gpu: pct(sensors.gpu),
-      ...(cpuTemp !== null && (source === 'firmware' || source === 'core-temp') ? { cpuTempSource: source } : {}) } : null,
+      ...(cpuTemp !== null && (source === 'amd-ryzen' || source === 'firmware' || source === 'core-temp')
+        ? { cpuTempSource: source } : {}) } : null,
     mirabox: readMira ? readSharedMiraBox(s.mirabox, 'xl') : null,
     miraboxN4: readMira ? readSharedMiraBox(s.miraboxN4, 'n4') : null,
-    usage: standalone ? readUsage(s.usage) : null, ...(alias && {alias}), ...(sharedItems && {sharedItems}) };
+    usage: standalone ? readUsage(s.usage, localUsage) : null, ...(alias && {alias}), ...(sharedItems && {sharedItems}) };
 }

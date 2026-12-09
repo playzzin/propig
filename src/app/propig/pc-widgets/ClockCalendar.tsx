@@ -64,7 +64,7 @@ export function ClockFace() {
   </div>;
 }
 
-export function CalendarPanel() {
+export function CalendarPanel({ integrated = false }: { integrated?: boolean }) {
   const now = useClock();
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
   const today = now === null ? null : seoulDate(now);
@@ -83,7 +83,7 @@ export function CalendarPanel() {
   }
 
   return (
-    <section className={styles.panel} aria-label="달력">
+    <section className={styles.panel} data-integrated={integrated || undefined} aria-label="달력">
       <header className={styles.header}>
         <h2 aria-live="polite">{title}</h2>
         <div className={styles.controls}>

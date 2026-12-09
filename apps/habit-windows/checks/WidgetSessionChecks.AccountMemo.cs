@@ -433,7 +433,7 @@ internal static partial class WidgetSessionChecks
     private static async Task CheckNativeAccountPhase(Application app, HabitApp controller, string phase,
         string profile, AccountMemoStore store, MemoTestTransport transport)
     {
-        ProPigWindow List() => app.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == "빠른 메모");
+        ProPigWindow List() => app.Windows.OfType<ProPigWindow>().Single(w => w.SurfaceName == "메모장 전체 보기");
         ProPigWindow? Find(string id) => app.Windows.OfType<ProPigWindow>().SingleOrDefault(w =>
             w.Content is ContentControl { Content: NativeMemo memo } && memo.NoteId == id);
         async Task<ProPigWindow> Open(string id, bool creation = false)
@@ -452,7 +452,8 @@ internal static partial class WidgetSessionChecks
         bool Synced(string id) => store.ReadJournal().AccountRevisions!.GetValueOrDefault(id) is { Pending: false, Conflict: false, Base: not null };
         controller.ActivatePanel("memo");
         var list = List();
-        await WaitFor(() => MemoView(list).IsReady, "Native account memo list was not ready.");
+        OpenLocalRecords(list);
+        await WaitFor(() => Visuals<NativeMemo>(list).Any(view => view.IsReady), "Native account memo list was not ready.");
         Check(!Visuals<WebView2>(list).Any(), "The resident account list must be WPF.");
         switch (phase)
         {

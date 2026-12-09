@@ -83,7 +83,7 @@ internal sealed partial class HabitApp
                     restoring = firebase.Uid;
                     RestoreWindowsControlScope();
                     foreach (var entry in WidgetEntry.ToRestore(savedLayout, restoring)
-                        .Where(entry => entry.Surface is DesktopSurface.Calendar or DesktopSurface.Market or DesktopSurface.Usage ||
+                        .Where(entry => entry.Surface is DesktopSurface.Market or DesktopSurface.Usage ||
                             LocalPcWidgetView.Supports(entry.Surface) || GeuttunDeckRoutes.IsDeck(entry.Surface)))
                         OpenDesktopWidget(entry.Surface!.Value, entry.Label, activate: false, restore: true);
                 });
@@ -125,7 +125,7 @@ internal sealed partial class HabitApp
     internal async void ActivatePanel(string id)
     {
         if (id == "main") { ShowManager(); return; }
-        if (id == WidgetEntry.RetiredBucketId) return;
+        if (WidgetEntry.IsRetiredWidgetId(id) && WidgetEntry.CurrentId(id) == id) return;
         if (!SessionRestored) { QueueStartupPanel(id); ShowMain(); return; }
         var settingsEntry = PcWidgetWindows.SettingsEntry(id);
         if ((settingsEntry ?? WidgetEntry.ById(id)) is { } entry && entry.CanOpen(firebase.Uid))
@@ -145,7 +145,8 @@ internal sealed partial class HabitApp
         }
         pendingPanel = null;
         var parts = id.Split('/');
-        if (parts.Length is 2 or 3 && parts[0] == "dock" && PcWidgetActions.Names.TryGetValue(parts[^1], out var label))
+        if (parts.Length is 2 or 3 && parts[0] == "dock" && PcWidgetWindows.IsWebAction(parts[^1]) &&
+            PcWidgetActions.Names.TryGetValue(parts[^1], out var label))
         {
             if (externalDockAction) return;
             externalDockAction = true;
@@ -245,7 +246,7 @@ internal sealed partial class HabitApp
         var habitView = entry.HabitView;
         entry = entry.Canonical;
         // The sign-in flow reopens public windows; guest-only local selections belong to the guest layout.
-        if (!restore && !activate && (entry.Surface is DesktopSurface.System or DesktopSurface.Dock || GeuttunDeckRoutes.IsDeck(entry.Surface))) return;
+        if (!restore && !activate && (entry.Surface is DesktopSurface.System || GeuttunDeckRoutes.IsDeck(entry.Surface))) return;
         if (entry == WidgetEntry.HabitTracker && firebase.Uid == null) OpenGuestHabitTracker(activate, restore);
         else if (entry.Surface is DesktopSurface surface) OpenDesktopWidget(surface, entry.Label, activate, restore);
         if (habitView != null && desktopWidgets.GetValueOrDefault(DesktopSurface.HabitDaily)?.Content is ContentControl { Content: DesktopWorkspace habits })
