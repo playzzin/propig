@@ -135,7 +135,7 @@ internal static partial class WidgetSessionChecks
         }
         var delayed = phase.StartsWith("delayed",StringComparison.Ordinal);
         var automatic = phase is "auto" or "delayed-hot";
-        var args = phase switch { "explicit" => new[]{"propig-widgets:calendar"}, "settings" => ["propig-widgets:settings/calendar"],
+        var args = phase switch { "explicit" => new[]{"propig-widgets:clock"}, "settings" => ["propig-widgets:settings/clock"],
             _ when automatic => ["--startup-widgets"], _ => Array.Empty<string>() };
         controller.QueueStartupPanel(PcWidgetWindows.LaunchTarget(args,automatic));
         controller.Attach(app,automatic);
@@ -154,8 +154,9 @@ internal static partial class WidgetSessionChecks
         app.Run();
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
 
-        ProPigWindow? XL() => app.Windows.OfType<ProPigWindow>().SingleOrDefault(w=>w.SurfaceName=="그뚠XL");
-        bool Calendar() => app.Windows.OfType<ProPigWindow>().Any(w=>w.SurfaceName=="달력" && w.IsVisible);
+        ProPigWindow? XL() => app.Windows.OfType<ProPigWindow>().SingleOrDefault(w=>w.SurfaceName==WidgetEntry.ForSurface(DesktopSurface.GeuttunXL).Label);
+        // The standalone calendar is retired; its saved window and links open the combined clock.
+        bool Calendar() => app.Windows.OfType<ProPigWindow>().Any(w=>w.SurfaceName==WidgetEntry.ForSurface(DesktopSurface.Clock).Label && w.IsVisible);
         bool OpenFor(string? owner) => WidgetEntry.ToRestore(new WidgetLayoutStore(directory,null).ReadOrUpdate(),owner).Any(e=>e.Id=="geuttun-xl");
         ComboBox Preference() { app.MainWindow.UpdateLayout(); return Visuals<ComboBox>(app.MainWindow).Single(c=>AutomationProperties.GetName(c)=="앱 시작 화면"); }
         bool HasKey(ProPigWindow? window,string title) => window is { IsVisible:true } &&
