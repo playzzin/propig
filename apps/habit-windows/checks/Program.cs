@@ -6,6 +6,7 @@ using ProPig.Habits;
 if (XLStartScreenChecks.TryRun(args)) return;
 if (GeuttunDeckMonitorChecks.TryRun(args)) return;
 if (GeuttunDeckLiveChecks.TryRun(args)) return;
+if (GeuttunDeckLiveFaceChecks.TryRun(args)) return;
 if (args is ["--xl-editor-flow" or "--xl-editor-flow-child"])
 {
     if (args[0].EndsWith("-child", StringComparison.Ordinal)) DesktopLayerChecks.RunSta(() => GeuttunDeckEditorFlowChecks.Run(true));
