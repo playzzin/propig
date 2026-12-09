@@ -54,8 +54,13 @@ internal static partial class GeuttunDeckEditor
             if(ink!=null)title.Foreground=ink;else title.SetResourceReference(TextBlock.ForegroundProperty,"HabitText");
             title.Text=string.IsNullOrWhiteSpace(draft.Title)?"키 이름":draft.Title;title.ToolTip=title.Text;
             action.Text=Kind(draft.Action).Name;
-            target.Text=string.IsNullOrWhiteSpace(destination)?Kind(draft.Action).Example:destination;
-            target.ToolTip=target.Text;AutomationProperties.SetHelpText(this,string.Join(" · ",title.Text,action.Text,target.Text));
+            target.Text = draft.Steps is { Count: > 0 } steps ? $"{steps.Count}단계" :
+                string.IsNullOrWhiteSpace(destination) ? Kind(draft.Action).Example : destination;
+            target.ToolTip = target.Text;
+            var help = $"{title.Text} · {action.Text} · {target.Text}";
+            if (draft.Hold is { } hold) help += $" · 길게 누르면 {Kind(hold.Action).Name}";
+            if (draft.Double is { } twice) help += $" · 두 번 누르면 {Kind(twice.Action).Name}";
+            AutomationProperties.SetHelpText(this, help);
 
             var brand=draft.Image==null?GeuttunDeckBrandFace.Brand(draft):null;
             var next=(draft.Icon,brand,draft.Action=="previous-page",draft.Image,ink);

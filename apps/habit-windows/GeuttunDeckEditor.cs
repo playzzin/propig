@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -274,121 +273,32 @@ internal static partial class GeuttunDeckEditor
         form.Children.Add(title);
         var actionLabel = Label(form, "누를 때 실행할 동작");
         if (!docked) form.Children.Add(search);
-        var action = ActionChoices(original?.Action ?? "widget");
-        AutomationProperties.SetLabeledBy(action, actionLabel);
-        form.Children.Add(action);
-        var targetLabel = Label(form, "위젯");
-        var targets = new DockPanel();
-        form.Children.Add(targets);
-        var widget = Choices("열 위젯", GeuttunDeckStore.WidgetTargets.Select(kv => (kv.Key, kv.Value)), original?.Target);
-        var page = Choices("이동할 페이지", pages.Select(p => (p.Id, p.Name)), original?.Target);
+        var main = new ActionPicker(owner, form, pages, "키 동작", new(original?.Action ?? "widget", original?.Target ?? ""), error, inspectorChip);
+        AutomationProperties.SetLabeledBy(main.Choice, actionLabel);
+        var sequence = new SequenceFields(owner, form, pages, original?.Steps, error, inspectorChip);
+        sequence.Show(main.KindId == "sequence");
+
+        Label(form, "누르는 방법");
+        var holdLabel = Label(form, "길게 누르면");
+        var hold = new ActionPicker(owner, form, pages, holdLabel.Text, original?.Hold ?? new("none", ""), error, inspectorChip, unset: "없음");
+        AutomationProperties.SetLabeledBy(hold.Choice, holdLabel);
+        var doubleLabel = Label(form, "두 번 누르면");
+        var twice = new ActionPicker(owner, form, pages, doubleLabel.Text, original?.Double ?? new("none", ""), error, inspectorChip, unset: "없음");
+        AutomationProperties.SetLabeledBy(twice.Choice, doubleLabel);
+
         string autoTitle = "";
         void SuggestTitle(string value)
         {
             if (string.IsNullOrWhiteSpace(title.Text) || title.Text == autoTitle) { autoTitle = value; title.Text = value; }
         }
-        Action paint = () => { };
-        GeuttunDeckShortcutField MakeHotkey(string? value)
-        {
-            var field = new GeuttunDeckShortcutField(value, name => { SuggestTitle(name); paint(); });
-            field.AddHandler(System.Windows.Controls.Primitives.Selector.SelectionChangedEvent,
-                new SelectionChangedEventHandler((_, _) => paint()), true);
-            field.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler((_, _) => paint()), true);
-            return field;
-        }
-        var hotkey = MakeHotkey(original?.Action == "hotkey" ? original.Target : null);
-        var address = Field("동작 대상", "", 2048);
-        foreach (var field in new FrameworkElement[] { widget, page, address })
-            AutomationProperties.SetLabeledBy(field, targetLabel);
-        var lastAction = "";
-        var drafts = new Dictionary<string, string>();
-        Action<GeuttunDeckKey>? suggestArtwork = null;
-        var browse = FormCommand("찾아보기…", () =>
-        {
-            string? path = null;
-            if (Selection(action) == "folder")
-            {
-                var picker = new OpenFolderDialog { Title = "열 폴더 선택" };
-                if (picker.ShowDialog(owner) == true) path = picker.FolderName;
-            }
-            else
-            {
-                var app = Selection(action) == "app";
-                var picker = new OpenFileDialog { Title = app ? "Windows 앱 또는 바로가기 선택" : "열 파일이나 링크 선택",
-                    Filter = app ? "앱 · 바로가기|*.exe;*.lnk|모든 파일|*.*" : "모든 파일|*.*", CheckFileExists = true, DereferenceLinks = false };
-                if (picker.ShowDialog(owner) == true) path = picker.FileName;
-            }
-            if (path == null) return;
-            TrySave(() =>
-            {
-                var draft = Selection(action) == "reveal" && WindowsLaunchTarget.ResolveContainingFolder(path) != null
-                    ? new GeuttunDeckKey(Path.GetFileName(path), "reveal", path, "#51412C", "folder")
-                    : GeuttunDeckDropTargets.FromPath(path);
-                drafts[draft.Action] = draft.Target;
-                action.SelectedItem = action.Items.OfType<ComboBoxItem>().Single(i => Equals(i.Tag, draft.Action));
-                address.Text = draft.Target;
-                SuggestTitle(draft.Title);
-                suggestArtwork?.Invoke(draft);
-                error.Text = "";
-            }, error);
-        });
-        DockPanel.SetDock(browse, Dock.Right);
-        if (original != null) drafts[original.Action] = original.Target;
-        void ShowTarget()
-        {
-            if (lastAction is "app" or "folder" or "web" or "file" or "reveal") drafts[lastAction] = address.Text;
-            lastAction = Selection(action);
-            targets.Children.Clear();
-            var navigation = lastAction is "next-page" or "previous-page" or "none" or "layouts";
-            targets.Visibility = targetLabel.Visibility = navigation ? Visibility.Collapsed : Visibility.Visible;
-            if (navigation) return;
-            if (lastAction == "widget") { targetLabel.Text = "위젯"; targets.Children.Add(widget); return; }
-            if (lastAction == "page") { targetLabel.Text = "페이지"; targets.Children.Add(page); return; }
-            if (lastAction == "hotkey") { targetLabel.Text = "단축키"; targets.Children.Add(hotkey); return; }
-            targetLabel.Text = lastAction switch { "web" => "웹 주소", "app" => "실행 파일 또는 바로가기", "file" => "열 파일", "reveal" => "위치를 열 파일", _ => "폴더" };
-            address.Text = drafts.GetValueOrDefault(lastAction) ?? "";
-            if (lastAction is "app" or "folder" or "file" or "reveal") targets.Children.Add(browse);
-            targets.Children.Add(address);
-        }
-        string Target(string kind) => kind switch { "widget" => Selection(widget), "hotkey" => hotkey.Value, "page" => Selection(page),
-            "next-page" or "previous-page" or "none" or "layouts" => "", _ => address.Text.Trim() };
-        action.SelectionChanged += (_, _) => { ShowTarget(); paint(); };
-        ShowTarget();
-        var refreshSearch = AddSearch(search, pages, pick =>
-        {
-            if (pick.Target != null)
-            {
-                if (pick.Action == "widget") Choose(widget, pick.Target);
-                else if (pick.Action == "page") Choose(page, pick.Target);
-                else if (pick.Action == "hotkey") hotkey = MakeHotkey(pick.Target);
-                SuggestTitle(pick.Name);
-            }
-            if (Selection(action) == pick.Action) ShowTarget(); else Choose(action, pick.Action);
-            paint();
-            if (pick.Action == "widget") widget.Focus();
-            else if (pick.Action == "page") page.Focus();
-            else if (pick.Action == "hotkey") hotkey.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.First));
-            else if (targets.IsVisible) address.Focus();
-            else action.Focus();
-        }, inspectorChip);
+        main.SuggestTitle = SuggestTitle;
+        var refreshSearch = AddSearch(search, pages, main.ApplyPick, inspectorChip);
         void RefreshCatalog(IReadOnlyList<GeuttunDeckPage> availablePages)
         {
-            var selected = page.SelectedItem as ComboBoxItem;
-            page.Items.Clear();
-            foreach (var entry in availablePages)
-                page.Items.Add(new ComboBoxItem { Tag = entry.Id, Content = entry.Name });
-            if (selected?.Tag is string target)
-            {
-                Choose(page, target);
-                if (page.SelectedItem == null)
-                {
-                    // Keep a removed target in the draft until the user picks another page.
-                    selected.IsEnabled = false;
-                    page.Items.Add(selected);
-                    page.SelectedItem = selected;
-                }
-            }
-            else if (page.Items.Count > 0) page.SelectedIndex = 0;
+            main.RefreshPages(availablePages);
+            hold.RefreshPages(availablePages);
+            twice.RefreshPages(availablePages);
+            sequence.RefreshPages(availablePages);
             refreshSearch(availablePages);
         }
 
@@ -433,19 +343,13 @@ internal static partial class GeuttunDeckEditor
         pictureButtons.Children.Add(restore);
         GeuttunDeckKey Draft()
         {
-            var kind = Selection(action);
-            return new(title.Text, kind, Target(kind), color.Text, Selection(symbol), image);
+            return new(title.Text, main.KindId, main.Target, color.Text, Selection(symbol), image,
+                hold.OptionalStep, twice.OptionalStep, main.KindId == "sequence" ? sequence.Steps : null);
         }
         void ShowIcon()
         {
             var draft = Draft();
-            var readable = draft.Action switch
-            {
-                "widget" => (widget.SelectedItem as ComboBoxItem)?.Content as string ?? "",
-                "page" => (page.SelectedItem as ComboBoxItem)?.Content as string ?? "",
-                _ => draft.Target
-            };
-            preview.Update(draft with { Color = draft.Color.Trim() }, readable);
+            preview.Update(draft with { Color = draft.Color.Trim() }, main.TargetName);
             restore.Visibility = image != null ? Visibility.Visible : Visibility.Collapsed;
             symbol.IsEnabled = image == null;
         }
@@ -453,7 +357,7 @@ internal static partial class GeuttunDeckEditor
         if (original == null)
         {
             var autoColor = color.Text; var autoIcon = Selection(symbol); string? autoImage = image;
-            suggestArtwork = draft =>
+            main.SuggestArtwork = draft =>
             {
                 if (color.Text == autoColor) color.Text = autoColor = draft.Color;
                 if (Selection(symbol) == autoIcon)
@@ -465,15 +369,26 @@ internal static partial class GeuttunDeckEditor
                 ShowIcon();
             };
         }
-        paint = ShowIcon;
-        title.TextChanged += (_, _) => paint();
-        address.TextChanged += (_, _) => paint();
-        page.SelectionChanged += (_, _) => paint();
-        widget.SelectionChanged += (_, _) => paint();
+        main.Changed += () =>
+        {
+            sequence.Show(main.KindId == "sequence");
+            if (main.KindId == "audio")
+            {
+                var audio = AudioKey(main.Target);
+                SuggestTitle(audio.Title);
+                main.SuggestArtwork?.Invoke(audio);
+            }
+            else if (main.KindId == "sequence") SuggestTitle("연속 동작");
+            ShowIcon();
+        };
+        hold.Changed += ShowIcon;
+        twice.Changed += ShowIcon;
+        sequence.Changed += ShowIcon;
+        title.TextChanged += (_, _) => ShowIcon();
         color.TextChanged += (_, _) => ShowIcon();
         symbol.SelectionChanged += (_, _) => ShowIcon();
         var baseline = Draft();
-        if (initialAction != null) Choose(action, initialAction);
+        if (initialAction != null) Choose(main.Choice, initialAction);
         ShowIcon();
         Button? clear = null;
         if (original != null)
@@ -492,6 +407,11 @@ internal static partial class GeuttunDeckEditor
         {
             error.Text = "";
             var draft = Draft();
+            if (KeyLogicError(draft) is { } problem)
+            {
+                ShowValidation(error, "! " + problem);
+                return false;
+            }
             if (draft.Action == "hotkey" && draft.Target.Length == 0)
             {
                 ShowValidation(error, "! 사용할 단축키를 먼저 입력해 주세요.");
@@ -540,6 +460,6 @@ internal static partial class GeuttunDeckEditor
             accept.IsEnabled = available;
             next.IsEnabled = available && advance != null;
             if (clear != null) clear.IsEnabled = available;
-        }, kind => Selection(action) == kind && (initialAction == kind || Draft() != baseline), RefreshCatalog);
+        }, kind => main.KindId == kind && (initialAction == kind || Draft() != baseline), RefreshCatalog);
     }
 }

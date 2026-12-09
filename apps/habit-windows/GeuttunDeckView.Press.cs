@@ -1,0 +1,291 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+
+namespace ProPig.Habits;
+
+internal sealed partial class GeuttunDeckView
+{
+    private sealed record PressSource(string Profile, string Page, int Slot, GeuttunDeckKey Key);
+    private sealed record Tap(PressSource Source, long Timestamp, TimeSpan Window);
+
+    private sealed class PressContact(PressSource source, Tap? firstTap, bool consumed)
+    {
+        internal PressSource Source { get; } = source;
+        internal Tap? FirstTap { get; } = firstTap;
+        internal bool Consumed { get; set; } = consumed;
+        internal bool Released { get; set; }
+        internal CancellationTokenSource? HoldTimer { get; set; }
+    }
+
+    private readonly Dictionary<int, (Tap Tap, CancellationTokenSource Timer)> pendingTaps = [];
+    private PressContact? mousePress, spacePress;
+    private int? enterPressSlot;
+    private (TouchDevice Device, PressContact Contact)? touchPress;
+
+    internal TimeProvider KeyClock { get; init; } = TimeProvider.System;
+    internal static TimeSpan HoldThreshold { get; } = TimeSpan.FromMilliseconds(500);
+    internal static TimeSpan DoublePressWindow => TimeSpan.FromMilliseconds(Math.Clamp(GetDoubleClickTime(), 1u, 500u));
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
+
+    private bool CanPressKeys => IsLoaded && current() && !editing && !editorDialogOpen && !RegistrationInProgress;
+
+    private PressSource? PressSourceAt(int slot) => CanPressKeys && state is { } layout && Page is { } page &&
+        page.Keys.TryGetValue(slot, out var key) ? new(store.ActiveProfile(layout), page.Id, slot, key) : null;
+
+    private bool SamePressSource(PressSource source, bool requireActivePage = true) => CanPressKeys && state != null &&
+        (!requireActivePage || state.ActivePageId == source.Page) &&
+        store.SourceKeyMatches(state, source.Profile, source.Page, source.Slot, source.Key);
+
+    private bool TrackContact(PressSource source, bool pointer) =>
+        (pointer && source.Key.Hold != null) || source.Key.Double != null || sequenceRun?.Source == source;
+
+    private void WirePressLogic(Button button, int slot)
+    {
+        button.PreviewMouseLeftButtonDown += (_, _) =>
+        {
+            FinishContact(ref mousePress, activate: false);
+            if (PressSourceAt(slot) is { } source && TrackContact(source, pointer: true))
+                mousePress = BeginContact(source, pointer: true);
+        };
+        button.PreviewMouseMove += (_, e) =>
+        {
+            if (mousePress is { } contact && contact.Source.Slot == slot && !Inside(button, e.GetPosition(button)))
+                contact.HoldTimer?.Cancel();
+        };
+        button.PreviewMouseLeftButtonUp += (_, _) => ReleaseForClick(mousePress, slot, isMouse: true);
+        button.LostMouseCapture += (_, _) =>
+        {
+            if (mousePress is { Released: false } contact && contact.Source.Slot == slot)
+                FinishContact(ref mousePress, activate: false);
+        };
+
+        button.PreviewTouchDown += (_, e) =>
+        {
+            if (PressSourceAt(slot) is not { } source || !TrackContact(source, pointer: true)) return;
+            e.Handled = true;
+            if (touchPress != null || !button.CaptureTouch(e.TouchDevice)) return;
+            button.Focus();
+            touchPress = (e.TouchDevice, BeginContact(source, pointer: true));
+        };
+        button.PreviewTouchMove += (_, e) =>
+        {
+            if (touchPress is not { } press || press.Device != e.TouchDevice) return;
+            e.Handled = true;
+            if (!Inside(button, e.GetTouchPoint(button).Position)) press.Contact.HoldTimer?.Cancel();
+        };
+        button.PreviewTouchUp += (_, e) =>
+        {
+            if (touchPress is not { } press || press.Device != e.TouchDevice) return;
+            e.Handled = true;
+            touchPress = null;
+            button.ReleaseTouchCapture(e.TouchDevice);
+            CompleteContact(press.Contact, Inside(button, e.GetTouchPoint(button).Position));
+        };
+        button.LostTouchCapture += (_, e) =>
+        {
+            if (touchPress is not { } press || press.Device != e.TouchDevice) return;
+            touchPress = null;
+            CompleteContact(press.Contact, activate: false);
+        };
+
+        button.PreviewKeyDown += (_, e) => e.Handled = HandleSlotPressKey(slot, e.Key, Keyboard.Modifiers, e.IsRepeat);
+        button.PreviewKeyUp += (_, e) =>
+        {
+            if (e.Key == Key.Space) ReleaseForClick(spacePress, slot, isMouse: false);
+            if (e.Key == Key.Enter && enterPressSlot == slot)
+            {
+                enterPressSlot = null;
+                e.Handled = true;
+            }
+        };
+        button.LostKeyboardFocus += (_, _) =>
+        {
+            if (enterPressSlot == slot) enterPressSlot = null;
+            if (spacePress is { Released: false } contact && contact.Source.Slot == slot)
+                FinishContact(ref spacePress, activate: false);
+        };
+    }
+
+    private static bool Inside(Button button, Point point) =>
+        new Rect(0, 0, button.ActualWidth, button.ActualHeight).Contains(point);
+
+    internal bool HandleSlotPressKey(int slot, Key key, ModifierKeys modifiers, bool repeat)
+    {
+        // An Enter press handled on the source key remains handled if it turns the page under focus.
+        if (key == Key.Enter && repeat && enterPressSlot == slot) return true;
+        if (key is not (Key.Enter or Key.Space) || PressSourceAt(slot) is not { } source) return false;
+        if (key == Key.Enter && modifiers == ModifierKeys.Shift && source.Key.Hold is { } hold)
+        {
+            if (!repeat)
+            {
+                enterPressSlot = slot;
+                RemovePendingTap(slot);
+                Activate(source, hold, "길게");
+            }
+            return true;
+        }
+        if (modifiers != ModifierKeys.None || source.Key is not { Action: "sequence" } &&
+            source.Key.Hold == null && source.Key.Double == null) return false;
+        if (repeat) return true;
+        if (key == Key.Enter)
+        {
+            enterPressSlot = slot;
+            ActivateTap(source);
+            return true;
+        }
+        if (TrackContact(source, pointer: false))
+        {
+            FinishContact(ref spacePress, activate: false);
+            spacePress = BeginContact(source, pointer: false);
+        }
+        return false; // WPF presses the cap and raises Click when Space is released.
+    }
+
+    private PressContact BeginContact(PressSource source, bool pointer)
+    {
+        var canceled = CancelSequenceFrom(source);
+        var firstTap = canceled ? null : TakeDoubleTap(source);
+        var contact = new PressContact(source, firstTap, canceled || !SamePressSource(source));
+        if (!contact.Consumed && pointer && source.Key.Hold is { } step) _ = WaitForHold(contact, step);
+        return contact;
+    }
+
+    private async Task WaitForHold(PressContact contact, GeuttunDeckStep step)
+    {
+        using var timer = new CancellationTokenSource();
+        contact.HoldTimer = timer;
+        try
+        {
+            await Task.Delay(HoldThreshold, KeyClock, timer.Token);
+            if (timer.IsCancellationRequested || contact.Released || contact.Consumed || !SamePressSource(contact.Source)) return;
+            contact.Consumed = true;
+            RemovePendingTap(contact.Source.Slot);
+            Activate(contact.Source, step, "길게");
+        }
+        catch (OperationCanceledException) when (timer.IsCancellationRequested) { }
+        finally { contact.HoldTimer = null; }
+    }
+
+    private void ReleaseForClick(PressContact? contact, int slot, bool isMouse)
+    {
+        if (contact == null || contact.Source.Slot != slot) return;
+        contact.Released = true;
+        contact.HoldTimer?.Cancel();
+        // WPF raises Click on release only while the cap is pressed. A release outside it just clears the contact.
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            ref var saved = ref (isMouse ? ref mousePress : ref spacePress);
+            if (ReferenceEquals(contact, saved)) FinishContact(ref saved, activate: false);
+        }, DispatcherPriority.Background);
+    }
+
+    private bool CompleteSlotPress(int slot)
+    {
+        if (mousePress is { Released: true } mouse && mouse.Source.Slot == slot)
+            FinishContact(ref mousePress, activate: true);
+        else if (spacePress is { Released: true } space && space.Source.Slot == slot)
+            FinishContact(ref spacePress, activate: true);
+        else return false;
+        return true;
+    }
+
+    private void FinishContact(ref PressContact? saved, bool activate)
+    {
+        var contact = saved;
+        saved = null;
+        if (contact != null) CompleteContact(contact, activate);
+    }
+
+    private void CompleteContact(PressContact contact, bool activate)
+    {
+        contact.HoldTimer?.Cancel();
+        var source = contact.Source;
+        if (contact.Consumed || !SamePressSource(source)) return;
+        if (!activate)
+        {
+            if (contact.FirstTap is { } first && !pendingTaps.ContainsKey(source.Slot)) _ = WaitForTap(first);
+        }
+        else if (contact.FirstTap != null && source.Key.Double is { } step) Activate(source, step, "두 번");
+        else ActivateTap(source);
+    }
+
+    private Tap? RemovePendingTap(int slot)
+    {
+        if (!pendingTaps.Remove(slot, out var pending)) return null;
+        pending.Timer.Cancel();
+        return pending.Tap;
+    }
+
+    private Tap? TakeDoubleTap(PressSource source)
+    {
+        if (source.Key.Double == null || RemovePendingTap(source.Slot) is not { } first || first.Source != source) return null;
+        if (KeyClock.GetElapsedTime(first.Timestamp) < first.Window) return first;
+        Activate(first.Source);
+        return null;
+    }
+
+    private void ActivateTap(PressSource source)
+    {
+        if (!SamePressSource(source) || CancelSequenceFrom(source)) return;
+        if (source.Key.Double is not { } step) Activate(source);
+        else if (TakeDoubleTap(source) != null) Activate(source, step, "두 번");
+        else if (SamePressSource(source)) _ = WaitForTap(new(source, KeyClock.GetTimestamp(), DoublePressWindow));
+    }
+
+    private async Task WaitForTap(Tap tap)
+    {
+        using var timer = new CancellationTokenSource();
+        var slot = tap.Source.Slot;
+        pendingTaps.Add(slot, (tap, timer));
+        try
+        {
+            var remaining = tap.Window - KeyClock.GetElapsedTime(tap.Timestamp);
+            if (remaining > TimeSpan.Zero) await Task.Delay(remaining, KeyClock, timer.Token);
+            if (timer.IsCancellationRequested) return;
+            pendingTaps.Remove(slot);
+            Activate(tap.Source);
+        }
+        catch (OperationCanceledException) when (timer.IsCancellationRequested) { }
+    }
+
+    private void Activate(PressSource source, GeuttunDeckStep? step = null, string? variant = null)
+    {
+        if (!SamePressSource(source) || CancelSequenceFrom(source)) return;
+        if (step == null && source.Key.Action == "none") EditSlot(source.Slot);
+        else if (step == null && source.Key.Action == "sequence") _ = RunSequenceXL(source);
+        else _ = RunXL(source, step, variant);
+    }
+
+    private void RefreshPressContext(bool unloading = false)
+    {
+        void Invalidate(PressContact? contact)
+        {
+            if (contact == null || !unloading && SamePressSource(contact.Source)) return;
+            contact.Consumed = true;
+            contact.HoldTimer?.Cancel();
+        }
+
+        Invalidate(mousePress);
+        Invalidate(spacePress);
+        Invalidate(touchPress?.Contact);
+        if (unloading)
+        {
+            mousePress = spacePress = null;
+            enterPressSlot = null;
+            if (touchPress is { } press)
+            {
+                touchPress = null;
+                buttons[press.Contact.Source.Slot].ReleaseTouchCapture(press.Device);
+            }
+        }
+        foreach (var (slot, pending) in pendingTaps.ToArray())
+            if (unloading || !SamePressSource(pending.Tap.Source)) RemovePendingTap(slot);
+        if (sequenceRun is { } run && (unloading || !SamePressSource(run.Source, requireActivePage: false)))
+            CancelSequence();
+    }
+}

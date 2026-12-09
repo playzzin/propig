@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -22,9 +23,31 @@ internal static partial class GeuttunDeckEditor
         new("page","지정한 페이지로 이동","페이지","특정 페이지 전환 이동","이 프로필에서 이동할 페이지를 선택하세요."),
         new("next-page","다음 페이지","페이지","다음으로 넘기기 전환","이 프로필의 다음 페이지로 이동합니다."),
         new("previous-page","이전 페이지","페이지","뒤로 이동 전환","이 프로필의 이전 페이지로 이동합니다."),
+        new("audio","음소거 전환","기타","오디오 스피커 마이크 소리 음량 음성 mute","스피커 또는 마이크를 선택하세요."),
+        new("sequence","연속 동작","기타","순서 단계 대기 여러 동작","실행할 동작과 대기 시간을 순서대로 정하세요."),
         new("none","동작 미지정","기타","없음 비우기 빈 키","동작 없이 키 이름과 모양만 저장합니다.")
     ];
     private static ActionKind Kind(string id) => Catalog.FirstOrDefault(k=>k.Id==id) ?? Catalog[^1];
+    private static readonly (string Id, string Name)[] AudioTargets =
+    [
+        ("speaker", "스피커 음소거 전환"), ("mic", "마이크 음소거 전환")
+    ];
+
+    private static GeuttunDeckKey AudioKey(string target) =>
+        new(target == "mic" ? "마이크 음소거" : "스피커 음소거", "audio", target, "#75BCFF", "music");
+
+    internal static string StepName(GeuttunDeckStep step, IReadOnlyList<GeuttunDeckPage> pages)
+    {
+        var target = step.Action switch
+        {
+            "widget" => GeuttunDeckStore.WidgetTargets.GetValueOrDefault(step.Target),
+            "page" => pages.FirstOrDefault(page => page.Id == step.Target)?.Name,
+            "audio" => AudioTargets.FirstOrDefault(choice => choice.Id == step.Target).Name,
+            "app" or "file" or "folder" or "reveal" => Path.GetFileName(step.Target.TrimEnd('\\', '/')),
+            _ => step.Target
+        };
+        return string.IsNullOrEmpty(target) ? Kind(step.Action).Name : target;
+    }
     private sealed record Pick(string Action, string? Target, string Name, string Group, string Words);
 
     internal sealed record CatalogPlacement(string Title, GeuttunDeckKey? Key);
@@ -42,6 +65,12 @@ internal static partial class GeuttunDeckEditor
             return new(kind.Name, key);
         }
 
+        if (kind.Id == "audio")
+        {
+            var audio = AudioTargets.FirstOrDefault(choice => choice.Id == target);
+            return audio.Name == null ? null : new(audio.Name, AudioKey(target));
+        }
+
         var name = kind.Id switch
         {
             "widget" => GeuttunDeckStore.WidgetTargets.GetValueOrDefault(target),
@@ -52,9 +81,11 @@ internal static partial class GeuttunDeckEditor
         return name == null ? null : new(name, DefaultKey(name, target));
     }
 
-    private static ComboBox ActionChoices(string selected)
+    private static ComboBox ActionChoices(string name, string selected, string? unset)
     {
-        var combo = Choices("키 동작", Catalog.Select(k => (k.Id, k.Name)), selected);
+        var values = unset == null ? Catalog.Select(kind => (kind.Id, kind.Name)) :
+            Catalog.Where(kind => GeuttunDeckKeyLogic.StepAction(kind.Id)).Select(kind => (kind.Id, kind.Name)).Prepend(("none", unset));
+        var combo = Choices(name, values, selected);
         var options = combo.Items.OfType<ComboBoxItem>().ToList();
         combo.Items.Clear();
         foreach (var item in options) item.Uid = Kind((string)item.Tag).Group;
@@ -83,8 +114,10 @@ internal static partial class GeuttunDeckEditor
         var actions = Catalog.Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
         var widgets = GeuttunDeckStore.WidgetTargets.Select(kv => new Pick("widget", kv.Key, kv.Value, "위젯 열기",
             kv.Value+" 위젯 그뚠뎃 "+kv.Key)).ToArray();
-        Pick[] Index(IReadOnlyList<GeuttunDeckPage> availablePages) => actions
-            .Concat(widgets)
+        var audio = AudioTargets.Select(target => new Pick("audio", target.Id, target.Name, "오디오",
+            target.Name + " 오디오 소리 mute")).ToArray();
+        var browseRows = actions.Concat(widgets).Concat(audio).ToArray();
+        Pick[] Index(IReadOnlyList<GeuttunDeckPage> availablePages) => browseRows
             .Concat(availablePages.Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
             .Concat(GeuttunDeckHotkey.Names.Select(name => new Pick("hotkey", name, name, "단축키", name+" 키보드 단축키")))
             .ToArray();
@@ -159,7 +192,7 @@ internal static partial class GeuttunDeckEditor
                 scroll.Visibility = browse ? Visibility.Visible : Visibility.Collapsed;
                 if (browse)
                 {
-                    foreach (var group in actions.Concat(widgets).GroupBy(row => row.Group))
+                    foreach (var group in browseRows.GroupBy(row => row.Group))
                     {
                         var heading = Label(buttons, group.Key);
                         heading.Margin = new Thickness(2, 3, 0, 1);
