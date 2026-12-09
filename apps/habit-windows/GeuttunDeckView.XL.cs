@@ -247,8 +247,8 @@ internal sealed partial class GeuttunDeckView
             return key.Title;
         return key.Target switch
         {
-            "clock" => "시계", "system" => "시스템", "memo" => "메모", "todo" => "할 일", "usage" => "사용량",
-            "bookmarks" => "북마크", "market" => "증시", "dock" => "독", _ => key.Title
+            "clock" => "시계", "system" => "시스템", "memo-workspace" => "메모", "todo-planner" => "할 일", "usage" => "사용량",
+            "bookmarks" => "북마크", "market" => "증시", _ => key.Title
         };
     }
 
