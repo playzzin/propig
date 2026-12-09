@@ -1,8 +1,10 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
 
 namespace ProPig.Habits;
 
@@ -28,7 +30,7 @@ internal sealed partial class HabitApp
             earlyStartWindow = opened;
             earlyOpenedNew = true;
         }
-        else { earlyStartWindow = xl; xl.RevealWidget(); }
+        else { earlyStartWindow = xl; RevealStartWindow(xl); }
     }
 
     private void CompleteEarlyStartScreen()
@@ -62,16 +64,24 @@ internal sealed partial class HabitApp
         pendingStartScreen = false;
         if (choices.StartInManager || ActiveCleanupPending()) { ShowManager(); return; }
         var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
-        if (WidgetWindow(entry) is ProPigWindow xl)
-        {
-            xl.RevealWidget();
-            // A running XL can own a modal editor. Bring the user's work back without dismissing it.
-            Window front = xl;
-            while (front.OwnedWindows.OfType<Window>().LastOrDefault(w => w.IsVisible) is { } child) front = child;
-            if (front != xl) front.Activate();
-        }
+        if (WidgetWindow(entry) is ProPigWindow xl) RevealStartWindow(xl);
         else OpenManagedWidget(entry, activate: true);
     }
+
+    private static void RevealStartWindow(ProPigWindow xl)
+    {
+        xl.RevealWidget();
+        Window front = xl;
+        while (front.OwnedWindows.OfType<Window>().LastOrDefault(w => w.IsVisible) is { } child) front = child;
+        if (front != xl) front.Activate();
+        // Windows can decline a foreground request. Still select the correct window on our
+        // own UI thread so returning to the app restores the XL or its current modal editor.
+        var handle = new WindowInteropHelper(front).Handle;
+        if (front.IsEnabled && handle != 0 && GetActiveWindow() != handle) SetActiveWindow(handle);
+    }
+
+    [DllImport("user32.dll")] private static extern nint GetActiveWindow();
+    [DllImport("user32.dll")] private static extern nint SetActiveWindow(nint handle);
 
     private FrameworkElement StartScreenSelector()
     {

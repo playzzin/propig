@@ -2,11 +2,13 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Wpf;
 using ProPig.Habits;
@@ -94,6 +96,8 @@ internal static class XLStartScreenChecks
 
 internal static partial class WidgetSessionChecks
 {
+    [DllImport("user32.dll", EntryPoint = "GetActiveWindow")] private static extern nint XLActiveOnThread();
+
     internal static void ExerciseXLStart(string directory, string phase)
     {
         HabitApp.EnablePerMonitorDpi();
@@ -155,6 +159,15 @@ internal static partial class WidgetSessionChecks
         ComboBox Preference() { app.MainWindow.UpdateLayout(); return Visuals<ComboBox>(app.MainWindow).Single(c=>AutomationProperties.GetName(c)=="앱 시작 화면"); }
         bool HasKey(ProPigWindow? window,string title) => window is { IsVisible:true } &&
             Visuals<Button>(window).Any(b=>AutomationProperties.GetAutomationId(b)=="GeuttunDeckSlot1" && AutomationProperties.GetName(b).Contains(title));
+        bool Chosen(Window window)
+        {
+            var handle = new WindowInteropHelper(window).Handle;
+            var foreground = GetForegroundWindow();
+            // The fixture desktop is never switched to the user's input desktop. If Windows
+            // did grant this app the foreground, its front HWND and WPF activation must agree.
+            var appInForeground = foreground != 0 && app.Windows.OfType<Window>().Any(w => new WindowInteropHelper(w).Handle == foreground);
+            return handle != 0 && XLActiveOnThread() == handle && (!appInForeground || foreground == handle && window.IsActive);
+        }
         async Task SendManual()
         {
             var before=forwards;
@@ -270,8 +283,10 @@ internal static partial class WidgetSessionChecks
             var manage=xl.ContextMenu!.Items.OfType<MenuItem>().Single(i=>Equals(i.Header,"위젯 관리…"));
             manage.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,manage));
             Check(app.MainWindow.IsVisible && Preference().SelectedIndex==0,"XL must offer a direct route to the manager.");
+            SetActiveWindow(new WindowInteropHelper(app.MainWindow).Handle);
+            await WaitFor(()=>XLActiveOnThread()==new WindowInteropHelper(app.MainWindow).Handle,"The manager must first own activation on the fixture UI thread.");
             await SendManual();
-            Check(ReferenceEquals(XL(),xl) && xl.IsActive && !app.MainWindow.IsActive,
+            await WaitFor(()=>ReferenceEquals(XL(),xl) && Chosen(xl),
                 "Reactivation must raise XL above the already active manager on its UI thread.");
             var draft = new TextBox { Text = "작성 중인 검사 초안" };
             var editor = new Window { Owner = xl, Title = "격리된 XL 편집 대화상자", ShowInTaskbar = false,
@@ -281,7 +296,7 @@ internal static partial class WidgetSessionChecks
             try
             {
                 await SendManual();
-                Check(ReferenceEquals(XL(),xl) && editor.IsVisible && editor.IsActive && draft.Text == "작성 중인 검사 초안",
+                await WaitFor(()=>ReferenceEquals(XL(),xl) && editor.IsVisible && Chosen(editor) && draft.Text == "작성 중인 검사 초안",
                     "Reactivating XL must preserve and raise its owned editor without losing the draft.");
             }
             finally { editor.Close(); }
