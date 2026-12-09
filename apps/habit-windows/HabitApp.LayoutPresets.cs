@@ -44,7 +44,7 @@ internal sealed partial class HabitApp
             Children =
             {
                 LayoutButton("코딩 모드 · 메모, 할 일, 시계", () => Choose(false)),
-                LayoutButton("모니터링 모드 · 시스템, 시계, 독", () => Choose(true)),
+                LayoutButton("모니터링 모드 · 시스템, 시계", () => Choose(true)),
                 LayoutButton("건너뛰기", () => Choose(null))
             }
         };

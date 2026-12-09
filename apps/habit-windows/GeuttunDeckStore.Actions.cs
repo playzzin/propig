@@ -86,7 +86,7 @@ internal sealed partial class GeuttunDeckStore
                 case "app" or "web" or "folder" or "file" or "reveal":
                     if (launcher != null) return await launcher.RunAsync(key, monitor, hostMonitor, Current);
                     if (key.Action is "file" or "reveal") return "! 파일 키는 열린 XL 창에서 실행해 주세요.";
-                    var note = PcDockLayout.Launch(new("", key.Title, key.Action, key.Target), Current);
+                    var note = GeuttunDeckTargets.Launch(key.Action, key.Target, Current);
                     return (note == "Windows에 요청했습니다." ? "✓ " : "! ") + note;
                 default: return "! 이 창에서 사용할 수 없는 동작입니다.";
             }

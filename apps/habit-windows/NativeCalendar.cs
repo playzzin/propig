@@ -17,6 +17,7 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
     private static readonly string[] Weekdays = ["일", "월", "화", "수", "목", "금", "토"];
     private readonly ProPigWindow owner;
     private readonly TimeProvider time;
+    private readonly bool integrated;
     private readonly DispatcherTimer midnight = new(DispatcherPriority.Background);
     private readonly StackPanel panel = new() { Margin = new Thickness(10, 9, 10, 10) };
     private readonly WrapPanel header = new() { Margin = new Thickness(0, 0, 0, 6) };
@@ -30,14 +31,15 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
     private bool weekends = true, adjacent = true, observing, disposed;
     private double scale = 1;
 
-    internal NativeCalendar(ProPigWindow owner, TimeProvider? time = null)
+    internal NativeCalendar(ProPigWindow owner, TimeProvider? time = null, bool integrated = false)
     {
         this.owner = owner;
         this.time = time ?? TimeProvider.System;
-        SetResourceReference(StyleProperty, "HabitScrollViewer");
+        this.integrated = integrated;
+        if (!integrated) SetResourceReference(StyleProperty, "HabitScrollViewer");
         SetResourceReference(FontFamilyProperty, "GeuttunFontSans");
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-        VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        VerticalScrollBarVisibility = integrated ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         AutomationProperties.SetName(this, "달력");
         Content = panel;
@@ -90,7 +92,7 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
 
     internal void ApplyPresentation(DesktopWidgetPlacement placement)
     {
-        scale = WidgetPresentation.ValidScale(placement.ScalePercent) / 100d;
+        scale = integrated ? 1 : WidgetPresentation.ValidScale(placement.ScalePercent) / 100d;
         panel.LayoutTransform = new ScaleTransform(scale, scale);
         FitRows();
         weekends = placement.IsVisible("weekends");
@@ -105,6 +107,7 @@ internal sealed class NativeCalendar : ScrollViewer, IDisposable
 
     private void FitRows()
     {
+        if (integrated) return;
         var available = ActualHeight / scale - panel.Margin.Top - panel.Margin.Bottom -
             header.ActualHeight - header.Margin.Bottom - 1;
         var weekdayHeight = available < 191 ? 19 : 23;

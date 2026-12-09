@@ -55,14 +55,15 @@ internal static partial class WidgetSessionChecks
         if (phase == "calendar-restore") return;
         new WidgetLayoutStore(directory, null).ReadOrUpdate(layout =>
         {
-            var entry = WidgetEntry.ForSurface(DesktopSurface.Calendar);
-            entry.SetOpen(layout, account ? null : "other-calendar-account", true);
+            layout.CombinedClockLayout = false;
+            layout.SetOpen("calendar", account ? null : "other-calendar-account", true);
             if (phase == "calendar-revoked")
             {
-                entry.SetOpen(layout, FixtureUid, true);
-                WidgetEntry.ForSurface(DesktopSurface.Dock).SetOpen(layout, null, true);
+                layout.SetOpen("calendar", FixtureUid, true);
+                layout.SetOpen("dock", null, true);
+                WidgetEntry.ForSurface(DesktopSurface.Todo).SetOpen(layout, null, true);
             }
-            var placement = layout.Placement(entry.Id);
+            var placement = layout.Placement("calendar");
             placement.Width = 240;
             placement.Height = 322;
             placement.ScalePercent = 125;
@@ -107,25 +108,27 @@ internal static partial class WidgetSessionChecks
 
     private static async Task CheckCalendarRevocation(Application app, HabitApp controller, string directory, CalendarRefreshFixture refresh)
     {
-        ProPigWindow[] Calendars() => app.Windows.OfType<ProPigWindow>().Where(window => window.SurfaceName == "달력").ToArray();
-        var dock = WidgetEntry.ForSurface(DesktopSurface.Dock);
-        bool GuestDockVisible() => app.Windows.OfType<ProPigWindow>().Any(window => window.SurfaceName == dock.Label && window.IsVisible);
+        var label = WidgetEntry.ForSurface(DesktopSurface.Clock).Label;
+        ProPigWindow[] Calendars() => app.Windows.OfType<ProPigWindow>().Where(window => window.SurfaceName == label).ToArray();
+        var todo = WidgetEntry.ForSurface(DesktopSurface.Todo);
+        bool GuestTodoVisible() => app.Windows.OfType<ProPigWindow>().Any(window => window.SurfaceName == todo.Label && window.IsVisible);
         try
         {
             await WaitFor(() => refresh.Requests == 1 && Calendars() is [{ IsVisible: true }],
                 "An account calendar must restore while its only token refresh is held.");
             var early = Calendars().Single();
-            Check(!controller.SessionRestored && !early.IsActive && !GuestDockVisible() && Visuals<NativeCalendar>(early).Count() == 1,
+            Check(!controller.SessionRestored && !early.IsActive && !GuestTodoVisible() && Visuals<NativeCalendar>(early).Count() == 1,
                 "Only the current account window should be visible before its refresh response.");
             var closed = false;
             early.Closed += (_, _) => closed = true;
             refresh.Revoke();
-            await WaitFor(() => controller.SessionRestored && closed && Calendars() is [{ IsVisible: true }] && GuestDockVisible(),
+            await WaitFor(() => controller.SessionRestored && closed && Calendars() is [{ IsVisible: true }] && GuestTodoVisible(),
                 "A rejected account must close its calendar and restore the guest windows.");
             var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
             Check(!ReferenceEquals(early, Calendars().Single()) && !File.Exists(Path.Combine(directory, "session.bin")) &&
-                WidgetEntry.ToRestore(layout, FixtureUid).Single().Id == "calendar" &&
-                WidgetEntry.ToRestore(layout, null).Select(entry => entry.Id).ToHashSet().SetEquals(["calendar", dock.Id]),
+                WidgetEntry.ToRestore(layout, FixtureUid).Single().Id == "clock" &&
+                WidgetEntry.ToRestore(layout, null).Select(entry => entry.Id).ToHashSet().SetEquals(["clock", todo.Id]) &&
+                !layout.GuestWidgets.Contains("dock"),
                 "The rejected account must leave both persisted layouts intact and restore a new guest calendar.");
             Console.WriteLine("PASS account calendar restores before a held refresh; rejection closes it and restores the guest layout once.");
         }
@@ -134,7 +137,8 @@ internal static partial class WidgetSessionChecks
 
     private static async Task CheckCalendarPhase(Application app, HabitApp controller, string phase, string directory, bool account)
     {
-        ProPigWindow? Window() => app.Windows.OfType<ProPigWindow>().SingleOrDefault(window => window.SurfaceName == "달력");
+        var label = WidgetEntry.ForSurface(DesktopSurface.Clock).Label;
+        ProPigWindow? Window() => app.Windows.OfType<ProPigWindow>().SingleOrDefault(window => window.SurfaceName == label);
         var restore = phase == "calendar-restore";
         if (!restore)
         {
@@ -142,28 +146,30 @@ internal static partial class WidgetSessionChecks
             controller.ActivatePanel("main");
             Visuals<TextBox>(app.MainWindow).Single(box => box.IsVisible).Text = "달력";
             app.MainWindow.UpdateLayout();
-            ClickCalendar(NamedButton(app.MainWindow, "달력 열기"));
+            ClickCalendar(NamedButton(app.MainWindow, label + " 열기"));
         }
         await WaitFor(() => Window() is { IsVisible: true }, "The calendar must open via the catalog or restore offline.");
         var window = Window()!;
         window.UpdateLayout();
-        var calendar = Visuals<NativeCalendar>(window).Single();
+        var combined = Visuals<LocalPcWidgetView>(window).Single();
+        var calendar = Visuals<NativeCalendar>(combined).Single();
         var today = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(9)).DateTime);
         Check(!Visuals<WebView2>(window).Any() && !Directory.Exists(Path.Combine(directory, "WidgetBrowser")) &&
             AutomationProperties.GetName(calendar) == "달력" && MonthHeading(calendar) == today.ToString("yyyy년 M월", CalendarKorean) &&
             Cells(calendar).Count(cell => cell.IsVisible) == DateTime.DaysInMonth(today.Year, today.Month) && DateLabel(calendar, today).IsVisible,
             "The session must show a native calendar with KST today and the saved date visibility without opening a WebView2 profile.");
         Check(Math.Abs(window.ActualWidth - 240) < 2 && Math.Abs(window.ActualHeight - 322) < 2 && window.Topmost && window.PassesPointerInput &&
-            ((FrameworkElement)calendar.Content).LayoutTransform is ScaleTransform { ScaleX: 1.25 },
+            ((FrameworkElement)combined.Content).LayoutTransform is ScaleTransform { ScaleX: 1.25 } &&
+            Visuals<NativeWeatherPanel>(combined).Count() == 1,
             "The narrow window must honor the persisted scale, size and window options.");
         CheckCompactDates(calendar);
         var actions = window.ContextMenu.Items.OfType<MenuItem>().Select(item => item.Header).OfType<string>().ToArray();
-        Check(actions.Contains("위젯 설정…") && actions.Contains("창 동작 설정") && actions.Contains("앱 열기") && !actions.Contains("이 PC 연결 설정"),
-            "Common window and appearance settings stay available without a PC connection action on the local-only calendar.");
+        Check(actions.Contains("위젯 설정…") && actions.Contains("창 동작 설정") && actions.Contains("앱 열기"),
+            "Common window and appearance settings stay available on the unified widget.");
         var layout = new WidgetLayoutStore(directory, null).ReadOrUpdate();
-        Check(WidgetEntry.ToRestore(layout, account ? FixtureUid : null).Single().Id == "calendar" &&
+        Check(WidgetEntry.ToRestore(layout, account ? FixtureUid : null).Single().Id == "clock" &&
             File.Exists(Path.Combine(directory, "session.bin")) == account,
-            "The original calendar ID and the current owner's restoration entries must stay intact.");
+            "The old calendar must restore the unified widget for the current owner.");
         if (restore)
         {
             Check(!window.IsActive, "An automatically restored calendar must not take focus.");
@@ -174,8 +180,10 @@ internal static partial class WidgetSessionChecks
         }
         else
         {
-            ClickCalendar(NamedButton(app.MainWindow, "달력 창 찾기"));
+            ClickCalendar(NamedButton(app.MainWindow, label + " 창 찾기"));
             Check(ReferenceEquals(Window(), window), "Repeat catalog activation must find the existing calendar.");
+            controller.ActivatePanel("calendar");
+            Check(ReferenceEquals(Window(), window), "The legacy calendar link must find the same window.");
             controller.EditWidgetsFromTray();
             Check(window.IsEditingLayout && !window.PassesPointerInput, "Placement editing must restore pointer input on the native calendar.");
             app.MainWindow.Close();
@@ -322,9 +330,12 @@ internal static partial class WidgetSessionChecks
 
     private static void CheckCompactDates(NativeCalendar calendar)
     {
-        var labels = Cells(calendar).Where(cell => cell.IsVisible).Select(cell => (TextBlock)cell.Child);
-        Check(calendar.ScrollableHeight < 2 && labels.All(label => LayoutInformation.GetLayoutClip(label) == null),
-            $"The narrow 125% window must fit the six weeks and unclipped date labels, with scroll extent {calendar.ScrollableHeight}.");
+        var clipped = Cells(calendar).Where(cell => cell.IsVisible).Select(cell => (TextBlock)cell.Child)
+            .Where(label => LayoutInformation.GetLayoutClip(label) != null).ToArray();
+        var first = clipped.FirstOrDefault();
+        Check(calendar.ScrollableHeight < 2 && clipped.Length == 0,
+            $"The narrow 125% window must fit unclipped dates. Calendar {calendar.RenderSize}, scroll {calendar.ScrollableHeight}. " +
+            $"First clipped date {first?.Text}: {first?.RenderSize} in {first?.DesiredSize}, clip {LayoutInformation.GetLayoutClip((FrameworkElement?)first ?? calendar)}.");
     }
 
     private static TextBlock DateLabel(NativeCalendar calendar, DateOnly day) => Cells(calendar).Select(cell => (TextBlock)cell.Child)

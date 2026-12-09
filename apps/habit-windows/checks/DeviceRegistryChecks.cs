@@ -144,10 +144,10 @@ internal static class DeviceRegistryChecks
         await registry.Tick();
         Check(uploads.Count == 4, "Signing out stops device uploads.");
         account = "second";
-        layout = Layout("second", ("todo", 0));
+        layout = Layout("second", ("todo-planner", 0), ("todo", 90));
         await registry.Tick();
-        Check(uploads.Count == 5 && uploads[4] is { Account: "second", WidgetsChanged: true, Widgets: [{ Id: "todo" }] },
-            "Another account receives only its own widget copies.");
+        Check(uploads.Count == 5 && uploads[4] is { Account: "second", WidgetsChanged: true, Widgets: [{ Id: "todo-planner" }] },
+            "Another account receives only its own current widget copies.");
     }
 
     private static void CheckPayloadSafety()
@@ -167,12 +167,13 @@ internal static class DeviceRegistryChecks
         Check(DeviceRegistry.SafeText(@"\\server\share", 64) == null && DeviceRegistry.SafeText("D:/work", 64) == null,
             "UNC and drive paths are never sent as text.");
 
-        var layout = Layout("member", ("clock", 12.345), ("memo", 0));
+        var layout = Layout("member", ("clock", 12.345), ("memo-workspace", 0), ("todo-planner", 42));
         layout.ChangeMemo("member", "note-secret-id", MemoWindowChange.OpenExisting);
-        layout.Placement("memo").HiddenParts = ["memo-body"];
+        layout.Placement("todo-planner").HiddenParts = ["progress"];
         var widgets = DeviceRegistry.ReadWidgets(layout, "member");
         Check(widgets.All(widget => widget.Monitor == "DISPLAY2"), "Only the display name of a monitor is uploaded.");
-        Check(widgets.Single(widget => widget.Id == "memo").Items.SequenceEqual(["memo-checklist", "memo-pin"]),
+        Check(widgets.Single(widget => widget.Id == "memo-workspace").Items.SequenceEqual(["metadata"]) &&
+            widgets.Single(widget => widget.Id == "todo-planner").Items.SequenceEqual(["summary"]),
             "Display items list visible parts by key.");
         Check(widgets.Single(widget => widget.Id == "clock").X == 12.3, "Positions are rounded DIPs.");
 
@@ -324,7 +325,7 @@ internal static class DeviceRegistryChecks
         const string account = "fixture-account", deviceId = "fedcba9876543210fedcba9876543210";
         var report = DeviceRegistry.ReadReport(new PcDeviceLink { Alias = "그뚠 테스트 PC" });
         var first = DeviceRegistry.ReadWidgets(Layout(account, ("clock", 10), ("system", 400)), account);
-        var second = DeviceRegistry.ReadWidgets(Layout(account, ("clock", 50), ("memo", 0)), account);
+        var second = DeviceRegistry.ReadWidgets(Layout(account, ("clock", 50), ("memo-workspace", 0)), account);
         var reduced = DeviceRegistry.ReadWidgets(Layout(account, ("clock", 70)), account);
         var remote = first.ToDictionary(widget => widget.Id, widget => new DeviceCommit.RemoteWidget(widget.Fingerprint, 1));
         var payload = new JsonObject

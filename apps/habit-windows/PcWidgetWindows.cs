@@ -12,16 +12,18 @@ namespace ProPig.Habits;
 internal static class PcWidgetWindows
 {
     internal static readonly (DesktopSurface Surface, string Id, string Label)[] Panels = [
-        (DesktopSurface.System,"system","시스템 정보"), (DesktopSurface.Clock,"clock","시계·날씨"),
-        (DesktopSurface.Calendar,"calendar","달력"), (DesktopSurface.Usage,"usage","AI 사용량"),
-        (DesktopSurface.GeuttunXL,"geuttun-xl","그뚠XL"),
-        (DesktopSurface.Dock,"dock","바로가기 독"),
-        (DesktopSurface.Market,"market","국내 증시")
+        (DesktopSurface.System,"system","시스템 정보"), (DesktopSurface.Clock,"clock","시계·날씨·달력"),
+        (DesktopSurface.Usage,"usage","AI 사용량"),
+        // Keep the released window titles (그뚠뎃 그뚠xl 위젯): Stream Dock workspace restore finds windows by title.
+        (DesktopSurface.GeuttunXL,"geuttun-xl",PcMiraBoxModel.WidgetName(MiraBoxFamily.XL)),
+        (DesktopSurface.Market,"market",MarketWidget.Title)
     ];
-    internal static string? PanelId(DesktopSurface surface) => Panels.FirstOrDefault(p => p.Surface == surface).Id;
+    internal static string? PanelId(DesktopSurface surface) =>
+        surface == DesktopSurface.Calendar ? "clock" : Panels.FirstOrDefault(p => p.Surface == surface).Id;
 
     internal static WidgetEntry? SettingsEntry(string target) =>
-        target.Split('/') is ["settings", var panel] && Panels.Any(p => p.Id == GeuttunDeckRoutes.CurrentId(panel)) ? WidgetEntry.ById(panel) : null;
+        target.Split('/') is ["settings", var panel] && (panel == WidgetEntry.LegacyCalendarId || Panels.Any(p => p.Id == GeuttunDeckRoutes.CurrentId(panel)))
+            ? WidgetEntry.ById(panel) : null;
 
     internal static bool IsRetiredTarget(string? target) => GeuttunDeckRoutes.IsRetired(target) ||
         target?.Split('/') is ["settings", var id] && GeuttunDeckRoutes.IsRetired(id);
@@ -42,8 +44,8 @@ internal static class PcWidgetWindows
         if (target is "main" or StartScreen) return target;
         if (WidgetEntry.ById(target) != null || SettingsEntry(target) != null) return target;
         var parts = target.Split('/');
-        if (parts is ["dock", var deviceId, var named] && Guid.TryParseExact(deviceId, "N", out _) && PcWidgetActions.Names.ContainsKey(named)) return target;
-        if (parts is ["dock", var action] && PcWidgetActions.Names.ContainsKey(action)) return target;
+        if (parts is ["dock", var deviceId, var named] && Guid.TryParseExact(deviceId, "N", out _) && IsWebAction(named)) return target;
+        if (parts is ["dock", var action] && IsWebAction(action)) return target;
         // Physical Stream Dock keys: summon the XL or turn its pages (see HabitApp.GeuttunXLRemote).
         if (parts is ["geuttun-xl", "summon"]) return target;
         if (parts is ["geuttun-xl", "page", var page] && (page is "next" or "previous" ||
@@ -51,6 +53,8 @@ internal static class PcWidgetWindows
             page == number.ToString(CultureInfo.InvariantCulture))) return target;
         return null;
     }
+
+    internal static bool IsWebAction(string action) => action is "ai-panel";
 
     internal static bool ValidKey(string version, string slot, out long layout, out int index)
     {

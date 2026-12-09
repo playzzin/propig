@@ -87,9 +87,9 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
         var connection = new StackPanel();
         connection.Children.Add(hub.ConnectionSettings(account, CanRun));
         connection.Children.Add(Heading("AI 사용량 연결"));
-        connection.Children.Add(Label("Codex는 이 PC의 Codex 기록과 로그인한 CLI에서 한도를 읽습니다. " +
+        connection.Children.Add(Label("Codex는 이 PC의 Codex 기록과 로그인한 ChatGPT 계정에서 Codex 한도를 읽습니다. " +
             "Claude Code는 자동 확인을 켜면 이 PC의 Claude Code 로그인 토큰으로 Anthropic에서 한도를 읽습니다. 토큰은 Anthropic 말고는 어디에도 보내거나 저장하지 않습니다. " +
-            "Antigravity의 한도는 상태줄이 갱신합니다.", muted: true));
+            "Gemini(Antigravity)의 한도는 연결한 CLI의 상태줄이 갱신합니다.", muted: true));
         var claudeButtons = new WrapPanel();
         AddButton(claudeButtons, "Claude Code 자동 확인 켜기", () => Run("claude-auto/on"));
         AddButton(claudeButtons, "Claude Code 자동 확인 끄기", () => Run("claude-auto/off"));
@@ -99,8 +99,6 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
         AddButton(antigravityButtons, "Antigravity CLI 연결", () => Run("statusline/antigravity/connect"));
         AddButton(antigravityButtons, "Antigravity CLI 연결 해제", () => Run("statusline/antigravity/remove"));
         connection.Children.Add(antigravityButtons);
-        connection.Children.Add(Heading("바로가기 독"));
-        AddButton(connection, "작업 폴더 선택", () => Run("choose-workspace"));
         connection.Children.Add(commandStatus);
         settings = Section("이 PC 연결 설정", connection);
         panel.Children.Add(settings);
@@ -317,7 +315,8 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
     private sealed class ProviderCard
     {
         internal string Id { get; }
-        internal StackPanel Body { get; } = new() { Margin = new Thickness(0, 8, 0, 0) };
+        internal Border Body { get; }
+        private readonly TextBlock plan = Label("");
         private readonly TextBlock state = Label("", muted: true), auth = Label("", muted: true), guide = Label("", muted: true);
         private readonly TextBlock stamp = Label("", muted: true), pace = Label("", muted: true), source = Label("", muted: true);
         private readonly TextBlock spend = Label("");
@@ -327,15 +326,26 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
         internal ProviderCard(string id, string name, string note)
         {
             Id = id;
-            AutomationProperties.SetAutomationId(Body, "usage-" + id);
-            Body.Children.Add(Heading(name + " · " + note));
+            var heading = Heading(name);
+            heading.FontSize = 16;
+            plan.FontWeight = FontWeights.SemiBold;
+            var local = new StackPanel();
+            local.Children.Add(heading);
+            local.Children.Add(Label(note, muted: true));
+            local.Children.Add(plan);
             foreach (var row in new UIElement[] { state, quotas, spend, auth, source, pace, guide, stamp })
-                Body.Children.Add(row);
+                local.Children.Add(row);
+            Body = new Border { Padding = new Thickness(12, 8, 12, 10), Margin = new Thickness(0, 8, 0, 0),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = local };
+            Body.SetResourceReference(BorderBrushProperty, "HabitLine");
+            Body.SetResourceReference(BackgroundProperty, "GeuttunBrushChromeControlFill");
+            AutomationProperties.SetAutomationId(Body, "usage-" + id);
         }
 
         internal void Show(PcProvider? raw, long? updated, DateTimeOffset now)
         {
             var provider = NativeUsageModel.Current(raw, now);
+            plan.Text = provider?.Plan ?? "구독 플랜 미확인";
             state.Text = NativeUsageModel.State(Id, provider);
             var available = provider?.Status is "OK" or "MANUAL";
             var windows = available ? NativeUsageModel.Windows(provider!) : [];
@@ -358,7 +368,7 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
             Text(spend, NativeUsageModel.Spend(provider?.Today ?? raw?.Today));
             Text(guide, NativeUsageModel.Guidance(Id, provider));
             Text(auth, Id == "claude" ? NativeUsageModel.ClaudeAuth(provider?.AuthStatus) : "");
-            var origin = available ? NativeUsageModel.Source(provider) : "";
+            var origin = !available ? "" : provider?.Status == "MANUAL" ? "IDE에서 확인한 값 · 직접 입력" : NativeUsageModel.Source(provider);
             Text(source, origin.Length == 0 ? "" : origin + (provider?.MeasuredAt == null ? " · 측정 시각 미제공" : ""));
             Text(pace, available ? NativeUsageModel.Pace(provider!, updated, now) : "");
             Text(stamp, NativeUsageModel.Stamp(provider?.MeasuredAt, now));
@@ -375,7 +385,7 @@ internal sealed class NativeUsage : ScrollViewer, IDisposable
             private readonly TextBlock text = Label("");
             private readonly TextBlock reset = Label("", muted: true);
             private readonly ProgressBar bar = Meter();
-            internal StackPanel Body { get; } = new();
+            internal StackPanel Body { get; } = new() { Margin = new Thickness(0, 3, 0, 0) };
 
             internal LimitCard()
             {

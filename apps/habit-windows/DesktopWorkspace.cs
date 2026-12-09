@@ -26,6 +26,7 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private readonly FirebaseHabits firebase;
     private readonly Func<string, CancellationToken, Task<string>> createWorkspaceSession;
+    private readonly Action? showOfflineRecords;
     private readonly PcWidgetHub? pcWidgets;
     private ProPigWindow? pcWidgetWindow;
     private readonly Action<string>? openPcPanel;
@@ -106,12 +107,14 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
         Action? recordsChanged = null, Action<WidgetEntry>? openWidget = null, PcWidgetHub? pcWidgets = null,
         Action<string>? openPcPanel = null, Action? currentMenuChanged = null,
         Action<MemoWindowTarget>? openMemo = null, MemoWindowTarget? memo = null,
-        Func<string, CancellationToken, Task<string>>? createWorkspaceSession = null, MarketWidgetBridge? marketBridge = null)
+        Func<string, CancellationToken, Task<string>>? createWorkspaceSession = null, MarketWidgetBridge? marketBridge = null,
+        Action? showOfflineRecords = null)
     {
         if (LocalPcWidgetView.Supports(surface)) throw new ArgumentOutOfRangeException(nameof(surface), "This widget uses a native renderer.");
         entry = new Uri(FirebaseHabits.WebOrigin + (memo == null ? EntryPath(surface) : "/propig/desktop/memo" + memo.Query));
         this.firebase = firebase;
         this.createWorkspaceSession = createWorkspaceSession ?? firebase.CreateWorkspaceSessionAsync;
+        this.showOfflineRecords = showOfflineRecords;
         this.surface = surface;
         this.marketBridge = surface == DesktopSurface.Market ? marketBridge : null;
         storage = StorageFor(surface, uid);
@@ -434,6 +437,14 @@ internal sealed partial class DesktopWorkspace : DockPanel, IDisposable
         lifetime.Cancel();
         timeout.Stop();
         reconnectRequired = renewConnection;
+        if (showOfflineRecords != null && !renewConnection && !connected)
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!disposed && firebase.Uid == AccountUid) showOfflineRecords();
+            });
+            return;
+        }
         if (memo != null && !memoWasConnected) SetMemoState(MemoState with { Status = MemoSaveStatus.Attention });
         if (memoWasConnected) ShowMemoRecovery();
         else host.ShowFailure(message, renewConnection ? "Windows 앱 연결 갱신" : "다시 열기");

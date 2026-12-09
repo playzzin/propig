@@ -38,7 +38,6 @@ internal sealed class NativePcWidget : IDisposable
         }
         View = new LocalPcWidgetView(surface, Execute, CanRun,
             localMiraBox == null ? null : ReadMira, localMiraBox,
-            surface == DesktopSurface.Dock && account != null ? () => pcWidgets.Dock(account) : null,
             firebase.DataDirectory, account, surface == DesktopSurface.Clock && account != null && sessionReady != null ? firebase : null);
         if (account != null) View.AddConnectionSettings(pcWidgets.ConnectionSettings(account, CanRun));
     }
@@ -62,12 +61,6 @@ internal sealed class NativePcWidget : IDisposable
     private async Task<string> Execute(string target)
     {
         if (!CanRun()) return "계정 또는 창이 변경되었습니다.";
-        if (surface == DesktopSurface.Dock)
-        {
-            if (target == "dock-edit") return pcWidgets.EditDock(account!, owner, Current);
-            if (target.Split('/') is ["dock-item", var id]) return await pcWidgets.ExecuteDock(id, owner, account!, Current, localOnly: false);
-            if (PcWidgetActions.IsLocalDockAction(target)) return await pcWidgets.Execute(target, owner, account!, Current);
-        }
         if (PcMiraBoxModel.IsDeck(surface))
         {
             if (target == "mira-controls") return PcMiraBoxDevice.OpenControls();
@@ -98,6 +91,9 @@ internal sealed class NativePcWidget : IDisposable
             miraPreferences.SetMonitor(monitor == "default" ? null : monitor);
             return "실행 모니터 설정을 저장했습니다.";
         }
+        if (target?.Split('/') is ["mira-volume", var volumeVersion, var volumeSlot, var operation] &&
+            PcWidgetWindows.ValidKey(volumeVersion, volumeSlot, out var volumeLayout, out var volumeIndex))
+            return await localMiraBox.PressLocalVolume(volumeLayout, volumeIndex, operation, current);
         if (target?.Split('/') is ["mira-key", var version, var slot] && PcWidgetWindows.ValidKey(version, slot, out var layout, out var index))
             return await pcWidgets.PressLocalMiraKey(localMiraBox, owner, layout, index,
                 current, miraMonitors, miraPreferences.Read().MonitorId);

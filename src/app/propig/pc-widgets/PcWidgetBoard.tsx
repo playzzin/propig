@@ -3,17 +3,15 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { collection, limit, onSnapshot, query } from 'firebase/firestore';
-import { CalendarDays, ChartCandlestick, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, RefreshCw, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, MonitorUp, NotebookPen, PanelsTopLeft, Settings2 } from 'lucide-react';
+import { ChartCandlestick, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, RefreshCw, Cpu, Gauge, Grid2X2, ListChecks, ListTodo, Monitor, MonitorUp, NotebookPen, Settings2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { db } from '@/firebase/config';
 import { isWindowsDashboard } from '@/lib/desktopWorkspaceRoute';
-import { CalendarPanel } from './ClockCalendar';
 import { WeatherPanel } from './WeatherPanel';
 import { UsageNotes } from './UsageNotes';
-import { DockPanel } from './DockPanel';
 import { SystemPanel } from './SystemPanel';
 import { UsagePanel } from './UsagePanel';
-import { findGeuttunDeck, isRetiredDeck, isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readPcAlias, readPcDock, readPcShareItems, readPcSnapshot, type GeuttunDeck, type PcDockItem, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
+import { findGeuttunDeck, isRetiredDeck, isPcPanel, pcPanels, webPcPanels, windowsOnlyPcPanels, readPcAlias, readPcShareItems, readPcSnapshot, type GeuttunDeck, type PcPanel, type PcShareItems, type PcSnapshot } from './pcSnapshot';
 import styles from './PcWidgetBoard.module.css';
 
 type Device = { id: string; sample: PcSnapshot };
@@ -25,7 +23,7 @@ const deletionLabels = {
   complete: '웹에서 이 PC의 측정값을 삭제했어요.',
 };
 type DeletionStatus = keyof typeof deletionLabels;
-type Personalization = { alias: string | null; shareItems: PcShareItems; dock: PcDockItem[] | null };
+type Personalization = { alias: string | null; shareItems: PcShareItems };
 type Native = { requestId: string; sample: PcSnapshot; sharing: boolean; removing: boolean; deletionStatus: DeletionStatus | null;
   cloudStatus: string; result: string; personalization: Personalization | null };
 type Bridge = {
@@ -34,16 +32,17 @@ type Bridge = {
   removeEventListener: (type: 'message', callback: (e: MessageEvent) => void) => void;
 };
 const MarketDashboard = dynamic(() => import('../market/MarketDashboard'));
-const icons = { system: Cpu, clock: Clock3, calendar: CalendarDays, usage: Gauge, 'geuttun-xl': Grid2X2, dock: PanelsTopLeft, market: ChartCandlestick };
+const icons = { system: Cpu, clock: Clock3, usage: Gauge, 'geuttun-xl': Grid2X2, market: ChartCandlestick };
 const everydayWidgets = [
-  { label: '할 일', icon: ListTodo, entries: [{ id: 'todo', label: '빠른 할 일' }, { id: 'todo-planner', label: '전체 일정표' }] },
-  { label: '메모', icon: NotebookPen, entries: [{ id: 'memo', label: '빠른 메모' }, { id: 'memo-workspace', label: '메모장 전체 보기' }, { id: 'sticky-notes', label: '스티커 메모' }] },
+  { label: '할 일', icon: ListTodo, entries: [{ id: 'todo-planner', label: '전체 일정표' }] },
+  { label: '메모', icon: NotebookPen, entries: [{ id: 'memo-workspace', label: '메모장 전체 보기' }, { id: 'sticky-notes', label: '스티커 메모' }] },
   { label: '습관', icon: ListChecks, entries: [{ id: 'habit-daily', label: '습관 트래커' }] },
 ];
 const subscribeRoute = () => () => {};
 const initialPanel = (): PcPanel | 'retired' => {
   const id = new URLSearchParams(window.location.search).get('panel');
   if (isRetiredDeck(id)) return 'retired';
+  if (id === 'calendar') return 'clock';
   return findGeuttunDeck(id)?.id ?? (isPcPanel(id) ? id : 'system');
 };
 const serverPanel = (): PcPanel | null => null;
@@ -102,15 +101,13 @@ function useNativeWidget(requestId?: string, recoverActions = false) {
       }
       if (data.type !== 'pc-widget-state') return;
       if (recoverActions && typeof data.result === 'string') finish(data.result);
-      const sample = readPcSnapshot(data.data?.sample);
+    const sample = readPcSnapshot(data.data?.sample, { localUsage: true });
       if (!sample) return;
       const deletion = data.data.deletionStatus;
       const deletionStatus = typeof deletion === 'string' && Object.hasOwn(deletionLabels, deletion) ? deletion as DeletionStatus : null;
       const preferences = data.data.personalization;
       const shareItems = readPcShareItems(preferences?.shareItems);
-      const personalization = shareItems ? { alias: readPcAlias(preferences?.alias), shareItems,
-        dock: readPcDock(preferences?.dock),
-      } : null;
+      const personalization = shareItems ? { alias: readPcAlias(preferences?.alias), shareItems } : null;
       setState(previous => ({ requestId, sample, personalization, sharing: data.data.sharing === true, removing: data.data.removing === true,
         deletionStatus,
         cloudStatus: typeof data.data.cloudStatus === 'string' ? data.data.cloudStatus : '',
@@ -262,7 +259,7 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
   const { currentUser, loading } = useAuth();
   const desktop = Boolean(requestId);
   const [selected, setPanel] = useState<PcPanel | null>(null);
-  // 그뚠웹(일반 브라우저)에는 달력·바로가기 독·국내 증시가 없다. Windows 위젯과 그뚠뎃 대시보드만 연다.
+  // 국내 증시는 Windows 위젯과 그뚠뎃 대시보드에서 연다.
   const windowsHost = desktop || isWindowsDashboard;
   const tabs = windowsHost ? pcPanels : webPcPanels;
   const requested = selected ?? entry ?? 'system';
@@ -277,14 +274,14 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
     }
   }
   const deck = findGeuttunDeck(panel);
-  const localPanel = !!deck || panel === 'clock' || panel === 'calendar' || panel === 'market';
+  const localPanel = !!deck || panel === 'clock' || panel === 'market';
   const compactSystem = desktop && panel === 'system';
   const [deviceId, chooseDevice] = useState('');
   const [settings, setSettings] = useState(false);
   const connectionHeading = useRef<HTMLHeadingElement>(null);
   const nativeSettings = useSyncExternalStore(subscribeRoute, hasNativeSettings, noNativeSettings);
   const [now, setNow] = useState(0);
-  const {native, waiting, result, action} = useNativeWidget(!entry || deck || panel === 'market' ? undefined : requestId, panel === 'dock');
+  const {native, waiting, action} = useNativeWidget(!entry || deck || panel === 'market' ? undefined : requestId);
   const deletionStatus = native?.deletionStatus ?? (native?.removing
     ? native.cloudStatus.startsWith('웹과 연결하지 못했습니다.') ? 'failed' : 'pending' : null);
   const sharingStatus = deletionStatus ? deletionLabels[deletionStatus] : native?.cloudStatus;
@@ -355,10 +352,6 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
     cached: `측정 뒤 ${elapsed} · 서버에서 새 값을 받으면 바뀝니다`,
     recent: '그때까지 그뚠뎃이 이 PC에서 공유하고 있었습니다',
   }[link ?? 'checking'], fromCache && link !== 'cached' ? cacheNote : null].filter(Boolean).join(' · ');
-  const launch = (id: string) => {
-    if (desktop) action(id);
-    else window.location.href = 'propig-widgets:dock/' + (device ? device.id + '/' : '') + id;
-  };
   const shareControl = (hasUnsavedChanges: boolean) => native?.removing ? (
     <button type="button" disabled={waiting || deletionStatus === 'deleting'}
       onClick={() => action(native.deletionStatus ? 'share-delete-retry' : 'share-off')}>웹 사본 삭제 다시 시도</button>
@@ -439,23 +432,17 @@ function ActivePcWidgetBoard({requestId, entry}: { requestId?: string; entry: Pc
         {([['claude','Claude Code'], ['antigravity','Antigravity CLI']] as const).map(([id,name]) =>
           <div className={styles.actions} key={id}><button type="button" disabled={waiting} onClick={() => action('statusline/'+id+'/connect')}>{name} 연결</button>
             <button type="button" disabled={waiting} aria-label={name+' 연결 해제'} onClick={() => action('statusline/'+id+'/remove')}>연결 해제</button></div>)}
-        <h3>바로가기 독</h3>
-        <button type="button" disabled={waiting} onClick={() => action('choose-workspace')}>작업 폴더 선택</button>
       </>}
     </section>}
     {!localPanel && sample?.source === 'legacy' && <p className={styles.help}>이 PC는 이전 버전으로 연결되어 있습니다. 독립형 위젯을 사용하려면 그뚠뎃을 업데이트해 주세요.</p>}
     {!localPanel && !desktop && !sample && !loading && <p className={styles.help}>그뚠뎃의 <strong>위젯 → 시스템 정보 → 연결 설정</strong>에서 이 PC를 웹에 공유할 수 있습니다.</p>}
     {omitted && <p className={styles.help} role="status">이 PC의 웹 공유에서 선택하지 않은 항목입니다.</p>}
     {!omitted && !deck && <div className={styles.panel}>
-      {panel === 'system' && <SystemPanel key={`${systemScope}/${sample?.source ?? ''}`} browserScope={desktop ? undefined : systemScope}
-        system={sample?.system ?? null} sensors={sample?.sensors ?? null} desktop={desktop}
-        onSensorHelp={desktop || isWindowsDashboard ? () => launch('core-temp-info') : undefined}/>}
+      {panel === 'system' && <SystemPanel key={`${systemScope}/${sample?.source ?? ''}`}
+        system={sample?.system ?? null} sensors={sample?.sensors ?? null} desktop={desktop}/>}
       {panel === 'clock' && <WeatherPanel externalLinks={!desktop}/>}
-      {panel === 'calendar' && <CalendarPanel/>}
       {panel === 'usage' && <><UsagePanel usage={sample?.usage ?? null}/>
         {desktop && onPc && <UsageNotes key={requestId} action={action} waiting={waiting} usage={sample?.usage ?? null}/>}</>}
-      {panel === 'dock' && <DockPanel onAction={onPc ? launch : undefined} desktop={desktop} waiting={waiting} result={result}
-        items={native?.personalization?.dock} onEdit={native?.personalization?.dock ? () => action('dock-edit') : undefined}/>}
       {panel === 'market' && <MarketDashboard compact={desktop}/>}
     </div>}
     {native?.result && <p className={styles.help} role="status">{native.result}</p>}

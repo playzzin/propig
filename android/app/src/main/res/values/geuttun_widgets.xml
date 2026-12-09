@@ -6,7 +6,7 @@
     <string name="widget_memo_name">고정 메모</string>
     <string name="widget_memo_description">고정한 메모를 보고 한 줄을 덧붙입니다</string>
     <string name="widget_summary_description">오늘 할 일과 습관의 완료 수를 보여 줍니다</string>
-    <string name="widget_clock_name">시계·날씨</string>
+    <string name="widget_clock_name">시계·날씨·달력</string>
     <string name="widget_clock_description">시계와 계정에서 고른 도시의 날씨를 보여 줍니다</string>
     <string name="widget_market_name">관심 종목</string>
     <string name="widget_market_description">그뚠앱이 마지막으로 받은 관심 종목 시세와 조회 시각을 보여 줍니다</string>

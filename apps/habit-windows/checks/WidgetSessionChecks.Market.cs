@@ -71,6 +71,15 @@ internal static partial class WidgetSessionChecks
 
     private static void CheckMarketBridgeAndCache()
     {
+        Check(MarketWidget.MayOpen(MarketWidget.QuoteOrigin + MarketWidget.DomesticPath) &&
+            MarketWidget.MayOpen(MarketWidget.QuoteOrigin + MarketWidget.OverseasPath) &&
+            MarketWidget.MayOpen(MarketWidget.QuoteOrigin + MarketWidget.CryptoPath) &&
+            !MarketWidget.MayOpen("https://nid.naver.com/nidlogin.login") &&
+            !MarketWidget.MayOpen("https://m.stock.naver.com:1234/crypto") &&
+            !MarketWidget.MayOpen("http://m.stock.naver.com/crypto") &&
+            !MarketWidget.MayOpen("https://foreign@m.stock.naver.com/crypto") &&
+            !MarketWidget.MayOpen("https://m.stock.naver.com.example.org/crypto"),
+            "Only supported public HTTPS quote pages may become the market document.");
         var entry = new Uri(MarketRoute + "?account=1");
         var active = true;
         var received = new List<NativeMarketSnapshot>();
@@ -126,19 +135,23 @@ internal static partial class WidgetSessionChecks
     {
         var uid = account ? FixtureUid : null;
         var restore = phase == "market-restore";
-        ProPigWindow? Find() => app.Windows.OfType<ProPigWindow>().SingleOrDefault(window => window.SurfaceName == "국내 증시");
+        ProPigWindow? Find() => app.Windows.OfType<ProPigWindow>().SingleOrDefault(window => window.SurfaceName == MarketWidget.Title);
         if (!restore)
         {
             Check(Find() == null, "The market window stored for another owner cannot open.");
             controller.ActivatePanel("main");
             Visuals<TextBox>(app.MainWindow).Single(box => box.IsVisible).Text = "국내 증시";
             app.MainWindow.UpdateLayout();
-            ClickButton(NamedButton(app.MainWindow, "국내 증시 열기"));
+            ClickButton(NamedButton(app.MainWindow, $"{MarketWidget.Title} 열기"));
         }
         await WaitFor(() => Find() is { IsVisible: true }, "The existing catalog or stored layout must show the market window.");
         var window = Find()!;
+        var board = Visuals<MarketWidget>(window).Single();
+        if (!restore) await CheckPublicQuotes(board, pages);
+        ClickButton(NamedButton(board, "KRX 관심 종목"));
+        await WaitFor(() => Visuals<NativeMarket>(window).SingleOrDefault() is { IsReady: true },
+            "The local market cache must settle offline.");
         var market = Visuals<NativeMarket>(window).Single();
-        await WaitFor(() => market.IsReady, "The local market cache must settle offline.");
         bool Displays(string text) => Visuals<TextBlock>(market).Any(label => label.IsVisible && label.Text.Contains(text, StringComparison.Ordinal));
         bool BrowserOpen() => Visuals<WebView2>(window).Any();
         var expected = account ? "2,345.5" : "1,234.5";
@@ -269,6 +282,38 @@ internal static partial class WidgetSessionChecks
         Console.WriteLine($"PASS market {(account ? "account" : "guest")} legacy WebView2, explicit refresh and details, failure cache, permissions and themes.");
     }
 
+    private static async Task CheckPublicQuotes(MarketWidget market, MarketFixturePages pages)
+    {
+        var web = Visuals<WebView2>(market).Single();
+        Task Displays(string text) => WaitForAsync(async () => web.IsVisible && web.CoreWebView2 is { } core &&
+            JsonSerializer.Deserialize<string>(await core.ExecuteScriptAsync("document.querySelector('main')?.textContent")) == text,
+            "The selected public quote must be visible in the widget.");
+        await Displays("Fixture KOSPI 2,600.00");
+        var core = web.CoreWebView2;
+        Check(core.Profile.IsInPrivateModeEnabled && core.Settings is { IsWebMessageEnabled: false, AreHostObjectsAllowed: false } &&
+            pages.Loads == 0 && NamedButton(market, "국내 증시").IsVisible,
+            "The default quote page must work without using the KRX renderer or the account browser profile.");
+        Check(await core.ExecuteScriptAsync("typeof window.__geuttunWidgetGlass") == "\"undefined\"",
+            "The provider must receive no app-owned widget scripts.");
+        ClickButton(NamedButton(market, "해외 증시"));
+        await Displays("Fixture S&P 500 5,600.00");
+        ClickButton(NamedButton(market, "코인 시세"));
+        await Displays("Fixture BTC 90,500,000 KRW");
+        core.Navigate("https://nid.naver.com/nidlogin.login");
+        await Task.Delay(100);
+        Check(core.Source == MarketWidget.QuoteOrigin + MarketWidget.CryptoPath,
+            "The market widget must block navigation to sign-in.");
+        pages.PublicFails = true;
+        market.Refresh();
+        await WaitFor(() => !web.IsVisible && NamedButton(market, "다시 시도").IsVisible, "A provider failure must offer retry.");
+        pages.PublicFails = false;
+        ClickButton(NamedButton(market, "다시 시도"));
+        await WaitFor(() => Visuals<WebView2>(market).SingleOrDefault() is { IsVisible: true, CoreWebView2: { } retried } &&
+            retried.Source == MarketWidget.QuoteOrigin + MarketWidget.CryptoPath,
+            "Retry must reopen the selected public market.");
+        Console.WriteLine("PASS keyless public domestic, overseas and crypto tabs, navigation restrictions and retry.");
+    }
+
     private static async Task WaitForAsync(Func<Task<bool>> condition, string message)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -290,6 +335,7 @@ internal static partial class WidgetSessionChecks
         internal long ListRevision { get; set; } = 12;
         internal int Loads { get; private set; }
         internal int ProfileMatches { get; private set; }
+        internal bool PublicFails { get; set; }
         private string PreviousFolder => Path.Combine(directory, "MarketWebView");
 
         internal MarketFixturePages(string directory, bool account)
@@ -301,7 +347,7 @@ internal static partial class WidgetSessionChecks
             EventManager.RegisterClassHandler(typeof(WebView2), FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
             {
                 var web = (WebView2)sender;
-                if (Window.GetWindow(web) is not ProPigWindow { SurfaceName: "국내 증시" } and not ProPigWindow { Title: MarketDetailTitle }) return;
+                if (Window.GetWindow(web) is not ProPigWindow { SurfaceName: MarketWidget.Title } and not ProPigWindow { Title: MarketDetailTitle }) return;
                 web.CoreWebView2InitializationCompleted += (_, ready) =>
                 {
                     if (ready.IsSuccess) Serve(web.CoreWebView2, seed: false);
@@ -314,6 +360,7 @@ internal static partial class WidgetSessionChecks
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document);
             core.WebResourceRequested += (_, request) =>
             {
+                if (!seed && ServePublicQuote(core, request)) return;
                 if (!WidgetWebHost.IsEntry(new Uri(route), request.Request.Uri)) return;
                 if (!seed) Loads++;
                 if (!seed && core.Profile.ProfileName == profile && core.Environment.UserDataFolder == PreviousFolder) ProfileMatches++;
@@ -321,6 +368,23 @@ internal static partial class WidgetSessionChecks
                 request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)), 200, "OK",
                     "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
             };
+        }
+
+        private bool ServePublicQuote(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs request)
+        {
+            var quote = request.Request.Uri switch
+            {
+                MarketWidget.QuoteOrigin + MarketWidget.DomesticPath => "Fixture KOSPI 2,600.00",
+                MarketWidget.QuoteOrigin + MarketWidget.OverseasPath => "Fixture S&P 500 5,600.00",
+                MarketWidget.QuoteOrigin + MarketWidget.CryptoPath => "Fixture BTC 90,500,000 KRW",
+                _ => null,
+            };
+            if (quote == null) return false;
+            var html = $"<!doctype html><meta charset=utf-8><main>{quote}</main>";
+            request.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),
+                PublicFails ? 503 : 200, PublicFails ? "Service Unavailable" : "OK",
+                "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+            return true;
         }
 
         internal async Task SeedPreviousProfile()

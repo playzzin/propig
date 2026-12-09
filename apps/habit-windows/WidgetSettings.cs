@@ -236,7 +236,6 @@ internal sealed class WidgetSettings
             ToolTipService.SetShowOnDisabled(option, true);
             AutomationProperties.SetHelpText(option, help);
         }
-        var dockGroups = Entry.Id == "dock" ? WidgetPresentation.Parts("dock").Count(part => placement.IsVisible(part.Key)) : 0;
         if (Entry.Id == "system")
         {
             var selected = WidgetPresentation.SelectedSystemView(placement);
@@ -247,12 +246,10 @@ internal sealed class WidgetSettings
         foreach (var (key, option) in parts)
         {
             option.IsChecked = placement.IsVisible(key);
-            var lastGroup = dockGroups == 1 && key != WidgetPresentation.Toolbar && option.IsChecked == true;
             var memoryHidden = key == "memory-details" && !placement.IsVisible("memory");
             var noMetrics = key == "usage-history" && !placement.IsVisible("cpu") && !placement.IsVisible("gpu") && !placement.IsVisible("memory");
-            option.IsEnabled = !lastGroup && !memoryHidden && !noMetrics;
-            option.ToolTip = lastGroup ? "바로가기 그룹은 하나 이상 표시해야 합니다."
-                : memoryHidden ? "메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다."
+            option.IsEnabled = !memoryHidden && !noMetrics;
+            option.ToolTip = memoryHidden ? "메모리를 표시하면 RAM 상세 항목을 선택할 수 있습니다."
                 : noMetrics ? "CPU, GPU 또는 메모리를 표시하면 그래프를 선택할 수 있습니다." : null;
             AutomationProperties.SetHelpText(option, option.ToolTip as string ?? "");
         }

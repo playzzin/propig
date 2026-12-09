@@ -279,7 +279,7 @@ internal static class WidgetOfflinePageChecks
         try
         {
             controller.ActivatePanel("memo");
-            var list = await WindowFor(app, w => w.SurfaceName == "빠른 메모");
+            var list = await WindowFor(app, w => w.SurfaceName == "메모장 전체 보기" && w.Content is ContentControl { Content: NativeMemo });
             await Until(() =>
             {
                 list.UpdateLayout();
@@ -300,7 +300,7 @@ internal static class WidgetOfflinePageChecks
             try
             {
                 controller.ActivatePanel("todo");
-                var todoWindow = await WindowFor(app, w => w.SurfaceName == "빠른 할 일");
+                var todoWindow = await WindowFor(app, w => w.SurfaceName == "할 일 일정표 전체 보기" && w.Content is ContentControl { Content: NativeTodo });
                 await Until(() =>
                 {
                     todoWindow.UpdateLayout();
@@ -427,7 +427,7 @@ internal static class WidgetOfflinePageChecks
         string taskInput = "Array.from(document.querySelectorAll('input[type=checkbox]')).find(el => el.ariaLabel === " + title + " || el.ariaLabel?.startsWith(" + title + " + ' · '))";
         const string todoGuest = "document.body.innerText.includes('게스트 · 이 PC에 저장') && !!document.querySelector('form[aria-label=\"오늘 할 일 추가\"] input:not(:disabled)')";
         controller.ActivatePanel("memo");
-        var list = await WindowFor(app, w => w.SurfaceName == "빠른 메모");
+        var list = await WindowFor(app, w => w.SurfaceName == "메모장 전체 보기" && w.Content is ContentControl { Content: NativeMemo });
         await Until(() => Task.FromResult(Children<NativeMemo>(list).Single().IsReady), "The offline native memo was not ready.");
         list.UpdateLayout();
         var store = new GuestMemoStore(profile);
@@ -520,7 +520,7 @@ internal static class WidgetOfflinePageChecks
         legacyTodo.Close();
 
         controller.ActivatePanel("todo");
-        var todo = await WindowFor(app, w => w.SurfaceName == "빠른 할 일");
+        var todo = await WindowFor(app, w => w.SurfaceName == "할 일 일정표 전체 보기" && w.Content is ContentControl { Content: NativeTodo });
         await Until(() => Task.FromResult(Children<NativeTodo>(todo).Single().IsReady), "The native guest Todo was not ready.");
         todo.UpdateLayout();
         if (Children<WebView2>(todo).Any() || !Children<CheckBox>(todo).Any(box => AutomationProperties.GetName(box) == task))

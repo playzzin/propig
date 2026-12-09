@@ -10,12 +10,12 @@ internal sealed class GeuttunXL : GeuttunDeckModel
         new("home", "홈", new()
         {
             [0] = Widget("clock", "#164A42", "clock"), [1] = Widget("system", "#23445B", "chart"),
-            [2] = Widget("memo", "#51412C", "note"), [3] = Widget("todo", "#403A5B", "star"),
-            [4] = Widget("calendar", "#314C50", "grid"), [31] = Next,
+            [2] = Widget("memo-workspace", "#51412C", "note"), [3] = Widget("todo-planner", "#403A5B", "star"),
+            [4] = Widget("habit-daily", "#314C50", "grid"), [31] = Next,
         }),
         new("tools", "도구", new()
         {
-            [0] = Widget("calendar", "#403A5B", "grid"), [1] = Widget("dock", "#23445B", "app"), [31] = Previous,
+            [0] = Widget("usage", "#403A5B", "chart"), [1] = Widget("market", "#23445B", "globe"), [31] = Previous,
         }),
     ]);
 }

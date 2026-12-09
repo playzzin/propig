@@ -21,6 +21,7 @@ internal static partial class PcMiraBoxDevice
         var id = Str(action, "ActionID") ?? "";
         var settings = Field(action, "Settings");
         Command? command = null;
+        PcMiraBoxHotkey? hotkey = null;
         string? reason = null, webHost = null;
         string label;
         var valid = Str(action, "Controller") is null or "" or "Keypad" && id.Length <= 128 && uuid.Length <= 200;
@@ -67,12 +68,38 @@ internal static partial class PcMiraBoxDevice
         }
         else if (uuid.StartsWith(PcMiraBoxSpecial.GitHubPrefix, StringComparison.Ordinal)) label = "GitHub";
         else if (uuid.StartsWith(PcMiraBoxSpecial.CodexPrefix, StringComparison.Ordinal)) label = "Codex";
-        else if (uuid == "com.hotspot.streamdock.system.hotkey") label = "단축키";
+        else if (uuid == "com.hotspot.streamdock.system.hotkey")
+        {
+            label = "단축키";
+            if (ownedLocal && valid && id.Length > 0) hotkey = PcMiraBoxHotkey.Read(settings);
+        }
         else label = "동작";
         if (!valid) command = null;
-        return new(index, label, id, uuid, command) { WebHost = webHost,
+        return new(index, label, id, uuid, command) { WebHost = webHost, Hotkey = hotkey,
             Special = ownedLocal && valid && id.Length > 0 ? PcMiraBoxSpecial.Recognize(uuid) : null,
-            UnavailableReason = local && command == null ? reason ?? "physical-only" : null };
+            UnavailableReason = local && command == null && hotkey == null ? reason ?? "physical-only" : null };
+    }
+
+    private static Key KnobBinding(int index, JsonElement action, bool ownedLocal)
+    {
+        var uuid = Str(action, "UUID") ?? "";
+        var id = Str(action, "ActionID") ?? "";
+        var settings = Field(action, "Settings");
+        var knob = MiraBoxKnob.None;
+        if (ownedLocal && id.Length is > 0 and <= 128 && Str(action, "Controller") == "Knob")
+        {
+            knob = uuid switch
+            {
+                "com.hotspot.streamdock.profile.rotate" when
+                    Str(settings, "DeviceUUID") == "" && Str(settings, "ProfileUUID") == "" => MiraBoxKnob.Scene,
+                "com.hotspot.streamdock.system.volume" when
+                    Field(settings, "actionIdx") is { ValueKind: JsonValueKind.Number } value &&
+                    value.TryGetInt32(out var actionIndex) && actionIndex == 0 => MiraBoxKnob.Volume,
+                _ => MiraBoxKnob.None
+            };
+        }
+        return new(index, "노브", id, uuid, null) { Knob = knob,
+            UnavailableReason = knob == MiraBoxKnob.None ? "physical-only" : null };
     }
 
     private static string? LocalPath(string? text)

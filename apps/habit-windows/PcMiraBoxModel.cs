@@ -1,10 +1,12 @@
 namespace ProPig.Habits;
 
 internal enum MiraBoxFamily { XL, N4 }
+internal enum MiraBoxKnob { None, Scene, Volume }
 
 internal static class PcMiraBoxModel
 {
     internal const int N4Keys = 10, N4Knobs = 4;
+    internal static string WidgetName(MiraBoxFamily family) => family == MiraBoxFamily.N4 ? "그뚠n4" : "그뚠xl";
     internal static bool IsDeck(DesktopSurface? surface) => surface is DesktopSurface.MiraBox or DesktopSurface.MiraBoxN4;
     internal static MiraBoxFamily ForSurface(DesktopSurface surface) =>
         surface == DesktopSurface.MiraBoxN4 ? MiraBoxFamily.N4 : MiraBoxFamily.XL;
@@ -21,7 +23,7 @@ internal static class PcMiraBoxModel
     };
 
     // N4 counts upward from the knobs: row 2 is the upper LCD row, row 1 is the lower one.
-    // Row 0 remains hardware-only even for actions with a blank Controller.
+    // Row 0 is reserved for knobs, whose assigned action is checked separately from LCD keys.
     internal static int Slot(MiraBoxFamily family, int x, int y) => family switch
     {
         MiraBoxFamily.XL when x is >= 0 and < 8 && y is >= 0 and < 4 => y * 8 + x,
