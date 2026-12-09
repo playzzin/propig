@@ -263,6 +263,8 @@ internal sealed partial class GeuttunDeckView
     private UIElement XLFace(int slot, GeuttunDeckKey? key, SolidColorBrush? color)
     {
         liveFaces.Remove(slot);
+        if (slot == 0) PreparePageBackground();
+        ApplyBackgroundTile(slot, key);
         var grid = new Grid { ClipToBounds = true, Margin = new Thickness(keySize == 0 ? 0 : 1) };
         var ink = color == null ? null : GeuttunDeckEditor.OnColor(color);
         var small = keySize < 2;

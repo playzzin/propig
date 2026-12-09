@@ -302,6 +302,7 @@ internal sealed partial class GeuttunDeckStore
         foreach (var page in pages)
         {
             if (page is null || !ValidId(page.Id) || !ids.Add(page.Id) || !ValidName(page.Name) ||
+                page.Background != null && !ValidBackground(page.Background) ||
                 page.Keys == null || page.Keys.Count > Capacity ||
                 page.Keys.Any(pair => pair.Key < 0 || pair.Key >= Capacity || !ValidKey(pair.Value)))
                 throw new InvalidDataException("덱의 페이지 또는 키 설정을 읽을 수 없습니다.");

@@ -339,6 +339,7 @@ internal sealed partial class GeuttunDeckView : UserControl
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
                 ChangeLayout(() => store.RemovePage(page.Id), "✓ 페이지를 삭제했습니다.");
         }, state.Pages.Count > 1);
+        AddPageBackgroundItems(menu, owner, page);
         menu.IsOpen = true;
     }
 
