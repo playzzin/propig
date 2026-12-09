@@ -114,8 +114,9 @@ internal static class GeuttunDeckCatalogDragChecks
                     AutomationProperties.GetItemStatus(target) == (hint == "occupied" ? "놓으면 교체 확인" : "여기에 놓아 등록"),
                     "The catalog exposes the exact drop hint and item status.");
                 Check(RaiseDrag(target, wire, DragDrop.PreviewDropEvent, DragDropEffects.Copy) == DragDropEffects.Copy &&
-                    GeuttunDeckView.GetDropHint(target) == null && AutomationProperties.GetItemStatus(target) == "",
-                    "A handled drop clears its hint.");
+                    GeuttunDeckView.GetDropHint(target) == null && AutomationProperties.GetItemStatus(target) is var status &&
+                    (status == "" || status.StartsWith("선택됨", StringComparison.Ordinal)),
+                    "A handled drop clears its hint and leaves only the key's selection status.");
                 Pump();
                 Check(prompts == before && !confirmation.IsVisible, "Drafts and replacement UI wait for OLE to return.");
                 beforeOleReturns?.Invoke();

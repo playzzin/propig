@@ -6,7 +6,7 @@ namespace ProPig.Habits;
 
 internal sealed partial class GeuttunDeckView
 {
-    private sealed record BatchPrompt(Confirmation Pending, string Success);
+    private sealed record BatchPrompt(Confirmation Pending, bool HasChanges);
     private BatchPrompt? batchPrompt;
 
     private void ConfigureMultiInspector()
@@ -54,7 +54,7 @@ internal sealed partial class GeuttunDeckView
         }
         var count = changes.Length;
         var message = occupied == count ? $"키 {count}개를 비울까요?" : $"선택한 키 {count}개 중 등록된 키 {occupied}개를 비울까요?";
-        ShowBatchPrompt(at, changes, message, count, $"✓ 키 {count}개를 비웠습니다.", clear: true);
+        ShowBatchPrompt(at, changes, message, count, $"✓ 키 {count}개를 비웠습니다.", clear: true, label: $"키 {count}개 비우기");
     }
 
     private void ApplySelectionColor()
@@ -73,15 +73,22 @@ internal sealed partial class GeuttunDeckView
             return new GeuttunDeckSlotChange(slot, key, key == null ? null : key with { Color = color });
         }).ToArray();
         if (changes.All(change => change.Expected == change.Value)) return;
-        CommitSelectionBatch(at, changes, $"✓ 키 {changes.Count(change => change.Value != null)}개의 색상을 적용했습니다.", restoring: false);
+        var colored = changes.Count(change => change.Value != null);
+        CommitSelectionBatch(at, changes, $"✓ 키 {colored}개의 색상을 적용했습니다.", restoring: false, label: $"키 {colored}개 색 변경");
     }
 
-    private void ShowBatchPrompt(RegisterAt at, GeuttunDeckSlotChange[] changes, string message, int count, string success, bool clear = false)
+    private void ShowBatchPrompt(RegisterAt at, GeuttunDeckSlotChange[] changes, string message, int count, string success, bool clear = false,
+        string? label = null)
     {
         var canAccept = changes.Length > 0;
-        var pending = new Confirmation(at, changes, ExistingBinding: !clear);
+        // Either Replace handler may run first; both apply through the shared confirmation and reset the buttons.
+        var pending = new Confirmation(at, () =>
+        {
+            ResetBatchPrompt();
+            if (changes.Length > 0 && SameRegistration(at) && editing) CommitSelectionBatch(at, changes, success, restoring: !clear, label);
+        });
         confirmation = pending;
-        batchPrompt = new(pending, success);
+        batchPrompt = new(pending, changes.Length > 0);
         ReplacementText.Text = message;
         AutomationProperties.SetName(ReplacementText, message);
         KeepKey.Content = canAccept ? "취소" : "닫기";
@@ -111,22 +118,18 @@ internal sealed partial class GeuttunDeckView
         var pending = batch.Pending;
         HideConfirmation();
         ResetBatchPrompt();
-        if (!SameRegistration(pending.At) || !editing) return true;
-        if (pending.Changes.Length > 0)
-        {
-            if (accept) CommitSelectionBatch(pending.At, pending.Changes, batch.Success, pending.ExistingBinding);
-            else Say("기존 키를 유지했습니다.");
-        }
+        if (accept) pending.Apply();
+        else if (batch.HasChanges && SameRegistration(pending.At) && editing) Say("기존 키를 유지했습니다.");
         if (IsLoaded && current()) buttons[pending.At.Slot].Focus();
         return true;
     }
 
-    private void CommitSelectionBatch(RegisterAt at, GeuttunDeckSlotChange[] changes, string message, bool restoring)
+    private void CommitSelectionBatch(RegisterAt at, GeuttunDeckSlotChange[] changes, string message, bool restoring, string? label = null)
     {
         if (!editing || !SameRegistration(at)) return;
         try
         {
-            state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring, at.Kind);
+            state = store.ApplySlotChanges(at.Profile, at.Page, changes, restoring, at.Kind, label);
             Display();
             Say(message);
         }

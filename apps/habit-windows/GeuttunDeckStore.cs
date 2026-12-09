@@ -175,7 +175,7 @@ internal sealed partial class GeuttunDeckStore
     }
 
     internal GeuttunDeckState ApplySlotChanges(string profileId, string pageId, IReadOnlyList<GeuttunDeckSlotChange> changes,
-        bool restoring = false, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Edit)
+        bool restoring = false, GeuttunDeckBatchKind kind = GeuttunDeckBatchKind.Edit, string? label = null)
     {
         if (changes.Count == 0 || changes.Count > Capacity || changes.Select(c => c.Slot).Distinct().Count() != changes.Count)
             throw new ArgumentException("등록할 키 위치를 다시 선택해 주세요.");
@@ -187,7 +187,8 @@ internal sealed partial class GeuttunDeckStore
             if (changes.Any(c => keys.GetValueOrDefault(c.Slot) != c.Expected)) throw new InvalidOperationException(Changed);
             // WidgetSettingsFile writes only after the entire update and its schema validation succeed.
             foreach (var change in changes) WriteSlot(state, keys, change.Slot, change.Expected, change.Value, restoring);
-            return BatchLabel(kind, changes, keys);
+            // A selection batch names what the user asked for, even when some keys were already equal.
+            return label ?? BatchLabel(kind, changes, keys);
         }, registration: kind is GeuttunDeckBatchKind.Registration or GeuttunDeckBatchKind.Paste);
     }
 

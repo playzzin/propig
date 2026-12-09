@@ -102,7 +102,8 @@ internal sealed partial class GeuttunDeckView
         }).ToArray();
         var occupied = changes.Count(change => change.Expected != null);
         var success = $"✓ 키 {count}개를 붙여넣었습니다.";
-        if (occupied == 0) CommitSelectionBatch(at, changes, success, restoring: true);
-        else ShowBatchPrompt(at, changes, $"키 {count}개를 붙여넣을까요? 기존 키 {occupied}개를 교체합니다.", count, success);
+        var label = $"키 {count}개 붙여넣기";
+        if (occupied == 0) CommitSelectionBatch(at, changes, success, restoring: true, label);
+        else ShowBatchPrompt(at, changes, $"키 {count}개를 붙여넣을까요? 기존 키 {occupied}개를 교체합니다.", count, success, label: label);
     }
 }

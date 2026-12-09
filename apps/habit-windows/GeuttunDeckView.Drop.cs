@@ -472,7 +472,12 @@ internal sealed partial class GeuttunDeckView
 
     private static bool RegistrationError(Exception error) => ExpectedError(error) || error is ExternalException or System.Security.SecurityException;
 
-    private void HideConfirmation() { confirmation = null; RegistrationPrompt.Visibility = Visibility.Collapsed; }
+    private void HideConfirmation()
+    {
+        confirmation = null;
+        RegistrationPrompt.Visibility = Visibility.Collapsed;
+        ResetBatchPrompt(); // A multi-key prompt renames the buttons; every way out restores them.
+    }
     private void CancelConfirmation()
     {
         var at = confirmation?.At;

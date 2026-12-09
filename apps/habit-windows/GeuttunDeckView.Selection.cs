@@ -13,9 +13,11 @@ internal sealed partial class GeuttunDeckView
 
     private sealed class SlotButton : Button
     {
-        // Drop feedback also sets ItemStatus. Keep selection available throughout a drag.
+        // Drop feedback also sets ItemStatus. While something is dragged over the key its drop hint is
+        // announced; afterwards the selection status comes back.
         static SlotButton() => AutomationProperties.ItemStatusProperty.OverrideMetadata(typeof(SlotButton),
-            new FrameworkPropertyMetadata("", null, (element, value) => ((SlotButton)element).selectionStatus ?? value));
+            new FrameworkPropertyMetadata("", null, (element, value) =>
+                GetDropHint(element) != null ? value : ((SlotButton)element).selectionStatus ?? value));
 
         private string? selectionStatus;
 

@@ -169,6 +169,7 @@ internal static partial class GeuttunDeckEditor
                 saved: () => { anySaved = true; window.DialogResult = true; },
                 advance: slot.Next == null ? null : Advance,
                 cancel: () => window.DialogResult = false);
+            GeuttunDeckView.ConnectCatalogEditor(window, slot, form);
             window.Content = form.Content;
             if (window.IsLoaded) window.Dispatcher.BeginInvoke(form.FocusName, System.Windows.Threading.DispatcherPriority.Loaded);
             else form.NameField.Loaded += (_, _) => form.FocusName();
