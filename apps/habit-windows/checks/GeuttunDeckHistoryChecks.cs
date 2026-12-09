@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -23,8 +24,10 @@ internal static class GeuttunDeckHistoryChecks
             CheckRoundTrip(root.FullName);
             CheckExternalChange(root.FullName);
             CheckIsolation(root.FullName);
+            CheckForgottenSessions(root.FullName);
             CheckRotation(root.FullName);
             CheckRestore(root.FullName);
+            CheckProfileRestore(root.FullName);
             CheckSnapshotFailure(root.FullName);
         }
         finally { root.Delete(recursive: true); }
@@ -96,12 +99,16 @@ internal static class GeuttunDeckHistoryChecks
         Seed(store);
         store.SetKey("home", 10, Web("첫 편집"));
         store.SetKey("home", 11, Web("최근 편집"));
-        Need(store.ApplyHistory(redo: false) != null, "Prepare both undo and redo entries.");
+        var visible = store.ApplyHistory(redo: false)!.Value.State;
+        Need(store.HistoryLabel(visible) != null && store.HistoryLabel(visible, redo: true) != null,
+            "Prepare both undo and redo entries.");
 
         // Use the file writer without the layout history, as a separate process would.
         var external = new WidgetSettingsFile<GeuttunDeckState>(store.FilePath);
         external.ReadOrUpdate(store.Model.Defaults, state => state.Pages.Single(page => page.Id == "tools").Keys[20] = Web("외부 변경"));
         var modified = File.ReadAllBytes(store.FilePath);
+        Need(store.HistoryLabel(visible) == null && store.HistoryLabel(visible, redo: true) == null,
+            "A changed file stops advertising undo and redo even if the visible profile ID is unchanged.");
         ExpectStale(() => store.ApplyHistory(redo: false));
         SameFile(store, modified, "Undo cannot overwrite an external edit, including one on another page.");
         Need(store.ApplyHistory(redo: false) == null && store.ApplyHistory(redo: true) == null, "Stale history is discarded in both directions.");
@@ -112,6 +119,16 @@ internal static class GeuttunDeckHistoryChecks
         modified = File.ReadAllBytes(store.FilePath);
         ExpectStale(() => store.ApplyHistory(redo: true));
         SameFile(store, modified, "Redo detects external writes even when the parsed keys are unchanged.");
+
+        var edited = store.SetKey("home", 13, Web("Before"));
+        var writeTime = File.GetLastWriteTimeUtc(store.FilePath);
+        var text = File.ReadAllText(store.FilePath);
+        var replacement = text.Replace("\"Before\"", "\"After!\"", StringComparison.Ordinal);
+        Need(replacement != text && replacement.Length == text.Length, "Prepare an edit without changing the file length.");
+        File.WriteAllText(store.FilePath, replacement);
+        File.SetLastWriteTimeUtc(store.FilePath, writeTime);
+        Need(store.HistoryLabel(edited) == null, "The file identity detects an edit that preserves length and write time.");
+        ExpectStale(() => store.ApplyHistory(redo: false));
 
         store.SetKey("home", 13, Web("추가 편집"));
         File.WriteAllText(store.FilePath, "{");
@@ -155,6 +172,45 @@ internal static class GeuttunDeckHistoryChecks
         Console.WriteLine("PASS XL history account/profile isolation, same-session reopen and navigation exclusion.");
     }
 
+    private static void CheckForgottenSessions(string root)
+    {
+        var clock = new TestClock();
+        var store = Store(root, "forgotten-session", clock);
+        Seed(store);
+        store.SetKey("home", 10, Web("로그아웃 전"));
+        store.SetKey("home", 11, Web("다시 실행할 키"));
+        var visible = store.ApplyHistory(redo: false)!.Value.State;
+        var reopened = Store(root, "forgotten-session", clock);
+        Need(reopened.HistoryLabel(visible) != null && reopened.HistoryLabel(visible, redo: true) != null &&
+            store.ListSnapshots().Count == 1, "The account has undo, redo and a session snapshot.");
+
+        var other = Store(root, "unforgotten-session", clock);
+        Seed(other);
+        var otherVisible = other.SetKey("home", 10, Web("다른 계정"));
+        var samePath = Path.Combine(Path.GetDirectoryName(store.FilePath)!, ".", Path.GetFileName(store.FilePath));
+        GeuttunDeckHistory.Forget(samePath);
+        GeuttunDeckSnapshots.Forget(samePath);
+        Need(store.HistoryLabel(visible) == null && reopened.HistoryLabel(visible, redo: true) == null &&
+            reopened.ApplyHistory(redo: false) == null && store.ApplyHistory(redo: true) == null,
+            "Forgetting clears undo and redo for existing and reopened stores on the same path.");
+        Need(other.HistoryLabel(otherVisible) != null, "Forgetting one account leaves another account's history available.");
+
+        reopened.SelectPage("tools");
+        other.SelectPage("tools");
+        Need(store.ListSnapshots().Count == 2 && other.ListSnapshots().Count == 1,
+            "The next write takes a fresh snapshot only for the forgotten account.");
+
+        var beforeDeletion = store.SetKey("home", 12, Web("삭제 전"));
+        Need(store.HistoryLabel(beforeDeletion) != null, "New edits can be undone after sign-in.");
+        File.Delete(store.FilePath);
+        Need(store.HistoryLabel(beforeDeletion) == null, "A deleted file has no available history.");
+        var recreated = Seed(store);
+        Need(store.ActiveProfile(recreated) == store.ActiveProfile(beforeDeletion) && store.HistoryLabel(recreated) == null,
+            "Recreating defaults under the same profile ID keeps undo unavailable.");
+        ExpectStale(() => store.ApplyHistory(redo: false));
+        Console.WriteLine("PASS XL history forgets undo and redo, hides deleted or recreated files, and resets first-write snapshots per account.");
+    }
+
     private static void CheckRotation(string root)
     {
         var clock = new TestClock();
@@ -191,6 +247,51 @@ internal static class GeuttunDeckHistoryChecks
         other.SelectPage("tools");
         Need(other.ListSnapshots().Count == 1, "Even a page turn backs up a preexisting file before the session's first write.");
         Console.WriteLine("PASS XL automatic snapshots copy before writing, throttle hourly, isolate accounts and retain the latest 20.");
+
+        var copies = new GeuttunDeckSnapshots(store.FilePath, clock);
+        var ordered = copies.Dates();
+        var oldest = ordered[^1];
+        var nextOldest = ordered[^2];
+        clock.Advance(TimeSpan.FromHours(1));
+        clock.ChangeWallTime(TimeSpan.FromDays(-3));
+        var rollbackTime = clock.GetUtcNow();
+        using (copies.Open(oldest))
+        {
+            store.SetKey("home", 10, Web("시계 변경 뒤 저장"));
+            var afterRollback = copies.Dates();
+            Need(afterRollback.Length == 21 && afterRollback[0] == rollbackTime && afterRollback[^1] == oldest &&
+                !store.TakeSnapshotWarning(), "A backwards clock preserves the newest write and a locked old snapshot without a warning.");
+        }
+
+        clock.Advance(TimeSpan.FromHours(1));
+        var oldTemp = Path.Combine(folder, "orphan.tmp");
+        var freshTemp = Path.Combine(folder, "fresh.tmp");
+        var busyTemp = Path.Combine(folder, "busy.tmp");
+        foreach (var temp in new[] { oldTemp, freshTemp, busyTemp })
+        {
+            File.WriteAllText(temp, "fixture");
+            File.SetLastWriteTimeUtc(temp, clock.GetUtcNow().UtcDateTime.AddMinutes(temp == freshTemp ? -1 : -6));
+        }
+
+        using (copies.Open(nextOldest))
+        using (File.OpenRead(busyTemp))
+        {
+            store.SetKey("home", 10, Web("회전 재시도"));
+            var afterRetry = copies.Dates();
+            Need(afterRetry.Length == 21 && afterRetry[0] == clock.GetUtcNow() && afterRetry[1] == rollbackTime &&
+                afterRetry.Contains(nextOldest) && !afterRetry.Contains(oldest),
+                "Rotation continues deleting older snapshots after a locked file and preserves both post-rollback copies.");
+            Need(!File.Exists(oldTemp) && File.Exists(freshTemp) && File.Exists(busyTemp) && !store.TakeSnapshotWarning(),
+                "Rotation clears old temp copies, preserves fresh and busy copies, and emits no warning for delete failures.");
+        }
+
+        clock.Advance(TimeSpan.FromHours(1));
+        store.SetKey("home", 10, Web("잠금 해제 뒤 저장"));
+        var final = copies.Dates();
+        Need(final.Length == 20 && final[0] == clock.GetUtcNow() && final.Contains(rollbackTime) &&
+            !final.Contains(nextOldest) && !File.Exists(busyTemp) && !File.Exists(freshTemp),
+            "A later rotation retries deferred deletes and returns to the twenty newest backups.");
+        Console.WriteLine("PASS XL rotation survives a backwards clock, retries locked deletions, and removes only aged temporary copies.");
     }
 
     private static void CheckRestore(string root)
@@ -223,6 +324,59 @@ internal static class GeuttunDeckHistoryChecks
             store.ApplyHistory(redo: false) == null,
             "The restored layout keeps its internal page links and has its own empty edit history.");
         Console.WriteLine("PASS XL snapshot restores a new profile, remaps page links and preserves existing profile bytes.");
+    }
+
+    private static void CheckProfileRestore(string root)
+    {
+        var clock = new TestClock();
+        var store = Store(root, "profile-recovery", clock);
+        var activeId = store.ActiveProfile(Seed(store));
+        var archive = store.AddProfile("비활성 원본");
+        var archiveId = store.ActiveProfile(archive);
+        var key = Web("비활성 프로필 키");
+        store.SetKey(archive.ActivePageId, 0, key);
+        var damagedId = store.ActiveProfile(store.AddProfile("손상 대상"));
+        store.SelectProfile(activeId);
+        clock.Advance(TimeSpan.FromHours(1));
+        var stamp = clock.GetUtcNow();
+        var live = store.SetKey("home", 10, Web("현재 배치"));
+
+        string path;
+        using (var stream = new GeuttunDeckSnapshots(store.FilePath, clock).Open(stamp)) path = stream.Name;
+        var saved = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var damaged = saved["Profiles"]!.AsArray().Single(profile => profile!["Id"]!.GetValue<string>() == damagedId)!;
+        damaged["Pages"] = "invalid page payload";
+        File.WriteAllText(path, saved.ToJsonString());
+
+        var choices = store.DescribeSnapshot(stamp);
+        var active = store.ListSnapshots().Single(snapshot => snapshot.SavedAt == stamp);
+        Need(active is { IsActive: true } && active.ProfileId == activeId &&
+            choices.Count == 2 && choices.Contains(active) &&
+            choices.Single(profile => profile.ProfileId == archiveId) is { IsActive: false, PageCount: 1, KeyCount: 1 },
+            "An invalid profile payload leaves active and inactive previews available.");
+        var liveBytes = File.ReadAllBytes(store.FilePath);
+        try
+        {
+            store.RestoreSnapshot(active, damagedId);
+            throw new InvalidOperationException("A damaged profile must be refused.");
+        }
+        catch (InvalidOperationException error) when (error.Message.Contains("배치 백업이 바뀌었습니다")) { }
+        SameFile(store, liveBytes, "Refusing an invalid restore leaves the current file byte-identical.");
+
+        var restored = store.RestoreSnapshot(active, archiveId);
+        Need(restored.Pages[0].Id != archive.ActivePageId && restored.Pages[0].Keys[0] == key &&
+            ProfileBytes(restored, activeId).AsSpan().SequenceEqual(ProfileBytes(live, activeId)),
+            "Selecting an inactive snapshot profile copies its keys and preserves the live active profile.");
+
+        saved["Pages"] = new JsonArray();
+        File.WriteAllText(path, saved.ToJsonString());
+        var available = store.DescribeSnapshot(stamp).Single();
+        Need(available.ProfileId == archiveId && store.ListSnapshots().All(snapshot => snapshot.SavedAt != stamp) &&
+            store.ListSnapshots(includeInactiveProfiles: true).Single(snapshot => snapshot.SavedAt == stamp) == available,
+            "An invalid active profile does not prevent listing an intact inactive profile from the same backup.");
+        var recovered = store.RestoreSnapshot(available, available.ProfileId);
+        Need(recovered.Pages[0].Keys[0] == key, "An intact inactive profile can be restored even if the active one is damaged.");
+        Console.WriteLine("PASS XL snapshot profiles validate independently and recover inactive layouts even when the active profile is damaged.");
     }
 
     private static void CheckSnapshotFailure(string root)
@@ -390,10 +544,16 @@ internal static class GeuttunDeckHistoryChecks
     private sealed class TestClock : TimeProvider
     {
         private DateTimeOffset now = new(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        private long timestamp;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => now.UtcTicks;
+        public override long GetTimestamp() => timestamp;
         public override DateTimeOffset GetUtcNow() => now;
-        internal void Advance(TimeSpan elapsed) => now += elapsed;
+        internal void Advance(TimeSpan elapsed)
+        {
+            now += elapsed;
+            timestamp += elapsed.Ticks;
+        }
+        internal void ChangeWallTime(TimeSpan change) => now += change;
     }
 
     private static GeuttunDeckStore Store(string root, string account, TimeProvider? clock = null) =>
