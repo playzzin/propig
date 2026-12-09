@@ -110,12 +110,23 @@ internal sealed partial class HabitApp
     }
 
     private bool externalDockAction;
+    private readonly List<string> pendingDecks = [];
+
+    internal void QueueStartupPanel(string? id)
+    {
+        if (id == null) return;
+        if (WidgetEntry.ById(id) is { } entry && GeuttunDeckRoutes.IsDeck(entry.Surface))
+        {
+            if (!pendingDecks.Contains(entry.Id)) pendingDecks.Add(entry.Id);
+        }
+        else pendingPanel = id;
+    }
 
     internal async void ActivatePanel(string id)
     {
         if (id == "main") { ShowManager(); return; }
         if (id == WidgetEntry.RetiredBucketId) return;
-        if (!SessionRestored) { pendingPanel = id; ShowMain(); return; }
+        if (!SessionRestored) { QueueStartupPanel(id); ShowMain(); return; }
         var settingsEntry = PcWidgetWindows.SettingsEntry(id);
         if ((settingsEntry ?? WidgetEntry.ById(id)) is { } entry && entry.CanOpen(firebase.Uid))
         {
@@ -272,7 +283,10 @@ internal sealed partial class HabitApp
         foreach (var memo in savedLayout.MemosToRestore(firebase.Uid).ToArray())
             OpenDesktopWidget(DesktopSurface.Memo, "메모", activate: false, restore: true, memo: memo);
         manager.Refresh();
-        if (pendingPanel is string id) ActivatePanel(id);
+        var requested = pendingPanel;
+        foreach (var id in pendingDecks.ToArray()) ActivatePanel(id);
+        pendingDecks.Clear();
+        if (requested != null) ActivatePanel(requested);
     }
 
     private void SuspendAccountWidgets()

@@ -62,6 +62,13 @@ internal static partial class WidgetSessionChecks
                 var sessionRequests = 0;
                 var controller = new HabitApp(directory, (_, _) =>
                 { sessionRequests++; throw new InvalidOperationException("Local decks cannot request a web session."); });
+                if (!restore)
+                {
+                    // Both shortcuts can be clicked while the first launch is still restoring its session.
+                    controller.QueueStartupPanel("mirabox");
+                    controller.QueueStartupPanel("geuttun-xl");
+                    controller.QueueStartupPanel("geuttun-n4");
+                }
                 controller.Attach(app, startup: true);
                 app.Startup += (_, _) => app.Dispatcher.InvokeAsync(async () =>
                 {
@@ -118,12 +125,6 @@ internal static partial class WidgetSessionChecks
             Check(Selected(view) == "홈" && !pages.Items.OfType<ComboBoxItem>().Any(p => Equals(p.Content, pageName)) &&
                 ns.Read().Pages.All(p => p.Name != pageName) && !File.Exists(ns.FilePath),
                 "Editing XL must not change the default N4 window or write its independent file.");
-        }
-        if (!restore)
-        {
-            Check(WindowFor("geuttun-xl") == null && WindowFor("geuttun-n4") == null, "A new guest profile cannot already have a deck window.");
-            controller.ActivatePanel("geuttun-xl");
-            controller.ActivatePanel("geuttun-n4");
         }
         await WaitFor(() => WindowFor("geuttun-xl") is { IsVisible: true } && WindowFor("geuttun-n4") is { IsVisible: true },
             restore ? "Both decks must reopen at app startup without manual activation." : "Both product activation routes must open in guest mode.");

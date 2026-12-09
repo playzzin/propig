@@ -166,7 +166,8 @@ internal sealed partial class HabitApp
         {
             Source = new Uri("pack://application:,,,/HabitTheme.xaml", UriKind.Absolute)
         });
-        var controller = new HabitApp(FirebaseHabits.AppDirectory) { pendingPanel = panel };
+        var controller = new HabitApp(FirebaseHabits.AppDirectory);
+        controller.QueueStartupPanel(panel);
         controller.Attach(app, startup);
         activation.Listen(app.Dispatcher, controller.ActivatePanel);
         app.Run();
