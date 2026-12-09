@@ -48,7 +48,7 @@ internal sealed partial class HabitApp
             // The account store is read only while its sync is running; the deck never starts or stops sync.
             var store = uid == null ? new TodoStore(directory, null)
                 : accountTodoSync is { } sync && sync.Store.Uid == uid ? sync.Store : null;
-            if (store == null) return null;
+            if (store is not { Exists: true }) return null;
             var journal = store.Read();
             if (journal.Revoked || !Owner()) return null;
             var key = DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
