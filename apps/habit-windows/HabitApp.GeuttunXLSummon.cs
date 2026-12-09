@@ -20,6 +20,7 @@ internal sealed partial class HabitApp
     {
         internal ProPigWindow Window { get; } = window;
         internal bool Opened { get; } = opened;
+        internal GeuttunDeckView? Deck;
         internal WidgetGeometry? Home;
         internal bool WasVisible, WasMinimized, WasMaximized, WasCollapsed, WasGroupHidden, WasFolded;
         internal Rect Placed;
@@ -56,8 +57,11 @@ internal sealed partial class HabitApp
         if (exiting || suspendingWidgets || applyingSavedLayout || !SessionRestored || editingLayout || ActiveCleanupPending()) return;
         if (xlSummon is { } active)
         {
-            // An editor draft, key edit mode or a key's confirmation keeps the visit. Bring it forward instead of closing it.
-            if (HoldsDraft(active.Window) || DeckView(active.Window)?.IsEditing == true) { RevealStartWindow(active.Window); return; }
+            if (HoldsDraft(active.Window) || active.Deck is { IsEditing: true } or { IsSequenceRunning: true })
+            {
+                RevealStartWindow(active.Window);
+                return;
+            }
             var wasFront = active.Window.IsVisible && active.Window.IsActive;
             EndXLSummon(restore: true);
             if (wasFront) return;
@@ -99,6 +103,8 @@ internal sealed partial class HabitApp
             summon.Placed = ProPigWindow.WidgetScreenBounds(window);
         }
         finally { summon.Moving = false; }
+        summon.Deck = DeckView(window);
+        if (summon.Deck is { } deck) deck.SequenceFinished += SummonSequenceFinished;
         window.Deactivated += SummonDeactivated;
         window.KeyDown += SummonKeyDown;
         window.Closed += SummonClosed;
@@ -180,12 +186,22 @@ internal sealed partial class HabitApp
 
     private void SummonDeactivated(object? sender, EventArgs e)
     {
-        if (sender is not ProPigWindow window || !IsSummoned(window)) return;
-        // Owned editors and key confirmations take focus from the XL. Keep the visit while they are in use.
+        if (xlSummon is { } summon && sender == summon.Window) DismissSummonWhenReady(summon, sequenceFinished: false);
+    }
+
+    private void SummonSequenceFinished(object? sender, EventArgs e)
+    {
+        if (xlSummon is { } summon && sender == summon.Deck) DismissSummonWhenReady(summon, sequenceFinished: true);
+    }
+
+    private void DismissSummonWhenReady(XLSummon summon, bool sequenceFinished)
+    {
+        var window = summon.Window;
         window.Dispatcher.BeginInvoke(() =>
         {
-            // Key edit mode (for example the second click of a key swap) also keeps the visit.
-            if (!IsSummoned(window) || window.IsActive || HoldsDraft(window) || DeckView(window)?.IsEditing == true) return;
+            // A sequence may activate another app. Keep the visit until its last step has finished.
+            if (xlSummon != summon || summon.Ending || !sequenceFinished && window.IsActive ||
+                summon.Deck is { IsEditing: true } or { IsSequenceRunning: true } || HoldsDraft(window)) return;
             EndXLSummon(restore: true);
         }, System.Windows.Threading.DispatcherPriority.Input);
     }
@@ -193,7 +209,7 @@ internal sealed partial class HabitApp
     private void SummonKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled || e.Key != Key.Escape || sender is not ProPigWindow window || !IsSummoned(window) || HoldsDraft(window) ||
-            DeckView(window)?.IsEditing == true) return;
+            xlSummon?.Deck is { IsEditing: true } or { IsXLDropDownOpen: true }) return;
         e.Handled = true;
         EndXLSummon(restore: true);
     }
@@ -205,6 +221,7 @@ internal sealed partial class HabitApp
 
     private void Detach(XLSummon summon)
     {
+        if (summon.Deck is { } deck) deck.SequenceFinished -= SummonSequenceFinished;
         summon.Window.Deactivated -= SummonDeactivated;
         summon.Window.KeyDown -= SummonKeyDown;
         summon.Window.Closed -= SummonClosed;

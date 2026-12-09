@@ -23,6 +23,7 @@ internal sealed partial class GeuttunDeckView
     private readonly Dictionary<int, (Tap Tap, CancellationTokenSource Timer)> pendingTaps = [];
     private PressContact? mousePress, spacePress;
     private int? enterPressSlot;
+    private PressSource? keyboardHold;
     private (TouchDevice Device, PressContact Contact)? touchPress;
 
     internal TimeProvider KeyClock { get; init; } = TimeProvider.System;
@@ -32,7 +33,7 @@ internal sealed partial class GeuttunDeckView
     [DllImport("user32.dll")]
     private static extern uint GetDoubleClickTime();
 
-    private bool CanPressKeys => IsLoaded && current() && !editing && !editorDialogOpen && !RegistrationInProgress;
+    private bool CanPressKeys => XLVisible && current() && !editing && !editorDialogOpen && !RegistrationInProgress;
 
     private PressSource? PressSourceAt(int slot) => CanPressKeys && state is { } layout && Page is { } page &&
         page.Keys.TryGetValue(slot, out var key) ? new(store.ActiveProfile(layout), page.Id, slot, key) : null;
@@ -46,9 +47,10 @@ internal sealed partial class GeuttunDeckView
 
     private void WirePressLogic(Button button, int slot)
     {
-        button.PreviewMouseLeftButtonDown += (_, _) =>
+        button.PreviewMouseLeftButtonDown += (_, e) =>
         {
             FinishContact(ref mousePress, activate: false);
+            if (!FlushOtherTaps(slot)) { e.Handled = true; return; }
             if (PressSourceAt(slot) is { } source && TrackContact(source, pointer: true))
                 mousePress = BeginContact(source, pointer: true);
         };
@@ -66,6 +68,7 @@ internal sealed partial class GeuttunDeckView
 
         button.PreviewTouchDown += (_, e) =>
         {
+            if (!FlushOtherTaps(slot)) { e.Handled = true; return; }
             if (PressSourceAt(slot) is not { } source || !TrackContact(source, pointer: true)) return;
             e.Handled = true;
             if (touchPress != null || !button.CaptureTouch(e.TouchDevice)) return;
@@ -97,15 +100,12 @@ internal sealed partial class GeuttunDeckView
         button.PreviewKeyUp += (_, e) =>
         {
             if (e.Key == Key.Space) ReleaseForClick(spacePress, slot, isMouse: false);
-            if (e.Key == Key.Enter && enterPressSlot == slot)
-            {
-                enterPressSlot = null;
-                e.Handled = true;
-            }
+            if (HandleSlotPressKeyUp(slot, e.Key, Keyboard.Modifiers)) e.Handled = true;
         };
         button.LostKeyboardFocus += (_, _) =>
         {
             if (enterPressSlot == slot) enterPressSlot = null;
+            if (keyboardHold?.Slot == slot) keyboardHold = null;
             if (spacePress is { Released: false } contact && contact.Source.Slot == slot)
                 FinishContact(ref spacePress, activate: false);
         };
@@ -118,14 +118,21 @@ internal sealed partial class GeuttunDeckView
     {
         // An Enter press handled on the source key remains handled if it turns the page under focus.
         if (key == Key.Enter && repeat && enterPressSlot == slot) return true;
-        if (key is not (Key.Enter or Key.Space) || PressSourceAt(slot) is not { } source) return false;
-        if (key == Key.Enter && modifiers == ModifierKeys.Shift && source.Key.Hold is { } hold)
+        if (key is not (Key.Enter or Key.Space) || !CanPressKeys) return false;
+        var shiftEnter = key == Key.Enter && modifiers == ModifierKeys.Shift;
+        if (!repeat && (modifiers == ModifierKeys.None || shiftEnter) && !FlushOtherTaps(slot))
+        {
+            if (key == Key.Enter) enterPressSlot = slot;
+            return true;
+        }
+        if (PressSourceAt(slot) is not { } source) return false;
+        if (shiftEnter && source.Key.Hold != null)
         {
             if (!repeat)
             {
                 enterPressSlot = slot;
+                keyboardHold = source;
                 RemovePendingTap(slot);
-                Activate(source, hold, "길게");
             }
             return true;
         }
@@ -144,6 +151,30 @@ internal sealed partial class GeuttunDeckView
             spacePress = BeginContact(source, pointer: false);
         }
         return false; // WPF presses the cap and raises Click when Space is released.
+    }
+
+    internal bool HandleSlotPressKeyUp(int slot, Key key, ModifierKeys modifiers)
+    {
+        var releasedEnter = key == Key.Enter && enterPressSlot == slot;
+        if (releasedEnter) enterPressSlot = null;
+        // A shortcut can move focus and rejects held modifiers. Wait for both keys in either release order.
+        if (keyboardHold is { } source && source.Slot == slot && enterPressSlot == null &&
+            modifiers == ModifierKeys.None && source.Key.Hold is { } hold)
+        {
+            keyboardHold = null;
+            Activate(source, hold, "길게");
+        }
+        return releasedEnter;
+    }
+
+    private bool FlushOtherTaps(int slot)
+    {
+        if (!CanPressKeys || pendingTaps.Count == 0) return true;
+        var generation = revision;
+        foreach (var other in pendingTaps.Keys.Where(index => index != slot).ToArray())
+            if (RemovePendingTap(other) is { } tap) Activate(tap.Source);
+        // The earlier tap can turn the page or open an editor before this press is handled.
+        return revision == generation && CanPressKeys;
     }
 
     private PressContact BeginContact(PressSource source, bool pointer)
@@ -257,15 +288,17 @@ internal sealed partial class GeuttunDeckView
     {
         if (!SamePressSource(source) || CancelSequenceFrom(source)) return;
         if (step == null && source.Key.Action == "none") EditSlot(source.Slot);
+        else if (launching) Say("! 다른 키를 실행하는 중입니다.", warning: true);
         else if (step == null && source.Key.Action == "sequence") _ = RunSequenceXL(source);
         else _ = RunXL(source, step, variant);
     }
 
     private void RefreshPressContext(bool unloading = false)
     {
+        var clearContacts = unloading || !XLVisible;
         void Invalidate(PressContact? contact)
         {
-            if (contact == null || !unloading && SamePressSource(contact.Source)) return;
+            if (contact == null || !clearContacts && SamePressSource(contact.Source)) return;
             contact.Consumed = true;
             contact.HoldTimer?.Cancel();
         }
@@ -273,7 +306,8 @@ internal sealed partial class GeuttunDeckView
         Invalidate(mousePress);
         Invalidate(spacePress);
         Invalidate(touchPress?.Contact);
-        if (unloading)
+        if (keyboardHold is { } hold && (clearContacts || !SamePressSource(hold))) keyboardHold = null;
+        if (clearContacts)
         {
             mousePress = spacePress = null;
             enterPressSlot = null;

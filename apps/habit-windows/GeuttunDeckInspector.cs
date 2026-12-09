@@ -85,11 +85,18 @@ internal sealed partial class GeuttunDeckView
     private bool ShowEditorDialog(Func<bool> show)
     {
         if (editorDialogOpen) return false;
+        var runningProgress = SequenceProgress;
         editorDialogOpen = true;
         RefreshPressContext();
         FitInspector();
         try { return show(); }
-        finally { editorDialogOpen = false; FitInspector(); }
+        finally
+        {
+            editorDialogOpen = false;
+            FitInspector();
+            if (runningProgress != null && Feedback.Text == SequenceCanceled && XLVisible && current())
+                Say(SequenceCanceled, warning: true);
+        }
     }
 
     private void SelectInspectorSlot(int index, string? initialAction = null, bool focusName = false)

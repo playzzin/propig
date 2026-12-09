@@ -30,6 +30,7 @@ internal static partial class GeuttunDeckEditor
         private readonly Dictionary<string, string> addresses = [];
         private GeuttunDeckShortcutField shortcut;
         private string lastAction = "";
+        private string? targetContext;
         private bool updating;
 
         internal ComboBox Choice { get; }
@@ -54,8 +55,9 @@ internal static partial class GeuttunDeckEditor
         internal event Action? Changed;
 
         internal ActionPicker(Window owner, Panel panel, IReadOnlyList<GeuttunDeckPage> pages,
-            string label, GeuttunDeckStep initial, TextBlock error, Style? chip, string? unset = null)
+            string label, GeuttunDeckStep initial, TextBlock error, Style? chip, string? unset = null, string? targetContext = null)
         {
+            this.targetContext = targetContext;
             Choice = ActionChoices(label, initial.Action, unset);
             panel.Children.Add(Choice);
             targetLabel = Label(panel, "위젯");
@@ -64,8 +66,9 @@ internal static partial class GeuttunDeckEditor
             page = Choices("이동할 페이지", pages.Select(p => (p.Id, p.Name)), initial.Target);
             audio = Choices("음소거 전환 대상", AudioTargets, initial.Target);
             shortcut = Shortcut(initial.Action == "hotkey" ? initial.Target : null);
-            foreach (var control in new FrameworkElement[] { widget, page, audio, address })
-                AutomationProperties.SetLabeledBy(control, targetLabel);
+            if (targetContext == null)
+                foreach (var control in new FrameworkElement[] { widget, page, audio, address })
+                    AutomationProperties.SetLabeledBy(control, targetLabel);
             addresses[initial.Action] = initial.Target;
 
             browse = Command("찾아보기…", () =>
@@ -148,6 +151,22 @@ internal static partial class GeuttunDeckEditor
                 if (lastAction != "web") targetPanel.Children.Add(browse);
             }
             targetPanel.Children.Add(control);
+            NameTarget(control);
+        }
+
+        internal void SetTargetContext(string context)
+        {
+            if (targetContext == context) return;
+            targetContext = context;
+            if (targetPanel.Children.Count > 0) NameTarget(targetPanel.Children[^1]);
+        }
+
+        private void NameTarget(UIElement control)
+        {
+            if (targetContext == null) return;
+            var target = lastAction == "app" ? "앱" : targetLabel.Text;
+            AutomationProperties.SetName(control, $"{targetContext} · {target}");
+            if (control is GeuttunDeckShortcutField chords) chords.SetAutomationContext(targetContext);
         }
 
         internal void ApplyPick(Pick pick)
@@ -266,7 +285,8 @@ internal static partial class GeuttunDeckEditor
             if (rows.Count >= GeuttunDeckSteps.MaxSteps) return;
             var panel = new StackPanel();
             var action = Label(panel, "단계 동작");
-            var picker = new ActionPicker(owner, panel, pages, "단계 동작", step, error, chip, unset: "동작 선택");
+            var picker = new ActionPicker(owner, panel, pages, "단계 동작", step, error, chip,
+                unset: "동작 선택", targetContext: $"{rows.Count + 1}단계");
             AutomationProperties.SetLabeledBy(picker.Choice, action);
             var wait = Label(panel, "");
             var delay = new Slider
@@ -307,7 +327,9 @@ internal static partial class GeuttunDeckEditor
             var kind = step.Action == "none" ? "동작 선택" : Kind(step.Action).Name;
             var target = StepName(step, pages);
             var description = step.Action == "none" || target == kind ? kind : $"{kind} · {target}";
-            row.Summary.Text = $"{rows.IndexOf(row) + 1}. {description} · {Seconds(step)}초";
+            var number = rows.IndexOf(row) + 1;
+            row.Picker.SetTargetContext($"{number}단계");
+            row.Summary.Text = $"{number}. {description} · {Seconds(step)}초";
             row.Item.ToolTip = row.Summary.Text;
             AutomationProperties.SetName(row.Item, row.Summary.Text);
         }

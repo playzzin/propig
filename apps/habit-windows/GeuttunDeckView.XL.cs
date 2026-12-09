@@ -30,6 +30,9 @@ internal sealed partial class GeuttunDeckView
         internal string? Progress { get; set; }
     }
     private SequenceRun? sequenceRun;
+    internal bool IsSequenceRunning => sequenceRun != null;
+    internal event EventHandler? SequenceFinished;
+
     private string? SequenceProgress => sequenceRun is { Cancel.IsCancellationRequested: false } run ? run.Progress : null;
     private int keySize = 1;
     private int wheelDelta;
@@ -37,6 +40,8 @@ internal sealed partial class GeuttunDeckView
     private bool choosingXL;
 
     internal int ActiveLiveTimerCount => liveSampler?.IsRunning == true ? 1 : 0;
+
+    internal bool IsXLDropDownOpen => Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen;
 
     private void ConfigureXL()
     {
@@ -69,7 +74,7 @@ internal sealed partial class GeuttunDeckView
         PreviewKeyDown += (_, e) =>
         {
             // Modal editors own their keys; open lists keep normal WPF selection semantics.
-            if (e.Handled || Pages.IsDropDownOpen || XlProfiles.IsDropDownOpen || MonitorChoices.IsDropDownOpen) return;
+            if (e.Handled || IsXLDropDownOpen) return;
             if (e.Key is not (Key.PageUp or Key.PageDown) || Keyboard.Modifiers is not (ModifierKeys.Control or ModifierKeys.None)) return;
             if (Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is ComboBox) return;
             if (state is not { Pages.Count: > 1 }) return;
@@ -130,7 +135,11 @@ internal sealed partial class GeuttunDeckView
     private void UpdateXLLiveActivity()
     {
         var visible = XLVisible;
-        if (!visible) ExtinguishKey();
+        if (!visible)
+        {
+            RefreshPressContext();
+            ExtinguishKey();
+        }
         if (liveSampler == null) return;
         if (visible && liveFaces.Count > 0 && current())
             liveSampler.Start(liveFaces.Values.Any(face => face.Target == "system"),
@@ -207,7 +216,7 @@ internal sealed partial class GeuttunDeckView
 
     private async Task RunXL(PressSource press, GeuttunDeckStep? step, string? variant)
     {
-        if (launching || !SamePressSource(press) || state == null) return;
+        if (state == null) return;
         var generation = revision;
         var key = press.Key;
         var action = step?.Action ?? key.Action;
@@ -257,19 +266,21 @@ internal sealed partial class GeuttunDeckView
         }
     }
 
-    private bool CancelSequenceFrom(PressSource source) => sequenceRun?.Source == source && CancelSequence(announce: true);
+    private bool CancelSequenceFrom(PressSource source)
+    {
+        if (sequenceRun?.Source != source) return false;
+        CancelSequence(announce: true);
+        return true;
+    }
 
     private bool CancelSequence(bool announce = false)
     {
-        if (sequenceRun is not { } run) return false;
-        if (!run.Cancel.IsCancellationRequested)
+        if (sequenceRun is not { Cancel.IsCancellationRequested: false } run) return false;
+        run.Cancel.Cancel();
+        if (announce)
         {
-            run.Cancel.Cancel();
-            if (announce)
-            {
-                ExtinguishKey();
-                Say(SequenceCanceled, warning: true);
-            }
+            ExtinguishKey();
+            Say(SequenceCanceled, warning: true);
         }
         return true;
     }
@@ -283,7 +294,7 @@ internal sealed partial class GeuttunDeckView
 
     private async Task RunSequenceXL(PressSource source)
     {
-        if (launching || !SamePressSource(source) || source.Key.Steps is not { Count: > 0 } steps) return;
+        if (source.Key.Steps is not { Count: > 0 } steps) return;
         using var cancel = new CancellationTokenSource();
         var run = new SequenceRun(source, cancel);
         sequenceRun = run;
@@ -333,9 +344,16 @@ internal sealed partial class GeuttunDeckView
             sequenceRun = null;
             launching = false;
             if (litKey == buttons[source.Slot] && GetKeyFeedback(litKey) == "busy") ExtinguishKey();
+            SequenceFinished?.Invoke(this, EventArgs.Empty);
         }
 
-        if (!CanPressKeys) return;
+        if (cancel.IsCancellationRequested) result = SequenceCanceled;
+        if (!CanPressKeys)
+        {
+            if (Feedback.Text == run.Progress)
+                Say(result, warning: result.StartsWith('!'), announce: !editorDialogOpen && XLVisible && current());
+            return;
+        }
         WithFeedback(() =>
         {
             var latest = store.Read();

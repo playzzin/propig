@@ -18,16 +18,14 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
     internal GeuttunDeckShortcutField(string? initial, Action<string> chosen)
     {
         this.chosen = chosen;
-        static void Named(FrameworkElement control, string name) => AutomationProperties.SetName(control, name);
         presets.SetResourceReference(StyleProperty, "WidgetWeatherCities");
-        Named(presets, "기본 단축키 선택");
         presets.Items.Add(new ComboBoxItem {Content = "기본 단축키 선택…"});
         foreach (var name in GeuttunDeckHotkey.Names) presets.Items.Add(new ComboBoxItem {Content = name, Tag = name});
         presets.SelectedIndex = 0;
         Children.Add(presets);
         capture.SetResourceReference(StyleProperty, "HabitButton");
         capture.Content = "키보드로 조합 입력"; capture.Margin = new Thickness(0,4,0,2);
-        Named(capture, "키보드로 단축키 입력"); Children.Add(capture);
+        Children.Add(capture);
         capture.Click += (_, _) => { armed = !armed; capture.Focus(); Prompt(); };
         capture.LostKeyboardFocus += (_, _) => { armed = false; Prompt(); };
         capture.PreviewKeyDown += (_, e) =>
@@ -52,12 +50,12 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
         foreach (var flag in new[] {GeuttunDeckHotkey.Modifiers.Ctrl, GeuttunDeckHotkey.Modifiers.Alt, GeuttunDeckHotkey.Modifiers.Shift, GeuttunDeckHotkey.Modifiers.Win})
         {
             var toggle = new CheckBox { Content = flag.ToString(), Margin = new Thickness(0,3,8,3) };
-            toggle.SetResourceReference(Control.ForegroundProperty, "HabitText"); Named(toggle, flag + " 보조 키");
+            toggle.SetResourceReference(Control.ForegroundProperty, "HabitText");
             modifiers.Add(flag, toggle); options.Children.Add(toggle);
             toggle.Click += (_, _) => Compose();
         }
         main.SetResourceReference(StyleProperty, "WidgetWeatherCities");
-        Named(main, "조합의 마지막 키"); main.ToolTip = "Windows가 먼저 받는 조합은 보조 키와 마지막 키를 직접 고르세요.";
+        main.ToolTip = "Windows가 먼저 받는 조합은 보조 키와 마지막 키를 직접 고르세요.";
         main.Items.Add(new ComboBoxItem {Content = "마지막 키 선택…"});
         foreach (var pair in GeuttunDeckHotkey.MainKeys) main.Items.Add(new ComboBoxItem {Content = pair.Value, Tag = pair.Key});
         main.SelectedIndex = 0; Children.Add(main);
@@ -65,7 +63,19 @@ internal sealed class GeuttunDeckShortcutField : StackPanel
         presets.SelectionChanged += (_, _) => { if (!painting && presets.SelectedItem is ComboBoxItem {Tag: string name} && GeuttunDeckHotkey.Named(name) is {} key) Select(key, true); };
         status.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted"); AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         Children.Add(status);
+        SetAutomationContext();
         if (GeuttunDeckHotkey.Named(initial) is {} existing) Select(existing, false); else Prompt();
+    }
+
+    internal void SetAutomationContext(string? context = null)
+    {
+        void Name(FrameworkElement control, string name) =>
+            AutomationProperties.SetName(control, context == null ? name : $"{context} · {name}");
+
+        Name(presets, "기본 단축키 선택");
+        Name(capture, "키보드로 단축키 입력");
+        Name(main, "조합의 마지막 키");
+        foreach (var (flag, control) in modifiers) Name(control, flag + " 보조 키");
     }
 
     private void Prompt()

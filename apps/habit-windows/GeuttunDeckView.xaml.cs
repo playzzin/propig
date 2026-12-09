@@ -69,16 +69,20 @@ internal sealed partial class GeuttunDeckView : UserControl
         {
             if (e.Handled || editorDialogOpen || HandleLayoutHistoryKey(e)) return;
             if (e.Key == Key.ImeProcessed) return;
-            if (e.Key == Key.Escape && !editing && CancelSequence(announce: true))
+            if (e.Key == Key.Escape)
             {
-                e.Handled = true;
-                return;
-            }
-            if (e.Key == Key.Escape && confirmation != null)
-            {
-                if (!FinishBatchPrompt(accept: false)) CancelConfirmation();
-                e.Handled = true;
-                return;
+                if (confirmation != null)
+                {
+                    if (!FinishBatchPrompt(accept: false)) CancelConfirmation();
+                    e.Handled = true;
+                    return;
+                }
+                if (IsXLDropDownOpen) return;
+                if (!editing && CancelSequence(announce: true))
+                {
+                    e.Handled = true;
+                    return;
+                }
             }
             if (InspectorOwnsInput(e.OriginalSource as DependencyObject)) return;
             if (e.Key == Key.Escape && editing)
@@ -138,7 +142,7 @@ internal sealed partial class GeuttunDeckView : UserControl
         WirePressLogic(button, slot);
         button.Click += (_, _) =>
         {
-            if (CompleteSlotPress(slot) || !current() || RegistrationInProgress || Page == null) return;
+            if (CompleteSlotPress(slot) || !current() || RegistrationInProgress || Page == null || !FlushOtherTaps(slot)) return;
             if (moving is { } source) Swap(source, slot);
             else if (editing && Keyboard.Modifiers == ModifierKeys.Control) ToggleKeySelection(slot);
             else if (editing && Keyboard.Modifiers == ModifierKeys.Shift) SelectKeyRectangle(selectionAnchor ?? slot, slot);

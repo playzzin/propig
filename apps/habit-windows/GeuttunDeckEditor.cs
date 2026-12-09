@@ -280,10 +280,12 @@ internal static partial class GeuttunDeckEditor
 
         Label(form, "누르는 방법");
         var holdLabel = Label(form, "길게 누르면");
-        var hold = new ActionPicker(owner, form, pages, holdLabel.Text, original?.Hold ?? new("none", ""), error, inspectorChip, unset: "없음");
+        var hold = new ActionPicker(owner, form, pages, holdLabel.Text, original?.Hold ?? new("none", ""), error, inspectorChip,
+            unset: "없음", targetContext: holdLabel.Text);
         AutomationProperties.SetLabeledBy(hold.Choice, holdLabel);
         var doubleLabel = Label(form, "두 번 누르면");
-        var twice = new ActionPicker(owner, form, pages, doubleLabel.Text, original?.Double ?? new("none", ""), error, inspectorChip, unset: "없음");
+        var twice = new ActionPicker(owner, form, pages, doubleLabel.Text, original?.Double ?? new("none", ""), error, inspectorChip,
+            unset: "없음", targetContext: doubleLabel.Text);
         AutomationProperties.SetLabeledBy(twice.Choice, doubleLabel);
 
         string autoTitle = "";

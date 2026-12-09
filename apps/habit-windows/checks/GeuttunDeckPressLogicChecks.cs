@@ -1,9 +1,13 @@
 using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using ProPig.Habits;
@@ -29,6 +33,7 @@ internal static class GeuttunDeckPressLogicChecks
     private static void CheckDeck()
     {
         Check(DesktopLayerChecks.OnFixtureDesktop(), "Press logic requires a private desktop.");
+        HabitApp.EnablePerMonitorDpi();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -39,12 +44,20 @@ internal static class GeuttunDeckPressLogicChecks
         var root = Directory.CreateTempSubdirectory("xl-press-logic-");
         try
         {
-            using var deck = new DeckFixture(root.FullName);
-            deck.PressVariants();
-            deck.RunSequences();
-            deck.EditKeyLogic();
-            Check(deck.OrdinaryStarts == 0, "Every action was intercepted by the fake dispatcher or launcher.");
-            Console.WriteLine("PASS XL press logic: zero real launches, keystrokes or audio changes.");
+            using (var deck = new DeckFixture(root.FullName))
+            {
+                deck.PressVariants();
+                deck.KeyboardHoldHotkeys();
+                deck.PressWhileLaunching();
+                deck.HideWithPendingPresses();
+                deck.RunSequences();
+                deck.EscapeDuringSequence();
+                deck.EditDuringSequence();
+                deck.EditKeyLogic();
+                Check(deck.OrdinaryStarts == 0, "Every external action was intercepted by the fake dispatcher or launcher.");
+            }
+            CheckSummonedSequences(app, root.CreateSubdirectory("summon").FullName);
+            Console.WriteLine("PASS XL press logic: zero external launches, keystrokes or audio changes.");
         }
         finally
         {
@@ -52,6 +65,69 @@ internal static class GeuttunDeckPressLogicChecks
             root.Delete(recursive: true);
         }
     }
+
+    private static void CheckSummonedSequences(Application app, string directory)
+    {
+        var controller = new HabitApp(directory, (_, _) => throw new InvalidOperationException("No web sessions in the summon fixture."));
+        controller.Attach(app, startup: true);
+        // Only the restored guest scope is needed. The fixture does not run startup or register global hotkeys.
+        typeof(HabitApp).GetProperty(nameof(HabitApp.SessionRestored), BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(controller, true);
+        var store = new GeuttunDeckStore(directory, null, GeuttunDeckKind.XL);
+        var home = store.AddPage("소환 시작").ActivePageId;
+        var destination = store.AddPage("소환 완료").ActivePageId;
+        store.SetKey(home, 0, new GeuttunDeckKey("소환 연속 동작", "sequence", "", "#42566A", "note")
+        {
+            Steps = new([new("widget", "calendar"), new("page", destination, 600)])
+        });
+
+        var work = ProPigWindow.WidgetMonitors().First(monitor => monitor.Primary).WorkPixels;
+        var pointer = ((int)(work.Left + work.Width / 2), (int)(work.Top + work.Height / 2));
+        var entry = WidgetEntry.ForSurface(DesktopSurface.GeuttunXL);
+        ProPigWindow? FindWindow(string label) => app.Windows.OfType<ProPigWindow>().SingleOrDefault(window => window.SurfaceName == label);
+
+        void RunVisit(ProPigWindow? hidden)
+        {
+            controller.ToggleXLSummon(pointer);
+            var window = FindWindow(entry.Label) ?? throw new InvalidOperationException("The XL visit did not open.");
+            Check(hidden == null || window == hidden, "The visit reuses an XL that was hidden.");
+            Pump();
+            SetActiveWindow(new WindowInteropHelper(window).Handle);
+            Check(window.IsActive && window.IsVisible && window.Topmost, "The visit is active beside the pointer.");
+            var view = Visuals<GeuttunDeckView>(window).Single();
+            var clock = new ManualClock();
+            typeof(GeuttunDeckView).GetProperty(nameof(GeuttunDeckView.KeyClock), BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(view, clock);
+            var key = (Button)((UniformGrid)view.FindName("Keys")).Children[0];
+            Check(AutomationProperties.GetName(key).Contains("소환 연속 동작", StringComparison.Ordinal),
+                "The visit displays the sequence on its starting page.");
+            Click(key);
+            var calendar = FindWindow(GeuttunDeckStore.WidgetTargets["calendar"])
+                ?? throw new InvalidOperationException("The first step did not open the calendar.");
+            SetActiveWindow(new WindowInteropHelper(calendar).Handle);
+            Pump();
+            Check(!window.IsActive && window.IsVisible && view.IsSequenceRunning && store.Read().ActivePageId == home,
+                "The first step deactivates the visit without ending it during the next step's delay.");
+            clock.Advance(600);
+            Until(() => !view.IsSequenceRunning && !window.IsVisible);
+            Check(FindWindow(entry.Label) == hidden && store.Read().ActivePageId == destination,
+                "After running the last step, the visit returns to closed or hidden as before.");
+            calendar.RequestClose();
+        }
+
+        store.SelectPage(home);
+        RunVisit(hidden: null);
+        store.SelectPage(home);
+        controller.ActivatePanel(entry.Id);
+        var hidden = FindWindow(entry.Label) ?? throw new InvalidOperationException("The regular XL did not open.");
+        hidden.Hide();
+        RunVisit(hidden);
+        hidden.RequestClose();
+        Console.WriteLine("PASS XL summoned sequences: a focus-changing step keeps the visit through the final step for closed and hidden XL.");
+    }
+
+    [DllImport("user32.dll")]
+    private static extern nint SetActiveWindow(nint window);
 
     private sealed class DeckFixture : IDisposable
     {
@@ -68,6 +144,8 @@ internal static class GeuttunDeckPressLogicChecks
         private readonly List<(string Name, long Time)> calls = [];
         private bool accountCurrent = true;
         private bool failTodo;
+        private bool enterDown;
+        private ModifierKeys heldModifiers;
         private TaskCompletionSource<bool>? openWeb;
         internal int OrdinaryStarts { get; private set; }
 
@@ -91,6 +169,13 @@ internal static class GeuttunDeckPressLogicChecks
                     Record(target);
                     return "✓ 음소거를 전환했습니다.";
                 },
+                SendHotkey = (key, current) =>
+                {
+                    Check(current() && heldModifiers == ModifierKeys.None && !enterDown,
+                        "SendHotkey must run only after Enter and all modifiers are released.");
+                    Record(key.Name);
+                    return "✓ 단축키를 전달했습니다.";
+                },
                 OpenSavedLayouts = () => Record("layouts")
             };
             home = store.AddPage("시작").ActivePageId;
@@ -110,6 +195,9 @@ internal static class GeuttunDeckPressLogicChecks
             store.SetKey(home, 5, Sequence("실패 검사", new("widget", "memo"), new("widget", "todo"), new("layouts", "")));
             store.SetKey(home, 6, Base with { Hold = new("audio", "speaker"), Double = new("audio", "mic") });
             store.SetKey(home, 7, Sequence("실행 중 중단", new("web", "https://example.test/fixture"), new("layouts", "")));
+            store.SetKey(home, 8, Base with { Hold = new("hotkey", "Enter") });
+            store.SetKey(home, 9, Base with { Hold = new("hotkey", "Win+V") });
+            store.SetKey(home, 10, Base with { Action = "web", Target = "https://example.test/fixture", Double = new("audio", "mic") });
 
             view = new GeuttunDeckView(store, () => accountCurrent, _ => throw new InvalidOperationException("Unexpected widget dispatcher."), launcher)
             {
@@ -177,6 +265,10 @@ internal static class GeuttunDeckPressLogicChecks
             Calls("memo");
             Check(view.HandleSlotPressKey(0, Key.Enter, ModifierKeys.Shift, repeat: false) &&
                 view.HandleSlotPressKey(0, Key.Enter, ModifierKeys.Shift, repeat: true), "Shift+Enter is a non-repeating hold gesture.");
+            Calls("memo");
+            view.HandleSlotPressKeyUp(0, Key.Enter, ModifierKeys.Shift);
+            Calls("memo");
+            view.HandleSlotPressKeyUp(0, Key.LeftShift, ModifierKeys.None);
             Calls("memo", "speaker");
 
             var touch = new FixtureTouch(Slot(0));
@@ -257,6 +349,99 @@ internal static class GeuttunDeckPressLogicChecks
             Check(view.IsEditing, "Editing keeps click and keyboard selection instead of dispatching a key.");
             Click((Button)view.FindName("Edit"));
             Console.WriteLine("PASS XL hold/double input: mouse and touch threshold, release suppression, Shift+Enter, Windows double window, Enter/Space, plain clicks and edit mode.");
+        }
+
+        internal void KeyboardHoldHotkeys()
+        {
+            calls.Clear();
+            void Start(int slot)
+            {
+                enterDown = true;
+                heldModifiers = ModifierKeys.Shift;
+                Check(view.HandleSlotPressKey(slot, Key.Enter, heldModifiers, repeat: false) &&
+                    view.HandleSlotPressKey(slot, Key.Enter, heldModifiers, repeat: true), "Shift+Enter consumes the initial press and repeats.");
+            }
+
+            Start(8);
+            Calls();
+            enterDown = false;
+            Check(view.HandleSlotPressKeyUp(8, Key.Enter, heldModifiers), "The handled Enter press also consumes its release.");
+            Calls();
+            heldModifiers = ModifierKeys.None;
+            view.HandleSlotPressKeyUp(8, Key.RightShift, heldModifiers);
+            Calls("Enter");
+
+            Start(9);
+            Calls("Enter");
+            heldModifiers = ModifierKeys.None;
+            view.HandleSlotPressKeyUp(9, Key.LeftShift, heldModifiers);
+            Check(view.HandleSlotPressKey(9, Key.Enter, heldModifiers, repeat: true), "Releasing Shift first still suppresses Enter auto-repeat.");
+            Calls("Enter");
+            enterDown = false;
+            view.HandleSlotPressKeyUp(9, Key.Enter, heldModifiers);
+            Calls("Enter", "Win+V");
+            Check(status.Text.StartsWith("✓ 길게:", StringComparison.Ordinal), "The hold hotkey finishes with its variant status.");
+            Console.WriteLine("PASS XL hold hotkeys: Browser and PreviousApp dispatch after both releases, in either order.");
+        }
+
+        internal void PressWhileLaunching()
+        {
+            calls.Clear();
+            Tap(1);
+            Calls();
+            MouseDown(2);
+            Calls("clock");
+            MouseUp(2);
+            Calls("clock", "memo");
+            Advance((int)GeuttunDeckView.DoublePressWindow.TotalMilliseconds);
+            Calls("clock", "memo");
+
+            calls.Clear();
+            openWeb = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Tap(10);
+            Calls();
+            MouseDown(0);
+            Calls("web");
+            Advance((int)GeuttunDeckView.HoldThreshold.TotalMilliseconds);
+            Check(status.Text == "! 다른 키를 실행하는 중입니다.", "A hold that reaches its threshold during a launch explains why it cannot run.");
+            MouseUp(0);
+            Tap(1);
+            Advance((int)GeuttunDeckView.DoublePressWindow.TotalMilliseconds);
+            Check(status.Text == "! 다른 키를 실행하는 중입니다." && !openWeb.Task.IsCompleted,
+                "A single tap on a double-press key also reports an already running launch.");
+            openWeb.SetResult(true);
+            Until(() => GeuttunDeckView.GetKeyFeedback(Slot(10)) is "ok" or "warning");
+            Calls("web");
+            openWeb = null;
+            Console.WriteLine("PASS XL overlapping presses: another slot flushes the first tap on press and busy holds/taps give feedback.");
+        }
+
+        internal void HideWithPendingPresses()
+        {
+            calls.Clear();
+            Tap(1);
+            host.Hide();
+            Pump();
+            Check(view.IsLoaded && !view.IsVisible, "Hiding leaves the XL view loaded.");
+            Check(!view.HandleSlotPressKey(1, Key.Enter, ModifierKeys.None, repeat: false), "Hidden keys reject input.");
+            Advance((int)GeuttunDeckView.DoublePressWindow.TotalMilliseconds);
+            Calls();
+            host.Show();
+            Pump();
+
+            MouseDown(0);
+            Check(view.HandleSlotPressKey(8, Key.Enter, ModifierKeys.Shift, repeat: false), "Arm a hold before hiding.");
+            host.Hide();
+            host.Show();
+            Pump();
+            view.HandleSlotPressKeyUp(8, Key.Enter, ModifierKeys.None);
+            Advance((int)GeuttunDeckView.HoldThreshold.TotalMilliseconds);
+            Calls();
+            Tap(1);
+            Advance((int)GeuttunDeckView.DoublePressWindow.TotalMilliseconds);
+            Calls("clock");
+            calls.Clear();
+            Console.WriteLine("PASS XL visibility: pending tap, mouse hold and keyboard hold are dropped across Hide/Show.");
         }
 
         internal void RunSequences()
@@ -369,6 +554,85 @@ internal static class GeuttunDeckPressLogicChecks
             Console.WriteLine("PASS XL sequences: progress, ordered per-step delays, page/next/previous, failure reason, second press, Esc, profile/key/account/unload and in-flight launch cancellation.");
         }
 
+        internal void EscapeDuringSequence()
+        {
+            calls.Clear();
+            var expected = KeyAt(2);
+            var registration = view.RegisterFrom(2, () => new DataObject(DataFormats.UnicodeText, "https://example.test/replacement"));
+            Until(() => registration.IsCompleted);
+            registration.GetAwaiter().GetResult();
+            var prompt = (Border)view.FindName("RegistrationPrompt");
+            var keep = (Button)view.FindName("KeepKey");
+            var field = typeof(GeuttunDeckView).GetField("confirmation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var pending = field.GetValue(view);
+            Check(prompt.IsVisible && pending != null && Down(keep, Key.Escape), "Stage a real replacement prompt for the overlap check.");
+
+            openWeb = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Click(Slot(7));
+            Calls("web");
+            foreach (var name in new[] { "Pages", "XlProfiles", "MonitorChoices" })
+            {
+                var choice = (ComboBox)view.FindName(name);
+                choice.IsDropDownOpen = true;
+                Check(choice.IsDropDownOpen, $"Open the {name} dropdown before Esc.");
+                Down(choice, Key.Escape);
+                Check(!choice.IsDropDownOpen && status.Text.Contains("1/2", StringComparison.Ordinal),
+                    $"Esc closes {name} without cancelling the in-flight sequence.");
+            }
+
+            // Registration normally blocks overlapping actions. Reinstall the prompt to exercise input priority.
+            field.SetValue(view, pending);
+            prompt.Visibility = Visibility.Visible;
+            Check(Down(keep, Key.Escape) && !prompt.IsVisible && KeyAt(2) == expected &&
+                status.Text == "기존 키를 유지했습니다.", "Esc dismisses a pending replacement before it cancels the run.");
+
+            Check(Down(Slot(7), Key.Escape) && status.Text.Contains("중단", StringComparison.Ordinal),
+                "The first Esc without a dropdown or prompt cancels the sequence.");
+            Check(view.IsSequenceRunning && !openWeb.Task.IsCompleted && !Down(Slot(7), Key.Escape),
+                "The second Esc can reach the window while the cancelled run is still awaiting its launch.");
+            openWeb.SetResult(true);
+            Until(() => !view.IsSequenceRunning);
+            Calls("web");
+            openWeb = null;
+            Console.WriteLine("PASS XL Escape priority: dropdowns and replacement prompt handle Esc first, and an already cancelled run releases Esc.");
+        }
+
+        internal void EditDuringSequence()
+        {
+            calls.Clear();
+            host.Width = 420;
+            SetActiveWindow(new WindowInteropHelper(host).Handle);
+            Pump();
+            Slot(4).Focus();
+            Click(Slot(4));
+            Calls("memo");
+            Check(status.Text.Contains("2/2", StringComparison.Ordinal), "The sequence shows progress before opening the editor.");
+
+            Exception? error = null;
+            var checkedEditor = false;
+            _ = host.Dispatcher.InvokeAsync(() =>
+            {
+                if (host.OwnedWindows.OfType<ProPigWindow>().SingleOrDefault(window => window.IsVisible) is not { } editor) return;
+                try
+                {
+                    Until(() => !view.IsSequenceRunning);
+                    Check(status.Text == "! 연속 동작: 중단했습니다.", "Cancellation replaces the progress status while the editor is open.");
+                    checkedEditor = true;
+                }
+                catch (Exception failure) { error = failure; }
+                finally { editor.Close(); }
+            }, DispatcherPriority.ContextIdle);
+            Check(Down(Slot(4), Key.F2), "F2 opens the editor for the focused key.");
+            if (error != null) throw new InvalidOperationException("The modal editor cancellation check failed.", error);
+            Check(checkedEditor && status.Text == "! 연속 동작: 중단했습니다.",
+                "Closing the editor leaves the sequence cancellation status in place.");
+            Advance(1000);
+            Calls("memo");
+            host.Width = 1020;
+            Pump();
+            Console.WriteLine("PASS XL editor cancellation: F2 replaces stale sequence progress and stops remaining steps.");
+        }
+
         internal void EditKeyLogic()
         {
             calls.Clear();
@@ -386,24 +650,36 @@ internal static class GeuttunDeckPressLogicChecks
             var remove = Field<Button>("선택한 단계 삭제");
             Check(review.Items.Count == 1 && !remove.IsEnabled && KeyAt(12) == null, "A sequence starts with one required draft row.");
 
+            Choose(hold, "web");
+            Choose(twice, "web");
+            Check(VisibleAutomationName(Field<TextBox>("길게 누르면 · 웹 주소")) == "길게 누르면 · 웹 주소" &&
+                VisibleAutomationName(Field<TextBox>("두 번 누르면 · 웹 주소")) == "두 번 누르면 · 웹 주소",
+                "The Hold and Double web fields have distinct screen reader names.");
+            Choose(hold, "hotkey");
+            Check(VisibleAutomationName(Field<ComboBox>("길게 누르면 · 기본 단축키 선택")) == "길게 누르면 · 기본 단축키 선택",
+                "The Hold shortcut fields carry the gesture context.");
             Choose(hold, "audio");
-            Choose(Field<ComboBox>("음소거 전환 대상"), "mic");
+            Choose(Field<ComboBox>("길게 누르면 · 음소거 대상"), "mic");
             Choose(twice, "previous-page");
             Choose(Field<ComboBox>("단계 동작"), "widget");
-            Choose(Field<ComboBox>("열 위젯"), "todo");
+            Choose(Field<ComboBox>("1단계 · 위젯"), "todo");
             Field<Slider>("실행 전 대기 시간(초)").Value = .3;
             Click(Field<Button>("단계 추가"));
             Choose(Field<ComboBox>("단계 동작"), "page");
-            Choose(Field<ComboBox>("이동할 페이지"), next);
+            Choose(Field<ComboBox>("2단계 · 페이지"), next);
             Field<Slider>("실행 전 대기 시간(초)").Value = 1.2;
             Click(Field<Button>("선택한 단계를 위로 이동"));
             Check(review.SelectedIndex == 0 && AutomationProperties.GetName((ListBoxItem)review.Items[0]).Contains("작업 페이지", StringComparison.Ordinal) &&
                 AutomationProperties.GetName((ListBoxItem)review.Items[1]).Contains("할 일", StringComparison.Ordinal),
                 "The review list reflects the reordered actions, targets and delays.");
+            Check(VisibleAutomationName(Field<ComboBox>("1단계 · 페이지")) == "1단계 · 페이지",
+                "Reordering a step updates the effective target name.");
             Click(Field<Button>("선택한 단계를 아래로 이동"));
             Click(Field<Button>("선택한 단계를 위로 이동"));
 
             Click(Field<Button>("단계 추가"));
+            Choose(Field<ComboBox>("단계 동작"), "app");
+            Check(VisibleAutomationName(Field<TextBox>("3단계 · 앱")) == "3단계 · 앱", "An app target identifies its step.");
             Click(Field<Button>("저장"));
             Check(view.HasUnsavedDraft && KeyAt(12) == null, "An incomplete step keeps the draft and creates no entry.");
             Click(remove);
@@ -577,6 +853,8 @@ internal static class GeuttunDeckPressLogicChecks
     }
 
     private static string? Choice(ComboBox field) => (field.SelectedItem as ComboBoxItem)?.Tag as string;
+
+    private static string? VisibleAutomationName(FrameworkElement field) => UIElementAutomationPeer.CreatePeerForElement(field)?.GetName();
 
     private static T Named<T>(DependencyObject parent, string name) where T : FrameworkElement =>
         Visuals<T>(parent).Single(child => child.IsVisible && AutomationProperties.GetName(child) == name);
