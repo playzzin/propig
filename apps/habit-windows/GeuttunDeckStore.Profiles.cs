@@ -15,6 +15,7 @@ internal sealed partial class GeuttunDeckStore
     internal const int MaxProfiles = 12;
     internal const int ProfileNameLimit = PageNameLimit;
     private const string OriginalProfile = "default";
+    private const string DefaultProfileName = "기본 프로필";
     private const string MissingProfile = "프로필이 변경되었습니다. 목록에서 다시 선택해 주세요.";
     private const int MaxFileBytes = 40 * 1024 * 1024;
 
@@ -25,7 +26,7 @@ internal sealed partial class GeuttunDeckStore
 
     internal IReadOnlyList<(string Id, string Name)> Profiles(GeuttunDeckState state)
     {
-        return state.Profiles is {} profiles ? profiles.Select(p => (p.Id, p.Name)).ToArray() : [(OriginalProfile, "기본 프로필")];
+        return state.Profiles is {} profiles ? profiles.Select(p => (p.Id, p.Name)).ToArray() : [(OriginalProfile, DefaultProfileName)];
     }
 
     private static string ProfileName(string name) => ValidName(name) ? name.Trim()
@@ -43,7 +44,7 @@ internal sealed partial class GeuttunDeckStore
         if (state.Version == 2) return;
         state.Version = 2;
         state.ActiveProfileId = OriginalProfile;
-        state.Profiles = [new(OriginalProfile, "기본 프로필")];
+        state.Profiles = [new(OriginalProfile, DefaultProfileName)];
     }
 
     private static void Activate(GeuttunDeckState state, int index)
@@ -68,7 +69,7 @@ internal sealed partial class GeuttunDeckStore
             PrepareProfiles(state);
             Activate(state, ProfileIndex(state, id));
             changed = true;
-        }, () => changed);
+        }, () => changed, snapshotWhileEditing: false);
     }
 
     internal GeuttunDeckState AddProfile(string name) => AddOrDuplicateProfile(null, name);
@@ -91,6 +92,106 @@ internal sealed partial class GeuttunDeckStore
             InsertProfile(state, title, selected, newPages);
         });
     }
+
+    internal IReadOnlyList<GeuttunDeckSnapshot> ListSnapshots() => ListSnapshots(includeInactiveProfiles: false);
+
+    internal IReadOnlyList<GeuttunDeckSnapshot> ListSnapshots(bool includeInactiveProfiles)
+    {
+        var choices = new List<GeuttunDeckSnapshot>();
+        foreach (var stamp in snapshots.Dates())
+        {
+            try
+            {
+                choices.AddRange(DescribeSnapshot(stamp).Where(profile => includeInactiveProfiles || profile.IsActive));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+            {
+                // Rotation may remove a snapshot while the menu is opening.
+            }
+        }
+        return choices;
+    }
+
+    internal IReadOnlyList<GeuttunDeckSnapshot> DescribeSnapshot(DateTimeOffset savedAt) =>
+        ReadSnapshot(savedAt).Select(profile => profile.Description).ToArray();
+
+    internal GeuttunDeckState RestoreSnapshot(GeuttunDeckSnapshot snapshot) => RestoreSnapshot(snapshot, profileId: null);
+
+    internal GeuttunDeckState RestoreSnapshot(GeuttunDeckSnapshot snapshot, string? profileId)
+    {
+        const string changed = "선택한 배치 백업이 바뀌었습니다. 목록을 다시 열어 주세요.";
+        var layout = ReadSnapshot(snapshot.SavedAt).FirstOrDefault(profile => profileId == null
+            ? profile.Description.IsActive : profile.Description.ProfileId == profileId);
+        if (layout == null) throw new InvalidOperationException(changed);
+        bool previewedLayout = (profileId == null && snapshot.IsActive) || snapshot.ProfileId == layout.Description.ProfileId;
+        if (previewedLayout && layout.Description != snapshot) throw new InvalidOperationException(changed);
+        return AddImportedProfile(snapshot.RestoredName, layout.Pages, layout.ActivePageId);
+    }
+
+    private sealed record SnapshotLayout(GeuttunDeckSnapshot Description, List<GeuttunDeckPage> Pages, string ActivePageId);
+
+    private static SnapshotLayout DescribeLayout(DateTimeOffset stamp, string id, string name, bool isActive,
+        List<GeuttunDeckPage> pages, string activePageId) =>
+        new(new(stamp, name, pages.Count, pages.Sum(page => page.Keys.Count)) { ProfileId = id, IsActive = isActive },
+            pages, activePageId);
+
+    private IReadOnlyList<SnapshotLayout> ReadSnapshot(DateTimeOffset stamp)
+    {
+        using var stream = snapshots.Open(stamp);
+        if (stream.Length > MaxFileBytes) throw new InvalidDataException("XL 배치 백업 파일이 너무 큽니다.");
+        using var document = JsonDocument.Parse(stream);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(nameof(GeuttunDeckState.Version), out var versionElement) ||
+            versionElement.ValueKind != JsonValueKind.Number || !versionElement.TryGetInt32(out var version))
+            throw InvalidProfiles();
+        if (version == 1)
+        {
+            var saved = root.Deserialize<GeuttunDeckState>() ?? throw InvalidProfiles();
+            ValidateProfiles(saved);
+            return [DescribeLayout(stamp, OriginalProfile, DefaultProfileName, true, saved.Pages, saved.ActivePageId)];
+        }
+        if (version != 2 || !root.TryGetProperty(nameof(GeuttunDeckState.Profiles), out var rows) ||
+            rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() is < 1 or > MaxProfiles)
+            throw InvalidProfiles();
+
+        // A malformed payload or duplicate ID only makes that profile unavailable for restore.
+        var activeId = SnapshotString(root, nameof(GeuttunDeckState.ActiveProfileId));
+        var profiles = rows.EnumerateArray().Where(row => row.ValueKind == JsonValueKind.Object)
+            .Select(row => (Id: SnapshotString(row, nameof(GeuttunDeckProfile.Id)), Row: row))
+            .Where(profile => ValidId(profile.Id))
+            .GroupBy(profile => profile.Id!, StringComparer.Ordinal);
+        var layouts = new List<SnapshotLayout>();
+        foreach (var matches in profiles)
+        {
+            if (matches.Count() != 1) continue;
+            var row = matches.First().Row;
+            var name = SnapshotString(row, nameof(GeuttunDeckProfile.Name));
+            if (!ValidName(name)) continue;
+            bool isActive = matches.Key == activeId;
+            if (isActive && (HasSnapshotValue(row, nameof(GeuttunDeckProfile.Pages)) ||
+                HasSnapshotValue(row, nameof(GeuttunDeckProfile.ActivePageId)))) continue;
+            var payload = isActive ? root : row;
+            var selected = SnapshotString(payload, nameof(GeuttunDeckProfile.ActivePageId));
+            if (selected == null || !payload.TryGetProperty(nameof(GeuttunDeckProfile.Pages), out var pagesElement)) continue;
+            try
+            {
+                var pages = pagesElement.Deserialize<List<GeuttunDeckPage>>() ?? throw InvalidProfiles();
+                ValidatePages(pages, selected, new(StringComparer.Ordinal));
+                layouts.Add(DescribeLayout(stamp, matches.Key, name!, isActive, pages, selected));
+            }
+            catch (Exception error) when (error is JsonException or InvalidDataException)
+            {
+                // Other profiles can still be recovered from this copy.
+            }
+        }
+        return layouts;
+    }
+
+    private static string? SnapshotString(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static bool HasSnapshotValue(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind != JsonValueKind.Null;
 
     private (List<GeuttunDeckPage> Pages, string Selected) CopyPages(List<GeuttunDeckPage> from, string activePage)
     {

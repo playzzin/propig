@@ -49,7 +49,7 @@ internal sealed partial class GeuttunDeckStore
                     var delta = key.Action == "next-page" ? 1 : -1;
                     var next = (state.Pages.FindIndex(p => p.Id == pageId) + delta + state.Pages.Count) % state.Pages.Count;
                     state.ActivePageId = key.Action == "page" ? Page(state, key.Target).Id : state.Pages[next].Id;
-                });
+                }, snapshotWhileEditing: false);
                 return "✓ " + Page(displayed, displayed.ActivePageId).Name;
             }
             if (!Current()) return "! " + Changed;

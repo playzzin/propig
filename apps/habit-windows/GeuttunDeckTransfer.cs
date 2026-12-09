@@ -73,6 +73,14 @@ internal static class GeuttunDeckTransfer
         return result.Task;
     }
 
+    internal static bool TryImport(GeuttunDeckView view, GeuttunDeckStore store, GeuttunDeckTransferData transfer, Func<bool> current)
+    {
+        if (!current() || !view.ResolveUnsavedDraft() || !current()) return false;
+        store.AddImportedProfile(transfer.Name, transfer.Pages, transfer.ActivePageId);
+        view.ReloadProfiles();
+        return true;
+    }
+
     internal static void Attach(Window owner, GeuttunDeckView view, GeuttunDeckStore store, Func<bool> current)
     {
         bool busy = false;
@@ -117,9 +125,7 @@ internal static class GeuttunDeckTransfer
                     view.ShowProfileStatus("가져오기를 취소했습니다.");
                     return;
                 }
-                if (!SameProfile()) return;
-                store.AddImportedProfile(transfer.Name, transfer.Pages, transfer.ActivePageId);
-                view.ReloadProfiles();
+                if (!TryImport(view, store, transfer, SameProfile)) return;
                 view.ShowProfileStatus($"✓ 새 프로필에 페이지 {transfer.Pages.Count}개와 키 {count}개를 가져왔습니다.");
             }
             catch (Exception e) when (GeuttunDeckView.ExpectedError(e)) { if (current()) view.ShowProfileStatus("! " + GeuttunDeckView.ErrorText(e)); }

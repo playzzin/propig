@@ -28,6 +28,8 @@ internal sealed class WindowsAccountCleanup(string root)
         yield return Path.Combine(root, "mirabox-n4-" + profile + ".json");
     }
 
+    private string DeckSnapshots(string uid) => GeuttunDeckSnapshots.FolderFor(GeuttunDeckStore.PathFor(root, uid, GeuttunDeckKind.XL));
+
     private string RetainedRegistration(string uid) =>
         Path.Combine(root, "account-retained", PublicWidgetView.AccountProfileName(uid) + ".json");
 
@@ -96,7 +98,7 @@ internal sealed class WindowsAccountCleanup(string root)
 
     internal bool HasCopies(string uid) =>
         Files(uid, whole: false).Any(path => !IsOwnedPath(path) || File.Exists(path) || File.Exists(path + ".tmp")) ||
-        Profiles(uid).Any(Directory.Exists) || LegacyProfiles().Any() ||
+        Profiles(uid).Any(Directory.Exists) || LegacyProfiles().Any() || Directory.Exists(DeckSnapshots(uid)) ||
         Settings().Any(path =>
         {
             var file = new WidgetSettingsFile<JsonObject>(path);
@@ -168,6 +170,8 @@ internal sealed class WindowsAccountCleanup(string root)
                 });
         });
         foreach (var path in Profiles(job.Uid)) Try(Relative(path), () => DeleteProfile(path));
+        // Automatic XL layout snapshots belong to the account's key data.
+        Try(Relative(DeckSnapshots(job.Uid)), () => DeleteProfile(DeckSnapshots(job.Uid)));
 
         foreach (var path in LegacyProfiles())
         {

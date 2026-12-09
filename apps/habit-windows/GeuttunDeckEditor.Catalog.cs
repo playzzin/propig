@@ -48,9 +48,14 @@ internal static partial class GeuttunDeckEditor
         return combo;
     }
 
-    private static void AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select)
+    private static void Choose(ComboBox field, string id) =>
+        field.SelectedItem = field.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, id));
+
+    private static void AddSearch(Panel parent, IReadOnlyList<GeuttunDeckPage> pages, Action<Pick> select, Style? inspectorChip)
     {
-        var index = Catalog.Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group))
+        var docked = inspectorChip != null;
+        var actions = Catalog.Select(k => new Pick(k.Id, null, k.Name, k.Group, k.Name+" "+k.Keywords+" "+k.Group)).ToArray();
+        var index = actions
             .Concat(GeuttunDeckStore.WidgetTargets.Select(kv => new Pick("widget", kv.Key, kv.Value, "위젯 열기", kv.Value+" 위젯 그뚠뎃 "+kv.Key)))
             .Concat(pages.Select(p => new Pick("page", p.Id, p.Name, "페이지 이동", p.Name+" 페이지 이동")))
             .Concat(GeuttunDeckHotkey.Names.Select(name => new Pick("hotkey", name, name, "단축키", name+" 키보드 단축키")))
@@ -64,7 +69,8 @@ internal static partial class GeuttunDeckEditor
         AutomationProperties.SetHelpText(field, "시계, 폴더, Ctrl+C 같은 이름으로 찾을 수 있습니다.");
         box.Children.Add(example); parent.Children.Add(box);
         var buttons = new StackPanel();
-        var scroll = new ScrollViewer { Content=buttons, MaxHeight=135, VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+        var results = new List<Button>();
+        var scroll = new ScrollViewer { Content=buttons, MaxHeight=docked ? 108 : 135, VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled, Focusable=false, Visibility=Visibility.Collapsed };
         var note = new TextBlock { FontSize=11, Margin=new Thickness(2,0,0,3),Visibility=Visibility.Collapsed };
         note.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");
@@ -78,60 +84,91 @@ internal static partial class GeuttunDeckEditor
         field.AddHandler(TextCompositionManager.TextInputEvent,
             new TextCompositionEventHandler((_, _) => composing=false), true);
         field.LostKeyboardFocus += (_,_)=>composing=false;
-        void Choose(Pick value)
+        void UseResult(Pick value)
         {
             field.Clear();
             select(value);
         }
+        void AddResult(Pick row, bool showGroup)
+        {
+            var button = Command(row.Name + " · " + row.Group, () => UseResult(row), secondaryStyle: inspectorChip);
+            button.Padding = new Thickness(7, 3, 7, 3);
+            button.Margin = new Thickness(0, 1, 3, 1);
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            var content = new DockPanel();
+            if (showGroup)
+            {
+                var group = new TextBlock { Text = row.Group, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+                group.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+                DockPanel.SetDock(group, Dock.Right);
+                content.Children.Add(group);
+            }
+            content.Children.Add(new TextBlock { Text = row.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold });
+            button.Content = content;
+            AutomationProperties.SetAutomationId(button, "XLActionResult-" + row.Action + "-" + (row.Target ?? "action"));
+            buttons.Children.Add(button);
+            results.Add(button);
+        }
+
         void Update()
         {
-            var query=field.Text.Trim();
-            example.Visibility=field.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
+            var query = field.Text.Trim();
+            example.Visibility = field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             buttons.Children.Clear();
-            if(query.Length==0){ note.Visibility=scroll.Visibility=Visibility.Collapsed; return; }
+            results.Clear();
+            scroll.ScrollToTop();
+            if (query.Length == 0)
+            {
+                note.Visibility = Visibility.Collapsed;
+                scroll.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
+                if (docked)
+                {
+                    foreach (var group in actions.GroupBy(row => row.Group))
+                    {
+                        var heading = Label(buttons, group.Key);
+                        heading.Margin = new Thickness(2, 3, 0, 1);
+                        heading.SetResourceReference(TextBlock.ForegroundProperty, "HabitMuted");
+                        foreach (var row in group) AddResult(row, showGroup: false);
+                    }
+                }
+                return;
+            }
             var tokens = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            var matches=index.Where(row=>tokens.All(t=>row.Words.Contains(t,StringComparison.OrdinalIgnoreCase))).ToList();
-            if (GeuttunDeckHotkey.Named(query) is { } shortcut && matches.All(p=>p.Action!="hotkey"||p.Target!=shortcut.Name))
-                matches.Add(new("hotkey",shortcut.Name,shortcut.Name,"단축키",shortcut.Name));
-            foreach(var row in matches.OrderBy(x=>x.Name.Equals(query,StringComparison.OrdinalIgnoreCase)?0:x.Name.StartsWith(query,StringComparison.OrdinalIgnoreCase)?1:2))
-            {
-                var button = Command(row.Name+" · "+row.Group,()=>Choose(row));
-                button.Padding=new Thickness(7,3,7,3);button.Margin=new Thickness(0,1,3,1);
-                button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-                var content=new DockPanel();
-                var group = new TextBlock {Text=row.Group,FontSize=11,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,0,0)};
-                group.SetResourceReference(TextBlock.ForegroundProperty,"HabitMuted");
-                DockPanel.SetDock(group,Dock.Right);content.Children.Add(group);
-                content.Children.Add(new TextBlock {Text=row.Name,TextTrimming=TextTrimming.CharacterEllipsis,FontWeight=FontWeights.SemiBold});
-                button.Content=content;
-                AutomationProperties.SetAutomationId(button,"XLActionResult-"+row.Action+"-"+(row.Target??"action"));
-                buttons.Children.Add(button);
-            }
-            note.Visibility=Visibility.Visible; scroll.Visibility=matches.Count==0?Visibility.Collapsed:Visibility.Visible;
-            note.Text=matches.Count==0?"검색 결과가 없습니다. 아래에서 동작을 직접 고를 수 있습니다.":$"검색 결과 {matches.Count}개";
+            var matches = index.Where(row => tokens.All(t => row.Words.Contains(t, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (GeuttunDeckHotkey.Named(query) is { } shortcut && matches.All(p => p.Action != "hotkey" || p.Target != shortcut.Name))
+                matches.Add(new("hotkey", shortcut.Name, shortcut.Name, "단축키", shortcut.Name));
+            foreach (var row in matches.OrderBy(x => x.Name.Equals(query, StringComparison.OrdinalIgnoreCase) ? 0 :
+                x.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase) ? 1 : 2))
+                AddResult(row, showGroup: true);
+            note.Visibility = Visibility.Visible;
+            scroll.Visibility = matches.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            note.Text = matches.Count == 0 ? "검색 결과가 없습니다. 아래에서 동작을 직접 고를 수 있습니다." : $"검색 결과 {matches.Count}개";
         }
-        field.TextChanged+=(_,_)=>Update();
-        field.PreviewKeyDown+=(_,e)=>
+
+        field.TextChanged += (_, _) => Update();
+        field.PreviewKeyDown += (_, e) =>
         {
-            if(composing || e.Key==Key.ImeProcessed || Keyboard.Modifiers!=ModifierKeys.None) return;
-            if (string.IsNullOrWhiteSpace(field.Text)) { if(e.Key==Key.Enter)e.Handled=true; return; }
-            if(e.Key==Key.Escape){field.Clear();e.Handled=true;}
-            else if(e.Key==Key.Down && buttons.Children.Count>0){((Button)buttons.Children[0]).Focus();e.Handled=true;}
-            else if(e.Key==Key.Enter)
+            if (composing || e.Key == Key.ImeProcessed || Keyboard.Modifiers != ModifierKeys.None) return;
+            if (e.Key == Key.Down && results.Count > 0) { results[0].Focus(); e.Handled = true; }
+            else if (e.Key == Key.Escape && !docked && !string.IsNullOrWhiteSpace(field.Text)) { field.Clear(); e.Handled = true; }
+            else if (e.Key == Key.Enter)
             {
-                if(buttons.Children.Count>0)((Button)buttons.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                e.Handled=true; // Searching never activates the form's default Save button.
+                if (!string.IsNullOrWhiteSpace(field.Text) && results.Count > 0)
+                    results[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                e.Handled = true; // Searching never activates the form's default Save button.
             }
         };
-        buttons.PreviewKeyDown+=(_,e)=>
+        buttons.PreviewKeyDown += (_, e) =>
         {
-            if(e.Key==Key.Escape){field.Clear();field.Focus();e.Handled=true;}
-            else if(e.Key is Key.Up or Key.Down && Keyboard.FocusedElement is Button focused)
+            if (e.Key == Key.Escape && !docked) { field.Clear(); field.Focus(); e.Handled = true; }
+            else if (e.Key is Key.Up or Key.Down && Keyboard.FocusedElement is Button focused)
             {
-                var at=buttons.Children.IndexOf(focused)+(e.Key==Key.Up?-1:1);
-                if(at<0)field.Focus();else if(at<buttons.Children.Count)((Button)buttons.Children[at]).Focus();
-                e.Handled=true;
+                var at = results.IndexOf(focused) + (e.Key == Key.Up ? -1 : 1);
+                if (at < 0) field.Focus();
+                else if (at < results.Count) results[at].Focus();
+                e.Handled = true;
             }
         };
+        Update();
     }
 }

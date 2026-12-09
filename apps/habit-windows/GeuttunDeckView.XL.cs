@@ -93,7 +93,7 @@ internal sealed partial class GeuttunDeckView
     {
         liveWindow = Window.GetWindow(this);
         if (liveWindow != null) liveWindow.StateChanged += XLLiveWindowStateChanged;
-        liveSampler = new(() => XLVisible && current(), PaintXLLiveFaces);
+        liveSampler = new(() => XLVisible && current(), PaintXLLiveFaces, sources: store.LiveData);
         SystemEvents.DisplaySettingsChanged += ScreensChanged;
         ReadScreens();
     }
@@ -124,7 +124,8 @@ internal sealed partial class GeuttunDeckView
         if (!visible) ExtinguishKey();
         if (liveSampler == null) return;
         if (visible && liveFaces.Count > 0 && current())
-            liveSampler.Start(liveFaces.Values.Any(face => face.Target == "system"));
+            liveSampler.Start(liveFaces.Values.Any(face => face.Target == "system"),
+                liveFaces.Values.Select(face => face.Target));
         else liveSampler.Stop();
         PaintXLLiveFaces();
     }
@@ -293,7 +294,7 @@ internal sealed partial class GeuttunDeckView
                 Margin = new Thickness(2, keySize == 0 ? 0 : small ? 1 : 3, 2, 0), HorizontalAlignment = HorizontalAlignment.Center };
             grid.Children.Add(box);
             if (GeuttunDeckLiveFace.Supports(key))
-                liveFaces[slot] = new(key.Target, buttons[slot], box, keySize, scale, ink);
+                liveFaces[slot] = new(GeuttunDeckLiveFace.LiveTarget(key.Target), buttons[slot], box, keySize, scale, ink);
             if (showCaption)
             {
                 var caption = new TextBlock { Text = small ? CompactTitle(key) : key.Title, TextAlignment = TextAlignment.Center, FontSize = (keySize == 0 ? 9 : small ? 10 : 11.5) * scale,
