@@ -67,6 +67,7 @@ internal sealed partial class HabitApp
             if (manager.IsVisible) manager.Refresh();
         };
         widgetVisibilityHotkey = new WidgetVisibilityHotkey(ToggleWidgetVisibility);
+        StartXLSummonHotkey();
         tray = new WidgetTray(main.Title, ShowDashboard, ShowManager, () => AvailableWidgets().Concat(managedNotes.Keys),
             IsWidgetOpen, IsWidgetHidden, FindOrOpen,
             GroupFoldAction, ToggleGroupFold, GroupVisibilityAction, ToggleWidgetVisibility, EditWidgetsFromTray, ExitApp);
